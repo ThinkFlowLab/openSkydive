@@ -626,6 +626,7 @@ class LiveVoice:
         # The queue waits behind a request that has not begun (not behind a running task): only then may
         # ``_start_queue_head`` start it; once a task begins (``forget``) the queue is that task's, for ``task_ended``.
         self._behind_start = False
+        self._behind_guide = False  # the queue waits until the user is through a guide (``wait_for_guide``)
         self._started_words = ""
         self._began_words = ""  # the words of the task that began last (``held_at_start``)
         self._owed_pause: _Turn | None = None  # a sentence spoken over that delivered nothing (``_handled``)
@@ -1114,13 +1115,28 @@ class LiveVoice:
         bc724b2e). Whether one was started."""
         # (the hold for a request already on its way is kept by ``_drop_waiting``)
         if (not self._queued or not self._behind_start or self._deferred or not self.on or self._hands.running()
-                or self._starting()):
+                or self._starting() or self._behind_guide):
             return False  # a waiting request (``_deferred``) was said before what is queued: it goes first
         text = self._queued.pop(0)
         self._mark("live_queue_started", left=len(self._queued))
         self._request(text, text, True)
         self._say_queue()
         return True
+
+    def _must_wait(self) -> bool:
+        """Whether a request said now goes into the queue."""
+        return self._hands.running() or self._starting() or self._behind_guide
+
+    def wait_for_guide(self, on: bool) -> None:
+        """The bridge is done with a guide before the user is: the app gives the queue's request back while they go
+        through the pointers (``on``), and has it start once they are."""
+        if on and self.on and self._starting():
+            self._queued.insert(0, self._started_words)
+            self._started_at, self._behind_guide = None, True
+            self._say_queue()
+        elif not on and self._behind_guide:
+            self._behind_guide, self._behind_start = False, True
+            self._start_queue_head()
 
     def _alert(self, text: str) -> None:
         """What voice could not pass on, on the bar for a few seconds (the panel's note row went unseen, v8.1 test)."""
@@ -1186,6 +1202,7 @@ class LiveVoice:
             self._say_queue()
 
     def _say_queue(self) -> None:
+        self._behind_guide = self._behind_guide and bool(self._queued)
         self._emit(Event("voice_queue", {"text": self._queued[0] if self._queued else "", "count": len(self._queued)}))
 
     def forget(self) -> None:
@@ -1203,6 +1220,7 @@ class LiveVoice:
         self._owed_pause = None
         self._started_at = None  # a task began (or ended): no request is on its way any more
         self._behind_start = False
+        self._behind_guide = False
 
     def resumed_by_button(self) -> None:
         """Resume was pressed: the user goes on with the plan as it is, whatever was lost before."""
@@ -2644,7 +2662,7 @@ class LiveVoice:
             return (True, "", True) if taken else (False, STEER_NOT_TAKEN, False)
         if name == START_TASK:
             self._start_queue_head()  # one queued before it goes first, if nothing runs or starts now
-            if h.running() or self._starting():  # a new request while a task runs (or one is starting): it waits
+            if self._must_wait():  # a new request while a task runs (or one is starting): it waits
                 return True, QUEUED, False
             return True, "", True  # the transcript runs as typed, whatever words the model put in its call
         return False, "unknown", False
