@@ -1,4 +1,4 @@
-import { isPreviewDataUrl, isScreenText, isTarget, type AgentEvent, type OverlayMode, type SteerState, type KeptEar, type VoiceProvider, type VoiceState } from "./protocol";
+import { isPreviewDataUrl, isScreenText, isTarget, type AgentEvent, type Mode, type OverlayMode, type SteerState, type KeptEar, type VoiceProvider, type VoiceState } from "./protocol";
 import type { Settings } from "../settings/api";
 import { heardWords, inSentenceCase } from "./format";
 
@@ -174,7 +174,10 @@ export type Drawer = "voice" | "history";
 
 export interface OverlayState {
   phase: Phase;
+  /** The person's mode: what their next task runs in. */
   mode: OverlayMode;
+  /** The mode another agent asked for, while the bar shows the task it runs in; none for the person's own. */
+  agentsMode: OverlayMode | undefined;
   micOn: boolean;
   /** The Settings switch "Microphone on when the bar opens". Off, a click on the mic counts until the bar closes or a task starts. */
   micAtOpen: boolean;
@@ -208,6 +211,8 @@ export interface OverlayState {
   guide: GuideMark | null;
   guides: GuideMark[];
   guideIndex: number;
+  /** The finished guide over which a sentence's first words began this task: it shows again if they were no request. */
+  guideLeft: OverlayState | null;
   confirm: ConfirmRequest | null;
   /** The one line the pill shows for paused, undone, done, failed and stopped. */
   message: string;
@@ -226,6 +231,8 @@ export interface OverlayState {
   micTaken: boolean;
   /** The person opened the bar, or clicked its mic, since it last began to take requests: dictation may listen. */
   invited: boolean;
+  /** Dictation got the microphone back when Cloud voice ended, maybe in mid-sentence: the first one it hears waits in the box. */
+  midSentence: boolean;
   /** The person typed the draft or was given it back: it outlives a closed bar, and dictation must not replace it. */
   typed: boolean;
   /** The draft has words the person typed since they opened the panel, and no button that lets the agent go on was pressed since. */
@@ -298,6 +305,16 @@ type KeptChoice =
   | { type: "ui/unsaved"; reason: string }
   | { type: "ui/settingsUnread"; detail: string };
 
+type GuideAction =
+  | { type: "ui/guideNext" }
+  /** Something new was asked aloud over a finished guide: its pointers go. `early`: only a sentence's first words yet. */
+  | { type: "ui/endGuide"; early: boolean };
+
+type MicAction =
+  | { type: "ui/toggleMic" }
+  /** Cloud voice ended by itself: dictation may have the microphone, on the person's own opening or click. */
+  | { type: "ui/micBack" };
+
 /** A question may not be allowed where it is, or not yet. */
 type AskAction =
   /** The pill had no room for the whole question. */
@@ -308,7 +325,7 @@ type AskAction =
 export type UiAction =
   | { type: "ui/open" }
   | { type: "ui/close" }
-  | { type: "ui/submit"; task: string; text: string; at: number; fromAgent?: boolean }
+  | { type: "ui/submit"; task: string; text: string; at: number; fromAgent?: boolean; agentsMode?: OverlayMode | undefined }
   /** The next request goes on after these turns: a follow-up is tried again. */
   | { type: "ui/followTurns"; turns: Turn[] }
   /** A task that ran before this page was loaded; `mode` is absent for a follow-up, which has none of its own. */
@@ -317,10 +334,10 @@ export type UiAction =
   | { type: "ui/steer"; text: string }
   | { type: "ui/stop" }
   | { type: "ui/dismiss" }
-  | { type: "ui/toggleMic" }
+  | MicAction
   | KeptChoice
   | AskAction
-  | { type: "ui/openingVoice"; provider: VoiceProvider | null }
+  | { type: "ui/openingVoice"; provider: VoiceProvider | null; note?: string }
   /** The voice that started with the bar was given up: it did not connect. */
   | { type: "ui/voiceNotConnected" }
   /** Text put in the input box for the person to run: a spoken task that cloud voice did not run by itself. */
@@ -330,6 +347,7 @@ export type UiAction =
   /** The person pressed a button that lets the agent go on. */
   | { type: "ui/goOn" }
   | { type: "ui/setMode"; mode: OverlayMode }
+  | { type: "ui/agentSetsMode"; mode: Mode }
   | { type: "ui/toggleDrawer"; drawer: Drawer }
   /** A past request put in the box as a new one, never as a follow-up of the task on screen. */
   | { type: "ui/reuse"; text: string }
@@ -339,7 +357,7 @@ export type UiAction =
   | { type: "ui/pictureFailed"; id: string }
   /** A part of the question has been wholly within the panel's visible scroll area. */
   | { type: "ui/partSeen"; id: string; part: AskPart }
-  | { type: "ui/guideNext" }
+  | GuideAction
   | { type: "ui/setPreferences"; chosen: Chosen }
   | { type: "ui/tick"; at: number }
   /** The seconds after a task ended are over: the bar settles, and a stopped task's notice goes away. */
@@ -353,13 +371,14 @@ const RUNNING: readonly Phase[] = ["thinking", "working", "guiding", "paused", "
 
 export const isRunning = (phase: Phase): boolean => RUNNING.includes(phase);
 
-export type Preferences = Partial<Pick<OverlayState, "micOn" | "mode" | "defaultView" | "sharing" | "voiceApprovals" | "voiceSound" | "voicePictures">>;
+export type Preferences = Partial<Pick<OverlayState, "micOn" | "micAtOpen" | "mode" | "defaultView" | "sharing" | "voiceApprovals" | "voiceSound" | "voicePictures">>;
 
 export function initialState(preferences: Preferences = {}): OverlayState {
   const defaultView = preferences.defaultView ?? "pill";
   return {
     phase: "idle",
     mode: "act",
+    agentsMode: undefined,
     micOn: true,
     voiceApprovals: true,
     voiceSound: true,
@@ -377,6 +396,7 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     guide: null,
     guides: [],
     guideIndex: 0,
+    guideLeft: null,
     confirm: null,
     message: "",
     fresh: false,
@@ -397,9 +417,10 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     view: defaultView,
     defaultView,
     focused: false,
-    micAtOpen: preferences.micOn ?? true,
+    micAtOpen: preferences.micAtOpen ?? preferences.micOn ?? true,
     micTaken: false,
     invited: false,
+    midSentence: false,
     typed: false,
     typing: false,
     heard: "",
@@ -408,24 +429,26 @@ export function initialState(preferences: Preferences = {}): OverlayState {
   };
 }
 
-/** Keeps the settings a person chose; forgets everything about the task. */
-const toIdle = (state: OverlayState): OverlayState => ({
-  ...initialState({
-    mode: state.mode,
-    micOn: state.micOn,
-    defaultView: state.defaultView,
-    sharing: state.sharing,
-    voiceApprovals: state.voiceApprovals,
-    voiceSound: state.voiceSound,
-    voicePictures: state.voicePictures,
-  }),
+/** What is not the task's: the settings, Cloud voice, and the words the person typed. */
+const kept = (state: OverlayState) => ({
+  mode: state.mode,
+  micOn: state.micOn,
+  defaultView: state.defaultView,
+  sharing: state.sharing,
+  voiceApprovals: state.voiceApprovals,
+  voiceSound: state.voiceSound,
+  voicePictures: state.voicePictures,
   micAtOpen: state.micAtOpen,
   micTaken: state.micTaken,
   liveVoice: { ...state.liveVoice, listening: false },
   voiceAlert: state.voiceAlert,
   voiceNext: state.voiceNext,
-  ...(state.typed ? { draft: state.draft, typed: true } : {}),
+  draft: state.typed ? state.draft : "",
+  typed: state.typed,
 });
+
+/** Keeps the settings a person chose; forgets everything about the task. */
+const toIdle = (state: OverlayState): OverlayState => ({ ...initialState(), ...kept(state), view: state.defaultView });
 
 /** What the bar says when a task was stopped. */
 export const STOPPED = "Stopped";
@@ -444,12 +467,43 @@ const stopped = (state: OverlayState): OverlayState =>
       }
     : toIdle(state);
 
-/** Voice took back a task it had begun itself: the panel stays open and the microphone on, the keyboard where it was. */
-const withdrawn = (state: OverlayState): OverlayState =>
-  ({ ...toIdle(unsent({ ...state, phase: "prompt" })), liveVoice: state.liveVoice, phase: "prompt", view: "panel", focused: state.focused });
+/**
+ * Voice took back a task it had begun itself: the panel stays open and the microphone on, the keyboard where it was. A
+ * guide that was on screen before it shows again.
+ */
+function withdrawn(state: OverlayState): OverlayState {
+  const now = { ...kept(unsent({ ...state, phase: "prompt" })), liveVoice: state.liveVoice, focused: state.focused };
+  // The guide whole, so that nothing of it is lost; what is not the task's stays as it is now.
+  return state.guideLeft === null ? { ...toIdle(state), ...now, phase: "prompt", view: "panel" } : { ...state.guideLeft, ...now, typing: false };
+}
 
 const endedUnfinished = (state: OverlayState, event: Extract<AgentEvent, { type: "stopped" }>): OverlayState =>
   event.withdrawn ? withdrawn(state) : stopped(state);
+
+/** The mode the task on the bar runs in. */
+export const taskMode = (state: OverlayState): OverlayMode =>
+  state.agentsMode === undefined ? state.mode : state.agentsMode;
+
+/** Whether a task in this mode clicks and types. Dry run and Guide only read and show. */
+const CLICKS: Readonly<Record<OverlayMode, boolean>> = { act: true, background: true, dry: false, guide: false };
+export const clicks = (mode: OverlayMode): boolean => CLICKS[mode];
+
+export const MODE_BUSY = "a task is on the bar, and the mode stays as it is until it ends. Try again then.";
+export const MODE_LOOSER =
+  "it is one that clicks nothing, and only the user can change that to act. For a task of your own, name its mode in run_task or begin.";
+
+/** Why another agent may not set this mode now, in words for that agent. It may never make the person's mode one that clicks. */
+export function modeRefusal(state: OverlayState, asked: Mode): string | null {
+  if (isRunning(state.phase)) return MODE_BUSY;
+  return clicks(asked) && !clicks(state.mode) ? MODE_LOOSER : null;
+}
+
+const picksMode = (state: OverlayState, mode: OverlayMode): OverlayState =>
+  isRunning(state.phase) ? state : { ...state, mode, agentsMode: undefined };
+
+/** An agent's "act" leaves a mode that clicks as it is, so Background stays Background. The mode of its own ended task stays too: Retry goes by it. */
+const agentSetsMode = (state: OverlayState, asked: Mode): OverlayState =>
+  clicks(asked) || modeRefusal(state, asked) !== null ? state : { ...state, mode: asked };
 
 /** Where a request can be typed: the prompt, or under the answer of a finished task. */
 const TAKES_REQUEST: readonly Phase[] = ["prompt", "done", "failed"];
@@ -495,17 +549,19 @@ function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submi
   const fromAgent = action.fromAgent === true || (state.fromAgent && turns.length > 0);
   if (sharing.kind === "unpicked") {
     const detail = "Private mode is on. Choose the app in Settings → Privacy and safety.";
-    return { ...toIdle(state), phase: "failed", request: text, message: PICK_APP, detail, turns, fromAgent };
+    return { ...toIdle(state), phase: "failed", request: text, message: PICK_APP, detail, turns, fromAgent, agentsMode: action.agentsMode };
   }
   return {
     ...afterSending(state, text),
     // The microphone session survives a typed task and follow-ups. Its first frame is reported only once.
     liveVoice: state.liveVoice,
+    guideLeft: state.guideLeft,
     phase: "thinking",
     task: state.task ?? action.task,
     request: text,
     followUp: turns.length > 0,
     fromAgent,
+    agentsMode: action.agentsMode,
     turns,
     startedAt: action.at,
     shared: sharing.kind === "app" ? sharing.app : null,
@@ -516,11 +572,12 @@ function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submi
 function pickUp(state: OverlayState, { task, text, at, fromAgent, mode = state.mode }: Extract<UiAction, { type: "ui/pickUp" }>): OverlayState {
   if (state.task !== null) return state;
   const shared = state.sharing.kind === "app" ? state.sharing.app : null;
-  return { ...toIdle(state), phase: "thinking", mode, task, request: text, startedAt: at, fromAgent, shared };
+  const modes = fromAgent ? { agentsMode: mode } : { mode };
+  return { ...toIdle(state), phase: "thinking", ...modes, task, request: text, startedAt: at, fromAgent, shared };
 }
 
 /** A guide the agent has finished explaining, its pointers still on screen while the person goes through them. */
-const guideFinished = (state: OverlayState): boolean => state.phase === "guiding" && state.message !== "";
+export const guideFinished = (state: OverlayState): boolean => state.phase === "guiding" && state.message !== "";
 
 /**
  * Whether a new instruction can be typed now: the agent still works on the task and the bar is not letting clicks
@@ -603,9 +660,16 @@ function nextGuide(state: OverlayState): OverlayState {
   const guideIndex = state.guideIndex + 1;
   const guide = state.guides[guideIndex];
   if (guide !== undefined) return { ...state, guideIndex, guide };
-  if (!guideComplete(state)) return state;
-  return { ...state, phase: "done", fresh: true, guide: null, guides: [], guideIndex: 0, message: state.message || "Guide finished" };
+  return guideComplete(state) ? endGuide(state) : state;
 }
+
+const GUIDE_FINISHED = "Guide finished";
+
+const endGuide = (state: OverlayState): OverlayState =>
+  ({ ...state, phase: "done", fresh: true, guide: null, guides: [], guideIndex: 0, guideLeft: null, message: state.message || GUIDE_FINISHED });
+
+const reduceGuide = (state: OverlayState, action: GuideAction): OverlayState =>
+  action.type === "ui/guideNext" ? nextGuide(state) : { ...endGuide(state), guideLeft: action.early ? state : null };
 
 function addGuide(state: OverlayState, mark: GuideMark): OverlayState {
   const guides = [...state.guides, mark];
@@ -613,8 +677,8 @@ function addGuide(state: OverlayState, mark: GuideMark): OverlayState {
 }
 
 function finish(state: OverlayState, summary: string): OverlayState {
-  if (state.phase === "guiding") return { ...state, message: summary };
-  return { ...state, phase: "done", fresh: true, message: summary, detail: "", guide: null, confirm: null };
+  if (state.phase === "guiding") return { ...state, message: summary || GUIDE_FINISHED, guideLeft: null };
+  return { ...state, phase: "done", fresh: true, message: summary, detail: "", guide: null, guideLeft: null, confirm: null };
 }
 
 function reuse(state: OverlayState, text: string): OverlayState {
@@ -627,7 +691,7 @@ function reuse(state: OverlayState, text: string): OverlayState {
 function open(state: OverlayState): OverlayState {
   // While the bar lets clicks through, nothing the person could not click may open over the area.
   if (state.hands !== null) return state;
-  const opened = { view: "panel", focused: true, invited: true } as const;
+  const opened = { view: "panel", focused: true, invited: true, midSentence: false } as const;
   const mic = { micOn: state.micOn || state.micTaken, micTaken: false };
   if (state.phase === "idle") {
     const { liveVoice } = state;
@@ -659,8 +723,8 @@ const settingsUnread = (state: OverlayState, detail: string): OverlayState => {
   return { ...toIdle(state), phase: "failed", message: SETTINGS_UNREAD, detail, view: "panel", focused, invited, turns };
 };
 
-const openingVoice = (state: OverlayState, opening: VoiceProvider | null): OverlayState =>
-  ({ ...state, liveVoice: opening ? { ...LIVE_VOICE_OFF, opening } : LIVE_VOICE_OFF, voiceNext: null });
+const openingVoice = (state: OverlayState, opening: VoiceProvider | null, note = ""): OverlayState =>
+  ({ ...state, liveVoice: opening ? { ...LIVE_VOICE_OFF, opening, note } : LIVE_VOICE_OFF, voiceNext: null });
 
 /** The Settings switch for the microphone. Turned on, it never begins to listen by itself: the person opens or clicks. */
 const setMic = (state: OverlayState, micOn: boolean): OverlayState =>
@@ -691,6 +755,7 @@ function reduceKeptChoice(state: OverlayState, action: KeptChoice | AskAction): 
 
 type Work = Extract<UiAction, { type: "ui/submit" | "ui/followTurns" | "ui/pickUp" | "ui/steer" }>;
 const isWork = (action: Work | KeptChoice | AskAction): action is Work => ["ui/submit", "ui/followTurns", "ui/pickUp", "ui/steer"].includes(action.type);
+const isGuideAction = (action: UiAction): action is GuideAction => ["ui/guideNext", "ui/endGuide"].includes(action.type);
 
 /** What gives the bar a task, or the task new words. */
 function reduceWork(state: OverlayState, action: Work): OverlayState {
@@ -717,7 +782,18 @@ function tooEarlyYes(state: OverlayState): OverlayState {
   return { ...state, view: "panel", voiceAlert: unseenYes(confirm), confirm: { ...confirm, returnTo, unseenYes: confirm.unseenYes + 1 } };
 }
 
-function reduceUi(state: OverlayState, action: UiAction): OverlayState {
+const isMicAction = (action: UiAction): action is MicAction => action.type === "ui/toggleMic" || action.type === "ui/micBack";
+
+function reduceMic(state: OverlayState, action: MicAction): OverlayState {
+  if (action.type === "ui/micBack") return { ...state, micOn: true, micTaken: false, midSentence: true };
+  // Turned on where a request is taken, the click is also the wish to talk.
+  return { ...state, micOn: !state.micOn, micTaken: false, midSentence: false, invited: takesRequest(state.phase) && state.view === "panel" };
+}
+
+const reduceAction = (state: OverlayState, action: UiAction): OverlayState =>
+  isMicAction(action) ? reduceMic(state, action) : isGuideAction(action) ? reduceGuide(state, action) : reduceUi(state, action);
+
+function reduceUi(state: OverlayState, action: Exclude<UiAction, MicAction | GuideAction>): OverlayState {
   switch (action.type) {
     case "ui/open":
       return open(state);
@@ -740,15 +816,14 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
       return toIdle(state);
     case "ui/settle":
       return settled(state);
-    case "ui/toggleMic":
-      // Turned on where a request is taken, the click is also the wish to talk.
-      return { ...state, micOn: !state.micOn, micTaken: false, invited: takesRequest(state.phase) && state.view === "panel" };
     case "ui/openingVoice":
-      return openingVoice(state, action.provider);
+      return openingVoice(state, action.provider, action.note);
     case "ui/voiceNotConnected":
       return { ...state, liveVoice: { ...LIVE_VOICE_OFF, note: VOICE_NOT_CONNECTED } };
     case "ui/setMode":
-      return isRunning(state.phase) ? state : { ...state, mode: action.mode };
+      return picksMode(state, action.mode);
+    case "ui/agentSetsMode":
+      return agentSetsMode(state, action.mode);
     case "ui/toggleDrawer":
       return { ...state, drawer: state.drawer === action.drawer ? null : action.drawer };
     case "ui/reuse":
@@ -761,8 +836,6 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
       return pictureDrawn(state, action.id, action.type === "ui/pictureShown" ? "shown" : "missing");
     case "ui/partSeen":
       return partSeen(state, action.id, action.part);
-    case "ui/guideNext":
-      return nextGuide(state);
     case "ui/voiceAlertExpired":
       return state.voiceAlert === action.text && action.text !== "" ? { ...state, voiceAlert: "" } : state;
     case "ui/tick":
@@ -901,7 +974,7 @@ function reduceTaskEvent(
     case "done":
       return unsent(finish(state, event.summary));
     case "failed":
-      return unsent({ ...state, phase: "failed", fresh: true, message: event.reason, detail: event.detail, guide: null, confirm: null });
+      return unsent({ ...state, phase: "failed", fresh: true, message: event.reason, detail: event.detail, guide: null, guideLeft: null, confirm: null });
     case "stopped":
       return endedUnfinished(state, event);
   }
@@ -960,7 +1033,7 @@ function reduceActivity(state: OverlayState, { state: now, text, resumes }: Extr
 
 /** The whole behaviour of the overlay: what it shows after each thing that happens. */
 export function reduce(state: OverlayState, input: OverlayInput): OverlayState {
-  if (isUiAction(input)) return settle(reduceUi(state, input));
+  if (isUiAction(input)) return settle(reduceAction(state, input));
   if (input.type === "live_voice") return reduceLiveVoice(state, input);
   if (input.type === "voice_queue") {
     const voiceNext = input.count > 0 && input.text !== "" ? { text: input.text, count: input.count } : null;

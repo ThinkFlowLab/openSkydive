@@ -520,8 +520,9 @@ class SessionVoice(GeminiLive):
         if not sentence.continuation and self.link is not None:
             self.link.owed.append(_Owed(sentence=sentence))
 
-    async def _skip_replaced(self, message: Mapping[str, Any], content: Mapping[str, Any]) -> None:
+    async def _skip_replaced(self, turn: Sentence | None, content: Mapping[str, Any]) -> Sentence | None:
         """The line that the brain shares skips it (``_Link._skip_replaced``)."""
+        return turn
 
     async def unanswered(self, turn: Sentence) -> None:
         """The person's next words replaced this sentence before its reply began: it ends with none."""
@@ -535,7 +536,7 @@ class SessionVoice(GeminiLive):
         else:
             await super()._give_up_on_words(turn)
 
-    async def _end(self, turn: Sentence) -> None:
+    async def _end(self, turn: Sentence, reason: str = "") -> None:
         if turn.words_here and not turn.heard and turn is self.pending[0]:
             turn.heard = True
             turn.words = [turn.words_here]
@@ -545,7 +546,7 @@ class SessionVoice(GeminiLive):
             return
         if turn.unheard and self.link is not None:
             self.link.forget(turn)
-        await super()._end(turn)
+        await super()._end(turn, reason)
         self._session.moved()
 
     async def _ask_again(self, turn: Sentence) -> bool:
@@ -615,6 +616,10 @@ class SessionVoice(GeminiLive):
     async def say(self, text: str) -> None:
         self._to_ask = text
         self._expect_continuation().aloud = True
+
+    def _leave_unsaid(self, read_out: bool) -> None:
+        """Nothing is left over here: the question is asked for only once a sentence waits for it, and every reply has its
+        place in the line (``_Link.owed``)."""
 
     def _expect_continuation(self) -> Sentence:
         turn = super()._expect_continuation()

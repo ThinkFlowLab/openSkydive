@@ -1147,8 +1147,8 @@ async def test_a_sentence_cannot_last_for_ever():
     app.live._detector = SpeechDetector()  # a steady tone is speech to it; the floor detector takes it for noise
     await app.voice_on()
     loud = (b"\x00\x40" * 320)
-    for _ in range(3):
-        await app.live.listen(loud)
+    for block in [silence(20)] * 25 + [loud] * 3:
+        await app.live.listen(block)
     assert app.live._turn is not None and not app.live._turn.spoken
     clock[0] = lv.MAX_SPEECH_S + 1
     await app.live.listen(loud)
@@ -1280,8 +1280,7 @@ async def test_a_late_transcript_stays_with_its_own_sentence():
     await app.backend.says(LiveEvent("heard", text="calculator please"), LiveEvent("turn_done"))
     await app.backend.says(LiveEvent("heard", text="open the notes app"), call("start_task", text="open the notes app"),
                            LiveEvent("turn_done"))
-    assert [(e.fields["heard"], e.fields["done"]) for e in app.of("voice_intent")] == [
-        ("open the calculator please", False), ("open the notes app", True)]  # nothing came of the first: it is told
+    assert [e.fields["heard"] for e in app.of("voice_intent")] == ["open the notes app"]
 
 
 # --- the app's bridge needs both local models ----------------------------------------------------------------
@@ -1818,6 +1817,97 @@ async def test_a_new_request_said_while_a_task_runs_waits_and_runs_after_done():
     await app.session.close()
 
 
+async def _behind_a_guide(*later):
+    """A guide ended, and the app gave its queued request back: the user still goes through the pointers."""
+    agent = _Answers()
+    app = await _queued(agent)
+    for said in later:
+        await app.speak(said)
+        await app.backend.says(call("start_task", text=said), LiveEvent("turn_done"))
+    app.live._clock = _Clock()
+    agent.finish.set()
+    for _ in range(50):
+        if app.of("voice_request"):
+            break
+        await asyncio.sleep(0.01)
+    await app.send("voice_queue_wait", on=True)
+    return app
+
+
+def _requests(app):
+    return [e.fields["text"] for e in app.of("voice_request")]
+
+
+async def _app_runs(app, text):
+    """The app sends the request as the guide's follow-up, and the task ends by itself."""
+    ended = len(app.of("done"))
+    await app.send("follow_up", task="t1", text=text, mode="guide", previous_request="Export this report", previous_summary="Done")
+    for _ in range(100):
+        if len(app.of("done")) > ended:
+            break
+        await asyncio.sleep(0.01)
+    await asyncio.sleep(0.01)
+
+
+FIRST, SECOND = "然后帮我打开备忘录写下明天开会", "然后打开计算器算一下九加一"
+
+
+async def test_requests_wait_until_the_user_is_through_a_guide_and_start_one_by_one():
+    app = await _behind_a_guide()
+    assert app.of("voice_queue")[-1].fields == {"text": FIRST, "count": 1}
+    await app.speak(SECOND)
+    await app.backend.says(call("start_task", text="打开计算器"), LiveEvent("turn_done"))
+    app.live._clock.now += live_voice.START_WAIT_S + 1
+    await app.speak("嗯嗯好的")
+    await app.backend.says(LiveEvent("turn_done"))
+    assert _requests(app) == [FIRST] and app.of("voice_queue")[-1].fields == {"text": FIRST, "count": 2}
+    await app.send("voice_queue_wait", on=False)
+    assert _requests(app) == [FIRST, FIRST] and app.of("voice_queue")[-1].fields == {"text": SECOND, "count": 1}
+    await _app_runs(app, FIRST)
+    assert _requests(app) == [FIRST, FIRST, SECOND] and app.of("voice_queue")[-1].fields == {"text": "", "count": 0}
+    await app.session.close()
+
+
+async def test_a_request_given_back_stays_before_the_one_said_after_it():
+    app = await _behind_a_guide(SECOND)
+    assert app.live._queued == [FIRST, SECOND]
+    await app.send("voice_queue_wait", on=True)  # told twice: it goes on waiting
+    assert app.live._queued == [FIRST, SECOND] and _requests(app) == [FIRST]
+    await app.session.close()
+
+
+async def test_a_request_said_after_the_waiting_one_was_dropped_starts_at_once():
+    app = await _behind_a_guide()
+    await app.send("voice_queue_cancel")
+    await app.speak(SECOND)
+    await app.backend.says(call("start_task", text="打开计算器"), LiveEvent("turn_done"))
+    assert _requests(app) == [FIRST, SECOND]
+    await app.send("voice_queue_wait", on=False)
+    assert _requests(app) == [FIRST, SECOND]
+    await app.session.close()
+
+
+async def test_a_task_that_begins_over_the_guide_ends_the_wait():
+    app = await _behind_a_guide()
+    await _app_runs(app, SECOND)  # said now, or typed: not the one that waits
+    assert app.live._behind_guide is False
+    await app.session.close()
+
+
+@pytest.mark.parametrize("on", [True, False])
+async def test_a_wait_with_nothing_on_its_way_or_with_voice_off_changes_nothing(on):
+    app = App()
+    await app.send("voice_queue_wait", on=on)
+    assert not app.of("voice_queue") and not app.of("voice_request")
+    app = await _behind_a_guide()
+    await app.send("set_live_voice", on=False, why="switch")
+    before = len(app.events)
+    app.live._started_at = app.live._clock()
+    await app.send("voice_queue_wait", on=on)
+    assert len(app.events) == before and not app.live._queued
+    await app.session.close()
+
+
 async def test_a_change_said_while_a_task_runs_still_steers():
     agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
     app = App(agent)
@@ -2001,7 +2091,7 @@ async def test_a_send_stuck_on_a_slow_line_never_turns_voice_off():
     app = App(detector=SpeechDetector(end_ms=100), backend=Stalled)
     await app.voice_on()
     await app.start()
-    frames = [tone(20)] * 120 + [silence(20)] * 20  # 2.4 s of speech, then its end
+    frames = [silence(20)] * 25 + [tone(20)] * 120 + [silence(20)] * 20  # quiet, 2.4 s of speech, then its end
     for chunk in frames:
         await app.send("voice_pcm", pcm=base64.b64encode(chunk).decode())
         await asyncio.sleep(0)

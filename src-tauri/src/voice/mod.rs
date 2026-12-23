@@ -12,6 +12,9 @@ mod macos;
 #[cfg(any(windows, test))]
 mod windows;
 
+use std::collections::VecDeque;
+#[cfg(any(target_os = "macos", test))]
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -30,6 +33,8 @@ pub struct Heard {
 #[derive(Debug, Clone, PartialEq)]
 pub enum VoiceEvent {
     Text(Heard),
+    /// Sound at the microphone, or its end. The first one says that the microphone is open.
+    Sound(bool),
     /// Listening stopped on its own.
     Ended(Stopped),
 }
@@ -152,6 +157,56 @@ impl Utterance {
     }
 }
 
+/// Whether listening was stopped, or started again, since `turn` began.
+#[cfg(any(target_os = "macos", test))]
+fn stopped_since(turns: &AtomicU64, turn: u64) -> bool {
+    turns.load(Ordering::SeqCst) != turn
+}
+
+/// Whether there is sound above the room's own, by loudness alone, from 20 ms blocks: the quietest tenth of the last
+/// seconds is the room (`FloorDetector` in the bridge's speech_detect.py). It is heard before the recogniser has words.
+#[derive(Debug, Default)]
+pub struct Level {
+    recent: VecDeque<f32>,
+    loud: u32,
+    quiet: u32,
+    said: Option<bool>,
+}
+
+impl Level {
+    const ROOM_BLOCKS: usize = 150;
+    /// -50 dBFS: anything below is silence, however quiet the room.
+    const SILENCE: f32 = 0.00316;
+    /// 9 dB.
+    const ABOVE_ROOM: f32 = 2.82;
+    const BEGINS: u32 = 2;
+    /// 200 ms: the gaps inside a word end nothing.
+    const ENDS: u32 = 10;
+
+    /// What changed with this block: sound began, or ended (also said for the first block).
+    pub fn block(&mut self, samples: &[f32]) -> Option<bool> {
+        let rms = (samples.iter().map(|x| x * x).sum::<f32>() / samples.len() as f32).sqrt();
+        self.recent.push_front(rms);
+        self.recent.truncate(Self::ROOM_BLOCKS);
+        let mut ordered: Vec<f32> = self.recent.iter().copied().collect();
+        ordered.sort_by(f32::total_cmp);
+        let room = ordered[ordered.len() / 10].max(Self::SILENCE);
+        if rms > room * Self::ABOVE_ROOM {
+            (self.loud, self.quiet) = (self.loud + 1, 0);
+        } else {
+            (self.loud, self.quiet) = (0, self.quiet + 1);
+        }
+        let now = match self.said {
+            Some(true) => self.quiet < Self::ENDS,
+            _ => self.loud >= Self::BEGINS,
+        };
+        (self.said != Some(now)).then(|| {
+            self.said = Some(now);
+            now
+        })
+    }
+}
+
 /// The listener for this system, kept as app state.
 #[derive(Default)]
 pub struct Voice {
@@ -198,6 +253,9 @@ pub fn voice_start(app: AppHandle, locale: String) -> Result<(), String> {
         VoiceEvent::Text(heard) => {
             let _ = sender.emit("voice-text", heard);
         }
+        VoiceEvent::Sound(on) => {
+            let _ = sender.emit("voice-sound", on);
+        }
         VoiceEvent::Ended(stopped) => {
             let _ = sender.emit("voice-ended", stopped);
         }
@@ -216,6 +274,57 @@ mod tests {
 
     fn heard(text: &str, is_final: bool) -> Option<Heard> {
         Some(Heard { text: text.into(), is_final })
+    }
+
+    /// What `Level` said, as (block, sound), for stretches of (blocks, loudness).
+    fn levels(stretches: &[(usize, f32)]) -> Vec<(usize, bool)> {
+        let mut level = Level::default();
+        let blocks = stretches.iter().flat_map(|(n, loudness)| std::iter::repeat_n(*loudness, *n));
+        blocks.enumerate().filter_map(|(n, loudness)| level.block(&[loudness; 320]).map(|on| (n, on))).collect()
+    }
+
+    #[test]
+    fn a_later_stop_ends_the_turn() {
+        let turns = AtomicU64::new(3);
+        assert!(!stopped_since(&turns, 3));
+        turns.fetch_add(1, Ordering::SeqCst);
+        assert!(stopped_since(&turns, 3));
+    }
+
+    #[test]
+    fn sound_is_told_within_two_blocks_and_its_end_after_a_fifth_of_a_second() {
+        assert_eq!(levels(&[(50, 0.0), (20, 0.05), (60, 0.0)]), [(0, false), (51, true), (79, false)]);
+    }
+
+    #[test]
+    fn the_gaps_in_a_phrase_do_not_end_it_and_a_click_begins_nothing() {
+        assert_eq!(levels(&[(20, 0.0), (10, 0.05), (9, 0.0), (10, 0.05)]), [(0, false), (21, true)]);
+        assert_eq!(levels(&[(20, 0.0), (1, 0.5), (60, 0.0)]), [(0, false)]);
+    }
+
+    #[test]
+    fn a_fan_is_the_room_from_the_start_and_one_turned_on_becomes_it_within_three_seconds() {
+        assert_eq!(levels(&[(400, 0.02), (20, 0.1)]), [(0, false), (401, true)]);
+        let said = levels(&[(20, 0.0), (400, 0.02), (20, 0.1)]);
+        assert_eq!((said[1], said[3]), ((21, true), (421, true)));
+        assert!(!said[2].1 && said[2].0 < 170, "{said:?}");
+    }
+
+    #[test]
+    fn music_and_talk_rise_and_fall_so_they_stay_sound() {
+        let bars: Vec<(usize, f32)> = (0..60).flat_map(|_| [(8, 0.01), (12, 0.08)]).collect();
+        let said = levels(&bars);
+        assert!(said.last().unwrap().1);
+        assert!(said.len() <= 3, "{said:?}");
+    }
+
+    #[test]
+    fn sound_just_above_silence_is_not_told() {
+        let mut level = Level::default();
+        let at_the_line = [Level::SILENCE * Level::ABOVE_ROOM];
+        assert_eq!([&[0.0], &at_the_line, &at_the_line].map(|block| level.block(block)), [Some(false), None, None]);
+        assert_eq!(levels(&[(20, 0.0), (20, 0.0088), (20, 0.0)]), [(0, false)]);
+        assert_eq!(levels(&[(20, 0.0), (20, 0.009)]), [(0, false), (21, true)]);
     }
 
     #[test]

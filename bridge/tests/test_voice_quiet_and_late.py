@@ -20,7 +20,7 @@ async def microphone_sentence(app, words, amplitude=850, spike=False):
     speech = bytearray(tone(400, amplitude))
     if spike:
         speech[3200:3202] = b"\xff\x7f"
-    for data in (silence(400), speech, silence(850)):
+    for data in (silence(500), speech, silence(850)):
         for i in range(0, len(data), 640):
             await app.live.listen(data[i:i + 640])
     assert app.live._turn is not None and app.live._turn.spoken

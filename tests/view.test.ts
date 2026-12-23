@@ -44,6 +44,22 @@ describe("idle", () => {
   });
 });
 
+describe("the mode row during another agent's task", () => {
+  it("shows the mode that runs, and then the person's own again", () => {
+    const theirs = state([
+      { type: "ui/open" },
+      { type: "ui/setMode", mode: "dry" },
+      { type: "ui/submit", task: "t1", text: "Export the ledger", at: 0, fromAgent: true, agentsMode: "act" },
+      { type: "ui/open" },
+    ]);
+    const isPressed = (name: string): string | null => button(name).getAttribute("aria-pressed");
+    show(theirs);
+    expect([isPressed("Act"), isPressed("Dry run"), button("Act").disabled]).toEqual(["true", "false", true]);
+    show(reduce(theirs, { type: "done", task: "t1", summary: "ok", steps: 0 }));
+    expect([isPressed("Act"), isPressed("Dry run"), button("Act").disabled]).toEqual(["false", "true", false]);
+  });
+});
+
 describe("prompt", () => {
   beforeEach(() => show(state([{ type: "ui/open" }])));
 
@@ -3083,7 +3099,12 @@ describe("the speaker button", () => {
   });
 
   it("says what a click does, and that replies are muted", () => {
-    const on = state([{ type: "ui/open" }, voiceOn, { type: "voice_listening" }]);
+    const opened = state([{ type: "ui/open" }, voiceOn, { type: "voice_listening" }]);
+    show(opened);
+    expect(root.querySelector<HTMLInputElement>("[data-part=input]")!.placeholder).toBe("Wait for the microphone or type");
+    const on = reduce(opened, { type: "voice_activity", state: "listening", text: "", resumes: false });
+    show(reduce(on, { type: "voice_activity", state: "hearing", text: "", resumes: false }));
+    expect(root.querySelector<HTMLInputElement>("[data-part=input]")!.placeholder).toContain("Speak or type");
     show(on);
     expect(button().getAttribute("aria-label")).toBe("Mute spoken replies");
     expect(button().dataset["muted"]).toBe("false");

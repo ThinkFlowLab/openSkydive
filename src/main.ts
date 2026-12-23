@@ -1,5 +1,5 @@
 // Starts the view this window was opened for. Wiring only: each part is tested on its own.
-import { chosenIn, initialState, preferencesIn, type OverlayState } from "./core/overlayState";
+import { chosenIn, initialState, preferencesIn, type Chosen, type OverlayState } from "./core/overlayState";
 import { routeRemote, type RemoteRequest } from "./core/remoteRouter";
 import { routeShortcut } from "./core/shortcutRouter";
 import type { OverlayMode, VoiceProvider } from "./core/protocol";
@@ -18,12 +18,13 @@ import { createMascotView } from "./ui/mascotView";
 import { createWelcomeView, type Permissions, type StreamingApi } from "./welcome/welcomeView";
 import type { KeyStatus } from "./settings/api";
 import { attachBarDrag } from "./ui/barDrag";
-import { createBarSizer } from "./ui/barSizer";
+import { keepBarSized, type Room } from "./ui/barRoom";
+import { loadMicOff, saveMicOff } from "./ui/micOff";
 import { createShellSync } from "./ui/shellSync";
 import { keepPage } from "./ui/keepPage";
 import { PanelKeys, previewShortcuts, shellShortcuts, type ShortcutSource } from "./ui/panelKeys";
 import { createView } from "./ui/view";
-import { speechLocale, speechSourceFor, VoiceLink, WebSpeechSource } from "./ui/voice";
+import { speechLocale, speechSourceFor, VoiceLink, WebSpeechSource, type VoiceSink } from "./ui/voice";
 import type { VoiceSetupApi } from "./ui/voiceChecklist";
 import { loadVoiceSound, saveVoiceSound } from "./ui/voiceSound";
 
@@ -56,6 +57,22 @@ const modeKeeperOn = (tauri: boolean): typeof keepMode | undefined => (tauri ? k
 const unreadSettings = async (): Promise<string | null> => (await tauriShell.invoke("unread_settings")) as string | null;
 const unreadSettingsOn = (tauri: boolean): typeof unreadSettings | undefined => (tauri ? unreadSettings : undefined);
 
+const settingsNow = async (): Promise<Chosen> => chosenIn((await tauriShell.invoke("get_settings")) as Settings);
+const settingsNowOn = (tauri: boolean): typeof settingsNow | undefined => (tauri ? settingsNow : undefined);
+
+/** A page before this one may have left the app's own dictation listening, and nothing would show it. */
+const endOldDictation = async (tauri: boolean): Promise<void> => void (tauri && (await tauriShell.invoke("voice_stop")));
+
+/** What dictation hears goes to the bar. */
+const dictationInto = (bar: () => Controller, redraw: () => void): VoiceSink => ({
+  heard: (text) => bar().hear(text),
+  sound: () => bar().awaitQuiet(),
+  submit: (text) => bar().handle({ type: "submit", text }),
+  held: redraw,
+  ended: redraw,
+  resumed: redraw,
+});
+
 async function startBar(): Promise<void> {
   const tauri = inTauri();
   const settings = tauri ? await tauriShell.invoke("get_settings") as Settings : null;
@@ -73,6 +90,7 @@ async function startBar(): Promise<void> {
   // "My language" in Settings, read again when Settings change: listening starts in the language picked then.
   let language = settings?.language;
   const locale = (): string => speechLocale(language, navigator.language);
+  await endOldDictation(tauri);
   const speech = await speechSourceFor(platform, tauri ? tauriShell : null, locale);
   let voice: VoiceLink | null = null;
   const show = createView(
@@ -101,17 +119,13 @@ async function startBar(): Promise<void> {
   const redraw = (): void => {
     if (controller !== null) show(controller.current);
   };
-  voice = new VoiceLink(speech, {
-    heard: (text) => controller?.hear(text),
-    submit: (text) => controller?.handle({ type: "submit", text }),
-    held: redraw,
-    ended: redraw,
-  });
+  voice = new VoiceLink(speech, dictationInto(() => controller as Controller, redraw));
   const render = (state: OverlayState): void => {
     // First, so the panel says what dictation does now.
     voice.update(state);
     show(state);
     sync(state);
+    saveMicOff(sessionStorage, state);
   };
   controller = new Controller({
     transport,
@@ -120,12 +134,15 @@ async function startBar(): Promise<void> {
     newTaskId,
     openPane: (pane) => void tauriShell.invoke("open_settings", { pane }),
     declineRemote: (request) => void tauriShell.invoke("remote_declined", { request }),
+    answerMode: (request, refusal) => void tauriShell.invoke("remote_mode_answered", { request, refusal }),
     voiceOnOpen: () => voiceOnOpen(platform),
+    dictationHears: () => (voice as VoiceLink).hearing,
     keepVoice: voiceKeeperOn(platform),
-    preferences: { ...preferencesIn(settings), voiceSound: loadVoiceSound(localStorage) },
+    preferences: { ...preferencesIn(settings), voiceSound: loadVoiceSound(localStorage), ...loadMicOff(sessionStorage) },
     keepMode: modeKeeperOn(tauri),
     saveVoiceSound: (on) => saveVoiceSound(localStorage, on),
     unreadSettings: unreadSettingsOn(tauri),
+    settingsNow: settingsNowOn(tauri),
   });
   const active = controller;
   if (tauri) {
@@ -153,7 +170,7 @@ async function startBar(): Promise<void> {
     // Other agents' requests wait in the app until this listens (a bar never shown may not have run yet, on Linux).
     void Promise.all([
       listenJson<RemoteRequest>("remote", (request) => {
-        for (const intent of routeRemote(request, active.current)) active.handle(intent);
+        for (const intent of routeRemote(request, active.current, document.hasFocus())) active.handle(intent);
       }),
       listenJson<LiveTask>("live-task", (task) => active.pickUp(task)),
     ])
@@ -166,21 +183,13 @@ async function startBar(): Promise<void> {
       if (intent !== null) active.handle(intent);
     });
     attachBarDrag(root, tauriShell, movable, (run) => requestAnimationFrame(run));
-    // A long answer may use most of the screen before the panel scrolls.
-    const bodyMax = Math.max(320, Math.round(screen.availHeight - 300));
-    document.documentElement.style.setProperty("--body-max", `${bodyMax}px`);
-    document.documentElement.style.setProperty("--bar-height", `${screen.availHeight}px`);
-    // On a narrow screen the pill's words give way, never its Stop button.
-    document.documentElement.style.setProperty("--bar-max", `${screen.availWidth}px`);
-    // One path sizes the window: the root's own box, at most once a frame, only when it changed.
-    const measure = createBarSizer(
-      (width, height) => void tauriShell.invoke("place_bar", { width, height }),
-      (run) => requestAnimationFrame(run),
-    );
-    new ResizeObserver(() => {
-      const { width, height } = root.getBoundingClientRect();
-      measure(width, height);
-    }).observe(root);
+    keepBarSized(root, {
+      shell: tauriShell,
+      page: window,
+      schedule: (run) => requestAnimationFrame(run),
+      hearRoom: (told) => void listenJson<Room>("bar-room", told),
+      redraw,
+    });
   } else {
     window.addEventListener("keydown", (event) => {
       if (event.altKey && event.code === "Space") {

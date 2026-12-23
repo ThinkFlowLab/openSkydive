@@ -56,7 +56,7 @@ export async function notesPane(into: HTMLElement, api: NotesApi): Promise<void>
   });
 
   const label = (text: string, control: HTMLElement, hint: string): HTMLElement =>
-    el("label", { class: "field-row" }, [el("span", { class: "label" }, [text]), control, el("span", { class: "hint" }, [hint])]);
+    el("label", { class: "field-row", "data-draft": text }, [el("span", { class: "label" }, [text]), control, el("span", { class: "hint" }, [hint])]);
 
   into.append(
     el("p", { class: "hint" }, [ABOUT]),

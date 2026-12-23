@@ -25,6 +25,7 @@ from typing import Any, Awaitable, Callable, Protocol
 STOP, PAUSE, RESUME, STEER, START_TASK, ANSWER = "stop", "pause", "resume", "steer", "start_task", "answer"
 INTENTS = (STOP, PAUSE, RESUME, STEER, START_TASK, ANSWER)
 TAKES_TEXT = (STEER, START_TASK)
+REPLACED = "replaced"  # the ``reason`` of a ``turn_done``: a newer sentence came first, and no reply was made or billed
 ONE_HEARING = "one_hearing"  # the ``reason`` of ``heard`` words that only this computer's recognizer heard
 
 # The one tool the ear is given (RFC v2, 2026-12-21; schema and examples: protocol/voice_intent_tool.json): what kind
@@ -152,6 +153,8 @@ class LiveBackend(Protocol):
       (``LiveVoice.say``). Without it, results and questions are only shown.
     * ``plays_direct_replies = True``: its reply to a sentence is played, so a question is answered already and is not
       asked for again (``LiveVoice._can_answer``).
+    * ``waits_for_more``: with ``respond``, set by LiveVoice as it takes a ``turn_done``: whether that sentence still waits
+      for the second reply. A backend asks for one, and later ends it with a ``turn_done``, only then.
     * ``told_here(words)``: what this machine's recognizer heard of the sentence, just before ``speech_end``.
     * ``forgets_pictures = True``: it keeps no picture after its sentence, so an unchanged screen is sent again.
     * ``reply_wait_s``: how long a sentence waits for its reply, in place of ``live_voice.REPLY_TIMEOUT_S``.

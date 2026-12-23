@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
 use tauri::menu::{Menu, MenuBuilder};
@@ -17,8 +17,9 @@ use tauri::{
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 use crate::agent::{bridge_dir, Agent};
-use crate::backend::Invocation;
+use crate::backend::{Invocation, PRIVATE_APP};
 use crate::bar_spot::SpotFile;
+use crate::callers::{self, Callers};
 use crate::esc_esc::EscEsc;
 use crate::live_task::LiveTask;
 use crate::focus::{system_focus, SystemFocus};
@@ -28,8 +29,8 @@ use crate::history::{History, HistoryEntry};
 use crate::key_hold::{self, KeyLine};
 use crate::keys::{self, key_variable, KeyVault, SystemVault};
 use crate::layout::{
-    bar_origin, clamp_size, dragged, mascot_origin, mascot_shows, nearest_area, needs_move, popover_origin,
-    spot_of, spot_origin, Area, MascotAway, Placement, Spot,
+    bar_origin, bar_room, clamp_size, dragged, mascot_origin, mascot_shows, nearest_area, needs_move, popover_origin,
+    spot_of, spot_origin, Area, MascotAway, Placement, Spot, ToldRoom,
 };
 use crate::login_env;
 use crate::login_item;
@@ -39,7 +40,7 @@ use crate::providers::{required_variable, ADDRESS_VARIABLE, PROVIDERS};
 use crate::remote::{self, BarInbox, RemoteAction, RemoteHub, Reply};
 use crate::ring::{self, Marks, Ring};
 use crate::running_apps;
-use crate::settings::{Appearance, FileStore, OverlayMode, Settings, SettingsStore, VoicePictures, VoiceSource};
+use crate::settings::{Appearance, FileStore, InForce, OverlayMode, Settings, SettingsStore, VoicePictures, VoiceSource};
 use crate::shortcuts::{self, Platform};
 use crate::update::{self, CheckError, Curl, LastCheck, Os, Update, Version, Wake};
 use crate::voice_setup;
@@ -67,6 +68,8 @@ struct Core {
     hands: Mutex<Hands>,
     store: FileStore,
     live: Mutex<LiveTask>,
+    /// `catch_up` brings an edit of the file by hand into force.
+    in_force: InForce,
     history: History,
     notes: NotesFile,
     focus: Mutex<SystemFocus>,
@@ -76,8 +79,13 @@ struct Core {
     /// Present while other agents may connect (Settings → Privacy and safety).
     remote: Mutex<Option<RemoteHub>>,
     /// The client whose run_task or begin is waiting for the overlay to start it.
-    /// Another agent's request to start a task, while the overlay has yet to take it up.
-    pending_remote: remote::Waiting<Reply>,
+    /// Another agent's request to start a task, while the overlay has yet to take it up, and how long that agent waits
+    /// for the task.
+    pending_remote: remote::Waiting<(Reply, Duration)>,
+    /// Another agent's request to set the mode, while the overlay has yet to answer it.
+    pending_mode: remote::Waiting<Reply>,
+    /// The agent the running task is tied to.
+    callers: Mutex<Callers>,
     /// Other agents' requests for the bar's page, held until the page listens for them.
     bar_inbox: Mutex<BarInbox>,
     /// Step id to the client that sent the step, until the bridge answers it.
@@ -85,6 +93,7 @@ struct Core {
     mcp_file: PathBuf,
     /// Where the bar was last put, so an unchanged size never touches the window.
     placed: Mutex<Option<Placement>>,
+    told_room: Mutex<ToldRoom>,
     /// Where the person dragged the bar; none puts it in its default place.
     spot: Mutex<Option<Spot>>,
     /// The spot when the current drag began, while one is under way.
@@ -151,7 +160,7 @@ fn invocation_for(settings: &Settings, dir: &std::path::Path, env_fake: bool, wi
         invocation.args.push("--confirm-all".into());
     }
     if let Some(app) = settings.shared_app() {
-        invocation.args.extend(["--private-app".into(), app.into()]);
+        invocation.args.extend([PRIVATE_APP.into(), app.into()]);
     }
     let pause = if settings.pause_on_input { "1" } else { "0" };
     invocation.env.push(("OPENSKYDIVE_PAUSE_ON_INPUT".into(), pause.into()));
@@ -166,7 +175,7 @@ fn invocation_for(settings: &Settings, dir: &std::path::Path, env_fake: bool, wi
 }
 
 fn bridge_invocation(app: &AppHandle) -> Invocation {
-    let settings = app.state::<Core>().store.load();
+    let settings = app.state::<Core>().in_force.get();
     let dir = bridge_dir(app.path().resource_dir().ok());
     let mut invocation = invocation_for(&settings, &dir, demo_from_env(), cfg!(windows));
     let task_key = key_variable(&settings.model.provider);
@@ -192,7 +201,7 @@ fn start_bridge(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
         let core = app.state::<Core>();
-        let settings = core.store.load();
+        let settings = core.in_force.get();
         core.agent.start(|invocation| has_what_it_needs(&settings, invocation));
     });
 }
@@ -264,7 +273,7 @@ fn send_command(app: AppHandle, core: tauri::State<'_, Core>, line: String) {
     // started by the overlay while that agent's request waits, and gets no agreement. It is that agent's task only
     // when the overlay's start names the waiting request's id, and the person's when it names none. A start that
     // names a request no longer waited for is neither: it is not made, and the overlay hears so.
-    let Some(line) = line_from_page(line, core.store.load().private_mode, &core.history) else { return };
+    let Some(line) = line_from_page(line, core.in_force.is_private(&core.store.load()), &core.history) else { return };
     if line.contains("set_live_voice") {
         if let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) {
             if value["type"] == "set_live_voice" {
@@ -286,7 +295,7 @@ fn send_command(app: AppHandle, core: tauri::State<'_, Core>, line: String) {
             return;
         }
     };
-    let taken = hands::from_webview(line, move || reply, &core.live, clock_ms(), &hands_on_main(&app));
+    let taken = callers::from_webview(line, move || reply, &core.callers, &core.live, clock_ms(), &hands_on_main(&app));
     let Some(command) = taken else {
         eprintln!("openSkydive: dropped a hands_ready, or a stop already sent, from the overlay's page");
         return;
@@ -301,16 +310,47 @@ fn send_command(app: AppHandle, core: tauri::State<'_, Core>, line: String) {
     let language = crate::language::for_request(command.remote.is_some(), core.store.load().language);
     let line = crate::language::with_language(with_app_notes(&core, command.line), language);
     let _ = core.commands.lock().unwrap().send(line);
-    if let Some((task, reply)) = command.remote {
+    if let Some((task, (reply, stays))) = command.remote {
         reply.send(&serde_json::json!({ "type": "accepted", "task": task }).to_string());
+        core.callers.lock().unwrap().began(&task, reply.caller, stays, Instant::now());
+        end_left_task(&core); // the agent may be gone by now
+    }
+}
+
+/// Hands on what other agents ask for, but for their leaving, which ends the task of the one that left.
+fn with_callers<F>(app: &AppHandle, next: F) -> impl Fn(RemoteAction, Reply) + Send + Sync
+where
+    F: Fn(RemoteAction, Reply) + Send + Sync,
+{
+    let app = app.clone();
+    move |action, reply| {
+        if let Some(action) = callers::note_leaving(action, &reply, || end_left_task(&app.state::<Core>())) {
+            next(action, reply);
+        }
+    }
+}
+
+fn end_left_task(core: &Core) {
+    let mut callers = core.callers.lock().unwrap();
+    let stop = callers.ending(&mut core.live.lock().unwrap(), Instant::now(), clock_ms());
+    if let Some(stop) = stop {
+        let _ = core.commands.lock().unwrap().send(stop);
     }
 }
 
 /// The overlay did not take up another agent's task (it was still showing one): that agent hears so now.
 #[tauri::command]
 fn remote_declined(core: tauri::State<'_, Core>, request: String) {
-    if let Some(reply) = core.pending_remote.take(&request, Instant::now()) {
+    if let Some((reply, _)) = core.pending_remote.take(&request, Instant::now()) {
         reply.send(&remote::rejected(remote::NOT_TAKEN));
+    }
+}
+
+/// The overlay took the mode another agent asked for, or says why it keeps its own: that agent hears so now.
+#[tauri::command]
+fn remote_mode_answered(core: tauri::State<'_, Core>, request: String, refusal: Option<String>) {
+    if let Some(reply) = core.pending_mode.take(&request, Instant::now()) {
+        reply.send(&remote::mode_answer(refusal.as_deref()));
     }
 }
 
@@ -351,17 +391,42 @@ fn with_app_notes(core: &Core, line: String) -> String {
     }
 }
 
-#[tauri::command]
-fn place_bar(app: AppHandle, width: f64, height: f64) {
-    let Some(bar) = window(&app, BAR) else { return };
+/// Where the person dragged the bar. The popover hangs from the tray icon, so a spot dragged in another style does not
+/// apply to it.
+fn bar_spot(core: &Core) -> Option<Spot> {
+    match core.store.load().appearance {
+        Appearance::Popover => None,
+        _ => *core.spot.lock().unwrap(),
+    }
+}
+
+/// The work area the bar goes to.
+fn bar_area(bar: &WebviewWindow, spot: Option<Spot>) -> Option<Area> {
+    spot.and_then(|spot| nearest_area((spot.centre_x, spot.top), &work_areas(bar)))
+        .or_else(|| work_area(bar).map(|(area, _)| area))
+}
+
+/// Tells the bar's page how much room its screen has, when that changed: the window is cut to it.
+fn tell_room(app: &AppHandle) {
+    let Some(bar) = window(app, BAR) else { return };
     let core = app.state::<Core>();
-    let appearance = core.store.load().appearance;
-    // The popover hangs from the tray icon, so a spot dragged in another style does not apply to it.
-    let spot = (*core.spot.lock().unwrap()).filter(|_| appearance != Appearance::Popover);
-    let area = spot.and_then(|spot| nearest_area((spot.centre_x, spot.top), &work_areas(&bar)));
-    let Some(area) = area.or_else(|| work_area(&bar).map(|(area, _)| area)) else {
+    let Some(room) = bar_area(&bar, bar_spot(&core)).map(bar_room) else {
         return;
     };
+    let news = core.told_room.lock().unwrap().news(room);
+    if let Some(room) = news {
+        let _ = app.emit_to(BAR, "bar-room", room);
+    }
+}
+
+/// Sizes and places the bar; returns the most room it has there.
+#[tauri::command]
+fn place_bar(app: AppHandle, width: f64, height: f64) -> Option<(f64, f64)> {
+    let bar = window(&app, BAR)?;
+    let core = app.state::<Core>();
+    let appearance = core.store.load().appearance;
+    let spot = bar_spot(&core);
+    let area = bar_area(&bar, spot)?;
     let (w, h) = clamp_size(area, width.ceil(), height.ceil());
     let (x, y) = match (appearance, spot) {
         (Appearance::Popover, _) => match tray_icon_area(&app) {
@@ -372,6 +437,9 @@ fn place_bar(app: AppHandle, width: f64, height: f64) {
         (_, None) => bar_origin(area, w),
     };
     move_bar(&bar, &core, (x, y, w, h));
+    let room = bar_room(area);
+    core.told_room.lock().unwrap().news(room); // the page reads it from this answer
+    Some(room)
 }
 
 fn move_bar(bar: &WebviewWindow, core: &Core, next: Placement) {
@@ -454,6 +522,7 @@ fn saved_spot(file: &SpotFile) -> Option<Spot> {
 
 #[tauri::command]
 fn show_bar(app: AppHandle) {
+    tell_room(&app); // the screens may have changed while it was hidden
     if let Some(bar) = window(&app, BAR) {
         let _ = bar.show();
     }
@@ -471,9 +540,9 @@ fn bar_listening(app: AppHandle, core: tauri::State<'_, Core>) {
     turn_down(&core, old);
     for held in fresh {
         if let Some(id) = &held.start {
-            let settings = core.store.load();
+            let settings = core.in_force.get();
             if let Some(line) = remote::rejection(core.agent.is_busy(), settings.shared_app()) {
-                if let Some(reply) = core.pending_remote.take(id, now) {
+                if let Some((reply, _)) = core.pending_remote.take(id, now) {
                     reply.send(&line);
                 }
                 continue;
@@ -483,8 +552,12 @@ fn bar_listening(app: AppHandle, core: tauri::State<'_, Core>) {
     }
 }
 
+/// What the page before this one would have sent as it went away.
+const VOICE_OFF_WITH_PAGE: &str = r#"{"dir":"command","type":"set_live_voice","on":false,"why":"closing"}"#;
+
 /// A page loaded in the middle of a task gets that task, before any event that follows, and Esc is held as that needs:
-/// the page before it may have left it held for a task that is over.
+/// the page before it may have left it held for a task that is over. With no task the bar is closed, and Cloud voice goes
+/// off: it never listens unseen.
 fn show_live_task(app: &AppHandle, core: &Core) {
     core.escape_on.store(core.live.lock().unwrap().runs(), Ordering::SeqCst);
     sync_escape(app);
@@ -496,6 +569,9 @@ fn show_live_task(app: &AppHandle, core: &Core) {
         let live = core.live.lock().unwrap();
         if let Some(task) = live.picked_up(clock_ms()) {
             let _ = handle.emit_to(BAR, "live-task", task);
+        } else if live.listens_unseen() {
+            core.agent.duplex.stop();
+            let _ = core.commands.lock().unwrap().send(VOICE_OFF_WITH_PAGE.to_string());
         }
     });
 }
@@ -503,7 +579,7 @@ fn show_live_task(app: &AppHandle, core: &Core) {
 /// Turns down the starts with these ids that still wait: the overlay will not see them.
 fn turn_down(core: &Core, starts: Vec<String>) {
     for id in starts {
-        if let Some(reply) = core.pending_remote.take(&id, Instant::now()) {
+        if let Some((reply, _)) = core.pending_remote.take(&id, Instant::now()) {
             reply.send(&remote::rejected(remote::NOT_TAKEN));
         }
     }
@@ -535,6 +611,7 @@ fn hide_bar(app: AppHandle) {
 
 #[tauri::command]
 fn take_focus(app: AppHandle, core: tauri::State<'_, Core>) {
+    catch_up(&app, &core);
     core.focus.lock().unwrap().remember();
     if let Some(bar) = window(&app, BAR) {
         let _ = bar.show();
@@ -782,13 +859,41 @@ fn end_mascot_drag(core: tauri::State<'_, Core>) {
 }
 
 #[tauri::command]
-fn get_settings(core: tauri::State<'_, Core>) -> Settings {
-    core.store.load()
+fn get_settings(app: AppHandle, core: tauri::State<'_, Core>) -> Settings {
+    catch_up(&app, &core)
+}
+
+/// Puts an edit of the settings file by hand into effect, for the bar, the windows and the agent at once. Asked as the
+/// bar or a window opens.
+fn catch_up(app: &AppHandle, core: &Core) -> Settings {
+    let settings = core.store.load();
+    if core.in_force.is_behind(&settings) {
+        put_into_effect(app, core, &settings);
+    }
+    settings
+}
+
+/// `remote::judged` on the main thread, which the thread of another agent's request waits for: the bar hears of an edit
+/// by hand before that request.
+fn judge_on_main(app: &AppHandle) -> Option<String> {
+    let (answer, judged) = mpsc::channel();
+    let handle = app.clone();
+    let queued = app.run_on_main_thread(move || {
+        let core = handle.state::<Core>();
+        let shared = || catch_up(&handle, &core).shared_app().map(String::from);
+        let _ = answer.send(remote::judged(core.agent.is_busy(), shared));
+    });
+    if let Err(error) = queued {
+        eprintln!("openSkydive: could not judge another agent's task: {error}");
+    }
+    // Without an answer the app is ending.
+    judged.recv().unwrap_or_else(|_| Some(remote::rejected("busy")))
 }
 
 /// What the bar has yet to say about a settings file that could not be read; asked when the bar can show it.
 #[tauri::command]
-fn unread_settings(core: tauri::State<'_, Core>) -> Option<String> {
+fn unread_settings(app: AppHandle, core: tauri::State<'_, Core>) -> Option<String> {
+    catch_up(&app, &core);
     core.store.untold_problem().inspect(|problem| eprintln!("openSkydive: {problem}"))
 }
 
@@ -808,26 +913,29 @@ fn keep_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Setting
     let settings = settings.with_voice_consent_since(&before);
     crate::brain::check(&before, &settings, cfg!(target_os = "linux"), &key_lookup(&login_env::lookup, &SystemVault))?;
     core.store.save(&settings).map_err(|e| e.to_string())?;
-    if before.private_mode != settings.private_mode {
-        core.agent.duplex.stop();
-        // A running task keeps its bridge until it ends: that bridge is told now, and turns cloud voice off.
-        let line = serde_json::json!({ "dir": "command", "type": "private_mode", "on": settings.private_mode });
-        core.agent.tell_if_running(&line.to_string());
-    }
-    if before.restarts_bridge(&settings) {
-        core.agent.restart();
-        start_bridge(&app);
-    }
-    apply_look(&app, &before, &settings);
-    if before.mcp_enabled != settings.mcp_enabled {
-        set_remote(&app, settings.mcp_enabled);
-    }
-    nudge_update_check(&core, &before, &settings);
-    if before.shortcuts != settings.shortcuts {
-        bind_shortcuts(&app, &settings);
-    }
-    let _ = app.emit("settings-changed", &settings);
+    put_into_effect(&app, &core, &settings);
     Ok(())
+}
+
+/// Brings everything from the settings in force to these, and tells every window.
+fn put_into_effect(app: &AppHandle, core: &Core, settings: &Settings) {
+    let (before, ended) = core.agent.adopt(&core.in_force, settings);
+    if ended {
+        // Its steps get no answer any more: whoever sent them heard that the task failed.
+        core.pending_steps.lock().unwrap().clear();
+    }
+    if before.restarts_bridge(settings) {
+        start_bridge(app);
+    }
+    apply_look(app, &before, settings);
+    if before.mcp_enabled != settings.mcp_enabled {
+        set_remote(app, settings.mcp_enabled);
+    }
+    nudge_update_check(core, &before, settings);
+    if before.shortcuts != settings.shortcuts {
+        bind_shortcuts(app, settings);
+    }
+    let _ = app.emit("settings-changed", settings);
 }
 
 #[tauri::command]
@@ -885,7 +993,7 @@ struct NewEntry {
 #[tauri::command]
 fn record_history(core: tauri::State<'_, Core>, entry: NewEntry) {
     let settings = core.store.load();
-    if !settings.keep_history || settings.private_mode {
+    if core.in_force.hides_history(&settings) {
         return;
     }
     let ended = HistoryEntry {
@@ -1322,6 +1430,13 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
     let bar = bar.resizable(true);
     let bar = bar.build()?;
     round_corners(&bar);
+    let told = app.clone();
+    bar.on_window_event(move |event| {
+        use tauri::WindowEvent::{Moved, ScaleFactorChanged};
+        if matches!(event, Moved(_) | ScaleFactorChanged { .. }) {
+            tell_room(&told);
+        }
+    });
     let ink = WebviewWindowBuilder::new(app, INK, WebviewUrl::App("index.html?view=ink".into()))
         .title("openSkydive ink")
         .transparent(true)
@@ -1781,6 +1896,27 @@ fn nudge_update_check(core: &Core, before: &Settings, after: &Settings) {
     }
 }
 
+/// Sends another agent's request to the bar's page, or holds it until the page listens. `id`: the one its reply waits under.
+fn ask_page(app: &AppHandle, action: &RemoteAction, id: Option<String>) {
+    let Some(mut request) = action.overlay_request() else { return };
+    // The overlay names this id when it starts the task or answers about the mode, or tells the core it could not.
+    if let Some(id) = &id {
+        request["request"] = id.clone().into();
+    }
+    let core = app.state::<Core>();
+    // Sent while the lock is held, so a request never overtakes the ones handed over when the page listens.
+    let mut inbox = core.bar_inbox.lock().unwrap();
+    let (now_sent, dropped) = inbox.take(request, id.filter(|_| action.starts_task()), Instant::now());
+    turn_down(&core, dropped);
+    match now_sent {
+        Some(request) => {
+            let _ = app.emit_to(BAR, "remote", request);
+        }
+        None if action.starts_task() => show_bar_for_held_task(app),
+        None => {}
+    }
+}
+
 /// Opens or closes the door for other agents. The token changes every time it opens.
 fn set_remote(app: &AppHandle, on: bool) {
     let core = app.state::<Core>();
@@ -1788,6 +1924,7 @@ fn set_remote(app: &AppHandle, on: bool) {
     *remote = None;
     // A request from before belongs to a door that is closed now; its client is gone with it.
     core.pending_remote.clear();
+    core.pending_mode.clear();
     core.bar_inbox.lock().unwrap().clear();
     let _ = std::fs::remove_file(&core.mcp_file);
     if !on {
@@ -1795,7 +1932,7 @@ fn set_remote(app: &AppHandle, on: bool) {
     }
     let token = remote::new_token();
     let handle = app.clone();
-    let hub = RemoteHub::start(token.clone(), move |action, reply| {
+    let hub = RemoteHub::start(token.clone(), with_callers(app, move |action, reply| {
         let core = handle.state::<Core>();
         if core.remote.lock().unwrap().is_none() {
             return;
@@ -1809,37 +1946,25 @@ fn set_remote(app: &AppHandle, on: bool) {
         }
         let mut request_id = None;
         if action.starts_task() {
-            let settings = core.store.load();
-            if let Some(line) = remote::rejection(core.agent.is_busy(), settings.shared_app()) {
+            if let Some(line) = judge_on_main(&handle) {
                 return reply.send(&line);
             }
-            match core.pending_remote.hold(reply, Instant::now()) {
+            match core.pending_remote.hold((reply, action.stays()), Instant::now()) {
                 Ok(id) => request_id = Some(id),
-                Err(reply) => return reply.send(&remote::rejected("busy")),
+                Err((reply, _)) => return reply.send(&remote::rejected("busy")),
+            }
+        } else if let RemoteAction::SetMode(_) = action {
+            match core.pending_mode.hold(reply, Instant::now()) {
+                Ok(id) => request_id = Some(id),
+                Err(reply) => return reply.send(&remote::mode_answer(Some(remote::MODE_WAITS))),
             }
         }
         // New work taken from another agent, or a stop, ends any area agreement; a task turned down leaves it.
         if action.starts_task() || action == RemoteAction::Stop {
             on_main_with_hands(&handle, |hands, host| hands.remote_instruction(host));
         }
-        if let Some(mut request) = action.overlay_request() {
-            // The overlay names this id when it starts the task, or tells the core it could not.
-            if let Some(id) = &request_id {
-                request["request"] = id.clone().into();
-            }
-            // Sent while the lock is held, so a request never overtakes the ones handed over when the page listens.
-            let mut inbox = core.bar_inbox.lock().unwrap();
-            let (now_sent, dropped) = inbox.take(request, request_id, Instant::now());
-            turn_down(&core, dropped);
-            match now_sent {
-                Some(request) => {
-                    let _ = handle.emit_to(BAR, "remote", request);
-                }
-                None if action.starts_task() => show_bar_for_held_task(&handle),
-                None => {}
-            }
-        }
-    });
+        ask_page(&handle, &action, request_id);
+    }));
     match hub {
         Ok(hub) => {
             if remote::write_connection_file(&core.mcp_file, hub.port(), &token).is_ok() {
@@ -1975,12 +2100,8 @@ pub fn run() {
             let handle = app.handle().clone();
             let sink_handle = handle.clone();
             let sink = Arc::new(move |line: String| {
-                if line.contains("live_voice") {
-                    if let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) {
-                        if value["type"] == "live_voice" && value["on"] == true {
-                            sink_handle.state::<crate::voice::Voice>().stop();
-                        }
-                    }
+                if sink_handle.state::<Core>().agent.duplex.takes_over(&line) {
+                    sink_handle.state::<crate::voice::Voice>().stop();
                 }
                 if handle_key_line(&sink_handle, &line) {
                     return;
@@ -1993,6 +2114,7 @@ pub fn run() {
                     }
                     return;
                 }
+                sink_handle.state::<Core>().callers.lock().unwrap().heard(&line);
                 if let Some(hub) = sink_handle.state::<Core>().remote.lock().unwrap().as_ref() {
                     // Cut down to what remote clients may learn; see remote::for_remote.
                     hub.relay(&line);
@@ -2028,6 +2150,7 @@ pub fn run() {
             app.manage(crate::voice::Voice::default());
             let store = FileStore::new(config.join("settings.json"));
             store.move_work_in_background();
+            let in_force = InForce::new(store.load());
             app.manage(Core {
                 agent,
                 commands: Mutex::new(commands),
@@ -2038,6 +2161,7 @@ pub fn run() {
                 hands: Mutex::new(Hands::new()),
                 store,
                 live: Mutex::default(),
+                in_force,
                 history: History::new(data.join("history.jsonl")),
                 notes: NotesFile::new(data.join("app-notes.json")),
                 focus: Mutex::new(system_focus()),
@@ -2045,9 +2169,12 @@ pub fn run() {
                 bound: Mutex::new(HashMap::new()),
                 remote: Mutex::new(None),
                 pending_remote: remote::Waiting::default(),
+                pending_mode: remote::Waiting::default(),
+                callers: Mutex::default(),
                 bar_inbox: Mutex::new(BarInbox::default()),
                 pending_steps: Mutex::new(HashMap::new()),
                 placed: Mutex::new(None),
+                told_room: Mutex::default(),
                 spot: Mutex::new(saved_spot(&spot_file)),
                 drag_from: Mutex::new(None),
                 spot_file,
@@ -2086,6 +2213,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             send_command,
             remote_declined,
+            remote_mode_answered,
             place_bar,
             begin_bar_drag,
             drag_bar,

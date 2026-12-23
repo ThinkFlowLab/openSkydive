@@ -12,9 +12,13 @@
 | Guide | The agent shows you each step to do yourself. It circles spots on your main screen. For a spot on another screen it draws no circle, and the step says so. |
 
 Choose the mode in the panel before you run a task; a task started by voice uses the mode chosen there. The app starts
-in the mode you last picked. A mode another agent sets, or **Run it for real**, lasts until the app closes. Background
-replaces the earlier *Work in the background* switch in Settings: if you had it on and have picked no mode since, the
-panel starts in Background.
+in the mode you last picked. A task another agent asks for runs in the mode that agent names, and the panel shows that
+mode while it runs. Your own mode is back when it ends. While the bar has the keyboard and its box is open or has
+words in it, another agent's task is turned down. Retry of an agent's Dry run or Guide keeps that mode; any other uses
+yours. Another agent can change your mode to Dry run or Guide with `set_mode`, but not from those to a mode that
+clicks. That change, or the one **Run it for real** makes, lasts until the app closes.
+Background replaces the earlier *Work in the background* switch in Settings: if you had it on and have picked no mode
+since, the panel starts in Background.
 
 The screen's edge glows blue while the agent works, and amber when it needs you.
 
@@ -38,7 +42,8 @@ notes change no confirmation. *Never send notes* keeps them stored and sends non
 
 openSkydive judges whether a step is risky only from the words the agent uses to describe it. This catches most
 risky steps and misses some. For a hard guarantee, turn on Settings → Privacy and safety → *Ask before every
-click or keystroke*. With it on, every step that changes anything waits for you.
+click or keystroke*. With it on, every step that changes anything waits for you. On macOS, a save, submit or send that an edit
+request does not name asks as well, also with *Ask before sending, deleting or paying* off.
 
 For your first try, open an app with nothing sensitive in it. Before you allow a step that sends, pays or deletes, check
 the target and the content yourself.

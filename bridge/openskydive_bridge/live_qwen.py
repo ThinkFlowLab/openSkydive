@@ -96,6 +96,9 @@ class TaskRules:
     apply."""
 
     _running = _paused = _asked = None
+    # Whether the sentence whose reply just ended still waits for the reply that ``respond`` asked for. LiveVoice alone
+    # decides it, as it takes the ``turn_done``: not once the user speaks again.
+    waits_for_more = True
     _progress = _question = _card = None
     _instructions = ""
     _tools = ()
@@ -344,7 +347,7 @@ class QwenLive(TaskRules):
                 following = self.pending[0]
                 if not following.interrupted and following.transcript is not None:
                     await self._say_heard(following)
-            if self.emit and turn.continue_after and not turn.interrupted and not self.speaking and not self.pending:
+            if self.emit and turn.continue_after and self.waits_for_more:
                 await self._continue()
         elif turn.response and event.get("response_id") == turn.response and not turn.interrupted:
             if kind == "response.audio.delta":
