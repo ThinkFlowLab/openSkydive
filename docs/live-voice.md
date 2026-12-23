@@ -129,6 +129,7 @@ Every change to cloud voice is checked against this rule.
   this machine to have heard the same whole sentence that the ear quotes.
 - **What you say while a task runs:** a change goes to the task; a new request is queued: the panel shows it
   ("Next: …"), and it starts by itself, as a typed task in your words, when the current task ends with its answer.
+  Several queued requests start one after another, in the order you said them.
   The ear's cancel_queued ("那个不要了", "算了", "never mind") and the cancel button beside it drop it; a failure drops it
   too. A pause or a stop keeps it.
 - **Anything else unclear takes one default.** A sentence the ear made no call for, one whose quoted words you did not
