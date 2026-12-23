@@ -250,7 +250,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   A key given to the app changes nothing if a version from before this default saved your settings, or if setup saved
   **Dictation**: pick Gemini under **Voice** once.
   **Turn off** keeps it off until you turn it on or restart the app. It does not start in Demo, in Private mode, on
-  Linux, or with **Settings → Appearance → Microphone on when the bar opens** off; dictation is used where it can be.
+  Linux, or with **Settings → Appearance → Microphone on when the bar opens** off (or the mic turned off in the panel); dictation is used where it can be.
   Dictation also takes over when Gemini has not connected within 10 seconds of opening, or ends by itself.
 - **GPT-Live-1.2 preview** (macOS, `scripts/start.sh --gpt-live`). The bridge uses `OPENAI_API_KEY` to open a
   session at `https://api.openai.com/v1/live/sessions`. WebRTC negotiation includes local network candidates.

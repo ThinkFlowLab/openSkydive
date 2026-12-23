@@ -573,6 +573,9 @@ function settled(state: OverlayState): OverlayState {
   return state.fresh ? { ...state, fresh: false } : state;
 }
 
+const openingVoice = (state: OverlayState, opening: VoiceProvider | null): OverlayState =>
+  ({ ...state, liveVoice: opening ? { ...LIVE_VOICE_OFF, opening } : LIVE_VOICE_OFF, voiceNext: null });
+
 function reduceUi(state: OverlayState, action: UiAction): OverlayState {
   switch (action.type) {
     case "ui/open":
@@ -605,7 +608,7 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
     case "ui/toggleVoiceSound":
       return { ...state, voiceSound: !state.voiceSound };
     case "ui/openingVoice":
-      return { ...state, liveVoice: action.provider ? { ...LIVE_VOICE_OFF, opening: action.provider } : LIVE_VOICE_OFF, voiceNext: null };
+      return openingVoice(state, action.provider);
     case "ui/voiceNotConnected":
       return { ...state, liveVoice: { ...LIVE_VOICE_OFF, note: VOICE_NOT_CONNECTED } };
     case "ui/setMode":

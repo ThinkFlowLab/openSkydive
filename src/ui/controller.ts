@@ -203,16 +203,19 @@ export class Controller {
    * the last one, so only the switch ends `barVoice`.
    */
   private followVoice({ on, connected }: Extract<AgentEvent, { type: "live_voice" }>): void {
-    // Turned on just before the overlay closed: it does not listen unseen either.
-    if (on && (this.state.phase === "idle" || this.closingVoice)) {
-      this.deps.transport.send({ type: "set_live_voice", on: false, why: "overlay_closed" });
-    }
+    if (on) this.refuseLateVoice();
     // A cold bridge says "off" before it takes the request up: the voice is still opening then.
     if (this.state.liveVoice.opening) return;
     if (on && !connected) return this.limitConnecting();
     this.stopConnectTimer();
     if (this.barVoice !== null) this.barVoice = on ? "connected" : "connecting";
     if (!on) this.voiceEnded();
+  }
+
+  /** Turned on just before the overlay closed: it does not listen unseen either. */
+  private refuseLateVoice(): void {
+    if (this.state.phase !== "idle" && !this.closingVoice) return;
+    this.deps.transport.send({ type: "set_live_voice", on: false, why: "overlay_closed" });
   }
 
   private limitConnecting(): void {

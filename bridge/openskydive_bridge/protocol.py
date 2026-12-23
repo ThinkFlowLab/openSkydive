@@ -37,8 +37,8 @@ _REQUIRED: Mapping[str, Mapping[str, tuple]] = {
     "voice_sound": {"on": _BOOLEAN},
     "private_mode": {"on": _BOOLEAN},
 }
-# Why the overlay turns cloud voice off: its switch, the overlay closing (it never listens unseen), Private mode, or
-# the overlay going away.
+# Why the overlay turns cloud voice off: its switch, the overlay closing (it never listens unseen), Private mode,
+# the overlay going away, or no connection in time after it started with the bar.
 VOICE_OFF_WHY = ("switch", "overlay_closed", "private", "closing", "not_connected")
 # Fields the core may add to a request; a line that has one must have it in this shape.
 _OPTIONAL: Mapping[str, Callable[[object], bool]] = {

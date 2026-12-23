@@ -1262,6 +1262,14 @@ describe("the voice that starts with the bar", () => {
     expect(takesDictation(last())).toBe(true);
   });
 
+  it("refuses a voice that comes on after the person cancelled it", async () => {
+    await opens();
+    controller.handle({ type: "toggleLiveVoice" });
+    const before = transport.sent.length;
+    online(true, false);
+    expect(transport.sent.slice(before)).toEqual([{ type: "set_live_voice", on: false, why: "overlay_closed" }]);
+  });
+
   it("asks for no voice while one is on or a task runs", async () => {
     await opens();
     online(true, true);
