@@ -2470,8 +2470,7 @@ class LiveVoice:
         asked, self._unchecked = self._unchecked, None
         if asked is None or corrects_number(heard) or not {START_TASK, STEER} & set(turn.done):
             return
-        if self._retry_after == asked[0]:
-            self._retry_after = 0
+        self._retry_after = 0  # set by the question, or by a yes to it that did not count
         zh = _SYLLABLE.search(asked[3])
         paused = (NUMBER_PAUSED_ZH if zh else NUMBER_PAUSED_EN) if self._hands.paused() else ""
         self._mark("live_number_dropped", turn=turn.n)

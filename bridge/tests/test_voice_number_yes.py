@@ -284,11 +284,11 @@ async def test_another_change_goes_alone_and_the_bar_says_what_was_not_sent(word
     await app.session.close()
 
 
-@pytest.mark.parametrize("refused_yes", [False, True])
+@pytest.mark.parametrize("refused_yes", [None, [], [ear("ack", "yes")]], ids=["no yes", "no call for it", "ack"])
 async def test_another_request_waits_alone_behind_the_task(refused_yes):
     app, agent = await asked()
-    if refused_yes:
-        await says(app, "yes", "yes", ear("ack", "yes"), loud=False)
+    if refused_yes is not None:
+        await says(app, "yes", "yes", *refused_yes, loud=False)
     await says(app, "open notes", "open notes", ear("request", "open notes"))
     assert agent.steered == [] and app.live._queued == ["open notes"] and PAY in alert(app)
     await says(app, "continue", "continue", ear("resume", "continue"))
