@@ -1,5 +1,5 @@
 import type { OverlayState, Phase } from "./overlayState";
-import { adoptedRequest, isRunning, isTyping } from "./overlayState";
+import { adoptedRequest, isRunning, isTyping, taskMode } from "./overlayState";
 import type { OverlayMode } from "./protocol";
 
 export interface HistoryRecord {
@@ -38,7 +38,7 @@ const backInGuide = (prev: OverlayState, next: OverlayState): boolean =>
 function entry(ran: OverlayState, outcome: HistoryRecord["outcome"], summary: string): WindowEffect[] {
   if (ran.task === null) return [];
   const durationMs = Math.max(0, Math.round(ran.elapsedMs));
-  return [{ type: "record", entry: { task: ran.task, request: adoptedRequest(ran), mode: ran.mode, outcome, summary, steps: ran.steps.length, durationMs } }];
+  return [{ type: "record", entry: { task: ran.task, request: adoptedRequest(ran), mode: taskMode(ran), outcome, summary, steps: ran.steps.length, durationMs } }];
 }
 
 /** The guide set aside before, once it is clear that it does not come back. */
