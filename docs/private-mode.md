@@ -8,9 +8,9 @@ off before it ends or follow it up later. While a task runs, the pill and the pa
 "Sharing: Mail". With Private mode on and no app picked, a task does not start. The bar says to pick an app, and
 Settings opens at Privacy and safety. A task from another agent through MCP is turned down with the same reason.
 
-**Retry**, **Run it for real** and Run again on a private task start a new task with the same request. That task does not
-appear in History either, also after you turn Private mode off. openSkydive remembers the last 8 tasks. When it no longer
-knows the task you try again, it leaves the new one out of History too.
+**Retry**, **Run it for real** and Run again on a private task start a task with the same request; a follow-up goes on
+with its conversation. That task does not appear in History either, also after you turn Private mode off. openSkydive
+remembers the last 8 tasks. When it no longer knows the task you try again, it leaves the new one out of History too.
 
 Before each step runs, openSkydive checks the step's Python code. The check passes a step only if every use of
 the desktop is `computer.app("Mail")`, with the name of the app you picked. It refuses:

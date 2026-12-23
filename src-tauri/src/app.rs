@@ -483,8 +483,12 @@ fn bar_listening(app: AppHandle, core: tauri::State<'_, Core>) {
     }
 }
 
+/// What the page before this one would have sent as it went away.
+const VOICE_OFF_WITH_PAGE: &str = r#"{"dir":"command","type":"set_live_voice","on":false,"why":"closing"}"#;
+
 /// A page loaded in the middle of a task gets that task, before any event that follows, and Esc is held as that needs:
-/// the page before it may have left it held for a task that is over.
+/// the page before it may have left it held for a task that is over. With no task the bar is closed, and Cloud voice goes
+/// off: it never listens unseen.
 fn show_live_task(app: &AppHandle, core: &Core) {
     core.escape_on.store(core.live.lock().unwrap().runs(), Ordering::SeqCst);
     sync_escape(app);
@@ -496,6 +500,9 @@ fn show_live_task(app: &AppHandle, core: &Core) {
         let live = core.live.lock().unwrap();
         if let Some(task) = live.picked_up(clock_ms()) {
             let _ = handle.emit_to(BAR, "live-task", task);
+        } else if live.listens_unseen() {
+            core.agent.duplex.stop();
+            let _ = core.commands.lock().unwrap().send(VOICE_OFF_WITH_PAGE.to_string());
         }
     });
 }
@@ -2182,6 +2189,9 @@ mod tests {
         assert_eq!(write("t3"), "t2", "a private task tried again after Private mode is off");
         super::line_from_page(again("t4", "t2"), false, &history).unwrap();
         assert_eq!(write("t4"), "t4", "an ordinary one");
+        let follow_up = again("t4", "t4").replace("start", "follow_up");
+        let sent = super::line_from_page(follow_up, false, &history).unwrap();
+        assert!(sent.contains("follow_up") && !sent.contains("retry_of"), "nor for a follow-up: {sent}");
         let voice = r#"{"dir":"command","type":"set_live_voice","on":true}"#;
         assert_eq!(super::line_from_page(voice.into(), true, &history), None);
         assert!(super::line_from_page(voice.into(), false, &history).is_some());

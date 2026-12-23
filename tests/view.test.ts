@@ -1066,7 +1066,7 @@ describe("a question's picture", () => {
       // The question is in view, the top of the picture too, but not its bottom, nor the window's text.
       expect(view.current().confirm?.seen).toEqual(["question"]);
       expect(buttons()).toEqual(["Skip"]);
-      expect(routeKey("Cmd+Enter", defaultBindings("mac"), view.current())).toBeNull();
+      expect(routeKey({ place: "Cmd+Enter", letter: "Cmd+Enter", typed: true }, defaultBindings("mac"), "mac", view.current())).toBeNull();
       // Scrolled so the window's text sits under the buttons: the picture's bottom is now in view, the text is not.
       layout(205);
       sight.scroll();
@@ -1079,7 +1079,7 @@ describe("a question's picture", () => {
       sight.dwell();
       expect(view.current().confirm?.seen).toEqual(["question", "picture", "screenText"]);
       expect(buttons()).toEqual(["Allow", "Skip"]);
-      expect(routeKey("Cmd+Enter", defaultBindings("mac"), view.current())).toEqual({ type: "answer", allow: true });
+      expect(routeKey({ place: "Cmd+Enter", letter: "Cmd+Enter", typed: true }, defaultBindings("mac"), "mac", view.current())).toEqual({ type: "answer", allow: true });
     });
 
     it("never offers Allow while nothing has any height, as when the panel is not laid out", () => {
@@ -1123,7 +1123,7 @@ describe("a question's picture", () => {
     button("Collapse").click();
     expect(view.current().view).toBe("pill");
     expect(view.current().confirm).toMatchObject({ picture: "pending", seen: [] });
-    expect(routeKey("Cmd+Enter", defaultBindings("mac"), view.current())).toBeNull();
+    expect(routeKey({ place: "Cmd+Enter", letter: "Cmd+Enter", typed: true }, defaultBindings("mac"), "mac", view.current())).toBeNull();
     expect(routeShortcut("allow", view.current())).toBeNull();
     // A late load of the picture let go of says nothing.
     load(first, 480, 300);
@@ -3083,7 +3083,12 @@ describe("the speaker button", () => {
   });
 
   it("says what a click does, and that replies are muted", () => {
-    const on = state([{ type: "ui/open" }, voiceOn, { type: "voice_listening" }]);
+    const opened = state([{ type: "ui/open" }, voiceOn, { type: "voice_listening" }]);
+    show(opened);
+    expect(root.querySelector<HTMLInputElement>("[data-part=input]")!.placeholder).toBe("Wait for the microphone or type");
+    const on = reduce(opened, { type: "voice_activity", state: "listening", text: "", resumes: false });
+    show(reduce(on, { type: "voice_activity", state: "hearing", text: "", resumes: false }));
+    expect(root.querySelector<HTMLInputElement>("[data-part=input]")!.placeholder).toContain("Speak or type");
     show(on);
     expect(button().getAttribute("aria-label")).toBe("Mute spoken replies");
     expect(button().dataset["muted"]).toBe("false");

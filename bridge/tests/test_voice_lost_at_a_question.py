@@ -6,7 +6,7 @@ import asyncio
 import pytest
 
 from openskydive_bridge.live_port import LiveEvent
-from openskydive_bridge.live_voice import LOST_AT_QUESTION_ZH, SAY_AGAIN_ZH
+from openskydive_bridge.live_voice import LOST_AT_QUESTION_ZH, LOST_KEPT, SAY_AGAIN_ZH, UNFINISHED_ZH
 
 from .test_live_voice import ear as intent
 from .test_live_voice_answer import asking, ear, until
@@ -148,6 +148,47 @@ async def test_a_short_word_lost_after_a_change_does_not_take_its_place(word):
     await app.session.close()
 
 
+async def test_every_longer_sentence_lost_is_kept_until_it_is_settled():
+    app = await at_a_question()
+    talk = "今天的天气真不错啊"
+    await lost(app, talk)
+    await lost(app, CHANGE)
+    await said(app, talk, intent("chat", talk))
+    await said(app, "可以", ear(True, "可以"))
+    assert not allowed(app) and alerts(app)[-1] == held_back(CHANGE)
+    await app.session.close()
+
+
+async def test_more_lost_sentences_than_are_kept_still_hold_a_yes_back():
+    app = await at_a_question()
+    sentences = [f"把第{n}个字改成别的颜色" for n in "一二三四五六七八九十"]
+    for sentence in sentences:
+        await lost(app, sentence)
+    kept = [turn.local_words for turn in app.live._lost_at[1]]
+    await said(app, "可以", ear(True, "可以"))
+    assert kept == sentences[:LOST_KEPT] and not allowed(app)
+    await app.session.close()
+
+
+async def test_a_yes_that_may_be_unfinished_does_not_use_up_the_one_held_back():
+    app = await at_a_question()
+    await lost(app, "嗯")
+    app.backend.transcript_in_pieces = True
+    app.live._spotter.words = "可以"
+    await app.live.speech_start()
+    app.live._turn.speech_s = 5.0  # far too long for its words: more of them may come
+    await app.live.audio(b"\0" * 3200)
+    await app.live.speech_end()
+    app.backend.transcript_in_pieces = True
+    await app.backend.says(LiveEvent("heard", text="可以"), ear(True, "可以"), LiveEvent("turn_done"))
+    assert not allowed(app) and alerts(app)[-1] == UNFINISHED_ZH
+    await said(app, "可以", ear(True, "可以"))
+    assert not allowed(app) and alerts(app)[-1] == held_back("嗯")
+    await said(app, "可以", ear(True, "可以"))
+    assert allowed(app) == [True]
+    await app.session.close()
+
+
 async def test_a_change_lost_after_a_short_word_takes_its_place():
     app = await at_a_question()
     await lost(app, "嗯")
@@ -158,8 +199,8 @@ async def test_a_change_lost_after_a_short_word_takes_its_place():
     await app.session.close()
 
 
-@pytest.mark.parametrize("kind, answers", [("chat", [True]), ("unclear", [True]), ("ack", [True])])
-async def test_lost_words_said_again_and_heard_settle_it_whatever_they_were(kind, answers):
+@pytest.mark.parametrize("kind, answers", [("chat", [True]), ("question", [True]), ("ack", [True]), ("unclear", [])])
+async def test_lost_words_said_again_settle_it_once_the_voice_model_understood_them(kind, answers):
     app = await at_a_question()
     talk = "今天的天气真不错啊"
     await lost(app, talk)
