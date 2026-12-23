@@ -467,7 +467,6 @@ fn show_bar(app: AppHandle) {
 #[tauri::command]
 fn bar_listening(app: AppHandle, core: tauri::State<'_, Core>) {
     show_live_task(&app, &core);
-    catch_up(&app, &core);
     let now = Instant::now();
     let mut inbox = core.bar_inbox.lock().unwrap();
     let (fresh, old) = inbox.listening(now);
@@ -800,20 +799,21 @@ fn catch_up(app: &AppHandle, core: &Core) -> Settings {
     settings
 }
 
-/// `catch_up` from another thread, which waits for it: the bar hears the change before what this thread sends it next.
-fn catch_up_on_main(app: &AppHandle) {
-    let (done, caught_up) = mpsc::channel::<()>();
+/// `remote::judged` on the main thread, which the thread of another agent's request waits for: the bar hears of an edit
+/// by hand before that request.
+fn judge_on_main(app: &AppHandle) -> Option<String> {
+    let (answer, judged) = mpsc::channel();
     let handle = app.clone();
     let queued = app.run_on_main_thread(move || {
-        catch_up(&handle, &handle.state::<Core>());
-        drop(done);
+        let core = handle.state::<Core>();
+        let shared = || catch_up(&handle, &core).shared_app().map(String::from);
+        let _ = answer.send(remote::judged(core.agent.is_busy(), shared));
     });
     if let Err(error) = queued {
-        eprintln!("openSkydive: could not look at the settings file before a task: {error}");
-        return;
+        eprintln!("openSkydive: could not judge another agent's task: {error}");
     }
-    // It ends as `done` is dropped: when the settings are in force, or with the app.
-    let _ = caught_up.recv();
+    // Without an answer the app is ending.
+    judged.recv().unwrap_or_else(|_| Some(remote::rejected("busy")))
 }
 
 /// What the bar has yet to say about a settings file that could not be read; asked when the bar can show it.
@@ -845,7 +845,11 @@ fn keep_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Setting
 
 /// Brings everything from the settings in force to these, and tells every window.
 fn put_into_effect(app: &AppHandle, core: &Core, settings: &Settings) {
-    let before = core.agent.adopt(&core.in_force, settings);
+    let (before, ended) = core.agent.adopt(&core.in_force, settings);
+    if ended {
+        // Its steps get no answer any more: whoever sent them heard that the task failed.
+        core.pending_steps.lock().unwrap().clear();
+    }
     if before.restarts_bridge(settings) {
         start_bridge(app);
     }
@@ -1839,9 +1843,7 @@ fn set_remote(app: &AppHandle, on: bool) {
         }
         let mut request_id = None;
         if action.starts_task() {
-            catch_up_on_main(&handle);
-            let settings = core.in_force.get();
-            if let Some(line) = remote::rejection(core.agent.is_busy(), settings.shared_app()) {
+            if let Some(line) = judge_on_main(&handle) {
                 return reply.send(&line);
             }
             match core.pending_remote.hold(reply, Instant::now()) {

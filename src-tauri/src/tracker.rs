@@ -63,8 +63,9 @@ impl TaskTracker {
 
     /// Ends the live task from here, if there is one: the `stop` for its bridge and the `failed` event for the overlay.
     pub fn end(&mut self, reason: &str) -> Option<(String, String)> {
-        self.gone = self.live.clone();
-        let stop = json!({ "dir": "command", "type": "stop", "task": self.gone });
+        let task = self.live.clone()?;
+        let stop = json!({ "dir": "command", "type": "stop", "task": task });
+        self.gone = Some(task);
         Some((stop.to_string(), self.failure(reason)?))
     }
 
@@ -196,6 +197,7 @@ mod tests {
         assert_eq!(failure(&stop), json!({"dir": "command", "type": "stop", "task": "t1"}));
         assert_eq!((&failure(&failed)["type"], &failure(&failed)["reason"]), (&json!("failed"), &json!("less to see")));
         assert!(!tracker.is_busy());
+        assert_eq!(tracker.end("a second save right after"), None);
         let stopped = r#"{"dir":"event","type":"stopped","task":"t1"}"#;
         assert!(!tracker.received(stopped));
         let picture = r#"{"dir":"reply","type":"step_result","id":"s1","outcome":"ran","content":[{"type":"image"}]}"#;

@@ -173,9 +173,10 @@ impl Agent {
         }
     }
 
-    /// Makes `settings` the ones in force, which the next bridge starts with, and returns those before. A bridge that
-    /// started with others is replaced; a task that could see more than `settings` allow is ended at once.
-    pub fn adopt(&self, in_force: &InForce, settings: &Settings) -> Settings {
+    /// Makes `settings` the ones in force, which the next bridge starts with. A bridge that started with others is replaced;
+    /// a task that could see more than `settings` allow is ended at once. Returns the settings before, and whether a task
+    /// was ended.
+    pub fn adopt(&self, in_force: &InForce, settings: &Settings) -> (Settings, bool) {
         let before = in_force.replace(settings);
         if before.private_mode != settings.private_mode {
             self.duplex.stop();
@@ -187,7 +188,7 @@ impl Agent {
         if !ended && before.restarts_bridge(settings) {
             self.restart();
         }
-        before
+        (before, ended)
     }
 
     /// Whether the bridge that runs was started with more in sight than `settings` allow.
@@ -770,9 +771,10 @@ mod tests {
         let app = app(&json(&mail()));
         assert_eq!(app.starts("t1")[0], "sees Mail");
         app.agent.adopt(&app.in_force, &Settings::default());
-        app.agent.adopt(&app.in_force, &mail());
+        assert!(!app.agent.adopt(&app.in_force, &mail()).1);
         assert!(app.agent.is_busy(), "it sees Mail, as the bar says");
-        app.agent.adopt(&app.in_force, &Settings { private_app: Some("Notes".into()), ..mail() });
+        let (before, ended) = app.agent.adopt(&app.in_force, &Settings { private_app: Some("Notes".into()), ..mail() });
+        assert_eq!((before, ended), (mail(), true));
         assert!(!app.agent.is_busy(), "it sees Mail, and the bar says Notes");
     }
 
