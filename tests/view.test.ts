@@ -2140,7 +2140,7 @@ describe("cloud voice picture switches", () => {
   it("offers GPT-Live as a full voice ear next to the GPT-Live-1.2 preview, and names OpenAI as the destination", () => {
     show(state([{ type: "ui/open" }]));
     expect([...root.querySelectorAll("[data-source]")].map((s) => s.textContent)).toEqual([
-      "Dictation", "Gemini", "GPT Realtime", "OpenRouterGPT Realtime", "QwenVoice only", "GPT-Live-1.2Preview", "Local ASR + ChatText only",
+      "Dictation", "Gemini", "GPT Realtime", "OpenRouterGPT Realtime", "QwenVoice only", "GPT-Live-1.2Preview", "Local ASR + ChatNo replies",
     ]);
     expect(source("local").getAttribute("aria-pressed")).toBe("true");
     provider("openai");

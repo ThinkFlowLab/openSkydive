@@ -313,8 +313,12 @@ desktop agent still uses its own model and sharing settings.
   `OPENSKYDIVE_LIVE_CHAT_API_BASE` (`https://` for remote servers, or `http://` for loopback hosts like Ollama/vLLM),
   `OPENSKYDIVE_LIVE_CHAT_API_KEY` (required for remote servers; scrubbed from logs), and optionally
   `OPENSKYDIVE_LIVE_CHAT_MODEL` (default `deepseek-flash`) and `OPENSKYDIVE_LIVE_CHAT_VISION=0` to disable frames.
-  Audio stays on this machine via the X-ASR model already required below; only the transcript (and any permitted
-  single frame for that sentence) goes to `/chat/completions`. No audio replies are synthesized (`said` text only).
+  Audio stays on this machine via the X-ASR model already required below; the transcript goes to
+  `/chat/completions`, with what [privacy.md](privacy.md) lists. It is picked under **Voice** and turned on by hand
+  each time: its switch and picture boxes are not kept. What the model writes is neither shown nor spoken, so a
+  question gets no answer. Steps are approved by clicking, whatever the setting for voice approvals: its transcript
+  and the local check come from the same recognizer, so one cannot catch the other's mistake. For the same reason a
+  misheard "continue", or "yes" to a number read back, is not caught. A reply may take 20 s.
 - Gemini speaks when you ask it a question and no task runs, when it asks you something back (which one you meant, or, with one session for the voice and the actions, whether it heard a number right), when a step needs
   your OK, and when a task ends with a result. GPT Realtime speaks only to answer a question and to ask which one you meant. To
   small talk, and next to their calls, they say nothing you hear; the run log keeps only how long that was. The answer

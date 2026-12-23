@@ -176,7 +176,7 @@ export type AgentCommand =
       voice_screen?: boolean;
       /** Share the entire screen while no task runs. */
       voice_screen_idle?: boolean;
-      /** "Approve confirmations by voice" is on in Settings (every ear in `VOICE_EARS`). */
+      /** "Approve confirmations by voice" is on in Settings. The bridge heeds it for every ear but `asr-chat`. */
       voice_answers?: boolean;
       /** The speaker button is off; without it the sound is on. */
       voice_sound?: false;

@@ -527,6 +527,13 @@ def _lock(file) -> None:
     fcntl.flock(file.fileno(), fcntl.LOCK_EX)  # let go when the file closes
 
 
+def _bind_pictures(backend: LiveBackend, hands: VoiceHands) -> None:
+    """Gives a backend that sends a picture later than it gets it the switches to check again then."""
+    bind = getattr(backend, "bind_may_show", None)
+    if bind is not None:
+        bind(hands.may_show, hands.may_show_idle)
+
+
 class LiveVoice:
     def __init__(
         self,
@@ -1592,7 +1599,8 @@ class LiveVoice:
         else:
             loop = asyncio.get_running_loop()
             start = loop.time()
-            cap = start + max(REPLY_CAP_S, self._reply_timeout_s)
+            wait_s = getattr(self._backend, "reply_wait_s", self._reply_timeout_s)
+            cap = start + max(REPLY_CAP_S, wait_s)
             while True:
                 now = loop.time()
                 start = max(start, turn.speaking)
@@ -1602,7 +1610,7 @@ class LiveVoice:
                         turn.progress = now
                     if getattr(self._backend, "reports_committed", False):
                         self._watch_send(turn, max(backlog, now - start))
-                until = min(max(start, turn.committed or turn.progress) + self._reply_timeout_s, cap)
+                until = min(max(start, turn.committed or turn.progress) + wait_s, cap)
                 if now >= until:
                     break
                 await asyncio.sleep(min(until - now, 0.5))
@@ -1679,7 +1687,7 @@ class LiveVoice:
         if accepts is not None and not accepts():
             return
         digest = hashlib.sha256(jpeg).digest()
-        if digest == self._last_frame:
+        if digest == self._last_frame and not getattr(self._backend, "forgets_pictures", False):
             return
         self._last_frame = digest
         await self._backend.frame(jpeg)
@@ -1756,9 +1764,7 @@ class LiveVoice:
         bind_card = getattr(backend, "bind_card", None)
         if bind_card is not None:
             bind_card(self._hands.asking)
-        bind_may_show = getattr(backend, "bind_may_show", None)
-        if bind_may_show is not None:
-            bind_may_show(self._hands.may_show, self._hands.may_show_idle)
+        _bind_pictures(backend, self._hands)
         bind_question = getattr(backend, "bind_question", None)
         answers = self.answers and bind_question is not None  # only a backend that is told of the question
         if answers:
@@ -1966,7 +1972,9 @@ class LiveVoice:
             case "going_away" | "closed":
                 self._mark("live_" + event.kind, reason=event.reason[:120])
                 await self._close()
-                self._say_state()
+                self._say_state(event.text)
+                if event.text:
+                    self._alert(event.text)
 
     async def _call(self, event: LiveEvent) -> None:
         if event.name == INTENT:

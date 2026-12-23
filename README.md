@@ -436,7 +436,7 @@ Its harness is described in [Towards Hyper Agents for Long-Horizon Computer Use]
 - **Cloud voice** with Gemini starts when you open the bar, once you have given the app a Gemini key and downloaded the speech
   models, unless **Dictation** is picked under **Voice** (settings saved by an earlier version may have it picked). Without them, and with the other providers, it is off until you turn it on. A voice you left on starts again with the bar. It sends your speech to the provider you choose: Google, OpenAI,
   OpenRouter (which passes it on to OpenAI) or Alibaba Cloud. With **Local ASR + Chat**, which you set up yourself, your speech
-  becomes text on your computer and only the text goes to the chat server you chose. Google also gets a task's result and its approval questions, to read them aloud, unless you mute it.
+  becomes text on your computer and the text goes to the chat server you chose, not the sound. Google also gets a task's result and its approval questions, to read them aloud, unless you mute it.
   If you turn on **Start while I am still speaking** (off by default), your model provider also gets your words while you
   speak and no task runs, also words meant for somebody else.
   Pictures of your screen go with it only if you turn that on. The GPT-Live preview, which you start from a

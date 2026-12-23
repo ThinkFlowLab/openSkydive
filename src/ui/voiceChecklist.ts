@@ -56,8 +56,12 @@ export const CLOUD_SOURCES: Record<VoiceProvider, CloudSource> = {
   openrouter: { id: "openrouter", label: "OpenRouter", note: "GPT Realtime", sends: "Speech", maker: "OpenRouter and OpenAI", keyName: "OpenRouter", billing: "Left on, it listens whenever you open the bar. Billed to your OpenRouter key. Speak over a reply to interrupt." },
   qwen: { id: "qwen", label: "Qwen", note: "Voice only", sends: "Speech", maker: "Qwen", keyName: "DashScope", billing: "Left on, it listens whenever you open the bar. Billed to your DashScope key. Speak over a reply to interrupt. Silent screen tasks are unavailable." },
   "gpt-live": { id: "gpt-live", label: "GPT-Live-1.2", note: "Preview", sends: "Speech", maker: "OpenAI", keyName: "OpenAI", billing: "Billed by time, up to 60 seconds per session. $0.05/min for audio or $0.07/min with video." },
-  "asr-chat": { id: "asr-chat", label: "Local ASR + Chat", note: "Text only", sends: "The text of your speech", maker: "your chat server", keyName: "", billing: "Your speech becomes text on this computer. Replies are shown, not spoken. Set the server up with the OPENSKYDIVE_LIVE_CHAT variables in docs/live-voice.md." },
+  "asr-chat": { id: "asr-chat", label: "Local ASR + Chat", note: "No replies", sends: "The text of your speech", maker: "your chat server", keyName: "", billing: "Your speech becomes text on this computer. It starts, changes and stops tasks, but does not answer questions, and steps are approved by clicking. Set the server up with the OPENSKYDIVE_LIVE_CHAT variables in docs/live-voice.md." },
 };
+
+/** What leaves this computer when the person speaks, and where it goes. */
+export const speechGoes = ({ sends, maker }: CloudSource): string => `${sends} goes to ${maker}`;
+export const billedTo = ({ keyName }: CloudSource): string => (keyName === "" ? "" : `, billed to your ${keyName} key`);
 
 /** The source to keep for a cloud provider; the ones set up on the command line are never kept. */
 export const keptSource = ({ id }: CloudSource): VoiceSource | null => (isKeptEar(id) ? id : null);

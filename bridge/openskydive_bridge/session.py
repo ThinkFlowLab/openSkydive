@@ -50,7 +50,10 @@ NO_LIVE_VOICE = "Cloud voice needs a configured provider outside Demo mode."
 RUNNING_REFUSAL = "Cloud voice is turned on before a task, not while one runs"
 # The voices under the one voice rule (``live_voice``): they start, steer, hold and answer. GPT-Live-1.2 ("gpt-live")
 # is the conversation preview and is none of them.
-EARS = ("qwen", "gemini", "openai", "openrouter", "asr-chat")
+# The ones that may answer a question on screen: their transcript is checked against this computer's own recognizer,
+# which is the only one that "asr-chat" has.
+ANSWERING_EARS = ("qwen", "gemini", "openai", "openrouter")
+EARS = (*ANSWERING_EARS, "asr-chat")
 # The pause your hands made while voice held the task (you spoke, or said 停): yours, so voice cannot let it go.
 YOU_MOVED_WHILE_VOICE = "Paused: you used the mouse or keyboard while voice held the task. Say 继续 or press Resume"
 VOICE_STEER_WAIT_S = 3.0  # how long a spoken change waits for the app to send it on
@@ -507,7 +510,7 @@ class Session:
         self._voice_screen = pictures and command.fields.get("voice_screen") is True
         self._voice_screen_idle = pictures and command.fields.get("voice_screen_idle") is True
         # Only the voices under the same rule (EARS) are told of the question and given the answer tool.
-        self._voice_answers = self.live.provider in EARS and command.fields.get("voice_answers") is True
+        self._voice_answers = self.live.provider in ANSWERING_EARS and command.fields.get("voice_answers") is True
         self.live.answers = self._voice_answers
         self.live.set_sound(command.fields.get("voice_sound") is not False)
         # "My language" in Settings: each ear's speech recognition is told it, where its API takes a hint.

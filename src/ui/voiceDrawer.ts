@@ -3,7 +3,7 @@ import { isRunning, type OverlayState } from "../core/overlayState";
 import { isKeptEar, type KeptEar, type VoiceProvider } from "../core/protocol";
 import { el, setAttr, setShown, setText } from "./dom";
 import { VOICE_UNAVAILABLE, type VoiceInfo } from "./voice";
-import { CLOUD_SOURCES, keptSource, reasonOf, VoiceChecklist, type CloudSource, type VoiceSource } from "./voiceChecklist";
+import { CLOUD_SOURCES, keptSource, reasonOf, speechGoes, VoiceChecklist, type CloudSource, type VoiceSource } from "./voiceChecklist";
 
 export const CLOUD_PRIVATE = "Cloud voice is off in Private mode";
 
@@ -224,7 +224,7 @@ export class VoiceDrawer {
 
   private describe(source: CloudSource): void {
     const preview = source.id === "gpt-live";
-    setText(this.heading, `${source.sends} goes to ${source.maker}`);
+    setText(this.heading, speechGoes(source));
     setText(this.billing, source.billing);
     setShown(this.preview, preview);
     setShown(this.consent.node, preview);
