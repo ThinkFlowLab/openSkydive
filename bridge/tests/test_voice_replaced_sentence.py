@@ -12,7 +12,10 @@ from openskydive_bridge.live_voice import ALL_AGAIN_EN, ALL_AGAIN_ZH
 
 from .fake_gemini_live import Call, gemini, speech
 from .test_live_gemini import DONE, SPEECH, WORDS, backend, call, say
+from . import test_voice_stop_as_task_begins as begins
 from .test_live_voice import SLOW, App, Steerable, _Answers, ear
+from .test_live_voice_answer import ear as card_ear
+from .test_voice_number_yes import asked_with_nothing_running
 
 CUT = {"serverContent": {"interrupted": True}}
 
@@ -232,6 +235,40 @@ async def test_a_change_after_a_lost_one_is_no_new_task_when_the_task_ended_mean
     await app.backend.says(LiveEvent("turn_done", reason=REPLACED), LiveEvent("heard", text="make it larger"),
                            ear("change", "make it larger"), LiveEvent("turn_done"))
     assert app.of("voice_request") == []
+    await app.session.close()
+
+
+async def lost_and(app, words, *calls):
+    """A sentence that nobody heard is replaced by ``words``."""
+    await app.backend.says(LiveEvent("turn_done", reason=REPLACED), LiveEvent("heard", text=words), *calls, LiveEvent("turn_done"))
+
+
+@pytest.mark.parametrize("words, kind", [("open mail", "request"), ("what a nice day", "chat")])
+@pytest.mark.parametrize("begun", [False, True])
+async def test_a_request_on_its_way_is_held_for_the_lost_sentence_may_have_been_a_stop(words, kind, begun):
+    app = await begins.asked()
+    app.here.words = ""
+    await app.speak()
+    await app.speak()
+    if begun:
+        await begins.begins(app)
+    await lost_and(app, words, ear(kind, words))
+    if not begun:
+        await begins.begins(app)
+    assert begins.holder(app) == "voice" and len(app.of("voice_request")) == 1
+    await app.session.close()
+
+
+@pytest.mark.parametrize("call", [card_ear(True, "yes"), ear("ack", "yes"), ear("request", "yes")])
+async def test_a_yes_to_a_number_read_back_does_not_count_after_a_lost_sentence(call):
+    app = await asked_with_nothing_running()
+    await app.speak()
+    await app.speak()
+    await lost_and(app, "yes", call)
+    assert app.of("voice_request") == [] and alerts(app)[-1] == ALL_AGAIN_EN
+    await app.speak()
+    await app.backend.says(LiveEvent("heard", text="yes"), ear("ack", "yes"), LiveEvent("turn_done"))
+    assert app.of("voice_request") == []  # the lost sentence may have been a no: the offer is over
     await app.session.close()
 
 
