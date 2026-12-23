@@ -6,9 +6,9 @@ import type { BrainId, Settings, TaskModel } from "./api";
 
 export type TaskChoice = Pick<Settings, "model" | "taskModel" | "privateMode">;
 
-const REALTIME: Record<BrainId, string> = {
-  "gemini-live": "Your tasks are set to run on Streaming: Google gets your request, window text and screenshots.",
-  "qwen-omni": "Your tasks are set to run on Qwen Omni: Alibaba Cloud Model Studio gets your request, window text and screenshots.",
+const REALTIME: Record<BrainId, { name: string; maker: string }> = {
+  "gemini-live": { name: "Streaming", maker: "Google" },
+  "qwen-omni": { name: "Qwen Omni", maker: "Alibaba Cloud Model Studio" },
 };
 
 /** What decides the steps of the next task: Private mode keeps the realtime models off. */
@@ -16,7 +16,15 @@ export const taskModelInUse = ({ privateMode, taskModel }: TaskChoice): TaskMode
 
 export function tasksInUse(settings: TaskChoice): string {
   const running = taskModelInUse(settings);
-  return running === "configured" ? `Your tasks are set to run on ${formatModelRef(settings.model)}.` : REALTIME[running];
+  if (running === "configured") return `Your tasks are set to run on ${formatModelRef(settings.model)}.`;
+  const { name, maker } = REALTIME[running];
+  return `Your tasks are set to run on ${name}: ${maker} gets your request, window text and screenshots.`;
+}
+
+/** The realtime model that runs the tasks while the configured one waits; null where none does, as in Demo. */
+export function realtimeInUse(settings: TaskChoice): string | null {
+  const running = taskModelInUse(settings);
+  return running === "configured" || isDemoModel(settings.model) ? null : REALTIME[running].name;
 }
 
 function voiceSet(source: VoiceSource, privateMode: boolean, dictates: boolean): string {
