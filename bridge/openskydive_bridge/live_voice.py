@@ -2630,12 +2630,14 @@ class LiveVoice:
         if asked is None or corrects_number(heard) or not (went_on or (turn.intent or {}).get("kind") == "cancel_queued"):
             return
         self._retry_after = 0  # set by the question, or by a yes to it that did not count
-        if not went_on:
-            return
-        zh = _SYLLABLE.search(asked[3])
+        if went_on:
+            self._mark("live_number_dropped", turn=turn.n)
+            self._tell_not_sent(asked[3])
+
+    def _tell_not_sent(self, words: str) -> None:
+        zh = _SYLLABLE.search(words)
         paused = (NUMBER_PAUSED_ZH if zh else NUMBER_PAUSED_EN) if self._hands.paused() else ""
-        self._mark("live_number_dropped", turn=turn.n)
-        self._alert((NUMBER_DROPPED_ZH if zh else NUMBER_DROPPED_EN).format(words=asked[3]) + paused)
+        self._alert((NUMBER_DROPPED_ZH if zh else NUMBER_DROPPED_EN).format(words=words) + paused)
 
     @staticmethod
     def _held_by(turn: _Turn) -> bool:
