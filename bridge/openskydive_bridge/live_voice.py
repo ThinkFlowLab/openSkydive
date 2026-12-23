@@ -1577,7 +1577,8 @@ class LiveVoice:
 
     def _say_unanswered(self, turn: _Turn, heard: str) -> None:
         """Short words over the card that did not answer it: the bar says so while the card is open."""
-        asked = self._hands.question() if self.on and turn.over_card and heard and not self._handled(turn) else None
+        lost = turn.over_card and heard and not turn.handled and not turn.done
+        asked = self._hands.question() if self.on and lost else None
         # Any other note is on the bar already.
         if asked is not None and asked[0] == turn.question and turn.answer_note in ("", ANSWER_AGAIN):
             self._alert(ANSWER_AGAIN)
