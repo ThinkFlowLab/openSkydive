@@ -3,10 +3,12 @@ What: on Linux a running application is also listed, and found, by the names of 
   user sees and says the entry's (Calculator, Text Editor, 计算器), which only the separate row of the installed
   application had. So a host could not tell that the application the user names is running, and
   computer.app("Calculator") chose the installed row and started a second copy. macOS already lists a running
-  application with its other names. A name is given only on evidence, from exactly one entry: the entry's declared
-  StartupWMClass is a class of the process's windows; or the process runs the very file the entry's command names, and
-  its windows carry that program's name or the entry's ID (an interpreter alone runs many programs). With two such
-  entries, or an entry that could not be read, it gets none. An installed application also keeps its untranslated
+  application with its other names. A name is given only on evidence, from exactly one entry, that holds for every
+  window of the process (a browser also shows web applications with entries of their own): the entry's declared
+  StartupWMClass is a class of the window; or, where it declares none, the process runs the very file the entry's
+  command names and the window carries the entry's ID, or that file's name if the command gives it no program to run
+  (an interpreter, or a shared Electron, runs many). With two such entries, or an entry that could not be read, it
+  gets none. An installed application also keeps its untranslated
   name as an alias. The agent also starts the MCP server with the host's LANG, LANGUAGE, LC_ALL and LC_MESSAGES: they
   were dropped, so Gio gave every name untranslated on a desktop in another language.
 Default behaviour changed: on Linux only. computer.app(name) with an entry's name selects the running application
@@ -18,7 +20,7 @@ Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (after patches 000
 Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0009)
 Upstream: TODO
 Remove when: the pinned commit gives running Linux applications their desktop entry's names and passes the language.
-Test: tests/unit_tests/test_linux_running_app_names.py (4 of its 11 cases fail without the change, all pass with it).
+Test: tests/unit_tests/test_linux_running_app_names.py (6 of its 13 cases fail without the change, all pass with it).
 
 diff --git a/computer_use_agent/connection.py b/computer_use_agent/connection.py
 index 1a54cfe..9608400 100644
@@ -44,7 +46,7 @@ index 1a54cfe..9608400 100644
          # process itself, but stdio's default environment only carries OS basics,
          # so an exported knob would never reach the server. Explicit config.env
 diff --git a/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py b/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
-index 0bdff48..92f2ede 100644
+index 0bdff48..ea26a39 100644
 --- a/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
 +++ b/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
 @@ -5,6 +5,7 @@
@@ -71,7 +73,7 @@ index 0bdff48..92f2ede 100644
  class DirectoryRead(NamedTuple):
      """Application catalogue, window membership, and discovery limitations."""
  
-@@ -114,6 +124,32 @@ class NativeDirectory:
+@@ -114,6 +124,33 @@ class NativeDirectory:
              self.accessibility_gap(error, ctx, notes, detail)
              return [], False
  
@@ -85,14 +87,15 @@ index 0bdff48..92f2ede 100644
 +        """
 +        for app_id, items in members.items():
 +            ctx.check()
-+            classes = {value for item in items for value in item.window.wm_class or () if isinstance(value, str)}
++            # Every window must be the entry's: a browser also shows web applications with entries of their own.
++            windows = [{value for value in item.window.wm_class or () if isinstance(value, str)} for item in items]
 +            window = items[0].window
-+            if not classes or not window.pid or not window.process_start:
++            if not window.pid or not window.process_start:
 +                continue
 +            executable = process_executable(window.pid, window.process_start)
 +            entries = [
 +                record for record in installed
-+                if record.startup_wm_class in classes or record.runs_as(executable, classes)
++                if all(record.runs_as(executable, classes) for classes in windows)
 +            ]
 +            if len(entries) != 1:
 +                continue
@@ -104,7 +107,7 @@ index 0bdff48..92f2ede 100644
      def discover(self, ctx, *, include_installations=True, window_summary=False) -> DirectoryRead:
          ax, notes = self.b.ax, []
          windows = self.windows(ctx, notes)
-@@ -191,13 +227,16 @@ class NativeDirectory:
+@@ -191,13 +228,16 @@ class NativeDirectory:
          except self.b.ax.glib.Error as error:
              gap(notes, "Installed application directory unavailable: " + str(error))
              installed = []
@@ -121,7 +124,7 @@ index 0bdff48..92f2ede 100644
                  identifier_local = self.identity(("installation", record.key))
                  # A retained target remains immutable across catalogue refreshes.
                  self.installations.setdefault(identifier_local, record)
-@@ -213,12 +252,19 @@ class NativeDirectory:
+@@ -213,12 +253,19 @@ class NativeDirectory:
                      path=record.path,
                      identifier=record.identifier,
                  )
@@ -142,14 +145,15 @@ index 0bdff48..92f2ede 100644
  
      def applications(self, ctx, *, window_summary=False):
 diff --git a/os_adapter/linux/src/computer_use_linux/windowing/native_installation.py b/os_adapter/linux/src/computer_use_linux/windowing/native_installation.py
-index 268e4f6..75a09ed 100644
+index 268e4f6..6eba6dd 100644
 --- a/os_adapter/linux/src/computer_use_linux/windowing/native_installation.py
 +++ b/os_adapter/linux/src/computer_use_linux/windowing/native_installation.py
-@@ -159,6 +159,25 @@ class NativeInstallation:
+@@ -159,6 +159,30 @@ class NativeInstallation:
      reason: str | None
      native: object = field(compare=False, repr=False)
      startup_wm_class: str | None = None
 +    untranslated: str | None = None
++    given_program: bool = True  # the command has an argument that is no option and no field code
 +
 +    @property
 +    def names(self):
@@ -157,21 +161,37 @@ index 268e4f6..75a09ed 100644
 +        return tuple(dict.fromkeys(name for name in (self.label, self.untranslated) if name and name.strip()))
 +
 +    def runs_as(self, executable, classes):
-+        """Whether a process of this executable, with windows of these classes, runs this entry's program.
++        """Whether a process of this executable, with a window of these classes, runs this entry's program.
 +
 +        The executable alone is not enough: an interpreter runs many programs.
-+        Its windows must also carry the program's name or this entry's ID.
++        The window must also carry this entry's ID, or the executable's name
++        when the command gives that executable nothing to run (as it does an
++        interpreter, or a shared Electron).
 +        """
-+        if not executable or executable != self.executable_path:
++        if self.startup_wm_class and self.startup_wm_class in classes:
++            return True
++        if self.startup_wm_class or not executable or executable != self.executable_path:
 +            return False
-+        if self.startup_wm_class:
-+            return self.startup_wm_class in classes
-+        own = {os.path.basename(executable).casefold(), self.identifier.removesuffix(".desktop").casefold()}
++        own = {self.identifier.removesuffix(".desktop").casefold()}
++        if not self.given_program:
++            own.add(os.path.basename(executable).casefold())
 +        return any(value.casefold() in own for value in classes)
  
      @property
      def path(self):
-@@ -242,6 +261,10 @@ class NativeInstallation:
+@@ -232,16 +256,21 @@ class NativeInstallation:
+         # get_executable() is only a debug label: Gio's binary_from_exec
+         # stops at the first space and preserves quotes. Use GLib's tokenizer
+         # for a static first argument; Gio alone expands fields and launches.
+-        executable, parse_reason = None, None
++        executable, parse_reason, given_program = None, None, True
+         commandline = native.get_commandline()
+         try:
+             parsed, argv = glib.shell_parse_argv(commandline or "")
+             if parsed and argv and isinstance(argv[0], str):
+                 executable = argv[0]
++                given_program = any(not value.startswith(("-", "%")) for value in argv[1:])
+             if executable is None or "%" in executable:
                  parse_reason = "The executable argument is not a confirmed static desktop entry."
          except glib.Error:
              parse_reason = "GLib could not parse the desktop command identity."
@@ -182,20 +202,21 @@ index 268e4f6..75a09ed 100644
          dbus, terminal = native.get_boolean("DBusActivatable"), native.get_boolean("Terminal")
          startup_class = native.get_startup_wm_class() if hasattr(native, "get_startup_wm_class") else None
          if not window_class_keys((startup_class,)):
-@@ -280,6 +303,7 @@ class NativeInstallation:
+@@ -280,6 +309,8 @@ class NativeInstallation:
              reason,
              native,
              startup_class,
 +            untranslated,
++            given_program,
          )
  
      def validate(self, ctx=None):
 diff --git a/tests/unit_tests/test_linux_running_app_names.py b/tests/unit_tests/test_linux_running_app_names.py
 new file mode 100644
-index 0000000..dbd33dd
+index 0000000..2047608
 --- /dev/null
 +++ b/tests/unit_tests/test_linux_running_app_names.py
-@@ -0,0 +1,149 @@
+@@ -0,0 +1,166 @@
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +"""On Linux a running application also has the names of the installed entry whose program it runs."""
@@ -319,6 +340,23 @@ index 0000000..dbd33dd
 +    entries = [Entry(tmp_path, f"entry{n}.desktop", f"Name {n}", command) for n, command in enumerate(commands)]
 +    running, _ = listed(entries, [window(7, "program", *classes)], {7: program})
 +    assert "aliases" not in running["program"]
++
++
++def test_a_shared_runtime_s_name_is_no_evidence_for_the_one_entry_that_uses_it(listed, tmp_path):
++    electron = "/usr/lib/electron/electron"
++    entry = Entry(tmp_path, "signal-desktop.desktop", "Signal", f"{electron} --flag /usr/lib/signal/app.asar %U")
++    windows = [window(7, "other", "electron", "Electron"), window(8, "signal", "signal-desktop")]
++    running, _ = listed([entry], windows, {7: electron, 8: electron})
++    assert "aliases" not in running["other"] and running["signal"]["aliases"] == ["Signal"]
++
++
++def test_a_browser_is_not_named_after_a_web_application_it_shows_beside_its_own_window(listed, tmp_path):
++    entry = Entry(tmp_path, "chat.desktop", "Chat", "/opt/chrome/start --app-id=abc", startup_class="crx_abc")
++    windows = [window(7, "chrome", "crx_abc"), window(7, "chrome", "google-chrome")]
++    running, _ = listed([entry], windows, {7: "/opt/chrome/chrome"})
++    assert "aliases" not in running["chrome"]
++    running, _ = listed([entry], windows[:1], {7: "/opt/chrome/chrome"})
++    assert running["chrome"]["aliases"] == ["Chat"]
 +
 +
 +@pytest.mark.parametrize("platform, passed", [("linux", True), ("darwin", False), ("win32", False)])

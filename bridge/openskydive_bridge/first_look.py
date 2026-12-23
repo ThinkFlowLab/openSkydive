@@ -72,19 +72,22 @@ def _starts(name: str) -> list[str]:
     return [name[:end].rstrip() for end in ends[:-1]]
 
 
-def _ends(name: str, others: tuple[str, ...]) -> list[str]:
-    """The name's ends that start at a word's start and that the app's own program is called by too: "Edge" for
-    "Microsoft Edge" listed with "msedge", "Word" for "Microsoft Word" with "WINWORD". The end alone is not enough:
-    many names end in a plain word ("Telegram Desktop", "Find My"). So another of the app's names must end with it, and
-    not have the words before it, which would make that name only the whole name again ("FindMy")."""
-    def plain(text: str) -> str:
-        return "".join(each for each in text.casefold() if each.isalnum())
-
+def _ends(listed: str, others: tuple[str, ...]) -> list[str]:
+    """The listed name's ends that start at a word's start and that the app's program is called by too: "Edge" for
+    "Microsoft Edge" with "msedge" beside it, "Word" for "Microsoft Word" with "WINWORD". The end alone is not enough:
+    many names end in a plain word ("Telegram Desktop"). So a program's name (one run of letters and digits: not
+    "Microsoft.Media.Player") must end with it, and have none of the words before it ("FindMy" is the whole name
+    again). Nor is an end in lower case one: Linux lists programs ("gnome-photos"), and "photos" is a word."""
+    words = list(_WORD.finditer(listed))
+    programs = [each.casefold() for each in others if each.isalnum()]
     ends = []
-    for found in list(_WORD.finditer(name))[1:]:
-        before, end = plain(name[:found.start()]), plain(name[found.start():])
-        if before and end and any(plain(each).endswith(end) and before not in plain(each) for each in others):
-            ends.append(name[found.start():])
+    for at in range(1, len(words)):
+        end = listed[words[at].start():]
+        last = "".join(each for each in end.casefold() if each.isalnum())
+        before = [word.group().casefold() for word in words[:at]]
+        if last and not end[0].islower() and any(
+                program.endswith(last) and not any(word in program for word in before) for program in programs):
+            ends.append(end)
     return ends
 
 
@@ -110,8 +113,8 @@ def choose_app(apps: list[tuple], request: str) -> str | None:
     if whole:
         return whole[0] if len(whole) == 1 else None
     partly = [name for name, names in windowed.items()
-              if any(_names(request, part) for each in names
-                     for part in (*_starts(each), *_ends(each, tuple(other for other in names if other != each))))]
+              if any(_names(request, part)
+                     for part in (*(start for each in names for start in _starts(each)), *_ends(name, names[1:])))]
     return partly[0] if len(partly) == 1 else None
 
 
