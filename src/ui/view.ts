@@ -25,7 +25,7 @@ import {
 import type { Intent } from "../core/intent";
 import { isPreviewDataUrl, type OverlayMode, type VoiceState } from "../core/protocol";
 import { micIntent } from "../core/shortcutRouter";
-import { NO_KEY_LABELS, type KeyLabels } from "../core/shortcuts";
+import { forInputMethod, NO_KEY_LABELS, type KeyLabels } from "../core/shortcuts";
 import { MODES, modeInfo } from "./modes";
 import { billedTo, CLOUD_SOURCES, speechGoes } from "./voiceChecklist";
 import { makerOf, VoiceDrawer, voiceActive } from "./voiceDrawer";
@@ -1057,9 +1057,8 @@ class Panel {
       this.fitInput();
     });
     this.input.addEventListener("keydown", (event) => {
-      // An input method uses Enter to choose its words; WebKit marks that key only by its code.
-      const composing = event.isComposing || event.keyCode === 229;
-      if (event.key === "Enter" && !event.shiftKey && !composing) {
+      if (forInputMethod(event)) return; // Enter chooses its words, Esc drops them.
+      if (event.key === "Enter" && !event.shiftKey) {
         event.preventDefault();
         emit({ type: "submit", text: this.input.value });
       }
