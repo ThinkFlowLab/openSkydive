@@ -2329,9 +2329,7 @@ class LiveVoice:
         action, reason = vd.decide(vd.Heard(kind=ANSWER, evidence=evidence, transcript=heard, answer=kind or None,
                                             local=turn.local_words),
                                    self._state(turn))
-        done, note = False, ANSWER_AGAIN if turn.question and self._hands.question() is not None else "no question is open"
-        if reason in (vd.UNFINISHED, vd.LOCAL_DIFFERS):
-            note = self._not_heard_out(heard)
+        done, note = False, self._why_not_answered(turn, heard, reason)
         if action == vd.ANSWER:
             check = self.answer_check
             if check is not None and not check(turn.question, evidence):
@@ -2347,6 +2345,21 @@ class LiveVoice:
                    **({} if done else {"why": reason or why_not(note)}))
         self._emit(Event("voice_intent", {"intent": ANSWER, "text": "", "heard": heard, "done": done, "note": note}))
         await self._answer(event, note if done else f"not done: {note}")
+
+    def _why_not_answered(self, turn: _Turn, heard: str, reason: str) -> str:
+        if not turn.question or self._hands.question() is None:
+            return "no question is open"
+        return self._not_heard_out(heard) if reason in (vd.UNFINISHED, vd.LOCAL_DIFFERS) else ANSWER_AGAIN
+
+    def _why_held(self, kind: str, heard: str, reason: str) -> str:
+        """Why a go-on was not done, for the bar; "" for anything else, whose pause the end of the sentence tells."""
+        if reason == vd.UNFINISHED:
+            return self._not_heard_out(heard)
+        if reason == vd.ECHO:  # it only cut the app's audio: say it again once that has stopped
+            note = SAY_AGAIN_ZH if _SYLLABLE.search(heard) else SAY_AGAIN
+            self._alert(note)
+            return note
+        return VOICE_CANNOT_RESUME if reason == vd.CANNOT_RESUME else NOT_CAUGHT if kind == RESUME else ""
 
     def _not_heard_out(self, heard: str) -> str:
         """Says on the bar why an answer or "continue" did not count, with the button as the way out."""
@@ -2459,13 +2472,7 @@ class LiveVoice:
             await self._answer(event, "noted")
         else:  # the default: a running task stays paused at the end of the sentence, and the bar says why
             turn.intents.append(kind)
-            # A go-on not done is said why on the bar; anything else is the pause the end of the sentence says.
-            note = (VOICE_CANNOT_RESUME if reason == vd.CANNOT_RESUME
-                    else self._not_heard_out(heard) if reason == vd.UNFINISHED
-                    else (SAY_AGAIN_ZH if _SYLLABLE.search(heard) else SAY_AGAIN) if reason == vd.ECHO
-                    else NOT_CAUGHT if kind == RESUME else "")
-            if reason == vd.ECHO:
-                self._alert(note)  # it only cut the app's audio: say it again once that has stopped
+            note = self._why_held(kind, heard, reason)
             self._mark("live_intent", intent=kind[:20], turn=turn.n, done=False, text_len=0, heard_len=len(heard),
                        why=reason)
             if note:
