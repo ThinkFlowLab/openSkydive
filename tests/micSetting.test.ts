@@ -1,0 +1,121 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { chosenIn, preferencesIn, takesDictation } from "../src/core/overlayState";
+import type { AgentCommand, AgentEvent } from "../src/core/protocol";
+import { Controller } from "../src/ui/controller";
+
+const STORED = { micOn: true, defaultView: "pill", privateMode: false, privateApp: null } as const;
+
+let sent: AgentCommand[];
+let deliver: (event: AgentEvent) => void;
+let bar: Controller;
+
+const startWith = (micOn: boolean): void => {
+  sent = [];
+  bar = new Controller({
+    transport: { send: (command) => void sent.push(command), onEvent: (listener) => { deliver = listener; return () => {}; } },
+    render: () => {}, clock: () => 0, newTaskId: () => "t1", openPane: () => {}, voiceOnOpen: async () => "gemini",
+    preferences: preferencesIn({ ...STORED, micOn }),
+  });
+};
+const settings = (changed: { micOn?: boolean; defaultView?: "panel" }): void =>
+  bar.handle({ type: "setPreferences", chosen: chosenIn({ ...STORED, ...changed }) });
+const opens = async (): Promise<void> => {
+  bar.handle({ type: "open" });
+  await vi.advanceTimersByTimeAsync(0);
+};
+const close = (): void => bar.handle({ type: "close" });
+const cloud = (on: boolean): void => deliver({ type: "live_voice", on, connected: on, spent_usd: 0, reason: "" });
+const listens = (): [boolean, number] => [takesDictation(bar.current), sent.filter((line) => line.type === "set_live_voice" && line.on).length];
+
+beforeEach(() => void vi.useFakeTimers());
+afterEach(() => {
+  bar.dispose();
+  vi.useRealTimers();
+});
+
+it("turned off, the next opening listens with nothing: no dictation and no Cloud voice", async () => {
+  startWith(true);
+  settings({ micOn: false });
+  await opens();
+  expect(listens()).toEqual([false, 0]);
+});
+
+it("turned on, the next opening listens", async () => {
+  startWith(false);
+  settings({ micOn: true });
+  await opens();
+  expect(listens()[1]).toBe(1);
+});
+
+it("turned off while Cloud voice has the microphone, the next opening starts neither", async () => {
+  startWith(true);
+  await opens();
+  cloud(true);
+  settings({ micOn: false });
+  close();
+  cloud(false);
+  await opens();
+  expect(listens()).toEqual([false, 1]);
+});
+
+it("turned off behind a finished task, opening its panel does not listen", async () => {
+  startWith(true);
+  bar.handle({ type: "submit", text: "x" });
+  bar.handle({ type: "open" });
+  bar.handle({ type: "submit", text: "export the sheet" });
+  deliver({ type: "done", task: "t1", summary: "Exported", steps: 1 });
+  settings({ micOn: false });
+  await opens();
+  expect(listens()).toEqual([false, 0]);
+});
+
+it("turned off, dictation in the open bar stops", async () => {
+  startWith(true);
+  bar.handle({ type: "open" });
+  settings({ micOn: false });
+  expect(takesDictation(bar.current)).toBe(false);
+});
+
+it("turned on, an open bar does not begin to listen by itself", () => {
+  startWith(false);
+  bar.handle({ type: "open" });
+  settings({ micOn: true });
+  expect([bar.current.micOn, takesDictation(bar.current)]).toEqual([true, false]);
+});
+
+it("turned on to match, dictation the person started by the mic goes on", () => {
+  startWith(false);
+  bar.handle({ type: "open" });
+  bar.handle({ type: "toggleMic" });
+  settings({ micOn: true });
+  expect(takesDictation(bar.current)).toBe(true);
+});
+
+it("another change keeps a mic the person turned off in the panel", async () => {
+  startWith(true);
+  bar.handle({ type: "open" });
+  bar.handle({ type: "toggleMic" });
+  settings({ defaultView: "panel" });
+  close();
+  await opens();
+  expect([bar.current.defaultView, bar.current.micOn]).toEqual(["panel", false]);
+});
+
+it("each change counts, also one that goes back", async () => {
+  startWith(true);
+  settings({ micOn: false });
+  settings({ micOn: true });
+  settings({ micOn: false });
+  settings({ micOn: false, defaultView: "panel" });
+  await opens();
+  expect(listens()).toEqual([false, 0]);
+});
+
+it("another change leaves a Cloud voice that listens as it is", async () => {
+  startWith(true);
+  await opens();
+  cloud(true);
+  deliver({ type: "voice_listening" });
+  settings({ defaultView: "panel" });
+  expect(bar.current.liveVoice.listening).toBe(true);
+});

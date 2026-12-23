@@ -685,12 +685,12 @@ describe("private mode", () => {
 
   it("reads the setting: off shares every app, on with no pick shares none yet", () => {
     const sharing = (privateMode: boolean, privateApp: string | null) =>
-      chosenIn({ defaultView: "panel", privateMode, privateApp }).sharing;
+      chosenIn({ micOn: true, defaultView: "panel", privateMode, privateApp }).sharing;
     expect(sharing(false, "Mail")).toEqual({ kind: "all" });
     expect(sharing(true, null)).toEqual({ kind: "unpicked" });
     expect(sharing(true, "")).toEqual({ kind: "unpicked" });
     expect(sharing(true, "Mail")).toEqual(mail);
-    expect(chosenIn({ defaultView: "panel", privateMode: true, privateApp: "Mail" }).defaultView).toBe("panel");
+    expect(chosenIn({ micOn: true, defaultView: "panel", privateMode: true, privateApp: "Mail" }).defaultView).toBe("panel");
   });
 });
 

@@ -249,6 +249,8 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 - **Cloud voice** starts in two ways, both yours: the switch under **Voice**, before a task, or opening the bar, with a voice you left on or with Gemini as your voice.
   Another agent's request never starts it. Closing the overlay or choosing Private mode stops it. The microphone and
   both picture permissions require separate choices.
+  Turning **Microphone on when the bar opens** off in Settings counts at once: dictation stops, and the next opening starts no
+  voice. A Cloud voice that is already on stays on until you click **Turn off** or close the bar.
 - **Gemini starts with the bar** when it is your voice, its key is there and both speech models are downloaded. It is your
   voice if you picked it under **Voice** or in setup. If you never picked a voice, it is also yours once you gave
   openSkydive a Gemini key: one saved in the app, or the one your Google task model or Streaming uses. A

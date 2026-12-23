@@ -94,8 +94,12 @@ export class Controller {
   private readonly ticker: ReturnType<typeof setInterval>;
   private voiceAlertTimer: ReturnType<typeof setTimeout> | null = null;
 
+  /** The microphone's switch as Settings last had it; the panel's mic changes the state only. */
+  private micSetting: boolean;
+
   constructor(private readonly deps: ControllerDeps) {
     this.state = initialState(deps.preferences ?? {});
+    this.micSetting = this.state.micOn;
     this.unsubscribe = deps.transport.onEvent((event) => {
       if (this.closingVoice && event.type.startsWith("voice_")) return;
       // The GPT-Live preview is for conversation only, including when a typed task is running.
@@ -483,8 +487,11 @@ export class Controller {
     this.submit(request, false, undefined, {}, fromAgent);
   }
 
-  private setPreferences(chosen: Chosen): void {
-    this.apply({ type: "ui/setPreferences", chosen });
+  /** `micOn` counts only when it changed: any other saved setting leaves the mic as the person set it in the panel. */
+  private setPreferences({ micOn = this.micSetting, ...chosen }: Chosen): void {
+    const changed = micOn !== this.micSetting;
+    this.micSetting = micOn;
+    this.apply({ type: "ui/setPreferences", chosen: changed ? { ...chosen, micOn } : chosen });
     // Private mode: the core tells the bridge that runs now itself (`private_mode`); this asks too, when voice shows
     // on. Not always: a line to no bridge would start one.
     if (chosen.sharing.kind !== "all") this.closeVoice("private");

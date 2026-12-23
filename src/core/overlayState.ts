@@ -70,18 +70,19 @@ export function preferencesIn(
   settings: (Pick<Settings, "micOn" | "defaultView" | "privateMode" | "privateApp"> & VoiceSettings & Partial<Pick<Settings, "mode">>) | null,
 ): Preferences {
   if (settings === null) return {};
-  const { micOn, mode = "act" } = settings;
-  return { micOn, mode, ...chosenIn(settings) };
+  const { mode = "act" } = settings;
+  return { mode, ...chosenIn(settings) };
 }
 
 /** The overlay's part of the settings, which can change while it is open. */
-export type Chosen = Pick<OverlayState, "defaultView" | "sharing"> & Partial<Pick<OverlayState, "voiceApprovals" | "voicePictures">>;
+export type Chosen = Pick<OverlayState, "defaultView" | "sharing"> & Partial<Pick<OverlayState, "micOn" | "voiceApprovals" | "voicePictures">>;
 
-export function chosenIn(settings: Pick<Settings, "defaultView" | "privateMode" | "privateApp"> & VoiceSettings): Chosen {
-  const { defaultView, privateMode, privateApp, voicePictures = {} } = settings;
+export function chosenIn(settings: Pick<Settings, "micOn" | "defaultView" | "privateMode" | "privateApp"> & VoiceSettings): Chosen {
+  const { micOn, defaultView, privateMode, privateApp, voicePictures = {} } = settings;
   const voiceApprovals = settings.voiceApprovals !== false; // on unless turned off (settings from before it: on)
-  if (!privateMode) return { defaultView, sharing: { kind: "all" }, voiceApprovals, voicePictures };
+  if (!privateMode) return { micOn, defaultView, sharing: { kind: "all" }, voiceApprovals, voicePictures };
   return {
+    micOn,
     defaultView,
     sharing: privateApp === null || privateApp === "" ? { kind: "unpicked" } : { kind: "app", app: privateApp },
     voiceApprovals,
@@ -606,6 +607,16 @@ const settingsUnread = (state: OverlayState, detail: string): OverlayState => {
 const openingVoice = (state: OverlayState, opening: VoiceProvider | null): OverlayState =>
   ({ ...state, liveVoice: opening ? { ...LIVE_VOICE_OFF, opening } : LIVE_VOICE_OFF, voiceNext: null });
 
+/** The Settings switch for the microphone. Turned on, it never begins to listen by itself: the person opens or clicks. */
+const setMic = (state: OverlayState, micOn: boolean): OverlayState => ({ ...state, micOn, micTaken: false, invited: state.invited && state.micOn });
+
+function setPreferences(state: OverlayState, { micOn, ...chosen }: Chosen): OverlayState {
+  // Cloud voice stays as the bridge says it is: the controller asks it off for Private mode, and the line and badge
+  // go off when the bridge says it is off, never before.
+  const liveVoice = chosen.sharing.kind === "all" ? state.liveVoice : { ...state.liveVoice, listening: false, note: "" };
+  return { ...(micOn === undefined ? state : setMic(state, micOn)), ...chosen, liveVoice };
+}
+
 function reduceKeptChoice(state: OverlayState, action: KeptChoice): OverlayState {
   switch (action.type) {
     case "ui/toggleVoiceSound":
@@ -626,10 +637,7 @@ function reduceUi(state: OverlayState, action: UiAction): OverlayState {
     case "ui/close":
       return close(state);
     case "ui/setPreferences":
-      // Cloud voice stays as the bridge says it is: the controller asks it off for Private mode, and the line and badge
-      // go off when the bridge says it is off, never before.
-      return { ...state, ...action.chosen, liveVoice: action.chosen.sharing.kind === "all" ? state.liveVoice :
-        { ...state.liveVoice, listening: false, note: "" } };
+      return setPreferences(state, action.chosen);
     case "ui/draft":
       // The prompt, or a finished task's box, where words run as its follow-up.
       return takesRequest(state.phase) ? { ...state, draft: boxed(action.text), typed: false } : state;
