@@ -36,7 +36,7 @@ async def test_a_sentence_with_a_hole_in_it_never_runs(words, with_model, note):
     await hears(app, *[LOUD] * 60, *[QUIET] * SPEECH_ENDS)
     await answered(app, "and now the rest")
     assert requests(app) == [] and ("speech_end",) not in [s for b in app.backends for s in b.sent]
-    assert alerts(app)[0] == note and app.live.on
+    assert alerts(app) == [note] and app.live.on
     await app.session.close()
 
 

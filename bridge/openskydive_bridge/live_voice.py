@@ -418,6 +418,8 @@ class _Turn:
     overlapped: bool = False  # still check the final words if playback had to stop before recognition
     withheld: bool = False  # no more of it leaves the computer: no local command model, a slow line, too long, or a gap in it
     cut_in: bool = False  # it may have begun before this microphone was open, or it is the rest of one that did
+    broken_off: bool = False  # it was ended here, in the middle of speech
+    runs_on: bool = False  # it began as such a one ended, with no pause between them
     repeats: str = ""  # the words of the cut sentence just before it: said again whole, they are no rest of it
     cut_since: float = 0.0  # when the first sentence of that kind began
     audio_s: float = 0.0  # audio heard on this machine so far: a short command is judged by it, not by the clock
@@ -861,7 +863,7 @@ class LiveVoice:
         speaking = turn is not None and not turn.spoken
         self._mark("live_device_reopens", speaking=speaking)
         if speaking:
-            turn.local_words = turn.partial
+            turn.local_words, turn.broken_off = turn.partial, True
             await self._cut_short(turn, "")
         await self._restart_detector()
         self.unheard = True
@@ -1424,7 +1426,13 @@ class LiveVoice:
                 await self.speech_end()
 
     def _past_limit(self, turn: _Turn) -> bool:
-        return self._clock() - self._speech_started > (MAX_KEPT_HERE_S if turn.kept_here else MAX_SPEECH_S)
+        """A task that nothing holds (it began, or Resume was pressed, during this sentence) needs a "stop" to be heard."""
+        soon = turn.kept_here or self._runs_freely()
+        return self._clock() - self._speech_started > (MAX_KEPT_HERE_S if soon else MAX_SPEECH_S)
+
+    def _runs_freely(self) -> bool:
+        h = self._hands
+        return h.running() and not (h.paused() or h.soft_held() or h.paused_by_hands() or h.paused_by_other())
 
     async def _end_in_speech(self, turn: _Turn) -> None:
         """The sentence ends here, in the middle of speech. What follows lacks its start: it stays on this machine, which
@@ -1432,6 +1440,7 @@ class LiveVoice:
         if not turn.kept_here:
             self._mark("live_too_long", turn=turn.n)
             await self._cut_short(turn, TOO_LONG_ZH if _SYLLABLE.search(turn.partial) else TOO_LONG_EN)
+        turn.broken_off = True
         await self._restart_detector()
 
     async def _restart_detector(self) -> None:
@@ -1444,9 +1453,12 @@ class LiveVoice:
         turn.withheld = turn.cut_in = turn.failed = True
         turn.why = why
         turn.cut_since, self._last_cut = self._clock(), turn
+        if self._hands.running():
+            self._hands.pause()  # first: reaching the cap below turns voice off, which lets go of the hold
         if not turn.local:  # the model has the start of it: with no end sent, only closing makes it forget that
             await self._close()
             await self._billed(UNREPORTED_REPLY_USD)
+            self._reported = False  # it was no reply: the next one is billed by itself
             self._say_state()
 
     def _count_quiet(self, pcm: bytes) -> None:
@@ -1582,7 +1594,7 @@ class LiveVoice:
         rest = cut is not None and turn.began - cut.cut_since <= CUT_CHAIN_S
         if not (cut_in or rest):
             return False
-        turn.why = cut.why if cut is not None else ""
+        turn.runs_on = cut is not None and cut.broken_off
         turn.cut_since = cut.cut_since if rest else turn.began
         self._last_cut, turn.repeats = turn, cut.local_words if rest else ""
         return True
@@ -1782,13 +1794,27 @@ class LiveVoice:
             return
         await self._finish_speech(turn)
 
+    def _hold_again(self, turn: _Turn) -> None:
+        """Resume was pressed during it, or the task began: it has no hold of its own that could become a pause. At a
+        card on screen a sentence never holds the task."""
+        if turn.runs_on and self._runs_freely():
+            self._hands.pause()
+
+    def _may_lack_words(self, turn: _Turn) -> bool:
+        """A cut sentence, unless it was a noise with no words and no task runs."""
+        return turn.cut_in and (bool(turn.local_words.strip()) or turn.withheld or self._hands.running())
+
     def _tell_start_missed(self, turn: _Turn) -> None:
         """Without its start a sentence may ask for the opposite: nothing runs, a running task stays paused, and the
         user is told, unless it was a noise with no words."""
-        if not turn.cut_in or not (turn.local_words.strip() or turn.withheld or self._hands.running()):
+        if not self._may_lack_words(turn):
             return
         self._mark("live_start_missed", turn=turn.n)
+        turn.loss_told = turn.runs_on and not (turn.held or self._runs_freely())  # as the sentence before it ended
+        if turn.loss_told:
+            return
         if self._hands.running():
+            self._hold_again(turn)
             turn.keep_hold = True
             self._block_continue(turn)
             self._tell_lost(turn, turn)
