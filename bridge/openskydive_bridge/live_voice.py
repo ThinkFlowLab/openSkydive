@@ -2623,12 +2623,15 @@ class LiveVoice:
         self._drop_number(turn, heard)
 
     def _drop_number(self, turn: _Turn, heard: str) -> None:
-        """The question is over. The bar says what was not sent when another request or change went on without it; a task
-        that the question paused stays paused, and "continue" goes on without what was not sent."""
+        """The question is over. The bar says what was not sent when another request or change went on without it. A task
+        that the question paused stays paused, and "continue" goes on without what was not sent or was taken back."""
         asked, self._unchecked = self._unchecked, None
-        if asked is None or corrects_number(heard) or not {START_TASK, STEER} & set(turn.done):
+        went_on = {START_TASK, STEER} & set(turn.done)
+        if asked is None or corrects_number(heard) or not (went_on or (turn.intent or {}).get("kind") == "cancel_queued"):
             return
         self._retry_after = 0  # set by the question, or by a yes to it that did not count
+        if not went_on:
+            return
         zh = _SYLLABLE.search(asked[3])
         paused = (NUMBER_PAUSED_ZH if zh else NUMBER_PAUSED_EN) if self._hands.paused() else ""
         self._mark("live_number_dropped", turn=turn.n)

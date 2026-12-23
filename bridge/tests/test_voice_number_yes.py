@@ -403,15 +403,21 @@ async def test_a_yes_that_was_sent_is_not_asked_for_again_though_its_reply_never
     await app.session.close()
 
 
-@pytest.mark.parametrize("words", ["never mind", "算了"])
-async def test_a_change_taken_back_at_the_question_is_not_sent(words):
+@pytest.mark.parametrize("words, go_on", [("never mind", "continue"), ("算了", "继续")])
+async def test_after_a_change_taken_back_at_the_question_continue_goes_on_at_the_first_try(words, go_on):
     app, agent = await asked()
     await says(app, words, words, ear("cancel_queued", words))
     assert agent.steered == [] and holder(app) == "voice"
+    await says(app, go_on, go_on, ear("resume", go_on))
+    assert agent.steered == [] and holder(app) is None
+    await app.session.close()
+
+
+async def test_a_yes_after_a_change_was_taken_back_sends_nothing():
+    app, agent = await asked()
+    await says(app, "算了", "算了", ear("cancel_queued", "算了"))
     await says(app, "yes", "yes", ALLOW)
     assert agent.steered == [] and holder(app) == "voice"
-    await app.send("resume", task="t1")
-    assert agent.steered == [] and holder(app) is None
     await app.session.close()
 
 
