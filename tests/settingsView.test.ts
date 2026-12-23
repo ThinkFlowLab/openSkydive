@@ -813,7 +813,7 @@ describe("appearance", () => {
     const box = byLabel<HTMLInputElement>("Microphone on when the bar opens");
     expect(box.checked).toBe(true);
     expect(box.disabled).toBe(false);
-    expect(text()).toContain("You can always type instead.");
+    expect(text()).toContain("Turning it off also ends Cloud voice. You can always type instead.");
     change(box, false);
     await flush();
     expect(api.saved.at(-1)?.micOn).toBe(false);
