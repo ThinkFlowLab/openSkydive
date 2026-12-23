@@ -5,10 +5,13 @@ once. This opens the form page (qa/live/form_page.html) twice, as it is and with
 and drives it with the desktop driver as the code a model writes does: click, and read on the next line. No model, no
 key. It calls the driver directly, without the bridge.
 
-It reports and does not judge: the driver does not wait for a page to settle after an action, so the late page is
-EXPECTED to give early reads today, and their number does not change the exit code. Once the product waits, zero early
-reads becomes the rule and this file should fail on any. It does fail when it could not measure: a click that did not
-reach the page, or a result that never showed.
+It reports and does not judge: on Linux the driver does not wait for a page to change after an action, so the late page
+is EXPECTED to give early reads today, and their number does not change the exit code. Once the driver waits, up to a
+limit, zero early reads becomes the rule for every delay within that limit, and this file should fail on any. It does
+fail when it could not measure: a click that did not reach the page, or a result that never showed.
+
+"seen after" is when a read of the whole tree first showed the result. It is as coarse as one such read takes, and is
+not the moment the page showed it.
 
   xvfb-run -a -s "-screen 0 1920x1080x24 +extension Composite" dbus-run-session -- sh -ec "
     openbox & sleep 1; bridge/.venv/bin/python qa/demo/late_reads.py --rounds 20"
@@ -78,7 +81,7 @@ def wait_shown(app, line: str) -> None:
 
 
 def measure(app, page, rounds: int) -> list[dict]:
-    """One row an action: whether the first read after it was early, and how long after it a read showed the result."""
+    """One row an action: whether the first read after it was early, and when a read had shown the result."""
     rows = []
     for n in range(rounds):
         page.apply({"op": "reset"})
@@ -91,7 +94,7 @@ def measure(app, page, rounds: int) -> list[dict]:
             if early:
                 wait_shown(app, line)
             rows.append({"round": n, "action": name, "early": early,
-                         "shown_ms": round((time.monotonic() - began) * 1000)})
+                         "seen_ms": round((time.monotonic() - began) * 1000)})
         if page.state != WANT:
             raise RuntimeError(f"the page's server has {page.state}, not {WANT}")
     return rows
@@ -100,7 +103,7 @@ def measure(app, page, rounds: int) -> list[dict]:
 def report(late: int, rows: list[dict]) -> str:
     def line(name, some):
         early = [r for r in some if r["early"]]
-        after = f", shown after {statistics.median(r['shown_ms'] for r in early):.0f} ms (median)" if early else ""
+        after = f", seen after {statistics.median(r['seen_ms'] for r in early):.0f} ms (median)" if early else ""
         return f"late={late} {name}: {len(early)} of {len(some)} reads were early{after}"
     return "\n".join([line("all", rows), *(line(name, [r for r in rows if r["action"] == name]) for name, _, _ in ACTIONS)])
 
