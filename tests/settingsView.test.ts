@@ -828,7 +828,7 @@ describe("how tasks run", () => {
     for (const [voiceSource, said] of [
       ["gemini", "Gemini listens when you open the bar"],
       [null, "Gemini listens when you open the bar"],
-      ["dictation", "pick Gemini under Voice"],
+      ["dictation", "turn on Gemini"],
       ["openai", "Your voice goes to OpenAI and your tasks to Google"],
     ] as const) {
       api.settings = { ...api.settings, taskModel: "gemini-live", voiceSource };

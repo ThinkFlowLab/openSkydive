@@ -65,11 +65,11 @@ function noteFor(settings: Settings): string {
   switch (settings.voiceSource) {
     case null: // Streaming uses the Gemini key, so Gemini is the voice too.
     case "gemini":
-      return "Gemini listens when you open the bar, once it is set up under Voice. Typed tasks work too.";
+      return "Gemini listens when you open the bar, once it is set up under Voice there. Typed tasks work too.";
     case "dictation":
-      return "Typed tasks work now. To talk to it, pick Gemini under Voice.";
+      return "Typed tasks work now. To talk to it, open Voice in the panel and turn on Gemini.";
     default:
-      return `Your voice goes to ${CLOUD_SOURCES[settings.voiceSource].maker} and your tasks to Google. To use one session for both, pick Gemini under Voice.`;
+      return `Your voice goes to ${CLOUD_SOURCES[settings.voiceSource].maker} and your tasks to Google. To use one session for both, pick Gemini under Voice in the panel.`;
   }
 }
 
