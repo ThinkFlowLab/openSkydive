@@ -398,12 +398,14 @@ class TaskOutcome:
                 return f"Not run: the user skipped {action}. Do not try it again. Do something else, or finish."
         always = {"overwrite"} if self.save_requested else set()
         self.asking = [action for action in _ACTIONS if action in actions & (self.restricted | always)]
-        self.save_requested = self.save_requested or "save" in self.asking
         return None
 
-    def skip(self) -> None:
-        """The person said no to the question about ``asking``. An overwrite of a requested save stays a question."""
-        self.skipped |= self.restricted.intersection(self.asking)
+    def answered(self, yes: bool) -> None:
+        """The person's answer to the question about ``asking``. An overwrite of a requested save is asked each time."""
+        if yes:
+            self.save_requested = self.save_requested or "save" in self.asking
+        else:
+            self.skipped |= self.restricted.intersection(self.asking)
 
     def question(self, title: str, path: str) -> str | None:
         """The title of the card for the step that ``refusal`` just let through, or None when it needs none of ours."""
