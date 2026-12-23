@@ -801,7 +801,7 @@ async def test_answering_a_question_in_the_bar_does_not_count_as_moving():
 
 
 async def test_a_chinese_step_asks_with_its_whole_title_and_a_button_named_by_its_verb():
-    title = "发送邮件给财务部并附上第三季度报告"
+    title = "发送第三季度的销售报告和所有附件给财务部的全体同事"
     overlay = Overlay(FakeAgent([(title, "app.element(3).click()")]))
     await overlay.start()
     await overlay.until("confirm")

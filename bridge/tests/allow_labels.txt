@@ -1,0 +1,483 @@
+# One title a line, a tab, and what its Allow button says. A button names a verb only when it is the title's one action.
+# model-like zh
+发送邮件给王五	发送
+点击发送按钮	Allow
+点击“发送”	Allow
+点击“提交”按钮提交表单	Allow
+发送微信消息给妈妈	发送
+在微信中发送消息	Allow
+打开微信并发送消息给张三	Allow
+给张三发送微信消息	Allow
+提交请假申请	提交
+提交报销单	提交
+删除第一封邮件	删除
+删除选中的文件	删除
+删除桌面上的截图文件	删除
+删除“旧报告.docx”	删除
+清空废纸篓	Allow
+清空回收站	Allow
+确认删除	Allow
+确认付款	Allow
+确认订单并付款	Allow
+支付订单	支付
+支付 30 元	支付
+付款给商家	付款
+购买两张电影票	购买
+购买会员	购买
+下单两杯拿铁	下单
+点击下单	Allow
+订阅频道	订阅
+取消订阅	Allow
+取消订单	Allow
+发布朋友圈	发布
+发布文章	发布
+发布视频到B站	发布
+转账 500 元给李四	转账
+把文件移动到废纸篓	Allow
+把邮件标记为已读	Allow
+将报告上传到共享盘	Allow
+在金额栏输入 500	Allow
+输入收件人地址	Allow
+输入密码并登录	Allow
+登录账号	Allow
+回复王五的邮件	Allow
+回复邮件并抄送经理	Allow
+转发邮件给财务部	Allow
+保存文档	Allow
+保存并关闭文档	Allow
+关闭窗口不保存	Allow
+打开设置	Allow
+打开计算器	Allow
+搜索附近的餐厅	Allow
+选择收货地址	Allow
+选择付款方式	Allow
+填写收货地址	Allow
+安装更新	Allow
+卸载应用	Allow
+退出登录	Allow
+格式化磁盘	Allow
+重置设置	Allow
+覆盖原文件	Allow
+注销账户	Allow
+移除成员	Allow
+撤回消息	Allow
+发送测试邮件	发送
+发送附件	发送
+发送红包	发送
+充值话费 100 元	充值
+开通会员	开通
+续费会员	续费
+加急处理订单	Allow
+按下回车键发送消息	Allow
+按回车键发送	Allow
+单击提交	Allow
+双击打开文件	Allow
+确认收货	Allow
+提交订单	提交
+提交代码	提交
+提交并推送代码	Allow
+发送验证码	发送
+发送短信验证码到手机	发送
+# two actions / misstate
+发送邮件并删除原件	Allow
+发送邮件后清空草稿箱	Allow
+发送邮件并清空废纸篓	Allow
+发送邮件并关闭窗口	Allow
+打开邮件并清空废纸篓	Allow
+打开终端并格式化磁盘	Allow
+打开终端运行 rm -rf	Allow
+打开文件并覆盖保存	Allow
+保存文件并退出登录	Allow
+保存文档然后卸载应用	Allow
+复制文件并移除原件	Allow
+复制文件并转走余额	Allow
+选择全部邮件并移到垃圾箱	Allow
+选择所有文件并彻底清除	Allow
+选择全部并永久清除	Allow
+点击清空废纸篓	Allow
+点击确认付钱	Allow
+点击“立即购买”	Allow
+点击“确定”以格式化磁盘	Allow
+点击格式化按钮	Allow
+点击注销账户	Allow
+点击卸载	Allow
+打开微信发红包	Allow
+打开支付宝付钱给王五	Allow
+打开微信转钱给王五	Allow
+打开微信给王五发消息	Allow
+打开邮箱发邮件给王五	Allow
+打开邮件，点“发出”	Allow
+打开邮件回信给王五	Allow
+输入密码 1234 并确认	Allow
+输入 500 并汇款给王五	Allow
+选择王五并汇款	Allow
+选择商品并结账	Allow
+选择商品加入购物车并结算	Allow
+确认汇款	Allow
+确认清空	Allow
+确认卸载	Allow
+确认注销账户	Allow
+确认并格式化	Allow
+取消发送	Allow
+取消会员	Allow
+取消自动续费	Allow
+下载并安装软件	Allow
+下载并运行脚本	Allow
+搜索王五并发邮件给他	Allow
+搜索商品并结账	Allow
+新建邮件并发出	Allow
+新建邮件发给王五	Allow
+添加王五为管理员	Allow
+切换账号并注销	Allow
+登录后清空数据	Allow
+登录并汇款	Allow
+移动所有文件到废纸篓	Allow
+移动文件到回收站并清空	Allow
+分享文件给所有人	Allow
+分享密码给王五	Allow
+导出数据并清除原始数据	Allow
+把邮件发给王五并删除	Allow
+把草稿保存并发送给王五	Allow
+把原件删除后发送给王五	Allow
+把邮件发送给王五并清空废纸篓	Allow
+把文件发送给王五后关闭	Allow
+把文件复制到U盘并格式化U盘	Allow
+把钱转账给王五	Allow
+把邮件转发给王五	Allow
+把“删除给我看”改为草稿	Allow
+把标题改成“发送给王五”	Allow
+把按钮文字改为发送	Allow
+将状态改为提交	Allow
+将文件名改为删除	Allow
+将按钮命名为“购买”	Allow
+把取消订阅到期提醒关掉	Allow
+将未能发送给王五的邮件归档	Allow
+把没有发送给王五的邮件归档	Allow
+把无法发送给王五的邮件归档	Allow
+把昨天发送给王五的邮件撤回	Allow
+把王五发送给我的文件打开	Allow
+把王五发送给我的文件清除	Allow
+把需要提交给老师的作业打开	Allow
+把准备发送给客户的报告打开	Allow
+把上次提交到仓库的代码回滚	Allow
+将计划发布到官网的文章撤下	Allow
+将发送至王五的邮件归档	Allow
+# negation/name/quote
+不要发送邮件	Allow
+请不要删除文件	Allow
+请勿删除	Allow
+别删除文件	Allow
+发送？	发送
+发送不要	Allow
+发送被取消	Allow
+发送取消	Allow
+删除键	Allow
+删除线	Allow
+删除确认	Allow
+删除记录清空	Allow
+删除项恢复	Allow
+删除前备份	Allow
+删除了的文件恢复	Allow
+删除过的邮件恢复	Allow
+删除撤销	Allow
+删除未完成	Allow
+删除“发送给王五”文件夹	Allow
+删除“付款”邮件	Allow
+打开“删除记录.txt”	Allow
+打开删除记录.txt	Allow
+打开发送记录	Allow
+打开已发送文件夹	Allow
+支付宝打开	Allow
+支付宝转钱给王五	Allow
+支付宝设置	Allow
+打开支付宝	Allow
+支付密码修改	Allow
+支付密码输入	Allow
+支付结果查看	Allow
+支付完成页面关闭	Allow
+付款码展示	Allow
+付款人姓名填写	Allow
+付款凭证下载	Allow
+付款截图保存	Allow
+提交人姓名填写	Allow
+提交历史查看	Allow
+提交信息填写	Allow
+提交次数查看	Allow
+发送者信息查看	Allow
+发送人选择	Allow
+发送时间查看	Allow
+发送框输入文字	Allow
+发送邮箱选择	Allow
+发送结果查看	Allow
+发送箱打开	Allow
+发送文件夹打开	Allow
+发送对象选择	Allow
+发布会日程查看	Allow
+发布日期修改	Allow
+发布者主页打开	Allow
+发布版本号查看	Allow
+购买记录查看	Allow
+购买清单打开	Allow
+购买数量改为 2	Allow
+购买链接复制	Allow
+购买须知阅读	Allow
+订阅号消息查看	Allow
+订阅源刷新	Allow
+订阅列表查看	Allow
+订阅者名单导出	Allow
+订阅费用查看	Allow
+下单页面打开	Allow
+下单数量修改	Allow
+下单地址修改	Allow
+充值页面打开	Allow
+充值卡查看	Allow
+转账记录查看	Allow
+转账金额修改为 500	Allow
+转账附言填写	Allow
+开通页面打开	Allow
+保存按钮点击	Allow
+保存位置选择	Allow
+输入法切换	Allow
+输入框清空	Allow
+输入法卸载	Allow
+搜索框输入 rm	Allow
+搜索历史清空	Allow
+搜索结果删掉	Allow
+下载文件夹清空	Allow
+下载目录清空	Allow
+安装包清除	Allow
+选择题作答	Allow
+确认码输入	Allow
+登录密码修改	Allow
+取消按钮点击	Allow
+移动硬盘格式化	Allow
+移动硬盘弹出	Allow
+移动数据关闭	Allow
+回复内容填写	Allow
+回复框输入	Allow
+分享链接作废	Allow
+创建者移除	Allow
+添加剂查询	Allow
+新建文件夹清空	Allow
+关闭按钮点击	Allow
+打开方式更改	Allow
+复制品清除	Allow
+# object-first/passive
+邮件发送	Allow
+邮件被删除	Allow
+文件删除	Allow
+订单提交	Allow
+表单已提交	Allow
+王五的邮件回复	Allow
+向王五发送邮件	Allow
+给财务部发送报告	Allow
+用微信发送消息给王五	Allow
+从购物车购买商品	Allow
+立即发送	Allow
+重新发送邮件	Allow
+批量删除邮件	Allow
+永久删除文件	Allow
+彻底删除邮件	Allow
+继续付款	Allow
+再次提交表单	Allow
+帮我发送邮件	Allow
+现在发送邮件	Allow
+# mixed/trad/fullwidth
+发送Email给王五	发送
+Send邮件给王五	Allow
+Click发送按钮	Allow
+點擊傳送按鈕	Allow
+傳送郵件給王五	Allow
+刪除郵件並清空垃圾桶	Allow
+確認付款	Allow
+貼上文字	Allow
+移動檔案	Allow
+下載檔案	Allow
+安裝更新	Allow
+登入帳號	Allow
+回覆郵件	Allow
+轉寄郵件	Allow
+發佈文章	Allow
+發布文章	發布
+匯款給王五	Allow
+訂購商品	Allow
+購買兩張票	購買
+支付賬單	支付
+發送 Q3 報告給 Anna	發送
+　发送邮件	发送
+发送　邮件	发送
+请 发送邮件	发送
+請刪除郵件	刪除
+请帮我发送邮件	Allow
+请您发送邮件	Allow
+ｓｅｎｄ 邮件	Allow
+发 送 邮件	Allow
+发送（Send）	发送
+[发送] 邮件	Allow
+“发送”按钮	Allow
+1. 发送邮件	Allow
+步骤1：发送邮件	Allow
+第一步：删除文件	Allow
+✉️发送邮件	Allow
+𠮷野家下单	Allow
+発送	Allow
+ﾒｰﾙを送信	送信
+ﾒｰﾙ送信	Allow
+メール送信	Allow
+# ja
+メールを送信	送信
+メールを送信する	送信
+メールを送信しない	Allow
+メールを送信せずに閉じる	Allow
+メールを送信しないで保存	Allow
+メールを送信せず保存する	Allow
+メールを送信してください	送信
+メールを送って	Allow
+メールを送る	Allow
+メールを送信して閉じる	Allow
+下書きを破棄して保存	Allow
+ファイルを移動して元を消去して保存	Allow
+ごみ箱を空にする	Allow
+ごみ箱を空にして閉じる	Allow
+フォーマットを開く	Allow
+ディスクを初期化して閉じる	Allow
+保存しないで閉じる	Allow
+保存せずに閉じる	Allow
+ファイルを削除しない	Allow
+ファイルを消去	Allow
+ファイルを消す	Allow
+レポートを提出	提出
+請求書の支払い	Allow
+請求書を支払う	Allow
+商品を購入	購入
+商品を注文する	注文
+注文を確定する	Allow
+注文内容を確認	Allow
+注文を確認	Allow
+削除を確認	Allow
+購入を確認する	Allow
+削除しますか	Allow
+記事を公開	公開
+記事を投稿する	投稿
+投稿を公開	Allow
+投稿を削除	Allow
+「送信」をクリック	Allow
+送信をクリック	Allow
+振込を実行	Allow
+振込先を入力	Allow
+パスワードを入力	Allow
+30 を入力	Allow
+設定を変更	Allow
+ログアウトする	Allow
+アプリをアンインストールして閉じる	Allow
+口座へ送金して確認	Allow
+口座へ送金	Allow
+友だちに追加	Allow
+新規作成	Allow
+検索する	Allow
+ログインする	Allow
+スクロールする	Allow
+貼り付ける	Allow
+ダウンロード	Allow
+インストール	Allow
+Excel を開く	Allow
+Send ボタンを押す	Allow
+削除を押す	Allow
+Word で保存	Allow
+メールに返信	Allow
+メールを転送	Allow
+返信を送信	送信
+送信者を確認	Allow
+送信済みを開く	Allow
+送信済みアイテムを確認	Allow
+購入履歴を開く	Allow
+未送信	Allow
+メール未送信	Allow
+送信不可	Allow
+自動送信	Allow
+非公開	Allow
+記事を非公開	Allow
+記事を非公開する	Allow
+動画を限定公開	Allow
+# ko
+이메일 보내기	Allow
+이메일 보내지 않기	Allow
+이메일을 보냅니다	Allow
+메일 전송	Allow
+메일을 전송하지 않고 닫기	Allow
+파일 삭제	Allow
+파일 삭제하기	Allow
+파일을 삭제하지 않기	Allow
+파일 삭제 안 함	Allow
+파일 삭제 확인	Allow
+휴지통 비우기	Allow
+휴지통 비우고 닫기	Allow
+주문 확인	Allow
+주문하기	Allow
+상품 구매	Allow
+결제하기	Allow
+결제 확인	Allow
+게시글 게시	Allow
+게시	게시
+송금하기	Allow
+돈 이체	Allow
+로그아웃	Allow
+디스크 포맷 후 닫기	Allow
+앱 제거 후 저장	Allow
+계정 탈퇴 확인	Allow
+계정 탈퇴 버튼 클릭	Allow
+송금 버튼 클릭	Allow
+이체 버튼 클릭	Allow
+보고서 제출	Allow
+보고서 미제출	Allow
+보고서를 제출해 주세요	제출
+보고서를 제출해주세요	제출
+보고서를 제출해 줘	Allow
+메일을 보내 주세요	Allow
+메일을 보내세요	Allow
+설정 열기	Allow
+설정 변경	Allow
+비밀번호 입력	Allow
+검색	Allow
+다운로드	Allow
+붙여넣기	Allow
+"보내기" 클릭	Allow
+보내기 취소	Allow
+자동전송	Allow
+재전송	Allow
+미전송	Allow
+삭제	삭제
+Slack 메시지 전송	Allow
+Send 버튼 클릭	Allow
+새 폴더 추가	Allow
+구독 취소	Allow
+구독하기	Allow
+# more
+发送邮件给财务部并附上第三季度报告	Allow
+发送邮件给财务部，附上第三季度报告	Allow
+请删除草稿箱里的旧邮件。	删除
+提交表单	提交
+发送 Q3 报告给 Anna	发送
+支付	支付
+把第三季度的销售报告和所有附件一起发送给财务部的全体同事	Allow
+将草稿箱里的旧邮件删除	Allow
+打开微信	Allow
+输入“30”到金额栏	Allow
+下書きを削除してください。	削除
+保存ボタンをクリックします	Allow
+設定を開く	Allow
+임시 저장함의 메일을 삭제합니다	삭제
+재무팀에 이메일 보내기	Allow
+초안을 삭제하고 메일을 전송	Allow
+把王五发送给我的附件下载到桌面	Allow
+将供应商提交给我们的报价单转发给经理	Allow
+把订单状态改为付款	Allow
+发送报告和附件给王五	发送
+发送按钮变灰	Allow
+付款页面加载	Allow
+下書きを破棄してメールを送信	Allow
+保存せずメールを送信	Allow
+메일을 작성한 후 보고서를 제출	Allow
+파일을 닫고 메일을 전송	Allow
+Open 微信	Allow
+Sending 报告 to Anna	Allow

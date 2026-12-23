@@ -30,33 +30,36 @@ _INSTRUCTIONS = {
 }
 
 
-# Chinese, Japanese and Korean titles have no first word that is their verb: Chinese often starts with it, the others
-# end with it. These name steps that are not risky; gate.py has the risky words.
-_CJK = re.compile("[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
-_KANA_OR_HANGUL = re.compile("[\u3040-\u30ff\uac00-\ud7af]")
-_FIRST = ("点击", "點擊", "单击", "双击", "打开", "打開", "关闭", "關閉", "输入", "輸入", "填写", "填寫", "选择", "選擇",
-          "保存", "儲存", "复制", "複製", "粘贴", "移动", "上传", "下载", "安装", "确认", "切换", "搜索", "新建", "创建",
-          "添加", "清空", "取消", "登录", "回复", "转发", "分享", "导出")
-_LAST = ("クリック", "入力", "選択", "保存", "コピー", "追加", "変更", "確認", "開く", "閉じる", "押す",
-         "클릭", "입력", "선택", "저장", "복사", "추가", "변경", "확인", "열기", "닫기", "누르기")
-_PLEASE = re.compile("^(?:请|請)")
-# After these a Chinese verb is part of a name: "发送按钮" is the Send button, "发送失败的邮件" a message.
-_NAMES = "(?!按[钮鈕]|键|的|页|頁|栏|框|记录|列表|历史|方式|金额|状态|设置|失败|成功|完成|[后後前时時中])"
-_ENDINGS = "(?:する|します|して(?:ください)?|하기|합니다|하세요|해 ?주세요)?$"
+# A Chinese, Japanese or Korean title names its button only in the shapes below, with one of gate.py's risky words as
+# its verb. Every other one gets the plain word: a missing name costs little, a wrong one hides what the step does.
+_CJK = re.compile("[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uff66-\uff9f]")
+# After these a Chinese verb is part of a name: "发送按钮" is the Send button, "支付宝" an app.
+_NAMES = ("按钮|按鈕|键|鍵|的|页|頁|栏|框|记录|列表|历史|方式|金额|状态|设置|时|前|中"
+          "|宝|寶|人|者|码|碼|数量|信息|结果|箱|清单|链接|地址|日期|法")
+# Another step, or a word that turns this one round, anywhere in a Chinese title.
+_ANOTHER = (
+    "并|並|然后|然後|再|后|後|且|同时|以及|[，；、,;]|不|未|没|沒|无|無|勿|别|別|被|失败|失敗|成功|完成"
+    "|打开|打開|关闭|關閉|关掉|点击|點擊|单击|双击|查看|查询|显示|展示|阅读|刷新|搜索|选择|選擇|输入|輸入|填写|填寫"
+    "|修改|更改|改为|改成|调整|切换|标记|保存|儲存|复制|複製|备份|恢复|恢復|撤|取消|确认|確認|确定|確定|处理"
+    "|新建|创建|添加|加入|移动|移動|移到|移除|移走|清空|清除|清理|删掉|归档|覆盖|重置|格式化|卸载|安装|安裝|运行|执行"
+    "|下载|下載|上传|上傳|导出|导入|分享|回复|回覆|转发|轉發|转给|转钱|抄送|推送|发给|发出|汇款|匯款|付钱|结账|结算"
+    "|登录|登入|退出|注销|作废")
 
 
 def _cjk_verb(title: str) -> str:
-    """The one verb of a Chinese, Japanese or Korean title, or "" when it is not plain or a second risky word is there."""
-    text = _PLEASE.sub("", title.rstrip("。．.!！?？… "))
+    """The verb of a Chinese title that begins with it, or of a Japanese or Korean one that ends with an object and it;
+    "" when the title has another shape or may name another step."""
+    text = title.rstrip("。．.!！?？… ")
     risky = risky_cjk_words(text)
-    if _KANA_OR_HANGUL.search(text):
-        found = re.search(f"({'|'.join((*risky, *_LAST))}){_ENDINGS}", text)
-    else:
-        verbs = "|".join((*risky, *_FIRST))
-        # "把…发送给…" and "将…删除": the verb comes after its object.
-        found = re.match(f"({verbs}){_NAMES}|[把将將].+?(?<![已未待])({verbs})(?:[给給到至]|$)", text)
-    verb = next(filter(None, found.groups()), "") if found else ""
-    return verb if risky <= {verb} else ""
+    if len(risky) != 1:
+        return ""
+    [verb] = risky
+    shapes = (
+        f"[请請]? *{verb}(?!{_NAMES})(?!.*(?:{_ANOTHER}))[^\u3040-\u30ff\uac00-\ud7af]*",
+        f"[^をてでず]*を{verb}(?:する|します|してください)?",
+        f"(?:(?![을를고후서며] ).)*[을를] {verb}(?:하기|합니다|하세요|해 ?주세요)?",
+    )
+    return verb if any(re.fullmatch(shape, text) for shape in shapes) else ""
 
 
 def _verb_and_rest(title: str) -> tuple[str, str]:
@@ -84,10 +87,10 @@ def take_over_question(title: str, keys_into: str | None = None) -> str:
 
 
 def allow_label(title: str) -> str:
-    """The word on the button that lets the step run: its verb, or a plain one when a title has none to tell apart."""
-    verb, _ = _verb_and_rest(title)
-    if _CJK.search(verb):
+    """The word on the button that lets the step run: its verb, or a plain one when that is not certain."""
+    if _CJK.search(title):
         return _cjk_verb(title.strip()) or PLAIN_ALLOW
+    verb, _ = _verb_and_rest(title)
     return verb.capitalize() if verb else PLAIN_ALLOW
 
 
