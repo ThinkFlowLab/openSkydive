@@ -81,7 +81,7 @@ and skips any you already have:
    turn on **Jiuwen CUA**, the helper openSkydive sees and clicks through. The window moves on by itself once
    each permission is on.
 2. **A model.** Pick any [provider](models.md), enter a model ID and paste its key, which goes to the system keychain.
-   OpenRouter with `anthropic/claude-haiku-5.5` is filled in. The window skips this step when that provider's key is
+   OpenRouter with `qwen/qwen4-35b-a3b` is filled in. The window skips this step when that provider's key is
    already in your shell profile, such as `OPENROUTER_API_KEY`.
 
 Open that window again any time from the menu bar: **Permissions and key…**

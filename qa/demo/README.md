@@ -231,7 +231,7 @@ once the small-icon item, N2, is done too).
   provider `custom` with the proxy as its address, which is the same OpenAI-compatible client and request as provider
   `openrouter` on these commits (2fcaf06, the fast-path and locate commits: nothing else in the bridge depends on the
   provider name). `--model` is required, given once, with no fallback: the OpenRouter id, e.g.
-  `anthropic/claude-haiku-5.5` (also each bridge's own default). `--pin anthropic` (the default) makes every call go
+  `anthropic/claude-haiku-5.5`. `--pin anthropic` (the default) makes every call go
   to the same upstream (`provider.order`, no fallbacks); `--pin ''` lets OpenRouter choose.
 - The proxy adds those two fields (`provider`, and `usage: {include: true}` for cached tokens and cost) only when the
   request has none, refuses a request for another model, and logs per call the model that answered, the upstream

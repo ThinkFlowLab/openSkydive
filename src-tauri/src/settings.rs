@@ -151,7 +151,7 @@ impl Default for Settings {
         Self {
             model: ModelRef {
                 provider: "openrouter".into(),
-                model: "anthropic/claude-haiku-5.5".into(),
+                model: "qwen/qwen4-35b-a3b".into(),
             },
             custom_address: None,
             task_model: TaskModel::default(),
@@ -304,10 +304,10 @@ mod tests {
     }
 
     #[test]
-    fn defaults_use_haiku_through_openrouter() {
+    fn defaults_use_qwen4_through_openrouter() {
         assert_eq!(
             Settings::default().model.to_string(),
-            "openrouter/anthropic/claude-haiku-5.5"
+            "openrouter/qwen/qwen4-35b-a3b"
         );
     }
 
@@ -549,6 +549,7 @@ mod tests {
         }"#;
         fs::write(&store.path, older).unwrap();
         let loaded = store.load();
+        assert_eq!(loaded.model.to_string(), "openrouter/anthropic/claude-haiku-5.5");
         assert!(loaded.private_mode);
         assert_eq!(loaded.private_app, None);
         assert_eq!(loaded.shared_app(), Some(""));

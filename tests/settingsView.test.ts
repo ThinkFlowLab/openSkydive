@@ -7,7 +7,7 @@ import { createSettingsView, type SettingsView } from "../src/settings/settingsV
 new Date(0).toLocaleString(); // The first call loads the locale's data: on a slow Windows runner that is longer than a test may take.
 
 const DEFAULTS: Settings = {
-  model: { provider: "openrouter", model: "anthropic/claude-haiku-5.5" },
+  model: { provider: "openrouter", model: "qwen/qwen4-35b-a3b" },
   customAddress: null,
   taskModel: "configured",
   appearance: "pill",
@@ -275,7 +275,7 @@ describe("models", () => {
   it("shows the model in use", async () => {
     await open("models");
     expect(byLabel<HTMLSelectElement>("Provider").value).toBe("openrouter");
-    expect(byLabel<HTMLInputElement>("Model").value).toBe("anthropic/claude-haiku-5.5");
+    expect(byLabel<HTMLInputElement>("Model").value).toBe("qwen/qwen4-35b-a3b");
     expect(text()).toContain("OPENROUTER_API_KEY is set");
   });
 

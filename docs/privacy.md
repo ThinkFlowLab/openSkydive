@@ -24,7 +24,7 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   | LM Studio | `http://localhost:1234/v1` (your computer) | none |
   | Custom server | the address you enter | `OPENSKYDIVE_API_KEY`, optional |
 
-  OpenRouter passes a request on to a company that runs the model you chose. For `qwen/qwen4-35b-a3b` openSkydive names
+  OpenRouter passes a request on to a company that runs the model you chose. For the default, `qwen/qwen4-35b-a3b`, openSkydive names
   the companies to try first (PrimeIntellect, Inworld, DeepInfra). `OPENSKYDIVE_HOSTS` names others, or `default` none.
 - **Early start** (on by default with Cloud voice; `OPENSKYDIVE_EARLY_START=0` turns it off) sends your task model the words
   of a sentence while you still say it, from its first three words on, when no task runs. This includes words meant for

@@ -1125,7 +1125,7 @@ def main() -> int:
                                                                     "quit, nothing else running, you idle)")
     ap.add_argument("--informal", help="a label printed on top of the report (the tonight preset sets one)")
     ap.add_argument("--model", help="the cloud model for every real configuration, as OpenRouter names it, e.g. "
-                                     "anthropic/claude-haiku-5.5 (the bridge's own default). Required, no fallback")
+                                     "anthropic/claude-haiku-5.5. Required, no fallback")
     ap.add_argument("--pin", default="anthropic", help="the OpenRouter upstream every call must be served by "
                                                        "(provider.order, no fallbacks); '' lets OpenRouter choose")
     ap.add_argument("--confirm", choices=("allow", "skip", "off"), default="allow",
