@@ -345,14 +345,27 @@ class Session:
             goes_on = getattr(self._agent, "goes_on", None)
             if goes_on is None or self._confirmations.waiting or not goes_on():
                 self._confirmations.withdraw()
-            self._authorize.outcome = self._outcome(command.text)
-            self._authorize.save = TextEditSave.requested(self._mode, command.text)
+            self._change_checks(command.text, whole)
             if whole:
                 self._run.asked_for = self._asked_for = command.text
             self._run.say("steer", state="taken")
             return True
         self._run.say("steer", state="not_taken")
         return False
+
+    def _change_checks(self, words: str, whole: bool) -> None:
+        """Check the result against the request and every change to it. ``whole``: the words are the request in full."""
+        authorize = self._authorize
+        if whole:
+            authorize.outcome, authorize.save = self._outcome(words), TextEditSave.requested(self._mode, words)
+        else:
+            authorize.changes.append(words)
+        for change in authorize.changes if whole else [words]:
+            if authorize.outcome is None:  # not on macOS, or not in Act mode: nothing is checked
+                return
+            authorize.outcome = authorize.outcome.after(change)
+            authorize.save = (TextEditSave.requested(self._mode, change) if authorize.save is None else
+                              authorize.save.after(change, saving_forbidden="save" in authorize.outcome.forbidden))
 
     async def _follow_up(self, command: Command) -> None:
         # The task is still running. An agent that takes instructions mid-run carries on with this one at
@@ -414,7 +427,8 @@ class Session:
         return self._driver
 
     async def _stop(self, command: Command) -> None:
-        await self._halt()
+        reason = command.fields.get("reason")
+        await self._end_run(Run.stopped if reason is None else lambda run: run.incomplete(reason))
         # With no task going too: what an earlier task's code left running in the driver's worker ends.
         clear = getattr(self._agent, "clear", None)
         if callable(clear):
