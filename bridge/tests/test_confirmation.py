@@ -1,4 +1,5 @@
 import asyncio
+from pathlib import Path
 
 import pytest
 
@@ -76,6 +77,37 @@ def test_an_ing_word_that_is_not_in_the_table_is_left_alone():
     assert (question_for("Bring the invoice forward"), allow_label("Clicking Send")) == (
         "Bring the invoice forward?", "Clicking",
     )
+
+
+CJK_TITLES = [
+    title for title in (Path(__file__).parent / "cjk_titles.txt").read_text(encoding="utf-8").splitlines() if not title.startswith("#")
+]
+
+
+@pytest.mark.parametrize("title", CJK_TITLES)
+def test_a_title_in_chinese_japanese_or_korean_is_allowed_by_a_plain_word_and_asked_whole(title):
+    asked = title.strip()
+    assert allow_label(title) == "Allow" and question_for(title).startswith(asked.rstrip(".!?… "))
+
+
+@pytest.mark.parametrize(
+    ("title", "label"),
+    [("Send the report to 王五", "Send"), ("Sending 报告 to Anna", "Send"), ("Delete the note 会议记录", "Delete"), ("type 你好", "Type"),
+     ("Confirm 付款", "Confirm"), ("Enviar el correo a 王五", "Enviar"), ("Отправить отчёт 王五", "Отправить"), ("भेजें 王五", "भेजें"),
+     ("Supprimer le fichier 报告.docx", "Supprimer"), ("Send ボタンを押す", "Send")],
+)
+def test_a_first_word_known_as_a_verb_names_the_button_beside_a_chinese_or_japanese_name(title, label):
+    assert allow_label(title) == label
+
+
+@pytest.mark.parametrize("title", ["Excel を開く", "1. 发送邮件", "Password を入力", "Slack 메시지 전송", "Open 微信", "Send邮件给王五", "𠮷野"])
+def test_a_first_word_that_may_be_no_verb_does_not_name_the_button_of_such_a_title(title):
+    assert allow_label(title) == "Allow"
+
+
+def test_a_title_without_such_a_character_keeps_its_first_word_whatever_it_is():
+    titles = ["Open Notes", "Password change", "1. Send the mail", "Enviar el correo", "Открыть файл", "Excel “Q3”, 30 €"]
+    assert [allow_label(title) for title in titles] == ["Open", "Password", "1.", "Enviar", "Открыть", "Excel"]
 
 
 @pytest.mark.parametrize(
