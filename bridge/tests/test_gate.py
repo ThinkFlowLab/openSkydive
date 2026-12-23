@@ -1,5 +1,17 @@
 import pytest
 
+from openskydive_bridge import (
+    app_selector,
+    first_look,
+    open_first,
+    opening,
+    plan_steps,
+    point_check,
+    restart,
+    voice_screen,
+    window_frames,
+)
+from openskydive_bridge.code_check import check
 from openskydive_bridge.gate import (
     points_globally,
     continues_drag,
@@ -400,3 +412,87 @@ def test_a_price_in_a_title_or_code_alone_does_not_ask(text):
 def test_a_paid_button_inside_a_row_still_asks(label):
     """The row's own price does not ask, but a button in it with a price is a pay button."""
     assert risky_element(label)
+
+
+APP = 'app = computer.app("Mail")\n'
+# Input methods reached without a call written after the method's name.
+REACHED = [
+    APP + "press = app.element(5).click\npress()",
+    APP + "app.element(5).click",
+    APP + "(app.element(5).click)()",
+    APP + "steps = [app.element(5).click, app.element(6).click]\nfor step in steps:\n    step()",
+    APP + 'actions = {"go": app.element(5).perform_action}\nactions["go"]("AXPress")',
+    APP + "list(map(app.type_text, ['a', 'b']))",
+    APP + 'key = app.press_key\nkey("return")',
+    APP + 'def go(act):\n    act("return")\ngo(app.press_key)',
+    APP + "write = lambda text, act=app.paste: act(text)\nwrite('hi')",
+    APP + "app.element(5).click.__call__()",
+    APP + "app.element(5).ｃｌｉｃｋ.__call__()",  # Python reads a full-width name as the plain one
+    APP + 'getattr(app.element(5), "click")()',
+    APP + 'getattr(app, "press_key", None)("return")',
+    APP + 'getattr(app, "cli" + "ck")(at=(1, 1))',
+    APP + 'name = "click"\ngetattr(app, name)(at=(1, 1))',
+    APP + 'getattr(*(app, "click"), "read")(at=(1, 1))',
+    APP + 'find = getattr\nfind(app, "click")(at=(1, 1))',
+    # This Python cannot read it, but the driver's may be newer.
+    APP + "press = app.element(5).click\ntry:\n    press()\nexcept ValueError, TypeError as e:\n    pass",
+    APP + 'press = getattr(app, "cli" + "ck")\ntry:\n    press()\nexcept ValueError, TypeError as e:\n    pass',
+]
+
+
+@pytest.mark.parametrize("code", REACHED)
+def test_input_is_refused_or_asked_about_however_its_method_is_reached(code):
+    assert Gate("dry", EveryApp()).check("Open the message", code) == Decision.REFUSE
+    assert Gate("guide", EveryApp()).check("Open the message", code) == Decision.REFUSE
+    assert Gate("act", EveryApp(), confirm_all=True).check("Open the message", code) == Decision.CONFIRM
+    assert Gate("act", EveryApp()).check("Send the reply", code) == Decision.CONFIRM
+
+
+# Reads whose words are those of input, and the bridge's own reads.
+READS = [
+    APP + 'print(app.read(view="tree", full=True).text)',
+    APP + 'print(getattr(app.read(), "text", ""))',
+    APP + "for name in ('text', 'screenshot'):\n    print(name, hasattr(app.read(), name))",
+    APP + "import re\nbuttons = re.compile(r'button (click|close|scroll)')\nprint(buttons.findall(app.read().text))",
+    APP + 'print([line for line in app.read().text.splitlines() if "close" in line.lower() or "focus" in line])',
+    APP + "close, focus, drag = 1, 2, 3\nprint(close + focus + drag)",
+    APP + "# click Export next\nprint('where to click:', app.read().text)",
+    APP + "import time\nfor _ in range(20):\n    time.sleep(3)\n    if 'Done' in app.read(view='tree', window=2).text:\n        break",
+    APP + "import io\nfrom PIL import Image\nshot = Image.open(io.BytesIO(app.read(view='image').screenshot), formats=['PNG'])\n"
+          "print(shot.size, shot.crop((0, 0, 9, 9)).getpixel((1, 1)))",
+    APP + "print(app.element(5).read_text(), app.element(5, fresh=True).read())",
+    APP + "spot = app.point((10, 20))\nprint(spot)",
+    'print(computer.list_windows(app_name="Mail"))',
+    "print([a.display_name for a in computer.list_apps() if a.is_running])",
+    "print(computer.app('Mail').read(view='tree')",  # does not parse
+    voice_screen.IDLE_CODE,
+    restart.LIST_APPS,
+    restart.OPENING_LIST,
+    open_first.with_closed(restart.OPENING_LIST),
+    first_look.look_code("Mail"),
+    opening.look_code("Mail"),
+    app_selector.candidates_code("Mail"),
+    window_frames.image_code("Mail"),
+    point_check.check_code("Mail", "mark"),
+    plan_steps.on_screen_code("Mail"),
+    plan_steps.read_code("Mail"),
+]
+
+
+@pytest.mark.parametrize("code", READS)
+def test_a_read_runs_unasked_in_every_mode(code):
+    assert check(code) is None
+    assert Gate("dry", EveryApp()).check("Reading the window", code) == Decision.ALLOW
+    assert Gate("guide", EveryApp()).check("Reading the window", code) == Decision.ALLOW
+    assert Gate("act", EveryApp(), confirm_all=True).check("Send: is it enabled?", code) == Decision.ALLOW
+
+
+@pytest.mark.parametrize("code", [
+    APP + "exec(bytes.fromhex('6170702e636c69636b2829').decode())",
+    APP + "import operator\noperator.methodcaller('cl' 'ick', at=(1, 1))(app)",
+    APP + "match app:\n    case object(click=press):\n        press(at=(1, 1))",
+    APP + "app.__getattribute__('cli' + 'ck')(at=(1, 1))",
+    APP + "vars(app)['cli' + 'ck'](at=(1, 1))",
+])
+def test_a_method_the_gate_cannot_see_named_is_refused_before_the_gate_is_asked(code):
+    assert check(code) is not None

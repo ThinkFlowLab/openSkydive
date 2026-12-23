@@ -12,6 +12,7 @@ from openskydive_bridge.session import Session
 READ = ("Reading the window", "app.read()")
 CLICK = ("Clicking Export", "app.element(3).click()")
 SEND = ("Send the reply", "app.element(5).click()")
+STORED_CLICK = ("Clicking Export", "press = app.element(3).click\npress()")
 SLOW = 30
 
 
@@ -137,8 +138,9 @@ async def test_an_agent_error_becomes_a_failure_with_its_message():
     assert overlay.events[-1] == event("failed", reason="Couldn't find Export in Ledger", detail="nothing changed")
 
 
-async def test_a_failure_after_input_says_something_may_have_changed():
-    overlay = Overlay(Scripted(fails("The window closed", after=[CLICK])))
+@pytest.mark.parametrize("step", [CLICK, STORED_CLICK])
+async def test_a_failure_after_input_says_something_may_have_changed(step):
+    overlay = Overlay(Scripted(fails("The window closed", after=[step])))
     await overlay.start()
     await overlay.until("failed")
     assert overlay.events[-1].fields["detail"] == "something may have changed; check the app"
@@ -275,8 +277,9 @@ async def test_a_second_start_stops_the_first_before_it_begins():
     assert [e.fields["task"] for e in overlay.events[4:]] == ["t2", "t2", "t2"]
 
 
-async def test_a_dry_run_looks_but_only_shows_the_input_it_would_send():
-    overlay = Overlay(FakeAgent([READ, CLICK]))
+@pytest.mark.parametrize("step", [CLICK, STORED_CLICK])
+async def test_a_dry_run_looks_but_only_shows_the_input_it_would_send(step):
+    overlay = Overlay(FakeAgent([READ, step]))
     await overlay.start(mode="dry")
     await overlay.until("done")
     assert overlay.events == [
@@ -307,7 +310,7 @@ async def test_guide_mode_shows_refused_input_as_guidance_one_step_at_a_time():
 
 
 async def test_guidance_numbering_restarts_with_each_run():
-    overlay = Overlay(Scripted(plays(CLICK), plays(CLICK)))
+    overlay = Overlay(Scripted(plays(CLICK), plays(STORED_CLICK)))
     await overlay.start(mode="guide")
     await overlay.until("done")
     await overlay.send("follow_up", task="t1", text="Again")
@@ -572,8 +575,9 @@ async def test_keys_ready_for_another_task_is_ignored():
     await overlay.until("done")
 
 
-async def test_confirm_all_asks_before_an_ordinary_click():
-    overlay = Overlay(FakeAgent([CLICK]), confirm_all=True)
+@pytest.mark.parametrize("step", [CLICK, STORED_CLICK])
+async def test_confirm_all_asks_before_an_ordinary_click(step):
+    overlay = Overlay(FakeAgent([step]), confirm_all=True)
     await overlay.start()
     await overlay.until("confirm")
 
@@ -649,9 +653,10 @@ class Hands:
         return self.active
 
 
-async def test_using_the_mouse_pauses_before_a_click_and_resume_carries_on():
+@pytest.mark.parametrize("step", [CLICK, STORED_CLICK])
+async def test_using_the_mouse_pauses_before_a_click_and_resume_carries_on(step):
     hands = Hands(active=True)
-    overlay = Overlay(FakeAgent([CLICK]), confirm=False, hands_off=hands)
+    overlay = Overlay(FakeAgent([step]), confirm=False, hands_off=hands)
     await overlay.start()
     held = await overlay.until("paused")
     paused = overlay.of("paused")[0]
