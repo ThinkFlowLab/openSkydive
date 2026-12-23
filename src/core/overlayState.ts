@@ -281,7 +281,8 @@ type KeptChoice =
 export type UiAction =
   | { type: "ui/open" }
   | { type: "ui/close" }
-  | { type: "ui/submit"; task: string; text: string; at: number; fromAgent?: boolean }
+  /** `follows`: the turns before it, for a follow-up that is tried again. */
+  | { type: "ui/submit"; task: string; text: string; at: number; fromAgent?: boolean; follows?: Turn[] }
   /** A task that ran before this page was loaded; `mode` is absent for a follow-up, which has none of its own. */
   | { type: "ui/pickUp"; task: string; text: string; at: number; fromAgent: boolean; mode?: OverlayMode }
   /** A new instruction for the task that runs, typed while it works. */
@@ -447,13 +448,15 @@ function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submi
   const text = action.text.trim();
   if (!takesRequest(state.phase) || text === "") return state;
   const { sharing } = state;
-  if (sharing.kind === "unpicked") {
-    const detail = "Private mode is on. Choose the app in Settings → Privacy and safety.";
-    return { ...toIdle(state), phase: "failed", request: text, message: PICK_APP, detail };
-  }
   // After a stop the task is gone but its turns are kept: the follow-up runs as a new task, so nothing the stopped one
   // still says can reach it.
-  const turns = state.task === null ? state.turns : [...state.turns, { request: adoptedRequest(state), summary: state.message }];
+  const before = state.task === null ? state.turns : [...state.turns, { request: adoptedRequest(state), summary: state.message }];
+  const turns = action.follows ?? before;
+  const fromAgent = action.fromAgent === true || state.fromAgent;
+  if (sharing.kind === "unpicked") {
+    const detail = "Private mode is on. Choose the app in Settings → Privacy and safety.";
+    return { ...toIdle(state), phase: "failed", request: text, message: PICK_APP, detail, turns, fromAgent };
+  }
   return {
     ...toIdle(state),
     // The microphone session survives a typed task and follow-ups. Its first frame is reported only once.
@@ -463,7 +466,7 @@ function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submi
     task: state.task ?? action.task,
     request: text,
     followUp: turns.length > 0,
-    fromAgent: action.fromAgent === true || state.fromAgent,
+    fromAgent,
     turns,
     startedAt: action.at,
     shared: sharing.kind === "app" ? sharing.app : null,

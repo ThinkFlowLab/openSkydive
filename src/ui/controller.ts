@@ -13,6 +13,7 @@ import {
   type Phase,
   type Preferences,
   type Chosen,
+  type Turn,
   type VoicePictures,
 } from "../core/overlayState";
 import { OVERLAY_UI, agentMode, isKeptEar, isVoiceEar, parseEvent, type AgentCommand, type AgentEvent, type Mode, type OverlayMode, type KeptEar, type VoiceOffWhy, type VoiceProvider } from "../core/protocol";
@@ -375,10 +376,10 @@ export class Controller {
    * the waiting request of another agent this starts; the start names it, or the core hears it was not taken up.
    * Only the person's own words change a running task's course; another agent's request never does.
    */
-  private submit(text: string, driven: boolean, remote?: string, more: { early?: true; retry_of?: string } = {}, fromAgent = driven || remote !== undefined): void {
+  private submit(text: string, driven: boolean, remote?: string, more: { early?: true; retry_of?: string } = {}, fromAgent = driven || remote !== undefined, again?: { task: string; follows: Turn[] }): void {
     if (!driven && remote === undefined && takesSteering(this.state)) return this.steer(text);
     const before = this.state;
-    this.apply({ type: "ui/submit", task: this.deps.newTaskId(), text, at: this.deps.clock(), fromAgent });
+    this.apply({ type: "ui/submit", text, at: this.deps.clock(), fromAgent, ...(again ?? { task: this.deps.newTaskId() }) });
     const { task, request, followUp, mode } = this.state;
     const taken = remote !== undefined && this.state !== before && task !== null && !followUp;
     if (remote !== undefined && !taken) this.deps.declineRemote?.(remote);
@@ -493,14 +494,15 @@ export class Controller {
     this.apply({ type: "ui/answer", allow });
   }
 
-  /** Runs the task again as it was last asked: with the changes the agent read while it ran. */
+  /** Runs the task again as last asked, with the changes the agent read. A follow-up stays one, in its conversation. */
   private retry(): void {
-    const { fromAgent, task } = this.state; // pressing Retry does not make another agent's words the person's
+    const { fromAgent, task, turns } = this.state; // pressing Retry does not make another agent's words the person's
     const request = adoptedRequest(this.state);
+    const again = turns.length === 0 ? undefined : { task: task === null ? this.deps.newTaskId() : task, follows: turns };
     this.apply({ type: "ui/dismiss" });
     this.apply({ type: "ui/open" });
     // The core knows whether that task was private, and then keeps this one out of History too.
-    this.submit(request, false, undefined, { retry_of: task === null ? "" : task }, fromAgent);
+    this.submit(request, false, undefined, { retry_of: task === null ? "" : task }, fromAgent, again);
   }
 
   private setPreferences(chosen: Chosen): void {
