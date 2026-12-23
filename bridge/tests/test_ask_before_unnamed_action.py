@@ -98,7 +98,7 @@ async def test_an_allowed_action_is_asked_about_each_time():
 
 @pytest.mark.parametrize("request_text,title,question,allow", [
     ("Edit the note", "Press it", "Save (Press it)?", "Save"), ("Edit the note", "Save the note", "Save the note?", "Save"),
-    ("修改备注", "点击按钮", "保存 （点击按钮）?", "保存"), ("修改备注", "保存 备注", "保存 备注?", "保存"),
+    ("修改备注", "点击按钮", "保存 （点击按钮）?", "Allow"), ("修改备注", "保存 备注", "保存 备注?", "Allow"),
 ])
 async def test_the_card_names_the_action(request_text, title, question, allow):
     _, cards, _ = await click(request_text, "save", title=title, allow=False)
