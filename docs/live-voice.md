@@ -269,7 +269,10 @@ answers without a gap can still confuse playback.
    - "取消" or "stop the task" pauses it too. To end it, say so again while it is paused ("不做了", "end the
      task"), or press the panel's stop button.
    - With a confirmation card on screen, answer it in your own words: "批准粘贴", "可以" or "yes" allows the step,
-     and "跳过" or "no" skips it. The words must be what you said; the card stays open otherwise.
+     and "跳过" or "no" skips it. The words must be what you said; the card stays open otherwise. In the panel, a yes
+     counts once the whole question has been in view. A yes before that allows nothing: the bar says so and brings the
+     question into view. For a question longer than the panel, each such yes shows the next part. Then say yes again,
+     or press the button.
      Turn this off in **Settings → Privacy and safety → Approve confirmations by voice**.
    The bar says what voice does: **Listening**, **Hearing you** (green, with your words as they are heard), **Heard you**
    or **Speaking**. While voice has the task paused, it says whether "continue" works or the change must be repeated.
