@@ -66,12 +66,13 @@ async def test_small_talk_holds_the_task_and_blocks_nothing(paused):
 
 
 @pytest.mark.parametrize("paused", [False, True])
-async def test_a_lost_request_said_again_and_taken_is_settled(paused):
+@pytest.mark.parametrize("kind", ["request", "chat", "question", "ack"])
+async def test_a_lost_sentence_said_again_and_understood_is_settled(paused, kind):
     app = await app_with(paused)
     try:
         await says(app, REQUEST, REQUEST)  # the ear makes no call
         assert not await goes_on(app)
-        await says(app, REQUEST, REQUEST + "。", ear("request", REQUEST))
+        await says(app, REQUEST, REQUEST + "。", ear(kind, REQUEST))
         assert await goes_on(app)
     finally:
         await app.session.close()
@@ -89,6 +90,22 @@ async def test_what_does_not_settle_a_lost_sentence_keeps_the_task_paused(again,
         await says(app, REQUEST, REQUEST)
         await says(app, again, again, *calls)
         assert not await goes_on(app) and not app.of("resumed")
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.parametrize("not_the_users", ["echo", "faint"])
+async def test_the_apps_echo_or_a_faint_sentence_settles_nothing(not_the_users, monkeypatch):
+    app = await app_with(paused=True)
+    try:
+        await says(app, REQUEST, REQUEST)
+        app.live._spotter = FakeSpotter(REQUEST)
+        await spoken(app)
+        app.live._pending[0].faint = not_the_users == "faint"
+        with monkeypatch.context() as patch:
+            patch.setattr(app.live, "_echo", lambda turn: not_the_users == "echo")
+            await app.backend.says(LiveEvent("heard", text=REQUEST), ear("chat", REQUEST), LiveEvent("turn_done"))
+        assert not await goes_on(app)
     finally:
         await app.session.close()
 
