@@ -50,8 +50,10 @@ it.each(["That's how you export", ""])("a request said once the guide is explain
 
 it("a request to check first is put in the box, ready to run", () => {
   explained();
+  bar.handle({ type: "guideNext" });
   says({ submit: false });
-  expect([started(), bar.current.phase, bar.current.draft]).toEqual([[], "done", NEXT]);
+  expect(started()).toEqual([]);
+  expect(bar.current).toMatchObject({ phase: "done", fresh: true, draft: NEXT, guide: null, guides: [], guideIndex: 0 });
 });
 
 it("a request that waited for the guide does not take its pointers away: it is in the box once the person is through", () => {
