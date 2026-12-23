@@ -1692,10 +1692,7 @@ class LiveVoice:
                     if turn.picture is not None:
                         turn.picture.cancel()
                     turn.buffer.clear()
-                    previous = self._before  # an earlier sentence still undecided keeps the task held (#287)
-                    if (previous is not None and previous.held and previous.task_epoch == self._task_epoch
-                            and previous in self._pending and not self._handled(previous) and not previous.reply_bytes):
-                        self._owed_pause = previous
+                    self._keep_held_for(self._before)
                     turn.spoken = turn.handled = True
                     await self._turn_done(hold_note="Task paused. Say continue or press Resume.")
                     return
@@ -2586,11 +2583,19 @@ class LiveVoice:
             self._alert(which_one(self._vague[2]))
 
     def _drop_questions_before(self, turn: _Turn) -> None:
-        """Only the sentence right after "which one?" answers it, and only the first with words a number read back."""
+        """Only the sentence right after "which one?" answers it, a hum aside, and only the first with words a number read
+        back."""
         if self._vague is not None and turn.n > self._vague[0]:
-            self._vague = None
+            # A hum while voice holds the task for the answer passes the question on to the next sentence.
+            hummed = self._hands.paused() and self._is_hum(turn)
+            self._vague = (turn.n, *self._vague[1:]) if hummed else None
         if self._unchecked is not None and turn.n > self._unchecked[0] and turn.heard and not self._echo(turn):
             self._unchecked = None
+
+    @staticmethod
+    def _is_hum(turn: _Turn) -> bool:
+        """The user's words asked for nothing: short speech over a reply, or what the ear calls an ack."""
+        return turn.handled and not turn.intents and (turn.intent or {}).get("kind") in (None, "ack")
 
     def _answers_check(self, turn: _Turn) -> bool:
         """Whether this sentence is the first with words after a number was read back, in the same task."""
@@ -2937,9 +2942,7 @@ class LiveVoice:
             self._tell_in_a_pause(turn, heard)
         elif turn.held and not ({PAUSE, STOP} & set(turn.intents)):
             if turn.keep_hold and not turn.done and self._hands.pause():  # it may have been "停", misheard; or vague
-                self._mark("live_kept_held", turn=turn.n)
-                self._emit(Event("voice_intent", {"intent": PAUSE, "text": "", "heard": " ".join(turn.heard), "done": True,
-                                                  "note": CLARIFY_HELD if turn.asked else hold_note}))
+                self._say_held(turn, CLARIFY_HELD if turn.asked else hold_note)
             elif (not self._handled(turn) or self._owed_pause is not None) and self._hands.pause():
                 owed = self._owed_pause if self._handled(turn) else None
                 self._undelivered(owed or turn, turn)
@@ -2971,6 +2974,22 @@ class LiveVoice:
         self._hold_started()
         self._unplaced = None
         self._mark("live_turn_done", turn=turn.n, intents=turn.intents, **_lengths(turn))
+
+    def _say_held(self, turn: "_Turn", note: str) -> None:
+        """Says on the bar why the speaking hold just became a pause."""
+        self._mark("live_kept_held", turn=turn.n)
+        self._emit(Event("voice_intent", {"intent": PAUSE, "text": "", "heard": " ".join(turn.heard), "done": True,
+                                          "note": note}))
+
+    def _keep_held_for(self, previous: "_Turn | None") -> None:
+        """A sentence still undecided keeps the task held when a hum is said over its reply (#287)."""
+        if (previous is None or not previous.held or previous.task_epoch != self._task_epoch
+                or previous not in self._pending or self._handled(previous)):
+            return
+        if not previous.asked:
+            self._owed_pause = self._owed_pause if previous.reply_bytes else previous
+        elif self._hands.pause():  # its reply is the question back, not an answer: the task waits for the user's
+            self._say_held(previous, CLARIFY_HELD)
 
     def _tell_in_a_pause(self, turn: "_Turn", heard: str) -> None:
         """The end of a sentence in a pause that voice can undo: the bar says what was lost, or why the task still waits
