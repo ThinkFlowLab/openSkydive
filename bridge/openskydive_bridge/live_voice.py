@@ -1245,6 +1245,7 @@ class LiveVoice:
             # still waiting): this one alone cannot resume the task (#289).
             turn.unfinished_before = self._undecided(self._before)
         turn.held = h.soft_hold()  # first, before anything is connected or sent
+        self._keep_unanswerable(self._before)
         asked = self._hands.question() if self.answers else None
         turn.question = asked[0] if asked else ""
         spotter = self._ready_spotter()
@@ -1809,6 +1810,7 @@ class LiveVoice:
             self._mark("live_closed")
         for turn in lost:
             await self._drop_early(turn)
+            self._keep_spoken_over(turn)
         if self._idle is not None and self._idle is not asyncio.current_task():
             self._idle.cancel()
         self._idle = None
@@ -2603,12 +2605,17 @@ class LiveVoice:
         """Its end is never reached (``_turn_done``). What it did not deliver is remembered at once in a pause, and
         otherwise pauses the task at the end of the sentence said over it, whatever that one says (review of the P0
         fix)."""
-        if turn.task_epoch != self._task_epoch or self._handled(turn):
+        if not self.on or turn.task_epoch != self._task_epoch or self._handled(turn):
             return
         if not self._voice_can_resume():
             self._owed_pause = turn if turn.held else self._owed_pause
         elif self._is_lost(turn):
             self._remember_lost(turn)
+
+    def _keep_unanswerable(self, before: "_Turn | None") -> None:
+        """The user speaks again after a sentence that no connection has, so no reply to it can come."""
+        if before is not None and before.spoken and before not in self._pending:
+            self._keep_spoken_over(before)
 
     def _voice_can_resume(self) -> bool:
         """Whether the task is in a pause that a spoken "continue" can end: a spoken one, or your hands'."""
@@ -2773,7 +2780,8 @@ class LiveVoice:
         # transcript): it holds (P0 review and refinement, 2026-12-21).
         if heard:
             return False  # words the ear made no call for: the default (an ack is the ear's ``ack``)
-        heard_of = vd.Heard(no_speech=turn.no_speech, unsent_noise=turn.local and turn.ended - turn.began < NOISE_UNDER_S)
+        heard_of = vd.Heard(no_speech=turn.no_speech, unsent_noise=turn.local and not turn.local_words.strip()
+                            and turn.ended - turn.began < NOISE_UNDER_S)
         return vd.decide(heard_of, vd.State(running=True))[0] == vd.RELEASE
 
     def _stop_after(self, turn: "_Turn") -> bool:
