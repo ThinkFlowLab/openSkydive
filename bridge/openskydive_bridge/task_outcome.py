@@ -8,7 +8,7 @@ import sys
 from collections import Counter
 from typing import NamedTuple
 
-from .element_labels import MAX_TEXT, result_text
+from .element_labels import MAX_TEXT, result_text, without_element_reads
 from .voice_numbers import han_digits, joined_signs
 
 _BOX = re.compile(r'\b(\d{1,8}) \[([ xX✓])\] checkbox ([^,|\n]{1,100})')
@@ -192,6 +192,12 @@ class TaskOutcome:
         if final:
             self.targets = dict.fromkeys(self.targets, False)
         if len(text) > MAX_TEXT:
+            return
+        # A read of one element (the model's ``app.element(N).read()``, or the bridge's look) shows no window: read as
+        # one, it emptied what is known of the app (a Calculator's keys, so a wrong digit was no longer refused). Only
+        # the parts that show whole windows are read; a result may hold both.
+        text = without_element_reads(text)
+        if "Tree:" not in text:
             return
         # Keep the first member window with its tree. Later windows still start separate parts.
         text = re.sub(r'(?m)^(Tree: (?:full|diff)\n)Window \d+:.*; window=\d+\n', r'\1', text)

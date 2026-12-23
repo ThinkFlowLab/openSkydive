@@ -38,7 +38,7 @@ from . import driver_patches, live_brain
 from .confirmation import STEERED_NOTE
 from .openjiuwen_shapes import AgentFailed
 from .plan_runner import HELD, Held, PlanState, Reply
-from .plan_steps import PROMPT_SECTION
+from .plan_steps import PROMPT_SECTION, is_element_read
 from .real_agent import NOT_INSTALLED, RealAgent, _authorize_rail, send_openjiuwen_logs_to_root
 from .run_log import RunLog, folder
 from .steering import Steering
@@ -68,8 +68,8 @@ Check the context of ambiguous matches. For omitted content, follow the driver's
 # directly from it; test_jiuwen_agent checks that it does, so a renamed part fails a test rather than turning into
 # a fallback here. Only an authorize that is not the Authorizer may lack them, and then gets the fallback given
 # with the part: between runs it is real_agent's ``_refuse``, and tests use stand-in functions that carry some.
-AUTHORIZER_PARTS = ("revoke", "revoke_all", "user_moved", "hands_busy", "hands_free", "holds", "saw", "may_look",
-                    "admitted", "label_of", "asks")
+AUTHORIZER_PARTS = ("revoke", "revoke_all", "user_moved", "hands_busy", "hands_free", "holds", "saw", "saw_element",
+                    "may_look", "admitted", "before_dispatch", "label_of", "asks")
 
 
 POINTER = "COMPUTER_USE_POINTER"  # the driver's switch for its agent cursor (SHOW-02), read once when it starts
@@ -341,16 +341,12 @@ class JiuwenAgent(RealAgent):
         toolkit = ComputerUseToolkit(config, on_event=lambda kind, data: self._on_event(kind, data))
         plain_call = toolkit.call  # run_plan's steps: its own reads already handle an app that restarted
         self._refresh_apps(toolkit, lambda event, **fields: self._run_log.mark(event, **fields))
-        # Not the app-list refresh, but the same bound as a computer_use call (code_loop.limited) and the same
-        # worker (code_loop.Worker): a pause or a stop during a step cuts it and has the driver reset its worker,
-        # which is what ends the step's input.
-        bounded_call = lambda name, inputs: self._limited_call(plain_call, name, inputs, plan_step=True)  # noqa: E731
         card = AgentCard(name=NAME, description=DESCRIPTION)
         deep = DeepAgent(card)
         from .jiuwen_local_tools import local_tools
         from .jiuwen_tools import ListenTool, RunPlanTool
 
-        desktop = ToolkitDesktop(toolkit, self._gated, self.holds, self.steered, call=bounded_call, saw=self._saw)
+        desktop = self._toolkit_desktop(toolkit, plain_call)
         call = lambda name, arguments: toolkit.connection.call(name, arguments)  # noqa: E731
         # Pictures of the window, for region_change: the bridge's own looks, between a step's yes and its end,
         # so asked through may_look, which leaves the step's accounting alone (review 4, N4).
@@ -400,7 +396,8 @@ class JiuwenAgent(RealAgent):
 
         return [HoldRail(lambda: self._part("admitted", None)), PlanningRail(self.ledger, getattr(self, "_brain", None)), SteeringRail(self._steering), PlanRail(self._plans),
                 *([EarlyRail(lambda: self._speech)] if self._early_start else []), _list_apps_rail(lambda: self._refresher),
-                _authorize_rail(self._gated, lambda: self._offers_watch, offers_plan=True), HintRail(toolkit),
+                _authorize_rail(self._gated, lambda: self._offers_watch, offers_plan=True,
+                                element_check=self._element_check), HintRail(toolkit),
                 PictureRail(self.pictures), TimingRail(lambda: self._run_log), FirstLookRail(self.took_first_look)]
 
     def _saw(self, text: str) -> None:
@@ -408,6 +405,24 @@ class JiuwenAgent(RealAgent):
         saw = self._part("saw", None)
         if saw is not None:
             saw(text)
+
+    def _saw_element(self, text: str) -> None:
+        """run_plan's own read of one element, known by the code that made it: its words go to the gate's labels only
+        (``Authorizer.saw_element``); a stand-in without it gets ``saw``."""
+        saw = self._part("saw_element", None) or self._part("saw", None)
+        if saw is not None:
+            saw(text)
+
+    def _toolkit_desktop(self, toolkit, plain_call=None) -> "ToolkitDesktop":
+        """run_plan's way to the desktop through this toolkit, with the bridge's answers and looks. ``plain_call``: the
+        toolkit's own call, without the app-list refresh (run_plan's own reads already handle an app that restarted)."""
+        plain_call = plain_call or toolkit.call
+        # Not the app-list refresh, but the same bound as a computer_use call (code_loop.limited) and the same
+        # worker (code_loop.Worker): a pause or a stop during a step cuts it and has the driver reset its worker,
+        # which is what ends the step's input.
+        bounded_call = lambda name, inputs: self._limited_call(plain_call, name, inputs, plan_step=True)  # noqa: E731
+        return ToolkitDesktop(toolkit, self._gated, self.holds, self.steered, call=bounded_call, saw=self._saw,
+                              saw_element=self._saw_element, look=self._looked, undispatched=self._not_dispatched)
 
     def _waits(self, risky: bool, title: str, code: str) -> str | None:
         """Why a step planned on part of a sentence does not run yet, if it is one that waits for the whole."""
@@ -458,6 +473,21 @@ class JiuwenAgent(RealAgent):
         came = self.steered() or (note is not None and self._steering.pending())
         return STEERED_NOTE if came and _no_or_none(note) else note
 
+    async def _may_look(self, code: str) -> str | None:
+        """A look of the bridge's own before a model's call (element_check): as run_plan's, through ``_looked``."""
+        return await self._looked("Check the app", code)
+
+    def _mark(self, event: str, **fields) -> None:
+        self._run_log.mark(event, **fields)
+
+    def _not_dispatched(self) -> None:
+        """A run_plan step the bridge said yes to was not sent after all (ToolkitDesktop.act): no call result will
+        come to give back the Esc held for it, nor end its accounting, so the Authorizer's own ``before_dispatch``
+        does, as for a call cut before it was sent. An authorize without it (a stand-in) holds nothing."""
+        before_dispatch = self._part("before_dispatch", None)
+        if before_dispatch is not None:
+            before_dispatch(cancelled=True)
+
     async def _looked(self, title: str, code: str) -> str | None:
         """The bridge's answer for a look of its own (run_plan's pictures for region_change).
 
@@ -491,43 +521,64 @@ class ToolkitDesktop:
     connection directly, so the overlay does not show it as a step.
     """
 
-    def __init__(self, toolkit: Any, authorize, holds=lambda: 0, steered=lambda: False, call=None, saw=None):
+    def __init__(self, toolkit: Any, authorize, holds=lambda: 0, steered=lambda: False, call=None, saw=None,
+                 look=None, undispatched=None, saw_element=None):
         self._toolkit = toolkit
+        # Told when a step the bridge said yes to is not sent (JiuwenAgent._not_dispatched): its Esc is given back.
+        self._undispatched = undispatched or (lambda: None)
+        self._look = look  # the bridge's answer for a look of its own (JiuwenAgent._looked), if any
         self._call = call or toolkit.call
         self._authorize = authorize
         self._holds = holds  # the run's pauses so far
         self._steered = steered  # a new instruction the model has not read yet
         self._saw = saw or (lambda text: None)  # the labels in what a read shows, for the bridge's gate
+        self._saw_element = saw_element or self._saw  # a read of one element, known by its code: its words only
 
     async def act(self, title: str, code: str, *, risky: bool = False, ready=None) -> Reply | str | Held:
         holds = self._holds()
         note = await self._authorize(title, code, risky=risky)
         if self._steered():
+            self._undispatched()
             return HELD  # a new instruction came while asked about: the plan stops at this boundary
         if note is not None:
-            return note
+            return note  # the Authorizer's own no: it gave back what it held (before_dispatch)
         if self._holds() != holds:
+            self._undispatched()
             return HELD  # paused while asked about: the plan looks again before it runs the step
         if ready is not None:
-            await ready()  # after the yes, just before the step: run_plan's picture for region_change
+            try:
+                await ready()  # after the yes, just before the step: its element looked at again, region_change's picture
+            except BaseException:
+                self._undispatched()  # not sent: no call result will give its Esc back
+                raise
             # That read is asked about too and may wait out a pause: the window may have changed meanwhile.
             if self._steered() or self._holds() != holds:
+                self._undispatched()
                 return HELD
+        # From here the step is sent: its call's result (or its cut, code_loop.limited) gives its Esc back.
         output = await asyncio.wait_for(self._call("computer_use", {"title": title, "code": code}),
                                         DRIVER_TIMEOUT)
         data = output.data if isinstance(output.data, dict) else {}
         return Reply(bool(output.success), str(data.get("content") or output.error or ""))
 
     async def read(self, code: str) -> Reply | str:
+        return await self._read(code, self._authorize)
+
+    async def look(self, code: str) -> Reply | str:
+        """run_plan's own look (a step's element, just before it): asked of the run's pause and the gate's scope
+        only (``Authorizer.may_look``), since one comes between a step's yes and its end."""
+        return await self._read(code, self._look or self._authorize)
+
+    async def _read(self, code: str, gate) -> Reply | str:
         title = "Check the app"
-        note = await self._authorize(title, code)
+        note = await gate(title, code)
         if note is not None:
             return note
         result = await asyncio.wait_for(self._toolkit.connection.call("computer_use", {"title": title, "code": code}),
                                         DRIVER_TIMEOUT)
         text = "\n".join(block.text for block in result.content if getattr(block, "type", "") == "text")
         if not result.isError:
-            self._saw(text)
+            (self._saw_element if is_element_read(code) else self._saw)(text)
         return Reply(not result.isError, text)
 
 

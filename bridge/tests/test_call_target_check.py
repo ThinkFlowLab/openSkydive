@@ -1,0 +1,333 @@
+"""A computer_use call that acts on an element by number is checked against what that element shows now.
+
+On a private Linux desktop (12-22) the model read a page, clicked "Alpha", and 1.2 s later clicked "Beta" by its
+number. Beta had become "Pay +¥30" meanwhile; the gate judged the label of the trees it had seen ("Beta"), so the
+click ran unasked, 3 times out of 3. Here the authorize rail of both agents is given such calls, through a real
+Session and Authorizer, with a stand-in driver whose app changes after the model's read.
+"""
+
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+
+from openskydive_bridge.jiuwen_agent import JiuwenAgent
+from openskydive_bridge.real_agent import RealAgent
+from openskydive_bridge.scope import EveryApp
+
+from .driver_delivery import element_read, element_reply
+from .driver_fixtures import calculator
+from .test_session import Overlay, Scripted
+
+pytest.importorskip("openjiuwen")
+
+APP = 'computer.app("计算器")'
+EIGHT = 10  # "button 8" in the Calculator fixture
+CLICK_EIGHT = f"{APP}.element({EIGHT}).click()"
+DEFUNCT = "ComputerUseError: begin [desktop]: Native accessible is defunct."
+
+
+class Desk:
+    """The driver's connection: the Calculator, whose element 10 is ``to`` once ``changed`` (None: gone)."""
+
+    def __init__(self, to: str | None = "button 8", *, element_fails=False, whole_fails=False):
+        self.to, self.element_fails, self.whole_fails = to, element_fails, whole_fails
+        self.changed = False
+        self.reads: list[str] = []
+
+    def tree(self) -> str:
+        tree = calculator()
+        if not self.changed:
+            return tree
+        if self.to is None:
+            return tree.replace(f"| {EIGHT} button 8 ", "")
+        return tree.replace(f"{EIGHT} button 8 ", f"{EIGHT} {self.to} ")
+
+    async def call(self, name, inputs):
+        code = inputs["code"]
+        self.reads.append(code)
+        number = element_read(code)
+        if number is not None:
+            text = None if self.element_fails else element_reply(self.tree(), number)
+            if text is None:
+                return SimpleNamespace(isError=True, content=[SimpleNamespace(type="text", text=DEFUNCT)])
+        elif self.whole_fails:
+            return SimpleNamespace(isError=True, content=[SimpleNamespace(type="text", text="ComputerUseError: x")])
+        else:
+            text = self.tree()
+        return SimpleNamespace(isError=False, content=[SimpleNamespace(type="text", text=text)])
+
+    async def dispatch(self, name, inputs):  # never reached here: the rail decides before dispatch
+        raise AssertionError("dispatched")
+
+
+def agent_with_rail(kind: str, desk: Desk, monkeypatch):
+    """The agent and its own authorize rail, as it builds them, with ``desk`` as the toolkit's connection."""
+    toolkit = SimpleNamespace(connection=desk, call=desk.dispatch)
+    if kind == "jiuwen":
+        agent = JiuwenAgent({})
+        rails = agent._rails(toolkit)
+        agent._refresh_apps(toolkit)
+    else:
+        import computer_use_agent
+
+        from openskydive_bridge import real_agent
+
+        made = {}
+
+        def create_agent(model, **options):
+            made.update(options)
+            return SimpleNamespace(toolkit=toolkit)
+
+        monkeypatch.setattr(computer_use_agent, "create_agent", create_agent)
+        monkeypatch.setattr(real_agent.driver_patches, "require", lambda: None)
+        monkeypatch.setattr(real_agent, "from_env", lambda env: None)
+        monkeypatch.setattr(RealAgent, "_model", lambda self, settings: None)
+        agent = RealAgent({})
+        agent._build()
+        rails = made["rails"]
+    rail = next(r for r in rails if type(r).__name__ == "AuthorizeRail")
+    return agent, rail
+
+
+async def through_rail(rail, title: str, code: str):
+    """What the rail does with one computer_use call: None when it lets the call go on, else the note."""
+    from openjiuwen.core.single_agent.rail.base import ToolCallInputs
+
+    inputs = ToolCallInputs(tool_call=SimpleNamespace(id="c"), tool_name="computer_use",
+                            tool_args={"title": title, "code": code})
+    ctx = SimpleNamespace(inputs=inputs, extra={})
+    await rail.before_tool_call(ctx)
+    return inputs.tool_msg.content if ctx.extra.get("_skip_tool") else None
+
+
+async def in_a_session(kind, desk, monkeypatch, calls, *, answer=None, change="after_read", mode="act",
+                       scope=None, confirm=True):
+    """A run whose model read the Calculator, then sends ``calls`` (title, code), each through the agent's rail.
+
+    ``change``: "after_read" (the app changes after the model's read), "while_asked" (while a question is open,
+    which is answered ``answer`` 0.3 s later), or "never". Returns the notes and the questions asked."""
+    notes, asked, keys = [], [], []
+    agent, rail = agent_with_rail(kind, desk, monkeypatch)
+
+    async def run(on_event, authorize):
+        agent._authorize = authorize
+        agent._on_event = on_event
+        result = calculator()
+        on_event("tool_call", {"name": "computer_use", "arguments": {"title": "Read", "code": f"{APP}.read()"}})
+        on_event("tool_result", {"name": "computer_use", "result": {"content": [{"type": "text", "text": result}]}})
+        agent.ledger.given(f"{APP}.read()", result)  # as the agent's own call path notes a read given to the model
+        desk.reads.clear()
+        if change == "after_read":
+            desk.changed = True
+        for title, code in calls:
+            notes.append(await through_rail(rail, title, code))
+            keys.append([e.fields.get("active") for e in overlay.of("keys")])  # as the rail returns, not at the end
+        return "done"
+
+    overlay = Overlay(Scripted(run), confirm=confirm, scope=scope or EveryApp())
+
+    async def answering():
+        seen = 0
+        while True:
+            await asyncio.sleep(0.005)
+            questions = overlay.of("confirm")
+            if len(questions) > seen:
+                seen = len(questions)
+                asked.append(questions[-1].fields.get("question"))
+                if change == "while_asked":
+                    desk.changed = True
+                await asyncio.sleep(0.3)
+                await overlay.send("answer", task="t1", id=questions[-1].fields["id"], allow=bool(answer))
+
+    answers = asyncio.ensure_future(answering())
+    try:
+        await overlay.start(mode=mode)
+        await overlay.until("done")
+    finally:
+        answers.cancel()
+    overlay.keys_after = keys
+    return notes, asked, overlay
+
+
+KINDS = ["jiuwen", "classic"]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_an_element_renamed_to_something_risky_after_the_read_is_not_clicked_unasked(kind, monkeypatch):
+    desk = Desk("button Pay +¥30")
+    notes, asked, _ = await in_a_session(kind, desk, monkeypatch, [("Click 8", CLICK_EIGHT)])
+    assert notes[0] is not None and "Pay +¥30" in notes[0], notes
+    assert asked == []
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_an_element_gone_since_the_read_is_not_acted_on(kind, monkeypatch):
+    desk = Desk(None)
+    notes, asked, _ = await in_a_session(kind, desk, monkeypatch, [("Click 8", CLICK_EIGHT)])
+    assert notes[0] is not None and "no longer" in notes[0], notes
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_a_number_that_now_names_another_element_is_not_acted_on(kind, monkeypatch):
+    desk = Desk("link Terms")
+    notes, asked, _ = await in_a_session(kind, desk, monkeypatch, [("Click 8", CLICK_EIGHT)])
+    assert notes[0] is not None and "link Terms" in notes[0], notes
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_the_same_element_now_showing_a_price_is_asked_about(kind, monkeypatch):
+    # Same role and name; the price is in its first bracket group, which identity leaves out. The gate judges
+    # the label it shows now, and asks.
+    desk = Desk("button 8 (+¥30)")
+    notes, asked, _ = await in_a_session(kind, desk, monkeypatch, [("Click 8", CLICK_EIGHT)], answer=False)
+    assert len(asked) == 1 and notes[0] is not None and notes[0].startswith("Not run"), (asked, notes)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_an_unchanged_element_is_read_alone_once_and_the_call_goes_on(kind, monkeypatch):
+    desk = Desk()
+    notes, asked, _ = await in_a_session(kind, desk, monkeypatch, [("Click 8", CLICK_EIGHT)], change="never")
+    assert notes == [None] and asked == []
+    assert desk.reads == [element_read_code(EIGHT)]  # one element read, no whole read, no read after a quick yes
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_an_app_handle_bound_in_the_code_is_checked_too(kind, monkeypatch):
+    desk = Desk("link Terms")
+    code = f"app = {APP}\napp.element({EIGHT}).click()"
+    notes, asked, _ = await in_a_session(kind, desk, monkeypatch, [("Click 8", code)])
+    assert notes[0] is not None and "link Terms" in notes[0], notes
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_a_label_that_changes_while_the_user_is_asked_stops_the_call_after_the_yes(kind, monkeypatch):
+    desk = Desk("button Delete everything")
+    # A title the gate asks about; the element changes while the question is open; the user says yes.
+    notes, asked, overlay = await in_a_session(kind, desk, monkeypatch, [("Delete the 8", CLICK_EIGHT)],
+                                               answer=True, change="while_asked")
+    assert len(asked) == 1
+    assert notes[0] is not None and "Delete everything" in notes[0], notes
+    assert desk.reads.count(element_read_code(EIGHT)) == 2  # before the question, and after the yes
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_esc_held_after_a_yes_is_given_back_when_the_call_is_not_sent(kind, monkeypatch):
+    desk = Desk("button Delete everything")
+    code = f"{APP}.element({EIGHT}).press_key('Return')"
+    notes, asked, overlay = await in_a_session(kind, desk, monkeypatch, [("Delete the 8", code)],
+                                               answer=True, change="while_asked")
+    assert notes[0] is not None and "Delete everything" in notes[0], notes
+    assert overlay.keys_after == [[True, False]], overlay.keys_after  # held after the yes, given back at once
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_an_element_that_cannot_be_read_is_not_taken_as_unchanged(kind, monkeypatch):
+    desk = Desk("button Pay +¥30", element_fails=True, whole_fails=True)
+    notes, asked, _ = await in_a_session(kind, desk, monkeypatch, [("Click 8", CLICK_EIGHT)])
+    assert notes[0] is not None and "could not be read" in notes[0], notes
+    assert asked == []
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_an_element_read_that_fails_falls_back_to_the_whole_tree(kind, monkeypatch):
+    desk = Desk(element_fails=True)
+    notes, asked, _ = await in_a_session(kind, desk, monkeypatch, [("Click 8", CLICK_EIGHT)], change="never")
+    assert notes == [None]
+    assert desk.reads == [element_read_code(EIGHT), f'{APP}.read(view="tree", full=True)']
+
+
+# ---- what is left as it was --------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_a_dry_run_reads_nothing_more(kind, monkeypatch):
+    desk = Desk("button Pay +¥30")
+    notes, asked, _ = await in_a_session(kind, desk, monkeypatch, [("Click 8", CLICK_EIGHT)], mode="dry")
+    assert desk.reads == [] and notes[0] is not None and "dry run" in notes[0]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_an_element_by_name_or_a_read_is_not_read_again(kind, monkeypatch):
+    desk = Desk()
+    calls = [("Click", f'{APP}.element("button 8").click()'), ("Read", f"{APP}.element({EIGHT}).read()")]
+    notes, asked, _ = await in_a_session(kind, desk, monkeypatch, calls, change="never")
+    assert notes == [None, None] and desk.reads == []
+
+
+def element_read_code(number: int) -> str:
+    return f"{APP}.element({number}).read()"
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_private_mode_reads_nothing_of_another_app(kind, monkeypatch):
+    from openskydive_bridge.scope import OneApp
+
+    desk = Desk("button Pay +¥30")
+    notes, asked, _ = await in_a_session(kind, desk, monkeypatch, [("Click 8", CLICK_EIGHT)], scope=OneApp("Notes"))
+    assert desk.reads == [] and notes[0] is not None and notes[0].startswith("Not run"), notes
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_the_task_s_result_checks_keep_what_they_know_after_the_element_read(kind, monkeypatch):
+    # A Calculator task: the bridge knows its keys from the model's read (task_outcome). The element read before
+    # the call is one element with no app header: it must not empty them.
+    desk = Desk()
+    seen = {}
+    agent, rail = agent_with_rail(kind, desk, monkeypatch)
+
+    async def run(on_event, authorize):
+        agent._authorize = authorize
+        tree = 'Window 0, App: "计算器".\nTree: full\n4 text 85\n21 button 3 | 22 button 4 | 26 button 等于\n'
+        desk.tree = lambda: tree
+        authorize.saw(tree)
+        agent.ledger.given(f"{APP}.read()", tree)
+        seen["before"] = dict(authorize.outcome.digits)
+        seen["note"] = await through_rail(rail, "Press 4", f"{APP}.element(22).click()")  # 4 is not in "× 3"
+        seen["after"] = dict(authorize.outcome.digits)
+        return "done"
+
+    overlay = Overlay(Scripted(run))
+    await overlay.send("start", task="t1", text="用计算器把当前显示的数字乘以 3", mode="act")
+    await asyncio.wait_for(overlay.session._worker, 2)  # it ends "failed": the sum was never entered
+    assert seen["before"] == seen["after"] == {"21": "3", "22": "4"}
+    assert seen["note"] is not None and "inconsistent" in seen["note"]
+    assert desk.reads == [element_read_code(22)]
+
+
+def test_which_elements_a_call_acts_on():
+    from openskydive_bridge.element_check import Target, targets
+
+    app = 'computer.app("Notes")'
+    assert targets(f"{app}.element(5).click()") == [Target("Notes", 5)]
+    assert targets(f"a = {app}\na.element(5).type_text('x')\na.element(6).click()\na.element(5).click()") == [
+        Target("Notes", 5), Target("Notes", 6)]
+    assert targets("computer.app(3).element(7).scroll('down')") == [Target(3, 7)]
+    assert targets(f"e = {app}.element(5)\nprint(e.read())\ne.click()") == [Target("Notes", 5)]
+    # Not covered: a read only, an element by name, a handle from elsewhere or bound twice, a computed number.
+    assert targets(f"print({app}.element(5).read())") == []
+    assert targets(f'{app}.element("Send").click()') == []
+    assert targets("app.element(5).click()") == []
+    assert targets(f"a = {app}\na = computer.app('Mail')\na.element(5).click()") == [Target("Mail", 5)]  # in order
+    assert targets(f"for n in (5, 6):\n    {app}.element(n).click()") == []
+    assert targets("computer.app(name).element(5).click()") == []
+    assert targets("not python (") == []
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_numbers_of_an_app_the_model_has_not_read_are_left_to_the_stale_check(kind, monkeypatch):
+    # No read of this app given to the model in this driver session: the call is refused at dispatch (STALE_IDS),
+    # so nothing is read for it here.
+    desk = Desk()
+    agent, rail = agent_with_rail(kind, desk, monkeypatch)
+    seen = {}
+
+    async def run(on_event, authorize):
+        agent._authorize = authorize
+        authorize.saw(calculator())
+        seen["note"] = await through_rail(rail, "Click 8", CLICK_EIGHT)
+        return "done"
+
+    overlay = Overlay(Scripted(run))
+    await overlay.start()
+    await overlay.until("done")
+    assert seen["note"] is None and desk.reads == []

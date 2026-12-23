@@ -516,3 +516,12 @@ def test_a_type_step_with_a_lone_surrogate_is_refused_as_invalid_not_a_codec_err
     with pytest.raises(InvalidStep, match="lone UTF-16 surrogate"):
         read_step(bad, None)
     assert _plan_of({**bad, "text": json.loads('"\\ud83d\\ude00"')}).steps[0].text == "😀"  # a whole pair is fine
+
+
+def test_a_check_found_only_inside_typed_text_is_the_plans_input():
+    from openskydive_bridge.plan_steps import check_is_input, read_step
+
+    typed = [read_step({"kind": "type", "title": "Name", "text": "Ada", "expect": {"kind": "none"}}, None)]
+    before, after = 'text field Name, Value: ""', 'text field Name, Value: "Hello Ada!"'
+    assert check_is_input("Hello Ada!", typed, before, after)  # the field shows the typed name, and more
+    assert not check_is_input("Saved", typed, before, after + "\nstatic text Saved")

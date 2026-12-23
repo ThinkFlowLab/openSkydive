@@ -14,7 +14,7 @@ from openskydive_bridge.scope import EveryApp
 from openskydive_bridge.session import Session
 
 from .jiuwen_stand_ins import Connection, ScriptedModel, text_reply, tool_reply
-from .driver_delivery import Delivery
+from .driver_delivery import Delivery, element_read, element_reply
 from .driver_fixtures import CALC_KEYS, calculator
 
 STOP_WITHIN = 1.0
@@ -471,11 +471,18 @@ class CalculatorDriver:
 
     def __call__(self, name: str, inputs: dict) -> str:
         code = inputs.get("code", "")
-        for key in ("7", "8", "9"):
+        for key in ("7", "8", "9", "x", "="):
             number = CALC_KEYS[key][0]
             if f".element({number}).click()" in code:
-                self.display = key if self.display == "0" else self.display + key
+                if key == "=":  # the product alone, as the desktop's display shows it after =
+                    a, _, b = self.display.partition("×")
+                    self.display = str(int(a) * int(b or 1))
+                else:
+                    sign = "×" if key == "x" else key
+                    self.display = sign if self.display == "0" else self.display + sign
                 return self.delivery.receipt(f"Button {key}", "click", calculator(self.display))
+        if (number := element_read(code)) is not None:
+            return element_reply(calculator(self.display), number) or "ComputerUseError: stale_target"
         if ".read(" in code:
             return self.delivery.read(code, calculator(self.display))
         if code.startswith("print(computer.list_windows("):
@@ -498,8 +505,8 @@ def _acts(connection: Connection) -> list[str]:
 
 async def test_a_plan_that_proves_the_task_done_ends_it_without_another_model_call(needs_computer_use):
     model = ScriptedModel([tool_reply(("run_plan", {
-        "app": "Calculator", "steps": [_press(9, "7", "7"), _press(10, "8", "78")],
-        "done": True, "summary": "Calculator shows 78.",
+        "app": "Calculator", "steps": [_press(9, "7", "7"), _press(12, "乘"), _press(10, "8"), _press(24, "等于", "56")],
+        "done": True, "summary": "Calculator shows 56.",
     }))])
     connection = Connection(CalculatorDriver())
     events, asked = [], []
@@ -510,20 +517,21 @@ async def test_a_plan_that_proves_the_task_done_ends_it_without_another_model_ca
 
     agent = _agent(model, connection)
     try:
-        answer = await agent.run("Type 78", "p1", lambda kind, data: events.append((kind, data)), allow)
+        answer = await agent.run("Work out 7 × 8", "p1", lambda kind, data: events.append((kind, data)), allow)
     finally:
         await agent.close()
         model.close()
-    assert answer == "Calculator shows 78."
+    assert answer == "Calculator shows 56."
     assert len(model.requests) == 1
     assert agent.ledger._planned is not None  # the PlanningRail took what the reply was planned on (id_ledger)
-    assert _acts(connection) == ['computer.app("Calculator").element(9).click()',
-                                 'computer.app("Calculator").element(10).click()']
+    assert _acts(connection) == [f'computer.app("Calculator").element({n}).click()' for n in (9, 12, 10, 24)]
     # Every step and every read was put to the bridge first; the steps reached it as computer_use calls.
-    # The tree, then the app's windows on screen, before the first step.
-    assert asked == ["Check the app", "Check the app", "Press 7", "Check the app", "Press 8", "Check the app"]
+    # The tree, then the app's windows on screen, before the first step; the step's element, just before each step.
+    assert asked == ["Check the app", "Check the app", "Check the app", "Press 7", "Check the app",
+                     "Check the app", "Press 乘", "Check the app", "Press 8", "Check the app", "Press 等于",
+                     "Check the app"]
     steps = [data for kind, data in events if kind == "tool_call"]
-    assert [d["arguments"]["title"] for d in steps] == ["Press 7", "Press 8"]
+    assert [d["arguments"]["title"] for d in steps] == ["Press 7", "Press 乘", "Press 8", "Press 等于"]
     assert all(sends_input(d) for d in steps)
 
 

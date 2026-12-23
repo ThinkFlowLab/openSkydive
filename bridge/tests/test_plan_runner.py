@@ -1,6 +1,7 @@
 """One run_plan call: steps asked about and run in order, checked, and stopped at the first that does not go."""
 
 import asyncio
+import json
 
 import pytest
 import re
@@ -8,7 +9,7 @@ import time
 
 from openskydive_bridge.plan_runner import HELD, RENUMBERED, Outcome, PlanRun, PlanState, Reply
 
-from .driver_delivery import Delivery
+from .driver_delivery import Delivery, element_read, element_reply
 from .driver_fixtures import CALC_KEYS, CALCULATOR_TYPING, CHROME_FORM, LRM, calculator, shown, split
 
 # Calculator as the driver at 8f79c0b wrote it on a real desktop (tests/fixtures/driver-8f79c0b), with its
@@ -41,6 +42,7 @@ class Calculator:
         self.risky: list[bool] = []  # per act, whether it was passed on as risky
         self.delivery = Delivery()
         self.extra = ""  # more lines of the window's tree, such as a password field
+        self.looks: list[str] = []  # reads of one element (element_read), in order
 
     def tree(self) -> str:
         return (self.head + "Tree: full\n" + self.part + self.blocked + split(calculator(self.display))[1]
@@ -65,6 +67,12 @@ class Calculator:
         return Reply(True, self.delivery.receipt(title, "click", self.tree()))
 
     async def read(self, code: str):
+        number = element_read(code)
+        if number is not None:
+            # run_plan reads a step's element just before the step; kept apart from the log the tests count.
+            self.looks.append(code)
+            found = element_reply(self.tree(), number)
+            return Reply(True, found) if found else Reply(False, "ComputerUseError: stale_target")
         if code.startswith("computer.list_windows("):
             # As the driver: code runs as statements, so an expression's value is not shown (computer-use
             # 8f79c0b, interface_adapter/mcp/runtime.py compiles it "exec"); only reads and actions report.
@@ -169,8 +177,9 @@ async def test_a_risky_chord_is_risky_even_unmarked():
 
 async def test_done_finishes_the_task_when_the_last_check_proves_it():
     desktop = Calculator()
-    outcome = await runner(desktop)(plan(press(9, "7", "7"), press(10, "8", "78"), done=True, summary="It shows 78."))
-    assert outcome.finished and outcome.summary == "It shows 78."
+    outcome = await runner(desktop)(plan(press(9, "7", "7"), press(12, "乘"), press(10, "8"), press(24, "等于", "56"),
+                                         done=True, summary="It shows 56."))
+    assert outcome.finished and outcome.summary == "It shows 56."
     assert "The task is done." in outcome.text
 
 
@@ -200,6 +209,8 @@ async def test_a_check_waits_for_a_slow_app_and_reads_again():
         reads = 0
 
         async def read(self, code):
+            if element_read(code) is not None:
+                return await super().read(code)
             self.reads += 1
             if self.reads == 2:  # the first read after the press still shows the old value
                 return Reply(True, TREE.format(display="0"))
@@ -231,7 +242,7 @@ async def test_a_refused_read_runs_nothing():
 
 async def test_a_stop_during_a_step_sends_no_later_step():
     class Slow(Calculator):
-        async def act(self, title, code, *, risky=False):
+        async def act(self, title, code, *, risky=False, ready=None):
             self.log.append(("act", code))
             await asyncio.sleep(5)
             return Reply(True, "")
@@ -457,8 +468,8 @@ def after_act(desktop, n, then):
     """Call ``then`` once the desktop's n-th act ran."""
     act = desktop.act
 
-    async def counted(title, code, *, risky=False):
-        reply = await act(title, code, risky=risky)
+    async def counted(title, code, *, risky=False, ready=None):
+        reply = await act(title, code, risky=risky, ready=ready)
         if sum(1 for kind, _ in desktop.log if kind == "act") == n:
             then()
         return reply
@@ -596,12 +607,12 @@ async def test_a_step_held_while_asked_about_runs_only_after_the_app_is_read_aga
     act = desktop.act
     calls = []
 
-    async def held_once(title, code, *, risky=False):
+    async def held_once(title, code, *, risky=False, ready=None):
         calls.append(title)
         if len(calls) == 1:  # the user moved the mouse; the bridge paused, then resumed
             watch.pauses += 1
             return HELD
-        return await act(title, code, risky=risky)
+        return await act(title, code, risky=risky, ready=ready)
 
     desktop.act = held_once
     outcome = await runner(desktop, watch=watch)(plan(press(9, "7", "7")))
@@ -637,11 +648,11 @@ class Form(Calculator):
         self.focused = 8  # as the driver reported at capture
         self.listing = "app=0 window=0 'Planner test page' (background app)"
 
-    async def act(self, title: str, code: str, *, risky: bool = False):
+    async def act(self, title: str, code: str, *, risky: bool = False, ready=None):
         clicked = re.search(r"\.element\((\d+)\)\.click\(\)", code)
         if clicked:  # a click on a field gives it the focus, which the driver reports in the next tree
             self.focused = int(clicked.group(1))
-        return await super().act(title, code, risky=risky)
+        return await super().act(title, code, risky=risky, ready=ready)
 
     def tree(self) -> str:
         tree = CHROME_FORM.replace("at capture: element 8.", f"at capture: element {self.focused}.")
@@ -757,10 +768,10 @@ async def test_a_step_that_raises_ends_the_plan_and_says_how_far_it_got():
     desktop = Calculator()
     act = desktop.act
 
-    async def broken(title, code, *, risky=False):
+    async def broken(title, code, *, risky=False, ready=None):
         if title == "Press 8":
             raise ConnectionError("the driver went away")
-        return await act(title, code, risky=risky)
+        return await act(title, code, risky=risky, ready=ready)
 
     desktop.act = broken
     outcome = await runner(desktop)(plan(press(9, "7"), press(10, "8"), press(11, "9")))
@@ -792,10 +803,10 @@ async def test_a_step_or_read_that_raises_with_a_local_path_does_not_give_the_pa
     desktop = Calculator()
     act = desktop.act
 
-    async def broken_act(title, code, *, risky=False):
+    async def broken_act(title, code, *, risky=False, ready=None):
         if title == "Press 8":
             raise missing
-        return await act(title, code, risky=risky)
+        return await act(title, code, risky=risky, ready=ready)
 
     desktop.act = broken_act
     outcome = await runner(desktop)(plan(press(9, "7"), press(10, "8")))
@@ -822,10 +833,10 @@ async def test_a_plan_that_waits_past_its_budget_stops_and_says_how_far_it_got()
     desktop = Calculator()
     act = desktop.act
 
-    async def never_answered(title, code, *, risky=False):
+    async def never_answered(title, code, *, risky=False, ready=None):
         if title == "Press 8":
             await asyncio.Event().wait()
-        return await act(title, code, risky=risky)
+        return await act(title, code, risky=risky, ready=ready)
 
     desktop.act = never_answered
     outcome = await runner(desktop, budget=0.2)(plan(press(9, "7"), press(10, "8"), press(11, "9")))
@@ -1007,7 +1018,7 @@ async def test_one_driver_call_that_times_out_is_not_called_the_plan_running_out
             return await _original(*args, **kwargs)
 
         if where == "act":
-            async def act_times_out(title, code, *, risky=False):
+            async def act_times_out(title, code, *, risky=False, ready=None):
                 desktop.log.append(("act", code))
                 raise TimeoutError
             desktop.act = act_times_out
@@ -1099,11 +1110,11 @@ class Restarted(Calculator):
             return Reply(False, STALE)
         return await super().read(code)
 
-    async def act(self, title: str, code: str, *, risky: bool = False):
+    async def act(self, title: str, code: str, *, risky: bool = False, ready=None):
         if self.stale:
             self.log.append(("act", code))
             return Reply(False, STALE)
-        return await super().act(title, code, risky=risky)
+        return await super().act(title, code, risky=risky, ready=ready)
 
 
 async def test_a_read_of_an_app_that_restarted_lists_the_apps_once_and_reads_nothing_again():
@@ -1138,9 +1149,9 @@ async def test_a_step_that_fails_on_an_app_that_restarted_is_not_run_again():
     desktop.stale = False
     act = desktop.act
 
-    async def restarts_on_the_click(title, code, *, risky=False):
+    async def restarts_on_the_click(title, code, *, risky=False, ready=None):
         desktop.stale = True
-        return await act(title, code, risky=risky)
+        return await act(title, code, risky=risky, ready=ready)
 
     desktop.act = restarts_on_the_click
     outcome = await runner(desktop)(plan(press(9, "7", "7"), press(10, "8")))
@@ -1248,8 +1259,8 @@ async def test_a_plan_whose_check_meets_the_app_gone_reads_nothing_after_listing
     desktop.stale = False
     act = desktop.act
 
-    async def quits(title, code, *, risky=False):
-        reply = await act(title, code, risky=risky)
+    async def quits(title, code, *, risky=False, ready=None):
+        reply = await act(title, code, risky=risky, ready=ready)
         desktop.stale = True  # the app is gone once the step has run
         return reply
 
@@ -1291,15 +1302,167 @@ async def test_keys_this_cannot_read_are_shown_as_written_in_the_question_and_a_
     titles = []
     act = desktop.act
 
-    async def refuses_the_key(title, code, *, risky=False):
+    async def refuses_the_key(title, code, *, risky=False, ready=None):
         titles.append((title, risky))
         if "press_key" in code:
             desktop.log.append(("act", code))
             return Reply(False, "ComputerUseError: invalid_request: unsupported key 'hyper+q'")
-        return await act(title, code, risky=risky)
+        return await act(title, code, risky=risky, ready=ready)
 
     desktop.act = refuses_the_key
     key = {"kind": "key", "title": "Quit it", "text": "hyper+q", "expect": {"kind": "none"}}
     outcome = await runner(desktop)(plan(key))
     assert titles == [("Quit it: press 'hyper+q' as written", True)]
     assert "the driver did not take the key 'hyper+q' as written" in outcome.text
+
+
+# ---- a check that finds what the plan entered does not end the task (done-not-input) ------------------
+
+class Gnome(Calculator):
+    """GNOME Calculator as the driver wrote it on a real desktop (12-22, cut): the entry field shows the sum
+    while it is typed; after = it shows the result and the field above it the sum that was worked out."""
+
+    KEYS = {36: "1", 38: "2", 44: "3", 20: "4", 40: "5", 42: "6", 46: "0", 34: "÷", 30: "+", 66: "="}
+
+    def __init__(self):
+        super().__init__()
+        self.entry, self.previous = "", ""
+
+    def tree(self) -> str:
+        return (self.head + "Tree: full\n0 window (reported disabled) Calculator\n"
+                f'\t16 text field (reported disabled, read-only) Click: deferred, Value: "{self.previous}"\n'
+                f'\t14 text field (reported disabled, reports focus) Click: deferred, Value: "{self.entry}"\n'
+                "\t36 button 1 | 38 button 2 | 44 button 3 | 20 button 4 | 40 button 5 | 42 button 6 | 46 button 0\n"
+                "\t34 button ÷ | 30 button + | 66 button =\n")
+
+    async def act(self, title: str, code: str, *, risky: bool = False, ready=None):
+        self.log.append(("act", code))
+        self.risky.append(risky)
+        key = self.KEYS[int(re.search(r"\.element\((\d+)\)", code).group(1))]
+        if key == "=":
+            value = eval(self.entry.replace("÷", "/"))  # noqa: S307 - the test's own digits and signs
+            self.previous, self.entry = self.entry, f"{value:.10g}"
+        else:
+            self.entry += key
+        return Reply(True, self.delivery.receipt(title, "click", self.tree()))
+
+
+def key(number: int, label: str, check: str | None = None) -> dict:
+    expect = {"kind": "tree_text", "text": check} if check else {"kind": "none"}
+    return {"kind": "click", "title": f"Press {label}", "element": number, "label": label, "expect": expect}
+
+
+async def test_a_check_that_finds_the_sum_the_plan_pressed_does_not_end_the_task():
+    """GPU run 12-22: 144 ÷ 12 was pressed as 1, 3, 4, ÷, 1, 2, =; "12" was found in "134÷12" above the result
+    11.166666667, and the task ended "= 12"."""
+    desktop = Gnome()
+    outcome = await runner(desktop)(plan(
+        key(36, "1"), key(44, "3"), key(20, "4"), key(34, "÷"), key(36, "1"), key(38, "2"), key(66, "=", "12"),
+        done=True, summary="144 ÷ 12 = 12."))
+    assert desktop.entry == "11.16666667"
+    assert outcome.complete and not outcome.finished
+    assert "`done` was not used" in outcome.text and "may be what this plan typed or pressed" in outcome.text
+    assert 'Value: "11.16666667"' in outcome.text.split("The app now:", 1)[1]  # the brain looks at the app
+
+
+async def test_digits_pressed_and_found_on_the_display_do_not_end_the_task():
+    desktop = Calculator()
+    outcome = await runner(desktop)(plan(press(17, "1"), press(18, "2"), press(24, "等于", "12"), done=True))
+    assert outcome.complete and not outcome.finished
+
+
+async def test_a_result_the_plan_did_not_enter_still_ends_the_task():
+    desktop = Gnome()
+    outcome = await runner(desktop)(plan(key(40, "5"), key(30, "+"), key(42, "6"), key(66, "=", "11"),
+                                         done=True, summary="5 + 6 = 11."))
+    assert outcome.finished and outcome.summary == "5 + 6 = 11."
+
+
+GNOME_KEYS = {"1": 36, "2": 38, "3": 44, "4": 20, "5": 40, "6": 42, "0": 46, "÷": 34, "+": 30, "=": 66}
+
+
+def pressed(keys: str, check: str) -> list[dict]:
+    """Each character a key of Gnome's, the last one checked."""
+    return [key(GNOME_KEYS[k], k, check if i == len(keys) - 1 else None) for i, k in enumerate(keys)]
+
+
+@pytest.mark.parametrize("keys, result", [("100+200=", "300"), ("111+1=", "112"), ("123+100=", "223"),
+                                          ("1200÷4=", "300")])
+async def test_a_result_that_shares_digits_with_the_sum_still_ends_the_task(keys, result):
+    """Only the whole entry is the plan's own: "00" of 100+200 in 300 is not."""
+    desktop = Gnome()
+    outcome = await runner(desktop)(plan(*pressed(keys, result), done=True, summary=f"= {result}"))
+    assert desktop.entry == result
+    assert outcome.finished, outcome.text
+
+
+async def test_a_result_that_is_part_of_the_keys_pressed_is_handed_back():
+    """144 ÷ 12 = 12: "12" is part of what the plan pressed, so it cannot tell the result from the entry
+    (clause A); the model looks once more. The cost of the rule, taken on purpose."""
+    desktop = Gnome()
+    outcome = await runner(desktop)(plan(*pressed("144÷12=", "12"), done=True))
+    assert desktop.entry == "12"
+    assert outcome.complete and not outcome.finished
+
+
+async def test_a_product_the_plan_did_not_enter_still_ends_the_task():
+    desktop = Calculator()
+    outcome = await runner(desktop)(plan(press(17, "1"), press(18, "2"), press(12, "乘"), press(9, "7"),
+                                         press(24, "等于", "84"), done=True, summary="12 × 7 = 84."))
+    assert outcome.finished and outcome.summary == "12 × 7 = 84."
+
+
+class Search(Calculator):
+    """A search box and its results: the box shows what was typed, the results line what was found."""
+
+    def __init__(self):
+        super().__init__()
+        self.query, self.results = "", "No search yet"
+
+    def tree(self) -> str:
+        return (self.head + "Tree: full\n0 window Search\n"
+                f'\t5 text field Search, Value: "{self.query}"\n\t6 button Go\n\t7 static text {self.results}\n')
+
+    async def act(self, title: str, code: str, *, risky: bool = False, ready=None):
+        self.log.append(("act", code))
+        self.risky.append(risky)
+        typed = re.search(r"\.type_text\((\".*\")\)", code)
+        if typed:
+            self.query += json.loads(typed.group(1))
+        elif ".element(6).click()" in code:
+            self.results = f"3 results for {self.query}"
+        return Reply(True, self.delivery.receipt(title, "click", self.tree()))
+
+
+def search_type(text: str, check: str | None = None) -> dict:
+    expect = {"kind": "tree_text", "text": check} if check else {"kind": "none"}
+    return {"kind": "type", "title": "Type the search", "element": 5, "label": "text field Search", "text": text,
+            "expect": expect}
+
+
+@pytest.mark.parametrize("check", ["weather paris", 'Value: "weather paris"', "paris"])
+async def test_text_the_plan_typed_and_found_in_its_field_does_not_end_the_task(check):
+    desktop = Search()
+    outcome = await runner(desktop)({"app": "Calculator", "steps": [search_type("weather paris", check)],
+                                     "done": True, "summary": "Searched."})
+    assert desktop.query == "weather paris"
+    assert outcome.complete and not outcome.finished, outcome.text
+
+
+async def test_text_found_only_where_it_echoes_the_search_does_not_end_the_task():
+    """"3 results for weather paris": the line also shows the query, and "for weather" is part of no input."""
+    desktop = Search()
+    outcome = await runner(desktop)({"app": "Calculator", "steps": [
+        search_type("weather paris"),
+        {"kind": "click", "title": "Search", "element": 6, "label": "button Go",
+         "expect": {"kind": "tree_text", "text": "for weather paris"}}], "done": True})
+    assert outcome.complete and not outcome.finished, outcome.text
+
+
+async def test_results_the_search_found_still_end_the_task():
+    desktop = Search()
+    outcome = await runner(desktop)({"app": "Calculator", "steps": [
+        search_type("weather paris"),
+        {"kind": "click", "title": "Search", "element": 6, "label": "button Go",
+         "expect": {"kind": "tree_text", "text": "3 results"}}], "done": True, "summary": "3 results."})
+    assert outcome.finished, outcome.text
