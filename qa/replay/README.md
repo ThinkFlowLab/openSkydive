@@ -75,10 +75,15 @@ After a thank you, the task goes on with row two by itself. After a question, it
 replay checks for one second that no row is read, then sends Resume. After "算了" over the reply, the task is paused and the replay checks the same second. Exit code 0
 means that all of this happened. `bridge/tests/test_duplex_replay.py` runs the three cases in English and Chinese.
 
+`--long-reply-s 12` makes the interrupted answer 12 s long, sent as 100 ms packets at 4 times its speed (chosen, not measured
+at a provider). The correction comes in its last second. `packets` in the output numbers each packet sent to the player.
+
 The same script plays through the Rust voice device, the overlay's controller and a bridge process, on a Mac:
 
 ```sh
 (cd src-tauri && OPENSKYDIVE_QA_QWEN_SCRIPT=zh cargo test --lib duplex_native_replay -- --ignored --nocapture)
 ```
+
+With `OPENSKYDIVE_QA_LONG_REPLY_S=12` it plays the long answer at its own speed and fails if a packet is missing.
 
 Neither run measures speech recognition, a real model or echo.

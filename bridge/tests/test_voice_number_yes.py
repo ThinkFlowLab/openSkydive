@@ -15,9 +15,11 @@ from openskydive_bridge.voice_numbers import corrects_number, read_back
 from .test_live_gemini import DONE, WORDS
 from .test_live_gemini import call as calls
 from .test_live_voice import SLOW, App, Steerable, call, ear
+from .test_live_voice_answer import FakeQwen, asking
 from .test_live_voice_clarify import Responds
 from .test_live_voice_numbers import PAY, asked, once
 from .test_local_words import FakeSpotter
+from .test_voice_queue_order import OneByOne, until
 from .test_voice_undelivered import Refusing
 from .test_voice_whole_transcript import LOUD, Offline, speak
 
@@ -426,4 +428,85 @@ async def test_a_request_taken_back_at_the_question_does_not_start():
     await says(app, "算了", "算了", ear("cancel_queued", "算了"))
     await says(app, "yes", "yes", ALLOW)
     assert app.of("voice_request") == []
+    await app.session.close()
+
+
+# --- the task ends while the yes is said ---------------------------------------------------------------------------------
+class OneByOneSteered(OneByOne):
+    def __init__(self):
+        super().__init__()
+        self.steered = []
+
+    def steer(self, text):
+        self.steered.append(text)
+        return True
+
+
+@pytest.mark.parametrize("queued", [[], ["open the calendar"]], ids=["nothing queued", "a request queued"])
+@pytest.mark.parametrize("words, calls, told", [
+    *(("yes", calls, True) for calls in ([ALLOW], [ear("ack", "yes")], [ear("change", "yes")], [ear("request", "yes")], [])),
+    ("可以", [ear("ack", "可以")], True), ("what now", [ear("chat", "what now")], False)])
+async def test_a_yes_said_as_the_task_ends_is_told_what_was_not_sent(words, calls, told, queued):
+    agent = OneByOneSteered()
+    app = App(agent, backend=Responds)
+    await app.voice_on()
+    await app.start()
+    await until(lambda: len(agent.ends) == 1)
+    await app.speak()
+    await app.backend.says(once(PAY), call("steer", text=PAY), LiveEvent("turn_done"), LiveEvent("turn_done"))
+    app.live._queued.extend(queued)
+    app.live._spotter = FakeSpotter(words)
+    await app.live.speech_start()
+    await app.live.audio(LOUD, speech_s=0.3)
+    await app.live.audio(LOUD, speech_s=0.6)
+    agent.ends[0].set()
+    await until(lambda: not app.session._running())
+    await app.live.speech_end()
+    await app.backend.says(LiveEvent("heard", text=words), *calls, LiveEvent("turn_done"))
+    await asyncio.sleep(0.02)
+    not_sent = f"Not sent: \u201c{PAY}\u201d."
+    assert ([e.fields["text"] for e in app.of("voice_alert")].count(not_sent) == 1) is told
+    assert agent.steered == [] and app.live._unchecked is None
+    assert [e.fields["text"] for e in app.of("voice_request")] == queued
+    await app.session.close()
+
+
+# --- the question while an old answer is still heard, or a step waits on screen ---------------------------------------------
+SOUND = LiveEvent("audio", data=b"\x00\x20" * 24000 * 10)  # 10 s
+
+
+async def test_the_question_is_heard_alone_and_a_yes_over_it_counts_for_the_number():
+    app = App(backend=Responds, spotter=FakeSpotter("what is the weather"))
+    await app.voice_on()
+    await speak_without_a_reply(app)
+    await app.backend.says(LiveEvent("heard", text="what is the weather"), SOUND, LiveEvent("turn_done"))
+    played = len(app.of("voice_audio"))
+    assert played and not app.of("voice_request")
+    cuts = len(app.of("voice_cut"))
+    app.live._spotter = FakeSpotter(PAY)
+    await speak_without_a_reply(app)  # over the old answer, which is cut
+    assert len(app.of("voice_cut")) > cuts
+    await app.backend.says(once(PAY), call("start_task", text=PAY), LiveEvent("turn_done"))
+    assert len(app.of("voice_audio")) == played
+    await app.backend.says(SOUND, LiveEvent("turn_done"))
+    assert len(app.of("voice_audio")) > played
+    app.live._spotter = FakeSpotter("yes")
+    await speak_without_a_reply(app)
+    await app.backend.says(LiveEvent("heard", text="yes"), ear("ack", "yes"), LiveEvent("turn_done"))
+    assert [e.fields["text"] for e in app.of("voice_request")] == [PAY]
+    await app.session.close()
+
+
+async def test_a_yes_to_the_number_allows_no_step_that_waits_on_screen():
+    class Speaks(FakeQwen, Responds):
+        pass
+
+    app = await asking()
+    app.live.providers = {"qwen": lambda: app.backends.append(Speaks()) or app.backends[-1]}
+    await app.speak()
+    await app.backend.says(once(PAY), call("steer", text=PAY), LiveEvent("turn_done"), LiveEvent("turn_done"))
+    assert app.live._unchecked is not None and app.session._open_question() is not None
+    await app.speak("yes")
+    await app.backend.says(ALLOW, LiveEvent("turn_done"))
+    assert app.of("voice_answer") == [] and [e.fields["text"] for e in app.of("voice_steer")] == [PAY]
     await app.session.close()
