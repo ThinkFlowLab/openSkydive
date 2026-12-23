@@ -111,12 +111,12 @@ describe("dictation in the web view", () => {
     ends(1, { error: "no-speech", after: 8000 });
     ends(2, { error: "network" });
     vi.advanceTimersByTime(3000);
-    expect([starts, source.stopped]).toEqual([6, expect.stringContaining("Trying again")]);
+    expect([starts, source.stopped]).toEqual([6, expect.stringContaining("trying again")]);
   });
 
   it("waits longer before each try, says that it tries again, and listens once it can", () => {
     ends(1, { error: "network" });
-    expect(source.stopped).toBe("Dictation could not reach its speech service. Check the internet connection. Trying again\u2026");
+    expect(source.stopped).toBe("Dictation could not reach its speech service. Check the internet connection. Not listening, trying again\u2026");
     expect(told).toEqual([source.stopped]);
     vi.advanceTimersByTime(999);
     expect(starts).toBe(1);
@@ -126,7 +126,7 @@ describe("dictation in the web view", () => {
     vi.advanceTimersByTime(2999);
     expect([starts, resumed]).toEqual([2, 0]);
     vi.advanceTimersByTime(1);
-    expect([starts, source.stopped]).toEqual([3, expect.stringContaining("Trying again")]);
+    expect([starts, source.stopped]).toEqual([3, expect.stringContaining("trying again")]);
     current?.onstart?.();
     expect([source.stopped, resumed]).toEqual([null, 1]);
     current?.onstart?.();
@@ -135,13 +135,15 @@ describe("dictation in the web view", () => {
 
   it.each<[string, OverlayState]>([
     ["turns the mic off", micOff],
+    ["types", reduce(open, { type: "ui/typed", text: "open" })],
     ["closes the bar", initialState()],
     ["turns Cloud voice on", { ...open, liveVoice: { ...open.liveVoice, on: true } }],
   ])("does not try again once the person %s", (_, state) => {
     ends(1, { error: "network" });
     voice.update(state);
+    expect(source.stopped).toBeNull();
     vi.advanceTimersByTime(60_000);
-    expect(starts).toBe(1);
+    expect([starts, source.stopped]).toEqual([1, null]);
   });
 
   it("tries at once, and only once, when the person turns the mic off and on during a wait", () => {

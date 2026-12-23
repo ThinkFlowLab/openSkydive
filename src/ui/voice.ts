@@ -338,7 +338,7 @@ export class WebSpeechSource implements SpeechSource, VoiceInfo {
     const wait = WAITS_MS[failures - 1];
     if (wait === undefined) return this.giveUp(runs.error);
     this.retry = setTimeout(() => this.begin(recognition, runs), wait);
-    this.stops(`${webReason(runs.error)} Trying again\u2026`);
+    this.stops(`${webReason(runs.error)} Not listening, trying again\u2026`);
   }
 
   private giveUp(error: string): void {
@@ -360,6 +360,7 @@ export class WebSpeechSource implements SpeechSource, VoiceInfo {
   stop(): void {
     const recognition = this.recognition;
     this.recognition = null;
+    this.stoppedWhy = null;
     clearTimeout(this.retry);
     recognition?.stop();
   }
