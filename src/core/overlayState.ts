@@ -360,7 +360,7 @@ const RUNNING: readonly Phase[] = ["thinking", "working", "guiding", "paused", "
 
 export const isRunning = (phase: Phase): boolean => RUNNING.includes(phase);
 
-export type Preferences = Partial<Pick<OverlayState, "micOn" | "mode" | "defaultView" | "sharing" | "voiceApprovals" | "voiceSound" | "voicePictures">>;
+export type Preferences = Partial<Pick<OverlayState, "micOn" | "micAtOpen" | "mode" | "defaultView" | "sharing" | "voiceApprovals" | "voiceSound" | "voicePictures">>;
 
 export function initialState(preferences: Preferences = {}): OverlayState {
   const defaultView = preferences.defaultView ?? "pill";
@@ -404,7 +404,7 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     view: defaultView,
     defaultView,
     focused: false,
-    micAtOpen: preferences.micOn ?? true,
+    micAtOpen: preferences.micAtOpen ?? preferences.micOn ?? true,
     micTaken: false,
     invited: false,
     midSentence: false,

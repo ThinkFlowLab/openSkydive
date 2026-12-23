@@ -2046,12 +2046,8 @@ pub fn run() {
             let handle = app.handle().clone();
             let sink_handle = handle.clone();
             let sink = Arc::new(move |line: String| {
-                if line.contains("live_voice") {
-                    if let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) {
-                        if value["type"] == "live_voice" && value["on"] == true {
-                            sink_handle.state::<crate::voice::Voice>().stop();
-                        }
-                    }
+                if sink_handle.state::<Core>().agent.duplex.takes_over(&line) {
+                    sink_handle.state::<crate::voice::Voice>().stop();
                 }
                 if handle_key_line(&sink_handle, &line) {
                     return;
