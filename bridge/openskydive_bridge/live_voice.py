@@ -2108,13 +2108,16 @@ class LiveVoice:
         """A call of the model's. A yes to a step or a "continue" waits for the end of the reply: a second call may say that
         the user asked for something more ("好的，改成发给李四" as a yes and a change), and then nothing goes on."""
         turn = self._pending[0] if self._pending else None
-        if turn is not None and not turn.called and self._lets_go_on(event):
-            turn.go_on, turn.called = event, True
-            turn.intent = dict(event.args) if event.name == INTENT else turn.intent
+        first = turn is None or not turn.called
+        if turn is not None and first and self._lets_go_on(event):
+            turn.go_on, turn.called, turn.intent = event, True, dict(event.args)
             return
-        after_the_first = turn is not None and turn.called
         await self._call(event)
-        if after_the_first and self._asks_more(turn, str(event.args.get("evidence") or event.args.get("text") or "")):
+        if not first:
+            await self._after_the_first(turn, event)
+
+    async def _after_the_first(self, turn: _Turn, event: LiveEvent) -> None:
+        if self._asks_more(turn, str(event.args.get("evidence") or event.args.get("text") or "")):
             await self._give_up_going_on(turn)
             await self._left_out(turn, self._tool_of(event))
 
@@ -2123,8 +2126,10 @@ class LiveVoice:
         legacy = as_legacy(event.args) if event.name == INTENT else (event.name, event.args)
         return legacy[0] if legacy else ""
 
-    def _lets_go_on(self, event: LiveEvent) -> bool:
-        return self._tool_of(event) == RESUME or (event.name == INTENT and event.args.get("answer") == "allow")
+    @staticmethod
+    def _lets_go_on(event: LiveEvent) -> bool:
+        kind, answer = event.args.get("kind"), event.args.get("answer")
+        return event.name == INTENT and (kind == RESUME or (kind, answer) == (ANSWER, "allow"))
 
     async def _give_up_going_on(self, turn: _Turn) -> None:
         event, turn.go_on = turn.go_on, None
@@ -2134,7 +2139,7 @@ class LiveVoice:
 
     async def _reply_ended(self) -> bool:
         """Carries out the yes or "continue" that waited for the end of its reply. Whether a sentence is still owed one."""
-        turn = self._pending[0] if self.on and self._pending else None
+        turn = self._pending[0] if self._pending else None
         if turn is not None and turn.go_on is not None:
             event, turn.go_on, turn.called = turn.go_on, None, False
             await self._call(event)
