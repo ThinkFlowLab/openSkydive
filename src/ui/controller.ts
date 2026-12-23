@@ -253,7 +253,12 @@ export class Controller {
     if (hears === undefined) return this.sendVoiceStart(true);
     if (hears === "nothing" || this.waitedLong) return this.sendVoiceStart(false);
     this.waitTimer ??= setTimeout(() => this.stopWaitingForQuiet(), QUIET_WAIT_MS);
-    if (hears === "quiet") this.quietTimer = setTimeout(() => this.sendVoiceStart(true), QUIET_MS);
+    if (hears === "quiet") this.quietTimer = setTimeout(() => this.afterQuiet(), QUIET_MS);
+  }
+
+  /** Dictation may have started over meanwhile, when the person erased its words: it then heard no such quiet. */
+  private afterQuiet(): void {
+    if (this.deps.dictationHears?.() === "quiet") this.sendVoiceStart(true);
   }
 
   /** The person speaks before the bridge has said that voice is on: dictation keeps the microphone, and voice waits again. */
@@ -460,7 +465,7 @@ export class Controller {
    * the waiting request of another agent this starts; the start names it, or the core hears it was not taken up.
    * Only the person's own words change a running task's course; another agent's request never does.
    */
-  private submit(text: string, driven: boolean, remote?: string, more: { early?: true } = {}, fromAgent = driven || remote !== undefined): void {
+  private submit(text: string, driven: boolean, remote?: string, more: { early?: true; retry_of?: string } = {}, fromAgent = driven || remote !== undefined): void {
     if (!driven && remote === undefined && takesSteering(this.state)) return this.steer(text);
     const before = this.state;
     this.apply({ type: "ui/submit", task: this.deps.newTaskId(), text, at: this.deps.clock(), fromAgent });
@@ -589,11 +594,12 @@ export class Controller {
 
   /** Runs the task again as it was last asked: with the changes the agent read while it ran. */
   private retry(): void {
-    const { fromAgent } = this.state; // pressing Retry does not make another agent's words the person's
+    const { fromAgent, task } = this.state; // pressing Retry does not make another agent's words the person's
     const request = adoptedRequest(this.state);
     this.apply({ type: "ui/dismiss" });
     this.apply({ type: "ui/open" });
-    this.submit(request, false, undefined, {}, fromAgent);
+    // The core knows whether that task was private, and then keeps this one out of History too.
+    this.submit(request, false, undefined, { retry_of: task === null ? "" : task }, fromAgent);
   }
 
   private setPreferences(chosen: Chosen): void {

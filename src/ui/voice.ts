@@ -104,15 +104,26 @@ export const heldNote = (text: string): string =>
 export const cutNote = (text: string): string =>
   `Heard \u201c${text}\u201d. Cloud voice ended just before, so its start may be missing. Say it again, or press Run if it is all there.`;
 
+export const erasedNote = (text: string): string =>
+  `Heard \u201c${text}\u201d. You erased words just before, so its start may be missing. Say it again, or press Run if it is all there.`;
+
+/** What dictation last put in the box, and whether more of that sentence may come. */
+interface Sentence {
+  text: string;
+  open: boolean;
+}
+
 /**
  * Listens exactly while the bar takes dictation (`takesDictation`); a finished sentence runs, unless it is too short
- * to be a task or its start may be missing (`midSentence`): then it stays in the entry, with a note, for the person to
+ * to be a task or its start may be missing: then it stays in the entry, with a note, for the person to
  * run or change.
  */
 export class VoiceLink {
   private session: symbol | null = null;
   private note: string | null = null;
-  private midSentence = false;
+  private sentence: Sentence | null = null;
+  /** The note for the next finished sentence when its start may be missing: that one never runs by itself. */
+  private lacksStart: ((text: string) => string) | null = null;
   private hears: Hearing = "nothing";
 
   constructor(
@@ -142,12 +153,13 @@ export class VoiceLink {
 
   update(state: OverlayState): void {
     const wanted = this.source.available && takesDictation(state);
-    if (wanted === (this.session !== null)) return;
+    if (wanted === (this.session !== null)) return this.dropErased(state);
     // A final result can arrive after stop(), even after cancelling the preview restarted dictation.
     const session = wanted ? Symbol() : null;
     this.session = session;
     this.note = null;
-    this.midSentence = state.midSentence;
+    this.sentence = null;
+    this.lacksStart = state.midSentence ? cutNote : null;
     this.hears = this.hearsAtFirst(wanted);
     if (session !== null) {
       this.source.start(
@@ -160,11 +172,24 @@ export class VoiceLink {
     } else this.source.stop();
   }
 
+  /** The person emptied the box of what dictation put there: the rest of that sentence is not taken either. */
+  private dropErased(state: OverlayState): void {
+    const { sentence } = this;
+    // Only an edit changes the draft and leaves `heard`.
+    if (sentence === null || state.heard !== sentence.text || state.draft === sentence.text) return;
+    this.note = null;
+    this.sentence = null;
+    if (!sentence.open) return;
+    this.relisten(state);
+    this.lacksStart = erasedNote;
+  }
+
   private hearsAtFirst(listens: boolean): Hearing {
     return listens && this.source.tellsSound === true ? "opening" : "nothing";
   }
 
   private ended(reason: string): void {
+    if (this.sentence !== null) this.sentence.open = false;
     this.onSound(null);
     this.sink.ended?.(reason);
   }
@@ -176,15 +201,20 @@ export class VoiceLink {
 
   private onText(text: string, final: boolean): void {
     this.note = null;
-    if (!final) return this.sink.heard(text);
+    if (!final) return this.show(text, true);
     const said = text.trim();
     if (said === "") return;
-    const cut = this.midSentence;
-    this.midSentence = false;
-    if (!cut && !tooShortToRun(said)) return this.sink.submit(said);
-    this.note = cut ? cutNote(said) : heldNote(said);
-    this.sink.heard(said);
+    const { lacksStart } = this;
+    this.lacksStart = null;
+    if (lacksStart === null && !tooShortToRun(said)) return this.sink.submit(said);
+    this.note = (lacksStart ?? heldNote)(said);
+    this.show(said, false);
     this.sink.held?.(said);
+  }
+
+  private show(text: string, open: boolean): void {
+    this.sentence = { text, open };
+    this.sink.heard(text);
   }
 }
 

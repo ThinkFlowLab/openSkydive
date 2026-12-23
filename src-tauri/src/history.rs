@@ -47,14 +47,16 @@ impl History {
 }
 
 impl History {
-    /// Call with every command line of the overlay before it goes to the bridge, and whether Private mode is on.
-    pub fn begun(&self, line: &str, private: bool) {
+    /// Call with every command line of the overlay before it goes to the bridge, with whether Private mode is on and the
+    /// task it tries again, if any. A retry is written only when that task is known not to be private.
+    pub fn begun(&self, line: &str, private: bool, retried: Option<&str>) {
         let Some((kind, task)) = started_by(line) else { return };
         let mut begun = self.begun.lock().unwrap();
+        let unsure = retried.is_some_and(|id| !begun.iter().any(|earlier| earlier.task == id && !earlier.private));
         // A follow-up keeps its task's name. After a stop it has a new one, and continues the task begun last.
         let earlier = begun.iter().position(|earlier| earlier.task == task).and_then(|at| begun.remove(at));
         let continues = earlier.as_ref().or(begun.back().filter(|_| kind == "follow_up"));
-        let private = private || continues.is_some_and(|earlier| earlier.private);
+        let private = private || unsure || continues.is_some_and(|earlier| earlier.private);
         begun.push_back(Begun { task, private });
         if begun.len() > REMEMBERED {
             begun.pop_front();
@@ -197,7 +199,7 @@ mod tests {
     fn written_after(begun: &[(&str, &str, bool)]) -> usize {
         let (_dir, history) = history();
         for (kind, task, private) in begun {
-            history.begun(&command(kind, task), *private);
+            history.begun(&command(kind, task), *private, None);
         }
         history.record(begun.last().unwrap().1, &entry(1, "x")).unwrap();
         history.list(10).len()
@@ -221,11 +223,51 @@ mod tests {
         assert_eq!(written_after(&[("start", "t1", false), ("follow_up", "t1", true), ("follow_up", "t1", false)]), 0);
     }
 
+    /// Whether a try of `retried` ends up in History, after `begun` and with Private mode off by then.
+    fn retry_is_written(begun: &[(&str, bool)], retried: &[&str]) -> bool {
+        let (_dir, history) = history();
+        for (task, private) in begun {
+            history.begun(&command("start", task), *private, None);
+        }
+        for (n, of) in retried.iter().enumerate() {
+            history.begun(&command("start", &format!("try{n}")), false, Some(of));
+        }
+        history.record(&format!("try{}", retried.len() - 1), &entry(1, "x")).unwrap();
+        history.list(10).len() == 1
+    }
+
+    #[test]
+    fn a_private_task_tried_again_stays_out_and_an_ordinary_one_is_written() {
+        assert!(!retry_is_written(&[("t1", true)], &["t1"]));
+        assert!(retry_is_written(&[("t1", false)], &["t1"]));
+        assert!(!retry_is_written(&[("t1", true)], &["t1", "try0", "try1"]), "a retry of a retry");
+        assert!(retry_is_written(&[("t1", false)], &["t1", "try0", "try1"]));
+        assert!(!retry_is_written(&[("t1", true), ("t2", false)], &["t1"]), "another task in between");
+        assert!(retry_is_written(&[("t1", false), ("t2", true)], &["t1"]));
+    }
+
+    #[test]
+    fn a_retry_of_a_task_the_core_does_not_know_stays_out() {
+        assert!(!retry_is_written(&[("t1", false)], &[""]), "held back by Private mode, so never begun");
+        let later: Vec<String> = (0..REMEMBERED).map(|n| format!("later{n}")).collect();
+        let all = |first: (&'static str, bool), more: usize| -> Vec<(String, bool)> {
+            let more = later.iter().take(more).map(|task| (task.clone(), false));
+            std::iter::once((first.0.to_string(), first.1)).chain(more).collect()
+        };
+        let written = |tasks: Vec<(String, bool)>| {
+            let tasks: Vec<(&str, bool)> = tasks.iter().map(|(task, private)| (task.as_str(), *private)).collect();
+            retry_is_written(&tasks, &["t1"])
+        };
+        assert!(written(all(("t1", false), REMEMBERED - 1)));
+        assert!(!written(all(("t1", false), REMEMBERED)), "forgotten: not sure any more");
+        assert!(!written(all(("t1", true), REMEMBERED)));
+    }
+
     #[test]
     fn a_task_that_ends_after_the_next_one_began_keeps_its_own_answer() {
         let (_dir, history) = history();
-        history.begun(&command("start", "t1"), true);
-        history.begun(&command("start", "t2"), false);
+        history.begun(&command("start", "t1"), true, None);
+        history.begun(&command("start", "t2"), false, None);
         history.record("t1", &entry(1, "private")).unwrap();
         history.record("t2", &entry(2, "open")).unwrap();
         history.record("t3", &entry(3, "never seen to begin")).unwrap();
@@ -236,11 +278,11 @@ mod tests {
     #[test]
     fn other_lines_begin_nothing_and_only_the_last_tasks_are_remembered() {
         let (_dir, history) = history();
-        history.begun(&command("pause", "t0"), false);
+        history.begun(&command("pause", "t0"), false, None);
         history.record("t0", &entry(1, "x")).unwrap();
         assert!(history.list(10).is_empty());
         for n in 0..100 {
-            history.begun(&command("start", &format!("t{n}")), false);
+            history.begun(&command("start", &format!("t{n}")), false, None);
         }
         assert_eq!(history.begun.lock().unwrap().len(), REMEMBERED);
         history.record("t99", &entry(2, "x")).unwrap();

@@ -215,6 +215,36 @@ it("a dictation that cannot tell what it hears is not waited for, and vouches fo
   expect(sent).toEqual([expect.objectContaining({ on: true, voice_unheard: true })]);
 });
 
+describe("words the person erases", () => {
+  beforeEach(async () => {
+    bar.handle({ type: "open" });
+    await settle();
+    dictation.hears(false);
+  });
+
+  it("start the wait for quiet over with dictation, and what follows them does not run", () => {
+    dictation.says("do not", false);
+    vi.advanceTimersByTime(QUIET_MS - 1);
+    bar.handle({ type: "typed", text: "" });
+    expect([dictation.starts, voice.hearing]).toEqual([2, "opening"]);
+    vi.advanceTimersByTime(QUIET_MS);
+    expect(switches()).toEqual([]);
+    dictation.says(TAIL, true);
+    expect([ran(), voice.held]).toEqual([[], expect.stringContaining("erased")]);
+  });
+
+  it("leave the next sentence in the box once, also when Cloud voice ended before them", async () => {
+    quiet();
+    cloud(true, true);
+    cloud(false, false, "limit");
+    dictation.says("do not", false);
+    bar.handle({ type: "typed", text: "" });
+    dictation.says(TAIL, true);
+    dictation.says(WHOLE, true);
+    expect(ran()).toEqual([WHOLE]);
+  });
+});
+
 describe("a sentence with a pause after its start, begun at any moment of the opening", () => {
   // The bridge answers 0.2 s after it is asked; from "on" the microphone is Cloud voice's.
   const ANSWERS_MS = 200;
