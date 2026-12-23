@@ -251,8 +251,13 @@ async def _run(args, redactor: Redactor) -> None:
         # A new bridge starts with cloud voice off: the overlay's switch shows what this one says, not the last one.
         write(Event("live_voice", {"on": False, "connected": False, "spent_usd": 0.0, "reason": ""}))
     _warm(agent, os.environ)
+
+    def input_ended() -> None:
+        session.input_ended()
+        end_within(CLOSE_SECONDS)
+
     try:
-        await serve(stdin_reader(), session, on_input_end=lambda: end_within(CLOSE_SECONDS))
+        await serve(stdin_reader(input_ended), session, on_input_end=input_ended)
     finally:
         await agent.close()
         await desktop.close()

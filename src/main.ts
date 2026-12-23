@@ -1,12 +1,12 @@
 // Starts the view this window was opened for. Wiring only: each part is tested on its own.
-import { chosenIn, initialState, preferencesIn, type OverlayState } from "./core/overlayState";
+import { chosenIn, initialState, preferencesIn, type Chosen, type OverlayState } from "./core/overlayState";
 import { routeRemote, type RemoteRequest } from "./core/remoteRouter";
 import { routeShortcut } from "./core/shortcutRouter";
 import type { OverlayMode, VoiceProvider } from "./core/protocol";
 import type { Platform } from "./core/shortcuts";
 import { createSettingsView } from "./settings/settingsView";
 import type { HistoryItem, Settings } from "./settings/api";
-import { tauriSettingsApi } from "./settings/tauriSettingsApi";
+import { openRepository, tauriSettingsApi } from "./settings/tauriSettingsApi";
 import { fakeHistory } from "./transport/fakeHistory";
 import { FakeTransport } from "./transport/fakeTransport";
 import { tauriVoiceKeeper, tauriVoiceSetup } from "./transport/tauriVoiceSetup";
@@ -19,10 +19,11 @@ import { createWelcomeView, type Permissions, type StreamingApi } from "./welcom
 import type { KeyStatus } from "./settings/api";
 import { attachBarDrag } from "./ui/barDrag";
 import { keepBarSized, type Room } from "./ui/barRoom";
+import { loadMicOff, saveMicOff } from "./ui/micOff";
 import { createShellSync } from "./ui/shellSync";
 import { keepPage } from "./ui/keepPage";
 import { PanelKeys, previewShortcuts, shellShortcuts, type ShortcutSource } from "./ui/panelKeys";
-import { createView } from "./ui/view";
+import { createView, PAGE_SEEING } from "./ui/view";
 import { speechLocale, speechSourceFor, VoiceLink, WebSpeechSource, type VoiceSink } from "./ui/voice";
 import type { VoiceSetupApi } from "./ui/voiceChecklist";
 import { loadVoiceSound, saveVoiceSound } from "./ui/voiceSound";
@@ -56,6 +57,9 @@ const modeKeeperOn = (tauri: boolean): typeof keepMode | undefined => (tauri ? k
 const unreadSettings = async (): Promise<string | null> => (await tauriShell.invoke("unread_settings")) as string | null;
 const unreadSettingsOn = (tauri: boolean): typeof unreadSettings | undefined => (tauri ? unreadSettings : undefined);
 
+const settingsNow = async (): Promise<Chosen> => chosenIn((await tauriShell.invoke("get_settings")) as Settings);
+const settingsNowOn = (tauri: boolean): typeof settingsNow | undefined => (tauri ? settingsNow : undefined);
+
 /** A page before this one may have left the app's own dictation listening, and nothing would show it. */
 const endOldDictation = async (tauri: boolean): Promise<void> => void (tauri && (await tauriShell.invoke("voice_stop")));
 
@@ -66,6 +70,7 @@ const dictationInto = (bar: () => Controller, redraw: () => void): VoiceSink => 
   submit: (text) => bar().handle({ type: "submit", text }),
   held: redraw,
   ended: redraw,
+  resumed: redraw,
 });
 
 async function startBar(): Promise<void> {
@@ -110,6 +115,8 @@ async function startBar(): Promise<void> {
       setup: voiceSetupOn(platform),
     },
     readHistory,
+    PAGE_SEEING,
+    openRepository,
   );
   const redraw = (): void => {
     if (controller !== null) show(controller.current);
@@ -120,6 +127,7 @@ async function startBar(): Promise<void> {
     voice.update(state);
     show(state);
     sync(state);
+    saveMicOff(sessionStorage, state);
   };
   controller = new Controller({
     transport,
@@ -128,13 +136,15 @@ async function startBar(): Promise<void> {
     newTaskId,
     openPane: (pane) => void tauriShell.invoke("open_settings", { pane }),
     declineRemote: (request) => void tauriShell.invoke("remote_declined", { request }),
+    answerMode: (request, refusal) => void tauriShell.invoke("remote_mode_answered", { request, refusal }),
     voiceOnOpen: () => voiceOnOpen(platform),
     dictationHears: () => (voice as VoiceLink).hearing,
     keepVoice: voiceKeeperOn(platform),
-    preferences: { ...preferencesIn(settings), voiceSound: loadVoiceSound(localStorage) },
+    preferences: { ...preferencesIn(settings), voiceSound: loadVoiceSound(localStorage), ...loadMicOff(sessionStorage) },
     keepMode: modeKeeperOn(tauri),
     saveVoiceSound: (on) => saveVoiceSound(localStorage, on),
     unreadSettings: unreadSettingsOn(tauri),
+    settingsNow: settingsNowOn(tauri),
   });
   const active = controller;
   if (tauri) {
@@ -162,7 +172,7 @@ async function startBar(): Promise<void> {
     // Other agents' requests wait in the app until this listens (a bar never shown may not have run yet, on Linux).
     void Promise.all([
       listenJson<RemoteRequest>("remote", (request) => {
-        for (const intent of routeRemote(request, active.current)) active.handle(intent);
+        for (const intent of routeRemote(request, active.current, document.hasFocus())) active.handle(intent);
       }),
       listenJson<LiveTask>("live-task", (task) => active.pickUp(task)),
     ])

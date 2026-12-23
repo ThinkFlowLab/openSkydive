@@ -2,6 +2,7 @@ import { historyMeta, inSentenceCase } from "../core/format";
 import { DEMO_MODEL, formatModelRef, isDemoModel, type ModelRef } from "../core/modelRef";
 import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, recordedKeys, usedBy, type Action, type Bindings, type Platform, type PressedKeys } from "../core/shortcuts";
 import { el } from "../ui/dom";
+import { repositoryLink } from "../ui/starPrompt";
 import { VOICE_UNAVAILABLE } from "../ui/voice";
 import type { View } from "../core/overlayState";
 import type { Appearance, HistoryItem, Language, Settings, SettingsApi, UpdateStatus } from "./api";
@@ -300,7 +301,7 @@ interface PrivateModeDeps extends Saving {
 /** The Private mode switch and, while it is on, the app it shares. */
 function privateModeRows({ follow, save, running }: PrivateModeDeps): HTMLElement[] {
   const input = el("input", { type: "checkbox" });
-  const row = field("Private mode", input, "The agent sees and acts in only the app you pick. Nothing is written to History.");
+  const row = field("Private mode", input, "The agent sees and acts in only the app you pick. Nothing is written to History. Turning this on, or picking another app, ends a task that runs.");
   const shared = el("div", { "data-part": "shared-app" });
   let drawShared: Draw = () => {};
   input.addEventListener("change", () => {
@@ -652,6 +653,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       into.append(
         updateLine(await api.updateStatus(), checking !== null, checkForUpdate, () => api.openUpdate()),
         toggle("Check for updates", "checkUpdates", "Asks GitHub once a day for the latest release. It never installs anything."),
+        repositoryLink(() => api.openRepository()),
       );
     },
   };

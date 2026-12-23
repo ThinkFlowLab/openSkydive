@@ -20,6 +20,7 @@ from dataclasses import dataclass
 
 from .app_selector import DESCRIPTION as APP_DESCRIPTION
 from .app_selector import MAX_CANDIDATES, Selector, candidates, selector
+from .tree_lines import elements_on
 
 TOOL = "run_plan"
 KINDS = ("click", "double_click", "type", "key", "scroll", "wait")
@@ -295,12 +296,6 @@ def risky_chord(chord: str) -> str | None:
 
 # ---- the tree ------------------------------------------------------------------------------------
 
-# An element number: at the start of a (tab-indented) line, maybe after a "Region: "-style prefix, or after
-# " | " inside an "Elements [...]" line; always followed by a space.
-_HEADING = r"[A-Za-z][A-Za-z ]*(?: \[[^\]\n]*\])?: "  # "Region: ", "Toolbar: ", "Elements [...]: "
-_ID = re.compile(rf"(?:^\t*(?:{_HEADING})?|\| )(\d+)(?= )", re.MULTILINE)
-_FIRST = re.compile(rf"^\t*(?:{_HEADING})?(\d+) (.*)$")
-_LATER = re.compile(r"^(\d+) (.*)$")
 # A password field as the driver writes it: its role (Chinese or English), or the driver's own attribute,
 # which does not depend on the language. Not the word "password": a label says it too.
 _SECRET = re.compile(r"Protected: true|安全文本栏|secure text", re.IGNORECASE)
@@ -315,24 +310,16 @@ _TOGGLE = re.compile(
 
 def tree_elements(tree: str) -> frozenset[int]:
     """The element numbers a tree shows."""
-    found = set()
-    for line in tree.splitlines():
-        for part in line.split(" | ") if " | " in line else [line]:
-            match = _ID.match(part) or _ID.match("| " + part.lstrip("\t"))
-            if match:
-                found.add(int(match.group(1)))
-    return frozenset(found)
+    return frozenset(element.number for line in tree.splitlines() for element in elements_on(line))
 
 
 def _element(tree: str, number: int) -> tuple[str, str]:
-    """The line an element is on and its own words, found only where the tree writes element numbers:
-    at the start of a line (maybe after a heading such as "Region: ") or after " | " on it. A number
-    inside an element's text ("Total: 5 items") is not an element."""
+    """The line an element is on and its own words. A number inside an element's text ("Total: 5 items") is not
+    an element."""
     for line in tree.splitlines():
-        for index, part in enumerate(line.split(" | ")):
-            match = (_FIRST if index == 0 else _LATER).match(part)
-            if match and int(match.group(1)) == number:
-                return line.strip(), match.group(2).strip()
+        for element in elements_on(line):
+            if element.number == number:
+                return line.strip(), element.words
     return "", ""
 
 
@@ -352,14 +339,20 @@ def element_label(tree: str, number: int) -> str:
     return _element(tree, number)[1]
 
 
-_REFERENCE = re.compile(r"\belements? \d+(?:\s*[–-]\s*\d+)?")
+_REFERENCE = re.compile(r"\belements? \d+(?:\s*[–-]\s*\d+)?|(?<=Item \[)entry \d+(?=\]:)")
 
 
 def words_of(tree: str) -> str:
     """The tree without element numbers and references to them ("element 31", "elements 98–109"):
     the driver renumbers an element it rebuilds, so a number proves nothing about what the app shows."""
-    without_ids = _ID.sub(lambda m: m.group(0)[: m.start(1) - m.start(0)], tree)
-    return _REFERENCE.sub("", without_ids)
+    return _REFERENCE.sub("", "\n".join(map(_without_numbers, tree.splitlines())))
+
+
+def _without_numbers(line: str) -> str:
+    for element in reversed(elements_on(line)):
+        if element.at is not None:
+            line = line[:element.at] + line[element.at:].lstrip("0123456789")
+    return line
 
 
 def count_shown(text: str, tree: str, entered: tuple[list[str], list[str]] | None = None) -> int:
@@ -484,18 +477,10 @@ def check_is_input(text: str, steps, before: str | None, after: str) -> bool:
     return hidden_after <= (0 if before is None else count_shown(text, before, (typed, runs)))
 
 
-def _segments(tree: str):
-    """Each element the tree shows: its number and its own words (not its neighbours' on the line)."""
-    for line in tree.splitlines():
-        for index, part in enumerate(line.split(" | ")):
-            match = (_FIRST if index == 0 else _LATER).match(part)
-            if match:
-                yield int(match.group(1)), match.group(2)
-
-
 def has_secret_field(tree: str | None) -> bool:
     """Whether the tree shows a password field anywhere."""
-    return tree is not None and any(_SECRET.search(words) for _, words in _segments(tree))
+    return tree is not None and any(
+        _SECRET.search(element.words) for line in tree.splitlines() if _SECRET.search(line) for element in elements_on(line))
 
 
 def is_secret_field(tree: str, number: int | None) -> bool:
@@ -540,10 +525,8 @@ def is_toggle(tree: str, number: int | None) -> bool:
     """Whether the tree shows this element as a control that flips on each click (checkbox, switch, radio)."""
     if number is None:
         return False
-    line = element_line(tree, number)
-    if not line:
-        return False
-    return bool(_TOGGLE.search(line.split(f"{number} ", 1)[-1].split(",", 1)[0]))
+    after = (element_line(tree, number).split(f"{number} ", 1)[-1], element_label(tree, number))
+    return any(_TOGGLE.search(words.split(",", 1)[0]) for words in after)
 
 
 # ---- the app's window ----------------------------------------------------------------------------

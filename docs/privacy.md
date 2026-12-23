@@ -224,6 +224,10 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   started yourself, an agent learns only that the task is working, waiting for you, paused or over. No agent gets
   the picture or window text shown with a question, where a guide mark sits on your screen, what voice heard, or
   the keys you use.
+- **Star on GitHub** opens the project page in your browser when you click it. The app never asks for a GitHub
+  login or checks your stars. The overlay stores a local count of up to three successful Act or Background tasks
+  that you started with a model. After it shows the link in an expanded result or you click it in Settings, it
+  stores only `shown` in that preference. Clearing the app’s web storage resets the preference.
 - **The update check** is one GET request to `api.github.com` for the latest release, at launch, once a day, when you
   turn the check on and when you click **Check now**. It has the user agent `openSkydive-update-check` and nothing else about you. GitHub sees your IP
   address, as any server you connect to does. Turn it off in Settings → Updates; **Check now** still asks when you click it. openSkydive installs nothing itself:
@@ -249,6 +253,8 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 - **Cloud voice** starts in two ways, both yours: the switch under **Voice**, before a task, or opening the bar, with a voice you left on or with Gemini as your voice.
   Another agent's request never starts it. Closing the overlay or choosing Private mode stops it. The microphone and
   both picture permissions require separate choices.
+  Turning the mic off in the panel calls off a voice that is still starting. No microphone opens until you turn the mic or
+  a voice on again, also when the bar is closed, opened or loaded again.
   Turning **Microphone on when the bar opens** off in Settings stops dictation and Cloud voice at once, and the
   next opening starts neither. While it is off, a click on the mic in the panel starts dictation until the bar closes or a
   task starts. A running task goes on. openSkydive keeps which voice you picked. Turned on again, the switch starts nothing in an open bar.
@@ -281,7 +287,9 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 - **Gemini, Qwen, GPT Realtime and OpenRouter** require both local models described below, so when you start speaking is never
   told by loudness alone, and a short holding word (停, 等一下, wait, pause…) is acted on here and not sent, also on a
   slow connection or when the local recognizer fails. Said while the task is already paused by you, it is sent like any
-  sentence, because it may mean the end of the task. Other short commands (继续, 取消, continue, cancel) go to the
+  sentence, because it may mean the end of the task. With nothing running, starting or waiting for you, only the word
+  alone ("Stop.") stays here: "停一下" or "Stop the timer" is sent like any sentence, because it may be a request, without
+  a picture if that is all your computer has heard when it is sent. Other short commands (继续, 取消, continue, cancel) go to the
   model like any sentence, with the hands held. While it is on, the panel and the pill say so in orange with what it
   has cost. Closing the overlay turns it off. On macOS this uses microphone permission; on Windows it
   needs "Let desktop apps access your microphone" on in Settings → Privacy & security → Microphone. Local dictation
@@ -349,12 +357,13 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     in the session, and as a 16 kHz WAV file to `https://openrouter.ai/api/v1/audio/transcriptions`, because OpenRouter
     does not transcribe inside a session. OpenRouter's Realtime guide does not say how long it keeps a session's audio.
     The connection stays open as GPT Realtime's does and is replaced after 25 minutes (OpenRouter ends one at 30).
-  - *What:* your voice as 16 kHz mono audio for each sentence that is not a holding word: from 300 ms before your
+  - *What:* your voice as 16 kHz mono audio for each sentence that is not a holding word kept on your computer: from 300 ms before your
     Mac hears you start (so the first syllable is whole) to about 500 ms after you stop (the quiet that ends the
     sentence), and nothing between sentences. Short status lines (a task is running, paused) and the answers to the model's own calls.
     When a connection opens again, the task's state and the text of what you said earlier while it was on (made on
     your Mac; the server keeps no session; forgotten when the task ends or Cloud voice goes off). Holding words
-    ("停一下", "暂停", "wait") are recognised on your Mac and are not sent, unless you had already paused the task; "继续" and "cancel" are sent. When you start
+    ("停一下", "暂停", "wait") are recognised on your Mac and are not sent, unless you had already paused the task, or nothing runs, starts or waits and you
+    said more than the word alone; "继续" and "cancel" are sent. When you start
     speaking is told on your Mac by the Silero VAD model (`silero_vad.onnx`), and short commands by a local speech
     model, both read from `~/.cache/openskydive/voice/` (or `OPENSKYDIVE_VAD_MODEL`, `OPENSKYDIVE_VOICE_MODEL`); the
     app downloads them only when you click **Download** (see [Model providers](#model-providers)).
@@ -369,7 +378,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     made when your Mac hears you start, scaled down to fit 960x540 and sent as a JPEG (about 15-40 KB) with that
     sentence only. It
     shows whatever is on your screen, other apps included. Never in Private mode or while one app is shared (Cloud
-    voice cannot be on then), never for a holding word, nothing between sentences, nothing while the microphone is
+    voice cannot be on then), never for a holding word or a sentence of up to four syllables with one in it, as heard when the sentence is sent, nothing between sentences, nothing while the microphone is
     off. Only the overlay's own switch line carries either switch; no remote action, MCP tool or voice intent can
     turn them on, and the bridge forgets both when Cloud voice goes off. With the GPT-Live-1.2 preview they work as its preview describes. In the panel they are two
     boxes under **Voice**, above the cloud voice switch, shown when every app is shared (cleared in Private mode),

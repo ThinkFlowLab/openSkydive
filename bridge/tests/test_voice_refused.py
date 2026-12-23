@@ -5,7 +5,7 @@ import logging
 
 import pytest
 
-from openskydive_bridge import live_gemini, one_session
+from openskydive_bridge import live_gemini, one_session, voice_refusal
 from openskydive_bridge.live_gemini import GeminiLive
 from openskydive_bridge.live_openai_realtime import OpenAIRealtime, Reply
 from openskydive_bridge.live_openrouter import OpenRouterRealtime, Words
@@ -14,16 +14,17 @@ from openskydive_bridge.live_qwen import QwenLive
 from openskydive_bridge.live_voice import NOT_CAUGHT, UNREPORTED_REPLY_USD, Ledger
 from openskydive_bridge.voice_refusal import failed_reply
 
-from .test_live_voice import SLOW, App, Steerable
+from .test_live_voice import SLOW, App, Steerable, ear
 
 ACCOUNT, KEY = "org-SeCrEt123", "sk-test-0123456789abcdef"  # what a provider's message may name
 
 
 class Wire:
-    """The provider's end of the socket: it answers each ``response.create`` with a reply that ended as ``ends``."""
+    """The provider's end of the socket: it answers each ``response.create`` with a reply that ended as ``ends``, after
+    ``pieces`` of it."""
 
-    def __init__(self, backend, ends):
-        self.backend, self.ends, self.n = backend, ends, 0
+    def __init__(self, backend, ends, pieces=(), words="打开计算器"):
+        self.backend, self.ends, self.pieces, self.words, self.n = backend, ends, pieces, words, 0
 
     async def send(self, raw):
         if json.loads(raw)["type"] != "response.create":
@@ -33,7 +34,8 @@ class Wire:
         for event in ({"type": "input_audio_buffer.committed", "item_id": f"i{self.n}"},
                       {"type": "response.created", "response": {"id": reply}},
                       {"type": "conversation.item.input_audio_transcription.completed", "item_id": f"i{self.n}",
-                       "transcript": "打开计算器"},
+                       "transcript": self.words},
+                      *({"response_id": reply, **piece} for piece in self.pieces),
                       {"type": "response.done", "response": {"id": reply, "output": [], **self.ends}}):
             asyncio.get_running_loop().call_soon(lambda e=event: asyncio.ensure_future(self.backend.receive(e)))
 
@@ -46,25 +48,24 @@ def failed(**error):
         "message": f"Refused for {ACCOUNT} with key {KEY}", **error}}}
 
 
-async def no_words(key, pcm):
-    return Words("打开计算器", 0.0)
-
-
 MADE = {"openai": lambda: OpenAIRealtime({"OPENAI_API_KEY": KEY}),
-        "openrouter": lambda: OpenRouterRealtime({"OPENROUTER_API_KEY": KEY}, write_down=no_words),
+        "openrouter": lambda: OpenRouterRealtime({"OPENROUTER_API_KEY": KEY}),
         "qwen": lambda: QwenLive({"DASHSCOPE_REGION": "cn-beijing"})}
 
 
-async def talking_to(provider, ends, agent=None):
+async def talking_to(provider, ends, agent=None, **wire):
     """Cloud voice on, with the real backend of ``provider`` on a scripted socket."""
     backend = MADE[provider]()
 
     async def open_(instructions, tools, on_event):
         backend._instructions, backend._tools = instructions, tuple(tools)
         backend._configured = backend._state()
-        backend.ws, backend.emit = Wire(backend, ends), on_event
+        backend.ws, backend.emit = Wire(backend, ends, **wire), on_event
 
-    backend.open = open_
+    async def write_down(key, pcm):
+        return Words(backend.ws.words, 0.0)
+
+    backend.open, backend._write_down = open_, write_down  # OpenRouter's words come from a request of their own
     app = App(agent, backend=lambda: backend)
     app.live.providers = {provider: app.live._factory}
     await app.voice_on(voice_provider=provider)
@@ -94,7 +95,7 @@ LIMITED = [("openai", {"code": "rate_limit_exceeded"}, "OpenAI is limiting"), ("
 @pytest.mark.parametrize("provider, error, told", [*NO_CREDIT, *LIMITED])
 async def test_a_refused_reply_says_why_costs_nothing_and_leaves_voice_on(provider, error, told, caplog):
     caplog.set_level(logging.DEBUG)
-    app = await talking_to(provider, failed(**error))
+    app = await talking_to(provider, failed(**error), words="open the calculator")
     for _ in range(100):  # on main voice went off after 98, "it reached $5.00"
         await sentence(app)
     assert app.live.on and app.live.spent_usd == 0
@@ -106,14 +107,14 @@ async def test_a_refused_reply_says_why_costs_nothing_and_leaves_voice_on(provid
     await app.session.close()
 
 
-@pytest.mark.parametrize("provider, error, told", [NO_CREDIT[0], LIMITED[2]])
+@pytest.mark.parametrize("provider, error, told", [("openai", NO_CREDIT[0][1], "没有余额"), ("qwen", LIMITED[2][1], "限制了请求次数")])
 async def test_over_a_running_task_the_reason_is_told_and_the_task_stays_paused(provider, error, told):
     app = await talking_to(provider, failed(**error), Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW))
     await app.start()
     await sentence(app)
     assert app.session._arbiter.paused
     last = app.of("voice_alert")[-1].fields["text"]
-    assert told in last and last.endswith("The task is paused.")
+    assert told in last and last.endswith("任务已暂停。")
     assert app.of("voice_intent")[-1].fields["note"] == last
     assert [f["undelivered"] for event, f in app.marks if event == "live_kept_held"] == [True]
     await app.session.close()
@@ -197,6 +198,9 @@ async def test_a_hundred_coughs_on_gemini_cost_their_audio_alone(monkeypatch):
         async def send(self, raw):
             pass
 
+        async def ping(self):
+            return asyncio.sleep(0)
+
         async def close(self):
             pass
 
@@ -259,3 +263,62 @@ async def test_closing_while_a_reply_is_still_owed_bills_the_refused_one_behind_
 @pytest.mark.parametrize("response", [None, {}, failed(code="something_new"), {"status": "failed", "status_details": None}])
 def test_a_reply_that_names_no_known_reason_is_no_refusal(response):
     assert failed_reply("openai", response) == ""
+
+
+PIECES = {"sound": {"openai": "response.output_audio.delta", "openrouter": "response.output_audio.delta", "qwen": "response.audio.delta"},
+          "text": {"openai": "response.output_text.delta", "openrouter": "response.output_text.delta", "qwen": "response.text.delta"}}
+
+
+@pytest.mark.parametrize("provider", MADE)
+@pytest.mark.parametrize("piece", PIECES)
+async def test_a_refusal_after_part_of_the_reply_came_still_counts_and_says_why(provider, piece):
+    code = {"code": "Throttling.RateQuota" if provider == "qwen" else "rate_limit_exceeded"}
+    app = await talking_to(provider, failed(**code), pieces=[{"type": PIECES[piece][provider], "delta": "AAAA"}])
+    await sentence(app)
+    assert app.live.spent_usd == pytest.approx(UNREPORTED_REPLY_USD)
+    assert "限制了请求次数" in app.of("voice_alert")[-1].fields["text"]
+    await app.session.close()
+
+
+async def test_a_connection_refused_again_and_again_with_nobody_speaking_says_so_once():
+    app = App()
+    await app.voice_on()
+    why = "Your Gemini key reached its quota."
+    for _ in range(19):
+        await app.live._connect()
+        await app.backend.says(LiveEvent("closed", reason="too_many_requests", text=why))
+    assert [e.fields["text"] for e in app.of("voice_alert")] == [why]
+    assert app.of("live_voice")[-1].fields["reason"] == why  # the panel keeps it
+    await app.speak("open the calculator")  # the user speaks: they are told why nothing comes of it
+    await app.backend.says(LiveEvent("closed", reason="too_many_requests", text=why))
+    assert len(app.of("voice_alert")) == 2
+    await app.speak("open the calculator")
+    await app.backend.says(ear("ack", "open the calculator"), LiveEvent("turn_done"))  # a reply works again
+    await app.backend.says(LiveEvent("closed", reason="too_many_requests", text=why))
+    assert len(app.of("voice_alert")) == 3
+    await app.session.close()
+
+
+@pytest.mark.parametrize("provider", MADE)
+async def test_a_refused_cough_is_shown_in_the_panel_and_not_on_the_bar(provider):
+    code = {"code": "Throttling" if provider == "qwen" else "slow_down"}
+    app = await talking_to(provider, failed(**code), words="")
+    for _ in range(5):
+        await sentence(app)
+    assert not app.of("voice_alert") and "is limiting" in app.of("live_voice")[-1].fields["reason"]
+    await app.session.close()
+
+
+@pytest.mark.parametrize("details", ["failed", ["failed"], 7])
+@pytest.mark.parametrize("provider", MADE)
+async def test_details_in_another_form_end_the_reply_as_on_main(provider, details):
+    app = await talking_to(provider, {"status": "failed", "status_details": details})
+    await sentence(app)
+    assert app.live.on and app.live._turn is None and app.live.spent_usd == pytest.approx(UNREPORTED_REPLY_USD)
+    await app.session.close()
+
+
+def test_every_reason_has_its_chinese_sentence():
+    for reason in voice_refusal._WHY.values():
+        assert voice_refusal.in_chinese(reason) != reason
+    assert voice_refusal.in_chinese("Your chat server gave no usable answer") == "Your chat server gave no usable answer"

@@ -29,9 +29,11 @@ import socket
 import time
 from collections import deque
 from dataclasses import dataclass, field
+from enum import Enum
+from itertools import takewhile
 from typing import TYPE_CHECKING, Any, Callable, Mapping
 
-from .live_port import LiveEvent, OnEvent, SetupRefused
+from .live_port import HeldCalls, LiveEvent, OnEvent, SetupRefused
 from .live_qwen import (AUDIO_SENT_BYTES_PER_S, NOT_SENT_LOW_BYTES, PROGRESS_NOTE, QUESTION_NOTE, WAITS_FOR_WORDS,
                         WRITE_LIMIT, TaskRules)
 from .voice_refusal import TOO_MANY, why
@@ -67,7 +69,6 @@ KEEP_ALIVE_S = 60.0
 # A sentence with no ACTIVITY_START this long after all of it was sent got none: the server found no speech in it
 # (measured 2026-12-21: ACTIVITY_START comes 0.1-0.4 s after the speech in it is sent).
 UNHEARD_WAIT_S = 2.0
-UNSENT_CAP_S = 10.0  # the most it waits for the sentence to leave this computer first  # the server closes a connection idle for 120 s
 RENEW_AFTER_S = 50 * 60.0  # a connection gets goAway at about 57 minutes
 MAX_FRAME_BYTES = 192 * 1024
 
@@ -186,7 +187,7 @@ def _decisive(call: LiveEvent) -> bool:
 
 
 @dataclass
-class Sentence:
+class Sentence(HeldCalls):
     """One sentence sent to the model, until its reply ends (``turnComplete``)."""
 
     words: list[str] = field(default_factory=list)  # its transcript, in the pieces Gemini sent
@@ -194,7 +195,6 @@ class Sentence:
     told: int = 0  # pieces already passed on as ``heard``
     interrupted: bool = False  # spoken over: no audio, words or calls but a hold
     audio_started: bool = False
-    held: LiveEvent | None = None  # its one call, waiting for the transcript
     ended: bool = False  # the reply ended while the call waited for the transcript
     words_at: float = 0.0  # when the last piece of its transcript came (time.monotonic)
     gave_up: bool = False  # its words did not come in time: late ones are dropped
@@ -209,6 +209,18 @@ class Sentence:
     unheard: bool = False  # it never did: nothing of it will come, and it ends with no reply
     aloud: bool = False  # only said, and no task waits for it: the brain's next turn may cut it
     asked_again: bool = False  # the model was asked about it a second time (``one_session``)
+
+
+BEGUN = frozenset({"interrupted", "modelTurn", "outputTranscription", "generationComplete"})  # a reply's end follows
+REPLY = BEGUN | {"turnComplete"}
+
+
+class Leftover(Enum):
+    """A reply that no sentence waits for: the server was asked to speak, and the user spoke before it had begun."""
+
+    NONE = "none"
+    MAYBE = "maybe"  # it may never come: a bare end is the next sentence's
+    ENDS = "ends"  # its end is still to come
 
 
 class GeminiLive(TaskRules):
@@ -245,7 +257,7 @@ class GeminiLive(TaskRules):
         self._told_progress = self._told_question = ""
         self._sent_bytes = 0  # of the sentence being said
         self._voiced = False  # the server found speech in the sentence being said
-        self._cut_read_out = False  # the user spoke before a ``say`` reply began: its end is still to come
+        self._leftover = Leftover.NONE
         self._checks: set[asyncio.Task] = set()
 
     async def open(self, instructions: str, tools: tuple[dict, ...], on_event: OnEvent) -> None:
@@ -287,11 +299,9 @@ class GeminiLive(TaskRules):
         """One server message. Every reply ends with ``turnComplete``, a cut one too (``interrupted`` comes first)."""
         content = message.get("serverContent") or {}
         turn = self.pending[0] if self.pending else None
-        if (self._cut_read_out and turn is not None and not turn.started and not turn.words
-                and (content.get("interrupted") or content.get("turnComplete"))):
-            self._cut_read_out, turn = not content.get("turnComplete"), None  # the end of what was cut, not of this one
-        if turn is not None and (message.get("toolCall") or content.get("modelTurn") or content.get("outputTranscription")
-                                 or content.get("turnComplete") or content.get("interrupted")):
+        if self._is_left_over(turn, message, content):
+            turn = None
+        if turn is not None and (message.get("toolCall") or REPLY & content.keys()):
             turn.started = True
         activity = (message.get("voiceActivity") or {}).get("type")
         if activity == "ACTIVITY_START":
@@ -340,6 +350,27 @@ class GeminiLive(TaskRules):
         if "goAway" in message:
             await self._emit(LiveEvent("going_away", reason=str((message.get("goAway") or {}).get("timeLeft") or "")))
 
+    def _is_its_own(self, turn: Sentence, message: Mapping[str, Any], content: Mapping[str, Any]) -> bool:
+        """Whether a message shows that the next sentence's own reply came: its transcript, a call, or a cut when nothing
+        of the question came and that sentence was spoken over too."""
+        cut = self._leftover is Leftover.MAYBE and content.get("interrupted") and turn.interrupted
+        return bool(content.get("inputTranscription") or message.get("toolCall") or cut)
+
+    def _is_left_over(self, turn: Sentence | None, message: Mapping[str, Any], content: Mapping[str, Any]) -> bool:
+        """Whether a message is part of a reply that no sentence waits for. The next sentence's own reply begins with its
+        transcript or a call."""
+        if self._leftover is Leftover.NONE:
+            return False
+        if turn is not None and self._is_its_own(turn, message, content):
+            self._leftover = Leftover.NONE
+            return False
+        if BEGUN & content.keys():
+            self._leftover = Leftover.ENDS
+        if content.get("turnComplete"):
+            ends, self._leftover = self._leftover is Leftover.ENDS, Leftover.NONE
+            return ends
+        return bool(content)
+
     async def _words(self, text: str) -> None:
         """A piece of the user's transcript: the newest sentence that has ended is the one it belongs to; while one
         is being said, it waits for the sentence's end. Passed on only for the oldest unanswered sentence (``heard``
@@ -378,17 +409,15 @@ class GeminiLive(TaskRules):
         # A call for a sentence the user has spoken over goes on too: LiveVoice decides what of it still counts (a
         # request said just before the next sentence is not lost; a resume is), as it does for Qwen.
         if turn.held is not None:
-            await self.tool_result(call.call_id, call.name, "ignored: one call per sentence")
+            turn.later.append(call)
         elif call.name in WAITS_FOR_WORDS and (not turn.heard or _decisive(call)) and not turn.continuation:
             turn.held = call  # the call can beat the transcript: it waits for the words that decide it
         else:
             await self._emit(call)
 
     async def _release(self, turn: Sentence) -> None:
-        call, turn.held = turn.held, None
-        if call is None:
-            return
-        await self._emit(call)  # spoken over or not: LiveVoice decides (``live_voice._call``)
+        for call in turn.take():
+            await self._emit(call)  # spoken over or not: LiveVoice decides (``live_voice._call``)
 
     @staticmethod
     def _unsettled(turn: Sentence) -> float:
@@ -428,8 +457,15 @@ class GeminiLive(TaskRules):
             following = self.pending[0]
             if not following.interrupted:
                 await self._pass_on(following)
-        if turn.continue_after and not turn.interrupted and not self.speaking and self._on_event is not None:
-            self._expect_continuation()
+        if turn.continue_after and self._on_event is not None:
+            if self.waits_for_more:
+                self._expect_continuation()
+            else:
+                self._leave_unsaid(read_out=False)
+
+    def _leave_unsaid(self, read_out: bool) -> None:
+        """No sentence waits for a reply that the server was asked for and has not begun (``Leftover``)."""
+        self._leftover = Leftover.ENDS if read_out else Leftover.MAYBE
 
     def _owe(self, sentence: Sentence) -> None:
         self.pending.append(sentence)
@@ -455,10 +491,9 @@ class GeminiLive(TaskRules):
             await self._ws.send(json.dumps(message))
 
     async def speech_start(self) -> None:
-        self._cut_read_out = bool(self.pending) and self.pending[-1].read_out and not self.pending[-1].started
         # A reply owed after ``respond`` that has not begun ends unanswered: the new activity's reply is not it.
-        while self.pending and self.pending[-1].continuation and not self.pending[-1].started:
-            stale = self.pending[-1]
+        for stale in list(takewhile(lambda owed: owed.continuation and not owed.started, reversed(self.pending))):
+            self._leave_unsaid(stale.read_out)
             if stale is self.pending[0]:
                 await self._end(stale)
             else:
@@ -504,15 +539,18 @@ class GeminiLive(TaskRules):
             check.add_done_callback(self._checks.discard)
 
     async def _check_heard(self, sentence: Sentence) -> None:
-        """A sentence in which the server found no speech (no ``ACTIVITY_START`` once all of it is sent, and a
-        while more) gets nothing back: no end, transcript or reply. It ends here with no reply, in its place in the
-        line, instead of the next sentence's reply being taken for it, or the line being given up on as silent
-        (v8.1 test, 2026-12-21: a noise or a word too short, then every later sentence lost on new connections)."""
-        loop = asyncio.get_running_loop()
-        until = loop.time() + UNSENT_CAP_S
-        while self.send_backlog_s() > 0 and loop.time() < until:
-            await asyncio.sleep(0.05)
-        await asyncio.sleep(UNHEARD_WAIT_S)
+        """A sentence in which the server found no speech (no ``ACTIVITY_START`` in the ``UNHEARD_WAIT_S`` after it had all
+        of it) gets nothing back: no end, transcript or reply. It ends here with no reply, in its place in the line, and
+        the next sentence's reply is not taken for it (v8.1 test, 2026-12-21). A silent line says nothing of the sentence:
+        a pong shows that Google's end of it got what was sent before, and that what it had sent by then is here."""
+        ws = self._ws
+        try:
+            await (await ws.ping())
+            await asyncio.sleep(UNHEARD_WAIT_S)
+            await (await ws.ping())
+        except Exception as error:  # noqa: BLE001 - the connection went: ``closed`` tells it
+            log.info("Gemini's line ended before a silent sentence was decided: %s", type(error).__name__)
+            return
         if sentence.voiced or sentence.started or sentence.words or sentence not in self.pending:
             return
         sentence.unheard = sentence.gave_up = True

@@ -131,6 +131,19 @@ class LiveEvent:
 OnEvent = Callable[[LiveEvent], Awaitable[None]]
 
 
+@dataclass
+class HeldCalls:
+    """The calls of a reply that wait for the words of its sentence. ``LiveVoice`` says which of them count."""
+
+    held: LiveEvent | None = None
+    later: list[LiveEvent] = field(default_factory=list)  # the calls after ``held``, in order
+
+    def take(self) -> list[LiveEvent]:
+        calls = [] if self.held is None else [self.held, *self.later]
+        self.held, self.later = None, []
+        return calls
+
+
 class SetupRefused(ConnectionError):
     """The provider was reached and refused the settings it was given, such as a language it does not know. Any other
     failed connection (no network, a timeout, a refused key) says nothing about the settings."""
@@ -152,6 +165,8 @@ class LiveBackend(Protocol):
       (``LiveVoice.say``). Without it, results and questions are only shown.
     * ``plays_direct_replies = True``: its reply to a sentence is played, so a question is answered already and is not
       asked for again (``LiveVoice._can_answer``).
+    * ``waits_for_more``: with ``respond``, set by LiveVoice as it takes a ``turn_done``: whether that sentence still waits
+      for the second reply. A backend asks for one, and later ends it with a ``turn_done``, only then.
     * ``told_here(words)``: what this machine's recognizer heard of the sentence, just before ``speech_end``.
     * ``forgets_pictures = True``: it keeps no picture after its sentence, so an unchanged screen is sent again.
     * ``reply_wait_s``: how long a sentence waits for its reply, in place of ``live_voice.REPLY_TIMEOUT_S``.

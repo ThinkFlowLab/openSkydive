@@ -614,6 +614,10 @@ class SessionVoice(GeminiLive):
         self._to_ask = text
         self._expect_continuation().aloud = True
 
+    def _leave_unsaid(self, read_out: bool) -> None:
+        """Nothing is left over here: the question is asked for only once a sentence waits for it, and every reply has its
+        place in the line (``_Link.owed``)."""
+
     def _expect_continuation(self) -> Sentence:
         turn = super()._expect_continuation()
         turn.aloud = self.idle()  # with no task to hold, one that starts now need not wait for its end

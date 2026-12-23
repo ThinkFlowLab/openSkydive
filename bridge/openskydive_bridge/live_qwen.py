@@ -7,7 +7,7 @@ import socket
 from collections import deque
 from dataclasses import dataclass, field
 
-from .live_port import ANSWER, INTENT, KINDS, PAUSE, RESUME, START_TASK, STEER, STOP, LiveEvent
+from .live_port import ANSWER, INTENT, KINDS, PAUSE, RESUME, START_TASK, STEER, STOP, HeldCalls, LiveEvent
 from .voice_refusal import closed_because, failed_reply, provider_error, why
 
 MODEL = "qwen3.8-omni-flash-realtime"
@@ -80,15 +80,19 @@ def price(usage, region):
 
 
 @dataclass
-class Reply:
+class Reply(HeldCalls):
     interrupted: bool = False
     item: str = ""
     response: str = ""
     continue_after: bool = False
     transcript: str | None = None
     audio_started: bool = False
-    waiting_steer: LiveEvent | None = None
+    made: bool = False  # something of its reply came, which may cost something
     call_ids: set[str] = field(default_factory=set)
+
+    def came(self, event):
+        if self.response and event.get("response_id") == self.response:
+            self.made = True
 
 
 class TaskRules:
@@ -97,6 +101,9 @@ class TaskRules:
     apply."""
 
     _running = _paused = _asked = None
+    # Whether the sentence whose reply just ended still waits for the reply that ``respond`` asked for. LiveVoice alone
+    # decides it, as it takes the ``turn_done``: not once the user speaks again.
+    waits_for_more = True
     _progress = _question = _card = None
     _instructions = ""
     _tools = ()
@@ -306,6 +313,7 @@ class QwenLive(TaskRules):
         if not self.pending:
             return
         turn = self.pending[0]
+        turn.came(event)
         if kind == "input_audio_buffer.committed":
             target = next((p for p in self.pending if not p.item), None)
             if target:
@@ -336,14 +344,14 @@ class QwenLive(TaskRules):
                 return
             self.pending.popleft()
             refused = failed_reply(self.name, response)
-            await self._bill(response.get("usage"), refused)
+            await self._bill(response.get("usage"), refused and not (turn.made or response.get("output")))
             if self.emit:
                 await self.emit(LiveEvent("turn_done", reason=refused, text=why(self.name, refused)))
             if self.emit and self.pending:
                 following = self.pending[0]
                 if not following.interrupted and following.transcript is not None:
                     await self._say_heard(following)
-            if self.emit and turn.continue_after and not turn.interrupted and not self.speaking and not self.pending:
+            if self.emit and turn.continue_after and self.waits_for_more:
                 await self._continue()
         elif turn.response and event.get("response_id") == turn.response and not turn.interrupted:
             if kind == "response.audio.delta":
@@ -358,26 +366,26 @@ class QwenLive(TaskRules):
                 if isinstance(args, dict):
                     call = LiveEvent("call", name=event["name"], call_id=event["call_id"], args=args)
                     turn.call_ids.add(call.call_id)
-                    if turn.waiting_steer is not None:
-                        await self.tool_result(call.call_id, call.name, "ignored: one call per sentence")
+                    if turn.held is not None:
+                        turn.later.append(call)
                     elif call.name in WAITS_FOR_WORDS and turn.transcript is None and turn.item != "continuation":
                         # The tool can beat the transcript (#257; a start, 2026-12-21). Reserve just this turn's one call.
-                        turn.waiting_steer = call
+                        turn.held = call
                     else:
                         await self.emit(call)
 
-    async def _bill(self, usage, refused):
+    async def _bill(self, usage, free):
         if usage and "input_tokens" in usage and "output_tokens" in usage:
             await self.emit(LiveEvent("usage", usd=price(usage, self.env["DASHSCOPE_REGION"]),
                                       tokens={k: usage[k] for k in ("input_tokens", "output_tokens")}))
-        elif refused:
-            await self.emit(LiveEvent("usage"))  # the model made nothing of it
+        elif free:
+            await self.emit(LiveEvent("usage"))  # refused before the model made anything of it
 
     async def _finish_steer(self, turn):
-        call, turn.waiting_steer = turn.waiting_steer, None
-        # A pause or stop still goes when the reply was cut: it can only hold the task (``live_voice._model_control``).
-        if call is not None and (not turn.interrupted or call.name in (PAUSE, STOP)) and self.emit:
-            await self.emit(call)
+        for call in turn.take():
+            # A pause or stop still goes when the reply was cut: it can only hold the task (``live_voice._model_control``).
+            if (not turn.interrupted or call.name in (PAUSE, STOP)) and self.emit:
+                await self.emit(call)
 
     def interrupt_playback(self):
         """Stop an audible reply at local speech onset, even if the new words stay on the device."""

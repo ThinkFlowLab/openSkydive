@@ -16,6 +16,7 @@ NOT_AVAILABLE = "openSkydive is not running, or MCP is off in Settings → Priva
 REFUSED = "openSkydive refused the connection; restart it or turn MCP off and on again in Settings"
 GREETING = "hello"
 REPLIES = ("accepted", "rejected")
+MODE_REPLIES = ("mode_set", "mode_kept")
 
 
 class AppUnavailable(RuntimeError):
@@ -45,6 +46,11 @@ def is_step_answer(message: Mapping[str, Any]) -> bool:
 def is_reply(message: Mapping[str, Any]) -> bool:
     """Whether this is the app's answer to a run_task, which only its sender receives."""
     return "dir" not in message and message.get("type") in REPLIES
+
+
+def is_mode_reply(message: Mapping[str, Any]) -> bool:
+    """Whether this is the app's answer to a set_mode, which only its sender receives."""
+    return "dir" not in message and message.get("type") in MODE_REPLIES
 
 
 @dataclass(frozen=True)
@@ -101,11 +107,15 @@ class AppLink:
             raise AppRefused()
         return link
 
+    def post(self, message: Mapping[str, Any]) -> None:
+        """Hand a message to the connection without waiting for it to go out."""
+        self._writer.write(json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode() + b"\n")
+
     async def send(self, message: Mapping[str, Any]) -> None:
         if self.closed:
             raise AppUnavailable()
         try:
-            self._writer.write(json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode() + b"\n")
+            self.post(message)
             await self._writer.drain()
         except OSError:
             await self.close()
