@@ -21,8 +21,9 @@ _GUIDANCE = (
     "A title or a changed screen alone proves nothing. On permission denial stop and ask for a writable "
     "folder. Never retry, elevate privileges or choose a different destination on your own."
 )
-# From the root or the home folder. In 桌面/demo.txt the slash is inside a path; 新建文稿/Users/a.txt has a full path.
-_PATH = re.compile(r"""(?<![a-zA-Z0-9_.:/~])(?:(?<!桌面|文稿|文档|下载|图片)|(?=~|/(?:Users|Library|Volumes|tmp|private)/))~?/(?:[^/\n"'`<>，。；！？]+/)*?[^/\n"'`<>，。；！？]+?\.txt(?![a-zA-Z0-9_/]|\.\w)""", re.I)
+_PATH = re.compile(r"""(?:(?<![a-zA-Z0-9_./~])~|(?<![a-zA-Z0-9_.:/]))/(?:[^/\n"'`<>，。；！？]+/)*?[^/\n"'`<>，。；！？]+?\.txt(?![a-zA-Z0-9_/]|\.\w)""", re.I)
+# 桌面/demo.txt is on the desktop, and 新建文稿/Users/kai/a.txt has a full path: either place is right.
+_FOLDERS = {"桌面": "Desktop", "文稿": "Documents", "文档": "Documents", "下载": "Downloads", "图片": "Pictures"}
 _WRITE = re.compile(r"新建|创建|写入|保存|存储|另存|\b(?:save|write|create)\b", re.I)
 _APP = re.compile(r"""App: ["'](?:文本编辑|TextEdit)["']""")
 _SHEET = re.compile(r"(?m)^[+~]?[ \t]*\d+ (?:表单|sheet) (?:保存|存储|Save)(?:,|$)")
@@ -37,11 +38,18 @@ _PLAIN = re.compile(r"写入[ \t]+(?P<words>[a-zA-Z0-9]+(?: [a-zA-Z0-9]+)*)[ \t]
 # A plain list goes on with the next quote: a comma, "and" or the next line, and no other word.
 _NEXT = re.compile(r"[\s,，、]*(?:(?:and|和|与|以及)\s*)?(?P<line>(?:then |然后)?(?:on (?:the|a) (?:next|new) line|在?下一行|换行|另起一行)"
                    r"(?:[\s,，:：后再]|write|写入)*)?" + _QUOTED, re.I)
+# A quoted button, or a quote with a purpose of its own.
+_NAME = re.compile(r"[“\"`「](?:保存|存储|另存为|存储为|save(?: as)?)[”\"`」]|" + _QUOTED.replace("?P<words>", "?:")
+                   + r"\s*(?:作为|为|字体|(?:as|font)\b)", re.I)
 _LINE_BREAK = r"[ \t,，、;；.。]*\n\s*"
 _GAP = r"[\s,，、;；.。]*(?:(?:and|和|与|以及)\s*)?(?:(?<![a-zA-Z0-9])|(?![a-zA-Z0-9]))"
 # The driver quotes a value with a comma, and writes several lines as a block under the element.
 _EDITOR = re.compile(r"(?m)^[+~]?[ \t]*\d+ (?:文本输入区|text area) \([^\n)]*text-input[^\n)]*\)"
                      r"(?: Value: (\"(?:[^\"\\\n]|\\.)*\"|[^\"\n][^\n]*?(?=, [A-Z][A-Za-z ]*: |$))|[^\n]*\n[+~]?[ \t]*Value:((?:\n[+~]?[ \t]*\| [^\n]*)+))")
+
+
+def _is_text(quote: re.Match[str]) -> bool:
+    return not _PATH.fullmatch(quote["words"]) and not _NAME.match(quote.string, quote.start("words") - 1)
 
 
 def _literal_body(request: str) -> re.Pattern[str] | None:
@@ -50,12 +58,18 @@ def _literal_body(request: str) -> re.Pattern[str] | None:
     if first is None:
         return None
     listed, end = re.escape(first["words"]), first.end()
-    while (more := _NEXT.match(request, end)) and not _PATH.fullmatch(more["words"]):
+    while (more := _NEXT.match(request, end)) and _is_text(more):
         listed += (_LINE_BREAK if more["line"] else _GAP) + re.escape(more["words"])
         end = more.end()
-    # A quote left over can be a name, a font or text to leave out.
-    unread = any(not _PATH.fullmatch(words) for words in re.findall(_QUOTED, request[end:]))
+    # Another quote can be text for another place or text to leave out.
+    unread = any(map(_is_text, re.compile(_QUOTED).finditer(request, end)))
     return re.compile(re.escape(first["words"]) if unread else listed)
+
+
+def _places(path: re.Match[str]) -> set[str]:
+    folder = _FOLDERS.get(path.string[:path.start()][-2:])
+    written = [path[0], f"~/{folder}{path[0]}"] if folder else [path[0]]
+    return {unicodedata.normalize("NFC", posixpath.expanduser(place)) for place in written}
 
 
 def _shown(value: str) -> str:
@@ -83,14 +97,14 @@ class TextEditSave:
     def requested(cls, mode: str, text: str):
         if sys.platform != "darwin" or mode != "act" or not _WRITE.search(text):
             return None
-        paths = _PATH.findall(text)
-        if len({posixpath.expanduser(path) for path in paths}) != 1:
+        paths = list(_PATH.finditer(text))
+        if 1 not in (len({posixpath.expanduser(path[0]) for path in paths}), len({path[0].lstrip("~") for path in paths})):
             return None
-        return cls(paths[0], bool(re.search(r"[\u4e00-\u9fff]", text)), text)
+        return cls(paths[0][0], set().union(*map(_places, paths)), bool(re.search(r"[\u4e00-\u9fff]", text)), text)
 
-    def __init__(self, path: str, chinese: bool, request: str):
+    def __init__(self, path: str, places: set[str], chinese: bool, request: str):
         self.path = path  # as the person wrote it
-        self.target = posixpath.expanduser(path)
+        self.places = places
         self.chinese = chinese
         self.body = _literal_body(request)
         self.shown: str | None = None  # the editor's text beside the last document path
@@ -109,15 +123,14 @@ class TextEditSave:
             self.blocked = True
         if match := _DOCUMENT.search(text):
             actual = unicodedata.normalize("NFC", unquote(match[1]))
-            target = unicodedata.normalize("NFC", self.target)
             # A whole path entered as a filename becomes :Library:demo.txt[.rtf].
             # A single tool call can open and dismiss Save before the first read.
             typed = unicodedata.normalize("NFC", self.path)
-            flattened = {path.replace("/", ":") + ending for path in (typed, target) for ending in ("", ".rtf")}
+            flattened = {path.replace("/", ":") + ending for path in (typed, *self.places) for ending in ("", ".rtf")}
             if PurePosixPath(actual).name in flattened:
                 self.sheet = True
             if self.sheet:
-                self.verified = actual == target
+                self.verified = actual in self.places
                 self.shown = _editor_text(text)
 
     def _written(self) -> bool:
@@ -135,7 +148,7 @@ class TextEditSave:
                 if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                         and node.func.attr in {"type_text", "paste"} and node.args
                         and isinstance(node.args[0], ast.Constant)
-                        and node.args[0].value in (self.path, self.target)):
+                        and node.args[0].value in (self.path, *self.places)):
                     return "Not run: use Cmd+Shift+G for the folder and only the filename in Save As."
         return None
 

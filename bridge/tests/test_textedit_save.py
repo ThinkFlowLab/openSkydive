@@ -1,5 +1,6 @@
 """Replay TextEdit's AX observations through the session. No desktop or filesystem access."""
 import asyncio
+import re
 import sys
 
 import pytest
@@ -162,9 +163,18 @@ async def test_a_path_from_the_home_folder_is_checked_in_full(monkeypatch, reque
     assert (await ends(monkeypatch, request_text, "/Users/kai/Desktop/demo.txt", "Hello")).type == "failed"
 
 
-async def test_a_folder_named_in_words_is_not_taken_for_the_root_folder(monkeypatch):
-    request = "用文本编辑写入“hello”，保存到桌面/demo.txt。"
-    assert (await ends(monkeypatch, request, "/Users/kai/Desktop/demo.txt", "hello")).type == "done"
+@pytest.mark.parametrize("written,place", [
+    ("桌面/demo.txt", "/Users/kai/Desktop/demo.txt"), ("桌面/项目/demo.txt", "/Users/kai/Desktop/项目/demo.txt"),
+    ("文稿/demo.txt", "/Users/kai/Documents/demo.txt"), ("文稿/etc/demo.txt", "/Users/kai/Documents/etc/demo.txt"),
+    ("文档/opt/demo.txt", "/Users/kai/Documents/opt/demo.txt"), ("文档/opt/demo.txt", "/opt/demo.txt"),
+    ("下载/demo.txt", "/Users/kai/Downloads/demo.txt"), ("图片/demo.txt", "/Users/kai/Pictures/demo.txt"),
+    (":~/Desktop/demo.txt", "/Users/kai/Desktop/demo.txt"), ("：~/Desktop/demo.txt", "/Users/kai/Desktop/demo.txt"),
+])
+async def test_a_chinese_folder_word_and_a_colon_before_the_path(monkeypatch, written, place):
+    request = f"用文本编辑写入“hello”，保存到{written}。"
+    assert (await ends(monkeypatch, request, place, "hello")).type == "done"
+    assert (await ends(monkeypatch, request, "/Users/kai/Music/demo.txt", "hello")).type == "failed"
+    assert (await ends(monkeypatch, request, place, "Hello")).type == "failed"
 
 
 LIST = "/Users/kai/list.txt"
@@ -176,6 +186,7 @@ LIST = "/Users/kai/list.txt"
     'write "Milk", then on the next line "Eggs", and save it as ~/list.txt',
     "写入“Milk”和“Eggs”，保存为 /Users/kai/list.txt",
     "写入“Milk”，换行后写入“Eggs”，保存为 /Users/kai/list.txt",
+    "写入“Milk”和“Eggs”，然后“存储”为 /Users/kai/list.txt",
 ])
 async def test_every_text_of_a_plain_list_is_needed(monkeypatch, words):
     assert (await ends(monkeypatch, words, LIST, "Milk", "Eggs")).type == "done"
@@ -203,6 +214,14 @@ async def test_a_requested_line_break_is_needed_and_a_list_may_be_on_one_line(mo
     ('write "Milk" or "Eggs" and save it as /Users/kai/list.txt', ["Milk", "Eggs"], "failed"),
     ("写入“hello”，然后“存储”为 /Users/kai/list.txt", ["hello"], "done"),
     ("写入“hello”，然后“存储”为 /Users/kai/list.txt", ["hello存储"], "failed"),
+    ("写入“hello”和“存储”，保存为 /Users/kai/list.txt", ["hello"], "done"),
+    ("写入“hello”，“存储为”/Users/kai/list.txt", ["hello"], "done"),
+    ('write "hello" and "Save As" /Users/kai/list.txt', ["hello"], "done"),
+    ("写入“hello”，“demo”作为文件名，保存为 /Users/kai/list.txt", ["hello"], "done"),
+    ("写入“hello”，“demo”作为文件名，保存为 /Users/kai/list.txt", ["hello", "demo"], "failed"),
+    ('write "hello", "Arial" font, and save it as /Users/kai/list.txt', ["hello"], "done"),
+    ("写入“hello”，“宋体”字体，保存为 /Users/kai/list.txt", ["hello"], "done"),
+    ('write "hello" and "demo" as the title, save it as /Users/kai/list.txt', ["hello"], "done"),
     ("写入“hello”，在“文稿”文件夹里保存为 /Users/kai/list.txt", ["hello"], "done"),
     ("写入“hello”，然后输入“a.txt”作为文件名，保存为 /Users/kai/list.txt", ["hello"], "done"),
     ('write "Hello", do not add "World", save it as /Users/kai/list.txt', ["Hello", "World"], "failed"),
@@ -285,3 +304,26 @@ async def test_chinese_texts_need_no_space_between_them(monkeypatch):
     words = "写入“你好”和“世界”，保存为 /Users/kai/a.txt"
     assert (await ends(monkeypatch, words, "/Users/kai/a.txt", "你好世界")).type == "done"
     assert (await ends(monkeypatch, words, "/Users/kai/a.txt", "你好")).type == "failed"
+
+
+# Every request here is checked on main.
+CHECKED = [
+    REQUEST, 'Save "/Library/my file.txt" in TextEdit', 'In TextEdit write "hello" and save it as ~/Desktop/demo.txt',
+    "写入“hello”，保存到~/Desktop/demo.txt。", "写入“hello”，保存到 桌面/demo.txt。", "写入“hello”，保存到桌面/项目/demo.txt。",
+    "写入“hello”，保存到文档/opt/demo.txt。", "写入“hello”，保存到文稿/etc/demo.txt。", "写入“hello”，保存到下载/demo.txt。", "写入“hello”，保存到图片/demo.txt。",
+    "新建文稿/Users/kai/a.txt，写入“hello”并保存", "新建文档~/a.txt，写入“hello”并保存", "写入“hello”，保存到:~/Desktop/demo.txt",
+    "写入“hello”，保存到我的项目/demo.txt", "写入“hello”，保存到目录/demo.txt", 'write "hello" and save it as kai~/demo.txt',
+    'write "hello" to ~/a.txt and save, not to /a.txt', 'write "hello" and save it to ~/Desktop as demo.txt',
+    'write "hello" and save it as ~/desktop/demo.txt', "新建 /tmp/a.txt", 'write "/Users/kai/a.txt" and save it as /Users/kai/a.txt',
+    'write "Saved at /Users/kai/a.txt" and save it as /Users/kai/a.txt', "写入“hello”和“存储”，保存为 /Users/kai/a.txt",
+]
+
+
+@pytest.mark.parametrize("request_text", CHECKED)
+async def test_every_request_that_main_checks_stays_checked(monkeypatch, request_text):
+    end = await ends(monkeypatch, request_text, "/Users/kai/Music/other.txt", "hello")
+    assert end.type == "failed" and ("location" in end.fields["reason"] or "位置" in end.fields["reason"])
+    name = re.search(r"[^/~]+\.txt", request_text)[0]
+    end, refused, _ = await replay(monkeypatch, DENIED.replace("demo.txt", name), request=request_text)
+    assert end.type == "failed" and ("权限" in end.fields["reason"] or "permission" in end.fields["reason"])
+    assert "denied this save" in refused
