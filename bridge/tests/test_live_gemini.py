@@ -364,6 +364,16 @@ async def test_an_unheard_sentence_says_no_speech_just_before_it_ends(monkeypatc
         ("progress", "no_speech"), ("turn_done", "")]
 
 
+async def test_a_sentence_that_got_a_call_is_not_given_up_as_unheard(monkeypatch):
+    monkeypatch.setattr(live_gemini, "UNHEARD_WAIT_S", 0.01)
+    g, sink = backend()
+    await say(g, voiced=False)
+    await g.receive(call("start_task", {"text": "open notes"}))
+    await asyncio.sleep(0.05)
+    assert len(g.pending) == 1 and "turn_done" not in sink.kinds()
+    await g.close()
+
+
 async def test_speech_with_no_words_is_not_no_speech(monkeypatch):
     monkeypatch.setattr(live_gemini, "WORDS_WAIT_S", 0.01)
     g, sink = backend()
