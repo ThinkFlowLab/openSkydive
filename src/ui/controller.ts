@@ -521,7 +521,7 @@ export class Controller {
     if (provider === "gpt-live" && (continuous !== true || this.state.phase === "idle")) return;
     this.voiceDeclined = false;
     this.barVoice = null;
-    this.apply({ type: "ui/openingVoice", provider: provider ?? "gemini", note: this.deps.dictationHears ? WAITS_FOR_QUIET : "" });
+    this.apply({ type: "ui/openingVoice", provider: provider ?? "gemini", note: WAITS_FOR_QUIET });
     const pictures = isVoiceEar(provider) || provider === "gpt-live";
     const command: VoiceStart = {
       type: "set_live_voice",

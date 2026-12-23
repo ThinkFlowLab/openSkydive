@@ -23,7 +23,7 @@ import { createShellSync } from "./ui/shellSync";
 import { keepPage } from "./ui/keepPage";
 import { PanelKeys, previewShortcuts, shellShortcuts, type ShortcutSource } from "./ui/panelKeys";
 import { createView } from "./ui/view";
-import { speechLocale, speechSourceFor, VoiceLink, WebSpeechSource } from "./ui/voice";
+import { speechLocale, speechSourceFor, VoiceLink, WebSpeechSource, type VoiceSink } from "./ui/voice";
 import type { VoiceSetupApi } from "./ui/voiceChecklist";
 import { loadVoiceSound, saveVoiceSound } from "./ui/voiceSound";
 
@@ -56,6 +56,18 @@ const modeKeeperOn = (tauri: boolean): typeof keepMode | undefined => (tauri ? k
 const unreadSettings = async (): Promise<string | null> => (await tauriShell.invoke("unread_settings")) as string | null;
 const unreadSettingsOn = (tauri: boolean): typeof unreadSettings | undefined => (tauri ? unreadSettings : undefined);
 
+/** A page before this one may have left the app's own dictation listening, and nothing would show it. */
+const endOldDictation = async (tauri: boolean): Promise<void> => void (tauri && (await tauriShell.invoke("voice_stop")));
+
+/** What dictation hears goes to the bar. */
+const dictationInto = (bar: () => Controller | null, redraw: () => void): VoiceSink => ({
+  heard: (text) => bar()?.hear(text),
+  sound: () => bar()?.awaitQuiet(),
+  submit: (text) => bar()?.handle({ type: "submit", text }),
+  held: redraw,
+  ended: redraw,
+});
+
 async function startBar(): Promise<void> {
   const tauri = inTauri();
   const settings = tauri ? await tauriShell.invoke("get_settings") as Settings : null;
@@ -73,8 +85,7 @@ async function startBar(): Promise<void> {
   // "My language" in Settings, read again when Settings change: listening starts in the language picked then.
   let language = settings?.language;
   const locale = (): string => speechLocale(language, navigator.language);
-  // A page before this one may have left the app's own dictation listening, and nothing would show it.
-  if (tauri) await tauriShell.invoke("voice_stop");
+  await endOldDictation(tauri);
   const speech = await speechSourceFor(platform, tauri ? tauriShell : null, locale);
   let voice: VoiceLink | null = null;
   const show = createView(
@@ -103,13 +114,7 @@ async function startBar(): Promise<void> {
   const redraw = (): void => {
     if (controller !== null) show(controller.current);
   };
-  voice = new VoiceLink(speech, {
-    heard: (text) => controller?.hear(text),
-    sound: () => controller?.awaitQuiet(),
-    submit: (text) => controller?.handle({ type: "submit", text }),
-    held: redraw,
-    ended: redraw,
-  });
+  voice = new VoiceLink(speech, dictationInto(() => controller, redraw));
   const render = (state: OverlayState): void => {
     // First, so the panel says what dictation does now.
     voice.update(state);
@@ -124,7 +129,7 @@ async function startBar(): Promise<void> {
     openPane: (pane) => void tauriShell.invoke("open_settings", { pane }),
     declineRemote: (request) => void tauriShell.invoke("remote_declined", { request }),
     voiceOnOpen: () => voiceOnOpen(platform),
-    dictationHears: () => voice?.hearing ?? "nothing",
+    dictationHears: () => (voice as VoiceLink).hearing,
     keepVoice: voiceKeeperOn(platform),
     preferences: { ...preferencesIn(settings), voiceSound: loadVoiceSound(localStorage) },
     keepMode: modeKeeperOn(tauri),

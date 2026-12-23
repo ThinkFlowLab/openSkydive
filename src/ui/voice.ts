@@ -148,7 +148,7 @@ export class VoiceLink {
     this.session = session;
     this.note = null;
     this.midSentence = state.midSentence;
-    this.hears = wanted && this.source.tellsSound === true ? "opening" : "nothing";
+    this.hears = this.hearsAtFirst(wanted);
     if (session !== null) {
       this.source.start(
         (text, final) => { if (this.session === session) this.onText(text, final); },
@@ -158,6 +158,10 @@ export class VoiceLink {
         (on) => { if (this.session === session) this.onSound(on); },
       );
     } else this.source.stop();
+  }
+
+  private hearsAtFirst(listens: boolean): Hearing {
+    return listens && this.source.tellsSound === true ? "opening" : "nothing";
   }
 
   private ended(reason: string): void {
