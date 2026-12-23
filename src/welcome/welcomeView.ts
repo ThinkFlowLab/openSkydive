@@ -295,6 +295,24 @@ function withoutCloud(api: WelcomeApi): [title: string, about: string] {
 const speechGoes = ({ id, maker }: CloudSource): string =>
   id === "gemini" ? "Gemini listens whenever you open the bar, and gets your speech." : `When you turn it on, your speech goes to ${maker}.`;
 
+/** The voice setup for a page that keeps nothing before Save and continue. A pasted key is stored at once, and changes no voice. */
+function keptOnSave(api: VoiceSetupApi): VoiceSetupApi {
+  const allowed = new Set<VoiceSource>();
+  return {
+    ...api,
+    choose: async (source) => void allowed.add(source),
+    async key(source) {
+      const key = await api.key(source);
+      return key.state === "found" && allowed.has(source) ? { ...key, state: "ready" } : key;
+    },
+    async storeKey(variable, key) {
+      // With no voice picked, the core takes Gemini once it has its key.
+      if ((await api.chosen()) === "dictation") await api.choose("dictation");
+      await api.storeKey(variable, key);
+    },
+  };
+}
+
 /** How the person talks. Picking cloud voice keeps the choice and turns no microphone on here. */
 function voicePage(
   api: VoiceSetupApi,
@@ -310,7 +328,7 @@ function voicePage(
   const goes = el("p", { class: "hint" });
   const error = el("p", { class: "alert", role: "alert" });
   const save = button("Save and continue", "primary", () => void keep());
-  const checklist = new VoiceChecklist(api, () => void (save.disabled = checklist.ready !== true), () => {});
+  const checklist = new VoiceChecklist(keptOnSave(api), () => void (save.disabled = checklist.ready !== true), () => {});
   const details = el("div", { class: "voice-details" }, [list, goes, checklist.node]);
   const picked = (): CloudSource =>
     stream.box.checked ? CLOUD_SOURCES.gemini : (VOICES.find(({ id }) => id === list.value) as CloudSource);

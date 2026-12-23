@@ -635,6 +635,86 @@ describe("the voice step", () => {
     expect([voice.source, title()]).toEqual(["openai", "You're set"]);
   });
 
+  /** As in the core: with no voice picked, Gemini is the voice once its key is stored. */
+  const unpicked = (): void => {
+    let picked = false;
+    const { choose, storeKey } = voice;
+    voice.keys["gemini"] = { state: "missing", variables: ["GEMINI_API_KEY"], demo: false };
+    voice.missing = { missingBytes: 0, problem: null };
+    voice.choose = async (source) => {
+      await choose(source);
+      picked = true;
+    };
+    voice.storeKey = async (variable, key) => {
+      await storeKey(variable, key);
+      if (!picked) voice.source = "gemini";
+    };
+  };
+  const pasteKey = async (): Promise<void> => {
+    (root.querySelector("input[type=password]") as HTMLInputElement).value = "fake-gemini-key";
+    await click("Save key");
+  };
+
+  it.each([["dictation"], ["cloud"]])("keeps a pasted key and leaves the voice as it was on Not now, with %s selected", async (selected) => {
+    unpicked();
+    await start();
+    await pick("cloud");
+    await pasteKey();
+    expect(root.textContent).toContain("Cloud voice is ready");
+    expect(voice.source).toBe("dictation");
+    await pick(selected);
+    await click("Not now");
+    expect([voice.stored, voice.source]).toEqual([[["GEMINI_API_KEY", "fake-gemini-key"]], "dictation"]);
+  });
+
+  it("keeps the voice with a pasted key on Save and continue", async () => {
+    unpicked();
+    await start();
+    await pick("cloud");
+    await pasteKey();
+    await click("Save and continue");
+    expect([voice.source, title()]).toEqual(["gemini", "You're set"]);
+  });
+
+  it("leaves the voice as it was on Not now after Use this key", async () => {
+    voice.missing = { missingBytes: 0, problem: null };
+    await start();
+    await pick("cloud");
+    await click("Use this key");
+    expect(button("Save and continue").disabled).toBe(false);
+    await pick("dictation");
+    await click("Not now");
+    expect(voice.source).toBe("dictation");
+  });
+
+  it("asks for each provider's key on its own, and leaves another cloud voice in use on Not now", async () => {
+    unpicked();
+    await voice.choose("openrouter");
+    await start();
+    const list = root.querySelector("select") as HTMLSelectElement;
+    for (const provider of ["openai", "gemini"]) {
+      list.value = provider;
+      list.dispatchEvent(new Event("change"));
+      await flush();
+      expect(button("Save and continue").disabled).toBe(true);
+      if (provider === "openai") await click("Use this key");
+      else await pasteKey();
+      expect(button("Save and continue").disabled).toBe(false);
+    }
+    await click("Not now");
+    expect(voice.source).toBe("openrouter");
+  });
+
+  it("says why a key could not be stored, and does not take it as given", async () => {
+    unpicked();
+    await start();
+    await pick("cloud");
+    voice.refuse = "The keychain is locked";
+    await pasteKey();
+    expect(root.querySelector(".voice-error")?.textContent).toBe("The keychain is locked");
+    expect([voice.stored, button("Save and continue").disabled]).toEqual([[], true]);
+  });
+
   it("says why a choice could not be kept, and stays", async () => {
     voice.refuse = "The disk is full";
     await start();
