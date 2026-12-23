@@ -482,8 +482,9 @@ export class Controller {
 
   private answerAloud(allow: boolean): void {
     if (!allow || canAllow(this.state)) return this.answer(allow);
+    const before = this.state;
     this.apply({ type: "ui/unseenYes" });
-    this.expireVoiceAlert(this.state.voiceAlert);
+    if (this.state !== before) this.expireVoiceAlert(this.state.voiceAlert);
   }
 
   private stop(): void {

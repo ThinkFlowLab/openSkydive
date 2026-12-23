@@ -5,7 +5,7 @@ import { routeShortcut } from "../../../src/core/shortcutRouter";
 import { NO_KEY_LABELS } from "../../../src/core/shortcuts";
 import type { AgentTransport, EventListener } from "../../../src/transport/transport";
 import { Controller } from "../../../src/ui/controller";
-import { createView } from "../../../src/ui/view";
+import { createView, SEEN_AFTER_MS } from "../../../src/ui/view";
 
 class QaTransport implements AgentTransport {
   readonly sent: string[] = [];
@@ -85,6 +85,17 @@ const qa = {
     return { phase: s.phase, view: s.view, task: s.task, picture: s.confirm?.picture ?? null, seen: s.confirm?.seen ?? null };
   },
   scroller: () => root.querySelector<HTMLElement>('[data-part="panel-body"]'),
+  /**
+   * Stays where the panel is until the view has counted what is in view: it looks at the start and at the end, as on a
+   * scroll event. A hidden page's own scroll events and timers can come a second late.
+   */
+  dwell: async () => {
+    const look = (): void => void qa.scroller()?.dispatchEvent(new Event("scroll"));
+    look();
+    const from = performance.now();
+    while (performance.now() - from < SEEN_AFTER_MS + 50) await new Promise((done) => setTimeout(done, 50));
+    look();
+  },
   /** The Allow button, as drawn: present, enabled, and in the panel's visible area below nothing. */
   buttons: () => [...root.querySelectorAll<HTMLButtonElement>('[data-part="ask-foot"] .actions button')].map((b) => ({
     label: b.textContent ?? "",

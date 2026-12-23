@@ -222,6 +222,21 @@ describe("the buttons in the panel", () => {
     expect(button.closest("[hidden]")).toBeNull();
   });
 
+  it("Pause and Stop are outside it too while the task runs; the request, time and tags go back to the steps after it", () => {
+    const head = (): HTMLElement => part("[data-part=now-head]");
+    const stop = (): HTMLButtonElement | undefined => [...head().querySelectorAll("button")].find((each) => each.textContent === "Stop");
+    handle(...working, { type: "ui/open" });
+    for (const input of [question, { type: "paused", task: "t1", reason: "Paused", resumable: true }] as OverlayInput[]) {
+      handle(input);
+      expect([body().contains(head()), stop() !== undefined, head().closest("[hidden]")]).toEqual([false, true, null]);
+      expect(part("[data-part=request]").title).toBe("Send the totals");
+    }
+    handle(failure);
+    expect([part("[data-part=now]").firstElementChild === head(), stop()]).toEqual([true, undefined]);
+    handle({ type: "ui/dismiss" }, { type: "ui/open" });
+    expect(head().closest("[hidden]")).not.toBeNull();
+  });
+
   it("go with the task", () => {
     handle(...working, { type: "ui/open" }, question);
     handle({ type: "ui/dismiss" }, { type: "ui/open" });
@@ -339,6 +354,61 @@ describe("a spoken yes to a question in the panel", () => {
     expect(current.voiceAlert).toBe("");
   });
 
+  const tooEarly = (): void => {
+    block = { top: 800, height: 120 };
+    ask();
+    yes();
+    expect(current.voiceAlert).toBe(TOO_EARLY);
+  };
+
+  it.each<[string, () => void]>([
+    ["the same yes was taken", () => {
+      pass(0);
+      pass(SEEN_AFTER_MS);
+      pass(SEEN_AFTER_MS);
+      yes();
+      expect(answers()).toHaveLength(1);
+    }],
+    ["it was skipped", () => controller.handle({ type: "answer", allow: false })],
+    ["the agent went on without it", () => transport.deliver({ type: "thinking", task: "t1" })],
+    ["another question took its place", () => transport.deliver({ ...question, id: "c2" } as AgentEvent)],
+    ["the task was paused", () => transport.deliver({ type: "paused", task: "t1", reason: "Paused", resumable: true })],
+  ])("is not asked for again once %s", (_what, then) => {
+    tooEarly();
+    then();
+    expect(current.voiceAlert).toBe("");
+  });
+
+  it("leaves a newer notice alone when its question goes", () => {
+    tooEarly();
+    transport.deliver({ type: "voice_alert", text: "Too quiet" });
+    controller.handle({ type: "answer", allow: false });
+    expect(current.voiceAlert).toBe("Too quiet");
+  });
+
+  it("changes nothing while the person has paused the question", () => {
+    block = { top: 800, height: 120 };
+    ask();
+    controller.handle({ type: "close" });
+    transport.deliver({ type: "voice_alert", text: "Too quiet" });
+    transport.deliver({ type: "paused", task: "t1", reason: "Paused", resumable: true });
+    vi.advanceTimersByTime(VOICE_ALERT_MS - 1);
+    yes();
+    expect([current.view, current.voiceAlert, answers()]).toEqual(["pill", "Too quiet", []]);
+    vi.advanceTimersByTime(1);
+    expect(current.voiceAlert).toBe(""); // the notice kept its own time
+  });
+
+  it("goes back to the pill once answered, when it reopened the panel", () => {
+    block = { top: 0, height: 120 };
+    ask({ preview: "data:image/png;base64,iVBORw0KGgo=" });
+    controller.handle({ type: "close" });
+    yes();
+    expect(current.view).toBe("panel");
+    controller.handle({ type: "answer", allow: false });
+    expect(current.view).toBe("pill");
+  });
+
   it("opens the panel again on a picture question that was put away", () => {
     block = { top: 0, height: 120 };
     ask({ preview: "data:image/png;base64,iVBORw0KGgo=" });
@@ -363,6 +433,35 @@ describe("a spoken yes to a question in the panel", () => {
     ask();
     transport.deliver({ type: "voice_answer", task: "t1", id: "c1", allow: false });
     expect(answers()).toEqual([{ type: "answer", task: "t1", id: "c1", allow: false }]);
+  });
+});
+
+describe("a question that comes back when the page is loaded again", () => {
+  const load = (defaultView: "pill" | "panel"): void => {
+    current = initialState({ defaultView });
+    handle({ type: "ui/pickUp", task: "t1", text: "Send the totals", at: 0, fromAgent: false, mode: "act" }, question);
+  };
+
+  it("must be in view in the panel before it can be allowed", () => {
+    block = { top: 800, height: 120 };
+    load("panel");
+    expect(allowKey()).toBeNull();
+    pass(0);
+    expect(body().scrollTop).toBe(620);
+    expect(allowKey()).toBeNull();
+    pass(SEEN_AFTER_MS);
+    pass(SEEN_AFTER_MS);
+    expect(allowKey()).toEqual(ALLOWS);
+  });
+
+  it("has not been seen, although it was before the page was loaded again", () => {
+    block = { top: 0, height: 120 };
+    load("panel");
+    pass(0);
+    pass(SEEN_AFTER_MS);
+    expect(allowKey()).toEqual(ALLOWS);
+    load("panel");
+    expect(allowKey()).toBeNull();
   });
 });
 
@@ -393,6 +492,17 @@ describe("a question too long for the pill", () => {
     await nothing();
     expect(current.view).toBe("panel");
     expect(allowKey()).toBeNull();
+    handle({ type: "ui/answer", allow: false });
+    expect(current.view).toBe("pill");
+  });
+
+  it("goes back to the pill also when another question took its place", async () => {
+    height(162);
+    handle(...working, question);
+    await nothing();
+    height(20);
+    handle({ ...question, id: "c2" } as OverlayInput);
+    expect(current.view).toBe("panel");
     handle({ type: "ui/answer", allow: false });
     expect(current.view).toBe("pill");
   });

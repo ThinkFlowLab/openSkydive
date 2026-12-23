@@ -153,27 +153,28 @@ func labels(_ json: String) -> [String]? {
 /// stayed in view that long, so a step that stops scrolling waits it out before it is judged.
 @MainActor func settle(_ ms: Int = 800) async { _ = await js("await new Promise(r => setTimeout(r, \(ms))); return 0;") }
 
+/// Stays until the view has counted what is in view, however late a hidden page runs its scroll events and timers.
+@MainActor func dwell() async { _ = await js("await qa.dwell(); return 0;") }
+
 /// Scrolls the panel body by setting scrollTop, as a wheel would end up; `to` is "max" or a JS number expression.
 @MainActor func scroll(_ to: String) async {
     _ = await js("const b = qa.scroller(); b.scrollTop = (\(to)) === 'max' ? b.scrollHeight : (\(to)); return b.scrollTop;")
-    await settle()
+    await dwell()
 }
 
 /// Scrolls the panel body in wheel-sized steps of 40 px towards `to` ("max", or a JS number expression), stopping
-/// `pause` ms after each step as someone reading does. The default is longer than SEEN_AFTER_MS (500 ms in
-/// src/ui/view.ts, once a part has to stay in view that long to count as seen).
-@MainActor func scrollStepwise(_ to: String, pause: Int = 700) async {
+/// after each step until what is in view was counted, as someone reading does.
+@MainActor func scrollStepwise(_ to: String) async {
     let target = (await js("const b = qa.scroller(); return (\(to)) === 'max' ? b.scrollHeight - b.clientHeight : (\(to));") as? Double) ?? 0
     while true {
         let now = (await js("return qa.scroller().scrollTop;") as? Double) ?? 0
         if abs(now - target) < 1 { break }
         let next = now < target ? min(target, now + 40) : max(target, now - 40)
         let moved = (await js("const b = qa.scroller(); b.scrollTop = \(next); return b.scrollTop;") as? Double) ?? now
-        await settle(pause)
+        await dwell()
         // The end can move up meanwhile (the scroll hint goes once Allow comes): stop where it cannot go further.
         if abs(moved - now) < 1 { break }
     }
-    await settle()
 }
 
 let picture = """
@@ -223,7 +224,7 @@ return c.toDataURL('image/png');
         if !pressed { print("    Show the rest cannot be pressed: \(before)"); break }
         restRects.append(before)
         presses += 1
-        await settle()
+        await dwell()
         let top1 = (await js("return qa.scroller().scrollTop;") as? Double) ?? 0
         if (way == "up" && top1 >= top0) || (way == "down" && top1 <= top0) { wrongWay += 1 }
         print("    press \(presses): scrollTop \(top0) -> \(top1) state=\(await json("return qa.state()"))")
@@ -303,13 +304,14 @@ return c.toDataURL('image/png');
     _ = await js("document.documentElement.style.setProperty('--body-max', '300px'); return 0;")
     await ask(id: "c2", question: "'Allow clicks inside the outlined area of Ledger?\\nAt most 1 click, for 60 s.'", lines: 8)
     await settle(800)
+    await dwell()
     await check("2a-tall-at-top", expectAllow: false)
     // Picture wholly above the button bar, screen text still under it.
     _ = await js("""
     const b = qa.scroller(); const r = qa.rects();
     b.scrollTop += Math.max(0, r.picture.bottom - r.foot.top + 4); return 0;
     """)
-    await settle()
+    await dwell()
     await check("2b-tall-picture-in-view-text-under-bar", expectAllow: false)
     await scroll("'max'")
     await check("2c-tall-scrolled-to-end", expectAllow: true)
@@ -320,6 +322,7 @@ return c.toDataURL('image/png');
     _ = await js("document.documentElement.style.setProperty('--body-max', '160px'); return 0;")
     await ask(id: "c3", question: "'Allow clicks inside the outlined area of Ledger?\\nAt most 1 click, for 60 s.\\nOnly inside the outline.\\nNothing outside it.\\nIt stops after one click.'", lines: 8)
     await settle(800)
+    await dwell()
     await check("2d-jump-at-top", expectAllow: false)
     await scroll("'max'")
     await check("2e-jump-straight-to-bottom", expectAllow: false, note: "(picture skipped)")
@@ -366,6 +369,7 @@ return c.toDataURL('image/png');
     _ = await js("document.documentElement.style.setProperty('--body-max', '300px'); return 0;")
     await ask(id: "c5", question: "'Allow clicks inside the outlined area of Ledger?\\nAt most 1 click, for 60 s.'", lines: 8)
     await settle(800)
+    await dwell()
     let hint0 = await json("return qa.hint()")
     let hintOk = hint0.contains("\"shown\":true") && hint0.contains("Scroll down to see the whole question")
     if !hintOk { failures += 1 }
@@ -380,6 +384,7 @@ return c.toDataURL('image/png');
     _ = await js("document.documentElement.style.setProperty('--body-max', '160px'); return 0;")
     await ask(id: "c6", question: "'Allow clicks inside the outlined area of Ledger?\\nAt most 1 click, for 60 s.\\nOnly inside the outline.\\nNothing outside it.\\nIt stops after one click.'", lines: 8)
     await settle(800)
+    await dwell()
     await scroll("'max'")
     let hint5 = await json("return qa.hint()")
     let upOk = hint5.contains("\"shown\":true") && hint5.contains("Scroll up to see the whole question") && hint5.contains("\"restDisabled\":false")

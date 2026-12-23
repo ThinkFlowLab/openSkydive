@@ -209,7 +209,8 @@ body {
 .panel {
   display: flex;
   flex-direction: column;
-  max-height: calc(var(--body-max, 560px) + 180px);
+  /* The part that scrolls, and the rows over and under it. */
+  max-height: min(calc(var(--body-max, 560px) + 260px), var(--bar-height, 100vh));
   scrollbar-color: rgba(255, 255, 255, 0.4) transparent;
   box-sizing: border-box;
   width: min(680px, var(--bar-max, 680px));
@@ -258,6 +259,9 @@ body {
 
 .now { padding: 10px 0 6px 10px; }
 .now-head { display: flex; align-items: center; gap: 10px; min-height: 32px; }
+/* Over the part that scrolls, a long request gives its room to the question; all of it is on hover. */
+.panel > .now-head { padding: 8px 0 2px 10px; }
+.panel > .now-head > .request { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .request { flex: 1; min-width: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .elapsed { font-size: 12px; color: var(--meta); font-variant-numeric: tabular-nums; }
 .model-tag { max-width: 14em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

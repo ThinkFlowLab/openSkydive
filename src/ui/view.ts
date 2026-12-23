@@ -1004,6 +1004,8 @@ class Panel {
   private readonly steerNote: HTMLElement;
   private readonly turns: HTMLOListElement;
   private readonly now: HTMLElement;
+  /** The task's request, time, Pause and Stop: over the part that scrolls while the task runs, else with its steps. */
+  private readonly nowHead: HTMLElement;
   private readonly request: HTMLElement;
   private readonly elapsed: HTMLElement;
   private readonly model: HTMLElement;
@@ -1168,8 +1170,9 @@ class Panel {
     this.answer = el("p", { class: "answer", "data-part": "answer" });
     this.detail = el("p", { class: "detail", "data-part": "detail" });
     this.result = el("div", { class: "result" }, [this.answer, this.detail]);
+    this.nowHead = el("div", { class: "now-head", "data-part": "now-head" }, [this.request, this.sharing, this.model, this.elapsed, this.nowButtons.node]);
     this.now = el("section", { class: "now", "data-part": "now" }, [
-      el("div", { class: "now-head" }, [this.request, this.sharing, this.model, this.elapsed, this.nowButtons.node]),
+      this.nowHead,
       this.steps,
       this.stepsMore,
       this.ask,
@@ -1436,13 +1439,22 @@ class Panel {
     this.askButtons.look();
   }
 
+  /** Pause and Stop stay in view however far the panel scrolls. */
+  private placeHead(running: boolean): void {
+    if ((this.nowHead.parentNode === this.node) === running) return;
+    if (running) this.body.before(this.nowHead);
+    else this.now.prepend(this.nowHead);
+  }
+
   private updateNow(state: OverlayState, labels: KeyLabels): void {
     const shown = state.request !== "" || state.phase === "failed";
     setShown(this.now, shown);
     setShown(this.askFoot, shown);
-    if (!shown) return;
     const running = isRunning(state.phase);
+    this.placeHead(running);
+    if (!shown) return;
     setText(this.request, inSentenceCase(state.request));
+    setAttr(this.request, "title", this.request.textContent);
     setText(this.elapsed, state.request === "" ? "" : elapsed(state.elapsedMs));
     const sharing = sharingLabel(state);
     setText(this.sharing, sharing);

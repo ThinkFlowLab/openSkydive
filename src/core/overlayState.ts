@@ -673,9 +673,10 @@ const reduceAsk = (state: OverlayState, action: AskAction): OverlayState =>
 
 /** A spoken yes to a question that may not be allowed yet: the panel opens on it, and the bar says what to do. */
 function tooEarlyYes(state: OverlayState): OverlayState {
-  const { confirm } = state;
-  if (confirm === null) return state;
-  return { ...state, view: "panel", voiceAlert: unseenYes(confirm), confirm: { ...confirm, unseenYes: confirm.unseenYes + 1 } };
+  const { confirm, view, phase } = state;
+  if (confirm === null || phase !== "confirm") return state;
+  const returnTo = view === "panel" ? confirm.returnTo : view;
+  return { ...state, view: "panel", voiceAlert: unseenYes(confirm), confirm: { ...confirm, returnTo, unseenYes: confirm.unseenYes + 1 } };
 }
 
 function reduceUi(state: OverlayState, action: UiAction): OverlayState {
@@ -831,7 +832,7 @@ function reduceTaskEvent(
     case "confirm": {
       const asked = confirmOf(event, state.view);
       // A question that follows one that opened the panel goes back to the same view.
-      const confirm = asked.picture === "none" ? asked : { ...asked, returnTo: asked.returnTo ?? state.confirm?.returnTo ?? null };
+      const confirm = { ...asked, returnTo: asked.returnTo ?? state.confirm?.returnTo ?? null };
       // A question with a picture is answered in the panel, where the picture, its text and the whole question show.
       return { ...state, phase: "confirm", confirm, view: confirm.picture === "none" ? state.view : "panel" };
     }
@@ -901,8 +902,16 @@ function reduceActivity(state: OverlayState, { state: now, text, resumes }: Extr
   return state.liveVoice.on ? { ...state, liveVoice: { ...state.liveVoice, activity: { state: now, text, resumes } } } : state;
 }
 
+/** "Say yes again" is true only while its question is asked: not once it was answered, withdrawn, replaced or paused on. */
+function dropStaleYes(asked: ConfirmRequest | null, state: OverlayState): OverlayState {
+  if (asked === null || (state.phase === "confirm" && state.confirm?.id === asked.id)) return state;
+  return state.voiceAlert === unseenYes(asked) ? { ...state, voiceAlert: "" } : state;
+}
+
 /** The whole behaviour of the overlay: what it shows after each thing that happens. */
-export function reduce(state: OverlayState, input: OverlayInput): OverlayState {
+export const reduce = (state: OverlayState, input: OverlayInput): OverlayState => dropStaleYes(state.confirm, reduceInput(state, input));
+
+function reduceInput(state: OverlayState, input: OverlayInput): OverlayState {
   if (isUiAction(input)) return settle(reduceUi(state, input));
   if (input.type === "live_voice") return reduceLiveVoice(state, input);
   if (input.type === "voice_queue") {
