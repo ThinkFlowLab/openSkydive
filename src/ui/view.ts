@@ -1069,6 +1069,8 @@ class Panel {
   private readonly detail: HTMLElement;
   private readonly resultButtons: ButtonRow;
   private shownTurns = -1;
+  /** The height the bar had room for when it was last drawn (`barRoom.ts`). */
+  private room = "";
   /** The question or failure last scrolled to. */
   private broughtFor = "";
 
@@ -1250,6 +1252,18 @@ class Panel {
       this.bringOnce(`${confirm.id} ${confirm.picture} ${confirm.unseenYes}`, show);
     } else if (phase === "failed") this.bringOnce(`failed ${task}`, () => this.scrollTo(this.result));
     else this.broughtFor = "";
+    const room = this.node.ownerDocument.documentElement.style.getPropertyValue("--bar-height");
+    if (room === this.room) return;
+    this.room = room;
+    const what = this.broughtFor;
+    if (what !== "") this.seeing.later(() => what === this.broughtFor && this.keepInView(phase === "confirm" ? this.ask : this.result));
+  }
+
+  /** After a change of room: not where a person reads on in a question longer than the panel. */
+  private keepInView(node: HTMLElement): void {
+    const area = this.seeing.edges(this.body);
+    const { top, bottom } = this.seeing.edges(node);
+    if (bottom - top <= area.bottom - area.top || top >= area.bottom || bottom <= area.top) this.scrollTo(node);
   }
 
   private bringOnce(what: string, show: () => void): void {

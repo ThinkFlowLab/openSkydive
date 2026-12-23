@@ -32,6 +32,7 @@ from .scope import OneApp, Scope
 from .hands_off import HandsOff
 from .task_outcome import TaskOutcome
 from .textedit_save import TextEditSave
+from .pointer import Box
 from .run import CALL_ENDED, Run
 
 FRONT_WITHIN_S = 0.3  # the most that a task waits for the name of the app in front
@@ -133,11 +134,13 @@ class Session:
         hands_off: HandsOff | None = None,
         watch_every: float = WATCH_EVERY,
         screen: tuple[float, float] | None = None,
+        desktop_bounds: Callable[[], Box | None] = lambda: None,
         driving: Driving | None = None,
         *,
         scope: Scope,
         foreground: Foreground | None = None,
         front_title: Callable[[], str | None] | None = None,
+        bar_in_front: Callable[[], bool] | None = None,
         show: Shower | None = None,
         hands_timeout: float = HANDS_TIMEOUT,
         on_app_gone: Callable[[], None] = lambda: None,
@@ -161,9 +164,11 @@ class Session:
         self._hands_off = hands_off
         self._watch_every = watch_every
         self._screen = screen
+        self._desktop_bounds = desktop_bounds
         self._driving = driving
         self._foreground = foreground
         self._front_title = front_title  # the front window's title, where ``foreground`` cannot name its app (Windows)
+        self._bar_in_front = bar_in_front  # whether keys would go into the bar, where ``foreground`` is None
         self._show = show  # brings the app a task acts on forward in Act mode; None in the demo
         self._driver: Driver | None = None
         self._mode = DEFAULT_MODE
@@ -746,7 +751,8 @@ class Session:
             self._emit(Event("failed", {"task": task, "reason": BRAIN_PRIVATE, "detail": "nothing changed"}))
             return
         self._driver = agent if isinstance(agent, Driver) else None
-        run = Run(task, self._emit, self._keys_timeout, screen=self._screen, hands_timeout=self._hands_timeout)
+        run = Run(task, self._emit, self._keys_timeout, screen=self._screen, hands_timeout=self._hands_timeout,
+                  desktop=self._desktop_bounds)
         self._task_hands_off = self._hands_off
         self._arbiter.begin(run.say, on_resume=self._resumed, steer=getattr(agent, "steer", None),
                             on_change=getattr(agent, "hold_changed", lambda event, by: None))
@@ -762,6 +768,7 @@ class Session:
             hands_only_taking_over=self._background,
             app_input_takes_over=APP_INPUT_TAKES_OVER,
             foreground=self._foreground,
+            bar_in_front=self._bar_in_front,
             pictures=pictures,
             # Guiding or a dry run acts on no app; Background mode acts on it where it is.
             show=self._show if self._mode == "act" and not self._background else None,
