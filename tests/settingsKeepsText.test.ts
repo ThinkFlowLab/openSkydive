@@ -40,8 +40,11 @@ const api: SettingsApi = {
     return { "gemini-live": { available: geminiKey, missing, capUsd: 3 }, "qwen-omni": { available: false, missing: ["DASHSCOPE_API_KEY"], capUsd: 3 } };
   },
   storeKey: async (variable, key) => void stored.push([variable, key]),
-  updateStatus: async () => ({ current: "0.1.0", available: null, lastCheck: "done" }),
-  checkForUpdate: async () => ({ current: "0.1.0", available: null, lastCheck: "done" }),
+  updateStatus: async () => ({ current: "0.1.0", available: null, lastCheck: "done", canInstall: false, install: { state: "idle" } }),
+  checkForUpdate: async () => ({ current: "0.1.0", available: null, lastCheck: "done", canInstall: false, install: { state: "idle" } }),
+  installUpdate: async () => {},
+  cancelInstall: async () => {},
+  onInstall: () => {},
   openUpdate: async () => {},
   openRepository: async () => {},
   appNotes: async () => {
