@@ -170,7 +170,7 @@ export class Controller {
       case "pause":
         return this.sendForTask((task) => ({ type: "pause", task }));
       case "resume":
-        return this.sendForTask((task) => ({ type: "resume", task }));
+        return this.resume();
       case "toggleMic":
         return this.apply({ type: "ui/toggleMic" });
       case "toggleLiveVoice":
@@ -180,7 +180,7 @@ export class Controller {
       case "setMode":
         return this.setMode(intent.mode, intent.remote === true);
       case "answer":
-        return this.answer(intent.allow);
+        return this.answer(intent.allow, "pressed");
       case "picture":
         return this.apply({ type: intent.shown ? "ui/pictureShown" : "ui/pictureFailed", id: intent.id });
       case "seen":
@@ -377,10 +377,10 @@ export class Controller {
    * the waiting request of another agent this starts; the start names it, or the core hears it was not taken up.
    * Only the person's own words change a running task's course; another agent's request never does.
    */
-  private submit(text: string, driven: boolean, remote?: string, more: { early?: true; retry_of?: string } = {}, fromAgent = driven || remote !== undefined): void {
+  private submit(text: string, driven: boolean, remote?: string, more: { early?: true; retry_of?: string } = {}, fromAgent = driven || remote !== undefined, taskId = this.deps.newTaskId): void {
     if (!driven && remote === undefined && takesSteering(this.state)) return this.steer(text);
     const before = this.state;
-    this.apply({ type: "ui/submit", task: this.deps.newTaskId(), text, at: this.deps.clock(), fromAgent });
+    this.apply({ type: "ui/submit", task: taskId(), text, at: this.deps.clock(), fromAgent });
     const { task, request, followUp, mode } = this.state;
     const taken = remote !== undefined && this.state !== before && task !== null && !followUp;
     if (remote !== undefined && !taken) this.deps.declineRemote?.(remote);
@@ -481,10 +481,15 @@ export class Controller {
   }
 
   private answerAloud(allow: boolean): void {
-    if (!allow || canAllow(this.state)) return this.answer(allow);
+    if (!allow || canAllow(this.state)) return this.answer(allow, "spoken");
     const before = this.state;
     this.apply({ type: "ui/unseenYes" });
     if (this.state !== before) this.expireVoiceAlert(this.state.voiceAlert);
+  }
+
+  private resume(): void {
+    this.apply({ type: "ui/goOn" });
+    this.sendForTask((task) => ({ type: "resume", task }));
   }
 
   private stop(): void {
@@ -492,25 +497,29 @@ export class Controller {
     this.apply({ type: "ui/stop" });
   }
 
-  private answer(allow: boolean): void {
+  /** A press, unlike a spoken answer, also says that the person is done typing. */
+  private answer(allow: boolean, by: "pressed" | "spoken"): void {
     const { confirm } = this.state;
     if (confirm === null) return;
     // No allow goes out for a question whose picture is not on screen, whoever asks.
     if (allow && !canAllow(this.state)) return;
     // A new instruction is on its way: the question it may withdraw is not allowed meanwhile.
     if (allow && this.state.steering?.state === "sending") return;
+    if (by === "pressed") this.apply({ type: "ui/goOn" });
     this.sendForTask((task) => ({ type: "answer", task, id: confirm.id, allow }));
     this.apply({ type: "ui/answer", allow });
   }
 
-  /** Runs the task again as it was last asked: with the changes the agent read while it ran. */
+  /** Runs the task again as last asked, with the changes the agent read. A follow-up stays one, in its conversation. */
   private retry(): void {
-    const { fromAgent, task } = this.state; // pressing Retry does not make another agent's words the person's
+    const { fromAgent, task, turns } = this.state; // pressing Retry does not make another agent's words the person's
     const request = adoptedRequest(this.state);
+    const taskId = turns.length === 0 || task === null ? this.deps.newTaskId : (): string => task;
     this.apply({ type: "ui/dismiss" });
     this.apply({ type: "ui/open" });
+    this.apply({ type: "ui/followTurns", turns });
     // The core knows whether that task was private, and then keeps this one out of History too.
-    this.submit(request, false, undefined, { retry_of: task === null ? "" : task }, fromAgent);
+    this.submit(request, false, undefined, { retry_of: task === null ? "" : task }, fromAgent, taskId);
   }
 
   private setPreferences(chosen: Chosen): void {

@@ -2,6 +2,7 @@
 
 import ast
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from enum import Enum
 from functools import lru_cache
@@ -234,6 +235,11 @@ def risky_words(text: str) -> bool:
                                or _PASSWORD_HINDI.search(text))
 
 
+def risky_verb(word: str) -> bool:
+    """Whether the word itself says to do something hard to take back, in a language with spaces between words."""
+    return any(verbs.fullmatch(word) for verbs in (_RISKY_LABEL, _RISKY_ELSEWHERE, _RISKY_HINDI))
+
+
 _PRESS_KEY = re.compile(r"\.press_key\s*\(")
 
 # The computer-use SDK sends desktop-wide input (it moves your pointer, types into the app in
@@ -294,15 +300,24 @@ def is_input(code: str) -> bool:
 def _takes_input_method(code: str) -> bool:
     """Whether the code takes an input method from an object, as an attribute or through ``getattr``."""
     try:
-        nodes = list(ast.walk(ast.parse(code)))
+        tree = ast.parse(code)
     except (SyntaxError, ValueError):
         return bool(_INPUT_NAMED.search(code))  # the driver's Python may read what this one cannot
+    return any(input_taken(tree))
+
+
+def _sends(code: str, kept: bool) -> bool:
+    return kept or is_input(code)
+
+
+def input_taken(tree: ast.AST) -> Iterator[ast.AST]:
+    """Each place under ``tree`` that takes an input method: the attribute, or the ``getattr`` that may give one."""
+    nodes = list(ast.walk(tree))
     looks = {id(node.func) for node in nodes if isinstance(node, ast.Call) and _looks_up_no_input(node)}
-    return any(
-        (isinstance(node, ast.Attribute) and node.attr in INPUT_METHODS)
-        or (isinstance(node, ast.Name) and node.id == "getattr" and id(node) not in looks)
-        for node in nodes
-    )
+    for node in nodes:
+        if (isinstance(node, ast.Attribute) and node.attr in INPUT_METHODS) or (
+                isinstance(node, ast.Name) and node.id == "getattr" and id(node) not in looks):
+            yield node
 
 
 def _looks_up_no_input(call: ast.Call) -> bool:
@@ -602,16 +617,18 @@ def presses_keys(code: str) -> bool:
     return bool(_PRESS_KEY.search(code))
 
 
-def needs_confirmation(title: str, code: str, takes_over: bool = False, label: str = "") -> bool:
+def needs_confirmation(title: str, code: str, takes_over: bool = False, label: str = "", kept: bool = False) -> bool:
     """Whether the user should be asked before this call runs.
 
     Best effort: it reads the words the model chose for the step, and ``label``, what the app showed on
     the elements the code names by number (Authorizer keeps it from the trees the run read): a button
-    labelled Enviar asks with a title in any language. Not covered: an element named another way (a
-    variable, a path, a point), a key such as Return, a label in a language or with words not above.
+    labelled Enviar asks with a title in any language. Not covered: an element named another way (by its
+    text, a point, a number not written in this code), a key such as Return, a label in a language or with
+    words not above.
     takes_over: the caller already counts this step as taking over (see Authorizer).
+    kept: the code uses a name an earlier step left that may send input (kept_names.py).
     """
-    if not is_input(code):
+    if not _sends(code, kept):
         return False
     return takes_over or takes_over_input(code) or risky_words(title) or risky_words(code) or risky_element(label)
 
@@ -638,10 +655,12 @@ class Gate:
         return self._mode
 
     def check(self, title: str, code: str, takes_over: bool = False, *, risky: bool = False,
-              label: str = "", always_ask: bool = False) -> Decision | OutOfScope:
-        """``always_ask``: ask even with confirmations off (repeated clicking that holds your mouse a while)."""
+              label: str = "", always_ask: bool = False, kept: bool = False) -> Decision | OutOfScope:
+        """``always_ask``: ask even with confirmations off (repeated clicking that holds your mouse a while).
+        ``kept``: the code uses a name an earlier step left that may send input (kept_names.py)."""
+        sends = _sends(code, kept)
         # Input never runs outside act mode, so it is shown as the plan or the guide whatever it reaches.
-        if is_input(code) and self._mode != "act":
+        if sends and self._mode != "act":
             return Decision.REFUSE
         outside = self._scope.refusal(code)
         if outside is not None:
@@ -650,10 +669,10 @@ class Gate:
         if background_input() and (takes_over or takes_over_input(code)):
             return OutOfScope("Windows background input is on. Use App or Element only. "
                               "If the control cannot accept directed input, stop and tell the user.")
-        if not is_input(code):
+        if not sends:
             return Decision.ALLOW
         if always_ask:
             return Decision.CONFIRM
-        if self._confirm_all or (self._confirm and (risky or needs_confirmation(title, code, takes_over, label))):
+        if self._confirm_all or (self._confirm and (risky or needs_confirmation(title, code, takes_over, label, kept))):
             return Decision.CONFIRM
         return Decision.ALLOW
