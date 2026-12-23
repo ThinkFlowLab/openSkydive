@@ -6,7 +6,7 @@ it says ``target process exited or changed``, and list_windows does not renew it
 does (desktop 12-16, QA plan_check restart). In the live QA suite, which reopens Calculator before
 each run, two of four warm runs spent two model calls on it: a read that failed, then list_apps.
 
-``Refresher`` does two things, for both agents:
+``Refresher`` does three things, for both agents:
 
 - at a task's start, before its first model call, it lists the apps once and the model is given the listing
   with the request (``opening``, ``with_apps``): without it the model guessed an app's name, the read failed
@@ -17,7 +17,9 @@ each run, two of four warm runs spent two model calls on it: a read that failed,
 - after a ``computer_use`` call that fails that way it lists the apps once and tells the model. It
   never runs the call again: a read by name of an app that is not running opens it (the driver's
   ``allow_launch`` is on by default, interaction/read/app_read/pipeline.py), so after a task quit the
-  app a read again would start it, and a call that acts may or may not have landed.
+  app a read again would start it, and a call that acts may or may not have landed;
+- after a ``computer_use`` call whose app the driver does not find, it tells the model to say so and stop there: in
+  a live run the model went on looking for an app that is not installed until it was stopped.
 
 Listing is a look the bridge makes on its own. It is asked of the run's ``Authorizer.may_look``, which
 waits while the run is paused and refuses what Private mode does not share (computer.list_apps reaches
@@ -60,6 +62,21 @@ RESTART_NOTE = ("\n(The app quit or restarted since it was last read. openSkydiv
                 "that is not running: if the task quit it, do not read it again.)")
 NOT_LISTED_NOTE = ("\n(The app quit or restarted since it was last read, and listing the apps is not allowed "
                    "here: it cannot be read again in this task.)")
+
+# The driver's errors for a name no app answers to: macOS, then Windows (native/query/directory.py). Only on the
+# error's own line, so an app's text printed before the error is not taken for it.
+NOT_FOUND = re.compile(r"Error: [^\n]*(?:application not found: |No Windows launch entry matches |"
+                       r"No observed running window matches )")
+# Linux says this for no match and for several; macOS for several only.
+NO_UNIQUE_MATCH = re.compile(r"Error: [^\n]*Application selector has no unique match: ")
+_STOP_LOOKING = ("tell the user the app was not found, and stop: do nothing more that needs it. Do not look for it "
+                 "another way (Finder, a file manager, a system search, a terminal, a website) and do not use another "
+                 "app instead, unless the user asked for that.)")
+NOT_FOUND_NOTE = ("\n(No app answers to that name. If the list of apps shows the same app under another name, use that "
+                  "name. Otherwise " + _STOP_LOOKING)
+NO_UNIQUE_MATCH_NOTE = ("\n(Either no app or more than one answers to that name. computer.list_windows(app_name=...) "
+                        "shows the open ones: with several, use the app id of the one meant. With none, and no app in "
+                        "the list of apps that is the same one under another name, " + _STOP_LOOKING)
 
 
 # What both agents are told up front (preamble.py puts it before every request): the same words on each path.
@@ -173,9 +190,17 @@ class Refresher:
 
     async def call(self, name: str, inputs: dict) -> Any:
         output = await self._call(name, inputs)
-        if name != "computer_use" or getattr(output, "success", True) or not restarted(_text(output)):
+        if name != "computer_use" or getattr(output, "success", True):
             return output
-        note = RESTART_NOTE if await self.list("after_restart") else NOT_LISTED_NOTE
+        text = _text(output)
+        if restarted(text):
+            note = RESTART_NOTE if await self.list("after_restart") else NOT_LISTED_NOTE
+        elif NOT_FOUND.search(text):
+            note = NOT_FOUND_NOTE
+        elif NO_UNIQUE_MATCH.search(text):
+            note = NO_UNIQUE_MATCH_NOTE
+        else:
+            return output
         data = getattr(output, "data", None)
         if isinstance(data, dict) and isinstance(data.get("content"), str):
             data["content"] += note

@@ -7,6 +7,7 @@ Session and Authorizer, with a stand-in driver whose app changes after the model
 """
 
 import asyncio
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -181,6 +182,46 @@ async def test_the_same_element_now_showing_a_price_is_asked_about(kind, monkeyp
     # the label it shows now, and asks.
     desk = Desk("button 8 (+¥30)")
     notes, asked, _ = await in_a_session(kind, desk, monkeypatch, [("Click 8", CLICK_EIGHT)], answer=False)
+    assert len(asked) == 1 and notes[0] is not None and notes[0].startswith("Not run"), (asked, notes)
+
+
+RECORDS = "\tVisual records: text | text\n\t\t9 Rush |   10 Paid\n\t\t11 Slow | 12 Not paid"
+
+
+class Records(Desk):
+    """Rows whose heading gives the cells' role: only the read of element 10 alone writes it with the element."""
+
+    async def call(self, name, inputs):
+        reply = await super().call(name, inputs)
+        if element_read(inputs["code"]) is not None:
+            reply.content[0].text = "Element 10:\nTree: full\n10 text Paid\n"
+        return reply
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize(("title", "questions"), [("Open it", 0), ("Delete the payment", 1)])
+async def test_a_cell_written_without_its_role_is_the_element_its_own_read_shows(kind, title, questions, monkeypatch):
+    shown = calculator().replace("\t\t\t9 button 7 | 10 button 8 | 11 button 9     | 12 button 乘", RECORDS)
+    assert "10 Paid" in shown
+    monkeypatch.setitem(globals(), "calculator", lambda: shown)
+    notes, asked, _ = await in_a_session(kind, Records(), monkeypatch, [(title, CLICK_EIGHT)], answer=True, change="never")
+    assert len(asked) == questions and notes == [None], (asked, notes)
+
+
+class WithOptions(Desk):
+    """The driver, which reads one element the same way whatever options ``element`` is given."""
+
+    async def call(self, name, inputs):
+        code = re.sub(r"\.element\((?:target=)?(\d+)[^)]*\)", r".element(\1)", inputs["code"])
+        return await super().call(name, {**inputs, "code": code})
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("named", ["10, window=0", "10, timeout_ms=5000", "target=10"])
+async def test_a_price_is_asked_about_when_the_call_names_its_element_with_an_option(kind, named, monkeypatch):
+    desk = WithOptions("button 8 (+¥30)")
+    notes, asked, _ = await in_a_session(kind, desk, monkeypatch, [("Click it", f"{APP}.element({named}).click()")],
+                                         answer=False)
     assert len(asked) == 1 and notes[0] is not None and notes[0].startswith("Not run"), (asked, notes)
 
 

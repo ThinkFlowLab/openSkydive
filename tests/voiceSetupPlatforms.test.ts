@@ -12,7 +12,7 @@ function app(platform: string, asked: string[], answer: (command: string, args: 
     if (own !== undefined) return own;
     switch (command) {
       case "platform": return platform;
-      case "get_settings": return { model: MODEL, customAddress: null, voiceSource: "gemini", appearance: "pill", micOn: true };
+      case "get_settings": return { model: MODEL, taskModel: "configured", customAddress: null, voiceSource: "gemini", appearance: "pill", micOn: true };
       case "key_status": return { variable: "OPENROUTER_API_KEY", found: true, addressFound: false };
       case "permission_status": return { accessibility: true, screen: true };
       case "get_bindings": return { toggle: "Alt+Space" };
@@ -184,9 +184,13 @@ it.each(["windows", "mac"])("on %s, starts the voice left on with its ticked pic
   await expect.poll(() => args("bar_listening").length).toBe(1);
   expect(lines()).toEqual([]);
   await emit("shortcut", "toggle");
-  await expect.poll(lines).toEqual([
-    { dir: "command", type: "set_live_voice", on: true, voice_provider: "qwen", voice_screen: true, voice_screen_idle: true, voice_answers: true },
-  ]);
+  const start = { dir: "command", type: "set_live_voice", on: true, voice_provider: "qwen", voice_screen: true, voice_screen_idle: true, voice_answers: true };
+  if (platform === "mac") {
+    await expect.poll(() => args("voice_start").length).toBe(1);
+    await emit("voice-sound", false); // the microphone is open, and quiet
+    expect(lines()).toEqual([]);
+    await expect.poll(lines, { timeout: 3000 }).toEqual([start]);
+  } else await expect.poll(lines).toEqual([{ ...start, voice_unheard: true }]); // this web view has no recognizer to ask
   button("Cancel")?.click();
   await expect.poll(() => args("keep_voice_on")).toEqual([{ source: null }]);
   button("Voice")?.click();

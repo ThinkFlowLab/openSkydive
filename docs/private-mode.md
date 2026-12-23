@@ -8,9 +8,12 @@ off before it ends or follow it up later. While a task runs, the pill and the pa
 "Sharing: Mail". With Private mode on and no app picked, a task does not start. The bar says to pick an app, and
 Settings opens at Privacy and safety. A task from another agent through MCP is turned down with the same reason.
 
-**Retry**, **Run it for real** and Run again on a private task start a new task with the same request. That task does not
-appear in History either, also after you turn Private mode off. openSkydive remembers the last 8 tasks. When it no longer
-knows the task you try again, it leaves the new one out of History too.
+Turning on Private mode, or picking another app, ends a task that runs, because it could see more than you share now. The bar
+says so, and **Retry** runs it again with what you share. After you turn Private mode off, a task that runs goes on in its one app.
+
+**Retry**, **Run it for real** and Run again on a private task start a task with the same request; a follow-up goes on
+with its conversation. That task does not appear in History either, also after you turn Private mode off. The same holds
+for a request that waited because no app was picked.
 
 Before each step runs, openSkydive checks the step's Python code. The check passes a step only if every use of
 the desktop is `computer.app("Mail")`, with the name of the app you picked. It refuses:
@@ -47,14 +50,10 @@ and after a change in Settings. While a task or its result is on the bar, that w
   If you start openSkydive again before that, it uses its defaults: Private mode off, "Ask before every click" off and
   History on.
 
-After you repair the file by hand, start openSkydive again. It reads the repaired file at once, but the bar keeps the
-choices from before until the next change is saved. An agent that already started keeps them until openSkydive starts again
-or a setting it starts with is changed, such as Private mode or the model. If openSkydive started with the damaged file, that
-agent shares no app and refuses every step on the screen.
-
-The first change you save after the damage replaces the repaired file, which is then kept as `settings-unreadable.json`.
-There is one such copy: a later one takes its place. openSkydive never reads it. To use it again, repair it, put it back as
-`settings.json`, then start openSkydive again.
+After you repair the file by hand, open the bar. The bar, the windows and the agent then all use the repaired file. The same
+holds for any other edit of the file by hand. The first change you save after the damage keeps the file it replaces as
+`settings-unreadable.json`, also a repaired one. There is one such copy: a later one takes its place. openSkydive never reads
+it. To use it again, repair it, put it back as `settings.json` and open the bar.
 
 ## What Private mode does not guarantee
 

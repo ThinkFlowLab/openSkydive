@@ -4,13 +4,23 @@ use serde::{Deserialize, Serialize};
 
 pub const GAP_BELOW_MENU_BAR: f64 = 16.0;
 
-/// A rectangle in logical (scale-independent) pixels.
+/// A rectangle in logical (scale-independent) pixels of the screen it is on.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Area {
     pub x: f64,
     pub y: f64,
     pub w: f64,
     pub h: f64,
+    /// Logical pixels times this are the desktop's coordinates, the only ones in which screens with different scaling
+    /// lie side by side.
+    pub scale: f64,
+}
+
+impl Area {
+    /// A point of this area in the desktop's coordinates.
+    pub fn on_desktop(&self, x: f64, y: f64) -> (f64, f64) {
+        (x * self.scale, y * self.scale)
+    }
 }
 
 /// The top-left corner for a bar of the given size on the given work area.
@@ -50,13 +60,16 @@ pub fn mascot_shows(on: bool, can_draw: bool, away: MascotAway) -> bool {
 
 /// Where the mascot goes: where it was dragged, on the screen nearest to that, or the corner of its `home` screen.
 pub fn mascot_origin(spot: Option<Spot>, home: Area, areas: &[Area], size: f64) -> (f64, f64) {
+    let area = mascot_area(spot, home, areas);
     match spot {
-        Some(spot) => {
-            let area = nearest_area((spot.centre_x, spot.top), areas).unwrap_or(home);
-            spot_origin(spot, area, size, size)
-        }
-        None => corner_origin(home, size),
+        Some(spot) => spot_origin(spot, area, size, size),
+        None => corner_origin(area, size),
     }
+}
+
+/// The screen the mascot is on, as `mascot_origin` picks it.
+pub fn mascot_area(spot: Option<Spot>, home: Area, areas: &[Area]) -> Area {
+    spot.and_then(|spot| area_of(spot, areas)).unwrap_or(home)
 }
 
 pub const CORNER_GAP: f64 = 16.0;
@@ -83,9 +96,26 @@ pub fn popover_origin(icon: Area, work_area: Area, width: f64, height: f64) -> (
     (x, y)
 }
 
+/// The most room the bar has on the given work area: its page lays out within it.
+pub fn bar_room(work_area: Area) -> (f64, f64) {
+    (work_area.w, work_area.h - GAP_BELOW_MENU_BAR)
+}
+
+/// The room the bar's page was last told of.
+#[derive(Default)]
+pub struct ToldRoom(Option<(f64, f64)>);
+
+impl ToldRoom {
+    /// The room, if the page was not told of it last.
+    pub fn news(&mut self, room: (f64, f64)) -> Option<(f64, f64)> {
+        (self.0.replace(room) != Some(room)).then_some(room)
+    }
+}
+
 /// The size the bar may take on the given work area.
 pub fn clamp_size(work_area: Area, width: f64, height: f64) -> (f64, f64) {
-    (width.min(work_area.w), height.min(work_area.h - GAP_BELOW_MENU_BAR))
+    let (most_w, most_h) = bar_room(work_area);
+    (width.min(most_w), height.min(most_h))
 }
 
 /// Where the bar was last put and how big it was: `(x, y, w, h)` in logical pixels.
@@ -102,6 +132,19 @@ pub fn needs_move(last: Option<Placement>, next: Placement) -> bool {
         .any(|(a, b)| (a - b).abs() >= 0.5)
 }
 
+/// The bar's new placement on `area`, or none when it is there already. On a screen with another scale the same numbers
+/// are another place.
+pub fn moved_to(last: Option<(Placement, f64)>, next: Placement, area: Area) -> Option<(Placement, f64)> {
+    let here = last.filter(|(_, scale)| *scale == area.scale).map(|(placement, _)| placement);
+    needs_move(here, next).then_some((next, area.scale))
+}
+
+/// Where a window with another scale goes before it is sized for `area`: the area's corner. Windows gives a window the
+/// scale of the screen it is mostly on, and its size follows that scale.
+pub fn first_stop(area: Area, window_scale: f64) -> Option<(f64, f64)> {
+    (window_scale != area.scale).then_some((area.x, area.y))
+}
+
 /// Where a person dragged the bar or the mascot: its horizontal centre and its top edge, in logical pixels.
 /// The centre, so the pill and the panel, of different widths, stay on the same point.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -109,6 +152,17 @@ pub fn needs_move(last: Option<Placement>, next: Placement) -> bool {
 pub struct Spot {
     pub centre_x: f64,
     pub top: f64,
+    /// The scale of the screen it is on; none in a file from a version that did not save it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<f64>,
+}
+
+impl Spot {
+    /// The same point of the desktop in the pixels of `area`.
+    fn seen_from(self, area: Area) -> Self {
+        let ratio = self.scale.map_or(1.0, |scale| scale / area.scale);
+        Self { centre_x: self.centre_x * ratio, top: self.top * ratio, scale: Some(area.scale) }
+    }
 }
 
 /// How close to a screen's centre line, in logical pixels, a dragged bar snaps onto it.
@@ -120,19 +174,21 @@ fn clamp_spot(spot: Spot, area: Area, width: f64, height: f64) -> Spot {
     Spot {
         centre_x: spot.centre_x.min(area.x + area.w - half).max(area.x + half),
         top: spot.top.min(area.y + area.h - height).max(area.y),
+        ..spot
     }
 }
 
 /// The top-left corner for a bar of the given size at a saved spot.
 pub fn spot_origin(spot: Spot, area: Area, width: f64, height: f64) -> (f64, f64) {
-    let kept = clamp_spot(spot, area, width, height);
+    let kept = clamp_spot(spot.seen_from(area), area, width, height);
     (kept.centre_x - width / 2.0, kept.top)
 }
 
-pub fn spot_of((x, y, w, _): Placement) -> Spot {
+pub fn spot_of((x, y, w, _): Placement, scale: f64) -> Spot {
     Spot {
         centre_x: x + w / 2.0,
         top: y,
+        scale: Some(scale),
     }
 }
 
@@ -150,15 +206,52 @@ pub fn nearest_area(point: (f64, f64), areas: &[Area]) -> Option<Area> {
         .min_by(|a, b| distance(point, *a).total_cmp(&distance(point, *b)))
 }
 
+/// The area a spot is on, or the one closest to it, such as when its screen is gone.
+pub fn area_of(spot: Spot, areas: &[Area]) -> Option<Area> {
+    // A pixel into the bar: its top edge may also be the bottom edge of a screen above.
+    let (x, y) = (spot.centre_x, spot.top + 1.0);
+    let Some(scale) = spot.scale else {
+        return nearest_area((x, y), areas);
+    };
+    let point = (x * scale, y * scale);
+    let away = |area: &Area| {
+        let ((x, y), (w, h)) = (area.on_desktop(area.x, area.y), area.on_desktop(area.w, area.h));
+        distance(point, Area { x, y, w, h, scale: 1.0 })
+    };
+    areas.iter().copied().min_by(|a, b| away(a).total_cmp(&away(b)))
+}
+
+/// A drag of the bar or the mascot under way.
+#[derive(Debug, Clone, Copy)]
+pub struct Drag {
+    pub from: Spot,
+    /// The pointer as the drag began, in the desktop's coordinates, where the system tells.
+    pub pointer: Option<(f64, f64)>,
+}
+
+impl Drag {
+    /// How far the pointer has gone, in the pixels of the screen the drag began on. The page counts in the pixels of the
+    /// screen its window is on, which is another number on the way to a screen with another scale.
+    pub fn travelled(&self, by_page: (f64, f64), pointer: Option<(f64, f64)>, areas: &[Area]) -> (f64, f64) {
+        let mixed = areas.windows(2).any(|pair| pair[0].scale != pair[1].scale);
+        match (self.pointer, pointer, self.from.scale) {
+            (Some((x0, y0)), Some((x, y)), Some(scale)) if mixed => ((x - x0) / scale, (y - y0) / scale),
+            _ => by_page,
+        }
+    }
+}
+
 /// Where the bar goes when the pointer has moved `dx`, `dy` since the drag began at `from`.
 pub fn dragged(from: Spot, dx: f64, dy: f64, areas: &[Area], width: f64, height: f64) -> Spot {
     let moved = Spot {
         centre_x: from.centre_x + dx,
         top: from.top + dy,
+        ..from
     };
-    let Some(area) = nearest_area((moved.centre_x, moved.top), areas) else {
+    let Some(area) = area_of(moved, areas) else {
         return moved;
     };
+    let moved = moved.seen_from(area);
     let centre = area.x + area.w / 2.0;
     let snapped = if (moved.centre_x - centre).abs() < SNAP {
         Spot {
@@ -207,6 +300,7 @@ mod tests {
         y: 25.0,
         w: 1440.0,
         h: 875.0,
+        scale: 1.0,
     };
 
     #[test]
@@ -226,6 +320,7 @@ mod tests {
             y: 0.0,
             w: 1920.0,
             h: 1080.0,
+            scale: 1.0,
         };
         assert_eq!(bar_origin(right, 400.0), (2200.0, 16.0));
     }
@@ -240,18 +335,21 @@ mod tests {
         y: 0.0,
         w: 24.0,
         h: 24.0,
+        scale: 1.0,
     };
     const WINDOWS_ICON: Area = Area {
         x: 1700.0,
         y: 1050.0,
         w: 24.0,
         h: 30.0,
+        scale: 1.0,
     };
     const FULL_HD: Area = Area {
         x: 0.0,
         y: 0.0,
         w: 1920.0,
         h: 1040.0,
+        scale: 1.0,
     };
 
     #[test]
@@ -271,6 +369,7 @@ mod tests {
             y: 0.0,
             w: 24.0,
             h: 24.0,
+            scale: 1.0,
         };
         assert_eq!(popover_origin(corner, SCREEN, 400.0, 100.0).0, 1040.0);
     }
@@ -308,15 +407,15 @@ mod tests {
     fn the_mascot_starts_in_the_corner_and_stays_where_it_was_dragged() {
         let screens = [SCREEN, RIGHT_SCREEN];
         assert_eq!(mascot_origin(None, SCREEN, &screens, 120.0), corner_origin(SCREEN, 120.0));
-        let left = Spot { centre_x: 100.0, top: 300.0 };
+        let left = Spot { centre_x: 100.0, top: 300.0, scale: Some(1.0) };
         assert_eq!(mascot_origin(Some(left), SCREEN, &screens, 120.0), (40.0, 300.0));
-        let on_right = Spot { centre_x: RIGHT_SCREEN.x + 200.0, top: 300.0 };
+        let on_right = Spot { centre_x: RIGHT_SCREEN.x + 200.0, top: 300.0, scale: Some(1.0) };
         assert_eq!(mascot_origin(Some(on_right), SCREEN, &screens, 120.0), (RIGHT_SCREEN.x + 140.0, 300.0));
     }
 
     #[test]
     fn a_mascot_left_on_a_screen_that_is_gone_comes_back_into_view() {
-        let gone = Spot { centre_x: RIGHT_SCREEN.x + 900.0, top: 300.0 };
+        let gone = Spot { centre_x: RIGHT_SCREEN.x + 900.0, top: 300.0, scale: Some(1.0) };
         let (x, _) = mascot_origin(Some(gone), SCREEN, &[SCREEN], 120.0);
         assert_eq!(x, SCREEN.x + SCREEN.w - 120.0);
     }
@@ -334,6 +433,7 @@ mod tests {
             y: -49.0,
             w: 24.0,
             h: 24.0,
+            scale: 1.0,
         };
         assert_eq!(popover_origin(slid_up, SCREEN, 400.0, 100.0).1, SCREEN.y);
     }
@@ -345,6 +445,7 @@ mod tests {
             y: 0.0,
             w: 24.0,
             h: 24.0,
+            scale: 1.0,
         };
         assert_eq!(popover_origin(corner, SCREEN, 400.0, 100.0).0, 0.0);
     }
@@ -355,11 +456,28 @@ mod tests {
         assert_eq!(clamp_size(SCREEN, 400.0, 48.0), (400.0, 48.0));
     }
 
+    #[test]
+    fn a_page_is_told_of_a_room_only_when_it_is_another_one() {
+        let mut told = ToldRoom::default();
+        let (large, small) = ((2560.0, 1399.0), (1440.0, 834.0));
+        let news: Vec<_> = [large, large, small, small, large].map(|room| told.news(room)).into();
+        assert_eq!(news, [Some(large), None, Some(small), None, Some(large)]);
+    }
+
+    #[test]
+    fn the_room_a_page_is_told_is_the_size_its_window_is_cut_to() {
+        for area in [SCREEN, RIGHT_SCREEN] {
+            assert_eq!(bar_room(area), clamp_size(area, f64::MAX, f64::MAX));
+        }
+        assert_eq!(bar_room(SCREEN), (1440.0, 875.0 - GAP_BELOW_MENU_BAR));
+    }
+
     const RIGHT_SCREEN: Area = Area {
         x: 1440.0,
         y: 0.0,
         w: 1920.0,
         h: 1080.0,
+        scale: 1.0,
     };
 
     #[test]
@@ -367,6 +485,7 @@ mod tests {
         let spot = Spot {
             centre_x: 300.0,
             top: 200.0,
+            scale: Some(1.0),
         };
         assert_eq!(spot_origin(spot, SCREEN, 400.0, 48.0), (100.0, 200.0));
     }
@@ -376,6 +495,7 @@ mod tests {
         let spot = Spot {
             centre_x: 1400.0,
             top: 880.0,
+            scale: Some(1.0),
         };
         assert_eq!(spot_origin(spot, SCREEN, 400.0, 48.0), (1040.0, 852.0));
     }
@@ -383,10 +503,11 @@ mod tests {
     #[test]
     fn the_spot_of_a_placement_is_its_centre_and_top() {
         assert_eq!(
-            spot_of((100.0, 41.0, 640.0, 48.0)),
+            spot_of((100.0, 41.0, 640.0, 48.0), 1.0),
             Spot {
                 centre_x: 420.0,
-                top: 41.0
+                top: 41.0,
+                scale: Some(1.0),
             }
         );
     }
@@ -396,12 +517,14 @@ mod tests {
         let from = Spot {
             centre_x: 300.0,
             top: 100.0,
+            scale: Some(1.0),
         };
         assert_eq!(
             dragged(from, 50.0, 30.0, &[SCREEN], 400.0, 48.0),
             Spot {
                 centre_x: 350.0,
-                top: 130.0
+                top: 130.0,
+                scale: Some(1.0),
             }
         );
     }
@@ -411,6 +534,7 @@ mod tests {
         let from = Spot {
             centre_x: 300.0,
             top: 100.0,
+            scale: Some(1.0),
         };
         assert_eq!(dragged(from, 410.0, 0.0, &[SCREEN], 400.0, 48.0).centre_x, 720.0);
         assert_eq!(dragged(from, 400.0, 0.0, &[SCREEN], 400.0, 48.0).centre_x, 700.0);
@@ -422,12 +546,14 @@ mod tests {
         let from = Spot {
             centre_x: 300.0,
             top: 100.0,
+            scale: Some(1.0),
         };
         assert_eq!(
             dragged(from, -500.0, -200.0, &[SCREEN], 400.0, 48.0),
             Spot {
                 centre_x: 200.0,
-                top: 25.0
+                top: 25.0,
+                scale: Some(1.0),
             }
         );
     }
@@ -437,13 +563,15 @@ mod tests {
         let from = Spot {
             centre_x: 1300.0,
             top: 100.0,
+            scale: Some(1.0),
         };
         let to = dragged(from, 600.0, 0.0, &[SCREEN, RIGHT_SCREEN], 400.0, 48.0);
         assert_eq!(
             to,
             Spot {
                 centre_x: 1900.0,
-                top: 100.0
+                top: 100.0,
+                scale: Some(1.0),
             }
         );
     }
@@ -465,7 +593,156 @@ mod tests {
             y: 900.0,
             w: 1440.0,
             h: 900.0,
+            scale: 1.0,
         };
         assert_eq!(nearest_area((700.0, 1850.0), &[SCREEN, lower]), Some(lower));
+    }
+
+    /// A Windows screen as the core sees it, from its place and size in the desktop's pixels.
+    fn windows_screen((x, y, w, h): (f64, f64, f64, f64), scale: f64) -> Area {
+        Area { x: x / scale, y: y / scale, w: w / scale, h: h / scale, scale }
+    }
+
+    const MAIN: (f64, f64, f64, f64) = (0.0, 0.0, 2560.0, 1392.0);
+    /// The second screen right of, left of, above and below the main one.
+    const SECOND: [(f64, f64, f64, f64); 4] = [
+        (2560.0, 0.0, 1920.0, 1080.0),
+        (-1920.0, 200.0, 1920.0, 1080.0),
+        (300.0, -1080.0, 1920.0, 1080.0),
+        (0.0, 1440.0, 1920.0, 1080.0),
+    ];
+    const SCALES: [f64; 4] = [1.0, 1.25, 1.5, 2.0];
+    const BAR: (f64, f64) = (600.0, 92.0);
+
+    /// Every pair of screens: the main one, and the second with its place in the desktop's pixels.
+    fn pairs_of_screens() -> Vec<(Area, Area, (f64, f64, f64, f64))> {
+        let mut pairs = Vec::new();
+        for of_main in SCALES {
+            for of_second in SCALES {
+                pairs.extend(SECOND.map(|at| (windows_screen(MAIN, of_main), windows_screen(at, of_second), at)));
+            }
+        }
+        pairs
+    }
+
+    /// The desktop's pixels the bar covers for a spot, as the app places it: left, top, right, bottom.
+    fn bar_on_desktop(spot: Spot, areas: &[Area]) -> (f64, f64, f64, f64) {
+        let area = area_of(spot, areas).unwrap();
+        let (x, y) = spot_origin(spot, area, BAR.0, BAR.1);
+        let ((left, top), (right, bottom)) = (area.on_desktop(x, y), area.on_desktop(x + BAR.0, y + BAR.1));
+        (left, top, right, bottom)
+    }
+
+    fn inside((left, top, right, bottom): (f64, f64, f64, f64), (x, y, w, h): (f64, f64, f64, f64)) -> bool {
+        left >= x - 0.01 && top >= y - 0.01 && right <= x + w + 0.01 && bottom <= y + h + 0.01
+    }
+
+    fn after_a_restart(spot: Spot) -> Spot {
+        serde_json::from_str(&serde_json::to_string(&spot).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_bar_saved_on_the_second_screen_opens_there_again_at_any_scaling() {
+        for (main, second, at) in pairs_of_screens() {
+            for (dx, dy) in [(0.5, 0.0), (0.3, 0.5), (0.7, 0.9)] {
+                let spot = Spot { centre_x: second.x + second.w * dx, top: second.y + second.h * dy, scale: Some(second.scale) };
+                let bar = bar_on_desktop(after_a_restart(spot), &[main, second]);
+                assert!(inside(bar, at), "{main:?} {second:?} {bar:?}");
+            }
+            let middle = Spot { centre_x: second.x + second.w / 2.0, top: second.y + 300.0, scale: Some(second.scale) };
+            let (left, top, right, _) = bar_on_desktop(after_a_restart(middle), &[main, second]);
+            assert!(((left + right) / 2.0 - (at.0 + at.2 / 2.0)).abs() < 0.01 && (top - at.1 - 300.0 * second.scale).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn a_bar_at_the_top_edge_stays_below_the_screen_above() {
+        for scale in SCALES {
+            let (main, above) = (windows_screen(MAIN, scale), windows_screen(SECOND[2], 1.0));
+            for saved in [Some(scale), None] {
+                let spot = Spot { centre_x: main.w / 2.0, top: 0.0, scale: saved };
+                assert_eq!([area_of(spot, &[main, above]), area_of(spot, &[above, main])], [Some(main); 2]);
+            }
+        }
+    }
+
+    #[test]
+    fn a_bar_whose_screen_is_gone_opens_on_the_one_that_is_left() {
+        for (main, second, _) in pairs_of_screens() {
+            let spot = Spot { centre_x: second.x + second.w * 0.9, top: second.y + second.h * 0.9, scale: Some(second.scale) };
+            assert!(inside(bar_on_desktop(after_a_restart(spot), &[main]), MAIN), "{main:?} {second:?}");
+        }
+    }
+
+    #[test]
+    fn a_bar_stays_at_its_place_when_its_screen_gets_another_scale() {
+        let spot = Spot { centre_x: 640.0, top: 400.0, scale: Some(2.0) };
+        let (left, top, right, _) = bar_on_desktop(spot, &[windows_screen(MAIN, 1.0)]);
+        assert_eq!(((left + right) / 2.0, top), (1280.0, 800.0));
+    }
+
+    #[test]
+    fn a_spot_saved_without_a_scale_opens_wholly_on_one_of_the_screens() {
+        for (main, second, at) in pairs_of_screens() {
+            for from in [main, second] {
+                let spot = Spot { centre_x: from.x + from.w * 0.8, top: from.y + from.h * 0.6, scale: None };
+                let bar = bar_on_desktop(spot, &[main, second]);
+                assert!(inside(bar, MAIN) || inside(bar, at), "{main:?} {second:?} {bar:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_same_numbers_on_a_screen_with_another_scale_are_a_move() {
+        let (one, other) = (windows_screen(MAIN, 1.0), windows_screen(SECOND[0], 1.5));
+        let at = (100.0, 50.0, BAR.0, BAR.1);
+        assert_eq!(moved_to(None, at, one), Some((at, 1.0)));
+        assert_eq!(moved_to(Some((at, 1.0)), at, one), None);
+        assert_eq!(moved_to(Some((at, 1.0)), at, other), Some((at, 1.5)));
+    }
+
+    #[test]
+    fn a_window_goes_to_a_screen_with_another_scale_before_it_is_sized() {
+        let screen = windows_screen(SECOND[1], 1.5);
+        assert_eq!(first_stop(screen, 1.5), None);
+        let (x, y) = first_stop(screen, 1.0).unwrap();
+        assert_eq!(screen.on_desktop(x, y), (-1920.0, 200.0));
+    }
+
+    #[test]
+    fn a_dragged_bar_is_under_the_pointer_on_a_screen_with_another_scale() {
+        for (main, second, at) in pairs_of_screens() {
+            let areas = [main, second];
+            let start = Spot { centre_x: main.w / 2.0, top: 300.0, scale: Some(main.scale) };
+            let began = main.on_desktop(start.centre_x, start.top);
+            let drag = Drag { from: start, pointer: Some(began) };
+            let pointer = (at.0 + at.2 * 0.4, at.1 + at.3 * 0.5);
+            // The page's numbers where both screens have one scale, and wrong ones where they do not count.
+            let page = if main.scale == second.scale {
+                ((pointer.0 - began.0) / main.scale, (pointer.1 - began.1) / main.scale)
+            } else {
+                (f64::MAX, f64::MAX)
+            };
+            let (dx, dy) = drag.travelled(page, Some(pointer), &areas);
+            let spot = dragged(start, dx, dy, &areas, BAR.0, BAR.1);
+            assert_eq!(spot.scale, Some(second.scale));
+            let (left, top, right, bottom) = bar_on_desktop(spot, &areas);
+            assert!(inside((left, top, right, bottom), at));
+            // Unless it stops at the edge or snaps to the middle, it is where the pointer is.
+            let (wanted, half) = (pointer.0, BAR.0 * second.scale / 2.0);
+            let free = wanted - half >= at.0 && (at.0 + at.2 / 2.0 - wanted).abs() >= SNAP * second.scale;
+            assert!(!free || ((left + right) / 2.0 - wanted).abs() < 0.01, "{main:?} {second:?} {left} {right}");
+            assert!((top - pointer.1).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn a_drag_goes_by_the_page_where_the_system_does_not_tell_the_pointer() {
+        let (main, second) = (windows_screen(MAIN, 1.5), windows_screen(SECOND[0], 1.0));
+        let from = Spot { centre_x: 500.0, top: 100.0, scale: Some(1.5) };
+        let drag = |pointer| Drag { from, pointer };
+        assert_eq!(drag(None).travelled((5.0, 6.0), Some((9.0, 9.0)), &[main, second]), (5.0, 6.0));
+        assert_eq!(drag(Some((1.0, 1.0))).travelled((5.0, 6.0), None, &[main, second]), (5.0, 6.0));
+        assert_eq!(drag(Some((1.0, 1.0))).travelled((5.0, 6.0), Some((9.0, 9.0)), &[main]), (5.0, 6.0));
     }
 }

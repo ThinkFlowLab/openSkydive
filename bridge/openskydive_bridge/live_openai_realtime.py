@@ -25,9 +25,10 @@ import socket
 from collections import deque
 from dataclasses import dataclass, field
 
-from .live_port import LiveEvent, SetupRefused
+from .live_port import HeldCalls, LiveEvent, SetupRefused
 from .live_voice import UNREPORTED_REPLY_USD
 from .live_qwen import NOT_SENT_LOW_BYTES, PROGRESS_NOTE, QUESTION_NOTE, WAITS_FOR_WORDS, WRITE_LIMIT, TaskRules
+from .voice_refusal import closed_because, failed_reply, provider_error, why
 
 MODEL = "gpt-realtime-2.1"
 TRANSCRIBE_MODEL = "gpt-4o-mini-transcribe"  # the fastest of three measured, and the transcript LiveVoice judges
@@ -123,7 +124,7 @@ class Upsampler:
 
 
 @dataclass
-class Reply:
+class Reply(HeldCalls):
     """One sentence sent to the model, until its reply ends and the call that waits on its words is settled."""
 
     interrupted: bool = False
@@ -132,10 +133,10 @@ class Reply:
     continue_after: bool = False
     transcript: str | None = None
     audio_started: bool = False
-    held: LiveEvent | None = None
     done: dict | None = None  # the reply's ``response.done``, kept while its call waits for the words
     gave_up: bool = False
     no_speech: bool = False  # its final transcript came, empty: the server found no speech in it
+    made: bool = False  # something of its reply came, which may cost something
     ending: bool = False  # ``_end`` is under way: it may wait on LiveVoice, and must not run twice
     usd: float = 0.0  # the transcription's cost, billed with the reply
     call_ids: set[str] = field(default_factory=set)
@@ -244,9 +245,9 @@ class OpenAIRealtime(TaskRules):
         except asyncio.CancelledError:
             raise
         except Exception as error:  # noqa: BLE001
-            reason = type(error).__name__
+            reason = closed_because(error)
         if self.emit:
-            await self.emit(LiveEvent("closed", reason=reason))
+            await self.emit(LiveEvent("closed", reason=reason, text=why(self.name, reason)))
 
     async def _emit(self, event):
         if self.emit is not None:
@@ -261,7 +262,7 @@ class OpenAIRealtime(TaskRules):
         if kind == "error":
             if self._harmless(event):
                 return
-            raise ConnectionError("provider error")
+            raise provider_error(self.name, event.get("error"))
         if kind == "conversation.item.input_audio_transcription.delta":
             await self._emit(LiveEvent("progress", text="hearing"))
             return
@@ -294,7 +295,7 @@ class OpenAIRealtime(TaskRules):
                 else:
                     await self._end(turn)
         else:
-            target = next((p for p in self.pending if p.response and p.response == event.get("response_id")), None)
+            target = self._making(event)
             if target is None or target.interrupted:
                 if kind == "response.function_call_arguments.done" and target is not None:
                     await self._call(target, event)  # a pause or stop still holds (``_call``)
@@ -309,6 +310,13 @@ class OpenAIRealtime(TaskRules):
                 await self._emit(LiveEvent("said", text=event.get("delta") or ""))
             elif kind == "response.function_call_arguments.done":
                 await self._call(target, event)
+
+    def _making(self, event):
+        """The sentence that a piece of a reply answers, or None."""
+        target = next((p for p in self.pending if p.response and p.response == event.get("response_id")), None)
+        if target is not None:
+            target.made = True
+        return target
 
     async def _words(self, event):
         item = event.get("item_id")
@@ -364,7 +372,7 @@ class OpenAIRealtime(TaskRules):
         # A call for a sentence the user has spoken over goes on too: LiveVoice decides what of it still counts (a
         # request said just before the next sentence is not lost; a resume is), as for Qwen and Gemini.
         if turn.held is not None:
-            await self.tool_result(call_id, name, "ignored: one call per sentence")
+            turn.later.append(call)
         elif name in WAITS_FOR_WORDS and turn.transcript is None and not turn.continuation:
             turn.held = call  # the call can beat the transcript: it waits for the words that decide it
         elif turn is self.pending[0]:
@@ -373,10 +381,8 @@ class OpenAIRealtime(TaskRules):
             turn.held = call  # a later sentence's call waits until the ones before it are answered
 
     async def _release(self, turn):
-        call, turn.held = turn.held, None
-        if call is None:
-            return
-        await self._emit(call)  # spoken over or not: LiveVoice decides (``live_voice._call``)
+        for call in turn.take():
+            await self._emit(call)  # spoken over or not: LiveVoice decides (``live_voice._call``)
 
     def _awaits_words(self, turn):
         """Whether a sentence whose reply ended waits a little longer: its call needs the words that decide it."""
@@ -401,8 +407,9 @@ class OpenAIRealtime(TaskRules):
             waiting.cancel()
         await self._release(turn)
         self.pending.popleft()
+        refused = failed_reply(self.name, turn.done)
         await self._bill(turn)
-        await self._emit(LiveEvent("turn_done"))
+        await self._emit(LiveEvent("turn_done", reason=refused, text=why(self.name, refused)))
         if self.pending:
             following = self.pending[0]
             if following.transcript is not None:
@@ -411,7 +418,7 @@ class OpenAIRealtime(TaskRules):
                 self._waiting[id(following)] = asyncio.create_task(self._give_up_on_words(following))
             elif following.done is not None and following.held is None:
                 await self._end(following)
-        if self.emit and turn.continue_after and not turn.interrupted and not self.speaking and not self.pending:
+        if self.emit and turn.continue_after and self.waits_for_more:
             await self._continue()
 
     async def _bill(self, turn):
@@ -419,6 +426,8 @@ class OpenAIRealtime(TaskRules):
         if usage:
             await self._emit(LiveEvent("usage", usd=cost_usd(usage) + turn.usd, tokens={
                 k: usage.get(k) for k in ("input_tokens", "output_tokens")}))
+        elif failed_reply(self.name, turn.done) and not (turn.made or turn.done.get("output")):
+            await self._emit(LiveEvent("usage", usd=turn.usd))
         elif turn.usd:  # the transcript's cost alone would pass for the reply's in LiveVoice, which counts one with none
             await self._emit(LiveEvent("usage", usd=turn.usd + UNREPORTED_REPLY_USD))
 

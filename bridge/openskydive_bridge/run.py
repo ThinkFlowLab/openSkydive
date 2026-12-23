@@ -7,12 +7,17 @@ from .gate import is_input
 from .hands import READY_TIMEOUT as HANDS_TIMEOUT, HandsHold
 from .keys import READY_TIMEOUT, KeyHold
 from .mapping import MAY_HAVE_CHANGED, EventMapper
-from .pointer import Pointer
+from .pointer import Box, Pointer, point_in
 from .protocol import Event
+from .request_language import LATIN, language_of
 
 NOTHING_CHANGED = "nothing changed"
 # The agent's events that say a tool call is over, whichever way it went.
 CALL_ENDED = ("tool_result", "tool_error", "tool_cancelled")
+
+# After the title of a guide step whose spot is on a display that shows no circle.
+_OTHER_SCREEN = {LATIN: " (on your other screen)", "Chinese": "（在另一块屏幕上）", "Japanese": "（別の画面）",
+                 "Korean": " (다른 화면)"}
 
 
 class Run:
@@ -25,6 +30,7 @@ class Run:
         keys_timeout: float = READY_TIMEOUT,
         screen: tuple[float, float] | None = None,
         hands_timeout: float = HANDS_TIMEOUT,
+        desktop: Callable[[], Box | None] = lambda: None,
     ):
         self.task = task
         self._emit = emit
@@ -33,7 +39,8 @@ class Run:
         self.hands = HandsHold(task, lambda event: self._emit(event), lambda: not self.ended, hands_timeout)
         self._mapper = EventMapper(task)
         self._acted = False
-        self._pointer = Pointer(screen)
+        self.counts_as_input: Callable[[str], bool] = is_input  # the Authorizer's, which knows what earlier steps left
+        self._pointer = Pointer(screen, desktop)
         self._last_code = ""
         self.last_step: tuple[int, str] | None = None  # the newest step shown: its number and title (cloud voice's progress)
         self._last_spot: tuple[float, float] | None = None
@@ -56,15 +63,22 @@ class Run:
         if self.ended:
             return
         spot = self._pointer.place(code)
-        if spot is not None and spot == self._last_spot:
+        elsewhere = self._pointer.on_another_screen(code)
+        named = point_in(code) if elsewhere else spot
+        if named is not None and named == self._last_spot:
             return
-        self._last_spot = spot
-        self._emit(self._mapper.guide_step(title, at=spot))
+        self._last_spot = named
+        note = _OTHER_SCREEN.get(language_of(self.asked_for), _OTHER_SCREEN[LATIN]) if elsewhere else ""
+        self._emit(self._mapper.guide_step(title, at=spot, note=note))
 
     def pointed(self, title: str, code: str) -> None:
         """A call that runs but names a spot, such as a preview: in Guide mode, circle it as a step."""
-        if self._pointer.place(code) is not None:
+        if self._pointer.place(code) is not None or self._pointer.on_another_screen(code):
             self.guided(title, code)
+
+    def sends_input(self, data: Mapping[str, Any]) -> bool:
+        """Whether this ``tool_call`` may send input."""
+        return self.counts_as_input(_code(data))
 
     def heard(self, kind: str, data: Mapping[str, Any]) -> None:
         """Pass on one of the agent's own events; a failure among them ends the run."""
@@ -75,7 +89,7 @@ class Run:
             return
         if kind == "tool_call":
             self._last_code = _code(data)
-            self._acted = self._acted or sends_input(data)
+            self._acted = self._acted or self.sends_input(data)
         if kind == "tool_result":
             self._pointer.saw(self._last_code, data.get("result"))
         if kind in CALL_ENDED:
@@ -101,10 +115,6 @@ class Run:
     def stopped(self) -> None:
         self._end("stopped")
 
-    def withdrawn(self) -> None:
-        """Voice began this task on a sentence's first words and takes it back: the whole sentence asked for none."""
-        self._end("stopped", withdrawn=True)
-
     def step_over(self) -> None:
         """Nothing of the step is left to run: the app may take back Esc and the bar."""
         self.keys.release()
@@ -122,5 +132,3 @@ def _code(data: Mapping[str, Any]) -> str:
     return code if isinstance(code, str) else ""
 
 
-def sends_input(data: Mapping[str, Any]) -> bool:
-    return is_input(_code(data))

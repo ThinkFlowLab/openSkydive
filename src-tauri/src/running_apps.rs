@@ -34,6 +34,8 @@ pub fn list(bridge_dir: &Path) -> Result<Vec<String>, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
+
     use super::*;
 
     #[test]
@@ -48,10 +50,30 @@ mod tests {
         assert_eq!(parse("[1, 2]"), None);
     }
 
+    /// Whether the driver in `bridge/.venv` says where its helper is and nothing is there: scripts/test-env.sh builds
+    /// none. Any other answer, such as no driver at all, is no reason to skip.
+    fn helper_is_missing(bridge: &Path) -> bool {
+        const PROBE: &str = "from pathlib import Path; from computer_use.paths import native_driver; \
+                             print('helper', Path(native_driver()['command']).exists())";
+        let python = python(bridge, cfg!(windows));
+        let mut args = python.flags.to_vec();
+        args.extend(["-c", PROBE]);
+        run_with_timeout(&python.program.to_string_lossy(), &args, TIMEOUT)
+            .is_some_and(|output| output.lines().any(|line| line == "helper False"))
+    }
+
     #[test]
     fn the_bridge_lists_the_running_apps_through_its_own_python() {
         let bridge = Path::new(env!("CARGO_MANIFEST_DIR")).join("../bridge");
         if !bridge.join(".venv").is_dir() {
+            return;
+        }
+        if helper_is_missing(&bridge) {
+            // Written past the test harness, which hides what a passing test prints.
+            let _ = writeln!(
+                std::io::stderr(),
+                "skipped: running apps are not listed, the computer-use helper is not built in bridge/.venv's driver"
+            );
             return;
         }
         let names = list(&bridge).unwrap();

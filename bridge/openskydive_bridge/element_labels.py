@@ -6,7 +6,7 @@ titled "Envía el formulario" and ran unasked. The button it clicked said so in 
 So the Authorizer keeps, from every tree a run's calls and run_plan's own reads brought back, each
 element's words, and hands the gate those of the elements a step's code names (``.element(5)``).
 
-The tree is read as the driver writes it (computer-use 8f79c0b): a line may start with "+" or "~" (what
+The tree is read as the driver writes it (tree_lines.py finds the elements on a line): a line may start with "+" or "~" (what
 changed since the last read: "~\t\t105 [x] 切换按钮 (collapsed) Banana, ...", desktop 12-16), with a
 heading ("Region: 8 HTML 内容 ...", or "Elements [button]: 5 Enviar | 6 Limpiar", whose role goes with each
 element on it), and several elements on one line after " | ". Three or more like siblings the driver groups
@@ -27,11 +27,15 @@ most MAX_ELEMENTS ordinary numbers, each label cut to MAX_LABEL characters: it r
 must stay free to pause or stop. Nothing here makes a step run that would otherwise be asked about.
 """
 
+import ast
 import re
 from collections import OrderedDict
+from collections.abc import Iterator
+from itertools import chain
 from typing import Any
 
 from .gate import risky_element
+from .tree_lines import HEADING, LEAD, Columns, columns_of, elements_on, shared_roles
 
 _ELEMENT = re.compile(r"\.element\(\s*(\d+)\s*\)")
 MAX_TEXT = 2_000_000  # a result larger than this is not read for labels
@@ -41,10 +45,9 @@ PER_ELEMENT = 4
 MAX_RISKY = 2 * MAX_ELEMENTS
 MAX_VERDICTS = 20_000
 RISKY_PER_ELEMENT = 2
-_MARK = re.compile(r"^[+~]?( ?)(\t*)[ \t]*")
-_HEADING = re.compile(r"^[A-Za-z][A-Za-z ]*(?: \[([^\]\n]*)\])?: (?=\d+ )")
+_MARK = re.compile(LEAD)
+_HEADING = re.compile(rf"^{HEADING}(?=\d+ )")
 _HEADING_ALONE = re.compile(r"^[A-Za-z][A-Za-z ]*(?: \[([^\]\n]*)\])?:\s*$")
-_SEGMENT = re.compile(r"^(\d+) (\S.*)$")
 # The driver's headings of a read's parts, at a line's start (computer-use 8f79c0b, presentation/headers.py): a menu
 # or popup that belongs to a window ("Menu for window=0: ..."), and the other parts that end one.
 _HOSTED_MENU = re.compile(r"^(?:Menu|Popup) for window=\d+:")
@@ -104,9 +107,11 @@ def _risky(words: str) -> bool:
 def _tree_labels(tree: str) -> dict[int, _Labels]:
     found: dict[int, _Labels] = {}
     headings: list[tuple[int, str]] = []  # (indent, role) of the headings on lines of their own around here
+    shared: dict[int, str] = {}
+    records: list[tuple[int, Columns]] = []  # (indent, columns) of the last heading of records
     for line in tree.splitlines():
         mark = _MARK.match(line)
-        indent, line = len(mark.group(2)), line[mark.end():]
+        indent, line = len(mark["tabs"]), line[mark.end():]
         if not line:
             continue
         while headings and headings[-1][0] >= indent:
@@ -115,26 +120,35 @@ def _tree_labels(tree: str) -> dict[int, _Labels]:
         if alone:
             headings.append((indent, (alone.group(1) or "").strip()))
             continue
-        role, raw_too = "", False
-        heading = _HEADING.match(line)
-        if heading:
-            role, line = heading.group(1) or "", line[heading.end():]
-        else:
-            role = next((r for _, r in reversed(headings) if r), "")
-            raw_too = bool(role)
-        for part in line.split(" | "):
-            match = _SEGMENT.match(part)
-            if match is None:
-                continue
-            words = match.group(2)[:MAX_LABEL]
-            labels = found.get(int(match.group(1)))
-            if labels is None:
-                labels = found[int(match.group(1))] = _Labels()
-            if role:
-                labels.add(f"{role} {words}"[:MAX_LABEL])
-            if raw_too or not role:
-                labels.add(words)
+        records = [above for above in records if above[0] < indent]
+        columns = columns_of(line)
+        if columns is not None:
+            records = [(indent, columns)]
+            continue
+        shared.update(shared_roles(line))
+        above = next((r for _, r in reversed(headings) if r), "")
+        for number, words in chain(_labels_on(line, above, shared), _cells_on(line, indent, records)):
+            found.setdefault(number, _Labels()).add(words[:MAX_LABEL])
     return found
+
+
+def _labels_on(line: str, above: str, shared: dict[int, str]) -> Iterator[tuple[int, str]]:
+    """Each element on a line with its words, with the role a heading gives it and without."""
+    heading = _HEADING.match(line)
+    given = heading is not None and bool(heading["role"]) and line.startswith("Elements ")
+    for element in elements_on(line):
+        role = heading["role"] if heading else above or shared.get(element.number)
+        if role:
+            yield element.number, f"{role} {element.words}"
+        if not given:  # a heading may name a place instead of a role: "Region [top]"
+            yield element.number, element.words
+
+
+def _cells_on(line: str, indent: int, records: list[tuple[int, Columns]]) -> Iterator[tuple[int, str]]:
+    """Each cell on a line with the role that the heading of its column gives it."""
+    for above, columns in records:
+        for element, role in columns.cells(line, indent - above):
+            yield element.number, f"{role} {element.words}"
 
 
 def tree_labels(tree: str) -> dict[int, list[str]]:
@@ -187,15 +201,79 @@ class ElementLabels:
         return self._risky.get(number, []) + self._words.get(number, [])
 
     def of(self, code: str) -> str:
-        """Every label the elements this code names had in the trees seen so far, one line each."""
-        numbers = [int(n) for n in dict.fromkeys(_ELEMENT.findall(code))]
-        lines = [w for n in numbers for w in self._risky.get(n, []) + self._words.get(n, [])]
-        return "\n".join(lines)
+        """Every label the elements this code names had in the trees seen so far, one line each: what the code surely acts
+        on, for a rule that stops a step without asking."""
+        return self._lines(_written_numbers(code))
 
+    def to_ask_about(self, code: str) -> str:
+        """The same, with the elements the code may act on (``_guessed_numbers``): one question too many is safe."""
+        return self._lines([*_written_numbers(code), *_guessed_numbers(code)])
+
+    def _lines(self, numbers: list[int]) -> str:
+        return "\n".join(w for n in dict.fromkeys(numbers) for w in self.words(n))
 
     def in_menu(self, code: str) -> bool:
         """Whether this code names an element last seen as an item of a menu or popup that belongs to a window."""
-        return any(int(n) in self._menu for n in _ELEMENT.findall(code))
+        return any(n in self._menu for n in _written_numbers(code))
+
+
+def _written_numbers(code: str) -> list[int]:
+    """The element numbers written in the code's calls of ``element``, whatever options go with them."""
+    as_text = [int(n) for n in _ELEMENT.findall(code)]  # also in code that does not parse
+    return [*as_text, *(n for target in _targets(_nodes(code)) if target is not None for n in _numbers_in(target))]
+
+
+def _guessed_numbers(code: str) -> list[int]:
+    """What an ``element`` given something else than a number may stand for: the one number that the variable is set to in
+    this code, or else every number in it."""
+    nodes = _nodes(code)
+    unknown = [target for target in _targets(nodes) if not isinstance(target, ast.Constant)]
+    values = [_only_value(target.id, code, nodes) if isinstance(target, ast.Name) else None for target in unknown]
+    if None in values:
+        return [n for node in nodes for n in _numbers_in(node)]
+    return [value for value in values if value is not None]
+
+
+def _nodes(code: str) -> list[ast.AST]:
+    """The code's syntax tree; empty when it does not parse."""
+    try:
+        return list(ast.walk(ast.parse(code)))
+    except (SyntaxError, ValueError):
+        return []
+
+
+def _only_value(name: str, code: str, nodes: list[ast.AST]) -> int | None:
+    """The number a variable is set to at the start of a line, when all that follows of it in the code is reading it."""
+    match [node for node in nodes if isinstance(node, ast.Assign) and name in map(_name, node.targets)]:
+        case [ast.Assign(targets=[_], value=ast.Constant(value=int(number)), col_offset=0, lineno=line)]:
+            reads = [node.lineno for node in nodes if _name(node) == name and isinstance(node.ctx, ast.Load)]
+            mentions = len(re.findall(rf"\b{re.escape(name)}\b", code))  # however else it may be bound, it is named there
+            return number if mentions == len(reads) + 1 and line <= min(reads) else None
+    return None
+
+
+def _name(node: ast.AST) -> str | None:
+    return node.id if isinstance(node, ast.Name) else None
+
+
+def _targets(nodes: list[ast.AST]) -> list[ast.expr | None]:
+    """What each ``element`` in the code is given as its element; None where it is not called there, or with nothing."""
+    calls = {id(node.func): _target(node) for node in nodes if isinstance(node, ast.Call)}
+    return [calls.get(id(node)) for node in nodes if isinstance(node, ast.Attribute) and node.attr == "element"]
+
+
+def _target(call: ast.Call) -> ast.expr | None:
+    """What a call of ``element`` is given as its element: the first argument, or ``target=``."""
+    given = [*call.args, *(option.value for option in call.keywords if option.arg == "target")]
+    return given[0] if given else None
+
+
+def _numbers_in(node: ast.AST) -> Iterator[int]:
+    match node:
+        case ast.Constant(value=int(number)):
+            yield number
+        case ast.Call(func=ast.Name(id="range"), args=[ast.Constant(value=int(first)), ast.Constant(value=int(end)), *_]):
+            yield from range(first, min(end, first + MAX_ELEMENTS))
 
 
 def _menu_items(tree: str) -> dict[int, bool]:

@@ -138,13 +138,17 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* Words being said that are too wide: their end shows, and their start fades out at the left. */
+/* Words being said that are too wide: their end shows, and their start fades out on the other side. */
 .title[data-newest] {
   display: flex;
   justify-content: flex-end;
   text-overflow: clip;
   -webkit-mask-image: linear-gradient(90deg, transparent, #000 28px);
   mask-image: linear-gradient(90deg, transparent, #000 28px);
+}
+.title[data-newest][dir="rtl"] {
+  -webkit-mask-image: linear-gradient(270deg, transparent, #000 28px);
+  mask-image: linear-gradient(270deg, transparent, #000 28px);
 }
 .actions { display: inline-flex; gap: 8px; flex: none; }
 .actions:empty { display: none; }
@@ -209,8 +213,8 @@ body {
 .panel {
   display: flex;
   flex-direction: column;
-  /* The part that scrolls and the rows around it, within the window: the core leaves 16 px under the menu bar. */
-  max-height: min(calc(var(--body-max, 560px) + 260px), calc(var(--bar-height, 100vh) - 16px));
+  /* The part that scrolls and the rows around it, within the window. */
+  max-height: min(calc(var(--body-max, 560px) + 260px), var(--bar-height, calc(100vh - 16px)));
   scrollbar-color: rgba(255, 255, 255, 0.4) transparent;
   box-sizing: border-box;
   width: min(680px, var(--bar-max, 680px));
@@ -231,7 +235,7 @@ body {
 .field:disabled { opacity: 0.55; }
 
 .panel-body {
-  /* Set from the screen's height at start-up, so a long answer gets most of the screen. */
+  /* Set from the room the bar has on its screen, so a long answer gets most of it. */
   max-height: var(--body-max, 560px);
   overflow-y: auto;
   margin-top: 8px;
@@ -303,6 +307,12 @@ body {
 .steps-more { display: block; margin: 2px 0 0 24px; }
 .steps li[data-dry="true"]::after { content: " · dry run"; color: var(--blue); font-size: 11px; }
 
+.star-prompt:not(:empty) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; color: var(--meta); font-size: 13px; }
+.star-prompt .actions { flex: 0 1 auto; flex-wrap: wrap; }
+.star-prompt .btn { font-size: 13px; color: var(--meta); border-color: transparent; background: transparent; }
+.star-prompt .btn:first-child { color: var(--text); }
+.star-prompt .btn:first-child::before { content: "☆ "; color: var(--amber); }
+.star-prompt .btn:hover { background: rgba(255, 255, 255, 0.14); }
 .ask, .result { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
 .question, .answer, .detail { flex: 1 1 100%; margin: 0; font-size: 15px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .question { color: var(--amber); }
@@ -363,7 +373,8 @@ body {
   box-sizing: border-box;
   width: 100%;
   min-height: 40px;
-  max-height: 208px;
+  /* On a low screen a long text gives up lines to the task under it. */
+  max-height: min(208px, calc(var(--bar-height, 100vh) - 300px));
   padding: 8px 10px;
   resize: none;
   font: inherit;
@@ -534,6 +545,9 @@ body {
 .mode-key .alert { flex-basis: 100%; margin: 0; }
 .mode-key .alert:empty, .pane section > p:empty { display: none; }
 .mode-other { padding: 10px 0 0; }
+.model-form { margin: 16px 0; }
+.model-form summary { cursor: pointer; }
+.model-form h3 { display: inline; }
 .alert { color: #b42318; font-weight: 500; scroll-margin: 16px; }
 .ok { color: #1a7f37; }
 .warn { color: #9a6700; }
@@ -578,8 +592,9 @@ body {
 .welcome .how li { margin: 8px 0; }
 
 /* ---- the welcome window --------------------------------------------------- */
-[data-view="welcome"] body { overflow: hidden auto; background: #f5f6f8; color: #1c1e24; user-select: text; -webkit-user-select: text; }
-[data-view="welcome"] { color: #1c1e24; }
+[data-view="welcome"] body { background: #f5f6f8; color: #1c1e24; user-select: text; -webkit-user-select: text; }
+/* The root scrolls, as in the settings window: the window has a fixed height and some pages are taller. */
+[data-view="welcome"] { color: #1c1e24; overflow-y: auto; }
 .welcome { padding: 32px 36px; display: flex; flex-direction: column; gap: 4px; min-height: 100vh; box-sizing: border-box; }
 .welcome h1 { font-size: 22px; letter-spacing: -0.3px; margin: 10px 0 6px; }
 .welcome p { font-size: 13px; line-height: 1.5; margin: 6px 0; color: #3d4250; }

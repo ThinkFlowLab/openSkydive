@@ -42,8 +42,6 @@ export interface Settings {
   voiceOn: boolean | null;
   /** The picture boxes ticked for each provider. The core forgets them in Private mode. */
   voicePictures: OverlayState["voicePictures"];
-  /** Start a spoken task on the first words of a sentence. Off by default: it can act on half-heard words. */
-  earlyStart: boolean;
   /** Sent with each request and with cloud voice turned on; local speech recognition listens for it. */
   language: Language;
   /** Windows only. Send input directly to supported app controls. */
@@ -106,7 +104,16 @@ export interface UpdateStatus {
   available: { version: string; url: string } | null;
   /** How the last check ended. A failed one says why, as a person can read it. */
   lastCheck: "notYet" | "done" | { failed: string };
+  /** Whether this copy of the app can install that release itself. */
+  canInstall: boolean;
+  install: Install;
 }
+
+/** Where installing the newer release stands. `why` says what to do first, or what went wrong. */
+export type Install =
+  | { state: "idle" | "installing" }
+  | { state: "downloading"; percent: number | null }
+  | { state: "ready" | "failed"; why: string };
 
 /** Mirrors `AppNotes` in src-tauri/src/notes.rs. */
 export interface AppNotes {
@@ -133,13 +140,22 @@ export interface SettingsApi extends NotesApi {
   clearHistory(): Promise<void>;
   keyStatus(provider: string): Promise<KeyStatus>;
   brainStatus(): Promise<Record<BrainId, BrainStatus>>;
+  /** The voice in use: the one the person picked, or the one their keys decide. */
+  voiceInUse(): Promise<VoiceSource>;
   /** Keeps the key in the system keychain. It is never written to a file. */
   storeKey(variable: string, key: string): Promise<void>;
   updateStatus(): Promise<UpdateStatus>;
   /** Asks GitHub now, also with the daily check off. Resolves once it has answered or failed to. */
   checkForUpdate(): Promise<UpdateStatus>;
+  /** Downloads and installs `version`, the release shown, or installs what an earlier click downloaded. `onInstall` tells
+   * the rest. Rejects with a message a person can read when it cannot begin. */
+  installUpdate(version: string): Promise<void>;
+  cancelInstall(): Promise<void>;
+  /** Calls `heard` each time an install moves on, while the window is open. */
+  onInstall(heard: (install: Install) => void): void;
   /** Opens the newer release's download in the browser. */
   openUpdate(): Promise<void>;
+  openRepository(): Promise<void>;
   /** The apps that are running now. Rejects with a message a person can read. */
   runningApps(): Promise<string[]>;
   /** Takes several seconds: the check starts the agent's runtime. */

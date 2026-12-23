@@ -1,3 +1,4 @@
+import { starPrompt } from "./starPrompt";
 import { Aim } from "./aim";
 import { el, setAttr, setShown, setText } from "./dom";
 import { HistoryDrawer, type ReadHistory } from "./historyDrawer";
@@ -13,12 +14,14 @@ import {
   partsToSee,
   type AskPart,
   guideComplete,
+  guideFinished,
   HANDS_BUSY,
   isRunning,
   PICTURE_MAX_SIDE,
   takesDictation,
   takesRequest,
   takesSteering,
+  taskMode,
   type LiveVoice,
   type OverlayState,
   type Phase,
@@ -144,6 +147,8 @@ const DISMISS: ButtonSpec = { label: "Dismiss", intent: { type: "dismiss" }, ico
 const RETRY: ButtonSpec = { label: "Retry", intent: { type: "retry" }, key: "rerun" };
 const RUN_FOR_REAL: ButtonSpec = { label: "Run it for real", intent: { type: "runForReal" }, primary: true };
 const FOLLOW_UP: ButtonSpec = { label: "Follow up", intent: { type: "open" }, key: "toggle" };
+/** No key: the shortcut opens the bar for a new request. */
+const FOLLOW_UP_STOPPED: ButtonSpec = { label: "Follow up", intent: { type: "open", followUp: true } };
 
 const TONES: Record<Phase, Tone> = {
   idle: "blue",
@@ -374,21 +379,54 @@ class Preview {
   }
 }
 
+/** A stretch of a part, in px from its top. */
+type Stretch = { from: number; to: number };
+
+/** What is left of `whole` outside all of `gone`, in order. */
+function without(whole: Stretch[], gone: Stretch[]): Stretch[] {
+  return gone.reduce(
+    (left, { from, to }) =>
+      left.flatMap((one) =>
+        [
+          { from: one.from, to: Math.min(one.to, from) },
+          { from: Math.max(one.from, to), to: one.to },
+        ].filter((rest) => rest.to - rest.from > 0.01),
+      ),
+    whole,
+  );
+}
+
+/** The same stretches with those that touch made one, in order. */
+function joined(all: Stretch[]): Stretch[] {
+  const out: Stretch[] = [];
+  for (const { from, to } of [...all].sort((a, b) => a.from - b.from)) {
+    const last = out[out.length - 1];
+    if (last !== undefined && from <= last.to + 0.01) last.to = Math.max(last.to, to);
+    else out.push({ from, to });
+  }
+  return out;
+}
+
+/** Whether a part has kept its height, but for the rounding of a scroll position. */
+const sameHeight = (a: number, b: number): boolean => Math.abs(a - b) < 0.5;
+
+/** What was seen of a part of this height, and since when the rest that is in view has been so without a break. */
+type Sight = { height: number; seen: Stretch[]; waiting: (Stretch & { since: number })[] };
+
 /**
- * Which parts of a picture question have been within the panel's visible scroll area: a part counts once its top
- * edge and its bottom edge have each stayed inside it for `SEEN_AFTER_MS` without a break, at the same time or as the
- * person scrolled, so a part taller than the area counts once it was scrolled through. An edge that leaves the area,
- * or a page that stops being visible, starts the edge's wait again; scrolling that keeps it inside does not. Parts in
- * view together wait together. The question's buttons, which stay at the bottom of the area, cover what is under
- * them. A part, or an area, with no height is not seen.
+ * Which parts of a question have been within the panel's visible scroll area: a part counts once every stretch of it,
+ * from its top to its bottom, has stayed inside for `SEEN_AFTER_MS` without a break, at the same time or as the person
+ * scrolled. A part taller than the area counts once it was scrolled through; a jump from its top to its end leaves the
+ * middle unseen. A stretch that leaves the area, or a page that stops being visible, starts its wait again; scrolling
+ * that keeps it inside does not. A part whose height changes was laid out anew and starts from nothing. The question's
+ * buttons, which stay at the bottom of the area, cover what is under them. A part, or an area, with no height is not
+ * seen.
  */
 class SeenParts {
   private id = "";
   private wanted: [AskPart, HTMLElement][] = [];
-  private readonly edges = new Map<AskPart, { top: boolean; bottom: boolean }>();
-  /** Since when each edge not yet seen has been inside the area without a break. */
-  private readonly since = new Map<AskPart, { top: number | null; bottom: number | null }>();
-  /** When the next look for an edge's wait to end is due, if one is. */
+  private readonly sights = new Map<AskPart, Sight>();
+  /** When the next look for a wait to end is due, if one is. */
   private dueAt: number | null = null;
   private waiting = false;
   /** The question whose parts were last looked for on a page that could be seen and was laid out. */
@@ -411,14 +449,13 @@ class SeenParts {
       for (const node of [scroller, cover, ...scroller.children]) sizes.observe(node);
     }
     seeing.onShown?.(() => this.check());
-    seeing.onHidden?.(() => this.since.clear());
+    seeing.onHidden?.(() => this.stopWaiting());
   }
 
   /** Watches these parts of the question `id`, those not seen yet; for another question, from the start. */
   watch(id: string, parts: [AskPart, HTMLElement][]): void {
     if (id !== this.id) {
-      this.edges.clear();
-      this.since.clear();
+      this.sights.clear();
       this.looked = "";
     }
     this.id = id;
@@ -469,43 +506,49 @@ class SeenParts {
     const page = Math.max(band.bottom - band.top - overlap, overlap);
     const margin = Math.min(8, (band.bottom - band.top) / 4);
     const parts = this.wanted
-      .map(([part, node]) => ({ seen: this.edges.get(part) ?? { top: false, bottom: false }, box: this.seeing.edges(node) }))
-      .filter(({ seen, box }) => !(seen.top && seen.bottom) && box.bottom - box.top > 0)
+      .map(([part, node]) => ({ part, box: this.seeing.edges(node) }))
+      .filter(({ box }) => box.bottom - box.top > 0)
       .sort((a, b) => a.box.top - b.box.top);
-    for (const { seen, box } of parts) {
-      const missing = [!seen.top ? box.top : null, !seen.bottom ? box.bottom : null].filter((y): y is number => y !== null);
-      let delta = 0;
-      if (missing.some((y) => y > band.bottom)) {
-        // Below: bring its bottom edge in, but not its top edge out if that is not seen yet.
-        delta = box.bottom - band.bottom + margin;
-        if (!seen.top) delta = Math.min(delta, box.top - band.top - margin);
-      } else if (missing.some((y) => y < band.top)) {
-        // Above: bring its top edge in, but not its bottom edge out if that is not seen yet.
-        delta = box.top - band.top - margin;
-        if (!seen.bottom) delta = Math.max(delta, box.bottom - band.bottom + margin);
-      }
+    for (const { part, box } of parts) {
+      // The first stretch neither seen nor in view now.
+      const [next] = without(this.unseen(part, box.bottom - box.top), [{ from: band.top - box.top - 1, to: band.bottom - box.top + 1 }]);
+      if (next === undefined) continue;
+      const from = box.top + next.from;
+      const to = box.top + next.to;
+      const delta =
+        from >= band.bottom
+          ? // Below: towards the part's bottom, but not past where the stretch begins.
+            Math.min(box.bottom - band.bottom + margin, from - band.top - margin)
+          : // Above: towards the part's top, but not past where the stretch ends.
+            Math.max(box.top - band.top - margin, to - band.bottom + margin);
       const moved = Math.max(-Math.min(page, room.up), Math.min(delta, page, room.down));
       if (Math.abs(moved) >= 1) return moved;
     }
     return 0;
   }
 
-  /**
-   * True while every part not yet seen has each of its unseen edges inside the area, only waiting for its time: there
-   * is nothing to scroll to.
-   */
+  /** The stretches of a part of this height that do not count as seen yet. */
+  private unseen(part: AskPart, height: number): Stretch[] {
+    const sight = this.sights.get(part);
+    return without([{ from: 0, to: height }], sight !== undefined && sameHeight(sight.height, height) ? sight.seen : []);
+  }
+
+  /** No wait goes on; what was seen stays seen. */
+  private stopWaiting(): void {
+    for (const sight of this.sights.values()) sight.waiting = [];
+  }
+
+  /** True while all that is not yet seen is inside the area, only waiting for its time: there is nothing to scroll to. */
   onlyWaiting(): boolean {
-    const parts = this.wanted.filter(([part]) => {
-      const seen = this.edges.get(part);
-      return !(seen?.top === true && seen.bottom === true);
-    });
+    const parts = this.wanted
+      .map(([part]) => this.sights.get(part))
+      .filter((sight) => sight === undefined || without([{ from: 0, to: sight.height }], sight.seen).length > 0);
     return (
       parts.length > 0 &&
-      parts.every(([part]) => {
-        const seen = this.edges.get(part) ?? { top: false, bottom: false };
-        const since = this.since.get(part) ?? { top: null, bottom: null };
-        return (seen.top || since.top !== null) && (seen.bottom || since.bottom !== null);
-      })
+      parts.every(
+        (sight) =>
+          sight !== undefined && without([{ from: 0, to: sight.height }], [...sight.seen, ...sight.waiting]).length === 0,
+      )
     );
   }
 
@@ -514,45 +557,40 @@ class SeenParts {
     if (this.id === "" || this.wanted.length === 0) return;
     // Nothing on a page that cannot be seen has been looked at, however it is laid out, and no wait goes on.
     if (this.seeing.hidden?.() === true) {
-      this.since.clear();
+      this.stopWaiting();
       return;
     }
     const band = this.band();
     if (band === null) {
-      this.since.clear();
+      this.stopWaiting();
       return;
     }
     this.looked = this.id;
     const now = this.seeing.now();
-    const inside = (y: number): boolean => y >= band.top - 1 && y <= band.bottom + 1;
     let due: number | null = null;
-    /** Whether an edge not yet seen has now stayed inside long enough; starts or ends its wait. */
-    const stayed = (edge: number, from: number | null, set: (at: number | null) => void): boolean => {
-      if (!inside(edge)) {
-        // Gone, at some moment since the last look: when is not known (a scroll event or a timer can come late), so
-        // however long ago its wait began, it does not count, and its wait starts again.
-        set(null);
-        return false;
-      }
-      const start = from ?? now;
-      set(start);
-      if (now - start >= SEEN_AFTER_MS) return true;
-      due = Math.min(due ?? Infinity, start + SEEN_AFTER_MS);
-      return false;
-    };
     for (const [part, node] of this.wanted) {
-      const { top, bottom: end } = this.seeing.edges(node);
-      const seen = this.edges.get(part) ?? { top: false, bottom: false };
-      const since = this.since.get(part) ?? { top: null, bottom: null };
-      if (end - top <= 0) {
-        this.since.delete(part);
+      const { top, bottom } = this.seeing.edges(node);
+      const height = bottom - top;
+      if (height <= 0) {
+        const sight = this.sights.get(part);
+        if (sight !== undefined) sight.waiting = [];
         continue;
       }
-      if (!seen.top) seen.top = stayed(top, since.top, (at) => (since.top = at));
-      if (!seen.bottom) seen.bottom = stayed(end, since.bottom, (at) => (since.bottom = at));
-      this.edges.set(part, seen);
-      this.since.set(part, since);
-      if (seen.top && seen.bottom) this.report(this.id, part);
+      let sight = this.sights.get(part);
+      if (sight === undefined || !sameHeight(sight.height, height)) sight = { height, seen: [], waiting: [] };
+      this.sights.set(part, sight);
+      const view = { from: Math.max(0, band.top - top - 1), to: Math.min(height, band.bottom - top + 1) };
+      // What left the area did so at some moment since the last look: when is not known (a scroll event or a timer can
+      // come late), so however long ago its wait began, it does not count, and its wait starts again.
+      const stayed = sight.waiting
+        .map(({ from, to, since }) => ({ from: Math.max(from, view.from), to: Math.min(to, view.to), since }))
+        .filter(({ from, to }) => to > from);
+      const come = view.to > view.from ? without([view], [...sight.seen, ...stayed]) : [];
+      const waiting = [...stayed, ...come.map((one) => ({ ...one, since: now }))];
+      sight.seen = joined([...sight.seen, ...waiting.filter(({ since }) => now - since >= SEEN_AFTER_MS)]);
+      sight.waiting = waiting.filter(({ since }) => now - since < SEEN_AFTER_MS);
+      for (const { since } of sight.waiting) due = Math.min(due ?? Infinity, since + SEEN_AFTER_MS);
+      if (this.unseen(part, height).length === 0) this.report(this.id, part);
     }
     this.lookAgainAt(due);
     this.checked();
@@ -647,11 +685,13 @@ const NOT_LISTENING_WHY = "Voice is not listening while this task runs. Expand t
 /** What voice could not pass on, first on the open panel's line; the pill has it as its title. */
 const lostWords = (state: OverlayState): string => state.voiceAlert && `${alertText(state.voiceAlert)}. `;
 
+const openingLine = (provider: NonNullable<LiveVoice["opening"]>, waits: string): string => `Starting cloud voice with ${makerOf(provider)}. ${waits}`.trimEnd();
+
 /** The active destination and the provider's cost or budget reservation. */
 export function cloudLine(state: OverlayState): string {
   const { liveVoice } = state;
-  if (liveVoice.opening) return `Starting cloud voice with ${makerOf(liveVoice.opening)}.`;
-  if (!liveVoice.on) return liveVoice.note;
+  if (liveVoice.opening) return openingLine(liveVoice.opening, liveVoice.note);
+  if (!liveVoice.on) return `${lostWords(state)}${liveVoice.note}`.trim();
   if (liveVoice.provider === "gpt-live") {
     const status = state.sharing.kind !== "all" ? "Turning off cloud voice for Private mode."
       : !liveVoice.listening ? "Waiting for microphone access."
@@ -712,10 +752,14 @@ export const VOICE_PAUSE = "Paused by voice";
 /** The sentence being said so far; "" when none is, or no word was heard yet. */
 const wordsSaid = ({ liveVoice: { activity } }: OverlayState): string => (activity?.state === "hearing" ? heardWords(activity.text) : "");
 
-/** A line about the work gives way to the words being said: a task may start on a sentence's first words. */
+/** A line about the work gives way to the words being said. */
 const orWordsSaid = (state: OverlayState, title: string): string => (wordsSaid(state) === "" ? title : quoted(wordsSaid(state)));
 
 const quoted = (words: string): string => `“${words}”`;
+
+/** Whether the newest words are written from the right: the last letter is, whatever digits or marks follow it. */
+const endsLeftward = (words: string): boolean =>
+  /(?=\p{L})[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]\P{L}*$/u.test(words);
 
 /** What the agent was last asked, on one line: the newest change, unless it was given back, else the request. */
 function lastAsked({ request, steering, instructions }: OverlayState): string {
@@ -764,6 +808,8 @@ function pillLine(state: OverlayState): PillLine {
   if (state.voiceAlert !== "") {
     return state.phase === "confirm" ? { ...line, meta: alertText(state.voiceAlert) } : { ...line, title: alertText(state.voiceAlert), meta: "" };
   }
+  // The panel says which one waits.
+  if (guideFinished(state) && state.voiceNext !== null) return { ...line, meta: "Request waits for Done" };
   return line;
 }
 
@@ -810,7 +856,7 @@ const failedButtons = (state: OverlayState): ButtonSpec[] => [...retryOf(state),
 const retryOf = (state: OverlayState): ButtonSpec[] => (state.request === "" ? [] : [RETRY]);
 
 /** Another agent's stopped task keeps no turns, so only the person's own can be followed up. */
-const stoppedButtons = (state: OverlayState): ButtonSpec[] => (state.turns.length > 0 ? [FOLLOW_UP, DISMISS] : [DISMISS]);
+const stoppedButtons = (state: OverlayState): ButtonSpec[] => (state.turns.length > 0 ? [FOLLOW_UP_STOPPED, DISMISS] : [DISMISS]);
 
 const ENDED: readonly Phase[] = ["done", "failed", "stopped"];
 
@@ -882,11 +928,32 @@ class Pill {
   /** Words being said that are wider than their room lose their start, not their newest. Measured once all else is drawn. */
   private showNewest(saying: boolean): void {
     setAttr(this.title, "data-newest", null);
-    if (saying && this.title.scrollWidth > this.title.clientWidth) setAttr(this.title, "data-newest", "true");
+    setAttr(this.title, "dir", null);
+    if (!saying || this.title.scrollWidth <= this.title.clientWidth) return;
+    setAttr(this.title, "data-newest", "true");
+    if (endsLeftward(this.title.textContent) && this.newestIsOut()) setAttr(this.title, "dir", "rtl");
+  }
+
+  /** Whether the last letter of the words being said is outside the line. */
+  private newestIsOut(): boolean {
+    const words = this.title.firstChild as Text;
+    const at = words.data.search(/\p{L}\P{L}*$/u);
+    const letter = this.title.ownerDocument.createRange();
+    letter.setStart(words, at);
+    letter.setEnd(words, at + 1);
+    const { left, right } = letter.getBoundingClientRect();
+    const line = this.title.getBoundingClientRect();
+    return left < line.left || right > line.right;
   }
 }
 
 // ---- the panel --------------------------------------------------------------------------------
+
+/** Another agent's stopped task has no Follow up to press (`stoppedButtons`). */
+function notTaken({ fromAgent }: OverlayState): string {
+  const rerun = fromAgent ? "stop the task and run them" : "stop the task, press Follow up and run them";
+  return `The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: ${rerun}, or send them once it ends.`;
+}
 
 /** What the panel says of the last new instruction typed while the task works. */
 export function steerNote(state: OverlayState): string {
@@ -903,7 +970,7 @@ export function steerNote(state: OverlayState): string {
     case "read":
       return "The agent has your change.";
     case "not_taken":
-      return "The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: stop the task and run them, or send them once it ends.";
+      return notTaken(state);
   }
 }
 
@@ -970,7 +1037,8 @@ function cloudPlaceholder({ liveVoice, voiceSound }: OverlayState): string {
     return liveVoice.opening === "gpt-live" ? "Wait for GPT-Live to connect or type" : "Wait for the microphone or type";
   if (liveVoice.provider === "gpt-live")
     return liveVoice.connected ? "Talk to GPT-Live. Type to control the desktop." : "Wait for GPT-Live to connect";
-  if (liveVoice.activity?.state === "hearing" && liveVoice.activity.text !== "") return heardWords(liveVoice.activity.text);
+  if (liveVoice.activity === undefined) return "Wait for the microphone or type"; // told once a sentence would be taken
+  if (liveVoice.activity.state === "hearing" && liveVoice.activity.text !== "") return heardWords(liveVoice.activity.text);
   return voiceSound ? "Speak or type. Speak over a reply to interrupt." : "Speak or type. Replies are muted.";
 }
 
@@ -1050,6 +1118,8 @@ class Panel {
   private readonly detail: HTMLElement;
   private readonly resultButtons: ButtonRow;
   private shownTurns = -1;
+  /** The height the bar had room for when it was last drawn (`barRoom.ts`). */
+  private room = "";
   /** The question or failure last scrolled to. */
   private broughtFor = "";
 
@@ -1059,6 +1129,7 @@ class Panel {
     readHistory: ReadHistory,
     private readonly seeing: Seeing,
     aim: Aim,
+    starRow: HTMLElement,
   ) {
     this.dot = el("span", { class: "dot" });
     this.status = el("span", { class: "status", "data-part": "status" });
@@ -1173,6 +1244,7 @@ class Panel {
       this.stepsMore,
       this.ask,
       this.result,
+      starRow,
     ]);
     const body = el("div", { class: "panel-body", "data-part": "panel-body" }, [this.turns, this.now]);
     this.body = body;
@@ -1231,6 +1303,18 @@ class Panel {
       this.bringOnce(`${confirm.id} ${confirm.picture} ${confirm.unseenYes}`, show);
     } else if (phase === "failed") this.bringOnce(`failed ${task}`, () => this.scrollTo(this.result));
     else this.broughtFor = "";
+    const room = this.node.ownerDocument.documentElement.style.getPropertyValue("--bar-height");
+    if (room === this.room) return;
+    this.room = room;
+    const what = this.broughtFor;
+    if (what !== "") this.seeing.later(() => what === this.broughtFor && this.keepInView(phase === "confirm" ? this.ask : this.result));
+  }
+
+  /** After a change of room: not where a person reads on in a question longer than the panel. */
+  private keepInView(node: HTMLElement): void {
+    const area = this.seeing.edges(this.body);
+    const { top, bottom } = this.seeing.edges(node);
+    if (bottom - top <= area.bottom - area.top || top >= area.bottom || bottom <= area.top) this.scrollTo(node);
   }
 
   private bringOnce(what: string, show: () => void): void {
@@ -1284,11 +1368,13 @@ class Panel {
   }
 
   private updateModes(state: OverlayState, steers: boolean): void {
+    // While a task runs, the mode it runs in; after that, the one the person's next request runs in.
+    const shown = isRunning(state.phase) ? taskMode(state) : state.mode;
     for (const [mode, button] of this.modes) {
-      setAttr(button, "aria-pressed", String(mode === state.mode));
+      setAttr(button, "aria-pressed", String(mode === shown));
       button.disabled = isRunning(state.phase);
     }
-    const { hint, run } = modeInfo(state.mode);
+    const { hint, run } = modeInfo(shown);
     setText(this.modeHint, hint);
     setText(this.run, steers ? "Change" : run);
   }
@@ -1653,7 +1739,9 @@ export function createView(
   voice: boolean | VoiceInfo,
   readHistory: ReadHistory,
   seeing: Seeing = PAGE_SEEING,
+  openRepository?: () => Promise<void>,
 ): Show {
+  const stars = starPrompt(openRepository);
   const info: VoiceInfo = typeof voice === "boolean" ? { available: voice } : voice;
   let pill: Pill | null = null;
   let panel: Panel | null = null;
@@ -1666,6 +1754,7 @@ export function createView(
   };
 
   return (state) => {
+    stars.update(state);
     if (root.dataset["phase"] !== state.phase) root.dataset["phase"] = state.phase;
     if (state.phase === "idle") {
       if (root.firstChild !== null) root.replaceChildren();
@@ -1675,7 +1764,7 @@ export function createView(
       return;
     }
     if (state.phase === "prompt" || state.view === "panel") {
-      panel ??= new Panel(emit, info, readHistory, seeing, aim);
+      panel ??= new Panel(emit, info, readHistory, seeing, aim, stars.node);
       put(panel.node);
       panel.update(state, keys());
       if (state.focused && !focused) panel.focus();

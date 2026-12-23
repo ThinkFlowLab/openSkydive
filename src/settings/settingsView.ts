@@ -1,10 +1,13 @@
 import { historyMeta, inSentenceCase } from "../core/format";
-import { DEMO_MODEL, formatModelRef, isDemoModel } from "../core/modelRef";
-import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, type Action, type Bindings, type Platform } from "../core/shortcuts";
+import { DEMO_MODEL, formatModelRef, isDemoModel, type ModelRef } from "../core/modelRef";
+import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, recordedKeys, usedBy, type Action, type Bindings, type Platform, type PressedKeys } from "../core/shortcuts";
 import { el } from "../ui/dom";
+import { repositoryLink } from "../ui/starPrompt";
 import { VOICE_UNAVAILABLE } from "../ui/voice";
 import type { View } from "../core/overlayState";
-import type { Appearance, HistoryItem, Language, Settings, SettingsApi, UpdateStatus } from "./api";
+import type { Appearance, HistoryItem, Install, Language, Settings, SettingsApi, UpdateStatus } from "./api";
+import { Drafts, hasUnsaved } from "./drafts";
+import { realtimeInUse, taskModelInUse, tasksInUse } from "./inUse";
 import { createModelPicker, whileLocked } from "./modelPicker";
 import { notesPane } from "./notesPane";
 import { StoredSettings, type Change, type Draw } from "./storedSettings";
@@ -27,6 +30,7 @@ const PANES = [
 ] as const;
 
 type Pane = (typeof PANES)[number][0];
+const LABELS = Object.fromEntries(PANES) as Record<Pane, string>;
 
 const ACTION_LABELS: Record<Action, string> = {
   toggle: "Open or close",
@@ -126,6 +130,7 @@ class Refusals {
     } finally {
       this.loading -= 1;
     }
+    if (this.loading > 0) return;
     for (const [reason, control] of this.late.splice(0)) this.say(reason, control);
   }
 
@@ -149,6 +154,56 @@ function segments<K extends "appearance" | "defaultView">(name: K, label: string
   ]);
 }
 
+/** What saving a model did: nothing for the next task while a realtime model runs the tasks. Empty once another model was saved elsewhere. */
+function savedLine(model: ModelRef, now: Settings): string {
+  const name = formatModelRef(model);
+  if (name !== formatModelRef(now.model)) return "";
+  if (taskModelInUse(now) === "configured") return `Saved ${name}. It applies from the next task.`;
+  return `Saved ${name}. It is not in use yet. ${tasksInUse(now)} To use the saved model, pick “${configuredName(model)}” above.`;
+}
+
+interface SavedNote {
+  node: HTMLElement;
+  say: (model: ModelRef, now: Settings) => void;
+  clear: () => void;
+}
+
+/** What the last save of the model form did, kept true while the page is open: the person may pick what runs the tasks after it. */
+function savedNote(follow: Saving["follow"]): SavedNote {
+  const node = el("p", { class: "ok", role: "status", "data-part": "model-saved" });
+  let lineFor = (_now: Settings): string => "";
+  const clear = (): void => {
+    lineFor = () => "";
+    node.textContent = "";
+  };
+  const say = (model: ModelRef, now: Settings): void => {
+    lineFor = (then) => savedLine(model, then);
+    node.textContent = lineFor(now);
+  };
+  follow((now) => (node.textContent = lineFor(now)));
+  return { node, say, clear };
+}
+
+/** Whether folding the section would hide something: typed text, a save that is still running, or why one was refused. */
+const isBusy = (section: HTMLElement): boolean => hasUnsaved(section) || section.querySelector("fieldset:disabled, .alert:not(:empty)") !== null;
+
+/** The model form under its title. It folds away when a realtime model takes over the tasks, unless it is busy. */
+function modelSection(follow: Saving["follow"], content: HTMLElement[]): HTMLElement {
+  const title = el("h3");
+  const why = el("span", { class: "hint" });
+  const node = el("details", { class: "model-form", "data-part": "model-form" }, [el("summary", {}, [title, why]), ...content]);
+  let wasUsed: boolean | null = null;
+  follow((now) => {
+    const instead = realtimeInUse(now);
+    title.textContent = configuredName(now.model);
+    why.textContent = instead === null ? "" : ` (not used while ${instead} is on)`;
+    const used = instead === null;
+    if (used !== wasUsed) node.open = used || isBusy(node);
+    wasUsed = used;
+  });
+  return node;
+}
+
 /** What the last check says: that this is the latest version, that there is a newer one, or why it is not known. */
 function checkResult({ available, lastCheck }: UpdateStatus): HTMLElement[] {
   const lines: HTMLElement[] = [];
@@ -158,67 +213,119 @@ function checkResult({ available, lastCheck }: UpdateStatus): HTMLElement[] {
   return [el("p", { class: "hint" }, [lastCheck === "notYet" ? "Not checked yet" : "Up to date"])];
 }
 
-/** The running version, the last check's result and its buttons. While a check is `running`, `check` returns that one. */
-function updateLine(status: UpdateStatus, running: boolean, check: () => Promise<UpdateStatus>, download: () => Promise<void>): HTMLElement {
+/** Where an install stands, in words; nothing when none was asked for. */
+function installResult(install: Install): HTMLElement[] {
+  switch (install.state) {
+    case "idle":
+      return [];
+    case "downloading":
+      return [el("p", { class: "hint" }, [install.percent === null ? "Downloading…" : `Downloading… ${install.percent}%`])];
+    case "ready":
+      return [el("p", { class: "warn" }, [`Downloaded. ${install.why}`])];
+    case "installing":
+      return [el("p", { class: "hint" }, ["Installing. openSkydive closes and opens again."])];
+    case "failed":
+      return [el("p", { class: "warn" }, [`Could not install: ${install.why}`])];
+  }
+}
+
+type UpdateCalls = Pick<SettingsApi, "checkForUpdate" | "installUpdate" | "cancelInstall" | "openUpdate">;
+
+/** The running version, what the last check and an install say, and the buttons that go with it. While a check is
+ * `running`, `api.checkForUpdate` returns that one. Give `moved` each step of an install. */
+function updateLine(first: UpdateStatus, running: boolean, api: UpdateCalls): { line: HTMLElement; moved: (install: Install) => void } {
+  let status = first;
   const line = el("div", { "data-part": "update" });
   const result = el("div", { role: "status" });
-  const checkNow = el("button", { type: "button", class: "btn" }, ["Check now"]);
-  const open = el("button", { type: "button", class: "btn primary" }, ["Download"]);
-  open.addEventListener("click", () => {
-    line.querySelector("[role=alert]")?.remove();
-    download().catch((error: unknown) => line.append(alert(messageOf(error))));
+  const press = (label: string, kind: string, pressed: () => void): HTMLButtonElement => {
+    const button = el("button", { type: "button", class: kind }, [label]);
+    button.addEventListener("click", pressed);
+    return button;
+  };
+  const checkNow = press("Check now", "btn", () => askNow());
+  const cancel = press("Cancel", "btn", () => void api.cancelInstall());
+  const install = press("Install and restart", "btn primary", () => {
+    if (status.available === null) return;
+    if (status.install.state !== "ready") moved({ state: "downloading", percent: null });
+    api.installUpdate(status.available.version).catch((error: unknown) => moved({ state: "failed", why: messageOf(error) }));
   });
-  const show = (found: UpdateStatus): void => {
-    result.replaceChildren(...checkResult(found));
-    line.replaceChildren(
-      el("p", {}, [`openSkydive ${found.current}`]),
-      result,
-      el("div", { class: "actions" }, found.available === null ? [checkNow] : [open, checkNow]),
-    );
+  const download = (kind: string): HTMLButtonElement =>
+    press("Download", kind, () => {
+      line.querySelector("[role=alert]")?.remove();
+      api.openUpdate().catch((error: unknown) => line.append(alert(messageOf(error))));
+    });
+  const buttons = (): HTMLButtonElement[] => {
+    if (status.install.state === "downloading") return [cancel];
+    if (status.install.state === "installing") return [];
+    if (status.available === null) return [checkNow];
+    return status.canInstall ? [install, download("btn"), checkNow] : [download("btn primary"), checkNow];
+  };
+  const show = (): void => {
+    result.replaceChildren(...checkResult(status), ...installResult(status.install));
+    line.replaceChildren(el("p", {}, [`openSkydive ${status.current}`]), result, el("div", { class: "actions" }, buttons()));
+  };
+  const moved = (now: Install): void => {
+    status = { ...status, install: now };
+    show();
   };
   const askNow = (): void => {
     checkNow.disabled = true;
     result.replaceChildren(el("p", { class: "hint" }, ["Checking…"]));
-    void check()
+    void api
+      .checkForUpdate()
       .catch((error: unknown): UpdateStatus => ({ ...status, lastCheck: { failed: messageOf(error) } }))
       .then((found) => {
         status = found;
-        show(status);
+        show();
         checkNow.disabled = false;
       });
   };
-  checkNow.addEventListener("click", askNow);
-  show(status);
+  show();
   if (running) askNow();
-  return line;
+  return { line, moved };
 }
 
 /** An action whose default keys you gave to another action: it has none until you set some. */
 const NOT_SET = "Not set (its key is taken)";
 
+/** Why, when this very key has another action already under another name: by its place, from an earlier version. */
+function usedElsewhere(action: Action, pressed: PressedKeys, bindings: Bindings, platform: Platform): string | null {
+  const now = usedBy(pressed, bindings, platform);
+  return now === undefined || now === action ? null : `${keysLabel(pressed.letter, platform)} is used by ${ACTION_LABELS[now]}`;
+}
+
 /** Why these keys cannot be bound to the action, or `null` when they can. */
-function refusal(action: Action, keys: string, bindings: Bindings, platform: Platform): string | null {
+function refusal(action: Action, pressed: PressedKeys, bindings: Bindings, platform: Platform): string | null {
+  const keys = recordedKeys(action, pressed, platform);
   if (isGlobal(action) && !keys.includes("+")) return `The open shortcut needs Ctrl, ⌥, ⇧ or ⌘ with the key.`;
   const clash = findClashes({ ...bindings, [action]: keys })[0];
-  if (clash === undefined) return null;
+  if (clash === undefined) return usedElsewhere(action, pressed, bindings, platform);
   return `${keysLabel(clash.keys, platform)} is used by ${clash.actions.map((a) => ACTION_LABELS[a]).join(" and ")}`;
 }
 
-/** A button that shows an action's keys; click it, then press new keys. Esc cancels. */
-function keyRecorder(action: Action, shown: string, pressed: (keys: string) => void): HTMLButtonElement {
+/** Tab alone moves on to the next control, so it is not recorded. */
+const isLeaving = (keys: string): boolean => keys === "Tab" || keys === "Shift+Tab";
+
+/** A button that shows an action's keys; click it, then press new keys. Esc or leaving it cancels. */
+function keyRecorder(action: Action, shown: string, pressed: (keys: PressedKeys) => void): HTMLButtonElement {
   const button = el("button", { type: "button", class: "btn key-recorder", "data-action": action }, [shown]);
   let recording = false;
   const showKeys = (text: string, listening: boolean): void => {
     recording = listening;
     button.textContent = text;
   };
-  button.addEventListener("click", () => showKeys("Press keys…", true));
+  button.addEventListener("click", () => {
+    showKeys("Press keys…", true);
+    button.focus(); // WebKit on a Mac gives a clicked button no focus, and the keys go elsewhere.
+  });
+  button.addEventListener("blur", () => recording && showKeys(shown, false));
   button.addEventListener("keydown", (event) => {
     const keys = recording ? keysOf(event) : null;
     if (keys === null) return;
-    event.preventDefault();
     showKeys(shown, false);
-    if (keys !== "Escape") pressed(keys);
+    if (isLeaving(keys.place)) return;
+    event.preventDefault();
+    if (keys.place !== "Escape") pressed(keys);
   });
   return button;
 }
@@ -229,7 +336,7 @@ function shortcutRow(
   shown: string,
   changed: boolean,
   note: string | null,
-  record: (action: Action, keys: string) => void,
+  record: (action: Action, keys: PressedKeys) => void,
   reset: (action: Action) => void,
 ): HTMLElement {
   const parts: HTMLElement[] = [el("span", { class: "label" }, [ACTION_LABELS[action]]), keyRecorder(action, shown, (keys) => record(action, keys))];
@@ -251,7 +358,7 @@ interface PrivateModeDeps extends Saving {
 /** The Private mode switch and, while it is on, the app it shares. */
 function privateModeRows({ follow, save, running }: PrivateModeDeps): HTMLElement[] {
   const input = el("input", { type: "checkbox" });
-  const row = field("Private mode", input, "The agent sees and acts in only the app you pick. Nothing is written to History.");
+  const row = field("Private mode", input, "The agent sees and acts in only the app you pick. Nothing is written to History. Turning this on, or picking another app, ends a task that runs.");
   const shared = el("div", { "data-part": "shared-app" });
   let drawShared: Draw = () => {};
   input.addEventListener("change", () => {
@@ -312,6 +419,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   let refreshModes = async (): Promise<void> => {};
 
   const refusals = new Refusals(body);
+  const drafts = new Drafts<Pane>(body);
   const save = async (change: Change, control: HTMLElement): Promise<boolean> => {
     refusals.clear();
     try {
@@ -330,7 +438,16 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     return checking;
   };
 
-  type Switch = "showMascot" | "confirmRisky" | "confirmAll" | "pauseOnInput" | "backgroundInput" | "voiceApprovals" | "earlyStart" | "keepHistory" | "mcpEnabled" | "micOn" | "showShortcutHints" | "checkUpdates";
+  const updateCalls: UpdateCalls = {
+    checkForUpdate,
+    installUpdate: (version) => api.installUpdate(version),
+    cancelInstall: () => api.cancelInstall(),
+    openUpdate: () => api.openUpdate(),
+  };
+  let installMoved: (install: Install) => void = () => {};
+  api.onInstall((install) => installMoved(install));
+
+  type Switch = "showMascot" | "confirmRisky" | "confirmAll" | "pauseOnInput" | "backgroundInput" | "voiceApprovals" | "keepHistory" | "mcpEnabled" | "micOn" | "showShortcutHints" | "checkUpdates";
   const toggle = (label: string, key: Switch, hint: string) => {
     const input = el("input", { type: "checkbox" });
     follow((now) => (input.checked = now[key]));
@@ -409,18 +526,18 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       const demo = el("button", { type: "button", class: "btn" }, ["Use Demo"]);
       const modes: TaskModes = await createTaskModes({
         api,
+        dictates: voice,
+        keyStored: () => refreshModes(),
         settings: () => stored.now,
         pick: (taskModel) => save(() => ({ taskModel }), modes.node),
       });
       refreshModes = () => modes.refresh();
-      const heading = el("h3");
       follow(({ model }) => {
         modes.sync();
-        heading.textContent = configuredName(model);
         demoOn.hidden = !isDemoModel(model);
         demo.disabled = isDemoModel(model);
       });
-      const saved = el("p", { class: "ok", role: "status" });
+      const saved = savedNote(follow);
       const picker = createModelPicker(
         {
           keyStatus: (provider) => api.keyStatus(provider),
@@ -438,24 +555,30 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           saveLabel: "Save",
           actions: [demo],
           saved: ({ model }) => {
-            saved.textContent = `Saved ${formatModelRef(model)}. It applies from the next task.`;
+            saved.say(model, stored.now);
+            drafts.forget("models", picker, () => void render());
           },
           refused: (reason) => refusals.sayForForm(reason, picker),
         },
       );
-      picker.addEventListener("input", () => (saved.textContent = ""));
+      picker.dataset["draft"] = "model";
+      picker.addEventListener("input", saved.clear);
       demo.addEventListener("click", async () => {
-        if (await whileLocked(demo, () => save(() => ({ model: DEMO_MODEL }), picker))) await show("models");
+        if (!(await whileLocked(demo, () => save(() => ({ model: DEMO_MODEL }), picker)))) return;
+        picker.reset();
+        drafts.forget("models", picker, () => {});
+        await show("models");
       });
       into.append(
         modes.node,
-        heading,
-        demoOn,
-        picker,
-        saved,
-        el("p", { class: "hint" }, [
-          "Demo plays a scripted task so you can see openSkydive work with no key. No model runs, nothing is sent over the network, and nothing is clicked or typed.",
+        modelSection(follow, [
+          demoOn,
+          picker,
+          el("p", { class: "hint" }, [
+            "Demo plays a scripted task so you can see openSkydive work with no key. No model runs, nothing is sent over the network, and nothing is clicked or typed.",
+          ]),
         ]),
+        saved.node,
       );
       into.append(el("h3", {}, ["Fast local model"]), localModelLine());
     },
@@ -494,11 +617,11 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       const store = async (action: Action, change: (shortcuts: Record<string, string>) => Record<string, string>): Promise<void> => {
         if (await save((now) => ({ shortcuts: change(now.shortcuts) }), recorderOf(action))) await show("shortcuts");
       };
-      const record = (action: Action, pressed: string): void => {
+      const record = (action: Action, pressed: PressedKeys): void => {
         refusals.clear();
         const refused = refusal(action, pressed, bindings, platform);
         if (refused !== null) return refusals.say(refused, recorderOf(action));
-        void store(action, (shortcuts) => ({ ...shortcuts, [action]: pressed }));
+        void store(action, (shortcuts) => ({ ...shortcuts, [action]: recordedKeys(action, pressed, platform) }));
       };
       const reset = (action: Action): void => void store(action, ({ [action]: _dropped, ...rest }) => rest);
       const row = (action: Action): HTMLElement =>
@@ -539,13 +662,6 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           "voiceApprovals",
           "With cloud voice on, say “yes” or “确认” to approve a step, or “no” or “不要” to decline. “Okay” and “好的” leave the question open. " +
             "Voice can mishear you and cannot identify speakers. Turn off to answer only by clicking. Applies the next time you turn cloud voice on.",
-        ),
-        toggle(
-          "Start while I am still speaking (experimental)",
-          "earlyStart",
-          "With cloud voice on, a task starts on your first words, before you finish the sentence. It can type or click on half-heard words, " +
-            "such as part of a name. Your model provider then gets your words as you say them, also words meant for somebody else. " +
-            "Applies from the next task. If cloud voice was on, turn it on again in the panel, or open the bar again.",
         ),
       );
       if (api.platform() === "windows") {
@@ -592,9 +708,12 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       into.append(list, clear);
     },
     async updates(into) {
+      const update = updateLine(await api.updateStatus(), checking !== null, updateCalls);
+      installMoved = update.moved;
       into.append(
-        updateLine(await api.updateStatus(), checking !== null, checkForUpdate, () => api.openUpdate()),
-        toggle("Check for updates", "checkUpdates", "Asks GitHub once a day for the latest release. It never installs anything."),
+        update.line,
+        toggle("Check for updates", "checkUpdates", "Asks GitHub once a day for the latest release. Nothing is installed until you click."),
+        repositoryLink(() => api.openRepository()),
       );
     },
   };
@@ -614,14 +733,15 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         return item;
       }),
     );
-    const label = PANES.find(([id]) => id === pane)?.[1] ?? "";
+    const drawn = pane;
     const content = el("div", { class: "pane-body" });
     const shown = stored.startPage();
     await refusals.whileLoading(async () => {
-      await panes[pane](content);
-      body.replaceChildren(el("h1", {}, [label]), content);
+      await panes[drawn](content);
+      if (drawn !== pane) return; // another page was asked for meanwhile
+      drafts.show(drawn, [el("h1", {}, [LABELS[drawn]]), content]);
+      shown();
     });
-    shown();
   };
 
   const show = async (next: string): Promise<void> => {

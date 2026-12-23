@@ -80,6 +80,11 @@ def test_the_look_is_a_whole_tree_read_the_driver_shows_itself():
     assert "print" not in look_code("Notes")
 
 
+def test_an_app_s_name_stays_as_it_is_listed():
+    """The model copies the name from this code into its plan; there, a name in escapes finds no app."""
+    assert look_code("计算器") == 'app = computer.app("计算器")\napp.read(view="tree", full=True)'
+
+
 @pytest.mark.parametrize("text, app", [("在计算器里算 12 乘 7", "Calculator"), ("计算器：12 乘 7", "Calculator"),
                                        ("In Notes, add a line", "Notes")])
 async def test_the_look_names_the_app_from_the_user_s_own_words_in_any_language(text, app):

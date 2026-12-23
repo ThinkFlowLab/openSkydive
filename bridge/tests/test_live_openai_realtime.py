@@ -215,7 +215,7 @@ async def test_idle_has_no_control_kinds_and_a_question_on_screen_gives_answer()
     await g2.speech_start()
     session = sink2.sent[0]["session"]
     assert {t["name"] for t in session["tools"]} == {"intent"}
-    assert "Kinds that apply now: request, question, chat, ack, unclear." in session["instructions"]
+    assert "Kinds that apply now: request, cancel_queued, question, chat, ack, unclear." in session["instructions"]
 
 
 async def test_respond_lets_the_model_speak_once_more_for_the_same_sentence():

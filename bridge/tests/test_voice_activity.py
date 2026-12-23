@@ -4,6 +4,7 @@ import asyncio
 
 from openskydive_bridge.arbiter import voice_pause, voice_soft_hold
 from openskydive_bridge.live_port import LiveEvent
+from openskydive_bridge.live_voice import _Turn
 from openskydive_bridge.speech_detect import SpeechDetector
 
 from .test_live_voice import App
@@ -12,6 +13,7 @@ from .test_protocol import EVENTS
 
 LOUD, QUIET = b"\xff\x3f" * 320, b"\0" * 640
 SPEECH_ENDS = 26  # blocks of quiet: 500 ms, and one more
+BEFORE_SPEECH = [QUIET] * SPEECH_ENDS  # what a microphone hears first, or the sentence may have begun before it
 
 
 def activity(app):
@@ -29,7 +31,7 @@ async def hears(app, *blocks):
 async def listening(words, **voice):
     app = App(spotter=FakeSpotter(words), detector_factory=SpeechDetector, **voice)
     await app.voice_on()
-    await hears(app, QUIET)
+    await hears(app, *BEFORE_SPEECH)
     return app
 
 
@@ -69,7 +71,7 @@ async def test_turned_on_again_it_says_listening_again():
     app = await listening("")
     await app.send("set_live_voice", on=False)
     await app.voice_on()
-    await hears(app, QUIET)
+    await hears(app, *BEFORE_SPEECH)
     assert activity(app) == [("listening", ""), ("listening", "")]
     await app.session.close()
 
@@ -89,7 +91,7 @@ async def test_it_says_whether_continue_would_resume_a_pause():
     await hears(app, *[LOUD] * 5, *[QUIET] * SPEECH_ENDS)
     said = app.of("voice_activity")
     assert app.session._arbiter.holder == "voice" and said[-1].fields["resumes"] is True
-    app.live._retry_after = app.live._turns  # a change was lost: "continue" alone is refused
+    app.live._unsettled.append(_Turn(app.live._turns, task_epoch=0))  # a change was lost: "continue" alone is refused
     await hears(app, QUIET)
     assert app.of("voice_activity")[-1].fields["resumes"] is False
     await app.session.close()

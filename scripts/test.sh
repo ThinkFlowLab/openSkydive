@@ -10,7 +10,7 @@ cd "$ROOT"
 npx tsc --noEmit
 npx vitest run
 cd "$ROOT/src-tauri"
-cargo test --lib --test mcp_mode --test update --test doctor --quiet
+cargo test --lib --test mcp_mode --test update --test install --test doctor --test one_copy --quiet
 cargo clippy --quiet -- -D warnings
 cd "$ROOT/bridge"
 .venv/bin/python -m pytest -q

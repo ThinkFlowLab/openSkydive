@@ -12,12 +12,16 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use crate::callers::Caller;
+
 /// What a client asked for, after checking it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RemoteAction {
     RunTask {
         text: String,
         mode: String,
+        /// The seconds the calling agent waits for the result; 0 when it does not wait.
+        wait: u64,
     },
     /// The calling agent will drive the task itself, one step at a time.
     Begin {
@@ -36,6 +40,8 @@ pub enum RemoteAction {
     },
     Stop,
     SetMode(String),
+    /// The calling agent gave its task up, or its connection closed.
+    Leave,
 }
 
 impl RemoteAction {
@@ -44,16 +50,27 @@ impl RemoteAction {
         matches!(self, RemoteAction::RunTask { .. } | RemoteAction::Begin { .. })
     }
 
+    /// How long the calling agent stays with the task it asks for. A task it drives needs it to the end.
+    pub fn stays(&self) -> Duration {
+        match self {
+            RemoteAction::Begin { .. } => Duration::MAX,
+            RemoteAction::RunTask { wait, .. } => Duration::from_secs(*wait),
+            _ => Duration::ZERO,
+        }
+    }
+
     /// The request for the overlay, for the actions that go through it.
     pub fn overlay_request(&self) -> Option<Value> {
         let request = match self {
-            RemoteAction::RunTask { text, mode } => {
+            RemoteAction::RunTask { text, mode, .. } => {
                 serde_json::json!({ "type": "run_task", "text": text, "mode": mode })
             }
             RemoteAction::Begin { text, mode } => serde_json::json!({ "type": "drive", "text": text, "mode": mode }),
             RemoteAction::Stop => serde_json::json!({ "type": "stop" }),
             RemoteAction::SetMode(mode) => serde_json::json!({ "type": "set_mode", "mode": mode }),
-            RemoteAction::Step { .. } | RemoteAction::Finish { .. } => return None,
+            RemoteAction::Step { .. }
+            | RemoteAction::Finish { .. }
+            | RemoteAction::Leave => return None,
         };
         Some(request)
     }
@@ -83,6 +100,8 @@ impl RemoteAction {
 #[derive(Debug, Default)]
 pub struct BarInbox {
     listening: bool,
+    /// The person started the app again before the page listened: the bar opens once it does, however late.
+    open_asked: bool,
     held: VecDeque<Held>,
 }
 
@@ -110,6 +129,17 @@ impl BarInbox {
         }
         self.held.push_back(Held { request, start, since: now });
         (None, dropped)
+    }
+
+    /// The person asks for the bar: whether the page can be told now. If not, `open_was_asked` says it later.
+    pub fn open(&mut self) -> bool {
+        self.open_asked = !self.listening;
+        self.listening
+    }
+
+    /// Whether the person asked for the bar before the page listened; said once.
+    pub fn open_was_asked(&mut self) -> bool {
+        std::mem::take(&mut self.open_asked)
     }
 
     /// The page listens from now on: the requests held for it that are still waited for, in the order they came,
@@ -192,7 +222,7 @@ pub fn task_taken_up(line: &str) -> Option<String> {
 }
 
 /// The task of a bridge line saying the agent took the person's new words for it (`steer`, `taken`).
-fn steered(line: &str) -> Option<String> {
+pub fn steered(line: &str) -> Option<String> {
     let value: Value = serde_json::from_str(line).ok()?;
     if value.get("dir").and_then(Value::as_str) != Some("event") {
         return None;
@@ -205,12 +235,13 @@ const MODES: [&str; 3] = ["act", "dry", "guide"];
 
 pub fn parse_action(line: &str) -> Option<RemoteAction> {
     let value: Value = serde_json::from_str(line).ok()?;
-    match value.get("type")?.as_str()? {
-        "run_task" => task_request(&value).map(|(text, mode)| RemoteAction::RunTask { text, mode }),
+    match value.get("type").and_then(Value::as_str)? {
+        "run_task" => run_task(&value),
         "begin" => task_request(&value).map(|(text, mode)| RemoteAction::Begin { text, mode }),
         "step" => step(&value),
         "finish" => finish(&value),
         "stop" => Some(RemoteAction::Stop),
+        "leave" => Some(RemoteAction::Leave),
         "set_mode" => Some(RemoteAction::SetMode(mode_of(&value, None)?)),
         _ => None,
     }
@@ -231,6 +262,11 @@ fn filled(value: &Value, key: &str) -> Option<String> {
 /// The text and mode of a task to start; the mode is act unless named.
 fn task_request(value: &Value) -> Option<(String, String)> {
     Some((filled(value, "text")?, mode_of(value, Some("act"))?))
+}
+
+fn run_task(value: &Value) -> Option<RemoteAction> {
+    let wait = value.get("wait").and_then(Value::as_u64).unwrap_or(0);
+    task_request(value).map(|(text, mode)| RemoteAction::RunTask { text, mode, wait })
 }
 
 fn step(value: &Value) -> Option<RemoteAction> {
@@ -259,6 +295,18 @@ pub const NOT_TAKEN: &str = "The overlay could not start it now. Check the app, 
 /// A reply that turns a task from another agent down for this reason.
 pub fn rejected(reason: &str) -> String {
     serde_json::json!({ "type": "rejected", "reason": reason }).to_string()
+}
+
+/// What a client hears when the overlay has not yet answered another request to set the mode.
+pub const MODE_WAITS: &str = "another request to change the mode waits for the overlay. Try again.";
+
+/// The overlay's answer to a request to set the person's mode: it was taken, or why the mode stays.
+pub fn mode_answer(refusal: Option<&str>) -> String {
+    match refusal {
+        None => serde_json::json!({ "type": "mode_set" }),
+        Some(reason) => serde_json::json!({ "type": "mode_kept", "reason": reason }),
+    }
+    .to_string()
 }
 
 /// How long the overlay has to take up another agent's task; the MCP server waits as long for the answer.
@@ -356,6 +404,15 @@ pub fn take_field(line: String, name: &str) -> (String, Option<String>) {
     }
 }
 
+/// Judges a task another agent asks for. The settings are looked at first (`catch_up` gives the app shared by then), but
+/// not while a task runs: they could end it, for a request that is turned down anyway.
+pub fn judged(busy: bool, catch_up: impl FnOnce() -> Option<String>) -> Option<String> {
+    if busy {
+        return Some(rejected("busy"));
+    }
+    rejection(false, catch_up().as_deref())
+}
+
 /// The reply that turns a task from another agent down before the overlay sees it; none when it may start.
 pub fn rejection(busy: bool, shared_app: Option<&str>) -> Option<String> {
     let reason = match (shared_app, busy) {
@@ -407,15 +464,19 @@ pub fn write_connection_file(path: &Path, port: u16, token: &str) -> std::io::Re
     )
 }
 
-type Clients = Arc<Mutex<Vec<TcpStream>>>;
+type Clients = Arc<Mutex<Vec<(TcpStream, Reply)>>>;
+type OnAction = Arc<dyn Fn(RemoteAction, Reply) + Send + Sync>;
 
-/// A line back to the one client that sent a request.
+/// The client that sent a request: a line back to it alone, and what its task is tied to.
 #[derive(Clone)]
-pub struct Reply(Arc<Mutex<TcpStream>>);
+pub struct Reply {
+    stream: Arc<Mutex<TcpStream>>,
+    pub caller: Caller,
+}
 
 impl Reply {
     pub fn send(&self, line: &str) {
-        let mut stream = self.0.lock().unwrap();
+        let mut stream = self.stream.lock().unwrap();
         let _ = writeln!(stream, "{line}").and_then(|_| stream.flush());
     }
 }
@@ -434,6 +495,7 @@ pub struct RemoteHub {
     port: u16,
     clients: Clients,
     closed: Arc<AtomicBool>,
+    on_action: OnAction,
     /// The latest tasks a remote client started, which their events are followed for in full.
     own: Mutex<VecDeque<String>>,
 }
@@ -450,11 +512,12 @@ impl RemoteHub {
         let port = listener.local_addr()?.port();
         let clients: Clients = Arc::default();
         let closed = Arc::new(AtomicBool::new(false));
+        let on_action: OnAction = Arc::new(on_action);
         let hub = Hub {
             token,
             clients: clients.clone(),
             closed: closed.clone(),
-            on_action: Arc::new(on_action),
+            on_action: on_action.clone(),
         };
         thread::spawn(move || {
             for stream in listener.incoming().map_while(Result::ok) {
@@ -465,7 +528,7 @@ impl RemoteHub {
                 thread::spawn(move || hub.serve(stream));
             }
         });
-        Ok(Self { port, clients, closed, own: Mutex::default() })
+        Ok(Self { port, clients, closed, on_action, own: Mutex::default() })
     }
 
     pub fn port(&self) -> u16 {
@@ -504,7 +567,7 @@ impl RemoteHub {
         self.clients
             .lock()
             .unwrap()
-            .retain_mut(|client| writeln!(client, "{line}").and_then(|_| client.flush()).is_ok());
+            .retain_mut(|(client, _)| writeln!(client, "{line}").and_then(|_| client.flush()).is_ok());
     }
 }
 
@@ -514,10 +577,13 @@ impl Drop for RemoteHub {
         // or registers after and sees the hub closed.
         let mut clients = self.clients.lock().unwrap();
         self.closed.store(true, Ordering::SeqCst);
-        for client in clients.drain(..) {
-            let _ = client.shutdown(Shutdown::Both);
-        }
+        let left: Vec<(TcpStream, Reply)> = clients.drain(..).collect();
         drop(clients);
+        for (client, reply) in left {
+            let _ = client.shutdown(Shutdown::Both);
+            // Told here: on Windows a shutdown does not end a read that another thread waits in (rust-lang/rust#121594).
+            (self.on_action)(RemoteAction::Leave, reply);
+        }
         // Wakes the listener so it sees it is closed and lets go of the port.
         let _ = TcpStream::connect(("127.0.0.1", self.port));
     }
@@ -528,17 +594,17 @@ struct Hub {
     token: String,
     clients: Clients,
     closed: Arc<AtomicBool>,
-    on_action: Arc<dyn Fn(RemoteAction, Reply) + Send + Sync>,
+    on_action: OnAction,
 }
 
 impl Hub {
     /// Adds a client, or disconnects it if the hub has closed; its reads then end at once.
-    fn register(&self, stream: TcpStream) {
+    fn register(&self, stream: TcpStream, reply: Reply) {
         let mut clients = self.clients.lock().unwrap();
         if self.closed.load(Ordering::SeqCst) {
             let _ = stream.shutdown(Shutdown::Both);
         } else {
-            clients.push(stream);
+            clients.push((stream, reply));
         }
     }
 
@@ -552,9 +618,15 @@ impl Hub {
             return;
         }
         let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
-        self.register(stream);
-        let reply = Reply(Arc::new(Mutex::new(replies)));
+        let reply = Reply { stream: Arc::new(Mutex::new(replies)), caller: Caller::default() };
+        self.register(stream, reply.clone());
         reply.send(HELLO);
+        self.listen(reader, &reply);
+        (self.on_action)(RemoteAction::Leave, reply);
+    }
+
+    /// Takes a client's requests until its connection ends or the hub closes.
+    fn listen(&self, reader: BufReader<TcpStream>, reply: &Reply) {
         for line in reader.lines().map_while(Result::ok) {
             if self.closed.load(Ordering::SeqCst) {
                 return;
@@ -579,6 +651,8 @@ impl Hub {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::callers::{note_leaving, Callers};
+    use crate::live_task::LiveTask;
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -1065,7 +1139,8 @@ mod tests {
             parse_action(r#"{"type":"run_task","text":"Export it","mode":"dry"}"#),
             Some(RemoteAction::RunTask {
                 text: "Export it".into(),
-                mode: "dry".into()
+                mode: "dry".into(),
+                wait: 0,
             })
         );
     }
@@ -1076,7 +1151,8 @@ mod tests {
             parse_action(r#"{"type":"run_task","text":"Export it"}"#),
             Some(RemoteAction::RunTask {
                 text: "Export it".into(),
-                mode: "act".into()
+                mode: "act".into(),
+                wait: 0,
             })
         );
     }
@@ -1086,6 +1162,13 @@ mod tests {
         assert_eq!(parse_action(r#"{"type":"run_task","text":"  "}"#), None);
         assert_eq!(parse_action(r#"{"type":"run_task","text":"x","mode":"fly"}"#), None);
         assert_eq!(parse_action(r#"{"type":"set_mode","mode":"fly"}"#), None);
+    }
+
+    #[test]
+    fn a_client_hears_whether_the_mode_it_asked_for_was_taken_and_why_not() {
+        let answer = |refusal| serde_json::from_str::<Value>(&mode_answer(refusal)).unwrap();
+        assert_eq!(answer(None), serde_json::json!({"type": "mode_set"}));
+        assert_eq!(answer(Some("it clicks nothing")), serde_json::json!({"type": "mode_kept", "reason": "it clicks nothing"}));
     }
 
     #[test]
@@ -1287,6 +1370,88 @@ mod tests {
     }
 
     #[test]
+    fn a_client_that_disconnects_or_whose_door_closes_leaves_the_task_it_asked_for() {
+        for (door_closes, before_it_began) in [(false, false), (true, false), (false, true), (true, true)] {
+            let (tx, heard) = mpsc::channel();
+            let tx = Mutex::new(tx);
+            let hub = RemoteHub::start("secret".into(), move |action, reply| {
+                let say = |what: String| drop(tx.lock().unwrap().send((what, reply.clone(), thread::current().id())));
+                if let Some(action) = note_leaving(action, &reply, || say("left".into())) {
+                    say(format!("{action:?}"));
+                }
+            })
+            .unwrap();
+            let (mut stream, _) = connect(hub.port(), "secret");
+            writeln!(stream, r#"{{"type":"begin","text":"Mail it"}}"#).unwrap();
+            let (begin, asked, _) = heard.recv_timeout(WAIT).unwrap();
+            assert!(begin.starts_with("Begin"), "{begin}");
+            let (mut callers, mut live) = (Callers::default(), LiveTask::default());
+            let drive = r#"{"dir":"command","type":"drive","task":"t1","text":"Mail it","mode":"act"}"#;
+            let begins = |callers: &mut Callers, live: &mut LiveTask| {
+                live.sent(drive, 0);
+                callers.began("t1", asked.caller.clone(), Duration::MAX, Instant::now());
+            };
+            if !before_it_began {
+                begins(&mut callers, &mut live);
+                assert_eq!(callers.ending(&mut live, Instant::now(), 0), None);
+            }
+            let _still_open: (Option<RemoteHub>, Option<TcpStream>) = if door_closes {
+                drop(hub);
+                (None, Some(stream))
+            } else {
+                drop(stream);
+                (Some(hub), None)
+            };
+            let row = format!("door closes: {door_closes}, before the task began: {before_it_began}");
+            if door_closes {
+                // On Windows the client's reading thread may sleep on, so whoever closes the door has to say it.
+                let closer = thread::current().id();
+                assert!(heard.try_iter().any(|(what, _, by)| what == "left" && by == closer), "{row}");
+            } else {
+                let left = heard.recv_timeout(WAIT).map(|(what, _, _)| what);
+                assert_eq!(left.as_deref(), Ok("left"), "{row}");
+            }
+            if before_it_began {
+                begins(&mut callers, &mut live);
+            }
+            assert!(callers.ending(&mut live, Instant::now(), 0).is_some(), "{row}");
+        }
+    }
+
+    #[test]
+    fn an_agent_that_gives_its_task_up_leaves_that_one_and_not_the_next_it_asks_for() {
+        let (tx, heard) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let hub = RemoteHub::start("secret".into(), move |action, reply| {
+            note_leaving(action, &reply, || {});
+            tx.lock().unwrap().send(reply).unwrap();
+        })
+        .unwrap();
+        let (mut stream, _reader) = connect(hub.port(), "secret");
+        let (mut callers, mut live) = (Callers::default(), LiveTask::default());
+        for task in ["t1", "t2"] {
+            writeln!(stream, r#"{{"type":"begin","text":"Mail it"}}"#).unwrap();
+            let asked = heard.recv_timeout(WAIT).unwrap();
+            live.sent(&format!(r#"{{"dir":"command","type":"drive","task":"{task}","text":"Mail it"}}"#), 0);
+            callers.began(task, asked.caller, Duration::MAX, Instant::now());
+            assert_eq!(callers.ending(&mut live, Instant::now(), 0), None);
+            writeln!(stream, r#"{{"type":"leave"}}"#).unwrap();
+            heard.recv_timeout(WAIT).unwrap();
+            let stop = callers.ending(&mut live, Instant::now(), 0).unwrap();
+            assert!(stop.contains(&format!(r#""task":"{task}""#)), "{stop}");
+        }
+    }
+
+    #[test]
+    fn reads_how_long_an_agent_waits() {
+        let stays = |line: &str| parse_action(line).unwrap().stays();
+        assert_eq!(stays(r#"{"type":"run_task","text":"Export it","wait":570}"#), Duration::from_secs(570));
+        assert_eq!(stays(r#"{"type":"run_task","text":"Export it"}"#), Duration::ZERO);
+        assert_eq!(stays(r#"{"type":"begin","text":"Mail it"}"#), Duration::MAX);
+        assert_eq!(stays(r#"{"type":"stop"}"#), Duration::ZERO);
+    }
+
+    #[test]
     fn closing_the_hub_disconnects_its_clients() {
         let hub = RemoteHub::start("secret".into(), |_, _| {}).unwrap();
         let (_stream, mut reader) = connect(hub.port(), "secret");
@@ -1354,6 +1519,19 @@ mod tests {
     }
 
     #[test]
+    fn another_agents_request_brings_an_edit_by_hand_into_force_only_while_no_task_runs() {
+        let mut looked = 0;
+        let turned_down = judged(true, || {
+            looked += 1;
+            None
+        });
+        assert_eq!((turned_down, looked), (Some(rejected("busy")), 0), "the person's own task goes on");
+        let judge = |shared: Option<&str>| judged(false, || shared.map(String::from));
+        assert_eq!(judge(Some("")), Some(rejected(NO_SHARED_APP)));
+        assert_eq!((judge(Some("Mail")), judge(None)), (None, None));
+    }
+
+    #[test]
     fn a_task_from_another_agent_is_turned_down_when_busy_or_when_private_mode_has_no_app() {
         let reason = |busy, shared| {
             rejection(busy, shared)
@@ -1411,6 +1589,18 @@ mod tests {
         let (fresh, _) = inbox.listening(now);
         assert_eq!(fresh.len(), HELD_MAX);
         assert_eq!(fresh[0].request, serde_json::json!({"n": 1}));
+    }
+
+    #[test]
+    fn a_person_who_starts_the_app_again_gets_the_bar_once_the_page_listens_however_late() {
+        let (mut inbox, now) = (BarInbox::default(), Instant::now());
+        assert!(!inbox.open());
+        // The door for other agents closing is not about the person.
+        inbox.clear();
+        assert_eq!(inbox.listening(now + ACCEPT_WITHIN * 3), (vec![], vec![]));
+        assert_eq!((inbox.open_was_asked(), inbox.open_was_asked()), (true, false));
+        assert!(inbox.open());
+        assert!(!inbox.open_was_asked());
     }
 
     #[test]

@@ -22,6 +22,11 @@ class Sink:
     async def close(self):
         pass
 
+    async def ping(self):
+        pong = asyncio.get_running_loop().create_future()
+        pong.set_result(0.0)
+        return pong
+
     async def emit(self, event):
         self.events.append(event)
 
@@ -208,7 +213,7 @@ async def test_idle_has_no_control_kinds_and_a_question_on_screen_gives_answer()
     g._tools = (INTENT_TOOL,)
     told, tools = g._rules(g._state())
     assert [t["name"] for t in tools] == ["intent"]
-    assert "Kinds that apply now: request, question, chat, ack, unclear." in told
+    assert "Kinds that apply now: request, cancel_queued, question, chat, ack, unclear." in told
     g2, _ = backend(running=lambda: True)
     g2._tools = (INTENT_TOOL,)
     g2.bind_question(lambda: ("q1", "Allow deleting the file?"))
@@ -364,6 +369,16 @@ async def test_an_unheard_sentence_says_no_speech_just_before_it_ends(monkeypatc
         ("progress", "no_speech"), ("turn_done", "")]
 
 
+async def test_a_sentence_that_got_a_call_is_not_given_up_as_unheard(monkeypatch):
+    monkeypatch.setattr(live_gemini, "UNHEARD_WAIT_S", 0.01)
+    g, sink = backend()
+    await say(g, voiced=False)
+    await g.receive(call("start_task", {"text": "open notes"}))
+    await asyncio.sleep(0.05)
+    assert len(g.pending) == 1 and "turn_done" not in sink.kinds()
+    await g.close()
+
+
 async def test_speech_with_no_words_is_not_no_speech(monkeypatch):
     monkeypatch.setattr(live_gemini, "WORDS_WAIT_S", 0.01)
     g, sink = backend()
@@ -375,7 +390,8 @@ async def test_speech_with_no_words_is_not_no_speech(monkeypatch):
 
 
 @pytest.mark.parametrize("args", [{"kind": "answer", "answer": "allow", "evidence": "可以"},
-                                  {"kind": "resume", "evidence": "可以"}, {"kind": "stop", "evidence": "可以"}])
+                                  {"kind": "resume", "evidence": "可以"}, {"kind": "stop", "evidence": "可以"},
+                                  {"kind": "cancel_queued", "evidence": "可以"}])
 async def test_an_answer_a_resume_or_a_stop_waits_for_all_of_the_sentences_words(args):
     # Re-review S-1 (2026-12-22): Gemini sends the transcript in pieces. "可以" came, the call went and approved, and
     # "等一下再说吗？" came after it. A call that lets something go on or end waits for the end of the reply.
@@ -397,7 +413,7 @@ async def test_a_pause_goes_at_its_first_words():
     assert sink.kinds() == ["heard", "call"]
 
 
-@pytest.mark.parametrize("kind", ["answer", "resume", "stop"])
+@pytest.mark.parametrize("kind", ["answer", "resume", "stop", "cancel_queued"])
 async def test_a_decisive_call_after_the_reply_ended_waits_for_the_transcript_to_settle(kind, monkeypatch):
     # Delta review S-C (2026-12-22): toolCall, turnComplete, then the transcript in pieces; the call went at "可以".
     monkeypatch.setattr(live_gemini, "WORDS_SETTLE_S", 0.05)

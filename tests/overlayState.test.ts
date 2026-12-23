@@ -181,6 +181,36 @@ describe("pause, confirm and undo", () => {
   });
 });
 
+describe("a question that holds a command", () => {
+  const ask: OverlayInput = { type: "confirm", task: "t1", id: "c3", question: 'Run in Terminal: "ls"?', allow: "Run", whole: true };
+  const seen: OverlayInput = { type: "ui/partSeen", id: "c3", part: "question" };
+  const working = (): OverlayState => reduce(submitted(), { type: "step", task: "t1", n: 1, title: "Look", dry: false });
+
+  it("opens the panel and cannot be allowed until all of it was in view there", () => {
+    const pill = { ...working(), view: "pill" as const };
+    const open = reduce(pill, ask);
+    expect(open.view).toBe("panel");
+    expect(canAllow(open)).toBe(false);
+    expect(reduce(open, { type: "ui/answer", allow: true })).toBe(open);
+    const read = reduce(open, seen);
+    expect(canAllow(read)).toBe(true);
+    expect(reduce(read, { type: "ui/answer", allow: true })).toMatchObject({ confirm: null, view: "pill" });
+    expect(reduce(open, { type: "ui/answer", allow: false })).toMatchObject({ confirm: null, view: "pill" });
+  });
+
+  it("must be read again after the panel was closed", () => {
+    const closed = run([seen, { type: "ui/close" }], reduce(working(), ask));
+    expect(canAllow(closed)).toBe(false);
+    expect(canAllow(reduce(closed, { type: "ui/open" }))).toBe(false);
+  });
+
+  it("leaves a plain question as it was: allowed in the pill", () => {
+    const plain = reduce({ ...working(), view: "pill" }, { type: "confirm", task: "t1", id: "c1", question: "Send?", allow: "Send" });
+    expect(plain.view).toBe("pill");
+    expect(canAllow(plain)).toBe(true);
+  });
+});
+
 describe("a question's picture", () => {
   const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
   const working = (): OverlayState =>
@@ -478,8 +508,15 @@ describe("stopping", () => {
     expect(reduce(done, { type: "ui/stop" }).phase).toBe("idle");
   });
 
-  it("follows up a stopped task opened from its notice, as a new task that the old one cannot reach", () => {
+  it("starts afresh when the bar is opened over a stopped task's notice", () => {
     const opened = reduce(reduce(submitted(), { type: "ui/stop" }), { type: "ui/open" });
+    expect(opened).toMatchObject({ phase: "prompt", view: "panel", focused: true, task: null, turns: [] });
+    const next = reduce(opened, { type: "ui/submit", task: "t2", text: "Sort it", at: 1 });
+    expect(next).toMatchObject({ phase: "thinking", task: "t2", request: "Sort it", followUp: false, turns: [] });
+  });
+
+  it("follows up a stopped task by its Follow up, as a new task that the old one cannot reach", () => {
+    const opened = reduce(reduce(submitted(), { type: "ui/stop" }), { type: "ui/open", followUp: true });
     const turns = [{ request: "Export this report", summary: "Stopped" }];
     expect(opened).toMatchObject({ phase: "prompt", view: "panel", focused: true, task: null, request: "", turns });
     const next = reduce(opened, { type: "ui/submit", task: "t2", text: "Try the File menu", at: 1 });
@@ -489,7 +526,7 @@ describe("stopping", () => {
 
   it("forgets a stopped task once its notice goes, is dismissed, or its prompt is closed", () => {
     const stopped = reduce(submitted(), { type: "ui/stop" });
-    for (const end of [[{ type: "ui/settle" }], [{ type: "ui/dismiss" }], [{ type: "ui/open" }, { type: "ui/close" }]] as OverlayInput[][]) {
+    for (const end of [[{ type: "ui/settle" }], [{ type: "ui/dismiss" }], [{ type: "ui/open", followUp: true }, { type: "ui/close" }]] as OverlayInput[][]) {
       const state = run([...end, { type: "ui/open" }, { type: "ui/submit", task: "t2", text: "Sort it", at: 1 }], stopped);
       expect(state).toMatchObject({ task: "t2", followUp: false, turns: [] });
     }
@@ -629,7 +666,7 @@ describe("a task that ran before the page was loaded", () => {
 
   it("runs on the bar as it did, without taking the keyboard", () => {
     const shown = reduce(initialState({ defaultView: "panel", sharing: { kind: "app", app: "Mail" } }), pickUp);
-    expect(shown).toMatchObject({ phase: "thinking", task: "t1", request: "Export", mode: "background", startedAt: 1_000 });
+    expect(shown).toMatchObject({ phase: "thinking", task: "t1", request: "Export", mode: "act", agentsMode: "background", startedAt: 1_000 });
     expect(shown).toMatchObject({ fromAgent: true, shared: "Mail", focused: false, view: "panel", followUp: false });
     expect(reduce(shown, { type: "step", task: "t1", n: 1, title: "Clicking Export", dry: false }).phase).toBe("working");
   });
@@ -680,7 +717,7 @@ describe("private mode", () => {
     });
 
     it("keeps the conversation a stopped task left to follow up", () => {
-      const stopped = reduce(reduce(submit(initialState()), { type: "ui/stop" }), { type: "ui/open" });
+      const stopped = reduce(reduce(submit(initialState()), { type: "ui/stop" }), { type: "ui/open", followUp: true });
       expect(stopped.turns).toHaveLength(1);
       expect(submit(reduce(stopped, unread))).toMatchObject({ phase: "thinking", followUp: true });
     });
@@ -917,15 +954,6 @@ describe("changing course while the task works", () => {
     }
   });
 
-  it("gives them back too when voice withdraws the task, in the open prompt", () => {
-    const typed: OverlayInput = { type: "ui/steer", text: "Not 30" };
-    const withdrawn: OverlayInput = { type: "stopped", task: "t1", withdrawn: true };
-    for (const before of [[typed], [typed, { type: "steer", task: "t1", state: "taken" }]] as OverlayInput[][]) {
-      expect(run([...before, withdrawn], working())).toMatchObject({ phase: "prompt", view: "panel", draft: "Not 30", typed: true });
-    }
-    expect(run([withdrawn], working())).toMatchObject({ draft: "", typed: false });
-  });
-
   it("keeps a change it read and gives back only the one it had not", () => {
     const state = run(
       [
@@ -1078,6 +1106,13 @@ describe("the voice alert", () => {
     const newer = run([...started, voiceOn, alert, { type: "voice_alert", text: "Didn't get that change: say it again" }]);
     expect(reduce(newer, { type: "ui/voiceAlertExpired", text: "Didn't get that request: say it again" }).voiceAlert)
       .toBe("Didn't get that change: say it again");
+  });
+
+  it("says why the helper ended, with cloud voice off and also when voice stops with it", () => {
+    const reason = "The last task did not end, so openSkydive ended its helper";
+    const ended: OverlayInput = { type: "helper_ended", reason };
+    expect(run([...started, ended]).voiceAlert).toBe(reason);
+    expect(run([...started, voiceOn, ended, { type: "live_voice", on: false, connected: false, spent_usd: 0, reason: "Voice stopped with the agent. Turn Cloud voice on again." }]).voiceAlert).toBe(reason);
   });
 
   it("is ignored while cloud voice is off", () => {

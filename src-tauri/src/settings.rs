@@ -122,8 +122,6 @@ pub struct Settings {
     /// The picture boxes the person ticked, for each provider.
     #[serde(deserialize_with = "known_or_default")]
     pub voice_pictures: BTreeMap<VoiceSource, VoicePictures>,
-    /// Start a spoken task on the first words of a sentence. Off by default: it can act on half-heard words.
-    pub early_start: bool,
     /// "My language": the language the person speaks and writes in. Automatic (the default) lets each model guess.
     #[serde(deserialize_with = "language_or_auto")]
     pub language: Language,
@@ -232,7 +230,6 @@ impl Default for Settings {
             voice_source: None,
             voice_on: None,
             voice_pictures: BTreeMap::new(),
-            early_start: false,
             language: Language::Auto,
             background_input: false,
             private_mode: false,
@@ -333,17 +330,54 @@ impl Settings {
         }
     }
 
+    /// Whether an agent that was started with this shared app, or with none and so all of them, sees no more than these
+    /// settings allow.
+    pub fn allows(&self, started_with: Option<&str>) -> bool {
+        self.shared_app().is_none() || self.shared_app() == started_with
+    }
+
     /// Whether going to `after` needs a new bridge, which reads these settings only when it starts. A bridge running
     /// a task is replaced once the task ends, so a change applies from the next task.
     pub fn restarts_bridge(&self, after: &Settings) -> bool {
         self.model != after.model
             || self.custom_address != after.custom_address
-            || (self.brain(), self.voice_source, self.early_start) != (after.brain(), after.voice_source, after.early_start)
+            || (self.brain(), self.voice_source) != (after.brain(), after.voice_source)
             || self.confirm_risky != after.confirm_risky
             || self.confirm_all != after.confirm_all
             || self.pause_on_input != after.pause_on_input
             || (cfg!(windows) && self.background_input != after.background_input)
             || self.shared_app() != after.shared_app()
+    }
+}
+
+/// The settings the bar shows and the agent works with. The file can be ahead of them after an edit by hand.
+pub struct InForce(Mutex<Settings>);
+
+impl InForce {
+    pub fn new(settings: Settings) -> Self {
+        Self(Mutex::new(settings))
+    }
+
+    pub fn get(&self) -> Settings {
+        self.0.lock().unwrap().clone()
+    }
+
+    /// Puts these in force and returns those before.
+    pub fn replace(&self, settings: &Settings) -> Settings {
+        std::mem::replace(&mut *self.0.lock().unwrap(), settings.clone())
+    }
+
+    pub fn is_behind(&self, file: &Settings) -> bool {
+        *self.0.lock().unwrap() != *file
+    }
+
+    /// Whether Private mode is on for the person: in force, or in a file edited by hand that is not in force yet.
+    pub fn is_private(&self, file: &Settings) -> bool {
+        self.0.lock().unwrap().private_mode || file.private_mode
+    }
+
+    pub fn hides_history(&self, file: &Settings) -> bool {
+        !file.keep_history || self.is_private(file)
     }
 }
 
@@ -469,7 +503,7 @@ impl FileStore {
             return Some(format!(
                 "{unread} Your last change replaced it, and the replaced file is kept as {UNREADABLE_COPY}. \
                  Check your choices in Settings. To use the replaced file again, repair that copy, put it back as \
-                 settings.json, then start openSkydive again."
+                 settings.json, then open the bar."
             ));
         }
         let used = match known.good {
@@ -482,7 +516,7 @@ impl FileStore {
         Some(match fs::read(&self.path).and_then(|bytes| self.keep_copy(&bytes)) {
             Ok(()) => format!(
                 "{used} {unread} A copy of it is kept as {UNREADABLE_COPY}, and saving a change replaces it. \
-                 If you repair the file, start openSkydive again."
+                 If you repair the file, openSkydive uses it the next time you open the bar."
             ),
             Err(why) => format!(
                 "{used} No change can be saved yet: openSkydive cannot read and replace settings.json ({why}). Give your \
@@ -928,7 +962,7 @@ mod tests {
         assert!(store.problem().is_some_and(|place| place.contains("line 1")));
         let told = store.untold_problem().unwrap();
         assert!(told.contains("goes on with the choices it had before") && !told.contains("Private mode"), "{told}");
-        assert!(told.contains("If you repair the file, start openSkydive again."), "{told}");
+        assert!(told.contains("If you repair the file, openSkydive uses it the next time you open the bar."), "{told}");
         store.save(&Settings { mode: OverlayMode::Dry, ..store.load() }).unwrap();
         assert_eq!(restarted(&store).load(), Settings { mode: OverlayMode::Dry, ..mine });
     }
@@ -954,14 +988,13 @@ mod tests {
             let told = store.untold_problem().unwrap();
             assert!(told.contains("Your last change replaced it"), "{told}");
             assert!(!told.contains("If you repair the file"), "openSkydive never reads the copy: {told}");
-            assert!(told.contains("repair that copy, put it back as settings.json, then start openSkydive again"), "{told}");
+            assert!(told.contains("repair that copy, put it back as settings.json, then open the bar"), "{told}");
             assert!(!told.contains("Private mode on") && !told.contains("goes on"), "{told}");
             assert_eq!(store.untold_problem(), None);
             let copy = store.path.with_file_name(UNREADABLE_COPY);
             assert_eq!(fs::read_to_string(&copy).unwrap(), "{");
             fs::write(&copy, &good).unwrap();
             fs::rename(&copy, &store.path).unwrap();
-            let store = restarted(&store);
             assert_eq!((store.load(), store.untold_problem()), (guarded(), None));
         }
     }
@@ -1009,9 +1042,9 @@ mod tests {
                     let named = store.untold_problem();
                     assert_eq!(named.is_none(), text == "good");
                     if let Some(told) = named {
-                        assert!(told.contains("If you repair the file, start openSkydive again."), "{told}");
+                        assert!(told.contains("If you repair the file, openSkydive uses it the next time you open the bar."), "{told}");
                         fs::write(&store.path, &good).unwrap();
-                        assert_eq!(restarted(&store).load(), guarded());
+                        assert_eq!(store.load(), guarded(), "as the bar opens");
                     }
                     store.save(&Settings { private_mode: false, ..store.load() }).unwrap();
                     assert_eq!(restarted(&store).load().shared_app(), None, "tasks start again");
@@ -1336,6 +1369,24 @@ mod tests {
         assert_eq!(loaded.model, Settings::default().model);
     }
 
+    /// "Start while I am still speaking" is gone: a file that still has it, on or off, is a whole file, not a damaged one.
+    #[test]
+    fn a_file_with_the_removed_early_start_switch_loads_whole_and_the_next_save_drops_it() {
+        let (_dir, store) = store();
+        for value in ["true", "false", "null", "\"yes\""] {
+            let file = format!(r#"{{"voiceSource":"gemini","confirmAll":true,"earlyStart":{value}}}"#);
+            let Parsed::Whole(loaded) = parse(file.as_bytes()) else { panic!("{file} was read as damaged") };
+            let expected = Settings { voice_source: Some(VoiceSource::Gemini), confirm_all: true, ..Settings::default() };
+            assert_eq!(loaded, expected);
+            written(&store);
+            fs::write(&store.path, file).unwrap();
+            assert_eq!(store.load(), expected);
+            store.save(&store.load()).unwrap();
+            assert!(!fs::read_to_string(&store.path).unwrap().contains("earlyStart"));
+            assert_eq!(store.load(), expected);
+        }
+    }
+
     #[test]
     fn shortcut_hints_are_shown_unless_switched_off_even_in_an_older_file() {
         let (_dir, store) = store();
@@ -1493,6 +1544,35 @@ mod tests {
     }
 
     #[test]
+    fn private_mode_counts_from_the_edit_by_hand_and_until_it_is_no_longer_in_force() {
+        let (open, private) = (Settings::default(), Settings { private_mode: true, ..Settings::default() });
+        let in_force = InForce::new(open.clone());
+        assert!(!in_force.is_behind(&open) && !in_force.is_private(&open) && !in_force.hides_history(&open));
+        assert!(in_force.is_behind(&private) && in_force.is_private(&private) && in_force.hides_history(&private));
+        assert!(in_force.hides_history(&Settings { keep_history: false, ..open.clone() }));
+        assert_eq!(in_force.replace(&private), open);
+        assert_eq!(in_force.get(), private);
+        assert!(in_force.is_private(&open) && in_force.hides_history(&open), "the bar still says private");
+    }
+
+    #[test]
+    fn private_mode_allows_an_agent_of_its_one_app_only_and_without_it_any_is_allowed() {
+        let all = Settings::default();
+        let share = |app: Option<&str>| Settings { private_mode: true, private_app: app.map(String::from), ..all.clone() };
+        for (started_with, settings, allowed) in [
+            (None, share(Some("Mail")), false),
+            (None, share(None), false),
+            (Some("Mail"), share(Some("Notes")), false),
+            (Some("Mail"), share(None), false),
+            (Some("Mail"), share(Some("Mail")), true),
+            (Some("Mail"), all.clone(), true),
+            (None, all.clone(), true),
+        ] {
+            assert_eq!(settings.allows(started_with), allowed, "{started_with:?} with {:?}", settings.shared_app());
+        }
+    }
+
+    #[test]
     fn a_change_the_bridge_reads_at_start_restarts_it_and_others_do_not() {
         let before = Settings::default();
         let changed = [
@@ -1579,17 +1659,6 @@ mod tests {
         assert_eq!(serde_json::to_value(&picked).unwrap()["backgroundInput"], true);
         assert_eq!(older.restarts_bridge(&picked), cfg!(windows));
         assert_eq!(picked.restarts_bridge(&older), cfg!(windows));
-    }
-
-    #[test]
-    fn early_start_is_off_in_older_files_and_a_change_restarts_the_bridge() {
-        let older: Settings = serde_json::from_str(r#"{"voiceSource":"gemini"}"#).unwrap();
-        assert_eq!(serde_json::to_value(&older).unwrap()["earlyStart"], false);
-        let picked: Settings = serde_json::from_str(r#"{"voiceSource":"gemini","earlyStart":true}"#).unwrap();
-        assert_eq!(serde_json::to_value(&picked).unwrap()["earlyStart"], true);
-        assert!(older.restarts_bridge(&picked));
-        assert!(picked.restarts_bridge(&older));
-        assert!(!picked.restarts_bridge(&picked));
     }
 
     #[test]

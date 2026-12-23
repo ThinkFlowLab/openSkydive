@@ -9,12 +9,16 @@
 | Act | The agent does the task. It brings the app it works in to the front, so you see what it does. It tries to ask first before sending, deleting or paying. |
 | Background | As Act, with the same questions, but the app is left where it is and touching the mouse or keyboard does not pause it: you keep using the computer while it works. A step that needs the real mouse and keyboard, such as a click at a point on the screen, still asks first and brings its app forward, and while that step runs, touching the mouse or keyboard pauses it as in Act. |
 | Dry run | The agent plans and shows each step; nothing is clicked or typed. When it is done, **Run it for real** does the same request in Act mode. A follow-up has no such button. |
-| Guide | The agent shows you each step to do yourself. |
+| Guide | The agent shows you each step to do yourself. It circles spots on your main screen. For a spot on another screen it draws no circle, and the step says so. |
 
 Choose the mode in the panel before you run a task; a task started by voice uses the mode chosen there. The app starts
-in the mode you last picked. A mode another agent sets, or **Run it for real**, lasts until the app closes. Background
-replaces the earlier *Work in the background* switch in Settings: if you had it on and have picked no mode since, the
-panel starts in Background.
+in the mode you last picked. A task another agent asks for runs in the mode that agent names, and the panel shows that
+mode while it runs. Your own mode is back when it ends. While the bar has the keyboard and its box is open or has
+words in it, another agent's task is turned down. Retry of an agent's Dry run or Guide keeps that mode; any other uses
+yours. Another agent can change your mode to Dry run or Guide with `set_mode`, but not from those to a mode that
+clicks. That change, or the one **Run it for real** makes, lasts until the app closes.
+Background replaces the earlier *Work in the background* switch in Settings: if you had it on and have picked no mode
+since, the panel starts in Background.
 
 The screen's edge glows blue while the agent works, and amber when it needs you.
 
@@ -36,9 +40,25 @@ notes change no confirmation. *Never send notes* keeps them stored and sends non
 
 ### How sure is "asks first"?
 
-openSkydive judges whether a step is risky only from the words the agent uses to describe it. This catches most
-risky steps and misses some. For a hard guarantee, turn on Settings → Privacy and safety → *Ask before every
-click or keystroke*. With it on, every step that changes anything waits for you.
+For most apps, openSkydive judges whether a step is risky only from the words the agent uses to describe it. This
+catches most risky steps and misses some. For a hard guarantee, turn on Settings → Privacy and safety → *Ask before
+every click or keystroke*. With it on, every step that changes anything waits for you. On macOS, a save, submit or send
+that an edit request does not name asks as well, also with *Ask before sending, deleting or paying* off.
+
+Input to an app that runs what it is given as a command does not depend on those words, and has no switch. openSkydive
+asks before each step that types, pastes, drops something or presses a button there: in terminals (an editor counts
+while its terminal pane is open), Script Editor and Automator on macOS, and the Run dialog and PowerShell ISE on
+Windows. The question shows the whole typed command, and **Allow** stays greyed out until all of it was on screen. For text from
+the clipboard, a dropped file or a Run button, it says that it cannot show what would run. When openSkydive cannot tell
+which app the input goes to, or whether that app runs commands, it asks too. It does not ask again for the Enter right
+after a typed command that you allowed, in the same place, nor for the later clicks of repeated clicking that you agreed to. It also asks
+when one step both does something that may open a developer tool's terminal pane, such as a shortcut or a click on a
+button, and then types.
+
+On Windows and Linux, File Explorer, search boxes and launchers ask only about what is typed or pasted into them, so
+renaming a file by typing asks too. Not covered: Spotlight, a terminal inside a web page or a remote desktop,
+an app that runs code typed into its own window without a terminal (such as IDLE, RStudio or a database tool), and
+opening a script file by double-clicking it.
 
 For your first try, open an app with nothing sensitive in it. Before you allow a step that sends, pays or deletes, check
 the target and the content yourself.
@@ -49,8 +69,12 @@ Type in the panel while it works ("not 30, make it 20") and press Enter: the age
 reads it before its next step. Clicking and typing in the panel is using the mouse and keyboard, so the agent
 usually pauses meanwhile: press Resume once you have sent it. A question open then is withdrawn and asked again
 only if still needed, and so is a guide's pointers. Words the agent did not get to before it finished come back
-to the box. Retry, a follow-up and the history keep the changes it read. The classic agent cannot do this and
-says so: stop it and start again.
+to the box. Retry, a follow-up and the history keep the changes it read. Retry and Run again on a follow-up go on with
+its conversation, so "now delete it" still knows what "it" is. The classic agent cannot do this and
+says so: stop it, press **Follow up** and send the change.
+
+After you stop a task, opening the bar starts a new one that knows nothing of it. To go on from the stopped task,
+press **Follow up** while the bar says **Stopped**.
 
 ## Windows direct input to controls (preview)
 
@@ -88,6 +112,10 @@ In the panel, a question or a failure scrolls into view by itself. The button th
 work once the whole question has been in view for half a second. A question too long for the pill opens the panel.
 
 While the agent thinks or works without Cloud voice, the pill says **Not listening**. Expand it to type a change.
+
+A panel shortcut goes by the letter, digit or mark on the key. On a layout without Latin letters, and for a shortcut with
+⌥ or Alt, it goes by where a US keyboard has that letter. A shortcut you changed in an earlier version stays on the key you
+pressed for it, until you set it again.
 
 Change any of them in Settings → Shortcuts: click a shortcut and press the new keys. Esc Esc is fixed. Settings →
 Shortcuts → *Show shortcuts on buttons* hides the key caps.

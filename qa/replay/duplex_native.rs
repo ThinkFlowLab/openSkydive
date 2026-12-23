@@ -19,6 +19,10 @@ static FIRST_FRAME_NS: AtomicU64 = AtomicU64::new(0);
 static CORRECTION_NS: AtomicU64 = AtomicU64::new(0);
 static CUT_MS: AtomicU64 = AtomicU64::new(0);
 static ENDED: AtomicBool = AtomicBool::new(false);
+/// The number of each packet played: in a long scripted reply every sample of a packet is its number.
+static PLAYED: Mutex<Vec<i16>> = Mutex::new(Vec::new());
+/// The first reply lasts this many seconds and is spoken over in its last one (default: one second in one burst).
+const LONG_REPLY_S: &str = "OPENSKYDIVE_QA_LONG_REPLY_S";
 
 fn synthetic(
     sink: FrameSink,
@@ -50,6 +54,9 @@ fn synthetic(
         t_ns: 0,
     };
     let mut second = None;
+    let later = std::env::var(LONG_REPLY_S)
+        .map(|s| (s.parse::<usize>().unwrap() - 1) * 50)
+        .unwrap_or_default();
     let start = Instant::now();
     let mut end = start;
     let mut epoch = 0;
@@ -80,12 +87,15 @@ fn synthetic(
             end = now;
             epoch = current;
         }
-        while let Ok((seq, samples)) = output.try_recv() {
+        // As the real player: a few packets are scheduled ahead, the rest waits in the queue.
+        while (now + Duration::from_millis(800)).checked_duration_since(end).is_some() {
+            let Ok((seq, samples)) = output.try_recv() else { break };
             if seq == epoch {
+                PLAYED.lock().unwrap().push(i16::from_le_bytes([samples[0], samples[1]]));
                 end = end.max(now) + Duration::from_secs_f64(samples.len() as f64 / 48000.);
                 if ask.is_some_and(|at| n > at + first.len()) && second.is_none() {
                     CORRECTION_NS.store(replay_ns(), Ordering::Release);
-                    second = Some(n);
+                    second = Some(n + later);
                 }
             }
         }
@@ -97,7 +107,7 @@ fn synthetic(
             begin = Some(n);
         }
         let piece = match (ask, second) {
-            (_, Some(at)) => change.get(n - at),
+            (_, Some(at)) => n.checked_sub(at).and_then(|i| change.get(i)),
             (Some(at), None) => n.checked_sub(at).and_then(|i| first.get(i)),
             _ => begin.and_then(|at| start_task.get(n - at)),
         };
@@ -107,6 +117,15 @@ fn synthetic(
         );
     }
     Err("No response before timeout".into())
+}
+
+/// Ten packets a second, and only the last second may be cut.
+fn check_long_reply() {
+    let Ok(seconds) = std::env::var(LONG_REPLY_S) else { return };
+    let played = PLAYED.lock().unwrap();
+    println!("long_reply_s={seconds} packets_played={}", played.len());
+    assert!(played.iter().copied().eq((1000..).take(played.len())), "packets missing or out of order: {played:?}");
+    assert!(played.len() >= seconds.parse::<usize>().unwrap() * 10 - 10);
 }
 
 #[test]
@@ -180,7 +199,8 @@ fn duplex_native_replay() {
         } else {
             assert!(!matches!(kind, "voice_audio" | "voice_cut"));
             match kind {
-                "voice_listening" => LISTENING.store(true, Ordering::Release),
+                // Its first one comes once the bridge would hear a sentence from its start.
+                "voice_activity" => LISTENING.store(true, Ordering::Release),
                 "voice_request" => spoken = v["submit"] == true,
                 "thinking" if submitted => RUNNING.store(true, Ordering::Release),
                 "paused" => held += 1,
@@ -209,6 +229,7 @@ fn duplex_native_replay() {
     }
     std::thread::sleep(Duration::from_millis(100));
     let cut = CUT_MS.load(Ordering::Acquire);
+    check_long_reply();
     println!("held={held} cut_remaining_ms={cut} follow_up={correction} taken={taken} changed={changed}");
     assert!(
         spoken && submitted && cut > 0 && held >= 1 && correction && taken && changed && ENDED.load(Ordering::Acquire)

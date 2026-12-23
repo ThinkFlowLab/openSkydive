@@ -44,6 +44,22 @@ describe("idle", () => {
   });
 });
 
+describe("the mode row during another agent's task", () => {
+  it("shows the mode that runs, and then the person's own again", () => {
+    const theirs = state([
+      { type: "ui/open" },
+      { type: "ui/setMode", mode: "dry" },
+      { type: "ui/submit", task: "t1", text: "Export the ledger", at: 0, fromAgent: true, agentsMode: "act" },
+      { type: "ui/open" },
+    ]);
+    const isPressed = (name: string): string | null => button(name).getAttribute("aria-pressed");
+    show(theirs);
+    expect([isPressed("Act"), isPressed("Dry run"), button("Act").disabled]).toEqual(["true", "false", true]);
+    show(reduce(theirs, { type: "done", task: "t1", summary: "ok", steps: 0 }));
+    expect([isPressed("Act"), isPressed("Dry run"), button("Act").disabled]).toEqual(["false", "true", false]);
+  });
+});
+
 describe("prompt", () => {
   beforeEach(() => show(state([{ type: "ui/open" }])));
 
@@ -763,12 +779,21 @@ describe("who is listening", () => {
     expect(note().textContent).toBe("Not listening while the task runs.");
   });
 
-  it("says in the panel what voice lost, also after it withdrew the task it had begun", () => {
+  it("says on the pill and in the panel why the helper ended, with cloud voice off", () => {
+    const reason = "The last task did not end, so openSkydive ended its helper";
+    const pill = state([...started, { type: "helper_ended", reason } as OverlayInput]);
+    show(pill);
+    expect(root.querySelector("[data-part=pill] [data-part=title]")?.textContent).toBe(reason);
+    show({ ...pill, view: "panel" });
+    expect(root.querySelector("[data-part=panel]")?.textContent).toContain(reason);
+  });
+
+  it("says in the panel what voice lost", () => {
     const lost = "Didn't catch that request: say it again";
     const running = state(started);
     const listening = { ...running, liveVoice: { ...running.liveVoice, on: true, listening: true } };
-    const after = [{ type: "stopped", task: "t1", withdrawn: true }, { type: "voice_alert", text: lost }] as OverlayInput[];
-    const alerted = after.reduce(reduce, listening);
+    const open = { ...state([{ type: "ui/open" }]), liveVoice: listening.liveVoice };
+    const alerted = reduce(open, { type: "voice_alert", text: lost });
     show(alerted);
     const line = () => root.querySelector('[data-part="cloud-status"]')?.textContent ?? "";
     expect(line().startsWith(`${lost}. Cloud voice on:`)).toBe(true);
@@ -1044,6 +1069,44 @@ describe("a question's picture", () => {
     expect(buttons()).toEqual(["Skip"]);
   });
 
+  describe("a command to be read whole", () => {
+    const command: OverlayInput = {
+      type: "confirm", task: "t1", id: "c1", question: `Run in Terminal: "${"ls ".repeat(400)}; rm x"?`, allow: "Run", whole: true,
+    };
+
+    const run = (): HTMLButtonElement | undefined =>
+      [...root.querySelectorAll<HTMLButtonElement>("[data-part=ask-foot] .actions button")].find((b) => b.textContent === "Run");
+
+    it("offers Run only once all of a long command was scrolled through", () => {
+      live([...working, command]);
+      sight.place({ body: [0, 300], actions: [240, 300], question: [10, 900] });
+      sight.look();
+      sight.dwell();
+      expect(root.querySelector("[data-part=question]")?.textContent).toContain('; rm x"?');
+      expect(buttons()).toContain("Skip");
+      expect(run()?.disabled).toBe(true);
+      expect(root.querySelector("[data-part=ask-foot]")?.textContent).toContain("Show the rest");
+      const at = (scrolled: number): void => {
+        sight.place({ question: [10 - scrolled, 900 - scrolled] });
+        sight.scroll();
+        sight.dwell();
+      };
+      at(710); // a jump to its end: what is between was not in view
+      expect(run()?.disabled).toBe(true);
+      at(470);
+      expect(run()?.disabled).toBe(true);
+      at(230);
+      expect(run()?.disabled).toBe(false);
+    });
+
+    it("offers no Run in the pill", () => {
+      const { handle } = live([...working, command]);
+      handle({ type: "ui/close" });
+      expect(buttons()).not.toContain("Run");
+      expect(root.textContent).toContain("Open the panel to review");
+    });
+  });
+
   describe("below the fold", () => {
     const SCREEN = ["Invoices", "Row 3 · Paid"];
     /** A scroll area 300 px tall whose bottom 40 px the question's buttons cover; `by` is how far it is scrolled. */
@@ -1066,7 +1129,7 @@ describe("a question's picture", () => {
       // The question is in view, the top of the picture too, but not its bottom, nor the window's text.
       expect(view.current().confirm?.seen).toEqual(["question"]);
       expect(buttons()).toEqual(["Skip"]);
-      expect(routeKey("Cmd+Enter", defaultBindings("mac"), view.current())).toBeNull();
+      expect(routeKey({ place: "Cmd+Enter", letter: "Cmd+Enter", typed: true }, defaultBindings("mac"), "mac", view.current())).toBeNull();
       // Scrolled so the window's text sits under the buttons: the picture's bottom is now in view, the text is not.
       layout(205);
       sight.scroll();
@@ -1079,7 +1142,7 @@ describe("a question's picture", () => {
       sight.dwell();
       expect(view.current().confirm?.seen).toEqual(["question", "picture", "screenText"]);
       expect(buttons()).toEqual(["Allow", "Skip"]);
-      expect(routeKey("Cmd+Enter", defaultBindings("mac"), view.current())).toEqual({ type: "answer", allow: true });
+      expect(routeKey({ place: "Cmd+Enter", letter: "Cmd+Enter", typed: true }, defaultBindings("mac"), "mac", view.current())).toEqual({ type: "answer", allow: true });
     });
 
     it("never offers Allow while nothing has any height, as when the panel is not laid out", () => {
@@ -1123,7 +1186,7 @@ describe("a question's picture", () => {
     button("Collapse").click();
     expect(view.current().view).toBe("pill");
     expect(view.current().confirm).toMatchObject({ picture: "pending", seen: [] });
-    expect(routeKey("Cmd+Enter", defaultBindings("mac"), view.current())).toBeNull();
+    expect(routeKey({ place: "Cmd+Enter", letter: "Cmd+Enter", typed: true }, defaultBindings("mac"), "mac", view.current())).toBeNull();
     expect(routeShortcut("allow", view.current())).toBeNull();
     // A late load of the picture let go of says nothing.
     load(first, 480, 300);
@@ -1464,8 +1527,8 @@ describe("a question's picture", () => {
       const view = tall();
       showRest()?.focus();
       // The rest comes into view and waits there, so the hint goes; it leaves before its time, so the hint is back.
-      view.body.scrollTop = 260;
-      sight.place({ body: [0, 300], actions: [240, 300], question: [-250, -140], picture: [-130, 170], screenText: [180, 240] });
+      view.body.scrollTop = 230;
+      sight.place({ body: [0, 300], actions: [270, 300], question: [-220, -110], picture: [-100, 200], screenText: [210, 270] });
       sight.scroll();
       expect(hint()).toBeNull();
       expect(document.activeElement).toBe(root.querySelector("[data-part=question]"));
@@ -1543,8 +1606,8 @@ describe("a question's picture", () => {
       const view = tall();
       expect(said()).toEqual([expect.stringContaining(HINT)]);
       // The rest comes into view and waits there, so the hint goes; it leaves before its time, so the hint is back.
-      view.body.scrollTop = 260;
-      sight.place({ body: [0, 300], actions: [240, 300], question: [-250, -140], picture: [-130, 170], screenText: [180, 240] });
+      view.body.scrollTop = 230;
+      sight.place({ body: [0, 300], actions: [270, 300], question: [-220, -110], picture: [-100, 200], screenText: [210, 270] });
       sight.scroll();
       expect(hint()).toBeNull();
       view.body.scrollTop = 0;
@@ -1765,6 +1828,47 @@ describe("a question's picture", () => {
       expect(seen(view)).toEqual(["question"]);
       sight.wait(1);
       expect(seen(view)).toEqual(["picture", "question"]);
+    });
+
+    it("does not count a part taller than the panel whose middle was jumped over", () => {
+      const view = live([...working, takeOver()]);
+      load(images()[0], 480, 600);
+      const showRest = (): HTMLButtonElement | null => root.querySelector<HTMLButtonElement>("[data-part=show-rest]");
+      const parts: Record<string, [number, number]> = { question: [10, 1200], picture: [1210, 1300], screenText: [1310, 1350] };
+      const lay = area(1420);
+      lay(parts);
+      sight.look();
+      sight.dwell();
+      body().scrollTop = 1120; // straight to the end of it
+      lay(parts);
+      sight.dwell();
+      expect(seen(view)).toEqual(["picture", "screenText"]);
+      expect(buttons()).toEqual(["Skip"]);
+      expect(hint()?.textContent).toContain("Scroll up");
+      for (let i = 0; i < 10 && showRest() !== null; i += 1) {
+        showRest()?.click();
+        lay(parts);
+        sight.dwell();
+      }
+      expect(seen(view)).toEqual(["picture", "question", "screenText"]);
+      expect(buttons()).toEqual(["Take over", "Skip"]);
+    });
+
+    it("starts a part again when it is laid out at another height", () => {
+      const view = live([...working, takeOver()]);
+      load(images()[0], 480, 600);
+      const lay = area(900);
+      lay({ question: [10, 400], picture: [410, 420], screenText: [430, 440] });
+      sight.look();
+      sight.dwell(); // its first 230 px
+      body().scrollTop = 230;
+      const narrow: Record<string, [number, number]> = { question: [10, 460], picture: [470, 480], screenText: [490, 500] };
+      lay(narrow); // the panel became narrower: other lines are in those 230 px now
+      sight.dwell();
+      body().scrollTop = 300;
+      lay(narrow);
+      sight.dwell();
+      expect(seen(view)).toEqual(["picture", "screenText"]);
     });
 
     it("says nothing about scrolling while every part not yet seen is in view and only waiting", () => {
@@ -2098,7 +2202,13 @@ describe("changing course while the task works", () => {
     show(state([...working, { type: "ui/steer", text: "Not 30, make it 20" }]));
     show(state([...working, { type: "ui/steer", text: "Not 30, make it 20" }, { type: "steer", task: "t1", state: "not_taken" }]));
     expect(input().value).toBe("Not 30, make it 20");
-    expect(note()).toBe("The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: stop the task and run them, or send them once it ends.");
+    expect(note()).toBe("The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: stop the task, press Follow up and run them, or send them once it ends.");
+  });
+
+  it("names no Follow up for another agent's task, whose stopped notice has none", () => {
+    const theirs: OverlayInput[] = [{ type: "ui/open" }, { type: "ui/submit", task: "t1", text: "Export the ledger", at: 0, fromAgent: true }];
+    show(state([...theirs, { type: "ui/open" }, { type: "ui/steer", text: "Only May" }, { type: "steer", task: "t1", state: "not_taken" }]));
+    expect(note()).toContain("stop the task and run them, or send them once it ends.");
   });
 
   it("gives the words back as a follow-up when the task ended before they reached it", () => {
@@ -2411,9 +2521,20 @@ describe("how a task ended", () => {
     expect([...pill().querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Dismiss"]);
   });
 
-  it("asks for a follow-up in the prompt opened after a stop", () => {
+  it("asks for a follow-up after a stop only once Follow up was pressed", () => {
+    const placeholder = (): string | undefined => root.querySelector("textarea")?.placeholder;
+    show(state([...started, { type: "ui/stop" }, { type: "ui/open", followUp: true }]));
+    expect(placeholder()).toMatch(/follow.up/i);
     show(state([...started, { type: "ui/stop" }, { type: "ui/open" }]));
-    expect(root.querySelector("textarea")?.placeholder).toMatch(/follow.up/i);
+    expect(placeholder()).toMatch(/what to do/i);
+  });
+
+  it("follows a stopped task up by its button, which shows no shortcut: the bar's own starts afresh", () => {
+    const keys = keyLabels(defaultBindings("windows"), "windows");
+    createView(root, (intent) => intents.push(intent), () => keys, true, noHistory)(state([...started, { type: "ui/stop" }]));
+    expect(button("Follow up").querySelector("kbd")).toBeNull();
+    button("Follow up").click();
+    expect(intents).toEqual([{ type: "open", followUp: true }]);
   });
 
   it("says Stopped in a neutral pill with Follow up and Dismiss", () => {
@@ -2531,6 +2652,16 @@ describe("what cloud voice does now", () => {
       Object.defineProperty(line(), "scrollWidth", { value: px, configurable: true });
     };
     const saying = (text: string): OverlayState => state([...working, paused("Holding…"), activity("hearing", text)]);
+    /** Without a direction the line ends at 300 px and the last letter lies here. jsdom lays out no text. */
+    const lastLetter = (left: number, right: number): (() => string) => {
+      let measured = "";
+      line().getBoundingClientRect = () => new DOMRect(100, 0, 200, 20);
+      Range.prototype.getBoundingClientRect = function (this: Range) {
+        measured = this.toString();
+        return new DOMRect(left, 0, right - left, 20);
+      };
+      return () => measured;
+    };
 
     it("lose their start and keep the newest, with the whole sentence on hover and to a screen reader", () => {
       show(state(working));
@@ -2541,6 +2672,49 @@ describe("what cloud voice does now", () => {
       wide(200);
       show(saying(words));
       expect(line().hasAttribute("data-newest")).toBe(false);
+    });
+
+    const arabic = "أرسلها إلى آنا وليس إلى بيتر هذه المرة وأخبرها أننا سنتأخر قليلا لأن القطار لا يعمل اليوم وعليها أن تبدأ";
+    it.each([
+      ["Arabic", "أرسلها إلى آنا وليس إلى بيتر هذه المرة", "rtl"],
+      ["Hebrew", "תשלח את זה לאנה ולא לפיטר הפעם", "rtl"],
+      ["the last 80 characters of a longer sentence", arabic.slice(-80), "rtl"],
+      ["an English title inside an Arabic sentence", "أرسل The Quarterly Finance Report إلى آنا", "rtl"],
+      ["a Latin name first, then Arabic", "Anna أرسل لها التقرير الجديد", "rtl"],
+      ["Arabic with a time last", "أرسلها إلى Anna غدا قبل 9:30", "rtl"],
+      ["Arabic that goes on in English", "أرسل the new quarterly report for the finance team in Berlin to Anna today", ""],
+      ["Hebrew that goes on in English", "תשלח the new quarterly report for the finance team in Berlin to Anna today", ""],
+      ["Arabic-Indic digits before English", "٣٠ copies for the finance team", ""],
+      ["Arabic-Indic digits after English", "copies for the finance team ٣٠", ""],
+      ["English with an Arabic name", "30 copies to أحمد before 9:30 today", ""],
+      ["Chinese", "把 Q3 report 发给 אנה 吧", ""],
+      ["no letters", "30 9:30 …", ""],
+    ])("follow the last letter once it would be out of view, here in %s", (_name, said, dir) => {
+      show(state(working));
+      wide(201);
+      const measured = lastLetter(99, 108);
+      show(saying(said));
+      expect([line().dir, line().hasAttribute("data-newest"), line().textContent]).toEqual([dir, true, `“${said}”`]);
+      expect(measured()).toBe(dir === "" ? "" : said.match(/\p{L}(?=\P{L}*$)/u)?.[0]);
+      wide(200);
+      show(saying(said));
+      expect([line().hasAttribute("dir"), line().hasAttribute("data-newest")]).toEqual([false, false]);
+      wide(201);
+      show(state([...working, { type: "step", task: "t1", n: 2, title: said, dry: false }]));
+      expect(line().hasAttribute("dir")).toBe(false);
+    });
+
+    it.each<[string, number, number, string]>([
+      ["at its right edge", 291, 300, ""],
+      ["at its left edge", 100, 109, ""],
+      ["past its right edge", 292, 301, "rtl"],
+      ["past its left edge", 99, 108, "rtl"],
+    ])("keep the English before a name in Arabic while its last letter is in the line: %s", (_where, left, right, dir) => {
+      show(state(working));
+      wide(201);
+      lastLetter(left, right);
+      show(saying("please send the quarterly report for this year to أحمد"));
+      expect([line().dir, line().hasAttribute("data-newest")]).toEqual([dir, true]);
     });
 
     it("are the only ones that do: a step or a reason keeps its start", () => {
@@ -3030,7 +3204,12 @@ describe("the speaker button", () => {
   });
 
   it("says what a click does, and that replies are muted", () => {
-    const on = state([{ type: "ui/open" }, voiceOn, { type: "voice_listening" }]);
+    const opened = state([{ type: "ui/open" }, voiceOn, { type: "voice_listening" }]);
+    show(opened);
+    expect(root.querySelector<HTMLInputElement>("[data-part=input]")!.placeholder).toBe("Wait for the microphone or type");
+    const on = reduce(opened, { type: "voice_activity", state: "listening", text: "", resumes: false });
+    show(reduce(on, { type: "voice_activity", state: "hearing", text: "", resumes: false }));
+    expect(root.querySelector<HTMLInputElement>("[data-part=input]")!.placeholder).toContain("Speak or type");
     show(on);
     expect(button().getAttribute("aria-label")).toBe("Mute spoken replies");
     expect(button().dataset["muted"]).toBe("false");

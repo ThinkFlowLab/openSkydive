@@ -199,16 +199,12 @@ def test_a_window_number_is_an_apps_own_and_ends_with_the_driver_session():
     assert calls[-1]["args"]["code"] == LOOK_4  # the old session's number is gone, chosen or not
 
 
-def test_the_start_looks_at_the_front_window_by_its_title_where_its_app_has_no_name():
-    listing = ("[app=0 'openskydive' (running) · 7 windows 'openSkydive', 'openSkydive ring',\n"
-               " app=2 'Google Chrome' (running) · 1 window 'Gmail - Google Chrome',\n"
-               " app=5 'Microsoft Edge' (running) · 1 window 'New tab - Microsoft\\u200b Edge']")
-    for title, app in (("Gmail - Google Chrome", 2), ("New tab - Microsoft\u200b Edge", 5)):
-        b = brain([], start=True)
-        b.front_title = lambda title=title: title
-        history = [SYSTEM, {"role": "user", "content": "x"}]
-        history += result(ask(b, history).calls[0]["id"], listing)
-        assert ask(b, history).calls[0]["args"]["code"] == f"app = computer.app({app})\napp.read(view=\"both\", full=True)"
+def test_the_start_looks_at_no_window_when_several_apps_have_one():
+    b = brain([[act(1, "look", app=5)]], start=True)
+    history = [SYSTEM, {"role": "user", "content": "x"}]
+    history += result(ask(b, history).calls[0]["id"], "[app=2 'Google Chrome' (running) · 1 window 'Gmail - Google Chrome',\n"
+                                                      " app=5 'Microsoft Edge' (running) · 1 window 'New tab']")
+    assert ask(b, history).calls[0]["id"] == "c1" and b.calls == 1
 
 
 def test_open_is_refused_for_an_app_already_running_with_a_window():
@@ -1708,3 +1704,53 @@ def test_an_app_with_one_window_gets_no_word_about_others():
     ask(b, history)
     ask(b, history + result("c1", CALCULATOR, png(1000, 1000)))
     assert not any("Other windows" in s[-1] for s in sent())
+
+
+# ---- a request as the recognizer writes it --------------------------------------------------------------------------
+def test_numbers_the_recognizer_wrote_in_words_reach_the_model_in_digits():
+    b = gemini([[act(1, "apps")], [act(2, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "ADD ONE THOUSAND TWO HUNDRED THIRTY ONE AND ONE HUNDRED TEN"}]
+    ask(b, history)
+    history += result("c1", "[app=1 'Notes' (running) · 1 window 'ONE HUNDRED DAYS']")
+    history.append({"role": "user", "content": "[STEERING] NO ONE HUNDRED ELEVEN"})
+    ask(b, history)
+    texts = [s[-1] for s in sent()]
+    assert any(t.endswith("ADD 1231 AND 110 (1231 is 1 2 3 1.)") for t in texts)
+    assert any(t.startswith("[STEERING] NO 111") and "ADD 1231 AND 110" in t for t in texts)
+    assert any("ONE HUNDRED DAYS" in t for t in texts)  # what a window shows is left alone
+    assert len(FakeWire.opened) == 1
+
+
+def test_a_no_in_the_recognizer_s_sentence_is_shown_with_the_commas_it_may_have():
+    """Live, 2026-12-22: without them Gemini opened the first app in 6 of 6."""
+    b = gemini([[act(1, "apps")], [act(2, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "OPEN NOTES NO REMINDERS"}]
+    ask(b, history)
+    note = live_brain.WITH_COMMAS.format(words="OPEN NOTES, no, REMINDERS")
+    assert sent()[0][-1].endswith("OPEN NOTES NO REMINDERS" + note)
+    ask(b, [*history, *result("c1", "[]"), {"role": "user", "content": "[STEERING] OPEN NOTES NO REMINDERS"}])
+    assert sent()[-2][-1].startswith("[STEERING] OPEN NOTES NO REMINDERS" + note)
+
+
+@pytest.mark.parametrize("words", ["Open Notes, no, Reminders", "OPEN NOTES", "NO THANKS", "OPEN NOTES NO", "ADD FIVE TO THE LIST",
+                                   "Add one hundred"])
+def test_words_with_no_such_no_and_no_large_number_get_no_note(words):
+    b = gemini([[act(1, "apps")]])
+    ask(b, [SYSTEM, {"role": "user", "content": preamble_act() + words}])
+    assert sent()[0][-1].endswith(words)
+
+
+def test_a_correction_has_the_request_beside_it_and_a_new_connection_gets_both_uncut():
+    b = gemini([[act(1, "apps")], [act(2, "apps")], [act(3, "apps")]])
+    whole, change = "Open Calculator " + "and add 5 " * 60 + "END", "use 7 " * 80 + "STOP"
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + whole}]
+    ask(b, history)
+    history += result("c1", "[]")
+    history.append({"role": "user", "content": "[STEERING] " + change})
+    ask(b, history)
+    assert next(s[1] for s in sent() if s[0] == "text" and change in s[1]).endswith("precedence): " + whole)
+    asyncio.run(b.close())
+    history += result("c2", "Window 0")
+    ask(b, history)
+    record = sent(1)[0][1]
+    assert whole in record and change in record

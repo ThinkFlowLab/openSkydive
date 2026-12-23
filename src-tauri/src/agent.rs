@@ -6,31 +6,39 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::backend::{AgentBackend, Invocation, ProcessBackend};
+use crate::settings::{InForce, Settings};
 use crate::tracker::TaskTracker;
 
 pub type Sink = Arc<dyn Fn(String) + Send + Sync>;
 const VOICE_LOST: &str = r#"{"dir":"event","type":"live_voice","on":false,"connected":false,"spent_usd":0.0,"reason":"Voice stopped with the agent. Turn Cloud voice on again."}"#;
 pub type ExitHook = Arc<dyn Fn() + Send + Sync>;
 
+/// Why a task ends that could see more than the bar says by now.
+const SEES_LESS: &str = "You changed what the agent may see, so this task was ended.";
+
 struct Running {
     backend: ProcessBackend,
     alive: Arc<AtomicBool>,
-    /// Whether cloud voice was turned on in this process, so that it can hear a sentence to its end.
-    listens: bool,
+    /// The one app this process was started for; none when it may see every app.
+    shared_app: Option<String>,
 }
 
 impl Running {
     fn is_up(&self) -> bool {
         self.alive.load(Ordering::SeqCst)
     }
-
-    fn hears(&self) -> bool {
-        self.listens && self.is_up()
-    }
 }
 
 fn turns_voice_on(command: &serde_json::Value) -> bool {
     command["type"] == "set_live_voice" && command["on"] == true
+}
+
+/// Hands a line of the bridge to the app, unless it is about a task the core ended.
+fn pass_on(tracker: &Mutex<TaskTracker>, sink: &Sink, line: String) {
+    let heard = tracker.lock().unwrap().received(&line);
+    if heard {
+        sink(line);
+    }
 }
 
 pub struct Agent {
@@ -45,6 +53,8 @@ pub struct Agent {
     stale: AtomicBool,
     /// Called when the current bridge process exits or its output closes, after any failure it left is sent.
     exit_hook: Arc<Mutex<Option<ExitHook>>>,
+    /// Set while an update installs, when no bridge may run.
+    closed: AtomicBool,
 }
 
 impl Agent {
@@ -58,6 +68,7 @@ impl Agent {
             generation: Arc::new(AtomicU64::new(0)),
             stale: AtomicBool::new(false),
             exit_hook: Arc::new(Mutex::new(None)),
+            closed: AtomicBool::new(false),
         }
     }
 
@@ -73,17 +84,25 @@ impl Agent {
             self.replace(opening);
         }
         self.tracker.lock().unwrap().sent(line);
+        self.deliver(line);
+    }
+
+    /// Writes a line to the bridge, which is started for it if none runs. Not for a task that `end_task` ended since `send`
+    /// noted it: its stop is out already, and the task would run unseen.
+    fn deliver(&self, line: &str) {
         let mut running = self.running.lock().unwrap();
-        // Only the bridge that heard a sentence's first words gets the rest of it.
-        if command["early"] == true && !running.as_ref().is_some_and(Running::hears) {
+        if self.tracker.lock().unwrap().is_too_late(line) {
+            return;
+        }
+        // Read under this lock: `close` ends whatever was started before it, and nothing is started after it.
+        if self.closed.load(Ordering::SeqCst) {
             drop(running);
-            return self.withdraw();
+            return self.fail("openSkydive is installing an update");
         }
         if let Err(error) = self.ensure_running(&mut running, &self.invocation) {
             return self.fail(&format!("Couldn't start the agent: {error}"));
         }
         if let Some(started) = running.as_mut() {
-            started.listens |= opening;
             if let Err(error) = started.backend.send(line) {
                 drop(running);
                 self.fail(&format!("Couldn't reach the agent: {error}"));
@@ -101,7 +120,7 @@ impl Agent {
             return;
         }
         let mut running = self.running.lock().unwrap();
-        if self.generation.load(Ordering::SeqCst) != generation {
+        if self.generation.load(Ordering::SeqCst) != generation || self.closed.load(Ordering::SeqCst) {
             return; // started or replaced meanwhile: this invocation may have old settings
         }
         if let Err(error) = self.ensure_running(&mut running, || invocation) {
@@ -135,6 +154,30 @@ impl Agent {
         self.tracker.lock().unwrap().is_busy()
     }
 
+    /// Whether a new task would be turned down now: one runs, or an update installs.
+    pub fn refuses_tasks(&self) -> bool {
+        self.is_busy() || self.closed.load(Ordering::SeqCst)
+    }
+
+    /// Ends the bridge and starts none until `open`, so that an update can replace its files. False, with nothing
+    /// changed, while a task runs.
+    pub fn close(&self) -> bool {
+        {
+            let tracker = self.tracker.lock().unwrap();
+            if tracker.is_busy() {
+                return false;
+            }
+            self.closed.store(true, Ordering::SeqCst);
+        }
+        self.replace(false);
+        true
+    }
+
+    /// Takes tasks again after `close`.
+    pub fn open(&self) {
+        self.closed.store(false, Ordering::SeqCst);
+    }
+
     /// Ends the bridge so that the next task uses new settings, for example a new model.
     /// A task that is running is left to finish on the bridge it started on.
     pub fn restart(&self) {
@@ -143,6 +186,41 @@ impl Agent {
         } else {
             self.replace(false);
         }
+    }
+
+    /// Makes `settings` the ones in force, which the next bridge starts with. A bridge that started with others is replaced;
+    /// a task that could see more than `settings` allow is ended at once. Returns the settings before, and whether a task
+    /// was ended.
+    pub fn adopt(&self, in_force: &InForce, settings: &Settings) -> (Settings, bool) {
+        let before = in_force.replace(settings);
+        if before.private_mode != settings.private_mode {
+            self.duplex.stop();
+            // A task may keep its bridge until it ends: that bridge is told now, and turns cloud voice off.
+            let line = serde_json::json!({ "dir": "command", "type": "private_mode", "on": settings.private_mode });
+            self.tell_if_running(&line.to_string());
+        }
+        let ended = self.sees_more_than(settings) && self.end_task(SEES_LESS);
+        if !ended && before.restarts_bridge(settings) {
+            self.restart();
+        }
+        (before, ended)
+    }
+
+    /// Whether the bridge that runs was started with more in sight than `settings` allow.
+    fn sees_more_than(&self, settings: &Settings) -> bool {
+        let running = self.running.lock().unwrap();
+        running.as_ref().is_some_and(|bridge| !settings.allows(bridge.shared_app.as_deref()))
+    }
+
+    /// Ends the task that runs, if there is one, and says why. The bridge is told to stop, so that a step under way lets
+    /// go of the mouse and the keys, and is replaced before the next command.
+    fn end_task(&self, reason: &str) -> bool {
+        let Some((stop, failed)) = self.tracker.lock().unwrap().end(reason) else { return false };
+        self.stale.store(true, Ordering::SeqCst);
+        // First, so that another agent waiting for its step hears why, before the bridge says "stopped".
+        (self.sink)(failed);
+        self.tell_if_running(&stop);
+        true
     }
 
     fn replace(&self, opening: bool) {
@@ -162,13 +240,8 @@ impl Agent {
         }
     }
 
-    fn withdraw(&self) {
-        if let Some(event) = self.tracker.lock().unwrap().withdrawal() {
-            (self.sink)(event);
-        }
-    }
-
     fn spawn(&self, invocation: &Invocation) -> std::io::Result<Running> {
+        self.tracker.lock().unwrap().bridge_starts();
         let alive = Arc::new(AtomicBool::new(true));
         let mine = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let current = self.generation.clone();
@@ -191,8 +264,7 @@ impl Agent {
                 if duplex.receive(&line, write.clone()) {
                     return;
                 }
-                tracker.lock().unwrap().received(&line);
-                sink(line);
+                pass_on(&tracker, &sink, line);
             }
         };
         let (sink, tracker, flag) = (self.sink.clone(), self.tracker.clone(), alive.clone());
@@ -207,7 +279,7 @@ impl Agent {
             if duplex.stop() {
                 sink(VOICE_LOST.to_owned());
             }
-            let failure = tracker.lock().unwrap().failure("The agent stopped unexpectedly");
+            let failure = tracker.lock().unwrap().bridge_ended();
             if let Some(event) = failure {
                 sink(event);
             }
@@ -217,7 +289,8 @@ impl Agent {
             }
         };
         let backend = ProcessBackend::spawn(invocation, on_line, on_exit)?;
-        Ok(Running { backend, alive, listens: false })
+        let shared_app = invocation.shared_app().map(String::from);
+        Ok(Running { backend, alive, shared_app })
     }
 }
 
@@ -320,6 +393,8 @@ mod bridge_dir_tests {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::backend::PRIVATE_APP;
+    use crate::settings::{FileStore, OverlayMode, SettingsStore};
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -464,49 +539,44 @@ mod tests {
         assert_eq!(rx.recv_timeout(WAIT).unwrap(), next);
     }
 
-    const VOICE_ON: &str = r#"{"dir":"command","type":"set_live_voice","on":true}"#;
-    const EARLY: &str = r#"{"dir":"command","type":"follow_up","task":"t1","text":"type the","early":true}"#;
-
-    /// The next line that is not a new bridge's own greeting.
-    fn echoed(rx: &mpsc::Receiver<String>) -> String {
-        rx.iter().find(|line| !line.starts_with("pid ")).unwrap()
-    }
-
     #[test]
-    fn the_bridge_that_listens_takes_the_first_words_of_a_sentence() {
+    fn a_running_task_keeps_the_agent_open_for_it() {
         let (agent, rx) = agent(ECHO);
-        for line in [VOICE_ON, EARLY] {
-            agent.send(line);
-            assert_eq!(echoed(&rx), line);
-        }
-        assert!(agent.is_busy());
+        agent.send(START);
+        rx.recv_timeout(WAIT).unwrap();
+        assert_eq!(rx.recv_timeout(WAIT).unwrap(), START);
+        assert!(!agent.close());
+        assert!(agent.refuses_tasks());
+        agent.send(DONE);
+        assert_eq!(rx.recv_timeout(WAIT).unwrap(), DONE, "the task's bridge was ended");
+        assert!(!agent.refuses_tasks());
     }
 
     #[test]
-    fn a_bridge_that_did_not_hear_the_sentence_begin_never_gets_its_first_words() {
-        let mode = r#"{"dir":"command","type":"set_mode","mode":"act"}"#;
-        let voice_off = r#"{"dir":"command","type":"set_live_voice","on":false}"#;
-        // The overlay sends a follow-up's mode first, and that starts the new bridge.
-        for before in [&[][..], &[mode][..], &[voice_off][..]] {
-            let (agent, rx) = agent(ECHO);
-            for line in [VOICE_ON, START] {
-                agent.send(line);
-                assert_eq!(echoed(&rx), line);
-            }
-            agent.restart();
-            agent.send(DONE);
-            assert_eq!(echoed(&rx), DONE);
-            for line in before {
-                agent.send(line);
-                assert_eq!(echoed(&rx), *line);
-            }
-            agent.send(EARLY);
-            let ended: serde_json::Value = serde_json::from_str(&echoed(&rx)).unwrap();
-            assert_eq!(ended, serde_json::json!({"dir": "event", "type": "stopped", "task": "t1", "withdrawn": true}));
-            assert!(!agent.is_busy());
-            agent.send(START);
-            assert_eq!(echoed(&rx), START, "the whole sentence said again runs");
-        }
+    fn a_closed_agent_ends_its_bridge_and_says_why_it_starts_nothing_until_it_is_opened() {
+        let (agent, rx) = agent(ECHO);
+        agent.send(r#"{"dir":"command","type":"set_mode","mode":"act"}"#);
+        let first = rx.recv_timeout(WAIT).unwrap();
+        rx.recv_timeout(WAIT).unwrap();
+        agent.duplex.request();
+        assert!(agent.close());
+        let lost = rx.recv_timeout(WAIT).unwrap();
+        assert!(lost.contains("Voice stopped with the agent"), "a click on the microphone still waits: {lost}");
+        assert!(agent.refuses_tasks());
+        assert!(agent.running.lock().unwrap().is_none());
+        agent.send(r#"{"dir":"command","type":"set_mode","mode":"act"}"#);
+        agent.start(|_| true);
+        assert!(agent.running.lock().unwrap().is_none());
+        agent.send(START);
+        let refused: serde_json::Value = serde_json::from_str(&rx.recv_timeout(WAIT).unwrap()).unwrap();
+        assert_eq!((&refused["type"], &refused["task"]), (&"failed".into(), &"t1".into()));
+        assert_eq!(refused["reason"], "openSkydive is installing an update");
+        agent.open();
+        assert!(!agent.refuses_tasks());
+        agent.send(START);
+        let second = rx.recv_timeout(WAIT).unwrap();
+        assert!(second.starts_with("pid ") && second != first, "{first} then {second}");
+        assert_eq!(rx.recv_timeout(WAIT).unwrap(), START);
     }
 
     #[test]
@@ -604,6 +674,188 @@ mod tests {
             agent.running.lock().unwrap().is_none(),
             "a bridge with the old settings was started"
         );
+    }
+
+    /// An agent as the app runs it: its bridge starts with the settings in force, says what it may see, then echoes and
+    /// keeps every line it is sent in `heard`.
+    struct App {
+        _dir: tempfile::TempDir,
+        file: PathBuf,
+        heard: PathBuf,
+        store: FileStore,
+        in_force: Arc<InForce>,
+        agent: Agent,
+        rx: mpsc::Receiver<String>,
+    }
+
+    fn mail() -> Settings {
+        Settings { private_mode: true, private_app: Some("Mail".into()), ..Settings::default() }
+    }
+
+    fn app(started_with: &str) -> App {
+        let dir = tempfile::tempdir().unwrap();
+        let (file, heard) = (dir.path().join("settings.json"), dir.path().join("heard"));
+        std::fs::write(&file, started_with).unwrap();
+        let store = FileStore::new(file.clone());
+        let in_force = Arc::new(InForce::new(store.load()));
+        let (seen, (tx, rx)) = (in_force.clone(), mpsc::channel());
+        let tx = Mutex::new(tx);
+        let log = heard.to_str().unwrap().to_string();
+        let invocation = move || {
+            let mut invocation = shell("echo \"sees $0\"; while read line; do echo \"$line\" >> \"$1\"; echo \"$line\"; done")();
+            invocation.args.extend([seen.get().shared_app().unwrap_or("all").into(), log.clone()]);
+            invocation.args.extend(seen.get().shared_app().into_iter().flat_map(|app| [PRIVATE_APP.into(), app.into()]));
+            invocation
+        };
+        let agent = Agent::new(invocation, Arc::new(move |line| tx.lock().unwrap().send(line).unwrap()));
+        App { _dir: dir, file, heard, store, in_force, agent, rx }
+    }
+
+    impl App {
+        fn next(&self) -> String {
+            self.rx.recv_timeout(WAIT).unwrap()
+        }
+
+        /// The person picks another mode on the bar, which saves it on top of the file as it is.
+        fn saves_a_mode(&self) {
+            let settings = Settings { mode: OverlayMode::Dry, ..self.store.load() };
+            self.store.save(&settings).unwrap();
+            self.agent.adopt(&self.in_force, &settings);
+        }
+
+        fn starts(&self, task: &str) -> [String; 2] {
+            self.agent.send(&START.replace("t1", task));
+            [self.next(), self.next()]
+        }
+    }
+
+    fn json(settings: &Settings) -> String {
+        serde_json::to_string(settings).unwrap()
+    }
+
+    #[test]
+    fn after_a_save_the_agent_sees_what_the_file_edited_by_hand_says() {
+        let all = json(&Settings::default());
+        for (started, edited, first, then) in [
+            (all.as_str(), &mail(), "sees all", "sees Mail"),
+            (json(&mail()).as_str(), &Settings::default(), "sees Mail", "sees all"),
+            ("{damaged", &Settings::default(), "sees ", "sees all"),
+            ("{damaged", &mail(), "sees ", "sees Mail"),
+        ] {
+            let app = app(started);
+            app.agent.start(|_| true);
+            assert_eq!(app.next(), first);
+            std::fs::write(&app.file, json(edited)).unwrap();
+            app.saves_a_mode();
+            assert_eq!(app.starts("t1")[0], then, "started with {started}");
+        }
+    }
+
+    #[test]
+    fn a_task_that_could_see_more_than_the_new_settings_allow_is_stopped_and_says_why() {
+        let app = app(&json(&Settings::default()));
+        assert_eq!(app.starts("t1"), ["sees all".to_string(), START.into()]);
+        app.agent.adopt(&app.in_force, &mail());
+        assert!(!app.agent.is_busy());
+        let said = [app.next(), app.next()].map(|line| serde_json::from_str::<serde_json::Value>(&line).unwrap());
+        let of = |kind: &str| said.iter().find(|line| line["type"] == kind).unwrap();
+        assert_eq!((&of("failed")["task"], &of("failed")["reason"]), (&"t1".into(), &SEES_LESS.into()));
+        assert_eq!(of("private_mode")["on"], true);
+        // The bridge is told to stop, and its echo of that is about a task that is over: nobody hears it.
+        let stop = r#"{"dir":"command","task":"t1","type":"stop"}"#;
+        let deadline = std::time::Instant::now() + WAIT;
+        while !std::fs::read_to_string(&app.heard).unwrap().contains(stop) {
+            assert!(std::time::Instant::now() < deadline, "the bridge was not told to let go");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(app.starts("t2")[0], "sees Mail");
+    }
+
+    #[test]
+    fn private_mode_off_and_on_again_does_not_end_a_task_that_only_ever_saw_the_shared_app() {
+        let app = app(&json(&mail()));
+        assert_eq!(app.starts("t1")[0], "sees Mail");
+        app.agent.adopt(&app.in_force, &Settings::default());
+        assert!(!app.agent.adopt(&app.in_force, &mail()).1);
+        assert!(app.agent.is_busy(), "it sees Mail, as the bar says");
+        let (before, ended) = app.agent.adopt(&app.in_force, &Settings { private_app: Some("Notes".into()), ..mail() });
+        assert_eq!((before, ended), (mail(), true));
+        assert!(!app.agent.is_busy(), "it sees Mail, and the bar says Notes");
+    }
+
+    #[test]
+    fn a_task_ended_before_its_line_went_out_never_starts() {
+        let app = app(&json(&Settings::default()));
+        app.agent.start(|_| true);
+        assert_eq!(app.next(), "sees all");
+        // As in `send`, with the change landing between the note of the task and its line.
+        app.agent.tracker.lock().unwrap().sent(START);
+        app.agent.adopt(&app.in_force, &mail());
+        app.agent.deliver(START);
+        app.agent.tell_if_running("last");
+        let said: Vec<String> = std::iter::from_fn(|| Some(app.next())).take(8).take_while(|line| line != "last").collect();
+        assert!(!said.iter().any(|line| line == START), "{said:?}");
+        assert!(!std::fs::read_to_string(&app.heard).unwrap().contains(START));
+    }
+
+    #[test]
+    fn a_task_goes_on_when_it_could_see_less_than_the_new_settings_allow() {
+        let app = app(&json(&mail()));
+        assert_eq!(app.starts("t1")[0], "sees Mail");
+        app.agent.adopt(&app.in_force, &Settings::default());
+        assert!(app.agent.is_busy());
+        assert_eq!(app.next(), r#"{"dir":"command","on":false,"type":"private_mode"}"#, "voice may start again");
+        app.agent.send(DONE);
+        assert_eq!(app.next(), DONE);
+        assert_eq!(app.starts("t2")[0], "sees all");
+    }
+
+    #[test]
+    fn settings_that_change_nothing_for_the_agent_leave_its_bridge_running() {
+        let app = app(&json(&mail()));
+        app.agent.start(|_| true);
+        assert_eq!(app.next(), "sees Mail");
+        app.saves_a_mode();
+        app.agent.send(START);
+        assert_eq!(app.next(), START, "a second bridge was started");
+        assert_eq!(app.in_force.get().mode, OverlayMode::Dry);
+    }
+
+    #[test]
+    fn a_request_lost_with_a_bridge_that_ended_itself_fails_with_its_reason_and_nothing_runs_until_the_next() {
+        let ends = r#"read a; read b; read c; echo '{"dir":"event","type":"helper_ended","reason":"why"}'; exit 1"#;
+        let (agent, rx) = agent(ends);
+        let next = || rx.recv_timeout(WAIT).unwrap();
+        agent.send(START);
+        agent.send(r#"{"dir":"command","type":"stop","task":"t1"}"#);
+        agent.send(&START.replace("t1", "t2"));
+        assert!(next().contains("helper_ended"));
+        let lost: serde_json::Value = serde_json::from_str(&next()).unwrap();
+        assert_eq!((&lost["type"], &lost["task"], &lost["reason"]), (&"failed".into(), &"t2".into(), &"why".into()));
+        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "no other bridge starts by itself");
+    }
+
+    #[test]
+    fn a_new_bridge_does_not_fail_with_the_reason_of_the_one_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let used = dir.path().join("used");
+        let said = r#"{"dir":"event","type":"helper_ended","reason":"why"}"#;
+        let script = format!("if mkdir '{}'; then echo '{said}'; else echo second; fi; read a; exit 1", used.display());
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let invocation = move || Invocation {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), script.clone()],
+            cwd: "/".into(),
+            env: vec![],
+        };
+        let agent = Agent::new(invocation, Arc::new(move |line| tx.lock().unwrap().send(line).unwrap()));
+        agent.start(|_| true);
+        assert_eq!(rx.recv_timeout(WAIT).unwrap(), said);
+        agent.restart(); // settings saved while the first one is ending
+        agent.send(START);
+        assert_eq!(rx.recv_timeout(WAIT).unwrap(), "second");
+        assert!(rx.recv_timeout(WAIT).unwrap().contains("The agent stopped unexpectedly"));
     }
 
     #[test]

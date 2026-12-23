@@ -13,7 +13,7 @@ from typing import Any, Callable, Mapping
 
 from .agent_port import Authorize, OnEvent
 from .code_check import KNOWN, check
-from .code_loop import Cut, Worker, limited, reset_when_held
+from .code_loop import Cut, Worker, begin_run, limited, reset_when_held
 from .app_bindings import Bindings
 from .element_check import LOOK_TITLE, RECHECK_AFTER, ElementCheck, aimed, unresolved_note
 from .driver_options import background_input
@@ -114,6 +114,7 @@ class RealAgent:
             self._on_event, self._authorize = on_event, authorize
             if self._refresher is not None:
                 self._refresher.started()
+            begin_run(authorize, self._worker)
             # Code a call left running (a thread, another program) ends at a pause or a stop between calls too.
             watching = asyncio.ensure_future(reset_when_held(authorize, self._worker))
             self._look, self._opened_only = None, None
@@ -130,7 +131,6 @@ class RealAgent:
                     query = with_apps(query, listing)
                 carried, self._carried = self._carried, None
                 if (self._look is None and carried is not None and carried[0] == conversation_id
-                        and not self._started_early()
                         and self._clock() - carried[1] <= open_first.CARRY_S):
                     self._look = carried[2]
                 if self._opened_only is not None:  # opening it was the whole request, and it opened
@@ -239,14 +239,8 @@ class RealAgent:
         """A line in the run log, where the agent keeps one (JiuwenAgent)."""
 
     def _gives_apps(self) -> bool:
-        """Whether this run's request is given the apps listed at its start (restart.py): every run of this agent but
-        one that started early."""
-        return not self._started_early()
-
-    def _started_early(self) -> bool:
-        """Whether this run started on a sentence's first words, which may be meant for somebody else: until the
-        sentence ends as a request, the model is given nothing the bridge read or did for it (JiuwenAgent)."""
-        return False
+        """Whether this run's request is given the apps listed at its start (restart.py): every run of this agent."""
+        return True
 
     async def _task_ended(self) -> None:
         """A task ended (answered or failed): what its code left running in the worker ends with it."""
@@ -479,6 +473,10 @@ class RealAgent:
                                     offers_watch=self._offers_watch, plan_step=plan_step,
                                     worker=self._worker, before_dispatch=check_step)
         finally:
+            ran = getattr(self._authorize, "code_ran", None)
+            if ran is not None and isinstance(code, str):
+                ran(code, outcome is not None and not isinstance(outcome, Cut)
+                    and getattr(outcome, "success", False) is True)
             if not plan_step and session == self.session and isinstance(code, str):
                 # The names this call left in the worker, for the element check of later calls (app_bindings). A call
                 # that failed, was cut or never answered may have stopped anywhere.

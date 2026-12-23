@@ -5,20 +5,21 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
 use tauri::menu::{Menu, MenuBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
-    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewUrl,
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize, RunEvent, WebviewUrl,
     WebviewWindow, WebviewWindowBuilder, Window,
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 use crate::agent::{bridge_dir, Agent};
-use crate::backend::Invocation;
+use crate::backend::{Invocation, PRIVATE_APP};
 use crate::bar_spot::SpotFile;
+use crate::callers::{self, Callers};
 use crate::esc_esc::EscEsc;
 use crate::live_task::LiveTask;
 use crate::focus::{system_focus, SystemFocus};
@@ -28,19 +29,21 @@ use crate::history::{History, HistoryEntry};
 use crate::key_hold::{self, KeyLine};
 use crate::keys::{self, key_variable, KeyVault, SystemVault};
 use crate::layout::{
-    bar_origin, clamp_size, dragged, mascot_origin, mascot_shows, nearest_area, needs_move, popover_origin,
-    spot_of, spot_origin, Area, MascotAway, Placement, Spot,
+    area_of, bar_origin, bar_room, clamp_size, dragged, first_stop, mascot_area, mascot_origin, mascot_shows,
+    moved_to, popover_origin, spot_of, spot_origin, Area, Drag, MascotAway, Placement, Spot, ToldRoom,
 };
 use crate::login_env;
 use crate::login_item;
 use crate::notes::{self, AppNotes, NotesFile};
+use crate::one_copy::{self, Ask, Asks, Running, Start};
 use crate::permissions::{self, Permissions};
 use crate::providers::{required_variable, ADDRESS_VARIABLE, PROVIDERS};
 use crate::remote::{self, BarInbox, RemoteAction, RemoteHub, Reply};
 use crate::ring::{self, Marks, Ring};
 use crate::running_apps;
-use crate::settings::{Appearance, FileStore, OverlayMode, Settings, SettingsStore, VoicePictures, VoiceSource};
+use crate::settings::{Appearance, FileStore, InForce, OverlayMode, Settings, SettingsStore, VoicePictures, VoiceSource};
 use crate::shortcuts::{self, Platform};
+use crate::install::{self, Installer, Install};
 use crate::update::{self, CheckError, Curl, LastCheck, Os, Update, Version, Wake};
 use crate::voice_setup;
 
@@ -67,6 +70,8 @@ struct Core {
     hands: Mutex<Hands>,
     store: FileStore,
     live: Mutex<LiveTask>,
+    /// `catch_up` brings an edit of the file by hand into force.
+    in_force: InForce,
     history: History,
     notes: NotesFile,
     focus: Mutex<SystemFocus>,
@@ -76,27 +81,36 @@ struct Core {
     /// Present while other agents may connect (Settings → Privacy and safety).
     remote: Mutex<Option<RemoteHub>>,
     /// The client whose run_task or begin is waiting for the overlay to start it.
-    /// Another agent's request to start a task, while the overlay has yet to take it up.
-    pending_remote: remote::Waiting<Reply>,
+    /// Another agent's request to start a task, while the overlay has yet to take it up, and how long that agent waits
+    /// for the task.
+    pending_remote: remote::Waiting<(Reply, Duration)>,
+    /// Another agent's request to set the mode, while the overlay has yet to answer it.
+    pending_mode: remote::Waiting<Reply>,
+    /// The agent the running task is tied to.
+    callers: Mutex<Callers>,
     /// Other agents' requests for the bar's page, held until the page listens for them.
     bar_inbox: Mutex<BarInbox>,
     /// Step id to the client that sent the step, until the bridge answers it.
     pending_steps: Mutex<HashMap<String, Reply>>,
     mcp_file: PathBuf,
-    /// Where the bar was last put, so an unchanged size never touches the window.
-    placed: Mutex<Option<Placement>>,
+    /// Where the bar was last put and the scale of that screen, so an unchanged size never touches the window.
+    placed: Mutex<Option<(Placement, f64)>>,
+    told_room: Mutex<ToldRoom>,
     /// Where the person dragged the bar; none puts it in its default place.
     spot: Mutex<Option<Spot>>,
-    /// The spot when the current drag began, while one is under way.
-    drag_from: Mutex<Option<Spot>>,
+    /// The current drag, while one is under way.
+    drag_from: Mutex<Option<Drag>>,
     spot_file: SpotFile,
     /// Where the person dragged the mascot; none puts it in the corner.
     mascot_spot: Mutex<Option<Spot>>,
-    mascot_drag_from: Mutex<Option<Spot>>,
+    mascot_drag_from: Mutex<Option<Drag>>,
     mascot_spot_file: SpotFile,
     /// The newer release the last check found, for the tray and Settings.
     update: Mutex<Option<Update>>,
     last_check: Mutex<LastCheck>,
+    installer: Installer,
+    /// An update that was downloaded and waits for another click.
+    ready_update: Mutex<Option<install::Package>>,
     /// Wakes the update watcher early: its switch in Settings changed, or a click asks for a check.
     update_nudge: mpsc::Sender<Wake>,
     /// The edge ring and whether the guide ink is up, as last asked by the overlay. Used on the main thread only.
@@ -151,12 +165,10 @@ fn invocation_for(settings: &Settings, dir: &std::path::Path, env_fake: bool, wi
         invocation.args.push("--confirm-all".into());
     }
     if let Some(app) = settings.shared_app() {
-        invocation.args.extend(["--private-app".into(), app.into()]);
+        invocation.args.extend([PRIVATE_APP.into(), app.into()]);
     }
     let pause = if settings.pause_on_input { "1" } else { "0" };
     invocation.env.push(("OPENSKYDIVE_PAUSE_ON_INPUT".into(), pause.into()));
-    let early = if settings.early_start { "1" } else { "0" };
-    invocation.env.push(("OPENSKYDIVE_EARLY_START".into(), early.into()));
     invocation
         .env
         .extend(background_input_env(windows, background_input(settings, env_fake)));
@@ -166,7 +178,7 @@ fn invocation_for(settings: &Settings, dir: &std::path::Path, env_fake: bool, wi
 }
 
 fn bridge_invocation(app: &AppHandle) -> Invocation {
-    let settings = app.state::<Core>().store.load();
+    let settings = app.state::<Core>().in_force.get();
     let dir = bridge_dir(app.path().resource_dir().ok());
     let mut invocation = invocation_for(&settings, &dir, demo_from_env(), cfg!(windows));
     let task_key = key_variable(&settings.model.provider);
@@ -192,7 +204,7 @@ fn start_bridge(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
         let core = app.state::<Core>();
-        let settings = core.store.load();
+        let settings = core.in_force.get();
         core.agent.start(|invocation| has_what_it_needs(&settings, invocation));
     });
 }
@@ -220,7 +232,8 @@ fn window(app: &AppHandle, label: &str) -> Option<WebviewWindow> {
     app.get_webview_window(label)
 }
 
-/// A monitor's work area in logical pixels.
+/// A monitor's work area in logical pixels. On macOS and Linux those are the desktop's coordinates too; on Windows the
+/// desktop counts in physical pixels.
 fn logical_work_area(monitor: &tauri::Monitor) -> Area {
     let scale = monitor.scale_factor();
     let rect = monitor.work_area();
@@ -229,6 +242,16 @@ fn logical_work_area(monitor: &tauri::Monitor) -> Area {
         y: rect.position.y as f64 / scale,
         w: rect.size.width as f64 / scale,
         h: rect.size.height as f64 / scale,
+        scale: desktop_scale(scale),
+    }
+}
+
+/// The desktop's units in a logical pixel of a screen or window with this scale factor.
+fn desktop_scale(scale: f64) -> f64 {
+    if cfg!(windows) {
+        scale
+    } else {
+        1.0
     }
 }
 
@@ -241,8 +264,6 @@ fn work_area(win: &WebviewWindow) -> Option<(Area, f64)> {
     Some((logical_work_area(&monitor), monitor.scale_factor()))
 }
 
-// ponytail: exact on macOS, where tao scales each screen's points by its own factor; on Windows and Linux,
-// screens with different scales leave gaps or overlaps in this space. Placing in physical pixels fixes that.
 fn work_areas(win: &WebviewWindow) -> Vec<Area> {
     win.available_monitors()
         .map(|monitors| monitors.iter().map(logical_work_area).collect())
@@ -264,7 +285,7 @@ fn send_command(app: AppHandle, core: tauri::State<'_, Core>, line: String) {
     // started by the overlay while that agent's request waits, and gets no agreement. It is that agent's task only
     // when the overlay's start names the waiting request's id, and the person's when it names none. A start that
     // names a request no longer waited for is neither: it is not made, and the overlay hears so.
-    let Some(line) = line_from_page(line, core.store.load().private_mode, &core.history) else { return };
+    let Some(line) = line_from_page(line, core.in_force.is_private(&core.store.load()), &core.history) else { return };
     if line.contains("set_live_voice") {
         if let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) {
             if value["type"] == "set_live_voice" {
@@ -286,7 +307,7 @@ fn send_command(app: AppHandle, core: tauri::State<'_, Core>, line: String) {
             return;
         }
     };
-    let taken = hands::from_webview(line, move || reply, &core.live, clock_ms(), &hands_on_main(&app));
+    let taken = callers::from_webview(line, move || reply, &core.callers, &core.live, clock_ms(), &hands_on_main(&app));
     let Some(command) = taken else {
         eprintln!("openSkydive: dropped a hands_ready, or a stop already sent, from the overlay's page");
         return;
@@ -301,16 +322,47 @@ fn send_command(app: AppHandle, core: tauri::State<'_, Core>, line: String) {
     let language = crate::language::for_request(command.remote.is_some(), core.store.load().language);
     let line = crate::language::with_language(with_app_notes(&core, command.line), language);
     let _ = core.commands.lock().unwrap().send(line);
-    if let Some((task, reply)) = command.remote {
+    if let Some((task, (reply, stays))) = command.remote {
         reply.send(&serde_json::json!({ "type": "accepted", "task": task }).to_string());
+        core.callers.lock().unwrap().began(&task, reply.caller, stays, Instant::now());
+        end_left_task(&core); // the agent may be gone by now
+    }
+}
+
+/// Hands on what other agents ask for, but for their leaving, which ends the task of the one that left.
+fn with_callers<F>(app: &AppHandle, next: F) -> impl Fn(RemoteAction, Reply) + Send + Sync
+where
+    F: Fn(RemoteAction, Reply) + Send + Sync,
+{
+    let app = app.clone();
+    move |action, reply| {
+        if let Some(action) = callers::note_leaving(action, &reply, || end_left_task(&app.state::<Core>())) {
+            next(action, reply);
+        }
+    }
+}
+
+fn end_left_task(core: &Core) {
+    let mut callers = core.callers.lock().unwrap();
+    let stop = callers.ending(&mut core.live.lock().unwrap(), Instant::now(), clock_ms());
+    if let Some(stop) = stop {
+        let _ = core.commands.lock().unwrap().send(stop);
     }
 }
 
 /// The overlay did not take up another agent's task (it was still showing one): that agent hears so now.
 #[tauri::command]
 fn remote_declined(core: tauri::State<'_, Core>, request: String) {
-    if let Some(reply) = core.pending_remote.take(&request, Instant::now()) {
+    if let Some((reply, _)) = core.pending_remote.take(&request, Instant::now()) {
         reply.send(&remote::rejected(remote::NOT_TAKEN));
+    }
+}
+
+/// The overlay took the mode another agent asked for, or says why it keeps its own: that agent hears so now.
+#[tauri::command]
+fn remote_mode_answered(core: tauri::State<'_, Core>, request: String, refusal: Option<String>) {
+    if let Some(reply) = core.pending_mode.take(&request, Instant::now()) {
+        reply.send(&remote::mode_answer(refusal.as_deref()));
     }
 }
 
@@ -351,17 +403,42 @@ fn with_app_notes(core: &Core, line: String) -> String {
     }
 }
 
-#[tauri::command]
-fn place_bar(app: AppHandle, width: f64, height: f64) {
-    let Some(bar) = window(&app, BAR) else { return };
+/// Where the person dragged the bar. The popover hangs from the tray icon, so a spot dragged in another style does not
+/// apply to it.
+fn bar_spot(core: &Core) -> Option<Spot> {
+    match core.store.load().appearance {
+        Appearance::Popover => None,
+        _ => *core.spot.lock().unwrap(),
+    }
+}
+
+/// The work area the bar goes to.
+fn bar_area(bar: &WebviewWindow, spot: Option<Spot>) -> Option<Area> {
+    spot.and_then(|spot| area_of(spot, &work_areas(bar)))
+        .or_else(|| work_area(bar).map(|(area, _)| area))
+}
+
+/// Tells the bar's page how much room its screen has, when that changed: the window is cut to it.
+fn tell_room(app: &AppHandle) {
+    let Some(bar) = window(app, BAR) else { return };
     let core = app.state::<Core>();
-    let appearance = core.store.load().appearance;
-    // The popover hangs from the tray icon, so a spot dragged in another style does not apply to it.
-    let spot = (*core.spot.lock().unwrap()).filter(|_| appearance != Appearance::Popover);
-    let area = spot.and_then(|spot| nearest_area((spot.centre_x, spot.top), &work_areas(&bar)));
-    let Some(area) = area.or_else(|| work_area(&bar).map(|(area, _)| area)) else {
+    let Some(room) = bar_area(&bar, bar_spot(&core)).map(bar_room) else {
         return;
     };
+    let news = core.told_room.lock().unwrap().news(room);
+    if let Some(room) = news {
+        let _ = app.emit_to(BAR, "bar-room", room);
+    }
+}
+
+/// Sizes and places the bar; returns the most room it has there.
+#[tauri::command]
+fn place_bar(app: AppHandle, width: f64, height: f64) -> Option<(f64, f64)> {
+    let bar = window(&app, BAR)?;
+    let core = app.state::<Core>();
+    let appearance = core.store.load().appearance;
+    let spot = bar_spot(&core);
+    let area = bar_area(&bar, spot)?;
     let (w, h) = clamp_size(area, width.ceil(), height.ceil());
     let (x, y) = match (appearance, spot) {
         (Appearance::Popover, _) => match tray_icon_area(&app) {
@@ -371,27 +448,49 @@ fn place_bar(app: AppHandle, width: f64, height: f64) {
         (_, Some(spot)) => spot_origin(spot, area, w, h),
         (_, None) => bar_origin(area, w),
     };
-    move_bar(&bar, &core, (x, y, w, h));
+    move_bar(&bar, &core, (x, y, w, h), area);
+    let room = bar_room(area);
+    core.told_room.lock().unwrap().news(room); // the page reads it from this answer
+    Some(room)
 }
 
-fn move_bar(bar: &WebviewWindow, core: &Core, next: Placement) {
+fn move_bar(bar: &WebviewWindow, core: &Core, next: Placement, area: Area) {
     let mut last = core.placed.lock().unwrap();
-    if !needs_move(*last, next) {
-        return;
-    }
-    *last = Some(next);
+    let Some(moved) = moved_to(*last, next, area) else { return };
+    *last = Some(moved);
     let (x, y, w, h) = next;
     if std::env::var_os("OPENSKYDIVE_TRACE_LAYOUT").is_some() {
         eprintln!("openSkydive layout: place_bar {w}x{h} at {x},{y}");
     }
+    let window_scale = bar.scale_factor().map_or(area.scale, desktop_scale);
+    if let Some((x, y)) = first_stop(area, window_scale) {
+        let _ = bar.set_position(desktop_position(area, x, y));
+    }
     let _ = bar.set_size(LogicalSize::new(w, h));
-    let _ = bar.set_position(LogicalPosition::new(x, y));
+    let _ = bar.set_position(desktop_position(area, x, y));
+}
+
+/// Where a window goes for a point of `area`. Tauri turns a logical position into pixels by the scale of the screen the
+/// window comes from, so on Windows it gets physical ones.
+fn desktop_position(area: Area, x: f64, y: f64) -> tauri::Position {
+    let (x, y) = area.on_desktop(x, y);
+    if cfg!(windows) {
+        PhysicalPosition::new(x, y).into()
+    } else {
+        LogicalPosition::new(x, y).into()
+    }
+}
+
+/// The pointer in the desktop's coordinates, where the system tells.
+fn pointer(app: &AppHandle) -> Option<(f64, f64)> {
+    app.cursor_position().ok().map(|at| (at.x, at.y))
 }
 
 #[tauri::command]
-fn begin_bar_drag(core: tauri::State<'_, Core>) {
+fn begin_bar_drag(app: AppHandle, core: tauri::State<'_, Core>) {
     let placed = *core.placed.lock().unwrap();
-    *core.drag_from.lock().unwrap() = placed.map(spot_of);
+    let drag = placed.map(|(at, scale)| Drag { from: spot_of(at, scale), pointer: pointer(&app) });
+    *core.drag_from.lock().unwrap() = drag;
 }
 
 /// Moves the bar by the pointer's offset from where the drag began.
@@ -403,14 +502,19 @@ fn drag_bar(app: AppHandle, dx: f64, dy: f64) {
     if core.store.load().appearance == Appearance::Popover {
         return;
     }
-    let from = *core.drag_from.lock().unwrap();
+    let drag = *core.drag_from.lock().unwrap();
     let placed = *core.placed.lock().unwrap();
-    let (Some(from), Some((_, _, w, h))) = (from, placed) else {
+    let (Some(drag), Some(((_, _, w, h), _))) = (drag, placed) else {
         return;
     };
-    let spot = dragged(from, dx, dy, &work_areas(&bar), w, h);
+    let areas = work_areas(&bar);
+    let (dx, dy) = drag.travelled((dx, dy), pointer(&app), &areas);
+    let spot = dragged(drag.from, dx, dy, &areas, w, h);
     *core.spot.lock().unwrap() = Some(spot);
-    move_bar(&bar, &core, (spot.centre_x - w / 2.0, spot.top, w, h));
+    if let Some(area) = area_of(spot, &areas) {
+        let (x, y) = spot_origin(spot, area, w, h);
+        move_bar(&bar, &core, (x, y, w, h), area);
+    }
 }
 
 #[tauri::command]
@@ -433,7 +537,7 @@ fn reset_bar_spot(app: AppHandle) {
 /// Places the bar again at its current size, after something other than its size changed where it goes.
 fn place_again(app: &AppHandle) {
     let placed = *app.state::<Core>().placed.lock().unwrap();
-    if let Some((_, _, w, h)) = placed {
+    if let Some(((_, _, w, h), _)) = placed {
         place_bar(app.clone(), w, h);
     }
 }
@@ -454,6 +558,7 @@ fn saved_spot(file: &SpotFile) -> Option<Spot> {
 
 #[tauri::command]
 fn show_bar(app: AppHandle) {
+    tell_room(&app); // the screens may have changed while it was hidden
     if let Some(bar) = window(&app, BAR) {
         let _ = bar.show();
     }
@@ -471,9 +576,9 @@ fn bar_listening(app: AppHandle, core: tauri::State<'_, Core>) {
     turn_down(&core, old);
     for held in fresh {
         if let Some(id) = &held.start {
-            let settings = core.store.load();
-            if let Some(line) = remote::rejection(core.agent.is_busy(), settings.shared_app()) {
-                if let Some(reply) = core.pending_remote.take(id, now) {
+            let settings = core.in_force.get();
+            if let Some(line) = remote::rejection(core.agent.refuses_tasks(), settings.shared_app()) {
+                if let Some((reply, _)) = core.pending_remote.take(id, now) {
                     reply.send(&line);
                 }
                 continue;
@@ -481,10 +586,17 @@ fn bar_listening(app: AppHandle, core: tauri::State<'_, Core>) {
         }
         let _ = app.emit_to(BAR, "remote", held.request);
     }
+    if inbox.open_was_asked() {
+        let _ = app.emit_to(BAR, "open-bar", ());
+    }
 }
 
+/// What the page before this one would have sent as it went away.
+const VOICE_OFF_WITH_PAGE: &str = r#"{"dir":"command","type":"set_live_voice","on":false,"why":"closing"}"#;
+
 /// A page loaded in the middle of a task gets that task, before any event that follows, and Esc is held as that needs:
-/// the page before it may have left it held for a task that is over.
+/// the page before it may have left it held for a task that is over. With no task the bar is closed, and Cloud voice goes
+/// off: it never listens unseen.
 fn show_live_task(app: &AppHandle, core: &Core) {
     core.escape_on.store(core.live.lock().unwrap().runs(), Ordering::SeqCst);
     sync_escape(app);
@@ -496,6 +608,9 @@ fn show_live_task(app: &AppHandle, core: &Core) {
         let live = core.live.lock().unwrap();
         if let Some(task) = live.picked_up(clock_ms()) {
             let _ = handle.emit_to(BAR, "live-task", task);
+        } else if live.listens_unseen() {
+            core.agent.duplex.stop();
+            let _ = core.commands.lock().unwrap().send(VOICE_OFF_WITH_PAGE.to_string());
         }
     });
 }
@@ -503,26 +618,38 @@ fn show_live_task(app: &AppHandle, core: &Core) {
 /// Turns down the starts with these ids that still wait: the overlay will not see them.
 fn turn_down(core: &Core, starts: Vec<String>) {
     for id in starts {
-        if let Some(reply) = core.pending_remote.take(&id, Instant::now()) {
+        if let Some((reply, _)) = core.pending_remote.take(&id, Instant::now()) {
             reply.send(&remote::rejected(remote::NOT_TAKEN));
         }
     }
 }
 
-/// A task request is held because the bar's page has not run yet. On Linux it runs only once the window is first
-/// shown: show it now, as the page itself would for the task (`show_bar`, no focus), so the page runs and takes the
-/// request. Elsewhere a hidden window's page runs anyway and shows the bar when it starts the task.
-fn show_bar_for_held_task(app: &AppHandle) {
+/// Opens the bar for the person who started the app again, as its shortcut does. An open bar stays open.
+fn open_bar(app: &AppHandle) {
+    let core = app.state::<Core>();
+    // Sent while the lock is held, so the page cannot begin to listen in between.
+    let mut inbox = core.bar_inbox.lock().unwrap();
+    if inbox.open() {
+        let _ = app.emit_to(BAR, "open-bar", ());
+    } else {
+        show_bar_for_held_request(app);
+    }
+}
+
+/// A request is held because the bar's page has not run yet. On Linux it runs only once the window is first
+/// shown: show it now, as the page itself would for the request (`show_bar`, no focus), so the page runs and takes the
+/// request. Elsewhere a hidden window's page runs anyway and shows the bar itself.
+fn show_bar_for_held_request(app: &AppHandle) {
     if !cfg!(target_os = "linux") {
         return;
     }
     match window(app, BAR) {
         Some(bar) => {
             if let Err(error) = bar.show() {
-                eprintln!("openSkydive: could not show the bar for another agent's task: {error}");
+                eprintln!("openSkydive: could not show the bar for a request: {error}");
             }
         }
-        None => eprintln!("openSkydive: no bar window for another agent's task"),
+        None => eprintln!("openSkydive: no bar window for a request"),
     }
 }
 
@@ -535,6 +662,7 @@ fn hide_bar(app: AppHandle) {
 
 #[tauri::command]
 fn take_focus(app: AppHandle, core: tauri::State<'_, Core>) {
+    catch_up(&app, &core);
     core.focus.lock().unwrap().remember();
     if let Some(bar) = window(&app, BAR) {
         let _ = bar.show();
@@ -761,15 +889,21 @@ fn hide_mascot(app: &AppHandle) {
 #[tauri::command]
 fn begin_mascot_drag(app: AppHandle, core: tauri::State<'_, Core>) {
     let origin = window(&app, MASCOT).and_then(|mascot| origin_of_mascot(&mascot, &core));
-    *core.mascot_drag_from.lock().unwrap() = origin.map(|(x, y)| spot_of((x, y, MASCOT_PX, MASCOT_PX)));
+    let drag = origin.map(|(area, (x, y))| Drag {
+        from: spot_of((x, y, MASCOT_PX, MASCOT_PX), area.scale),
+        pointer: pointer(&app),
+    });
+    *core.mascot_drag_from.lock().unwrap() = drag;
 }
 
 /// Moves the mascot by the pointer's offset from where the drag began.
 #[tauri::command]
 fn drag_mascot(app: AppHandle, core: tauri::State<'_, Core>, dx: f64, dy: f64) {
     let Some(mascot) = window(&app, MASCOT) else { return };
-    let Some(from) = *core.mascot_drag_from.lock().unwrap() else { return };
-    let spot = dragged(from, dx, dy, &work_areas(&mascot), MASCOT_PX, MASCOT_PX);
+    let Some(drag) = *core.mascot_drag_from.lock().unwrap() else { return };
+    let areas = work_areas(&mascot);
+    let (dx, dy) = drag.travelled((dx, dy), pointer(&app), &areas);
+    let spot = dragged(drag.from, dx, dy, &areas, MASCOT_PX, MASCOT_PX);
     *core.mascot_spot.lock().unwrap() = Some(spot);
     move_mascot(&mascot, &core);
 }
@@ -782,13 +916,41 @@ fn end_mascot_drag(core: tauri::State<'_, Core>) {
 }
 
 #[tauri::command]
-fn get_settings(core: tauri::State<'_, Core>) -> Settings {
-    core.store.load()
+fn get_settings(app: AppHandle, core: tauri::State<'_, Core>) -> Settings {
+    catch_up(&app, &core)
+}
+
+/// Puts an edit of the settings file by hand into effect, for the bar, the windows and the agent at once. Asked as the
+/// bar or a window opens.
+fn catch_up(app: &AppHandle, core: &Core) -> Settings {
+    let settings = core.store.load();
+    if core.in_force.is_behind(&settings) {
+        put_into_effect(app, core, &settings);
+    }
+    settings
+}
+
+/// `remote::judged` on the main thread, which the thread of another agent's request waits for: the bar hears of an edit
+/// by hand before that request.
+fn judge_on_main(app: &AppHandle) -> Option<String> {
+    let (answer, judged) = mpsc::channel();
+    let handle = app.clone();
+    let queued = app.run_on_main_thread(move || {
+        let core = handle.state::<Core>();
+        let shared = || catch_up(&handle, &core).shared_app().map(String::from);
+        let _ = answer.send(remote::judged(core.agent.refuses_tasks(), shared));
+    });
+    if let Err(error) = queued {
+        eprintln!("openSkydive: could not judge another agent's task: {error}");
+    }
+    // Without an answer the app is ending.
+    judged.recv().unwrap_or_else(|_| Some(remote::rejected("busy")))
 }
 
 /// What the bar has yet to say about a settings file that could not be read; asked when the bar can show it.
 #[tauri::command]
-fn unread_settings(core: tauri::State<'_, Core>) -> Option<String> {
+fn unread_settings(app: AppHandle, core: tauri::State<'_, Core>) -> Option<String> {
+    catch_up(&app, &core);
     core.store.untold_problem().inspect(|problem| eprintln!("openSkydive: {problem}"))
 }
 
@@ -808,26 +970,29 @@ fn keep_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Setting
     let settings = settings.with_voice_consent_since(&before);
     crate::brain::check(&before, &settings, cfg!(target_os = "linux"), &key_lookup(&login_env::lookup, &SystemVault))?;
     core.store.save(&settings).map_err(|e| e.to_string())?;
-    if before.private_mode != settings.private_mode {
-        core.agent.duplex.stop();
-        // A running task keeps its bridge until it ends: that bridge is told now, and turns cloud voice off.
-        let line = serde_json::json!({ "dir": "command", "type": "private_mode", "on": settings.private_mode });
-        core.agent.tell_if_running(&line.to_string());
-    }
-    if before.restarts_bridge(&settings) {
-        core.agent.restart();
-        start_bridge(&app);
-    }
-    apply_look(&app, &before, &settings);
-    if before.mcp_enabled != settings.mcp_enabled {
-        set_remote(&app, settings.mcp_enabled);
-    }
-    nudge_update_check(&core, &before, &settings);
-    if before.shortcuts != settings.shortcuts {
-        bind_shortcuts(&app, &settings);
-    }
-    let _ = app.emit("settings-changed", &settings);
+    put_into_effect(&app, &core, &settings);
     Ok(())
+}
+
+/// Brings everything from the settings in force to these, and tells every window.
+fn put_into_effect(app: &AppHandle, core: &Core, settings: &Settings) {
+    let (before, ended) = core.agent.adopt(&core.in_force, settings);
+    if ended {
+        // Its steps get no answer any more: whoever sent them heard that the task failed.
+        core.pending_steps.lock().unwrap().clear();
+    }
+    if before.restarts_bridge(settings) {
+        start_bridge(app);
+    }
+    apply_look(app, &before, settings);
+    if before.mcp_enabled != settings.mcp_enabled {
+        set_remote(app, settings.mcp_enabled);
+    }
+    nudge_update_check(core, &before, settings);
+    if before.shortcuts != settings.shortcuts {
+        bind_shortcuts(app, settings);
+    }
+    let _ = app.emit("settings-changed", settings);
 }
 
 #[tauri::command]
@@ -845,7 +1010,117 @@ fn update_status(app: AppHandle) -> serde_json::Value {
         "current": app.package_info().version.to_string(),
         "available": available,
         "lastCheck": last_check,
+        "canInstall": available.is_some_and(|update| install::offered(&update, install::here())),
+        "install": core.installer.state(),
     })
+}
+
+/// A click on Install and restart beside `version`. The page follows it through `update-install` events.
+#[tauri::command]
+fn install_update(app: AppHandle, version: String) -> Result<(), String> {
+    let core = app.state::<Core>();
+    let found = core.update.lock().unwrap().clone();
+    let update = install::chosen(found, &version, install::here())?;
+    let version = version.trim_start_matches('v').to_string();
+    install_from(&app, update.manifest(), version)
+}
+
+#[tauri::command]
+fn cancel_install(core: tauri::State<'_, Core>) {
+    core.installer.cancel();
+}
+
+/// For qa/update/in_app.py: installs without a click what the test serves.
+#[cfg(feature = "update-test")]
+fn install_test_update(app: &AppHandle) {
+    let Ok(manifest) = std::env::var("OPENSKYDIVE_TEST_UPDATE") else { return };
+    if let Err(error) = install_from(app, manifest, app.package_info().version.to_string()) {
+        eprintln!("openSkydive: update: {error}");
+    }
+}
+
+/// How long the closed agent's programs may take to end.
+const AGENT_ENDS_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Installs the update `manifest` names, on a thread of its own.
+fn install_from(app: &AppHandle, manifest: String, version: String) -> Result<(), String> {
+    let manifest = manifest.parse().map_err(|error| format!("{manifest:?} is not an address: {error}"))?;
+    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+    let core = app.state::<Core>();
+    let folder = install::app_folder(&exe);
+    let host = InstallHost { app: app.clone(), manifest, version, exe, folder };
+    if core.installer.begin() {
+        std::thread::spawn(move || {
+            let core = host.app.state::<Core>();
+            // Locked to the end, so that a quick next click finds what this one leaves.
+            let mut ready = core.ready_update.lock().unwrap();
+            let kept = ready.take().filter(|kept| kept.is(&host.version));
+            *ready = install::run(&host, kept);
+        });
+    }
+    Ok(())
+}
+
+#[derive(Clone)]
+struct InstallHost {
+    app: AppHandle,
+    manifest: tauri::Url,
+    version: String,
+    exe: PathBuf,
+    folder: PathBuf,
+}
+
+impl install::Host for InstallHost {
+    type Package = install::Package;
+
+    fn show(&self, state: Install) {
+        if let Install::Ready { .. } | Install::Failed { .. } = state {
+            eprintln!("openSkydive: update: {state:?}");
+        }
+        self.app.state::<Core>().installer.set(state.clone());
+        let _ = self.app.emit("update-install", state);
+    }
+
+    fn download(&self) -> Result<install::Package, install::Stop> {
+        let host = self.clone();
+        let progress = move |percent| host.show(Install::Downloading { percent });
+        let installer = &self.app.state::<Core>().inner().installer;
+        install::download(&self.app, self.manifest.clone(), install::UPDATE_KEY, &self.version, installer, progress)
+    }
+
+    fn copy_open(&self) -> Result<bool, String> {
+        crate::programs::runs_from(&self.exe)
+    }
+
+    fn commit(&self) -> bool {
+        let installer = &self.app.state::<Core>().inner().installer;
+        let go = installer.commit();
+        if go {
+            let _ = self.app.emit("update-install", installer.state());
+        }
+        go
+    }
+
+    fn close(&self) -> bool {
+        self.app.state::<Core>().agent.close()
+    }
+
+    /// The agent's own programs may take a moment to end after it is closed.
+    fn others_open(&self) -> Result<bool, String> {
+        crate::programs::stays(AGENT_ENDS_WITHIN, || crate::programs::runs_from(&self.folder))
+    }
+
+    /// On Windows the installer ends this app and starts the new one.
+    fn install(&self, package: &install::Package) -> Result<(), String> {
+        package.install()?;
+        install::reopen_after_exit(&self.folder, |code| self.app.exit(code)).map_err(|error| {
+            format!("The update is installed, but openSkydive could not start it: {error}. Quit and open it again.")
+        })
+    }
+
+    fn reopen(&self) {
+        self.app.state::<Core>().agent.open();
+    }
 }
 
 /// Checks now, also with the daily check off, and returns what the check found.
@@ -855,6 +1130,11 @@ async fn check_for_update(app: AppHandle) -> Result<serde_json::Value, String> {
     let checked = tauri::async_runtime::spawn_blocking(move || update::check_now(&wake)).await;
     checked.map_err(|error| error.to_string())??;
     Ok(update_status(app))
+}
+
+#[tauri::command]
+fn open_repository() -> Result<(), String> {
+    update::open_link(update::LINK_PREFIX).map_err(|e| format!("Could not open GitHub: {e}"))
 }
 
 #[tauri::command]
@@ -885,7 +1165,7 @@ struct NewEntry {
 #[tauri::command]
 fn record_history(core: tauri::State<'_, Core>, entry: NewEntry) {
     let settings = core.store.load();
-    if !settings.keep_history || settings.private_mode {
+    if core.in_force.hides_history(&settings) {
         return;
     }
     let ended = HistoryEntry {
@@ -1322,6 +1602,13 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
     let bar = bar.resizable(true);
     let bar = bar.build()?;
     round_corners(&bar);
+    let told = app.clone();
+    bar.on_window_event(move |event| {
+        use tauri::WindowEvent::{Moved, ScaleFactorChanged};
+        if matches!(event, Moved(_) | ScaleFactorChanged { .. }) {
+            tell_room(&told);
+        }
+    });
     let ink = WebviewWindowBuilder::new(app, INK, WebviewUrl::App("index.html?view=ink".into()))
         .title("openSkydive ink")
         .transparent(true)
@@ -1603,15 +1890,17 @@ fn apply_look(app: &AppHandle, before: &Settings, after: &Settings) {
     }
 }
 
-fn origin_of_mascot(mascot: &WebviewWindow, core: &Core) -> Option<(f64, f64)> {
+/// The screen the mascot goes to, and its place there.
+fn origin_of_mascot(mascot: &WebviewWindow, core: &Core) -> Option<(Area, (f64, f64))> {
     let (home, _) = work_area(mascot)?;
     let spot = *core.mascot_spot.lock().unwrap();
-    Some(mascot_origin(spot, home, &work_areas(mascot), MASCOT_PX))
+    let areas = work_areas(mascot);
+    Some((mascot_area(spot, home, &areas), mascot_origin(spot, home, &areas, MASCOT_PX)))
 }
 
 fn move_mascot(mascot: &WebviewWindow, core: &Core) {
-    if let Some((x, y)) = origin_of_mascot(mascot, core) {
-        let _ = mascot.set_position(LogicalPosition::new(x, y));
+    if let Some((area, (x, y))) = origin_of_mascot(mascot, core) {
+        let _ = mascot.set_position(desktop_position(area, x, y));
     }
 }
 
@@ -1658,6 +1947,7 @@ fn tray_icon_area(app: &AppHandle) -> Option<Area> {
         y: position.y,
         w: size.width,
         h: size.height,
+        scale,
     })
 }
 
@@ -1781,6 +2071,27 @@ fn nudge_update_check(core: &Core, before: &Settings, after: &Settings) {
     }
 }
 
+/// Sends another agent's request to the bar's page, or holds it until the page listens. `id`: the one its reply waits under.
+fn ask_page(app: &AppHandle, action: &RemoteAction, id: Option<String>) {
+    let Some(mut request) = action.overlay_request() else { return };
+    // The overlay names this id when it starts the task or answers about the mode, or tells the core it could not.
+    if let Some(id) = &id {
+        request["request"] = id.clone().into();
+    }
+    let core = app.state::<Core>();
+    // Sent while the lock is held, so a request never overtakes the ones handed over when the page listens.
+    let mut inbox = core.bar_inbox.lock().unwrap();
+    let (now_sent, dropped) = inbox.take(request, id.filter(|_| action.starts_task()), Instant::now());
+    turn_down(&core, dropped);
+    match now_sent {
+        Some(request) => {
+            let _ = app.emit_to(BAR, "remote", request);
+        }
+        None if action.starts_task() => show_bar_for_held_request(app),
+        None => {}
+    }
+}
+
 /// Opens or closes the door for other agents. The token changes every time it opens.
 fn set_remote(app: &AppHandle, on: bool) {
     let core = app.state::<Core>();
@@ -1788,6 +2099,7 @@ fn set_remote(app: &AppHandle, on: bool) {
     *remote = None;
     // A request from before belongs to a door that is closed now; its client is gone with it.
     core.pending_remote.clear();
+    core.pending_mode.clear();
     core.bar_inbox.lock().unwrap().clear();
     let _ = std::fs::remove_file(&core.mcp_file);
     if !on {
@@ -1795,7 +2107,7 @@ fn set_remote(app: &AppHandle, on: bool) {
     }
     let token = remote::new_token();
     let handle = app.clone();
-    let hub = RemoteHub::start(token.clone(), move |action, reply| {
+    let hub = RemoteHub::start(token.clone(), with_callers(app, move |action, reply| {
         let core = handle.state::<Core>();
         if core.remote.lock().unwrap().is_none() {
             return;
@@ -1809,37 +2121,25 @@ fn set_remote(app: &AppHandle, on: bool) {
         }
         let mut request_id = None;
         if action.starts_task() {
-            let settings = core.store.load();
-            if let Some(line) = remote::rejection(core.agent.is_busy(), settings.shared_app()) {
+            if let Some(line) = judge_on_main(&handle) {
                 return reply.send(&line);
             }
-            match core.pending_remote.hold(reply, Instant::now()) {
+            match core.pending_remote.hold((reply, action.stays()), Instant::now()) {
                 Ok(id) => request_id = Some(id),
-                Err(reply) => return reply.send(&remote::rejected("busy")),
+                Err((reply, _)) => return reply.send(&remote::rejected("busy")),
+            }
+        } else if let RemoteAction::SetMode(_) = action {
+            match core.pending_mode.hold(reply, Instant::now()) {
+                Ok(id) => request_id = Some(id),
+                Err(reply) => return reply.send(&remote::mode_answer(Some(remote::MODE_WAITS))),
             }
         }
         // New work taken from another agent, or a stop, ends any area agreement; a task turned down leaves it.
         if action.starts_task() || action == RemoteAction::Stop {
             on_main_with_hands(&handle, |hands, host| hands.remote_instruction(host));
         }
-        if let Some(mut request) = action.overlay_request() {
-            // The overlay names this id when it starts the task, or tells the core it could not.
-            if let Some(id) = &request_id {
-                request["request"] = id.clone().into();
-            }
-            // Sent while the lock is held, so a request never overtakes the ones handed over when the page listens.
-            let mut inbox = core.bar_inbox.lock().unwrap();
-            let (now_sent, dropped) = inbox.take(request, request_id, Instant::now());
-            turn_down(&core, dropped);
-            match now_sent {
-                Some(request) => {
-                    let _ = handle.emit_to(BAR, "remote", request);
-                }
-                None if action.starts_task() => show_bar_for_held_task(&handle),
-                None => {}
-            }
-        }
-    });
+        ask_page(&handle, &action, request_id);
+    }));
     match hub {
         Ok(hub) => {
             if remote::write_connection_file(&core.mcp_file, hub.port(), &token).is_ok() {
@@ -1925,11 +2225,7 @@ fn check_setup_if_asked(context: &tauri::Context) {
             std::process::exit(2);
         }
     };
-    // The folder the app's path resolver gives as its config folder, which needs a running app.
-    let platform = dirs::config_dir().unwrap_or_default().join(&context.config().identifier);
-    let home = std::env::var(crate::dev_home::VARIABLE).ok();
-    let (config, _) = crate::dev_home::folders(home.as_deref(), platform.clone(), platform);
-    let store = FileStore::new(config.join("settings.json"));
+    let store = FileStore::new(config_folder(context).join("settings.json"));
     let settings = store.load();
     if let Some(place) = store.problem() {
         eprintln!("openSkydive --doctor: settings.json could not be read in full ({place}). These checks may not use your model.");
@@ -1945,10 +2241,63 @@ fn check_setup_if_asked(context: &tauri::Context) {
     ));
 }
 
+/// The folder the app's path resolver gives as its config folder, which needs a running app.
+fn config_folder(context: &tauri::Context) -> PathBuf {
+    let platform = dirs::config_dir().unwrap_or_default().join(&context.config().identifier);
+    let home = std::env::var(crate::dev_home::VARIABLE).ok();
+    let (config, _) = crate::dev_home::folders(home.as_deref(), platform.clone(), platform);
+    config
+}
+
+/// How long a copy that does not answer gets to end, such as one that an installer has just closed.
+const ENDS_WITHIN: Duration = Duration::from_secs(5);
+
+/// Claims the settings folder for this copy. When another copy runs on it, that one opens its bar and this one ends.
+/// None on macOS, which itself opens an installed app once, and when it cannot be told whether another copy runs.
+fn only_copy(context: &tauri::Context) -> Option<(Running, Asks)> {
+    if cfg!(target_os = "macos") {
+        return None;
+    }
+    let folder = config_folder(context);
+    match one_copy::start(&folder, ENDS_WITHIN) {
+        Ok(Start::First(running, asks)) => Some((running, asks)),
+        Ok(Start::Second) => std::process::exit(one_copy::say_it_runs(&folder)),
+        Err(error) => {
+            eprintln!("openSkydive: could not tell whether it already runs, so it starts: {error}");
+            None
+        }
+    }
+}
+
+/// Opens the bar for each later start of the app. On the main thread: when that hangs, no bar opens and the later start
+/// must not end.
+fn open_bar_when_asked(app: AppHandle, asks: Option<Asks>) {
+    let Some(asks) = asks else { return };
+    let take_up = move |ask: Ask| {
+        let opening = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            open_bar(&opening);
+            ask.taken_up();
+        });
+    };
+    std::thread::spawn(move || asks.each(take_up));
+}
+
+/// Gives up the settings folder as the app ends. A restart starts the next copy right after this event, while this
+/// process still runs.
+fn give_up_folder(running: Option<&Running>, event: &RunEvent) {
+    if let (RunEvent::Exit, Some(running)) = (event, running) {
+        if let Err(error) = running.end() {
+            eprintln!("openSkydive: could not give up its settings folder: {error}");
+        }
+    }
+}
+
 pub fn run() {
     let context = tauri::generate_context!();
     serve_mcp_if_asked(context.package_info());
     check_setup_if_asked(&context);
+    let (running, asks) = only_copy(&context).unzip();
     let shortcut_plugin = tauri_plugin_global_shortcut::Builder::new()
         .with_handler(|app, shortcut, event| {
             if event.state() != ShortcutState::Pressed {
@@ -1963,7 +2312,8 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(shortcut_plugin)
-        .setup(|app| {
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .setup(move |app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let home = std::env::var(crate::dev_home::VARIABLE).ok();
@@ -1975,12 +2325,8 @@ pub fn run() {
             let handle = app.handle().clone();
             let sink_handle = handle.clone();
             let sink = Arc::new(move |line: String| {
-                if line.contains("live_voice") {
-                    if let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) {
-                        if value["type"] == "live_voice" && value["on"] == true {
-                            sink_handle.state::<crate::voice::Voice>().stop();
-                        }
-                    }
+                if sink_handle.state::<Core>().agent.duplex.takes_over(&line) {
+                    sink_handle.state::<crate::voice::Voice>().stop();
                 }
                 if handle_key_line(&sink_handle, &line) {
                     return;
@@ -1993,6 +2339,7 @@ pub fn run() {
                     }
                     return;
                 }
+                sink_handle.state::<Core>().callers.lock().unwrap().heard(&line);
                 if let Some(hub) = sink_handle.state::<Core>().remote.lock().unwrap().as_ref() {
                     // Cut down to what remote clients may learn; see remote::for_remote.
                     hub.relay(&line);
@@ -2028,6 +2375,7 @@ pub fn run() {
             app.manage(crate::voice::Voice::default());
             let store = FileStore::new(config.join("settings.json"));
             store.move_work_in_background();
+            let in_force = InForce::new(store.load());
             app.manage(Core {
                 agent,
                 commands: Mutex::new(commands),
@@ -2038,6 +2386,7 @@ pub fn run() {
                 hands: Mutex::new(Hands::new()),
                 store,
                 live: Mutex::default(),
+                in_force,
                 history: History::new(data.join("history.jsonl")),
                 notes: NotesFile::new(data.join("app-notes.json")),
                 focus: Mutex::new(system_focus()),
@@ -2045,9 +2394,12 @@ pub fn run() {
                 bound: Mutex::new(HashMap::new()),
                 remote: Mutex::new(None),
                 pending_remote: remote::Waiting::default(),
+                pending_mode: remote::Waiting::default(),
+                callers: Mutex::default(),
                 bar_inbox: Mutex::new(BarInbox::default()),
                 pending_steps: Mutex::new(HashMap::new()),
                 placed: Mutex::new(None),
+                told_room: Mutex::default(),
                 spot: Mutex::new(saved_spot(&spot_file)),
                 drag_from: Mutex::new(None),
                 spot_file,
@@ -2056,6 +2408,8 @@ pub fn run() {
                 mascot_spot_file,
                 update: Mutex::new(None),
                 last_check: Mutex::new(LastCheck::NotYet),
+                installer: Installer::default(),
+                ready_update: Mutex::new(None),
                 update_nudge: nudge,
                 mcp_file: std::env::var_os("OPENSKYDIVE_MCP_FILE")
                     .map(PathBuf::from)
@@ -2069,8 +2423,11 @@ pub fn run() {
             set_remote(&handle, settings.mcp_enabled);
             let watcher = handle.clone();
             std::thread::spawn(move || watch_updates(watcher, nudges));
+            #[cfg(feature = "update-test")]
+            install_test_update(&handle);
             place_mascot(&handle);
             start_bridge(&handle);
+            open_bar_when_asked(handle.clone(), asks);
             if !demo_from_env() {
                 // The check starts the helper and may ask the login shell for the key: off the main thread.
                 let checking = handle.clone();
@@ -2086,6 +2443,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             send_command,
             remote_declined,
+            remote_mode_answered,
             place_bar,
             begin_bar_drag,
             drag_bar,
@@ -2140,13 +2498,17 @@ pub fn run() {
             open_settings,
             update_status,
             check_for_update,
+            install_update,
+            cancel_install,
             open_update,
+            open_repository,
             crate::voice::voice_status,
             crate::voice::voice_start,
             crate::voice::voice_stop,
         ])
-        .run(context)
-        .expect("openSkydive failed to start");
+        .build(context)
+        .expect("openSkydive failed to start")
+        .run(move |_, event| give_up_folder(running.as_ref(), &event));
 }
 
 #[cfg(test)]
@@ -2182,6 +2544,9 @@ mod tests {
         assert_eq!(write("t3"), "t2", "a private task tried again after Private mode is off");
         super::line_from_page(again("t4", "t2"), false, &history).unwrap();
         assert_eq!(write("t4"), "t4", "an ordinary one");
+        let follow_up = again("t4", "t4").replace("start", "follow_up");
+        let sent = super::line_from_page(follow_up, false, &history).unwrap();
+        assert!(sent.contains("follow_up") && !sent.contains("retry_of"), "nor for a follow-up: {sent}");
         let voice = r#"{"dir":"command","type":"set_live_voice","on":true}"#;
         assert_eq!(super::line_from_page(voice.into(), true, &history), None);
         assert!(super::line_from_page(voice.into(), false, &history).is_some());
@@ -2259,22 +2624,6 @@ mod tests {
         assert_eq!(background(&picked, false, true).as_deref(), Some("1"));
         assert_eq!(background(&picked, true, true).as_deref(), Some("0"));
         assert_eq!(background(&picked, false, false), None);
-    }
-
-    #[test]
-    fn a_spoken_task_starts_early_only_when_settings_turn_it_on() {
-        let early = |settings: &Settings| {
-            invocation_for(settings, std::path::Path::new("/bridge"), false, false)
-                .env
-                .into_iter()
-                .filter(|(name, _)| name == "OPENSKYDIVE_EARLY_START")
-                .map(|(_, value)| value)
-                .collect::<Vec<_>>()
-        };
-        // Always set, so a value the app was started with never overrides the switch.
-        assert_eq!(early(&Settings::default()), ["0"]);
-        let picked: Settings = serde_json::from_str(r#"{"earlyStart":true}"#).unwrap();
-        assert_eq!(early(&picked), ["1"]);
     }
 
     #[test]

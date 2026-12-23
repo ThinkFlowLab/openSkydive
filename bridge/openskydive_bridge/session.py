@@ -16,8 +16,6 @@ from .arbiter import (VOICE, VOICE_HOLDS, VOICE_SOFT, Arbiter, new_instruction, 
 from .app_notes import with_app_notes
 from .authorizer import YOU_MOVED, Authorizer
 from .confirmation import Confirmations
-from .early_speech import STARTED
-from .opening import FEWEST_CALLS, look_code
 from .driver import NO_TASK, Driver, Driving
 from .foreground import Foreground, Shower
 from .gate import Gate
@@ -27,14 +25,15 @@ from .hands import READY_TIMEOUT as HANDS_TIMEOUT
 from .keys import READY_TIMEOUT
 from .protocol import Command, Event, StepAnswer
 from . import live_openai, voice_screen
-from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, WITHDRAWN, LiveVoice, VoiceHands
+from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands
 from .scope import OneApp, Scope
 from .hands_off import HandsOff
 from .task_outcome import TaskOutcome
 from .textedit_save import TextEditSave
-from .run import CALL_ENDED, Run, sends_input
+from .pointer import Box
+from .run import CALL_ENDED, Run
+from .runs_commands import Reader
 
-FRONT_WITHIN_S = 0.3  # the most that a task waits for the name of the app in front
 BRAIN_PRIVATE = "Private mode is on, so the realtime model stopped. Run the task again: your own model runs it."
 
 log = logging.getLogger(__name__)
@@ -91,10 +90,6 @@ def _with_notes(command: Command, text: str, scope: Scope) -> str:
     return with_app_notes(scope.notes_for(notes, text, command.fields.get("front_app", "")), text)
 
 
-# How a voice request ends that is over as its task begins (``LiveVoice.held_at_start``).
-ENDS_AT_START: dict[str | None, Callable[[Run], None]] = {"stop": Run.stopped, WITHDRAWN: Run.withdrawn}
-
-
 def _shown_when_refused(mode: str, run: Run) -> Callable[[str, str], None]:
     """How a step the gate refuses still reaches the user: as the plan, as guidance, or not at all."""
     if mode == "dry":
@@ -133,14 +128,17 @@ class Session:
         hands_off: HandsOff | None = None,
         watch_every: float = WATCH_EVERY,
         screen: tuple[float, float] | None = None,
+        desktop_bounds: Callable[[], Box | None] = lambda: None,
         driving: Driving | None = None,
         *,
         scope: Scope,
         foreground: Foreground | None = None,
-        front_title: Callable[[], str | None] | None = None,
+        runs_commands: Reader | None = None,
+        bar_in_front: Callable[[], bool] | None = None,
         show: Shower | None = None,
         hands_timeout: float = HANDS_TIMEOUT,
         on_app_gone: Callable[[], None] = lambda: None,
+        on_run_ending: Callable[[], Callable[[], None]] = lambda: lambda: None,
         live_voice: Callable[[VoiceHands, Callable[[Event], None]], LiveVoice] | None = None,
         task_model: tuple[str, bool] | None = None,
         bar: bool = False,
@@ -150,7 +148,9 @@ class Session:
         self._brain_stopped = False  # Private mode came on while this bridge's agent is a realtime brain
         self._scope = scope
         self._app_is_gone = False
+        self._input_has_ended = False
         self._on_app_gone = on_app_gone
+        self._on_run_ending = on_run_ending  # as a run is ended; what it returns is called once the agent has let go
         self._asked: tuple[str, str, str] | None = None  # the last question asked: (task, id, words)
         self._emit = self._to_the_app(emit)
         self._confirm = confirm
@@ -161,9 +161,11 @@ class Session:
         self._hands_off = hands_off
         self._watch_every = watch_every
         self._screen = screen
+        self._desktop_bounds = desktop_bounds
         self._driving = driving
         self._foreground = foreground
-        self._front_title = front_title  # the front window's title, where ``foreground`` cannot name its app (Windows)
+        self._runs_commands = runs_commands  # which apps run their input as commands; None: not read (tests, --fake)
+        self._bar_in_front = bar_in_front  # whether keys would go into the bar, where ``foreground`` is None
         self._show = show  # brings the app a task acts on forward in Act mode; None in the demo
         self._driver: Driver | None = None
         self._mode = DEFAULT_MODE
@@ -198,6 +200,7 @@ class Session:
             "voice_pcm": self._voice_pcm,
             "voice_device_failed": self._device_failed,
             "voice_queue_cancel": self._voice_queue_cancel,
+            "voice_queue_wait": self._voice_queue_wait,
             "voice_sound": self._voice_sound,
             "private_mode": self._private_mode,
         }
@@ -238,9 +241,17 @@ class Session:
                 return
             if event.type == "confirm" and self.live is not None:
                 read_out = SAY_QUESTION + ("" if self._voice_answers else ON_SCREEN)
-                self.live.say(read_out, self._asked[2], self._asked_for)
+                self.live.say(read_out, self._asked[2], self._asked_for, self._confirmations.pending(self._asked[1]))
 
         return send
+
+    def input_ended(self) -> None:
+        """Called from any thread once the app sends nothing more: a request that waits for a run to end does not begin."""
+        self._input_has_ended = True
+
+    @property
+    def _nobody_sees_it(self) -> bool:
+        return self._app_is_gone or self._input_has_ended
 
     def _app_gone(self) -> None:
         if self._run is not None and not self._run.ended:
@@ -285,69 +296,31 @@ class Session:
     async def _ask(self, command: Command, text: str) -> None:
         """Runs a request; ``text``: its words, with what came before them when the agent has no memory of it."""
         self._asked_for = command.text  # as typed or said: once done, a sentence said while it ran may follow it
-        expect_more = getattr(self._agent, "expect_more", None)
-        early = command.fields.get("early") is True and expect_more is not None
-        if early:
-            await self._halt()  # before the agent is told: ending a run clears what it was listening to
-            text = FEWEST_CALLS + STARTED + text
-        if expect_more is not None:
-            expect_more(command.text if early else None)
-        if early:
-            await self._look_first()
         request = with_preamble(self._mode, _with_notes(command, text, self._scope), command.text,
                                 language=_language_name(command))
         await self._begin(command.task, self._scope.instructions(request), self._agent, pictures=_shows_pictures(command),
                           save=TextEditSave.requested(self._mode, command.text))
 
-    async def _look_first(self) -> None:
-        """Names the app in front to an agent that looks before it asks a model, when the task may see that app."""
-        look_first = getattr(self._agent, "look_first", None)
-        if look_first is None:
-            return
-        if self._foreground is None and self._front_title is not None:
-            try:
-                title = await asyncio.wait_for(asyncio.to_thread(self._front_title), FRONT_WITHIN_S)
-            except TimeoutError:
-                title = None
-            look_first(None, title)
-            return
-        try:
-            app = await asyncio.wait_for(asyncio.to_thread(self._front_app), FRONT_WITHIN_S)
-        except TimeoutError:
-            app = None  # the task goes on without: a stop or a pause waits behind this
-        look_first(app if app is not None and self._scope.refusal(look_code(app)) is None else None)
-
-    def _front_app(self) -> str | None:
-        front = None if self._foreground is None else self._foreground.front()
-        return None if front is None else self._foreground.name(front)
-
-    def _ends_sentence(self, command: Command) -> bool:
-        """Whether this is the whole of the sentence that began the task, from voice; the agent's sentence is then marked
-        so. What the user types meanwhile is a change like any other."""
-        speech = getattr(self._agent, "speech", lambda: None)()
-        said = any(task == command.task and text == command.text.strip() for task, text, _ in self._voice_steers)
-        if speech is None or not said:
-            return False
-        speech.ended = command.text
-        return True
-
     def _steer(self, command: Command) -> bool:
         """A new instruction for the running task (a ``follow_up`` for it), typed or said: whether the agent took it.
         A question open now is withdrawn, answered no; the app hears ``steer`` taken or not_taken."""
         instruction = self._scope.instructions(_with_notes(command, command.text, self._scope))
-        whole = self._ends_sentence(command)
         if self._arbiter.signal(new_instruction(instruction)):
-            goes_on = getattr(self._agent, "goes_on", None)
-            if goes_on is None or self._confirmations.waiting or not goes_on():
-                self._confirmations.withdraw()
-            self._authorize.outcome = self._outcome(command.text)
-            self._authorize.save = TextEditSave.requested(self._mode, command.text)
-            if whole:
-                self._run.asked_for = self._asked_for = command.text
+            self._confirmations.withdraw()
+            self._change_checks(command.text)
             self._run.say("steer", state="taken")
             return True
         self._run.say("steer", state="not_taken")
         return False
+
+    def _change_checks(self, words: str) -> None:
+        """Check the result against the request and every change to it."""
+        authorize = self._authorize
+        if authorize.outcome is None:  # not on macOS, or not in Act mode: nothing is checked
+            return
+        authorize.outcome = authorize.outcome.after(words)
+        authorize.save = (TextEditSave.requested(self._mode, words) if authorize.save is None else
+                          authorize.save.after(words, saving_forbidden="save" in authorize.outcome.forbidden))
 
     async def _follow_up(self, command: Command) -> None:
         # The task is still running. An agent that takes instructions mid-run carries on with this one at
@@ -409,7 +382,8 @@ class Session:
         return self._driver
 
     async def _stop(self, command: Command) -> None:
-        await self._halt()
+        reason = command.fields.get("reason")
+        await self._end_run(Run.stopped if reason is None else lambda run: run.incomplete(reason))
         # With no task going too: what an earlier task's code left running in the driver's worker ends.
         clear = getattr(self._agent, "clear", None)
         if callable(clear):
@@ -449,6 +423,10 @@ class Session:
     async def _voice_queue_cancel(self, command: Command) -> None:
         if self.live is not None:
             self.live.cancel_queue()
+
+    async def _voice_queue_wait(self, command: Command) -> None:
+        if self.live is not None:
+            self.live.wait_for_guide(command.on)
 
     async def _voice_sound(self, command: Command) -> None:
         if self.live is not None:
@@ -516,7 +494,7 @@ class Session:
         self.live.set_sound(command.fields.get("voice_sound") is not False)
         # "My language" in Settings: each ear's speech recognition is told it, where its API takes a hint.
         self.live.language = picked_language(command.fields.get("language"))
-        self.live.turn_on()
+        self.live.turn_on(unheard=command.fields.get("voice_unheard") is True)
 
     def _voice_hands(self) -> VoiceHands:
         """What cloud voice may do: the pause button's pause and resume, a stop, a follow-up to the running task."""
@@ -610,7 +588,7 @@ class Session:
             return f"{n} step{'s' if n != 1 else ''} so far; the last one: {title}"
 
         return VoiceHands(
-            running=self._running, status=status, pause=pause, resume=resume, stop=self._halt, withdraw=self._withdraw, steer=steer,
+            running=self._running, status=status, pause=pause, resume=resume, stop=self._halt, steer=steer,
             last_request=lambda: self._last_request,
             soft_hold=soft_hold,
             release_soft_hold=release_soft_hold,
@@ -631,7 +609,6 @@ class Session:
             answer=answer,
             asking=lambda: self._running() and self._confirmations.waiting,
             soft_held=lambda: self._running() and self._arbiter.holder == VOICE_SOFT,
-            hear=getattr(self._agent, "hear", None),
         )
 
     def _open_question(self) -> tuple[str, str] | None:
@@ -701,11 +678,11 @@ class Session:
         if self._running() and self._run.task == command.task:
             self._run.hands.ready(command.agreement, command.ok)
 
-    def _note_own_input(self, kind: str, data: dict) -> None:
+    def _note_own_input(self, run: Run, kind: str, data: dict) -> None:
         """The agent's own clicks and keys are not yours: they must not pause it."""
         if self._hands_off is None:
             return
-        if kind == "tool_call" and sends_input(data):
+        if kind == "tool_call" and run.sends_input(data):
             self._hands_off.acting()
         elif kind in CALL_ENDED:
             self._hands_off.acted()
@@ -736,17 +713,18 @@ class Session:
     async def _begin(self, task: str, request: str, agent: AgentPort, *, pictures: bool = False,
                      save: TextEditSave | None = None) -> None:
         """``pictures``: the overlay that sent the task shows a question's picture (it said so in ``ui``)."""
-        await self._halt()
+        await self._make_way()
         asked_for, self._asked_for, self._last_request = ("" if isinstance(agent, Driver) else self._asked_for), "", ""
         if self.live is not None:
             self.live.forget()  # a reply to words said before this task never acts on it, also if the last one never ran
-        if self._app_is_gone:
+        if self._nobody_sees_it:
             return  # nobody would see the run: it does not begin
         if self._brain_stopped and not isinstance(agent, Driver):
             self._emit(Event("failed", {"task": task, "reason": BRAIN_PRIVATE, "detail": "nothing changed"}))
             return
         self._driver = agent if isinstance(agent, Driver) else None
-        run = Run(task, self._emit, self._keys_timeout, screen=self._screen, hands_timeout=self._hands_timeout)
+        run = Run(task, self._emit, self._keys_timeout, screen=self._screen, hands_timeout=self._hands_timeout,
+                  desktop=self._desktop_bounds)
         self._task_hands_off = self._hands_off
         self._arbiter.begin(run.say, on_resume=self._resumed, steer=getattr(agent, "steer", None),
                             on_change=getattr(agent, "hold_changed", lambda event, by: None))
@@ -762,11 +740,13 @@ class Session:
             hands_only_taking_over=self._background,
             app_input_takes_over=APP_INPUT_TAKES_OVER,
             foreground=self._foreground,
+            bar_in_front=self._bar_in_front,
             pictures=pictures,
             # Guiding or a dry run acts on no app; Background mode acts on it where it is.
             show=self._show if self._mode == "act" and not self._background else None,
             acts_on_apps=self._mode == "act",
             bar=self._bar,
+            runs_commands=self._runs_commands,
         )
         if self._task_hands_off is not None:
             self._task_hands_off.started()
@@ -776,8 +756,8 @@ class Session:
         self._authorize = authorize
         authorize.asked_for = asked_for  # the words alone: the request below may gain a preamble and hints
         said_before = self.live.held_at_start(asked_for) if self.live is not None else None  # as said, no preamble
-        if said_before in ENDS_AT_START:  # cancelled by the user, or given up by voice, before it began
-            await self._end_at_start(ENDS_AT_START[said_before])
+        if said_before == "stop":  # the user cancelled it before it began: it ends as it begins
+            await self._end_at_start()
             return
         if self._mode == "act" and asked_for:
             authorize.outcome = self._outcome(asked_for)
@@ -800,13 +780,27 @@ class Session:
             run.say("task_model", model=model, brain=brain)  # the panel's label: which model this run asks
         if self._app_is_gone:
             return  # saying so found the app gone: no worker, no model call
-        if said_before == "pause":  # the user said 停 to it before it began: it begins held ("继续" lets it go); after
-            self._voice_hands().pause()  # "thinking", so the panel shows the pause (review), before the first step
+        self._hold_at_start(said_before)  # after "thinking", so the panel shows the pause (review), before the first step
         self._worker = asyncio.create_task(self._drive(agent, run, request, self._conversations[task], authorize))
+
+    def _hold_at_start(self, said_before: str | None) -> None:
+        """The user said 停 to the task before it began: it begins held ("继续" lets it go). Or they are speaking now."""
+        match said_before:
+            case "pause":
+                self._voice_hands().pause()
+            case "speaking":
+                self._voice_hands().soft_hold()
 
     def _resumed(self) -> None:
         if self._hands_off is not None:
             self._hands_off.started()
+
+    async def _make_way(self) -> None:
+        """``_halt`` for the task that begins. A run that ended by itself has told voice so: what is queued waits behind
+        the new task."""
+        if self._worker is not None and self._worker.done():
+            self._worker = None
+        await self._halt()
 
     async def _halt(self) -> None:
         """End the current run, if any, and wait until its agent has let go.
@@ -815,13 +809,10 @@ class Session:
         left going would carry on to its next model call and its next input with nobody watching."""
         await self._end_run(Run.stopped)
 
-    async def _withdraw(self) -> None:
-        """``_halt`` for a task that voice began by itself, on words that asked for none."""
-        await self._end_run(Run.withdrawn)
-
-    async def _end_at_start(self, say_ended: Callable[[Run], None]) -> None:
-        await self._end_run(say_ended)
+    async def _end_at_start(self) -> None:
+        await self._halt()
         self.live.forget()
+        self.live.task_ended(False)
 
     async def _end_run(self, say_ended: Callable[[Run], None]) -> None:
         worker, self._worker = self._worker, None
@@ -831,6 +822,8 @@ class Session:
                 say_ended(self._run)
         finally:
             if worker is not None:
+                let_go = self._on_run_ending()
+                worker.add_done_callback(lambda _: let_go())
                 worker.cancel()
                 await asyncio.gather(worker, return_exceptions=True)
                 if self.live is not None:  # also when the worker was cancelled before it began: nothing queued starts
@@ -842,7 +835,7 @@ class Session:
         worker = asyncio.current_task()
 
         def heard(kind: str, data: dict) -> None:
-            self._note_own_input(kind, data)
+            self._note_own_input(run, kind, data)
             was_live = not run.ended
             run.heard(kind, data)
             if kind in CALL_ENDED:
@@ -879,5 +872,6 @@ class Session:
                 watcher.cancel()
             if self.live is not None:
                 self.live.forget()  # what was said about this task is not told to a connection for the next
+                self.live.hold_next(self._arbiter.holder in (VOICE, "pause_button"))  # paused, and ended all the same
                 self.live.task_ended(finished)  # a request said while it ran starts now, or goes
                 self.live.say(SAY_RESULT, result, run.asked_for)

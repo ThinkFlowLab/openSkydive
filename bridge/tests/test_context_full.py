@@ -102,8 +102,9 @@ async def test_results_the_model_has_not_read_are_cut_when_nothing_else_is_left(
         model.close()
 
 
-async def _after_a_plan(window: int | None) -> tuple[str, str]:
-    """The report of a plan as the model first got it, and as it stands in the task's last request."""
+async def _after_a_plan(window: int | None) -> tuple[str, str, list[int]]:
+    """The report of a plan as the model first got it and as it stands in the task's last request, and the size in
+    bytes of each request."""
     model = ScriptedModel([
         tool_reply(("run_plan", {"app": "Calculator", "steps": [_press(9, "7"), _press(10, "8")]})),
         *(_look(n) for n in range(2)), text_reply("Done.")], window=window)
@@ -118,19 +119,23 @@ async def _after_a_plan(window: int | None) -> tuple[str, str]:
     agent = _agent(model, Connection(driver))
     try:
         assert await agent.run("Press 78, then read", "c1", lambda kind, data: None, _allow) == "Done."
-        return _tool_texts(model.requests[1])[0], _tool_texts(model.requests[-1])[0]
+        return _tool_texts(model.requests[1])[0], _tool_texts(model.requests[-1])[0], model.sizes
     finally:
         await agent.close()
         model.close()
 
 
 async def test_a_full_conversation_keeps_a_plan_s_steps_and_drops_its_old_tree():
-    first, last = await _after_a_plan(105_000)
+    # The size of the prompt and the tools depends on the driver's commit, and Linux is pinned to another one than macOS
+    # and Windows: a fixed window can have room for the plan's tree on one of them. This one ends just before the request
+    # that has the plan's report and the first read.
+    _, _, sizes = await _after_a_plan(None)
+    first, last, _ = await _after_a_plan(sizes[2] - 1)
     steps, _, tree = first.partition("The app now:")
     assert "Press 7" in steps and "zzz" in tree
     assert last.startswith(steps) and "zzz" not in last
 
 
 async def test_a_plan_report_in_a_conversation_that_fits_stays_as_it_was():
-    first, last = await _after_a_plan(None)
+    first, last, _ = await _after_a_plan(None)
     assert last == first

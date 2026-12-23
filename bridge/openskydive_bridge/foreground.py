@@ -400,40 +400,36 @@ def _kernel32():
 
 
 OWN_PROGRAM = "openskydive"  # openSkydive's own program on Windows, without .exe
-TITLE_MAX = 1024  # ponytail: a longer title is cut and matches no app, so the model chooses; read its length if that happens
 
 
-class WindowsFrontTitle:
-    """The title of the window in front on Windows, None for openSkydive's own bar or when it cannot be read. The driver
-    names an app its own way there ("Google Chrome" for chrome.exe), so its list of apps is matched by window title."""
+def bar_in_front_reader(own_pid: Callable[[], int | None], platform: str | None = None) -> Callable[[], bool] | None:
+    """What tells whether openSkydive itself is in front, where no app can be brought back (Windows, Linux on X11);
+    None on macOS (``desktop_foreground``) and where nothing can tell (Wayland). ``own_pid``: the app's process on Linux."""
+    system = platform or sys.platform
+    if system == "win32":
+        user32, kernel32 = _user32(), _kernel32()
+        if user32 is None or kernel32 is None:
+            return None
+        _declare_show(user32, kernel32)
+        return WindowsBarInFront(user32, kernel32)
+    own = own_pid() if system.startswith("linux") else None
+    front = front_reader(system) if own is not None else None
+    return None if front is None else lambda: front() == own
+
+
+class WindowsBarInFront:
+    """Whether the window in front on Windows is one of openSkydive's own. False when it cannot be read."""
 
     def __init__(self, user32, kernel32):
         self._user32 = user32
         self._program = WindowsShow(user32, kernel32, lambda: [])._program
 
-    def __call__(self) -> str | None:
-        import ctypes
-
+    def __call__(self) -> bool:
         try:
             window = self._user32.GetForegroundWindow()
-            if not window or self._program(window).casefold() == OWN_PROGRAM:
-                return None
-            text = ctypes.create_unicode_buffer(TITLE_MAX)
-            self._user32.GetWindowTextW(window, text, TITLE_MAX)
-            return text.value or None
+            return bool(window) and self._program(window).casefold() == OWN_PROGRAM
         except (OSError, AttributeError, ValueError, TypeError):
-            return None
-
-
-def front_title_reader(platform: str | None = None) -> Callable[[], str | None] | None:
-    """What reads the front window's title on Windows; None elsewhere (macOS names the app itself: ``MacForeground``)."""
-    if (platform or sys.platform) != "win32":
-        return None
-    user32, kernel32 = _user32(), _kernel32()
-    if user32 is None or kernel32 is None:
-        return None
-    _declare_show(user32, kernel32)
-    return WindowsFrontTitle(user32, kernel32)
+            return False
 
 
 def app_shower(platform: str | None = None) -> Shower | None:

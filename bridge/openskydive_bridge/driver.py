@@ -7,7 +7,7 @@ from typing import Any, Callable, Mapping, Protocol
 
 from .agent_port import Authorize, OnEvent
 from .code_check import KNOWN, check
-from .code_loop import Cut, Worker, limited, may_send_input, reset_when_held
+from .code_loop import Cut, Worker, begin_run, kept_may_send, limited, reset_when_held
 from .protocol import Outcome, StepAnswer
 
 TOOL = "computer_use"
@@ -36,6 +36,8 @@ class Driving:
 
     desktop: Desktop
     answer: Callable[[StepAnswer], None]
+    # The worker of the desktop's helper process, which outlives a task: reset on a pause or a stop between steps.
+    worker: Worker = field(default_factory=Worker)
 
 
 @dataclass(frozen=True)
@@ -64,7 +66,6 @@ class Driver:
     driving: Driving
     _queue: asyncio.Queue = field(default_factory=asyncio.Queue)
     _current: _Step | None = None
-    _worker: Worker = field(default_factory=Worker)  # the desktop's worker: reset on a pause or a stop between steps
 
     def step(self, step_id: str, title: str, code: str, *, holds: int = 0) -> None:
         self._queue.put_nowait(_Step(step_id, title, code, holds))
@@ -73,29 +74,30 @@ class Driver:
         self._queue.put_nowait(_Finish(summary))
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
-        self._worker.set_reset(getattr(self.driving.desktop, "reset", None))
+        self.driving.worker.set_reset(getattr(self.driving.desktop, "reset", None))
+        begin_run(authorize, self.driving.worker)
         # Code a step left running (a thread, another program) ends at a pause or a stop between steps too.
-        watching = asyncio.ensure_future(reset_when_held(authorize, self._worker))
+        watching = asyncio.ensure_future(reset_when_held(authorize, self.driving.worker))
         try:
             async with self.driving.desktop.turn():
                 summary = await self._follow(on_event, authorize)
         except asyncio.CancelledError:
             self._answer_rest("stopped", STOPPED)
-            self._worker.clear_soon()  # a stop, which may have come before the watch above saw it
+            self.driving.worker.clear_soon()  # a stop, which may have come before the watch above saw it
             raise
         except Exception:
             self._answer_rest("failed", FAILED)
-            await self._worker.clear()
+            await self.driving.worker.clear()
             raise
         finally:
             watching.cancel()
         self._answer_rest("no_task", NO_TASK)
-        await self._worker.clear()  # the task ended: what its steps left running ends with it
-        return self._worker.told(summary)
+        await self.driving.worker.clear()  # the task ended: what its steps left running ends with it
+        return self.driving.worker.told(summary)
 
     async def close(self) -> None:
         """Join the stop's pending reset before the bridge closes the driver connection."""
-        await self._worker.clear()
+        await self.driving.worker.clear()
 
     async def _follow(self, on_event: OnEvent, authorize: Authorize) -> str:
         while True:
@@ -111,7 +113,7 @@ class Driver:
     async def _carry_out(self, step: _Step, on_event: OnEvent, authorize: Authorize) -> StepAnswer:
         # A queued click may target the old screen. Only a fresh step can send input
         # after an interruption. Observations still wait for the usual admission.
-        if step.holds != getattr(authorize, "holds", 0) and may_send_input(step.code):
+        if step.holds != getattr(authorize, "holds", 0) and kept_may_send(step.code, self.driving.worker.kept):
             return StepAnswer(step.id, "not_run", note="Not run: interrupted while queued. Observe again before acting.")
         note = check(step.code, known=KNOWN)
         if note is None:
@@ -127,7 +129,7 @@ class Driver:
             # Cut at code_loop's limit, or when the run is paused or stopped; the desktop's worker is then reset.
             check_step = getattr(authorize, "before_dispatch", None)
             result = await limited(send, step.code, getattr(authorize, "held", None),
-                                   worker=self._worker, before_dispatch=check_step)
+                                   worker=self.driving.worker, before_dispatch=check_step)
         except asyncio.CancelledError:
             on_event("tool_cancelled", {"name": TOOL, "effect": "possible"})
             raise
@@ -142,9 +144,12 @@ class Driver:
                 return StepAnswer(step.id, "not_run", note=result.note)
             on_event("tool_cancelled", {"name": TOOL, "effect": "possible"})
             return StepAnswer(step.id, "ran", ({"type": "text", "text": result.note},), is_error=True)
+        ran = getattr(authorize, "code_ran", None)
+        if ran is not None:
+            ran(step.code, dict(result).get("isError") is False)
         on_event("tool_result", {"name": TOOL, "result": dict(result)})
         answer = _ran(step.id, result)
-        note = self._worker.cleared_note()
+        note = self.driving.worker.cleared_note()
         if note is not None:
             answer = replace(answer, content=({"type": "text", "text": note}, *answer.content))
         return answer

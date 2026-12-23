@@ -31,15 +31,6 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
 
   OpenRouter passes a request on to a company that runs the model you chose. For the default, `qwen/qwen4-35b-a3b`, openSkydive names
   the companies to try first (PrimeIntellect, Inworld, DeepInfra). `OPENSKYDIVE_HOSTS` names others, or `default` none.
-- **Early start** (off by default; **Settings → Privacy and safety → Start while I am still speaking (experimental)** turns it
-  on for Cloud voice, and `OPENSKYDIVE_EARLY_START=1` for a bridge run without the app) sends your task model the words
-  of a sentence while you still say it, from its first three words on, when no task runs. This includes words meant for
-  somebody else in the room: whether they were a request is decided only at the end of the sentence. On macOS, and on
-  Windows with a realtime task model, the bridge also reads the window in front at once and names that app to the model. The window's text goes to the model only after
-  the sentence proved to be a request. The model can ask to read an app before then, as in any task. When the
-  sentence is over while the model still answers, it is asked again at once with the whole sentence. After a click that
-  changed nothing, a "done" is asked about once more. With OpenRouter, an answer that takes over three seconds is asked for
-  a second time. These requests go to the same provider and are paid for like any other.
 - **A custom server** receives the same model requests, and `OPENSKYDIVE_API_KEY` if it is set, at the address you enter.
   The address is kept in `settings.json` on your computer.
 - **The Qwen brain** is off by default. Only **Settings → Models → How tasks run → Another realtime model → Qwen Omni (realtime)** turns
@@ -66,16 +57,12 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   the app hands `GEMINI_API_KEY` from your environment, login shell or keychain to the bridge it starts, for typed tasks
   too and whichever voice you use. A key you paste there is kept in the system keychain. A bridge run on its own (QA) is
   turned on by `OPENSKYDIVE_BRAIN=gemini-live` instead. The session that Cloud voice opens with Google then also chooses
-  the desktop actions. For each action Google gets the request, the window tree of the task's app as text and a screenshot of that window, beside your speech. The two
+  the desktop actions. When a task starts, Google gets the list of running apps. For each action it gets the request, the window tree of the task's app as text and a screenshot of that window, beside your speech. The two
   picture switches of Cloud voice do not limit these screenshots. A typed task opens the session too, without microphone
   audio. Only your own speech can start, change, stop or approve a task: the bridge refuses these calls when they come
   from a turn about the screen. The actions stop at `OPENSKYDIVE_BRAIN_CAP_USD`, and the voice has the hourly limit
-  described below. With early start on, Google gets the names of the running apps with your
-  first words, and the text and picture of the window in front only after the sentence proved to be a request. Up to 35
-  seconds of the sentence you are saying are then kept in memory.
-  When a sentence that started a task early ends, Google gets the text that your computer's recognizer heard. The audio is sent a second time only when
-  that recognizer heard nothing, or when the sentence has an amount, an account or a number of three or more digits. If
-  Google returns no transcript of a sentence with such a number, the task pauses, reads the number back and waits for your yes.
+  described below. If Google returns no transcript of a sentence that asks for something, nothing starts and
+  openSkydive asks you to say it again.
 - **Local Qwen4 with a short prompt** (experimental) is off by default, and there is no switch for it in the app: a
   bridge is started with `OPENSKYDIVE_BRAIN=qwen4-local`. It sends the request, window text and screenshots to the
   model server at `OPENSKYDIVE_API_BASE`, and only an address on this computer is accepted. Cloud voice, when it is on,
@@ -90,8 +77,8 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   user and system environment variables in the Windows registry, or from your login shell on Linux. Nothing is sent.
 - **A Cloud voice key** goes to its provider only while Cloud voice is on (with Streaming, the Gemini key also goes to Google for each task). The app looks a provider's variables up in your
   environment, login shell or keychain when **Voice** or the setup window's voice page shows that provider, and when it
-  starts the bridge with that voice saved. It looks up the Gemini key also when no voice is picked, at that start and as you open the bar. It hands them to the bridge after you click **Use this key**, **Save key** or,
-  in setup, **Save and continue**, and a Gemini key you gave the app also when no voice is picked, except in Private mode. Your task model's key also works for the same company's voice.
+  starts the bridge with that voice saved. It looks up the Gemini key also when no voice is picked, at that start and as you open the bar. It hands them to the bridge after you click **Use this key** or **Save key**
+  under **Voice**, or **Save and continue** in setup, and a Gemini key you gave the app also when no voice is picked, except in Private mode. Your task model's key also works for the same company's voice.
   The bridge sees every variable the app itself was started with, whatever you pick.
 - **The speech models for Cloud voice** are downloaded from `github.com` (which redirects to GitHub's file servers) when
   you click **Download**, and at no other time. The request has no key and nothing about you or your tasks. The files are
@@ -116,6 +103,11 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
 - **Windows and Linux** have no permission for openSkydive to request for reading the screen, clicking or typing. On
   Windows, voice depends on the microphone settings of the system.
 
+To ask before a command runs, openSkydive reads on your computer which apps are installed and running, and which of
+them have a command-line session. That list is not kept or sent. The question shows the command, with known keys
+removed. With Cloud voice on, its provider can get these words as it does any other question's: to read them out, and
+to let you answer by voice.
+
 ## Files openSkydive keeps on your computer
 
 openSkydive's own files are in its application data, a folder named `dev.thinkflowlab.openskydive`:
@@ -124,17 +116,18 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 | --- | --- |
 | macOS | `~/Library/Application Support/dev.thinkflowlab.openskydive` |
 | Windows | `%APPDATA%\dev.thinkflowlab.openskydive` |
-| Linux | `~/.config/dev.thinkflowlab.openskydive` for `settings.json`, `settings-unreadable.json`, `bar-spot.json` and `mascot-spot.json`, `~/.local/share/dev.thinkflowlab.openskydive` for the rest |
+| Linux | `~/.config/dev.thinkflowlab.openskydive` for `settings.json`, `settings-unreadable.json`, `bar-spot.json`, `mascot-spot.json`, `running.lock` and `running.json`, `~/.local/share/dev.thinkflowlab.openskydive` for the rest |
 
 | File | What it has |
 | --- | --- |
 | `settings.json` | Your choices in Settings, the mode you last picked, where you left the Cloud voice switch and the picture boxes ticked for each provider, the custom server's address and the name of the app Private mode shares, and whether setup was shown. No keys. |
 | `settings-unreadable.json` | Only after `settings.json` could not be read in full: a copy of that file, or of the one you put in its place by hand, with the same access rights. A later copy takes its place. openSkydive never reads or deletes it. |
-| `bar-spot.json` | Where you dragged the bar to. |
-| `mascot-spot.json` | Where you dragged the mascot to. |
+| `bar-spot.json` | Where you dragged the bar to, and the display scaling of that screen. |
+| `mascot-spot.json` | Where you dragged the mascot to, and the display scaling of that screen. |
 | `app-notes.json` | The notes you wrote for each app. |
 | `history.jsonl` | Your history, described below. |
 | `mcp.json` | The port and token for other agents, described below. |
+| `running.lock`, `running.json` | Windows and Linux only: an empty file that is locked while openSkydive runs, and the port and token with which a second start opens the bar of the running app, described below. |
 | `live-voice-spend.jsonl` | What Cloud voice cost and when ([Cloud voice](#cloud-voice)). |
 | `runs` | The run logs, described below. |
 
@@ -151,6 +144,10 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   setting off deletes the file. Quitting leaves it, with a token that no longer works.
   `OPENSKYDIVE_MCP_FILE` names another place for it. `live-voice-spend.jsonl` and, unless `OPENSKYDIVE_RUN_LOGS` names a
   folder, `runs` then go to the same folder as that file.
+- **Starting openSkydive again** on Windows or Linux opens the bar of the copy that runs, and the second start ends. For that
+  the app listens on a port of `127.0.0.1`, which other computers cannot reach. The port and a new token for each run are
+  in `running.json`, with the same access rights as `mcp.json`. A program that can read the file can open the bar with it,
+  which starts the microphone if you have it on when the bar opens. It can do nothing else with it. Quitting leaves both files, and the token then no longer works.
 - **Run logs** of the agent stay on your computer: one JSONL file per task, kept 7 days (at most 2000), in the `runs` folder of
   openSkydive's application data (`~/Library/Application Support/dev.thinkflowlab.openskydive/runs` on macOS). They hold timings, step kinds, what paused or resumed the task (your mouse or keyboard, a button, your voice), the model's id, token counts and generation ids, not your task, window titles, trees or code; typed
   text only by its length. `OPENSKYDIVE_RUN_LOGS=off` turns them off, and a folder name there moves them.
@@ -226,10 +223,19 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   started yourself, an agent learns only that the task is working, waiting for you, paused or over. No agent gets
   the picture or window text shown with a question, where a guide mark sits on your screen, what voice heard, or
   the keys you use.
+- **Star on GitHub** opens the project page in your browser when you click it. The app never asks for a GitHub
+  login or checks your stars. The overlay stores a local count of up to three successful Act or Background tasks
+  that you started with a model. After it shows the link in an expanded result or you click it in Settings, it
+  stores only `shown` in that preference. Clearing the app’s web storage resets the preference.
 - **The update check** is one GET request to `api.github.com` for the latest release, at launch, once a day, when you
   turn the check on and when you click **Check now**. It has the user agent `openSkydive-update-check` and nothing else about you. GitHub sees your IP
-  address, as any server you connect to does. Turn it off in Settings → Updates; **Check now** still asks when you click it. openSkydive installs nothing itself:
-  choosing the update opens its `github.com` address in your browser.
+  address, as any server you connect to does. Turn it off in Settings → Updates; **Check now** still asks when you click it.
+- **Installing an update** happens only when you click **Install and restart**. The app then downloads `latest.json`
+  and the new version from `github.com`, which redirects to `release-assets.githubusercontent.com`. The requests have
+  the user agent `tauri-plugin-updater` with its version and nothing else about you. The file is checked with the key
+  built into the app before it is used. It is unpacked in the system's temporary folder. On Windows the installer
+  stays there until the system clears it. **Download** opens the installer's `github.com` address in your browser
+  instead.
 - **Start at login** is in Settings → Appearance and is off by default. Turning it on adds a login item for your
   account only, and turning it off removes it. On Windows the item is the value `openSkydive` under
   `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`. Where Windows already has the key
@@ -251,6 +257,8 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 - **Cloud voice** starts in two ways, both yours: the switch under **Voice**, before a task, or opening the bar, with a voice you left on or with Gemini as your voice.
   Another agent's request never starts it. Closing the overlay or choosing Private mode stops it. The microphone and
   both picture permissions require separate choices.
+  Turning the mic off in the panel calls off a voice that is still starting. No microphone opens until you turn the mic or
+  a voice on again, also when the bar is closed, opened or loaded again.
   Turning **Microphone on when the bar opens** off in Settings stops dictation and Cloud voice at once, and the
   next opening starts neither. While it is off, a click on the mic in the panel starts dictation until the bar closes or a
   task starts. A running task goes on. openSkydive keeps which voice you picked. Turned on again, the switch starts nothing in an open bar.
@@ -260,13 +268,16 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   `GEMINI_API_KEY` that is only in your environment does not count until you click **Use this key**. From then on Google
   gets what you say while the bar is open, billed to your key, with the pictures you ticked for Gemini and none otherwise. Pick **Dictation** under **Voice** to stop this for good.
   A key given to the app changes nothing if a version from before this default saved your settings, or if setup saved
-  **Dictation**: pick Gemini under **Voice** once.
+  **Dictation**: pick Gemini under **Voice** once. A key you save on setup's voice page stays in the keychain after
+  **Not now**, and your voice stays as it was. If that was dictation, setup saves **Dictation** with a Gemini key. If you
+  never picked a voice and select **Dictation** on that page, **Not now** saves it too where a Gemini key had decided.
 - **A voice you left on** (Gemini, GPT Realtime, OpenRouter or Qwen) starts when you open the bar, also after a restart of the app, with
   the pictures you ticked for it. It is on while you have not clicked **Turn off** since you turned it on.
   **Turn off** keeps a voice off, also after a restart, until you turn it on or pick another voice. Private mode forgets
   that a voice was left on and which pictures were ticked. No voice starts with the bar in Demo, in Private mode, on
   Linux, or with **Settings → Appearance → Microphone on when the bar opens** off (or the mic turned off in the panel); dictation is used where it can be.
-  Dictation also takes over when the voice has not connected within 10 seconds of opening, or ends by itself.
+  Dictation listens while the voice starts, and takes over when the voice has not connected within 10 seconds of opening. It also
+  takes over when the voice ends by itself, but never on its own after a finished task: open the panel or click the mic.
 - **GPT-Live-1.2 preview** (macOS, `scripts/start.sh --gpt-live`). The bridge uses `OPENAI_API_KEY` to open a
   session at `https://api.openai.com/v1/live/sessions`. WebRTC negotiation includes local network candidates.
   Once connected, OpenAI receives continuous microphone audio, including silence, background speech and short
@@ -280,7 +291,9 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 - **Gemini, Qwen, GPT Realtime and OpenRouter** require both local models described below, so when you start speaking is never
   told by loudness alone, and a short holding word (停, 等一下, wait, pause…) is acted on here and not sent, also on a
   slow connection or when the local recognizer fails. Said while the task is already paused by you, it is sent like any
-  sentence, because it may mean the end of the task. Other short commands (继续, 取消, continue, cancel) go to the
+  sentence, because it may mean the end of the task. With nothing running, starting or waiting for you, only the word
+  alone ("Stop.") stays here: "停一下" or "Stop the timer" is sent like any sentence, because it may be a request, without
+  a picture if that is all your computer has heard when it is sent. Other short commands (继续, 取消, continue, cancel) go to the
   model like any sentence, with the hands held. While it is on, the panel and the pill say so in orange with what it
   has cost. Closing the overlay turns it off. On macOS this uses microphone permission; on Windows it
   needs "Let desktop apps access your microphone" on in Settings → Privacy & security → Microphone. Local dictation
@@ -348,12 +361,13 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     in the session, and as a 16 kHz WAV file to `https://openrouter.ai/api/v1/audio/transcriptions`, because OpenRouter
     does not transcribe inside a session. OpenRouter's Realtime guide does not say how long it keeps a session's audio.
     The connection stays open as GPT Realtime's does and is replaced after 25 minutes (OpenRouter ends one at 30).
-  - *What:* your voice as 16 kHz mono audio for each sentence that is not a holding word: from 300 ms before your
+  - *What:* your voice as 16 kHz mono audio for each sentence that is not a holding word kept on your computer: from 300 ms before your
     Mac hears you start (so the first syllable is whole) to about 500 ms after you stop (the quiet that ends the
     sentence), and nothing between sentences. Short status lines (a task is running, paused) and the answers to the model's own calls.
     When a connection opens again, the task's state and the text of what you said earlier while it was on (made on
     your Mac; the server keeps no session; forgotten when the task ends or Cloud voice goes off). Holding words
-    ("停一下", "暂停", "wait") are recognised on your Mac and are not sent, unless you had already paused the task; "继续" and "cancel" are sent. When you start
+    ("停一下", "暂停", "wait") are recognised on your Mac and are not sent, unless you had already paused the task, or nothing runs, starts or waits and you
+    said more than the word alone; "继续" and "cancel" are sent. When you start
     speaking is told on your Mac by the Silero VAD model (`silero_vad.onnx`), and short commands by a local speech
     model, both read from `~/.cache/openskydive/voice/` (or `OPENSKYDIVE_VAD_MODEL`, `OPENSKYDIVE_VOICE_MODEL`); the
     app downloads them only when you click **Download** (see [Model providers](#model-providers)).
@@ -368,7 +382,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     made when your Mac hears you start, scaled down to fit 960x540 and sent as a JPEG (about 15-40 KB) with that
     sentence only. It
     shows whatever is on your screen, other apps included. Never in Private mode or while one app is shared (Cloud
-    voice cannot be on then), never for a holding word, nothing between sentences, nothing while the microphone is
+    voice cannot be on then), never for a holding word or a sentence of up to four syllables with one in it, as heard when the sentence is sent, nothing between sentences, nothing while the microphone is
     off. Only the overlay's own switch line carries either switch; no remote action, MCP tool or voice intent can
     turn them on, and the bridge forgets both when Cloud voice goes off. With the GPT-Live-1.2 preview they work as its preview describes. In the panel they are two
     boxes under **Voice**, above the cloud voice switch, shown when every app is shared (cleared in Private mode),
@@ -380,9 +394,13 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     connection stays open while Cloud voice is on (Gemini, Qwen, GPT Realtime and OpenRouter, above) and carries nothing between sentences.
   - *Cost cap:* $5.00 in any rolling hour. The bridge checks before sending more and turns off at the limit.
     Billing arrives after each reply, so the final reply can exceed the remaining budget. A reply whose
-    cost the server does not report is counted as $0.05, several times what one costs. What it spent is kept on
+    cost the server does not report is counted as $0.05, several times what one costs. A reply the
+    provider refused for credit or a rate limit counts nothing, and a sound in which Gemini found no speech
+    counts its audio alone. What it spent is kept on
     your computer, amounts and times only, in `live-voice-spend.jsonl` in openSkydive's application data
     (`~/Library/Application Support/dev.thinkflowlab.openskydive/` on macOS), so a restart does not reset it.
   - Run logs record that a sentence was heard and what was done, with text lengths and how loud it was,
     never your words. When two hearings of a number differ, they record how many numbers each had, which one
-    differed and how (a sign, a digit), never the numbers.
+    differed and how (a sign, a digit), never the numbers. When a request is not run because the words the voice
+    model quotes are not in the transcript, they record the quote's length, how many characters differ and what
+    kind of difference it is (nothing quoted, a number, words, a sign, a negation).

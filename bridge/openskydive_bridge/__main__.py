@@ -6,18 +6,20 @@ import os
 import sys
 from typing import Mapping
 
+from .agent_choice import BRAIN_VARIABLE
 from .agent_port import AgentPort
+from .area_stream import own_app_pid
 from .driver import Desktop, Driving
 from .fake_agent import DEMO_SCRIPT, DemoDesktop, FakeAgent
-from .foreground import app_shower, desktop_foreground, front_title_reader
+from .foreground import app_shower, bar_in_front_reader, desktop_foreground
 from .hands_off import HandsOff, desktop_idle
 from .locate_model import preload_asked
-from .pointer import screen_size
-from .early_speech import BRAIN_VARIABLE, early_start
+from .pointer import desktop_bounds, screen_size
 from .protocol import Event, StepAnswer, encode_event, encode_reply
 from .redact import Redactor, scrub_stderr
+from .runs_commands import command_apps_reader
 from .scope import EveryApp, OneApp, Scope
-from .server import CLOSE_SECONDS, end_within, serve
+from .server import CLOSE_SECONDS, LET_GO_SECONDS, NOT_LET_GO, end_within, let_go_within, serve
 from .session import Session
 from .stdio import claim_stdout, stdin_reader
 
@@ -180,7 +182,7 @@ def _live_voice(args, session):
         ledger = Ledger(mcp_file(os.environ, sys.platform, Path.home()).parent / "live-voice-spend.jsonl")
         live = LiveVoice(lambda: providers["gemini"](), hands, emit, mark, ledger=ledger,
                          spotter=default_spotter, detector_factory=lambda: speech_detect.default_detector(),
-                         require_local=True, early_start=early_start(os.environ))
+                         require_local=True)
         live.providers = providers.copy()
         live.keep_open = frozenset({"qwen", "gemini", "openai", "openrouter"})  # while voice is on, the connection stays open, idle or not
         if openai:
@@ -234,12 +236,15 @@ async def _run(args, redactor: Redactor) -> None:
         confirm_all=args.confirm_all,
         hands_off=_hands_off(args),
         screen=screen_size(),
+        desktop_bounds=desktop_bounds,
         driving=Driving(desktop, answer),
         scope=_scope(args),
         foreground=None if args.fake else desktop_foreground(),
-        front_title=None if args.fake else front_title_reader(),
+        runs_commands=None if args.fake else command_apps_reader(),
+        bar_in_front=None if args.fake else bar_in_front_reader(own_app_pid),
         show=_show(args),
         on_app_gone=lambda: end_within(CLOSE_SECONDS),
+        on_run_ending=lambda: let_go_within(LET_GO_SECONDS, lambda: write(Event("helper_ended", {"reason": NOT_LET_GO}))),
         live_voice=live_voice,
         task_model=_task_model(args, _agent_env(args)),
         bar=os.environ.get(BAR_VARIABLE) == "1",
@@ -248,8 +253,13 @@ async def _run(args, redactor: Redactor) -> None:
         # A new bridge starts with cloud voice off: the overlay's switch shows what this one says, not the last one.
         write(Event("live_voice", {"on": False, "connected": False, "spent_usd": 0.0, "reason": ""}))
     _warm(agent, os.environ)
+
+    def input_ended() -> None:
+        session.input_ended()
+        end_within(CLOSE_SECONDS)
+
     try:
-        await serve(stdin_reader(), session, on_input_end=lambda: end_within(CLOSE_SECONDS))
+        await serve(stdin_reader(input_ended), session, on_input_end=input_ended)
     finally:
         await agent.close()
         await desktop.close()

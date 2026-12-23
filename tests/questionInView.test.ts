@@ -181,11 +181,67 @@ describe("a question's place in the panel", () => {
     pass(SEEN_AFTER_MS);
     expect(allowKey()).toBeNull();
     expect(part("[data-part=scroll-hint]").textContent).toContain("Scroll to the end to turn on Send.");
-    body().scrollTop = 800 + 850 - (AREA - PINNED);
-    pass(SEEN_AFTER_MS);
-    pass(SEEN_AFTER_MS);
+    const end = 800 + 900 - (AREA - PINNED);
+    const scrollTo = (top: number): void => {
+      body().scrollTop = top;
+      pass(SEEN_AFTER_MS);
+      pass(SEEN_AFTER_MS);
+    };
+    scrollTo(end);
+    expect(allowKey()).toBeNull(); // a jump to its end leaves the middle unread
+    for (let top = 800; top < end; top += AREA - PINNED) scrollTo(top);
+    scrollTo(end);
     expect(allowKey()).toEqual(ALLOWS);
     expect(root.querySelector("[data-part=scroll-hint]")).toBeNull();
+  });
+});
+
+describe("a bar that got another room", () => {
+  const room = (height: string): void => document.documentElement.style.setProperty("--bar-height", height);
+  beforeEach(() => room("1000px"));
+  afterEach(() => document.documentElement.removeAttribute("style"));
+
+  it.each<[string, OverlayInput, number, number, number, number]>([
+    ["a question", question, 300, 0, 800, 800],
+    ["a question as high as the panel", question, AREA, 700, 800, 800],
+    ["a failure", failure, 120, 0, 800, 620],
+    ["a question longer than the panel, out of view above", question, AREA + 1, 1101, 800, 800],
+    ["a question longer than the panel, out of view below", question, AREA + 1, 500, 800, 800],
+    ["not one longer than the panel that is being read", question, AREA + 1, 1100, 800, 1100],
+  ])("brings back %s", (_what, input, height, scrolled, top, expected) => {
+    block = { top, height };
+    handle(...working, { type: "ui/open" }, input);
+    pass(0);
+    body().scrollTop = scrolled;
+    draw(current);
+    pass(0);
+    expect(body().scrollTop).toBe(scrolled); // the same room
+    room("448px");
+    draw(current);
+    pass(0);
+    expect(body().scrollTop).toBe(expected);
+  });
+
+  it("leaves the panel where it is once the question went away in the same moment", () => {
+    block = { top: 800, height: 120 };
+    handle(...working, { type: "ui/open" }, question);
+    pass(0);
+    body().scrollTop = 500;
+    room("448px");
+    draw(current);
+    handle({ type: "done", task: "t1", summary: "Sent", steps: 1 });
+    block = { top: 0, height: 0 }; // hidden
+    pass(0);
+    expect(body().scrollTop).toBe(500);
+  });
+
+  it("leaves the panel where it is while nothing is asked", () => {
+    block = { top: 800, height: 120 };
+    handle(...working, { type: "ui/open" });
+    room("448px");
+    draw(current);
+    pass(0);
+    expect(body().scrollTop).toBe(0);
   });
 });
 

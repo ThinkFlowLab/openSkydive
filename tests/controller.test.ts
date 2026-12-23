@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { parseEvent, type AgentCommand, type AgentEvent, type VoiceProvider } from "../src/core/protocol";
-import { takesDictation, type OverlayState, type Preferences, type Sharing } from "../src/core/overlayState";
+import { agentMode, parseEvent, type AgentCommand, type AgentEvent, type Mode, type OverlayMode, type VoiceProvider } from "../src/core/protocol";
+import { MODE_BUSY, MODE_LOOSER, takesDictation, taskMode, type OverlayState, type Preferences, type Sharing } from "../src/core/overlayState";
 import type { Intent } from "../src/core/intent";
 import { routeRemote } from "../src/core/remoteRouter";
 import { routeShortcut } from "../src/core/shortcutRouter";
@@ -100,9 +100,11 @@ describe("Controller", () => {
 
   describe("another agent's waiting request", () => {
     let declined: string[];
+    let answered: [string, string | null][];
     let remote: Controller;
     beforeEach(() => {
       declined = [];
+      answered = [];
       let id = 0;
       remote = new Controller({
         transport,
@@ -111,6 +113,7 @@ describe("Controller", () => {
         newTaskId: () => `r${++id}`,
         openPane: (pane) => opened.push(pane),
         declineRemote: (request) => declined.push(request),
+        answerMode: (request, refusal) => answered.push([request, refusal]),
       });
     });
     afterEach(() => remote.dispose());
@@ -183,27 +186,174 @@ describe("Controller", () => {
     });
 
     it.each(["run_task", "drive"] as const)("keeps another agent's stopped %s out of the person's next task", (type) => {
-      for (const intent of routeRemote({ type, text: "Export the ledger", mode: "act", request: "q1" }, remote.current)) remote.handle(intent);
-      for (const intent of routeRemote({ type: "stop" }, remote.current)) remote.handle(intent);
+      for (const intent of routeRemote({ type, text: "Export the ledger", mode: "act", request: "q1" }, remote.current, false)) remote.handle(intent);
+      for (const intent of routeRemote({ type: "stop" }, remote.current, false)) remote.handle(intent);
       expect(last()).toMatchObject({ phase: "stopped", turns: [] });
-      remote.handle({ type: "open" });
+      remote.handle({ type: "open", followUp: true });
       remote.handle({ type: "submit", text: "Open my calendar" });
       expect(transport.sent.at(-1)).toMatchObject({ type: "start", text: "Open my calendar" });
       expect(JSON.stringify(transport.sent.at(-1))).not.toContain("ledger");
     });
 
     it("stays another agent's when the person retries it", () => {
-      for (const intent of routeRemote({ type: "run_task", text: "Export the ledger", mode: "act", request: "q1" }, remote.current)) remote.handle(intent);
+      for (const intent of routeRemote({ type: "run_task", text: "Export the ledger", mode: "act", request: "q1" }, remote.current, false)) remote.handle(intent);
       transport.deliver({ type: "failed", task: last().task as string, reason: "No Export button", detail: "" });
-      for (const intent of [{ type: "retry" }, { type: "stop" }, { type: "open" }, { type: "submit", text: "Open my calendar" }] as Intent[]) remote.handle(intent);
+      for (const intent of [{ type: "retry" }, { type: "stop" }, { type: "open", followUp: true }, { type: "submit", text: "Open my calendar" }] as Intent[]) remote.handle(intent);
       expect(transport.sent.at(-1)).toMatchObject({ type: "start", text: "Open my calendar" });
     });
 
     it("stays out of the task after next too, once the person followed it up", () => {
-      for (const intent of routeRemote({ type: "run_task", text: "Export the ledger", mode: "act", request: "q1" }, remote.current)) remote.handle(intent);
+      for (const intent of routeRemote({ type: "run_task", text: "Export the ledger", mode: "act", request: "q1" }, remote.current, false)) remote.handle(intent);
       transport.deliver({ type: "done", task: last().task as string, summary: "ok", steps: 1 });
-      for (const intent of [{ type: "open" }, { type: "submit", text: "Mail it" }, { type: "stop" }, { type: "open" }] as Intent[]) remote.handle(intent);
+      for (const intent of [{ type: "open" }, { type: "submit", text: "Mail it" }, { type: "stop" }, { type: "open", followUp: true }] as Intent[]) remote.handle(intent);
       expect(last()).toMatchObject({ phase: "prompt", turns: [] });
+    });
+
+    /** The person keeps `mine`; another agent asks for a task in `theirs`, which this runs. */
+    const agentRuns = (mine: OverlayMode, theirs: Mode, type: "run_task" | "drive" = "run_task"): string => {
+      remote.handle({ type: "setMode", mode: mine });
+      for (const intent of routeRemote({ type, text: "Export the ledger", mode: theirs, request: "q1" }, remote.current, false)) remote.handle(intent);
+      return last().task as string;
+    };
+
+    it.each<[OverlayMode, Mode, "run_task" | "drive"]>([["dry", "act", "run_task"], ["dry", "act", "drive"], ["guide", "act", "run_task"], ["background", "dry", "run_task"], ["act", "guide", "drive"]])(
+      "in %s mode of the person runs in %s as a %s, and the person's next request runs in their own",
+      (mine, theirs, type) => {
+        const task = agentRuns(mine, theirs, type);
+        expect(transport.sent.at(-1)).toMatchObject({ task, mode: theirs });
+        expect(transport.sent.at(-1)).not.toHaveProperty("background");
+        transport.deliver({ type: "done", task, summary: "ok", steps: 0 });
+        expect(last().mode).toBe(mine);
+        remote.handle({ type: "open" });
+        remote.handle({ type: "submit", text: "delete the old invoices" });
+        const own = mine === "background" ? { mode: "act", background: true } : { mode: mine };
+        expect(transport.sent.slice(-2)).toMatchObject([{ type: "set_mode", ...own }, { type: "follow_up", text: "delete the old invoices" }]);
+        transport.deliver({ type: "done", task, summary: "ok", steps: 0 });
+        for (const intent of [{ type: "dismiss" }, { type: "open" }, { type: "submit", text: "delete the old invoices" }] as Intent[]) remote.handle(intent);
+        expect(transport.sent.at(-1)).toMatchObject({ type: "start", ...own });
+      },
+    );
+
+    it.each<[OverlayMode, Mode, Mode]>([["dry", "act", "dry"], ["act", "dry", "dry"], ["act", "guide", "guide"], ["act", "act", "act"], ["guide", "act", "guide"]])(
+      "retried in %s mode of the person after it failed in %s, runs in %s",
+      (mine, theirs, runs) => {
+        const task = agentRuns(mine, theirs);
+        transport.deliver({ type: "failed", task, reason: "No Export button", detail: "" });
+        remote.handle({ type: "retry" });
+        expect(transport.sent.at(-1)).toMatchObject({ type: "start", text: "Export the ledger", mode: runs });
+        expect(last().mode).toBe(mine);
+      },
+    );
+
+    it("stays a plan when Private mode held it back and the person tries it again", () => {
+      remote.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "unpicked" } } });
+      agentRuns("act", "dry");
+      expect(last().phase).toBe("failed");
+      remote.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "all" } } });
+      remote.handle({ type: "retry" });
+      expect(transport.sent.at(-1)).toMatchObject({ type: "start", text: "Export the ledger", mode: "dry" });
+    });
+
+    it("is not a task the person asks for aloud", () => {
+      remote.handle({ type: "open" });
+      transport.deliver({ type: "live_voice", voice_provider: "qwen", on: true, connected: true, spent_usd: 0, reason: "" });
+      transport.deliver({ type: "voice_request", text: "Open Mail", heard: "Open Mail", submit: true });
+      expect(last()).toMatchObject({ phase: "thinking", request: "Open Mail", fromAgent: false });
+    });
+
+    it("followed up by the person, runs in their own mode also when that is tried again", () => {
+      const task = agentRuns("dry", "act");
+      transport.deliver({ type: "done", task, summary: "ok", steps: 1 });
+      remote.handle({ type: "submit", text: "Mail it" });
+      transport.deliver({ type: "failed", task, reason: "Timed out", detail: "" });
+      const before = transport.sent.length;
+      remote.handle({ type: "retry" });
+      expect(transport.sent.slice(before)).toMatchObject([{ type: "set_mode", mode: "dry" }, { type: "follow_up", task, text: "Mail it" }]);
+    });
+
+    it("runs in the mode the person picks once it failed", () => {
+      transport.deliver({ type: "failed", task: agentRuns("act", "dry"), reason: "No", detail: "" });
+      for (const intent of [{ type: "setMode", mode: "guide" }, { type: "retry" }] as Intent[]) remote.handle(intent);
+      expect(transport.sent.at(-1)).toMatchObject({ type: "start", mode: "guide" });
+    });
+
+    it("leaves the person's mode alone when the page is loaded again while it runs", () => {
+      remote.handle({ type: "setMode", mode: "dry" });
+      remote.pickUp({ command: { task: "t9", text: "Export", mode: "act" }, fromAgent: true, elapsedMs: 0, events: [] });
+      expect([last().mode, taskMode(last())]).toEqual(["dry", "act"]);
+      transport.deliver({ type: "stopped", task: "t9" });
+      expect([last().mode, taskMode(last())]).toEqual(["dry", "dry"]);
+    });
+
+    describe("to set the mode", () => {
+      /** Another agent calls set_mode, as the core passes it on. */
+      const asks = (mode: Mode, request = "m1"): void => {
+        for (const intent of routeRemote({ type: "set_mode", mode, request }, remote.current, false)) remote.handle(intent);
+      };
+      const mine = (mode: OverlayMode): void => remote.handle({ type: "setMode", mode });
+      const runs = (): unknown => {
+        for (const intent of [{ type: "open" }, { type: "submit", text: "Delete the old invoices" }] as Intent[]) remote.handle(intent);
+        return transport.sent.at(-1);
+      };
+
+      it.each<[OverlayMode, Mode, OverlayMode]>([
+        ["act", "dry", "dry"], ["act", "guide", "guide"], ["background", "dry", "dry"], ["background", "guide", "guide"],
+        ["dry", "guide", "guide"], ["guide", "dry", "dry"], ["act", "act", "act"], ["background", "act", "background"], ["dry", "dry", "dry"],
+      ])("from %s to %s leaves %s, and says it is taken", (from, to, then) => {
+        mine(from);
+        asks(to);
+        expect([last().mode, answered]).toEqual([then, [["m1", null]]]);
+        expect(runs()).toMatchObject({ type: "start", ...agentMode(then) });
+      });
+
+      it.each<OverlayMode>(["dry", "guide"])("from %s to act is refused with the reason, and the person's next request still clicks nothing", (from) => {
+        mine(from);
+        asks("act");
+        expect([last().mode, answered]).toEqual([from, [["m1", MODE_LOOSER]]]);
+        expect(runs()).toMatchObject({ type: "start", mode: from });
+      });
+
+      it("is refused to every agent after one made it stricter, and the person's own pick always counts", () => {
+        asks("dry", "m1");
+        asks("act", "m2");
+        expect([last().mode, answered]).toEqual(["dry", [["m1", null], ["m2", MODE_LOOSER]]]);
+        mine("act");
+        expect(last().mode).toBe("act");
+      });
+
+      it("is refused while a task runs, whoever's it is", () => {
+        const task = agentRuns("act", "dry");
+        asks("guide");
+        transport.deliver({ type: "done", task, summary: "ok", steps: 0 });
+        expect([last().mode, answered]).toEqual(["act", [["m1", MODE_BUSY]]]);
+      });
+
+      it.each<[OverlayMode, Mode]>([["act", "act"], ["background", "act"]])(
+        "to what the person has (%s) does not make the plan of an agent's task real when it is tried again",
+        (own, asked) => {
+          transport.deliver({ type: "failed", task: agentRuns(own, "dry"), reason: "No", detail: "" });
+          asks(asked);
+          remote.handle({ type: "retry" });
+          expect(transport.sent.at(-1)).toMatchObject({ type: "start", mode: "dry" });
+        },
+      );
+
+      it("counts for a request Private mode held back, when the person tries it again", () => {
+        remote.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "unpicked" } } });
+        mine("dry");
+        runs();
+        asks("act");
+        remote.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "all" } } });
+        remote.handle({ type: "retry" });
+        expect(transport.sent.at(-1)).toMatchObject({ type: "start", mode: "dry" });
+      });
+
+      it("is refused by the mode of the person's task that a page loaded again shows", () => {
+        remote.pickUp({ command: { task: "t9", text: "Export", mode: "dry" }, fromAgent: false, elapsedMs: 0, events: [] });
+        transport.deliver({ type: "stopped", task: "t9" });
+        asks("act");
+        expect([last().mode, answered]).toEqual(["dry", [["m1", MODE_LOOSER]]]);
+      });
     });
 
     it("is never named by the person's own start", () => {
@@ -337,21 +487,33 @@ describe("Controller", () => {
     controller.handle({ type: "setMode", mode: "dry" });
     start();
     controller.handle({ type: "stop" });
-    controller.handle({ type: "open" });
+    controller.handle({ type: "open", followUp: true });
     controller.handle({ type: "submit", text: "Try the File menu" });
     expect(transport.sent.slice(-2)).toMatchObject([{ type: "set_mode", mode: "dry" }, { type: "follow_up", task: "t2" }]);
+  });
+
+  it.each<[string, (bar: Controller) => void]>([
+    ["shortcut", (bar) => bar.toggle()],
+    ["open", (bar) => bar.handle({ type: "open" })],
+  ])("says nothing of a stopped task in a request made after opening the bar by %s", (_, openBar) => {
+    start();
+    controller.handle({ type: "stop" });
+    openBar(controller);
+    controller.handle({ type: "submit", text: "Open my calendar" });
+    expect(transport.sent.at(-1)).toMatchObject({ type: "start", task: "t2", text: "Open my calendar" });
+    expect(JSON.stringify(transport.sent.at(-1))).not.toContain("Export this report");
   });
 
   it("tells the agent what a stopped task was about when it is followed up", () => {
     start();
     controller.handle({ type: "stop" });
-    controller.handle({ type: "open" });
+    controller.handle({ type: "open", followUp: true });
     controller.handle({ type: "submit", text: "Try the File menu" });
     expect(transport.sent.at(-1)).toMatchObject({
       type: "follow_up", task: "t2", text: "Try the File menu", previous_request: "Export this report", previous_summary: "Stopped",
     });
     controller.handle({ type: "stop" });
-    controller.handle({ type: "open" });
+    controller.handle({ type: "open", followUp: true });
     controller.handle({ type: "submit", text: "Leave it open" });
     expect(transport.sent.at(-1)).toMatchObject({ type: "follow_up", task: "t3", previous_request: "Try the File menu" });
   });
@@ -472,7 +634,7 @@ describe("Controller", () => {
     expect(transport.sent.at(-1)).toMatchObject({ type: "follow_up", previous_request: asked });
     transport.deliver({ type: "failed", task: "t1", reason: "Timed out", detail: "" });
     controller.handle({ type: "retry" });
-    expect(transport.sent.at(-1)).toMatchObject({ type: "start", text: "Try once more" });
+    expect(transport.sent.at(-1)).toMatchObject({ type: "follow_up", text: "Try once more", previous_request: asked });
 
     controller.handle({ type: "dismiss" });
     start("Enter 30");
@@ -705,6 +867,150 @@ describe("settings that could not be read", () => {
   });
 });
 
+describe("a request lost with a helper that restarted", () => {
+  const reason = "The last task did not end, so openSkydive ended its helper";
+  const lost = (sharing: Sharing, ask: () => void): void => {
+    let id = 0;
+    controller = new Controller({ transport, render: (state) => shown.push(state), clock: () => now, newTaskId: () => `t${++id}`, openPane: () => {}, preferences: { sharing } });
+    start("Export this report");
+    controller.handle({ type: "stop" });
+    transport.deliver({ type: "stopped", task: "t1" });
+    ask();
+    transport.deliver({ type: "helper_ended", reason });
+    transport.deliver({ type: "failed", task: "t2", reason, detail: "something may have changed; check the app" });
+  };
+  const typed = (): void => start("Open my calendar");
+  const spoken = (): void => {
+    transport.deliver({ type: "live_voice", on: true, connected: true, spent_usd: 0, reason: "" });
+    transport.deliver({ type: "voice_request", text: "Open my calendar", heard: "Open my calendar", submit: true });
+  };
+
+  it.each([
+    ["typed", { kind: "all" }, typed],
+    ["spoken", { kind: "all" }, spoken],
+    ["typed in Private mode", { kind: "app", app: "Mail" }, typed],
+  ] as [string, Sharing, () => void][])("says why, and Retry sends its words again: %s", (_how, sharing, ask) => {
+    lost(sharing, ask);
+    expect(last()).toMatchObject({ phase: "failed", task: "t2", message: reason });
+    controller.handle({ type: "retry" });
+    expect(transport.sent.at(-1)).toMatchObject({ type: "start", text: "Open my calendar", retry_of: "t2" });
+  });
+});
+
+describe("settings changed by hand before a retry", () => {
+  let chosen: { defaultView: "pill"; sharing: Sharing } | Error;
+  const settle = (): Promise<unknown> => vi.advanceTimersByTimeAsync(0);
+  beforeEach(() => {
+    let id = 0;
+    controller = new Controller({
+      transport,
+      render: (state) => shown.push(state),
+      clock: () => now,
+      newTaskId: () => `t${++id}`,
+      openPane: (pane) => opened.push(pane),
+      settingsNow: () => (chosen instanceof Error ? Promise.reject(chosen) : Promise.resolve(chosen)),
+    });
+    start();
+    transport.deliver({ type: "failed", task: "t1", reason: "no", detail: "" });
+  });
+  const starts = (): number => transport.sent.filter((command) => command.type === "start").length;
+
+  it("show on the bar with the task that is tried again", async () => {
+    chosen = { defaultView: "pill", sharing: { kind: "app", app: "Mail" } };
+    controller.handle({ type: "retry" });
+    await settle();
+    expect(last()).toMatchObject({ phase: "thinking", task: "t2", shared: "Mail" });
+  });
+
+  it("hold the retry back when Private mode has no app picked by now", async () => {
+    chosen = { defaultView: "pill", sharing: { kind: "unpicked" } };
+    controller.handle({ type: "retry" });
+    await settle();
+    expect(last()).toMatchObject({ phase: "failed", message: "Pick the app to share" });
+    expect([starts(), opened]).toEqual([1, ["privacy"]]);
+  });
+
+  it("start one task when Retry is pressed twice, and none once the result was dismissed", async () => {
+    chosen = { defaultView: "pill", sharing: { kind: "all" } };
+    controller.handle({ type: "retry" });
+    controller.handle({ type: "retry" });
+    await settle();
+    expect(starts()).toBe(2);
+    transport.deliver({ type: "failed", task: "t2", reason: "no", detail: "" });
+    controller.handle({ type: "retry" });
+    controller.handle({ type: "dismiss" });
+    await settle();
+    expect([starts(), last().phase]).toEqual([2, "idle"]);
+  });
+
+  it("start nothing over a follow-up sent while they are asked for", async () => {
+    chosen = { defaultView: "pill", sharing: { kind: "all" } };
+    controller.handle({ type: "retry" });
+    controller.handle({ type: "submit", text: "Try the other button" });
+    await settle();
+    expect(transport.sent.map((command) => command.type)).toEqual(["start", "set_mode", "follow_up"]);
+  });
+
+  it.each<[Mode, Mode, Mode]>([["dry", "act", "dry"], ["act", "dry", "dry"], ["act", "guide", "guide"]])(
+    "retry another agent's %s task, for which an agent sets %s as the settings are read, in %s",
+    async (theirs, asked, runs) => {
+      const asks = (request: Parameters<typeof routeRemote>[0]): void => {
+        for (const intent of routeRemote(request, controller.current, false)) controller.handle(intent);
+      };
+      asks({ type: "run_task", text: "Export the ledger", mode: theirs, request: "q1" });
+      transport.deliver({ type: "failed", task: last().task as string, reason: "no", detail: "" });
+      chosen = { defaultView: "pill", sharing: { kind: "all" } };
+      controller.handle({ type: "retry" });
+      asks({ type: "set_mode", mode: asked, request: "m1" });
+      await settle();
+      expect(transport.sent.at(-1)).toMatchObject({ type: "start", text: "Export the ledger", mode: runs });
+    },
+  );
+
+  it("hold a follow-up's retry back, and once an app is picked it goes on in its conversation", async () => {
+    controller.handle({ type: "submit", text: "Try the other button" });
+    transport.deliver({ type: "failed", task: "t1", reason: "no", detail: "" });
+    const earlier = last().turns;
+    expect(earlier).toHaveLength(1);
+    chosen = { defaultView: "pill", sharing: { kind: "unpicked" } };
+    controller.handle({ type: "retry" });
+    await settle();
+    expect(last()).toMatchObject({ phase: "failed", message: "Pick the app to share", turns: earlier });
+    chosen = { defaultView: "pill", sharing: { kind: "app", app: "Mail" } };
+    controller.handle({ type: "retry" });
+    await settle();
+    expect(last()).toMatchObject({ phase: "thinking", shared: "Mail", request: "Try the other button", turns: earlier });
+    expect(transport.sent.at(-1)).toMatchObject({ type: "follow_up", previous_request: "Export this report", retry_of: "" });
+    expect(opened).toEqual(["privacy"]);
+  });
+
+  it("hold back the retry of another agent's Dry run, and once an app is picked it is still a Dry run", async () => {
+    const fromAgent = [{ type: "dismiss" }, { type: "open", remote: true }, { type: "submit", text: "Plan the export", mode: "dry", remote: "q1" }];
+    for (const intent of fromAgent as Intent[]) controller.handle(intent);
+    transport.deliver({ type: "failed", task: last().task ?? "", reason: "no", detail: "" });
+    chosen = { defaultView: "pill", sharing: { kind: "unpicked" } };
+    controller.handle({ type: "retry" });
+    await settle();
+    expect(last()).toMatchObject({ phase: "failed", message: "Pick the app to share", mode: "act" });
+    expect(starts()).toBe(2);
+    chosen = { defaultView: "pill", sharing: { kind: "app", app: "Mail" } };
+    controller.handle({ type: "retry" });
+    await settle();
+    expect(starts()).toBe(3);
+    expect(transport.sent.at(-1)).toMatchObject({ type: "start", text: "Plan the export", mode: "dry" });
+    expect(last()).toMatchObject({ phase: "thinking", shared: "Mail", fromAgent: true, mode: "act" });
+  });
+
+  it("do not keep a retry from running when they cannot be asked for", async () => {
+    const said = vi.spyOn(console, "error").mockImplementation(() => {});
+    chosen = new Error("gone");
+    controller.handle({ type: "retry" });
+    await settle();
+    expect([starts(), said.mock.calls.length]).toEqual([2, 1]);
+    said.mockRestore();
+  });
+});
+
 describe("a task tried again", () => {
   const done = { type: "done", task: "t1", summary: "ok", steps: 1 } as const;
   const starts = (): object[] => transport.sent.filter((command) => command.type === "start");
@@ -739,6 +1045,106 @@ describe("a task tried again", () => {
     controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "all" } } });
     controller.handle({ type: "retry" });
     expect(starts()).toEqual([expect.objectContaining({ text: "Export this report", retry_of: "" })]);
+  });
+
+  describe("after a follow-up", () => {
+    const failed = { type: "failed", task: "t1", reason: "Timed out", detail: "" } as const;
+    const followUp = (text: string, ending: AgentEvent): void => {
+      controller.handle({ type: "submit", text });
+      transport.deliver(ending);
+    };
+    const again = { type: "follow_up", task: "t1", text: "now delete it", previous_request: "open it", previous_summary: "ok", ui: ["confirm_picture"], retry_of: "t1" };
+
+    beforeEach(() => {
+      start("Find Ana's invoice in Downloads");
+      transport.deliver({ ...done, summary: "Found it" });
+      followUp("open it", done);
+    });
+
+    it.each([["failed", failed], ["ended", done]])("that %s, goes on with the same conversation", (_, ending) => {
+      controller.handle({ type: "setMode", mode: "background" });
+      followUp("now delete it", ending);
+      const before = transport.sent.length;
+      controller.handle({ type: "retry" });
+      expect(transport.sent.slice(before)).toEqual([{ type: "set_mode", mode: "act", background: true }, again]);
+      expect(last()).toMatchObject({ phase: "thinking", task: "t1", request: "now delete it" });
+      expect(last().turns.map(({ request }) => request)).toEqual(["Find Ana's invoice in Downloads", "open it"]);
+    });
+
+    it("does so each time it is tried, also by its key", () => {
+      followUp("now delete it", failed);
+      controller.handle({ type: "retry" });
+      transport.deliver(failed);
+      const byKey = routeShortcut("rerun", last());
+      if (byKey !== null) controller.handle(byKey);
+      expect(transport.sent.at(-1)).toEqual(again);
+      expect(last().turns).toHaveLength(2);
+    });
+
+    it("keeps the change the agent read in what it tries again", () => {
+      controller.handle({ type: "submit", text: "now delete it" });
+      transport.deliver({ type: "step", task: "t1", n: 1, title: "Deleting", dry: false });
+      followUp("to the bin", { type: "steer", task: "t1", state: "taken" });
+      transport.deliver({ type: "steer", task: "t1", state: "read" });
+      transport.deliver(failed);
+      controller.handle({ type: "retry" });
+      expect(transport.sent.at(-1)).toEqual({ ...again, text: "now delete it\n\nChanged while it ran: to the bin" });
+    });
+
+    it("that Private mode held back, keeps what it follows, and the core is not sure of it", () => {
+      const share = (sharing: Sharing): void => controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing } });
+      share({ kind: "unpicked" });
+      controller.handle({ type: "submit", text: "now delete it" });
+      expect(last().phase).toBe("failed");
+      share({ kind: "app", app: "Finder" });
+      controller.handle({ type: "retry" });
+      expect(transport.sent.at(-1)).toEqual({ ...again, task: last().task, retry_of: "" });
+      expect(last().task).not.toBe("t1");
+    });
+
+    it("that Private mode holds back when it is tried again, keeps what it follows", () => {
+      followUp("now delete it", failed);
+      controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "unpicked" } } });
+      controller.handle({ type: "retry" });
+      expect(last().turns.map(({ request }) => request)).toEqual(["Find Ana's invoice in Downloads", "open it"]);
+      controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "all" } } });
+      controller.handle({ type: "retry" });
+      expect(transport.sent.at(-1)).toMatchObject({ type: "follow_up", text: "now delete it", previous_request: "open it", retry_of: "" });
+    });
+  });
+
+  it("follows up a stopped task again, with what that was asked", () => {
+    start();
+    controller.handle({ type: "stop" });
+    controller.handle({ type: "open", followUp: true });
+    controller.handle({ type: "submit", text: "only page 2" });
+    const { task } = last();
+    if (task === null) throw new Error("no task");
+    transport.deliver({ type: "failed", task, reason: "no", detail: "" });
+    controller.handle({ type: "retry" });
+    expect(transport.sent.at(-1)).toMatchObject({ type: "follow_up", task, text: "only page 2", previous_request: "Export this report", previous_summary: "Stopped", retry_of: task });
+  });
+
+  it("lets the person follow up their own request after Private mode held another agent's back", () => {
+    controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "unpicked" } } });
+    controller.handle({ type: "open" });
+    controller.handle({ type: "submit", text: "From an agent", remote: "r1" });
+    expect(last().phase).toBe("failed");
+    controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "all" } } });
+    controller.handle({ type: "submit", text: "Mine" });
+    controller.handle({ type: "stop" });
+    controller.handle({ type: "open", followUp: true });
+    controller.handle({ type: "submit", text: "only page 2" });
+    expect(transport.sent.at(-1)).toMatchObject({ type: "follow_up", text: "only page 2", previous_request: "Mine" });
+  });
+
+  it("does not make another agent's conversation the person's when Private mode holds a follow-up back", () => {
+    controller.handle({ type: "open" });
+    controller.handle({ type: "submit", text: "From an agent", remote: "r1" });
+    transport.deliver(done);
+    controller.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "unpicked" } } });
+    controller.handle({ type: "submit", text: "and send it" });
+    expect(last()).toMatchObject({ phase: "failed", fromAgent: true });
   });
 
   it("is not a new request typed after it", () => {
@@ -818,20 +1224,6 @@ describe("cloud voice", () => {
       ...(screen ? { voice_screen: true } : {}),
       ...(screenIdle ? { voice_screen_idle: true } : {}),
     });
-  });
-
-  it("marks a task early only when the voice request is a sentence still being said", () => {
-    controller.handle({ type: "open" });
-    transport.deliver({ type: "live_voice", voice_provider: "gemini", on: true, connected: true, spent_usd: 0, reason: "" });
-    transport.deliver({ type: "voice_request", text: "Open Calculator and", heard: "Open Calculator and", submit: true, early: true });
-    expect(transport.sent.at(-1)).toMatchObject({ type: "start", text: "Open Calculator and", early: true });
-    const task = (transport.sent.at(-1) as { task: string }).task;
-    transport.deliver({ type: "done", task, summary: "Opened.", steps: 1 });
-    transport.deliver({ type: "voice_request", text: "Open Mail", heard: "Open Mail", submit: true });
-    expect(transport.sent.at(-1)).not.toHaveProperty("early");
-    transport.deliver({ type: "done", task, summary: "Opened.", steps: 1 });
-    transport.deliver({ type: "voice_request", text: "Archive the old", heard: "Archive the old", submit: true, early: true });
-    expect(transport.sent.at(-1)).toMatchObject({ type: "follow_up", text: "Archive the old", early: true });
   });
 
   it("lets GPT-Live talk while only the person's typed words can start or change a desktop task", () => {
@@ -972,30 +1364,6 @@ describe("cloud voice", () => {
     controller.handle({ type: "stop" });
     expect(last().phase).toBe("stopped");
     expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false, why: "overlay_closed" });
-  });
-
-  it("keeps listening in the open panel when a task its own early start began is withdrawn", () => {
-    controller.handle({ type: "open" });
-    on();
-    transport.deliver({ type: "voice_listening" });
-    transport.deliver({ type: "voice_request", text: "All right what", heard: "All right what", submit: true, early: true });
-    const { task } = last();
-    transport.deliver({ type: "stopped", task: task!, withdrawn: true });
-    expect(last()).toMatchObject({ phase: "prompt", view: "panel", focused: false, task: null });
-    expect(last().liveVoice).toMatchObject({ on: true, listening: true });
-    expect(transport.sent.some((c) => c.type === "set_live_voice")).toBe(false);
-    transport.deliver({ type: "voice_request", text: "Open Calculator", heard: "Open Calculator", submit: true });
-    expect(transport.sent.at(-1)).toMatchObject({ type: "start", text: "Open Calculator" });
-    controller.handle({ type: "stop" }); // the person's own stop still turns it off
-    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false, why: "overlay_closed" });
-  });
-
-  it("ignores a withdrawal that comes after the person stopped the task", () => {
-    on();
-    start();
-    controller.handle({ type: "stop" });
-    transport.deliver({ type: "stopped", task: "t1", withdrawn: true });
-    expect(last().phase).toBe("stopped");
   });
 
   it("asks it off again when the bridge says it is on after the overlay closed", () => {
@@ -1257,6 +1625,18 @@ describe("the voice alert", () => {
     voiceOn();
     vi.advanceTimersByTime(VOICE_ALERT_MS - 1);
     expect(last().voiceAlert).toBe(words);
+    vi.advanceTimersByTime(1);
+    expect(last().voiceAlert).toBe("");
+  });
+
+  it("goes after the same time when it says why the helper ended, and leaves another alert alone", () => {
+    start();
+    voiceOn();
+    transport.deliver({ type: "helper_ended", reason: "it ended" });
+    vi.advanceTimersByTime(3_000);
+    transport.deliver({ type: "voice_listening" });
+    vi.advanceTimersByTime(VOICE_ALERT_MS - 3_001);
+    expect(last().voiceAlert).toBe("it ended");
     vi.advanceTimersByTime(1);
     expect(last().voiceAlert).toBe("");
   });
@@ -1559,7 +1939,7 @@ describe("the voice that starts with the bar", () => {
   });
 
   it("never starts for another agent's request", async () => {
-    for (const intent of routeRemote({ type: "run_task", text: "Export it", mode: "act" }, controller.current)) controller.handle(intent);
+    for (const intent of routeRemote({ type: "run_task", text: "Export it", mode: "act" }, controller.current, false)) controller.handle(intent);
     transport.deliver({ type: "failed", task: "t1", reason: "no", detail: "" });
     await settle();
     expect([asked, turnedOn()]).toEqual([0, []]);
@@ -1600,7 +1980,7 @@ describe("the mode kept for the next start", () => {
   });
 
   it("stays as it is when another agent sets a mode, or a dry run is run for real", () => {
-    for (const intent of routeRemote({ type: "set_mode", mode: "guide" }, controller.current)) controller.handle(intent);
+    for (const intent of routeRemote({ type: "set_mode", mode: "guide" }, controller.current, false)) controller.handle(intent);
     expect(last().mode).toBe("guide");
     controller.handle({ type: "setMode", mode: "dry" });
     start();

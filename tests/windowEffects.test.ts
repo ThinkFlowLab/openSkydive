@@ -25,16 +25,6 @@ describe("windowEffects", () => {
     expect(types(prompt, thinking)).toContain("returnFocus");
   });
 
-  it("keeps a record of a withdrawn task that had already done something", () => {
-    const effects = windowEffects(working, after(working, [{ type: "stopped", task: "t1", withdrawn: true }]));
-    expect(effects).toContainEqual({ type: "record", entry: expect.objectContaining({ task: "t1", outcome: "stopped", steps: 1 }) });
-  });
-
-  it("keeps no record of a task that was withdrawn before it did anything, and takes no keyboard", () => {
-    const withdrawn = after(thinking, [{ type: "stopped", task: "t1", withdrawn: true }]);
-    expect(windowEffects(thinking, withdrawn)).toEqual([{ type: "escape", on: false }]);
-  });
-
   it("starts listening for Esc twice once a task runs", () => {
     expect(windowEffects(prompt, thinking)).toContainEqual({ type: "escape", on: true });
   });
@@ -78,6 +68,15 @@ describe("windowEffects", () => {
       type: "record",
       entry: { task: "t1", request: "Export this report", mode: "act", outcome: "done", summary: "Saved it", steps: 1, durationMs: 0 },
     });
+  });
+
+  it("records another agent's task in the mode it ran in", () => {
+    const theirs = after(prompt, [
+      { type: "ui/setMode", mode: "dry" },
+      { type: "ui/submit", task: "t1", text: "Export the ledger", at: 0, fromAgent: true, agentsMode: "act" },
+    ]);
+    const ended = after(theirs, [{ type: "done", task: "t1", summary: "ok", steps: 0 }]);
+    expect(windowEffects(theirs, ended)).toContainEqual({ type: "record", entry: expect.objectContaining({ mode: "act" }) });
   });
 
   it("records a failure", () => {

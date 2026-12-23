@@ -1,0 +1,384 @@
+"""How a live brain finds a control by its name and what it does by itself, before a model call and after one."""
+
+import asyncio
+import re
+
+import pytest
+
+from openskydive_bridge.live_brain import KEPT_BACK, REDRAWN, TICKED_ONCE, GaveUp
+
+from .test_live_brain import SYSTEM, FakeWire, act, ask, gemini, png, preamble_act, result, sent
+
+MAIL = "Mock Mail"
+TREE = 'App: "Mail".\nTree: full\n0 window Mail\n\t34 button Newsletters'
+
+
+# ---- v2 one session: the brain hands the start's reads out itself --------------------------------
+def started(words):
+    return [SYSTEM, {"role": "user", "content": preamble_act() + words}]
+
+
+REFUSED_LIST = "Not run: this test shares only Mail."
+LISTED = "[app=1 'Notes' (running) · 0 windows]\n[app=2 'Mail' (running) · 1 window 'Mock Mail']"
+
+
+def test_the_brain_looks_at_the_one_app_with_a_window_with_no_model_call():
+    b = gemini([[act(1, "click", app=2, element=34, title="Open Newsletters")]], start=True)
+    history = started("In the Mail window open Newsletters")
+    history += result(ask(b, history).calls[0]["id"], LISTED)
+    look = ask(b, history).calls[0]
+    code = look["args"]["code"]
+    assert look["name"] == "computer_use" and "computer.app(2)" in code and "full=True" in code and b.calls == 0
+    pic = png(10, 10)
+    history += result(look["id"], TREE, pic)
+    click = ask(b, history).calls[0]
+    assert b.calls == 1 and "element(34)" in click["args"]["code"] and "computer.app(2)" in click["args"]["code"]
+    texts = [s[1] for s in sent() if s[0] == "text"]
+    assert any("34 button Newsletters" in t for t in texts) and any("open Newsletters" in t for t in texts)
+    assert ("picture", pic) in sent()
+
+
+def stopped(*replies, listing=LISTED, tree=TREE):
+    """A brain whose task was stopped as the start's reads came back, so that the model was told of neither."""
+    b, pic = gemini([*replies], start=True), png(10, 10)
+    history = started("In the Mail window open the first label")
+    history += result(ask(b, history).calls[0]["id"], listing)
+    history += result(ask(b, history).calls[0]["id"], tree, pic)
+    b.run_over()
+    return b, history, pic
+
+
+def told(connection=0):
+    return str(sent(connection))
+
+
+@pytest.mark.parametrize("reopened", [False, True])
+def test_the_window_that_a_stopped_task_read_is_not_sent_with_the_next_request(reopened):
+    b, history, pic = stopped([act(1, "look", app=2)], [act(2, "finish", answer="Four")])
+    history.append({"role": "user", "content": preamble_act() + "What is two plus two?"})
+    history += result(ask(b, history).calls[0]["id"], "ok")
+    if reopened:  # the record that a new connection starts from
+        asyncio.run(b.close())
+    assert ask(b, history).text == "Four" and len(FakeWire.opened) == 1 + reopened
+    assert KEPT_BACK.format(app=2) in told() and "'Mail' (running) · 1 window" in told()
+    for connection in range(1 + reopened):
+        assert "Newsletters" not in told(connection) and pic not in told(connection) and MAIL not in told(connection)
+
+
+def test_every_task_has_its_opening_not_only_the_first():
+    b = gemini([[act(1, "finish", answer="Archived")], [act(2, "finish", answer="Sorted")]], start=True)
+    for words in ("Archive the mail", "Sort the mail"):
+        history, names = started(words), []
+        while (reply := ask(b, history)).calls:
+            names.append(reply.calls[0]["args"]["title"])
+            history += result(reply.calls[0]["id"], {"List the running apps": LISTED, "Look at the window": TREE}[names[-1]])
+        assert names == ["List the running apps", "Look at the window"], words
+    assert b.calls == 2
+
+
+def test_the_model_is_asked_at_once_when_no_app_may_be_looked_at():
+    b = gemini([[act(1, "finish", answer="Done")]], start=True)
+    history = started("Open Newsletters")
+    history += result(ask(b, history).calls[0]["id"], REFUSED_LIST)
+    assert ask(b, history).text == "Done" and b.calls == 1
+
+
+# ---- a calculator's operator keys, by name --------------------------------------------------------
+KEYPAD = "10 button 1\n11 button Add\n12 button Subtract\n13 button Equals"
+
+
+@pytest.mark.parametrize(("title", "element"), [("Plus Operation", 11), ("Press +", 11), ("Click minus", 12), ("Equals Operation", 13)])
+def test_an_operator_key_is_the_control_its_title_names(title, element):
+    from openskydive_bridge.live_brain import _as_titled
+
+    assert _as_titled({"title": title, "at": [600, 550]}, KEYPAD) == {"title": title, "element": element}
+    assert _as_titled({"title": title, "element": 10}, KEYPAD)["element"] == element
+
+
+def test_words_like_add_mean_nothing_special_outside_a_calculator():
+    from openskydive_bridge.live_brain import _as_titled
+
+    args = {"title": "Add the second row", "element": 4}
+    assert _as_titled(args, "4 checkbox Row 2\n11 button Add") == args
+    assert _as_titled(args, KEYPAD) == args  # a sentence, not a key
+
+
+# ---- a page that draws its controls anew ----------------------------------------------------------
+EXPIRED = "ComputerUseError: click [Window 0 / Element 249 / native request]: element reference expired; read its window again"
+RETIRED = ("Action [dispatched]: #1 Window 0 / Element 249 / click.\nComputerUseError: click [Window 0 / Element 258 / native "
+           "request]: element identity boundary changed: element role=AXCheckBox AX status -25202; the original reference was retired")
+
+
+@pytest.mark.parametrize("error", [EXPIRED, RETIRED])
+def test_a_control_the_app_drew_anew_is_looked_for_with_no_model_call(error):
+    b = gemini([[act(1, "steps", app=1, actions=[{"do": "click", "element": n, "title": f"Tick {n}"} for n in (249, 258)])],
+                [act(2, "click", app=1, element=322, title="Tick the second")]])
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "Tick both rows"}]
+    first = ask(b, history).calls[0]
+    history += result(first["id"], error)
+    look = ask(b, history).calls[0]
+    assert b.calls == 1 and look["name"] == "computer_use" and "full=True" in look["args"]["code"]
+    history += result(look["id"], "Window 0\nTree: full\n322 checkbox second", png(9, 9))
+    assert "element(322)" in ask(b, history).calls[0]["args"]["code"] and b.calls == 2
+    assert any(REDRAWN in s[1] and "322 checkbox second" in s[1] for s in sent() if s[0] == "text")
+
+
+def test_a_model_that_keeps_naming_the_old_number_ends_and_does_not_loop():
+    b = gemini([[act(n, "click", app=1, element=249, title="Tick")] for n in range(1, 9)])
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "Tick the row"}]
+    looks = clicks = 0
+    with pytest.raises(GaveUp):
+        for _ in range(9):
+            code = (call := ask(b, history).calls[0])["args"]["code"]
+            looks, clicks = looks + ("full=True" in code), clicks + ("element(249)" in code)
+            history += result(call["id"], "Window 0\nTree: full\n249 checkbox x" if "full=True" in code else EXPIRED)
+    assert (looks, clicks) == (1, 1)
+
+
+def test_archive_waits_for_a_scroll_only_where_the_window_scrolls():
+    ticks = [{"do": "click", "element": n, "title": f"Tick {n}"} for n in (1, 2)]
+    for tree, runs in (("Tree: full\n1 checkbox a\n2 checkbox b", True), ("Tree: full\n1 scroll area\n2 checkbox b", False)):
+        b = gemini([[act(1, "steps", app=1, actions=ticks)], [act(2, "click", app=1, element=9, title="Archive selected")],
+                    [act(3, "scroll", app=1, direction="down", title="Scroll")]])
+        history = [SYSTEM, {"role": "user", "content": preamble_act() + "Archive both"}]
+        history += result(ask(b, history).calls[0]["id"], "Action [dispatched]: #1\n" + tree)
+        assert ("element(9)" in ask(b, history).calls[0]["args"]["code"]) is runs
+
+
+def test_a_task_of_usual_length_stays_on_one_connection():
+    from openskydive_bridge.one_session import SessionBrain
+
+    assert SessionBrain.reopen_at >= 90_000  # a recorded mail task reached 45,000
+
+
+CALCULATOR = 'App: "Calculator".\nTree: full\n0 window Calculator\n\t18 button 1\n\t19 button 2 | 21 button Add\n\t25 button Equals'
+MAILBOX = ('App: "Mail".\nTree: full\n0 window Mail\n\t39 [ ] Tick box Select all, Minimum: 0 | 40 button (disabled) Archive, Value: ""\n'
+           '\t41 button Send\n\t50 button Star\n\t51 button Star\n\t60 text Archive')
+
+
+def pressed(tree, *names):
+    """The code of each call that a press of these names becomes, on an app whose list was read."""
+    b = gemini([[act(1, "press", app=1, names=list(names))], [act(2, "finish", answer="Done")]])
+    b._keep_tree(1, tree)
+    b._labels.saw(tree)
+    history, codes = [SYSTEM, {"role": "user", "content": preamble_act() + "Do it"}], []
+    while (reply := ask(b, history)).calls:
+        codes.append(reply.calls[0]["args"]["code"])
+        history += result(reply.calls[0]["id"], "Action [dispatched]: #1 Window 0 / click.")
+    return codes
+
+
+def test_press_finds_each_name_and_reads_before_a_repeat():
+    codes = pressed(CALCULATOR, "1", "2", "+", "1", "Equals")
+    assert [re.findall(r"element\((\d+)\)", c) for c in codes] == [["18", "19", "21"], ["18", "25"]]
+    assert codes[0].rstrip().endswith('app.read(view="tree", window=0)')
+
+
+def test_press_takes_a_box_and_a_disabled_button_in_one_call():
+    assert [re.findall(r"element\((\d+)\)", c) for c in pressed(MAILBOX, "Select all", "Archive")] == [["39", "40"]]
+
+
+def test_a_press_that_ends_on_a_sending_button_leaves_it_to_a_call_of_its_own():
+    code = pressed(MAILBOX, "Select all", "Send")[0]
+    assert "element(39)" in code and "element(41)" not in code
+
+
+def test_a_name_that_two_controls_have_presses_nothing():
+    assert not any("element(5" in c for c in pressed(MAILBOX, "Star"))
+
+
+INBOX = ('App: "Mail".\nTree: full\n0 window Mail\n\t34 button Newsletters 3, Value: ""\n\t\t35 text Newsletters\n'
+         '\t39 [ ] Tick box Select all, Minimum: 0 | 40 button (disabled) Archive, Value: "" | 42 text 1-8 of 8\n'
+         '\t45 [ ] Tick box Select Garden Notes, Minimum: 0\n\t50 button Star\n\t51 button Star')
+
+
+@pytest.mark.parametrize(("args", "element"), [
+    ({"title": "Open Newsletters label", "at": [62, 408]}, 34),
+    ({"title": "Select all newsletters", "at": [248, 281]}, 39),
+    ({"title": "Click Select all checkbox", "at": [247, 185]}, 39),
+    ({"title": "Archive selected emails", "at": [246, 346]}, 40),
+    ({"title": "Select all newsletters", "element": 45, "at": [248, 348]}, 39),  # the box of one row
+    ({"title": "Select Garden Notes", "at": [248, 348]}, 45),
+    ({"title": "Archive selected emails", "element": 77}, 77),  # its own number stands
+    ({"title": "Archive Garden Notes", "at": [900, 348]}, None),  # one row's button, not the bar's
+    ({"title": "Star", "at": [10, 10]}, None),
+    ({"title": "Draw a point", "at": [10, 10]}, None)])
+def test_a_click_goes_to_the_control_its_title_names(args, element):
+    from openskydive_bridge.live_brain import _as_titled
+
+    assert _as_titled(args, INBOX).get("element") == element
+
+
+# ---- a click that changed nothing, a control drawn anew, watch_and_click in one session ------------------------------
+def test_done_right_after_a_click_that_changed_nothing_is_sent_back_once():
+    from openskydive_bridge.live_brain import MISSED
+
+    same = png(100, 100)
+    b = gemini([[act(1, "look", app=1)], [act(2, "click", app=1, title="Tap here", at=[500, 500])],
+                [act(3, "finish", answer="Archived")], [act(4, "finish", answer="It was done before")]])
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "Archive it"}]
+    history += result(ask(b, history).calls[0]["id"], "Tree: full\n1 button Other", same)
+    history += result(ask(b, history).calls[0]["id"], "Action [dispatched]: #1 Window 0 / click.\nTree: unchanged", same)
+    assert ask(b, history).text == "It was done before"
+    assert ("output", "c3", MISSED) in sent()
+
+
+def test_a_box_drawn_anew_is_found_by_its_name_and_ticked_once_with_no_model_call():
+    rows = "Tree: full\n{} [ ] Tick box Select Garden Notes, Minimum: 0\n{} [ ] Tick box Select City News, Minimum: 0"
+    b = gemini([[act(1, "steps", app=1, actions=[{"do": "click", "element": n, "title": "Tick"} for n in (5, 6)])],
+                [act(2, "finish", answer="Ticked")]])
+    b._keep_tree(1, rows.format(5, 6))
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "Tick both"}]
+    first = ask(b, history).calls[0]
+    history += result(first["id"], "Action [dispatched]: #1 Window 0 / Element 5 / click.\n"
+                                   "ComputerUseError: click: the original reference was retired")
+    look = ask(b, history).calls[0]
+    history += result(look["id"], rows.format(15, 16))
+    again = ask(b, history).calls[0]
+    assert "element(16).click()" in again["args"]["code"] and "element(15)" not in again["args"]["code"] and b.calls == 1
+
+
+WATCH_TOOL = {"name": "watch_and_click", "description": "Click again and again.", "parameters": {"type": "object", "properties": {
+    "app": {"type": "string"}, "target": {"type": "string"}, "region": {"type": "array"}}, "required": ["app", "target"]}}
+
+
+def test_one_session_is_given_watch_and_click_and_hands_it_on_with_the_name_and_pixels():
+    import asyncio as aio
+
+    b = gemini([[act(1, "look", app=2)], [act(2, "watch_and_click", app=2, target="the lit cell", region=[0, 100, 1000, 900])],
+                [act(3, "finish", answer="Played")]])
+    b._running = {2: ("Grid Game", [])}
+    tools = [{"type": "function", "function": {"name": "computer_use", "parameters": {}}},
+             {"type": "function", "function": WATCH_TOOL}]
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "Play"}]
+    history += result(aio.run(b.ask(history, tools)).calls[0]["id"], "Tree: full\n0 window Grid Game", png(1001, 501))
+    call = aio.run(b.ask(history, tools)).calls[0]
+    assert call["name"] == "watch_and_click"
+    assert call["args"] == {"app": "Grid Game", "target": "the lit cell", "region": [0, 50, 1000, 450]}
+    given = next(t for t in FakeWire.opened[-1].tools if t["name"] == "watch_and_click")
+    assert given["parameters"]["properties"]["app"]["type"] == "integer" and "0-1000" in str(given["parameters"])
+
+
+def test_press_finds_a_name_that_only_the_latest_change_lists():
+    b = gemini([[act(1, "press", app=1, names=["Select Winter routes", "Archive"])], [act(2, "finish", answer="Done")]])
+    b._keep_tree(1, INBOX)
+    b._keep_tree(1, 'Tree: diff\n~\t177 [ ] Tick box Select Winter routes, Minimum: 0\n~\t186 [ ] Tick box Select City News')
+    code = ask(b, [SYSTEM, {"role": "user", "content": preamble_act() + "Archive it"}]).calls[0]["args"]["code"]
+    assert "element(177)" in code and "element(40)" in code
+
+
+def test_press_says_which_name_it_did_not_find():
+    b = gemini([[act(1, "press", app=1, names=["Star"])], [act(2, "finish", answer="No")]])
+    b._keep_tree(1, INBOX)
+    ask(b, [SYSTEM, {"role": "user", "content": preamble_act() + "Star it"}])
+    assert any('2 controls in the list have exactly the name "Star"' in str(v) for v in sent())
+
+
+def test_press_finds_a_name_that_the_list_quotes():
+    b = gemini([[act(1, "press", app=1, names=["Select Newsletter: winter routes"])], [act(2, "finish", answer="Done")]])
+    b._keep_tree(1, 'Tree: full\n\t190 [ ] Tick box "Select Newsletter: winter routes", Minimum: 0\n\t191 button "Archive Newsletter: winter routes", Value: ""')
+    assert "element(190)" in ask(b, [SYSTEM, {"role": "user", "content": preamble_act() + "Tick it"}]).calls[0]["args"]["code"]
+
+
+def test_what_an_earlier_task_tried_does_not_hold_back_the_next():
+    b = gemini([[act(1, "finish", answer="Done")]])
+    b._banned.add(("x",)), b._objected.append("y")
+    ask(b, [SYSTEM, {"role": "user", "content": preamble_act() + "Open it"}])
+    b._forget_tries()
+    assert not b._banned and not b._objected
+
+
+def test_a_name_is_found_without_the_marks_that_the_list_has():
+    from openskydive_bridge.live_brain import _as_titled, _pressable
+
+    rows = ('Tree: diff\n~\t177 [ ] Tick box "Select Newsletter: five tools we tried this week", Minimum: 0\n'
+            '~\t186 [ ] Tick box "Select Newsletter: winter routes and a new start time", Minimum: 0')
+    title = "Select Newsletter five tools we tried this week"
+    assert _as_titled({"title": title, "at": [521, 438]}, rows)["element"] == 177 and _pressable(rows, title) == ["177"]
+    assert _pressable(CALCULATOR, "+") == [] and _pressable(CALCULATOR, "Equals") == ["25"]
+
+
+def ticks(*calls):
+    """The code that a reply of these clicks becomes, on the mail list."""
+    b = gemini([list(calls)])
+    b._keep_tree(1, INBOX)
+    b._labels.saw(INBOX)
+    return b, ask(b, [SYSTEM, {"role": "user", "content": preamble_act() + "Archive all"}]).calls[0]["args"]["code"]
+
+
+@pytest.mark.parametrize("again", [{"title": "Select all newsletters", "at": [248, 340]}, {"title": "Select all", "element": 39}])
+def test_a_box_that_one_reply_ticks_twice_is_ticked_once(again):
+    """Live, 2026-12-22: Gemini sent the call twice under two ids, and the second one took the ticks off again."""
+    b, code = ticks(act(1, "click", app=1, title="Select all newsletters", at=[248, 340]), act(2, "click", app=1, **again),
+                    act(3, "click", app=1, title="Archive selected", element=40))
+    assert re.findall(r"element\((\d+)\)", code) == ["39", "40"]
+    assert b._unrun["c2"] == TICKED_ONCE
+
+
+def test_a_key_that_one_reply_presses_twice_is_pressed_twice():
+    b = gemini([[act(n, "click", app=1, title="Press 1", element=18) for n in (1, 2)], [act(3, "finish", answer="11")]])
+    b._keep_tree(1, CALCULATOR)
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "Press 1 twice"}]
+    pressed = 0
+    while (reply := ask(b, history)).calls:
+        pressed += reply.calls[0]["args"]["code"].count("element(18)")
+        history += result(reply.calls[0]["id"], "Action [dispatched]: #1 Window 0 / click.")
+    assert pressed == 2
+
+
+def test_two_boxes_are_both_ticked():
+    _, code = ticks(act(1, "click", app=1, title="Select all", element=39), act(2, "click", app=1, title="Select Garden Notes", element=45))
+    assert re.findall(r"element\((\d+)\)", code) == ["39", "45"]
+
+
+# ---- what a stopped task read and the model was not told of --------------------------------------------------------
+def test_a_title_with_a_bracket_in_it_stays_here_too():
+    b, history, _ = stopped([act(1, "finish", answer="Four")], listing="[app=2 'Mail' (running) · 1 window '[EXTERNAL] Salary of Bob']")
+    history.append({"role": "user", "content": preamble_act() + "What is two plus two?"})
+    ask(b, history)
+    assert "'Mail' (running) · 1 window" in told() and "Salary" not in told()
+
+
+def test_an_answer_is_not_corrected_with_numbers_of_a_window_that_is_kept_back():
+    # A first answer comes before the number: the first reply of a conversation is never held against a window.
+    b, history, _ = stopped([act(1, "finish", answer="Four")], *[[act(n, "finish", answer="It is 123456.")] for n in range(2, 8)],
+                            tree=TREE + "\n\t35 text Balance 987654")
+    history.append({"role": "user", "content": preamble_act() + "What is two plus two?"})
+    assert ask(b, history).text == "Four"
+    history += [{"role": "assistant", "content": "Four"}, {"role": "user", "content": preamble_act() + "What is the number?"}]
+    ask(b, history)
+    assert b.calls > 1 and "987654" not in told()
+
+
+def test_a_step_that_was_not_run_runs_when_the_model_asks_for_it_again():
+    kind = {"app": 1, "title": "Type 5", "text": "5"}
+    b = gemini([[act(1, "type", **kind)], [act(2, "type", **kind)]])
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "Type 5"}]
+    first = ask(b, history).calls[0]
+    history += result(first["id"], "Not run: too early.")
+    assert ask(b, history).calls[0]["args"] == first["args"]
+
+
+def test_a_listen_call_that_the_model_makes_up_is_refused_and_the_task_goes_on():
+    b = gemini([[act(1, "listen")], [act(2, "finish", answer="Four")]])
+    reply = ask(b, [SYSTEM, {"role": "user", "content": preamble_act() + "What is two plus two?"}])
+    assert reply.text == "Four" and not reply.calls
+
+
+def test_a_second_tick_beside_watch_and_click_is_answered():
+    tick = {"app": 1, "title": "Select all", "element": 39}
+    b = gemini([[act(1, "watch_and_click", app=1, target="the lit cell"), act(2, "click", **tick), act(3, "click", **tick)]])
+    b._keep_tree(1, INBOX)
+    b._running = {1: ("Mail", [])}
+    tools = [{"type": "function", "function": {"name": "computer_use", "parameters": {}}}, {"type": "function", "function": WATCH_TOOL}]
+    asked = b.ask([SYSTEM, {"role": "user", "content": preamble_act() + "Play"}], tools)
+    assert [call["name"] for call in asyncio.run(asked).calls] == ["watch_and_click"]
+    assert {"c2", "c3"} <= set(b._unrun)
+
+
+def test_a_right_answer_read_from_the_window_at_the_start_is_taken_at_once():
+    b = gemini([[act(1, "finish", answer="The balance is 987654.")]], start=True)
+    history = started("What is the balance in the Mail window?")
+    history += result(ask(b, history).calls[0]["id"], LISTED)
+    history += result(ask(b, history).calls[0]["id"], TREE + "\n\t35 text Balance 987654")
+    assert ask(b, history).text == "The balance is 987654." and b.calls == 1

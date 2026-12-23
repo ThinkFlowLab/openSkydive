@@ -36,7 +36,8 @@ scripts/start.sh --demo
 The first run takes a few minutes, once. It installs the agent and the bridge into `bridge/.venv` and the
 overlay's packages into `node_modules`, then opens the overlay with a scripted agent. `--demo` needs no model
 key and clicks nothing. To run the real agent, start without `--demo` and add a key:
-[Quick start](README.md#quick-start).
+[Quick start](README.md#quick-start). On Windows and Linux, while the installed app runs, set `OPENSKYDIVE_HOME` to
+another folder first; otherwise only the installed app's bar opens.
 
 The bridge is installed with the extras `dev`, `mcp` and `live`, as continuous integration installs it; the tests
 that use `websockets` need `live`, and `dev` brings `opencc` (cloud voice compares traditional and simplified Chinese
@@ -51,7 +52,8 @@ On Windows, in PowerShell: `scripts\setup-agent.ps1`, then `npm install` and `np
 ## Check your change
 
 `scripts/test.sh` runs every suite. Run `scripts/start.sh --demo` once before it, so that the environments it
-uses exist. Continuous integration runs the same suites, one job each. `overlay`, `core`, `bridge` and `actionlint` must
+uses exist. In a git worktree, or when the app is not to be set up again, run `scripts/test-env.sh` instead: it makes
+them inside that checkout, opens nothing, and leaves the driver the app uses, and its macOS permissions, as they are. Continuous integration runs the same suites, one job each. `overlay`, `core`, `bridge` and `actionlint` must
 pass or be skipped before a pull request can merge:
 
 | CI job | What it runs | One file at a time |

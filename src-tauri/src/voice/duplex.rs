@@ -35,27 +35,60 @@ struct Stream {
 
 type Packet = (u64, Vec<u8>);
 pub(super) type Output = Arc<Playback>;
-const MAX_PACKETS: usize = 32;
+/// 200 s of a reply (24 kHz, 16 bit). The bridge sends at most 180 s ahead (`PLAYER_MAX_S` in voice_overlap.py), so only
+/// a speaker that stopped taking audio fills this.
+const MAX_QUEUED: usize = 200 * 48000;
+
+/// Reply audio waiting for the player. `bytes` counts each packet's own cost too, so tiny packets are bounded as well.
+#[derive(Default)]
+struct Queue {
+    packets: VecDeque<Packet>,
+    bytes: usize,
+    full: bool,
+}
+
+impl Queue {
+    #[cfg(any(test, target_os = "macos", windows))]
+    fn is_empty(&self) -> bool {
+        self.packets.is_empty()
+    }
+}
+
+fn cost(packet: &Packet) -> usize {
+    packet.1.len() + std::mem::size_of::<Packet>()
+}
 
 /// The bridge never waits for space. The player releases the lock before waiting or scheduling audio.
 #[derive(Default)]
 pub(super) struct Playback {
-    queue: Mutex<VecDeque<Packet>>,
+    queue: Mutex<Queue>,
     ready: Condvar,
 }
 
 impl Playback {
     fn clear(&self) {
-        self.queue.lock().unwrap().clear();
+        *self.queue.lock().unwrap() = Queue::default();
         self.ready.notify_one();
     }
 
-    fn push(&self, packet: Packet) {
-        let mut queue = self.queue.lock().unwrap();
-        if queue.len() < MAX_PACKETS {
-            queue.push_back(packet);
-            self.ready.notify_one();
+    fn take(&self, packet: Packet) {
+        if self.push(packet) {
+            eprintln!("openSkydive: too much of a voice reply waits for the speaker: the rest of it is not played");
         }
+    }
+
+    /// Whether this is the first packet left out. Once full, nothing is taken until what waits has been played: a
+    /// reply ends early and never skips words.
+    fn push(&self, packet: Packet) -> bool {
+        let mut queue = self.queue.lock().unwrap();
+        let size = queue.bytes + cost(&packet);
+        if queue.full || size > MAX_QUEUED {
+            return !std::mem::replace(&mut queue.full, true);
+        }
+        queue.bytes = size;
+        queue.packets.push_back(packet);
+        self.ready.notify_one();
+        false
     }
 
     #[cfg(any(test, target_os = "macos", windows))]
@@ -65,7 +98,10 @@ impl Playback {
             // A cut may wake us without a packet so the player can stop immediately.
             queue = self.ready.wait_timeout(queue, timeout).unwrap().0;
         }
-        queue.pop_front()
+        let packet = queue.packets.pop_front()?;
+        queue.bytes -= cost(&packet);
+        queue.full &= !queue.is_empty();
+        Some(packet)
     }
 
     #[cfg(test)]
@@ -97,6 +133,18 @@ fn encode(frame: &Frame) -> String {
 impl Duplex {
     pub fn request(&self) {
         self.requested.store(true, Ordering::Release);
+    }
+
+    /// Whether the page asked for the microphone and has not taken that back: it is open, or opens on `voice_ready`.
+    fn wanted(&self) -> bool {
+        self.requested.load(Ordering::Acquire) || self.active.lock().unwrap().is_some()
+    }
+
+    /// Whether this line of the bridge ends dictation, as Cloud voice is on. A late "on" of a voice that was called off
+    /// does not: its microphone stays shut.
+    pub fn takes_over(&self, line: &str) -> bool {
+        let on = |value: serde_json::Value| value["type"] == "live_voice" && value["on"] == true;
+        line.contains("live_voice") && serde_json::from_str(line).is_ok_and(on) && self.wanted()
     }
 
     pub fn stop(&self) -> bool {
@@ -163,7 +211,7 @@ impl Duplex {
                     if let Some(data) = value["pcm"].as_str().filter(|s| s.len() <= 12800) {
                         if let Ok(bytes) = STANDARD.decode(data) {
                             if !bytes.is_empty() && bytes.len() % 2 == 0 {
-                                stream.speaker.push((seq, bytes));
+                                stream.speaker.take((seq, bytes));
                             }
                         }
                     }
@@ -258,6 +306,20 @@ mod tests {
         assert_eq!(failed(&"x".repeat(400)).matches('x').count(), 300);
     }
 
+    const VOICE_ON: &str = r#"{"dir":"event","type":"live_voice","on":true}"#;
+
+    #[test]
+    fn only_a_voice_that_is_still_wanted_ends_dictation() {
+        let device = Duplex::default();
+        assert!(!device.takes_over(VOICE_ON));
+        device.request();
+        assert!(device.takes_over(VOICE_ON));
+        let other = r#"{"dir":"event","type":"voice_intent","text":"live_voice","on":true}"#;
+        assert!([OFF, other, "live_voice", ON].iter().all(|line| !device.takes_over(line)));
+        device.stop();
+        assert!(!device.takes_over(VOICE_ON));
+    }
+
     #[test]
     fn closing_before_ready_revokes_even_a_late_permission_request() {
         let device = Duplex::default();
@@ -275,11 +337,11 @@ mod tests {
         let generation = stream.generation.clone();
         *device.active.lock().unwrap() = Some(stream);
         let send: SendLine = Arc::new(|_| panic!("unexpected input"));
-        // A slow player has not consumed anything when the next reply arrives.
-        for _ in 0..=MAX_PACKETS {
-            assert!(device.receive(AUDIO, send.clone()));
+        // The speaker has taken nothing of a reply longer than the queue when the next one arrives.
+        for _ in 0..1100 {
+            say(&device, &[1; 9600]);
         }
-        assert_eq!(rx.queue.lock().unwrap().len(), MAX_PACKETS);
+        assert!(rx.queue.lock().unwrap().full);
         assert!(device.receive(r#"{"type":"voice_cut"}"#, send.clone()));
         assert!(device.receive(r#"{"type":"voice_audio","pcm":"AgA="}"#, send.clone()));
         assert!(device.receive(r#"{"type":"voice_audio","pcm":"AwA="}"#, send));
@@ -287,6 +349,68 @@ mod tests {
         assert_eq!(rx.recv_timeout(Duration::from_millis(5)), Some((current, vec![2, 0])));
         assert_eq!(rx.try_recv().unwrap(), (current, vec![3, 0]));
         assert!(rx.try_recv().is_err());
+    }
+
+    /// A stream on `device` with nobody taking audio out of it, as when a reply comes far faster than it plays.
+    fn waiting(device: &Duplex) -> (Output, Arc<AtomicU64>) {
+        let stream = Stream::default();
+        let ends = (stream.speaker.clone(), stream.generation.clone());
+        *device.active.lock().unwrap() = Some(stream);
+        ends
+    }
+
+    fn say(device: &Duplex, pcm: &[u8]) {
+        let line = serde_json::json!({"type": "voice_audio", "pcm": STANDARD.encode(pcm)}).to_string();
+        assert!(device.receive(&line, Arc::new(|_| panic!("unexpected input"))));
+    }
+
+    fn played(rx: &Output) -> Vec<u8> {
+        (0..20_000)
+            .map_while(|_| rx.try_recv().ok())
+            .flat_map(|(_, pcm)| pcm)
+            .collect()
+    }
+
+    #[test]
+    fn a_long_reply_waits_whole_and_in_order_at_any_packet_size() {
+        let reply: Vec<u8> = (0..180 * 24000)
+            .flat_map(|n| ((n % 30000) as i16).to_le_bytes())
+            .collect();
+        for packet_ms in [10, 20, 40, 100, 200] {
+            let device = Duplex::default();
+            let (rx, _) = waiting(&device);
+            for packet in reply.chunks(48 * packet_ms) {
+                say(&device, packet);
+            }
+            assert!(played(&rx) == reply, "{packet_ms} ms packets");
+        }
+    }
+
+    #[test]
+    fn a_full_queue_ends_the_reply_there_and_takes_the_next_one_once_it_is_played() {
+        for packet in [2, 960, 9568] {
+            let device = Duplex::default();
+            let (rx, _) = waiting(&device);
+            let fits = MAX_QUEUED / (packet + std::mem::size_of::<Packet>());
+            let sound = vec![1; packet];
+            for _ in 0..fits {
+                assert!(!rx.push((0, sound.clone())));
+            }
+            assert!(rx.push((0, sound.clone())), "the first one left out is told");
+            assert!(!rx.push((0, sound.clone())), "and only that one");
+            assert_eq!(rx.queue.lock().unwrap().packets.len(), fits);
+            // Room for one packet is not taken by the rest of the reply that was cut short.
+            assert!(rx.try_recv().is_ok());
+            assert!(!rx.push((0, sound.clone())));
+            assert_eq!(rx.queue.lock().unwrap().packets.len(), fits - 1);
+            for _ in 1..fits {
+                assert!(rx.try_recv().is_ok());
+            }
+            assert!(rx.try_recv().is_err());
+            assert_eq!(rx.queue.lock().unwrap().bytes, 0);
+            say(&device, &[7, 0]);
+            assert_eq!(rx.try_recv().unwrap().1, [7, 0]);
+        }
     }
 
     #[test]
@@ -297,6 +421,7 @@ mod tests {
         let generation = stream.generation.clone();
         let stopped = stream.stopped.clone();
         *device.active.lock().unwrap() = Some(stream);
+        assert!(device.takes_over(VOICE_ON));
         let send: SendLine = Arc::new(|_| panic!("unexpected input"));
         assert!(device.receive(AUDIO, send.clone()));
         // The player can already have taken a packet out of the queue when the cut arrives.

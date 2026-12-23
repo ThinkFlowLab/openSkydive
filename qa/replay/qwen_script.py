@@ -9,13 +9,24 @@ from openskydive_bridge.live_qwen import QwenLive
 # What the user says, by the kind the scripted model gives it.
 WORDS = {
     "en": {"request": "Read the first row", "ack": "Okay, thank you", "question": "What is in this row?",
-           "change": "Read the second row"},
-    "zh": {"request": "请读第一行", "ack": "好的，谢谢", "question": "这一行里有什么？", "change": "改成读第二行"},
+           "change": "Read the second row", "cancel_queued": "Never mind"},
+    "zh": {"request": "请读第一行", "ack": "好的，谢谢", "question": "这一行里有什么？", "change": "改成读第二行",
+           "cancel_queued": "算了"},
 }
 
 
+PACKET_MS, SPEED = 100, 4  # of a long reply: chosen here, no provider's packets were measured
+
+
+def long_reply(seconds: float) -> range:
+    """The number of each of its packets, which is also the value of every sample in it: a missing one shows."""
+    return range(1000, 1000 + int(seconds * 1000 / PACKET_MS))
+
+
 class Peer:
-    def __init__(self, sentences: list[tuple[str, str]], native: bool):
+    def __init__(self, sentences: list[tuple[str, str]], native: bool, long_reply_s: float):
+        self.packets = long_reply(long_reply_s)
+        self.speaking = None
         self.events = asyncio.Queue()
         self.turn = -1 if native else 0
         self.sentences = sentences
@@ -38,11 +49,24 @@ class Peer:
             self.push("response.function_call_arguments.done", call_id=heard_as, name=INTENT, response_id=reply,
                       arguments=json.dumps({"kind": heard_as, "evidence": words}))
             if self.turn == 1:  # one second of speech, still playing when the change is said
-                self.push("response.audio.delta", response_id=reply, delta=base64.b64encode(bytes(48000)).decode())
+                self.answer(reply)
             else:
                 self.done()
         elif kind == "response.cancel":
             self.done()
+
+    def answer(self, reply):
+        if self.packets:
+            self.speaking = asyncio.create_task(self.speak(reply))
+        else:
+            self.push("response.audio.delta", response_id=reply, delta=base64.b64encode(bytes(48000)).decode())
+
+    async def speak(self, reply):
+        for number in self.packets:
+            pcm = number.to_bytes(2, "little") * (24 * PACKET_MS)
+            self.push("response.audio.delta", response_id=reply, delta=base64.b64encode(pcm).decode())
+            await asyncio.sleep(PACKET_MS / 1000 / SPEED)
+        self.done()
 
     def done(self):
         self.push("response.done", response={"id": str(self.turn), "usage": {"input_tokens": 0, "output_tokens": 0}})
@@ -56,14 +80,16 @@ class Peer:
     __anext__ = recv
 
     async def close(self):
-        pass
+        if self.speaking:
+            self.speaking.cancel()
 
 
 class ScriptedQwen(QwenLive):
-    def __init__(self, language: str, earlier: str, native: bool):
+    def __init__(self, language: str, earlier: str, native: bool, long_reply_s: float, over: str = "change"):
         super().__init__({"DASHSCOPE_REGION": "cn-beijing"})
-        self.sentences = [(kind, WORDS[language][kind]) for kind in ("request", earlier, "change")]
+        self.sentences = [(kind, WORDS[language][kind]) for kind in ("request", earlier, over)]
         self.native = native
+        self.long_reply_s = long_reply_s
 
     async def _connect(self):
-        return Peer(self.sentences, self.native)
+        return Peer(self.sentences, self.native, self.long_reply_s)

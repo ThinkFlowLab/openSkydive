@@ -8,7 +8,9 @@ default is OpenRouter with `qwen/qwen4-35b-a3b`. For Ollama or LM Studio, enter 
 as `qwen3.5:9b` in Ollama; see [what we tested](#run-the-agent-on-a-local-model).
 
 With **Streaming** picked under **How tasks run**, Gemini Live runs your tasks, except in Private mode, which uses the
-model you set here. [Agent architecture](architecture.md) compares the two.
+model you set here. The line under **How tasks run** names what your tasks and your voice are set to. Saving a model does
+not turn Streaming off: pick your model there. While Streaming or Qwen Omni runs your tasks, the fields for your model
+are folded away; click their title to open them. [Agent architecture](architecture.md) compares the two.
 
 | Setup | Settings → Models |
 | --- | --- |

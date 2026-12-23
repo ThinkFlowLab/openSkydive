@@ -358,7 +358,8 @@ Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgp
 - **[Four modes](docs/using.md#modes).** Act does the task with the app in front. Background does it without bringing
   the app to the front. Dry run shows each step and clicks nothing, then offers to run it for real. Guide shows you each step to do yourself.
 - **Asks before risky steps.** Before sending, deleting or paying, the agent tries to ask and waits for you. It misses
-  some. For a hard guarantee, turn on *Ask before every click or keystroke*.
+  some. For a hard guarantee, turn on *Ask before every click or keystroke*. Input to a terminal or a similar app is
+  always asked about, except a terminal in a web page or a remote desktop, and a script opened by double-clicking it.
   [How sure is "asks first"?](docs/using.md#how-sure-is-asks-first)
 - **Stop and pause.** Esc Esc stops the task. In Act mode, touching the mouse or keyboard pauses it, unless you turn
   that off. While the agent is clicking or typing, a brief touch may not count. If you keep going, it pauses when that
@@ -473,8 +474,8 @@ flowchart TB
 | Spoken tasks done right | 17 of 21 | 17 of 21 |
 | Wrong runs that said "done" | 1 of 4 | 3 of 4 |
 
-These are test runs on one Mac on 22 December 2026. We expect the app to be slower. Early start was on in the tests and is off by
-default. The tests also left out the 0.5 s that the app waits after each end-to-end action. [Agent architecture](docs/architecture.md) explains both designs, their limits and an experiment that runs
+These are test runs on one Mac on 22 December 2026. We expect the app to be slower. In the tests a task started
+before the sentence was over (early start), which the app no longer does. The tests also left out the 0.5 s that the app waits after each end-to-end action. [Agent architecture](docs/architecture.md) explains both designs, their limits and an experiment that runs
 fully on the Mac.
 
 ## What leaves your computer
@@ -488,14 +489,12 @@ fully on the Mac.
   models, unless **Dictation** is picked under **Voice** (settings saved by an earlier version may have it picked). Without them, and with the other providers, it is off until you turn it on. A voice you left on starts again with the bar. It sends your speech to the provider you choose: Google, OpenAI,
   OpenRouter (which passes it on to OpenAI) or Alibaba Cloud. With **Local ASR + Chat**, which you set up yourself, your speech
   becomes text on your computer and the text goes to the chat server you chose, not the sound. Google also gets a task's result and its approval questions, to read them aloud, unless you mute it.
-  If you turn on **Start while I am still speaking** (off by default), your model provider also gets your words while you
-  speak and no task runs, also words meant for somebody else.
   Pictures of your screen go with it only if you turn that on. The GPT-Live preview, which you start from a
   checkout, sends the microphone's sound all the time it is connected.
 - **Other agents through MCP** are off by default. They get step titles, questions and results, which can name what
   is on your screen. An agent that drives also gets the screenshots and text its steps return.
   Whatever they get also goes to their own model provider.
-- **GitHub** gets one request at launch and once a day, to check for updates, and one when you click **Check now**. You can turn the daily check off.
+- **GitHub** gets one request at launch and once a day, to check for updates, and one when you click **Check now**. You can turn the daily check off. A new version is downloaded only when you click **Install and restart** or **Download**.
 - **Your keys** go only to the provider they belong to, or to a gateway you set for it ([models](docs/models.md)).
 
 **Text the agent types is kept on your computer in plain text, passwords included.** The computer-use driver writes it to

@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { defaultBindings, type Platform } from "../src/core/shortcuts";
 import { PROVIDER_LIST } from "../src/core/providers";
-import type { AppNotes, BrainId, BrainStatus, HistoryItem, KeyStatus, LocalModelStatus, Settings, SettingsApi, UpdateStatus } from "../src/settings/api";
+import type { AppNotes, BrainId, BrainStatus, HistoryItem, Install, KeyStatus, LocalModelStatus, Settings, SettingsApi, UpdateStatus } from "../src/settings/api";
+import type { VoiceSource } from "../src/ui/voiceChecklist";
 import { createSettingsView, type SettingsView } from "../src/settings/settingsView";
 
 new Date(0).toLocaleString(); // The first call loads the locale's data: on a slow Windows runner that is longer than a test may take.
@@ -22,7 +23,6 @@ const DEFAULTS: Settings = {
   voiceSource: "dictation",
   voiceOn: null,
   voicePictures: {},
-  earlyStart: false,
   language: "auto",
   backgroundInput: false,
   privateMode: false,
@@ -33,6 +33,9 @@ const DEFAULTS: Settings = {
   showShortcutHints: true,
   checkUpdates: true, setupSeen: true,
 };
+
+/** An app that cannot install an update itself. */
+const PLAIN = { canInstall: false, install: { state: "idle" } } as const;
 
 class FakeApi implements SettingsApi {
   settings: Settings = structuredClone(DEFAULTS);
@@ -79,20 +82,41 @@ class FakeApi implements SettingsApi {
     if (this.brains instanceof Error) throw this.brains;
     return structuredClone(this.brains);
   }
-  update: UpdateStatus = { current: "0.1.0", available: null, lastCheck: "done" };
+  /** As the core answers `voice_in_use`: the pick, or Gemini without one while Streaming uses its key. */
+  async voiceInUse(): Promise<VoiceSource> {
+    const { voiceSource, taskModel, privateMode } = this.settings;
+    return voiceSource ?? (taskModel === "gemini-live" && !privateMode ? "gemini" : "dictation");
+  }
+  update: UpdateStatus = { current: "0.1.0", available: null, lastCheck: "done", ...PLAIN };
   /** What Check now finds; an Error when it could not be asked for. */
-  nextCheck: UpdateStatus | Error = { current: "0.1.0", available: null, lastCheck: "done" };
+  nextCheck: UpdateStatus | Error = { current: "0.1.0", available: null, lastCheck: "done", ...PLAIN };
   checks = 0;
   async checkForUpdate() {
     this.checks += 1;
     if (this.nextCheck instanceof Error) throw this.nextCheck;
     return this.nextCheck;
   }
+  installs: string[] = [];
+  cancels = 0;
+  refuseInstall: string | null = null;
+  moves: (install: Install) => void = () => {};
+  async installUpdate(version: string) {
+    this.installs.push(version);
+    if (this.refuseInstall !== null) throw new Error(this.refuseInstall);
+  }
+  async cancelInstall() {
+    this.cancels += 1;
+  }
+  onInstall(heard: (install: Install) => void) {
+    this.moves = heard;
+  }
   opened = 0;
   openFails: string | null = null;
   async updateStatus() {
     return this.update;
   }
+  repositoryOpens = 0;
+  async openRepository() { this.repositoryOpens++; }
   async openUpdate() {
     if (this.openFails !== null) throw new Error(this.openFails);
     this.opened += 1;
@@ -226,6 +250,15 @@ describe("navigation", () => {
 });
 
 describe("updates", () => {
+  it("opens the repository independently of the update check", async () => {
+    await open("updates");
+    button("Star on GitHub").click();
+    await flush();
+    expect(api.repositoryOpens).toBe(1);
+    expect(api.checks).toBe(0);
+    expect(api.opened).toBe(0);
+  });
+
   it("shows the running version when no newer release was found", async () => {
     await open("updates");
     expect(text()).toContain("openSkydive 0.1.0");
@@ -235,7 +268,7 @@ describe("updates", () => {
   });
 
   it("says a newer release is available and opens its download", async () => {
-    api.update = { current: "0.1.0", available: { version: "v0.2.0", url: "https://github.com/x.dmg" }, lastCheck: "done" };
+    api.update = { current: "0.1.0", available: { version: "v0.2.0", url: "https://github.com/x.dmg" }, lastCheck: "done", ...PLAIN };
     await open("updates");
     expect(text()).toContain("Update available: v0.2.0");
     button("Download").click();
@@ -244,7 +277,7 @@ describe("updates", () => {
   });
 
   it("says when the download could not be opened", async () => {
-    api.update = { current: "0.1.0", available: { version: "v0.2.0", url: "https://github.com/x.dmg" }, lastCheck: "done" };
+    api.update = { current: "0.1.0", available: { version: "v0.2.0", url: "https://github.com/x.dmg" }, lastCheck: "done", ...PLAIN };
     api.openFails = "could not open https://github.com/x.dmg";
     await open("updates");
     button("Download").click();
@@ -253,14 +286,14 @@ describe("updates", () => {
   });
 
   it("does not say up to date before the first check has answered", async () => {
-    api.update = { current: "0.1.0", available: null, lastCheck: "notYet" };
+    api.update = { current: "0.1.0", available: null, lastCheck: "notYet", ...PLAIN };
     await open("updates");
     expect(text()).not.toContain("Up to date");
     expect(text()).toContain("Not checked yet");
   });
 
   it("says why the last check failed, and keeps offering the release found before", async () => {
-    api.update = { current: "0.1.0", available: { version: "v0.2.0", url: "https://github.com/x.dmg" }, lastCheck: { failed: "GitHub answered 503" } };
+    api.update = { current: "0.1.0", available: { version: "v0.2.0", url: "https://github.com/x.dmg" }, lastCheck: { failed: "GitHub answered 503" }, ...PLAIN };
     await open("updates");
     expect(text()).toContain("Could not check: GitHub answered 503");
     expect(text()).not.toContain("Up to date");
@@ -268,7 +301,7 @@ describe("updates", () => {
   });
 
   it("checks on a click, once at a time, and shows what it found", async () => {
-    api.nextCheck = { current: "0.1.0", available: { version: "v0.2.0", url: "https://github.com/x.dmg" }, lastCheck: "done" };
+    api.nextCheck = { current: "0.1.0", available: { version: "v0.2.0", url: "https://github.com/x.dmg" }, lastCheck: "done", ...PLAIN };
     await open("updates");
     button("Check now").click();
     expect(text()).toContain("Checking…");
@@ -294,7 +327,7 @@ describe("updates", () => {
     await view.show("updates");
     expect(text()).toContain("Checking…");
     expect(button("Check now").disabled).toBe(true);
-    answer({ current: "0.1.0", available: { version: "v0.2.0", url: "https://github.com/x.dmg" }, lastCheck: "done" });
+    answer({ current: "0.1.0", available: { version: "v0.2.0", url: "https://github.com/x.dmg" }, lastCheck: "done", ...PLAIN });
     await flush();
     expect(text()).toContain("Update available: v0.2.0");
     expect(api.checks).toBe(1);
@@ -309,6 +342,75 @@ describe("updates", () => {
     await flush();
     expect(text()).toContain("Could not check: the update check is not running");
     expect(button("Check now").disabled).toBe(false);
+  });
+
+  const NEWER = { current: "0.1.0", available: { version: "v0.2.0", url: "https://github.com/x.dmg" }, lastCheck: "done" } as const;
+  const names = () => [...root.querySelectorAll("[data-part=update] button")].map((b) => b.textContent);
+  const openInstallable = async (install: Install = { state: "idle" }) => {
+    api.update = { ...NEWER, canInstall: true, install };
+    await open("updates");
+  };
+
+  it("offers only the download where the app cannot install the release itself", async () => {
+    api.update = { ...NEWER, ...PLAIN };
+    await open("updates");
+    expect(names()).toEqual(["Download", "Check now"]);
+  });
+
+  it("installs on a click, shows how far it is, and can be cancelled", async () => {
+    await openInstallable();
+    expect(names()).toEqual(["Install and restart", "Download", "Check now"]);
+    button("Install and restart").click();
+    expect(text()).toContain("Downloading…");
+    expect(names()).toEqual(["Cancel"]);
+    await flush();
+    expect(api.installs).toEqual(["v0.2.0"]);
+    api.moves({ state: "downloading", percent: 42 });
+    expect(text()).toContain("Downloading… 42%");
+    button("Cancel").click();
+    expect(api.cancels).toBe(1);
+    api.moves({ state: "idle" });
+    expect(names()).toEqual(["Install and restart", "Download", "Check now"]);
+    expect(text()).not.toContain("Downloading");
+  });
+
+  it("says what to do before a downloaded update can be installed, and installs on the next click", async () => {
+    await openInstallable();
+    button("Install and restart").click();
+    api.moves({ state: "ready", why: "Finish or stop the running task, then install." });
+    expect(text()).toContain("Downloaded. Finish or stop the running task, then install.");
+    button("Install and restart").click();
+    await flush();
+    expect(api.installs).toEqual(["v0.2.0", "v0.2.0"]);
+    api.moves({ state: "installing" });
+    expect(text()).toContain("Installing. openSkydive closes and opens again.");
+    expect(names()).toEqual([]);
+  });
+
+  it("says why an install failed and still offers the download", async () => {
+    await openInstallable({ state: "failed", why: "the network went away" });
+    expect(text()).toContain("Could not install: the network went away");
+    expect(names()).toEqual(["Install and restart", "Download", "Check now"]);
+  });
+
+  it("says why an install could not begin", async () => {
+    api.refuseInstall = "Close the other openSkydive, or the agent that uses it, then install.";
+    await openInstallable();
+    button("Install and restart").click();
+    await flush();
+    expect(text()).toContain("Could not install: Close the other openSkydive");
+    expect(names()).toContain("Install and restart");
+  });
+
+  it("shows an install that runs when the pane is opened again", async () => {
+    await openInstallable({ state: "downloading", percent: 7 });
+    expect(text()).toContain("Downloading… 7%");
+    await view.show("history");
+    api.moves({ state: "downloading", percent: 8 });
+    api.update = { ...NEWER, canInstall: true, install: { state: "downloading", percent: 9 } };
+    await view.show("updates");
+    expect(text()).toContain("Downloading… 9%");
+    expect(names()).toEqual(["Cancel"]);
   });
 
   it("checks for updates until switched off", async () => {
@@ -690,6 +792,100 @@ describe("how tasks run", () => {
     }
   });
 
+  const inUse = (): string => root.querySelector("[data-part=in-use]")?.textContent ?? "";
+  const savedModel = (): string => root.querySelector("[data-part=model-saved]")?.textContent ?? "";
+  const saveLocal = async (): Promise<void> => {
+    change(byLabel("Provider"), "ollama");
+    change(byLabel("Model"), "qwen3.5:9b");
+    button("Save").click();
+    await flush();
+  };
+
+  it.each([
+    ["gemini-live", "Your tasks are set to run on Streaming: Google gets your request, window text and screenshots."],
+    ["qwen-omni", "Your tasks are set to run on Qwen Omni: Alibaba Cloud Model Studio gets your request, window text and screenshots."],
+  ] as const)("says that %s still runs the tasks after a local model is saved, until that model is picked", async (brain, runs) => {
+    api.settings = { ...api.settings, taskModel: brain };
+    await open("models");
+    await saveLocal();
+    expect(api.saved.at(-1)?.taskModel).toBe(brain);
+    expect(inUse()).toContain(runs);
+    expect(savedModel()).toBe(`Saved ollama/qwen3.5:9b. It is not in use yet. ${runs} To use the saved model, pick “Your model” above.`);
+    await pick("configured");
+    expect(inUse()).toContain("Your tasks are set to run on ollama/qwen3.5:9b.");
+    expect(savedModel()).toBe("Saved ollama/qwen3.5:9b. It applies from the next task.");
+    await pick(brain);
+    expect(savedModel()).toContain("It is not in use yet.");
+  });
+
+  it("says that a saved local model runs the tasks in Private mode, whatever was picked before", async () => {
+    api.settings = { ...api.settings, taskModel: "gemini-live", privateMode: true, voiceSource: "gemini" };
+    await open("models");
+    await saveLocal();
+    expect(inUse()).toBe("Your tasks are set to run on ollama/qwen3.5:9b. Cloud voice is off in Private mode.");
+    expect(savedModel()).toBe("Saved ollama/qwen3.5:9b. It applies from the next task.");
+  });
+
+  it("drops what it said about a saved model once another window saved a different one", async () => {
+    await open("models");
+    await saveLocal();
+    view.update({ ...api.settings, model: DEFAULTS.model });
+    expect(savedModel()).toBe("");
+  });
+
+  it("names the voice that is set, with and without a pick", async () => {
+    for (const [taskModel, voiceSource, said] of [
+      ["configured", "dictation", "Your voice is set to dictation."],
+      ["configured", "openai", "Your voice is set to GPT Realtime."],
+      ["configured", null, "Your voice is set to dictation."],
+      ["gemini-live", null, "Your voice is set to Gemini."],
+    ] as const) {
+      api.settings = { ...api.settings, taskModel, voiceSource };
+      await open("models");
+      expect(inUse()).toContain(said);
+    }
+  });
+
+  it("names no voice where there is no dictation, or while the voice cannot be read", async () => {
+    await openWithVoice("models", false);
+    expect(inUse()).toBe("Your tasks are set to run on openrouter/qwen/qwen4-35b-a3b.");
+    api.voiceInUse = async () => Promise.reject(new Error("no answer"));
+    await open("models");
+    expect(inUse()).toBe("Your tasks are set to run on openrouter/qwen/qwen4-35b-a3b.");
+  });
+
+  it.each([
+    [true, " Your voice is set to dictation."],
+    [false, ""],
+  ])("names no cloud voice on Linux, where none runs (dictation there: %s)", async (dictates, said) => {
+    api.os = "linux";
+    api.settings = { ...api.settings, voiceSource: null };
+    api.voiceInUse = async () => "gemini"; // the core goes by the key alone
+    await openWithVoice("models", dictates);
+    expect(inUse()).toBe(`Your tasks are set to run on openrouter/qwen/qwen4-35b-a3b.${said}`);
+  });
+
+  it("does not show a voice read before a change", async () => {
+    await open("models");
+    let answer: (source: VoiceSource) => void = () => {};
+    api.voiceInUse = () => new Promise((done) => (answer = done));
+    view.update({ ...api.settings, voiceSource: "openai" });
+    await flush();
+    const late = answer;
+    api.voiceInUse = async () => "dictation";
+    view.update({ ...api.settings, voiceSource: "dictation" });
+    await flush();
+    late("openai");
+    await flush();
+    expect(inUse()).toContain("Your voice is set to dictation.");
+  });
+
+  it("says nothing of a model or voice in use while Demo is on", async () => {
+    api.settings.model = { provider: "demo", model: "scripted" };
+    await open("models");
+    expect(inUse()).toBe("");
+  });
+
   it("is not offered on Linux, whose package cannot connect to it, and asks for no key there", async () => {
     api.os = "linux";
     without("gemini-live", ["GEMINI_API_KEY"]);
@@ -738,6 +934,81 @@ describe("how tasks run", () => {
     expect(row("configured").textContent).not.toContain("Cloud model");
     view.update({ ...api.settings, model: DEFAULTS.model });
     expect(row("configured").textContent).toContain("Cloud model");
+  });
+
+  const modelForm = (): HTMLDetailsElement => root.querySelector("[data-part=model-form]") as HTMLDetailsElement;
+  const formTitle = (): string => modelForm().querySelector("summary")?.textContent ?? "";
+
+  it.each([["gemini-live", "Streaming"], ["qwen-omni", "Qwen Omni"]] as const)("folds the model form away while %s runs the tasks, and says why", async (brain, name) => {
+    await open("models");
+    expect([modelForm().open, formTitle()]).toEqual([true, "Cloud model"]);
+    await pick(brain);
+    expect([modelForm().open, formTitle()]).toEqual([false, `Cloud model (not used while ${name} is on)`]);
+    expect(modelForm().contains(byLabel("Provider"))).toBe(true);
+    expect(radio("configured").disabled).toBe(false);
+    await pick("configured");
+    expect([modelForm().open, formTitle()]).toEqual([true, "Cloud model"]);
+  });
+
+  it("opens the page with the form folded away when Streaming was picked before", async () => {
+    api.settings = { ...api.settings, taskModel: "gemini-live" };
+    await open("models");
+    expect(modelForm().open).toBe(false);
+  });
+
+  it.each([
+    ["in Private mode", { privateMode: true }],
+    ["in Demo", { model: { provider: "demo", model: "scripted" } }],
+  ])("keeps the form open %s, where Streaming does not run", async (_where, now) => {
+    api.settings = { ...api.settings, taskModel: "gemini-live", ...now };
+    await open("models");
+    expect([modelForm().open, formTitle()]).toEqual([true, "Cloud model"]);
+  });
+
+  it("leaves the form as the person put it when another setting changes or the model is saved", async () => {
+    api.settings = { ...api.settings, taskModel: "gemini-live" };
+    await open("models");
+    modelForm().open = true;
+    view.update({ ...api.settings, showMascot: false });
+    await flush();
+    expect(modelForm().open).toBe(true);
+    await saveLocal();
+    expect([modelForm().open, formTitle()]).toEqual([true, "Your model (not used while Streaming is on)"]);
+  });
+
+  it.each([["as suggested", null], ["typed", "claude-haiku-5-5"]])("keeps the form open, with the cursor on Save, when saving a model %s turns Demo off", async (_how, typed) => {
+    api.settings = { ...api.settings, taskModel: "gemini-live", model: { provider: "demo", model: "scripted" } };
+    await open("models");
+    if (typed !== null) change(byLabel("Model"), typed);
+    button("Save").click();
+    await flush();
+    expect([modelForm().open, formTitle()]).toEqual([true, "Cloud model (not used while Streaming is on)"]);
+    expect(document.activeElement).toBe(button("Save"));
+  });
+
+  it.each(["Save", "Use Demo"])("keeps in sight why %s was refused when Streaming is picked before the answer", async (name) => {
+    await open("models");
+    const save = api.save.bind(api);
+    let refuse: () => void = () => {};
+    api.save = () => new Promise((_done, reject) => (refuse = () => reject(new Error("The disk is full"))));
+    button(name).click();
+    await flush();
+    change(radio("gemini-live"), true);
+    api.save = save;
+    refuse();
+    await flush();
+    expect(picked()).toEqual(["gemini-live"]);
+    expect(modelForm().textContent).toContain("The disk is full");
+    expect(modelForm().open).toBe(true);
+  });
+
+  it("shows what a save did outside the form, which folds away once Streaming is picked", async () => {
+    await open("models");
+    await saveLocal();
+    await pick("gemini-live");
+    expect(modelForm().open).toBe(false);
+    expect(savedModel()).toContain("It is not in use yet.");
+    expect(modelForm().querySelector("[data-part=model-saved]")).toBeNull();
   });
 
   it("says that Demo plays its script in any mode", async () => {
@@ -994,6 +1265,133 @@ describe("shortcuts", () => {
     expect(recorder("pause").textContent).toBe("⌘K");
   });
 
+  const typed = async (action: string, code: string, key: string, mods: KeyboardEventInit): Promise<string | undefined> => {
+    recorder(action).click();
+    recorder(action).dispatchEvent(new KeyboardEvent("keydown", { code, key, bubbles: true, ...mods }));
+    await flush();
+    return api.saved.at(-1)?.shortcuts[action];
+  };
+
+  it("records and shows the letter on the key where a US keyboard has another one there", async () => {
+    api.os = "windows";
+    await open("shortcuts");
+    expect(await typed("pause", "KeyQ", "a", { ctrlKey: true })).toBe("Ctrl+letter:A");
+    expect(recorder("pause").textContent).toBe("Ctrl+A");
+  });
+
+  it("refuses a letter that is taken, whatever its place", async () => {
+    await open("shortcuts");
+    expect(await typed("mic", "KeyR", "p", { metaKey: true })).toBeUndefined();
+    expect(root.querySelector("[role=alert]")?.textContent).toBe("⌘P is used by Pause or resume and Microphone");
+  });
+
+  it.each([["allow", "Allow a confirmation"], ["skip", "Skip a confirmation"], ["rerun", "Run again"]])(
+    "refuses a key on which %s was set by its place in an earlier version",
+    async (action, label) => {
+      api.os = "windows";
+      api.settings.shortcuts = { [action]: "Ctrl+Q" };
+      await open("shortcuts");
+      expect(await typed("pause", "KeyQ", "a", { ctrlKey: true })).toBeUndefined();
+      expect(root.querySelector("[role=alert]")?.textContent).toBe(`Ctrl+A is used by ${label}`);
+      expect(await typed(action, "KeyQ", "a", { ctrlKey: true })).toBe("Ctrl+letter:A");
+    },
+  );
+
+  it("refuses the key that opens the panel, which a Mac registers by its place", async () => {
+    api.settings.shortcuts = { toggle: "Shift+Cmd+Q" };
+    await open("shortcuts");
+    expect(await typed("pause", "KeyQ", "A", { metaKey: true, shiftKey: true })).toBeUndefined();
+    expect(root.querySelector("[role=alert]")?.textContent).toBe("⇧⌘A is used by Open or close");
+  });
+
+  it.each([
+    ["Russian K", "KeyK", "л", { metaKey: true }, "Cmd+K"],
+    ["Option and K", "KeyK", "˚", { metaKey: true, altKey: true }, "Alt+Cmd+K"],
+    ["Option and Q on AZERTY", "KeyQ", "a", { metaKey: true, altKey: true }, "Alt+Cmd+Q"],
+    ["the number pad's minus", "NumpadSubtract", "-", { metaKey: true }, "Cmd+NumpadSubtract"],
+    ["a number key that types another character", "Digit6", "-", { metaKey: true }, "Cmd+6"],
+  ])("records %s by its place", async (_, code, key, mods, stored) => {
+    await open("shortcuts");
+    expect(await typed("pause", code, key, mods)).toBe(stored);
+  });
+
+  it.each([["mac", "Shift+Cmd+Q"], ["windows", "Shift+Cmd+A"], ["linux", "Shift+Cmd+A"]] as const)(
+    "records the open key as the system on %s registers it: by place on a Mac, by letter elsewhere",
+    async (os, stored) => {
+      api.os = os;
+      await open("shortcuts");
+      expect(await typed("toggle", "KeyQ", "A", { metaKey: true, shiftKey: true })).toBe(stored);
+    },
+  );
+
+  /** A key goes to what has the focus. As in WebKit on a Mac, a click in jsdom gives a button none. */
+  const typeKey = (code: string, mods: { meta?: boolean; ctrl?: boolean; shift?: boolean } = {}): boolean =>
+    (document.activeElement as HTMLElement).dispatchEvent(
+      new KeyboardEvent("keydown", { code, metaKey: mods.meta === true, ctrlKey: mods.ctrl === true, shiftKey: mods.shift === true, bubbles: true, cancelable: true }),
+    );
+
+  it("hears the keys typed after a click, and Esc", async () => {
+    await open("shortcuts");
+    recorder("pause").click();
+    typeKey("Escape");
+    expect(recorder("pause").textContent).toBe("⌘P");
+    recorder("pause").click();
+    typeKey("KeyK", { meta: true });
+    await flush();
+    expect(api.saved.map(({ shortcuts }) => shortcuts)).toEqual([{ pause: "Cmd+K" }]);
+  });
+
+  it("stops recording when another shortcut is clicked, which then gets the keys", async () => {
+    await open("shortcuts");
+    recorder("pause").click();
+    recorder("mic").click();
+    expect([recorder("pause").textContent, recorder("mic").textContent]).toEqual(["⌘P", "Press keys…"]);
+    typeKey("KeyK", { meta: true });
+    await flush();
+    expect(api.saved.at(-1)?.shortcuts).toEqual({ mic: "Cmd+K" });
+  });
+
+  it("changes nothing when it is left without a key, and does not listen when it is reached again", async () => {
+    await open("shortcuts");
+    recorder("pause").click();
+    recorder("pause").blur();
+    expect(recorder("pause").textContent).toBe("⌘P");
+    recorder("pause").focus();
+    typeKey("KeyK", { meta: true });
+    await flush();
+    expect(api.saved).toEqual([]);
+  });
+
+  // WebKit sends no click when the pressed button's text is replaced between the mouse going down, which takes the focus, and up.
+  it("does not touch its text when it loses the focus while it waits for nothing", async () => {
+    await open("shortcuts");
+    const shown = recorder("pause").firstChild;
+    recorder("pause").focus();
+    recorder("pause").blur();
+    expect(recorder("pause").firstChild).toBe(shown);
+    recorder("pause").click();
+    typeKey("Escape");
+    const restored = recorder("pause").firstChild;
+    recorder("pause").blur();
+    expect(recorder("pause").firstChild).toBe(restored);
+  });
+
+  it.each([false, true])("leaves on Tab and records nothing (Shift: %s)", async (shift) => {
+    await open("shortcuts");
+    recorder("pause").click();
+    expect(typeKey("Tab", { shift })).toBe(true); // not prevented, so the browser moves the focus on
+    await flush();
+    expect([api.saved, recorder("pause").textContent]).toEqual([[], "⌘P"]);
+  });
+
+  it("still records Tab with Ctrl", async () => {
+    await open("shortcuts");
+    recorder("pause").click();
+    expect(typeKey("Tab", { ctrl: true })).toBe(false);
+    await flush();
+    expect(api.saved.at(-1)?.shortcuts).toEqual({ pause: "Ctrl+Tab" });
+  });
+
   it("waits while only a modifier is down", async () => {
     await open("shortcuts");
     await record("pause", "MetaLeft", { meta: true });
@@ -1138,21 +1536,6 @@ describe("privacy and safety", () => {
     expect(api.saved.at(-1)).toMatchObject({ voiceApprovals: false });
   });
 
-  it("starts spoken tasks after the sentence unless early start is turned on, and says what can go wrong", async () => {
-    await open("privacy");
-    const early = byLabel<HTMLInputElement>("Start while I am still speaking (experimental)");
-    expect(early.checked).toBe(false);
-    expect(early.closest("label")?.textContent).toContain("half-heard");
-    expect(early.closest("label")?.textContent).toContain("If cloud voice was on, turn it on again");
-    change(early, true);
-    await flush();
-    expect(api.saved.at(-1)).toEqual({ ...DEFAULTS, earlyStart: true });
-    await view.show("privacy");
-    change(byLabel("Start while I am still speaking (experimental)"), false);
-    await flush();
-    expect(api.saved.at(-1)).toEqual(DEFAULTS);
-  });
-
   it("lets Windows users opt into background input independently of pausing for their own input", async () => {
     api.os = "windows";
     await open("privacy");
@@ -1193,6 +1576,7 @@ describe("private mode", () => {
   it("says what it shares and that it keeps History off", async () => {
     await open("privacy");
     expect(text()).toContain("only the app you pick");
+    expect(text()).toContain("Turning this on, or picking another app, ends a task that runs.");
     expect(text()).toContain("Nothing is written to History");
   });
 
