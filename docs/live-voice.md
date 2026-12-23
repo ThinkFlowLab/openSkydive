@@ -293,7 +293,8 @@ answers without a gap can still confuse playback.
    - Repeat the change. Once the agent accepts it, say "继续" or "continue".
    - To go on with the current plan, press **Resume** (⌘P / Ctrl+P).
    - Say "不做了" (the task is paused, so this ends it), or press **Esc Esc**, to stop the task.
-   A short "嗯" or a cough never pauses it. If this computer heard more than the cloud transcript has ("不要继续"
+   A short "嗯" or a cough never pauses it. With Gemini, a sentence that gets no answer counts as a cough
+   only once Google's server has answered a ping sent after it: on a line that stalls, the task stays held. If this computer heard more than the cloud transcript has ("不要继续"
    heard as "继续"), the task stays paused too.
 8. **Turn it off** with **Turn off** beside the cloud voice line, or close the panel: Cloud voice never listens while the panel is closed.
    A voice you left on starts again when you open the panel, also after a restart of the app, with the picture boxes you
