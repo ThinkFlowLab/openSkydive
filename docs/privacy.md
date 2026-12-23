@@ -122,11 +122,12 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 | --- | --- |
 | macOS | `~/Library/Application Support/dev.thinkflowlab.openskydive` |
 | Windows | `%APPDATA%\dev.thinkflowlab.openskydive` |
-| Linux | `~/.config/dev.thinkflowlab.openskydive` for `settings.json`, `bar-spot.json` and `mascot-spot.json`, `~/.local/share/dev.thinkflowlab.openskydive` for the rest |
+| Linux | `~/.config/dev.thinkflowlab.openskydive` for `settings.json`, `settings-unreadable.json`, `bar-spot.json` and `mascot-spot.json`, `~/.local/share/dev.thinkflowlab.openskydive` for the rest |
 
 | File | What it has |
 | --- | --- |
 | `settings.json` | Your choices in Settings, the mode you last picked, where you left the Cloud voice switch and the picture boxes ticked for each provider, the custom server's address and the name of the app Private mode shares, and whether setup was shown. No keys. |
+| `settings-unreadable.json` | Only after a save replaced a `settings.json` that could not be read in full: a copy of that file. A later one takes its place. openSkydive never reads or deletes it. |
 | `bar-spot.json` | Where you dragged the bar to. |
 | `mascot-spot.json` | Where you dragged the mascot to. |
 | `app-notes.json` | The notes you wrote for each app. |

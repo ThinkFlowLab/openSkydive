@@ -640,6 +640,29 @@ describe("private mode", () => {
     expect(blocked.message).toBe("Pick the app to share");
   });
 
+  describe("because the settings could not be read", () => {
+    const unread = { type: "ui/settingsUnread", detail: "Private mode is on. A copy is kept." } as const;
+
+    it("says so in the panel until it is dismissed, without taking the keyboard", () => {
+      const told = reduce(initialState({ sharing: { kind: "unpicked" } }), unread);
+      const said = { phase: "failed", message: "Your settings could not be read", detail: unread.detail };
+      expect(told).toMatchObject({ ...said, view: "panel", focused: false, sharing: { kind: "unpicked" } });
+      expect(reduce(told, { type: "ui/settle" })).toMatchObject(said);
+      expect(reduce(told, { type: "ui/dismiss" }).phase).toBe("idle");
+      expect(submit(told).message).toBe("Pick the app to share");
+    });
+
+    it("keeps typed words and the keyboard where the person had them", () => {
+      const typing = reduce(reduce(initialState(), { type: "ui/open" }), { type: "ui/typed", text: "Reply to" });
+      expect(reduce(typing, unread)).toMatchObject({ phase: "failed", draft: "Reply to", focused: true, invited: true });
+    });
+
+    it("leaves a running task on the bar", () => {
+      const running = submit(initialState());
+      expect(reduce(running, unread)).toBe(running);
+    });
+  });
+
   it("keeps the app a task shares when the setting changes while it runs", () => {
     const chosen = { defaultView: "pill", sharing: { kind: "all" } } as const;
     const running = reduce(submit(initialState({ sharing: mail })), { type: "ui/setPreferences", chosen });

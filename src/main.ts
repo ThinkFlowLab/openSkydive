@@ -144,9 +144,12 @@ async function startBar(): Promise<void> {
 
   if (tauri) {
     // Other agents' requests wait in the app until this listens (a bar never shown may not have run yet, on Linux).
-    void listenJson<RemoteRequest>("remote", (request) => {
-      for (const intent of routeRemote(request, active.current)) active.handle(intent);
-    })
+    void Promise.all([
+      listenJson<RemoteRequest>("remote", (request) => {
+        for (const intent of routeRemote(request, active.current)) active.handle(intent);
+      }),
+      listenJson<string>("settings-unread", (detail) => active.settingsUnread(detail)),
+    ])
       .then(() => tauriShell.invoke("bar_listening"))
       // Held requests then stay in the app and are never sent (none older than 5 s is): their clients stop waiting
       // on their own, and nothing starts late.

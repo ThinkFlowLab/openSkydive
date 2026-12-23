@@ -539,6 +539,11 @@ describe("private mode with no app picked", () => {
     expect(last().phase).toBe("failed");
   });
 
+  it("shows what the core says about settings it could not read", () => {
+    controller.settingsUnread("Private mode is on.");
+    expect(last()).toMatchObject({ phase: "failed", message: "Your settings could not be read", detail: "Private mode is on." });
+  });
+
   it("runs once an app is picked", () => {
     choose({ kind: "unpicked" });
     choose({ kind: "app", app: "Mail" });

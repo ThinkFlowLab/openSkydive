@@ -445,6 +445,18 @@ describe("finished", () => {
     expect(intents).toEqual([{ type: "open" }, { type: "dismiss" }]);
   });
 
+  it.each(["pill", "panel"] as const)("says in the %s that the settings could not be read, with nothing to run again", (view) => {
+    show({ ...state([{ type: "ui/settingsUnread", detail: "Private mode is on." }]), view });
+    const shown = root.querySelector(`[data-part=${view}]`) as HTMLElement;
+    expect(shown.textContent).toContain("Your settings could not be read");
+    expect(shown.textContent).toContain("Private mode is on.");
+    expect(shown.textContent).not.toContain("Retry");
+    expect(shown.textContent).not.toContain("0:00");
+    expect(shown.querySelector("[data-part=answer]")?.closest("[hidden]") ?? null).toBeNull();
+    button("Dismiss").click();
+    expect(intents).toEqual([{ type: "dismiss" }]);
+  });
+
   it("shows why it failed and what state things are in", () => {
     show(state([...started, { type: "failed", task: "t1", reason: "Couldn't find Export in Ledger", detail: "nothing changed" }]));
     expect(text("[data-part=title]")).toBe("Couldn't find Export in Ledger");

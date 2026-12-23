@@ -451,6 +451,7 @@ fn show_bar(app: AppHandle) {
 /// its arrival: the app may have become busy, or Private mode been turned on, while it was held.
 #[tauri::command]
 fn bar_listening(app: AppHandle, core: tauri::State<'_, Core>) {
+    tell_unread_settings(&app, core.store.page_listens());
     let now = Instant::now();
     let mut inbox = core.bar_inbox.lock().unwrap();
     let (fresh, old) = inbox.listening(now);
@@ -466,6 +467,14 @@ fn bar_listening(app: AppHandle, core: tauri::State<'_, Core>) {
             }
         }
         let _ = app.emit_to(BAR, "remote", held.request);
+    }
+}
+
+/// Says on the bar that the settings file could not be read and what stands in for it.
+fn tell_unread_settings(app: &AppHandle, untold: Option<String>) {
+    if let Some(problem) = untold {
+        eprintln!("openSkydive: {problem}");
+        let _ = app.emit_to(BAR, "settings-unread", problem);
     }
 }
 
@@ -760,6 +769,8 @@ fn save_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Setting
 
 /// Saves the settings and puts what changed into effect.
 fn keep_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Settings) -> Result<(), String> {
+    // Before the save, which replaces a file that broke while the app ran.
+    tell_unread_settings(&app, core.store.untold_problem());
     let clashes = shortcuts::find_clashes(&shortcuts::resolve(Platform::current(), &settings.shortcuts));
     if let Some(clash) = clashes.first() {
         return Err(format!("{} is used by {}", clash.keys, clash.actions.join(" and ")));
@@ -1863,7 +1874,11 @@ fn check_setup_if_asked(context: &tauri::Context) {
     let platform = dirs::config_dir().unwrap_or_default().join(&context.config().identifier);
     let home = std::env::var(crate::dev_home::VARIABLE).ok();
     let (config, _) = crate::dev_home::folders(home.as_deref(), platform.clone(), platform);
-    let settings = FileStore::new(config.join("settings.json")).load();
+    let store = FileStore::new(config.join("settings.json"));
+    if let Some(problem) = store.problem() {
+        eprintln!("openSkydive --doctor: {problem}");
+    }
+    let settings = store.load();
     let resources = tauri::utils::platform::resource_dir(context.package_info(), &tauri::Env::default());
     let background = background_input(&settings, demo_from_env());
     std::process::exit(crate::doctor::check(

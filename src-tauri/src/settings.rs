@@ -1,9 +1,11 @@
-//! What a person has chosen. Stored as one JSON file; a file that cannot be read means defaults.
+//! What a person has chosen. Stored as one JSON file; no file means defaults, and what cannot be read in it counts as
+//! the private choice (`Settings::careful`).
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io;
-use std::path::PathBuf;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
@@ -16,7 +18,7 @@ use crate::providers::{self, ADDRESS_VARIABLE};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Appearance {
-    /// A file with the old mascot style reads as this; an unknown name would reset the whole file.
+    /// A file with the old mascot style reads as this.
     #[default]
     #[serde(alias = "mascot")]
     Pill,
@@ -94,8 +96,10 @@ pub struct Settings {
     /// Off (`Configured`) until the person picks a brain here; never in effect in Private mode (`brain`).
     #[serde(deserialize_with = "known_or_default")]
     pub task_model: TaskModel,
+    #[serde(deserialize_with = "known_or_default")]
     pub appearance: Appearance,
     pub show_mascot: bool,
+    #[serde(deserialize_with = "known_or_default")]
     pub default_view: View,
     /// The mode the person last picked in the overlay, which starts in it.
     #[serde(deserialize_with = "known_or_default")]
@@ -166,13 +170,26 @@ pub trait SettingsStore: Send + Sync {
     fn save(&self, settings: &Settings) -> io::Result<()>;
 }
 
+/// Where a file that could not be read is copied before a save replaces it.
+const UNREADABLE_COPY: &str = "settings-unreadable.json";
+
 pub struct FileStore {
     path: PathBuf,
+    notice: Mutex<Notice>,
+}
+
+/// What the bar's page has yet to say about the file.
+#[derive(Default)]
+struct Notice {
+    /// Whether the file was wrong when last looked at.
+    wrong: bool,
+    waiting: Option<String>,
+    page_listens: bool,
 }
 
 impl FileStore {
     pub fn new(path: PathBuf) -> Self {
-        Self { path }
+        Self { path, notice: Mutex::default() }
     }
 }
 
@@ -220,6 +237,24 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// What stands in for choices that cannot be read: nothing is shared, heard, kept or sent, and every step is asked
+    /// about, until the person chooses again.
+    fn careful() -> Self {
+        Self {
+            private_mode: true,
+            private_app: None,
+            confirm_risky: true,
+            confirm_all: true,
+            pause_on_input: true,
+            keep_history: false,
+            mic_on: false,
+            voice_approvals: false,
+            voice_source: Some(VoiceSource::Dictation),
+            check_updates: false,
+            ..Self::default()
+        }
+    }
+
     /// The one app the agent may see, while Private mode is on; empty when none is picked, which shares nothing.
     pub fn shared_app(&self) -> Option<&str> {
         self.private_mode.then(|| self.private_app.as_deref().unwrap_or(""))
@@ -304,18 +339,150 @@ impl Settings {
 /// The key of the old "Work in the background" switch, now the overlay's Background mode.
 const OLD_WORK_IN_BACKGROUND: &str = "workInBackground";
 
+type Fields = serde_json::Map<String, serde_json::Value>;
+
+/// The file's JSON without the byte order mark some editors put first.
+fn json_in(bytes: &[u8]) -> &[u8] {
+    bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes)
+}
+
+/// The settings in a file, and where it is wrong when it cannot be read in full. The values that can be read are kept,
+/// and Private mode then shares nothing, so no task starts before the person has looked.
+fn parse(bytes: &[u8]) -> (Settings, Option<String>) {
+    let json = json_in(bytes);
+    // Only the place: the parser's own words can quote the file.
+    let place = |error: serde_json::Error| Some(format!("line {}, column {}", error.line(), error.column()));
+    let fields = match serde_json::from_slice::<Fields>(json) {
+        Ok(fields) => fields,
+        Err(error) => return (Settings::careful(), place(error)),
+    };
+    match serde_json::from_slice(json) {
+        Ok(settings) => (settings, None),
+        Err(error) => {
+            let kept = readable_values(fields).unwrap_or_else(Settings::careful);
+            (Settings { private_mode: true, private_app: None, ..kept }, place(error))
+        }
+    }
+}
+
+/// The settings with the careful choice for each value that cannot be read.
+fn readable_values(mut fields: Fields) -> Option<Settings> {
+    let careful = serde_json::to_value(Settings::careful()).ok()?;
+    for (name, value) in &mut fields {
+        let alone = Fields::from_iter([(name.clone(), value.clone())]);
+        if serde_json::from_value::<Settings>(alone.into()).is_err() {
+            value.clone_from(careful.get(name)?);
+        }
+    }
+    serde_json::from_value(fields.into()).ok()
+}
+
+/// Puts these bytes in the file's place in one step: when they cannot all be written, the earlier file stays.
+fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    // Where the settings are a link, the file it leads to is replaced and the link stays.
+    let target = fs::canonicalize(path).unwrap_or_else(|_| path.into());
+    let beside = target.with_extension(format!("{}.tmp", std::process::id()));
+    let replaced = write_beside(&beside, &target, bytes).and_then(|()| fs::rename(&beside, &target));
+    if replaced.is_err() {
+        let _ = fs::remove_file(&beside);
+    }
+    replaced
+}
+
+fn write_beside(beside: &Path, target: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut file = fs::File::create(beside)?;
+    // A rename would also replace a file made read-only: opening it to write refuses that.
+    match fs::OpenOptions::new().write(true).open(target) {
+        Ok(earlier) => fs::set_permissions(beside, earlier.metadata()?.permissions())?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
 impl FileStore {
+    /// The settings, and what is wrong with the file when it cannot be read in full.
+    fn read(&self) -> (Settings, Option<String>) {
+        match fs::read(&self.path) {
+            Ok(bytes) => parse(&bytes),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (Settings::default(), None),
+            Err(error) => (Settings::careful(), Some(error.to_string())),
+        }
+    }
+
+    /// What is wrong with the file, in words for the person; none while it can be read.
+    pub fn problem(&self) -> Option<String> {
+        let (_, wrong) = self.read();
+        wrong.map(|wrong| {
+            format!(
+                "Private mode is on, and no task starts until you change that in Settings → Privacy and safety. \
+                 Check your model and other choices too. settings.json could not be read in full ({wrong}). \
+                 Saving a change replaces it and keeps a copy as {UNREADABLE_COPY}."
+            )
+        })
+    }
+
+    /// `problem`, once for each time the file goes wrong. It is held until the bar's page listens: a save made before
+    /// then replaces the file, and the person must still hear of it.
+    pub fn untold_problem(&self) -> Option<String> {
+        let problem = self.problem();
+        let mut notice = self.notice.lock().unwrap();
+        let known = std::mem::replace(&mut notice.wrong, problem.is_some());
+        if !known && problem.is_some() {
+            notice.waiting = problem;
+        }
+        if notice.page_listens { notice.waiting.take() } else { None }
+    }
+
+    /// The bar's page listens from now on: what is still untold goes to it.
+    pub fn page_listens(&self) -> Option<String> {
+        self.notice.lock().unwrap().page_listens = true;
+        self.untold_problem()
+    }
+
+    /// The file's values by name, also those this version does not know; none without a file.
+    fn fields(&self) -> io::Result<Option<Fields>> {
+        match fs::read(&self.path) {
+            Ok(bytes) => Ok(Some(serde_json::from_slice(json_in(&bytes))?)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The one way anything is written to the settings file.
+    fn write(&self, content: &impl Serialize) -> io::Result<()> {
+        if let Some(dir) = self.path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        replace(&self.path, &serde_json::to_vec_pretty(content)?)
+    }
+
+    /// Keeps a copy of a file that cannot be read in full; the save that follows would lose what is in it.
+    fn copy_unreadable(&self) -> io::Result<()> {
+        let bytes = match fs::read(&self.path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            read => read?,
+        };
+        if parse(&bytes).1.is_none() {
+            return Ok(());
+        }
+        // The copy is for the same readers. A file made read-only is refused here, before anything is copied.
+        let access = fs::OpenOptions::new().write(true).open(&self.path)?.metadata()?.permissions();
+        let copy = self.path.with_file_name(UNREADABLE_COPY);
+        replace(&copy, &bytes)?;
+        fs::set_permissions(copy, access)
+    }
+
     /// Takes the old "Work in the background" switch out of the file, which is otherwise kept as written. Where it was
     /// on and no mode is kept yet, Background is. A missing or unreadable file, or one without the key, is left as it is.
     pub fn move_work_in_background(&self) {
-        let Ok(text) = fs::read_to_string(&self.path) else { return };
-        let Ok(mut fields) = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&text) else { return };
+        let Ok(Some(mut fields)) = self.fields() else { return };
         let Some(old) = fields.remove(OLD_WORK_IN_BACKGROUND) else { return };
         if old == serde_json::Value::Bool(true) {
             fields.entry("mode").or_insert_with(|| "background".into());
         }
-        let moved = serde_json::to_string_pretty(&fields).map_err(io::Error::from).and_then(|text| fs::write(&self.path, text));
-        if let Err(error) = moved {
+        if let Err(error) = self.write(&fields) {
             eprintln!("openSkydive: could not take the old background switch out of the settings: {error}");
         }
     }
@@ -323,32 +490,20 @@ impl FileStore {
     /// Notes that the setup window was shown and keeps the rest of the file as written. A file that cannot be read is
     /// left as it is, for the person to repair.
     pub fn mark_setup_seen(&self) -> io::Result<()> {
-        let mut fields = match fs::read_to_string(&self.path) {
-            Ok(text) => serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&text)?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => serde_json::Map::new(),
-            Err(error) => return Err(error),
-        };
+        let mut fields = self.fields()?.unwrap_or_default();
         fields.insert("setupSeen".into(), true.into());
-        if let Some(dir) = self.path.parent() {
-            fs::create_dir_all(dir)?;
-        }
-        fs::write(&self.path, serde_json::to_string_pretty(&fields)?)
+        self.write(&fields)
     }
 }
 
 impl SettingsStore for FileStore {
     fn load(&self) -> Settings {
-        fs::read_to_string(&self.path)
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
+        self.read().0
     }
 
     fn save(&self, settings: &Settings) -> io::Result<()> {
-        if let Some(dir) = self.path.parent() {
-            fs::create_dir_all(dir)?;
-        }
-        fs::write(&self.path, serde_json::to_string_pretty(settings)?)
+        self.copy_unreadable()?;
+        self.write(settings)
     }
 }
 
@@ -549,12 +704,281 @@ mod tests {
         assert!(!custom(Some("https://one/v1")).restarts_bridge(&custom(Some("https://one/v1"))));
     }
 
+    /// Every choice a damaged file must not undo, the way a careful person left them.
+    fn guarded() -> Settings {
+        Settings {
+            model: ModelRef::parse("ollama/qwen3-vl").unwrap(),
+            private_mode: true,
+            private_app: Some("Mail".into()),
+            confirm_all: true,
+            keep_history: false,
+            mic_on: false,
+            ..Settings::default()
+        }
+    }
+
+    fn assert_on_the_private_side(loaded: &Settings, what: &str) {
+        assert_eq!(loaded.shared_app(), Some(""), "{what}: no task starts until the person chooses");
+        assert!(loaded.confirm_all && loaded.confirm_risky && loaded.pause_on_input, "{what}: {loaded:?}");
+        assert!(!loaded.keep_history && !loaded.mic_on && !loaded.mcp_enabled, "{what}: {loaded:?}");
+    }
+
+    fn written(store: &FileStore) -> String {
+        store.save(&guarded()).unwrap();
+        fs::read_to_string(&store.path).unwrap()
+    }
+
     #[test]
-    fn a_corrupt_file_loads_defaults() {
+    fn a_file_that_cannot_be_read_loads_on_the_private_side() {
         let (_dir, store) = store();
+        let good = written(&store);
+        for (what, bytes) in [
+            ("cut off half way", good.as_bytes()[..good.len() / 2].to_vec()),
+            ("empty", Vec::new()),
+            ("without its last brace", good.trim_end_matches('}').as_bytes().to_vec()),
+            ("not text", vec![0xff, 0xfe, b'{', 0]),
+            ("not an object", b"[]".to_vec()),
+        ] {
+            fs::write(&store.path, bytes).unwrap();
+            assert_on_the_private_side(&store.load(), what);
+        }
+        fs::remove_file(&store.path).unwrap();
+        fs::create_dir(&store.path).unwrap();
+        assert_on_the_private_side(&store.load(), "not a file");
+    }
+
+    #[test]
+    fn a_value_that_cannot_be_read_keeps_the_others_and_shares_nothing() {
+        let (_dir, store) = store();
+        let good = written(&store);
+        for (from, to) in [
+            (r#""micOn": false"#, r#""micOn": 1"#),
+            (r#""keepHistory": false"#, r#""keepHistory": "30 days""#),
+            (r#""confirmAll": true"#, r#""confirmAll": "typing""#),
+            (r#""privateMode": true"#, r#""privateMode": ["Mail"]"#),
+            (r#""shortcuts": {}"#, r#""shortcuts": {"pause": 1}"#),
+        ] {
+            assert!(good.contains(from));
+            fs::write(&store.path, good.replace(from, to)).unwrap();
+            let loaded = store.load();
+            assert_on_the_private_side(&loaded, to);
+            assert_eq!(loaded.model, guarded().model, "{to}");
+        }
+    }
+
+    #[test]
+    fn a_look_only_a_newer_version_knows_resets_nothing_else() {
+        let (_dir, store) = store();
+        let good = written(&store);
+        for (from, to) in [
+            (r#""appearance": "pill""#, r#""appearance": "island""#),
+            (r#""defaultView": "pill""#, r#""defaultView": "sidebar""#),
+        ] {
+            assert!(good.contains(from));
+            fs::write(&store.path, good.replace(from, to)).unwrap();
+            assert_eq!(store.load(), guarded(), "{to}");
+        }
+    }
+
+    #[test]
+    fn a_file_saved_with_a_byte_order_mark_reads_as_written() {
+        let (_dir, store) = store();
+        let good = written(&store);
+        fs::write(&store.path, format!("\u{feff}{good}")).unwrap();
+        assert_eq!(store.load(), guarded());
+    }
+
+    #[test]
+    fn a_save_over_a_file_that_cannot_be_read_keeps_a_copy_of_it() {
+        let (dir, store) = store();
+        let copy = dir.path().join("nested").join("settings-unreadable.json");
+        let good = written(&store);
+        store.save(&guarded()).unwrap();
+        assert!(!copy.exists(), "a file that can be read needs no copy");
+        for damaged in [good[..good.len() - 3].to_string(), good.replace(r#""micOn": false"#, r#""micOn": 1"#)] {
+            fs::write(&store.path, &damaged).unwrap();
+            store.save(&Settings { mode: OverlayMode::Dry, ..store.load() }).unwrap();
+            assert_eq!(fs::read_to_string(&copy).unwrap(), damaged);
+            assert_eq!((store.load().mode, store.load().private_mode), (OverlayMode::Dry, true));
+        }
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_or_copied_is_not_saved_over() {
+        let (dir, store) = store();
+        let good = written(&store);
+        let damaged = &good[..good.len() / 2];
+        fs::write(&store.path, damaged).unwrap();
+        fs::create_dir(dir.path().join("nested").join("settings-unreadable.json")).unwrap();
+        assert!(store.save(&Settings::default()).is_err());
+        assert_eq!(fs::read_to_string(&store.path).unwrap(), damaged);
+        fs::remove_file(&store.path).unwrap();
+        fs::create_dir(&store.path).unwrap();
+        assert!(store.save(&Settings::default()).is_err(), "a file the system does not let it read");
+    }
+
+    #[test]
+    fn the_person_is_told_once_each_time_the_file_goes_wrong() {
+        let (_dir, store) = store();
+        assert_eq!((store.problem(), store.page_listens()), (None, None), "no file yet");
+        let good = written(&store);
+        assert_eq!((store.problem(), store.untold_problem()), (None, None));
+        for _ in 0..2 {
+            fs::write(&store.path, good.replace(r#""micOn": false"#, r#""micOn": "sk-secret""#)).unwrap();
+            let told = store.untold_problem().unwrap();
+            assert!(told.contains("Private mode is on") && told.contains("settings-unreadable.json"), "{told}");
+            assert!(told.contains("line ") && !told.contains("sk-secret"), "{told}");
+            assert_eq!((store.untold_problem(), store.problem()), (None, Some(told)));
+            store.save(&guarded()).unwrap();
+            assert_eq!(store.untold_problem(), None);
+        }
+        fs::remove_file(&store.path).unwrap();
+        fs::create_dir(&store.path).unwrap();
+        assert!(store.untold_problem().is_some(), "a file the system does not let it read");
+    }
+
+    #[test]
+    fn a_problem_found_before_the_page_listens_is_told_once_it_does_also_after_a_save() {
+        let (_dir, store) = store();
+        written(&store);
+        fs::write(&store.path, "{").unwrap();
+        assert_eq!(store.untold_problem(), None);
+        store.save(&store.load()).unwrap();
+        assert_eq!(store.untold_problem(), None);
+        assert!(store.page_listens().is_some());
+        assert_eq!(store.page_listens(), None);
+    }
+
+    #[test]
+    fn choices_that_cannot_be_read_hear_send_and_approve_nothing() {
+        let (_dir, store) = store();
+        written(&store);
+        fs::write(&store.path, "{").unwrap();
+        let loaded = store.load();
+        assert!(!loaded.voice_approvals && !loaded.check_updates);
+        assert_eq!(loaded.voice_source, Some(VoiceSource::Dictation));
+    }
+
+    /// Runs again as a child that may write no byte to any file, which stands in for a full disk.
+    #[cfg(unix)]
+    #[test]
+    fn a_save_that_runs_out_of_room_leaves_the_settings_as_they_were() {
+        use std::os::unix::process::CommandExt;
+        const FILE: &str = "OPENSKYDIVE_TEST_FULL_DISK";
+        if let Some(path) = std::env::var_os(FILE) {
+            let store = FileStore::new(path.into());
+            assert!(store.save(&Settings::default()).is_err());
+            assert!(store.mark_setup_seen().is_err());
+            store.move_work_in_background();
+            return;
+        }
+        let (dir, store) = store();
+        written(&store);
+        let before = r#"{"privateMode":true,"privateApp":"Mail","workInBackground":true}"#;
+        fs::write(&store.path, before).unwrap();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child.args(["--exact", "settings::tests::a_save_that_runs_out_of_room_leaves_the_settings_as_they_were"]);
+        child.env(FILE, &store.path);
+        // SAFETY: both calls are async-signal-safe and change only the child.
+        unsafe {
+            child.pre_exec(|| {
+                libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+                let none = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+                match libc::setrlimit(libc::RLIMIT_FSIZE, &none) {
+                    0 => Ok(()),
+                    _ => Err(io::Error::last_os_error()),
+                }
+            });
+        }
+        let ran = child.output().unwrap();
+        assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stdout));
+        assert_eq!(fs::read_to_string(&store.path).unwrap(), before);
+        assert_eq!(fs::read_dir(dir.path().join("nested")).unwrap().count(), 1, "no half-written file stays");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_save_follows_a_link_and_keeps_who_may_read_the_file() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let (dir, store) = store();
+        written(&store);
+        let real = dir.path().join("dotfiles.json");
+        fs::rename(&store.path, &real).unwrap();
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o600)).unwrap();
+        symlink(&real, &store.path).unwrap();
         store.save(&Settings::default()).unwrap();
-        fs::write(&store.path, "{ not json").unwrap();
+        assert!(fs::symlink_metadata(&store.path).unwrap().is_symlink());
+        assert_eq!(fs::read(&real).unwrap(), fs::read(&store.path).unwrap());
+        assert_eq!(fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(store.load(), Settings::default());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_copy_of_a_file_only_the_person_may_read_is_as_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_dir, store) = store();
+        written(&store);
+        fs::write(&store.path, "{").unwrap();
+        fs::set_permissions(&store.path, fs::Permissions::from_mode(0o600)).unwrap();
+        store.save(&Settings::default()).unwrap();
+        let copy = fs::metadata(store.path.with_file_name(UNREADABLE_COPY)).unwrap();
+        assert_eq!(copy.permissions().mode() & 0o777, 0o600);
+    }
+
+    #[test]
+    fn a_file_made_read_only_is_neither_replaced_nor_copied() {
+        let (_dir, store) = store();
+        for text in [written(&store), "{".into()] {
+            fs::write(&store.path, &text).unwrap();
+            let open = fs::metadata(&store.path).unwrap().permissions();
+            let mut locked = open.clone();
+            locked.set_readonly(true);
+            fs::set_permissions(&store.path, locked).unwrap();
+            assert!(store.save(&Settings::default()).is_err());
+            assert_eq!(fs::read_to_string(&store.path).unwrap(), text);
+            assert!(!store.path.with_file_name(UNREADABLE_COPY).exists());
+            fs::set_permissions(&store.path, open).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_full_file_from_an_older_version_loads_as_it_did_and_survives_a_round_trip() {
+        let (_dir, store) = store();
+        written(&store);
+        let older = r#"{
+            "model": {"provider": "ollama", "model": "qwen3-vl"}, "customAddress": "http://127.0.0.1:9/v1",
+            "taskModel": "configured", "appearance": "popover", "showMascot": false, "defaultView": "panel",
+            "micOn": false, "confirmRisky": false, "confirmAll": true, "pauseOnInput": false,
+            "voiceSource": "qwen", "language": "zh-CN", "backgroundInput": true, "privateMode": false,
+            "privateApp": "Mail", "keepHistory": false, "mcpEnabled": true, "shortcuts": {"pause": "Ctrl+Alt+K"},
+            "showShortcutHints": false, "checkUpdates": false, "aSwitchSinceRemoved": true
+        }"#;
+        fs::write(&store.path, older).unwrap();
+        let expected = Settings {
+            model: ModelRef::parse("ollama/qwen3-vl").unwrap(),
+            custom_address: Some("http://127.0.0.1:9/v1".into()),
+            appearance: Appearance::Popover,
+            show_mascot: false,
+            default_view: View::Panel,
+            mic_on: false,
+            confirm_risky: false,
+            confirm_all: true,
+            pause_on_input: false,
+            voice_source: Some(VoiceSource::Qwen),
+            language: Language::SimplifiedChinese,
+            background_input: true,
+            private_app: Some("Mail".into()),
+            keep_history: false,
+            mcp_enabled: true,
+            shortcuts: BTreeMap::from([("pause".into(), "Ctrl+Alt+K".into())]),
+            show_shortcut_hints: false,
+            check_updates: false,
+            ..Settings::default()
+        };
+        assert_eq!(store.load(), expected);
+        store.save(&store.load()).unwrap();
+        assert_eq!(store.load(), expected);
     }
 
     #[test]

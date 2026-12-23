@@ -719,7 +719,10 @@ function phaseLine(state: OverlayState): PillLine {
 }
 
 /** Private mode fails a request before any task starts: there is nothing to follow up. */
-const failedButtons = (state: OverlayState): ButtonSpec[] => [RETRY, state.task === null ? EXPAND : FOLLOW_UP, DISMISS];
+const failedButtons = (state: OverlayState): ButtonSpec[] => [...retryOf(state), state.task === null ? EXPAND : FOLLOW_UP, DISMISS];
+
+/** Nothing was asked when the settings could not be read, so there is nothing to run again. */
+const retryOf = (state: OverlayState): ButtonSpec[] => (state.request === "" ? [] : [RETRY]);
 
 /** Another agent's stopped task keeps no turns, so only the person's own can be followed up. */
 const stoppedButtons = (state: OverlayState): ButtonSpec[] => (state.turns.length > 0 ? [FOLLOW_UP, DISMISS] : [DISMISS]);
@@ -734,7 +737,7 @@ function markOutcome(node: Element, state: OverlayState): void {
 }
 
 function resultButtons(state: OverlayState): ButtonSpec[] {
-  if (state.phase === "failed") return [RETRY, DISMISS];
+  if (state.phase === "failed") return [...retryOf(state), DISMISS];
   if (canRunForReal(state)) return [RUN_FOR_REAL, DISMISS];
   return ENDED.includes(state.phase) ? [DISMISS] : [];
 }
@@ -1282,12 +1285,12 @@ class Panel {
   }
 
   private updateNow(state: OverlayState, labels: KeyLabels): void {
-    const shown = state.phase !== "prompt" && state.request !== "";
+    const shown = state.request !== "" || state.phase === "failed";
     setShown(this.now, shown);
     if (!shown) return;
     const running = isRunning(state.phase);
     setText(this.request, inSentenceCase(state.request));
-    setText(this.elapsed, elapsed(state.elapsedMs));
+    setText(this.elapsed, state.request === "" ? "" : elapsed(state.elapsedMs));
     const sharing = sharingLabel(state);
     setText(this.sharing, sharing);
     setShown(this.sharing, sharing !== "");

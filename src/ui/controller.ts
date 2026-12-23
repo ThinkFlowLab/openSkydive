@@ -106,6 +106,11 @@ export class Controller {
     if (intent !== null) this.handle(intent);
   }
 
+  /** The core could not read the settings file; `detail` says what stands in for it. */
+  settingsUnread(detail: string): void {
+    this.apply({ type: "ui/settingsUnread", detail });
+  }
+
   handle(intent: Intent): void {
     switch (intent.type) {
       case "open":

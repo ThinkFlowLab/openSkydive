@@ -8,6 +8,11 @@ pill and the panel show the app, for example "Sharing: Mail". With Private mode 
 does not start. The bar says to pick an app, and Settings opens at Privacy and safety. A task from another agent
 through MCP is turned down with the same reason.
 
+When `settings.json` cannot be read, for example after an edit by hand left out a brace, openSkydive starts with Private
+mode on and no app picked, asks before every step and writes no History. The bar says so. The values that can still be
+read are kept. Choose again in Settings → Privacy and safety; that save replaces the file and keeps a copy of it as
+`settings-unreadable.json` in the same folder.
+
 Before each step runs, openSkydive checks the step's Python code. The check passes a step only if every use of
 the desktop is `computer.app("Mail")`, with the name of the app you picked. It refuses:
 
