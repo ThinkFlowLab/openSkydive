@@ -284,7 +284,7 @@ answers without a gap can still confuse playback.
 7. **If a change did not get through**, the task stays paused, and the bar says **没听清，任务已暂停，请再说一遍**
    (in English: *Didn't catch that: paused. Repeat the instruction or press Resume.*). Saying "继续" or "continue"
    alone cannot restart it, and neither can a sentence begun while an earlier one was still undecided.
-   - Repeat the change. Once the agent accepts it, say "继续" or "continue".
+   - Repeat the change. Once the agent accepts it, say "继续" or "continue". The same goes for a request that was lost.
    - To go on with the current plan, press **Resume** (⌘P / Ctrl+P).
    - Say "不做了" (the task is paused, so this ends it), or press **Esc Esc**, to stop the task.
    A short "嗯" or a cough never pauses it. With Gemini, a sentence that gets no answer counts as a cough

@@ -1,0 +1,130 @@
+"""After a spoken pause, "continue" goes on once what the user said was taken or was only talk, and stays refused while a
+correction is lost."""
+
+import asyncio
+
+import pytest
+
+from openskydive_bridge import voice_decide as vd
+
+from .test_live_voice import SLOW, App, LiveEvent, Steerable
+from .test_local_words import FakeSpotter, spoken
+from .test_voice_resume import CommittedBackend, ear, holder
+
+GO_ON = {"zh": ("继续", "继续"), "en": ("CONTINUE", "Continue.")}
+REQUEST = "打开备忘录写个清单"
+
+
+async def app_with(paused):
+    app = App(Steerable([("Reading", "app.read()")] * 30, step_delay=SLOW), spotter=FakeSpotter(""), backend=CommittedBackend)
+    await app.voice_on()
+    await app.start()
+    if paused:
+        await says(app, "停一下", "停一下", ear("pause", "停一下"))
+        assert holder(app) == "voice"
+    return app
+
+
+async def says(app, local, cloud, *calls):
+    """One sentence: what this computer hears, what the cloud writes, and the ear's calls."""
+    app.live._spotter = FakeSpotter(local)
+    await spoken(app)
+    if app.live._pending:
+        await app.backend.says(LiveEvent("heard", text=cloud), *calls, LiveEvent("turn_done"))
+    await asyncio.sleep(0.02)
+
+
+async def goes_on(app, language="zh"):
+    local, cloud = GO_ON[language]
+    await says(app, local, cloud, ear("resume", cloud))
+    return holder(app) is None
+
+
+@pytest.mark.parametrize("local, cloud, kind, language", [
+    ("改成八乘七", "改成8乘7。", "change", "zh"), ("MAKE IT EIGHT TIMES SEVEN", "Make it 8 times 7.", "change", "en"),
+    ("改成五百", "改成500", "change", "zh"), ("MAKE IT TWENTY FIVE", "Make it 25.", "change", "en"),
+    ("导出 P D F", "导出PDF", "change", "zh"), ("八乘七等于多少", "8乘7等于多少？", "question", "zh"),
+])
+async def test_a_sentence_with_a_number_that_was_taken_or_answered_blocks_nothing(local, cloud, kind, language):
+    app = await app_with(paused=True)
+    try:
+        await says(app, local, cloud, ear(kind, cloud))
+        assert await goes_on(app, language)
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.parametrize("paused", [False, True])
+async def test_small_talk_holds_the_task_and_blocks_nothing(paused):
+    app = await app_with(paused)
+    try:
+        await says(app, "今天天气真不错啊", "今天天气真不错啊", ear("chat", "今天天气真不错啊"))
+        assert holder(app) == "voice"
+        assert await goes_on(app)
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.parametrize("paused", [False, True])
+async def test_a_lost_request_said_again_and_taken_is_settled(paused):
+    app = await app_with(paused)
+    try:
+        await says(app, REQUEST, REQUEST)  # the ear makes no call
+        assert not await goes_on(app)
+        await says(app, REQUEST, REQUEST + "。", ear("request", REQUEST))
+        assert await goes_on(app)
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.parametrize("again, calls", [
+    ("打开计算器算一下", (ear("request", "打开计算器算一下"),)),  # another request
+    ("今天天气真不错啊", (ear("chat", "今天天气真不错啊"),)),
+    (REQUEST, ()),  # lost again
+    (REQUEST, (ear("unclear", REQUEST),)),
+])
+async def test_what_does_not_settle_a_lost_sentence_keeps_the_task_paused(again, calls):
+    app = await app_with(paused=True)
+    try:
+        await says(app, REQUEST, REQUEST)
+        await says(app, again, again, *calls)
+        assert not await goes_on(app) and not app.of("resumed")
+    finally:
+        await app.session.close()
+
+
+async def test_each_lost_request_is_settled_for_itself_and_a_change_that_is_taken_settles_all():
+    other = "把标题改成蓝色的字"
+    app = await app_with(paused=True)
+    try:
+        await says(app, REQUEST, REQUEST)
+        await says(app, other, other)
+        await says(app, other, other, ear("request", other))
+        assert not await goes_on(app)
+        await says(app, "改成发给李四吧", "改成发给李四吧", ear("change", "改成发给李四吧"))
+        assert await goes_on(app)
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.parametrize("local, cloud, kind", [
+    ("再加一行改成五百", "再加一行", "change"), ("改成五百", "改成", "change"), ("今天真热改成五百", "今天真热", "chat"),
+])
+async def test_words_that_the_cloud_lost_keep_the_task_paused(local, cloud, kind):
+    app = await app_with(paused=True)
+    try:
+        await says(app, local, cloud, ear(kind, cloud))
+        assert not await goes_on(app)
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.parametrize("here, cloud, more", [
+    ("改成八乘七", "改成8乘7", False), ("MAKE IT TWO THOUSAND", "Make it 2,000.", False), ("导出 P D F", "导出PDF", False),
+    ("改成两千三百", "改成2300", False), ("改成三百五十", "改成350", False),
+    ("禁止继续改成五百", "禁止继续", True), ("CHANGE IT TO TWENTY FIVE", "Change it to", True), ("改成五百", "改成", True),
+    ("改成五百", "改成800", True), ("不要继续", "继续", True), ("", "继续", False), ("继续", "", True), ("嗯", "", False),
+    ("把八改成九再发出去", "把8改成9", True),
+])
+def test_only_words_or_numbers_that_the_cloud_lacks_count_as_more_heard_here(here, cloud, more):
+    assert vd.more_said(here, cloud) is more
