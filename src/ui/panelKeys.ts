@@ -1,7 +1,7 @@
 import type { Intent } from "../core/intent";
 import type { OverlayState } from "../core/overlayState";
 import { routeKey } from "../core/shortcutRouter";
-import { bindingFor, defaultBindings, forInputMethod, keyLabels, keysOf, NO_KEY_LABELS, type Bindings, type ComposingKey, type KeyLabels, type KeyPress, type Platform } from "../core/shortcuts";
+import { defaultBindings, forInputMethod, keyLabels, keysOf, NO_KEY_LABELS, type Bindings, type ComposingKey, type KeyLabels, type KeyPress, type Platform } from "../core/shortcuts";
 import type { Settings } from "../settings/api";
 import type { Invoker } from "./shellSync";
 
@@ -56,8 +56,7 @@ export class PanelKeys {
   /** Answers a key pressed while the panel has the keyboard. A key that means nothing now reaches the page. */
   press(event: KeyPress & ComposingKey & Pick<KeyboardEvent, "preventDefault">, target: KeyTarget): void {
     const pressed = forInputMethod(event) ? null : keysOf(event);
-    const keys = pressed === null ? null : bindingFor(pressed, this.bindings, this.source.platform);
-    const intent = keys === null ? null : routeKey(keys, this.bindings, target.current);
+    const intent = pressed === null ? null : routeKey(pressed, this.bindings, this.source.platform, target.current);
     if (intent === null) return;
     event.preventDefault();
     target.handle(intent);

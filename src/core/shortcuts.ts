@@ -103,7 +103,7 @@ export const forInputMethod = ({ key, keyCode, isComposing, ctrlKey, metaKey }: 
 const CODE_NAMES: Record<string, string> = { Comma: ",", Period: ".", Slash: "/", Semicolon: ";", Quote: "'", Minus: "-", Equal: "=" };
 const MODIFIER_CODE = /^(Control|Alt|Shift|Meta|OS)(Left|Right)?$/;
 
-interface PressedKeys {
+export interface PressedKeys {
   /** Named by the key's place on a US keyboard. */
   place: string;
   /** Named by the letter, digit or mark on the key. */
@@ -125,15 +125,23 @@ function letterOf({ key, code, altKey }: KeyPress): string {
   return byPlace ? keyName(code) : typed;
 }
 
-/** The binding this press means, or null. One a person recorded by place comes before a default with that letter. */
-export function bindingFor({ place, letter }: PressedKeys, bindings: Bindings, platform: Platform): string | null {
+/** These answer a question or start a task, so they never win where two shortcuts a person set meet on one key. */
+const COMMITS: readonly Action[] = ["allow", "skip", "rerun"];
+
+/** The panel action of these keys. One a person set comes before a default; without `BY_LETTER` it goes by its place. */
+export function actionFor({ place, letter }: PressedKeys, bindings: Bindings, platform: Platform): Action | undefined {
   const defaults = defaultBindings(platform);
-  const inPanel = ACTIONS.filter((action) => !isGlobal(action));
-  const byPlace = (action: Action): boolean => bindings[action] !== defaults[action] && !bindings[action].includes(BY_LETTER);
-  const inOrder = [...inPanel.filter(byPlace), ...inPanel.filter((action) => !byPlace(action))];
-  const found = inOrder.find((action) => sameKeys(bindings[action], byPlace(action) ? place : letter));
-  return found === undefined ? null : bindings[found];
+  const isSet = (action: Action): boolean => bindings[action] !== defaults[action];
+  const named = (action: Action): string => (isSet(action) && !bindings[action].includes(BY_LETTER) ? place : letter);
+  const here = ACTIONS.filter((action) => !isGlobal(action) && sameKeys(bindings[action], named(action)));
+  const set = here.filter(isSet);
+  const candidates = set.length > 0 ? set : here;
+  return candidates.length > 1 ? candidates.find((action) => !COMMITS.includes(action)) : candidates[0];
 }
+
+/** What these keys do now, the open key included. */
+export const usedBy = (pressed: PressedKeys, bindings: Bindings, platform: Platform): Action | undefined =>
+  sameKeys(bindings.toggle, recordedKeys("toggle", pressed, platform)) ? "toggle" : actionFor(pressed, bindings, platform);
 
 /** What to store for keys recorded for an action. The system registers the open key by place on a Mac, by letter elsewhere. */
 export function recordedKeys(action: Action, { place, letter }: PressedKeys, platform: Platform): string {

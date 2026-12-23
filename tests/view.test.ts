@@ -1066,7 +1066,7 @@ describe("a question's picture", () => {
       // The question is in view, the top of the picture too, but not its bottom, nor the window's text.
       expect(view.current().confirm?.seen).toEqual(["question"]);
       expect(buttons()).toEqual(["Skip"]);
-      expect(routeKey("Cmd+Enter", defaultBindings("mac"), view.current())).toBeNull();
+      expect(routeKey({ place: "Cmd+Enter", letter: "Cmd+Enter" }, defaultBindings("mac"), "mac", view.current())).toBeNull();
       // Scrolled so the window's text sits under the buttons: the picture's bottom is now in view, the text is not.
       layout(205);
       sight.scroll();
@@ -1079,7 +1079,7 @@ describe("a question's picture", () => {
       sight.dwell();
       expect(view.current().confirm?.seen).toEqual(["question", "picture", "screenText"]);
       expect(buttons()).toEqual(["Allow", "Skip"]);
-      expect(routeKey("Cmd+Enter", defaultBindings("mac"), view.current())).toEqual({ type: "answer", allow: true });
+      expect(routeKey({ place: "Cmd+Enter", letter: "Cmd+Enter" }, defaultBindings("mac"), "mac", view.current())).toEqual({ type: "answer", allow: true });
     });
 
     it("never offers Allow while nothing has any height, as when the panel is not laid out", () => {
@@ -1123,7 +1123,7 @@ describe("a question's picture", () => {
     button("Collapse").click();
     expect(view.current().view).toBe("pill");
     expect(view.current().confirm).toMatchObject({ picture: "pending", seen: [] });
-    expect(routeKey("Cmd+Enter", defaultBindings("mac"), view.current())).toBeNull();
+    expect(routeKey({ place: "Cmd+Enter", letter: "Cmd+Enter" }, defaultBindings("mac"), "mac", view.current())).toBeNull();
     expect(routeShortcut("allow", view.current())).toBeNull();
     // A late load of the picture let go of says nothing.
     load(first, 480, 300);

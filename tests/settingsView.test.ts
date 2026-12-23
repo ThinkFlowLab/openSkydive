@@ -1014,6 +1014,25 @@ describe("shortcuts", () => {
     expect(root.querySelector("[role=alert]")?.textContent).toBe("⌘P is used by Pause or resume and Microphone");
   });
 
+  it.each([["allow", "Allow a confirmation"], ["skip", "Skip a confirmation"], ["rerun", "Run again"]])(
+    "refuses a key on which %s was set by its place in an earlier version",
+    async (action, label) => {
+      api.os = "windows";
+      api.settings.shortcuts = { [action]: "Ctrl+Q" };
+      await open("shortcuts");
+      expect(await typed("pause", "KeyQ", "a", { ctrlKey: true })).toBeUndefined();
+      expect(root.querySelector("[role=alert]")?.textContent).toBe(`Ctrl+A is used by ${label}`);
+      expect(await typed(action, "KeyQ", "a", { ctrlKey: true })).toBe("Ctrl+letter:A");
+    },
+  );
+
+  it("refuses the key that opens the panel, which a Mac registers by its place", async () => {
+    api.settings.shortcuts = { toggle: "Shift+Cmd+Q" };
+    await open("shortcuts");
+    expect(await typed("pause", "KeyQ", "A", { metaKey: true, shiftKey: true })).toBeUndefined();
+    expect(root.querySelector("[role=alert]")?.textContent).toBe("⇧⌘A is used by Open or close");
+  });
+
   it.each([
     ["Russian K", "KeyK", "л", { metaKey: true }, "Cmd+K"],
     ["Option and K", "KeyK", "˚", { metaKey: true, altKey: true }, "Alt+Cmd+K"],

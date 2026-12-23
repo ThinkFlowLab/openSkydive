@@ -68,6 +68,23 @@ describe("a shortcut stored by an earlier version, by the key's place", () => {
     expect(await does("windows", key("windows", "KeyZ", "y"), working, { pause: "Ctrl+Z" })).toEqual({ type: "pause" });
   });
 
+  const ASKING = reduce(working, { type: "confirm", task: "t1", id: "c1", question: "Send it?", allow: "Send" });
+
+  it.each([
+    ["allow", ASKING],
+    ["skip", ASKING],
+    ["rerun", done],
+  ] as const)("that is %s gives way to another shortcut recorded for that key, by letter or by place", async (action, current) => {
+    const old = { [action]: "Ctrl+Q" };
+    const a = (): KeyboardEvent => key("windows", "KeyQ", "a");
+    expect(await does("windows", a(), current, old)).not.toBeNull();
+    expect(await does("windows", a(), current, { ...old, history: "Ctrl+letter:A" })).toEqual(HISTORY);
+    expect(await does("windows", a(), current, { [action]: "Ctrl+letter:A", history: "Ctrl+Q" })).toEqual(HISTORY);
+    expect(await does("windows", key("windows", "KeyA", "q"), current, { ...old, history: "Ctrl+letter:Q" })).toEqual(HISTORY);
+    const other = action === "allow" ? "skip" : "allow";
+    expect(await does("windows", a(), current, { ...old, [other]: "Ctrl+letter:A" })).toBeNull();
+  });
+
   it("works with Alt, which changes the character on a Mac", async () => {
     expect(await does("mac", key("mac", "KeyK", "˚", { altKey: true }), working, { pause: "Alt+Cmd+K" })).toEqual({ type: "pause" });
   });
