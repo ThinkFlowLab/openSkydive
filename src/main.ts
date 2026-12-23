@@ -1,5 +1,5 @@
 // Starts the view this window was opened for. Wiring only: each part is tested on its own.
-import { chosenIn, initialState, preferencesIn, type Chosen, type OverlayState } from "./core/overlayState";
+import { chosenIn, initialState, isRunning, preferencesIn, type Chosen, type OverlayState } from "./core/overlayState";
 import { routeRemote, type RemoteRequest } from "./core/remoteRouter";
 import { routeShortcut } from "./core/shortcutRouter";
 import type { OverlayMode, VoiceProvider } from "./core/protocol";
@@ -23,6 +23,7 @@ import { loadMicOff, saveMicOff } from "./ui/micOff";
 import { createShellSync } from "./ui/shellSync";
 import { keepPage } from "./ui/keepPage";
 import { PanelKeys, previewShortcuts, shellShortcuts, type ShortcutSource } from "./ui/panelKeys";
+import { voiceActive } from "./ui/voiceDrawer";
 import { createView, PAGE_SEEING } from "./ui/view";
 import { speechLocale, speechSourceFor, VoiceLink, WebSpeechSource, type VoiceSink } from "./ui/voice";
 import type { VoiceSetupApi } from "./ui/voiceChecklist";
@@ -73,6 +74,16 @@ const dictationInto = (bar: () => Controller, redraw: () => void): VoiceSink => 
   resumed: redraw,
 });
 
+/** Tells the Settings window when a voice is on or a task runs: its Voice page is locked meanwhile. */
+function busyTeller(tauri: boolean): (state: OverlayState) => void {
+  let busy: boolean | null = null; // a page loaded again tells anew: the one before may have said yes
+  return (state) => {
+    const now = voiceActive(state) || isRunning(state.phase);
+    if (tauri && now !== busy) void tauriShell.invoke("set_voice_busy", { on: now });
+    busy = now;
+  };
+}
+
 async function startBar(): Promise<void> {
   const tauri = inTauri();
   const settings = tauri ? await tauriShell.invoke("get_settings") as Settings : null;
@@ -93,6 +104,7 @@ async function startBar(): Promise<void> {
   await endOldDictation(tauri);
   const speech = await speechSourceFor(platform, tauri ? tauriShell : null, locale);
   let voice: VoiceLink | null = null;
+  const tellBusy = busyTeller(tauri);
   const show = createView(
     root,
     (intent) => controller?.handle(intent),
@@ -127,6 +139,7 @@ async function startBar(): Promise<void> {
     voice.update(state);
     show(state);
     sync(state);
+    tellBusy(state);
     saveMicOff(sessionStorage, state);
   };
   controller = new Controller({
@@ -148,6 +161,7 @@ async function startBar(): Promise<void> {
   });
   const active = controller;
   if (tauri) {
+    void listenJson<null>("voice-wanted", () => active.wantVoice());
     listenJson<Settings>("settings-changed", (next) => {
       appearance = next.appearance;
       if (next.language !== language) {
