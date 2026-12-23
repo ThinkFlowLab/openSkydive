@@ -149,8 +149,8 @@ class ModelPicker {
     for (const box of [this.address, this.model]) box.defaultValue = box.value;
   }
 
-  /** Checks the picked provider's key, and leaves what is typed. A late answer for a provider picked earlier is not shown. */
-  check(): void {
+  /** Checks the picked provider's key. A late answer for a provider picked earlier is not shown. */
+  private check(): void {
     const asked = this.provider;
     this.note.textContent = "";
     this.key.disabled = false;
@@ -248,7 +248,6 @@ export async function whileLocked<T>(action: HTMLButtonElement, save: () => Prom
   }
 }
 
-export function createModelPicker(api: ModelPickerApi, options: ModelPickerOptions): { form: HTMLFormElement; checkKey: () => void } {
-  const picker = new ModelPicker(api, options);
-  return { form: picker.form, checkKey: () => picker.check() };
+export function createModelPicker(api: ModelPickerApi, options: ModelPickerOptions): HTMLFormElement {
+  return new ModelPicker(api, options).form;
 }

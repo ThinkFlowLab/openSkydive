@@ -88,11 +88,11 @@ function modeRow(value: TaskModel, label: string, extras: HTMLElement[]): Row {
 }
 
 /** The Gemini key, asked for where it is missing: the model form below would also change the configured model. */
-function geminiKeyField(store: (key: string) => Promise<void>): HTMLElement {
+function geminiKeyField(store: (key: string) => Promise<void>): HTMLFormElement {
   const key = el("input", { type: "password", spellcheck: "false", autocomplete: "off", placeholder: "Paste your Gemini key", "aria-label": "Gemini API key" });
   const button = el("button", { type: "submit", class: "btn" }, ["Save key"]);
   const error = el("p", { class: "alert", role: "alert" });
-  const form = el("form", { class: "mode-key", "data-part": "task-model-key" }, [key, button, error]);
+  const form = el("form", { class: "mode-key", "data-part": "task-model-key", "data-draft": "gemini-key" }, [key, button, error]);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const pasted = key.value.trim();
@@ -109,6 +109,12 @@ function geminiKeyField(store: (key: string) => Promise<void>): HTMLElement {
     }
   });
   return form;
+}
+
+/** A key left in the field would stay where the person cannot see or clear it. */
+function showKeyField(field: HTMLFormElement, shown: boolean): void {
+  if (!shown) field.reset();
+  setShown(field, shown);
 }
 
 /**
@@ -156,7 +162,7 @@ export async function createTaskModes({ api, settings, pick }: TaskModesDeps): P
     syncBrain("gemini-live", streaming, now);
     syncBrain("qwen-omni", qwen, now);
     if (inUse === "qwen-omni") other.open = true;
-    setShown(keyField, asksForKey(brains["gemini-live"], now, platform));
+    showKeyField(keyField, asksForKey(brains["gemini-live"], now, platform));
     setText(note, noteFor(now));
   };
 

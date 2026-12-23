@@ -256,12 +256,66 @@ it("draws a page without typed text again, so it shows what is new", async () =>
   expect(root.textContent).toContain("Opened");
 });
 
-it("lets go of a page without typed text once a page with some is open again", async () => {
-  await open("models");
-  await fillModelForm();
-  await press("Privacy and safety");
-  const left = find<HTMLInputElement>(".pane input[type=checkbox]");
-  await returnToSettings();
-  view.update({ ...settings, confirmRisky: false });
-  expect([left.isConnected, left.checked]).toEqual([false, true]);
+describe("a form without unsaved text of its own", () => {
+  const savedInSetup = (): void => {
+    settings = { ...settings, model: { provider: "openai", model: "from-setup" } };
+    view.update(settings);
+  };
+
+  it("shows the model saved elsewhere while a Gemini key is typed above it", async () => {
+    await open("models");
+    typeInto(find("[data-part=task-model-key] input"), KEY);
+    savedInSetup();
+    await returnToSettings();
+    expect(form()).toEqual(["openai", "from-setup", ""]);
+    expect(find<HTMLInputElement>("[data-part=task-model-key] input").value).toBe(KEY);
+  });
+
+  it("does not count an address typed for a server that is no longer picked", async () => {
+    await open("models");
+    await pickProvider("custom");
+    typeInto(find(".model-picker input[type=text]"), "http://localhost:8000/v1");
+    await pickProvider("openrouter");
+    savedInSetup();
+    await returnToSettings();
+    expect(form()).toEqual(["openai", "from-setup", ""]);
+  });
+
+  it("holds no Gemini key once the key was given elsewhere and its field is hidden", async () => {
+    await open("models");
+    const field = find<HTMLInputElement>("[data-part=task-model-key] input");
+    typeInto(field, KEY);
+    geminiKey = true;
+    view.update(settings);
+    await flush();
+    expect([find("[data-part=task-model-key]").hidden, field.value]).toEqual([true, ""]);
+  });
+
+  it("does not bring back what was saved after its page was left", async () => {
+    await open("models");
+    await fillModelForm();
+    const { save } = api;
+    let write: () => void = () => {};
+    api.save = (next) => new Promise((done) => (write = () => done(save(next))));
+    await press("Save");
+    await press("History");
+    write();
+    api.save = save;
+    await flush();
+    await returnToSettings();
+    expect(form()).toEqual(["anthropic", "claude-haiku-5-5", ""]);
+  });
+});
+
+it("shows the page asked for last, whichever is read first", async () => {
+  await open("updates");
+  const { history } = api;
+  let answer: () => void = () => {};
+  api.history = () => new Promise((done) => (answer = () => done(history())));
+  const slow = view.show("history");
+  await view.show("models");
+  answer();
+  api.history = history;
+  await slow;
+  expect([heading(), find("nav [aria-current=page]").textContent]).toEqual(["Models", "Models"]);
 });

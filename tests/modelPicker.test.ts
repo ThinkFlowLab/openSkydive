@@ -38,7 +38,7 @@ let saved: ModelChoice[];
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const open = async (model: ModelRef = OPENROUTER, customAddress: string | null = null): Promise<void> => {
-  root.replaceChildren(createModelPicker(api, { inUse: { model, customAddress }, saveLabel: "Save", actions: [], saved: (choice) => void saved.push(choice) }).form);
+  root.replaceChildren(createModelPicker(api, { inUse: { model, customAddress }, saveLabel: "Save", actions: [], saved: (choice) => void saved.push(choice) }));
   await flush();
 };
 const row = (label: string): HTMLElement | null =>

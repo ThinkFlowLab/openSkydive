@@ -5,9 +5,9 @@ import { el } from "../ui/dom";
 import { VOICE_UNAVAILABLE } from "../ui/voice";
 import type { View } from "../core/overlayState";
 import type { Appearance, HistoryItem, Language, Settings, SettingsApi, UpdateStatus } from "./api";
+import { Drafts } from "./drafts";
 import { createModelPicker, whileLocked } from "./modelPicker";
 import { notesPane } from "./notesPane";
-import { OpenPages, type Fill } from "./openPages";
 import { StoredSettings, type Change, type Draw } from "./storedSettings";
 import { configuredName, createTaskModes, type TaskModes } from "./taskModes";
 
@@ -128,6 +128,7 @@ class Refusals {
     } finally {
       this.loading -= 1;
     }
+    if (this.loading > 0) return;
     for (const [reason, control] of this.late.splice(0)) this.say(reason, control);
   }
 
@@ -322,6 +323,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   let refreshModes = async (): Promise<void> => {};
 
   const refusals = new Refusals(body);
+  const drafts = new Drafts<Pane>(body);
   const save = async (change: Change, control: HTMLElement): Promise<boolean> => {
     refusals.clear();
     try {
@@ -413,8 +415,8 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     return row;
   };
 
-  const panes: Record<Pane, Fill> = {
-    async models(into, whenBack) {
+  const panes: Record<Pane, (into: HTMLElement) => Promise<void>> = {
+    async models(into) {
       const demoOn = el("p", { class: "ok" }, ["Demo is on. Save a model to turn it off."]);
       const demo = el("button", { type: "button", class: "btn" }, ["Use Demo"]);
       const modes: TaskModes = await createTaskModes({
@@ -431,7 +433,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         demo.disabled = isDemoModel(model);
       });
       const saved = el("p", { class: "ok", role: "status" });
-      const { form: picker, checkKey } = createModelPicker(
+      const picker = createModelPicker(
         {
           keyStatus: (provider) => api.keyStatus(provider),
           storeKey: async (variable, key) => {
@@ -448,16 +450,19 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           saveLabel: "Save",
           actions: [demo],
           saved: ({ model }) => {
+            drafts.forget("models", picker);
             saved.textContent = `Saved ${formatModelRef(model)}. It applies from the next task.`;
           },
           refused: (reason) => refusals.sayForForm(reason, picker),
         },
       );
+      picker.dataset["draft"] = "model";
       picker.addEventListener("input", () => (saved.textContent = ""));
       demo.addEventListener("click", async () => {
         if (!(await whileLocked(demo, () => save(() => ({ model: DEMO_MODEL }), picker)))) return;
-        pane = "models";
-        await render();
+        picker.reset();
+        drafts.forget("models", picker);
+        await show("models");
       });
       into.append(
         modes.node,
@@ -469,16 +474,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           "Demo plays a scripted task so you can see openSkydive work with no key. No model runs, nothing is sent over the network, and nothing is clicked or typed.",
         ]),
       );
-      let localModel = localModelLine();
-      into.append(el("h3", {}, ["Fast local model"]), localModel);
-      whenBack(() => {
-        refreshModes = () => modes.refresh();
-        void refreshModes();
-        checkKey();
-        const again = localModelLine();
-        localModel.replaceWith(again);
-        localModel = again;
-      });
+      into.append(el("h3", {}, ["Fast local model"]), localModelLine());
     },
     async appearance(into) {
       into.append(
@@ -588,7 +584,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         toggle("Let other agents use openSkydive (MCP)", "mcpEnabled", "Lets tools like Claude Code start tasks here."),
       );
     },
-    notes: (into, whenBack) => notesPane(into, api, whenBack),
+    notes: (into) => notesPane(into, api),
     async history(into) {
       const list = el("ul", { "data-part": "history", class: "history" });
       const fill = (entries: HistoryItem[]) => {
@@ -625,9 +621,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     el("span", {}, ["openSkydive"]),
   ]);
 
-  const pages = new OpenPages<Pane>(body, stored);
-
-  const drawNav = (): void =>
+  const render = async (): Promise<void> => {
     nav.replaceChildren(
       brand,
       ...PANES.map(([id, label]) => {
@@ -637,16 +631,20 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         return item;
       }),
     );
-
-  const render = async (): Promise<void> => {
-    drawNav();
-    await refusals.whileLoading(() => pages.draw(pane, LABELS[pane], panes[pane]));
+    const drawn = pane;
+    const content = el("div", { class: "pane-body" });
+    const shown = stored.startPage();
+    await refusals.whileLoading(async () => {
+      await panes[drawn](content);
+      if (drawn !== pane) return; // another page was asked for meanwhile
+      drafts.show(drawn, [el("h1", {}, [LABELS[drawn]]), content]);
+      shown();
+    });
   };
 
   const show = async (next: string): Promise<void> => {
     pane = isPane(next) ? next : "models";
-    if (pages.back(pane)) drawNav();
-    else await render();
+    await render();
   };
 
   await render();

@@ -36,14 +36,12 @@ export class StoredSettings {
     draw(this.stored);
   }
 
-  /** Call before a page's controls are made, and the answer once the page is shown: of the controls before it, only `kept` go on. It returns the page's own. */
-  startPage(): (kept: Draw[]) => Draw[] {
+  /** Call before a page's controls are made, and the answer once the page is shown: the controls before it are gone then. */
+  startPage(): () => void {
     const earlier = this.draws;
     this.draws = [...earlier];
-    return (kept) => {
-      const own = this.draws.filter((draw) => !earlier.includes(draw));
-      this.draws = this.draws.filter((draw) => !earlier.includes(draw) || kept.includes(draw));
-      return own;
+    return () => {
+      this.draws = this.draws.filter((draw) => !earlier.includes(draw));
     };
   }
 

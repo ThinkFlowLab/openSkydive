@@ -8,7 +8,7 @@ const ABOUT =
   "The check before risky steps never reads notes.";
 
 /** The Settings pane that adds and removes notes for one app, and turns sending them off. */
-export async function notesPane(into: HTMLElement, api: NotesApi, whenBack: (look: () => void) => void): Promise<void> {
+export async function notesPane(into: HTMLElement, api: NotesApi): Promise<void> {
   const list = el("ul", { "data-part": "app-notes", class: "history" });
   const never = el("input", { type: "checkbox" });
   const app = el("input", { type: "text" });
@@ -56,7 +56,7 @@ export async function notesPane(into: HTMLElement, api: NotesApi, whenBack: (loo
   });
 
   const label = (text: string, control: HTMLElement, hint: string): HTMLElement =>
-    el("label", { class: "field-row" }, [el("span", { class: "label" }, [text]), control, el("span", { class: "hint" }, [hint])]);
+    el("label", { class: "field-row", "data-draft": text }, [el("span", { class: "label" }, [text]), control, el("span", { class: "hint" }, [hint])]);
 
   into.append(
     el("p", { class: "hint" }, [ABOUT]),
@@ -67,10 +67,6 @@ export async function notesPane(into: HTMLElement, api: NotesApi, whenBack: (loo
     label("Never send notes", never, "Your notes stay here, and none goes with any request."),
   );
   // Every change reads the file first, so none can succeed while it cannot be read.
-  const read = async (): Promise<void> => {
-    const readable = await apply(api.appNotes());
-    never.disabled = add.disabled = !readable;
-  };
-  whenBack(() => void read());
-  await read();
+  const readable = await apply(api.appNotes());
+  never.disabled = add.disabled = !readable;
 }
