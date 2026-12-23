@@ -483,7 +483,8 @@ class Authorizer:
             return None
         if self.outcome and (why := self.outcome.refusal(code, self._labels.of(code), title)):
             return why
-        if self.outcome and (question := self.outcome.question(title, self.save.path if self.save else "")):
+        outcome = self.outcome
+        if outcome and (question := outcome.question(title, self.save.path if self.save else "")):
             always_ask, title = True, question
         if self.save and (why := self.save.refusal(code)):
             return why
@@ -525,6 +526,8 @@ class Authorizer:
         # yes and a quick resume both arrive before the waiting task wakes.
         asked_at = self.holds
         if asked and not await self._ask(title, taking_over, keys and not aimed_here, shown):
+            if outcome and self._confirmations.withdrawals == withdrawn:
+                outcome.skip()
             return NOT_RUN[self._gate.mode]
         await self._arbiter.admit()
         if asked and asked_at != self.holds:

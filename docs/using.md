@@ -40,9 +40,6 @@ openSkydive judges whether a step is risky only from the words the agent uses to
 risky steps and misses some. For a hard guarantee, turn on Settings → Privacy and safety → *Ask before every
 click or keystroke*. With it on, every step that changes anything waits for you.
 
-On macOS, when you ask for an edit, the agent also asks before it saves, submits, sends or overwrites unless you told it to. It
-does so even with *Ask before sending, deleting or paying* off. "Do not send it" makes it refuse without a question.
-
 For your first try, open an app with nothing sensitive in it. Before you allow a step that sends, pays or deletes, check
 the target and the content yourself.
 
