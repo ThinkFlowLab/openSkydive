@@ -201,9 +201,13 @@ async def test_the_app_the_request_names_is_read_first_and_given_as_the_model_s_
     assert "9 button 7" in str(next(data for kind, data in events if kind == "tool_result"))
 
 
-async def test_the_system_prompt_and_tools_are_computer_uses(needs_computer_use):
+@pytest.mark.parametrize("platform", ["win32", "darwin", "linux"])
+async def test_the_system_prompt_and_tools_are_computer_uses(needs_computer_use, platform, monkeypatch):
+    from types import SimpleNamespace
     from computer_use_agent.prompt import system_prompt
+    from openskydive_bridge import jiuwen_agent
 
+    monkeypatch.setattr(jiuwen_agent, "sys", SimpleNamespace(platform=platform))
     model = ScriptedModel([text_reply("Nothing to do.")])
     agent = _agent(model, Connection())
     try:
@@ -216,6 +220,9 @@ async def test_the_system_prompt_and_tools_are_computer_uses(needs_computer_use)
     assert system.startswith(system_prompt(routing=False)[:200])
     assert [t["function"]["name"] for t in request["tools"]] == ["computer_use", "computer_use_reset", "run_plan"]
     assert "## run_plan" in system
+    if platform != "win32":
+        assert "Do not print a prefix of obs.text" not in system
+        return
     assert "Do not print a prefix of obs.text" in system
     assert r'print("\n".join(line for line in obs.text.splitlines() if "download" in line.casefold()))' in system
     assert "follow the driver's pagination hints" in system

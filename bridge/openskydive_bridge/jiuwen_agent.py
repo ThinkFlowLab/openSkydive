@@ -25,6 +25,7 @@ are in rails that are tested with stand-ins.
 
 import asyncio
 import logging
+import sys
 from typing import Any, Callable
 
 from .agent_choice import AGENT_VARIABLE, CHOICE, CLASSIC, DEFAULT_CHOICES, chosen  # noqa: F401 - used by __main__ and tests
@@ -54,7 +55,7 @@ _LOG = logging.getLogger(__name__)
 
 TREE_GUIDANCE = r"""
 
-A tree read already displays the observation. Do not print a prefix of obs.text or reread an unchanged
+A Windows UIA tree read already displays the observation. Do not print a prefix of obs.text or reread an unchanged
 window just to widen a slice. To find a label in a saved, still current tree, search all its lines, e.g.
 ```python
 print("\n".join(line for line in obs.text.splitlines() if "download" in line.casefold()))
@@ -104,8 +105,6 @@ def area_possible(env, system: str | None = None) -> bool:
     """Where watch_and_click's area mode may be offered, as far as can be told before the driver starts: a local
     model that is not on the CPU, on macOS or Windows, or on Linux with text recognition of its own
     (``screen_text``; ``jiuwen_local_tools.local_tools`` checks the rest)."""
-    import sys
-
     from .locate_model import Unavailable, choose, cpu_named
     from .screen_text import unavailable
 
@@ -369,12 +368,13 @@ class JiuwenAgent(RealAgent):
                                  for tool in local)
         self._offers_plan = True  # run_plan is among its tools (_rails: the authorize rail says so too)
         self._offers_look = True  # FirstLookRail gives the model the bridge's first look as its own call
+        tree_guidance = TREE_GUIDANCE if sys.platform == "win32" else ""
         options = {
             "card": card,
             "tools": [*toolkit.tools,
                       RunPlanTool(lambda: desktop, self._plans, self._record_plan, lambda: self, lambda: frames),
                       *local, *([ListenTool(self.speech)] if self._early_start else [])],
-            "system_prompt": toolkit.system_prompt + TREE_GUIDANCE + PROMPT_SECTION + local_prompt,
+            "system_prompt": toolkit.system_prompt + tree_guidance + PROMPT_SECTION + local_prompt,
             "rails": self._rails(toolkit),
             "max_iterations": config.max_iterations,
             "context_engine_config": ContextEngineConfig(context_window_tokens=config.context_window),
