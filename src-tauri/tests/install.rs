@@ -213,6 +213,7 @@ fn the_agents_programs_get_a_moment_to_end() {
     assert_eq!(stays(Duration::ZERO, || Err("no list".into())), Err("no list".into()));
 }
 
+#[cfg(unix)] // On Windows the installer opens the new app.
 #[test]
 fn it_quits_without_an_error_once_the_new_app_waits_to_open() {
     let code = RefCell::new(None);
