@@ -6,6 +6,7 @@ read, and the plan reported done. These stand-in desktops change the app after t
 made and before the step, and check that no step acts on an element whose label it has not seen as it is.
 """
 
+import json
 import re
 
 from openskydive_bridge.plan_runner import RENUMBERED, PlanRun, Reply
@@ -26,7 +27,8 @@ class Changing(Calculator):
 
     ``when``: "after_check" (the check's read after the first step is answered as the app was, and the app
     changes right after it), "before_check" (as the first step lands, before any read after it: the check's read
-    already shows the change), "while_asked" (while a step passed on as risky is asked about), or "never".
+    already shows the change), "while_asked" (while a step passed on as risky is asked about), "at_click" (as
+    element 10 is pressed: the plan's confirmation read it as it was, the press lands on it changed), or "never".
     ``to``: the new words of element 10, or None to remove it. ``no``: titles the user answers no, when asked.
     ``unreadable``: once changed, neither the element nor the app can be read.
     ``initial``: the words of element 10 before it changes, if not "button 8".
@@ -69,11 +71,15 @@ class Changing(Calculator):
         number = int(found.group(1)) if found else None  # a key, a wait or a click at a point: no element
         if number == EIGHT and self.to is None and self.changed:
             return Reply(False, "ComputerUseError: element_unavailable")
+        if self.when == "at_click" and number == EIGHT:
+            self.changed = True  # after the plan's confirmation, before the press lands
         self.clicked.append((number, None if number is None else self.words(number), risky))
         if self.when == "before_check" and self.acts == 1:
             self.changed = True  # as the first step lands: every read after it shows the change
         if number == 9:
-            self.display = "7" if self.display == "0" else self.display + "7"
+            # 7 after 7 adds to it (77); after anything else the display starts again with 7, as the tests of a press
+            # of 8 and then a check of "7" were written for.
+            self.display = self.display + "7" if self.display.endswith("7") else "7"
         elif number == EIGHT:
             self.display += "8"
         return Reply(True, self.delivery.receipt(title, "click", self.tree()))
@@ -483,3 +489,128 @@ async def test_steps_that_name_no_element_are_not_held_to_the_first_tree():
     ))
     assert outcome.complete, outcome.text
     assert [c[0] for c in desktop.clicked] == [9, None, None]
+
+
+# ---- a press that lands on an element changed after its confirmation ---------------------------------------
+# Windows, Edge, 12-23: a button renamed 0.6-0.8 s after the press before it was clicked by number after its
+# confirmation read the old name, and the plan went on. Each element a step pressed is looked at again: before
+# the next step, alone, and at the end in the tree the plan reads then anyway.
+
+
+def whole_reads(desktop) -> int:
+    return sum(1 for kind, _ in desktop.log if kind == "read")
+
+
+async def test_a_press_on_an_element_renamed_as_it_was_pressed_stops_the_plan():
+    desktop = Changing("at_click", FOXTROT)
+    outcome = await run(desktop)(plan(press(9, "7", "7"), press(EIGHT, "8"), press(9, "7")))
+    assert [c[0] for c in desktop.clicked] == [9, EIGHT], desktop.clicked
+    assert "3. Press 7 -> not run: element 10, which step 2 pressed" in outcome.text, outcome.text
+    assert "Foxtrot" in outcome.text and "button 8" in outcome.text
+    assert "Do not press it again because of this" in outcome.text
+    assert not outcome.complete and not outcome.finished
+
+
+def computes(desktop: Changing, result: str) -> None:
+    """Pressing 7 shows a result the plan did not enter, so a check of it may end the task."""
+    act = desktop.act
+
+    async def pressed(title, code, *, risky=False, ready=None):
+        reply = await act(title, code, risky=risky, ready=ready)
+        if ".element(9)." in code:
+            desktop.display = result
+        return reply
+
+    desktop.act = pressed
+
+
+async def test_a_last_step_renamed_as_it_was_pressed_does_not_finish_the_task():
+    desktop = Changing("at_click", FOXTROT)
+    computes(desktop, "56")
+    outcome = await run(desktop)(plan(press(EIGHT, "8"), press(9, "7", "56"), done=True, summary="56."))
+    assert not outcome.finished and not outcome.complete, outcome.text
+    assert "which step 1 pressed" in outcome.text and "Foxtrot" in outcome.text
+    assert "The app now:" in outcome.text and "Tree: full" in outcome.text
+
+
+async def test_the_last_step_itself_renamed_is_said_at_the_end():
+    desktop = Changing("at_click", FOXTROT)
+    outcome = await run(desktop)(plan(press(9, "7", "7"), press(EIGHT, "8")))
+    assert "which step 2 pressed" in outcome.text and "Foxtrot" in outcome.text, outcome.text
+    assert not outcome.complete
+
+
+async def test_a_press_renamed_to_something_risky_is_marked_for_the_user():
+    desktop = Changing("at_click", f"{EIGHT} button Pay +¥30")
+    outcome = await run(desktop)(plan(press(9, "7", "7"), press(EIGHT, "8"), press(9, "7")))
+    assert getattr(outcome, "pressed_risky", ""), outcome.text
+    assert outcome.records[2]["result"] == "pressed changed"
+    assert "Pay" not in json.dumps(outcome.records, ensure_ascii=False)  # the screen's words stay out of the log
+
+
+async def test_an_element_gone_after_its_press_is_not_a_finding():
+    desktop = Changing("at_click", None)
+    outcome = await run(desktop)(plan(press(EIGHT, "8"), press(9, "7", "7")))
+    assert outcome.complete, outcome.text
+    # looked at alone once after its press; gone is no finding, and the whole tree is not read for it
+    assert desktop.looks == [element_read(EIGHT), element_read(EIGHT), element_read(9)]
+    assert whole_reads(desktop) == 2  # before the first step, and step 2's check
+
+
+async def test_a_state_change_after_the_press_is_not_a_finding():
+    desktop = Changing("at_click", f'{EIGHT} button (focused) 8, Value: "x"')
+    outcome = await run(desktop)(plan(press(EIGHT, "8"), press(9, "7", "7")))
+    assert outcome.complete, outcome.text
+    assert desktop.looks == [element_read(EIGHT), element_read(EIGHT), element_read(9)]
+
+
+async def test_a_rename_the_step_declared_is_not_a_finding():
+    pause = {**press(EIGHT, "8"), "expect": {"kind": "tree_text", "text": "Pause"}}
+    desktop = Changing("at_click", f"{EIGHT} button Pause")
+    outcome = await run(desktop)(plan(pause, press(9, "7", "7")))
+    assert outcome.complete, outcome.text
+    assert desktop.looks == [element_read(EIGHT), element_read(EIGHT), element_read(9)]
+
+    changes = {**press(EIGHT, "8"), "expect": {"kind": "screen_change"}}
+    desktop = Changing("at_click", FOXTROT)
+    outcome = await run(desktop)(plan(changes, press(9, "7", "7")))
+    assert outcome.complete, outcome.text
+    assert desktop.looks == [element_read(EIGHT), element_read(EIGHT), element_read(9)]
+
+
+async def test_a_rename_with_a_check_on_other_text_is_a_finding():
+    desktop = Changing("at_click", FOXTROT)
+    outcome = await run(desktop)(plan(press(9, "7", "7"), press(EIGHT, "8", "78"), press(9, "7")))
+    assert "2. Press 8 -> ok" in outcome.text, outcome.text
+    assert "3. Press 7 -> not run: element 10, which step 2 pressed" in outcome.text
+    assert [c[0] for c in desktop.clicked] == [9, EIGHT] and not outcome.complete
+
+
+async def test_the_look_after_a_press_is_asked_of_the_bridge():
+    # Private mode (or a pause) refuses the look before the next step: not a finding, and nothing breaks; the
+    # tree read at the end still shows the rename.
+    desktop = Looking("at_click", FOXTROT)
+    look = desktop.look
+
+    async def refused_once_pressed(code):
+        if code == element_read(EIGHT) and desktop.changed:
+            desktop.looked.append(code)
+            return "Not run: Private mode shares only Calculator."
+        return await look(code)
+
+    desktop.look = refused_once_pressed
+    outcome = await run(desktop)(plan(press(EIGHT, "8"), press(9, "7", "7")))
+    assert [c[0] for c in desktop.clicked] == [EIGHT, 9]
+    assert desktop.looked == [element_read(EIGHT), element_read(EIGHT), element_read(9)]
+    assert not [code for code in desktop.read_codes if ".element(" in code]
+    assert whole_reads(desktop) == 2
+    assert "which step 1 pressed" in outcome.text and not outcome.complete, outcome.text
+
+
+async def test_no_look_after_a_step_without_an_element():
+    wait = {"kind": "wait", "title": "Wait", "seconds": 1, "expect": {"kind": "none"}}
+    escape = {"kind": "key", "title": "Press Escape", "text": "Escape", "expect": {"kind": "none"}}
+    desktop = Changing("never", None)
+    outcome = await run(desktop)(plan(press(9, "7", "7"), wait, escape))
+    assert outcome.complete, outcome.text
+    assert desktop.looks == [element_read(9), element_read(9)]  # once, before the step after the press
