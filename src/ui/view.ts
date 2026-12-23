@@ -13,6 +13,7 @@ import {
   partsToSee,
   type AskPart,
   guideComplete,
+  guideFinished,
   HANDS_BUSY,
   isRunning,
   PICTURE_MAX_SIDE,
@@ -770,6 +771,8 @@ function pillLine(state: OverlayState): PillLine {
   if (state.voiceAlert !== "") {
     return state.phase === "confirm" ? { ...line, meta: alertText(state.voiceAlert) } : { ...line, title: alertText(state.voiceAlert), meta: "" };
   }
+  // The panel says which one waits.
+  if (guideFinished(state) && state.voiceNext !== null) return { ...line, meta: "Request waits for Done" };
   return line;
 }
 
