@@ -19,7 +19,7 @@ pub const DAILY: Timing = Timing {
     every: Duration::from_secs(86_400),
     tick: Duration::from_secs(3_600),
 };
-const LINK_PREFIX: &str = "https://github.com/ThinkFlowLab/openSkydive/";
+pub(crate) const LINK_PREFIX: &str = "https://github.com/ThinkFlowLab/openSkydive/";
 const MANIFEST: &str = "latest.json";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

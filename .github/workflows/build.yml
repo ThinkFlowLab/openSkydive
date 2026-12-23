@@ -374,6 +374,8 @@ jobs:
           cp artifacts/windows-exe/*-setup.exe openSkydive-Windows-setup.exe
           cp artifacts/linux-deb/*.deb openSkydive-Linux.deb
           sha256sum openSkydive-macOS.dmg openSkydive-Windows-setup.exe openSkydive-Linux.deb > SHA256SUMS
+          gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$GITHUB_REF_NAME" --jq .body > notes.md
+          printf '\nFound this release useful? [Star openSkydive on GitHub](https://github.com/ThinkFlowLab/openSkydive).\n' >> notes.md
           gh release create "$GITHUB_REF_NAME" openSkydive-macOS.dmg openSkydive-Windows-setup.exe \
             openSkydive-Linux.deb SHA256SUMS "${updates[@]}" \
-            --repo "$GITHUB_REPOSITORY" --title "openSkydive $GITHUB_REF_NAME" --generate-notes --draft
+            --repo "$GITHUB_REPOSITORY" --title "openSkydive $GITHUB_REF_NAME" --notes-file notes.md --draft

@@ -1080,6 +1080,11 @@ async fn check_for_update(app: AppHandle) -> Result<serde_json::Value, String> {
 }
 
 #[tauri::command]
+fn open_repository() -> Result<(), String> {
+    update::open_link(update::LINK_PREFIX).map_err(|e| format!("Could not open GitHub: {e}"))
+}
+
+#[tauri::command]
 fn open_update(core: tauri::State<'_, Core>) -> Result<(), String> {
     let found = core.update.lock().unwrap().clone();
     let update = found.ok_or("No update is available.")?;
@@ -2390,6 +2395,7 @@ pub fn run() {
             install_update,
             cancel_install,
             open_update,
+            open_repository,
             crate::voice::voice_status,
             crate::voice::voice_start,
             crate::voice::voice_stop,

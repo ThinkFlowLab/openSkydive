@@ -2,6 +2,7 @@ import { historyMeta, inSentenceCase } from "../core/format";
 import { DEMO_MODEL, formatModelRef, isDemoModel, type ModelRef } from "../core/modelRef";
 import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, recordedKeys, usedBy, type Action, type Bindings, type Platform, type PressedKeys } from "../core/shortcuts";
 import { el } from "../ui/dom";
+import { repositoryLink } from "../ui/starPrompt";
 import { VOICE_UNAVAILABLE } from "../ui/voice";
 import type { View } from "../core/overlayState";
 import type { Appearance, HistoryItem, Install, Language, Settings, SettingsApi, UpdateStatus } from "./api";
@@ -700,6 +701,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       into.append(
         update.line,
         toggle("Check for updates", "checkUpdates", "Asks GitHub once a day for the latest release. Nothing is installed until you click."),
+        repositoryLink(() => api.openRepository()),
       );
     },
   };

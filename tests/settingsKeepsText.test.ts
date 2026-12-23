@@ -46,6 +46,7 @@ const api: SettingsApi = {
   cancelInstall: async () => {},
   onInstall: () => {},
   openUpdate: async () => {},
+  openRepository: async () => {},
   appNotes: async () => {
     if (notesRefused !== null) throw new Error(notesRefused);
     return { neverSend: false, apps: [] };

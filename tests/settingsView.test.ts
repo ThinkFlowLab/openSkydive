@@ -116,6 +116,8 @@ class FakeApi implements SettingsApi {
   async updateStatus() {
     return this.update;
   }
+  repositoryOpens = 0;
+  async openRepository() { this.repositoryOpens++; }
   async openUpdate() {
     if (this.openFails !== null) throw new Error(this.openFails);
     this.opened += 1;
@@ -249,6 +251,15 @@ describe("navigation", () => {
 });
 
 describe("updates", () => {
+  it("opens the repository independently of the update check", async () => {
+    await open("updates");
+    button("Star on GitHub").click();
+    await flush();
+    expect(api.repositoryOpens).toBe(1);
+    expect(api.checks).toBe(0);
+    expect(api.opened).toBe(0);
+  });
+
   it("shows the running version when no newer release was found", async () => {
     await open("updates");
     expect(text()).toContain("openSkydive 0.1.0");

@@ -157,6 +157,7 @@ export interface SettingsApi extends NotesApi {
   onInstall(heard: (install: Install) => void): void;
   /** Opens the newer release's download in the browser. */
   openUpdate(): Promise<void>;
+  openRepository(): Promise<void>;
   /** The apps that are running now. Rejects with a message a person can read. */
   runningApps(): Promise<string[]>;
   /** Takes several seconds: the check starts the agent's runtime. */
