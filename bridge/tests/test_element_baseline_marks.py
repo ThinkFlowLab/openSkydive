@@ -29,6 +29,7 @@ def patched(monkeypatch):
 
 # ---- whether the driver has it, and its switch ---------------------------------------------------------------------
 
+@pytest.mark.driver_patches
 @pytest.mark.parametrize("revision, offered", [(None, False), (0, False), (1, True)])
 def test_the_driver_offers_it_only_with_the_patch_s_file(tmp_path, monkeypatch, revision, offered):
     (tmp_path / "session").mkdir()
