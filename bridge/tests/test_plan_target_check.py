@@ -616,7 +616,8 @@ async def test_the_look_after_a_press_is_asked_of_the_bridge():
     desktop.look = refused_once_pressed
     outcome = await run(desktop)(plan(press(EIGHT, "8"), press(9, "7", "7")))
     assert [c[0] for c in desktop.clicked] == [EIGHT, 9]
-    assert desktop.looked == [element_read(EIGHT), element_read(EIGHT), element_read(9)]
+    # the end tree shows it renamed: it is read alone again, refused again, and the tree's words stand
+    assert desktop.looked == [element_read(EIGHT), element_read(EIGHT), element_read(9), element_read(EIGHT)]
     assert not [code for code in desktop.read_codes if ".element(" in code]
     assert whole_reads(desktop) == 2
     assert "which step 1 pressed" in outcome.text and not outcome.complete, outcome.text
@@ -723,9 +724,10 @@ async def test_with_no_answer_to_the_look_before_the_next_step_the_end_still_fin
 
     desktop.read = unanswered
     outcome = await run(desktop)(plan(press(9, "7", "7"), press(EIGHT, "8"), press(9, "7")))
-    # step 1's element confirmed and looked at again, step 2's confirmed (its look not answered), step 3's confirmed
-    assert desktop.looks == [element_read(9), element_read(9), element_read(EIGHT), element_read(9)]
-    assert asked == [element_read(EIGHT), element_read(EIGHT)]
+    # step 1's element confirmed and looked at again, step 2's confirmed (its look not answered), step 3's confirmed,
+    # and step 2's, which the end tree shows renamed, read alone once more
+    assert desktop.looks == [element_read(9), element_read(9), element_read(EIGHT), element_read(9), element_read(EIGHT)]
+    assert asked == [element_read(EIGHT), element_read(EIGHT), element_read(EIGHT)]
     assert [c[0] for c in desktop.clicked] == [9, EIGHT, 9]  # so step 3 ran
     assert "which step 2 pressed" in outcome.text and "Foxtrot" in outcome.text, outcome.text
     assert not outcome.complete and not outcome.finished

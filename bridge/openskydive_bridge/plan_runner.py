@@ -633,7 +633,9 @@ class PlanRun:
     async def _pressed_still(self, app: Selector, number: int, record: dict) -> None:
         """Before a step: the element the step before it pressed, read alone, is still the one confirmed before
         that press. Changed, and not as that step said it would, no later step runs: the press may have landed on
-        the element as it is now. Words not read (gone, refused, failed) are no finding: the end looks again."""
+        the element as it is now. Words not read (gone, refused, failed) are no finding: the end looks again.
+        Read and found as confirmed, the press is settled: a later step may change the element itself (a tab
+        "Inbox (3)" that "Mark all read" makes "Inbox"), and the end does not take that for where this press landed."""
         if not self._pressed or self._pressed[-1][0] != number - 1 or self._renumbered(app):
             return
         pressed = self._pressed[-1]
@@ -641,18 +643,25 @@ class PlanRun:
             now = await self._element_after(app, pressed[1])
         except _Stop:
             return  # the driver did not answer: not read, as any read that failed, and the step's own reads say so
+        if now is None:
+            return  # not read: the end looks again
+        self._pressed.pop()  # said here, or settled; the report does not look at it again
         said = self._finding(pressed, now)
         if said is not None:
-            self._pressed.pop()  # said here; the report does not say it again
             record["result"] = "pressed changed"
             raise _Stop(f"not run: {said[0].lower()}{said[1:]} Decide from the app as it is now")
 
     async def _pressed_changed(self, app: Selector, tree: str | None) -> str | None:
         """At the plan's end, in the tree it has then anyway: the first element a step pressed that is no longer the
-        one confirmed before the press, said; None when there is none.
+        one confirmed before the press, said; None when there is none. Only the presses not settled before the next
+        step (_pressed_still) are looked at: the last one, and any whose look then was not answered. Each is weighed,
+        not only the first: a later one may have become something hard to take back (``_pressed_risky``).
 
         An element the tree does not show is read alone before it is taken as gone: a tree may be cut short (on
-        Windows a read stops at about 2000 nodes) and leave out an element still on screen."""
+        Windows a read stops at about 2000 nodes) and leave out an element still on screen. One the tree shows
+        otherwise than confirmed is read alone too before it is taken as changed: the whole tree may write the same
+        element without its role (a table cell in a row with one more cell, tree_lines.Columns.cells). When that read
+        gives no words, the tree's are kept: a change not ruled out is said, not let pass."""
         if self._end is not None and self._end[0] is tree:
             return self._end[1]  # _ran_all looked already, in the tree the report gives
         if self._renumbered(app):
@@ -661,16 +670,17 @@ class PlanRun:
         shown = tree_labels(tree) if tree is not None else {}
         for pressed in self._pressed:
             now = shown.get(pressed[1])
-            if not now:
+            if not now or not _same(pressed[2], now):
                 try:
-                    now = await self._element_after(app, pressed[1])
+                    alone = await self._element_after(app, pressed[1])
                 except _Stop:
-                    now = None  # the driver or the plan's time ran out: not read, as any read that failed
-            said = self._finding(pressed, now)
-            if said is not None:
+                    alone = None  # the driver or the plan's time ran out: not read, as any read that failed
+                now = alone or now
+            found = self._finding(pressed, now)
+            if found is not None:
                 if pressed[4].get("result") == "ok":  # a failed check stays one: PlanState.ran goes by it
                     pressed[4]["result"] = "pressed changed"
-                break
+                said = said or found
         self._end = (tree, said)
         return said
 
