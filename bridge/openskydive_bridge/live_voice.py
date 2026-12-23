@@ -627,7 +627,6 @@ class LiveVoice:
         # The last sentence too vague to act on (``needs_which``): (turn, task, words). The very next sentence's task or
         # change is passed on with it, both the user's words: "点那个按钮" + "红色那个" → "点那个按钮，红色那个".
         self._vague: tuple[int, int, str] | None = None
-        self._hummed = 0  # the number of the last hum said after "which one?": the question moved on to it
         self._unchecked: tuple[int, int, str, str] | None = None  # sentence, task epoch, intent and words read back
         self._queued: list[str] = []  # new requests said while a task ran, in the user's words: run when it ends
         # Requests that wait for the sentence said after them (``WAITS_FOR_NEXT``): (their turn, task epoch, words, heard).
@@ -850,8 +849,7 @@ class LiveVoice:
 
     def _nothing_to_hold(self) -> bool:
         """Whether nothing runs, is on its way, waits or is still undecided, so that a pause would do nothing."""
-        # "which one?" waits for its answer. After a hum "Pause the video" is a request all the same.
-        asked = self._vague is not None and self._vague[1] == self._task_epoch and self._vague[0] != self._hummed
+        asked = self._vague is not None and self._vague[1] == self._task_epoch  # "which one?" waits for its answer
         if self._hands.running() or self._starting() or self._late_start() or self._request_waits() or asked:
             return False
         return all(said is None or self._handled(said) for said in (*self._pending, self._before))
@@ -2435,9 +2433,9 @@ class LiveVoice:
         """Only the sentence right after "which one?" answers it, a hum aside, and only the first with words a number read
         back."""
         if self._vague is not None and turn.n > self._vague[0]:
-            hum = self._is_hum(turn)
-            self._hummed = turn.n if hum else self._hummed
-            self._vague = (turn.n, *self._vague[1:]) if hum else None
+            # A hum over a task held for the answer passes the question on to the next sentence.
+            hummed = self._hands.running() and self._is_hum(turn)
+            self._vague = (turn.n, *self._vague[1:]) if hummed else None
         if self._unchecked is not None and turn.n > self._unchecked[0] and turn.heard and not self._echo(turn):
             self._unchecked = None
 

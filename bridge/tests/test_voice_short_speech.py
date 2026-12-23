@@ -103,15 +103,14 @@ async def after_the_question(app, spotter, words, kind):
 
 
 @pytest.mark.parametrize("hums", [["嗯"], ["嗯", "mm-hmm"]])
-@pytest.mark.parametrize("running", [True, False])
-async def test_the_answer_after_a_hum_goes_with_what_it_answers(running, hums):
-    app, spotter = await asking_which(running)
+async def test_the_answer_after_a_hum_goes_with_what_it_answers(hums):
+    app, spotter = await asking_which()
     try:
         for hum in hums:
             await short_speech(app, spotter, hum)
         await app.backend.says(LiveEvent("turn_done"))
-        await after_the_question(app, spotter, "红色那个", "change" if running else "request")
-        (sent,) = app.of("voice_steer" if running else "voice_request")
+        await after_the_question(app, spotter, "红色那个", "change")
+        (sent,) = app.of("voice_steer")
         assert sent.fields["text"] == "点那个按钮，红色那个"
     finally:
         await app.session.close()
@@ -168,8 +167,8 @@ async def test_a_change_after_the_app_has_read_something_aloud_goes_alone():
 
 
 @pytest.mark.parametrize("over", [True, False])
-@pytest.mark.parametrize("request_", ["Stop the timer", "暂停视频"])
-async def test_after_a_hum_a_request_with_a_holding_word_starts_when_nothing_runs(request_, over):
+@pytest.mark.parametrize("request_", ["Stop the timer", "暂停视频", "打开计算器"])
+async def test_with_nothing_running_a_request_after_a_hum_goes_alone(request_, over):
     app, spotter = await asking_which(running=False)
     try:
         if over:
@@ -179,18 +178,20 @@ async def test_after_a_hum_a_request_with_a_holding_word_starts_when_nothing_run
             await app.backend.says(LiveEvent("turn_done"))
             await after_the_question(app, spotter, "嗯", "ack")
         await after_the_question(app, spotter, request_, "request")
-        assert len(app.of("voice_request")) == 1
+        assert [e.fields["text"] for e in app.of("voice_request")] == [request_]
     finally:
         await app.session.close()
 
 
-async def test_a_holding_word_alone_after_a_hum_is_still_a_hold_when_nothing_runs():
-    app, spotter = await asking_which(running=False)
+@pytest.mark.parametrize("hum", ["", "嗯"])
+async def test_a_holding_word_in_the_answer_pauses_the_task_with_or_without_a_hum_before_it(hum):
+    app, spotter = await asking_which()
     try:
-        await short_speech(app, spotter, "嗯")
+        if hum:
+            await short_speech(app, spotter, hum)
         await app.backend.says(LiveEvent("turn_done"))
-        sent = len(app.backend.sent)
-        await after_the_question(app, spotter, "停", "pause")
-        assert not app.of("voice_request") and ("speech_start",) not in app.backend.sent[sent:]
+        await after_the_question(app, spotter, "Stop the timer", "change")
+        assert [e.fields["text"] for e in app.of("voice_steer")] == ["点那个按钮，Stop the timer"]
+        assert app.session._arbiter.paused
     finally:
         await app.session.close()
