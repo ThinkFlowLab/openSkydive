@@ -200,6 +200,19 @@ async def test_the_reason_is_said_when_another_sentence_came_before_the_reply():
     await app.session.close()
 
 
+async def test_resume_pressed_while_you_still_speak_is_not_undone_by_the_same_word():
+    app = app_hearing(WAIT_EN)
+    await app.voice_on()
+    await app.start()
+    await app.live.speech_start()
+    await app.live.audio(b"\1" * 640)
+    assert holder(app) == "voice"
+    await app.send("resume", task="t1")
+    await app.live.audio(b"\1" * 640)
+    assert holder(app) is None
+    await app.session.close()
+
+
 @pytest.mark.parametrize("press", ["resume", "pause"])
 async def test_no_reason_is_said_once_a_button_decided(press):
     app = app_hearing(WAIT_EN)

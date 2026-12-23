@@ -216,6 +216,9 @@ ANSWERS_OFF = "approving by voice is off"
 # No clear yes or no in the user's words: nothing is answered, and the question stays open for the next sentence (or
 # its buttons). Voice never sends the user to the mouse (user's rule).
 ANSWER_AGAIN = "say yes or no: the question is still open"
+# An answer or "continue" that may have had more to it (``voice_decide.UNFINISHED``, ``LOCAL_DIFFERS``).
+UNFINISHED_ZH = "可能没听全。请再说一遍"
+UNFINISHED_EN = "I may not have heard all of that. Say it again"
 PRIVATE_REFUSAL = "Cloud voice is off in Private mode"
 NO_VAD_MODEL = "Cloud voice needs the Silero speech model on this computer (docs/live-voice.md)"
 NO_COMMAND_MODEL = "Cloud voice needs the local command model on this computer (docs/live-voice.md)"
@@ -366,6 +369,7 @@ class _Turn:
     partial: str = ""  # the words so far, from this machine's recognizer: shown while they are said
     faint: bool = False  # all microphone frames were below the task threshold
     clear_frames: int | None = None  # counted on the microphone path only
+    speech_s: float = 0.0  # from its first voiced sound to its last, by the detector
     loudest: float = 0.0  # the RMS of its loudest microphone frame: logged in dBFS
     unfinished_before: bool = False  # speech started over an unresolved turn of this paused task
     spotting: bool = False  # the spotter has this sentence (until it is finished)
@@ -1369,6 +1373,7 @@ class LiveVoice:
                 turn.clear_frames, turn.faint = 0, True
             level = _rms(pcm16_16k[-BLOCK_BYTES:]) if pcm16_16k else 0
             turn.loudest = max(turn.loudest, level)
+            turn.speech_s = max(turn.speech_s, speech_s)  # the detector says 0 once the sentence has ended
             if level >= 655:  # -34 dBFS
                 turn.faint = False
             if level >= 1305:  # -28 dBFS for approval or resume
@@ -2350,7 +2355,7 @@ class LiveVoice:
         action, reason = vd.decide(vd.Heard(kind=ANSWER, evidence=evidence, transcript=heard, answer=kind or None,
                                             local=turn.local_words),
                                    self._state(turn))
-        done, note = False, ANSWER_AGAIN if turn.question and self._hands.question() is not None else "no question is open"
+        done, note = False, self._why_not_answered(turn, heard, reason)
         if action == vd.ANSWER:
             check = self.answer_check
             if check is not None and not check(turn.question, evidence):
@@ -2366,6 +2371,31 @@ class LiveVoice:
                    **({} if done else {"why": reason or why_not(note)}))
         self._emit(Event("voice_intent", {"intent": ANSWER, "text": "", "heard": heard, "done": done, "note": note}))
         await self._answer(event, note if done else f"not done: {note}")
+
+    def _why_not_answered(self, turn: _Turn, heard: str, reason: str) -> str:
+        if not turn.question or self._hands.question() is None:
+            return "no question is open"
+        return self._not_heard_out(heard) if reason in (vd.UNFINISHED, vd.LOCAL_DIFFERS) else ANSWER_AGAIN
+
+    def _why_held(self, kind: str, heard: str, reason: str) -> str:
+        """Why a go-on was not done, for the bar; "" for anything else, whose pause the end of the sentence tells."""
+        if reason == vd.UNFINISHED:
+            return self._not_heard_out(heard)
+        if reason == vd.ECHO:  # it only cut the app's audio: say it again once that has stopped
+            note = SAY_AGAIN_ZH if _SYLLABLE.search(heard) else SAY_AGAIN
+            self._alert(note)
+            return note
+        return VOICE_CANNOT_RESUME if reason == vd.CANNOT_RESUME else NOT_CAUGHT if kind == RESUME else ""
+
+    def _writes_kanji(self) -> bool:
+        """Whether "My language" is Japanese: words in Chinese characters alone are Japanese then."""
+        return self.language is not None and self.language.name == "Japanese"
+
+    def _not_heard_out(self, heard: str) -> str:
+        """Says on the bar why an answer or "continue" did not count; Japanese and Korean speakers get the English."""
+        note = UNFINISHED_ZH if language_of(heard) == "Chinese" and not self._writes_kanji() else UNFINISHED_EN
+        self._alert(note)
+        return note
 
     async def _answer_question(self, turn: _Turn, allow: object) -> tuple[bool, str]:
         """(done, note): the user's spoken yes or no, handed to the overlay for the question that was on screen when
@@ -2400,6 +2430,9 @@ class LiveVoice:
                         card=bool(turn.question) and asked is not None and asked[0] == turn.question,
                         queued=bool(self._queued), paused_at_start=turn.paused_at_start,
                         echo=self._echo(turn), overtaken=turn is not self._turn,
+                        unfinished=getattr(self._backend, "transcript_in_pieces", False)
+                        and not vd.heard_out(" ".join(turn.heard) or turn.local_words, turn.local_words, turn.speech_s,
+                                             self._writes_kanji()),
                         quiet=turn.clear_frames is not None and turn.clear_frames < 2)
 
     async def _ear_said(self, turn: _Turn, event: LiveEvent) -> None:
@@ -2471,12 +2504,7 @@ class LiveVoice:
             await self._answer(event, "noted")
         else:  # the default: a running task stays paused at the end of the sentence, and the bar says why
             turn.intents.append(kind)
-            # A go-on not done is said why on the bar; anything else is the pause the end of the sentence says.
-            note = (VOICE_CANNOT_RESUME if reason == vd.CANNOT_RESUME
-                    else (SAY_AGAIN_ZH if _SYLLABLE.search(heard) else SAY_AGAIN) if reason == vd.ECHO
-                    else NOT_CAUGHT if kind == RESUME else "")
-            if reason == vd.ECHO:
-                self._alert(note)  # it only cut the app's audio: say it again once that has stopped
+            note = self._why_held(kind, heard, reason)
             self._mark("live_intent", intent=kind[:20], turn=turn.n, done=False, text_len=0, heard_len=len(heard),
                        why=reason)
             if note:
@@ -2620,15 +2648,20 @@ class LiveVoice:
     def _told_in_a_pause(self, turn: "_Turn", heard: str) -> bool:
         """The end of a sentence in a pause that voice can undo: what was lost is said, or why the task still waits when
         a holding word paused it and the sentence was more than a hold. Whether that settles its hold."""
-        by_a_word = (self._word_paused is not None and self._hands.paused()
-                     and not {PAUSE, STOP} & set(turn.intents))
-        lost = self._lost_while_paused(turn) or (turn if by_a_word and self._is_lost(turn) else None)
+        lost = self._lost_while_paused(turn)
         if lost is not None:
             # Speech during a pause has no soft hold of its own, and your hands' pause takes the place of one.
             self._remember_lost(lost)
-        elif by_a_word and not (turn.asked or self._retry_after):  # "which one?", or an earlier loss, is on the bar
+            return True
+        if not self._waits_by_a_word(turn):
+            return False
+        if not (turn.asked or self._retry_after):  # "which one?", or an earlier loss, is on the bar already
             self._say_why_it_waits(turn, zh=bool(_SYLLABLE.search(heard)))
-        return by_a_word or lost is not None
+        return True
+
+    def _waits_by_a_word(self, turn: "_Turn") -> bool:
+        """Whether a holding word heard as it was said is all that pauses the task: no sentence asked for the pause."""
+        return self._word_paused is not None and self._hands.paused() and not {PAUSE, STOP} & set(turn.intents)
 
     def _say_why_it_waits(self, turn: "_Turn", zh: bool) -> None:
         taken = (CHANGE_TAKEN_ZH if zh else CHANGE_TAKEN_EN) if STEER in turn.done else ""
@@ -2684,7 +2717,7 @@ class LiveVoice:
         if not self._voice_can_resume():
             return None
         # With a hold of its own this sentence may be what paused the task: ``_turn_done`` settles that one.
-        settled_here = turn.held and self._hands.paused()
+        settled_here = turn.held and self._hands.paused() and not self._waits_by_a_word(turn)
         return turn if not settled_here and self._is_lost(turn) else self._owed_pause
 
     def _is_lost(self, turn: "_Turn") -> bool:
