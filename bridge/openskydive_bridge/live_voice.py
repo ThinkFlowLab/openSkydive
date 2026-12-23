@@ -2371,13 +2371,19 @@ class LiveVoice:
             return False, "no question is open"
         if asked[0] != turn.question:
             return False, "the question changed: answer the one on the screen"
-        if allow and self._yes_after_loss(turn):
-            note = LOST_AT_QUESTION_ZH if _SYLLABLE.search(" ".join(turn.heard)) else LOST_AT_QUESTION_EN
-            self._alert(note)
+        if note := self._held_back(turn, allow):
             return False, note
         if self._hands.answer is None or not await self._hands.answer(asked[0], allow):
             return False, "answer it on the screen"
         return True, "allowed" if allow else "denied"
+
+    def _held_back(self, turn: _Turn, allow: bool) -> str:
+        """Why a yes to the question does not count: something said there before it was lost. "" when it does."""
+        if not allow or not self._yes_after_loss(turn):
+            return ""
+        note = LOST_AT_QUESTION_ZH if _SYLLABLE.search(" ".join(turn.heard)) else LOST_AT_QUESTION_EN
+        self._alert(note)
+        return note
 
     def _echo(self, turn: _Turn) -> bool:
         """Begun over the app's own audio or just after it, and saying a part of what the app just said: its echo

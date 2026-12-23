@@ -69,6 +69,8 @@ async def test_a_yes_after_a_lost_change_does_not_allow_the_step(how):
         await said(app, "可以", ear(True, "可以"))
     assert alerts(app)[0] == f"{SAY_AGAIN_ZH}: “{CHANGE}”" and alerts(app)[1:] == [LOST_AT_QUESTION_ZH] * 2
     assert not allowed(app) and app.session._open_question() is not None
+    answer = app.of("voice_intent")[-1].fields
+    assert (answer["intent"], answer["done"], answer["note"]) == ("answer", False, LOST_AT_QUESTION_ZH)
     await app.session.close()
 
 
