@@ -103,7 +103,7 @@ export class Controller {
   /** Runs from that start until the voice connects. */
   private connectTimer: ReturnType<typeof setTimeout> | null = null;
   /** The voice asked for, from then until the bridge says it is on; `sent` once the bridge was told, and how. */
-  private voiceStart: { command: VoiceStart; sent: false | "quiet" | "unheard" } | null = null;
+  private voiceStart: { command: VoiceStart; provider: VoiceProvider; sent: false | "quiet" | "unheard" } | null = null;
   private quietTimer: ReturnType<typeof setTimeout> | undefined;
   private waitTimer: ReturnType<typeof setTimeout> | undefined;
   private waitedLong = false;
@@ -247,10 +247,14 @@ export class Controller {
    */
   awaitQuiet(): void {
     clearTimeout(this.quietTimer);
-    const hears = this.deps.dictationHears?.();
+    const hears = this.dictationHears();
     // A voice asked for whatever is heard gives way to a sentence only.
     if (hears === "words" || (hears === "sound" && this.voiceStart?.sent === "quiet")) this.recallVoice();
     if (this.voiceStart?.sent === false) this.waitWhile(hears);
+  }
+
+  private dictationHears(): Hearing | undefined {
+    return this.deps.dictationHears?.();
   }
 
   private waitWhile(hears: Hearing | undefined): void {
@@ -264,7 +268,7 @@ export class Controller {
 
   /** Dictation may have started over meanwhile, when the person erased its words: it then heard no such quiet. */
   private afterQuiet(): void {
-    if (this.deps.dictationHears?.() === "quiet") this.sendVoiceStart(true);
+    if (this.dictationHears() === "quiet") this.sendVoiceStart(true);
   }
 
   /** The person speaks before the bridge has said that voice is on: dictation keeps the microphone, and voice waits again. */
@@ -281,17 +285,17 @@ export class Controller {
   /** `heardQuiet`: nothing was being said. Without it the bridge waits for quiet itself, and a sound does not call voice back. */
   private sendVoiceStart(heardQuiet: boolean): void {
     if (this.voiceStart === null) return;
-    const { command } = this.voiceStart;
+    const { command, provider } = this.voiceStart;
     this.voiceStart.sent = heardQuiet ? "quiet" : "unheard";
     this.closingVoice = false;
-    this.apply({ type: "ui/openingVoice", provider: command.voice_provider ?? "gemini" });
+    this.apply({ type: "ui/openingVoice", provider });
     this.deps.transport.send(heardQuiet ? command : { ...command, voice_unheard: true });
     this.limitConnecting();
   }
 
   private stopWaitingForQuiet(): void {
     this.waitedLong = true;
-    if (this.deps.dictationHears?.() !== "words") this.awaitQuiet();
+    if (this.dictationHears() !== "words") this.awaitQuiet();
   }
 
   /** The bridge said that voice is on, or it was given up. */
@@ -303,10 +307,10 @@ export class Controller {
     this.voiceStart = null;
   }
 
-  /** Turned off, the mic is also not Cloud voice's to take. */
+  /** Turned off, the mic is not for a Cloud voice on its way to take either. */
   private toggleMic(): void {
     this.apply({ type: "ui/toggleMic" });
-    if (!this.state.micOn && this.voiceStart?.sent === false) this.closeVoice("switch");
+    if (!this.state.micOn) this.closeVoice("switch");
   }
 
   dispose(): void {
@@ -521,7 +525,9 @@ export class Controller {
    * Turning cloud voice on is for the person alone, with its switch or by opening the bar: never in Private mode, and
    * never while a task runs, when the agent's own clicks could reach the switch. Turning it off works at any time.
    */
-  private toggleLiveVoice({ provider, continuous, screen, screenIdle }: Extract<Intent, { type: "toggleLiveVoice" }>): void {
+  private toggleLiveVoice(intent: Extract<Intent, { type: "toggleLiveVoice" }>): void {
+    const { provider, continuous, screen, screenIdle } = intent;
+    const { provider: opening = "gemini" } = intent;
     if (this.state.liveVoice.opening || this.state.liveVoice.on) {
       this.voiceDeclined = true;
       this.barVoice = null;
@@ -531,7 +537,7 @@ export class Controller {
     if (provider === "gpt-live" && (continuous !== true || this.state.phase === "idle")) return;
     this.voiceDeclined = false;
     this.barVoice = null;
-    this.apply({ type: "ui/openingVoice", provider: provider ?? "gemini", note: WAITS_FOR_QUIET });
+    this.apply({ type: "ui/openingVoice", provider: opening, note: WAITS_FOR_QUIET });
     const pictures = isVoiceEar(provider) || provider === "gpt-live";
     const command: VoiceStart = {
       type: "set_live_voice",
@@ -542,7 +548,7 @@ export class Controller {
       ...(isVoiceEar(provider) && this.state.voiceApprovals ? { voice_answers: true } : {}),
       ...soundField(this.state),
     };
-    this.voiceStart = { command, sent: false };
+    this.voiceStart = { command, provider: opening, sent: false };
     this.awaitQuiet();
   }
 

@@ -626,7 +626,6 @@ class LiveVoice:
         self._started_by: tuple[int, float, str, int] | None = None  # (turn, its end, the user's words, task epoch)
         self._last_end: tuple[int, float] | None = None  # the last sentence's (n, end), for the next one to join
         self._last_cut: _Turn | None = None  # the last sentence whose start may be missing: its rest is no request
-        self.unheard = False  # nobody heard quiet before this microphone opened: a sentence may be under way
         self._ready_at = clock()  # when the app was told to open the microphone
         self._quiet_blocks = 0  # heard since the microphone opened (``_hears_starts``)
         self._incomplete: set[int] = set()  # sentences the ear said were cut off mid-request (``complete`` false)
@@ -720,9 +719,11 @@ class LiveVoice:
         if self._detector_factory is not None:
             self._detector, self._detector_factory = self._detector_factory(), None
 
-    def turn_on(self) -> None:
+    def turn_on(self, unheard: bool = False) -> None:
+        """``unheard``: nobody heard quiet before this microphone opens, so a sentence may be under way."""
         self._load_detector()
         self.on = True
+        self.unheard = unheard
         self._activity = None
         self._on_epoch += 1
         if self.provider == "gpt-live":

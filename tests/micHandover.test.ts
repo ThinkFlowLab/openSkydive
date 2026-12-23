@@ -200,6 +200,23 @@ describe("Cloud voice that starts while dictation has the microphone", () => {
     expect(waits()).toEqual([[], false]);
   });
 
+  it("does not come on after the person turned the mic off, though the bridge was asked", () => {
+    quiet();
+    bar.handle({ type: "toggleMic" });
+    expect(waits()).toEqual([["on", "switch"], false]);
+  });
+
+  it("waits for quiet again at the next opening, after an opening that was never quiet", async () => {
+    dictation.hears(true);
+    vi.advanceTimersByTime(QUIET_WAIT_MS);
+    bar.handle({ type: "close" });
+    cloud(false, false);
+    bar.handle({ type: "open" });
+    await settle();
+    dictation.hears(false);
+    expect(switches()).toEqual(["on", "overlay_closed"]);
+  });
+
   it("may load its models for longer than the limit for connecting, and is limited once it is on", () => {
     quiet();
     deliver({ type: "live_voice", on: false, connected: false, spent_usd: 0, reason: "", loading: true });
@@ -214,10 +231,26 @@ describe("Cloud voice that starts while dictation has the microphone", () => {
     quiet();
     dictation.says("do not", false);
     cloud(true, false);
+    expect(switches()).toEqual(["on", "dictating", "overlay_closed"]);
     cloud(false, false);
     dictation.says(TAIL, true);
     expect([ran(), bar.current.draft]).toEqual([[], TAIL]);
   });
+});
+
+it("a dictation that ends in the middle of a sentence hears nothing", async () => {
+  await opens();
+  dictation.says("open the", false);
+  dictation.ends("The recognizer broke off.");
+  expect(voice.hearing).toBe("nothing");
+});
+
+it("a sound means nothing where no Cloud voice is on its way", async () => {
+  bar.handle({ type: "open" });
+  bar.handle({ type: "toggleLiveVoice" });
+  await settle();
+  dictation.hears(true);
+  expect(sent).toEqual([]);
 });
 
 it("a dictation that cannot tell what it hears is not waited for, and vouches for nothing", async () => {

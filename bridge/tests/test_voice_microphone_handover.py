@@ -9,7 +9,7 @@ import pytest
 from openskydive_bridge import local_words
 from openskydive_bridge.live_asr_chat import API_BASE_VARIABLE, AsrChatLive
 from openskydive_bridge.live_port import LiveEvent
-from openskydive_bridge.live_voice import HANDOVER_GAP_S, START_MISSED_EN, START_MISSED_ZH, UNDELIVERED_EN, says_again
+from openskydive_bridge.live_voice import CUT_CHAIN_S, HANDOVER_GAP_S, START_MISSED_EN, START_MISSED_ZH, UNDELIVERED_EN, says_again
 from openskydive_bridge.speech_detect import SpeechDetector
 
 from .test_live_asr_chat import ScriptedAsr, _chat_response, _mock_transport
@@ -88,6 +88,37 @@ async def test_it_runs_once_it_is_said_again_however_soon(again):
 ])
 def test_only_the_same_words_together_and_in_order_are_a_repeat(before, words, again):
     assert says_again(words, before) is again
+
+
+@pytest.mark.parametrize("quiet, runs", [(89, False), (90, True)])
+async def test_with_no_quiet_heard_before_it_the_bridge_waits_for_more_than_a_pause(quiet, runs):
+    app = App(spotter=FakeSpotter(WHOLE), detector_factory=SpeechDetector)
+    await app.voice_on(voice_unheard=True)
+    await hears(app, *[QUIET] * quiet, *SENTENCE)
+    await answered(app, WHOLE)
+    assert requests(app) == ([WHOLE] if runs else [])
+    await app.session.close()
+
+
+@pytest.mark.parametrize("gap, unheard", [(HANDOVER_GAP_S, False), (HANDOVER_GAP_S + 0.125, True)])
+async def test_a_long_gap_between_the_microphones_counts_as_no_quiet_heard(gap, unheard):
+    app = await opened(WHOLE)
+    app.live._ready_at = 100.0
+    app.live._clock = lambda: 100.0 + gap
+    await hears(app, QUIET)
+    assert app.live.unheard is unheard
+    await app.session.close()
+
+
+@pytest.mark.parametrize("after, refused", [(CUT_CHAIN_S, 9), (CUT_CHAIN_S + 0.125, 8)])
+async def test_the_rest_of_a_cut_sentence_begins_within_ten_seconds_of_it(after, refused):
+    app = await opened("one")
+    for n in range(9):
+        says(app, f"words of sentence {n}")
+        app.live._clock = lambda at=100.0 + n * after / 8: at
+        await hears(app, *SENTENCE)
+    assert alerts(app).count(START_MISSED_EN) == refused
+    await app.session.close()
 
 
 async def test_talk_in_the_room_does_not_keep_refusing_for_ever():
@@ -282,7 +313,8 @@ async def test_voice_is_not_on_until_its_microphone_may_open(monkeypatch):
     app.live.keep_open = frozenset({"gemini"})
     await app.send("set_live_voice", on=True)
     await asyncio.sleep(0.05)  # its connection opens meanwhile
-    assert app.backends and [(e.fields["on"], e.fields["loading"]) for e in app.of("live_voice")] == [(False, True)]
+    assert app.backends and [e.fields for e in app.of("live_voice")] == [
+        {"voice_provider": "gemini", "on": False, "connected": False, "spent_usd": 0.0, "reason": "", "loading": True}]
     ready.set()
     await app.live._loading
     await asyncio.sleep(0)

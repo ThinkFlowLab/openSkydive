@@ -323,6 +323,7 @@ describe("WebSpeechSource", () => {
     const recognizer = made[0] as Events;
     for (const event of ["onaudiostart", "onsoundstart", "onsoundend", "onspeechstart", "onspeechend"] as const) recognizer[event]();
     recognizer.onerror({ error: "no-speech" });
+    expect(heard.at(-1)).toBe(false);
     recognizer.onerror({ error: "network" });
     expect(heard).toEqual([false, true, false, true, false, null]);
   });

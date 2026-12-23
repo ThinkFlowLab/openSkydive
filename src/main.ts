@@ -60,10 +60,10 @@ const unreadSettingsOn = (tauri: boolean): typeof unreadSettings | undefined => 
 const endOldDictation = async (tauri: boolean): Promise<void> => void (tauri && (await tauriShell.invoke("voice_stop")));
 
 /** What dictation hears goes to the bar. */
-const dictationInto = (bar: () => Controller | null, redraw: () => void): VoiceSink => ({
-  heard: (text) => bar()?.hear(text),
-  sound: () => bar()?.awaitQuiet(),
-  submit: (text) => bar()?.handle({ type: "submit", text }),
+const dictationInto = (bar: () => Controller, redraw: () => void): VoiceSink => ({
+  heard: (text) => bar().hear(text),
+  sound: () => bar().awaitQuiet(),
+  submit: (text) => bar().handle({ type: "submit", text }),
   held: redraw,
   ended: redraw,
 });
@@ -114,7 +114,7 @@ async function startBar(): Promise<void> {
   const redraw = (): void => {
     if (controller !== null) show(controller.current);
   };
-  voice = new VoiceLink(speech, dictationInto(() => controller, redraw));
+  voice = new VoiceLink(speech, dictationInto(() => controller as Controller, redraw));
   const render = (state: OverlayState): void => {
     // First, so the panel says what dictation does now.
     voice.update(state);

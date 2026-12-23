@@ -177,11 +177,9 @@ impl Level {
 
     /// What changed with this block: sound began, or ended (also said for the first block).
     pub fn block(&mut self, samples: &[f32]) -> Option<bool> {
-        let rms = (samples.iter().map(|x| x * x).sum::<f32>() / samples.len().max(1) as f32).sqrt();
-        self.recent.push_back(rms);
-        if self.recent.len() > Self::ROOM_BLOCKS {
-            self.recent.pop_front();
-        }
+        let rms = (samples.iter().map(|x| x * x).sum::<f32>() / samples.len() as f32).sqrt();
+        self.recent.push_front(rms);
+        self.recent.truncate(Self::ROOM_BLOCKS);
         let mut ordered: Vec<f32> = self.recent.iter().copied().collect();
         ordered.sort_by(f32::total_cmp);
         let room = ordered[ordered.len() / 10].max(Self::SILENCE);
@@ -306,6 +304,9 @@ mod tests {
 
     #[test]
     fn sound_just_above_silence_is_not_told() {
+        let mut level = Level::default();
+        let at_the_line = [Level::SILENCE * Level::ABOVE_ROOM];
+        assert_eq!([&[0.0], &at_the_line, &at_the_line].map(|block| level.block(block)), [Some(false), None, None]);
         assert_eq!(levels(&[(20, 0.0), (20, 0.0088), (20, 0.0)]), [(0, false)]);
         assert_eq!(levels(&[(20, 0.0), (20, 0.009)]), [(0, false), (21, true)]);
     }

@@ -207,7 +207,7 @@ export class VoiceLink {
     const { lacksStart } = this;
     this.lacksStart = null;
     if (lacksStart === null && !tooShortToRun(said)) return this.sink.submit(said);
-    this.note = (lacksStart ?? heldNote)(said);
+    this.note = lacksStart === null ? heldNote(said) : lacksStart(said);
     this.show(said, false);
     this.sink.held?.(said);
   }
@@ -256,7 +256,7 @@ export class WebSpeechSource implements SpeechSource {
     return this.Recognition !== undefined;
   }
 
-  start(onText: (text: string, final: boolean) => void, _ended?: (reason: string) => void, onSound?: (on: boolean | null) => void): void {
+  start(onText: (text: string, final: boolean) => void, _ended?: (reason: string) => void, onSound: (on: boolean | null) => void = () => {}): void {
     if (this.Recognition === undefined) return;
     const recognition = new this.Recognition();
     recognition.continuous = false;
@@ -272,10 +272,10 @@ export class WebSpeechSource implements SpeechSource {
       }
       onText(text, final);
     };
-    recognition.onaudiostart = recognition.onsoundend = recognition.onspeechend = () => onSound?.(false);
-    recognition.onsoundstart = recognition.onspeechstart = () => onSound?.(true);
+    recognition.onaudiostart = recognition.onsoundend = recognition.onspeechend = () => onSound(false);
+    recognition.onsoundstart = recognition.onspeechstart = () => onSound(true);
     // It ends without speech every few seconds and starts anew; after any other error it is deaf.
-    recognition.onerror = ({ error }) => { if (error !== "no-speech") onSound?.(null); };
+    recognition.onerror = ({ error }) => { if (error !== "no-speech") onSound(null); };
     recognition.onend = () => {
       if (this.recognition === recognition) recognition.start();
     };
@@ -337,7 +337,7 @@ export class NativeSpeechSource implements SpeechSource, VoiceInfo {
     return this.stoppedWhy;
   }
 
-  start(onText: (text: string, final: boolean) => void, ended?: (reason: string) => void, onSound?: (on: boolean | null) => void): void {
+  start(onText: (text: string, final: boolean) => void, ended?: (reason: string) => void, onSound: (on: boolean | null) => void = () => {}): void {
     this.stop();
     this.stoppedWhy = null;
     this.unlisten = [
@@ -345,7 +345,7 @@ export class NativeSpeechSource implements SpeechSource, VoiceInfo {
         const heard = payload as { text: string; final: boolean };
         onText(heard.text, heard.final);
       }),
-      this.shell.listen("voice-sound", (payload) => onSound?.(payload === true)),
+      this.shell.listen("voice-sound", (payload) => onSound(payload === true)),
       this.shell.listen("voice-ended", (payload) => {
         const { reason, kind } = payload as VoiceStopped;
         this.stoppedWhy = reason;
