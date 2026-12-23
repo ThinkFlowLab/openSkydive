@@ -102,7 +102,6 @@ from .speech_detect import BLOCK_BYTES, BLOCK_MS, FloorDetector, _rms
 from . import voice_decide as vd
 from .voice_numbers import (Conflict, find_conflict, find_quote_conflict, heard_once, in_digits, is_yes, needs_checking,
                             read_back)
-from .voice_hums import is_hum
 from .voice_overlap import Overlap, faint_audio, possible_ack
 
 log = logging.getLogger(__name__)
@@ -2800,8 +2799,7 @@ class LiveVoice:
         ear = turn.intent or {}
         whole_request = ear.get("complete") is not False and ear.get("kind") not in (None, "chat", "unclear")
         placed = ear.get("kind") not in ("chat", "unclear") and self._handled(turn)
-        words = [text for text in (" ".join(turn.heard).strip(), turn.local_words.strip()) if text]
-        said_something = not all(map(is_hum, words)) if words else not turn.listened
+        said_something = bool(self._words_of(turn)) or not turn.listened
         return said_something and not any((whole_request, placed, turn.asked, turn.faint, bool(turn.reply_bytes),
                                            PAUSE in turn.intents, self._echo(turn)))
 
