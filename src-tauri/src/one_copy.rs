@@ -156,20 +156,22 @@ fn listen(contact: &mut File, lock: File) -> io::Result<Start> {
     let (ask, waiting) = mpsc::channel();
     let door = Arc::new(Door { token: here.token, ask, takes: AtomicBool::default(), ending: AtomicBool::default() });
     let (running, asks) = (Running { lock, door: door.clone() }, Asks { waiting, door: door.clone() });
-    thread::spawn(move || {
+    thread::spawn(move || door.answer_all(&listener));
+    Ok(Start::First(running, asks))
+}
+
+impl Door {
+    fn answer_all(self: Arc<Self>, listener: &TcpListener) {
         for stream in listener.incoming() {
-            let door = door.clone();
+            let door = self.clone();
             match stream {
                 Ok(stream) => drop(thread::spawn(move || door.answer(stream))),
                 // The next one may come through, as once the process has files to spare again.
                 Err(_) => thread::sleep(AFTER_A_FAILURE),
             }
         }
-    });
-    Ok(Start::First(running, asks))
-}
+    }
 
-impl Door {
     fn answer(&self, mut stream: TcpStream) {
         let asked = line_from(&stream, ASK_TIMEOUT).is_ok_and(|line| authenticates(&line, &self.token));
         if asked && !self.ending.load(Ordering::SeqCst) && self.is_taken_up() {
