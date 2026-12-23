@@ -67,13 +67,13 @@ class Columns:
     """The roles a heading gives the cells of the rows under it, which are then written without one ("10 Paid")."""
 
     roles: list[str]  # empty for a column whose cells have their own
-    depths: range  # how much deeper than the heading its rows are
+    depth: int  # how much deeper than the heading its rows are, at most
 
     def cells(self, line: str, deeper: int) -> Iterator[tuple[Element, str]]:
         """Each cell with its column's role; with every role of the heading in a row that has another number of bars, since
         a cell was left out or a text has a bar of its own."""
         bars = [bar.start() for bar in _BAR.finditer(_QUOTED.sub(lambda text: "_" * len(text[0]), line))]
-        for element in elements_on(line) if deeper in self.depths else []:
+        for element in elements_on(line) if deeper <= self.depth else []:
             if element.at is not None:
                 column = bisect(bars, element.at)
                 roles = self.roles[column:column + 1] if len(bars) + 1 == len(self.roles) else dict.fromkeys(self.roles)
@@ -87,9 +87,9 @@ def columns_of(line: str) -> Columns | None:
         return None
     columns = heading[2].split(" | ")
     if heading[1] == "Visual records":
-        return Columns(["" if _NO_ROLE.fullmatch(role) else _STATES.sub("", role) for role in columns], range(1, 2))
+        return Columns(["" if _NO_ROLE.fullmatch(role) else _STATES.sub("", role) for role in columns], 1)
     roles = (_COLUMN_ROLE.search(column) for column in columns)
-    return Columns([_STATES.sub("", role[1]) if role else "" for role in roles], range(1, 3))
+    return Columns([_STATES.sub("", role[1]) if role else "" for role in roles], 2)
 
 
 def shared_roles(line: str) -> dict[int, str]:
