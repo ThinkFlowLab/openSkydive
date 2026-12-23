@@ -258,6 +258,17 @@ describe("the connection test", () => {
     expect(said()).toBe("");
   });
 
+  it("forgets the answer about a key that was replaced", async () => {
+    button("Test connection").click();
+    setup.endCheck("Gemini refused the key.");
+    await settle();
+    button("Change").click();
+    fill("Gemini key", "sk-new");
+    button("Save key").click();
+    await settle();
+    expect(said()).toBe("");
+  });
+
   it("says nothing of the last voice once another is saved elsewhere", async () => {
     button("Test connection").click();
     setup.endCheck();
