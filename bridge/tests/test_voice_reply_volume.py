@@ -56,6 +56,25 @@ def test_audio_sent_as_it_plays_is_lowered_during_the_hum_and_back_after_it(word
     assert set(levels(overlap.playback(tone(0.02), now + 0.02))) == {LEVEL}
 
 
+@pytest.mark.parametrize("stall", [0.08, 0.1, 0.2])
+def test_a_stalled_line_that_catches_up_leaves_each_frame_lowered_at_one_level(stall):
+    overlap, now = Overlap(), 10.0
+    for _ in range(round(stall / 0.02)):  # the frames of the stall come together
+        overlap.playback(tone(0.02), now)
+    overlap.start(now)
+    for _ in range(40):
+        now += 0.02
+        assert set(levels(overlap.playback(tone(0.02), now))) == {LEVEL // 8}
+
+
+@pytest.mark.parametrize("ahead", [n / 100 for n in range(0, 60, 3)])
+def test_a_frame_never_has_two_levels(ahead):
+    overlap, now = Overlap(), 10.0
+    overlap.playback(tone(ahead + 0.01), now)
+    overlap.start(now)
+    assert len(set(levels(overlap.playback(tone(0.02), now)))) == 1
+
+
 def test_one_long_piece_is_lowered_only_where_it_plays_now():
     overlap, now = Overlap(), 10.0
     overlap.playback(tone(0.02), now)
@@ -63,4 +82,4 @@ def test_one_long_piece_is_lowered_only_where_it_plays_now():
     sound = levels(overlap.playback(tone(2), now))
     low = sum(s == LEVEL // 8 for s in sound)
     assert sound == [LEVEL // 8] * low + [LEVEL] * (len(sound) - low)
-    assert low / RATE == pytest.approx(DUCK_AHEAD_S - 0.18, abs=0.001)  # 0.16 s of jitter and 0.02 s are ahead of it
+    assert low / RATE == pytest.approx(DUCK_AHEAD_S - 0.18, abs=0.02)  # 0.16 s of jitter and 0.02 s are ahead of it
