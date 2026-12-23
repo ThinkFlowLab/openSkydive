@@ -64,6 +64,10 @@ in Settings → Updates → *Check for updates*.
 **Settings → Updates → Check now** asks GitHub at once, also when the daily check is off. It says whether you are up to
 date, which release is newer, or why it could not check.
 
+On Windows and Linux one copy of openSkydive runs for each settings folder. Opening it again shows the bar of the copy that
+runs, so quit that copy before you open a new version. To run a second copy from source beside the installed app, set
+`OPENSKYDIVE_HOME` to another folder for it.
+
 What stays on Windows after you uninstall openSkydive: [Privacy](privacy.md#files-openskydive-keeps-on-your-computer).
 
 ## Run from source

@@ -3,10 +3,11 @@ import { isRunning, type OverlayState } from "./overlayState";
 import type { Mode } from "./protocol";
 
 /**
- * A request from another agent, passed on by the core. `request` names one that waits for the overlay: its start
+ * A request passed on by the core: `open` from the person, who started the app again, the others from another agent. `request` names one that waits for the overlay: its start
  * brings the id back, or the overlay says it could not take it up.
  */
 export type RemoteRequest =
+  | { type: "open" }
   | { type: "run_task"; text: string; mode: Mode; request?: string }
   | { type: "drive"; text: string; mode: Mode; request?: string }
   | { type: "stop" }
@@ -15,6 +16,8 @@ export type RemoteRequest =
 /** What a remote request means for the overlay: the same intents a person would make. */
 export function routeRemote(request: RemoteRequest, state: OverlayState): Intent[] {
   switch (request.type) {
+    case "open":
+      return [{ type: "open" }];
     case "run_task":
     case "drive": {
       const remote = request.request;

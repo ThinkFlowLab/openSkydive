@@ -5,13 +5,13 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
 use tauri::menu::{Menu, MenuBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
-    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewUrl,
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize, RunEvent, WebviewUrl,
     WebviewWindow, WebviewWindowBuilder, Window,
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
@@ -34,6 +34,7 @@ use crate::layout::{
 use crate::login_env;
 use crate::login_item;
 use crate::notes::{self, AppNotes, NotesFile};
+use crate::one_copy::{self, Running, Start};
 use crate::permissions::{self, Permissions};
 use crate::providers::{required_variable, ADDRESS_VARIABLE, PROVIDERS};
 use crate::remote::{self, BarInbox, RemoteAction, RemoteHub, Reply};
@@ -508,20 +509,33 @@ fn turn_down(core: &Core, starts: Vec<String>) {
     }
 }
 
-/// A task request is held because the bar's page has not run yet. On Linux it runs only once the window is first
-/// shown: show it now, as the page itself would for the task (`show_bar`, no focus), so the page runs and takes the
-/// request. Elsewhere a hidden window's page runs anyway and shows the bar when it starts the task.
-fn show_bar_for_held_task(app: &AppHandle) {
+/// Opens the bar for the person who started the app again, as its shortcut does. An open bar stays open.
+fn open_bar(app: &AppHandle) {
+    let core = app.state::<Core>();
+    // Sent while the lock is held, so the page cannot begin to listen in between.
+    let mut inbox = core.bar_inbox.lock().unwrap();
+    match inbox.open() {
+        Some(request) => {
+            let _ = app.emit_to(BAR, "remote", request);
+        }
+        None => show_bar_for_held_request(app),
+    }
+}
+
+/// A request is held because the bar's page has not run yet. On Linux it runs only once the window is first
+/// shown: show it now, as the page itself would for the request (`show_bar`, no focus), so the page runs and takes the
+/// request. Elsewhere a hidden window's page runs anyway and shows the bar itself.
+fn show_bar_for_held_request(app: &AppHandle) {
     if !cfg!(target_os = "linux") {
         return;
     }
     match window(app, BAR) {
         Some(bar) => {
             if let Err(error) = bar.show() {
-                eprintln!("openSkydive: could not show the bar for another agent's task: {error}");
+                eprintln!("openSkydive: could not show the bar for a request: {error}");
             }
         }
-        None => eprintln!("openSkydive: no bar window for another agent's task"),
+        None => eprintln!("openSkydive: no bar window for a request"),
     }
 }
 
@@ -1834,7 +1848,7 @@ fn set_remote(app: &AppHandle, on: bool) {
                 Some(request) => {
                     let _ = handle.emit_to(BAR, "remote", request);
                 }
-                None if action.starts_task() => show_bar_for_held_task(&handle),
+                None if action.starts_task() => show_bar_for_held_request(&handle),
                 None => {}
             }
         }
@@ -1924,11 +1938,7 @@ fn check_setup_if_asked(context: &tauri::Context) {
             std::process::exit(2);
         }
     };
-    // The folder the app's path resolver gives as its config folder, which needs a running app.
-    let platform = dirs::config_dir().unwrap_or_default().join(&context.config().identifier);
-    let home = std::env::var(crate::dev_home::VARIABLE).ok();
-    let (config, _) = crate::dev_home::folders(home.as_deref(), platform.clone(), platform);
-    let store = FileStore::new(config.join("settings.json"));
+    let store = FileStore::new(config_folder(context).join("settings.json"));
     let settings = store.load();
     if let Some(place) = store.problem() {
         eprintln!("openSkydive --doctor: settings.json could not be read in full ({place}). These checks may not use your model.");
@@ -1944,10 +1954,46 @@ fn check_setup_if_asked(context: &tauri::Context) {
     ));
 }
 
+/// The folder the app's path resolver gives as its config folder, which needs a running app.
+fn config_folder(context: &tauri::Context) -> PathBuf {
+    let platform = dirs::config_dir().unwrap_or_default().join(&context.config().identifier);
+    let home = std::env::var(crate::dev_home::VARIABLE).ok();
+    crate::dev_home::folders(home.as_deref(), platform.clone(), platform).0
+}
+
+/// How long a copy that does not answer gets to end, such as one that an installer has just closed.
+const ENDS_WITHIN: Duration = Duration::from_secs(5);
+
+/// Claims the settings folder for this copy. When another copy runs on it, that one opens its bar and this one ends.
+/// None on macOS, which itself opens an installed app once, and when it cannot be told whether another copy runs.
+fn only_copy(context: &tauri::Context) -> Option<(Running, mpsc::Receiver<()>)> {
+    if cfg!(target_os = "macos") {
+        return None;
+    }
+    let folder = config_folder(context);
+    match one_copy::start(&folder, ENDS_WITHIN) {
+        Ok(Start::First(running, asks)) => Some((running, asks)),
+        Ok(Start::Second) => {
+            eprintln!(
+                "openSkydive already runs with the settings in {}, and opens its bar. To run another copy beside it, \
+                 set {} to another folder.",
+                folder.display(),
+                crate::dev_home::VARIABLE,
+            );
+            std::process::exit(0);
+        }
+        Err(error) => {
+            eprintln!("openSkydive: could not tell whether it already runs, so it starts: {error}");
+            None
+        }
+    }
+}
+
 pub fn run() {
     let context = tauri::generate_context!();
     serve_mcp_if_asked(context.package_info());
     check_setup_if_asked(&context);
+    let (running, asks) = only_copy(&context).unzip();
     let shortcut_plugin = tauri_plugin_global_shortcut::Builder::new()
         .with_handler(|app, shortcut, event| {
             if event.state() != ShortcutState::Pressed {
@@ -1962,7 +2008,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(shortcut_plugin)
-        .setup(|app| {
+        .setup(move |app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let home = std::env::var(crate::dev_home::VARIABLE).ok();
@@ -2070,6 +2116,10 @@ pub fn run() {
             std::thread::spawn(move || watch_updates(watcher, nudges));
             place_mascot(&handle);
             start_bridge(&handle);
+            if let Some(asks) = asks {
+                let opening = handle.clone();
+                std::thread::spawn(move || asks.iter().for_each(|()| open_bar(&opening)));
+            }
             if !demo_from_env() {
                 // The check starts the helper and may ask the login shell for the key: off the main thread.
                 let checking = handle.clone();
@@ -2144,8 +2194,16 @@ pub fn run() {
             crate::voice::voice_start,
             crate::voice::voice_stop,
         ])
-        .run(context)
-        .expect("openSkydive failed to start");
+        .build(context)
+        .expect("openSkydive failed to start")
+        .run(move |_, event| {
+            // A restart starts the next copy right after this event, while this process still runs.
+            if let (RunEvent::Exit, Some(running)) = (event, &running) {
+                if let Err(error) = running.end() {
+                    eprintln!("openSkydive: could not give up its settings folder: {error}");
+                }
+            }
+        });
 }
 
 #[cfg(test)]

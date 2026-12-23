@@ -83,6 +83,8 @@ impl RemoteAction {
 #[derive(Debug, Default)]
 pub struct BarInbox {
     listening: bool,
+    /// The person started the app again before the page listened: the bar opens once it does, however late.
+    open_asked: bool,
     held: VecDeque<Held>,
 }
 
@@ -112,13 +114,22 @@ impl BarInbox {
         (None, dropped)
     }
 
+    /// The person asks for the bar: the request to send the page now, or none while the page does not listen yet.
+    pub fn open(&mut self) -> Option<Value> {
+        self.open_asked = !self.listening;
+        self.listening.then(open_request)
+    }
+
     /// The page listens from now on: the requests held for it that are still waited for, in the order they came,
     /// and the ids of the starts dropped for their age, to be turned down.
     pub fn listening(&mut self, now: Instant) -> (Vec<Held>, Vec<String>) {
         self.listening = true;
-        let (fresh, old): (Vec<Held>, Vec<Held>) = std::mem::take(&mut self.held)
+        let (mut fresh, old): (Vec<Held>, Vec<Held>) = std::mem::take(&mut self.held)
             .into_iter()
             .partition(|held| now.saturating_duration_since(held.since) < ACCEPT_WITHIN);
+        if std::mem::take(&mut self.open_asked) {
+            fresh.push(Held { request: open_request(), start: None, since: now });
+        }
         (fresh, old.into_iter().filter_map(|held| held.start).collect())
     }
 
@@ -126,6 +137,10 @@ impl BarInbox {
     pub fn clear(&mut self) {
         self.held.clear();
     }
+}
+
+fn open_request() -> Value {
+    serde_json::json!({ "type": "open" })
 }
 
 /// The id of a step's answer from the bridge, which goes to the one client that sent the step.
@@ -1406,6 +1421,20 @@ mod tests {
         let (fresh, _) = inbox.listening(now);
         assert_eq!(fresh.len(), HELD_MAX);
         assert_eq!(fresh[0].request, serde_json::json!({"n": 1}));
+    }
+
+    #[test]
+    fn a_person_who_starts_the_app_again_gets_the_bar_once_the_page_listens_however_late() {
+        let (mut inbox, now) = (BarInbox::default(), Instant::now());
+        let open = serde_json::json!({"type": "open"});
+        assert_eq!((inbox.open(), inbox.open()), (None, None));
+        // The door for other agents closing is not about the person.
+        inbox.clear();
+        let (fresh, old) = inbox.listening(now + ACCEPT_WITHIN * 3);
+        assert_eq!(fresh.into_iter().map(|held| (held.request, held.start)).collect::<Vec<_>>(), [(open.clone(), None)]);
+        assert!(old.is_empty());
+        assert_eq!(inbox.open(), Some(open));
+        assert_eq!(inbox.listening(now), (vec![], vec![]));
     }
 
     #[test]

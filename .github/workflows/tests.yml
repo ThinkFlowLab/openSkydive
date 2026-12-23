@@ -114,7 +114,7 @@ jobs:
           workspaces: src-tauri
       # generate_context! fails to compile when tauri.conf.json's frontendDist is missing; the tests never load it.
       - run: mkdir -p dist
-      - run: cargo test --lib --test mcp_mode --test update --test doctor --quiet
+      - run: cargo test --lib --test mcp_mode --test update --test doctor --test one_copy --quiet
         working-directory: src-tauri
       - run: cargo clippy --quiet -- -D warnings
         working-directory: src-tauri
@@ -139,7 +139,7 @@ jobs:
       # generate_context! fails to compile when tauri.conf.json's frontendDist is missing; the tests never load it.
       - run: mkdir -p dist
         shell: bash
-      - run: cargo test --lib --test mcp_mode --test update --test doctor --quiet
+      - run: cargo test --lib --test mcp_mode --test update --test doctor --test one_copy --quiet
         working-directory: src-tauri
 
   bridge:
@@ -351,6 +351,11 @@ jobs:
           xvfb-run -a -s "-screen 0 1920x1080x24" dbus-run-session -- sh -c \
             'openbox & xterm -maximized & sleep 2; bridge/.venv/bin/python qa/linux-smoke/smoke.py \
               --app src-tauri/target/debug/openskydive --out "$RUNNER_TEMP/linux-smoke"'
+      - name: The app started again opens the first copy's bar
+        run: |
+          xvfb-run -a -s "-screen 0 1920x1080x24" dbus-run-session -- sh -c \
+            'openbox & sleep 1; bridge/.venv/bin/python qa/linux-smoke/second_start.py \
+              --app src-tauri/target/debug/openskydive --out "$RUNNER_TEMP/linux-smoke/second-start"'
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -30,6 +30,12 @@ describe("routeRemote", () => {
     expect(routeRemote({ type: "drive", text: "x", mode: "act" }, running)).toEqual([]);
   });
 
+  it("opens the bar as the person does when they start the app again, and never closes an open one", () => {
+    const open = state([{ type: "ui/open" }]);
+    for (const now of [initialState(), open, running, done]) expect(routeRemote({ type: "open" }, now)).toEqual([{ type: "open" }]);
+    expect(reduce(open, { type: "ui/open" })).toMatchObject({ phase: "prompt", view: "panel", focused: true });
+  });
+
   it("does not interrupt a running task", () => {
     expect(routeRemote({ type: "run_task", text: "x", mode: "act" }, running)).toEqual([]);
   });

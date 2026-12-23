@@ -1,0 +1,220 @@
+//! A second start on the same settings folder, with real processes and the built app.
+
+use std::path::Path;
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::mpsc::Receiver;
+use std::time::{Duration, Instant};
+
+use openskydive_lib::one_copy::{start, Running, Start};
+
+const APP: &str = env!("CARGO_BIN_EXE_openskydive");
+const PATIENCE: Duration = Duration::from_secs(10);
+/// Far longer than a start takes, for a slow CI machine.
+const SOON: Duration = Duration::from_secs(60);
+/// Names the folder to the test process that plays a copy of the app.
+const COPY_ON: &str = "OPENSKYDIVE_TEST_COPY_ON";
+
+fn first(folder: &Path) -> (Running, Receiver<()>) {
+    match start(folder, PATIENCE).unwrap() {
+        Start::First(running, asks) => (running, asks),
+        Start::Second => panic!("this start found another copy"),
+    }
+}
+
+fn is_second(folder: &Path) -> bool {
+    matches!(start(folder, PATIENCE).unwrap(), Start::Second)
+}
+
+#[test]
+fn each_later_start_opens_the_bar_of_the_first_copy() {
+    let home = tempfile::tempdir().unwrap();
+    let (_running, asks) = first(home.path());
+    assert!(asks.try_recv().is_err());
+    for _ in 0..3 {
+        assert!(is_second(home.path()));
+        assert_eq!(asks.try_recv(), Ok(()));
+    }
+    assert!(asks.try_recv().is_err());
+}
+
+#[test]
+fn copies_on_other_folders_run_side_by_side() {
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (_first, asks) = first(one.path());
+    let _second = first(&two.path().join("not made yet"));
+    assert!(asks.try_recv().is_err());
+}
+
+#[test]
+fn of_starts_at_the_same_moment_one_goes_on_and_hears_the_others() {
+    let home = tempfile::tempdir().unwrap();
+    let starts: Vec<Start> = std::thread::scope(|scope| {
+        let waiting: Vec<_> = (0..4).map(|_| scope.spawn(|| start(home.path(), PATIENCE).unwrap())).collect();
+        waiting.into_iter().map(|one| one.join().unwrap()).collect()
+    });
+    let firsts: Vec<_> = starts.iter().filter_map(|one| match one {
+        Start::First(_, asks) => Some(asks.try_iter().count()),
+        Start::Second => None,
+    }).collect();
+    assert_eq!(firsts, [3]);
+}
+
+#[test]
+fn an_app_that_restarts_itself_finds_no_other_copy() {
+    let home = tempfile::tempdir().unwrap();
+    let (running, asks) = first(home.path());
+    running.end().unwrap();
+    // The old process still runs here, as it does when it starts the new one.
+    let (_next, _) = first(home.path());
+    assert!(asks.try_recv().is_err());
+}
+
+#[test]
+fn a_copy_that_is_ending_does_not_promise_its_bar() {
+    let home = tempfile::tempdir().unwrap();
+    let (running, asks) = first(home.path());
+    running.end().unwrap();
+    // As a start sees it that looked at the lock just before.
+    let lock = std::fs::File::open(home.path().join("running.lock")).unwrap();
+    lock.lock().unwrap();
+    assert!(start(home.path(), Duration::from_millis(50)).is_err());
+    assert!(asks.try_recv().is_err());
+}
+
+#[test]
+fn a_start_while_the_first_copy_ends_waits_for_its_end_and_goes_on() {
+    let home = tempfile::tempdir().unwrap();
+    let (running, asks) = first(home.path());
+    // Nobody listens for later starts any more, and the lock is still there.
+    drop(asks);
+    std::thread::scope(|scope| {
+        let next = scope.spawn(|| first(home.path()));
+        assert!(!next.is_finished());
+        running.end().unwrap();
+        next.join().unwrap();
+    });
+}
+
+#[test]
+fn a_copy_that_neither_answers_nor_ends_is_an_error_and_not_a_silent_end() {
+    let home = tempfile::tempdir().unwrap();
+    let (_running, asks) = first(home.path());
+    drop(asks);
+    assert!(start(home.path(), Duration::from_millis(50)).is_err());
+}
+
+#[test]
+fn only_a_start_that_can_read_the_folder_opens_the_bar() {
+    use std::io::{Read, Write};
+    let home = tempfile::tempdir().unwrap();
+    let (running, asks) = first(home.path());
+    let port = port_in(home.path(), &running);
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    writeln!(stream, r#"{{"token":"a guess"}}"#).unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    assert_eq!((answer.as_str(), asks.try_recv().is_err()), ("", true));
+}
+
+fn port_in(folder: &Path, _while: &Running) -> u16 {
+    let contact = std::fs::read_to_string(folder.join("running.json")).unwrap();
+    serde_json::from_str::<serde_json::Value>(&contact).unwrap()["port"].as_u64().unwrap() as u16
+}
+
+#[cfg(unix)]
+#[test]
+fn other_users_cannot_read_where_the_copy_listens() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().unwrap();
+    let _copy = first(home.path());
+    let mode = std::fs::metadata(home.path().join("running.json")).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+}
+
+/// Plays a copy of the app for `a_killed_copy_...`, which starts this test alone in its own process.
+#[test]
+fn copy_until_killed() {
+    let Some(folder) = std::env::var_os(COPY_ON) else { return };
+    let (_running, asks) = first(Path::new(&folder));
+    let _ = asks.recv_timeout(SOON);
+    let _ = asks.recv_timeout(SOON);
+}
+
+#[test]
+fn a_killed_copy_leaves_nothing_that_stops_the_next_start() {
+    let home = tempfile::tempdir().unwrap();
+    let copy = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "copy_until_killed"])
+        .env(COPY_ON, home.path())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut copy = Ended(copy);
+    let contact = home.path().join("running.json");
+    let since = Instant::now();
+    while std::fs::metadata(&contact).map_or(0, |file| file.len()) == 0 {
+        assert!(since.elapsed() < SOON, "the copy did not start");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(is_second(home.path()));
+    copy.0.kill().unwrap();
+    copy.0.wait().unwrap();
+    assert!(contact.exists());
+    first(home.path());
+}
+
+/// A process that does not outlive the test.
+struct Ended(Child);
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// The built app's output, once it ends by itself; a copy that goes on running fails.
+fn app_ends(home: &Path, arguments: &[&str]) -> Output {
+    let mut app = Ended(
+        Command::new(APP)
+            .args(arguments)
+            .env("OPENSKYDIVE_HOME", home)
+            .env("OPENSKYDIVE_FAKE", "1")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let since = Instant::now();
+    while app.0.try_wait().unwrap().is_none() {
+        assert!(since.elapsed() < SOON, "the app {arguments:?} went on running");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let mut output = Output { status: app.0.wait().unwrap(), stdout: vec![], stderr: vec![] };
+    std::io::copy(&mut app.0.stdout.take().unwrap(), &mut output.stdout).unwrap();
+    std::io::copy(&mut app.0.stderr.take().unwrap(), &mut output.stderr).unwrap();
+    output
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn the_app_started_again_opens_the_first_copys_bar_and_ends() {
+    let home = tempfile::tempdir().unwrap();
+    let (_running, asks) = first(home.path());
+    let output = app_ends(home.path(), &[]);
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{:?}: {said}", output.status);
+    assert!(said.contains("already runs"), "{said}");
+    assert_eq!(asks.try_iter().count(), 1);
+}
+
+#[test]
+fn the_command_line_modes_work_beside_a_running_copy_and_leave_its_bar_alone() {
+    let home = tempfile::tempdir().unwrap();
+    let (_running, asks) = first(home.path());
+    let entries = app_ends(home.path(), &["--mcp", "--print-config"]);
+    assert!(String::from_utf8_lossy(&entries.stdout).contains("claude mcp add openskydive"));
+    let doctor = app_ends(home.path(), &["--doctor", "--not-an-option"]);
+    assert!(String::from_utf8_lossy(&doctor.stderr).contains("openSkydive --doctor: unknown arguments"));
+    assert!(asks.try_recv().is_err());
+}

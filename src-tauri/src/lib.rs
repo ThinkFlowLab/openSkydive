@@ -20,6 +20,7 @@ pub mod login_env;
 mod login_item;
 pub mod mcp_mode;
 pub mod notes;
+pub mod one_copy;
 pub mod model_ref;
 pub mod permissions;
 pub mod providers;
