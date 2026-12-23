@@ -15,7 +15,29 @@ The changed lines are written here as "~" and the line; the real diff marks them
 What matters for the code under test is that neither a diff nor "unchanged" holds the whole tree.
 """
 
+import re
+
 FULL = "Tree: full"
+_ELEMENT_READ = re.compile(r"\.element\((\d+)\)\.read\(\)$")
+
+
+def element_read(code: str) -> int | None:
+    """The element a read of one element (``app.element(N).read()``) reads, or None for any other code."""
+    found = _ELEMENT_READ.search(code.strip())
+    return int(found.group(1)) if found else None
+
+
+def element_reply(tree: str, number: int) -> str | None:
+    """A read of one element, as the driver at 8f79c0b answered it on Linux (12-22): "Element N:", "Tree: full"
+    and the element's own line, every time (it is not delivered against an earlier read, and it does not move
+    the window's base). None when the tree does not show the element."""
+    for line in split(tree)[1].splitlines():
+        for segment in line.strip().lstrip("+~").split(" | "):
+            if re.match(rf"{number} \S", segment.strip()):
+                return (f"Element {number}:\n{FULL}\n{segment.strip()}\n"
+                        "Window tree partial: Related objects remain unread within this node/depth/time budget.\n"
+                        "Captured details available.\n")
+    return None
 
 
 def split(tree: str) -> tuple[str, str]:

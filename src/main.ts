@@ -12,7 +12,7 @@ import { FakeTransport } from "./transport/fakeTransport";
 import { tauriVoiceKeeper, tauriVoiceSetup } from "./transport/tauriVoiceSetup";
 import { inTauri, listenJson, tauriShell } from "./transport/tauriShell";
 import { TauriTransport } from "./transport/tauriTransport";
-import { Controller, type VoiceKeeper } from "./ui/controller";
+import { Controller, type LiveTask, type VoiceKeeper } from "./ui/controller";
 import { createInkView } from "./ui/inkView";
 import { createMascotView } from "./ui/mascotView";
 import { createWelcomeView, type Permissions, type StreamingApi } from "./welcome/welcomeView";
@@ -20,6 +20,7 @@ import type { KeyStatus } from "./settings/api";
 import { attachBarDrag } from "./ui/barDrag";
 import { createBarSizer } from "./ui/barSizer";
 import { createShellSync } from "./ui/shellSync";
+import { keepPage } from "./ui/keepPage";
 import { PanelKeys, previewShortcuts, shellShortcuts, type ShortcutSource } from "./ui/panelKeys";
 import { createView } from "./ui/view";
 import { speechLocale, speechSourceFor, VoiceLink, WebSpeechSource } from "./ui/voice";
@@ -150,9 +151,12 @@ async function startBar(): Promise<void> {
 
   if (tauri) {
     // Other agents' requests wait in the app until this listens (a bar never shown may not have run yet, on Linux).
-    void listenJson<RemoteRequest>("remote", (request) => {
-      for (const intent of routeRemote(request, active.current)) active.handle(intent);
-    })
+    void Promise.all([
+      listenJson<RemoteRequest>("remote", (request) => {
+        for (const intent of routeRemote(request, active.current)) active.handle(intent);
+      }),
+      listenJson<LiveTask>("live-task", (task) => active.pickUp(task)),
+    ])
       .then(() => tauriShell.invoke("bar_listening"))
       // Held requests then stay in the app and are never sent (none older than 5 s is): their clients stop waiting
       // on their own, and nothing starts late.
@@ -165,6 +169,7 @@ async function startBar(): Promise<void> {
     // A long answer may use most of the screen before the panel scrolls.
     const bodyMax = Math.max(320, Math.round(screen.availHeight - 300));
     document.documentElement.style.setProperty("--body-max", `${bodyMax}px`);
+    document.documentElement.style.setProperty("--bar-height", `${screen.availHeight}px`);
     // On a narrow screen the pill's words give way, never its Stop button.
     document.documentElement.style.setProperty("--bar-max", `${screen.availWidth}px`);
     // One path sizes the window: the root's own box, at most once a frame, only when it changed.
@@ -273,4 +278,5 @@ const views: Record<string, () => void | Promise<void>> = {
   settings: startSettings,
   welcome: startWelcome,
 };
+if (import.meta.env.PROD) keepPage(window);
 void (views[params.get("view") ?? "bar"] ?? startBar)();

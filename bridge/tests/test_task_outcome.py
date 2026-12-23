@@ -1,5 +1,6 @@
 """Replay observed accessibility states without using a desktop."""
 import asyncio
+import time
 
 import pytest
 
@@ -397,6 +398,197 @@ async def test_spoken_calculation_must_match_the_actual_display(expression):
     assert (await replay(request, CALC + "4 text 13×8\n6 text 104"))[0] == "done"
 
 
+KEYPAD = "\n".join([*(f"\t1{d} button {d}" for d in range(10)), "\t20 button 加", "\t21 button −", "\t22 button 乘", "\t24 button 等于"])
+KEY_IDS = {**{str(d): 10 + d for d in range(10)}, "+": 20, "-": 21, "×": 22, "=": 24}
+
+
+def calculator(*lines):
+    return CALC + "".join(f"\t{n} text \u200e{line}\n" for n, line in enumerate(lines, 4)) + KEYPAD
+
+
+async def press_and_finish(request, keys, last, *, read_each_time):
+    """Press the keys in Calculator through a session. Return how the task ended and the keys that were refused."""
+    refused = []
+
+    async def script(emit, authorize):
+        def read(*lines):
+            emit("tool_result", {"name": "computer_use", "result": {"content": [{"text": calculator(*lines)}]}})
+
+        read("0")
+        entered = ""
+        for key in keys:
+            entered += key
+            if key in KEY_IDS and await authorize(f"点击 {key}", f"app.element({KEY_IDS[key]}).click()"):
+                refused.append(key)
+            if read_each_time and "=" not in entered:
+                read(entered)
+        read(*last)
+        return "已完成"
+
+    overlay = Overlay(Scripted(script))
+    await overlay.send("start", task="t", text="用计算器计算 " + request, mode="act")
+    await asyncio.wait_for(overlay.session._worker, 2)
+    await overlay.session.close()
+    return overlay.events[-1].type, refused
+
+
+@pytest.mark.parametrize("read_each_time", [False, True])
+@pytest.mark.parametrize("command,keys,shown,result", [
+    ("1+2+3", "1+2+3=", "1+2+3", "6"),
+    ("1+2+2", "1+2+2=", "1+2+2", "5"),
+    ("12加7再乘3", "12+7=×3=", "19×3", "57"),
+    ("100-30-25", "100-30-25=", "100−30−25", "45"),
+    ("18*4，然后再加 9", "18×4=+9=", "72+9", "81"),
+    ("18*4，然后 + 9", "18×4=+9=", "72+9", "81"),
+    ("(12+3)*4", "12+3=×4=", "15×4", "60"),
+    ("4*(12+3)", "12+3=×4=", "15×4", "60"),
+    ("33*(37+48)", "33×(37+48)=", "33×(37+48)", "2,805"),
+    ("12+3/6", "12+3÷6=", "12+3÷6", "12.5"),
+    ("60/2+3", "60÷2=+3=", "30+3", "33"),
+    ("1+2x3", "2×3=+1=", "6+1", "7"),
+    ("十二除以三加四", "12÷3=+4=", "4+4", "8"),
+    ("一除以二加三", "1÷2+3=", "1÷2+3", "3.5"),
+    ("1.5加2加3", "1.5+2+3=", "1.5+2+3", "6.5"),
+    ("37加48加5", "37+48+5=", "37+48+5", "90"),
+    ("37+48，再除以2", "37+48=÷2=", "85÷2", "42.5"),
+    ("37+48，接着减去 5", "37+48=-5=", "85−5", "80"),
+    ("37+48+(-5)", "37+48-5=", "37+48+(-5)", "80"),
+    ("37加48加负5", "37+48-5=", "37+48+(-5)", "80"),
+    ("37+48，再加一", "37+48=+1=", "85+1", "86"),
+    ("37+48+1,000", "37+48+1000=", "37+48+1,000", "1,085"),
+    ("1加1加1", "1+1=+1=", "2+1", "3"),
+    ("1+2-3", "1+2=-3=", "3−3", "0"),
+    ("12加7再乘3再减 5", "(12+7)×3-5=", "(12+7)×3−5", "52"),
+    ("12加7再乘3再减 5", "12+7=×3=-5=", "57−5", "52"),
+    ("60/2+3，再加 4", "60÷2=+3=+4=", "33+4", "37"),
+    ("50-10/2", "10÷2=", "50-5", "45"),
+    ("50-10+5", "50-10=+5=", "40+5", "45"),
+    ("三加四，再加五等于几", "3+4+5=", "3+4+5", "12"),
+])
+async def test_a_sum_with_a_sign_and_a_figure_beside_it_can_go_on(command, keys, shown, result, read_each_time):
+    assert await press_and_finish(command, keys, (shown, result), read_each_time=read_each_time) == ("done", [])
+
+
+@pytest.mark.parametrize("command,shown,result", [
+    ("1+2+3", "1+2", "4"), ("1+2+3", "1+2+4", "7"), ("10-5-3", "5-5", "0"), ("37+48，再除以2", "37+46", "83"),
+    ("37+48，再除以2", "85+48", "133"), ("37+48，再加 1 行备注", "37+48", "84"), ("37+48，再加 1 行备注", "37+46", "83"),
+    ("37+48，再加 1 行备注", "85+48", "133"), ("37+48 加 1 行备注", "37+46", "83"), ("37+48 加 1 行备注", "33+48", "81"),
+    ("37+48-2026年", "37+46", "83"), ("37+48-2026年", "33+48", "81"), ("1+2+3", "5+6", "11"), ("37加48加5", "37+46+5", "88"),
+    ("37加48加5", "33+48+5", "86"), ("(12+3)*4", "11+6", "17"), ("1+2+3", "5+1", "6"),
+])
+async def test_a_wrong_display_of_a_longer_calculation_fails(command, shown, result):
+    assert (await press_and_finish(command, "", (shown, result), read_each_time=False))[0] == "failed"
+
+
+@pytest.mark.parametrize("pasted", ["12,34,56,", "一二三", "1.2", "3 ", "1+", "再", "1,234,", "4)", "点一", "5加"])
+def test_a_long_pasted_text_does_not_hold_up_pause_and_stop(pasted):
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    text = (pasted * 50_000)[:50_000]
+    started = time.process_time()
+    for request in (text, "用计算器计算 " + text, "用计算器计算 1+2。" + text):
+        TaskOutcome(request)
+    check = TaskOutcome("用计算器计算 1+2+3")
+    check.saw(calculator(text + "x", "1" + " " * 50_000 + "x", "6"))
+    assert time.process_time() - started < 4  # a pattern that is quadratic in the length needs 16 s for one
+
+
+@pytest.mark.parametrize("pasted", ["“", "“a ", "输入“", "type “", "“，", "“并把", "“\n", '" ', "把“a”"])
+def test_quotes_that_never_close_are_read_once(pasted):
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    started = time.process_time()
+    TaskOutcome("修改备注 " + (pasted * 50_000)[:50_000])
+    assert time.process_time() - started < 4  # reading on from each quote needs over 10 s
+
+
+def test_entered_text_is_no_instruction_also_after_an_open_quote():
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    for request, action in (("输入“保存”", "保存"), ("输入“不闭合，备注改为\n“保存”", "保存"), ("别保存，备注改为“短”", "保存"), ('修改，fill "x"send it', "Send")):
+        assert TaskOutcome(request).refusal(f"app.element('{action}').click()", ""), request
+
+
+@pytest.mark.parametrize("request_text,goals", [
+    ("把“城市”改为“青岛”，“不闭合，把“工号”改为“12”", {"城市": "青岛", "不闭合，把工号": "12"}),
+    ("“不闭合，把城市栏改为青岛", {"城市栏": "青岛"}), ("“不闭合\n把城市栏改为“青岛”，保存", {"城市栏": "青岛"}),
+    ('把"城市"改为"青岛"，"不闭合，把工号栏改为12', {"城市": "青岛", "工号栏": "12"}),
+])
+def test_text_after_a_quote_that_never_closes_is_read_as_before(request_text, goals):
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    assert TaskOutcome(request_text).edits == goals
+
+
+def test_a_line_above_the_longer_calculation_does_not_hide_it():
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    check = TaskOutcome("用计算器计算 1+2+3")
+    check.saw(calculator("0", "1+2+3", "6"))
+    assert not check.failure()
+
+
+@pytest.mark.parametrize("command", ["1+2+3", "37+48，再加 1 行备注"])
+def test_a_longer_calculation_refuses_digits_it_does_not_have_and_gets_no_key_order(command):
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    check = TaskOutcome("用计算器计算 " + command)
+    check.saw(calculator("0"))
+    assert not check.calculation_hint()
+    assert "digit 6" in check.refusal("app.element(16).click()", "")
+    assert "digit 1" in check.refusal("app.element(11).click()", "", "点击数字3")
+
+
+# Requests that do not go on, with the verdicts and the refused keys that main's code gave on 2026-12-23.
+SHOWN = [("37+48", "85"), ("37+48", "84"), ("37+46", "83"), ("33+48", "81"), ("37-48", "-11"), ("85+48", "133"), ("37+48+1", "86"),
+         ("85+1", "86"), ("85×2", "170"), ("85÷2", "42.5"), ("85²", "7225"), ("37×48", "1776"), ("37+48",), ("0",), ("85",)]
+STATES = [("0",), ("3",), ("37",), ("37+",), ("37+4",), ("37+48",), ("37+48", "85")]
+ONE_SUM = ("dffffffffffffff", "012569 0123569+-× 0125679 012569= 0124569= 0125689 012569=")
+AS_ON_MAIN = {
+    **dict.fromkeys([
+        "37+48", "三十七加四十八等于几？", "一下 37 加 48，清零后再算", "37+48 一共是多少", "37+48，把两个数相加", "37+48 两个数", "37+48 一起算",
+        "37+48加到备忘录", "37+48，除了结果什么都别说", "37+48，再加一行备注", "37+48，结果写进备忘录加一行", "37+48，然后加一个日历提醒",
+        "37+48，把结果加上单位写进备忘录", "37+48，然后把音量调到 50%", "37+48，然后开 2 倍速播放", "37+48，精确到平方米", "37+48，保留两位小数",
+        "37+48，四舍五入", "37 加 48，写进备忘录第 3 行", "题目 3，37+48", "题目3,37+48", "题目 3 37+48", "先看 2,37+48", "12/23/2026，37+48",
+        "37+48，100 元以内", "37+48 千万别错", "37+48加百分百努力", "37加48加粗", "37+48，加一等奖",
+        # Longer calculations in other words than a sign and a figure.
+        "37+48，加一打鸡蛋", "37+48 打八折", "37+48，结果减半", "37+48，减半再减半", "37+48，翻一番", "37+48，然后乘以它自己", "37+48，对 7 取余",
+        "37+48 的平方", "sin(37+48)", "2(37+48)", "37加48，扣掉 5", "37 加 48 和 5 的和", "37+48，再加个 5", "37+48，把 5 也加上",
+        "37+48，结果加 5 后减半", "37+48 减 “5”", "37+48➕5",
+    ], ONE_SUM),
+    "37+48，写进第 3-5 行": ("d" * 15, ". . . . . . ."),
+    "从1加2一直加到9": ("f" * 15, " ".join(["03456789"] * 7)),
+    "200+10%": ("f" * 15, " ".join(["3456789"] * 7)),
+    "5加三亿": ("f" * 15, " ".join(["01246789"] * 7)),
+    "3万加5": ("f" * 15, "246789 2346789+-× 246789 246789 246789 246789 246789"),
+    "1,250+3": ("f" * 15, " ".join(["146789"] * 7)),
+    "37-12": ("f" * 15, "045689 0345689+-× 0456789 045689 045689 045689 045689"),
+    "12×8": ("f" * 15, " ".join(["0345679"] * 7)),
+}
+
+
+@pytest.mark.parametrize("command,verdicts,refused", [(command, *record) for command, record in AS_ON_MAIN.items()])
+def test_a_request_that_does_not_go_on_is_checked_exactly_as_on_main(command, verdicts, refused):
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    def seen(lines):
+        check = TaskOutcome("用计算器计算 " + command)
+        check.saw(calculator(*lines))
+        return check
+
+    assert "".join("f" if seen(lines).failure() else "d" for lines in SHOWN) == verdicts
+    keys = ["".join(key for key, n in KEY_IDS.items() if seen(state).refusal(f"app.element({n}).click()", "")) for state in STATES]
+    assert " ".join(refused_here or "." for refused_here in keys) == refused
+
+
+@pytest.mark.parametrize("command,shown,result", [
+    ("10-5", "10+5", "15"), ("6 减 3", "6+3", "9"), ("1×8", "1+8", "9"), ("1+2", "1+3", "4"), ("1+2", "3+2", "5"), ("12×8", "96×8", "768"),
+    ("37-12", "25-12", "13"), ("5+0", "5-0", "5"), ("5+5", "10+5", "15"), ("8-4", "8×4", "32"), ("10-5", "5-5", "0"),
+])
+async def test_a_wrong_key_or_a_second_equals_fails_as_on_main(command, shown, result):
+    assert (await press_and_finish(command, "", (shown, result), read_each_time=False))[0] == "failed"
+
+
 async def test_mac_calculator_window_under_app_header():
     request = "请用计算器计算 12 × 8。"
     tree = 'App: "计算器".\nTree: full\nWindow 1: "计算器" (main, current); window=1\n'
@@ -481,3 +673,84 @@ async def test_other_platforms_do_not_use_mac_tree_rules(monkeypatch, platform):
     monkeypatch.setattr(sys, "platform", platform)
     assert "AXPress" not in mode_preamble("act")
     assert (await replay(ADD, 'App: "Calculator"\nTree: full\n1 entry Value: 85'))[0] == "done"
+
+
+@pytest.mark.parametrize("window", ["加法计算器", "加法窗口"])
+def test_verify_the_whole_sum_in_the_explicitly_shared_app(window):
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    task = TaskOutcome(f"在 Math 内操作，在{window}点击按钮计算 12+3+4，按等号", "Math")
+    assert task.failure() and task.needs_readback()
+    for display in ("12", "12+3=15", "12+3+4=18", "13+3+3=19"):
+        task.saw(FORM.replace("Form", "Math") + "1 text " + display, final=True)
+        assert task.failure()
+    task.saw(FORM + "1 text 12+3+4=19", final=True)
+    assert task.failure()
+    task.saw(FORM.replace("Form", "Math") + "1 text 12+3+4=19", final=True)
+    assert not task.failure()
+    task.saw("", final=True)
+    assert task.failure()
+
+
+def test_short_fill_instructions_need_both_fields_even_after_save():
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    task = TaskOutcome("文件名填 note.txt，正文填 hello world，点击保存")
+    tree = FORM + "2 text field (text-input) 文件名, Value: note.txt\n4 text field 正文, Value: "
+    task.saw(tree + "hello", final=True)
+    assert task.failure()
+    task.saw(tree + "hello world", final=True)
+    assert not task.failure()
+
+
+def test_shared_keypad_hint_includes_every_operand_but_not_for_read_only_tasks():
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    request = "在 Math 内操作，点击按钮计算 12+3+4，按等号"
+    hint = TaskOutcome(request, "Math").calculation_hint()
+    assert "1 → 2 → + → 3 → + → 4 → =" in hint
+    assert "text 12+" in hint and "Value:" in hint
+    other = TaskOutcome(request.replace("12+", "987+"), "Math").calculation_hint()
+    assert "text 987+" in other and "text 12+" not in other
+    assert not TaskOutcome("只读，" + request, "Math").calculation_hint()
+    assert not TaskOutcome(request, "Other").calculation_hint()
+
+
+async def test_named_fields_in_the_shared_app_get_a_batch_hint():
+    from openskydive_bridge.scope import OneApp
+
+    async def script(emit, authorize):
+        return "Done"
+
+    agent = Scripted(script)
+    overlay = Overlay(agent, scope=OneApp("Form"))
+    await overlay.send("start", task="t", text="文件名填 note.txt，正文填 hello world，点击保存", mode="act")
+    await overlay.session._worker
+    await overlay.session.close()
+    assert "each text field" in agent.conversations[0][0]
+    assert 'app argument: "Form"' in agent.conversations[0][0]
+
+
+def test_shared_keypad_rejects_a_wrong_next_digit_only_on_fresh_evidence():
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    task = TaskOutcome("在 Math 内操作，用计算器计算 12+3+4，按等号", "Math")
+    tree = FORM.replace("Form", "Math") + "1 text 12+3+\n8 button 1 | 9 button 4"
+    task.saw(tree)
+    assert "element 9" in task.refusal("computer.app('Math').element(8).click()", "")
+    assert not task.refusal("computer.app('Math').element(9).click()", "")
+    assert not task.refusal("computer.app('Math').element(8).click()", "")
+
+
+def test_direct_typing_cannot_fall_back_to_the_caption_after_a_plan_refusal():
+    from openskydive_bridge.task_outcome import TaskOutcome
+
+    task = TaskOutcome("城市填 Paris，点击保存", "Form")
+    task.saw(FORM + '1 城市 | 2 text field (text-input) 城市, Value: ""')
+    wrong = 'computer.app("Form").element(1).type_text("Paris")'
+    assert "element 2" in task.refusal(wrong, "")
+    correct = wrong.replace("(1)", "(2)")
+    assert not task.refusal(correct, "")
+    assert not task.refusal('computer.app("Form").element(1).read()\n' + correct, "")
+    task.saw(FORM + '1 text field (text-input) 城市, Value: ""')
+    assert not task.refusal(wrong, "")

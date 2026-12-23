@@ -266,7 +266,10 @@ answers without a gap can still confuse playback.
    - "取消" or "stop the task" pauses it too. To end it, say so again while it is paused ("不做了", "end the
      task"), or press the panel's stop button.
    - With a confirmation card on screen, answer it in your own words: "批准粘贴", "可以" or "yes" allows the step,
-     and "跳过" or "no" skips it. The words must be what you said; the card stays open otherwise.
+     and "跳过" or "no" skips it. The words must be what you said; the card stays open otherwise. In the panel, a yes
+     counts once the whole question has been in view. A yes before that allows nothing: the bar says so and brings the
+     question into view. For a question longer than the panel, each such yes shows the next part. Then say yes again,
+     or press the button.
      Turn this off in **Settings → Privacy and safety → Approve confirmations by voice**.
    The bar says what voice does: **Listening**, **Hearing you** (green, with your words as they are heard), **Heard you**
    or **Speaking**. While voice has the task paused, it says whether "continue" works or the change must be repeated.
@@ -433,7 +436,9 @@ desktop agent still uses its own model and sharing settings.
   heard, never to one still held on this machine. What cannot be passed on is shown on the bar for a few seconds
   ("say it again"). "确定", "删除吧", "删吧" answer a question yes.
 - **The run log says why an intent was not done** (`live_intent` field `why`: no_words, not_grounded, not_taken,
-  no_task, no_question, question_changed, stopped_after, ...). Never the words. The Silero VAD model (`~/.cache/openskydive/voice/silero_vad.onnx` or `OPENSKYDIVE_VAD_MODEL`, read
+  no_task, no_question, question_changed, stopped_after, ...). Never the words. For `numbers_conflict`, `numbers` says
+  which check failed (`hearings` or `quote`), `why` (count, digits, sign, operation, kind), `at` which number and how
+  many numbers each had (`counts`), never the numbers: they may be an amount or an account. The Silero VAD model (`~/.cache/openskydive/voice/silero_vad.onnx` or `OPENSKYDIVE_VAD_MODEL`, read
   only) starts it, some 100-250 ms after you start (about 70 ms slower than loudness), so a click, a key, a knock or a
   fan never holds the hands: a hold stops the next click (a full pause cuts the one under way), and noise would do
   that dozens of times a minute. Very loud steady noise (0-5 dB) can make it miss a short sentence. Only in tests,

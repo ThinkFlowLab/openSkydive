@@ -15,7 +15,7 @@ import {
   type Chosen,
   type VoicePictures,
 } from "../core/overlayState";
-import { OVERLAY_UI, agentMode, isKeptEar, isVoiceEar, type AgentCommand, type AgentEvent, type OverlayMode, type KeptEar, type VoiceOffWhy, type VoiceProvider } from "../core/protocol";
+import { OVERLAY_UI, agentMode, isKeptEar, isVoiceEar, parseEvent, type AgentCommand, type AgentEvent, type Mode, type OverlayMode, type KeptEar, type VoiceOffWhy, type VoiceProvider } from "../core/protocol";
 import type { AgentTransport } from "../transport/transport";
 import type { Intent, Pane, PanelIntent } from "../core/intent";
 import { routeShortcut } from "../core/shortcutRouter";
@@ -28,6 +28,14 @@ export const NOTICE_MS = 4000;
 export const VOICE_ALERT_MS = 4000;
 /** How long a voice that started with the bar may take to connect before dictation gets the microphone back. */
 export const VOICE_CONNECT_MS = 10_000;
+
+/** The task that runs, as the core tells a page that was loaded again (src-tauri/src/live_task.rs). */
+export interface LiveTask {
+  command: { task: string; text: string; mode?: Mode; background?: boolean };
+  fromAgent: boolean;
+  elapsedMs: number;
+  events: unknown[];
+}
 
 /** Saves cloud voice as the person leaves it. `on(null)`: turned off, so it does not start with the bar. */
 export interface VoiceKeeper {
@@ -134,6 +142,17 @@ export class Controller {
     if (this.unread !== null && takesCard(this.state)) this.apply({ type: "ui/settingsUnread", detail: this.unread });
   }
 
+  /** Shows the task that ran before this page was loaded, as far as it has come. */
+  pickUp({ command, fromAgent, elapsedMs, events }: LiveTask): void {
+    const mode = command.background ? "background" : command.mode;
+    const at = this.deps.clock() - elapsedMs;
+    this.apply({ type: "ui/pickUp", task: command.task, text: command.text, at, fromAgent, ...(mode === undefined ? {} : { mode }) });
+    for (const line of events) {
+      const event = parseEvent(JSON.stringify(line));
+      if (event !== null) this.apply(event);
+    }
+  }
+
   handle(intent: Intent): void {
     switch (intent.type) {
       case "open":
@@ -195,6 +214,8 @@ export class Controller {
         return this.apply({ type: "ui/reuse", text: intent.text });
       case "runForReal":
         return this.runForReal();
+      case "tallQuestion":
+        return this.apply({ type: "ui/tallQuestion", id: intent.id });
     }
   }
 
@@ -290,10 +311,10 @@ export class Controller {
     this.voiceEnded();
   }
 
-  /** Whether cloud voice may take over from dictation: it listens, and nothing was said to it yet. */
+  /** Whether cloud voice may take over from dictation: the bar starts it, it listens, and nothing was said to it yet. */
   private awaitsVoice(): boolean {
     const { liveVoice, sharing, draft } = this.state;
-    return !this.voiceDeclined && takesDictation(this.state) && liveVoice.opening === undefined && sharing.kind === "all" && draft === "";
+    return this.state.micAtOpen && !this.voiceDeclined && takesDictation(this.state) && liveVoice.opening === undefined && sharing.kind === "all" && draft === "";
   }
 
   /** Turns on the voice that starts with the bar, if there is one and dictation still waits for the first word. */
@@ -356,7 +377,7 @@ export class Controller {
    * the waiting request of another agent this starts; the start names it, or the core hears it was not taken up.
    * Only the person's own words change a running task's course; another agent's request never does.
    */
-  private submit(text: string, driven: boolean, remote?: string, more: { early?: true } = {}, fromAgent = driven || remote !== undefined): void {
+  private submit(text: string, driven: boolean, remote?: string, more: { early?: true; retry_of?: string } = {}, fromAgent = driven || remote !== undefined): void {
     if (!driven && remote === undefined && takesSteering(this.state)) return this.steer(text);
     const before = this.state;
     this.apply({ type: "ui/submit", task: this.deps.newTaskId(), text, at: this.deps.clock(), fromAgent });
@@ -448,14 +469,22 @@ export class Controller {
 
   /**
    * A yes or no said aloud to the open question, with "Approve confirmations by voice" on: the same path as its
-   * buttons, so the same checks (its picture on screen, no new instruction on its way), and only for that question.
+   * buttons, so the same checks (all of it seen, no new instruction on its way), and only for that question. A yes that
+   * comes too early shows the person more of the question and says so: they may talk and not look.
    */
   private spokenAnswer(task: string, id: string, allow: boolean): void {
     const { provider } = this.state.liveVoice;
     if (this.closingVoice || !this.state.liveVoice.on || !isVoiceEar(provider)) return;
     if (!this.state.voiceApprovals || this.state.sharing.kind !== "all") return;
     if (this.state.task !== task || this.state.confirm?.id !== id) return;
-    this.answer(allow);
+    this.answerAloud(allow);
+  }
+
+  private answerAloud(allow: boolean): void {
+    if (!allow || canAllow(this.state)) return this.answer(allow);
+    const before = this.state;
+    this.apply({ type: "ui/unseenYes" });
+    if (this.state !== before) this.expireVoiceAlert(this.state.voiceAlert);
   }
 
   private stop(): void {
@@ -476,18 +505,24 @@ export class Controller {
 
   /** Runs the task again as it was last asked: with the changes the agent read while it ran. */
   private retry(): void {
-    const { fromAgent } = this.state; // pressing Retry does not make another agent's words the person's
+    const { fromAgent, task } = this.state; // pressing Retry does not make another agent's words the person's
     const request = adoptedRequest(this.state);
     this.apply({ type: "ui/dismiss" });
     this.apply({ type: "ui/open" });
-    this.submit(request, false, undefined, {}, fromAgent);
+    // The core knows whether that task was private, and then keeps this one out of History too.
+    this.submit(request, false, undefined, { retry_of: task === null ? "" : task }, fromAgent);
   }
 
   private setPreferences(chosen: Chosen): void {
+    const { micAtOpen: before } = this.state;
     this.apply({ type: "ui/setPreferences", chosen });
+    const { micAtOpen } = this.state;
+    // The switch ended the bar's voice: late answers about it give an open bar no microphone.
+    if (micAtOpen && !before) this.barVoice = null;
     // Private mode: the core tells the bridge that runs now itself (`private_mode`); this asks too, when voice shows
     // on. Not always: a line to no bridge would start one.
     if (chosen.sharing.kind !== "all") this.closeVoice("private");
+    else if (before && !micAtOpen) this.closeVoice("switch");
   }
 
   private runForReal(): void {
