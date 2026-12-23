@@ -24,6 +24,8 @@ describe("inSentenceCase", () => {
     ["PLEASE OPEN THE CALCULATOR", "Please open the calculator"],
     ["OPEN CHROME AND I'LL READ WHAT I WROTE", "Open chrome and I'll read what I wrote"],
     ["昨天是 MONDAY TODAY IS 礼拜二", "昨天是 monday today is 礼拜二"],
+    ["ĐI CHỢ", "Đi chợ"],
+    ["2 APPLES PLEASE", "2 apples please"],
     ["ÖFFNE DEN RECHNER", "Öffne den rechner"],
     ["GO TO MY\n\nChanged while it ran: OPEN THE BBC PAGE\n\nChanged while it ran: Then open BBC.",
       "Go to my\n\nChanged while it ran: Open the bbc page\n\nChanged while it ran: Then open BBC."],

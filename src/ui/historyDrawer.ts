@@ -69,7 +69,7 @@ export class HistoryDrawer {
     ]);
     const reuse = el("button", { type: "button", class: "btn past-reuse" }, ["Edit and run again"]);
     reuse.disabled = this.busy;
-    reuse.addEventListener("click", () => this.onReuse(request));
+    reuse.addEventListener("click", () => this.onReuse(item.request));
     const known = MODES.find((info) => info.mode === item.mode);
     const mode = known === undefined ? item.mode : known.label;
     const body = el("div", { class: "past-body" }, [

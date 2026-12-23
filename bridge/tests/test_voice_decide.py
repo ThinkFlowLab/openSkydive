@@ -185,6 +185,7 @@ HANDS_BEFORE = State(running=True, hands_paused=True, paused_at_start=True)
     ("continue", "DON'T CONTINUE", VOICE_PAUSED, DEFAULT),
     ("继续", "可以继续吗？", VOICE_PAUSED, DEFAULT),
     ("continue", "CONTINUE?", VOICE_PAUSED, DEFAULT),
+    ("Continue?", "CONTINUE", VOICE_PAUSED, DEFAULT),  # the recognizer writes no question mark: the quote has it
     ("continue", "", VOICE_PAUSED, DEFAULT),  # one hearing alone
     ("", "CONTINUE", VOICE_PAUSED, DEFAULT),
     ("continue", "CONTINUE", HANDS_PAUSED, DEFAULT),  # the pause button, or hands after the sentence began

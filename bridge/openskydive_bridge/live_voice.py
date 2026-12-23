@@ -386,6 +386,7 @@ class _Turn:
     question: str = ""  # the id of the question on screen when it began (``VoiceHands.question``): the only one it answers
     paused_at_start: bool = False  # the task was paused when it began: only then can a stop in it end the task
     near_playback: bool = False  # it began while the app played audio, or within ECHO_TAIL_S: it may be its echo
+    loss_told: bool = False  # the user was told that this sentence did not get through
     hands_paused_at_start: bool = False  # your hands had paused the task before it began: only then may it go on
 
     @property
@@ -1210,7 +1211,7 @@ class LiveVoice:
         h = self._hands
         turn.hands_paused_at_start = h.running() and h.paused_by_hands()
         turn.paused_at_start = h.running() and (h.paused() or turn.hands_paused_at_start or h.paused_by_other())
-        if not (h.paused() or h.soft_held()):
+        if not any((h.paused(), h.soft_held(), turn.hands_paused_at_start)):
             self._retry_after = 0
         else:
             # Begun over an earlier sentence of this task still undecided ("不要" … "继续" split in two, or a change
@@ -1943,10 +1944,7 @@ class LiveVoice:
                 else:
                     self._mark("live_reply_spoken_over", turn=answered.n, **_lengths(answered))
                     await self._drop_early(answered)
-                    if answered.held and answered.task_epoch == self._task_epoch and not self._handled(answered):
-                        # Its end is never reached (``_turn_done``): what it did not deliver keeps the task paused at
-                        # the end of the sentence said over it, whatever that one says (review of the P0 fix).
-                        self._owed_pause = answered
+                    self._keep_spoken_over(answered)
             case "usage":
                 await self._usage(event)
             case "going_away" | "closed":
@@ -2098,11 +2096,13 @@ class LiveVoice:
                 # waits in the queue until the user goes on (review of the v8.2 fixes).
                 done, note, submit = False, STOPPED_AFTER, False
                 self._alert(f"{STOPPED_AFTER}: \u201c{heard}\u201d")
+                turn.loss_told = True
             elif name in TAKES_TEXT and turn.faint:
                 done, note, submit = False, NOT_CAUGHT, False
             elif name in TAKES_TEXT and heard and self._numbers_differ(turn, heard, model_text, quoted=ear is not None):
                 done, note, submit = False, NUMBERS_ZH if _SYLLABLE.search(heard) else NUMBERS_EN, False
                 self._alert(note)
+                turn.loss_told = True
                 if self._hands.running():
                     self._hands.pause()
                     self._retry_after = turn.n
@@ -2482,8 +2482,7 @@ class LiveVoice:
             self._emit(Event("voice_intent", {"intent": START_TASK, "text": "", "heard": heard, "done": False,
                                               "note": note}))
             self._alert(note)
-        if (turn.local_words and heard and turn.task_epoch == self._task_epoch and self._hands.running()
-                and vd.syllables(turn.local_words) >= vd.syllables(heard) + 2):
+        if turn.task_epoch == self._task_epoch and self._hands.running() and self._more_heard_here(turn, heard):
             # The cloud transcript lost words this machine heard ("禁止继续，改成500" as "禁止继续"): what was lost may
             # be a change, so "继续" alone does not go on until it is said again or Resume is pressed (#289).
             self._retry_after = max(self._retry_after, turn.n)
@@ -2493,9 +2492,9 @@ class LiveVoice:
         self._drop_questions_before(turn)
         if turn.task_epoch != self._task_epoch:  # said during a task that has ended: it holds nothing now
             self._hands.release_soft_hold()
-        elif self._lost_while_paused(turn):
-            # Speech during an existing voice pause has no soft hold of its own.
-            self._undelivered(turn, turn)
+        elif (lost := self._lost_while_paused(turn)) is not None:
+            # Speech during a pause has no soft hold of its own, and your hands' pause takes the place of one.
+            self._remember_lost(lost)
         elif turn.held and not ({PAUSE, STOP} & set(turn.intents)):
             if turn.keep_hold and not turn.done and self._hands.pause():  # it may have been "停", misheard; or vague
                 self._mark("live_kept_held", turn=turn.n)
@@ -2530,12 +2529,51 @@ class LiveVoice:
         self._start_queue_head()  # one stuck behind a request that never began goes once that one is given up
         self._mark("live_turn_done", turn=turn.n, intents=turn.intents, **_lengths(turn))
 
-    def _lost_while_paused(self, turn: "_Turn") -> bool:
-        """Whether words said during a voice pause reached nobody: no call was made for them, or their request or
-        change was not taken. A refused "continue" is no such loss: it may simply be said again."""
-        if turn.held or turn.asked or not self._hands.paused() or self._handled(turn):
+    def _keep_spoken_over(self, turn: "_Turn") -> None:
+        """Its end is never reached (``_turn_done``): what it did not deliver keeps the task paused at the end of the
+        sentence said over it, whatever that one says (review of the P0 fix)."""
+        if turn.held and turn.task_epoch == self._task_epoch and not self._handled(turn):
+            self._owed_pause = turn
+        elif self._refused_words(turn):
+            self._remember_lost(turn)
+
+    def _lost_while_paused(self, turn: "_Turn") -> "_Turn | None":
+        """The sentence that reached nobody during a pause voice can undo (a spoken one, or your hands'): this one, or
+        one it was said over. "continue" alone does not go on after it."""
+        by_hands = self._hands.paused_by_hands()
+        if not by_hands and (turn.held or not self._hands.paused()):
+            return None
+        if self._refused_words(turn) or self._no_call_made(turn, by_hands):
+            return turn
+        return self._owed_pause if by_hands else None
+
+    def _no_call_made(self, turn: "_Turn", by_hands: bool) -> bool:
+        """Whether the ear left it undecided. In your hands' pause a few transcribed words ("hmm") are no loss: they
+        paused nothing."""
+        if turn.intents or self._handled(turn):
             return False
-        return not turn.intents or any(i in TAKES_TEXT and i not in turn.done for i in turn.intents)
+        return not (by_hands and 0 < vd.syllables(" ".join(turn.heard)) <= vd.HOLD_MAX_SYLLABLES)
+
+    def _refused_words(self, turn: "_Turn") -> bool:
+        """Whether a request or change in it was not taken. The app's own echo and faint speech lose nothing, and a
+        refused "continue" may simply be said again."""
+        refused = any(i in TAKES_TEXT and i not in turn.done for i in turn.intents)
+        ours = turn.asked or turn.faint or turn.task_epoch != self._task_epoch or self._echo(turn)
+        return refused and not ours
+
+    def _remember_lost(self, turn: "_Turn") -> None:
+        if turn.loss_told:
+            self._retry_after = max(self._retry_after, turn.n)
+        else:
+            self._undelivered(turn, turn)
+
+    @staticmethod
+    def _more_heard_here(turn: "_Turn", heard: str) -> bool:
+        """Whether this machine heard clearly more than the cloud did: its transcript or, with none, the quote that a
+        resume rests on."""
+        ear = turn.intent or {}
+        cloud = heard or (str(ear.get("evidence") or "") if ear.get("kind") == RESUME else "")
+        return bool(cloud) and vd.syllables(turn.local_words) >= vd.syllables(cloud) + 2
 
     def _undelivered(self, said: "_Turn", ended: "_Turn") -> None:
         """The task was paused because ``said`` delivered nothing: the panel and the bar say so, with its words. A task
@@ -2543,6 +2581,7 @@ class LiveVoice:
         if said.early:
             self._alert(SAY_AGAIN)
             return
+        said.loss_told = True
         heard = " ".join(said.heard).strip()
         if STEER in said.intents or (said.intent or {}).get("kind") != "question":
             self._retry_after = max(self._retry_after, said.n)

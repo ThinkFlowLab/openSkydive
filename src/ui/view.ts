@@ -1,7 +1,7 @@
 import { el, setAttr, setShown, setText } from "./dom";
 import { HistoryDrawer, type ReadHistory } from "./historyDrawer";
 import { icon, type IconName } from "./icons";
-import { elapsed, heardWords, inSentenceCase, stepMeta } from "../core/format";
+import { alertText, elapsed, heardWords, inSentenceCase, stepMeta } from "../core/format";
 import {
   asksWithPicture,
   awaitsInvite,
@@ -558,7 +558,7 @@ export function taskModelLabel(state: Pick<OverlayState, "taskModel">): { text: 
 export const CLOUD_ON = "Cloud voice on";
 
 /** What voice could not pass on, first on the open panel's line; the pill has it as its title. */
-const lostWords = (state: OverlayState): string => state.voiceAlert && `${state.voiceAlert}. `;
+const lostWords = (state: OverlayState): string => state.voiceAlert && `${alertText(state.voiceAlert)}. `;
 
 /** The active destination and the provider's cost or budget reservation. */
 export function cloudLine(state: OverlayState): string {
@@ -655,10 +655,10 @@ function pillLine(state: OverlayState): PillLine {
     return state.phase === "confirm" ? { ...line, meta: state.handsNotice } : { ...line, title: state.handsNotice, meta: "" };
   }
   // The pill cannot be clicked while the bar lets clicks through: it offers no buttons, only the stop key.
-  if (state.hands !== null) return { title: HANDS_BUSY, meta: state.voiceAlert, tag: "", buttons: [] };
+  if (state.hands !== null) return { title: HANDS_BUSY, meta: alertText(state.voiceAlert), tag: "", buttons: [] };
   // What voice could not pass on stays in sight for a few seconds; the line keeps its buttons (Resume, Stop).
   if (state.voiceAlert !== "") {
-    return state.phase === "confirm" ? { ...line, meta: state.voiceAlert } : { ...line, title: state.voiceAlert, meta: "" };
+    return state.phase === "confirm" ? { ...line, meta: alertText(state.voiceAlert) } : { ...line, title: alertText(state.voiceAlert), meta: "" };
   }
   return line;
 }
