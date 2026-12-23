@@ -7,7 +7,7 @@ from typing import Any, Callable, Mapping, Protocol
 
 from .agent_port import Authorize, OnEvent
 from .code_check import KNOWN, check
-from .code_loop import Cut, Worker, limited, may_send_input, reset_when_held
+from .code_loop import Cut, Worker, limited, may_send_input, reset_when_held, share_kept_names
 from .protocol import Outcome, StepAnswer
 
 TOOL = "computer_use"
@@ -74,6 +74,7 @@ class Driver:
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
         self._worker.set_reset(getattr(self.driving.desktop, "reset", None))
+        share_kept_names(authorize, self._worker)
         # Code a step left running (a thread, another program) ends at a pause or a stop between steps too.
         watching = asyncio.ensure_future(reset_when_held(authorize, self._worker))
         try:
@@ -111,7 +112,8 @@ class Driver:
     async def _carry_out(self, step: _Step, on_event: OnEvent, authorize: Authorize) -> StepAnswer:
         # A queued click may target the old screen. Only a fresh step can send input
         # after an interruption. Observations still wait for the usual admission.
-        if step.holds != getattr(authorize, "holds", 0) and may_send_input(step.code):
+        if step.holds != getattr(authorize, "holds", 0) and (
+                may_send_input(step.code) or self._worker.kept.used_by(step.code)):
             return StepAnswer(step.id, "not_run", note="Not run: interrupted while queued. Observe again before acting.")
         note = check(step.code, known=KNOWN)
         if note is None:

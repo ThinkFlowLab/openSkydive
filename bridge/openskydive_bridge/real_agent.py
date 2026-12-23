@@ -12,7 +12,7 @@ from typing import Any, Callable, Mapping
 
 from .agent_port import Authorize, OnEvent
 from .code_check import KNOWN, check
-from .code_loop import Cut, Worker, limited, reset_when_held
+from .code_loop import Cut, Worker, limited, reset_when_held, share_kept_names
 from .driver_options import background_input
 from .id_ledger import RENUMBERED_SAID, STALE_IDS, IdLedger, plan_app
 from .model_config import (
@@ -101,6 +101,7 @@ class RealAgent:
             self._on_event, self._authorize = on_event, authorize
             if self._refresher is not None:
                 self._refresher.started()
+            share_kept_names(authorize, self._worker)
             # Code a call left running (a thread, another program) ends at a pause or a stop between calls too.
             watching = asyncio.ensure_future(reset_when_held(authorize, self._worker))
             self._look, self._opened_only = None, None
