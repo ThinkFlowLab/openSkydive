@@ -29,8 +29,8 @@ use crate::history::{History, HistoryEntry};
 use crate::key_hold::{self, KeyLine};
 use crate::keys::{self, key_variable, KeyVault, SystemVault};
 use crate::layout::{
-    bar_origin, bar_room, clamp_size, dragged, mascot_origin, mascot_shows, nearest_area, needs_move, popover_origin,
-    spot_of, spot_origin, Area, MascotAway, Placement, Spot, ToldRoom,
+    area_of, bar_origin, bar_room, clamp_size, dragged, first_stop, mascot_area, mascot_origin, mascot_shows,
+    moved_to, popover_origin, spot_of, spot_origin, Area, Drag, MascotAway, Placement, Spot, ToldRoom,
 };
 use crate::login_env;
 use crate::login_item;
@@ -42,6 +42,7 @@ use crate::ring::{self, Marks, Ring};
 use crate::running_apps;
 use crate::settings::{Appearance, FileStore, InForce, OverlayMode, Settings, SettingsStore, VoicePictures, VoiceSource};
 use crate::shortcuts::{self, Platform};
+use crate::install::{self, Installer, Install};
 use crate::update::{self, CheckError, Curl, LastCheck, Os, Update, Version, Wake};
 use crate::voice_setup;
 
@@ -91,21 +92,24 @@ struct Core {
     /// Step id to the client that sent the step, until the bridge answers it.
     pending_steps: Mutex<HashMap<String, Reply>>,
     mcp_file: PathBuf,
-    /// Where the bar was last put, so an unchanged size never touches the window.
-    placed: Mutex<Option<Placement>>,
+    /// Where the bar was last put and the scale of that screen, so an unchanged size never touches the window.
+    placed: Mutex<Option<(Placement, f64)>>,
     told_room: Mutex<ToldRoom>,
     /// Where the person dragged the bar; none puts it in its default place.
     spot: Mutex<Option<Spot>>,
-    /// The spot when the current drag began, while one is under way.
-    drag_from: Mutex<Option<Spot>>,
+    /// The current drag, while one is under way.
+    drag_from: Mutex<Option<Drag>>,
     spot_file: SpotFile,
     /// Where the person dragged the mascot; none puts it in the corner.
     mascot_spot: Mutex<Option<Spot>>,
-    mascot_drag_from: Mutex<Option<Spot>>,
+    mascot_drag_from: Mutex<Option<Drag>>,
     mascot_spot_file: SpotFile,
     /// The newer release the last check found, for the tray and Settings.
     update: Mutex<Option<Update>>,
     last_check: Mutex<LastCheck>,
+    installer: Installer,
+    /// An update that was downloaded and waits for another click.
+    ready_update: Mutex<Option<install::Package>>,
     /// Wakes the update watcher early: its switch in Settings changed, or a click asks for a check.
     update_nudge: mpsc::Sender<Wake>,
     /// The edge ring and whether the guide ink is up, as last asked by the overlay. Used on the main thread only.
@@ -229,7 +233,8 @@ fn window(app: &AppHandle, label: &str) -> Option<WebviewWindow> {
     app.get_webview_window(label)
 }
 
-/// A monitor's work area in logical pixels.
+/// A monitor's work area in logical pixels. On macOS and Linux those are the desktop's coordinates too; on Windows the
+/// desktop counts in physical pixels.
 fn logical_work_area(monitor: &tauri::Monitor) -> Area {
     let scale = monitor.scale_factor();
     let rect = monitor.work_area();
@@ -238,6 +243,16 @@ fn logical_work_area(monitor: &tauri::Monitor) -> Area {
         y: rect.position.y as f64 / scale,
         w: rect.size.width as f64 / scale,
         h: rect.size.height as f64 / scale,
+        scale: desktop_scale(scale),
+    }
+}
+
+/// The desktop's units in a logical pixel of a screen or window with this scale factor.
+fn desktop_scale(scale: f64) -> f64 {
+    if cfg!(windows) {
+        scale
+    } else {
+        1.0
     }
 }
 
@@ -250,8 +265,6 @@ fn work_area(win: &WebviewWindow) -> Option<(Area, f64)> {
     Some((logical_work_area(&monitor), monitor.scale_factor()))
 }
 
-// ponytail: exact on macOS, where tao scales each screen's points by its own factor; on Windows and Linux,
-// screens with different scales leave gaps or overlaps in this space. Placing in physical pixels fixes that.
 fn work_areas(win: &WebviewWindow) -> Vec<Area> {
     win.available_monitors()
         .map(|monitors| monitors.iter().map(logical_work_area).collect())
@@ -402,7 +415,7 @@ fn bar_spot(core: &Core) -> Option<Spot> {
 
 /// The work area the bar goes to.
 fn bar_area(bar: &WebviewWindow, spot: Option<Spot>) -> Option<Area> {
-    spot.and_then(|spot| nearest_area((spot.centre_x, spot.top), &work_areas(bar)))
+    spot.and_then(|spot| area_of(spot, &work_areas(bar)))
         .or_else(|| work_area(bar).map(|(area, _)| area))
 }
 
@@ -436,30 +449,49 @@ fn place_bar(app: AppHandle, width: f64, height: f64) -> Option<(f64, f64)> {
         (_, Some(spot)) => spot_origin(spot, area, w, h),
         (_, None) => bar_origin(area, w),
     };
-    move_bar(&bar, &core, (x, y, w, h));
+    move_bar(&bar, &core, (x, y, w, h), area);
     let room = bar_room(area);
     core.told_room.lock().unwrap().news(room); // the page reads it from this answer
     Some(room)
 }
 
-fn move_bar(bar: &WebviewWindow, core: &Core, next: Placement) {
+fn move_bar(bar: &WebviewWindow, core: &Core, next: Placement, area: Area) {
     let mut last = core.placed.lock().unwrap();
-    if !needs_move(*last, next) {
-        return;
-    }
-    *last = Some(next);
+    let Some(moved) = moved_to(*last, next, area) else { return };
+    *last = Some(moved);
     let (x, y, w, h) = next;
     if std::env::var_os("OPENSKYDIVE_TRACE_LAYOUT").is_some() {
         eprintln!("openSkydive layout: place_bar {w}x{h} at {x},{y}");
     }
+    let window_scale = bar.scale_factor().map_or(area.scale, desktop_scale);
+    if let Some((x, y)) = first_stop(area, window_scale) {
+        let _ = bar.set_position(desktop_position(area, x, y));
+    }
     let _ = bar.set_size(LogicalSize::new(w, h));
-    let _ = bar.set_position(LogicalPosition::new(x, y));
+    let _ = bar.set_position(desktop_position(area, x, y));
+}
+
+/// Where a window goes for a point of `area`. Tauri turns a logical position into pixels by the scale of the screen the
+/// window comes from, so on Windows it gets physical ones.
+fn desktop_position(area: Area, x: f64, y: f64) -> tauri::Position {
+    let (x, y) = area.on_desktop(x, y);
+    if cfg!(windows) {
+        PhysicalPosition::new(x, y).into()
+    } else {
+        LogicalPosition::new(x, y).into()
+    }
+}
+
+/// The pointer in the desktop's coordinates, where the system tells.
+fn pointer(app: &AppHandle) -> Option<(f64, f64)> {
+    app.cursor_position().ok().map(|at| (at.x, at.y))
 }
 
 #[tauri::command]
-fn begin_bar_drag(core: tauri::State<'_, Core>) {
+fn begin_bar_drag(app: AppHandle, core: tauri::State<'_, Core>) {
     let placed = *core.placed.lock().unwrap();
-    *core.drag_from.lock().unwrap() = placed.map(spot_of);
+    let drag = placed.map(|(at, scale)| Drag { from: spot_of(at, scale), pointer: pointer(&app) });
+    *core.drag_from.lock().unwrap() = drag;
 }
 
 /// Moves the bar by the pointer's offset from where the drag began.
@@ -471,14 +503,19 @@ fn drag_bar(app: AppHandle, dx: f64, dy: f64) {
     if core.store.load().appearance == Appearance::Popover {
         return;
     }
-    let from = *core.drag_from.lock().unwrap();
+    let drag = *core.drag_from.lock().unwrap();
     let placed = *core.placed.lock().unwrap();
-    let (Some(from), Some((_, _, w, h))) = (from, placed) else {
+    let (Some(drag), Some(((_, _, w, h), _))) = (drag, placed) else {
         return;
     };
-    let spot = dragged(from, dx, dy, &work_areas(&bar), w, h);
+    let areas = work_areas(&bar);
+    let (dx, dy) = drag.travelled((dx, dy), pointer(&app), &areas);
+    let spot = dragged(drag.from, dx, dy, &areas, w, h);
     *core.spot.lock().unwrap() = Some(spot);
-    move_bar(&bar, &core, (spot.centre_x - w / 2.0, spot.top, w, h));
+    if let Some(area) = area_of(spot, &areas) {
+        let (x, y) = spot_origin(spot, area, w, h);
+        move_bar(&bar, &core, (x, y, w, h), area);
+    }
 }
 
 #[tauri::command]
@@ -501,7 +538,7 @@ fn reset_bar_spot(app: AppHandle) {
 /// Places the bar again at its current size, after something other than its size changed where it goes.
 fn place_again(app: &AppHandle) {
     let placed = *app.state::<Core>().placed.lock().unwrap();
-    if let Some((_, _, w, h)) = placed {
+    if let Some(((_, _, w, h), _)) = placed {
         place_bar(app.clone(), w, h);
     }
 }
@@ -541,7 +578,7 @@ fn bar_listening(app: AppHandle, core: tauri::State<'_, Core>) {
     for held in fresh {
         if let Some(id) = &held.start {
             let settings = core.in_force.get();
-            if let Some(line) = remote::rejection(core.agent.is_busy(), settings.shared_app()) {
+            if let Some(line) = remote::rejection(core.agent.refuses_tasks(), settings.shared_app()) {
                 if let Some((reply, _)) = core.pending_remote.take(id, now) {
                     reply.send(&line);
                 }
@@ -838,15 +875,21 @@ fn hide_mascot(app: &AppHandle) {
 #[tauri::command]
 fn begin_mascot_drag(app: AppHandle, core: tauri::State<'_, Core>) {
     let origin = window(&app, MASCOT).and_then(|mascot| origin_of_mascot(&mascot, &core));
-    *core.mascot_drag_from.lock().unwrap() = origin.map(|(x, y)| spot_of((x, y, MASCOT_PX, MASCOT_PX)));
+    let drag = origin.map(|(area, (x, y))| Drag {
+        from: spot_of((x, y, MASCOT_PX, MASCOT_PX), area.scale),
+        pointer: pointer(&app),
+    });
+    *core.mascot_drag_from.lock().unwrap() = drag;
 }
 
 /// Moves the mascot by the pointer's offset from where the drag began.
 #[tauri::command]
 fn drag_mascot(app: AppHandle, core: tauri::State<'_, Core>, dx: f64, dy: f64) {
     let Some(mascot) = window(&app, MASCOT) else { return };
-    let Some(from) = *core.mascot_drag_from.lock().unwrap() else { return };
-    let spot = dragged(from, dx, dy, &work_areas(&mascot), MASCOT_PX, MASCOT_PX);
+    let Some(drag) = *core.mascot_drag_from.lock().unwrap() else { return };
+    let areas = work_areas(&mascot);
+    let (dx, dy) = drag.travelled((dx, dy), pointer(&app), &areas);
+    let spot = dragged(drag.from, dx, dy, &areas, MASCOT_PX, MASCOT_PX);
     *core.mascot_spot.lock().unwrap() = Some(spot);
     move_mascot(&mascot, &core);
 }
@@ -881,7 +924,7 @@ fn judge_on_main(app: &AppHandle) -> Option<String> {
     let queued = app.run_on_main_thread(move || {
         let core = handle.state::<Core>();
         let shared = || catch_up(&handle, &core).shared_app().map(String::from);
-        let _ = answer.send(remote::judged(core.agent.is_busy(), shared));
+        let _ = answer.send(remote::judged(core.agent.refuses_tasks(), shared));
     });
     if let Err(error) = queued {
         eprintln!("openSkydive: could not judge another agent's task: {error}");
@@ -953,7 +996,117 @@ fn update_status(app: AppHandle) -> serde_json::Value {
         "current": app.package_info().version.to_string(),
         "available": available,
         "lastCheck": last_check,
+        "canInstall": available.is_some_and(|update| install::offered(&update, install::here())),
+        "install": core.installer.state(),
     })
+}
+
+/// A click on Install and restart beside `version`. The page follows it through `update-install` events.
+#[tauri::command]
+fn install_update(app: AppHandle, version: String) -> Result<(), String> {
+    let core = app.state::<Core>();
+    let found = core.update.lock().unwrap().clone();
+    let update = install::chosen(found, &version, install::here())?;
+    let version = version.trim_start_matches('v').to_string();
+    install_from(&app, update.manifest(), version)
+}
+
+#[tauri::command]
+fn cancel_install(core: tauri::State<'_, Core>) {
+    core.installer.cancel();
+}
+
+/// For qa/update/in_app.py: installs without a click what the test serves.
+#[cfg(feature = "update-test")]
+fn install_test_update(app: &AppHandle) {
+    let Ok(manifest) = std::env::var("OPENSKYDIVE_TEST_UPDATE") else { return };
+    if let Err(error) = install_from(app, manifest, app.package_info().version.to_string()) {
+        eprintln!("openSkydive: update: {error}");
+    }
+}
+
+/// How long the closed agent's programs may take to end.
+const AGENT_ENDS_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Installs the update `manifest` names, on a thread of its own.
+fn install_from(app: &AppHandle, manifest: String, version: String) -> Result<(), String> {
+    let manifest = manifest.parse().map_err(|error| format!("{manifest:?} is not an address: {error}"))?;
+    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+    let core = app.state::<Core>();
+    let folder = install::app_folder(&exe);
+    let host = InstallHost { app: app.clone(), manifest, version, exe, folder };
+    if core.installer.begin() {
+        std::thread::spawn(move || {
+            let core = host.app.state::<Core>();
+            // Locked to the end, so that a quick next click finds what this one leaves.
+            let mut ready = core.ready_update.lock().unwrap();
+            let kept = ready.take().filter(|kept| kept.is(&host.version));
+            *ready = install::run(&host, kept);
+        });
+    }
+    Ok(())
+}
+
+#[derive(Clone)]
+struct InstallHost {
+    app: AppHandle,
+    manifest: tauri::Url,
+    version: String,
+    exe: PathBuf,
+    folder: PathBuf,
+}
+
+impl install::Host for InstallHost {
+    type Package = install::Package;
+
+    fn show(&self, state: Install) {
+        if let Install::Ready { .. } | Install::Failed { .. } = state {
+            eprintln!("openSkydive: update: {state:?}");
+        }
+        self.app.state::<Core>().installer.set(state.clone());
+        let _ = self.app.emit("update-install", state);
+    }
+
+    fn download(&self) -> Result<install::Package, install::Stop> {
+        let host = self.clone();
+        let progress = move |percent| host.show(Install::Downloading { percent });
+        let installer = &self.app.state::<Core>().inner().installer;
+        install::download(&self.app, self.manifest.clone(), install::UPDATE_KEY, &self.version, installer, progress)
+    }
+
+    fn copy_open(&self) -> Result<bool, String> {
+        crate::programs::runs_from(&self.exe)
+    }
+
+    fn commit(&self) -> bool {
+        let installer = &self.app.state::<Core>().inner().installer;
+        let go = installer.commit();
+        if go {
+            let _ = self.app.emit("update-install", installer.state());
+        }
+        go
+    }
+
+    fn close(&self) -> bool {
+        self.app.state::<Core>().agent.close()
+    }
+
+    /// The agent's own programs may take a moment to end after it is closed.
+    fn others_open(&self) -> Result<bool, String> {
+        crate::programs::stays(AGENT_ENDS_WITHIN, || crate::programs::runs_from(&self.folder))
+    }
+
+    /// On Windows the installer ends this app and starts the new one.
+    fn install(&self, package: &install::Package) -> Result<(), String> {
+        package.install()?;
+        install::reopen_after_exit(&self.folder, |code| self.app.exit(code)).map_err(|error| {
+            format!("The update is installed, but openSkydive could not start it: {error}. Quit and open it again.")
+        })
+    }
+
+    fn reopen(&self) {
+        self.app.state::<Core>().agent.open();
+    }
 }
 
 /// Checks now, also with the daily check off, and returns what the check found.
@@ -1723,15 +1876,17 @@ fn apply_look(app: &AppHandle, before: &Settings, after: &Settings) {
     }
 }
 
-fn origin_of_mascot(mascot: &WebviewWindow, core: &Core) -> Option<(f64, f64)> {
+/// The screen the mascot goes to, and its place there.
+fn origin_of_mascot(mascot: &WebviewWindow, core: &Core) -> Option<(Area, (f64, f64))> {
     let (home, _) = work_area(mascot)?;
     let spot = *core.mascot_spot.lock().unwrap();
-    Some(mascot_origin(spot, home, &work_areas(mascot), MASCOT_PX))
+    let areas = work_areas(mascot);
+    Some((mascot_area(spot, home, &areas), mascot_origin(spot, home, &areas, MASCOT_PX)))
 }
 
 fn move_mascot(mascot: &WebviewWindow, core: &Core) {
-    if let Some((x, y)) = origin_of_mascot(mascot, core) {
-        let _ = mascot.set_position(LogicalPosition::new(x, y));
+    if let Some((area, (x, y))) = origin_of_mascot(mascot, core) {
+        let _ = mascot.set_position(desktop_position(area, x, y));
     }
 }
 
@@ -1778,6 +1933,7 @@ fn tray_icon_area(app: &AppHandle) -> Option<Area> {
         y: position.y,
         w: size.width,
         h: size.height,
+        scale,
     })
 }
 
@@ -2093,6 +2249,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(shortcut_plugin)
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -2188,6 +2345,8 @@ pub fn run() {
                 mascot_spot_file,
                 update: Mutex::new(None),
                 last_check: Mutex::new(LastCheck::NotYet),
+                installer: Installer::default(),
+                ready_update: Mutex::new(None),
                 update_nudge: nudge,
                 mcp_file: std::env::var_os("OPENSKYDIVE_MCP_FILE")
                     .map(PathBuf::from)
@@ -2201,6 +2360,8 @@ pub fn run() {
             set_remote(&handle, settings.mcp_enabled);
             let watcher = handle.clone();
             std::thread::spawn(move || watch_updates(watcher, nudges));
+            #[cfg(feature = "update-test")]
+            install_test_update(&handle);
             place_mascot(&handle);
             start_bridge(&handle);
             if !demo_from_env() {
@@ -2273,6 +2434,8 @@ pub fn run() {
             open_settings,
             update_status,
             check_for_update,
+            install_update,
+            cancel_install,
             open_update,
             open_repository,
             crate::voice::voice_status,

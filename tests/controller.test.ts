@@ -855,6 +855,36 @@ describe("settings that could not be read", () => {
   });
 });
 
+describe("a request lost with a helper that restarted", () => {
+  const reason = "The last task did not end, so openSkydive ended its helper";
+  const lost = (sharing: Sharing, ask: () => void): void => {
+    let id = 0;
+    controller = new Controller({ transport, render: (state) => shown.push(state), clock: () => now, newTaskId: () => `t${++id}`, openPane: () => {}, preferences: { sharing } });
+    start("Export this report");
+    controller.handle({ type: "stop" });
+    transport.deliver({ type: "stopped", task: "t1" });
+    ask();
+    transport.deliver({ type: "helper_ended", reason });
+    transport.deliver({ type: "failed", task: "t2", reason, detail: "something may have changed; check the app" });
+  };
+  const typed = (): void => start("Open my calendar");
+  const spoken = (): void => {
+    transport.deliver({ type: "live_voice", on: true, connected: true, spent_usd: 0, reason: "" });
+    transport.deliver({ type: "voice_request", text: "Open my calendar", heard: "Open my calendar", submit: true });
+  };
+
+  it.each([
+    ["typed", { kind: "all" }, typed],
+    ["spoken", { kind: "all" }, spoken],
+    ["typed in Private mode", { kind: "app", app: "Mail" }, typed],
+  ] as [string, Sharing, () => void][])("says why, and Retry sends its words again: %s", (_how, sharing, ask) => {
+    lost(sharing, ask);
+    expect(last()).toMatchObject({ phase: "failed", task: "t2", message: reason });
+    controller.handle({ type: "retry" });
+    expect(transport.sent.at(-1)).toMatchObject({ type: "follow_up", text: "Open my calendar", previous_request: "Export this report", retry_of: "t2" });
+  });
+});
+
 describe("settings changed by hand before a retry", () => {
   let chosen: { defaultView: "pill"; sharing: Sharing } | Error;
   const settle = (): Promise<unknown> => vi.advanceTimersByTimeAsync(0);
@@ -1621,6 +1651,18 @@ describe("the voice alert", () => {
     voiceOn();
     vi.advanceTimersByTime(VOICE_ALERT_MS - 1);
     expect(last().voiceAlert).toBe(words);
+    vi.advanceTimersByTime(1);
+    expect(last().voiceAlert).toBe("");
+  });
+
+  it("goes after the same time when it says why the helper ended, and leaves another alert alone", () => {
+    start();
+    voiceOn();
+    transport.deliver({ type: "helper_ended", reason: "it ended" });
+    vi.advanceTimersByTime(3_000);
+    transport.deliver({ type: "voice_listening" });
+    vi.advanceTimersByTime(VOICE_ALERT_MS - 3_001);
+    expect(last().voiceAlert).toBe("it ended");
     vi.advanceTimersByTime(1);
     expect(last().voiceAlert).toBe("");
   });

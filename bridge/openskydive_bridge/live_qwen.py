@@ -46,7 +46,7 @@ ACT_FIRST = (
 )
 
 # The intent kinds that need a task, not offered while none runs. ``answer`` applies only while a question is on screen.
-IDLE_NOT = ("change", "stop", "pause", "resume", "cancel_queued")
+IDLE_NOT = ("change", "stop", "pause", "resume")
 
 # Calls judged with the user's words (``voice_decide``: the evidence must be in the transcript): held until the transcript of the sentence has come.
 WAITS_FOR_WORDS = (INTENT, STEER, START_TASK, PAUSE, RESUME, STOP, ANSWER)
@@ -159,6 +159,8 @@ class TaskRules:
                 if running else
                 " There is no active task. For an explicit new task call intent with kind request. Asking to do something"
                 " in an app (\"用计算器算一下十二乘以十二\", \"在计算器里输入...\") is one, also right after the last task."
+                " If the user takes back what they asked for just before (\"算了\", \"取消\", \"never mind\"), call intent with"
+                " kind cancel_queued."
             )
             instructions += ACT_FIRST + rules + (
                 " Copy the entire spoken instruction verbatim in evidence, including corrections and prefixes."

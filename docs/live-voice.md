@@ -135,7 +135,13 @@ Every change to cloud voice is checked against this rule.
   ("Next: …"), and it starts by itself, as a typed task in your words, when the current task ends with its answer.
   Several queued requests start one after another, in the order you said them.
   The ear's cancel_queued ("那个不要了", "算了", "never mind") and the cancel button beside it drop it; a failure drops it
-  too. A pause or a stop keeps it.
+  too. A pause or a stop keeps it. With nothing queued, cancel_queued pauses the running task and does not end it. At an
+  open card the card stays, but its step does not run after the pause, whatever you answer: say "继续", and the agent asks
+  again if it still needs the step.
+- **A request can be taken back before it begins.** One that waits for the sentence you are saying does not start when
+  the ear calls that sentence a stop, a pause or cancel_queued ("算了，不用了", the whole sentence quoted). One already sent
+  to start begins paused. After a sentence the ear calls unclear, the request begins paused too and the bar says so: say
+  "继续". After an ack, a question, talk in the room or a sentence with no call it starts.
 - **What you say while a finished guide is on screen:** a new request ends the guide and starts. A request that was queued
   while the guide was prepared stays queued until you are through the pointers, and later requests wait behind it.
 - **A number that was heard two ways is asked about.** This computer's recognizer and the cloud both hear a request or a
