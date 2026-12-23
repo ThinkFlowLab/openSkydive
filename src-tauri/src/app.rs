@@ -1825,9 +1825,6 @@ fn set_remote(app: &AppHandle, on: bool) {
     let token = remote::new_token();
     let handle = app.clone();
     let hub = RemoteHub::start(token.clone(), move |action, reply| {
-        if action.starts_task() {
-            catch_up_on_main(&handle);
-        }
         let core = handle.state::<Core>();
         if core.remote.lock().unwrap().is_none() {
             return;
@@ -1841,6 +1838,7 @@ fn set_remote(app: &AppHandle, on: bool) {
         }
         let mut request_id = None;
         if action.starts_task() {
+            catch_up_on_main(&handle);
             let settings = core.in_force.get();
             if let Some(line) = remote::rejection(core.agent.is_busy(), settings.shared_app()) {
                 return reply.send(&line);

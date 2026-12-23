@@ -750,6 +750,14 @@ describe("settings changed by hand before a retry", () => {
     expect([starts(), last().phase]).toEqual([2, "idle"]);
   });
 
+  it("start nothing over a follow-up sent while they are asked for", async () => {
+    chosen = { defaultView: "pill", sharing: { kind: "all" } };
+    controller.handle({ type: "retry" });
+    controller.handle({ type: "submit", text: "Try the other button" });
+    await settle();
+    expect(transport.sent.map((command) => command.type)).toEqual(["start", "set_mode", "follow_up"]);
+  });
+
   it("do not keep a retry from running when they cannot be asked for", async () => {
     const said = vi.spyOn(console, "error").mockImplementation(() => {});
     chosen = new Error("gone");
