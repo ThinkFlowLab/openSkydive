@@ -6,6 +6,8 @@ use serde_json::{json, Value};
 /// The oldest steps go first; only the panel's list of steps gets shorter by it.
 const KEPT_LINES: usize = 200;
 const ENDINGS: [&str; 3] = ["done", "failed", "stopped"];
+/// What a page shows of a task: its steps and pointers, and the question or the pause that holds.
+const SHOWN: [&str; 4] = ["step", "guide", "confirm", "paused"];
 const BEGINNINGS: [&str; 3] = ["start", "follow_up", "drive"];
 
 struct Task {
@@ -26,6 +28,17 @@ pub struct LiveTask {
     stopped: Option<String>,
 }
 
+/// The kinds of line that no longer hold once this one came.
+fn over_with(kind: &str, event: &Value) -> &'static [&'static str] {
+    match kind {
+        // On `thinking` the agent gave its question up; on words it took, the question is answered no.
+        "confirm" | "thinking" => &["confirm"],
+        "steer" if field(event, "state") == Some("taken") => &["confirm"],
+        "paused" | "resumed" => &["paused"],
+        _ => &[],
+    }
+}
+
 fn field<'a>(value: &'a Value, name: &str) -> Option<&'a str> {
     value.get(name).and_then(Value::as_str)
 }
@@ -38,7 +51,7 @@ impl LiveTask {
         let (Some(kind), Some(id)) = (field(&command, "type"), field(&command, "task")) else { return true };
         match kind {
             "stop" => return self.stops(id),
-            "answer" => self.drop_lines(&["confirm"]),
+            "answer" => self.answered(field(&command, "id")),
             _ if BEGINNINGS.contains(&kind) && command.get("steer") != Some(&Value::Bool(true)) => {
                 let id = id.to_string();
                 self.stopped = None;
@@ -77,17 +90,13 @@ impl LiveTask {
         if self.task.as_ref().is_none_or(|task| Some(task.id.as_str()) != field(&event, "task")) {
             return;
         }
-        match kind {
-            _ if ENDINGS.contains(&kind) => self.task = None,
-            // Each says that what held before is over.
-            "resumed" => self.drop_lines(&["paused"]),
-            "steer" if field(&event, "state") == Some("taken") => self.drop_lines(&["confirm"]),
-            "confirm" | "paused" => {
-                self.drop_lines(&[kind]);
-                self.keep(event);
-            }
-            "step" | "guide" => self.keep(event),
-            _ => {}
+        if ENDINGS.contains(&kind) {
+            self.task = None;
+            return;
+        }
+        self.drop_lines(over_with(kind, &event));
+        if SHOWN.contains(&kind) {
+            self.keep(event);
         }
     }
 
@@ -109,6 +118,13 @@ impl LiveTask {
             if task.lines.len() > KEPT_LINES {
                 task.lines.remove(0);
             }
+        }
+    }
+
+    /// Only the question that was answered goes: a late answer to an earlier one leaves the open one.
+    fn answered(&mut self, id: Option<&str>) {
+        if let Some(task) = &mut self.task {
+            task.lines.retain(|line| field(line, "type") != Some("confirm") || field(line, "id") != id);
         }
     }
 
@@ -201,7 +217,7 @@ mod tests {
         live.received(&event("confirm", "t1"));
         live.received(&event("confirm", "t1"));
         assert_eq!(shown(&live), ["confirm"]);
-        live.sent(&command("answer", "t1"), 0);
+        live.sent(&answer("c1"), 0);
         assert!(shown(&live).is_empty());
         live.received(&event("confirm", "t1"));
         let steer = |state: &str| json!({ "dir": "event", "type": "steer", "task": "t1", "state": state }).to_string();
@@ -212,6 +228,34 @@ mod tests {
         live.received(&event("paused", "t1"));
         assert_eq!(shown(&live), ["paused"]);
         live.received(&event("resumed", "t1"));
+        assert!(shown(&live).is_empty());
+    }
+
+    fn question(id: &str) -> String {
+        json!({ "dir": "event", "type": "confirm", "task": "t1", "id": id }).to_string()
+    }
+
+    fn answer(id: &str) -> String {
+        json!({ "dir": "command", "type": "answer", "task": "t1", "id": id, "allow": true }).to_string()
+    }
+
+    #[test]
+    fn a_question_the_agent_gave_up_is_not_shown_again_and_a_pause_stays() {
+        let mut live = running();
+        live.received(&question("c1"));
+        live.received(&event("paused", "t1"));
+        live.received(&event("thinking", "t1"));
+        assert_eq!(shown(&live), ["paused"], "nobody waits for an answer to c1 any more");
+    }
+
+    #[test]
+    fn a_late_answer_to_an_earlier_question_leaves_the_open_one() {
+        let mut live = running();
+        live.received(&question("c1"));
+        live.received(&question("c2"));
+        live.sent(&answer("c1"), 0);
+        assert_eq!(live.picked_up(0).unwrap()["events"][0]["id"], "c2");
+        live.sent(&answer("c2"), 0);
         assert!(shown(&live).is_empty());
     }
 

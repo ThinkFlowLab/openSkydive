@@ -485,14 +485,18 @@ fn bar_listening(app: AppHandle, core: tauri::State<'_, Core>) {
 /// A page loaded in the middle of a task gets that task, before any event that follows, and Esc is held as that needs:
 /// the page before it may have left it held for a task that is over.
 fn show_live_task(app: &AppHandle, core: &Core) {
-    let live = core.live.lock().unwrap();
-    let task = live.picked_up(clock_ms());
-    core.escape_on.store(task.is_some(), Ordering::SeqCst);
-    if let Some(task) = task {
-        let _ = app.emit_to(BAR, "live-task", task);
-    }
-    drop(live);
+    core.escape_on.store(core.live.lock().unwrap().runs(), Ordering::SeqCst);
     sync_escape(app);
+    let handle = app.clone();
+    // From its own thread the task joins the queue that the bridge's lines go through. Sent from the main thread it would
+    // pass the lines that wait there, and the page would get those steps twice.
+    std::thread::spawn(move || {
+        let core = handle.state::<Core>();
+        let live = core.live.lock().unwrap();
+        if let Some(task) = live.picked_up(clock_ms()) {
+            let _ = handle.emit_to(BAR, "live-task", task);
+        }
+    });
 }
 
 /// Turns down the starts with these ids that still wait: the overlay will not see them.
@@ -1993,7 +1997,8 @@ pub fn run() {
                     hub.relay(&line);
                 }
                 let core = sink_handle.state::<Core>();
-                // Held until the line is on its way, so a page loading now gets it once: with the task, or after it.
+                // Held until the line is in the queue: a page loading now gets a step with the task (`show_live_task`) or
+                // after it, once.
                 let mut live = core.live.lock().unwrap();
                 live.received(&line);
                 if hands::concerns(&line) {
