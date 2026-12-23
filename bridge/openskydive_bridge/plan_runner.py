@@ -645,8 +645,9 @@ class PlanRun:
 
         An element the tree does not show is read alone before it is taken as gone: a tree may be cut short (on
         Windows a read stops at about 2000 nodes) and leave out an element still on screen."""
-        if self._end is not None and self._end[0] is tree:
-            return self._end[1]  # _ran_all looked already, in the tree the report gives
+        if self._end is not None and (self._end[1] is not None or self._end[0] is tree):
+            # _ran_all looked already. What it found stays said, though the report's later tree may not show it.
+            return self._end[1]
         said = None
         shown = tree_labels(tree) if tree is not None else {}
         for pressed in self._pressed:
