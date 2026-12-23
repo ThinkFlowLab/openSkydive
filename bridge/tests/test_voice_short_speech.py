@@ -183,6 +183,18 @@ async def test_with_nothing_running_a_request_after_a_hum_goes_alone(request_, o
         await app.session.close()
 
 
+async def test_a_change_after_resume_and_a_hum_goes_alone():
+    app, spotter = await asking_which()
+    try:
+        await app.backend.says(LiveEvent("turn_done"))
+        await app.send("resume", task="t1")
+        await after_the_question(app, spotter, "嗯", "ack")
+        await after_the_question(app, spotter, "改成发给李四", "change")
+        assert [e.fields["text"] for e in app.of("voice_steer")] == ["改成发给李四"]
+    finally:
+        await app.session.close()
+
+
 @pytest.mark.parametrize("hum", ["", "嗯"])
 async def test_a_holding_word_in_the_answer_pauses_the_task_with_or_without_a_hum_before_it(hum):
     app, spotter = await asking_which()

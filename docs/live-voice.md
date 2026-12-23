@@ -473,8 +473,8 @@ desktop agent still uses its own model and sharing settings.
   another one began meanwhile, nothing starts and the panel says your words were not passed on.
 - **Short speech over an answer does not cut it.** Under 0.6 s, and no holding word ("嗯嗯", "好的", "Mm-hmm"), by its
   length alone: the answer goes on and the task is left as it was. While the app asks which one you mean over a
-  running task, the question goes on, the task is paused, and the next sentence that is no hum answers it. Longer speech cuts it, and the ear
-  decides what it was.
+  running task, the question goes on, the task is paused, and the next sentence that is no hum answers it. Longer
+  speech cuts it, and the ear decides what it was.
 - **The app's own voice coming back is not you.** With laptop speakers the app can hear itself (a Windows test,
   2026-12-22: echo heard as "好。" joined a vague request and started it). Speech that begins while the app plays the
   voice model's audio, or within 0.5 s after it seems to end (speakers and Bluetooth play a little later than the app

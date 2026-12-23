@@ -2433,8 +2433,8 @@ class LiveVoice:
         """Only the sentence right after "which one?" answers it, a hum aside, and only the first with words a number read
         back."""
         if self._vague is not None and turn.n > self._vague[0]:
-            # A hum over a task held for the answer passes the question on to the next sentence.
-            hummed = self._hands.running() and self._is_hum(turn)
+            # A hum while voice holds the task for the answer passes the question on to the next sentence.
+            hummed = self._hands.paused() and self._is_hum(turn)
             self._vague = (turn.n, *self._vague[1:]) if hummed else None
         if self._unchecked is not None and turn.n > self._unchecked[0] and turn.heard and not self._echo(turn):
             self._unchecked = None
@@ -2442,9 +2442,7 @@ class LiveVoice:
     @staticmethod
     def _is_hum(turn: _Turn) -> bool:
         """The user's words asked for nothing: short speech over a reply, or what the ear calls an ack."""
-        reads_aloud = turn.called and turn.intent is None  # the app's own (``_say``)
-        return (turn.handled and not reads_aloud and not turn.intents
-                and (turn.intent or {}).get("kind") in (None, "ack"))
+        return turn.handled and not turn.intents and (turn.intent or {}).get("kind") in (None, "ack")
 
     def _answers_check(self, turn: _Turn) -> bool:
         """Whether this sentence is the first with words after a number was read back, in the same task."""
