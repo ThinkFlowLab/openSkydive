@@ -91,12 +91,12 @@ class FakeApi implements SettingsApi {
     if (this.nextCheck instanceof Error) throw this.nextCheck;
     return this.nextCheck;
   }
-  installs = 0;
+  installs: string[] = [];
   cancels = 0;
   refuseInstall: string | null = null;
   moves: (install: Install) => void = () => {};
-  async installUpdate() {
-    this.installs += 1;
+  async installUpdate(version: string) {
+    this.installs.push(version);
     if (this.refuseInstall !== null) throw new Error(this.refuseInstall);
   }
   async cancelInstall() {
@@ -348,7 +348,7 @@ describe("updates", () => {
     expect(text()).toContain("Downloading…");
     expect(names()).toEqual(["Cancel"]);
     await flush();
-    expect(api.installs).toBe(1);
+    expect(api.installs).toEqual(["v0.2.0"]);
     api.moves({ state: "downloading", percent: 42 });
     expect(text()).toContain("Downloading… 42%");
     button("Cancel").click();
@@ -365,7 +365,7 @@ describe("updates", () => {
     expect(text()).toContain("Downloaded. Finish or stop the running task, then install.");
     button("Install and restart").click();
     await flush();
-    expect(api.installs).toBe(2);
+    expect(api.installs).toEqual(["v0.2.0", "v0.2.0"]);
     api.moves({ state: "installing" });
     expect(text()).toContain("Installing. openSkydive closes and opens again.");
     expect(names()).toEqual([]);

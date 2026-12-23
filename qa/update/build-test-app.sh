@@ -12,3 +12,4 @@ npm run build
 cd src-tauri
 TAURI_CONFIG='{"plugins":{"updater":{"dangerousInsecureTransportProtocol":true}}}' \
   cargo build --release --features update-test,tauri/custom-protocol
+grep -aq OPENSKYDIVE_TEST_UPDATE "$(ls target/release/openskydive target/release/openskydive.exe 2>/dev/null)"

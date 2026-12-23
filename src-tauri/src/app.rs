@@ -863,13 +863,16 @@ fn can_install() -> bool {
     built && std::env::current_exe().is_ok_and(|exe| install::can_install(Os::current(), &exe, install::UPDATE_KEY))
 }
 
-/// A click on Install and restart. The page follows it through `update-install` events.
+/// A click on Install and restart beside `version`. The page follows it through `update-install` events.
 #[tauri::command]
-fn install_update(app: AppHandle) -> Result<(), String> {
+fn install_update(app: AppHandle, version: String) -> Result<(), String> {
     let core = app.state::<Core>();
     let found = core.update.lock().unwrap().clone();
     let update = found.filter(|update| update.signed && can_install()).ok_or("No update can be installed here.")?;
-    let version = update.version.trim_start_matches('v').to_string();
+    if update.version != version {
+        return Err(format!("{} is out now. Click Check now, then install it.", update.version));
+    }
+    let version = version.trim_start_matches('v').to_string();
     install_from(&app, update.manifest(), version)
 }
 
@@ -883,18 +886,20 @@ fn install_from(app: &AppHandle, manifest: String, version: String) -> Result<()
     let manifest = manifest.parse().map_err(|error| format!("{manifest:?} is not an address: {error}"))?;
     let exe = std::env::current_exe().map_err(|error| error.to_string())?;
     // Known before the download, unlike an agent on a Mac, which runs as the bundled Python.
-    if crate::programs::runs_from(&exe) {
+    if crate::programs::runs_from(&exe)? {
         return Err(install::OTHERS_OPEN.into());
     }
     let core = app.state::<Core>();
     if !core.installer.begin() {
         return Ok(());
     }
-    let kept = core.ready_update.lock().unwrap().take().filter(|kept| kept.version() == version);
     let host = InstallHost { app: app.clone(), manifest, version, folder: app_folder(&exe) };
     std::thread::spawn(move || {
-        let left = install::run(&host, kept);
-        *host.app.state::<Core>().ready_update.lock().unwrap() = left;
+        let core = host.app.state::<Core>();
+        // Locked to the end, so that a quick next click finds what this one leaves.
+        let mut ready = core.ready_update.lock().unwrap();
+        let kept = ready.take().filter(|kept| kept.version() == host.version);
+        *ready = install::run(&host, kept);
     });
     Ok(())
 }
@@ -931,20 +936,29 @@ impl install::Host for InstallHost {
         install::download(&self.app, self.manifest.clone(), install::UPDATE_KEY, &self.version, installer, progress)
     }
 
+    fn commit(&self) -> bool {
+        let installer = &self.app.state::<Core>().inner().installer;
+        let go = installer.commit();
+        if go {
+            let _ = self.app.emit("update-install", installer.state());
+        }
+        go
+    }
+
     fn close(&self) -> bool {
         self.app.state::<Core>().agent.close()
     }
 
     /// The agent's own programs may take a moment to end after it is closed.
-    fn others_open(&self) -> bool {
+    fn others_open(&self) -> Result<bool, String> {
         let until = Instant::now() + Duration::from_secs(5);
-        while crate::programs::runs_from(&self.folder) {
+        while crate::programs::runs_from(&self.folder)? {
             if Instant::now() > until {
-                return true;
+                return Ok(true);
             }
             std::thread::sleep(Duration::from_millis(100));
         }
-        false
+        Ok(false)
     }
 
     /// On Windows the installer ends this app and starts the new one.

@@ -29,7 +29,7 @@ export function tauriSettingsApi(platform: Platform): SettingsApi {
     storeKey: (variable, key) => invoke<void>("store_key", { variable, key }),
     updateStatus: () => invoke<UpdateStatus>("update_status"),
     checkForUpdate: () => readable(invoke<UpdateStatus>("check_for_update")),
-    installUpdate: () => readable(invoke<void>("install_update")),
+    installUpdate: (version) => readable(invoke<void>("install_update", { version })),
     cancelInstall: () => invoke<void>("cancel_install"),
     onInstall: (heard) => void listenJson<Install>("update-install", heard),
     openUpdate: async () => {

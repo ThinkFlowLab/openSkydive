@@ -17,6 +17,10 @@ echo "not used on Windows" >"$work/release/openSkydive-macOS.app.tar.gz"
 
 # Git Bash would turn /S into a path.
 MSYS_NO_PATHCONV=1 "$work/release/openSkydive-Windows-setup.exe" /S
+other="$(dirname "$program")/bridge/openskydive_bridge/doctor.py"
+cp "$other" "$work/doctor-release.py"
+echo "# an older version" >>"$other"
 cp "$program" "$work/openskydive-release.exe"
 cp "$ROOT/src-tauri/target/release/openskydive.exe" "$program"
-python3 "$ROOT/qa/update/in_app.py" "$(cygpath -w "$program")" "$(cygpath -w "$work/release")" "$(cygpath -w "$work/openskydive-release.exe")"
+python3 "$ROOT/qa/update/in_app.py" "$(cygpath -w "$program")" "$(cygpath -w "$work/release")" "$(cygpath -w "$work/openskydive-release.exe")" \
+  "$(cygpath -w "$other")" "$(cygpath -w "$work/doctor-release.py")"

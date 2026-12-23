@@ -65,6 +65,12 @@ jobs:
       - name: Build the .deb
         if: runner.os == 'Linux'
         run: xvfb-run -a scripts/build-linux.sh
+      # That feature installs an update without a click (qa/update/build-test-app.sh checks that this finds it).
+      - name: The app is not the update test's
+        shell: bash
+        run: |
+          program="$(ls src-tauri/target/release/openskydive src-tauri/target/release/openskydive.exe 2>/dev/null)"
+          if grep -aq OPENSKYDIVE_TEST_UPDATE "$program"; then echo "built with the feature update-test" >&2; exit 1; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.name }}
@@ -297,8 +303,9 @@ jobs:
 
   # Signs the files an installed app updates itself with and writes latest.json, which names them. The app refuses a file
   # the update key did not sign for that version. npm ci runs no package's own script.
+  # It waits for the in-app update tests: a release that cannot update itself can only be replaced by hand.
   sign-updates:
-    needs: sign-macos
+    needs: [sign-macos, update-in-app-macos, update-in-app-windows]
     runs-on: ubuntu-latest
     environment: release
     timeout-minutes: 10

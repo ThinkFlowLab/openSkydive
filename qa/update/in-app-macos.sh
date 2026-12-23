@@ -22,10 +22,13 @@ tar -xzf "$work/release/openSkydive-macOS.app.tar.gz" -C "$work/new"
 rm -rf "$app"
 ditto "$work/new/openSkydive.app" "$app"
 cp "$ROOT/src-tauri/target/release/openskydive" "$program"
+other=Contents/Resources/bridge/openskydive_bridge/doctor.py
+echo "# an older version" >>"$app/$other"
 MAC_SIGN_KEYCHAIN="$work/sign.keychain-db"
 MAC_SIGN_IDENTITY="$("$ROOT/scripts/import-mac-certificate.sh" "$work/cert.p12" "$MAC_SIGN_KEYCHAIN")"
 export MAC_SIGN_IDENTITY MAC_SIGN_KEYCHAIN
 "$ROOT/scripts/sign-mac.sh" "$app"
 
-python3 "$ROOT/qa/update/in_app.py" "$program" "$work/release" "$work/new/openSkydive.app/Contents/MacOS/openskydive"
+python3 "$ROOT/qa/update/in_app.py" "$program" "$work/release" "$work/new/openSkydive.app/Contents/MacOS/openskydive" \
+  "$app/$other" "$work/new/openSkydive.app/$other"
 codesign --verify --strict "$app"

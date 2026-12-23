@@ -147,9 +147,9 @@ export interface SettingsApi extends NotesApi {
   updateStatus(): Promise<UpdateStatus>;
   /** Asks GitHub now, also with the daily check off. Resolves once it has answered or failed to. */
   checkForUpdate(): Promise<UpdateStatus>;
-  /** Downloads the newer release and installs it, or installs what an earlier click downloaded. `onInstall` tells the
-   * rest. Rejects with a message a person can read when it cannot begin. */
-  installUpdate(): Promise<void>;
+  /** Downloads and installs `version`, the release shown, or installs what an earlier click downloaded. `onInstall` tells
+   * the rest. Rejects with a message a person can read when it cannot begin. */
+  installUpdate(version: string): Promise<void>;
   cancelInstall(): Promise<void>;
   /** Calls `heard` each time an install moves on, while the window is open. */
   onInstall(heard: (install: Install) => void): void;

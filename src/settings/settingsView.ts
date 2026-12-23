@@ -190,8 +190,9 @@ function updateLine(first: UpdateStatus, running: boolean, api: UpdateCalls): { 
   const checkNow = press("Check now", "btn", () => askNow());
   const cancel = press("Cancel", "btn", () => void api.cancelInstall());
   const install = press("Install and restart", "btn primary", () => {
+    if (status.available === null) return;
     if (status.install.state !== "ready") moved({ state: "downloading", percent: null });
-    api.installUpdate().catch((error: unknown) => moved({ state: "failed", why: messageOf(error) }));
+    api.installUpdate(status.available.version).catch((error: unknown) => moved({ state: "failed", why: messageOf(error) }));
   });
   const download = (kind: string): HTMLButtonElement =>
     press("Download", kind, () => {
@@ -368,7 +369,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
 
   const updateCalls: UpdateCalls = {
     checkForUpdate,
-    installUpdate: () => api.installUpdate(),
+    installUpdate: (version) => api.installUpdate(version),
     cancelInstall: () => api.cancelInstall(),
     openUpdate: () => api.openUpdate(),
   };

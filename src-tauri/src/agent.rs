@@ -45,7 +45,7 @@ pub struct Agent {
     stale: AtomicBool,
     /// Called when the current bridge process exits or its output closes, after any failure it left is sent.
     exit_hook: Arc<Mutex<Option<ExitHook>>>,
-    /// Set while an update installs, when no bridge may run. Read and written with the tracker locked.
+    /// Set while an update installs, when no bridge may run.
     closed: AtomicBool,
 }
 
@@ -75,15 +75,13 @@ impl Agent {
         if !self.is_busy() && self.stale.swap(false, Ordering::SeqCst) {
             self.replace(opening);
         }
-        let closed = {
-            let mut tracker = self.tracker.lock().unwrap();
-            tracker.sent(line);
-            self.closed.load(Ordering::SeqCst)
-        };
-        if closed {
+        self.tracker.lock().unwrap().sent(line);
+        let mut running = self.running.lock().unwrap();
+        // Read under this lock: `close` ends whatever was started before it, and nothing is started after it.
+        if self.closed.load(Ordering::SeqCst) {
+            drop(running);
             return self.fail("openSkydive is installing an update");
         }
-        let mut running = self.running.lock().unwrap();
         // Only the bridge that heard a sentence's first words gets the rest of it.
         if command["early"] == true && !running.as_ref().is_some_and(Running::hears) {
             drop(running);

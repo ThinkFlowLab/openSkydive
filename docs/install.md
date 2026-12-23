@@ -64,9 +64,12 @@ Updates → *Check for updates*.
   another agent uses openSkydive through MCP, close that agent first.
 - **Download** opens the installer in the browser. Install it as you did the first one.
 
-You see **Install and restart** on an Apple silicon Mac and on Windows x64, when the release has signed update files. A
-Mac app that you opened from the disk image shows only **Download**: move it to Applications first. On Linux, install the
-new `.deb` as you did the first one. If an install fails, the page says why and your version stays.
+You see **Install and restart** on an Apple silicon Mac and on Windows x64, when the release has signed update files.
+A Mac app that you opened from the disk image shows only **Download**: move it to Applications first. On Linux,
+install the new `.deb` as you did the first one. When the download or its check fails, the page says why and your
+version stays. On Windows, openSkydive closes before the installer replaces its files: if the installer then reports a
+problem, download the new version and install it by hand. A Mac asks for an administrator's password when your account
+cannot change the app's folder.
 
 **Settings → Updates → Check now** asks GitHub at once, also when the daily check is off. It says whether you are up to
 date, which release is newer, or why it could not check.
