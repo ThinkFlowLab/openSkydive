@@ -6,8 +6,11 @@ read, and the plan reported done. These stand-in desktops change the app after t
 made and before the step, and check that no step acts on an element whose label it has not seen as it is.
 """
 
+import asyncio
 import json
 import re
+
+import pytest
 
 from openskydive_bridge.plan_runner import RENUMBERED, Outcome, PlanRun, Reply
 
@@ -807,3 +810,117 @@ async def test_a_failed_check_stays_a_failed_check_when_its_press_is_found_chang
     assert outcome.records[-1]["result"] == "check failed" and not outcome.complete
     state.ran(outcome)
     assert state.invalid and "The action ran. Check what changed" in outcome.text
+
+
+@pytest.mark.parametrize("to", [FOXTROT, f"{EIGHT} button Delete all"])
+async def test_a_press_found_unchanged_before_the_next_step_is_not_held_to_a_change_a_later_step_made(to):
+    """Step 1 pressed element 10 and the look before step 2 found it as confirmed; step 2's own press then renamed it,
+    as an "Inbox (3)" tab becomes "Inbox" after "Mark all read". The end is no place to say step 1's press landed on
+    the new name: it was seen unchanged after that press."""
+    desktop = Changing("never", to)
+    act = desktop.act
+
+    async def acted(title, code, *, risky=False, ready=None):
+        reply = await act(title, code, risky=risky, ready=ready)
+        if ".element(9)." in code:
+            desktop.changed, desktop.display = True, "56"
+        return reply
+
+    desktop.act = acted
+    outcome = await run(desktop)(plan(press(EIGHT, "8"), press(9, "7", "56"), done=True, summary="56."))
+    assert outcome.finished and outcome.complete, outcome.text
+    assert "which step 1 pressed" not in outcome.text and not outcome.pressed_risky
+    assert [record["result"] for record in outcome.records] == ["ok", "ok"]
+    # step 1's element confirmed and looked at again before step 2, step 2's confirmed; nothing read alone at the end
+    assert desktop.looks == [element_read(EIGHT), element_read(EIGHT), element_read(9)]
+
+
+class TwoRenamed(Changing):
+    """Element 9 too is renamed, to ``nine``, as it is pressed."""
+
+    def __init__(self, *args, nine: str, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.nine, self.nine_changed = nine, False
+
+    def tree(self) -> str:
+        tree = super().tree()
+        return tree.replace("9 button 7 ", f"9 {self.nine} ") if self.nine_changed else tree
+
+    async def act(self, title: str, code: str, *, risky: bool = False, ready=None):
+        reply = await super().act(title, code, risky=risky, ready=ready)
+        if ".element(9)." in code:
+            self.nine_changed = True
+        return reply
+
+
+async def test_every_press_found_changed_at_the_end_is_weighed_for_something_hard_to_take_back():
+    """Two presses changed by the end, the first to an ordinary name and the second to one hard to take back: the
+    second still marks the task for the user, though the report names the first."""
+    desktop = TwoRenamed("at_click", FOXTROT, nine="button Delete all")
+    read, asked = desktop.read, []
+
+    async def unanswered(code):
+        if code == element_read(EIGHT):
+            asked.append(code)
+            if len(asked) == 2:  # the look before step 2 is not answered: step 1's press is left for the end
+                raise TimeoutError
+        return await read(code)
+
+    desktop.read = unanswered
+    outcome = await run(desktop)(plan(press(EIGHT, "8"), press(9, "7")))
+    assert "which step 1 pressed" in outcome.text and not outcome.complete, outcome.text
+    assert outcome.pressed_risky == "button Delete all"
+    assert [record["result"] for record in outcome.records] == ["pressed changed", "pressed changed"]
+
+
+PAID = 50
+ROWS = ("\t\t40 table\n\t\t\tRecords: Rows [row] | Price [text (clickable), Width: 5] | Send\n"
+        f"\t\t\t\t49 Bob |   {PAID} Paid | 51 cell Now\n")
+
+
+class Cells(Changing):
+    """A table whose row gets one more cell once element 50 is pressed: the whole tree then writes the same cell with
+    no role it can take from its column (tree_lines.Columns.cells), while a read of it alone still names its role."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.extra = ROWS
+
+    async def act(self, title: str, code: str, *, risky: bool = False, ready=None):
+        reply = await super().act(title, code, risky=risky, ready=ready)
+        if f".element({PAID})." in code:
+            self.extra = ROWS.replace("51 cell Now", "51 cell Now | 52 cell Sent")
+        return reply
+
+    async def read(self, code: str):
+        if code == element_read(PAID):
+            self.looks.append(code)
+            return Reply(True, f"Element {PAID}:\nTree: full\n{PAID} text Paid\n")
+        return await super().read(code)
+
+
+async def test_a_pressed_cell_the_end_tree_writes_without_its_role_is_read_alone_before_it_is_a_finding():
+    desktop = Cells("never", None)
+    outcome = await run(desktop)(plan(press(9, "7", "7"), press(PAID, "Paid")))
+    assert "which step 2 pressed" not in outcome.text and outcome.complete, outcome.text
+    # step 1's element confirmed and looked at again, step 2's confirmed, and at the end once more, alone
+    assert desktop.looks == [element_read(9), element_read(9), element_read(PAID), element_read(PAID)]
+
+
+async def test_a_plan_whose_own_time_ran_out_at_a_press_gives_the_tree_it_has():
+    """The plan's time ran out while the driver had not answered a press: nothing more can be read, and the report
+    gives the tree read before it rather than none."""
+    desktop = Changing("never", None)
+    act = desktop.act
+
+    async def hang(title, code, *, risky=False, ready=None):
+        if f".element({EIGHT})." in code:
+            if ready is not None:
+                await ready()
+            await asyncio.Event().wait()
+        return await act(title, code, risky=risky, ready=ready)
+
+    desktop.act = hang
+    outcome = await PlanRun(desktop, sleep=instant, budget=0.3)(plan(press(9, "7", "7"), press(EIGHT, "8")))
+    assert "ran out of its time" in outcome.text, outcome.text
+    assert "The app now:" in outcome.text and "could not be read again" not in outcome.text
