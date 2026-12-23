@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import threading
@@ -76,7 +77,6 @@ class Answer(BaseHTTPRequestHandler):
 
 
 def test_a_gateway_on_this_computer_is_reached_past_a_proxy(monkeypatch):
-    url_utils = pytest.importorskip("openjiuwen.core.common.security.url_utils")
     proxy, gateway = Server(200), Server(200)
     for name in ("http_proxy", "HTTPS_PROXY"):
         monkeypatch.setenv(name, proxy.url)
@@ -84,17 +84,26 @@ def test_a_gateway_on_this_computer_is_reached_past_a_proxy(monkeypatch):
     env = settings_env("openai", "m", OPENSKYDIVE_GATEWAY_URL=gateway.url + "/v1")
     assert doctor._ping(from_env(env), env, doctor.send_request).ok
     assert len(gateway.seen) == 1 and proxy.seen == []
-    client_of(env)
-    find = url_utils.UrlUtils.get_global_proxy_url
-    assert find(gateway.url + "/v1") is None and find("https://api.openai.com/v1") == proxy.url
-    assert os.environ["NO_PROXY"].startswith("kept.example,")
+    before = dict(os.environ)
+    for provider in ("openai", "anthropic", "google", "openrouter"):
+        env = settings_env(provider, "m", OPENSKYDIVE_GATEWAY_URL=gateway.url + "/v1")
+        asyncio.run(sent(client_of(env)))
+    assert len(gateway.seen) == 5 and proxy.seen == []
+    assert dict(os.environ) == before
 
 
-def test_without_a_gateway_the_proxies_stay_as_they_are(monkeypatch):
-    monkeypatch.setenv("NO_PROXY", "kept.example")
-    client_of(settings_env("openai", "m"))
-    client_of(settings_env("openai", "m", OPENSKYDIVE_GATEWAY_URL="https://gateway.example/v1"))
-    assert os.environ["NO_PROXY"] == "kept.example" and "no_proxy" not in os.environ
+async def sent(client):
+    names = ("_build_async_anthropic_client", "_build_async_openai_client")
+    http = getattr(client, next(name for name in names if hasattr(client, name)))()._client
+    await http.post(str(http.base_url) or client.model_client_config.api_base, json={})
+    await http.aclose()
+
+
+def test_without_a_gateway_here_the_clients_keep_their_proxies(monkeypatch):
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example:3128")
+    for more in ({}, {"OPENSKYDIVE_GATEWAY_URL": "https://gateway.example/v1"}):
+        made = client_of(settings_env("openai", "m", **more))._build_async_openai_client()
+        assert made._client._mounts
 
 
 @pytest.mark.parametrize("provider", ["openai", "anthropic"])

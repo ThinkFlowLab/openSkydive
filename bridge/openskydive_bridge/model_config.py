@@ -5,7 +5,6 @@ Keys are never read here: settings name the variable that holds the key.
 
 import ipaddress
 import json
-import os
 import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -189,14 +188,6 @@ def _resolve(provider: str, model: str, env: Mapping[str, str]) -> ModelSettings
 
 def on_this_computer(address: str) -> bool:
     return _loopback(urlsplit(address).hostname or "")
-
-
-def past_proxies(address: str) -> None:
-    host = urlsplit(address).hostname or ""
-    for name in ("NO_PROXY", "no_proxy"):
-        listed = [item for item in os.environ.get(name, "").split(",") if item.strip()]
-        if host not in listed:
-            os.environ[name] = ",".join([*listed, host])
 
 
 def from_env(env: Mapping[str, str]) -> ModelSettings:

@@ -85,13 +85,15 @@ def _other_python(tmp_path, files, says=""):
         (packages / name).parent.mkdir(parents=True, exist_ok=True)
         (packages / name).write_text(text)
     python = tmp_path / "driver-python"
-    python.write_text(f"#!/bin/sh\necho ran >> {tmp_path}/asked\n{says}\nPYTHONPATH={packages} exec {sys.executable} \"$@\"\n")
+    python.write_text(f"#!/bin/sh\necho ran >> {tmp_path}/asked\n{says}\n"
+                      f"PYTHONPATH={packages} exec {sys.executable} \"$@\"\n")
     python.chmod(0o755)
     driver_patches._asked.cache_clear()
     return str(python)
 
 
-PATCHED = {"computer_use_mcp/__init__.py": "raise RuntimeError('imported')", "computer_use_mcp/leftover.py": "REVISION = 7\n",
+PATCHED = {"computer_use_mcp/__init__.py": "raise RuntimeError('imported')",
+           "computer_use_mcp/leftover.py": "REVISION = 7\n",
            "computer_use/__init__.py": "raise RuntimeError('imported')",
            "computer_use/session/element_baseline.py": "REVISION = 1\n"}
 
@@ -135,9 +137,11 @@ def test_the_other_python_is_asked_in_the_drivers_own_environment(monkeypatch, t
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for the other Python")
 @pytest.mark.parametrize("source, found", [
-    ("class Computer:\n    def click(self, observe): ...\nclass App:\n    def read(self, settle): ...\n", True), ("", False)])
+    ("class Computer:\n    def click(self, observe): ...\nclass App:\n    def read(self, settle): ...\n", True),
+    ("", False)])
 def test_the_other_pythons_driver_says_which_options_it_takes(monkeypatch, tmp_path, source, found):
-    monkeypatch.setenv(driver_patches.DRIVER_PYTHON, _other_python(tmp_path, {**PATCHED, "computer_use/client/computer.py": source}))
+    files = {**PATCHED, "computer_use/client/computer.py": source}
+    monkeypatch.setenv(driver_patches.DRIVER_PYTHON, _other_python(tmp_path, files))
     monkeypatch.setattr(driver_options, "_source", lambda: pytest.fail("the bridge's own driver was asked"))
     REAL_SUPPORTED.cache_clear()
     assert REAL_SUPPORTED() is found
@@ -146,14 +150,19 @@ def test_the_other_pythons_driver_says_which_options_it_takes(monkeypatch, tmp_p
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for the other Python")
 def test_the_setup_check_asks_the_other_python(monkeypatch, tmp_path):
-    broken = lambda name: pytest.fail("the bridge's own helper was asked") if name == "computer_use.paths" else MODULE
+    def load(name):
+        return pytest.fail("the bridge's own helper was asked") if name == "computer_use.paths" else MODULE
+
     monkeypatch.setattr(doctor, "import_failures", lambda packages, load: {})
     monkeypatch.setattr(doctor, "_check_gemini_base", lambda load, failures: None)
     monkeypatch.setattr(doctor, "JIUWEN_BUILD", ())
-    for files, problem in ((PATCHED, None), ({**PATCHED, "computer_use_mcp/leftover.py": ""}, "lacks openSkydive's patch")):
-        monkeypatch.setenv(driver_patches.DRIVER_PYTHON, _other_python(tmp_path, files))
-        said = doctor.runtime_problem(broken)
-        assert said is None if problem is None else problem in said
+    reason = "def installed_backend_unavailable_reason(): return "
+    works = {**PATCHED, "computer_use/__init__.py": "", "computer_use/paths.py": reason + "None"}
+    for change, said in (({}, None), ({"computer_use_mcp/leftover.py": ""}, "lacks openSkydive's patch"),
+                         ({"computer_use/paths.py": reason + "'backend_missing'"}, "not usable: backend_missing"),
+                         ({"computer_use/paths.py": ""}, "OPENSKYDIVE_DRIVER_PYTHON")):
+        monkeypatch.setenv(driver_patches.DRIVER_PYTHON, _other_python(tmp_path, {**works, **change}))
+        assert (doctor.runtime_problem(load) or "None").find(str(said)) >= 0
 
 
 def test_the_driver_python_changes_the_program_only(monkeypatch, tmp_path):

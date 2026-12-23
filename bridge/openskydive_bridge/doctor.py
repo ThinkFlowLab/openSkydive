@@ -105,13 +105,14 @@ def runtime_problem(load: Importer) -> str | None:
     _check_gemini_base(load, failures)
     if failures:
         return _describe(failures)
-    if driver_patches.driver_python() is not None:
+    if (python := driver_patches.driver_python()) is not None:
         try:
             driver_patches.require()
         except AgentFailed as error:
             return str(error)
-        return None
-    reason = load("computer_use.paths").installed_backend_unavailable_reason()
+        reason = driver_patches.helper_problem(python)
+    else:
+        reason = load("computer_use.paths").installed_backend_unavailable_reason()
     return f"The agent's native helper is not usable: {reason}" if reason else None
 
 

@@ -47,6 +47,10 @@ for name, marker in json.loads(sys.argv[1]):
     found[f"{name}/{marker}"] = texts
 print(json.dumps(found))
 """
+_ASK_HELPER = """import json
+from computer_use.paths import installed_backend_unavailable_reason
+print(json.dumps(installed_backend_unavailable_reason()))
+"""
 
 
 def driver_python(env: Mapping[str, str] | None = None) -> str | None:
@@ -62,17 +66,29 @@ def with_driver_python(config, env: Mapping[str, str] | None = None):
     return dataclasses.replace(config, mcp=dataclasses.replace(config.mcp_config(), command=python))
 
 
-@functools.lru_cache(maxsize=4)
-def _asked(python: str) -> Mapping[str, list[str]]:
+def _run(python: str, *args: str) -> str:
     from mcp.client.stdio import get_default_environment
 
+    done = subprocess.run([python, "-c", *args], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                          encoding="utf-8", timeout=_ASK_SECONDS, check=True, env=get_default_environment())
+    return done.stdout
+
+
+def helper_problem(python: str) -> str | None:
+    try:
+        return json.loads(_run(python, _ASK_HELPER).splitlines()[-1])
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError) as error:
+        return UNREADABLE.format(why=type(error).__name__)
+
+
+@functools.lru_cache(maxsize=4)
+def _asked(python: str) -> Mapping[str, list[str]]:
     wanted = [("computer_use_mcp", marker) for marker, _ in REQUIRED.values()]
     wanted += [("computer_use", ELEMENT_BASELINE[0]), ("computer_use", SOURCE)]
     try:
-        done = subprocess.run([python, "-c", _ASK, json.dumps(wanted)], stdin=subprocess.DEVNULL, capture_output=True,
-                              text=True, encoding="utf-8", timeout=_ASK_SECONDS, check=True, env=get_default_environment())
-        found = json.loads(done.stdout)
-        return {name: [str(text) for text in found[name]] for name in (f"{package}/{marker}" for package, marker in wanted)}
+        found = json.loads(_run(python, _ASK, json.dumps(wanted)))
+        names = [f"{package}/{marker}" for package, marker in wanted]
+        return {name: [str(text) for text in found[name]] for name in names}
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as error:
         raise AgentFailed(UNREADABLE.format(why=type(error).__name__)) from error
 
