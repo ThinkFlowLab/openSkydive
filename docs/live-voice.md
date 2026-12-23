@@ -457,7 +457,8 @@ desktop agent still uses its own model and sharing settings.
   another task running a request is queued; with none it starts. A late transcript belongs to the sentence the model
   heard, never to one still held on this machine. What cannot be passed on is shown on the bar for a few seconds
   ("say it again"). With Gemini, a sentence that you spoke over before its reply began is lost. The bar names it, and the
-  request, "continue" or answer after it does not run: say all of it again. "确定", "删除吧", "删吧" answer a question yes.
+  request, "continue" or answer after it does not run: say all of it again. With Qwen, one that you spoke over before
+  its reply was complete is lost, and the bar names it. "确定", "删除吧", "删吧" answer a question yes.
 - **The run log says why an intent was not done** (`live_intent` field `why`: no_words, not_grounded, not_taken,
   no_task, no_question, question_changed, stopped_after, ...). Never the words. For `numbers_conflict`, `numbers` says
   which check failed (`hearings` or `quote`), `why` (count, digits, sign, operation, kind), `at` which number and how

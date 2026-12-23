@@ -92,7 +92,7 @@ from typing import Awaitable, Callable
 
 from . import open_first
 from .live_port import (ANSWER, INSTRUCTIONS, INSTRUCTIONS_WITH_ANSWERS, INTENT, INTENT_TOOL, INTENTS, ONE_HEARING, PAUSE, REPLACED, RESUME,
-                        START_TASK, STEER, STOP, TAKES_TEXT, LiveBackend, LiveEvent, SetupRefused,
+                        DROPPED, START_TASK, STEER, STOP, TAKES_TEXT, LiveBackend, LiveEvent, SetupRefused,
                         as_legacy)
 from .local_words import Spotter
 from .protocol import Event
@@ -2213,9 +2213,7 @@ class LiveVoice:
                     await self._turn_done()
                 else:
                     self._mark("live_reply_spoken_over", turn=answered.n, **_lengths(answered))
-                    self._keep_spoken_over(answered)
-                    self._settle_number(answered)
-                    self._end_lost(answered, event.reason)
+                    self._end_spoken_over(answered, event)
             case "usage":
                 await self._usage(event)
             case "going_away" | "closed":
@@ -3123,8 +3121,12 @@ class LiveVoice:
             self._mark("live_usage_unreported")
             await self._billed(UNREPORTED_REPLY_USD)
 
-    def _end_lost(self, turn: "_Turn", reason: str) -> None:
-        if reason == REPLACED and self._pending:
+    def _end_spoken_over(self, turn: "_Turn", end: LiveEvent) -> None:
+        if end.reason == DROPPED:
+            self._tell_dropped(turn, end.text.strip() or turn.local_words.strip())
+        self._keep_spoken_over(turn)
+        self._settle_number(turn)
+        if end.reason == REPLACED and self._pending:
             self._pending[0].lost = [*turn.lost, self._words_of(turn)]
             self._unchecked = None  # it may have been a no to the number read back
         else:
@@ -3185,6 +3187,16 @@ class LiveVoice:
     def _unreachable(self, turn: "_Turn") -> bool:
         ended = turn.spoken and not (turn.sending or turn.handed) and turn not in self._pending
         return self.on and ended and turn.task_epoch == self._task_epoch
+
+    def _tell_dropped(self, turn: "_Turn", words: str) -> None:
+        """While a task runs, the notice of its pause names the words (``_tell_lost``). A question that was being answered
+        aloud is not lost."""
+        if not words or turn.reply_bytes:
+            return
+        turn.heard = turn.heard or [words]
+        if not (turn.called or turn.faint or self._hands.running() or self._echo(turn)):
+            turn.local_words = words
+            self._tell_cut_off(turn)
 
     def _tell_cut_off(self, turn: "_Turn") -> None:
         turn.loss_told = True
