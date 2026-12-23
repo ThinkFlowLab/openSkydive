@@ -66,7 +66,6 @@ KEEP_ALIVE_S = 60.0
 # A sentence with no ACTIVITY_START this long after all of it was sent got none: the server found no speech in it
 # (measured 2026-12-21: ACTIVITY_START comes 0.1-0.4 s after the speech in it is sent).
 UNHEARD_WAIT_S = 2.0
-UNSENT_CAP_S = 10.0  # the most it waits for the sentence to leave this computer first  # the server closes a connection idle for 120 s
 RENEW_AFTER_S = 50 * 60.0  # a connection gets goAway at about 57 minutes
 MAX_FRAME_BYTES = 192 * 1024
 
@@ -527,15 +526,18 @@ class GeminiLive(TaskRules):
             check.add_done_callback(self._checks.discard)
 
     async def _check_heard(self, sentence: Sentence) -> None:
-        """A sentence in which the server found no speech (no ``ACTIVITY_START`` once all of it is sent, and a
-        while more) gets nothing back: no end, transcript or reply. It ends here with no reply, in its place in the
-        line, instead of the next sentence's reply being taken for it, or the line being given up on as silent
-        (v8.1 test, 2026-12-21: a noise or a word too short, then every later sentence lost on new connections)."""
-        loop = asyncio.get_running_loop()
-        until = loop.time() + UNSENT_CAP_S
-        while self.send_backlog_s() > 0 and loop.time() < until:
-            await asyncio.sleep(0.05)
-        await asyncio.sleep(UNHEARD_WAIT_S)
+        """A sentence in which the server found no speech (no ``ACTIVITY_START`` in the ``UNHEARD_WAIT_S`` after it had all
+        of it) gets nothing back: no end, transcript or reply. It ends here with no reply, in its place in the line, and
+        the next sentence's reply is not taken for it (v8.1 test, 2026-12-21). A silent line says nothing of the sentence:
+        a pong shows that Google's end of it got what was sent before, and that what it had sent by then is here."""
+        ws = self._ws
+        try:
+            await (await ws.ping())
+            await asyncio.sleep(UNHEARD_WAIT_S)
+            await (await ws.ping())
+        except Exception as error:  # noqa: BLE001 - the connection went: ``closed`` tells it
+            log.info("Gemini's line ended before a silent sentence was decided: %s", type(error).__name__)
+            return
         if sentence.voiced or sentence.started or sentence.words or sentence not in self.pending:
             return
         sentence.unheard = sentence.gave_up = True

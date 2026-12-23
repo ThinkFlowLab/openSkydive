@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
-import type { AgentCommand, AgentEvent } from "../src/core/protocol";
+import { MODE_BUSY, MODE_LOOSER, taskMode } from "../src/core/overlayState";
+import type { AgentCommand, AgentEvent, Mode, OverlayMode } from "../src/core/protocol";
 import { NO_KEY_LABELS } from "../src/core/shortcuts";
 import { Controller } from "../src/ui/controller";
 import { createShellSync } from "../src/ui/shellSync";
@@ -12,6 +13,7 @@ let sent: AgentCommand[];
 let deliver: (event: AgentEvent) => void;
 let bar: Controller;
 let shell: [string, unknown][];
+let refusals: (string | null)[];
 
 const says = (more: { submit?: boolean; early?: true } = {}): void =>
   deliver({ type: "voice_request", text: NEXT, heard: NEXT, submit: true, ...more });
@@ -27,16 +29,22 @@ const explained = (summary = "That's how you export"): void => {
   deliver({ type: "done", task: "t1", summary, steps: 2 });
 };
 
-beforeEach(() => {
+const setUp = (mode: OverlayMode): void => {
   sent = [];
   shell = [];
+  refusals = [];
   const sync = createShellSync({ invoke: async (command, args) => void shell.push([command, args]) });
   bar = new Controller({
     transport: { send: (command) => void sent.push(command), onEvent: (listener) => { deliver = listener; return () => {}; } },
-    render: sync, clock: () => 0, newTaskId: () => "t1", openPane: () => {}, preferences: { mode: "guide" },
+    render: sync, clock: () => 0, newTaskId: () => "t1", openPane: () => {}, preferences: { mode },
+    answerMode: (_, refusal) => void refusals.push(refusal),
   });
   deliver({ type: "live_voice", voice_provider: "gemini", on: true, connected: true, spent_usd: 0, reason: "" });
   bar.handle({ type: "open" });
+};
+
+beforeEach(() => {
+  setUp("guide");
   bar.handle({ type: "submit", text: "Show me how to export" });
   sent = [];
 });
@@ -242,4 +250,59 @@ it("while the guide is still being explained, a request does not start", () => {
   deliver({ ...MARK, n: 1, title: "Click Export" });
   says();
   expect([started(), bar.current.phase]).toEqual([[], "guiding"]);
+});
+
+const agentsGuide = (): void => {
+  bar.dispose();
+  setUp("act");
+  bar.handle({ type: "drive", text: "Show me how to export", mode: "guide" });
+  explained();
+  says({ early: true });
+  deliver({ type: "step", task: "t1", n: 1, title: "Look at the screen", dry: false });
+  deliver({ type: "stopped", task: "t1", withdrawn: true });
+};
+const modesRecorded = (): unknown[] => shell.filter(([command]) => command === "record_history").map(([, args]) => (args as { entry: { mode: string } }).entry.mode);
+
+it("another agent's guide that comes back is still a guide: on the bar, in History and when it is tried again", () => {
+  agentsGuide();
+  expect([bar.current.phase, taskMode(bar.current), bar.current.mode]).toEqual(["guiding", "guide", "act"]);
+  clicksThrough();
+  expect(modesRecorded()).toEqual(["act", "guide"]);
+  bar.handle({ type: "retry" });
+  expect(sent.at(-1)).toMatchObject({ type: "start", text: "Show me how to export", mode: "guide" });
+});
+
+it("a guide that comes back takes the settings as they are by now, and the words typed meanwhile", () => {
+  explained();
+  bar.handle({ type: "open" });
+  says({ early: true });
+  bar.handle({ type: "setPreferences", chosen: { defaultView: "panel", sharing: { kind: "all" }, voiceApprovals: false } });
+  bar.handle({ type: "toggleVoiceSound" });
+  bar.handle({ type: "typed", text: "and then" });
+  deliver({ type: "stopped", task: "t1", withdrawn: true });
+  expect(bar.current).toMatchObject({ phase: "guiding", defaultView: "panel", voiceApprovals: false, voiceSound: false, draft: "and then", typed: true, typing: false, view: "panel" });
+});
+
+it.each<[OverlayMode, Mode, OverlayMode, string | null]>([
+  ["act", "dry", "dry", null],
+  ["act", "act", "act", null],
+  ["dry", "act", "dry", MODE_LOOSER],
+])("another agent's guide, set aside in %s mode of the person: an agent sets %s only once it is over", (mine, asked, then, answer) => {
+  const asks = (): void => bar.handle({ type: "agentSetsMode", mode: asked, request: "m1" });
+  bar.dispose();
+  setUp(mine);
+  bar.handle({ type: "drive", text: "Show me how to export", mode: "guide" });
+  explained();
+  asks();
+  says({ early: true });
+  asks();
+  expect([taskMode(bar.current), bar.current.mode]).toEqual([mine, mine]);
+  deliver({ type: "stopped", task: "t1", withdrawn: true });
+  asks();
+  expect([taskMode(bar.current), bar.current.mode]).toEqual(["guide", mine]);
+  clicksThrough();
+  asks();
+  expect([bar.current.mode, refusals]).toEqual([then, [MODE_BUSY, MODE_BUSY, MODE_BUSY, answer]]);
+  bar.handle({ type: "retry" });
+  expect(sent.at(-1)).toMatchObject({ type: "start", text: "Show me how to export", mode: "guide" });
 });

@@ -83,6 +83,8 @@ struct Core {
     /// Another agent's request to start a task, while the overlay has yet to take it up, and how long that agent waits
     /// for the task.
     pending_remote: remote::Waiting<(Reply, Duration)>,
+    /// Another agent's request to set the mode, while the overlay has yet to answer it.
+    pending_mode: remote::Waiting<Reply>,
     /// The agent the running task is tied to.
     callers: Mutex<Callers>,
     /// Other agents' requests for the bar's page, held until the page listens for them.
@@ -342,6 +344,14 @@ fn end_left_task(core: &Core) {
 fn remote_declined(core: tauri::State<'_, Core>, request: String) {
     if let Some((reply, _)) = core.pending_remote.take(&request, Instant::now()) {
         reply.send(&remote::rejected(remote::NOT_TAKEN));
+    }
+}
+
+/// The overlay took the mode another agent asked for, or says why it keeps its own: that agent hears so now.
+#[tauri::command]
+fn remote_mode_answered(core: tauri::State<'_, Core>, request: String, refusal: Option<String>) {
+    if let Some(reply) = core.pending_mode.take(&request, Instant::now()) {
+        reply.send(&remote::mode_answer(refusal.as_deref()));
     }
 }
 
@@ -1902,6 +1912,27 @@ fn nudge_update_check(core: &Core, before: &Settings, after: &Settings) {
     }
 }
 
+/// Sends another agent's request to the bar's page, or holds it until the page listens. `id`: the one its reply waits under.
+fn ask_page(app: &AppHandle, action: &RemoteAction, id: Option<String>) {
+    let Some(mut request) = action.overlay_request() else { return };
+    // The overlay names this id when it starts the task or answers about the mode, or tells the core it could not.
+    if let Some(id) = &id {
+        request["request"] = id.clone().into();
+    }
+    let core = app.state::<Core>();
+    // Sent while the lock is held, so a request never overtakes the ones handed over when the page listens.
+    let mut inbox = core.bar_inbox.lock().unwrap();
+    let (now_sent, dropped) = inbox.take(request, id.filter(|_| action.starts_task()), Instant::now());
+    turn_down(&core, dropped);
+    match now_sent {
+        Some(request) => {
+            let _ = app.emit_to(BAR, "remote", request);
+        }
+        None if action.starts_task() => show_bar_for_held_request(app),
+        None => {}
+    }
+}
+
 /// Opens or closes the door for other agents. The token changes every time it opens.
 fn set_remote(app: &AppHandle, on: bool) {
     let core = app.state::<Core>();
@@ -1909,6 +1940,7 @@ fn set_remote(app: &AppHandle, on: bool) {
     *remote = None;
     // A request from before belongs to a door that is closed now; its client is gone with it.
     core.pending_remote.clear();
+    core.pending_mode.clear();
     core.bar_inbox.lock().unwrap().clear();
     let _ = std::fs::remove_file(&core.mcp_file);
     if !on {
@@ -1937,28 +1969,17 @@ fn set_remote(app: &AppHandle, on: bool) {
                 Ok(id) => request_id = Some(id),
                 Err((reply, _)) => return reply.send(&remote::rejected("busy")),
             }
+        } else if let RemoteAction::SetMode(_) = action {
+            match core.pending_mode.hold(reply, Instant::now()) {
+                Ok(id) => request_id = Some(id),
+                Err(reply) => return reply.send(&remote::mode_answer(Some(remote::MODE_WAITS))),
+            }
         }
         // New work taken from another agent, or a stop, ends any area agreement; a task turned down leaves it.
         if action.starts_task() || action == RemoteAction::Stop {
             on_main_with_hands(&handle, |hands, host| hands.remote_instruction(host));
         }
-        if let Some(mut request) = action.overlay_request() {
-            // The overlay names this id when it starts the task, or tells the core it could not.
-            if let Some(id) = &request_id {
-                request["request"] = id.clone().into();
-            }
-            // Sent while the lock is held, so a request never overtakes the ones handed over when the page listens.
-            let mut inbox = core.bar_inbox.lock().unwrap();
-            let (now_sent, dropped) = inbox.take(request, request_id, Instant::now());
-            turn_down(&core, dropped);
-            match now_sent {
-                Some(request) => {
-                    let _ = handle.emit_to(BAR, "remote", request);
-                }
-                None if action.starts_task() => show_bar_for_held_request(&handle),
-                None => {}
-            }
-        }
+        ask_page(&handle, &action, request_id);
     }));
     match hub {
         Ok(hub) => {
@@ -2213,6 +2234,7 @@ pub fn run() {
                 bound: Mutex::new(HashMap::new()),
                 remote: Mutex::new(None),
                 pending_remote: remote::Waiting::default(),
+                pending_mode: remote::Waiting::default(),
                 callers: Mutex::default(),
                 bar_inbox: Mutex::new(BarInbox::default()),
                 pending_steps: Mutex::new(HashMap::new()),
@@ -2257,6 +2279,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             send_command,
             remote_declined,
+            remote_mode_answered,
             place_bar,
             begin_bar_drag,
             drag_bar,
