@@ -91,6 +91,10 @@ work once the whole question has been in view for half a second. A question too 
 
 While the agent thinks or works without Cloud voice, the pill says **Not listening**. Expand it to type a change.
 
+A panel shortcut goes by the letter, digit or mark on the key. On a layout without Latin letters, and for a shortcut with
+⌥ or Alt, it goes by where a US keyboard has that letter. A shortcut you changed in an earlier version stays on the key you
+pressed for it, until you set it again.
+
 Change any of them in Settings → Shortcuts: click a shortcut and press the new keys. Esc Esc is fixed. Settings →
 Shortcuts → *Show shortcuts on buttons* hides the key caps.
 
