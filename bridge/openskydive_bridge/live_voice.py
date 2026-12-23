@@ -100,7 +100,7 @@ from .redact import Redactor
 from .request_language import LATIN, language_of
 from .speech_detect import BLOCK_BYTES, BLOCK_MS, FloorDetector, _rms
 from . import voice_decide as vd
-from .voice_numbers import (Conflict, find_request_conflict, find_quote_conflict, heard_once, in_digits, is_yes, needs_checking,
+from .voice_numbers import (Conflict, find_quote_conflict, find_request_conflict, heard_once, in_digits, is_yes, needs_checking,
                             read_back)
 from .voice_overlap import Overlap, faint_audio, possible_ack
 
