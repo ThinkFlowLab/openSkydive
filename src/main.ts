@@ -19,6 +19,7 @@ import { createWelcomeView, type Permissions, type StreamingApi } from "./welcom
 import type { KeyStatus } from "./settings/api";
 import { attachBarDrag } from "./ui/barDrag";
 import { keepBarSized, type Room } from "./ui/barRoom";
+import { loadMicOff, saveMicOff } from "./ui/micOff";
 import { createShellSync } from "./ui/shellSync";
 import { keepPage } from "./ui/keepPage";
 import { PanelKeys, previewShortcuts, shellShortcuts, type ShortcutSource } from "./ui/panelKeys";
@@ -124,6 +125,7 @@ async function startBar(): Promise<void> {
     voice.update(state);
     show(state);
     sync(state);
+    saveMicOff(sessionStorage, state);
   };
   controller = new Controller({
     transport,
@@ -135,7 +137,7 @@ async function startBar(): Promise<void> {
     voiceOnOpen: () => voiceOnOpen(platform),
     dictationHears: () => (voice as VoiceLink).hearing,
     keepVoice: voiceKeeperOn(platform),
-    preferences: { ...preferencesIn(settings), voiceSound: loadVoiceSound(localStorage) },
+    preferences: { ...preferencesIn(settings), voiceSound: loadVoiceSound(localStorage), ...loadMicOff(sessionStorage) },
     keepMode: modeKeeperOn(tauri),
     saveVoiceSound: (on) => saveVoiceSound(localStorage, on),
     unreadSettings: unreadSettingsOn(tauri),
@@ -167,7 +169,7 @@ async function startBar(): Promise<void> {
     // Other agents' requests wait in the app until this listens (a bar never shown may not have run yet, on Linux).
     void Promise.all([
       listenJson<RemoteRequest>("remote", (request) => {
-        for (const intent of routeRemote(request, active.current)) active.handle(intent);
+        for (const intent of routeRemote(request, active.current, document.hasFocus())) active.handle(intent);
       }),
       listenJson<LiveTask>("live-task", (task) => active.pickUp(task)),
     ])

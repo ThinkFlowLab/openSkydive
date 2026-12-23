@@ -12,6 +12,13 @@ from .test_live_voice_clarify import Responds
 from .test_local_words import FakeSpotter
 
 
+class Reads(Responds):
+    """A voice that can also read a text aloud."""
+
+    async def say(self, text):
+        self.sent.append(("say", text))
+
+
 async def short_speech(app, spotter, words, blocks=4):
     """About 0.1 s of speech in which this computer hears ``words``, then the silence that ends the sentence."""
     spotter.final, spotter.partial = words, ""
@@ -22,7 +29,7 @@ async def short_speech(app, spotter, words, blocks=4):
 async def asking_which(running=True):
     """"Click that button" was said, over a running task or not, and the voice is asking which one."""
     spotter = FakeSpotter("点那个按钮")
-    app = App(Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW), backend=Responds, spotter=spotter,
+    app = App(Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW), backend=Reads, spotter=spotter,
               detector=SpeechDetector())
     await app.voice_on()
     for block in [QUIET] * 100:  # the microphone has heard the room before anybody speaks
@@ -142,5 +149,48 @@ async def test_another_sentence_after_the_question_still_closes_it():
         await after_the_question(app, spotter, "今天天气不错", "chat")
         await after_the_question(app, spotter, "把它保存一下", "change")
         assert [e.fields["text"] for e in app.of("voice_steer")] == ["把它保存一下"]
+    finally:
+        await app.session.close()
+
+
+async def test_a_change_after_the_app_has_read_something_aloud_goes_alone():
+    app, spotter = await asking_which()
+    try:
+        await app.backend.says(LiveEvent("turn_done"))
+        app.live._overlap.until = 0.0
+        await app.send("resume", task="t1")  # pressed: the user goes on without an answer
+        await app.live._say("Read this question to them aloud")
+        await app.backend.says(LiveEvent("audio", data=OLD), LiveEvent("turn_done"))
+        await after_the_question(app, spotter, "改成发给李四", "change")
+        assert [e.fields["text"] for e in app.of("voice_steer")] == ["改成发给李四"]
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.parametrize("over", [True, False])
+@pytest.mark.parametrize("request_", ["Stop the timer", "暂停视频"])
+async def test_after_a_hum_a_request_with_a_holding_word_starts_when_nothing_runs(request_, over):
+    app, spotter = await asking_which(running=False)
+    try:
+        if over:
+            await short_speech(app, spotter, "嗯")
+            await app.backend.says(LiveEvent("turn_done"))
+        else:
+            await app.backend.says(LiveEvent("turn_done"))
+            await after_the_question(app, spotter, "嗯", "ack")
+        await after_the_question(app, spotter, request_, "request")
+        assert len(app.of("voice_request")) == 1
+    finally:
+        await app.session.close()
+
+
+async def test_a_holding_word_alone_after_a_hum_is_still_a_hold_when_nothing_runs():
+    app, spotter = await asking_which(running=False)
+    try:
+        await short_speech(app, spotter, "嗯")
+        await app.backend.says(LiveEvent("turn_done"))
+        sent = len(app.backend.sent)
+        await after_the_question(app, spotter, "停", "pause")
+        assert not app.of("voice_request") and ("speech_start",) not in app.backend.sent[sent:]
     finally:
         await app.session.close()
