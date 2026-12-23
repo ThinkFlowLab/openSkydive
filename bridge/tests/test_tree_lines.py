@@ -7,7 +7,6 @@ from openskydive_bridge.gate import needs_confirmation
 from openskydive_bridge.plan_steps import (
     InvalidStep,
     count_shown,
-    element_label,
     has_secret_field,
     is_secret_field,
     is_toggle,
@@ -125,6 +124,10 @@ def test_members_written_without_their_shared_role_take_it():
     """inline.rs write_grid: the numbers and the role, then the grid's cells at the same indent."""
     shown = HEAD + "\tElements 5–6, 10 [container (clickable)]\n\t5 Open | 6 Keep\n\t10 Delete account | 7 text Delete\n"
     assert asks(shown) and not asks(shown, "app.element(5).click()") and not asks(shown, "app.element(7).click()")
+
+
+def test_an_element_that_heads_a_record_has_the_words_after_the_heading():
+    assert elements_on("\tItem [element 10]: container Bob")[0] == Element(10, "container Bob", True, None)
 
 
 def test_a_number_in_the_shared_role_is_not_a_member():
