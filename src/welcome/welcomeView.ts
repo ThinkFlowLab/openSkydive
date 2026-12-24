@@ -6,7 +6,7 @@
 import { DEMO_MODEL, formatModelRef, isDemoModel } from "../core/modelRef";
 import { keysLabel, type Platform } from "../core/shortcuts";
 import { onboardingCopy, resolveUiLocale, type OnboardingCopy, type UiLocale } from "../core/uiLocale";
-import { classifyModelConnection, type LocalModelStatus, type Settings, type TaskModel } from "../settings/api";
+import { modelCheckHint, classifyModelConnection, type ModelConnectionState, type LocalModelStatus, type Settings, type TaskModel } from "../settings/api";
 import { inUseNote, type TaskChoice } from "../settings/inUse";
 import { createModelPicker, isReady, type ModelChoice, type ModelPickerApi } from "../settings/modelPicker";
 import { el, setShown, setText } from "../ui/dom";
@@ -99,6 +99,8 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
   const locale = (): UiLocale => api.uiLocale ?? resolveUiLocale(choice.language);
   const copy = (): OnboardingCopy => onboardingCopy(locale());
   let modelReady = isDemoModel(choice.model) || isReady(choice, await api.keyStatus(choice.model.provider));
+  // Session only. Saving the same model again cannot turn a failed probe into a success.
+  let connection: ModelConnectionState = "not_tested";
   let granted: Permissions;
   try {
     // Demo needs neither permission, so it is not blocked when the helper is not set up.
@@ -176,7 +178,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     const t = copy();
     return el("div", { class: "progress", "aria-label": `Step ${index + 1} of ${steps.length}` }, [
       el("span", { class: "dots" }, steps.map((_, i) => el("span", { class: i === index ? "dot on" : i < index ? "dot past" : "dot" }))),
-      t.stepProgress(index + 1, steps.length, t.stepLabel(step)),
+      t.stepProgress(index + 1, steps.length, step === "ready" && connection === "failed" ? t.almostSetTitle : t.stepLabel(step)),
     ]);
   }
 
@@ -268,6 +270,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
         const verdict = classifyModelConnection(rows, online);
         verifyStatus.dataset["connection"] = verdict;
         if (online) {
+          if (verdict !== "not_tested" || connection !== "failed") connection = verdict;
           verifyStatus.className = verdict === "verified" ? "ok" : "warn";
           setText(
             verifyStatus,
@@ -282,9 +285,10 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
           setText(verifyStatus, `${modelText} · ${t.savedCheckPrompt}`);
         }
         verifyRows.replaceChildren(
-          ...rows.map(({ name, status, text, fix }) => {
+          ...rows.map((row) => {
+            const { name, status, text } = row;
             const label = status === "ok" ? t.localCheckOk : status === "missing" ? t.localCheckActionNeeded : t.localCheckWarn;
-            const hint = fix && !text.includes(fix) ? ` — ${fix}` : "";
+            const hint = modelCheckHint(row, locale());
             return el("p", { class: status === "ok" ? "ok" : "warn", ...(name === undefined ? {} : { "data-row": name }) }, [
               `${label} · ${text}${hint}`,
             ]);
@@ -292,6 +296,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
         );
       } catch (failure) {
         if (pageRevision !== revision || currentVerify !== verifyRev) return;
+        if (online) connection = "failed";
         verifyStatus.dataset["connection"] = "failed";
         verifyStatus.className = "alert";
         setText(verifyStatus, failure instanceof Error ? failure.message : String(failure));
@@ -302,19 +307,23 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
       }
     }
 
-    const chosen = (saved: ModelChoice): void => {
+    const remember = (saved: ModelChoice): void => {
+      if (connection !== "failed" || formatModelRef(saved.model) !== formatModelRef(choice.model) ||
+          saved.customAddress !== choice.customAddress) connection = "not_tested";
       choice = { ...choice, ...saved };
       modelReady = true;
+    };
+    const chosen = (saved: ModelChoice): void => {
+      remember(saved);
       advanceFrom(pageRevision);
     };
     const savedForVerify = (saved: ModelChoice): void => {
-      choice = { ...choice, ...saved };
-      modelReady = true;
+      remember(saved);
       verifyBox.hidden = false;
       void runVerify(false);
     };
     const demo = button(t.useDemo, "", () => void chooseDemo());
-    const list = mac ? {} : { chooser: new ProviderList(api) };
+    const list = mac ? {} : { chooser: new ProviderList(api, locale()) };
     const skip = button(t.notNow, "", () => void skipped());
     const backButtons = back();
     const picker = createModelPicker(api, {
@@ -389,6 +398,13 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     const howDemo = el("p", {}, [t.demoReadyPrefix, el("kbd", {}, [shortcut]), t.demoReadySuffix]);
     if (isDemoModel(choice.model)) {
       return [el("h1", {}, [t.readyTitle]), howDemo, actions(startButton, ...back())];
+    }
+    if (connection === "failed") {
+      return [
+        el("h1", {}, [t.almostSetTitle]),
+        el("p", { class: "alert", role: "alert" }, [t.retryConnection(formatModelRef(choice.model))]),
+        actions(button(t.setUpModel, "primary", () => jumpTo("model")), button(t.notNow, "", () => api.close(false)), ...back()),
+      ];
     }
     const missingKeys: ("accessibility" | "screen" | "model")[] = [
       ...(granted.accessibility ? [] : ["accessibility" as const]),
@@ -468,6 +484,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
         () => advanceFrom(pageRevision),
         () => pageRevision === revision,
         back(),
+        locale() === "zh-CN",
         t,
       );
     },
@@ -481,7 +498,16 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
       el("img", { src: "/brand/logo.svg", alt: "", width: "22", height: "22" }),
       el("span", {}, ["openSkydive"]),
     ]);
-    root.replaceChildren(el("main", { class: "welcome" }, [brand, progress(step), ...pages[step]()]));
+    const content = pages[step]();
+    if (step === "ready" && modelReady && !isDemoModel(choice.model) && connection !== "failed" && api.checkSetup) {
+      const t = copy();
+      const model = formatModelRef(choice.model);
+      const verified = connection === "verified";
+      content.splice(1, 0, el("p", { class: verified ? "ok" : "hint" }, [
+        verified ? t.connectionVerifiedFor(model) : t.uncheckedModel(model),
+      ]));
+    }
+    root.replaceChildren(el("main", { class: "welcome" }, [brand, progress(step), ...content]));
     document.documentElement.scrollTop = 0;
     root.querySelector<HTMLElement>("select")?.focus();
   }
@@ -634,6 +660,7 @@ function voicePage(
   next: () => void,
   isCurrent: () => boolean,
   back: HTMLButtonElement[],
+  zh: boolean,
   t: OnboardingCopy,
 ): HTMLElement[] {
   const dictation = voiceOption("dictation", free[0], free[1], t.recommendedBadge);
@@ -645,7 +672,7 @@ function voicePage(
   let busy = false;
   const save = button(t.saveAndContinue, "primary", () => void keep());
   const skip = button(t.notNow, "", () => void leave());
-  const checklist = new VoiceChecklist(keptOnSave(api), () => void (save.disabled = busy || checklist.ready !== true), () => {});
+  const checklist = new VoiceChecklist(keptOnSave(api), () => void (save.disabled = busy || checklist.ready !== true), () => {}, zh);
   const details = el("div", { class: "voice-details" }, [list, goes, checklist.node]);
   const fields = el("fieldset", { class: "voice-fields" }, [
     dictation.node,
@@ -667,8 +694,8 @@ function voicePage(
     setShown(details, online);
     setShown(list, cloud.box.checked);
     setText(goes, stream.box.checked
-      ? "For typed tasks too, Google gets your request, window text and screenshots. It gets your speech whenever you open the bar."
-      : speechGoes(picked()));
+      ? zh ? "即使打字执行，Google 也会收到请求、窗口文字和截图。每次打开面板时还会收到语音。" : "For typed tasks too, Google gets your request, window text and screenshots. It gets your speech whenever you open the bar."
+      : zh ? (picked().id === "gemini" ? "每次打开面板时 Gemini 都会接收你的语音。" : `开启后，语音将发送给 ${picked().maker}。`) : speechGoes(picked()));
     checklist.show(online ? picked() : null);
   }
   async function keep(): Promise<void> {

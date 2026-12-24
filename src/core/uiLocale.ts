@@ -22,6 +22,8 @@ export interface OnboardingCopy {
   continueBtn: string;
   saveAndContinue: string;
   saveAndVerify: string;
+  retryConnection: (model: string) => string;
+  uncheckedModel: (model: string) => string;
   useDemo: string;
   tryDemoFirst: string;
   setUpModel: string;
@@ -146,6 +148,8 @@ const EN: OnboardingCopy = {
   continueBtn: "Continue",
   saveAndContinue: "Save and continue",
   saveAndVerify: "Save and test",
+  retryConnection: (model) => `${model} failed the connection check. Review the model and key, then test again.`,
+  uncheckedModel: (model) => `${model} saved. Connection not tested.`,
   useDemo: "Use Demo",
   tryDemoFirst: "Try Demo first",
   setUpModel: "Set up model",
@@ -275,6 +279,8 @@ const ZH: OnboardingCopy = {
   continueBtn: "继续",
   saveAndContinue: "保存并继续",
   saveAndVerify: "保存并验证",
+  retryConnection: (model) => `${model} 连接验证失败，请检查模型和密钥后重新测试。`,
+  uncheckedModel: (model) => `${model} 已保存，尚未验证连接。`,
   useDemo: "先试 Demo",
   tryDemoFirst: "先试 Demo",
   setUpModel: "去配置模型",
@@ -293,13 +299,13 @@ const ZH: OnboardingCopy = {
   doneCheck: "✓ 已授权",
   dragHint: "列表里没看到？把引导窗口里的应用图标拖进列表即可。",
   modelTitle: "配置你的任务模型",
-  modelLeadMac: "选择一个云端服务商或本机模型即可开始。之后随时可在 Settings → Models 修改。",
-  modelLeadOther: "openSkydive 已自动检查环境变量和系统钥匙串中的密钥。之后随时可在 Settings → Models 修改。",
+  modelLeadMac: "选择一个云端服务商或本机模型即可开始。之后可在“设置 → 模型”中修改。",
+  modelLeadOther: "openSkydive 已自动检查环境变量和系统钥匙串中的密钥。之后可在“设置 → 模型”中修改。",
   recommendedModelNote: "推荐配置：只需在下方配好一个任务模型，配合打字或系统听写即可上手；实时语音为可选项，可随时跳过。",
   demoHint: "暂时没有密钥？点“先试 Demo”可观看脚本演示：不调用模型、不联网、不会点击或打字。",
   voiceTitle: "选择交互方式",
-  voiceLeadNoStream: "之后随时可在 Settings → Voice 修改。",
-  voiceLeadWithStream: "之后随时可在 Settings → Voice 修改，或在 Settings → Models 切换 Streaming。",
+  voiceLeadNoStream: "之后可在“设置 → 语音”中修改。",
+  voiceLeadWithStream: "之后可在“设置 → 语音”中修改，或在“设置 → 模型”中切换边听边执行模式。",
   voiceOptionalNote: "实时云端语音是可选项。保持默认推荐即可直接开始——只有选择云端语音或 Streaming 时才需要额外密钥和下载。",
   dictationTitle: "系统听写 / 打字",
   typingTitle: "打字输入",
@@ -315,27 +321,27 @@ const ZH: OnboardingCopy = {
   howItWorksTitle: "快速上手指南",
   missingNames: { accessibility: "辅助功能权限", screen: "录屏权限", model: "任务模型" },
   missingJoiner: "、",
-  almostSetMac: (missing) => `当前还缺少${missing}，补齐后才能执行真实桌面任务。你可以点下方按钮直接补齐，或稍后从菜单栏打开 Permissions and key…。`,
-  almostSetOther: (missing) => `当前还缺少${missing}，补齐后才能执行真实桌面任务。你可以点下方按钮直接补齐，或稍后从系统托盘打开 Setup and keys…。`,
+  almostSetMac: (missing) => `当前还缺少${missing}，补齐后才能执行真实桌面任务。你可以点下方按钮直接补齐，或稍后从菜单栏打开“权限与密钥…”（Permissions and key…）。`,
+  almostSetOther: (missing) => `当前还缺少${missing}，补齐后才能执行真实桌面任务。你可以点下方按钮直接补齐，或稍后从系统托盘打开“设置与密钥…”（Setup and keys…）。`,
   demoReadyPrefix: "Demo 模式已开启：只会播放固定演示，不调用模型、不联网、不操作桌面。按 ",
-  demoReadySuffix: " 唤出面板，输入任意内容即可体验。准备好密钥后在 Settings → Models 切换真实模型。",
+  demoReadySuffix: " 唤出面板，输入任意内容即可体验。准备好密钥后在 设置 → 模型 切换真实模型。",
   pressShortcutPrefix: "按 ",
   pressShortcutSuffix: (talks) => ` 唤出面板，然后${talks ? "说话或打字" : "打字"}下达任务。`,
   pauseTipOn: ["在 Act 模式下移动鼠标或打字会暂停任务（Background 模式仅在接管鼠键的步骤暂停）。连按两次 ", " 随时停止。"],
-  pauseTipOff: ["连按两次 ", " 随时停止。触碰鼠键自动暂停已在 Settings → Privacy and safety 中关闭。"],
+  pauseTipOff: ["连按两次 ", " 随时停止。触碰鼠键自动暂停已在 设置 → 隐私与安全 中关闭。"],
   askAllTip: "每次点击或按键前都会先询问。也可以先用 Dry run 或 Guide 预览步骤而不点击。",
   askRiskyTip: "发送、删除或付款等风险步骤前会尽量先询问（尽力检测）。也可先用 Dry run 或 Guide 安全预览。",
-  askOffTip: "风险步骤确认已在 Settings → Privacy and safety 中关闭。建议先用 Dry run 或 Guide 预览步骤。",
+  askOffTip: "风险步骤确认已在 设置 → 隐私与安全 中关闭。建议先用 Dry run 或 Guide 预览步骤。",
   linuxVoiceNote: "Linux 暂不支持云端实时语音与 Streaming。",
   otherVoiceNote: "如选用 Gemini 语音，打开面板时会自动收音（可手动关闭）；其他云端语音在保持开启时生效。",
-  trayKeyNote: "如需更换密钥，可从系统托盘打开 Setup and keys…。",
+  trayKeyNote: "如需更换密钥，可从系统托盘打开“设置与密钥…”（Setup and keys…）。",
   savedLocally: (model) => `已保存 ${model}（本地配置检查通过，尚未联网测试）。将在下一个任务生效。`,
   savedNotInUse: (model, inUse, configuredName) => `已保存 ${model}，但当前未启用。${inUse} 如需使用该模型，请在上方选择“${configuredName}”。`,
   savedCheckPrompt: "已保存（尚未联网验证）。可点击“测试连接”确认密钥与模型 ID 可正常响应。",
   testConnection: "测试连接",
   testConnectionTarget: (model) => `将仅向 ${model} 发送一次固定短请求（可能产生少量费用），不发送音频或截图，也不会连接其他语音服务商。`,
   activeTaskModelDiffers: (activeLabel, savedModel) =>
-    `提示：当前任务实际由 ${activeLabel} 执行，而非 ${savedModel}。此处仅测试 ${savedModel}；如需改用它执行任务，请到 Settings → Models 切换任务模型。`,
+    `提示：当前任务实际由 ${activeLabel} 执行，而非 ${savedModel}。此处仅测试 ${savedModel}；如需改用它执行任务，请到 设置 → 模型 切换任务模型。`,
   checking: "正在检查…",
   connectionVerified: "连接已验证：任务模型正常响应。",
   connectionFailed: "连接验证失败。已保留上方填写内容，可直接修改后重试。",
@@ -388,10 +394,10 @@ const ZH: OnboardingCopy = {
   openVoice: "打开语音设置",
   openPermissions: "完成系统授权",
   openPrivacy: "打开隐私设置",
-  recoveryModelsHint: "请到 Settings → Models 检查服务商、模型 ID、服务器地址或 API 密钥。",
-  recoveryVoiceHint: "请到 Settings → Voice 检查麦克风权限或语音配置。",
+  recoveryModelsHint: "请到 设置 → 模型 检查服务商、模型 ID、服务器地址或 API 密钥。",
+  recoveryVoiceHint: "请到 设置 → 语音 检查麦克风权限或语音配置。",
   recoveryPermissionsHint: "请打开引导向导完成辅助功能和录屏权限授权。",
-  recoveryPrivacyHint: "请到 Settings → Privacy and safety 选择允许操作的应用。",
+  recoveryPrivacyHint: "请到 设置 → 隐私与安全 选择允许操作的应用。",
 };
 
 export const onboardingCopy = (locale: UiLocale): OnboardingCopy => (locale === "zh-CN" ? ZH : EN);

@@ -2261,3 +2261,23 @@ describe("a change that is refused or still being saved", () => {
     expect(api.settings).toMatchObject({ confirmAll: true, language: "ja" });
   });
 });
+
+it("shows Chinese Windows settings, optional billing and voice controls without translating model IDs", async () => {
+  api.os = "windows";
+  api.settings.language = "zh-CN";
+  await open("models");
+  expect(text()).toContain("任务执行方式");
+  expect(text()).toContain("可能产生费用");
+  expect(text()).toContain(api.settings.model.model);
+  api.setupRows = [{ name: "model_reply", status: "missing", text: "HTTP 401", fix: null }];
+  byLabel<HTMLInputElement>("同时测试连接").click();
+  button("检查配置").click();
+  await flush();
+  expect(text()).toContain("请检查服务商和 API 密钥");
+  await view.show("voice");
+  expect(byLabel<HTMLSelectElement>("语音方式").selectedOptions[0]?.textContent).toBe("系统听写");
+  await view.show("privacy");
+  expect(text()).toContain("直接向控件发送输入");
+  await view.show("history");
+  expect(text()).toContain("暂无任务");
+});
