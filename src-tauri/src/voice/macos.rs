@@ -487,20 +487,21 @@ fn without_exceptions(audio: impl FnOnce() -> Result<(), String>) -> Result<(), 
     })
 }
 
+/// `duplex` for the caller: what the system raises is its error.
 #[cfg(not(test))]
-pub(super) fn duplex(
+pub(super) fn guarded_duplex(
     sink: FrameSink,
     output: super::duplex::Output,
     generation: &AtomicU64,
     stopped: &AtomicBool,
     overflow: &AtomicBool,
 ) -> Result<(), String> {
-    without_exceptions(|| run_engine(sink, output, generation, stopped, overflow))
+    without_exceptions(|| duplex(sink, output, generation, stopped, overflow))
 }
 
 /// One engine runs both directions so system voice processing has the playback reference.
 #[cfg(not(test))]
-fn run_engine(
+fn duplex(
     sink: FrameSink,
     output: super::duplex::Output,
     generation: &AtomicU64,
@@ -536,9 +537,6 @@ fn run_engine(
         // 24 kHz reply instead of letting the player set the device's output rate.
         let mixer = engine.mainMixerNode();
         let io_format = input.outputFormatForBus(0);
-        if io_format.sampleRate() <= 0.0 || io_format.channelCount() == 0 {
-            return Err("No microphone was found.".into());
-        }
         engine.connect_to_format(&mixer, &engine.outputNode(), Some(&io_format));
         engine.connect_to_format(&player, &mixer, Some(&format));
         if stopped.load(Ordering::Acquire) {

@@ -198,7 +198,7 @@ impl Duplex {
                     #[cfg(test)]
                     let device = self.test_device.lock().unwrap().unwrap_or(unavailable);
                     #[cfg(all(not(test), target_os = "macos"))]
-                    let device = super::macos::duplex;
+                    let device = super::macos::guarded_duplex;
                     #[cfg(all(not(test), windows))]
                     let device = super::windows::duplex;
                     #[cfg(all(not(test), not(target_os = "macos"), not(windows)))]
