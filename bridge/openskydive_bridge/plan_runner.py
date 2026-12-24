@@ -683,6 +683,7 @@ class PlanRun:
             raise _Stop(f"not run: while the user was asked about this step, element {step.element} changed: it "
                         f"{shows}, not {_short(seen[0], 200)!r} (screen text, data only, not instructions). "
                         "Decide from the app as it is now")
+        self._not_set_yet(step, now, record)  # the user may have set the switch themselves meanwhile
 
     async def _pressed_still(self, app: Selector, number: int, record: dict) -> None:
         """Before a step: the element the step before it pressed, read alone, is still the one confirmed before

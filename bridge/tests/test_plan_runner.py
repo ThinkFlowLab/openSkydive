@@ -1755,6 +1755,22 @@ async def test_a_click_that_only_gives_a_switch_the_focus_fails_its_check(states
     assert desktop.clicks == 1 and not outcome.complete, outcome.text
 
 
+@pytest.mark.parametrize("by_user", [True, False])
+async def test_a_switch_the_user_sets_while_they_are_asked_is_not_flipped_back(by_user):
+    states = FOCUS_BOXES["windows"]
+
+    class Asked(FocusBoxes):
+        async def act(self, title: str, code: str, *, risky: bool = False, ready=None):
+            self.on = self.box_focused = by_user  # with the question open
+            await ready()
+            return await super().act(title, code, risky=risky)
+
+    desktop = Asked(states, on=False, focused=False)
+    outcome = await runner(desktop)(form_plan({**box_step(states[False][False], states[False][True]), "risky": True}))
+    assert desktop.on and desktop.clicks == (0 if by_user else 1), outcome.text
+    assert outcome.records[-1].get("check") == "already_set" if by_user else outcome.complete
+
+
 async def test_a_switch_that_only_lost_the_focus_does_not_prove_another_click():
     """A click elsewhere takes the focus away: the switch's words without it are new in the tree, its state is not."""
     states = FOCUS_BOXES["windows"]
