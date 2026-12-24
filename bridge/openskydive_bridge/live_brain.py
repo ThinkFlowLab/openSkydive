@@ -232,6 +232,12 @@ UNSEEN = ("Not finished: your answer has {numbers}, but the app shows {shown}. T
           "something was entered wrong. Look at the app, clear it, enter it again and check each number. Finish only with a "
           "number that the app shows.")
 UNSEEN_MOST = 3
+NOT_IN_LIST = ("Not finished: your answer has {numbers}, which the last list of the app's controls does not have. The list can leave "
+               "things out. Compare the number with the last picture, digit by digit. If it is the same there, call finish again and "
+               "change nothing; if it is not, correct it first.")
+_APP_KEY = re.compile(r"computer\.app\('[^'\n]*'\)")
+_NOT_WHOLE = re.compile(r"^Tree: (?:deferred|partial)\b|^[+~]?\s*(?:Element \d+: )?Children\b.*?: [1-9]\d*/\d+ read; partial\b", re.M)
+_ELEMENT_NUMBER = re.compile(r"(?:^[+~-]?[\t ]*|\| ?|\bElement )\d+(?=[ :])", re.M)
 _DIRECTION = re.compile("[\u200e\u200f]")  # the driver writes these between a display's numbers
 _GROUPS = re.compile(r"(?<=\d)[\u202f\u00a0,.'’](?=\d{3}(?!\d))")  # what may stand between a number's thousands
 REPEATED = ("Not run: this same action just failed ({error}), and nothing has changed since. Change it, or do "
@@ -1033,6 +1039,11 @@ def _with_goal(message: dict, text: str, goal: str) -> dict:
 _AS_RECOGNIZED = re.compile(r"(?<=[A-Z])(?:-|, | AND )(?=[A-Z])")  # between a number's words, as people write them
 
 
+def _one_lost(number: str, other: str) -> bool:
+    short, long = sorted((number, other), key=len)
+    return long != short + "0" and any(long[:i] + long[i + 1:] == short for i in range(len(long)))
+
+
 def _long_numbers(text: str) -> list[str]:
     """The numbers of three digits or more, without what stands between their thousands."""
     return re.findall(r"\d{3,}", _GROUPS.sub("", _DIRECTION.sub("", text)))
@@ -1334,6 +1345,7 @@ class LiveBrain:
         self._failed: dict[str, str] = {}  # an action that failed (as the model wrote it) -> its error, until a picture
         self._objected: list[str] = []  # why a finish was sent back so far in this task
         self._request = ""  # all that the person said in this task
+        self._shown_app: int | None = None
         self._last_result = ""  # the newest result's text, which a final answer is held against
         self._labels = ElementLabels()  # what the elements showed in the trees read, as the Authorizer keeps it
         self._reacted = 0  # relooks made for a reset since an action of the model's last went through
@@ -1966,13 +1978,30 @@ class LiveBrain:
 
     def _not_shown(self, answer: str) -> str | None:
         """What to say to an answer with a number of three digits or more that neither the app nor the person gave."""
-        said, shown = _long_numbers(in_digits(_AS_RECOGNIZED.sub(" ", answer.upper()))), _long_numbers(self._last_result)
+        said, shown = _long_numbers(in_digits(_AS_RECOGNIZED.sub(" ", answer.upper()))), _long_numbers(_APP_KEY.sub("", self._last_result))
         asked = _long_numbers(self._request)  # after "=" a calculator shows the result alone
         missing = [n for n in said if n not in shown and n not in asked]
         if not missing:
             return None
+        typed = self._typed()
+        tree = self._last_result if _TREE_WHOLE.search(self._last_result) else f"{self._last_result}\n{self._trees.get(self._shown_app, '')}"
+        whole = len(_slimmed(tree)) <= RESULT_KEEP and not _NOT_WHOLE.search(tree)
+        near = _long_numbers(_ELEMENT_NUMBER.sub("", _APP_KEY.sub("", self._last_result)))
+        lost = {n for n in missing if any(_one_lost(n, m) for m in near)} if whole or not _TREE_WHOLE.search(self._last_result) else set()
+        wrong = [n for n in missing if n in lost or whole and n not in typed]
+        if not wrong:
+            if NOT_IN_LIST in self._objected:
+                return None
+            self._objected.append(NOT_IN_LIST)
+            return NOT_IN_LIST.format(numbers=", ".join(missing))
         self._objected.append(UNSEEN)
-        return UNSEEN.format(numbers=", ".join(missing), shown=", ".join(shown[:6]) or "no such number")
+        return UNSEEN.format(numbers=", ".join(wrong), shown=", ".join(shown[:6]) or "no such number")
+
+    def _typed(self) -> set[str]:
+        texts = [str(self._args.get(n, {}).get("text") or "") for m in self._rest if m.get("role") == "tool"
+                 and "Action [" in text_of(parts_of(m.get("content"))) for call_id in [str(m.get("tool_call_id"))]
+                 for n in self._groups.get(call_id, [call_id])]
+        return set(_long_numbers("\n".join(texts)))
 
     async def _sent_back(self, reply: Reply, finish: dict, why: str) -> Reply:
         """The model's next reply after its finish was not taken, with why."""
@@ -2333,6 +2362,7 @@ class LiveBrain:
             failed_open = self._names.get(call_id) == "open" and did_nothing(text)
             more = failed_open or call_id == self._checking and not _TREE_WHOLE.search(text)
             self._last_result = f"{self._last_result}\n{text}" if more else text
+            self._shown_app = self._shown_app if failed_open else app
         self._labels.saw(text)
         if text.lstrip().startswith("ComputerUseError") and call_id in self._args and not self._is_kept(call_id):
             self._failed[_action_key({"name": self._names.get(call_id), "args": self._args[call_id]})] = \

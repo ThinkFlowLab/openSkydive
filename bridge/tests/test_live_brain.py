@@ -2693,6 +2693,83 @@ def test_a_number_that_only_an_earlier_action_showed_is_sent_back_to_be_checked(
     assert ask(b, history).text == "It is empty" and "The app is right and your answer is not" in str(sent())
 
 
+HEAD = "App: \"Calc\"; computer.app('application:8f665e4692274c9b')\nTree: full\n"
+SHORT_LIST = HEAD + "0 window Calc\n\t30 text Total 1234"
+LONG_LIST = HEAD + "0 window Calc\n" + "\n".join(f"\t{n} cell entry of row {n % 90}" for n in range(1000, 1700))
+CHANGES = "Action [dispatched]\nTree: diff\n~\t30 text Total 1235"
+TYPED = "Action [dispatched]\nEffect: unverified"
+IN_STEPS = act(1, "steps", app=1, actions=[{"do": "type", "text": n, "title": "Enter it", "element": 30} for n in ("987654", "12")])
+
+
+ROWS = HEAD + "0 window Calc\n" + "\n".join(f"\t{n} cell" for n in range(1, 240)) + "\n\t240 cell 500 | 347 cell | 1252 cell\nElement 317: cell"
+
+
+def _typing(text):
+    return act(1, "type", app=1, title="Enter it", text=text)
+
+
+def _finish_with_a_number(first, *shown, took=TYPED, answer="It is 987654.", words=None):
+    looks = [act(n, "look" if n == 2 else "click", app=1, **{} if n == 2 else {"title": "Save", "element": 30}) for n in range(2, 2 + len(shown))]
+    b = brain([[first], *[[look] for look in looks], *[[act(n, "finish", answer=answer)] for n in range(5, 8)], [act(9, "finish", answer="I do not know")]])
+    history = [SYSTEM, {"role": "user", "content": "Put the number in the sheet"}]
+    for text in (took, *shown):
+        history += result(ask(b, history).calls[0]["id"], text)
+    said, asked = ask(b, history + ([{"role": "user", "content": words}] if words else [])).text, str(sent())
+    return said, asked.count("Compare the number with the last picture"), asked.count("The app is right and your answer is not")
+
+
+@pytest.mark.parametrize("words", [None, "[STEERING] and save it"])
+@pytest.mark.parametrize("first, shown", [
+    (_typing("987654"), [SHORT_LIST]), (_typing("987,654\t12"), [SHORT_LIST]), (IN_STEPS, [SHORT_LIST]), (_typing("Total"), [LONG_LIST]),
+    (_typing("987654"), [LONG_LIST + "\n\t9000 cell 98765"]),
+    (_typing("Total"), [LONG_LIST, CHANGES]), (_typing("Total"), ["Tree: deferred (MCP text budget)"]),
+    (_typing("Total"), [SHORT_LIST + "\n\tChildren: 40/5000 read; partial; read()"]),
+    (_typing("Total"), [SHORT_LIST + "\nElement 31: Children: 40/5000 read; partial"]),
+    (_typing("Total"), [SHORT_LIST, CHANGES + "\n+\t\tChildren: 40/5000 read; partial"])])
+def test_a_number_that_was_typed_or_that_no_whole_list_lacks_is_to_be_compared_with_the_picture_once(first, shown, words):
+    assert _finish_with_a_number(first, *shown, words=words) == ("It is 987654.", 1, 0)
+
+
+@pytest.mark.parametrize("first, shown", [
+    (_typing("Total"), [SHORT_LIST + "\n\tChildren: 0/31 read; partial"]), (_typing("987654"), [LONG_LIST, CHANGES.replace("1235", "97654")]),
+    (_typing("Total"), [SHORT_LIST]), (_typing("Total"), [SHORT_LIST, CHANGES]), (_typing("987654"), [SHORT_LIST.replace("1234", "98765")]),
+    (_typing("987654"), [SHORT_LIST.replace("1234", "9876554")]), (_typing("987654"), [SHORT_LIST, CHANGES.replace("1235", "97654")])])
+def test_a_number_that_nobody_typed_or_that_lost_a_digit_is_not_taken(first, shown):
+    assert _finish_with_a_number(first, *shown) == ("I do not know", 0, 3)
+
+
+def test_a_number_whose_typing_was_refused_is_not_taken():
+    assert _finish_with_a_number(_typing("987654"), SHORT_LIST, took="ComputerUseError: refused\nEffect: none")[0] == "I do not know"
+
+
+@pytest.mark.parametrize("number", ["1250", "2026", "3417", "5000", "125"])
+def test_the_numbers_of_elements_and_a_nought_at_the_end_are_not_a_lost_digit(number):
+    assert _finish_with_a_number(_typing(number), ROWS, answer=f"It is {number}.") == (f"It is {number}.", number != "125", 0)
+
+
+def test_an_open_that_found_nothing_does_not_make_a_long_list_short():
+    calls = [act(1, "look", app=1), act(2, "click", app=1, title="Save", element=30), act(3, "open", app_name="vlc", title="Open it")]
+    b = brain([*[[call] for call in calls], *[[act(n, "finish", answer="VLC cannot be opened. The total is 987654.")] for n in range(4, 9)]])
+    history = [SYSTEM, {"role": "user", "content": "Read the total and open vlc"}]
+    for text in (LONG_LIST, CHANGES, "ComputerUseError: launch failed\nEffect: none"):
+        history += result(ask(b, history).calls[0]["id"], text)
+    assert "987654" in ask(b, history).text and "The app is right and your answer is not" not in str(sent())
+
+
+def test_only_the_number_that_nobody_typed_is_called_wrong():
+    _finish_with_a_number(_typing("987654"), SHORT_LIST, answer="987654 and 555 are in it")
+    assert live_brain.UNSEEN.format(numbers="555", shown="1234") in str(sent())
+
+
+@pytest.mark.parametrize("key, number", [("application:8f665e4692274c9b", "4692274"), ("instance:0000-0000:9512", "9512")])
+def test_a_number_of_the_app_s_own_key_is_not_one_that_the_app_shows(key, number):
+    b = brain([[act(1, "look", app=1)], [act(2, "finish", answer=f"It is {number}")], [act(3, "finish", answer="It is 1234")]])
+    history = [SYSTEM, {"role": "user", "content": "What is the total?"}]
+    history += result(ask(b, history).calls[0]["id"], SHORT_LIST.replace("application:8f665e4692274c9b", key))
+    assert ask(b, history).text == "It is 1234"
+    assert live_brain.UNSEEN.format(numbers=number, shown="1234") in str(sent())
+
+
 @pytest.mark.parametrize("read", FAILED_READS)
 def test_a_read_that_fails_before_the_comparison_changes_nothing_but_the_window_that_may_have_closed(read):
     b, history, look = _said_done(DONE_IN_2, then=[[act(9, "look", app=1)]])
