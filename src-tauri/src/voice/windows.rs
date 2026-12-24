@@ -1,5 +1,5 @@
 //! Cloud voice audio on Windows: the microphone through the system's Voice Capture DSP, which removes the app's
-//! own voice (echo cancellation), and Qwen's replies through WASAPI on the same communications speaker.
+//! own voice (echo cancellation), and Qwen's replies through WASAPI on the same default speaker.
 //!
 //! Why the Voice Capture DSP and not only the Communications stream category: the category asks the driver's own
 //! effects for echo cancellation, which many drivers, Windows 10 and virtual machines do not have, and nothing
@@ -13,6 +13,10 @@ const PLAY_RATE: u32 = 24_000;
 const MIC_RATE: u32 = super::frames::RATE;
 /// Silence kept queued at the speaker while nothing is said: the DSP stops when no render stream plays.
 const KEEP_QUEUED_MS: u32 = 40;
+
+fn silence_needed(queued: u32) -> u32 {
+    (PLAY_RATE * KEEP_QUEUED_MS / 1000).saturating_sub(queued)
+}
 
 /// The DSP's device setting: render index in the high 16 bits, capture index in the low 16 bits.
 fn device_indexes(render: u32, capture: u32) -> i32 {
@@ -49,6 +53,8 @@ impl Pending {
     }
 }
 
+const MIC_START: &str = "The microphone did not start";
+
 /// How the device's errors read to the person. `denied` is the Windows microphone privacy switch.
 fn describe(what: &str, code: i32, message: &str) -> String {
     const E_ACCESSDENIED: i32 = 0x8007_0005_u32 as i32;
@@ -56,7 +62,7 @@ fn describe(what: &str, code: i32, message: &str) -> String {
     const DEVICE_INVALIDATED: i32 = 0x8889_0004_u32 as i32;
     const DEVICE_IN_USE: i32 = 0x8889_000A_u32 as i32;
     match code {
-        E_ACCESSDENIED => super::DENIED_MIC.into(),
+        E_ACCESSDENIED if what == MIC_START || what == "The microphone stopped" => super::DENIED_MIC.into(),
         E_NOTFOUND => format!("{what}: no device was found."),
         DEVICE_INVALIDATED => format!("{what}: the device went away (it may have been unplugged)."),
         DEVICE_IN_USE => format!("{what}: another app is using the device exclusively."),
@@ -147,14 +153,24 @@ mod device {
         }
     }
 
-    /// The position of the default communications device among the active ones, as the DSP counts them.
-    unsafe fn default_index(devices: &IMMDeviceEnumerator, flow: EDataFlow, what: &str) -> Result<(IMMDevice, u32), String> {
-        let default = devices.GetDefaultAudioEndpoint(flow, eCommunications).map_err(fail(what))?;
-        let id = take(default.GetId().map_err(fail(what))?);
+    // Follow the taskbar selection. Some devices expose only a communications endpoint.
+    unsafe fn endpoint(devices: &IMMDeviceEnumerator, flow: EDataFlow) -> WinResult<(IMMDevice, String)> {
+        let device = devices.GetDefaultAudioEndpoint(flow, eConsole)
+            .or_else(|err| match err.code().0 as u32 {
+                0x8007_0490 => devices.GetDefaultAudioEndpoint(flow, eCommunications), // E_NOTFOUND
+                _ => Err(err),
+            })?;
+        let id = take(device.GetId()?);
+        Ok((device, id))
+    }
+
+    /// The position of the default device among the active ones, as the DSP counts them.
+    unsafe fn default_index(devices: &IMMDeviceEnumerator, flow: EDataFlow, what: &str) -> Result<(IMMDevice, u32, String), String> {
+        let (default, id) = endpoint(devices, flow).map_err(fail(what))?;
         let all = devices.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE).map_err(fail(what))?;
         for n in 0..all.GetCount().map_err(fail(what))? {
             if take(all.Item(n).map_err(fail(what))?.GetId().map_err(fail(what))?) == id {
-                return Ok((default, n));
+                return Ok((default, n, id));
             }
         }
         Err(format!("{what}: the default device is not active."))
@@ -168,7 +184,7 @@ mod device {
 
     /// Asks Windows for the microphone the way any capture does, so the privacy switch answers before the DSP.
     unsafe fn check_microphone(mic: &IMMDevice) -> Result<(), String> {
-        let what = "The microphone did not start";
+        let what = MIC_START;
         let client: IAudioClient = mic.Activate(CLSCTX_ALL, None).map_err(fail(what))?;
         let format = client.GetMixFormat().map_err(fail(what))?;
         let result = client.Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 1_000_000, 0, format, None);
@@ -405,11 +421,12 @@ mod device {
             let devices: IMMDeviceEnumerator =
                 CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(fail("Audio could not start"))?;
             let speaker_device = default_index(&devices, eRender, "No speaker");
+            let mut active = None;
             let (speaker, mut mic, done) = match recording {
                 Some(path) => {
                     // Development only: a recording replaces the microphone; a missing speaker plays nowhere.
                     let speaker = match speaker_device {
-                        Ok((device, _)) => Some(Speaker::open(&device)?),
+                        Ok((device, _, _)) => Some(Speaker::open(&device)?),
                         Err(_) => None,
                     };
                     let done = Arc::new(AtomicBool::new(false));
@@ -417,8 +434,9 @@ mod device {
                     (speaker, None, Some(done))
                 }
                 None => {
-                    let (render_device, render) = speaker_device?;
-                    let (mic_device, capture) = default_index(&devices, eCapture, "No microphone")?;
+                    let (render_device, render, output_id) = speaker_device?;
+                    let (mic_device, capture, input_id) = default_index(&devices, eCapture, "No microphone")?;
+                    active = Some((&devices, output_id, input_id));
                     check_microphone(&mic_device)?;
                     if stopped.load(Ordering::Acquire) {
                         return Ok(());
@@ -427,7 +445,7 @@ mod device {
                     (Some(speaker), Some(EchoCancelled::open(render, capture)?), None)
                 }
             };
-            let result = run(speaker.as_ref(), mic.as_mut(), &sink, &output, generation, stopped, overflow);
+            let result = run((speaker.as_ref(), mic.as_mut()), active, &sink, &output, generation, stopped, overflow);
             if let Some(done) = done {
                 done.store(true, Ordering::Release);
             }
@@ -445,8 +463,8 @@ mod device {
     }
 
     unsafe fn run(
-        speaker: Option<&Speaker>,
-        mut mic: Option<&mut EchoCancelled>,
+        audio: (Option<&Speaker>, Option<&mut EchoCancelled>),
+        active: Option<(&IMMDeviceEnumerator, String, String)>,
         sink: &FrameSink,
         output: &crate::voice::duplex::Output,
         generation: &AtomicU64,
@@ -454,10 +472,23 @@ mod device {
         overflow: &AtomicBool,
     ) -> Result<(), String> {
         let played = fail("The speaker stopped");
-        let keep = PLAY_RATE * KEEP_QUEUED_MS / 1000;
+        let (speaker, mut mic) = audio;
+        let mut checked = std::time::Instant::now();
         let mut pending = Pending::default();
         let mut current = generation.load(Ordering::Acquire);
         while !stopped.load(Ordering::Acquire) && !overflow.load(Ordering::Acquire) {
+            // The previous device can remain valid after switching headphones. Check both endpoints
+            // on this COM worker and let duplex reopen the microphone and echo reference together.
+            if let Some((devices, render, capture)) = &active {
+                if checked.elapsed() >= Duration::from_secs(1) {
+                    checked = std::time::Instant::now();
+                    if endpoint(devices, eRender).map_err(fail("No speaker"))?.1 != *render
+                        || endpoint(devices, eCapture).map_err(fail("No microphone"))?.1 != *capture
+                    {
+                        return Err("The default audio device changed.".into());
+                    }
+                }
+            }
             if let Some(mic) = mic.as_deref_mut() {
                 mic.pull(sink)?;
             }
@@ -493,8 +524,9 @@ mod device {
             }
             if let Some(speaker) = speaker {
                 // Keep a stream playing for the DSP's reference when no reply is being said.
-                if speaker.queued().map_err(&played)? < keep {
-                    speaker.write_silence(keep).map_err(&played)?;
+                let missing = silence_needed(speaker.queued().map_err(&played)?);
+                if missing > 0 {
+                    speaker.write_silence(missing).map_err(&played)?;
                 }
             }
         }
@@ -511,6 +543,14 @@ mod tests {
         assert_eq!(device_indexes(0, 0), 0);
         assert_eq!(device_indexes(1, 2), 0x0001_0002);
         assert_eq!(device_indexes(3, 0xffff_0001), 0x0003_0001);
+    }
+
+    #[test]
+    fn silence_only_fills_the_gap_in_the_playback_buffer() {
+        assert_eq!(silence_needed(0), 960);
+        assert_eq!(silence_needed(480), 480);
+        assert_eq!(silence_needed(960), 0);
+        assert_eq!(silence_needed(1920), 0);
     }
 
     #[test]
@@ -531,7 +571,8 @@ mod tests {
 
     #[test]
     fn the_privacy_switch_is_the_denied_reason_and_other_errors_keep_their_code() {
-        assert_eq!(describe("x", 0x8007_0005_u32 as i32, "Access is denied."), super::super::DENIED_MIC);
+        assert!(describe("The speaker stopped", 0x8007_0005_u32 as i32, "Access denied").contains("speaker"));
+        assert_eq!(describe("The microphone did not start", 0x8007_0005_u32 as i32, "Access is denied."), super::super::DENIED_MIC);
         assert!(describe("No microphone", 0x8007_0490_u32 as i32, "").contains("no device was found"));
         let other = describe("Echo cancellation could not start", 0x8004_0154_u32 as i32, "Class not registered.");
         assert_eq!(other, "Echo cancellation could not start: Class not registered (0x80040154).");

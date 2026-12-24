@@ -12,6 +12,13 @@
 !macro NSIS_HOOK_POSTUNINSTALL
   ${If} $UpdateMode <> 1
     SetShellVarContext current
+    Push $0
+    ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "openSkydive"
+    ${If} $0 == '"$INSTDIR\openskydive.exe"'
+    ${OrIf} $0 == "$INSTDIR\openskydive.exe"
+      DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "openSkydive"
+    ${EndIf}
+    Pop $0
     RMDir /r "$LOCALAPPDATA\${BUNDLEID}\EBWebView"
     RMDir "$LOCALAPPDATA\${BUNDLEID}"
   ${EndIf}

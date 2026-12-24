@@ -1,0 +1,149 @@
+"""Windows desktop regression cases, including simulated Win32 calls on other hosts."""
+import io
+import logging
+import os
+import subprocess
+import sys
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+
+from openskydive_bridge import foreground, live_voice, redact, screen_stream
+
+
+def test_windows_logs_accept_unicode_and_still_scrub(monkeypatch):
+    log = io.BytesIO()
+    stream = io.TextIOWrapper(log, encoding="cp1252", errors="strict")
+    monkeypatch.setattr(sys, "stderr", stream)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(logging, "basicConfig", Mock())
+    redact.scrub_stderr(redact.Redactor(("private-value",)))
+    print("任务 → private-value", file=sys.stderr, flush=True)
+    assert log.getvalue().decode("utf-8").strip() == "任务 → [redacted]"
+
+
+def test_window_enumeration_does_not_open_a_console(monkeypatch):
+    run = Mock(return_value=SimpleNamespace(stdout=b"[]"))
+    monkeypatch.setattr(screen_stream, "offered", lambda **kw: None)
+    monkeypatch.setattr(subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
+    monkeypatch.setattr(subprocess, "run", run)
+    assert screen_stream._list("--windows", "helper") == []
+    assert run.call_args.kwargs["creationflags"] == 0x08000000
+
+
+def test_instant_excludes_minimized_tool_and_cloaked_windows():
+    api = SimpleNamespace(IsIconic=lambda w: w == 2, GetWindowLongW=lambda w, _: 0x80 if w == 3 else 0)
+    assert [w for w in range(1, 5) if foreground.instant_window(api, w, lambda n: n == 4)] == [1]
+
+
+def test_windows_ledger_locks_the_same_byte_after_an_append(monkeypatch, tmp_path):
+    with (tmp_path / "ledger").open("a+", encoding="utf-8") as file:
+        file.write("line\n")
+        file.flush()
+        lock = Mock(side_effect=lambda fd, mode, size: positions.append(os.lseek(fd, 0, os.SEEK_CUR)))
+        positions = []
+        monkeypatch.setitem(sys.modules, "fcntl", None)
+        monkeypatch.setitem(sys.modules, "msvcrt", SimpleNamespace(locking=lock, LK_LOCK=1))
+        live_voice._lock(file)
+        assert positions == [0]
+
+
+def test_ledger_lock_failure_never_erases_spend(tmp_path, monkeypatch):
+    path = tmp_path / "ledger"
+    ledger = live_voice.Ledger(path)
+    ledger.add(1.0)
+    before = path.read_bytes()
+    monkeypatch.setattr(live_voice, "_lock", Mock(side_effect=OSError("busy")))
+    assert ledger.hour() >= ledger.BROKEN_USD
+    assert path.read_bytes() == before
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows helper")
+def test_windows_helper_streams_synthetic_pixels_and_lists_shell_windows():
+    assert screen_stream.offered() is None
+    with screen_stream.ScreenStream(synthetic=(64, 32), fps=30) as stream:
+        first = stream.wait_newer(0, timeout=5)
+        frame = stream.wait_newer(first.seq, timeout=5)
+        assert frame.seq > first.seq
+        assert frame.bgr(63, 31) == (frame.seq & 255,) * 3
+    assert isinstance(screen_stream.list_windows(), list)
+
+
+def test_two_reservations_cannot_both_spend_the_last_dollar(tmp_path):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    barrier = threading.Barrier(2)
+    path = tmp_path / "ledger"
+
+    def spend():
+        ledger = live_voice.Ledger(path)
+        barrier.wait(timeout=5)
+        return ledger.reserve(1, 1)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(spend) for _ in range(2)]
+        assert sorted(f.result(timeout=15) for f in futures) == [False, True]
+    assert live_voice.Ledger(path).hour() == 1
+
+
+def test_model_across_windows_volumes_is_verified_before_use(monkeypatch, tmp_path):
+    from pathlib import Path
+    from openskydive_bridge import locate_weights as weights
+
+    source = tmp_path / "weights"
+    source.write_bytes(b"model")
+    target = tmp_path / "staged"
+    manifest = {"weights": weights.Pinned(5, weights.sha256(source))}
+    different_drive = OSError("another volume")
+    different_drive.winerror = 17
+    monkeypatch.setattr(Path, "symlink_to", Mock(side_effect=PermissionError()))
+    monkeypatch.setattr(os, "link", Mock(side_effect=different_drive))
+    weights.stage({"weights": source}, target, manifest)
+    assert (target / "weights").read_bytes() == b"model"
+    (target / "weights").unlink()
+    source.write_bytes(b"wrong")
+    with pytest.raises(weights.WeightsError):
+        weights.stage({"weights": source}, target, manifest)
+    assert not list(target.iterdir())
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell")
+@pytest.mark.parametrize(("stage", "message"), [
+    ("venv", "Creating the bridge environment failed."),
+    ("pip", "Installing bridge dependencies failed."),
+])
+def test_windows_setup_stops_at_failed_tool_and_restores_location(tmp_path, stage, message):
+    import shutil
+    from pathlib import Path
+
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    for name in ("setup-agent.ps1", "computer-use.ref"):
+        shutil.copy(Path(__file__).resolve().parents[2] / "scripts" / name, scripts)
+    (tmp_path / "checkout" / ".git").mkdir(parents=True)
+    (tmp_path / "bridge").mkdir()
+    # No real checkout, downloads, toolchain or user environment.
+    command = r"""
+    function git { $global:LASTEXITCODE = 0; 'fixture' }
+    function cargo { throw 'Unexpected cargo invocation' }
+    function uv {
+        if ($args[0] -eq $env:FAIL_STAGE) { $global:LASTEXITCODE = 9 }
+        else { $global:LASTEXITCODE = 0 }
+    }
+    $start = $PWD.Path
+    try { & .\scripts\setup-agent.ps1 -CuDir .\checkout }
+    catch {
+        Write-Output $_.Exception.Message
+        if ($PWD.Path -ne $start) { exit 2 }
+        exit 1
+    }
+    exit 0
+    """
+    result = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", command],
+        cwd=tmp_path, env={**os.environ, "FAIL_STAGE": stage}, capture_output=True, timeout=30,
+    )
+    assert result.returncode == 1 and message.encode() in result.stdout, result
+    assert b"Done." not in result.stdout

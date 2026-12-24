@@ -359,6 +359,9 @@ class VoiceHands:
     asking: Callable[[], bool] = lambda: False
     # Whether only the hold kept while the user speaks holds the running task (no pause of any kind).
     soft_held: Callable[[], bool] = lambda: False
+    # Gets the driver ready for the task the user may be about to say, if none runs and every app is shared; whether it
+    # started to. It is given nothing of what they say, and reads and does nothing on screen (driver_warm.py).
+    warm: Callable[[], bool] = lambda: False
 
 
 REPLY_BYTES_PER_S = 48000  # the reply's audio: 16-bit PCM at 24 kHz (Qwen, Gemini, OpenAI)
@@ -482,11 +485,22 @@ class Ledger:
         if self._path is None:
             return self._mine
         try:
-            text = self._path.read_text(encoding="utf-8") if self._path.exists() else ""
-            return self._parse(text) + self._mine
-        except (OSError, ValueError, KeyError, TypeError):
-            log.warning("Cloud voice spend ledger unreadable: counted as the cap reached")
-            self._write([(self._wall(), self._mono(), self.BROKEN_USD)], append=False)
+            if not self._path.exists():
+                return self._mine
+            with open(self._path, "r+", encoding="utf-8") as file:
+                _lock(file)
+                file.seek(0)
+                try:
+                    return self._parse(file.read()) + self._mine
+                except (ValueError, KeyError, TypeError):
+                    # Only replace malformed data while still holding the same lock.
+                    at, mono = self._wall(), self._mono()
+                    file.seek(0)
+                    file.write(json.dumps({"at": at, "mono": mono, "usd": self.BROKEN_USD}) + "\n")
+                    file.truncate()
+                    return [(at, mono, self.BROKEN_USD)]
+        except OSError:
+            log.warning("Cloud voice spend ledger unavailable: counted as the cap reached")
             return [(self._wall(), self._mono(), self.BROKEN_USD)]
 
     @staticmethod
@@ -502,16 +516,15 @@ class Ledger:
     def _recent(self) -> list[tuple[float, float, float]]:
         return [e for e in self._entries() if self._age(e[0], e[1]) <= 3600]
 
-    def _write(self, entries: list[tuple[float, float, float]], *, append: bool) -> bool:
+    def _append(self, entry: tuple[float, float, float]) -> bool:
         if self._path is None:
             return False
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             with open(self._path, "a", encoding="utf-8") as file:  # never "w": that empties it before the lock
                 _lock(file)
-                if not append:
-                    file.truncate(0)  # under the lock: another bridge's lines are not lost between open and lock
-                file.write("".join(json.dumps({"at": at, "mono": mono, "usd": usd}) + "\n" for at, mono, usd in entries))
+                at, mono, usd = entry
+                file.write(json.dumps({"at": at, "mono": mono, "usd": usd}) + "\n")
             return True
         except OSError as error:
             log.info("Cloud voice spend ledger not written: %s", type(error).__name__)
@@ -537,7 +550,7 @@ class Ledger:
         if self._path is None:
             self._mine[:] = [*self._recent(), entry]
             return
-        if not self._write([entry], append=True):
+        if not self._append(entry):
             self._mine[:] = [*(e for e in self._mine if self._age(e[0], e[1]) <= 3600), entry]
             return
         if len(self._entries()) > 200:  # old lines go now and then
@@ -577,7 +590,12 @@ class Ledger:
 def _lock(file) -> None:
     try:
         import fcntl
-    except ImportError:  # Windows: lines are short appends, which do not interleave
+    except ImportError:
+        import msvcrt
+
+        # Lock the same byte even on an empty file or an append handle parked at EOF.
+        file.seek(0)
+        msvcrt.locking(file.fileno(), msvcrt.LK_LOCK, 1)
         return
     fcntl.flock(file.fileno(), fcntl.LOCK_EX)  # let go when the file closes
 
@@ -1576,6 +1594,9 @@ class LiveVoice:
             except Exception as error:  # noqa: BLE001
                 self._spot_failed(turn, error)
         self._mark("live_speech_start", turn=turn.n, held=turn.held)
+        # Not for a start that may be the app's own voice coming back.
+        if not turn.near_playback and not turn.overlapped and h.warm():
+            self._mark("live_driver_warm", turn=turn.n)
         if await self._would_pass_cap():
             return
         if self._input is not None and turn.local and self._backend is None:
@@ -2596,6 +2617,13 @@ class LiveVoice:
                 turn.loss_told = True
             elif name in TAKES_TEXT and turn.faint:
                 done, note = False, self._too_quiet(turn, heard)
+            elif carried and said.strip().rstrip("。.!！") == self._hands.last_request().strip().rstrip("。.!！"):
+                # Only a turn already in flight at Done. A fresh request, even with identical words, still runs.
+                done, submit = False, False
+                note = "上一条任务已完成，未重复执行。如需重做，请再说一次。" if _SYLLABLE.search(said) else (
+                    "That task just finished. Say it again to repeat it.")
+                self._alert(note)
+                turn.loss_told = True
             elif name in TAKES_TEXT and heard and (
                     differ := self._numbers_differ(turn, heard, model_text, quoted=ear is not None)) is not None:
                 done, note, submit = False, NUMBERS_ZH if _SYLLABLE.search(heard) else NUMBERS_EN, False
@@ -2910,7 +2938,10 @@ class LiveVoice:
             note = SAY_AGAIN_ZH if _SYLLABLE.search(heard) else SAY_AGAIN
             self._alert(note)
             return note
-        return VOICE_CANNOT_RESUME if reason == vd.CANNOT_RESUME else NOT_CAUGHT if kind == RESUME else ""
+        if reason == vd.CANNOT_RESUME:
+            self._alert("任务已手动暂停，请点击继续" if _SYLLABLE.search(heard) else VOICE_CANNOT_RESUME)
+            return VOICE_CANNOT_RESUME
+        return NOT_CAUGHT if kind == RESUME else ""
 
     def _writes_kanji(self) -> bool:
         """Whether "My language" is Japanese: words in Chinese characters alone are Japanese then."""
@@ -3121,6 +3152,10 @@ class LiveVoice:
             return (True, "", True) if taken else (False, STEER_NOT_TAKEN, False)
         if name == START_TASK:
             self._start_queue_head()  # one queued before it goes first, if nothing runs or starts now
+            if self._starting() and not self._queued and not self._deferred and words == self._started_words:
+                note = "相同指令正在启动，未重复排队" if _SYLLABLE.search(words) else "Same request already starting, not queued again"
+                self._alert(note)
+                return False, note, False
             if self._must_wait():  # a new request while a task runs (or one is starting): it waits
                 return True, QUEUED, False
             return True, "", True  # the transcript runs as typed, whatever words the model put in its call

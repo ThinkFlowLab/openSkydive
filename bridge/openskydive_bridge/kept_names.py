@@ -187,6 +187,11 @@ def _used(body: list[ast.stmt]) -> Iterator[str]:
             own.add(statement.name)
 
 
+def read_first(tree: ast.Module, code: str) -> set[str]:
+    """The worker's names that the code may read before it gives them a value of its own: an earlier call's value."""
+    return set(_used(tree.body)) & _globals(code)
+
+
 def _loaded(statement: ast.stmt) -> set[str]:
     match statement:
         case ast.For(target=target, iter=given, body=body, orelse=orelse):

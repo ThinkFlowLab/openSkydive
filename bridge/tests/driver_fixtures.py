@@ -3,6 +3,8 @@
 import re
 from pathlib import Path
 
+from openskydive_bridge.tree_lines import elements_on
+
 FOLDER = Path(__file__).parent / "fixtures" / "driver-8f79c0b"
 LRM = "‎"  # the driver writes it before a value read right to left or left to right
 
@@ -43,3 +45,17 @@ def split(tree: str) -> tuple[str, str]:
     """The header (up to and with "Tree: full") and the rest."""
     head, marker, body = tree.partition("Tree: full\n")
     return head + marker, body
+
+
+_REFERENCES = re.compile(r"(?<=element )\d+|(?<= \[)\d+(?= [^\]]*\]$)|(?<=^Selection \[)\d+|(?<=Labels for: )\d+"
+                         r"|(?<=^Menus unexpanded: )\d+|(?<=^Menus unexpanded: \d\d–)\d+")
+
+
+def new_session(tree: str, by: int) -> str:
+    """A tree as another driver session writes it for the same window: every element number (first on a line, after a
+    bar, or a reference to one) ``by`` higher, and another id for the app."""
+    lines = []
+    for line in tree.splitlines():
+        starts = {element.at for element in elements_on(line)} | {m.start() for m in _REFERENCES.finditer(line)}
+        lines.append(re.sub(r"\d+", lambda m: str(int(m[0]) + by) if m.start() in starts else m[0], line))
+    return re.sub(r"instance:[0-9-]+:\d+", "instance:11111111-1111-1111-1111-111111111111:3", "\n".join(lines) + "\n")

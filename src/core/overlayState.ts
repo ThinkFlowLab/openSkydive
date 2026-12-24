@@ -264,6 +264,7 @@ export interface OverlayState {
   micTaken: boolean;
   /** The person opened the bar, or clicked its mic, since it last began to take requests: dictation may listen. */
   invited: boolean;
+  continuous: boolean;
   /** Dictation got the microphone back when Cloud voice ended, maybe in mid-sentence: the first one it hears waits in the box. */
   midSentence: boolean;
   /** The person typed the draft or was given it back: it outlives a closed bar, and dictation must not replace it. */
@@ -379,6 +380,7 @@ type AskAction =
 export type UiAction =
   /** `followUp`: a stopped task's turns stay, for the next request to go on from. */
   | { type: "ui/open"; followUp?: true }
+  | { type: "ui/toggleContinuous" }
   | { type: "ui/close" }
   | { type: "ui/submit"; task: string; text: string; at: number; fromAgent?: boolean; agentsMode?: OverlayMode | undefined }
   /** The next request goes on after these turns: a follow-up is tried again. */
@@ -483,6 +485,7 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     micAtOpen: preferences.micAtOpen ?? preferences.micOn ?? true,
     micTaken: false,
     invited: false,
+    continuous: false,
     midSentence: false,
     typed: false,
     typing: false,
@@ -590,7 +593,7 @@ const mayDictate = (state: OverlayState): boolean => {
 const staysQuiet = (before: OverlayState, after: OverlayState): OverlayState =>
   before.talkRead && mayDictate(after) && !mayDictate(before) ? { ...after, invited: false } : after;
 
-/** Whether dictated words are taken. Never because a task ended: talk in the room would then start another. */
+/** Whether dictated words are taken. Require an invitation even after success: talk in the room would then start another. */
 export const takesDictation = (state: OverlayState): boolean =>
   mayDictate(state) && takesRequest(state.phase) && state.micOn && state.invited && !state.typed && !blocksDictation(state.liveVoice);
 
@@ -628,6 +631,7 @@ function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submi
   }
   return {
     ...afterSending(state, text),
+    continuous: state.continuous && takesDictation(state) && !fromAgent,
     // The microphone session survives a typed task and follow-ups. Its first frame is reported only once.
     liveVoice: state.liveVoice,
     phase: "thinking",
@@ -752,7 +756,11 @@ function addGuide(state: OverlayState, mark: GuideMark): OverlayState {
 
 function finish(state: OverlayState, summary: string): OverlayState {
   if (state.phase === "guiding") return { ...state, message: summary || GUIDE_FINISHED };
-  return { ...state, phase: "done", fresh: true, message: summary, detail: "", guide: null, confirm: null };
+  const done = unsent({ ...state, phase: "done", fresh: true, message: summary, detail: "", guide: null, confirm: null });
+  if (!done.continuous) return done;
+  const next = { ...done, view: "panel", invited: true, focused: false } as const;
+  return !done.draft && talksThrough(next).source === "dictation" && takesDictation(next)
+    ? next : { ...done, continuous: false };
 }
 
 function reuse(state: OverlayState, text: string): OverlayState {
@@ -809,7 +817,7 @@ function setPreferences(state: OverlayState, { micOn = state.micAtOpen, ...chose
   // Cloud voice stays as the bridge says it is: the controller asks it off for Private mode, and the line and badge
   // go off when the bridge says it is off, never before.
   const liveVoice = chosen.sharing.kind === "all" ? state.liveVoice : { ...state.liveVoice, listening: false, note: "" };
-  return { ...(micOn === state.micAtOpen ? state : setMic(state, micOn)), ...chosen, liveVoice };
+  return { ...(micOn === state.micAtOpen ? state : setMic(state, micOn)), ...chosen, liveVoice, continuous: false };
 }
 
 function reduceKeptChoice(state: OverlayState, action: KeptChoice | AskAction): OverlayState {
@@ -817,7 +825,7 @@ function reduceKeptChoice(state: OverlayState, action: KeptChoice | AskAction): 
     case "ui/toggleVoiceSound":
       return { ...state, voiceSound: !state.voiceSound };
     case "ui/talk":
-      return staysQuiet(state, { ...state, talk: action.talk, talkRead: true });
+      return staysQuiet(state, { ...state, continuous: false, talk: action.talk, talkRead: true });
     case "ui/askGptLive":
       return { ...state, asksGptLive: action.asking };
     case "ui/unsaved":
@@ -863,10 +871,10 @@ const isMicAction = (action: UiAction): action is MicAction => MIC_ACTIONS.inclu
 
 function reduceMic(state: OverlayState, action: MicAction): OverlayState {
   if (action.type === "ui/micBack") return { ...state, micOn: true, micTaken: false, midSentence: true };
-  if (action.type === "ui/micStopped") return { ...state, micOn: false, micTaken: false };
+  if (action.type === "ui/micStopped") return { ...state, continuous: false, micOn: false, micTaken: false };
   if (action.type === "ui/micWanted") return { ...state, micTaken: state.micAtOpen && !state.micOn };
   // Turned on where a request is taken, the click is also the wish to talk.
-  return { ...state, micOn: !state.micOn, micTaken: false, midSentence: false, invited: takesRequest(state.phase) && state.view === "panel" };
+  return { ...state, continuous: false, micOn: !state.micOn, micTaken: false, midSentence: false, invited: takesRequest(state.phase) && state.view === "panel" };
 }
 
 const reduceAction = (state: OverlayState, action: UiAction): OverlayState =>
@@ -876,8 +884,11 @@ function reduceUi(state: OverlayState, action: Exclude<UiAction, MicAction | Gui
   switch (action.type) {
     case "ui/open":
       return open(state, action.followUp === true);
+    case "ui/toggleContinuous":
+      return state.micAtOpen && takesDictation(state) && talksThrough(state).source === "dictation" && state.view === "panel"
+        ? { ...state, continuous: !state.continuous } : state;
     case "ui/close":
-      return close(state);
+      return close(state.continuous ? { ...state, continuous: false } : state);
     case "ui/setPreferences":
       return staysQuiet(state, setPreferences(state, action.chosen));
     case "ui/setupGaps":
@@ -1054,9 +1065,9 @@ function reduceTaskEvent(
     case "undone":
       return { ...state, phase: "undone", message: event.summary };
     case "done":
-      return unsent(finish(state, event.summary));
+      return finish(state, event.summary);
     case "failed":
-      return unsent({ ...state, phase: "failed", fresh: true, message: event.reason, detail: event.detail, guide: null, confirm: null });
+      return unsent({ ...state, continuous: false, phase: "failed", fresh: true, message: event.reason, detail: event.detail, guide: null, confirm: null });
     case "stopped":
       return stopped(state);
   }
@@ -1137,7 +1148,19 @@ export function reduce(state: OverlayState, input: OverlayInput): OverlayState {
     return state.liveVoice.on ? { ...state, voiceNext } : state;
   }
   if (input.type === "helper_ended" || input.type === "voice_alert") return reduceAlert(state, input);
-  if (input.type === "voice_intent") return { ...state, liveVoice: { ...state.liveVoice, note: intentNote(input) } };
+  if (input.type === "voice_intent") {
+    const liveVoice = { ...state.liveVoice, note: intentNote(input) };
+    // A lost instruction can be reviewed and sent manually. Never turn a transcript into a command.
+    if (input.intent === "pause" && input.done && input.heard.trim() && state.phase === "paused" &&
+        liveVoice.on && state.sharing.kind === "all" && !state.confirm && !state.draft && !state.fromAgent &&
+        !state.hands && state.steering?.state !== "sending" &&
+        (input.note === "没听清，任务已暂停，请再说一遍" || input.note === "Didn't catch that: paused. Repeat the instruction or press Resume.") &&
+        state.voiceAlert === `${input.note}: “${input.heard}”`) {
+      const note = state.uiLocale === "zh-CN" ? "改令未送达，请核对输入框中的内容后再提交。" : "Change not delivered. Review the draft before sending.";
+      return { ...state, liveVoice: { ...liveVoice, note }, ...giveBack(state, input.heard) };
+    }
+    return { ...state, liveVoice };
+  }
   if (input.type === "voice_listening") return reduceListening(state);
   if (input.type === "voice_activity") return reduceActivity(state, input);
   if (input.type === "voice_ready" || input.type === "voice_audio" || input.type === "voice_cut") return state; // consumed by native audio
