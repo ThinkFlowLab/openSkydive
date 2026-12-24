@@ -21,7 +21,7 @@ def no_proxy_here(monkeypatch):
     monkeypatch.setenv("no_proxy", "127.0.0.1")
 
 
-async def checked(provider, monkeypatch, answer=None, status=None, close=None):
+async def checked(provider, monkeypatch, answer=None, status=None, close=None, body=SECRET):
     """What the check says of a server that answers the setup with ``answer``, the handshake with ``status`` or closes."""
     heard = []
 
@@ -33,7 +33,7 @@ async def checked(provider, monkeypatch, answer=None, status=None, close=None):
             elif answer is not None:
                 await socket.send(json.dumps(answer))
 
-    refuse = None if status is None else lambda *_: Response(status, "No", Headers(), SECRET.encode())
+    refuse = None if status is None else lambda *_: Response(status, "No", Headers(), body.encode())
     async with websockets.serve(serve, "127.0.0.1", 0, process_request=refuse) as server:
         url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}"
         monkeypatch.setattr(live_qwen, "address", lambda env: url)
@@ -74,6 +74,25 @@ async def test_a_refused_handshake_is_told_by_its_status(monkeypatch, status, sa
     problem, _ = await checked("openai", monkeypatch, status=status)
     assert said in problem
     assert "someone" not in problem
+
+
+@pytest.mark.parametrize(("status", "body", "said"), [
+    (403, {"code": "Arrearage", "message": SECRET}, "Your Alibaba Cloud account has an unpaid balance."),
+    (403, {"error": {"code": "Arrearage", "message": SECRET}}, "Your Alibaba Cloud account has an unpaid balance."),
+    (403, {"code": "Workspace.AccessDenied", "message": SECRET}, "DashScope refused access. Check the workspace ID"),
+    (403, {"message": SECRET}, "DashScope refused access. Check the workspace ID"),
+    (401, {"code": "Unheard.Of", "message": SECRET}, "DashScope refused the key."),
+    (401, SECRET, "DashScope refused the key."),
+])
+async def test_the_code_in_a_refused_handshake_counts_before_its_status(monkeypatch, status, body, said):
+    problem, _ = await checked("qwen", monkeypatch, status=status, body=json.dumps(body))
+    assert problem.startswith(said)
+    assert "someone" not in problem
+
+
+async def test_a_refused_workspace_is_named_after_the_handshake_too(monkeypatch):
+    problem, _ = await checked("qwen", monkeypatch, {"code": "Workspace.AccessDenied", "message": SECRET})
+    assert problem.startswith("DashScope refused access. Check the workspace ID")
 
 
 async def test_a_server_that_never_answers_ends_the_check(monkeypatch):
