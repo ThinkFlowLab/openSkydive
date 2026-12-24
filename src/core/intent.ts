@@ -37,7 +37,8 @@ export type Intent =
   | { type: "declineRemote"; request: string }
   | { type: "stop" }
   | { type: "pause" }
-  | { type: "resume" }
+  /** `byKey`: with the shortcut that also pauses. */
+  | { type: "resume"; byKey?: true }
   | { type: "toggleContinuous" }
   | { type: "toggleMic" }
   /**
