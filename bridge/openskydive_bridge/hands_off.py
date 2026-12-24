@@ -10,16 +10,19 @@ input as the last one), and that input is still the agent's.
 
 Time alone cannot see you during one of the agent's steps. There a second sign helps: where the pointer is. A click
 of the agent's puts it at a point in one jump, and it stays there; a hand keeps it moving (``PointerMotion``). Keep
-moving the mouse and the task pauses, also in the middle of a step. A knock or one short move does not count, and
-neither do keys, clicks or the wheel, which move no pointer. The agent's own drag moves the pointer as a hand does,
-so a step that may drag is left to the time alone.
+moving the mouse and the task pauses, also in the middle of a step. A knock or one short move does not count. The
+agent's own drag moves the pointer as a hand does, so a step that may drag does without this sign.
+
+Your keys, clicks and wheel move no pointer. On X11 the server keeps your devices apart from the synthetic ones the
+agent's input comes from, so there one press of yours pauses in the middle of a step (``OwnUse``). Elsewhere they are
+left to the time alone.
 """
 
 import logging
 import re
 import time
 from collections import deque
-from typing import Callable
+from typing import Callable, Protocol
 
 log = logging.getLogger(__name__)
 
@@ -47,6 +50,14 @@ _MAY_DRAG = re.compile(r"drag|\b(?:move_to|move_and_observe|release)\b")
 
 Idle = Callable[[], float | None]
 Pointer = Callable[[], tuple[float, float] | None]
+
+
+class OwnUse(Protocol):
+    """Your own keyboard, mouse buttons and wheel (``x11.OwnDevices``)."""
+
+    def last(self) -> float | None: ...  # when you used them since the last look, None when you did not
+
+    def forget(self) -> None: ...  # what was used up to the next look does not count
 
 
 def may_drag(code: str) -> bool:
@@ -88,13 +99,14 @@ class PointerMotion:
 class HandsOff:
     def __init__(
         self, idle: Idle | None, clock: Callable[[], float] = time.monotonic, *, own_slack: float = OWN_SLACK,
-        pointer: Pointer | None = None,
+        pointer: Pointer | None = None, own: OwnUse | None = None,
     ):
         """``own_slack``: how close to one of the agent's own steps input still counts as the agent's.
 
         A loop that clicks more often than twice that apart needs a smaller one, or its spans cover
         all the time between its clicks and your input there is never counted.
         ``pointer``: where the pointer is, read only and kept for less than a second; None where it cannot be read.
+        ``own``: your devices apart from the agent's, looked at with the pointer; None where they cannot be told.
         """
         self._idle = idle
         self._clock = clock
@@ -105,12 +117,16 @@ class HandsOff:
         self._acting_since: float | None = None
         self._pointer = pointer
         self._motion = PointerMotion()
+        self._own_use = own
+        self._own_next = float("-inf")  # when to look at your devices again
+        self._own_failed = False  # said once
         self._dragging = False  # the step under way may drag
         self._dragged_until = float("-inf")
 
     @property
     def sees_pointer(self) -> bool:
-        return self._pointer is not None
+        """Whether there is anything to look at during the agent's own step: the pointer, or your devices."""
+        return self._pointer is not None or self._own_use is not None
 
     def waving(self) -> bool:
         """Look at the pointer, every POINTER_EVERY s; whether you keep moving it, also during the agent's own step."""
@@ -122,13 +138,37 @@ class HandsOff:
             return False
         try:
             at = self._pointer()
-        except (OSError, ValueError):
+        except Exception:  # noqa: BLE001 - a look that fails must not end the watch
             at = None
         return self._motion.look(now, at)
 
+    def pressed(self) -> bool:
+        """Whether you pressed a key or button, or turned the wheel, since the last look, also during the agent's own
+        step. What goes on from the press that started or resumed does not count: ``observe`` alone follows that, by
+        the desktop's own time, so that looking here as well never makes it longer."""
+        asked = self._clock()
+        if self._own_use is None or asked < self._own_next:
+            return False
+        try:
+            last = self._own_use.last()
+        except Exception as error:  # noqa: BLE001 - a look that fails must not end the watch
+            last = None
+            if not self._own_failed:
+                self._own_failed = True
+                log.warning("Cannot read when your keyboard and mouse were used: %s", type(error).__name__)
+        # The bridge waits for the answer: a slow desktop is asked less often, so that Stop is still read in between.
+        now = self._clock()
+        self._own_next = now + min(9 * (now - asked), 1.0)
+        return last is not None and not self._goes_on_from_start(last)
+
     def look_away(self) -> None:
-        """Your mouse pauses nothing now: the pointer is not read, and its earlier places do not count later."""
+        """Your mouse and keys pause nothing now: they are not read, and what came before does not count later."""
+        self._forget_yours()
+
+    def _forget_yours(self) -> None:
         self._motion.forget()
+        if self._own_use is not None:
+            self._own_use.forget()
 
     def started(self) -> None:
         """A task began or was resumed: what was pressed to do that, and what follows on from it, does not count."""
@@ -140,7 +180,7 @@ class HandsOff:
         counts; input after it does, at once. No grace after it: touch the desk again to pause again."""
         now = self._clock()
         self._grace_until, self._chain_end = now, now
-        self._motion.forget()
+        self._forget_yours()
 
     def observe(self) -> None:
         """Follow the input that goes on from a start; the session calls this on every look, busy or not."""
@@ -148,8 +188,11 @@ class HandsOff:
         if idle is not None:
             self._follows_start(self._clock() - idle)
 
+    def _goes_on_from_start(self, last_input: float) -> bool:
+        return last_input <= self._grace_until and last_input - self._chain_end <= CHAIN
+
     def _follows_start(self, last_input: float) -> bool:
-        if last_input > self._grace_until or last_input - self._chain_end > CHAIN:
+        if not self._goes_on_from_start(last_input):
             return False
         self._chain_end = max(self._chain_end, last_input)
         return True
@@ -157,6 +200,7 @@ class HandsOff:
     def acting(self) -> None:
         """The agent is about to send input of its own."""
         self._acting_since = self._clock()
+        self._dragging = False  # of an earlier step whose end was never told
 
     def may_drag(self) -> None:
         """The step under way (after ``acting``) may move the pointer as a hand does."""

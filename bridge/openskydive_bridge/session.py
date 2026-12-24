@@ -877,13 +877,14 @@ class Session:
                 self._pause_for_hands()
 
     async def _watch_pointer(self, run: Run) -> None:
-        """Pause when you keep moving the mouse, also in the middle of one of the agent's own steps, where the time of
-        the last input cannot tell you from the agent."""
+        """Pause when you keep moving the mouse, or (where your devices can be told from the agent's) press a key or
+        button, also in the middle of one of the agent's own steps, where the time of the last input cannot tell you
+        from the agent."""
         while not run.ended:
             await asyncio.sleep(POINTER_EVERY)
             if not self._hands_count(run):
                 self._pointer_watch.look_away()
-            elif self._pointer_watch.waving():
+            elif self._pointer_watch.waving() or self._pointer_watch.pressed():
                 self._pause_for_hands()
 
     def _hands_count(self, run: Run) -> bool:
@@ -1073,6 +1074,8 @@ class Session:
             authorize.ended(stopped)
             for watcher in watchers:
                 watcher.cancel()
+            if self._pointer_watch is not None:
+                self._pointer_watch.look_away()
             if self.live is not None:
                 self.live.forget()  # what was said about this task is not told to a connection for the next
                 self.live.hold_next(self._arbiter.holder in (VOICE, "pause_button"))  # paused, and ended all the same

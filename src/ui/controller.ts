@@ -92,6 +92,9 @@ export interface ControllerDeps {
   settingsNow?: (() => Promise<Chosen>) | undefined;
 }
 
+/** The first key of the pause shortcut may pause the task by itself: its last key, no later than this, means Pause. */
+export const PAUSE_KEY_MS = 1000;
+
 /** Nothing is on the bar that the card about the settings would cover. */
 const RESTS: readonly Phase[] = ["idle", "prompt"];
 /** Where Retry is offered. */
@@ -133,6 +136,12 @@ export class Controller {
   private reopened = false;
   /** The bridge was told to keep the queue's request until the guide on screen is over, and not yet that it is. */
   private waitsForGuide = false;
+  /** When the task was paused by your hands or voice; null when Pause did it. */
+  private pausedAt: number | null = null;
+  /** Stands for that pause until the task is paused another time, whatever has been pressed since. */
+  private unaskedPause: object | null = null;
+  /** The task Pause was pressed for, until the bridge says "paused". */
+  private pauseAsked: string | null = null;
   /** When the task shown last ended, while the bar still shows it fresh. */
   private endedAt: number | null = null;
   /** What the core said about the settings, until the person dismisses the card or sends a request from it. */
@@ -147,6 +156,7 @@ export class Controller {
       if (this.saidOfVoiceCalledOff(event)) return;
       // The GPT-Live preview is for conversation only, including when a typed task is running.
       if (this.state.liveVoice.provider === "gpt-live" && (event.type === "voice_request" || event.type === "voice_steer")) return;
+      this.notePause(event);
       this.apply(event);
       if (this.state.voiceAlert === alertIn(event)) this.expireVoiceAlert(this.state.voiceAlert);
       if (event.type === "voice_request") this.spoken(event.text, event.submit);
@@ -160,6 +170,10 @@ export class Controller {
 
   get current(): OverlayState {
     return this.state;
+  }
+
+  get pausedUnasked(): object | null {
+    return this.unaskedPause;
   }
 
   /** The global hotkey: opens the panel and takes the keyboard, or lets go of it again. */
@@ -225,9 +239,9 @@ export class Controller {
       case "stop":
         return this.stop();
       case "pause":
-        return this.sendForTask((task) => ({ type: "pause", task }));
+        return this.pause();
       case "resume":
-        return this.resume();
+        return intent.byKey === true && this.pausedJustNow() ? this.pause() : this.resume();
       case "toggleMic":
         return this.toggleMic();
       case "toggleLiveVoice":
@@ -675,6 +689,28 @@ export class Controller {
     const before = this.state;
     this.apply({ type: "ui/unseenYes" });
     if (this.state !== before) this.expireVoiceAlert(this.state.voiceAlert);
+  }
+
+  private pause(): void {
+    if (this.state.phase === "paused") this.pausedAt = null; // the pause stays, now as Pause's own
+    else this.pauseAsked = this.state.task;
+    this.sendForTask((task) => ({ type: "pause", task }));
+  }
+
+  /** Whether the task was paused, and not from here, too short a time ago for this press to be an answer to it. */
+  private pausedJustNow(): boolean {
+    return this.pausedAt !== null && this.deps.clock() - this.pausedAt < PAUSE_KEY_MS;
+  }
+
+  /** Remembers when the task was paused by something else than Pause. */
+  private notePause(event: AgentEvent): void {
+    if (event.type !== "paused" || event.task !== this.state.task) return;
+    if (this.pauseAsked === event.task) this.pausedAt = this.unaskedPause = null;
+    else if (this.state.phase !== "paused") {
+      this.pausedAt = this.deps.clock();
+      this.unaskedPause = {};
+    }
+    this.pauseAsked = null;
   }
 
   private resume(): void {

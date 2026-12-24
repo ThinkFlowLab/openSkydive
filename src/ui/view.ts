@@ -268,6 +268,7 @@ function buttonFor(spec: ButtonSpec, emit: Emit, hint: string): HTMLButtonElemen
   setHint(button, hint);
   button.disabled = spec.off === true;
   setAttr(button, "data-at-once", spec.atOnce === true ? "true" : null);
+  setAttr(button, "data-pauses", spec === PAUSE ? "true" : null);
   button.addEventListener("click", () => emit(spec.intent));
   return button;
 }
@@ -1921,10 +1922,15 @@ class Panel {
   }
 }
 
-/** A press on Stop whose button this draw took away stops the task: the browser drops the rest of that press. */
-function finishStop(aim: Aim, state: OverlayState, emit: Emit): void {
+/**
+ * A press on Stop whose button this draw took away stops the task: the browser drops the rest of that press. One on
+ * Pause, when the press itself had paused the task as your hand on the mouse, still counts as Pause.
+ */
+function finishPress(aim: Aim, state: OverlayState, emit: Emit): void {
   // After this draw, so the state it changes is not drawn over by this one.
-  if (aim.lostStop() && isRunning(state.phase)) queueMicrotask(() => emit({ type: "stop" }));
+  const lost = aim.lost();
+  if (lost === "stop" && isRunning(state.phase)) queueMicrotask(() => emit({ type: "stop" }));
+  if (lost === "pause" && state.phase === "paused") queueMicrotask(() => emit({ type: "pause" }));
 }
 
 /**
@@ -1974,6 +1980,6 @@ export function createView(
       panel?.dropPreview();
     }
     focused = state.focused;
-    finishStop(aim, state, emit);
+    finishPress(aim, state, emit);
   };
 }

@@ -37,7 +37,8 @@ export type Intent =
   | { type: "declineRemote"; request: string }
   | { type: "stop" }
   | { type: "pause" }
-  | { type: "resume" }
+  /** `byKey`: with the shortcut that also pauses. */
+  | { type: "resume"; byKey?: true }
   | { type: "toggleMic" }
   /**
    * Turns cloud voice on or off. Only the person can give consent to continuous audio and to each screen scope.

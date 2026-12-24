@@ -332,3 +332,19 @@ def desk_pointer(system: str | None = None) -> Callable[[], tuple[float, float] 
         log.info("Cannot read where the pointer is here: %s", type(error).__name__)
         return None
     return None if desk is None else desk.pointer
+
+
+def own_devices(system: str | None = None):
+    """When your own keyboard, mouse buttons and wheel were last used, told from the agent's (``x11.OwnDevices``): X11
+    alone. None elsewhere, where the system keeps one time for everyone's input."""
+    if not (system or sys.platform).startswith("linux"):
+        return None
+    from . import x11
+
+    if x11.session_problem() is not None:
+        return None
+    try:
+        return x11.OwnDevices()
+    except (OSError, AttributeError) as error:
+        log.info("Cannot tell your keys from the agent's here: %s", type(error).__name__)
+        return None

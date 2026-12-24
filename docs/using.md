@@ -24,13 +24,19 @@ The screen's edge glows blue while the agent works, and amber when it needs you.
 
 If you touch the mouse or keyboard while the agent works in Act mode, it pauses within a moment (in Background
 mode only during a step that took over the mouse and keyboard, and not with *Pause when I use the mouse or keyboard* off). The bar says so, and
-**Resume** (or ⌘P in the panel) continues; with Cloud voice on, so does saying "继续" (it goes on at once, and
+**Resume** (or ⌘P in the panel) continues (⌘P still means Pause within a second of such a pause, and while a key of it is held since before); with Cloud voice on, so does saying "继续" (it goes on at once, and
 touching the desk again pauses it again). What you pressed to start the task or to resume doesn't count, and neither do
-the agent's own clicks. While the agent is in the middle of one of its own steps, your input cannot be told apart from
-its clicks and keys, with one exception: keep moving the mouse, to and fro, for about half a second, and it pauses in
-the middle of the step too. A knock or one short move does not count, nor do keys, clicks or the wheel, and it does not
-work during a step that may drag something, or on Wayland. If you keep going, it pauses once that step ends in any
-case; to stop it at once, press **Esc Esc**. For this openSkydive looks at where the pointer is, and writes it nowhere.
+the agent's own clicks. While the agent is in the middle of one of its own steps, your input is hard to tell apart from
+its clicks and keys. Two things pause it in the middle of the step too:
+
+- Keep moving the mouse, to and fro, for about half a second. A knock or one short move does not count, and it does not
+  work during a step that may drag something, or on Wayland.
+- On Linux with X11, press a key or a mouse button, or turn the wheel. A click shorter than a twentieth of a second may be
+  missed, and so may the wheel of some mice. A touchscreen, and input sent by a program such as a remote-control server
+  or an on-screen keyboard, may not count. On Windows, macOS and Wayland keys, clicks and the wheel do not count here.
+
+If you keep going, it pauses once that step ends in any case; to stop it at once, press **Esc Esc**. For this openSkydive
+looks at where the pointer is and, on X11, at when your keyboard was last used, never at which key, and writes neither down.
 Turn it off in Settings → Privacy and safety.
 
 ### Notes for one app
