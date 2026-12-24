@@ -76,7 +76,8 @@ the target and the content yourself.
 
 Type in the panel while it works ("not 30, make it 20") and press Enter: the agent
 reads it before its next step. Clicking and typing in the panel is using the mouse and keyboard, so the agent
-usually pauses meanwhile: press Resume once you have sent it. A question open then is withdrawn and asked again
+usually pauses meanwhile, and goes on once it has your change. If you paused it with **Pause** or by voice, it stays
+paused until you resume it. A question open then is withdrawn and asked again
 only if still needed, and so is a guide's pointers. Words the agent did not get to before it finished come back
 to the box. Retry, a follow-up and the history keep the changes it read. Retry and Run again on a follow-up go on with
 its conversation, so "now delete it" still knows what "it" is. The classic agent cannot do this and

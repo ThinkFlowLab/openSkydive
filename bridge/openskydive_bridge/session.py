@@ -536,7 +536,10 @@ class Session:
         # it was: the app says so, and nothing is started over. Words the app typed while the task ran
         # ("steer") are never a new run, also when the run has ended meanwhile.
         if self._running() and self._run.task == command.task:
-            self._voice_steer_sent(command, self._steer(command))
+            taken = self._steer(command)
+            typed = command.fields.get("steer") is True and not self._voice_steer_sent(command, taken)
+            if typed and taken:
+                self._go_on_after_typing()
             return
         if command.fields.get("steer") is True:
             self._emit(Event("steer", {"task": command.task, "state": "not_taken"}))
@@ -551,14 +554,21 @@ class Session:
             text = _with_recap(command, text)
         await self._ask(command, text)
 
-    def _voice_steer_sent(self, command: Command, taken: bool) -> None:
-        """The app sent a change on: if it is the one voice handed it, voice hears whether the agent took it."""
-        if command.fields.get("steer") is not True:
-            return
+    def _go_on_after_typing(self) -> None:
+        """Sending a typed change hands the desk back, as Resume does, when typing it is what paused the task. A pause
+        from the button or from voice stays."""
+        if self._arbiter.holder == "user_input":
+            self._resume_run()
+        elif self._arbiter.free and self._hands_off is not None:
+            self._hands_off.started()  # the Enter that sent it does not count
+
+    def _voice_steer_sent(self, command: Command, taken: bool) -> bool:
+        """The app sent a change on: if it is the one voice handed it, voice hears whether the agent took it. Whether it was."""
         for task, text, answer in self._voice_steers:
             if task == command.task and text == command.text.strip() and not answer.done():
                 answer.set_result(taken)
-                return
+                return True
+        return False
 
     async def _drive_task(self, command: Command) -> None:
         """Start a task whose steps come from another agent, one step command at a time."""
@@ -615,6 +625,9 @@ class Session:
             self._authorize.paused(by_your_input=False)
 
     async def _resume(self, command: Command) -> None:
+        self._resume_run()
+
+    def _resume_run(self) -> None:
         if not self._arbiter.signal(resume_button(), running=self._running()):
             return
         if self.live is not None:
