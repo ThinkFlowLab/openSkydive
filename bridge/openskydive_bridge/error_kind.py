@@ -24,7 +24,7 @@ _KINDS = (
     ("app_reference", re.compile(r"Error: [^\n]*application reference is unknown")),
     ("element_reference", re.compile(r"Error: [^\n]*element reference (?:was not observed|expired)")),
     ("window_not_read", re.compile(r"Error: [^\n]*has no delivered input context")),
-    ("keyboard_layout", re.compile(r"Error: [^\n]*current keyboard layout cannot type")),
+    ("keyboard_layout", re.compile(r"Error: [^\n]*current keyboard layout")),
     ("unsupported", re.compile(r"Error: [^\n]*(?:backend does not provide|macOS-only)")),
     ("effect_unknown", re.compile(r"Error: [^\n]*effect unknown", re.I)),
     ("driver", re.compile(r"^ComputerUseError", re.M)),
