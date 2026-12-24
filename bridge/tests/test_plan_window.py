@@ -4,7 +4,7 @@ import pytest
 
 from openskydive_bridge.plan_steps import InvalidStep, read_plan, step_code
 
-from .test_plan_runner import Calculator, RENUMBERED, plan, press, runner
+from .test_plan_runner import Calculator, PlanRun, RENUMBERED, plan, press, runner
 
 NONE = {"kind": "none"}
 
@@ -109,3 +109,45 @@ def test_a_window_that_cannot_be_read_is_refused(step, why):
 def test_the_window_is_not_part_of_a_click():
     step = read_plan(plan({"kind": "click", "title": "Press", "at": [1, 1], "expect": NONE}), None).steps[0]
     assert step.window is None and "window" not in step_code("Calculator", step)
+
+
+DIALOG = 'App: "计算器".\n' + with_window(3, "modal", "parent=0")
+
+
+async def test_a_dialog_that_opened_during_a_wait_keeps_the_text_back():
+    desktop = Calculator()
+
+    async def sleep(_seconds):
+        desktop.head = DIALOG
+
+    outcome = await PlanRun(desktop, sleep=sleep)(
+        plan({"kind": "wait", "title": "Wait", "seconds": 5, "expect": NONE}, types(window=0)))
+    assert not acts(desktop) and "not run" in outcome.text
+
+
+async def test_a_dialog_that_an_unchecked_step_opened_keeps_the_next_text_back():
+    class Slash(Calculator):
+        async def act(self, title, code, *, risky=False, ready=None):
+            reply = await super().act(title, code, risky=risky, ready=ready)
+            self.head = DIALOG
+            return reply
+
+    desktop = Slash()
+    outcome = await runner(desktop)(plan(types("/", window=0), types("12", window=0)))
+    assert acts(desktop) == ['computer.app("Calculator").type_text("/", window=0)']
+    assert "2. Type 12 -> not run" in outcome.text
+
+
+async def test_a_driver_reset_while_the_user_was_asked_ends_the_window_number():
+    class Resets(Calculator):
+        async def act(self, title, code, *, risky=False, ready=None):
+            async def after_the_question():
+                run._watch.ids_current = lambda app: False
+                await ready()
+
+            return await super().act(title, code, risky=risky, ready=after_the_question)
+
+    desktop = Resets()
+    run = runner(desktop)
+    outcome = await run(plan(types(window=0, risky=True)))
+    assert desktop.display == "0" and RENUMBERED in outcome.text

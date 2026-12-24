@@ -417,6 +417,9 @@ class PlanRun:
         if step.kind == "type" and step.text is not None:
             record["text_len"] = len(step.text)  # the length only: typed text is the user's
         records.append(record)
+        if step.window is not None and not self._fresh and not self._shown:
+            # A step before it was not checked, or waited: which window is current is not known from the last read.
+            await self._look_before(app, record)
         why = step.risk()
         if why is None and step.element is not None and self._tree is not None:
             # What the app shows on the element, in the app's own words: a button labelled Enviar asks whatever
@@ -494,6 +497,9 @@ class PlanRun:
                     if step.window is not None and (asked or self._clock() - confirmed_at > RECHECK_AFTER):
                         record["rechecked"] = True
                         self._tree, self._fresh = await self._read(app), True
+                        if self._renumbered(app):  # that number may be another window's now
+                            record["result"] = "renumbered"
+                            raise _Stop(RENUMBERED)
                         self._goes_to(step, self._tree, record)
                     if step.expect.kind == REGION_CHANGE:
                         await ready()

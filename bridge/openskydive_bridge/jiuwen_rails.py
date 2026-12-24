@@ -95,7 +95,9 @@ def _rewrite(message, change) -> None:
     message.content = content
     if history:
         ends = [0, *accumulate(map(len, parts))]
-        moved = [(ends[2 * i + 1], ends[2 * i + 2], digest) for i, (_, _, digest) in enumerate(trees)]
+        # A digest stands for the tree as the model has it: one with its keys on one line has no numbers to refer to.
+        moved = [(ends[2 * i + 1], ends[2 * i + 2], digest and _digest(parts[2 * i + 1]))
+                 for i, (_, _, digest) in enumerate(trees)]
         message.metadata = {**message.metadata, _HISTORY: {"digest": _digest(content), "observations": moved}}
 
 
