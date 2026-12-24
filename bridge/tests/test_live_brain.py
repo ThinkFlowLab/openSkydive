@@ -2314,7 +2314,8 @@ ENDED = ("ComputerUseError: the fixed Window identity no longer exists: the wind
 ENDED_TOO = "ComputerUseError: [working window]: The fixed working window lifetime ended.\nEffect: none"
 DIALOG = 'Window 2: "Options", App: "Editor"\nTree: full\n2 dialog Options\n\t7 button OK\n\t8 text field Name'
 WHOLE = 'Window 0: "Page", App: "Editor"\nTree: full\n0 window Page\n\t30 text Two rows'
-CLOSED = live_brain.HAS_CLOSED.format(window=2)
+NOT_ITS = "ComputerUseError: window does not belong to this App's confirmed application\nEffect: none"
+CLOSED, ANOTHERS = live_brain.HAS_CLOSED.format(window=2), live_brain.NOT_ITS_WINDOW.format(window=2)
 OK = {"do": "click", "element": 7, "title": "Click OK"}
 NAME = {"do": "type", "element": 8, "text": "Ann", "title": "Name it"}
 
@@ -2340,17 +2341,16 @@ def _run_read(window, *errors):
     return told
 
 
-@pytest.mark.parametrize("ended", [ENDED, ENDED_TOO])
+@pytest.mark.parametrize("ended", [ENDED, ENDED_TOO, NOT_ITS])
 def test_a_window_that_an_action_closed_is_named_and_the_app_is_read_once_instead(ended):
-    first, again = {"view": "both", "window": 2}, {"view": "both", "full": True}
-    assert _run_read(2) == [first] and _run_read(2, ended) == [first, CLOSED, again]
+    first, again, said = {"view": "both", "window": 2}, {"view": "both", "full": True}, ANOTHERS if ended == NOT_ITS else CLOSED
+    assert _run_read(2) == [first] and _run_read(2, ended) == [first, said, again]
     *before, error = _run_read(2, ended, ended)
-    assert before == [first, CLOSED, again] and str(error) == ended
+    assert before == [first, said, again] and str(error) == ended
 
 
 @pytest.mark.parametrize("other", [
-    "ComputerUseError: the observed application lifetime expired\nEffect: none", ENDED.replace("no longer exists", "changed"),
-    "ComputerUseError: window does not belong to this App's confirmed application\nEffect: none"])
+    "ComputerUseError: the observed application lifetime expired\nEffect: none", ENDED.replace("no longer exists", "changed")])
 def test_any_other_error_of_the_read_is_told_as_it_was(other):
     first, error = _run_read(2, other)
     assert first["window"] == 2 and str(error) == other
@@ -2391,11 +2391,12 @@ BEFORE = "OUTCOME: unconfirmed - the input may already have been delivered; neve
 @pytest.mark.parametrize("grouped", [False, True])
 @pytest.mark.parametrize("actions", [[OK], [NAME, OK], [{**NAME, "enter": True}]])
 @pytest.mark.parametrize("after, picture", [(WHOLE, True), (ENDED, False), ("ComputerUseError: no window", False)])
-def test_an_action_that_closed_its_window_is_told_as_sent_and_compared(after, picture, actions, grouped):
-    _, call, reply = _in_a_dialog(f"{BEFORE}{DONE_IN_2}\n{CLOSED}\n{after}", *actions, grouped=grouped)
+@pytest.mark.parametrize("closed", [CLOSED, ANOTHERS])
+def test_an_action_that_closed_its_window_is_told_as_sent_and_compared(closed, after, picture, actions, grouped):
+    _, call, reply = _in_a_dialog(f"{BEFORE}{DONE_IN_2}\n{closed}\n{after}", *actions, grouped=grouped)
     assert call["args"]["code"].endswith(live_brain._read(2)) and reply.text == "Done"
     answers = [s[2] for s in sent() if s[0] == "output" and s[1] not in ("c1", "c9", "c10")]
-    assert CLOSED in answers[-1] and after.split("\n")[0] in answers[-1]
+    assert closed in answers[-1] and after.split("\n")[0] in answers[-1]
     assert ("The picture below" in answers[-1]) is picture and "Sent." in answers[-1] and "OUTCOME" not in answers[-1]
     assert not any(live_brain.FUSED_FAILED in a for a in answers) and _reminders() == [live_brain.NUDGE_AFTER_ACTIONS]
 
@@ -4210,3 +4211,76 @@ def test_the_line_about_a_closed_window_stays_in_every_kind_of_result():
     for tree in (WHOLE, WHOLE.replace("full", "diff"), 'Window 0: "Page", App: "Editor"\n' + NO_TREE):
         assert CLOSED in live_brain.slim(f"{DONE_IN_2}\n{CLOSED}\n{tree}")
         assert live_brain.closed_after(f"{DONE_IN_2}\n{CLOSED}\n{tree}") and live_brain._shown_window(f"{DONE_IN_2}\n{CLOSED}\n{tree}") != 2
+
+
+LAUNCHED = ('App: "GNU Image Manipulation Program".\nCurrent window: unknown\nTree: not expanded; no unique observation window was selected.\n'
+            'Launch: The direct application process was launched.')
+SLOW = RUNNING + "\napp=67 'GNU Image Manipulation Program' (running) \u00b7 1 window 'GIMP'"
+TWO = [{"do": "type", "title": "Write it", "text": "ls"}, {"do": "click", "title": "Press it", "element": 5}, {"do": "click",
+    "title": "Press it again", "element": 5}]
+
+
+@pytest.mark.parametrize("call", [act(2, "wait", app=67, seconds=1), act(2, "type", app=67, title="Write it", text="ls"), act(2, "steps", app=67, actions=TWO)])
+def test_an_app_whose_window_was_not_there_when_it_opened_is_read_without_a_window_s_number(call):
+    b, history = _open_then([call], said=LAUNCHED, listing=SLOW)
+    code = ask(b, history).calls[0]["args"]["code"]
+    assert "computer.app(67)" in code and code.endswith(live_brain.LOOK) and "window=" not in code
+    assert live_brain.NO_WINDOW_YET in "".join(x[-1] for x in sent() if x[0] == "text")
+
+
+@pytest.mark.parametrize("actions", [TWO[1:], [{"do": "key", "title": "Press it", "key": "space"}, {"do": "key", "title": "Again", "key": "space"}]])
+@pytest.mark.parametrize("grouped", [False, True])
+def test_in_an_app_that_was_not_seen_yet_a_reply_ends_after_its_first_action(actions, grouped):
+    reply = ([act(2, "steps", app=67, actions=actions)] if grouped else
+             [act(2 + i, a["do"], app=67, **{k: v for k, v in a.items() if k != "do"}) for i, a in enumerate(actions)])
+    b, history = _open_then(reply, [act(9, "look", app=67)], said=LAUNCHED, listing=SLOW)
+    first = ask(b, history).calls[0]
+    assert first["args"]["code"].count("app.element(5).click()" if "element" in actions[0] else "app.press_key(") + first["args"]["code"].count("app.key(") == 1
+    history += result(first["id"],
+        "Action [dispatched]: #1 Window 3 / key.\nWindow 3: \"Discard?\", App: \"GIMP\"\nTree: full\n9 button Discard", png(100,
+        100))
+    assert ask(b, history).calls[0]["id"] == "c9"
+
+
+@pytest.mark.parametrize("said, asked", [(LAUNCHED, True), ('App: "Calculator"\nTree: full\n0 window Calculator', False),
+    ("Not run: the user said no.", False)])
+def test_in_a_task_that_shares_one_app_a_look_is_asked_for_too_when_its_window_is_not_there(said, asked):
+    b = brain([[act(1, "open", app_name="Calculator", title="Open it")], [act(2, "wait", app=1, seconds=1)]])
+    b._unlisted = True
+    history = [SYSTEM, {"role": "user", "content": "Add 5 and 6"}]
+    history += result(ask(b, history).calls[0]["id"], said)
+    ask(b, history)
+    assert (live_brain.NO_WINDOW_YET in str(sent())) is asked
+
+
+def test_a_window_that_is_known_stays_known_when_the_app_is_opened_again_and_shows_none():
+    b = brain([[act(1, "look", app=1)], [act(2, "open", app_name="Calculator", title="Open it")], [act(3, "wait", app=1, seconds=1)]])
+    b._unlisted, b._shared = True, ["Calculator"]
+    history = [SYSTEM, {"role": "user", "content": "Add 5 and 6"}]
+    history += result(ask(b, history).calls[0]["id"], 'Window 3: "Calculator", App: "Calculator"\nTree: full\n0 window Calculator')
+    history += result(ask(b, history).calls[0]["id"], LAUNCHED)
+    assert "window=3" in ask(b, history).calls[0]["args"]["code"] and live_brain.NO_WINDOW_YET not in str(sent())
+
+
+def test_a_point_in_a_picture_that_came_without_a_window_s_number_is_in_the_first_window():
+    b, history = _open_then([act(2, "wait", app=67, seconds=1)], [act(3, "click", app=67, title="Click there", at=[500, 500])], said=LAUNCHED, listing=SLOW)
+    history += result(ask(b, history).calls[0]["id"], "Tree: unchanged", png(100, 100))
+    assert "app.point((50, 50), window=0)" in ask(b, history).calls[0]["args"]["code"]
+
+
+def test_an_app_that_was_opened_with_its_window_needs_no_look_first():
+    b, history = _open_then([act(2, "apps")])
+    ask(b, history)
+    told = "".join(x[-1] for x in sent() if x[0] == "text")
+    assert NAMED in told and live_brain.NO_WINDOW_YET not in told
+
+
+def test_the_window_is_named_again_once_a_read_has_shown_it():
+    b, history = _open_then([act(2, "wait", app=67, seconds=1)], [act(3, "type", app=67, title="Write it", text="ls")], said=LAUNCHED, listing=SLOW)
+    history += result(ask(b, history).calls[0]["id"], 'Window 3: "GIMP", App: "GIMP"\nImage: Window 3\nTree: full\n997 window GIMP', png(100, 100))
+    assert "window=3" in ask(b, history).calls[0]["args"]["code"]
+
+
+def test_a_read_that_names_no_window_is_a_look_at_the_app():
+    assert live_brain._read(None) == live_brain.LOOK
+    assert _run_read(None) == [{"view": "both", "full": True}]

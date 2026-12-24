@@ -337,6 +337,7 @@ GIVEN = {"click": "That control's number was gone, so nothing was clicked. It wa
          "apps": "The running apps (listed for you):",
          "look": "A look at app {app} (read for you), its picture below:"}
 OPENED_AS = "The app you opened is app {app} ({name}). Use this number for it."
+NO_WINDOW_YET = "No window of it has been read yet: call look for this app before you act in it."
 OPENED_UNSURE = ("It is not certain which of these is the app you opened, or its window is not there yet. Read the list, "
                  "call apps again if it is not in it, and call look before you act in it.")
 _OPENED_APP = re.compile(r'^(?:App: |Window \d+[^\n]*?, App: )"((?:[^"\\]|\\.)*)"', re.M)
@@ -779,20 +780,25 @@ def _other_windows(text: str) -> str:
 
 
 HAS_CLOSED = "Window {window} has closed, so the whole app is read."
-_HAS_CLOSED = re.compile(r"^Window \d+ has closed, so the whole app is read\.$", re.M)
+NOT_ITS_WINDOW = "Window {window} is not a window of this app now, so the whole app is read."
+_HAS_CLOSED = re.compile(r"^Window \d+ (?:has closed|is not a window of this app now), so the whole app is read\.$", re.M)
 
 
 def _look(window: int | None) -> str:
     return LOOK if window is None else f"app.read(view=\"both\", window={window}, full=True)"
 
 
-def _read(window: int = 0) -> str:
+def _read(window: int | None = 0) -> str:
+    if window is None:
+        return LOOK
     return (f'try:\n    app.read(view="both", window={window})\nexcept ComputerUseError as gone:\n'
-            '    if "Window identity no longer exists" not in str(gone) and "working window lifetime ended" not in str(gone):\n'
-            f'        raise\n    print("{HAS_CLOSED.format(window=window)}")\n    app.read(view="both", full=True)')
+            '    if "Window identity no longer exists" not in str(gone) and "working window lifetime ended" not in str(gone) '
+            'and "window does not belong to this App" not in str(gone):\n'
+            f'        raise\n    print("{NOT_ITS_WINDOW.format(window=window)}" if "window does not belong" in str(gone) else '
+            f'"{HAS_CLOSED.format(window=window)}")\n    app.read(view="both", full=True)')
 
 
-def _after(window: int = 0) -> str:
+def _after(window: int | None = 0) -> str:
     return f"import time\ntime.sleep({SETTLE})\n" + _read(window)
 
 
@@ -846,7 +852,7 @@ def _may_paste(args: dict) -> bool:
     return _LINES.search(text) is not None or _may_lack_keys(text)
 
 
-def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = True, window: int = 0) -> dict:
+def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = True, window: int | None = 0) -> dict:
     """An action as the agent's ``computer_use`` arguments: one app by reference, the model's title, aimed at an
     element or at pixels of ``size`` (that app's latest picture), and a read of the window to end with (not for an
     action of a group that another follows: the group's last one reads)."""
@@ -875,7 +881,7 @@ def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = 
             act = f"app.element({element}).click({option.rstrip(', ')})"
         elif args.get("at") is not None:
             x, y = _pixel(args.get("at"), size)
-            act = f"app.click({option}at=app.point(({x}, {y}), window={window}))"
+            act = f"app.click({option}at=app.point(({x}, {y}), window={window or 0}))"
         else:
             raise Refused(NO_TARGET)
     elif name == "type":
@@ -889,14 +895,14 @@ def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = 
         act = f"app.press_key({_quote(args.get('key', ''))})"
     elif name == "drag":
         (x1, y1), (x2, y2) = _pixel(args.get("from"), size), _pixel(args.get("to"), size)
-        act = f"app.drag(app.point(({x1}, {y1}), window={window}), app.point(({x2}, {y2}), window={window}), window={window})"
+        act = f"app.drag(app.point(({x1}, {y1}), window={window or 0}), app.point(({x2}, {y2}), window={window or 0}), window={window or 0})"
     elif name == "scroll":
         direction = args.get("direction") if args.get("direction") in ("up", "down", "left", "right") else "down"
         pages = min(max(float(args.get("pages") or SCROLL_PAGES), 0.2), SCROLL_MOST)
         where = ""
         if args.get("at") is not None:
             x, y = _pixel(args.get("at"), size)
-            where = f", at=app.point(({x}, {y}), window={window})"
+            where = f", at=app.point(({x}, {y}), window={window or 0})"
         act = f"app.scroll({_quote(direction)}{where}, pages={pages:g})"
     else:
         raise Refused(f"Not run: there is no tool named {name}.")
@@ -1503,7 +1509,7 @@ class LiveBrain:
         self._said: list[str] = []
         self._sizes: dict[int, tuple[int, int]] = {}  # app number -> its latest whole picture's size
         self._chinese = False  # whether the request is in Chinese: the brain's own titles follow it
-        self._windows: dict[int, int] = {}  # app number -> the window number its latest read named
+        self._windows: dict[int, int | None] = {}  # app number -> the window number its latest read named
         self._chosen: dict[int | None, int] = {}  # app number -> the window the model asked to look at
         self._numbers: dict[int, set[int]] = {}  # app number -> the window numbers its results gave in this driver session
         self._acting: dict[str, int] = {}  # call id -> the app it acts on
@@ -1890,6 +1896,7 @@ class LiveBrain:
                 self._sizes[same[0]] = size
                 self._looks[same[0]] = hashlib.sha256(pictures[-1].encode()).hexdigest()
         return "\n".join([*[RENUMBERED_SAID][:RENUMBERED_SAID in text], OPENED_AS.format(app=same[0], name=name) if sure else OPENED_UNSURE,
+                          *[NO_WINDOW_YET][:sure and self._windows.get(same[0], 0) is None],
                           *(line[0] for line in _RUNNING_LINE.finditer(text))])
 
     def _look_after(self, last: str, said: str, redrawn: bool) -> dict | None:
@@ -2090,7 +2097,7 @@ class LiveBrain:
                     held = c
                     break
                 group.append(c)
-                if asks or ends_group(c["name"], c["args"]):
+                if asks or ends_group(c["name"], c["args"]) or self._windows.get(self._app_of(c), 0) is None:
                     break
             calls, refusals = [], []
             sequence = tuple(_action_key(c) for c in group)
@@ -2840,6 +2847,8 @@ class LiveBrain:
             self._chosen.pop(app, None)  # it may have closed
         elif shown is not None and not failed:
             self._windows[app] = shown
+        elif name == "open" and _OPENED_APP.search(text) is not None and _TREE_WHOLE.search(text) is None:
+            self._windows.setdefault(app, None)
 
     def _list(self, text: str) -> None:
         """The list of apps, or that a scope refused it: a call refused for a new instruction or a pause is neither."""
@@ -2854,7 +2863,7 @@ class LiveBrain:
     def _app_number(self, name: str | None, app: int | None) -> str:
         """What the result of an open says first where the brain numbers the apps."""
         shared = self._shared_name(app) if name == "open" else None
-        return "" if shared is None else APP_NUMBER.format(app=app, name=shared) + "\n"
+        return "" if shared is None else "\n".join([APP_NUMBER.format(app=app, name=shared), *[NO_WINDOW_YET][:self._windows.get(app, 0) is None], ""])
 
     def _no_list(self) -> str:
         """What the model is told where the list of apps is refused, with the numbers given so far."""
