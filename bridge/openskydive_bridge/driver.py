@@ -2,7 +2,7 @@
 
 import asyncio
 from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Protocol
 
 from .agent_port import Authorize, OnEvent
@@ -53,10 +53,97 @@ class _Finish:
     summary: str
 
 
-def _ran(step_id: str, result: Mapping[str, Any]) -> StepAnswer:
+@dataclass(frozen=True)
+class StepExecution:
+    """Result of executing one desktop step through code_check, authorize, before_dispatch and code_loop.limited."""
+
+    outcome: Outcome
+    content: tuple[Mapping[str, Any], ...] = ()
+    is_error: bool = False
+    note: str = ""
+    uncertain: bool = False
+
+
+def _content_blocks(result: Mapping[str, Any]) -> tuple[Mapping[str, Any], ...]:
     blocks = result.get("content")
-    content = tuple(block for block in blocks if isinstance(block, Mapping)) if isinstance(blocks, list) else ()
-    return StepAnswer(step_id, "ran", content, is_error=result.get("isError") is True)
+    return tuple(block for block in blocks if isinstance(block, Mapping)) if isinstance(blocks, list) else ()
+
+
+async def run_step(
+    desktop: Desktop,
+    worker: Worker,
+    title: str,
+    code: str,
+    on_event: OnEvent,
+    authorize: Authorize,
+    *,
+    known: dict[str, str] | None = None,
+    risky: bool = False,
+    recheck_target: Callable[[], str | None] | None = None,
+    on_error: Callable[[], None] | None = None,
+) -> StepExecution:
+    """Shared single-step desktop execution for Driver and InstantAgent."""
+    note = check(code, known=known)
+    if note is None:
+        if risky:
+            note = await authorize(title, code, risky=True)
+        else:
+            note = await authorize(title, code)
+    if note is not None:
+        return StepExecution("not_run", note=note)
+
+    async def send() -> Mapping[str, Any]:
+        on_event("tool_call", {"name": TOOL, "arguments": {"code": code, "title": title}})
+        return await desktop.call(title, code)
+
+    check_step = getattr(authorize, "before_dispatch", None)
+
+    if recheck_target is None:
+        before_dispatch = check_step
+    else:
+        def before_dispatch(*, cancelled: bool = False) -> str | None:
+            if check_step is not None and (reason := check_step(cancelled=cancelled)) is not None:
+                return reason
+            if not cancelled and (reason := recheck_target()) is not None:
+                if check_step is not None:
+                    check_step(cancelled=True)
+                return reason
+            return None
+
+    try:
+        # Cut at code_loop's limit, or when the run is paused or stopped; the desktop's worker is then reset.
+        result = await limited(send, code, getattr(authorize, "held", None),
+                               worker=worker, before_dispatch=before_dispatch)
+    except asyncio.CancelledError:
+        on_event("tool_cancelled", {"name": TOOL, "effect": "possible"})
+        raise
+    except Exception as error:
+        if on_error is not None:
+            on_error()
+        on_event("tool_error", {"name": TOOL, "error": str(error) or type(error).__name__})
+        raise
+
+    if isinstance(result, Cut):
+        if not result.started:
+            return StepExecution("not_run", note=result.note)
+        on_event("tool_cancelled", {"name": TOOL, "effect": "possible"})
+        return StepExecution(
+            "ran",
+            content=({"type": "text", "text": result.note},),
+            is_error=True,
+            note=result.note,
+            uncertain=True,
+        )
+
+    ran = getattr(authorize, "code_ran", None)
+    if ran is not None:
+        ran(code, dict(result).get("isError") is False)
+    on_event("tool_result", {"name": TOOL, "result": dict(result)})
+    content = _content_blocks(result)
+    cleared = worker.cleared_note()
+    if cleared is not None:
+        content = ({"type": "text", "text": cleared}, *content)
+    return StepExecution("ran", content=content, is_error=result.get("isError") is True)
 
 
 @dataclass
@@ -115,44 +202,29 @@ class Driver:
         # after an interruption. Observations still wait for the usual admission.
         if step.holds != getattr(authorize, "holds", 0) and kept_may_send(step.code, self.driving.worker.kept):
             return StepAnswer(step.id, "not_run", note="Not run: interrupted while queued. Observe again before acting.")
-        note = check(step.code, known=KNOWN)
-        if note is None:
-            note = await authorize(step.title, step.code)
-        if note is not None:
-            return StepAnswer(step.id, "not_run", note=note)
 
-        async def send():
-            on_event("tool_call", {"name": TOOL, "arguments": {"code": step.code, "title": step.title}})
-            return await self.driving.desktop.call(step.title, step.code)
-
-        try:
-            # Cut at code_loop's limit, or when the run is paused or stopped; the desktop's worker is then reset.
-            check_step = getattr(authorize, "before_dispatch", None)
-            result = await limited(send, step.code, getattr(authorize, "held", None),
-                                   worker=self.driving.worker, before_dispatch=check_step)
-        except asyncio.CancelledError:
-            on_event("tool_cancelled", {"name": TOOL, "effect": "possible"})
-            raise
-        except Exception as error:
+        def report_failed() -> None:
             # Answered here: the failure event cancels this task, which may land in the turn's cleanup.
             self._current = None
             self.driving.answer(StepAnswer(step.id, "failed", note=FAILED))
-            on_event("tool_error", {"name": TOOL, "error": str(error) or type(error).__name__})
-            raise
-        if isinstance(result, Cut):
-            if not result.started:
-                return StepAnswer(step.id, "not_run", note=result.note)
-            on_event("tool_cancelled", {"name": TOOL, "effect": "possible"})
-            return StepAnswer(step.id, "ran", ({"type": "text", "text": result.note},), is_error=True)
-        ran = getattr(authorize, "code_ran", None)
-        if ran is not None:
-            ran(step.code, dict(result).get("isError") is False)
-        on_event("tool_result", {"name": TOOL, "result": dict(result)})
-        answer = _ran(step.id, result)
-        note = self.driving.worker.cleared_note()
-        if note is not None:
-            answer = replace(answer, content=({"type": "text", "text": note}, *answer.content))
-        return answer
+
+        execution = await run_step(
+            self.driving.desktop,
+            self.driving.worker,
+            step.title,
+            step.code,
+            on_event,
+            authorize,
+            known=KNOWN,
+            on_error=report_failed,
+        )
+        return StepAnswer(
+            step.id,
+            execution.outcome,
+            execution.content,
+            is_error=execution.is_error,
+            note=execution.note,
+        )
 
     def _answer_rest(self, outcome: Outcome, note: str) -> None:
         """Every step not yet answered, the one under way first, gets this outcome."""

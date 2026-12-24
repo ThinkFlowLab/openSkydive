@@ -24,7 +24,9 @@ from .preamble import with_preamble
 from .hands import READY_TIMEOUT as HANDS_TIMEOUT
 from .keys import READY_TIMEOUT
 from .protocol import Command, Event, StepAnswer
-from . import live_openai, voice_screen
+from . import instant as instant_mod, live_openai, voice_screen
+from .instant import InstantStep, TargetReader
+from .instant_agent import InstantAgent
 from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands
 from .scope import OneApp, Scope
 from .hands_off import HandsOff
@@ -34,6 +36,7 @@ from .pointer import Box
 from .run import CALL_ENDED, Run
 from .runs_commands import Reader
 
+TARGET_READ_TIMEOUT_S = 0.3  # the most that an instant start waits for the active target window
 BRAIN_PRIVATE = "Private mode is on, so the realtime model stopped. Run the task again: your own model runs it."
 
 log = logging.getLogger(__name__)
@@ -142,6 +145,8 @@ class Session:
         live_voice: Callable[[VoiceHands, Callable[[Event], None]], LiveVoice] | None = None,
         task_model: tuple[str, bool] | None = None,
         bar: bool = False,
+        instant: bool = False,
+        instant_target: TargetReader | None = None,
     ):
         self._agent = agent
         self._task_model = task_model
@@ -168,6 +173,7 @@ class Session:
         self._bar_in_front = bar_in_front  # whether keys would go into the bar, where ``foreground`` is None
         self._show = show  # brings the app a task acts on forward in Act mode; None in the demo
         self._driver: Driver | None = None
+        self._instant_agent: InstantAgent | None = None
         self._mode = DEFAULT_MODE
         # The overlay's Background mode: Act in every way (gate, questions), except that the app a task acts on is not
         # brought forward and your mouse and keyboard never pause it: you go on using the computer while it works. Steps
@@ -214,6 +220,8 @@ class Session:
         # ran may follow it (live_voice). "" after a stop, a failure, a driven task or a task that never began.
         self._last_request = ""
         self._asked_for = ""  # the words of the task being begun
+        self._instant = instant
+        self._instant_target = instant_target
         self._voice_steers: list[tuple[str, str, asyncio.Future]] = []  # spoken changes handed to the app, not yet sent
         self.live: LiveVoice | None = live_voice(self._voice_hands(), emit) if live_voice is not None else None
 
@@ -277,6 +285,8 @@ class Session:
                 log.info("Turned cloud voice off; the app could not be told (%s)", type(error).__name__)
         if self._driver is not None:
             await self._driver.close()
+        if self._instant_agent is not None:
+            await self._instant_agent.close()
 
     def _outcome(self, text: str) -> TaskOutcome | None:
         # These checks parse macOS accessibility roles and Calculator's two-line display.
@@ -292,6 +302,18 @@ class Session:
     async def _start(self, command: Command) -> None:
         self._take_mode(command)
         self._conversations[command.task] = uuid4().hex
+        if (
+            self._instant
+            and self._driving is not None
+            and self._instant_target is not None
+            and not self._brain_stopped
+            and not self._private
+            and command.fields.get("early") is not True
+        ):
+            step = await self._instant_step(command)
+            if step is not None:
+                await self._run_instant(command, step)
+                return
         await self._ask(command, command.text)
 
     async def _ask(self, command: Command, text: str) -> None:
@@ -302,6 +324,40 @@ class Session:
         await self._begin(command.task, self._scope.instructions(request), self._agent, pictures=_shows_pictures(command),
                           save=TextEditSave.requested(self._mode, command.text))
 
+    async def _instant_step(self, command: Command) -> InstantStep | None:
+        """Match a fresh finalized request and bind its concrete target window; None falls back to the planner."""
+        intent = instant_mod.match(command.text)
+        if intent is None:
+            return None
+        try:
+            target = await asyncio.wait_for(asyncio.to_thread(self._instant_target), TARGET_READ_TIMEOUT_S)
+        except (TimeoutError, Exception):
+            target = None
+        return instant_mod.build_step(
+            intent,
+            target=target,
+            scope=self._scope,
+            platform=PLATFORM,
+            language=_language_name(command),
+        )
+
+    async def _run_instant(self, command: Command, step: InstantStep) -> None:
+        self._asked_for = command.text
+
+        def recheck() -> str | None:
+            if self._private:
+                return "Not run: Private mode turned on before the shortcut was sent."
+            current = self._instant_target() if self._instant_target is not None else None
+            return instant_mod.target_matches(step.target, current, self._scope)
+
+        agent = InstantAgent(
+            step,
+            self._driving.desktop,
+            worker=self._driving.worker,
+            mode=self._mode,
+            recheck_target=recheck,
+        )
+        await self._begin(command.task, command.text, agent, pictures=_shows_pictures(command))
     def _steer(self, command: Command) -> bool:
         """A new instruction for the running task (a ``follow_up`` for it), typed or said: whether the agent took it.
         A question open now is withdrawn, answered no; the app hears ``steer`` taken or not_taken."""
@@ -728,6 +784,7 @@ class Session:
             self._emit(Event("failed", {"task": task, "reason": BRAIN_PRIVATE, "detail": "nothing changed"}))
             return
         self._driver = agent if isinstance(agent, Driver) else None
+        self._instant_agent = agent if isinstance(agent, InstantAgent) else None
         run = Run(task, self._emit, self._keys_timeout, screen=self._screen, hands_timeout=self._hands_timeout,
                   desktop=self._desktop_bounds)
         self._task_hands_off = self._hands_off
@@ -747,8 +804,9 @@ class Session:
             foreground=self._foreground,
             bar_in_front=self._bar_in_front,
             pictures=pictures,
-            # Guiding or a dry run acts on no app; Background mode acts on it where it is.
-            show=self._show if self._mode == "act" and not self._background else None,
+            # Guiding or a dry run acts on no app; Background mode acts on it where it is;
+            # Instant acts only on the already-bound window and never raises the old browser back over a switch.
+            show=self._show if self._mode == "act" and not self._background and not isinstance(agent, InstantAgent) else None,
             acts_on_apps=self._mode == "act",
             bar=self._bar,
             runs_commands=self._runs_commands,
@@ -780,7 +838,7 @@ class Session:
         if save is not None:
             request = save.guidance + "\n\n" + request
         run.say("thinking")
-        if self._task_model is not None and self._driver is None:
+        if self._task_model is not None and self._driver is None and not isinstance(agent, InstantAgent):
             model, brain = self._task_model
             run.say("task_model", model=model, brain=brain)  # the panel's label: which model this run asks
         if self._app_is_gone:
