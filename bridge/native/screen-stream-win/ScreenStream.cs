@@ -745,7 +745,7 @@ namespace OpenSkydive.ScreenStream
         }
 
         // Nothing in the capture loop uses these two, so as locals they were garbage-collected while it ran, and the
-        // frames then stopped without an error (each time after frame 2090 on Windows Server 2022, about 70 s).
+        // frames then stopped without an error (each time after frame 2090 on Windows Server 2025, about 70 s).
         static GraphicsCaptureItem captureItem;
         static GraphicsCaptureSession captureSession;
 
