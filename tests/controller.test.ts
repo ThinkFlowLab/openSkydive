@@ -2064,3 +2064,19 @@ describe("the mode kept for the next start", () => {
     expect([last().mode, last().unsaved]).toEqual(["dry", "The disk is full"]);
   });
 });
+
+it("only replaces a paused task on an explicit click for the current voice request", () => {
+  start();
+  transport.deliver({ type: "live_voice", on: true, connected: true, spent_usd: 0, reason: "" });
+  transport.deliver({ type: "paused", task: "t1", resumable: true, reason: "Paused" });
+  transport.deliver({ type: "voice_queue", text: "Open Notes", count: 1 });
+  const before = transport.sent.length;
+  controller.handle({ type: "replacePaused", task: "t1", text: "old" });
+  expect(transport.sent.length).toBe(before);
+  controller.handle({ type: "replacePaused", task: "t1", text: "Open Notes" });
+  expect(transport.sent.filter(c => c.type === "start")).toHaveLength(2);
+  expect(transport.sent.at(-1)).toMatchObject({ type: "start", text: "Open Notes", task: "t2" });
+  expect(transport.sent.findIndex(c => c.type === "stop")).toBeGreaterThan(0);
+  transport.deliver({ type: "stopped", task: "t1" });
+  expect(last().task).toBe("t2");
+});

@@ -137,6 +137,7 @@ VOICE_CANNOT_RESUME = "paused by the pause button: press Resume"
 # A new request said while a task runs waits (``_queued``) and starts when that task ends by itself (user's decision,
 # 2026-12-21); a failure or the cancel button drops it, and so does the ear's ``cancel_queued``.
 QUEUED = "queued: it starts when this task ends"
+DUPLICATE_PAUSED = ("任务已暂停，重复指令未再次排队。请点击“继续”。", "Paused. Duplicate not queued. Press Resume.")
 NOT_STARTED = "not started: the task before it did not finish"
 # A request said before the sentence the user is still saying (a long one split by a breath): it starts when that
 # sentence ends, unless that sentence pauses or stops (v8.1, 2026-12-21).
@@ -431,6 +432,7 @@ class _Turn:
     asking: bool = False  # the model was asked to say an answer or a question back, in a reply of its own (``respond``)
     unsaid: bool = False  # that reply is owed, and no sound of it has come
     asked: bool = False  # it was too vague (``needs_which``): a running task stays held
+    duplicate_paused: bool = False  # a retry already running or queued, not an undelivered change
     handed: bool = False  # it is on its way to the running task as a change, or arrived
     one_hearing: bool = False  # its words are this machine's recognizer's alone: no cloud transcript came
     checking: bool = False  # a long number in it was heard once: it was read back, and waits for a yes (``_confirm``)
@@ -2387,6 +2389,16 @@ class LiveVoice:
         the user asked for something more ("好的，改成发给李四" as a yes and a change), and then nothing goes on."""
         turn = self._pending[0] if self._pending else None
         first = turn is None or not turn.called
+        # A mislabelled standalone resume must wait for turn_done and pass the very same
+        # transcript, echo, pause-owner, task-epoch and missed-instruction checks as a normal resume.
+        if (turn is not None and first and turn.paused_at_start and event.name == INTENT
+                and event.args.get("kind") == "request" and not event.args.get("needs_which")
+                and event.args.get("complete") is not False and not self._hands.asking()):
+            heard = " ".join(turn.heard).strip()
+            evidence = str(event.args.get("evidence") or "")
+            if (heard.rstrip("。.!！") in ("继续", "继续执行", "继续当前任务", "继续刚才的任务")
+                    and vd.whole(evidence, heard)):
+                event = replace(event, args={**event.args, "kind": RESUME})
         if turn is not None and first and self._lets_go_on(event) and not turn.confirmed:
             turn.go_on, turn.called, turn.intent = event, True, dict(event.args)
             return
@@ -2635,6 +2647,8 @@ class LiveVoice:
             else:
                 turn.handed = name == STEER
                 done, note, submit = await self._apply(name, model_text, heard, words, said)
+                if note in DUPLICATE_PAUSED:
+                    turn.duplicate_paused = True
                 turn.handed = done
                 if name == STEER and done and all(turn.n > lost.n for lost in self._unsettled):
                     self._goes_on(corrects)
@@ -2667,6 +2681,11 @@ class LiveVoice:
                 self._undelivered(turn, turn)
         if name == START_TASK and done and note == QUEUED:
             self._queued.append(words)
+            paused = self._hands.running() and (self._paused_by_user() or self._hands.paused_by_other())
+            self._mark("live_request_queued", turn=turn.n, paused=paused, count=len(self._queued))
+            if paused and turn.paused_at_start:
+                self._alert("当前任务已暂停。新指令正在排队，请展开面板选择。" if _SYLLABLE.search(words)
+                            else "Paused. New request queued. Open the panel to choose.")
             self._behind_start = self._behind_start or not self._hands.running()
             self._say_queue()
         elif name == START_TASK and done and note == WAITS_FOR_NEXT:
@@ -2688,6 +2707,8 @@ class LiveVoice:
 
     @staticmethod
     def _why_asked(turn: _Turn, note: str, said: str) -> str:
+        if note in DUPLICATE_PAUSED:
+            return "duplicate_paused"
         return "read_back" if turn.checking else why_not(note, said)
 
     def _goes_on(self, asked: tuple[int, int, str, str, bool] | None) -> None:
@@ -3156,6 +3177,13 @@ class LiveVoice:
                 note = "相同指令正在启动，未重复排队" if _SYLLABLE.search(words) else "Same request already starting, not queued again"
                 self._alert(note)
                 return False, note, False
+            if h.running() and (self._paused_by_user() or h.paused_by_other()):
+                # A retry during a pause must not cause a second execution once the task finishes.
+                key = words.strip().rstrip("。.!！")
+                if key and any(key == t.strip().rstrip("。.!！") for t in (self._began_words, *self._queued)):
+                    note = DUPLICATE_PAUSED[0 if _SYLLABLE.search(words) else 1]
+                    self._alert(note)
+                    return False, note, False
             if self._must_wait():  # a new request while a task runs (or one is starting): it waits
                 return True, QUEUED, False
             return True, "", True  # the transcript runs as typed, whatever words the model put in its call
@@ -3474,7 +3502,7 @@ class LiveVoice:
         """Whether it asked for something that was not taken, or the ear made no call for it. The app's own echo loses
         nothing, and a refused "continue" may simply be said again. In your hands' pause faint speech or a few
         words with no call ("hmm", or a "continue" that got no reply) are no loss: they paused nothing."""
-        if turn.asked or self._echo(turn):
+        if turn.asked or turn.duplicate_paused or self._echo(turn):
             return False
         if turn.intents:
             return any(i in TAKES_TEXT and i not in turn.done for i in turn.intents)

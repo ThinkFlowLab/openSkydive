@@ -3197,3 +3197,18 @@ describe("first-use onboarding in the panel", () => {
     expect(intents).toEqual([{ type: "openPane", pane: "models" }]);
   });
 });
+
+it("offers a visible choice only for a single queued request on a paused task", () => {
+  const paused = state([...started, { type: "ui/open" },
+    { type: "live_voice", voice_provider: "qwen", on: true, connected: true, spent_usd: 0, reason: "" },
+    { type: "paused", task: "t1", resumable: true, reason: "Paused" },
+    { type: "voice_queue", text: "打开计算器", count: 1 }]);
+  show({ ...paused, uiLocale: "zh-CN" });
+  const choice = root.querySelector<HTMLButtonElement>("[data-part=replace-paused]")!;
+  expect(choice.hidden).toBe(false);
+  expect(text("[data-part=cloud-next]")).toContain("等待执行：打开计算器");
+  choice.click();
+  expect(intents.at(-1)).toEqual({ type: "replacePaused", task: "t1", text: "打开计算器" });
+  show({ ...paused, voiceNext: { text: "打开计算器", count: 2 } });
+  expect(choice.hidden).toBe(true);
+});
