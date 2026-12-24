@@ -99,6 +99,19 @@ class Changing(Calculator):
         return reply
 
 
+class LastCellEmpty(Changing):
+    """Element 10 is the last of its row, and the cell after it is empty, as beside Subtract in Windows' calculator."""
+
+    def tree(self) -> str:
+        return re.sub(rf"(\| {EIGHT} button \w+)[^\n]*", r"\1   | ", super().tree())
+
+    async def read(self, code: str) -> Reply:
+        """The element's own read has its line alone, with no bar of its row, as the driver answers it."""
+        reply = await super().read(code)
+        own = f".element({EIGHT})" in code
+        return Reply(reply.ok, re.sub(r"[ |]+$", "", reply.text, flags=re.M)) if own else reply
+
+
 def run(desktop) -> PlanRun:
     return PlanRun(desktop, sleep=instant)
 
@@ -118,6 +131,21 @@ async def test_an_element_renamed_to_something_risky_after_the_last_read_is_not_
     assert [c for c in clicks_on_eight(desktop) if not c[2]] == [], desktop.clicked
     assert not outcome.finished and not outcome.complete
     assert "2. Press 8 -> not run" in outcome.text and "Pay +¥30" in outcome.text
+
+
+async def test_an_element_before_an_empty_cell_of_its_row_is_acted_on():
+    """Its line ends in a bar in the tree of the window, and not in the element's own read."""
+    desktop = LastCellEmpty("never", None)
+    assert f"{EIGHT} button 8   | \n" in desktop.tree()
+    outcome = await run(desktop)(steps())
+    assert outcome.complete and len(clicks_on_eight(desktop)) == 1, outcome.text
+
+
+async def test_an_element_before_an_empty_cell_that_was_renamed_is_not_acted_on():
+    desktop = LastCellEmpty("after_check", f"{EIGHT} button 9")
+    outcome = await run(desktop)(steps())
+    assert clicks_on_eight(desktop) == []
+    assert "2. Press 8 -> not run" in outcome.text
 
 
 async def test_an_element_gone_since_the_last_read_is_not_acted_on():
@@ -750,7 +778,8 @@ async def test_a_rename_to_something_risky_is_a_finding_though_the_step_expected
 
 async def test_numbers_of_an_earlier_driver_session_are_not_looked_at_again():
     """After a reset of the driver a number may name another element: that is not the pressed one renamed."""
-    for rest in (press(9, "7", "7"), {"kind": "key", "title": "Press Enter", "text": "enter", "expect": {"kind": "none"}}):
+    wait = {"kind": "wait", "title": "Wait", "seconds": 0.1, "expect": {"kind": "none"}}  # no number left in the plan
+    for rest in (press(9, "7", "7"), wait):
         desktop, watch = Changing("never", f"{EIGHT} button Delete all"), Watch()
         act = desktop.act
 
@@ -764,6 +793,7 @@ async def test_numbers_of_an_earlier_driver_session_are_not_looked_at_again():
         outcome = await PlanRun(desktop, watch=watch, sleep=instant)(plan(press(EIGHT, "8"), rest))
         assert "which step" not in outcome.text and not outcome.pressed_risky, outcome.text
         assert desktop.looks == [element_read(EIGHT)]  # the confirmation before the press, and no read after it
+        assert outcome.complete is (rest is wait), outcome.text
 
 
 async def test_a_look_after_a_press_that_the_driver_does_not_answer_is_no_finding_and_stops_nothing():

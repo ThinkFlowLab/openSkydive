@@ -24,11 +24,20 @@ The screen's edge glows blue while the agent works, and amber when it needs you.
 
 If you touch the mouse or keyboard while the agent works in Act mode, it pauses within a moment (in Background
 mode only during a step that took over the mouse and keyboard, and not with *Pause when I use the mouse or keyboard* off). The bar says so, and
-**Resume** (or ⌘P in the panel) continues; with Cloud voice on, so does saying "继续" (it goes on at once, and
+**Resume** (or ⌘P in the panel) continues (⌘P still means Pause within a second of such a pause, and while a key of it is held since before); with Cloud voice on, so does saying "继续" (it goes on at once, and
 touching the desk again pauses it again). What you pressed to start the task or to resume doesn't count, and neither do
-the agent's own clicks. While the agent is in the middle of one of its own steps, your input cannot be told apart from
-its clicks and keys: if you keep going, it pauses once that step ends; to stop it at once, press **Esc Esc**. Turn it
-off in Settings → Privacy and safety.
+the agent's own clicks. While the agent is in the middle of one of its own steps, your input is hard to tell apart from
+its clicks and keys. Two things pause it in the middle of the step too:
+
+- Keep moving the mouse, to and fro, for about half a second. A knock or one short move does not count, and it does not
+  work during a step that may drag something, or on Wayland.
+- On Linux with X11, press a key or a mouse button, or turn the wheel. A click shorter than a twentieth of a second may be
+  missed, and so may the wheel of some mice. A touchscreen, and input sent by a program such as a remote-control server
+  or an on-screen keyboard, may not count. On Windows, macOS and Wayland keys, clicks and the wheel do not count here.
+
+If you keep going, it pauses once that step ends in any case; to stop it at once, press **Esc Esc**. For this openSkydive
+looks at where the pointer is and, on X11, at when your keyboard was last used, never at which key, and writes neither down.
+Turn it off in Settings → Privacy and safety.
 
 ### Notes for one app
 
@@ -174,3 +183,12 @@ or hears "click it" as another language. A picked language:
 
 The language's name goes to the model providers you already use, with your request or your speech. A task another
 agent starts through MCP goes without it.
+
+## Instant commands (no model call)
+
+Fresh, finalized browser tab and zoom commands run locally on macOS and Windows without calling a model when the target window is a verified web browser:
+
+- **Tabs**: `next tab`, `previous tab`, `prev tab`, `switch to next tab`, `下一个标签页`, `上一个标签页`, `切到下一个标签页`.
+- **Zoom**: `zoom in`, `zoom out`, `reset zoom`, `放大`, `缩小`, `恢复默认大小`, `重置缩放`.
+
+Before dispatching, openSkydive binds the exact target app and window to a live driver window reference and checks it again after any confirmation or pause: switching even to another window of the same browser, or encountering ambiguous windows, stops the step rather than sending the shortcut to the wrong window. Anything negated, questioned, compound (`next tab and reload`), follow-up, partial speech (`early`), or aimed at a non-browser or unverified window falls back to the model. Every instant command still passes through the same safety gate, Private mode, Dry run, Guide, confirmations and **Esc Esc**. Set `OPENSKYDIVE_INSTANT=0` to turn it off.

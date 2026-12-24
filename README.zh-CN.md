@@ -36,6 +36,8 @@ https://github.com/user-attachments/assets/86c48cc8-d33d-4a9b-8b21-6c6cd51c13e8
 
 ## 下载
 
+**从 0.3.1 或更早版本升级？** 请手动安装首个包含 `latest.json` 的正式版本或后续签名版。使用 Apple 芯片的 Mac 用户请将应用拖入“应用程序”，再为 Jiuwen CUA 重新授权。之后，Apple 芯片 Mac 和 Windows x64 用户可在 **Settings → Updates** 点击 **Install and restart** 安装新版本。也可以点 **Download** 手动安装，Linux 用户仍需手动安装。
+
 选择适合你电脑的安装包。包里已包含桌面智能体，**无需克隆仓库或安装开发工具**。安装后按[快速开始](#快速开始)完成配置。
 
 <details>
@@ -75,7 +77,7 @@ https://github.com/ThinkFlowLab/openSkydive/blob/main/README.zh-CN.md#下载
 | 系统 | 安装与启动 |
 | --- | --- |
 | macOS 14 或更高版本，Apple 芯片 | 打开 DMG，将 **openSkydive** 拖入“应用程序”，再从“应用程序”打开。如果被拦截，点**完成**，再到**系统设置 → 隐私与安全性**点**仍要打开**。下方有截图。 |
-| Windows x64 | 运行安装程序，从“开始”菜单打开 **openSkydive**。如果已校验的安装包触发 SmartScreen 提醒，选**更多信息 → 仍要运行**。没有此选项时，查看[智能应用控制说明](docs/install.md#smart-app-control-on-windows)。 |
+| Windows x64（Windows 10 2004，内部版本 19041 或更高，.NET Framework 4.8） | 运行安装程序，从“开始”菜单打开 **openSkydive**。如果已校验的安装包触发 SmartScreen 提醒，选**更多信息 → 仍要运行**。没有此选项时，查看[智能应用控制说明](docs/install.md#smart-app-control-on-windows)。 |
 | Linux x64，Debian 或 Ubuntu | 使用 X11 桌面，系统 Python 版本需为 3.11–3.14。运行 `sudo apt install ./openSkydive-Linux.deb`，然后用普通用户运行 `/usr/bin/openskydive`。[Linux 系统要求](docs/linux.md) |
 
 Mac 版尚未经过 Apple 公证，Windows 安装包尚未签名。请保持系统安全保护开启。
@@ -327,7 +329,7 @@ OpenAI Skydive 的信息来自 OpenAI 的[使用条件说明](https://learn.chat
 - **[两种智能体架构](#两种智能体架构)。** 你说的话转成文字，交给你选择的大脑模型；或者由一个 Gemini Live 会话直接听你说话并操作（**Streaming**，实验功能）。
 - **[四种模式](docs/using.md#modes)。** Act 会把所操作的应用切到前台来完成任务。Background 完成任务时不把应用切到前台。Dry run 显示每一步，不点击任何东西，完成后可以选择真正执行。Guide 显示每一步，由你自己操作。
 - **有风险的步骤先问你。** 在发送、删除或付款前，智能体会尽量先问你，并等你回答。它会漏掉一些。如果需要严格保证，请打开 *Ask before every click or keystroke*。往终端或同类应用输入时总会先问你，但不包括网页或远程桌面里的终端，也不包括双击打开的脚本文件。[“先问你”有多可靠？](docs/using.md#how-sure-is-asks-first)
-- **停止和暂停。** Esc Esc 停止任务。在 Act 模式下，动鼠标或键盘会让它暂停，除非你关掉了这个设置。智能体正在点击或打字时，短暂碰一下可能不算。如果你继续操作，它会在这一步结束时暂停。
+- **停止和暂停。** Esc Esc 停止任务。在 Act 模式下，动鼠标或键盘会让它暂停，除非你关掉了这个设置。智能体正在点击或打字时，短暂碰一下可能不算：持续移动鼠标约半秒，它会立刻暂停。在 Linux（X11）上，按键、点击或滚动滚轮也会让它立刻暂停。其他情况（Windows 和 macOS 上的按键、点击和滚轮，正在拖动的步骤，以及 Wayland）会在这一步结束时暂停（前提是你还在继续操作）。
 - **[中途改变任务](docs/using.md#change-course-mid-task)。** 在它工作时输入“不是 30，改成 20”。
 - **[Private mode](docs/private-mode.md)。** 智能体只在你选择的一个应用里工作。openSkydive 会在每一步运行前检查它的代码。故意绕过检查的代码仍可能接触到其他应用。
 - **[任意模型](docs/models.md)。** OpenRouter、Anthropic、OpenAI、Google、DeepSeek、Ollama、LM Studio，或任何兼容 OpenAI 接口的服务器。
@@ -430,7 +432,7 @@ flowchart TB
 
 ## 哪些内容会离开你的电脑
 
-- **你的模型服务商**会收到你的任务，以及智能体所操作应用的截图和无障碍文本。使用 Ollama 或 LM Studio 时，模型调用留在你的电脑上。如果在设置里选了 **Streaming**，这些内容会改为发送给 Google。
+- **你的模型服务商**会收到你的任务，以及智能体所操作应用的截图和无障碍文本。不用 [Private mode](docs/private-mode.md) 时，还会收到正在运行的应用的名字；找不到应用时，也会收到已安装应用的名字。使用 Ollama 或 LM Studio 时，模型调用留在你的电脑上。如果在设置里选了 **Streaming**，这些内容会改为发送给 Google；选了 **Qwen Omni (realtime)**，则改为发送给阿里云。窗口内容很长时，文字会分段发送给它们，后面的部分在模型需要时才发送。
 - **听写**（Dictation）在 macOS 上由你的 Mac 把语音转成文字。在 Windows 上，语音识别可能会把你的声音发送给 Microsoft。
 - **云端语音**：给应用提供 Gemini 密钥并下载语音模型后，打开面板条时 Gemini 就会开始听，除非 **Settings → Voice** 里选中了 **Dictation**（旧版本保存的设置可能已选中它）。没有这些条件时，或使用其他服务商时，它默认关闭，由你打开。你没有关掉的云端语音，会在下次打开面板条时重新开始。它会把你说的话发送给你选择的服务商：Google、OpenAI、OpenRouter（它会转发给 OpenAI）或阿里云。使用需要你自行配置的 **Local ASR + Chat** 时，语音在你的电脑上转成文字，发送给你选择的聊天服务器的是文字，不是声音。除非你静音，任务结果和需要你确认的问题也会发送给 Google，用来朗读。只有你打开相应选项时，屏幕图片才会一起发送。GPT-Live 预览需要从源码启动，它在连接期间会一直发送麦克风的声音。
 - **其他智能体通过 MCP 连接**的功能默认关闭。它们会得到步骤标题、问题和结果，其中可能提到你屏幕上的内容。自己驱动操作的智能体还会得到它的步骤返回的截图和文字。它们得到的内容也会发送给它们自己的模型服务商。
@@ -508,7 +510,7 @@ scripts/test.sh          # 全部测试：TypeScript、Rust 和 Python
              Tsvirka, Zakhar and Singh, Shashank and Sirata, Aleh},
   title   = {{openSkydive}: An Open-Source Desktop Overlay for Computer-Use Agents},
   year    = {2026},
-  version = {0.3.0},
+  version = {0.3.1},
   url     = {https://github.com/ThinkFlowLab/openSkydive}
 }
 ```

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adoptedRequest, canAllow, chosenIn, initialState, partsToSee, preferencesIn, reduce, takesSteering, type OverlayInput, type OverlayState, type Sharing } from "../src/core/overlayState";
+import { adoptedRequest, canAllow, chosenIn, initialState, isDemoActive, partsToSee, preferencesIn, reduce, takesSteering, type OverlayInput, type OverlayState, type Sharing } from "../src/core/overlayState";
 
 const run = (inputs: OverlayInput[], from: OverlayState = initialState()): OverlayState =>
   inputs.reduce(reduce, from);
@@ -750,6 +750,56 @@ describe("private mode", () => {
     expect(sharing(true, "")).toEqual({ kind: "unpicked" });
     expect(sharing(true, "Mail")).toEqual(mail);
     expect(chosenIn({ micOn: true, defaultView: "panel", privateMode: true, privateApp: "Mail" }).defaultView).toBe("panel");
+  });
+
+  it("tracks Demo mode, forced Demo, and pauseOnInput across settings and task resets", () => {
+    const demo = chosenIn({
+      micOn: true,
+      defaultView: "pill",
+      privateMode: false,
+      privateApp: null,
+      pauseOnInput: false,
+      model: { provider: "demo", model: "scripted" },
+    });
+    expect(demo.demo).toBe(true);
+    expect(demo.pauseOnInput).toBe(false);
+    const real = chosenIn({
+      micOn: true,
+      defaultView: "pill",
+      privateMode: false,
+      privateApp: null,
+      pauseOnInput: true,
+      model: { provider: "openrouter", model: "qwen/qwen4-35b-a3b" },
+    });
+    expect(real.demo).toBe(false);
+    expect(real.pauseOnInput).toBe(true);
+    expect(isDemoActive(initialState({ demo: false, demoForced: true }))).toBe(true);
+    expect(isDemoActive(initialState({ demo: false, demoForced: false }))).toBe(false);
+    const afterClose = run([{ type: "ui/open" }, { type: "ui/close" }], initialState({ demo: true, demoForced: true, pauseOnInput: false }));
+    expect(afterClose).toMatchObject({ demo: true, demoForced: true, pauseOnInput: false });
+  });
+
+  it("tracks setupGaps and uiLocale across settings updates and resets to idle", () => {
+    const zh = chosenIn({
+      micOn: true,
+      defaultView: "pill",
+      privateMode: false,
+      privateApp: null,
+      language: "zh-CN",
+    });
+    expect(zh.uiLocale).toBe("zh-CN");
+    const gaps = { model: true, accessibility: true, screen: false };
+    const updated = run(
+      [
+        { type: "ui/setPreferences", chosen: zh },
+        { type: "ui/setupGaps", gaps },
+        { type: "ui/open" },
+        { type: "ui/close" },
+      ],
+      initialState(),
+    );
+    expect(updated.uiLocale).toBe("zh-CN");
+    expect(updated.setupGaps).toEqual(gaps);
   });
 });
 

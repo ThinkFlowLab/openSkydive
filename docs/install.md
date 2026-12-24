@@ -121,7 +121,7 @@ Without a key, `scripts/start.sh --demo` plays a scripted agent. It needs no key
 
 ### Windows
 
-You need Windows x64 with .NET Framework 4.8 (the agent's Windows driver is compiled with its C# compiler),
+You need Windows 10 version 2004 (build 19041) or later, x64, with .NET Framework 4.8 (the agent's Windows driver is compiled with its C# compiler),
 [uv](https://docs.astral.sh/uv/), [Rust](https://rustup.rs), [Node.js](https://nodejs.org), Git and the Visual
 Studio C++ Build Tools. In PowerShell:
 

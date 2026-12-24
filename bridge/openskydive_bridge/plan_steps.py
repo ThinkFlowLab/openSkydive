@@ -355,13 +355,31 @@ def _without_numbers(line: str) -> str:
     return line
 
 
+# A control's value that is a number and nothing else. The driver writes the same one as ``Value: 84`` or as
+# ``Value: "84 "``; ASCII digits and spaces only, and the value must end where the number does.
+_NUMBER = r"[-−]?[0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?"
+_NUMBER_VALUE = re.compile(
+    rf'(?m)\bValue: (?:" *({_NUMBER}) *"|({_NUMBER})(?= *$| +\| |, [^\W\d][^,:|"\n]*: | \[[0-9]|\]))')
+_UNCLOSED_NUMBER = re.compile(rf'\bValue: " *{_NUMBER} *\Z')  # a check whose closing quote was left out
+
+
+def _one_form(words: str) -> str:
+    """The words with each numeric value in quotes: they mark its end, so 84 is not found in 84.5."""
+    return _NUMBER_VALUE.sub(lambda m: f'Value: "{m[1] or m[2]}"', words)
+
+
 def count_shown(text: str, tree: str, entered: tuple[list[str], list[str]] | None = None) -> int:
     """How often the tree's words show this text, as a whole token where it starts or ends with a letter
-    or a digit: "5" is not in "59". With ``entered`` (typed texts, runs of pressed keys), only outside
+    or a digit: "5" is not in "59". A number given as a control's value is the whole value, in either form
+    the driver writes it. With ``entered`` (typed texts, runs of pressed keys), only outside
     what those put on screen."""
     text, words = visible(text), visible(words_of(tree))
     if entered is not None:
         words = _hide_input(words, *entered)
+    if _UNCLOSED_NUMBER.search(text):
+        text += '"'
+    if _NUMBER_VALUE.search(text):
+        text, words = _one_form(text), _one_form(words)
     if not text:
         return 0
     head = r"(?<![0-9A-Za-z])" if text[0].isascii() and text[0].isalnum() else ""
@@ -994,11 +1012,15 @@ def _at(step: Step) -> str:
     return f"at=({x:g}, {y:g})"
 
 
-def step_code(app: Selector, step: Step) -> str | None:
-    """The SDK code that carries out this step through the app's object input; None for a wait."""
+def step_code(app: Selector, step: Step, *, quick: bool = False) -> str | None:
+    """The SDK code that carries out this step through the app's object input; None for a wait.
+
+    ``quick``: a click of an element whose picture may be taken early (driver patch 0013; ``PlanRun._quick`` says when)."""
     target = _place(app, step)
     match step.kind:
         case "click":
+            if quick and step.element is not None:
+                return f'{target}.click(settle="reported")'
             return f"{target}.click()" if step.element is not None else f"{target}.click({_at(step)})"
         case "double_click":
             option = "ClickOption(count=2)"

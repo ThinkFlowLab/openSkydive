@@ -52,6 +52,10 @@ def _revision(path: Path) -> int:
 ELEMENT_BASELINE = ("session/element_baseline.py", 1)
 ELEMENT_BASELINE_ENV = {"COMPUTER_USE_ELEMENT_BASELINE": "1"}
 
+# The driver's own switch for its library of saved app methods, which the bridge does not use. Always
+# off, whatever the environment the bridge starts in says.
+NO_SAVED_METHODS_ENV = {"COMPUTER_USE_EXPERIENCE_DISABLED": "1"}
+
 
 def offers_element_baseline() -> bool:
     """Whether the installed driver has patch 0009 (read from its files, not by importing it)."""

@@ -108,6 +108,22 @@ class Tests(unittest.TestCase):
         self.assertNotEqual(read("a" * 32, "AC"), read("a" * 32, "Delete"))
         self.assertNotEqual(read("a" * 32, "AC"), read("not-an-id", "AC"))
 
+    def test_only_the_id_and_clocks_of_a_held_drag_may_differ(self):
+        held = dict(gestureId="238eb0c0-6ce2-4533-9583-e07d649d1749", state="holding", remainingMs=59199,
+                    timeoutMs=60000, endReason=None, position=dict(x=510, y=866), sampledAtUptimeMs=11113826381.95452)
+        rerun = dict(gestureId="9a95884b-a887-46c4-a89f-c4c3381f6385", remainingMs=58, sampledAtUptimeMs=42)
+        for write in (json.dumps, repr):  # both are in the driver's answer
+            def drag(role="tool", **changed):
+                text = f"Drag feedback: {write({**held, **changed})}"
+                return fingerprint(dict(REQ, messages=[dict(role=role, content=text)]))
+            self.assertEqual(drag(), drag(**rerun))
+            for changed in (dict(state="ended"), dict(timeoutMs=59199), dict(endReason="timeout"),
+                            dict(position=dict(x=511, y=866)), dict(gestureId="none"), dict(remainingMs=None),
+                            dict(sampledAtUptimeMs=None), dict(otherMs=1)):
+                self.assertNotEqual(drag(), drag(**changed), changed)
+            for name, value in rerun.items():  # only in the driver's words
+                self.assertNotEqual(drag("user"), drag("user", **{name: value}), name)
+
     def test_remove_service_metadata(self):
         message = dict(content="visible", reasoning_details=[dict(signature="opaque")],
                        tool_calls=[dict(id="external", function=dict(name="read", arguments="{}"))])
@@ -162,17 +178,23 @@ class Tests(unittest.TestCase):
         self.assertNotEqual(digest("red", (1, 2)), digest("red", (2, 1)))
         self.assertNotEqual(digest("red", (1, 2)), digest("red", (1, 2), 2))
 
-    def test_the_agent_runs_the_recorded_model_and_only_recording_has_an_upstream(self):
+    def test_the_demos_are_recorded_with_the_default_model_and_another_default_asks_for_new_recordings(self):
         for item in run_cassettes.ITEMS:
-            for row in Tape(run_cassettes.FOLDER / f"{item}.jsonl").rows:
-                self.assertIn(json.dumps(run_cassettes.RECORDED_MODEL), row["reply"])
-        for record, upstreams in ((False, []), (True, [run_cassettes.RECORDED_MODEL])):
+            run_cassettes.check_model(item, Tape(run_cassettes.FOLDER / f"{item}.jsonl").rows)
+        with patch.object(run_cassettes, "DEFAULT_MODEL", "maker/next"), patch.object(
+                run_cassettes.subprocess, "run") as worker:
+            with self.assertRaisesRegex(SystemExit, RERECORD):
+                run_cassettes.run("calc", False)
+        worker.assert_not_called()
+
+    def test_the_agent_runs_the_default_model_and_only_recording_has_an_upstream(self):
+        for record, upstreams in ((False, []), (True, [run_cassettes.DEFAULT_MODEL])):
             with patch.dict(os.environ, {run_demo.KEY_VARIABLE: "k"}), patch.object(
                     run_cassettes.subprocess, "run", side_effect=InterruptedError) as worker, patch.object(
                     model_proxy, "handler", wraps=model_proxy.handler) as upstream:
                 with self.assertRaises(InterruptedError):
                     run_cassettes.run("calc", record)
-            self.assertEqual(worker.call_args.kwargs["env"]["OPENSKYDIVE_MODEL"], run_cassettes.RECORDED_MODEL)
+            self.assertEqual(worker.call_args.kwargs["env"]["OPENSKYDIVE_MODEL"], run_cassettes.DEFAULT_MODEL)
             self.assertEqual([call.args[0] for call in upstream.call_args_list], upstreams)
 
     def test_reject_private_response(self):

@@ -125,7 +125,7 @@ pub struct Status {
     pub cap_usd: f64,
 }
 
-fn status(brain: Brain, settings: &Settings, linux: bool, lookup: &dyn Fn(&str) -> Option<String>) -> Status {
+pub(crate) fn status(brain: Brain, settings: &Settings, linux: bool, lookup: &dyn Fn(&str) -> Option<String>) -> Status {
     let missing = brain.missing(settings, lookup);
     Status { available: missing.is_empty() && brain.runs_here(linux), missing, cap_usd: cap(lookup) }
 }

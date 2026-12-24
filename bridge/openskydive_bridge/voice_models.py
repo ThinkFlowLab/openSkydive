@@ -14,6 +14,7 @@ import ssl
 import sys
 import tarfile
 import tempfile
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -99,6 +100,14 @@ def put(model: Download, fetched: Path, work: Path) -> None:
     target = folder() / MODEL_DIR
     if target.exists():  # without its tokens.txt, or the model would not be missing
         shutil.rmtree(target)
+    for delay in (0.05, 0.1, 0.2, 0.4):
+        try:
+            os.replace(work / MODEL_DIR, target)
+            return
+        except OSError as error:
+            if getattr(error, "winerror", None) not in (5, 32, 33):
+                raise
+            time.sleep(delay)
     os.replace(work / MODEL_DIR, target)
 
 

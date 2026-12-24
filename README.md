@@ -38,6 +38,11 @@ https://github.com/user-attachments/assets/86c48cc8-d33d-4a9b-8b21-6c6cd51c13e8
 
 ## Download
 
+**Upgrading from 0.3.1 or earlier?** Install the first release that includes `latest.json` (or a later signed
+release) manually. On Apple silicon Macs, copy the app to Applications and grant Jiuwen CUA its permissions again.
+For subsequent signed updates on Apple silicon and Windows x64, choose **Settings → Updates → Install and restart**.
+**Download** remains available for a manual install, including on Linux.
+
 Use the installer for your computer. It includes the desktop agent. **You don't need to clone the
 repository or install developer tools.** After installing, follow [Quick start](#quick-start).
 
@@ -82,7 +87,7 @@ replace the old app. Keep your settings and saved keys. Back up any local builds
 | System | Install and launch |
 | --- | --- |
 | macOS 14 or later, Apple silicon | Open the DMG, drag **openSkydive** into **Applications**, then open it from there. If macOS blocks this build, click **Done**, then **System Settings → Privacy & Security → Open Anyway**. [Screenshots](docs/install.md#macos-could-not-verify-openskydive) |
-| Windows x64 | Run the setup EXE, then open **openSkydive** from Start. For a SmartScreen warning on the verified installer, choose **More info → Run anyway**. If unavailable, check [Smart App Control](docs/install.md#smart-app-control-on-windows). |
+| Windows x64 (Windows 10 version 2004, build 19041 or later, .NET Framework 4.8) | Run the setup EXE, then open **openSkydive** from Start. For a SmartScreen warning on the verified installer, choose **More info → Run anyway**. If unavailable, check [Smart App Control](docs/install.md#smart-app-control-on-windows). |
 | Linux x64, Debian or Ubuntu | Use an X11 desktop with system Python 3.11–3.14. Run `sudo apt install ./openSkydive-Linux.deb`, then launch `/usr/bin/openskydive` as your regular user. [Linux requirements](docs/linux.md) |
 
 The Mac build has no Apple notarization and the Windows installer is unsigned. Keep system protections enabled.
@@ -362,8 +367,9 @@ Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgp
   always asked about, except a terminal in a web page or a remote desktop, and a script opened by double-clicking it.
   [How sure is "asks first"?](docs/using.md#how-sure-is-asks-first)
 - **Stop and pause.** Esc Esc stops the task. In Act mode, touching the mouse or keyboard pauses it, unless you turn
-  that off. While the agent is clicking or typing, a brief touch may not count. If you keep going, it pauses when that
-  step ends.
+  that off. While the agent is clicking or typing, a brief touch may not count: keep moving the mouse for about half a
+  second to pause it there and then. On Linux (X11), a key, a click or the wheel does so too. In the other cases (keys,
+  clicks and the wheel on Windows and macOS, moving the mouse during a step that drags, Wayland) it pauses when that step ends, if you keep going.
 - **[Change course mid-task](docs/using.md#change-course-mid-task).** Type "not 30, make it 20" while it works.
 - **[Private mode](docs/private-mode.md).** The agent works in one app you pick. openSkydive checks each step's
   code before it runs. Code written to get past the check could still reach another app.
@@ -481,8 +487,10 @@ fully on the Mac.
 ## What leaves your computer
 
 - **Your model provider** gets your task, and the screenshots and accessibility text of the apps the agent works
-  in. With Ollama or LM Studio, model calls stay on your computer. With **Streaming** picked in Settings, Google gets these
-  instead.
+  in. Outside Private mode it also gets the names of running apps, and of installed apps when an app is not found.
+  With Ollama or LM Studio, model calls stay on your computer. With **Streaming** picked in Settings, Google gets these
+  instead, and with **Qwen Omni (realtime)**, Alibaba Cloud does. Both get a long window's text in parts, the later ones when
+  the model asks for them.
 - **Dictation** turns your voice into text on your Mac on macOS. On Windows, the speech recognition may send your audio
   to Microsoft.
 - **Cloud voice** with Gemini starts when you open the bar, once you have given the app a Gemini key and downloaded the speech
@@ -598,7 +606,7 @@ from [CITATION.cff](CITATION.cff).
              Tsvirka, Zakhar and Singh, Shashank and Sirata, Aleh},
   title   = {{openSkydive}: An Open-Source Desktop Overlay for Computer-Use Agents},
   year    = {2026},
-  version = {0.3.0},
+  version = {0.3.1},
   url     = {https://github.com/ThinkFlowLab/openSkydive}
 }
 ```

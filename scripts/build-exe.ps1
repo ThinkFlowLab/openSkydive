@@ -13,7 +13,8 @@ function Need($what, $how) { throw "Building openSkydive needs $what. $how" }
 if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { Need "Rust" "Install it from https://rustup.rs" }
 if (-not (Get-Command npm -ErrorAction SilentlyContinue)) { Need "Node.js" "Install it from https://nodejs.org" }
 
-if (-not (Test-Path node_modules)) { npm ci; if ($LASTEXITCODE) { exit $LASTEXITCODE } }
+if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Need "Git" "Install Git for Windows." }
+npm ci; if ($LASTEXITCODE) { exit $LASTEXITCODE }
 & "$Root\scripts\bundle-runtime.ps1"
 $target = (rustc -vV | Select-String '^host: (.+)').Matches[0].Groups[1].Value
 & "$Root\build\runtime\python.exe" -B -I "$Root\scripts\third_party_licenses.py" --out "$Root\build\THIRD_PARTY_LICENSES.txt" `
@@ -41,6 +42,7 @@ Write-Host ""
 Write-Host "Installer: $($exe.FullName)"
 
 if ($Install) {
-  Start-Process -FilePath $exe.FullName -ArgumentList "/S" -Wait
+  $installer = Start-Process -FilePath $exe.FullName -ArgumentList "/S" -Wait -PassThru
+  if ($installer.ExitCode -ne 0) { throw "Installing failed ($($installer.ExitCode))." }
   Write-Host "Installed for the current user."
 }

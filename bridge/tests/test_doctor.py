@@ -466,6 +466,22 @@ def test_a_chat_completions_answer_from_provider_anthropic_fails_the_ping() -> N
     assert result.ping is not None and not result.ping.ok
 
 
+def test_ping_contacts_only_the_saved_provider_endpoint_even_with_other_provider_keys_set() -> None:
+    env = {
+        "OPENSKYDIVE_PROVIDER": "custom",
+        "OPENSKYDIVE_MODEL": "saved-model",
+        "OPENSKYDIVE_API_BASE": "http://127.0.0.1:18081/v1",
+        "OPENSKYDIVE_API_KEY": "sk-custom-only",
+        "GEMINI_API_KEY": "sk-gemini-decoy",
+        "OPENAI_API_KEY": "sk-openai-decoy",
+    }
+    sent, send = answers(ANSWER)
+    result = probe(True, env, READY, send)
+    assert result.ping == Ping(ok=True, reason="")
+    assert [request.full_url for request in sent] == ["http://127.0.0.1:18081/v1/chat/completions"]
+    assert json.loads(sent[0].data)["model"] == "saved-model"
+
+
 def test_the_probe_carries_what_the_local_model_status_says() -> None:
     said = {"agent": False, "locate": False, "watch_and_click": False, "reason": "no local model backend", "stream": None}
     local = ModuleType("openskydive_bridge.local_status")

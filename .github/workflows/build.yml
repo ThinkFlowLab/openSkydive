@@ -276,10 +276,9 @@ jobs:
   # Signs the Mac app of a release with the maintainers' certificate, so that macOS takes each release for the same app
   # and keeps its permissions (docs/building.md). The certificate is a secret of the `release` environment, and only
   # this job reads it: it runs three scripts of this repository on the built disk image and installs no dependency.
-  # Off until a maintainer sets the repository variable SIGN_RELEASES to "on". From then on a release without the
-  # certificate fails here rather than go out as another app.
+  # Only official tags use the protected signing environment. Branch builds never need release credentials.
   sign-macos:
-    if: startsWith(github.ref, 'refs/tags/v') && vars.SIGN_RELEASES == 'on'
+    if: github.repository == 'ThinkFlowLab/openSkydive' && startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: macos-latest
     environment: release
@@ -308,7 +307,7 @@ jobs:
   # the update key did not sign for that version. npm ci runs no package's own script.
   # It waits for the in-app update tests: a release that cannot update itself can only be replaced by hand.
   sign-updates:
-    needs: [sign-macos, update-in-app-macos, update-in-app-windows]
+    needs: [sign-macos, update-signatures, update-in-app-macos, update-in-app-windows]
     runs-on: ubuntu-latest
     environment: release
     timeout-minutes: 10
@@ -323,6 +322,9 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: artifacts
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq minisign
       - name: Sign the update files
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.UPDATE_KEY }}
@@ -332,6 +334,7 @@ jobs:
           cp artifacts/macos-signed/openSkydive-macOS.app.tar.gz updates/
           cp artifacts/windows-exe/*-setup.exe updates/openSkydive-Windows-setup.exe
           scripts/sign-updates.sh "$GITHUB_REF_NAME" updates
+      - run: scripts/verify-updates.sh updates
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: update-manifest
@@ -339,9 +342,8 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: >-
-      !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.build.result == 'success' &&
-      (needs.sign-updates.result == 'success' || (needs.sign-updates.result == 'skipped' && vars.SIGN_RELEASES != 'on'))
+    # The default success() condition also blocks a draft if signing was skipped.
+    if: startsWith(github.ref, 'refs/tags/v') && needs.sign-updates.result == 'success'
     needs: [build, sign-updates]
     runs-on: ubuntu-latest
     permissions:
@@ -353,7 +355,6 @@ jobs:
       - name: Create the draft release
         env:
           GH_TOKEN: ${{ github.token }}
-          SIGNED: ${{ needs.sign-updates.result }}
         run: |
           # gh release create --draft neither refuses a tag that has a release nor deletes a draft after a failed
           # upload, so a second run for the same tag would add a second draft.
@@ -364,17 +365,14 @@ jobs:
             echo "Could not check for a release for $GITHUB_REF_NAME. gh said: $err" >&2
             exit 1
           fi
-          mac=artifacts/macos-dmg
-          updates=()
-          if [ "$SIGNED" = success ]; then
-            mac=artifacts/macos-signed
-            updates=("$mac/openSkydive-macOS.app.tar.gz" artifacts/update-manifest/latest.json)
-          fi
+          mac=artifacts/macos-signed
+          updates=("$mac/openSkydive-macOS.app.tar.gz" artifacts/update-manifest/latest.json)
           cp "$mac"/*.dmg openSkydive-macOS.dmg
           cp artifacts/windows-exe/*-setup.exe openSkydive-Windows-setup.exe
           cp artifacts/linux-deb/*.deb openSkydive-Linux.deb
           sha256sum openSkydive-macOS.dmg openSkydive-Windows-setup.exe openSkydive-Linux.deb > SHA256SUMS
           gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$GITHUB_REF_NAME" --jq .body > notes.md
+          printf '\nUsers on 0.3.1 or earlier must install this signed build manually. On Apple silicon Macs, reauthorize Jiuwen CUA once. Future signed updates on Apple silicon and Windows x64 appear under Settings → Updates.\n' >> notes.md
           printf '\nFound this release useful? [Star openSkydive on GitHub](https://github.com/ThinkFlowLab/openSkydive).\n' >> notes.md
           gh release create "$GITHUB_REF_NAME" openSkydive-macOS.dmg openSkydive-Windows-setup.exe \
             openSkydive-Linux.deb SHA256SUMS "${updates[@]}" \

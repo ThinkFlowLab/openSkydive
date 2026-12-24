@@ -313,3 +313,23 @@ async def test_in_private_mode_a_guide_step_outside_the_shared_app_is_still_show
     answer = await driven.answered(1)
     assert answer.outcome == "not_run" and "being guided" in answer.note
     assert [e.fields["title"] for e in driven.of("guide")] == ["Click Export, top right"]
+
+
+async def test_a_delete_step_of_a_driven_task_asks_or_does_not_run():
+    """The names earlier steps left reach the check, as they do for the app's own agent."""
+    from openskydive_bridge.driver import Driver
+
+    from .test_always_ask import authorizer_for
+
+    authorize, _, questions = authorizer_for(confirm=True)
+    authorize.saw("App: Notes\nTree: full\n41 button Delete\n42 button Bold")
+    desk, answers = Desk(), []
+    driver = Driver(Driving(desk, answers.append))
+    first = 'app = computer.app("Notes")\ne = app.element(41)\nn = 41'
+    for number, code in enumerate([first, "e.click()", "app.element(n).click()", "app.element(42).click()"]):
+        driver.step(str(number), "Use the toolbar", code)
+    driver.finish("done")
+    await driver.run("", "c1", lambda *_: None, authorize)
+    ran = [code for _, code in desk.calls]
+    assert "app.element(42).click()" in ran
+    assert len(questions) == 2 or not {"e.click()", "app.element(n).click()"} & set(ran)

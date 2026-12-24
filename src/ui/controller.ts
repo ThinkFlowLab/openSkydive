@@ -16,10 +16,12 @@ import {
   type Talk,
   takesSteering,
   taskMode,
+  voiceOffline,
   type OverlayInput,
   type OverlayState,
   type Phase,
   type Preferences,
+  type SetupGaps,
   type Chosen,
   type VoicePictures,
 } from "../core/overlayState";
@@ -66,6 +68,10 @@ export interface ControllerDeps {
   newTaskId: () => string;
   /** Shows the Settings window on a pane; the overlay itself does not change. */
   openPane: (pane: Pane) => void;
+  /** Opens the setup / permissions wizard window. */
+  openWelcome?: () => void;
+  /** Switches the saved model to Demo from the overlay panel. */
+  useDemo?: () => Promise<void>;
   /** Tells the core the overlay did not take up another agent's waiting request, so that agent hears it now. */
   declineRemote?: (request: string) => void;
   /** Tells the agent whose request to set the mode this is that it was taken (null), or why not. */
@@ -85,6 +91,9 @@ export interface ControllerDeps {
   /** The overlay's part of the settings in force. */
   settingsNow?: (() => Promise<Chosen>) | undefined;
 }
+
+/** The first key of the pause shortcut may pause the task by itself: its last key, no later than this, means Pause. */
+export const PAUSE_KEY_MS = 1000;
 
 /** Nothing is on the bar that the card about the settings would cover. */
 const RESTS: readonly Phase[] = ["idle", "prompt"];
@@ -127,6 +136,12 @@ export class Controller {
   private reopened = false;
   /** The bridge was told to keep the queue's request until the guide on screen is over, and not yet that it is. */
   private waitsForGuide = false;
+  /** When the task was paused by your hands or voice; null when Pause did it. */
+  private pausedAt: number | null = null;
+  /** Stands for that pause until the task is paused another time, whatever has been pressed since. */
+  private unaskedPause: object | null = null;
+  /** The task Pause was pressed for, until the bridge says "paused". */
+  private pauseAsked: string | null = null;
   /** When the task shown last ended, while the bar still shows it fresh. */
   private endedAt: number | null = null;
   /** What the core said about the settings, until the person dismisses the card or sends a request from it. */
@@ -141,6 +156,7 @@ export class Controller {
       if (this.saidOfVoiceCalledOff(event)) return;
       // The GPT-Live preview is for conversation only, including when a typed task is running.
       if (this.state.liveVoice.provider === "gpt-live" && (event.type === "voice_request" || event.type === "voice_steer")) return;
+      this.notePause(event);
       this.apply(event);
       if (this.state.voiceAlert === alertIn(event)) this.expireVoiceAlert(this.state.voiceAlert);
       if (event.type === "voice_request") this.spoken(event.text, event.submit);
@@ -154,6 +170,10 @@ export class Controller {
 
   get current(): OverlayState {
     return this.state;
+  }
+
+  get pausedUnasked(): object | null {
+    return this.unaskedPause;
   }
 
   /** The global hotkey: opens the panel and takes the keyboard, or lets go of it again. */
@@ -180,6 +200,11 @@ export class Controller {
     const waited = !this.state.talkRead;
     this.apply({ type: "ui/talk", talk });
     if (waited) void this.startVoice(); // for a bar opened before the first answer
+  }
+
+  /** Updates which prerequisites are missing for running real tasks, as reported by the core. */
+  setSetupGaps(gaps: SetupGaps): void {
+    this.apply({ type: "ui/setupGaps", gaps });
   }
 
   /** The person turned a voice on by hand, picked one in Settings or ticked it there to start with the bar: that ends an earlier stop. */
@@ -214,9 +239,11 @@ export class Controller {
       case "stop":
         return this.stop();
       case "pause":
-        return this.sendForTask((task) => ({ type: "pause", task }));
+        return this.pause();
       case "resume":
-        return this.resume();
+        return intent.byKey === true && this.pausedJustNow() ? this.pause() : this.resume();
+      case "toggleContinuous":
+        return this.apply({ type: "ui/toggleContinuous" });
       case "toggleMic":
         return this.toggleMic();
       case "toggleLiveVoice":
@@ -243,6 +270,10 @@ export class Controller {
         return this.retry();
       case "openPane":
         return this.deps.openPane(intent.pane);
+      case "openWelcome":
+        return this.deps.openWelcome?.();
+      case "useDemo":
+        return this.saved(this.deps.useDemo?.());
       default:
         return this.handlePanel(intent);
     }
@@ -625,7 +656,7 @@ export class Controller {
   private takeSpoken(words: string, submit: boolean): void {
     this.apply({ type: "ui/open" });
     if (submit) this.submit(words, false);
-    else this.apply({ type: "ui/draft", text: words });
+    else if (!this.state.typed || !voiceOffline(this.state.liveVoice)) this.apply({ type: "ui/draft", text: words });
   }
 
   /** The bridge is done with a guide while the person still goes through its pointers. */
@@ -660,6 +691,28 @@ export class Controller {
     const before = this.state;
     this.apply({ type: "ui/unseenYes" });
     if (this.state !== before) this.expireVoiceAlert(this.state.voiceAlert);
+  }
+
+  private pause(): void {
+    if (this.state.phase === "paused") this.pausedAt = null; // the pause stays, now as Pause's own
+    else this.pauseAsked = this.state.task;
+    this.sendForTask((task) => ({ type: "pause", task }));
+  }
+
+  /** Whether the task was paused, and not from here, too short a time ago for this press to be an answer to it. */
+  private pausedJustNow(): boolean {
+    return this.pausedAt !== null && this.deps.clock() - this.pausedAt < PAUSE_KEY_MS;
+  }
+
+  /** Remembers when the task was paused by something else than Pause. */
+  private notePause(event: AgentEvent): void {
+    if (event.type !== "paused" || event.task !== this.state.task) return;
+    if (this.pauseAsked === event.task) this.pausedAt = this.unaskedPause = null;
+    else if (this.state.phase !== "paused") {
+      this.pausedAt = this.deps.clock();
+      this.unaskedPause = {};
+    }
+    this.pauseAsked = null;
   }
 
   private resume(): void {

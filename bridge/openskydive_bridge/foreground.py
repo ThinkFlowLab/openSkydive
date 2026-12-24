@@ -305,6 +305,24 @@ GW_OWNER = 4
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 
 
+def instant_window(user32, window: int, cloaked: Callable[[int], bool]) -> bool:
+    """Only direct shortcuts to normal windows on the current desktop. Explicit Show may still restore one."""
+    return not (user32.IsIconic(window) or user32.GetWindowLongW(window, -20) & 0x80 or cloaked(window))
+
+
+def is_cloaked(window: int) -> bool:
+    import ctypes
+    from ctypes import wintypes
+
+    query = ctypes.windll.dwmapi.DwmGetWindowAttribute
+    query.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+    query.restype = ctypes.c_long
+    value = wintypes.DWORD()
+    if query(window, 14, ctypes.byref(value), ctypes.sizeof(value)) != 0:  # DWMWA_CLOAKED
+        raise OSError("Could not check the window's desktop")
+    return bool(value.value)
+
+
 class WindowsShow:
     """Restores the app's window if it is minimized and makes it the foreground window (user32, through ctypes).
 
@@ -363,7 +381,10 @@ class WindowsShow:
                 pass
             return True
 
-        u.EnumWindows(ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(each), 0)
+        callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        u.EnumWindows.argtypes = [callback, wintypes.LPARAM]
+        u.EnumWindows.restype = wintypes.BOOL
+        u.EnumWindows(callback(each), 0)
         return found
 
     def _program(self, window) -> str:
@@ -454,6 +475,7 @@ def _declare_show(user32, kernel32) -> None:
     from ctypes import wintypes
 
     for call, restype, argtypes in (
+        ("GetWindowLongW", wintypes.LONG, [wintypes.HWND, ctypes.c_int]),
         ("IsIconic", wintypes.BOOL, [wintypes.HWND]),
         ("ShowWindow", wintypes.BOOL, [wintypes.HWND, ctypes.c_int]),
         ("SetForegroundWindow", wintypes.BOOL, [wintypes.HWND]),

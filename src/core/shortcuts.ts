@@ -92,7 +92,7 @@ export function findClashes(bindings: Bindings): Clash[] {
   return [...byKeys.values()].filter((clash) => clash.actions.length > 1);
 }
 
-export type KeyPress = Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey">;
+export type KeyPress = Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey"> & Partial<Pick<KeyboardEvent, "getModifierState">>;
 
 export type ComposingKey = Pick<KeyboardEvent, "key" | "keyCode" | "isComposing" | "ctrlKey" | "metaKey">;
 
@@ -114,7 +114,7 @@ export interface PressedKeys {
 
 /** A key press written as bindings are stored, such as "Cmd+P". Null while only modifiers are down. */
 export function keysOf(press: KeyPress): PressedKeys | null {
-  if (MODIFIER_CODE.test(press.code)) return null;
+  if (press.getModifierState?.("AltGraph") || MODIFIER_CODE.test(press.code)) return null;
   const mods = [press.ctrlKey && "Ctrl", press.altKey && "Alt", press.shiftKey && "Shift", press.metaKey && "Cmd"];
   const withMods = (key: string): string => [...mods.filter((mod) => mod !== false), key].join("+");
   const typed = typesLetter(press);
@@ -162,6 +162,7 @@ const MAC_LAST_KEY = /(?<=^|\+)(Enter|Backspace)$/;
 /** Keys as each system writes them: ⌘↩ on a Mac, Ctrl+Enter elsewhere. An unknown modifier keeps its "+". */
 export function keysLabel(keys: string, platform: Platform): string {
   const plain = keys.replace(BY_LETTER, "");
+  if (platform === "windows") return plain.replace(/\bCmd\+/g, "Win+");
   if (platform !== "mac") return plain;
   return plain
     .replace(MAC_LAST_KEY, (key: string) => (key === "Enter" ? "↩" : "⌫"))

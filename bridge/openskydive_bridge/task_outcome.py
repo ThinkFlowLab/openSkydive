@@ -185,6 +185,39 @@ def only_actions(change: str) -> bool:
     return all(not clause or _ACTION_ONLY.fullmatch(clause) for clause in _clauses(change))
 
 
+def app_blocker(request: str, result) -> str:
+    """Only explicit contrary evidence from a single app's full tree. Never retry a send."""
+    chat = re.search(r"微信|wechat|weixin", request, re.I)
+    project = re.search(r"(?<![a-z])idea\b|intellij", request, re.I) and re.search(
+        r"(?:新建|创建)[^，。\n]{0,20}项目|(?:new|create) [^\n]{0,24}project", request, re.I)
+    if not (chat or project):
+        return ""
+    text = result_text(result)
+    if len(text) > MAX_TEXT or "Tree: full" not in text:
+        return ""
+    tree = without_element_reads(text)
+    headers = re.findall(r'(?m)^(?:Window \d+[:,] )?App: "([^"\n]+)"', tree)
+    if len(headers) != 1 or tree.count("Tree:") != 1:
+        return ""
+    app = headers[0].lower()
+    if chat and app in ("wechat", "微信", "weixin"):
+        # A successful send can clear the composer. Only a draft should still be there.
+        draft = re.search(r"草稿|不要发送|先别发|仅输入|draft|do not send", request, re.I)
+        if draft and re.search(r"输入|写入|填写|撰写|type|write|compose", request, re.I):
+            boxes = re.findall(r"(?im)^\s*\d+ (?:textbox|edit|编辑|文本输入区) (?:\([^\n)]*\) )?"
+                               r"(?:Message|消息|输入消息), Value:([^\n]*)", tree)
+            if len(boxes) == 1 and boxes[0].strip() in ("", '""'):
+                return "微信消息框仍为空，请检查联系人和草稿。" if "微信" in request else "The WeChat message box is empty. Check the recipient and draft."
+        elif re.search(r"发送|发.{0,80}消息|\bsend\b", request, re.I) and re.search(
+                r"(?im)^\s*\d+ (?:alert|警告) (?:发送失败|Message not sent|Send failed)\b", tree):
+            return "微信提示发送失败，请先核对会话。" if "微信" in request else "WeChat reported a failed send. Check the conversation."
+    if project and app.startswith("intellij idea"):
+        if re.search(r"(?i)No (?:SDK|JDK) selected|未选择 ?(?:SDK|JDK)", tree) and re.search(
+                r"(?im)^\s*\d+ (?:button|按钮) (?:\((?:reported )?disabled\) (?:Create|创建)|(?:Create|创建), (?:disabled|不可用))", tree):
+            return "项目尚未创建，请先选择 SDK。" if "项目" in request else "Select an SDK before creating the project."
+    return ""
+
+
 class TaskOutcome:
     def __init__(self, request: str, shared_app: str | None = None):
         self.shared_app = shared_app

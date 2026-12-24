@@ -5,6 +5,7 @@ from typing import Any, Callable, Mapping
 from .failure import reason_for
 from .gate import is_input
 from .hands import READY_TIMEOUT as HANDS_TIMEOUT, HandsHold
+from .hands_off import may_drag
 from .keys import READY_TIMEOUT, KeyHold
 from .mapping import MAY_HAVE_CHANGED, EventMapper
 from .pointer import Box, Pointer, point_in
@@ -40,6 +41,7 @@ class Run:
         self._mapper = EventMapper(task)
         self._acted = False
         self.counts_as_input: Callable[[str], bool] = is_input  # the Authorizer's, which knows what earlier steps left
+        self.counts_as_drag: Callable[[str], bool] = may_drag  # the same, for a step that may drag
         self._pointer = Pointer(screen, desktop)
         self._last_code = ""
         self.last_step: tuple[int, str] | None = None  # the newest step shown: its number and title (cloud voice's progress)
@@ -79,6 +81,10 @@ class Run:
     def sends_input(self, data: Mapping[str, Any]) -> bool:
         """Whether this ``tool_call`` may send input."""
         return self.counts_as_input(_code(data))
+
+    def may_drag(self, data: Mapping[str, Any]) -> bool:
+        """Whether this ``tool_call`` may move the pointer bit by bit, as a hand does."""
+        return self.counts_as_drag(_code(data))
 
     def heard(self, kind: str, data: Mapping[str, Any]) -> None:
         """Pass on one of the agent's own events; a failure among them ends the run."""

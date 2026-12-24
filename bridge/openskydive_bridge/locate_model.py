@@ -26,6 +26,7 @@ import importlib.util
 import re
 import shutil
 import logging
+import os
 import platform
 import sys
 import threading
@@ -172,11 +173,20 @@ def gpu_present(system: str = sys.platform, machine: str | None = None,
     machine = machine if machine is not None else platform.machine()
     if system == "darwin":
         return machine == "arm64"
-    return which("nvidia-smi") is not None
+    if which("nvidia-smi") is not None:
+        return True
+    folder = os.environ.get("ProgramFiles")
+    return system == "win32" and bool(folder) and (Path(folder) / "NVIDIA Corporation" / "NVSMI" / "nvidia-smi.exe").is_file()
+
+
+CPU_BY_NAME = ("no nvidia-smi; on the CPU a frame takes about 1.9 s, so it is used only with "
+               "OPENSKYDIVE_LOCATE_DEVICE=cpu")
 
 
 def _why_not(kind: str, system: str, machine: str, installed: Callable[[str], bool],
-             version: Callable[[str], str | None] = _version) -> str | None:
+             version: Callable[[str], str | None], runs: Callable[[], bool]) -> str | None:
+    """Why this backend cannot be used here, or None. ``runs``: PyTorch has something to run on, a GPU or the CPU by
+    name; asked before it is installed too, so that nobody downloads gigabytes to be told so afterwards."""
     if kind == "mlx":
         if system != "darwin" or machine != "arm64":
             return f"MLX needs Apple silicon, not {system}/{machine}"
@@ -188,8 +198,11 @@ def _why_not(kind: str, system: str, machine: str, installed: Callable[[str], bo
               "safetensors": "safetensors", "numpy": "numpy", "PIL": "Pillow"}
     missing = [package for module, package in needed.items() if not installed(module)]
     if missing:
-        return f"PyTorch is not installed ({', '.join(missing)} missing)"
-    return _why_not_transformers(version("transformers"))
+        without = "" if runs() else f", and no GPU for it was found ({CPU_BY_NAME})"
+        return (f"PyTorch is not installed ({', '.join(missing)} missing){without}; "
+                f"how to add it: {locate_weights.GUIDE}")
+    return _why_not_transformers(version("transformers")) or (
+        None if runs() else f"PyTorch found no GPU ({CPU_BY_NAME})")
 
 
 def choose(
@@ -210,12 +223,12 @@ def choose(
         return Unavailable(f"{CHOICE}={wanted}: use auto, mlx or torch")
     machine = machine if machine is not None else platform.machine()
     reasons = []
+
+    def runs() -> bool:
+        return cpu_named(env) or (gpu() if gpu is not None else gpu_present(system, machine))
+
     for kind in ("mlx", "torch") if wanted == "auto" else (wanted,):
-        why = _why_not(kind, system, machine, installed, version)
-        if why is None and kind == "torch" and not cpu_named(env):
-            if not (gpu() if gpu is not None else gpu_present(system, machine)):
-                why = ("PyTorch found no GPU (no nvidia-smi); on the CPU a frame takes about 1.9 s, so it is used only "
-                       "with OPENSKYDIVE_LOCATE_DEVICE=cpu")
+        why = _why_not(kind, system, machine, installed, version, runs)
         if why is not None:
             reasons.append(why)
             continue
@@ -231,7 +244,7 @@ def _load(kind: str, folder: Path, env: Mapping[str, str], manifest: Mapping[str
     cache = locate_weights.own_cache(env)
     try:
         files = locate_weights.verify(folder, cache / "verified.json", manifest)
-        staged = locate_weights.stage(files, cache / "staged" / REVISION)
+        staged = locate_weights.stage(files, cache / "staged" / REVISION, manifest)
     except WeightsError as error:
         raise BackendError(str(error)) from error
     if kind == "mlx":

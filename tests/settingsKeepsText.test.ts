@@ -59,6 +59,7 @@ const api: SettingsApi = {
   setNeverSendNotes: async (neverSend) => ({ neverSend, apps: [] }),
   voiceInUse: async () => "dictation",
   runningApps: async () => [],
+  checkSetup: async () => [],
   localModelStatus: async () => ({ status: "ok", text: localModel, fix: null }),
   startAtLogin: async () => false,
   setStartAtLogin: async () => {},

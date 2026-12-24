@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::backend::Invocation;
 use crate::keys::{self, key_variable, KeySource, SystemVault};
@@ -133,7 +133,8 @@ pub struct Facts {
     pub checkout: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Status {
     Ok,
     Missing,
@@ -150,7 +151,7 @@ impl Status {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Line {
     /// A stable name scripts can match on, whatever the wording of `text` becomes.
     pub name: &'static str,
@@ -159,7 +160,7 @@ pub struct Line {
     pub fix: Option<String>,
 }
 
-fn line(name: &'static str, status: Status, text: String, fix: Option<String>) -> Line {
+pub(crate) fn line(name: &'static str, status: Status, text: String, fix: Option<String>) -> Line {
     Line { name, status, text, fix }
 }
 
@@ -256,12 +257,14 @@ fn key_line(provider: &str, key: Option<(&str, Option<KeySource>)>) -> Line {
     }
 }
 
-fn runtime_line(probe: &Result<Probe, String>, checkout: bool) -> Line {
+fn runtime_line(probe: &Result<Probe, String>, checkout: bool, desktop: &Desktop) -> Line {
     let problem = match probe {
         Err(error) => Some(error.clone()),
         Ok(found) => found.runtime.clone(),
     };
-    let fix = if checkout {
+    let fix = if checkout && matches!(desktop, Desktop::Windows) {
+        "Run scripts/setup-agent.ps1 in PowerShell to set up the agent."
+    } else if checkout {
         "Run scripts/start.sh once to set up the agent."
     } else {
         "Reinstall openSkydive from the latest release."
@@ -346,7 +349,7 @@ pub fn lines(facts: &Facts) -> Vec<Line> {
     let mut lines = desktop_lines(&facts.desktop);
     lines.push(model_line(&facts.model, &facts.probe));
     lines.push(key_line(&facts.model.provider, facts.key));
-    lines.push(runtime_line(&facts.probe, facts.checkout));
+    lines.push(runtime_line(&facts.probe, facts.checkout, &facts.desktop));
     lines.push(local_model_line(&facts.probe, facts.checkout));
     if facts.ping_asked {
         lines.push(ping_line(&facts.model, &facts.probe));
@@ -454,14 +457,14 @@ fn background_input_reaches_the_windows_tool_probe() {
     assert_eq!(option(false, true), None);
 }
 
-/// Checks the setup for `model`, prints the report and returns the exit code this process should end with.
-pub fn check(
+/// Checks the setup for `model` for both Settings and the command-line report.
+pub(crate) fn inspect(
     bridge_dir: &Path,
     model: &ModelRef,
     address: Option<(String, String)>,
     asked: Options,
     background: bool,
-) -> i32 {
+) -> Vec<Line> {
     let variable = key_variable(&model.provider);
     let found = variable.and_then(|name| keys::locate_key(name, &login_env::lookup, &SystemVault));
     let facts = Facts {
@@ -483,7 +486,17 @@ pub fn check(
         ping_asked: asked.ping,
         checkout: bridge_dir.join(".venv").is_dir(),
     };
-    let checks = lines(&facts);
+    lines(&facts)
+}
+
+pub fn check(
+    bridge_dir: &Path,
+    model: &ModelRef,
+    address: Option<(String, String)>,
+    asked: Options,
+    background: bool,
+) -> i32 {
+    let checks = inspect(bridge_dir, model, address, asked, background);
     let (text, healthy) = if asked.json { json_report(&checks) } else { report(&checks, asked.ping) };
     print!("{text}");
     if healthy {

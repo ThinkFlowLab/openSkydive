@@ -5,7 +5,7 @@ import type { Intent } from "../src/core/intent";
 import { routeRemote } from "../src/core/remoteRouter";
 import { routeShortcut } from "../src/core/shortcutRouter";
 import type { AgentTransport, EventListener } from "../src/transport/transport";
-import { Controller, NOTICE_MS, VOICE_ALERT_MS, VOICE_CONNECT_MS } from "../src/ui/controller";
+import { Controller, NOTICE_MS, PAUSE_KEY_MS, VOICE_ALERT_MS, VOICE_CONNECT_MS } from "../src/ui/controller";
 
 class RecordingTransport implements AgentTransport {
   sent: AgentCommand[] = [];
@@ -54,6 +54,60 @@ const start = (text = "Export this report"): void => {
 /** What the core sends the overlay for a start it refused (src-tauri/src/remote.rs pins the same line). */
 const REFUSED_LINE =
   '{"dir":"event","task":"r1","type":"stopped"}';
+
+describe("the pause key, when its first key paused the task by itself", () => {
+  const paused: AgentEvent = { type: "paused", task: "t1", reason: "Paused: you used the mouse or keyboard", resumable: true };
+  const press = (): void => {
+    const intent = routeShortcut("pause", last());
+    if (intent !== null) controller.handle(intent);
+  };
+  const sent = (): string[] => transport.sent.slice(1).map(({ type }) => type);
+
+  it("pauses, and goes on with the next press", () => {
+    start();
+    transport.deliver(paused);
+    now += 120;
+    press();
+    expect(sent()).toEqual(["pause"]);
+    expect(last().phase).toBe("paused");
+    now += 300;
+    press();
+    expect(sent()).toEqual(["pause", "resume"]);
+  });
+
+  it("goes on when the task has been paused for a while, or by Pause", () => {
+    start();
+    transport.deliver(paused);
+    now += PAUSE_KEY_MS;
+    press();
+    transport.deliver({ type: "resumed", task: "t1" });
+    press();
+    transport.deliver(paused);
+    now += 300;
+    press();
+    expect(sent()).toEqual(["resume", "pause", "resume"]);
+  });
+
+  it("counts from this task's own pause, not from one of a task before", () => {
+    start();
+    transport.deliver(paused);
+    controller.handle({ type: "stop" });
+    transport.deliver({ type: "stopped", task: "t1" });
+    now += 60_000;
+    start("Another");
+    transport.deliver({ ...paused, task: "t2" });
+    now += 120;
+    press();
+    expect(transport.sent.at(-1)).toEqual({ type: "pause", task: "t2" });
+  });
+
+  it("leaves the Resume button alone", () => {
+    start();
+    transport.deliver(paused);
+    controller.handle({ type: "resume" });
+    expect(sent()).toEqual(["resume"]);
+  });
+});
 
 describe("Controller", () => {
   it("opens a Settings pane without changing the overlay", () => {
@@ -1559,12 +1613,24 @@ describe("cloud voice", () => {
     expect(transport.sent.length).toBe(sent);
   });
 
+  it("keeps typed words when a voice outage returns a draft", () => {
+    on();
+    transport.deliver({ type: "live_voice", voice_provider: "gemini", on: true, connected: false, spent_usd: 0, reason: "Voice connection failed. Timeout." });
+    controller.handle({ type: "typed", text: "my edit" });
+    transport.deliver({ type: "voice_request", text: "partial words", heard: "partial words", submit: false });
+    expect(last().draft).toBe("my edit");
+    expect(transport.sent.some((c) => c.type === "start")).toBe(false);
+  });
+
   it("puts a spoken task it may not run by itself in the box for Run", () => {
     on();
     transport.deliver({ type: "voice_request", text: "open the calculator for me", heard: "open the calculator for me", submit: false });
     expect(transport.sent.some((c) => c.type === "start")).toBe(false);
     expect(last().phase).toBe("prompt");
     expect(last().draft).toBe("open the calculator for me");
+    controller.handle({ type: "typed", text: "open Notes" });
+    controller.handle({ type: "submit", text: "open Notes" });
+    expect(transport.sent.filter((c) => c.type === "start")).toMatchObject([{ text: "open Notes" }]);
   });
 });
 

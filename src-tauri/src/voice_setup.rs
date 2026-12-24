@@ -18,6 +18,9 @@ use crate::update::hide_console;
 const MODELS_TIMEOUT: Duration = Duration::from_secs(30);
 /// Longer than the check's own limit (`voice_check.LIMIT_S`), which says more.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(45);
+#[cfg(windows)]
+pub const NO_ANSWER: &str = "The agent's runtime did not answer. Reinstall openSkydive, or run scripts/setup-agent.ps1 in PowerShell.";
+#[cfg(not(windows))]
 pub const NO_ANSWER: &str = "The agent's runtime did not answer. Reinstall openSkydive, or run scripts/start.sh in a checkout.";
 
 /// The variables a provider needs. Qwen's say which workspace to reach as well.
@@ -161,7 +164,11 @@ pub fn check_connection(
     if in_use(settings, shell, vault) != source || !has_all(source, &env) {
         return Err("Set this voice up first.".into());
     }
-    let mut invocation = Invocation::voice_check(bridge_dir, source.id(), cfg!(windows));
+    check_session(bridge_dir, source.id(), env)
+}
+
+pub(crate) fn check_session(bridge_dir: &Path, provider: &str, env: Vec<(String, String)>) -> Result<(), String> {
+    let mut invocation = Invocation::voice_check(bridge_dir, provider, cfg!(windows));
     invocation.env.extend(env);
     let mut command = invocation.command();
     hide_console(&mut command);

@@ -1,6 +1,6 @@
 [package]
 name = "openskydive"
-version = "0.3.0"
+version = "0.3.1"
 description = "A glass overlay that lets an agent operate your computer"
 edition = "2021"
 license = "Apache-2.0"
@@ -48,7 +48,7 @@ libc = "0.2"
 gtk = "0.19"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_Console", "Win32_UI_Shell", "Win32_System_Registry", "Win32_UI_WindowsAndMessaging"] }
 # Cloud voice audio (src/voice/windows.rs): WASAPI and the Voice Capture DSP are COM interfaces, which windows-sys lacks.
 # The same version tauri already builds.
 # The bar's glass (src/glass.rs) uses its compositor bindings.

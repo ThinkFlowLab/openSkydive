@@ -6,6 +6,7 @@ import { CLOUD_SOURCES, pictureHints, reasonOf, speechGoes, VoiceChecklist, type
 import type { Settings } from "./api";
 
 export interface VoicePaneDeps {
+  zh?: boolean;
   setup: VoiceSetupApi;
   keeper: VoiceKeeper;
   /** Whether a voice can start as the bar opens on this system. */
@@ -86,8 +87,7 @@ class ConnectionTest {
 /** Made once for the window, so what was typed stays while another page is open. */
 export class VoicePane {
   readonly node: HTMLElement;
-  private readonly list = el("select", { name: "voiceSource" }, SOURCES.map((id) =>
-    el("option", { value: id }, [id === "dictation" ? "Dictation" : CLOUD_SOURCES[id].label])));
+  private readonly list = el("select", { name: "voiceSource" });
   private readonly goes = el("span", { class: "hint", "data-part": "voice-goes" });
   private readonly locked = el("p", { class: "warn", role: "status", "data-part": "voice-locked" });
   private readonly unsaved = el("p", { class: "alert", role: "alert", "data-part": "voice-unsaved" });
@@ -106,17 +106,20 @@ export class VoicePane {
   private picks = 0;
 
   constructor(private readonly deps: VoicePaneDeps) {
+    const dictation = deps.zh ? "系统听写" : "Dictation";
+    this.list.replaceChildren(...SOURCES.map((id) =>
+      el("option", { value: id }, [id === "dictation" ? dictation : CLOUD_SOURCES[id].label])));
     this.checklist = new VoiceChecklist(deps.setup, () => this.redraw(), (source) => {
       this.saved = source;
       this.test.forget();
       this.redraw();
-    });
+    }, deps.zh);
     this.test = new ConnectionTest((source) => deps.setup.check(source), () => this.picked, () => this.redraw());
     this.cloud = el("div", { "data-part": "voice-cloud" }, [
-      this.checklist.node, this.test.node, this.listens.row, el("h3", {}, ["Pictures"]), this.task.row, this.idle.row,
+      this.checklist.node, this.test.node, this.listens.row, el("h3", {}, [deps.zh ? "画面共享" : "Pictures"]), this.task.row, this.idle.row,
     ]);
     this.fields = el("fieldset", {}, [
-      el("label", { class: "field-row" }, [el("span", { class: "label" }, ["Talk through"]), this.list, this.goes]),
+      el("label", { class: "field-row" }, [el("span", { class: "label" }, [deps.zh ? "语音方式" : "Talk through"]), this.list, this.goes]),
       this.unsaved, this.cloud,
     ]);
     this.node = el("div", { class: "voice-page" }, [this.locked, this.fields]);
@@ -206,7 +209,8 @@ export class VoicePane {
 
   private redraw(): void {
     const { source } = this;
-    const why = this.now.privateMode ? PRIVATE : this.isBusy ? BUSY : "";
+    const why = this.now.privateMode ? (this.deps.zh ? "隐私模式下已关闭云端语音。" : PRIVATE)
+      : this.isBusy ? (this.deps.zh ? "请先在面板中停止语音或任务，再修改设置。" : BUSY) : "";
     setText(this.locked, why);
     this.fields.disabled = why !== "";
     setShown(this.cloud, source !== null);

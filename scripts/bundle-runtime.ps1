@@ -22,6 +22,7 @@ function Run([string]$what) {
 if (-not (Get-Command uv -ErrorAction SilentlyContinue)) { throw "uv is needed: https://docs.astral.sh/uv/" }
 if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { throw "Rust is needed: https://rustup.rs" }
 
+if (-not (Get-Command git -ErrorAction SilentlyContinue)) { throw "Git for Windows is needed." }
 $head = if (Test-Path "$CuDir\.git") { git -C $CuDir rev-parse HEAD } else { "" }
 if ($head -ne $CuRef) {
   if (Test-Path $CuDir) { Remove-Item -Recurse -Force $CuDir }

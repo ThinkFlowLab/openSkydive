@@ -76,6 +76,12 @@ on Windows.
 
 **If something fails**
 
+- **Voice offline** means the connection failed. When idle, the bar keeps any available local words
+  in an empty input box. Check the draft, correct it and click **Run** to submit it as text.
+  Speaking again retries the connection. It does not resend the draft. [Before and after](../assets/appearance/voice-recovery.png)
+- In **Settings → Models**, click **Check setup** to check the saved configuration, local speech
+  models for cloud voice and desktop permissions. Stop voice and tasks before opting into connection
+  tests. These can incur charges.
 - The switch says what is missing.
 - Run logs are in `~/Library/Application Support/dev.thinkflowlab.openskydive/runs` on macOS, or
   `%APPDATA%\dev.thinkflowlab.openskydive\runs` on Windows: one file per task, never your words.

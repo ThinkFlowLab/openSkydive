@@ -56,9 +56,10 @@ The agent's AT-SPI driver runs on the system Python, because it uses the system'
 the driver for the system `python3` versions 3.11 to 3.14 (`scripts/linux_driver_pythons.py`; only Pillow's
 compiled modules differ between them, about 5.6 MB each), whatever Python the build machine has. The `.deb`
 depends on `python3 (>= 3.11)`, `python3 (<< 3.15)` and on `python3-gi`, `gir1.2-atspi-2.0`, `at-spi2-core`,
-`libx11-6`, `libxi6`, `libxss1` and `libxkbcommon0`. apt installs them with it. `libxss1` lets the agent see that
+`libx11-6`, `libxext6`, `libxi6`, `libxss1` and `libxkbcommon0`. apt installs them with it. `libxss1` lets the agent see that
 the mouse or keyboard was used on X11 and pause; without it, the agent does not pause for the user. `libxi6` tells
-your keys, wheel and other buttons apart by kind for the area mode of `watch_and_click`.
+your keys, wheel and other buttons apart by kind for the area mode of `watch_and_click`, and, with `libxext6`, your
+input from the agent's while it clicks or types; without them, a key of yours during a step pauses nothing.
 
 To check a built `.deb` as a user gets it, run `scripts/check-linux-install.sh` on a machine where you have sudo and
 an X display, and that you do not mind changing: it installs the package with apt, checks the installed app (the
@@ -66,7 +67,7 @@ screen stream helper, the runtime, a first frame from the stream, `openskydive -
 removes it again. It asks for your password twice. It passes when it ends with "Installed, checked and removed".
 
 ```bash
-DISPLAY=:0 scripts/check-linux-install.sh src-tauri/target/release/bundle/deb/openSkydive_0.3.0_arm64.deb
+DISPLAY=:0 scripts/check-linux-install.sh src-tauri/target/release/bundle/deb/openSkydive_0.3.1_arm64.deb
 ```
 
 The nightly build runs it on x86_64, on ubuntu-24.04 (the `linux-deb-install` job). No arm64 machine runs it in
@@ -95,7 +96,7 @@ Each of these builds is also installed over the last release (`qa/update/`), on 
   that only the old version had are counted and do not fail it;
 - on Linux, a file is not the new package's, or the app does not start;
 - on a Mac or on Windows, the installed app does not replace itself with the new build and open again, or does it while
-  another agent uses it (`qa/update/in_app.py`, with a key and a server made for the test).
+  another agent uses it, accepts a tampered download or loses the Private mode setting (`qa/update/in_app.py`, with a key and a server made for the test).
 
 They do not see the warnings of Gatekeeper, SmartScreen or Smart App Control, nor a permission dialog: check those by
 hand.
@@ -136,7 +137,9 @@ Protect the repository first, then add the certificate. On GitHub:
    ```
 
 5. Make the update key and add it to the same environment, as described below.
-6. Where you set `MAC_CERT_SHA1`, set `SIGN_RELEASES` to `on`.
+6. Merge the updater public key with the workflow that requires signing on official release tags.
+   A branch run of **Build installers** uses disposable keys for its tests and creates no release.
+   On an official tag, a failed or skipped signing job blocks the draft. There is no unsigned fallback.
 
 The reviewer checks that the tag's commit is on `main` before approving: the workflow that gets the keys is the one in
 that commit.
@@ -148,7 +151,7 @@ certificate for tests.
 ### The update key
 
 A second key signs the files that an installed app can update itself with: `openSkydive-macOS.app.tar.gz` and the
-Windows installer. With `SIGN_RELEASES` on, a release also gets `latest.json`, which has the version, the addresses and
+Windows installer. A release also gets `latest.json`, which has the version, the addresses and
 the signatures. **Install and restart** in Settings reads them.
 
 One maintainer makes the key once, in a checkout after `npm ci`. The command asks for a password:
@@ -166,5 +169,11 @@ must install one version by hand.
 empty, the app shows only **Download**, and `sign-updates` stops a signed release. An app checks updates with the key it
 was built with, so people install the first version that has the key by hand.
 
-With signing on, a release needs a tag that is `v` and the version in `src-tauri/tauri.conf.json`. Any other tag stops at
-`sign-updates`.
+The tag must be `v` followed by the version in `src-tauri/tauri.conf.json`. Before uploading the manifest,
+`scripts/verify-updates.sh` verifies both payloads against the signatures in the manifest and the embedded public key.
+
+For the first signed release, confirm the draft contains `latest.json`, the Mac app archive and the Windows installer.
+Record the exact version in the release notes. Users on 0.3.1 or earlier install that build or a newer signed build
+manually. On the following release, test **Settings → Updates → Install and restart** from that installed version
+on Apple silicon and Windows x64. Check the version after restart and the saved settings, then link both results to
+#530. Branch tests use a local server and disposable keys, so they cannot confirm the production download URLs.
