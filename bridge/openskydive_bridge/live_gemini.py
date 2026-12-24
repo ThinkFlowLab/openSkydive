@@ -651,7 +651,10 @@ class GeminiLive(TaskRules):
                 task.cancel()
         self._reader = self._waiting = self._continuing = None
         if ws is not None:
+            # Commands wait behind this, and nothing more of the line is heard: a server that does not answer is cut off.
             try:
-                await asyncio.wait_for(ws.close(), 5)
+                await asyncio.wait_for(ws.close(), 0.25)
+            except TimeoutError:
+                ws.transport.abort()
             except Exception:  # noqa: BLE001
                 pass
