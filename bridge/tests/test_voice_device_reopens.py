@@ -63,6 +63,19 @@ async def test_the_same_words_on_both_sides_of_the_gap_do_not_run(breath):
     await app.session.close()
 
 
+async def test_nor_do_the_words_of_a_sentence_refused_before_it():
+    words = "delete the second note"
+    app = App(spotter=FakeSpotter(words), detector_factory=SpeechDetector)
+    await app.voice_on()
+    await hears(app, *SENTENCE)  # under way as the microphone opened
+    assert alerts(app) == [START_MISSED_EN]
+    await app.send("voice_device_reopens")
+    await hears(app, *SENTENCE)
+    await answered(app, words)
+    assert requests(app) == []
+    await app.session.close()
+
+
 async def test_a_queue_that_overflows_after_the_gap_keeps_it():
     app = await listening()
     app.live.lost_microphone()

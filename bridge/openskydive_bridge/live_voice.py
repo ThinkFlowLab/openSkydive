@@ -867,8 +867,8 @@ class LiveVoice:
             turn.local_words, turn.broken_off = turn.partial, True
             await self._cut_short(turn, "")
         await self._restart_detector()
-        if speaking:
-            turn.local_words = ""  # said again, they may go on from lost words ("no, do not"): no repeat of a whole sentence
+        if self._last_cut is not None:
+            self._last_cut.local_words = ""  # its words after the gap may follow lost ones ("no, do not"): no repeat of it
         self.unheard = True
 
     async def _pump(self) -> None:
