@@ -1990,14 +1990,17 @@ async def test_patched_computer_use_press_key_observe_none_skips_postwrite_obser
 
 
 @pytest.mark.asyncio
-async def test_warm_cached_tab_switch_verification_uses_current_rechecked_title_not_stale_worker_title(monkeypatch):
+@pytest.mark.parametrize("platform_key", ["darwin", "win32"])
+async def test_warm_cached_tab_switch_verification_uses_current_rechecked_title_not_stale_worker_title(
+    monkeypatch, platform_key
+):
     """PR #527 review regression: warm cached tab switches must verify against the current command's
-    rechecked title (never a stale title from an earlier command), and emit 'sent' when no trustworthy
-    pre-action title is available."""
+    rechecked title (never a stale title from an earlier command), normalize surrounding/blank whitespace
+    on post-action catalogue titles, and emit 'sent' when no trustworthy pre-action title is available."""
     from openskydive_bridge.instant import InstantTiming
 
     monkeypatch.setattr(instant, "supports_press_key_observe_none", lambda: True)
-    monkeypatch.setattr(session_mod, "PLATFORM", "darwin")
+    monkeypatch.setattr(session_mod, "PLATFORM", platform_key)
 
     class ControlledTabDesktop(FakeDesktop):
         def __init__(self) -> None:
@@ -2088,7 +2091,24 @@ async def test_warm_cached_tab_switch_verification_uses_current_rechecked_title_
     assert t2.window_cache_hit is True
     assert t2.outcome == "verified"
 
-    # 4. Middle-ellipsis truncated unchanged title on a cached no-op must report 'sent', not 'verified'.
+    # 4. Surrounding whitespace on an unchanged catalogue title (" Tab B " vs stripped "Tab B")
+    # must be normalized and report 'sent', not 'verified'.
+    current_target[0] = Target("Google Chrome", window=101, title="Tab B", visible_count=1)
+    desktop.driver_title = " Tab B "
+    desktop.next_title_after_press = " Tab B "
+    t_ws = await run_tab("t-ws")
+    assert t_ws.window_cache_hit is True
+    assert t_ws.outcome == "sent"
+
+    # 5. Whitespace-only post-action title is insufficient evidence to verify a switch -> 'sent'.
+    current_target[0] = Target("Google Chrome", window=101, title="Tab B", visible_count=1)
+    desktop.driver_title = "Tab B"
+    desktop.next_title_after_press = "   \t  "
+    t_blank = await run_tab("t-blank")
+    assert t_blank.window_cache_hit is True
+    assert t_blank.outcome == "sent"
+
+    # 6. Middle-ellipsis truncated unchanged title on a cached no-op must report 'sent', not 'verified'.
     full_title = "Very Long Document Title - Google Chrome"
     current_target[0] = Target("Google Chrome", window=101, title=full_title, visible_count=1)
     desktop.driver_title = "Very Long Document…Chrome"
@@ -2097,7 +2117,7 @@ async def test_warm_cached_tab_switch_verification_uses_current_rechecked_title_
     assert t3.window_cache_hit is True
     assert t3.outcome == "sent"
 
-    # 5. No trustworthy pre-action title (target.title is None, e.g. macOS without Screen Recording):
+    # 7. No trustworthy pre-action title (target.title is None, e.g. macOS without Screen Recording):
     # warm cached tab switch must report 'sent' only and skip post-action list_windows.
     before_lists = desktop.list_calls
     current_target[0] = Target("Google Chrome", window=101, title=None, visible_count=1)

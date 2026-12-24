@@ -508,13 +508,13 @@ def _build_every_app_code(
     ]
     if verify_tab_change:
         lines.extend([
-            "        before = row.title",
+            "        before = (row.title or '').strip()",
             "        if before:",
             "            t2 = time.perf_counter()",
             f"            after = computer.list_windows(app_name={app_lit})",
             "            verify_ms = (time.perf_counter() - t2) * 1000.0",
             "            same = [r for r in after.windows if r.window_ref == row.window_ref]",
-            "            now = same[0].title if (not after.stop_reasons and len(same) == 1) else None",
+            "            now = (same[0].title or '').strip() if (not after.stop_reasons and len(same) == 1) else None",
             f"            print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)) + ' input=' + str(round(input_ms, 1)) + ' verify=' + str(round(verify_ms, 1)))",
             "            if now and now != before:",
             f"                print({json.dumps(MARKER_VERIFIED)})",
@@ -574,7 +574,7 @@ def _build_cached_every_app_code(
         f"after = computer.list_windows(app_name={app_lit})",
         "verify_ms = (time.perf_counter() - t2) * 1000.0",
         f"same = [r for r in after.windows if r.window_ref == {wref}]",
-        "now = same[0].title if (not after.stop_reasons and len(same) == 1) else None",
+        "now = (same[0].title or '').strip() if (not after.stop_reasons and len(same) == 1) else None",
         "unchanged = bool(now and (now == before or ('…' in now and before.startswith(now.split('…', 1)[0]) and before.endswith(now.split('…', 1)[1]))))",
         f"print({json.dumps(BINDING_PREFIX)} + 'app_id={aid} window_ref={wref}')",
         f"print({json.dumps(TIMING_PREFIX)} + 'input=' + str(round(input_ms, 1)) + ' verify=' + str(round(verify_ms, 1)))",
