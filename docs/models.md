@@ -55,7 +55,7 @@ where the provider is the same. For Gemini Live, `OPENSKYDIVE_GEMINI_URL` names 
 | --- | --- | --- |
 | OpenRouter (default) | `qwen/qwen4-35b-a3b` | `OPENROUTER_API_KEY` |
 | Anthropic | `claude-haiku-5-5` | `ANTHROPIC_API_KEY` |
-| OpenAI | `gpt-4.1-mini` | `OPENAI_API_KEY` |
+| OpenAI | `gpt-6.1-terra` | `OPENAI_API_KEY` |
 | Google | `gemini-4-hydrogen` | `GEMINI_API_KEY` |
 | DeepSeek | `deepseek-flash` | `DEEPSEEK_API_KEY` |
 | Ollama, on this computer | `qwen3.5:9b` | none |

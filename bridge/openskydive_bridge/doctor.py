@@ -16,7 +16,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 from openskydive_bridge import driver_patches
 from openskydive_bridge.failure import reason_for
-from openskydive_bridge.model_config import ANTHROPIC_CLIENT, CUSTOM_BASE_VARIABLE, PROVIDER_VARIABLE, ConfigError, MissingKey, ModelSettings, from_env, on_this_computer
+from openskydive_bridge.model_config import ANTHROPIC_CLIENT, CUSTOM_BASE_VARIABLE, PROVIDER_VARIABLE, ConfigError, MissingKey, ModelSettings, from_env, on_this_computer, output_request
 from openskydive_bridge.openjiuwen_shapes import AgentFailed
 from openskydive_bridge.real_agent import OPENJIUWEN_LOGS
 from openskydive_bridge.redact import Redactor, scrub_tree
@@ -184,7 +184,7 @@ def _request(settings: ModelSettings, env: Mapping[str, str]) -> Request:
     headers = {"Content-Type": "application/json"}
     key = env[settings.api_key_env].strip() if settings.api_key_env is not None else None
     body = {"model": settings.model, "messages": [{"role": "user", "content": "Reply with OK."}],
-            "max_tokens": PING_MAX_TOKENS}
+            **output_request(settings, PING_MAX_TOKENS)}
     base = settings.api_base.rstrip("/")
     if settings.client_provider == ANTHROPIC_CLIENT:
         base = base.removesuffix("/v1/messages" if base.endswith("/v1/messages") else "/v1")

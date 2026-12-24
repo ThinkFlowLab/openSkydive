@@ -126,12 +126,12 @@ Setup skips steps you've already completed. Reopen it from **Permissions and key
    | Provider | Model ID | Key |
    | --- | --- | --- |
    | OpenRouter (default) | `qwen/qwen4-35b-a3b` | [OpenRouter API key](https://openrouter.ai/keys) |
-   | OpenAI | A model your API account can use, e.g. `gpt-4.1-mini` | [OpenAI API key](https://platform.openai.com/api-keys) |
+   | OpenAI | `gpt-6.1-terra`, or another model your API account can use | [OpenAI API key](https://platform.openai.com/api-keys) |
    | Ollama or LM Studio | Start the local server and enter the exact ID of a loaded model that accepts images and calls tools. | None |
 
    For example, open [Ollama](https://ollama.com/download) and run `ollama pull qwen3.5:9b` (about 7 GB).
-   Set Ollama’s context length to 64k if memory allows. In openSkydive, choose **Ollama** and enter
-   `qwen3.5:9b`. [Local model requirements](docs/models.md#run-the-agent-on-a-local-model)
+   Set Ollama’s context length to 64k if memory allows. In openSkydive, choose **Ollama**;
+   `qwen3.5:9b` is filled in. [Local model requirements](docs/models.md#run-the-agent-on-a-local-model)
 
 3. **Save the model.** For a cloud provider, enter its key in **API key**. Leave it blank if already set.
    Choose **Save and continue** or **Save**. If asked how you talk, choose **Dictation** or **Typing**

@@ -109,7 +109,7 @@ describe("model picker", () => {
   it.each([
     ["openrouter", "qwen/qwen4-35b-a3b"],
     ["anthropic", "claude-haiku-5-5"],
-    ["openai", "gpt-4.1-mini"],
+    ["openai", "gpt-6.1-terra"],
     ["google", "gemini-4-hydrogen"],
     ["deepseek", "deepseek-flash"],
     ["ollama", "qwen3.5:9b"],
@@ -117,6 +117,7 @@ describe("model picker", () => {
     await open({ provider: "demo", model: "scripted" });
     await pick(provider);
     expect(control("Model").value).toBe(suggested);
+    expect(control("Model").placeholder).toBe(suggested);
   });
 
   it.each(["lmstudio", "custom"])("leaves the model empty for %s, whose server names its models", async (provider) => {

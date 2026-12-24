@@ -28,8 +28,8 @@
     "keyVariable": "OPENAI_API_KEY",
     "keyPage": "platform.openai.com/api-keys",
     "keyOptional": false,
-    "suggestedModel": "gpt-4.1-mini",
-    "exampleModel": "gpt-4.1-mini",
+    "suggestedModel": "gpt-6.1-terra",
+    "exampleModel": "gpt-6.1-terra",
     "about": ""
   },
   {

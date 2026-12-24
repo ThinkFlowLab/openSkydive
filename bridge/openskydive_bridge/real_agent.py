@@ -26,6 +26,7 @@ from .model_config import (
     THINKING_BINDING_BETA,
     ModelSettings,
     checks_thinking_history,
+    output_request,
     reasoning_request,
     routing_request,
     from_env,
@@ -622,7 +623,7 @@ class RealAgent:
                 client_provider=settings.client_provider, api_base=settings.api_base, api_key=key,
                 custom_headers=headers, **profile,
             ),
-            model_config=ModelRequestConfig(model=settings.model, max_tokens=settings.max_tokens, **thinking,
+            model_config=ModelRequestConfig(model=settings.model, **output_request(settings, settings.max_tokens), **thinking,
                                             **reasoning_request(settings, self._env),
                                             **routing_request(settings, self._env)),
         )
