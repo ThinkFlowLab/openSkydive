@@ -55,7 +55,7 @@ where the provider is the same. For Gemini Live, `OPENSKYDIVE_GEMINI_URL` names 
 | --- | --- | --- |
 | OpenRouter (default) | `qwen/qwen4-35b-a3b` | `OPENROUTER_API_KEY` |
 | Anthropic | `claude-haiku-5-5` | `ANTHROPIC_API_KEY` |
-| OpenAI | `gpt-4.1-mini` | `OPENAI_API_KEY` |
+| OpenAI | `gpt-6.1-terra` | `OPENAI_API_KEY` |
 | Google | `gemini-4-hydrogen` | `GEMINI_API_KEY` |
 | DeepSeek | `deepseek-flash` | `DEEPSEEK_API_KEY` |
 | Ollama, on this computer | `qwen3.5:9b` | none |
@@ -68,6 +68,16 @@ replaces the value of each variable above (8 characters or longer), and anything
 or more characters, with a digit, after `Bearer`, after `sk-`, or after a name such as `key`, `apikey`, `api_key`,
 `x-api-key` or `access_token` followed by `=` or `:`. It also replaces the password in a
 `user:password@` URL. openJiuwen writes no log files of its own; its log lines go to the bridge's log.
+
+## OpenAI models
+
+openSkydive uses OpenAI's Chat Completions API. From GPT-5.4 on, that API calls tools only with reasoning off, so
+openSkydive turns reasoning off for these models. On 2026-12-24, `gpt-6.1-terra` and `gpt-6-luna` read pictures and
+called tools this way, and so did the older `gpt-4.1-mini`, which has no reasoning. A model that cannot turn reasoning
+off, such as GPT-6.1 Sol or GPT-6 Astra, does not work here yet.
+
+A gateway in front of OpenAI must accept `max_completion_tokens`. A **Custom server** is sent `max_tokens`: for OpenAI's
+own API, choose **OpenAI**.
 
 ## Run the agent on a local model
 
