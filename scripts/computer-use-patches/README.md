@@ -66,6 +66,9 @@ Each patch's note says what it does in full. In short:
   Explorer opens one folder window at This PC when only the desktop and the taskbar are there, and the lists say so.
 - `0026-handle-repeated-records-once-on-windows.patch`: on Windows a read handles the records that almost every element
   repeats (absent fields, empty relations) once, not at every element. The reply is the same.
+- `0032-type-text-through-the-queue-of-a-window-without-a-text-field-on-windows.patch`: on Windows text typed into a
+  window without a text field, such as a calculator, goes through the window's message queue, where the window looks
+  for it, and the receipt says when no text of the window changed.
 
 ## Adding a patch
 

@@ -1,0 +1,443 @@
+What: on Windows app.type_text(...) reaches a window that has no text field, and says so when it may not have. A
+  calculator turns characters into commands in its own message loop, through its accelerator table or its dialog keys.
+  The driver sent each WM_CHAR with SendMessage, which goes past that loop: the call returned, the receipt said
+  "Dispatched", and nothing was entered. Now, when the control with the keyboard focus is not an editor and does not ask
+  for characters itself (WM_GETDLGCODE), the characters are posted to the queue of its thread, in order, as the keys of
+  a keyboard arrive. This is decided by what the control answers, never by an application's name.
+  After the last character the driver looks for at most 300 ms whether a text of the window changed. It reads the texts
+  the system keeps for the window's visible controls, with no message to the application, and never the content of an
+  edit field. When none changed the receipt says "Dispatched the characters, but the window may not have taken them. No
+  text in the window changed. Read the window before typing them again." The driver never types them again itself.
+  Measured with Calculator (win32calc) on a Windows test machine: "123+456+789=" showed 0 in
+  70 of 70 tries without this patch.
+What stays: which window and control get the keys, every check before and between the characters, and the refusal of an
+  application without a delivered input context. Text goes as before to editors, password fields, documents, menus,
+  shared hosts and any control that asks for characters, and so does all text for a window whose controls have no
+  text the system keeps (many WPF, Qt and self-drawn windows): there a receipt cannot tell either.
+  A dialog presses the button whose label underlines a character ("&Yes") when that character comes through its queue.
+  So text that has the letter of any label in the window, and text with Enter, Tab or another control character, is
+  sent as before and never through the queue: typing must not answer a question.
+Not covered: app.press_key("+") and other keys that need Shift; they are sent, not posted, and a calculator can miss
+  them. A window that shows its text only in a picture of its own can get the "may not have taken them" receipt although
+  it took the text; a label that changes by itself, such as a clock, can hide that it did not.
+Default behaviour changed: yes, on Windows, in the case above.
+Systems: Windows (native C#). macOS and Linux run the code they ran before.
+Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (the Linux driver commit; it does not have these files).
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0026)
+Upstream: TODO
+Remove when: the pinned commit types into a window without a text field upstream.
+Test: tests/native/windows/WindowKeyboardTests.cs (QueuedCharacters)
+
+diff --git a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
+index 37b0895..fa7c599 100644
+--- a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
++++ b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
+@@ -475,6 +475,8 @@ namespace ComputerUse.Windows
+             int completed = 0, planned = 0;
+             string unitName = "command";
+             bool unicodeEntered = false;
++            TextRoute route = null;
++            bool queuedText = false;
+             Exception stopped = null;
+             NativeWindowKey key = null;
+             string cleanup = null;
+@@ -493,7 +495,7 @@ namespace ComputerUse.Windows
+                     if (paste != null && !release) paste.Check();
+                     if (!release && !continuingElement) op.CheckOwnership();
+                     return (int)Math.Max(1, Math.Min(MessageBudgetMs, r.Deadline - Wire.Now));
+-                }, key != null && key.Queued, () => {
++                }, queuedText || key != null && key.Queued, () => {
+                     r.Effect = r.Dispatched = op.Dispatched = true;
+                     attempted = pending = true;
+                     if (message == 0x0109) unicodeEntered = true;
+@@ -596,6 +598,12 @@ namespace ComputerUse.Windows
+                         try { unicodeBreaks = unicodeText.AcceptsUnicodeText(r); }
+                         catch (InputProbeUnavailable) { r.Check(); }
+                     }
++                    var router = receiver as INativeWindowQueuedText;
++                    if (router != null && !contract.Replacement && text.Length != 0)
++                    {
++                        route = router.RouteText(text, r);
++                        queuedText = route != null && route.Queued;
++                    }
+                     var starts = op.VirtualKeyboard ? TextBoundary.Starts(text) : null;
+                     // A voluntary stop after the first UTF-16 unit should
+                     // yield at the next text element. Keep identity checks
+@@ -717,8 +725,9 @@ namespace ComputerUse.Windows
+                     }
+                 }
+                 finished = true;
++                bool nothingShown = route != null && attempted && QueuedText.NothingShown(route, r);
+                 if (!focusOnly)
+-                    result["detail"] = paste != null ? paste.Observe() : !attempted ? "Empty text required no input." :
++                    result["detail"] = nothingShown ? QueuedText.NotShown : queuedText ? QueuedText.Accepted : paste != null ? paste.Observe() : !attempted ? "Empty text required no input." :
+                         key != null && key.Queued ? "The original window's input queue accepted the key messages." :
+                         "Dispatched the addressed keyboard messages. Read the window to verify their effect.";
+                 r.Check();
+@@ -779,7 +788,7 @@ namespace ComputerUse.Windows
+                 if (selectionKey) effects.Add(Effect("preparation", "keyboard", "Ctrl+A", selectionKeyDone ? "invoked" : "possible"));
+                 if (key != null && key.ModifierDelivery != null)
+                     effects.Add(Effect("preparation", "keyboard", key.ModifierDelivery, "invoked"));
+-                if (attempted) effects.Add(Effect("input", "keyboard", key != null && key.Queued ? "PostMessageW" :
++                if (attempted) effects.Add(Effect("input", "keyboard", queuedText || key != null && key.Queued ? "PostMessageW" :
+                                                   key != null && key.Mechanism != null ? key.Mechanism :
+                                                   key != null && key.EditCommand == 0x304 ? "WM_UNDO" :
+                                                   key != null && key.EditCommand == 0x454 ? "EM_REDO" :
+diff --git a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowQueuedText.cs b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowQueuedText.cs
+new file mode 100644
+index 0000000..553eacb
+--- /dev/null
++++ b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowQueuedText.cs
+@@ -0,0 +1,76 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.Collections.Generic;
++
++namespace ComputerUse.Windows
++{
++    // A window with no text field can still take characters: a calculator
++    // turns them into commands. It does so in its own message loop, through
++    // its accelerator table or its dialog keys, before any window procedure
++    // is called. A sent WM_CHAR goes past that loop and is lost there.
++    internal interface INativeWindowQueuedText
++    {
++        // null: an editor, or a window whose controls cannot be read. The
++        // characters are sent to it as before.
++        TextRoute RouteText(string text, Request request);
++    }
++
++    internal sealed class TextRoute
++    {
++        // The characters go through the window's own queue.
++        internal bool Queued;
++        // Whether a text of the window differs from the one it had before the
++        // first character. null: the window has a text that cannot be read.
++        internal Func<bool?> Changed;
++    }
++
++    internal static class QueuedText
++    {
++        internal const int ShownWithinMs = 300;
++        internal const string Accepted =
++            "The original window's input queue accepted the characters. Read the window to verify their effect.";
++        // The caller looks for "No text in the window changed".
++        internal const string NotShown =
++            "Dispatched the characters, but the window may not have taken them. " +
++            "No text in the window changed. Read the window before typing them again.";
++
++        // One look when the change is already there, which is the usual case.
++        internal static bool NothingShown(TextRoute route, Request request)
++        {
++            double until = Math.Min(Wire.Now + ShownWithinMs, request.Deadline - 200);
++            while (true)
++            {
++                bool? changed = route.Changed();
++                if (changed != false) return false;
++                if (Wire.Now >= until) return true;
++                request.Wait(10);
++            }
++        }
++
++        // Enter, Tab and Escape act on a dialog instead of writing.
++        internal static bool Plain(string text)
++        {
++            foreach (char unit in text)
++                if (Char.IsControl(unit)) return false;
++            return text.Length != 0;
++        }
++
++        // A dialog presses the button whose label underlines the character,
++        // with no Alt key, when the focused control takes no characters.
++        // Typing a text must never answer a question.
++        internal static bool PressesLabel(string text, IEnumerable<string> labels)
++        {
++            foreach (var label in labels)
++                for (int i = 0; label != null && i + 1 < label.Length; i++)
++                {
++                    if (label[i] != '&') continue;
++                    char key = Char.ToUpperInvariant(label[++i]);
++                    if (key == '&') continue;
++                    foreach (char unit in text)
++                        if (Char.ToUpperInvariant(unit) == key) return true;
++                }
++            return false;
++        }
++    }
++}
+diff --git a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
+index 78fbf87..55b7c67 100644
+--- a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
++++ b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
+@@ -288,7 +288,8 @@ namespace ComputerUse.Windows
+         sealed class DirectedReceiver : INativeWindowKeyboardReceiver, INativeWindowKeyboardPair, INativeWindowSelectionInsert,
+                                         INativeWindowPasteReceiver, INativeWindowShortcut, INativeWindowTextContinuation,
+                                         INativeClipboardWindow, INativeWindowActivation, INativeWindowRangeReplacement,
+-                                        INativeWindowKeyboardPreparation, INativeWindowUnicodeText, INativeWindowPasteMenu
++                                        INativeWindowKeyboardPreparation, INativeWindowUnicodeText, INativeWindowPasteMenu,
++                                        INativeWindowQueuedText
+         {
+             readonly NativeUiaKeyboard owner;
+             DirectedInputClient pair;
+@@ -303,7 +304,7 @@ namespace ComputerUse.Windows
+             readonly NativeCharacterClassEvidence classes;
+             readonly bool writing, shared, directEditor, addressed, pasteChord, menuQueue, selectionItem;
+             readonly KeyboardSession session;
+-            bool restoredView;
++            bool restoredView, queuedText;
+             UiaElement pinnedEditor;
+             internal UiaElement PinnedEditor { get { return pinnedEditor; } }
+             string pinnedRuntime;
+@@ -861,6 +862,34 @@ namespace ComputerUse.Windows
+                 return replied && supported.ToUInt64() == 1;
+             }
+ 
++            public TextRoute RouteText(string text, Request request)
++            {
++                // Editors, documents, shared hosts and open menus have their
++                // own way in. This is for a window that has none of them.
++                if (Edit || shared || directEditor || document != null || local != null ||
++                    pinnedEditor != null || combo != IntPtr.Zero || menuQueue || pasteChord || selectionItem || Cell ||
++                    classes.DocumentCommands || restoredView || request.Deadline - Wire.Now < 1000)
++                    return null;
++                request.Check();
++                recipient.Validate();
++                // WM_GETDLGCODE: the control says whether it takes characters.
++                // DLGC_WANTALLKEYS, DLGC_HASSETSEL and DLGC_WANTCHARS.
++                UIntPtr wants;
++                bool replied = Native.SendMessageTimeoutRaw(recipient.Handle, 0x0087, IntPtr.Zero, IntPtr.Zero,
++                                                            1 | 2 | 32, 30, out wants) != IntPtr.Zero;
++                request.Check();
++                if (!replied || (wants.ToUInt64() & (4 | 8 | 0x80)) != 0) return null;
++                var before = NativeWindowTexts.Read(root.Handle, request);
++                if (before == null) return null;
++                queuedText = QueuedText.Plain(text) && !QueuedText.PressesLabel(text, before.Labels) && TextQueueReady();
++                return new TextRoute { Queued = queuedText, Changed = () => before.Differs(request) };
++            }
++
++            bool TextQueueReady()
++            {
++                return QueueMatches() && OwnsMenu(root.Handle) == false;
++            }
++
+             public void Send(uint message, int value, int data, Action validate, Func<int> ready,
+                              bool queued, Action entering)
+             {
+@@ -876,6 +905,8 @@ namespace ComputerUse.Windows
+                 if (directEditor) validate();
+                 if (queued && message == 0x100 && !PlainKeyQueueReady())
+                     throw new DirectedNotSent("input_unavailable", "the original queue cannot deliver the plain key");
++                if (queuedText && queued && !TextQueueReady())
++                    throw new DirectedNotSent("input_unavailable", "the original queue no longer receives the text");
+                 // Process and queue lookups can outlive the foreground that
+                 // authorized this unit. Sample ownership after those waits.
+                 bool down = message == 0x100 || message == 0x104;
+@@ -903,6 +934,13 @@ namespace ComputerUse.Windows
+                     if (!PostMessage(recipient.Handle, message, new IntPtr(value), new IntPtr(data)))
+                         throw new Failure("input_unavailable", "the original key queue rejected the message");
+                     entering();
++                    // A stopped window would keep a whole text for later. WM_NULL
++                    // only shows that its thread still reads messages.
++                    UIntPtr alive;
++                    if (queuedText && Native.SendMessageTimeoutRaw(recipient.Handle, 0, IntPtr.Zero, IntPtr.Zero,
++                                                                   1 | 2 | 32, (uint)timeout, out alive) == IntPtr.Zero)
++                        throw new Failure("execution_unknown", "the original window stopped reading its input queue");
++                    if (queuedText) Native.NoteVisualInput();
+                     return;
+                 }
+                 UIntPtr reply;
+diff --git a/os_adapter/windows/Sources/Control/NativeWindowTexts.cs b/os_adapter/windows/Sources/Control/NativeWindowTexts.cs
+new file mode 100644
+index 0000000..eba4351
+--- /dev/null
++++ b/os_adapter/windows/Sources/Control/NativeWindowTexts.cs
+@@ -0,0 +1,66 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.Collections.Generic;
++using System.Runtime.InteropServices;
++using System.Text;
++
++namespace ComputerUse.Windows
++{
++    // The texts the visible controls of one window show. The system keeps
++    // them, so no message is sent to the application. The content of an edit
++    // field, a password among them, is not kept there and is never read here.
++    internal sealed class NativeWindowTexts
++    {
++        const int MostControls = 1024;
++        [DllImport("user32.dll")]
++        static extern bool EnumChildWindows(IntPtr parent, Native.EnumProc visit, IntPtr arg);
++        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
++        static extern int InternalGetWindowText(IntPtr window, StringBuilder text, int length);
++
++        readonly IntPtr root;
++        readonly List<IntPtr> handles = new List<IntPtr>();
++        readonly List<string> texts = new List<string>();
++        bool editor;
++
++        NativeWindowTexts(IntPtr root) { this.root = root; }
++        internal IEnumerable<string> Labels { get { return texts; } }
++
++        // null: no control says anything, so neither its shortcuts nor a
++        // change can be known.
++        internal static NativeWindowTexts Read(IntPtr root, Request request)
++        {
++            request.Check();
++            var read = new NativeWindowTexts(root);
++            bool many = false, said = false;
++            EnumChildWindows(root, (h, _) => {
++                if (!Native.IsWindowVisible(h)) return true;
++                if (read.handles.Count == MostControls) { many = true; return false; }
++                var kind = NativeCharacterWin32.ClassIdentity(h);
++                string text = null;
++                if (kind.SystemEdit || kind.RichEdit20) read.editor = true;
++                else
++                {
++                    var buffer = new StringBuilder(512);
++                    text = InternalGetWindowText(h, buffer, buffer.Capacity) > 0 ? buffer.ToString() : "";
++                    said |= text.Length != 0;
++                }
++                read.handles.Add(h);
++                read.texts.Add(text);
++                return true;
++            }, IntPtr.Zero);
++            request.Check();
++            return many || !said ? null : read;
++        }
++
++        internal bool? Differs(Request request)
++        {
++            var now = Read(root, request);
++            if (now == null || now.handles.Count != handles.Count) return true;
++            for (int i = 0; i < handles.Count; i++)
++                if (now.handles[i] != handles[i] || now.texts[i] != texts[i]) return true;
++            // The change may be in a field this does not read.
++            return editor ? (bool?)null : false;
++        }
++    }
++}
+diff --git a/tests/native/windows/IntentTests.csproj b/tests/native/windows/IntentTests.csproj
+index 133fe81..42673aa 100644
+--- a/tests/native/windows/IntentTests.csproj
++++ b/tests/native/windows/IntentTests.csproj
+@@ -14,6 +14,7 @@
+     <Compile Include="$(NativeSources)/Control/NativeGlobalPointer.cs" />
+     <Compile Include="$(NativeSources)/Control/NativeWindowPoint.cs;$(NativeSources)/Control/NativeWindowWheel.cs;$(NativeSources)/Control/NativeWindowDrag.cs" />
+     <Compile Include="$(NativeSources)/Control/Keyboard/NativeWindowKeyboard.cs" />
++    <Compile Include="$(NativeSources)/Control/Keyboard/NativeWindowQueuedText.cs" />
+     <Compile Include="$(NativeSources)/Control/VirtualInput/**/*.cs" />
+     <Compile Include="$(NativeSources)/Runtime/NativeTargetLayer.cs" />
+     <Compile Include="$(NativeSources)/Control/NativeDragSession.cs" />
+diff --git a/tests/native/windows/WindowKeyboardTests.cs b/tests/native/windows/WindowKeyboardTests.cs
+index 868297b..9e25053 100644
+--- a/tests/native/windows/WindowKeyboardTests.cs
++++ b/tests/native/windows/WindowKeyboardTests.cs
+@@ -10,8 +10,65 @@ namespace ComputerUse.Windows
+     internal sealed class WindowKeyboardTests : INativeWindowKeyboardReceiver, INativeWindowKeyboardProvider,
+         INativeWindowShortcut, INativeWindowTextContinuation, INativeWindowActivation, INativeWindowRangeReplacement,
+         INativeWindowKeyboardPair, INativeWindowCommands, INativeAddressedKeyboardProvider, INativeWindowPasteReceiver,
+-        INativeWindowUnicodeText
++        INativeWindowUnicodeText, INativeWindowQueuedText
+     {
++        // shownAfter: the window shows a change once it has this many characters. -1: it has no text to compare.
++        bool queuesText;
++        int shownAfter, textQueries;
++        readonly List<bool> queued = new List<bool>();
++        bool observedOnly;
++        public TextRoute RouteText(string text, Request request)
++        {
++            textQueries++;
++            if (!queuesText && !observedOnly) return null;
++            return new TextRoute { Queued = queuesText,
++                                   Changed = () => shownAfter < 0 ? (bool?)null : messages.Count >= shownAfter };
++        }
++        // A window without a text field takes characters in its own message loop.
++        static void QueuedCharacters()
++        {
++            Func<Dictionary<string, object>, string> mechanism = result => (string)Wire.Object(
++                Wire.Array(Wire.Object(result["impact"])["effects"]).Select(Wire.Object).Single(e => Equals(e["stage"], "input")))["mechanism"];
++            var calculator = new WindowKeyboardTests { WindowOnly = true, queuesText = true, shownAfter = 1 };
++            var taken = calculator.Dispatch("insert", "5+6=", true);
++            calculator.Expect(0x102, 0x102, 0x102, 0x102);
++            Check(calculator.queued.Count == 4 && calculator.queued.All(q => q) && calculator.textQueries == 1);
++            Check(mechanism(taken) == "PostMessageW" && Equals(taken["dispatch"], "dispatched") &&
++                  Equals(taken["detail"], QueuedText.Accepted));
++            AssertProgress(taken, "utf16", 4, 4, false, null);
++            // Accepted by the queue and shown nowhere: said so, and never sent again.
++            calculator.shownAfter = 99;
++            var lost = calculator.Dispatch("insert", "5+6=", true);
++            calculator.Expect(0x102, 0x102, 0x102, 0x102);
++            Check(Equals(lost["detail"], QueuedText.NotShown) && Equals(lost["dispatch"], "dispatched"));
++            calculator.shownAfter = -1;
++            Check(Equals(calculator.Dispatch("insert", "5", true)["detail"], QueuedText.Accepted));
++            // A character that would press a button is not queued, and its loss is still said.
++            var label = new WindowKeyboardTests { observedOnly = true, shownAfter = 99 };
++            var unheard = label.Dispatch("insert", "yes");
++            Check(label.queued.All(q => !q) && mechanism(unheard) == "SendMessageTimeoutW" &&
++                  Equals(unheard["detail"], QueuedText.NotShown));
++            // The person's input, or a stop, ends it between two characters.
++            var takenOver = new WindowKeyboardTests { queuesText = true, shownAfter = 1, revokeAfter = 2 };
++            takenOver.Dispatch("insert", "5+6=", true);
++            takenOver.Expect(0x102, 0x102);
++            using (var stop = new CancellationTokenSource())
++            {
++                var cancelled = new WindowKeyboardTests { queuesText = true, shownAfter = 99, cancel = stop };
++                AssertProgress(cancelled.Dispatch("insert", "5+6=", true), "utf16", 4, 1, false, "cancelled");
++                cancelled.Expect(0x102);
++            }
++            // A receiver that takes characters itself, and a replacement, go the way they went.
++            var editor = new WindowKeyboardTests();
++            var direct = editor.Dispatch("insert", "5+6=");
++            Check(editor.queued.All(q => !q) && mechanism(direct) == "SendMessageTimeoutW");
++            var replaced = new WindowKeyboardTests { queuesText = true };
++            replaced.Dispatch("replace", "5+6=");
++            Check(replaced.queued.All(q => !q) && replaced.textQueries == 0);
++            Check(QueuedText.Plain("5+6= é中\U0001F600") && !QueuedText.Plain("5\r") && !QueuedText.Plain("a\tb") && !QueuedText.Plain(""));
++            Check(QueuedText.PressesLabel("why", new[] { "OK", "&Yes", null }) && QueuedText.PressesLabel("N", new[] { "No(&n)" }));
++            Check(!QueuedText.PressesLabel("5+6=", new[] { "&Yes", "Salt && 5", "5", "&" }));
++        }
+         readonly List<uint> messages = new List<uint>();
+         readonly List<int> values = new List<int>();
+         NativeWindowKey reserved;
+@@ -151,6 +208,7 @@ namespace ComputerUse.Windows
+             probe.Dispatch("insert", "甲\r乙\U0001F600");
+             probe.Expect(0x102, 0x102, 0x102, 0x102, 0x102);
+             Check(probe.values.SequenceEqual(new[] { 0x7532, 13, 0x4e59, 0xd83d, 0xde00 }));
++            QueuedCharacters();
+             var lineProbe = new WindowKeyboardTests { acceptsUnicode = true };
+             lineProbe.Dispatch("insert", "sentence");
+             Check(lineProbe.unicodeQueries == 0);
+@@ -887,6 +945,7 @@ namespace ComputerUse.Windows
+         {
+             messages.Clear();
+             values.Clear();
++            queued.Clear();
+             inspected = false;
+             switched = changedOwner = false;
+             reserved = null;
+@@ -987,19 +1046,20 @@ namespace ComputerUse.Windows
+         public NativeWindowKey ResolveKey(ushort key, Request r)
+         { return new NativeWindowKey { Code = key, Data = 1, Queued = key == 13, Characters = key == 8 ? "\b" : "" }; }
+         public void Send(uint message, int value, int data, Action validate, Func<int> ready,
+-                         bool queued, Action entering)
++                         bool queuedMessage, Action entering)
+         {
+             if (values.Count == switchDuringValidation) switched = true;
+             validate();
+             if (values.Count == handoffDuringChecks) changedOwner = true;
+             Check(ready() > 0);
+-            if (rejectQueue && queued) throw new DirectedNotSent("input_unavailable", "queue rejected DOWN");
++            if (rejectQueue && queuedMessage) throw new DirectedNotSent("input_unavailable", "queue rejected DOWN");
+             entering();
+             messages.Add(message);
++            queued.Add(queuedMessage);
+             values.Add(value);
+             if (slowFirstUnit && values.Count == 1) Thread.Sleep(270);
+             if (cancel != null && values.Count == 1) cancel.Cancel();
+-            if (message == 0x100 && queued && value == 13) available = false;
++            if (message == 0x100 && queuedMessage && value == 13) available = false;
+             if (message == failOn) throw new Failure("execution_unknown", "timed out after entering the window procedure");
+         }
+     }

@@ -63,7 +63,7 @@ from .id_ledger import UNREAD, WINDOW_FOR_STEP
 from .pixel_check import KIND as REGION_CHANGE
 from .pixel_check import READ_TIMEOUT as REGION_READ_TIMEOUT
 from .pixel_check import TIMEOUT as REGION_TIMEOUT
-from .pixel_check import CHANGED, UNKNOWN, NoPicture, Verdict, logged, picture, region_verdict, told
+from .pixel_check import CHANGED, UNCHANGED, UNKNOWN, NoPicture, Verdict, logged, picture, region_verdict, told
 from .restart import LIST_APPS, restarted
 from .plan_steps import (
     check_is_input,
@@ -216,6 +216,12 @@ class Outcome:
     # What an element a step pressed shows now, when it is no longer the one checked before the press and its words
     # name something hard to take back: the user was not asked about that press, so the agent pauses the task.
     pressed_risky: str = ""
+
+
+# The driver's receipt for text it sent to a window without a text field, when none of the window's texts changed
+# (scripts/computer-use-patches/0032).
+TEXT_NOT_SHOWN = re.compile(r"^Action \[dispatched\]: [^\n]*?/ insert\. Dispatched the characters, but the window "
+                            r"may not have taken them\. No text in the window changed\.", re.M)
 
 
 class _Stop(Exception):
@@ -531,6 +537,11 @@ class PlanRun:
             # The press may land after the confirmation, on the element changed meanwhile (Windows, 12-23): it is
             # looked at again before the next step and at the plan's end.
             self._pressed.append((number, step.element, seen, step, record))
+        if step.kind == "type" and step.expect.kind == "none" and TEXT_NOT_SHOWN.search(reply.text):
+            # No check of its own would notice, and the steps after it count on the text.
+            verdict = Verdict(UNCHANGED, "no text in the window changed")
+            record["result"] = logged(verdict)
+            raise _Told(told(verdict))
         started = self._clock()
         if step.expect.kind == REGION_CHANGE and picture_before is None:
             # The desktop ran the step without taking the picture first.
