@@ -723,3 +723,18 @@ it("offers an unapplied spoken edit for review without resuming or replacing typ
   expect(reduce({ ...notified, steering: { text: "pending", state: "sending", after: null } }, lost).draft).toBe("");
   expect(reduce(notified, { ...lost, heard: "别的指令" }).draft).toBe("");
 });
+
+it("keeps a Qwen timeout as an editable draft only for the matching alert and task phase", () => {
+  const idle = state([
+    { type: "ui/open" },
+    { type: "live_voice", voice_provider: "qwen", on: true, connected: false, spent_usd: 0, reason: "" },
+  ]);
+  const missed = { type: "voice_intent", intent: "start_task", done: false, heard: "打开计算器", text: "", note: "已识别，但指令解析超时，未执行。请核对或重说。" } as const;
+  const notified = reduce(idle, { type: "voice_alert", text: missed.note + ': “' + missed.heard + '”' });
+  expect(reduce(notified, missed)).toMatchObject({ phase: "prompt", draft: missed.heard, typed: true });
+  expect(reduce(idle, missed).draft).toBe("");
+  expect(reduce({ ...notified, draft: "已有文字", typed: true }, missed).draft).toBe("已有文字");
+  expect(reduce({ ...notified, phase: "paused" }, missed).draft).toBe("");
+  expect(reduce({ ...notified, phase: "paused" }, { ...missed, intent: "steer" }).draft).toBe(missed.heard);
+  expect(reduce(notified, { ...missed, done: true }).draft).toBe("");
+});

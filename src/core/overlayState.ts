@@ -1230,12 +1230,14 @@ export function reduce(state: OverlayState, input: OverlayInput): OverlayState {
   if (input.type === "voice_intent") {
     const liveVoice = { ...state.liveVoice, note: intentNote(input) };
     // A lost instruction can be reviewed and sent manually. Never turn a transcript into a command.
-    if (input.intent === "pause" && input.done && input.heard.trim() && state.phase === "paused" &&
-        liveVoice.on && state.sharing.kind === "all" && !state.confirm && !state.draft && !state.fromAgent &&
-        !state.hands && state.steering?.state !== "sending" &&
-        (input.note === "没听清，任务已暂停，请再说一遍" || input.note === "Didn't catch that: paused. Repeat the instruction or press Resume.") &&
+    const pausedEdit = input.intent === "pause" && input.done && state.phase === "paused" &&
+      (input.note === "没听清，任务已暂停，请再说一遍" || input.note === "Didn't catch that: paused. Repeat the instruction or press Resume.");
+    const missed = liveVoice.provider === "qwen" && !input.done && input.text === "" && input.note !== "" &&
+      ((input.intent === "steer" && state.phase === "paused") || (input.intent === "start_task" && state.phase === "prompt"));
+    if ((pausedEdit || missed) && input.heard.trim() && liveVoice.on && state.sharing.kind === "all" &&
+        !state.confirm && !state.draft && !state.fromAgent && !state.hands && state.steering?.state !== "sending" &&
         state.voiceAlert === `${input.note}: “${input.heard}”`) {
-      const note = state.uiLocale === "zh-CN" ? "改令未送达，请核对输入框中的内容后再提交。" : "Change not delivered. Review the draft before sending.";
+      const note = missed ? input.note : state.uiLocale === "zh-CN" ? "改令未送达，请核对输入框中的内容后再提交。" : "Change not delivered. Review the draft before sending.";
       return { ...state, liveVoice: { ...liveVoice, note }, ...giveBack(state, input.heard) };
     }
     return { ...state, liveVoice };
