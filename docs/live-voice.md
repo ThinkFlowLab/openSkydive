@@ -554,7 +554,9 @@ desktop agent still uses its own model and sharing settings.
   overlay is closed there is no microphone and no cloud connection to see or forget about, and nothing is billed.
   To speak again, open the panel: a voice you left on starts by itself unless a task runs.
 - **Cost.** The cap is checked before each sentence and each second of it, against this hour's spend and twice the
-  cost of its dearest reply; a sentence ends after 30 s. Spend is kept in `live-voice-spend.jsonl` next to the app's MCP
+  cost of its dearest reply; a sentence longer than 120 s
+  does not run, and the bar asks you to say it in shorter parts. What you go on
+  saying then stays on this computer until you pause, and "stop" in it still pauses the task. Spend is kept in `live-voice-spend.jsonl` next to the app's MCP
   file, appended under a lock (shared by every bridge), timed by the monotonic clock within a boot; old lines are
   dropped under the same lock; an unreadable file counts as the cap reached for an hour, and spend that could not be
   written still counts in memory.
