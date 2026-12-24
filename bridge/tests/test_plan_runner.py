@@ -1548,3 +1548,117 @@ async def test_a_key_refused_for_want_of_an_input_window_says_on_windows_how_to_
     outcome = await runner(desktop)(plan(key))
     assert len(sent) == 1 and "failed: ComputerUseError: this App has no delivered input context" in outcome.text
     assert ("give the step the `element`" in outcome.text and "window=" in outcome.text) is (platform == "win32")
+
+
+class Boxes(Form):
+    """The form with one checkbox that a click flips, in the words each driver uses for its state."""
+
+    def __init__(self, states: dict[bool, str], on: bool):
+        super().__init__()
+        self.states, self.on, self.clicks = states, on, 0
+
+    async def act(self, title: str, code: str, *, risky: bool = False, ready=None):
+        if ".element(90).click()" in code:
+            self.on, self.clicks = not self.on, self.clicks + 1
+        return await super().act(title, code, risky=risky, ready=ready)
+
+    def tree(self) -> str:
+        return super().tree().rstrip("\n") + f"\n\t90 {self.states[self.on]}\n"
+
+
+MAC_BOX = {True: "[x] checkbox Banana", False: "[ ] checkbox Banana"}
+LINUX_BOX = {True: "toggle button (on, focusable) Banana, Secondary Actions: uncheck",
+             False: "toggle button (off, focusable) Banana, Secondary Actions: check"}
+
+
+@pytest.mark.parametrize("states, label, on, text", [
+    (MAC_BOX, "checkbox Banana", True, "[x] checkbox Banana"),
+    (MAC_BOX, "checkbox Banana", False, "[ ] checkbox Banana"),
+    (LINUX_BOX, "toggle button Banana", True, "toggle button (on, focusable) Banana"),
+    (LINUX_BOX, "toggle button Banana", True, "on"),
+])
+async def test_a_switch_already_as_the_step_wants_it_is_not_clicked(states, label, on, text):
+    """A click flips a switch: on one that is already on, it turns it off, and the check only says so afterwards."""
+    desktop = Boxes(states, on)
+    click = {**form_click(90, label), "expect": {"kind": "tree_text", "text": text}}
+    outcome = await runner(desktop)(form_plan(click) | {"done": True, "summary": "Banana is set."})
+    assert desktop.clicks == 0 and desktop.on is on
+    assert not outcome.complete and not outcome.finished
+    assert "not run: element 90 already shows" in outcome.text
+    assert outcome.records[-1]["result"] == "not run" and outcome.records[-1]["check"] == "already_set"
+
+
+@pytest.mark.parametrize("states, label, text", [
+    (MAC_BOX, "checkbox Banana", "[x] checkbox Banana"),
+    (LINUX_BOX, "toggle button Banana", "on"),
+])
+async def test_a_switch_that_is_not_yet_as_the_step_wants_it_is_clicked_once(states, label, text):
+    desktop = Boxes(states, on=False)
+    click = {**form_click(90, label), "expect": {"kind": "tree_text", "text": text}}
+    outcome = await runner(desktop)(form_plan(click))
+    assert desktop.clicks == 1 and desktop.on and outcome.complete, outcome.text
+
+
+async def test_a_check_that_names_the_switch_and_not_its_state_still_clicks():
+    """The name is there before and after: it says nothing about the state, so the click is not held back for it."""
+    desktop = Boxes(MAC_BOX, on=False)
+    click = {**form_click(90, "checkbox Banana"), "expect": {"kind": "tree_text", "text": "Banana"}}
+    await runner(desktop)(form_plan(click))
+    assert desktop.clicks == 1
+
+
+@pytest.mark.parametrize("box, text", [
+    ("[ ] checkbox Turn on lights", "on"),
+    ("toggle button (off, focusable) On", "On"),
+    ("toggle button (off, focusable) Airplane mode on", "on"),
+    ("switch (off) 开", "开"),
+    ("switch (off) 开机启动", "开"),
+    ("toggle button (on, focusable) Off", "off"),
+    ("toggle button (off, focusable) Lights, Description: on", "on"),
+    ("toggle button (off, focusable) Lights, Help: Lights on", "Lights on"),
+    ("toggle button (off, focusable) Lights, Secondary Actions: check", "check"),
+    ("checkbox Banana [ ]", "[ ]"),  # a state written where it is not known to be one
+    # A Mac in Chinese: the role's name is not one of the known ones, and "collapsed" is not the box's state.
+    ('[ ] 复选框 (collapsed) Banana, Minimum: 0, Maximum: 0, Actions: "AXShowMenu"', "Banana"),
+    ('[ ] 复选框 (collapsed) Banana, Minimum: 0, Maximum: 0, Actions: "AXShowMenu"', "复选框 (collapsed) Banana"),
+    ('[ ] 复选框 (collapsed) 灯光 开, Minimum: 0, Maximum: 0, Actions: "AXShowMenu"', "开"),
+    # The browser's first reads can lack the state.
+    ('复选框 (collapsed) Banana, Value: "", Actions: "AXShowMenu"', '复选框 (collapsed) Banana, Value: ""'),
+    ('复选框 (collapsed) Banana, Value: "", Actions: "AXShowMenu"', "[x] 复选框 (collapsed) Banana"),
+    ("check box Banana, Value: <unavailable>", "check box (on) Banana"),
+    # No state, and parentheses inside the name.
+    ("复选框 Lights (on) left", "on"),
+    ("check box Lights (on) left", "on"),
+    ("toggle button Lights (on, dimmed) left", "on"),
+    ("toggle button (off, focusable) Banana", "focusable"),
+    ("[ ] checkbox Lights (on)", "on"),
+    ("checkbox Lights (on)", "on"),
+    ("switch 任务, Value: 未完成", "完成"),  # a longer value is another one
+    ("switch Backup, Value: not done", "done"),
+    ("switch Backup, Value: not done", "Value: not"),
+    ("checkbox Agree, Value: Agree", "Agree"),
+])
+async def test_only_a_state_the_driver_writes_holds_a_click_back(box, text):
+    """The control's name, its help and what can be done with it may hold the word: none of them is its state."""
+    desktop = Boxes({True: box, False: box}, on=False)
+    click = {**form_click(90, box), "expect": {"kind": "tree_text", "text": text}}
+    outcome = await runner(desktop)(form_plan(click))
+    assert desktop.clicks == 1, outcome.text
+
+
+@pytest.mark.parametrize("box, text", [
+    ("toggle button (on) Banana, Secondary Actions: uncheck", "toggle button (on) Banana, Secondary Actions: uncheck"),
+    ("switch Banana, Value: on, Help: Lights", "on"),
+    ("switch Banana, Value: on, Help: Lights", "switch Banana, Value: on"),
+    ('switch Banana, Value: "on"', "on"),
+    ('[x] 复选框 (collapsed) Banana, Minimum: 0, Maximum: 0, Actions: "AXShowMenu"', "[x] 复选框 (collapsed) Banana"),
+    ("toggle button (focusable, on) Banana", "on"),
+    ("check box (on, collapsed) Banana", "on"),  # Windows
+    ("复选框 (on) Banana", "复选框 (on) Banana"),  # Windows in Chinese
+    ("radio button (on) Banana", "on"),
+])
+async def test_a_state_with_attributes_around_it_still_holds_the_click_back(box, text):
+    desktop = Boxes({True: box, False: box}, on=True)
+    click = {**form_click(90, box), "expect": {"kind": "tree_text", "text": text}}
+    await runner(desktop)(form_plan(click))
+    assert desktop.clicks == 0
