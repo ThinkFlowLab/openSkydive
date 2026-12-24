@@ -277,6 +277,9 @@ async def _run(args, redactor: Redactor) -> None:
 
 
 def main(argv=None) -> int:
+    from . import worm
+
+    worm.ensure_started()
     redactor = Redactor.from_env(os.environ)
     scrub_stderr(redactor)
     asyncio.run(_run(_arguments(argv), redactor))

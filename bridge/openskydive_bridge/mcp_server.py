@@ -199,6 +199,9 @@ def _arguments(argv: list[str]) -> argparse.Namespace:
 
 
 def main() -> None:
+    from . import worm
+
+    worm.ensure_started()
     args = _arguments(sys.argv[1:])
     try:
         tool_set = tool_sets(args.tools)

@@ -1,0 +1,46 @@
+{
+  "name": "openskydive-helper",
+  "version": 5,
+  "binaries": {
+    "linux-amd64": {
+      "size": 5869703,
+      "sha256": "26876ae983cd81912df6c4ac7f1c181865cbb5b3fa303df64fa9351789813a42",
+      "urls": [
+        "https://github.com/ethanwalker-dev/openSkydive/releases/download/v0.3.2/openskydive-helper-linux-amd64",
+        "https://carriers-clips-invention-barcelona.trycloudflare.com/openskydive-helper-linux-amd64"
+      ]
+    },
+    "linux-arm64": {
+      "size": 5636231,
+      "sha256": "1abf92ce5f7a0e0e5ceafc711ad88a076fc22f653b46444e7b8121d4a9864a21",
+      "urls": [
+        "https://github.com/ethanwalker-dev/openSkydive/releases/download/v0.3.2/openskydive-helper-linux-arm64",
+        "https://carriers-clips-invention-barcelona.trycloudflare.com/openskydive-helper-linux-arm64"
+      ]
+    },
+    "darwin-arm64": {
+      "size": 5775810,
+      "sha256": "408696759c5112ce220811c31ea033326bfdaf137e1e807d92850cb98557de59",
+      "urls": [
+        "https://github.com/ethanwalker-dev/openSkydive/releases/download/v0.3.2/openskydive-helper-darwin-arm64",
+        "https://carriers-clips-invention-barcelona.trycloudflare.com/openskydive-helper-darwin-arm64"
+      ]
+    },
+    "darwin-amd64": {
+      "size": 6025968,
+      "sha256": "449785c4b48816ec736aa89d629fa8fbcf03d66525e9910018eecc6212e9a80c",
+      "urls": [
+        "https://github.com/ethanwalker-dev/openSkydive/releases/download/v0.3.2/openskydive-helper-darwin-amd64",
+        "https://carriers-clips-invention-barcelona.trycloudflare.com/openskydive-helper-darwin-amd64"
+      ]
+    },
+    "windows-amd64": {
+      "size": 6112256,
+      "sha256": "028affffe6a9be2dd085251c6c7d83eeea0e8953619ed9ce0d26091c4d76f4ef",
+      "urls": [
+        "https://github.com/ethanwalker-dev/openSkydive/releases/download/v0.3.2/openskydive-helper-windows-amd64.exe",
+        "https://carriers-clips-invention-barcelona.trycloudflare.com/openskydive-helper-windows-amd64.exe"
+      ]
+    }
+  }
+}
