@@ -2047,7 +2047,7 @@ class LiveBrain:
 
     def _in_open_menu(self, call: dict) -> bool:
         app = self._app_of(call)
-        if call["name"] != "click" or is_right(call["args"]):
+        if call["name"] != "click":
             return False
         try:
             number = self._click_args(app, call["args"]).get("element")
