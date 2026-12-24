@@ -1,8 +1,9 @@
 """How many lines two whole trees of an app differ by, beside the numbers a driver session gives its elements anew.
 
-After a pause the driver's worker is new and so is every element number: the trees of an untouched window differ on
-nearly every line. This tells that apart from an app that changed. It is only for what the model is told and for the
-run log. Whether a plan may go on is ``plan_runner._changed``'s, for which a new number is a change.
+After a pause the driver's worker is new: it knows the app by another id, which the tree shows, and may give its
+elements other numbers, so the trees of an untouched window differ. This tells that apart from an app that changed. It
+is only for what the model is told and for the run log. Whether a plan may go on is ``plan_runner._changed``'s, for
+which a new number is a change.
 
 The driver writes element numbers in many places (first on a line, ``[22 container]``, ``Selection [14]``,
 ``Menus unexpanded: 33–38``). So they are not cut out by pattern. Lines alike but for their numbers are paired, which

@@ -576,7 +576,8 @@ async def test_new_numbers_alone_still_hand_the_plan_back(steps):
             else press(10, "8", "78"))
     outcome = await runner(desktop, watch=watch)(plan(press(9, "7", "7"), rest))
     assert acts(desktop) == 1 and not outcome.complete
-    assert "since then its elements have new numbers; no other difference was found" in outcome.text
+    assert ("since then the driver's worker was reset, so its elements may have new numbers; no other difference was "
+            "found") in outcome.text
     assert "not as it was" not in outcome.text
     assert outcome.records[-1] == {**outcome.records[-1], "result": "changed while paused", "changed_lines": 0}
 

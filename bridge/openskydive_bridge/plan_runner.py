@@ -168,7 +168,7 @@ STEERED = "not run: the user gave a new instruction, which this plan was not wri
 # driver had given to other elements since its worker was reset.
 RENUMBERED = ("not run: the driver's worker was reset (a pause or a stop), and it numbers the elements anew, so this "
               "plan's element numbers now name other elements. Plan again from the app's tree below and its numbers")
-NEW_NUMBERS = "its elements have new numbers; no other difference was found"
+NEW_NUMBERS = "the driver's worker was reset, so its elements may have new numbers; no other difference was found"
 
 # Why a plan or a step of it was refused, as a kind with none of the message's words (element labels,
 # app names): for the run log. The first pattern that matches gives the kind.

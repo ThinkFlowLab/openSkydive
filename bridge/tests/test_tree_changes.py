@@ -50,6 +50,12 @@ def test_what_counts_as_a_change(before, after, lines):
     assert changed_lines(before, after) == lines
 
 
+def test_a_new_id_of_the_app_alone_is_no_change():
+    # Linux, 2026-12-24: after a pause the page's buttons kept their numbers and only the app's id was another.
+    tree = """Window 0, App: "Chrome"; computer.app('application:{}').read(window=0).\n5 button Save"""
+    assert changed_lines(tree.format("e92f"), tree.format("07ab")) == 0
+
+
 def test_two_elements_alike_that_changed_places_are_not_told_apart():
     # The reason the model is told "no other difference was found", not "nothing else changed".
     assert changed_lines("1 button Delete\n2 button Delete", "2 button Delete\n1 button Delete") == 0
