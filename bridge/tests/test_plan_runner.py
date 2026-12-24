@@ -183,6 +183,13 @@ async def test_done_finishes_the_task_when_the_last_check_proves_it():
     assert "The task is done." in outcome.text
 
 
+async def test_the_report_says_which_key_a_step_with_mixed_up_rows_pressed():
+    desktop = Calculator()
+    outcome = await runner(desktop)(plan({**press(10, "8", "7"), "title": "Press 7"}))
+    assert [code for kind, code in desktop.log if kind == "act"] == ['computer.app("Calculator").element(9).click()']
+    assert "Press 7 -> ok" in outcome.text and "element 9" in outcome.text and "not element 10" in outcome.text
+
+
 async def test_done_without_a_tree_text_check_does_not_finish():
     outcome = await runner(Calculator())(plan(press(9, "7", "7"), press(10, "8"), done=True))
     assert outcome.complete and not outcome.finished

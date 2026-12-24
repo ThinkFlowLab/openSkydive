@@ -7,6 +7,8 @@ import pytest
 from openskydive_bridge.gate import Decision, Gate, is_input, takes_over_input
 from openskydive_bridge.plan_runner import refusal_kind
 from openskydive_bridge.plan_steps import (
+    check_is_input,
+    count_shown,
     MAX_STEPS,
     PROMPT_SECTION,
     InvalidStep,
@@ -101,6 +103,43 @@ def test_done_is_dropped_when_the_plan_was_cut():
     assert not read.done
 
 
+def test_done_written_in_the_last_step_is_the_plan_s():
+    last = step(element=95, label="9")
+    read = read_plan(plan(step(element=93, label="7"), {**last, "done": True, "summary": "It shows 9."}), CALC)
+    assert len(read.steps) == 2 and not read.cut and read.done and read.summary == "It shows 9."
+
+
+def test_the_plan_s_own_done_and_summary_count_before_the_last_step_s():
+    last = {**step(element=95, label="9"), "done": True, "summary": "a"}
+    read = read_plan(plan(last, done=False, summary="b"), CALC)
+    assert not read.done and read.summary == "b"
+
+
+def test_done_in_an_earlier_step_is_still_an_unknown_field():
+    read = read_plan(plan(step(element=93, label="7"), {**step(element=95, label="9"), "done": True},
+                          step(element=93, label="7")), CALC)
+    assert len(read.steps) == 1 and "unknown fields" in read.cut and not read.done
+
+
+@pytest.mark.parametrize("text, shown, times", [
+    ("Display is 1368", "15 text Display is 1,368", 1),
+    ("Display is 1,368", "15 text Display is 1368", 1),
+    ("1234567", "4 text 1,234,567", 1),
+    ("1368", "4 text 1,3685", 0), ("1368", "4 text 11,368", 0), ("1368", "4 text 1,36,8", 0),
+    ("1368", "4 text 1.368", 0),  # the decimal point of a smaller number
+    ("368", "4 text 1,368", 1), ("200", "4 text 100,200", 1),  # a short number is looked for as it stands
+])
+def test_a_number_is_found_with_its_digits_grouped_or_not(text, shown, times):
+    assert count_shown(text, shown) == times
+
+
+@pytest.mark.parametrize("typed, shown", [("1368", "1,368"), ("1,368", "1368")])
+def test_a_typed_number_shown_back_with_its_digits_grouped_is_still_the_plan_s_input(typed, shown):
+    typing = read_step({"kind": "type", "title": "t", "text": typed, "expect": {"kind": "none"}}, None)
+    for text in (typed, shown):
+        assert check_is_input(f"text {text}", [typing], "4 text 0", f"4 text {shown}")
+
+
 def test_a_toggle_click_must_be_checked_by_its_new_state():
     app = {"app": "Safari", "steps": [step(element=14, label="Apple")]}
     with pytest.raises(InvalidStep, match="tree_text"):
@@ -188,6 +227,7 @@ KEYS = ("1 window Calculator\n\t63 button One, Visual label: 64\n\t\t64 text One
 def test_a_step_titled_with_one_digit_presses_the_one_key_with_that_digit(title, element, label):
     read = read_step({**_press(element, label), "title": title}, KEYS)
     assert read.element == 63 and read.label == "button One, Visual label: 64"
+    assert "63" in read.corrected and str(element) in read.corrected
 
 
 @pytest.mark.parametrize("title, element, label, tree", [

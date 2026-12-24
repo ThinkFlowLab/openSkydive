@@ -559,8 +559,8 @@ class PlanRun:
             if (step.kind == "click" and step.element is not None and step.expect.kind == "tree_text"
                     and before and self._tree and _changed(before, self._tree)):
                 self._state.failed_click = (hash((app, step.element, _body(self._tree))), hash(step.expect))
-            raise _Stop(f"ran, but the check failed: {detail}")
-        return f"ok: {detail} (run {record['execute_ms']:.0f} ms, check {record['check_ms']:.0f} ms)"
+            raise _Stop(f"ran, but the check failed: {detail}{step.corrected}")
+        return f"ok: {detail}{step.corrected} (run {record['execute_ms']:.0f} ms, check {record['check_ms']:.0f} ms)"
 
     async def _within_budget(self, call: Awaitable):
         """The call, unless the plan's time runs out first (TimeoutError); a call that times out on its

@@ -229,6 +229,7 @@ class Step:
     pages: float = 1.0
     seconds: float = 0.0
     risky: bool = False
+    corrected: str = ""  # what the report says when the step presses another key than the model wrote (_digit_key)
 
     def risk(self) -> str | None:
         """Why this step needs the user's yes before it runs, or None."""
@@ -383,12 +384,24 @@ def _one_form(words: str) -> str:
     return _NUMBER_VALUE.sub(lambda m: f'Value: "{m[1] or m[2]}"', words)
 
 
+_GROUPED = re.compile(r"(?<![\d.,])\d{1,3}(?:,\d{3})+(?![\d,])")
+
+
+def _ungrouped(text: str) -> str:
+    """The text with each number written without the commas between its groups of three digits."""
+    return _GROUPED.sub(lambda m: m[0].replace(",", ""), text)
+
+
 def count_shown(text: str, tree: str, entered: tuple[list[str], list[str]] | None = None) -> int:
     """How often the tree's words show this text, as a whole token where it starts or ends with a letter
     or a digit: "5" is not in "59". A number given as a control's value is the whole value, in either form
-    the driver writes it. With ``entered`` (typed texts, runs of pressed keys), only outside
+    the driver writes it; a number of four digits or more counts with its groups parted by commas or not, as apps
+    write 1368 both ways. With ``entered`` (typed texts, runs of pressed keys), only outside
     what those put on screen."""
     text, words = visible(text), visible(words_of(tree))
+    if re.search(r"\d{4}", _ungrouped(text)):
+        text, words = _ungrouped(text), _ungrouped(words)
+        entered = entered and ([_ungrouped(t) for t in entered[0]], entered[1])
     if entered is not None:
         words = _hide_input(words, *entered)
     if _UNCLOSED_NUMBER.search(text):
@@ -501,10 +514,11 @@ def check_is_input(text: str, steps, before: str | None, after: str) -> bool:
     text or of a run of pressed keys; or, with those entries (whole) blotted out of both trees, the text no
     longer shows more often after the steps than before them."""
     typed, runs = entered(steps)
-    value = visible(text).strip().strip("\"'").strip()
+    sources = [_ungrouped(source) for source in (*typed, *runs)]
+    value = _ungrouped(visible(text)).strip().strip("\"'").strip()
     parts = value.split(None, 1)
     for candidate in {value, parts[1].strip("\"'") if len(parts) == 2 else ""}:
-        if candidate and any(candidate in source for source in (*typed, *runs)):
+        if candidate and any(candidate in source for source in sources):
             return True
     hidden_after = count_shown(text, after, (typed, runs))
     return hidden_after <= (0 if before is None else count_shown(text, before, (typed, runs)))
@@ -852,12 +866,16 @@ def read_step(data: object, tree: str | None) -> Step:
     seconds = _number(data, "seconds") or 0.0
     if kind == "wait" and (element is not None or not 0 < seconds <= MAX_WAIT):
         raise InvalidStep(f"wait takes no element and needs seconds in (0, {MAX_WAIT:g}]")
+    corrected = ""
     if element is not None:
         if tree is not None:
             element = button_of_icon(tree, element, label)
         _check_element(element, label, tree)
         if kind == "click" and tree is not None:
+            written = element
             element, label = _digit_key(title, element, label, tree)
+            if element != written:
+                corrected = f"; pressed element {element}, the key its title names, not element {written}"
         if kind == "type" and tree is not None:
             if (field := caption_fields(tree).get(element)) is not None:
                 raise InvalidStep(f"type needs the text field (element {field}), not its caption")
@@ -866,7 +884,7 @@ def read_step(data: object, tree: str | None) -> Step:
                           "showing its new state")
     if kind in ("type", "key") and tree is not None and is_secret_field(tree, element):
         risky = True  # the user's policy: a password is typed only after the user said yes (gate.py)
-    return Step(kind, title, expect, element, label, at, text, direction, pages, seconds, risky)
+    return Step(kind, title, expect, element, label, at, text, direction, pages, seconds, risky, corrected)
 
 
 def _expect(data: object) -> Expect:
@@ -991,6 +1009,9 @@ def unchecked_then_focus(before: list[Step], step: Step) -> bool:
     return False
 
 
+_PLAN_ENDS = frozenset({"done", "summary"})
+
+
 def read_plan(data: object, tree: str | None) -> Plan:
     """The plan in a tool input: every step is checked; the valid ones before the first invalid one run, except that a
     type step longer than MAX_TYPE_CHARS anywhere in the plan stops all of it."""
@@ -1007,6 +1028,10 @@ def read_plan(data: object, tree: str | None) -> Plan:
     raw = data.get("steps")
     if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_STEPS:
         raise InvalidStep(f"steps must be a list of 1 to {MAX_STEPS} steps")
+    if isinstance(raw[-1], dict) and _PLAN_ENDS & set(raw[-1]):
+        # A model often writes the plan's `done` and `summary` in its last step, which has no such fields.
+        data = {name: raw[-1][name] for name in _PLAN_ENDS & set(raw[-1])} | data
+        raw = [*raw[:-1], {name: value for name, value in raw[-1].items() if name not in _PLAN_ENDS}]
     done = data.get("done") is True
     summary = data.get("summary") if isinstance(data.get("summary"), str) else ""
     # The length of a type step's text does not depend on the screen, so it is checked for every step before any runs:
