@@ -4,6 +4,7 @@
 //! Both run in the app's own process, so the Microphone and Speech Recognition permissions the person gives
 //! openSkydive apply, with the reasons from Info.plist.
 
+use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -12,6 +13,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use block2::RcBlock;
+use objc2::exception;
 use objc2::rc::Retained;
 use objc2::runtime::Bool;
 use objc2::AllocAnyThread;
@@ -476,9 +478,29 @@ impl Session {
     }
 }
 
-/// One engine runs both directions so system voice processing has the playback reference.
+/// Runs `audio`. AVAudioEngine raises an exception for a format it cannot use, as while headphones go on or off; in Rust
+/// that ends the app unless it is caught.
+fn without_exceptions(audio: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    exception::catch(AssertUnwindSafe(audio)).unwrap_or_else(|raised| {
+        let why = raised.map_or_else(|| "no reason given".into(), |raised| raised.to_string());
+        Err(format!("The audio device could not be used: {why}"))
+    })
+}
+
 #[cfg(not(test))]
 pub(super) fn duplex(
+    sink: FrameSink,
+    output: super::duplex::Output,
+    generation: &AtomicU64,
+    stopped: &AtomicBool,
+    overflow: &AtomicBool,
+) -> Result<(), String> {
+    without_exceptions(|| run_engine(sink, output, generation, stopped, overflow))
+}
+
+/// One engine runs both directions so system voice processing has the playback reference.
+#[cfg(not(test))]
+fn run_engine(
     sink: FrameSink,
     output: super::duplex::Output,
     generation: &AtomicU64,
@@ -514,6 +536,9 @@ pub(super) fn duplex(
         // 24 kHz reply instead of letting the player set the device's output rate.
         let mixer = engine.mainMixerNode();
         let io_format = input.outputFormatForBus(0);
+        if io_format.sampleRate() <= 0.0 || io_format.channelCount() == 0 {
+            return Err("No microphone was found.".into());
+        }
         engine.connect_to_format(&mixer, &engine.outputNode(), Some(&io_format));
         engine.connect_to_format(&player, &mixer, Some(&format));
         if stopped.load(Ordering::Acquire) {
@@ -578,5 +603,22 @@ pub(super) fn duplex(
         Err("The microphone sent audio faster than it could be passed on.".into())
     } else {
         Err("The audio device stopped (it may have been unplugged or taken by another app).".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_exception_from_the_system_is_an_error_with_its_reason() {
+        let raises = || {
+            NSString::from_str("ab").characterAtIndex(9);
+            Ok(())
+        };
+        let error = without_exceptions(raises).unwrap_err();
+        assert!(error.starts_with("The audio device could not be used: ") && error.contains("out of bounds"), "{error}");
+        assert_eq!(without_exceptions(|| Ok(())), Ok(()));
+        assert_eq!(without_exceptions(|| Err("No speaker".into())), Err("No speaker".into()));
     }
 }

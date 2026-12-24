@@ -51,6 +51,28 @@ async def test_the_rest_of_it_after_a_breath_does_not_run_either():
     await app.session.close()
 
 
+@pytest.mark.parametrize("breath", [0, SPEECH_ENDS])
+async def test_the_same_words_on_both_sides_of_the_gap_do_not_run(breath):
+    words = "delete the second note"  # "delete the second note, [no, do not] delete the second note"
+    app = await listening(words=words)
+    await hears(app, *[LOUD] * 60)
+    await app.send("voice_device_reopens")
+    await hears(app, *[QUIET] * breath, *SENTENCE)
+    await answered(app, words)
+    assert requests(app) == []
+    await app.session.close()
+
+
+async def test_a_queue_that_overflows_after_the_gap_keeps_it():
+    app = await listening()
+    app.live.lost_microphone()
+    for _ in range(app.live._frames.maxsize):  # the pump is stuck
+        app.live.feed(QUIET)
+    await hears(app, QUIET)
+    assert app.live.unheard and ("live_device_reopens", {"speaking": False}) in app.marks
+    await app.session.close()
+
+
 @pytest.mark.parametrize("quiet, runs", [(SPEECH_ENDS, False), (PAUSE_OVER - 1, False), (PAUSE_OVER, True)])
 async def test_a_sentence_after_the_change_runs_once_its_start_was_surely_heard(quiet, runs):
     app = await listening()

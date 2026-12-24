@@ -833,8 +833,9 @@ class LiveVoice:
         splice a delayed fragment into a later instruction: the queued audio goes, the sentence being said is withheld
         (none of it reaches the model now), and its connection goes too, which frees the pump; a kept-open one is
         reopened between sentences. The task is held, as a missed "stop" may be in what went."""
-        while not self._frames.empty():
-            self._frames.get_nowait()
+        waiting = [self._frames.get_nowait() for _ in range(self._frames.qsize())]
+        if None in waiting:
+            self._frames.put_nowait(None)  # the device was opened again: that still counts
         turn = self._turn
         if turn is not None and not turn.spoken:
             turn.withheld = True
@@ -866,6 +867,8 @@ class LiveVoice:
             turn.local_words, turn.broken_off = turn.partial, True
             await self._cut_short(turn, "")
         await self._restart_detector()
+        if speaking:
+            turn.local_words = ""  # said again, they may go on from lost words ("no, do not"): no repeat of a whole sentence
         self.unheard = True
 
     async def _pump(self) -> None:
