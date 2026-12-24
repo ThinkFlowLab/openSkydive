@@ -784,13 +784,13 @@ class PlanRun:
         paused = holds != self._holds
         if paused:
             await self._after_pause(app, holds, record)
-        if self._renumbered(app):
+        if self._rest_renumbered(app):
             if not paused:  # read just now after a pause; otherwise the tree may be from before the reset
                 self._tree, self._fresh = await self._read(app), True  # the new numbers, for the report
             record["result"] = "renumbered"
             raise _Stop(RENUMBERED)
 
-    def _renumbered(self, app: Selector) -> bool:
+    def _rest_renumbered(self, app: Selector) -> bool:
         """Whether a step still to run names an element by a number of an earlier driver session."""
         ids_current = getattr(self._watch, "ids_current", None)
         return (ids_current is not None and not ids_current(app)
@@ -816,7 +816,7 @@ class PlanRun:
         if fresh and before is not None:
             lines = record["changed_lines"] = changed_lines(_body(before), _body(tree))
             if why is None and odd is None and _changed(before, tree):
-                if not lines and self._renumbered(app):
+                if not lines and self._rest_renumbered(app):
                     return  # _boundary stops the plan, and says why: the numbers, not the app
                 odd = "the app is not as it was" if lines else NEW_NUMBERS
         if why is not None or odd is not None:

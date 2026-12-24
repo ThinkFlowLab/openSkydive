@@ -7,17 +7,21 @@ run log. Whether a plan may go on is ``plan_runner._changed``'s, for which a new
 The driver writes element numbers in many places (first on a line, ``[22 container]``, ``Selection [14]``,
 ``Menus unexpanded: 33–38``). So they are not cut out by pattern. Lines alike but for their numbers are paired, which
 gives each old element its new number, and a number elsewhere may only have changed as its element's did. A number in
-an app's own text must be the same, unless it stands where the driver writes a reference.
+an app's own text must be the same, unless it stands where the driver writes an element's number or a reference: a
+line of its own that reads "325 apples", or "Inbox | 325 unread", looks like an element. So the count is a lower bound.
 """
 
 import re
 from collections import defaultdict
 from itertools import chain, zip_longest
 
-from .tree_lines import elements_on
+from .tree_lines import Element, elements_on
 
-MAX_SPAN = 5_000  # the most numbers read from one range ("5–7"): an app's text may hold any
+# The most numbers read from one tree, whose text may hold any ("1–4999", again and again). This runs on the event loop,
+# so the rest of a tree with more is compared as it is written: renumbered, it counts as changed.
+MAX_READ = 50_000
 _APP_ID = re.compile(r"computer\.app\([^()\n]*\)")  # another id of the same app in each driver session
+_QUOTED = re.compile(r'(?<!\S)"[^"\n]*"')  # a window's title, a value
 _NUMBERS = re.compile(r"[0-9]+(?:(?:–|, )[0-9]+)*")  # a number, or a set of them: "5", "5–7, 9"
 _RANGE = re.compile(r"([0-9]{1,8})–([0-9]{1,8})")
 _NESTED = re.compile(r" \[([0-9]{1,8}) (?=[^\[\]]*\]$)")
@@ -27,6 +31,8 @@ _REFERS_WITHIN = len("Labels for: ") + 1
 
 def changed_lines(before: str, after: str) -> int:
     """The lines that say something else, are gone or are new; a line replaced by another counts once."""
+    if before == after:
+        return 0
     was, now = _lines(before), _lines(after)
     waiting = defaultdict(list)
     for line in reversed(was):
@@ -58,9 +64,9 @@ def _learn_nested(pairs: "list[tuple[_Line, _Line]]", renumbered: dict[str, str]
 class _Line:
     __slots__ = ("elements", "nested", "numbers", "shape")
 
-    def __init__(self, line: str) -> None:
+    def __init__(self, line: str, read: "_Reader") -> None:
         line = _APP_ID.sub("computer.app()", line)
-        elements = elements_on(line)
+        elements = read.elements(line)
         self.elements = [str(element.number) for element in elements]
         self.nested = _NESTED.findall(line)
         starts = {element.at for element in elements if element.at is not None}
@@ -68,7 +74,7 @@ class _Line:
         self.numbers = [
             (number, not starts or found.start() in starts
              or _REFERS.search(line, max(0, found.start() - _REFERS_WITHIN), found.start()) is not None)
-            for found in _NUMBERS.finditer(line) for number in _each(found[0])
+            for found in _NUMBERS.finditer(line) for number in read.each(found[0])
         ]
         # The spaces that align columns go with the width of the numbers.
         self.shape = " ".join(_NUMBERS.sub("#", line).split())
@@ -80,17 +86,37 @@ class _Line:
 
 
 def _lines(tree: str) -> list[_Line]:
-    return [_Line(line) for line in tree.splitlines()]
+    read = _Reader()
+    return [_Line(line, read) for line in tree.splitlines()]
 
 
-def _each(numbers: str) -> list[str]:
-    """The numbers of a set, one by one; a range that is none, or too long, as it is written."""
-    return list(chain.from_iterable(map(_span, numbers.split(", "))))
+class _Reader:
+    """Reads the elements and the sets of numbers of one tree, up to MAX_READ numbers."""
 
+    def __init__(self) -> None:
+        self.left = MAX_READ
 
-def _span(part: str) -> list[str]:
-    found = _RANGE.fullmatch(part)
-    if found is None:
-        return [part]
-    first, last = int(found[1]), int(found[2])
-    return [str(number) for number in range(first, last + 1)] if 0 <= last - first < MAX_SPAN else [part]
+    def elements(self, line: str) -> list[Element]:
+        """The line's elements, without those that only a quoted text of the app seems to show."""
+        if self.left <= 0:
+            return []
+        try:
+            found = elements_on(_QUOTED.sub(lambda text: "_" * len(text[0]), line))
+        except ValueError:  # more digits than int() reads: no element's number
+            return []
+        self.left -= len(found)
+        return found
+
+    def each(self, numbers: str) -> list[str]:
+        """The numbers of a set; a range that is none, or more than is left, as it is written."""
+        return list(chain.from_iterable(map(self._span, numbers.split(", "))))
+
+    def _span(self, part: str) -> list[str]:
+        found = _RANGE.fullmatch(part)
+        if found is None:
+            return [part]
+        first, last = int(found[1]), int(found[2])
+        if not 0 <= last - first < self.left:
+            return [part]
+        self.left -= last - first + 1
+        return [str(number) for number in range(first, last + 1)]

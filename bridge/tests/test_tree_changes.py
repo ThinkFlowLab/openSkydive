@@ -42,6 +42,8 @@ def test_another_value_is_a_change(before, after, by, lines):
     ("4 field Name\n5 field Mail\nReported AX focus in window 0 at capture: element 4.",
      "6 field Name\n7 field Mail\nReported AX focus in window 0 at capture: element 7.", 1),  # the focus moved
     ("1 list Mail [300 items]", "8 list Mail [301 items]", 1),
+    ('Window 0: "Mail | 325 unread"\n5 button Save', 'Window 0: "Mail | 326 unread"\n9 button Save', 1),
+    ("1 button Save", "7 button Save\n" + "9" * 5000 + " x", 1),  # more digits than int() reads
     ("", "", 0),
 ])
 def test_what_counts_as_a_change(before, after, lines):
@@ -59,3 +61,13 @@ def test_a_large_tree_and_a_huge_range_in_an_app_s_text_take_no_time():
     changed_lines(rows, new_session(rows, 5))
     changed_lines("1 text " + "9" * 100_000, "2 text " + "9, " * 100_000)
     assert time.monotonic() - started < 5
+
+
+def test_many_ranges_in_an_app_s_text_take_no_time():
+    line = "1 text " + ", ".join(["1–4999"] * 2000)
+    started = time.monotonic()
+    assert changed_lines(line, line.replace("1 text", "2 text")) == 0
+    assert changed_lines(f"{line}\n" * 50, f"{line} x\n" * 50) == 50
+    for text in ("Elements [x]: 1–4999\n" * 1000, " | ".join(['5 "a"'] * 10_000), '1 text ' + '" ' * 50_000):
+        changed_lines(text, text + "x")
+    assert time.monotonic() - started < 3
