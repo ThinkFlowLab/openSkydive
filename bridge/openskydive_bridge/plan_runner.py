@@ -58,7 +58,7 @@ from typing import Awaitable, Callable, Protocol
 from .app_selector import Selector, ambiguity_note, ambiguous, candidates, candidates_code
 from .authorizer import NOT_RUN
 from .element_labels import same_element as _same, tree_labels
-from .gate import risky_element
+from .gate import risky_element, risky_words
 from .id_ledger import UNREAD, WINDOW_FOR_STEP
 from .pixel_check import KIND as REGION_CHANGE
 from .pixel_check import READ_TIMEOUT as REGION_READ_TIMEOUT
@@ -102,6 +102,8 @@ TIMEOUTS = {"tree_text": 2.5, "screen_change": 2.0, REGION_CHANGE: REGION_TIMEOU
 # with none.
 PLAN_BUDGET = 3300.0
 POLL = 0.15
+# How long the driver waits after a click before its picture. After a quick click (PlanRun._quick) the report waits it.
+CLICK_SETTLE = 0.5
 # After a yes that took longer than this (a question was open), a step's element is read again before it runs.
 RECHECK_AFTER = 0.2
 SHOWN_TREE = 8000  # characters of the tree given back with a plan that did not finish
@@ -121,9 +123,11 @@ HELD = Held()
 
 
 class Desktop(Protocol):
+    # Optional, off without it: ``quick_clicks``, whether the picture after a click may be taken early (PlanRun._quick).
     # risky: the step is hard to take back, so the bridge asks the user first (when confirmations are on).
+    # quick: the code is such a click, written by the plan (passed only then).
     async def act(self, title: str, code: str, *, risky: bool = False,
-                  ready: Callable[[], Awaitable[None]] | None = None) -> Reply | str | Held:
+                  ready: Callable[[], Awaitable[None]] | None = None, quick: bool = False) -> Reply | str | Held:
         """Ask the bridge, then (only on a yes, not paused or steered meanwhile) await ``ready`` and run it."""
         ...
 
@@ -248,6 +252,7 @@ class PlanRun:
         # is confirmed against it too, as the step's label was checked against it (plan_steps._check_element).
         self._first: str | None = None
         self._fresh = False  # whether that tree was read after the last step
+        self._quick_at: float | None = None  # when the last step run came back, if that was a quick click (_quick)
         self._before: dict = {}
         self._dialog: str | None = None  # a dialog a screen_change step opened: focus steps go to it
         self._since: list[Step] = []  # the steps run since the tree in self._tree was read
@@ -445,6 +450,7 @@ class PlanRun:
             picture_before = await self._picture_before(app, step, record)
 
         seen: list[str] | None = None
+        quick = False
         while True:
             await self._boundary(app, record)
             await self._pressed_still(app, number, record)
@@ -477,8 +483,12 @@ class PlanRun:
                         await ready()
 
                 hook = confirmed if step.expect.kind == REGION_CHANGE or seen is not None else None
+                quick = not asked and self._quick(step)
+                record.pop("quick", None)  # from an attempt that a pause held back
+                if quick:
+                    record["quick"] = True
                 try:
-                    reply = await self._act(step, step_code(app, step), asked, record, hook)
+                    reply = await self._act(step, step_code(app, step, quick=quick), asked, record, hook, quick=quick)
                 except _Stop:
                     if seen and record.get("result") in ("timed out", "error") and self._deadline > self._clock():
                         # (With the plan's own time used up nothing more can be read, and the tree it has is given.)
@@ -500,6 +510,7 @@ class PlanRun:
             record["result"] = "refused"
             raise _Stop(reply)
         self._fresh = False
+        self._quick_at = self._clock() if quick else None
         self._since.append(step)
         self._ran.append(step)
         if not reply.ok:
@@ -559,7 +570,26 @@ class PlanRun:
 
         return await asyncio.wait_for(own(), left)
 
-    async def _act(self, step: Step, code: str, risky: bool, record: dict, ready=None) -> Reply | str | Held:
+    def _quick(self, step: Step) -> bool:
+        """Whether the driver may take its picture after this click as soon as the window has reported a change and is
+        quiet (at most half a second, as always), not always half a second after the click: nobody looks at that
+        picture (only the plan's report goes to the model, from a read of its own).
+
+        Taken so early, the picture can show a state on the way to the click's result. So only a click of an element
+        that has no check, right before one of another element: that step looks at this element again, and reads its
+        own just before it acts (``_pressed_still``, ``_confirm``). A click whose title or element reads as risky,
+        which often opens a dialog, keeps the whole wait, and so does one whose element is clicked again next, which
+        often becomes another button (a "Next" that turns into "Pay"). A key, text or a point has no such look; nor
+        has the last step.
+        """
+        following = self._rest[1] if len(self._rest) > 1 else None
+        return (getattr(self._desktop, "quick_clicks", False) and step.expect.kind == "none"
+                and following is not None
+                and all(s.kind == "click" and s.element is not None for s in (step, following))
+                and following.element != step.element and not risky_words(step.title))
+
+    async def _act(self, step: Step, code: str, risky: bool, record: dict, ready=None, *,
+                   quick: bool = False) -> Reply | str | Held:
         """The step through the bridge; a failure of any kind ends the plan here, saying so."""
         title = f"{step.title} ({self._named})" if self._named else step.title
         if step.kind == "key" and step.text and unreadable_chord(step.text):
@@ -568,6 +598,8 @@ class PlanRun:
         options: dict = {"risky": True} if risky else {}
         if ready is not None:
             options["ready"] = ready
+        if quick:
+            options["quick"] = True
         act = self._desktop.act(title, code, **options)
         try:
             return await self._within_budget(act)
@@ -639,27 +671,37 @@ class PlanRun:
         that press. Changed, and not as that step said it would, no later step runs: the press may have landed on
         the element as it is now. Words not read (gone, refused, failed) are no finding: the end looks again.
         Read and found as confirmed, the press is settled: a later step may change the element itself (a tab
-        "Inbox (3)" that "Mark all read" makes "Inbox"), and the end does not take that for where this press landed."""
-        if not self._pressed or self._pressed[-1][0] != number - 1 or self._renumbered(app):
+        "Inbox (3)" that "Mark all read" makes "Inbox"), and the end does not take that for where this press landed.
+
+        After a quick click this look comes sooner, maybe before the app reports the element's new name. So it settles
+        nothing then, and the element is looked at once more before the step after that one: about as long after the
+        press as the one look after a click that waited."""
+        if not self._pressed or self._renumbered(app):
             return
-        pressed = self._pressed[-1]
-        try:
-            now = await self._element_after(app, pressed[1])
-        except _Stop:
-            return  # the driver did not answer: not read, as any read that failed, and the step's own reads say so
-        if now is None:
-            return  # not read: the end looks again
-        self._pressed.pop()  # said here, or settled; the report does not look at it again
-        said = self._finding(pressed, now)
-        if said is not None:
-            record["result"] = "pressed changed"
-            raise _Stop(f"not run: {said[0].lower()}{said[1:]} Decide from the app as it is now")
+        for pressed in list(self._pressed):
+            since = number - pressed[0]
+            quick = pressed[4].get("quick")
+            if since != 1 and not (quick and since == 2):
+                continue
+            try:
+                now = await self._element_after(app, pressed[1])
+            except _Stop:
+                return  # the driver did not answer: not read, as any read that failed, and the step's own reads say so
+            if now is None:
+                continue  # not read: the end looks again
+            said = self._finding(pressed, now)
+            if said is not None or not quick or since == 2:
+                self._pressed.remove(pressed)  # said here, or settled; the report does not look at it again
+            if said is not None:
+                record["result"] = "pressed changed"
+                raise _Stop(f"not run: {said[0].lower()}{said[1:]} Decide from the app as it is now")
 
     async def _pressed_changed(self, app: Selector, tree: str | None) -> str | None:
         """At the plan's end, in the tree it has then anyway: the first element a step pressed that is no longer the
-        one confirmed before the press, said; None when there is none. Only the presses not settled before the next
-        step (_pressed_still) are looked at: the last one, and any whose look then was not answered. Each is weighed,
-        not only the first: a later one may have become something hard to take back (``_pressed_risky``).
+        one confirmed before the press, said; None when there is none. Only the presses not settled before a later
+        step (_pressed_still) are looked at: the last one, the one before it after a quick click, and any whose look
+        then was not answered. Each is weighed, not only the first: a later one may have become something hard to
+        take back (``_pressed_risky``).
 
         An element the tree does not show is read alone before it is taken as gone: a tree may be cut short (on
         Windows a read stops at about 2000 nodes) and leave out an element still on screen. One the tree shows
@@ -958,6 +1000,13 @@ class PlanRun:
         if self._gone:
             return f"{text}\n\n(The app was not read again: it quit or restarted, and a read by name opens an app that is not running.)"
         try:
+            if self._quick_at is not None:
+                # The plan stopped right after a quick click: the app may still be on its way to that click's result.
+                # The model gets it as late as after a click that waited; the looks since then count towards that.
+                left = min(self._quick_at + CLICK_SETTLE, self._deadline) - self._clock()
+                if left > 0:
+                    await self._sleep(left)
+                    self._fresh = False
             if self._fresh and self._tree is not None:
                 tree = self._tree
             else:

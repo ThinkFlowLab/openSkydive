@@ -31,7 +31,7 @@ from typing import Any, Callable
 from .agent_choice import AGENT_VARIABLE, CHOICE, CLASSIC, DEFAULT_CHOICES, chosen  # noqa: F401 - used by __main__ and tests
 from .model_config import from_env
 from .voice_screen import LatestPicture
-from . import driver_patches, live_brain
+from . import driver_options, driver_patches, live_brain
 from .confirmation import STEERED_NOTE
 from .openjiuwen_shapes import AgentFailed
 from .plan_runner import HELD, Held, PlanState, Reply
@@ -370,18 +370,20 @@ class JiuwenAgent(RealAgent):
         bounded_call = lambda name, inputs: self._limited_call(plain_call, name, inputs, plan_step=True)  # noqa: E731
         return ToolkitDesktop(toolkit, self._gated, self.holds, self.steered, call=bounded_call, saw=self._saw,
                               saw_element=self._saw_element, look=self._looked, undispatched=self._not_dispatched,
-                              judges=self._marks(), renewed=self._driver_renewed)
+                              judges=self._marks(), renewed=self._driver_renewed,
+                              quick_clicks=driver_options.plan_quick_clicks(self._env))
 
     async def _gated(self, title: str, code: str, *, risky: bool = False, always_ask: bool = False,
                      repeat: object | None = None, probe: bool = False, preview: str | None = None,
                      screen_text: list[str] | None = None, target: str | None = None,
-                     bridge_owned: bool = False) -> str | None:
+                     quick: bool = False, bridge_owned: bool = False) -> str | None:
         """The bridge's answer for one call; a call after a plan that ended the reply or the task is not asked about.
 
         ``risky`` (a run_plan step marked or found risky), ``always_ask`` and ``repeat``
         (watch_and_click's one question, asked even with confirmations off, and its later clicks),
-        ``probe`` (whether the code could run at all, asking nothing), ``bridge_owned`` (static bridge-generated
-        Instant steps allowed to pass ``observe="none"``), and ``preview``, ``screen_text``
+        ``probe`` (whether the code could run at all, asking nothing), ``quick`` (run_plan's own click whose
+        picture may be taken early), ``bridge_owned`` (static bridge-generated Instant steps allowed to pass
+        ``observe="none"``), and ``preview``, ``screen_text``
         and ``target`` (what the area mode shows with its question) are passed on only when set, to the
         bridge's Authorizer, with the Authorizer's own names; a computer_use call is judged by the gate as before.
         """
@@ -391,7 +393,7 @@ class JiuwenAgent(RealAgent):
         if self.steered():
             return STEERED_NOTE
         options: dict = {name: True for name, value in
-                         (("risky", risky), ("always_ask", always_ask), ("probe", probe),
+                         (("risky", risky), ("always_ask", always_ask), ("probe", probe), ("quick", quick),
                           ("bridge_owned", bridge_owned)) if value}
         options |= {name: value for name, value in
                     (("repeat", repeat), ("preview", preview), ("screen_text", screen_text), ("target", target))
@@ -453,8 +455,9 @@ class ToolkitDesktop:
     """
 
     def __init__(self, toolkit: Any, authorize, holds=lambda: 0, steered=lambda: False, call=None, saw=None,
-                 look=None, undispatched=None, saw_element=None, judges=False, renewed=None):
+                 look=None, undispatched=None, saw_element=None, judges=False, renewed=None, quick_clicks=False):
         self._toolkit = toolkit
+        self.quick_clicks = quick_clicks  # the picture after a plan's click may be taken early (PlanRun._quick)
         # Counts a driver session that the connection is about to replace (RealAgent._driver_renewed): a read here may
         # be the call that sets the reset off.
         self._renewed = renewed or (lambda: None)
@@ -469,9 +472,10 @@ class ToolkitDesktop:
         self._saw = saw or (lambda text: None)  # the labels in what a read shows, for the bridge's gate
         self._saw_element = saw_element or self._saw  # a read of one element, known by its code: its words only
 
-    async def act(self, title: str, code: str, *, risky: bool = False, ready=None) -> Reply | str | Held:
+    async def act(self, title: str, code: str, *, risky: bool = False, ready=None,
+                  quick: bool = False) -> Reply | str | Held:
         holds = self._holds()
-        note = await self._authorize(title, code, risky=risky)
+        note = await self._authorize(title, code, risky=risky, **({"quick": True} if quick else {}))
         if self._steered():
             self._undispatched()
             return HELD  # a new instruction came while asked about: the plan stops at this boundary

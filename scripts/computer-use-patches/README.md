@@ -44,6 +44,9 @@ Each patch's note says what it does in full. In short:
 - `0009-check-an-element-before-acting-on-it-by-number.patch`: with `COMPUTER_USE_ELEMENT_BASELINE=1`, an action on an
   element by number is not sent when its role or name changed since the host's model last saw it. Off otherwise; the
   bridge turns it on where the driver has it and marks the calls whose reads count.
+- `0013-let-a-click-end-the-wait-on-the-windows-report-on-windows.patch`: `Element.click(settle="reported")`. On
+  Windows the picture after that click is taken once the window has reported a change and is quiet, at most the 500 ms
+  that every other picture waits. For a click whose picture nobody looks at.
 - `0015-prestart-only-the-python-worker-on-windows.patch`: with `COMPUTER_USE_PRESTART_WORKER=worker` (the bridge sets
   it on Windows), a reset starts the next Python worker only. Its native driver starts within the next call, after
   that call's input guard. On Windows the value `1` does the same.
@@ -57,6 +60,8 @@ Each patch's note says what it does in full. In short:
   returning the renamed control to be clicked.
 - `0025-open-a-folder-window-when-only-the-desktop-is-there-on-windows.patch`: on Windows `app.reopen()` for File
   Explorer opens one folder window at This PC when only the desktop and the taskbar are there, and the lists say so.
+- `0026-handle-repeated-records-once-on-windows.patch`: on Windows a read handles the records that almost every element
+  repeats (absent fields, empty relations) once, not at every element. The reply is the same.
 
 ## Adding a patch
 

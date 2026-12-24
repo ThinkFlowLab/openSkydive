@@ -137,6 +137,15 @@ is resumed and makes the case UNTRUSTED. `e2e.py` does not answer the app's ques
 the app until the case times out (`--timeout`, 120 s). Results: `results/e2e-*/e2e.json`, with every window read in
 `<case>.timeline.txt`. Exit 0 pass, 1 fail, 2 untrusted or a precondition missing.
 
+## Clicks without the read after them (Windows)
+
+`qa/live/plan_quick_clicks.py` checks that `OPENSKYDIVE_PLAN_QUICK_CLICKS` loses no click: 20 clicks in a fixed order on
+Calculator, 10 passes with every picture after the whole wait and 10 with early ones, real input, no model. Its docstring says how to run it and what its
+exit codes mean. `--selftest` checks its judging on any system, with no window.
+
+Calculator's buttons never change. `qa/live/plan_late_changes.py` does the same on a local page that
+changes at once on a click and where, 0.2 to 1.3 s later, the next button is renamed, moves or is covered by a dialog of the page. The page reports what each click hit.
+
 ## Background mode (macOS, Windows, Linux)
 
 `qa/live/background.py` opens two windows: the form page in a browser (the target) and, over it, a small text window
