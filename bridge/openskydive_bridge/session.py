@@ -484,6 +484,7 @@ class Session:
     def _change_checks(self, words: str) -> None:
         """Check the result against the request and every change to it."""
         authorize = self._authorize
+        authorize.app_request, authorize.app_blocker = words, ""
         if authorize.outcome is None:  # not on macOS, or not in Act mode: nothing is checked
             return
         authorize.outcome = authorize.outcome.after(words)
@@ -953,6 +954,7 @@ class Session:
             await self._end_at_start()
             return
         if self._mode == "act" and asked_for:
+            authorize.app_request = asked_for
             authorize.outcome = self._outcome(asked_for)
             if authorize.outcome:
                 outcome = authorize.outcome
@@ -1049,6 +1051,9 @@ class Session:
             run.failed(error)
         else:
             ended_before = run.ended  # a failure the mapper already reported (a tool error): no answer, not finished
+            if not run.ended and self._mode == "act" and authorize.app_blocker:
+                run.incomplete(authorize.app_blocker)
+                return
             if authorize.save and (reason := authorize.save.failure()):
                 run.incomplete(reason)
                 return

@@ -2602,6 +2602,13 @@ class LiveVoice:
                 turn.loss_told = True
             elif name in TAKES_TEXT and turn.faint:
                 done, note = False, self._too_quiet(turn, heard)
+            elif carried and said.strip().rstrip("。.!！") == self._hands.last_request().strip().rstrip("。.!！"):
+                # Only a turn already in flight at Done. A fresh request, even with identical words, still runs.
+                done, submit = False, False
+                note = "上一条任务已完成，未重复执行。如需重做，请再说一次。" if _SYLLABLE.search(said) else (
+                    "That task just finished. Say it again to repeat it.")
+                self._alert(note)
+                turn.loss_told = True
             elif name in TAKES_TEXT and heard and (
                     differ := self._numbers_differ(turn, heard, model_text, quoted=ear is not None)) is not None:
                 done, note, submit = False, NUMBERS_ZH if _SYLLABLE.search(heard) else NUMBERS_EN, False
