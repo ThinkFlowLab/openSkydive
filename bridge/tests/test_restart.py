@@ -443,15 +443,16 @@ LEFT_OUT = "Installed apps that are not running are left out"
 
 
 async def test_names_without_the_closed_apps_say_that_these_are_left_out():
-    """(error retries 12-24) gedit and Chrome have no identity on Linux, so no closed app is listed; the model took the
-    list for all the apps there are and told the user that there is no calculator."""
+    """(error retries 12-24) An open app has no identity, so no closed app is listed; the model took the list for all
+    the apps there are and told the user that there is no calculator. Linux lists them with a warning instead
+    (test_on_linux_closed_apps_are_told_also_when_an_open_app_has_no_identity)."""
     from openskydive_bridge.restart import _names_code
 
     app = SimpleNamespace(display_name="gedit", aliases=(), is_running=True, visible_window_count=1, identifier=None)
     closed = SimpleNamespace(display_name="Calculator", aliases=(), is_running=False, visible_window_count=0, identifier="c")
     printed = []
-    exec(_names_code(), {"computer": SimpleNamespace(list_apps=lambda: [app, closed]),
-                         "print": lambda *said: printed.append(" ".join(map(str, said)))})
+    exec(_names_code("darwin"), {"computer": SimpleNamespace(list_apps=lambda: [app, closed]),
+                                 "print": lambda *said: printed.append(" ".join(map(str, said)))})
     out = await refresher(Named(NO_MATCH, "\n".join(printed))).call("computer_use", {"title": "x", "code": "x"})
     text = out.data["content"]
     assert "'gedit' 1 window(s)" in text and "Calculator" not in text and LEFT_OUT in text
