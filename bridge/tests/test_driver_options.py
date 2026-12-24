@@ -3,7 +3,7 @@
 import logging
 from pathlib import Path
 
-from openskydive_bridge import driver_options
+from openskydive_bridge import driver_options, driver_patches
 
 REAL_SUPPORTED = driver_options.supported  # before conftest's stand-in
 
@@ -49,3 +49,16 @@ def test_without_the_driver_installed_it_says_once_to_run_setup_again(monkeypatc
         driver_options.supported.cache_clear()
     assert [r.getMessage() for r in caplog.records].count(driver_options.UNPATCHED) == 1
     assert "Run the setup again" in driver_options.UNPATCHED
+
+
+def test_an_unpatched_driver_in_another_python_is_not_sent_to_the_setup(monkeypatch, caplog):
+    monkeypatch.setenv(driver_patches.DRIVER_PYTHON, "/opt/driver/python")
+    monkeypatch.setattr(driver_patches, "driver_source", lambda: "")
+    REAL_SUPPORTED.cache_clear()
+    try:
+        with caplog.at_level(logging.WARNING):
+            assert REAL_SUPPORTED() is False
+    finally:
+        REAL_SUPPORTED.cache_clear()
+    assert [r.getMessage() for r in caplog.records] == [driver_options.UNPATCHED_ELSEWHERE]
+    assert "OPENSKYDIVE_DRIVER_PYTHON" in caplog.text and "Run the setup" not in caplog.text

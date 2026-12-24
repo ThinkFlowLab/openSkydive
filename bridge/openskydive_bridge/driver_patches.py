@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import subprocess
 import threading
 from concurrent.futures import Future
@@ -64,7 +65,8 @@ print(json.dumps(installed_backend_unavailable_reason()))
 
 
 def driver_python(env: Mapping[str, str] | None = None) -> str | None:
-    return ((os.environ if env is None else env).get(DRIVER_PYTHON) or "").strip() or None
+    named = ((os.environ if env is None else env).get(DRIVER_PYTHON) or "").strip()
+    return (shutil.which(named) or named) if named else None
 
 
 def with_driver_python(config, env: Mapping[str, str] | None = None):

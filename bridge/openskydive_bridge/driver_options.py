@@ -27,6 +27,9 @@ _LOG = logging.getLogger(__name__)
 UNPATCHED = ("The computer-use driver installed here does not have openSkydive's patches "
              "(scripts/computer-use-patches), so watch_and_click clicks without its quick options, more slowly. "
              "Run the setup again (scripts\\setup-agent.ps1 on Windows).")
+UNPATCHED_ELSEWHERE = ("The computer-use driver in the Python that OPENSKYDIVE_DRIVER_PYTHON names does not have openSkydive's "
+                       "patches (scripts/computer-use-patches), so watch_and_click clicks without its quick options, more "
+                       "slowly. openSkydive's setup does not change that Python: install a driver with the patches there.")
 
 
 def background_input(env: Mapping[str, str] | None = None, system: str | None = None) -> bool:
@@ -66,7 +69,7 @@ def takes_options(source: Path | None) -> bool:
 def _both(text: str) -> bool:
     try:
         tree = ast.parse(text)
-    except (OSError, SyntaxError, ValueError, UnicodeDecodeError):
+    except (SyntaxError, ValueError):
         return False
     return _takes(tree, "Computer", "click", "observe") and _takes(tree, "App", "read", "settle")
 
@@ -80,5 +83,5 @@ def supported() -> bool:
     except (ImportError, ValueError, AgentFailed):
         found = False
     if not found:
-        _LOG.warning(UNPATCHED)
+        _LOG.warning(UNPATCHED if driver_patches.driver_python() is None else UNPATCHED_ELSEWHERE)
     return found

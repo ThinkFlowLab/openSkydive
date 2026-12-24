@@ -3,9 +3,14 @@
 import asyncio
 import contextlib
 import logging
+import os
+import shutil
+import subprocess
 import sys
-from concurrent.futures import ThreadPoolExecutor
+import threading
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
 from types import SimpleNamespace
 
 import pytest
@@ -89,6 +94,14 @@ def nothing_asked_yet(monkeypatch):
     monkeypatch.setattr(driver_patches, "_answers", {})
 
 
+def _until_let_go(tmp_path):
+    return f"while [ ! -e '{tmp_path}/let-go' ]; do sleep 0.02; done"
+
+
+def _let_go(tmp_path):
+    (tmp_path / "let-go").touch()
+
+
 def _other_python(tmp_path, files, says=""):
     packages = tmp_path / "elsewhere"
     for name, text in files.items():
@@ -141,12 +154,23 @@ def test_a_driver_put_right_in_the_other_python_is_used_without_a_restart(monkey
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for the other Python")
-@pytest.mark.parametrize("says", ["sleep 0.5", "sleep 0.5; exit 3"])
-def test_the_other_python_is_asked_once_by_all_who_wait(monkeypatch, tmp_path, says):
-    monkeypatch.setenv(driver_patches.DRIVER_PYTHON, _other_python(tmp_path, PATCHED, says=says))
+@pytest.mark.parametrize("ending, failure", [("", type(None)), ("; exit 3", AgentFailed)])
+def test_the_other_python_is_asked_once_by_all_who_wait(monkeypatch, tmp_path, ending, failure):
+    waiting = threading.Semaphore(0)
+
+    class Answer(Future):
+        def result(self, timeout=None):
+            waiting.release()
+            return super().result(timeout)
+
+    monkeypatch.setattr(driver_patches, "Future", Answer)
+    python = _other_python(tmp_path, PATCHED, says=_until_let_go(tmp_path) + ending)
+    monkeypatch.setenv(driver_patches.DRIVER_PYTHON, python)
     with ThreadPoolExecutor(4) as pool:
-        asked = [pool.submit(driver_patches.require) for _ in range(4)]
-    assert {type(one.exception()) for one in asked} == {AgentFailed if "exit" in says else type(None)}
+        asked = [pool.submit(driver_patches.missing) for _ in range(4)]
+        others = [waiting.acquire(timeout=15) for _ in range(3)]
+        _let_go(tmp_path)
+    assert all(others) and {type(one.exception()) for one in asked} == {failure}
     assert (tmp_path / "asked").read_text().count("ran") == 1
 
 
@@ -220,6 +244,36 @@ def test_the_setup_check_asks_the_other_python(monkeypatch, tmp_path):
         assert (doctor.runtime_problem(load) or "None").find(str(said)) >= 0
 
 
+def test_the_python_that_is_asked_is_the_one_that_is_started(monkeypatch, tmp_path):
+    pytest.importorskip("mcp")
+
+    @dataclass
+    class Program:
+        command: str = "the bridge's"
+
+    @dataclass
+    class Config:
+        mcp: Program = field(default_factory=Program)
+
+        def mcp_config(self):
+            return self.mcp
+
+    def run(command, **options):
+        asked.append(command[0])
+        raise OSError
+
+    asked, program = [], tmp_path / ("driver-python" + (".exe" if sys.platform == "win32" else ""))
+    program.touch()
+    program.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    monkeypatch.setenv(driver_patches.DRIVER_PYTHON, "driver-python")
+    monkeypatch.setattr(subprocess, "run", run)
+    with pytest.raises(AgentFailed):
+        driver_patches.require()
+    started = driver_patches.with_driver_python(Config()).mcp.command
+    assert asked == [started] and os.path.samefile(started, program) and shutil.which(started) == started
+
+
 def test_the_driver_python_changes_the_program_only(monkeypatch, tmp_path):
     pytest.importorskip("computer_use_agent")
     from openskydive_bridge.jiuwen_agent import JiuwenAgent
@@ -253,7 +307,7 @@ async def test_a_slow_driver_python_holds_up_nothing_else(monkeypatch, tmp_path,
 
     started, ticks, desktop = [], 0, ComputerUseDesktop()
     monkeypatch.setattr(connection, "McpConnection", Connection)
-    python = _other_python(tmp_path, PATCHED, says="sleep 1")
+    python = _other_python(tmp_path, PATCHED, says=_until_let_go(tmp_path))
     monkeypatch.setenv(driver_patches.DRIVER_PYTHON, python)
 
     async def using():
@@ -265,10 +319,13 @@ async def test_a_slow_driver_python_holds_up_nothing_else(monkeypatch, tmp_path,
 
     waiting = asyncio.ensure_future(using())
     while not waiting.done():
-        ticks += 1
-        await asyncio.sleep(0.05)
+        if (tmp_path / "asked").exists():
+            ticks += 1
+        if ticks == 3:
+            _let_go(tmp_path)
+        await asyncio.sleep(0.01)
     await waiting
-    assert ticks > 10 and started == [python]
+    assert ticks >= 3 and started == [python]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for the other Python")
@@ -279,14 +336,15 @@ async def test_a_stop_while_the_other_python_is_asked_starts_no_driver_and_needs
 
     started, desktop = [], ComputerUseDesktop()
     monkeypatch.setattr(connection, "McpConnection", started.append)
-    monkeypatch.setenv(driver_patches.DRIVER_PYTHON, _other_python(tmp_path, PATCHED, says="sleep 1"))
+    monkeypatch.setenv(driver_patches.DRIVER_PYTHON, _other_python(tmp_path, PATCHED, says=_until_let_go(tmp_path)))
     calling, worker = asyncio.ensure_future(desktop.call("Look", "1")), Worker(desktop.reset)
     while not (tmp_path / "asked").exists():
         await asyncio.sleep(0.01)
     calling.cancel()
-    async with asyncio.timeout(0.5):
-        await asyncio.gather(calling, return_exceptions=True)
-        await worker.reset()
+    await asyncio.gather(calling, return_exceptions=True)
+    await worker.reset()
+    assert driver_patches._asking
+    _let_go(tmp_path)
     assert calling.cancelled() and not worker.unconfirmed and started == []
     await asyncio.to_thread(driver_patches.require)
     assert (tmp_path / "asked").read_text().count("ran") == 1 and started == []

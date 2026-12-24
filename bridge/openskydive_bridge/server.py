@@ -67,8 +67,8 @@ done
 
 
 def _own_programs(parent: int) -> list[str]:
-    """The id and the start of each program ``parent`` started, and of what runs below them on this Python: the driver's
-    workers. Anything else below them may be an app the driver opened for the user, which stays."""
+    """The id and the start of each program ``parent`` started, and of what runs below them on this Python or the
+    driver's: the driver's workers. Anything else below them may be an app the driver opened for the user, which stays."""
     english = {**os.environ, "LC_ALL": "C"}  # five words for the start, whatever the user's language
     table = subprocess.run(["ps", "-axo", "pid=,ppid=,lstart=,args="], capture_output=True, encoding="utf-8", errors="replace",
                            timeout=1, env=english)

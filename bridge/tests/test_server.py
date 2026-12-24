@@ -204,6 +204,8 @@ def test_a_driver_that_reads_no_input_ends_with_the_bridge_and_the_app_it_opened
 @pytest.mark.skipif(sys.platform == "win32", reason="on Windows the driver runs in a job that ends with the bridge")
 @pytest.mark.parametrize("in_a_venv", [True, False])
 def test_the_worker_of_a_driver_in_another_python_ends_with_the_bridge_too(tmp_path, in_a_venv):
+    if not in_a_venv and sys.prefix == sys.base_prefix:
+        pytest.skip("this Python is not in a venv: there is no other one outside a venv")
     python, argument = os.path.realpath(sys.executable), "-m computer_use_mcp.runtime"
     if in_a_venv:
         venv.create(tmp_path / "driver", with_pip=False)
