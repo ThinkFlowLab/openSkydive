@@ -12,6 +12,7 @@ import sys
 from collections.abc import Iterator, Mapping
 
 from .live_port import INSTRUCTIONS, LiveEvent, ServerError
+from .model_config import ConfigError
 from .realtime_backend import create_backend
 from .voice_refusal import NO_CREDIT, TOO_MANY, refusal
 from .voice_refusal import why as refused_because
@@ -92,6 +93,8 @@ def _unanswered(provider: str, causes: list[BaseException]) -> str:
 
 
 def why(provider: str, error: Exception) -> str:
+    if isinstance(error, ConfigError):
+        return str(error)
     causes = list(_causes(error))
     code = next(filter(None, map(_code, causes)), "")
     if known := _refused(provider, code, causes):

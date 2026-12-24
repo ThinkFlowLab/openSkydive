@@ -180,7 +180,7 @@ else. The agent may use only the test's own apps. macOS, v2. How to run it is in
 macOS `say` to the bridge and judged each result from the page or the desktop.
 
 Commit `d8834ebf` of [#339](https://github.com/ThinkFlowLab/openSkydive/pull/339); later commits of that pull request
-changed edge cases. Mac Studio, Apple M5 Max, 36 GB, macOS 27. Three counted runs per task, after one warm-up:
+changed edge cases. End-to-end now also waits at least 1.2 s after each picture, which these runs did not. Mac Studio, Apple M5 Max, 36 GB, macOS 27. Three counted runs per task, after one warm-up:
 
 | Task | Cascaded | End-to-end |
 |---|---|---|

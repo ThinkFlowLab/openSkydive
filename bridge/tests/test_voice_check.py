@@ -98,3 +98,34 @@ def test_the_command_prints_one_line_and_never_the_key(monkeypatch, capsys):
     monkeypatch.setattr(voice_check, "problem", refused)
     assert voice_check.main(["qwen"]) == 0
     assert json.loads(capsys.readouterr().out) == {"problem": "qwen: no"}
+
+
+async def test_the_check_of_gemini_goes_to_the_address_that_is_set(monkeypatch):
+    reached = []
+
+    async def serve(socket):
+        reached.append((socket.request.headers["x-goog-api-key"], list(json.loads(await socket.recv()))))
+        await socket.send(json.dumps({"setupComplete": {}}))
+        await socket.wait_closed()
+
+    dial = websockets.connect
+
+    def here(address, **how):
+        assert address.startswith("ws://127.0.0.1:"), "nothing else may get the key"
+        return dial(address, **how)
+
+    async with websockets.serve(serve, "127.0.0.1", 0) as server:
+        monkeypatch.setattr(websockets, "connect", here)
+        url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/live"
+        assert await voice_check.problem("gemini", {"GEMINI_API_KEY": "k", "OPENSKYDIVE_GEMINI_URL": url}) is None
+    assert reached == [("k", ["setup"])]
+
+
+@pytest.mark.parametrize("url", ["ws://example.com/live", "https://example.com/live", "wss://example.com/live?key=secret",
+                                 "wss://example.com/live?", "wss://example.com/live#",
+                                 "wss://someone:secret@example.com/live"])
+async def test_an_address_that_is_not_allowed_gets_no_key_and_its_variable_is_named(monkeypatch, url):
+    monkeypatch.setattr(websockets, "connect", lambda *a, **k: pytest.fail("a connection was opened"))
+    said = await voice_check.problem("gemini", {"GEMINI_API_KEY": "k", "OPENSKYDIVE_GEMINI_URL": url})
+    assert said.startswith("OPENSKYDIVE_GEMINI_URL must be a wss:// address") and "network" not in said
+    assert "example.com" not in said and "secret" not in said

@@ -278,8 +278,10 @@ answers without a gap can still confuse playback.
 3. **Choose the desktop task model** in **Settings → Models**, as in the [quick start](../README.md#run-your-first-desktop-task).
    It is separate from the ear: the ear hears you, and the desktop task model does the work. Under
    **How tasks run**, **Cloud model** (the default; **Your model** for a local or custom server) uses the model you
-   entered. **Streaming** (experimental) uses one Gemini Live session to hear you and to act: it is faster, but it may
-   get steps wrong, or say that a step is done when it is not. On Windows, setup offers it too. It is not available on Linux yet. It needs a Gemini API key, and shares one session with your voice only when the ear is **Gemini**.
+   entered. **Streaming** (experimental) uses one Gemini Live session to hear you and to act. It may
+   get steps wrong, or say that a step is done when it is not. Each step that sends a picture waits until the server has it
+   and 1.2 seconds more: Gemini answers from the pictures it has taken in by then, and without the wait it saw the screen as
+   it was one step earlier. On Windows, setup offers it too. It is not available on Linux yet. It needs a Gemini API key, and shares one session with your voice only when the ear is **Gemini**.
    [Agent architecture](architecture.md) compares the two.
    **Qwen Omni (realtime)**, under **Another realtime model**, needs the same key, region and workspace ID as the Qwen ear. A change applies
    from the next task, and turns Cloud voice off: turn it on again in the panel, or close and open the bar.
@@ -410,6 +412,14 @@ desktop agent still uses its own model and sharing settings.
   but a word can still be wrong. Gemini and Qwen made none of these mistakes, with or without a language.
 - `OPENSKYDIVE_LIVE_MODEL` picks the model; the default is `gemini-4-live`, and the only one with known prices: another
   model is refused, since its spend could not be held to the cap.
+- `OPENSKYDIVE_GEMINI_URL` names another server that speaks the Gemini Live protocol, such as a gateway of yours:
+  `wss://`, or `ws://` on this computer. It is given the key. Unset, Google's own server is used.
+  The app does not look this variable up in your login shell, as it does the key: it counts only when the app itself (or a
+  bridge you run on its own) is started with it. **Test connection** and the connection tests in **Check setup** use it too, but do not say which server answered.
+- `OPENSKYDIVE_LIVE_REOPEN_AT` (20000 to 100000, default 100000; a value that is no number is the default) counts only when
+  the app is started with it, too. It is the context in tokens past which a streaming task goes
+  on in a new conversation, from a record of its steps, with earlier results only in short. Each reply is billed for the whole
+  conversation, but each new one adds a note and the record: a value too low for the windows of a task costs more, not less.
 - Required in the app, for short commands on this machine: the `local-words` extra (`sherpa-onnx`, `numpy`) and the X-ASR
   160 ms Chinese and English streaming model (open weights, Apache-2.0) in
   `~/.cache/openskydive/voice/sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-int8-2026-06-05/`, or a

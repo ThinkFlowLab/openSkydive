@@ -481,7 +481,7 @@ flowchart TB
 | Wrong runs that said "done" | 1 of 4 | 3 of 4 |
 
 These are test runs on one Mac on 22 December 2026. We expect the app to be slower. In the tests a task started
-before the sentence was over (early start), which the app no longer does. The tests also left out the 0.5 s that the app waits after each end-to-end action. [Agent architecture](docs/architecture.md) explains both designs, their limits and an experiment that runs
+before the sentence was over (early start), which the app no longer does. The tests also left out the 0.5 s that the app waits after each end-to-end action, and the 1.2 s or more that it now waits after each picture, so end-to-end may no longer be the faster one. [Agent architecture](docs/architecture.md) explains both designs, their limits and an experiment that runs
 fully on the Mac.
 
 ## What leaves your computer

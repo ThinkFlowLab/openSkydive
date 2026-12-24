@@ -49,7 +49,7 @@ function brainHint(id: BrainId, status: BrainStatus, settings: Settings, platfor
     const qwen = id === "qwen-omni";
     if (status.missing.length) return qwen ? "请在下方配置阿里云百炼工作空间。" : `请前往 ${GOOGLE.keyPage} 获取 Gemini API 密钥。`;
     const provider = qwen ? "阿里云百炼" : "Google";
-    const intro = qwen ? "" : "Gemini Live 边听边执行，速度更快，但可能操作出错。";
+    const intro = qwen ? "" : "Gemini Live 边听边执行，但可能操作出错。";
     return `${intro}${provider} 会收到请求、窗口文字和截图，并按密钥计费。费用达到 $${status.capUsd.toFixed(2)} 时停止操作，重启助手后恢复。`;
   }
   if (id === "gemini-live" && platform === "linux") return "Not available on Linux yet.";
@@ -61,7 +61,7 @@ function brainHint(id: BrainId, status: BrainStatus, settings: Settings, platfor
     if (status.missing.length > 0) return "Set up your Alibaba Cloud Model Studio workspace below.";
     return `Alibaba Cloud Model Studio gets your request, window text and screenshots of the apps it works in. Billed to your DashScope key. ${spend(status)}`;
   }
-  const what = "One Gemini Live session hears you and acts. Faster, but it may get steps wrong.";
+  const what = "One Gemini Live session hears you and acts. It may get steps wrong.";
   if (status.missing.length > 0) return `${what} Needs a Gemini API key. Get one at ${GOOGLE.keyPage}.`;
   return `${what} Google gets your request, window text and screenshots. Billed to your Gemini key. ${spend(status)}`;
 }
@@ -176,7 +176,7 @@ export async function createTaskModes({ api, dictates, keyStored, settings, pick
   const other = el("details", { class: "mode-other" }, [el("summary", { class: "hint" }, [zh ? "其他实时模型" : "Another realtime model"]), qwen.node]);
   const saved = el("p", { class: "ok", role: "status", "data-part": "task-model-saved" });
   const note = el("p", { class: "hint", "data-part": "task-model-note" });
-  setText(configured.hint, zh ? "由下方模型逐步决策，速度稍慢，更可靠。" : "The model you set below decides each step. More reliable, slower.");
+  setText(configured.hint, zh ? "由下方模型逐步决策，更可靠。" : "The model you set below decides each step. More reliable.");
 
   let busy = false;
   let saving = false;

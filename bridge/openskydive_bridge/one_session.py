@@ -49,12 +49,16 @@ log = logging.getLogger(__name__)
 # The model reads 131,072 tokens. Its own count has about 3,000 for each picture and 6,000 that no part of it names.
 COMPRESS_AT, COMPRESS_TO = 110_000, 60_000
 REOPEN_AT = 100_000
+REOPEN_VARIABLE = "OPENSKYDIVE_LIVE_REOPEN_AT"
+REOPEN_LEAST = 20_000
 PICTURES_AT = 20
 NOTES_KEPT = 8
 FORGET_AFTER_S = 0.3  # how often a session that worked on a task looks whether it is over
 IN_FLIGHT_S = 0.25  # what comes this soon after a new turn began may still be the reply to the last one
 ASK_WAIT_S = 3.0  # with nothing to say, the model may send nothing back at all: a second question then ends unanswered
 SILENT_S = 1.5  # a turn of the brain's that the model has sent nothing for by then is asked again: 95 of 100 begin in 0.9 s
+PICTURE_SEEN_S = 1.2
+PICTURE_SENT_S = 10.0
 SPEAKS_S = 0.3  # a brain's reply that has spoken this long with no call is a talk: its calls come before any speech
 
 MARK = "[DESKTOP TASK]"
@@ -102,6 +106,14 @@ HANDS_ONLY = "Each turn starts with {mark}. The results of your calls come as te
 UNTOLD = "untold"  # the voice's rules for a socket set up without them, or by a voice that has left
 
 
+def reopen_at(env: Mapping[str, str]) -> int:
+    try:
+        asked = int((env.get(REOPEN_VARIABLE) or "").strip() or REOPEN_AT)
+    except ValueError:
+        return REOPEN_AT
+    return min(max(asked, REOPEN_LEAST), REOPEN_AT)
+
+
 class ConnectionClosed(ConnectionError):
     """The shared connection is gone; named as websockets' own, which ``live_brain`` knows by name."""
 
@@ -146,14 +158,44 @@ def _picture(b64: str) -> dict:
     return _realtime(video={"data": b64, "mimeType": kind})
 
 
+def _heard(task: asyncio.Future) -> None:
+    if not task.cancelled():
+        task.exception()
+
+
+class _Writing(asyncio.Lock):
+    def __init__(self) -> None:
+        super().__init__()
+        self.wanted = asyncio.Event()
+        self._asking = 0
+
+    async def acquire(self) -> bool:
+        self._asking += 1
+        if self.locked():
+            self.wanted.set()
+        try:
+            return await super().acquire()
+        finally:
+            self._asking -= 1
+
+    async def rest(self, seconds: float, until: asyncio.Future | None = None) -> None:
+        if not self._asking:
+            self.wanted.clear()
+        asked = asyncio.ensure_future(self.wanted.wait())
+        try:
+            await asyncio.wait({asked, *([until] if until is not None else [])}, timeout=seconds, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            asked.cancel()
+
+
 class _Link:
     """One socket: the replies it owes, in order, and which side each server message goes to."""
 
     def __init__(self, session: OneSession, ws: ClientConnection, voice_state: str | None):
         self.session, self.ws, self.voice_state = session, ws, voice_state
         self.owed: deque[_Owed] = deque()
-        self.writing = asyncio.Lock()  # an activity is written whole: nothing of another gets into it
-        self.leaving = self.worked = False
+        self.writing = _Writing()  # an activity is written whole: nothing of another gets into it
+        self.leaving = self.worked = self.showing = False
         self.rules = session.rules
         self._last: _Owed | None = None
         self._cancelled: set[str] = set()
@@ -176,6 +218,26 @@ class _Link:
         if call_id not in self._cancelled:
             await self.send({"toolResponse": {"functionResponses": [
                 {"id": call_id, "name": name, "response": {"result": result}, "scheduling": "SILENT"}]}})
+
+    async def show(self, pictures: list[str]) -> None:
+        self.showing = True
+        try:
+            await self.writing.rest(0)
+            for b64 in pictures:
+                await self.send(_picture(b64))
+            arrived = asyncio.ensure_future(await self.ws.ping())
+            arrived.add_done_callback(_heard)
+            closed = asyncio.ensure_future(self.ws.wait_closed())
+            try:
+                await self.writing.rest(PICTURE_SENT_S, arrived)
+                if not closed.done():
+                    await self.writing.rest(PICTURE_SEEN_S, closed)
+                if closed.done():
+                    raise ConnectionClosed("the shared connection closed")
+            finally:
+                closed.cancel()
+        finally:
+            self.showing = False
 
     def brain_asked(self) -> bool:
         return any(o.brain is not None and not o.over.is_set() for o in self.owed)
@@ -318,7 +380,7 @@ def _calls(reply: dict) -> list[dict]:
 class SessionVoice(GeminiLive):
     """The voice side: ``GeminiLive``'s rules on a socket the brain uses too."""
 
-    def __init__(self, session: OneSession, env: Mapping[str, str], url: str):
+    def __init__(self, session: OneSession, env: Mapping[str, str], url: str | None):
         super().__init__(env, url)
         self._session = session
         self.link: _Link | None = None
@@ -374,13 +436,13 @@ class SessionVoice(GeminiLive):
         await super().context(summary)
 
     async def _tell(self, message: dict) -> None:
-        if self.link is not None and self.link.brain_asked():
+        if self.link is not None and (self.link.showing or self.link.brain_asked()):
             self._later.append(message)  # clientContent cuts a reply under way
         else:
             await self._send(message)
 
     async def keep_alive(self) -> None:
-        if self.link is not None and not self.link.owed:
+        if self.link is not None and not self.link.owed and not self.link.showing:
             await super().keep_alive()
 
     # --- a sentence ---
@@ -545,6 +607,7 @@ class SessionBrain:
 
     def __init__(self, session: OneSession, model: str):
         self.model = model
+        self.reopen_at = reopen_at(session.env)
         self.link: _Link | None = None
         self.usd = 0.0
         self.answered = False
@@ -601,7 +664,9 @@ class SessionBrain:
                 await self._session.wait(self._session.decided, DECIDE_S)
                 if (ahead := self._taken_ahead()) is not None:
                     return ahead
-                owed = await asyncio.shield(self._turn())  # stopped half-way, it would leave an activity open
+                turn = asyncio.ensure_future(self._turn())
+                turn.add_done_callback(_heard)
+                owed = await asyncio.shield(turn)  # stopped half-way, it would leave an activity open
         async with asyncio.timeout(timeout):
             if not self._noting and not self._asked_again:
                 await self._end_if_silent(owed)
@@ -631,14 +696,20 @@ class SessionBrain:
                 link.rules = self._session.rules
             link.begins()
             await link.send(_realtime(activityStart={}))
-            await link.send(_realtime(text=self._words(link)))
-            for b64 in self._pictures:
-                await link.send(_picture(b64))
+            words = self._words(link)
+            if self._pictures:
+                self._session.works_on(link)
+                await link.show(self._pictures)
+                if self._session.link is not link:
+                    raise ConnectionClosed("the shared connection closed")
+            await link.send(_realtime(text=words))
             owed = _Owed(brain=self)
             self._texts, self._pictures = [], []
             link.owed.append(owed)
             self._session.works_on(link)
             await link.send(_realtime(activityEnd={}))
+            if self.link is not link:
+                owed.end_early()
             return owed
 
     def _words(self, link: _Link) -> str:
@@ -694,8 +765,8 @@ def _desktop(tools: tuple[dict, ...]) -> list[dict]:
 class OneSession:
     """The connection the two sides share: the first to open connects it, the last to leave closes it."""
 
-    def __init__(self, env: Mapping[str, str], url: str = live_gemini.URL):
-        self._env, self._url = env, url
+    def __init__(self, env: Mapping[str, str], url: str | None = None):
+        self.env, self._url = env, url
         self.model = live_gemini.model_of(env)
         self.rules: tuple[str, tuple[dict, ...]] = (BRAIN_PROMPT, BRAIN_TOOLS)
         self.link: _Link | None = None
@@ -706,7 +777,7 @@ class OneSession:
         self._moved = asyncio.Event()
 
     def voice(self) -> SessionVoice:
-        return SessionVoice(self, self._env, self._url)
+        return SessionVoice(self, self.env, self._url)
 
     def brain(self) -> SessionBrain:
         return SessionBrain(self, self.model)
@@ -771,7 +842,8 @@ class OneSession:
         while self.link is link:
             await asyncio.sleep(FORGET_AFTER_S)
             async with self._joining:
-                if self.link is link and self.ear is not None and self.ear.idle() and not link.brain_asked():
+                taking_in = link.showing and self.hands is not None
+                if self.link is link and self.ear is not None and self.ear.idle() and not link.brain_asked() and not taking_in:
                     await self._start_clean(link)
 
     async def _start_clean(self, old: _Link) -> None:
@@ -843,8 +915,9 @@ class OneSession:
         del setup["generationConfig"]["mediaResolution"]  # LOW is 70 tokens a picture: too few to aim by
         setup["contextWindowCompression"] = {"triggerTokens": COMPRESS_AT,
                                              "slidingWindow": {"targetTokens": COMPRESS_TO}}
+        url = self._url or live_gemini.address(self.env)
         try:
-            ws = await live_gemini.connect(self._env, self._url, self.model, lambda: message)
+            ws = await live_gemini.connect(self.env, url, self.model, lambda: message)
         except (RuntimeError, ConnectionError, TimeoutError):
             raise
         except Exception as error:  # noqa: BLE001 - the server's words may repeat the setup: only its kind goes on

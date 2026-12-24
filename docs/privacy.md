@@ -78,14 +78,17 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   The model gets the first part, and any later part when it asks for it, each with a new screenshot of the window. So text
   far down a long window can reach the same provider too.
 - **Your keys** stay in the system keychain (or your environment) and go only to the provider they belong to, or to the
-  gateway the app was started with (`OPENSKYDIVE_GATEWAY_URL`, [models](models.md)). The
+  gateway the app was started with (`OPENSKYDIVE_GATEWAY_URL`, [models](models.md)). When it was started with
+  `OPENSKYDIVE_GEMINI_URL` ([live voice](live-voice.md)), the Gemini key and all that Cloud voice with Gemini, its
+  **Test connection**, a connection test in **Check setup** and Streaming send go to that address instead. A Google model picked for tasks does not use it: its
+  requests go to Google, or to `OPENSKYDIVE_GATEWAY_URL`. The
   keychain is Keychain on macOS, Credential Manager on Windows and Secret Service on Linux, and the entries are
   under `dev.thinkflowlab.openskydive`. openSkydive can replace a saved key but never deletes one: remove it in the
   keychain itself.
 - **Setup on Windows and Linux** looks for every listed provider's key and shows the variable's name and where the key was
   found, never the key. **Check again** reads those variables again, and the ones Qwen and a custom server need: from your
   user and system environment variables in the Windows registry, or from your login shell on Linux. Nothing is sent.
-- **A Cloud voice key** goes to its provider while Cloud voice is on and when you click **Test connection** or opt into connection tests in **Check setup** (with Streaming, the Gemini key also goes to Google for each task). The app looks a provider's variables up in your
+- **A Cloud voice key** goes to its provider while Cloud voice is on and when you click **Test connection** or opt into connection tests in **Check setup** (with Streaming, the Gemini key also goes to Google for each task). With `OPENSKYDIVE_GEMINI_URL` set, the Gemini key goes to that address instead of Google in all these cases, but only when the app was started with that variable: one set only in your login shell's profile is not seen, and everything goes to Google. The app looks a provider's variables up in your
   environment, login shell or keychain when **Settings → Voice** or the setup window's voice page shows that provider, when it
   starts the bridge with that voice saved, and when the bar starts, opens or hears of changed settings with that voice picked. It looks up the Gemini key also when no voice is picked, at that start and as you open the bar. It hands them to the bridge after you click **Use this key** or **Save key**
   in **Settings → Voice** (**Save** for Qwen), or **Save and continue** in setup, and a Gemini key you gave the app also when no voice is picked, except in Private mode. Your task model's key also works for the same company's voice.
@@ -94,7 +97,8 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   checked can it send “Reply with OK.” to the configured task model or open and close a realtime session with
   the selected provider. It also checks the selected supported cloud voice with a session. Sessions include
   setup instructions. No microphone audio, screenshots or user requests are sent. Providers may charge for
-  these checks. Connection tests are disabled in Private mode and Demo.
+  these checks. They use the addresses in `OPENSKYDIVE_GATEWAY_URL` and `OPENSKYDIVE_GEMINI_URL` where those are set.
+  Connection tests are disabled in Private mode and Demo.
 - **Test connection** in **Settings → Voice** connects to the provider of the voice in use, with its key, when you click it
   and sends the standing instructions Cloud voice begins with, and no sound, picture or task, and then
   closes the connection. It does not run in Private mode.
