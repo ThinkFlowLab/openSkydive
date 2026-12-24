@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from array import array
+from math import ceil
 
 from .voice_decide import hold
 
@@ -10,6 +11,11 @@ from .voice_decide import hold
 ACK_UNDER_S = 0.6
 # The most of a reply that waits to be played: the longest text read aloud (600 characters) takes about 150 s in Chinese.
 PLAYER_MAX_S = 180.0  # the core's player takes a little more (``MAX_QUEUED`` in duplex.rs), so it drops nothing of this
+JITTER_S = 0.16  # sound is taken to play this much after it came, as the player may still wait for it
+# Only sound that plays this soon after it came is lowered during a check: what plays later is heard after it. It leaves
+# room for frames that a stalled line brings together, a quarter of a second of them.
+DUCK_AHEAD_S = JITTER_S + 0.25
+FRAME = 480  # samples in 20 ms: a frame has one level, as a step inside each would buzz
 CONTINUATION_MS = 800  # how long the GPT-Live preview waits for more words it was told to expect
 
 
@@ -52,11 +58,18 @@ class Overlap:
         if self.faint and (text.strip() or speech_s > 0.1 or not faint_audio(pcm)):
             self.faint = False
 
+    def delay(self, since: float, now: float):
+        """No speaker played from ``since`` until ``now``: what was still to be heard is heard that much later."""
+        if self.queued_until > since:
+            self.until += now - since
+            self.queued_until += now - since
+
     def playback(self, data: bytes, now: float) -> bytes:
         """What of ``data`` goes to the player: nothing once ``PLAYER_MAX_S`` wait, until they are played, so a reply
         that long ends early and never skips words."""
         # Providers may send several chunks in a burst. Count what is queued with one jitter margin.
-        ends = max(now + 0.16, self.queued_until) + len(data) / 48000
+        starts = max(now + JITTER_S, self.queued_until)
+        ends = starts + len(data) / 48000
         self.full = ends > now + PLAYER_MAX_S or (self.full and now < self.queued_until)
         if self.full:
             return b""
@@ -66,8 +79,9 @@ class Overlap:
             self.awaiting_until = 0.0
             self.until = ends
         if self.checking:
+            low = max(0, ceil((now + DUCK_AHEAD_S - starts) * 24000 / FRAME)) * FRAME
             # Keep the live playout clock running instead of queueing a burst for an ack.
             # Duck 36 dB on onset, then 18 dB once a possible acknowledgement is heard.
             divisor = 64 if self.pending_words else 8
-            return array("h", (s // divisor for s in samples)).tobytes()
+            return array("h", (s // divisor for s in samples[:low])).tobytes() + bytes(samples[low:])
         return data

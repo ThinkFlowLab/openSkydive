@@ -55,11 +55,13 @@ def elements_on(line: str) -> list[Element]:
     alike = _ALIKE.fullmatch(line)
     if alike:
         return [Element(number, alike[1], None) for number in _numbers(alike[2])]
+    # A row's last cells can be empty ("30 button Subtract   | "): the bar's space again, so that it still parts them.
+    parted = line + " "
     item = _ITEM.match(line)
     if item:
-        return [Element(int(item[1]), line[item.end():], None), *_in_parts(line, item.end(), _PART)]
+        return [Element(int(item[1]), line[item.end():], None), *_in_parts(parted, item.end(), _PART)]
     row = _ROW.match(line)
-    return _in_parts(line, (row or _START.match(line)).end(), _CELL if row else _PART)
+    return _in_parts(parted, (row or _START.match(line)).end(), _CELL if row else _PART)
 
 
 @dataclass(frozen=True, slots=True)

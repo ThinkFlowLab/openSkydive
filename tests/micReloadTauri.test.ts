@@ -7,7 +7,7 @@ it("a loaded page ends the dictation that the page before it began, and begins n
   Object.assign(globalThis, { ResizeObserver: class { observe(): void {} } });
   const answers: Record<string, unknown> = {
     platform: "mac", get_bindings: {}, voice_status: { available: true, reason: null },
-    get_settings: { micOn: true, defaultView: "pill", privateMode: false, privateApp: null, appearance: "pill", language: "auto" },
+    voice_in_use: "dictation", get_settings: { micOn: true, defaultView: "pill", privateMode: false, privateApp: null, appearance: "pill", language: "auto" },
   };
   const callbacks: Handler[] = [];
   const listeners = new Map<string, Handler>();

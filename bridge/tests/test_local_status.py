@@ -362,9 +362,9 @@ def test_many_different_user_names_in_a_long_text_are_scrubbed_in_well_under_a_s
 
     said = said[:100_000]
     for scrub in (lambda text: without_paths(text, "/nobody"), lambda text: _no_paths(text, "/nobody")):
-        began = time.monotonic()
+        began = time.thread_time()  # this thread's own CPU: other work on the computer does not count
         left = scrub(said)
-        assert time.monotonic() - began < 1.0
+        assert time.thread_time() - began < 1.0
         assert gone not in left
 
 

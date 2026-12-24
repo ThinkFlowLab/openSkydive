@@ -71,7 +71,10 @@ usually pauses meanwhile: press Resume once you have sent it. A question open th
 only if still needed, and so is a guide's pointers. Words the agent did not get to before it finished come back
 to the box. Retry, a follow-up and the history keep the changes it read. Retry and Run again on a follow-up go on with
 its conversation, so "now delete it" still knows what "it" is. The classic agent cannot do this and
-says so: stop it and start again.
+says so: stop it, press **Follow up** and send the change.
+
+After you stop a task, opening the bar starts a new one that knows nothing of it. To go on from the stopped task,
+press **Follow up** while the bar says **Stopped**.
 
 ## Windows direct input to controls (preview)
 
@@ -171,3 +174,12 @@ or hears "click it" as another language. A picked language:
 
 The language's name goes to the model providers you already use, with your request or your speech. A task another
 agent starts through MCP goes without it.
+
+## Instant commands (no model call)
+
+Fresh, finalized browser tab and zoom commands run locally on macOS and Windows without calling a model when the target window is a verified web browser:
+
+- **Tabs**: `next tab`, `previous tab`, `prev tab`, `switch to next tab`, `下一个标签页`, `上一个标签页`, `切到下一个标签页`.
+- **Zoom**: `zoom in`, `zoom out`, `reset zoom`, `放大`, `缩小`, `恢复默认大小`, `重置缩放`.
+
+Before dispatching, openSkydive binds the exact target app and window to a live driver window reference and checks it again after any confirmation or pause: switching even to another window of the same browser, or encountering ambiguous windows, stops the step rather than sending the shortcut to the wrong window. Anything negated, questioned, compound (`next tab and reload`), follow-up, partial speech (`early`), or aimed at a non-browser or unverified window falls back to the model. Every instant command still passes through the same safety gate, Private mode, Dry run, Guide, confirmations and **Esc Esc**. Set `OPENSKYDIVE_INSTANT=0` to turn it off.

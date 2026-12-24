@@ -10,17 +10,22 @@ import {
   modeRefusal,
   reduce,
   SETTINGS_UNREAD,
+  picturesOf,
   takesDictation,
+  talksThrough,
+  type Talk,
   takesSteering,
   taskMode,
+  voiceOffline,
   type OverlayInput,
   type OverlayState,
   type Phase,
   type Preferences,
+  type SetupGaps,
   type Chosen,
   type VoicePictures,
 } from "../core/overlayState";
-import { OVERLAY_UI, agentMode, isKeptEar, isVoiceEar, parseEvent, type AgentCommand, type AgentEvent, type Mode, type OverlayMode, type KeptEar, type VoiceOffWhy, type VoiceProvider } from "../core/protocol";
+import { OVERLAY_UI, agentMode, isVoiceEar, parseEvent, type AgentCommand, type AgentEvent, type Mode, type OverlayMode, type VoiceEar, type VoiceOffWhy, type VoiceProvider } from "../core/protocol";
 import type { AgentTransport } from "../transport/transport";
 import type { Intent, Pane, PanelIntent } from "../core/intent";
 import { routeShortcut } from "../core/shortcutRouter";
@@ -52,8 +57,8 @@ export interface LiveTask {
 
 /** Saves cloud voice as the person leaves it. `on(null)`: turned off, so it does not start with the bar. */
 export interface VoiceKeeper {
-  on: (source: KeptEar | null) => Promise<void>;
-  pictures: (source: KeptEar, pictures: VoicePictures) => Promise<void>;
+  on: (source: VoiceEar | null) => Promise<void>;
+  pictures: (source: VoiceProvider, pictures: VoicePictures) => Promise<void>;
 }
 
 export interface ControllerDeps {
@@ -63,6 +68,10 @@ export interface ControllerDeps {
   newTaskId: () => string;
   /** Shows the Settings window on a pane; the overlay itself does not change. */
   openPane: (pane: Pane) => void;
+  /** Opens the setup / permissions wizard window. */
+  openWelcome?: () => void;
+  /** Switches the saved model to Demo from the overlay panel. */
+  useDemo?: () => Promise<void>;
   /** Tells the core the overlay did not take up another agent's waiting request, so that agent hears it now. */
   declineRemote?: (request: string) => void;
   /** Tells the agent whose request to set the mode this is that it was taken (null), or why not. */
@@ -73,7 +82,7 @@ export interface ControllerDeps {
   voiceOnOpen?: () => Promise<VoiceProvider | null>;
   /** What dictation hears, which has the microphone before Cloud voice does. */
   dictationHears?: () => Hearing;
-  keepVoice?: VoiceKeeper | undefined;
+  keepVoice?: Pick<VoiceKeeper, "on"> | undefined;
   /** Saves the mode the person picked, for the next start. */
   keepMode?: ((mode: OverlayMode) => Promise<void>) | undefined;
   preferences?: Preferences;
@@ -109,7 +118,7 @@ export class Controller {
   private closingVoice = false;
   /** The mic was turned off while a voice was on its way: nothing the bridge says of that voice concerns the bar. */
   private micTurnedOff = false;
-  /** The person turned cloud voice off with its switch: opening the bar does not turn it on until they do. */
+  /** The person stopped cloud voice: opening the bar does not turn it on until they want one again (`wantVoice`). */
   private voiceDeclined = false;
   /** Set while cloud voice was last started by the bar, not by its switch: when it ends, dictation listens again. */
   private barVoice: "connecting" | "connected" | null = null;
@@ -172,6 +181,24 @@ export class Controller {
     if (this.unread !== null && takesCard(this.state)) this.apply({ type: "ui/settingsUnread", detail: this.unread });
   }
 
+  /** The voice picked in Settings, or what is set up for it, was read again. */
+  setTalk(talk: Talk): void {
+    const waited = !this.state.talkRead;
+    this.apply({ type: "ui/talk", talk });
+    if (waited) void this.startVoice(); // for a bar opened before the first answer
+  }
+
+  /** Updates which prerequisites are missing for running real tasks, as reported by the core. */
+  setSetupGaps(gaps: SetupGaps): void {
+    this.apply({ type: "ui/setupGaps", gaps });
+  }
+
+  /** The person turned a voice on by hand, picked one in Settings or ticked it there to start with the bar: that ends an earlier stop. */
+  wantVoice(): void {
+    this.voiceDeclined = false;
+    this.apply({ type: "ui/micWanted" });
+  }
+
   /** Shows the task that ran before this page was loaded, as far as it has come. */
   pickUp({ command, fromAgent, elapsedMs, events }: LiveTask): void {
     const mode = command.background ? "background" : command.mode;
@@ -186,7 +213,7 @@ export class Controller {
   handle(intent: Intent): void {
     switch (intent.type) {
       case "open":
-        return this.open(intent.remote === true);
+        return this.open(intent.remote === true, intent.followUp);
       case "close":
         return this.apply({ type: "ui/close" });
       case "submit":
@@ -227,6 +254,10 @@ export class Controller {
         return this.retry();
       case "openPane":
         return this.deps.openPane(intent.pane);
+      case "openWelcome":
+        return this.deps.openWelcome?.();
+      case "useDemo":
+        return this.saved(this.deps.useDemo?.());
       default:
         return this.handlePanel(intent);
     }
@@ -238,8 +269,8 @@ export class Controller {
         return this.apply({ type: "ui/typed", text: intent.text });
       case "toggleVoiceSound":
         return this.toggleVoiceSound();
-      case "keepPictures":
-        return this.keepPictures(intent.provider, intent.pictures);
+      case "askGptLive":
+        return this.apply({ type: "ui/askGptLive", asking: intent.asking });
       case "toggleDrawer":
         return this.apply({ type: "ui/toggleDrawer", drawer: intent.drawer });
       case "reuse":
@@ -328,6 +359,10 @@ export class Controller {
   private toggleMic(): void {
     this.apply({ type: "ui/toggleMic" });
     if (this.state.micOn) return;
+    if (talksThrough(this.state).source !== "dictation") {
+      // Dictation listened in the place of a cloud voice, which would start again after a restart.
+      this.saved(this.deps.keepVoice?.on(null));
+    }
     this.closingVoice = this.micTurnedOff = true;
     this.barVoice = null;
     this.closeVoice("switch");
@@ -383,8 +418,8 @@ export class Controller {
     this.waitsForGuide = on;
   }
 
-  private open(remote: boolean): void {
-    this.apply({ type: "ui/open" });
+  private open(remote: boolean, followUp?: true): void {
+    this.apply({ type: "ui/open", ...(followUp && { followUp }) });
     if (remote) return;
     this.reopened = this.closingVoice && this.state.liveVoice.on;
     void this.startVoice();
@@ -452,17 +487,13 @@ export class Controller {
     try {
       const provider = await voiceOnOpen();
       if (provider === null || !this.awaitsVoice()) return;
-      const { task: screen, idle: screenIdle } = this.picturesFor(provider);
+      const { task: screen, idle: screenIdle } = picturesOf(this.state, provider);
       this.toggleLiveVoice({ type: "toggleLiveVoice", provider, screen, screenIdle });
       this.barVoice = "connecting";
       this.limitConnecting();
     } catch (error) {
       console.error("openSkydive: could not tell whether cloud voice starts with the bar", error);
     }
-  }
-
-  private picturesFor(provider: VoiceProvider): VoicePictures {
-    return { task: false, idle: false, ...(isKeptEar(provider) ? this.state.voicePictures[provider] : {}) };
   }
 
   /** The person's pick is kept for the next start. While a task runs, none is taken. */
@@ -478,18 +509,13 @@ export class Controller {
     if (request !== undefined) this.deps.answerMode?.(request, refusal);
   }
 
-  /** The person's own switch, which is kept, but not for the voices set up on the command line; a voice that started with the bar changes nothing kept. */
+  /** The person's own switch, which is kept, but not for the GPT-Live preview, which asks each time; a voice that started with the bar changes nothing kept. */
   private switchVoice(intent: Extract<Intent, { type: "toggleLiveVoice" }>): void {
     const { on, opening: before = on ? this.state.liveVoice.provider : undefined } = this.state.liveVoice;
     this.toggleLiveVoice(intent);
     const { opening } = this.state.liveVoice;
-    if (isKeptEar(before)) this.saved(this.deps.keepVoice?.on(null));
-    if (isKeptEar(opening)) this.saved(this.deps.keepVoice?.on(opening));
-  }
-
-  private keepPictures(provider: KeptEar, pictures: VoicePictures): void {
-    this.apply({ type: "ui/keepPictures", provider, pictures });
-    this.saved(this.deps.keepVoice?.pictures(provider, pictures));
+    if (isVoiceEar(before)) this.saved(this.deps.keepVoice?.on(null));
+    if (isVoiceEar(opening)) this.saved(this.deps.keepVoice?.on(opening));
   }
 
   private saved(done: Promise<void> | undefined): void {
@@ -573,11 +599,12 @@ export class Controller {
     if (this.state.liveVoice.opening || this.state.liveVoice.on) {
       this.voiceDeclined = true;
       this.barVoice = null;
+      this.apply({ type: "ui/micStopped" });
       return this.closeVoice("switch");
     }
     if (this.state.sharing.kind !== "all" || isRunning(this.state.phase)) return;
     if (provider === "gpt-live" && (continuous !== true || this.state.phase === "idle")) return;
-    this.voiceDeclined = false;
+    this.wantVoice();
     this.barVoice = null;
     this.apply({ type: "ui/openingVoice", provider: opening, note: WAITS_FOR_QUIET });
     const pictures = isVoiceEar(provider) || provider === "gpt-live";
@@ -613,7 +640,7 @@ export class Controller {
   private takeSpoken(words: string, submit: boolean): void {
     this.apply({ type: "ui/open" });
     if (submit) this.submit(words, false);
-    else this.apply({ type: "ui/draft", text: words });
+    else if (!this.state.typed || !voiceOffline(this.state.liveVoice)) this.apply({ type: "ui/draft", text: words });
   }
 
   /** The bridge is done with a guide while the person still goes through its pointers. */

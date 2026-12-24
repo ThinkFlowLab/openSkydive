@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chosenIn, initialState, preferencesIn, reduce, type OverlayState } from "../src/core/overlayState";
 import type { AgentCommand, AgentEvent, VoiceProvider } from "../src/core/protocol";
 import { Controller, type VoiceKeeper } from "../src/ui/controller";
-import { VoiceDrawer } from "../src/ui/voiceDrawer";
 
 const STORED = { micOn: true, defaultView: "pill", privateMode: false, privateApp: null } as const;
 const PICTURES: OverlayState["voicePictures"] = { qwen: { task: true, idle: false }, gemini: { task: true, idle: true } };
@@ -74,14 +73,24 @@ describe("the voice that starts with the bar", () => {
   });
 });
 
-it("a chat server set up on the command line is turned on and off with nothing saved", () => {
+it("a chat server is kept on and off like the other voices", () => {
   const bar = barWith(null);
   bar.handle({ type: "open" });
   bar.handle({ type: "toggleLiveVoice", provider: "asr-chat", screen: true, screenIdle: false });
   expect(sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "asr-chat", voice_screen: true, voice_answers: true });
   bar.handle({ type: "toggleLiveVoice" });
-  expect(sent.at(-1)).toMatchObject({ type: "set_live_voice", on: false });
-  expect(kept).toEqual([]);
+  expect(kept).toEqual([{ on: "asr-chat" }, { on: null }]);
+});
+
+it("a choice says when it could not be saved, until the next one is", async () => {
+  failWith = "The disk is full";
+  const bar = barWith(null);
+  bar.handle({ type: "open" });
+  bar.handle({ type: "toggleLiveVoice", provider: "qwen" });
+  await vi.waitFor(() => expect(bar.current.unsaved).toBe("The disk is full"));
+  failWith = null;
+  bar.handle({ type: "toggleLiveVoice" });
+  await vi.waitFor(() => expect(bar.current.unsaved).toBe(""));
 });
 
 describe("the switch", () => {
@@ -112,88 +121,5 @@ describe("the switch", () => {
     bar.handle({ type: "submit", text: "Open Notes" });
     bar.handle({ type: "toggleLiveVoice", provider: "qwen" });
     expect(kept).toEqual([]);
-  });
-});
-
-describe("a choice", () => {
-  const TICKED = { type: "keepPictures", provider: "qwen", pictures: { task: false, idle: true } } as const;
-
-  it("says when it could not be saved, until the next one is", async () => {
-    failWith = "The disk is full";
-    const bar = barWith(null);
-    bar.handle({ type: "open" });
-    bar.handle(TICKED);
-    await vi.waitFor(() => expect(bar.current.unsaved).toBe("The disk is full"));
-    failWith = null;
-    bar.handle({ type: "toggleLiveVoice", provider: "qwen" });
-    await vi.waitFor(() => expect(bar.current.unsaved).toBe(""));
-  });
-
-  it("is kept for its provider, with the others as they were", () => {
-    const bar = barWith(null);
-    bar.handle(TICKED);
-    expect(bar.current.voicePictures).toEqual({ ...PICTURES, qwen: TICKED.pictures });
-    expect(kept).toEqual([{ source: "qwen", ...TICKED.pictures }]);
-  });
-
-  it("works with nowhere to save, as in the browser preview", () => {
-    const bar = new Controller({
-      transport: { send: () => {}, onEvent: () => () => {} }, render: () => {}, clock: () => 0, newTaskId: () => "t1", openPane: () => {},
-    });
-    bars.push(bar);
-    bar.handle({ type: "open" });
-    bar.handle(TICKED);
-    for (let click = 0; click < 2; click++) bar.handle({ type: "toggleLiveVoice", provider: "qwen" });
-    expect(bar.current.voicePictures).toEqual({ qwen: TICKED.pictures });
-  });
-});
-
-describe("the picture boxes", () => {
-  let drawer: VoiceDrawer;
-  let intents: unknown[];
-  let state: OverlayState;
-  const box = (part: string): HTMLInputElement => drawer.node.querySelector(`[data-part=cloud-screen-${part}]`) as HTMLInputElement;
-  const ticks = (): boolean[] => [box("task").checked, box("idle").checked];
-  const pick = (id: VoiceProvider): void => (drawer.node.querySelector(`[data-source=${id}]`) as HTMLButtonElement).click();
-
-  beforeEach(() => {
-    intents = [];
-    drawer = new VoiceDrawer((intent) => intents.push(intent), { available: true });
-    document.body.replaceChildren(drawer.node);
-    state = reduce(initialState({ voicePictures: PICTURES }), { type: "ui/open" });
-    drawer.update(state);
-  });
-
-  it("show each provider's own ticks, also after the bar closed", () => {
-    pick("qwen");
-    expect(ticks()).toEqual([true, false]);
-    pick("openai");
-    expect(ticks()).toEqual([false, false]);
-    pick("gemini");
-    drawer.reset();
-    drawer.update(reduce(reduce(state, { type: "ui/close" }), { type: "ui/open" }));
-    expect(ticks()).toEqual([true, true]);
-  });
-
-  it("are kept as soon as one is clicked", () => {
-    pick("qwen");
-    box("idle").click();
-    expect(intents).toEqual([{ type: "keepPictures", provider: "qwen", pictures: { task: true, idle: true } }]);
-  });
-
-  it("start unticked for the GPT-Live preview, which keeps none", () => {
-    pick("gemini");
-    pick("gpt-live");
-    expect(ticks()).toEqual([false, false]);
-    box("idle").click();
-    expect(intents).toEqual([]);
-    drawer.update(state);
-    expect(ticks()).toEqual([false, true]);
-  });
-
-  it("are unticked in Private mode", () => {
-    pick("gemini");
-    drawer.update({ ...state, sharing: { kind: "app", app: "Mail" } });
-    expect(ticks()).toEqual([false, false]);
   });
 });

@@ -180,16 +180,22 @@ body {
   border-radius: 16px;
   border: 1px solid rgba(255, 255, 255, 0.22);
   background: rgba(255, 255, 255, 0.12);
-  cursor: default;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
   flex: none;
+}
+.btn:focus-visible, .segment:focus-visible, .starter-chip:focus-visible, .nav-item:focus-visible, .inline-link:focus-visible, .chip-link:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
 }
 /* A label too long for its button is cut; the question beside it keeps its room and Skip its place. */
 .pill[data-full] .btn:not(.icon), .ask-foot .btn { display: inline-flex; align-items: center; justify-content: center; max-width: 200px; }
 .btn-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .btn:hover { background: rgba(255, 255, 255, 0.2); }
-.btn:disabled { opacity: 0.45; }
+.btn:disabled { opacity: 0.45; cursor: default; }
 .btn:disabled:hover { background: rgba(255, 255, 255, 0.12); }
 .btn.primary { background: rgba(255, 255, 255, 0.92); color: #111827; border-color: transparent; }
+.btn.primary:hover { background: #fff; }
 .btn.icon { width: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
 .btn .glyph { width: 12px; height: 12px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 
@@ -365,6 +371,7 @@ body {
 .scroll-hint .show-rest { flex: none; margin-left: auto; height: 28px; padding: 0 10px; font-size: 12px; }
 .scroll-hint .show-rest:disabled { opacity: 0.45; cursor: default; }
 .detail { font-size: 13px; color: var(--meta); }
+.recovery-hint { flex: 1 1 100%; margin: 2px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--amber); }
 .panel-head .dot[data-tone="green"], .panel-head .dot[data-tone="red"] { animation: none; }
 
 /* The request box: a line at first, as tall as its text up to eight lines, then it scrolls. */
@@ -423,10 +430,64 @@ body {
   padding: 0 6px;
   border-radius: 11px;
   white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
 }
+.segment:hover:not(:disabled):not([aria-pressed="true"]) { background: rgba(255, 255, 255, 0.1); color: var(--text); }
+.segment:disabled { cursor: default; }
 .segment .key-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .segment:disabled:not([aria-pressed="true"]) { opacity: 0.45; }
 .segment[aria-pressed="true"] { background: rgba(255, 255, 255, 0.2); color: var(--text); }
+
+/* Starter prompts and quick tips shown on a fresh empty prompt */
+.starters { padding: 8px 10px 4px; margin-top: 4px; border-top: 1px solid rgba(255, 255, 255, 0.1); display: flex; flex-direction: column; gap: 6px; }
+.starter-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.starter-label { font-size: 12px; font-weight: 600; color: var(--meta); margin-right: 2px; }
+.starter-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.starter-chip {
+  font: inherit;
+  font-size: 12px;
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  padding: 4px 10px;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.starter-chip:hover { background: rgba(255, 255, 255, 0.18); border-color: rgba(255, 255, 255, 0.34); }
+.quick-tips { margin: 0; font-size: 11.5px; color: var(--meta); opacity: 0.85; }
+.screen-privacy-note { margin: 0; font-size: 11.5px; color: var(--meta); opacity: 0.85; }
+
+/* Demo mode strip in the panel, so the person always sees when scripted Demo is active */
+.demo-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 2px 2px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  background: rgba(155, 216, 255, 0.14);
+  border: 1px solid rgba(155, 216, 255, 0.32);
+  font-size: 12px;
+}
+.demo-banner-text { flex: 1; min-width: 0; color: var(--blue); }
+
+/* Missing-prerequisites banner in the panel when setup was skipped */
+.setup-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 4px 2px 2px;
+  padding: 7px 10px;
+  border-radius: 12px;
+  background: rgba(255, 197, 102, 0.14);
+  border: 1px solid rgba(255, 197, 102, 0.36);
+  font-size: 12px;
+}
+.setup-banner-text { flex: 1 1 200px; min-width: 0; color: var(--amber); }
+.setup-banner-actions { display: inline-flex; flex-wrap: wrap; gap: 6px; }
 
 /* ---- the ink window: never takes the mouse -------------------------------- */
 [data-view="ink"] body,
@@ -506,7 +567,8 @@ body {
 .settings nav { background: #eceef2; padding: 20px 10px; display: flex; flex-direction: column; gap: 2px; }
 .settings .brand { display: flex; align-items: center; gap: 9px; padding: 0 12px 16px; font-size: 14px; font-weight: 650; letter-spacing: -0.01em; }
 .settings .brand img { width: 28px; height: 28px; border-radius: 7px; flex: none; }
-.nav-item { font: inherit; font-size: 13px; text-align: left; padding: 7px 12px; border: 0; border-radius: 8px; background: transparent; color: #1c1e24; }
+.nav-item { font: inherit; font-size: 13px; text-align: left; padding: 7px 12px; border: 0; border-radius: 8px; background: transparent; color: #1c1e24; cursor: pointer; }
+.nav-item:hover:not([aria-current="page"]) { background: rgba(0, 0, 0, 0.04); }
 .nav-item[aria-current="page"] { background: #fff; font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08); }
 .pane { padding: 28px 36px; max-width: 620px; }
 .pane h1 { font-size: 20px; margin: 0 0 18px; }
@@ -526,11 +588,22 @@ body {
 .segments input:focus-visible + span { outline: 2px solid #1f6feb; outline-offset: -4px; }
 .segments input:checked:focus-visible + span { outline-color: #fff; }
 .pane .btn { color: #1c1e24; background: #fff; border-color: #cfd3da; margin-top: 16px; }
+.pane .btn:hover:not(:disabled) { background: #f3f5f8; border-color: #b7bec9; }
 .pane .btn.primary { background: #1f6feb; color: #fff; border-color: transparent; }
+.pane .btn.primary:hover:not(:disabled) { background: #1a60d1; }
 .shortcut-row { grid-template-columns: 220px auto 1fr; }
 .shortcut-row .btn { margin-top: 0; justify-self: start; min-width: 96px; }
 .shortcut-row .hint { grid-column: 2 / -1; }
 .pane .btn.link { border-color: transparent; background: none; color: #1f6feb; min-width: 0; }
+.voice-page fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.voice-page p:empty { display: none; }
+.voice-page select, .voice-page input[type="text"], .voice-page input[type="password"] { flex: 1 1 100%; min-width: 0; font: inherit; padding: 6px 9px; color: #1c1e24; background: #fff; border: 1px solid #cfd3da; border-radius: 7px; }
+.voice-page .voice-checklist { font-size: 13px; line-height: 1.5; margin: 16px 0 10px; }
+.voice-page .voice-item { padding: 10px 12px; background: #fff; border: 1px solid #e3e5ea; border-radius: 8px; }
+.voice-page .voice-item > span { flex-basis: 100%; }
+.voice-page .voice-item .btn { margin-top: 0; }
+.voice-page .voice-error { margin: 0; color: #b42318; }
+.voice-page .voice-error:empty { display: none; }
 .mode-row { padding: 10px 0; border-bottom: 1px solid #e3e5ea; font-size: 13px; }
 .mode-row label { display: flex; align-items: center; gap: 10px; }
 .mode-row input[type="radio"] { flex: none; width: 14px; height: 14px; margin: 0; }
@@ -578,10 +651,37 @@ body {
 .model-picker .field-row[hidden] { display: none; }
 .model-picker select, .model-picker input { font: inherit; padding: 6px 9px; border: 1px solid #cfd3da; border-radius: 7px; background: #fff; color: #1c1e24; min-width: 0; }
 .model-picker p:empty { display: none; }
+.example-row { display: grid; grid-template-columns: 90px minmax(0, 1fr); align-items: center; gap: 4px 14px; padding: 4px 0 8px; border-bottom: 1px solid #e3e5ea; }
+.example-row[hidden] { display: none; }
+.example-row .hint { justify-self: start; }
+.example-row .chip-link { grid-column: 2; justify-self: start; }
+.chip-link {
+  font: inherit;
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #1f6feb;
+  background: rgba(31, 111, 235, 0.08);
+  border: 1px solid rgba(31, 111, 235, 0.25);
+  border-radius: 999px;
+  padding: 2px 10px;
+  cursor: pointer;
+}
+.chip-link:hover { background: rgba(31, 111, 235, 0.16); border-color: rgba(31, 111, 235, 0.45); }
+.inline-link {
+  font: inherit;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #1f6feb;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.inline-link:hover { color: #1451b8; }
 
 /* ---- the providers with the keys found, in setup on Windows and Linux ------- */
 .provider-list { font-size: 13px; }
-.provider-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid #e3e5ea; }
+.provider-row { display: flex; align-items: center; gap: 8px; padding: 6px 4px; border-bottom: 1px solid #e3e5ea; cursor: pointer; border-radius: 6px; }
+.provider-row:hover { background: rgba(31, 111, 235, 0.04); }
 .provider-row input { margin: 0; }
 .provider-row .hint { margin-left: auto; }
 .provider-row .hint.ok { color: #1a7f37; }
@@ -595,7 +695,9 @@ body {
 [data-view="welcome"] body { background: #f5f6f8; color: #1c1e24; user-select: text; -webkit-user-select: text; }
 /* The root scrolls, as in the settings window: the window has a fixed height and some pages are taller. */
 [data-view="welcome"] { color: #1c1e24; overflow-y: auto; }
-.welcome { padding: 32px 36px; display: flex; flex-direction: column; gap: 4px; min-height: 100vh; box-sizing: border-box; }
+.welcome { padding: 28px 36px 32px; display: flex; flex-direction: column; gap: 4px; min-height: 100vh; box-sizing: border-box; }
+.welcome-brand { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 14px; font-weight: 650; letter-spacing: -0.01em; color: #1c1e24; }
+.welcome-brand img { width: 22px; height: 22px; border-radius: 6px; flex: none; }
 .welcome h1 { font-size: 22px; letter-spacing: -0.3px; margin: 10px 0 6px; }
 .welcome p { font-size: 13px; line-height: 1.5; margin: 6px 0; color: #3d4250; }
 .welcome .progress { display: flex; align-items: center; gap: 10px; font-size: 12px; color: #6b7080; }
@@ -605,7 +707,9 @@ body {
 .welcome .dot.on { background: #1f6feb; }
 .welcome .actions { display: flex; gap: 10px; margin: 14px 0 4px; }
 .welcome .btn { color: #1c1e24; background: #fff; border-color: #cfd3da; }
+.welcome .btn:hover:not(:disabled) { background: #f3f5f8; border-color: #b7bec9; }
 .welcome .btn.primary { background: #1f6feb; color: #fff; border-color: transparent; }
+.welcome .btn.primary:hover:not(:disabled) { background: #1a60d1; }
 .welcome .btn:disabled { opacity: 0.5; }
 .welcome .alert { color: #b42318; }
 .welcome .status { display: flex; align-items: center; gap: 8px; color: #6b7080; }
@@ -613,14 +717,13 @@ body {
 .welcome kbd { font: inherit; font-weight: 600; padding: 1px 6px; border: 1px solid #cfd3da; border-bottom-width: 2px; border-radius: 5px; background: #fff; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-/* Cloud voice: loud on purpose while speech and the screen leave the machine. */
-.cloud-switch[aria-pressed="true"] { color: #fff; background: #c2410c; border-color: #fb923c; }
 /* The speaker button by the status: amber while Cloud voice is muted. */
 .sound[data-muted="true"] { color: #1d1f24; background: var(--amber); }
 .sound[data-muted="true"] .glyph:first-child, .sound[data-muted="false"] .glyph:last-child { display: none; }
-.voice-button { display: inline-flex; align-items: center; gap: 6px; padding: 0 11px; }
-.voice-button[aria-expanded="true"] { background: rgba(255, 255, 255, 0.24); }
-.voice-button[data-on="true"] { background: #c2410c; border-color: #fb923c; }
+.mic .glyph:last-child, .mic[aria-pressed="true"] .glyph:first-child { display: none; }
+.mic[aria-pressed="true"] .glyph:last-child { display: block; }
+/* Cloud voice: loud on purpose while speech and the screen leave the machine. */
+.mic[data-on="cloud"] { background: #c2410c; border-color: #fb923c; color: #fff; }
 .cloud-status { display: flex; align-items: center; gap: 8px; padding: 0 0 4px 10px; }
 .cloud-off { height: 26px; padding: 0 10px; font-size: 12px; }
 .cloud-note { flex: 1; min-width: 0; margin: 0; font-size: 13px; color: var(--meta); }
@@ -628,50 +731,52 @@ body {
 .cloud-next-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .cloud-next-cancel { flex: none; border: 0; background: none; color: inherit; cursor: pointer; font-size: 14px; line-height: 1; }
 
-/* Voice and History open inside the panel, under the request box. They give up height first; a task keeps its own. */
+/* History opens inside the panel, under the request box. It gives up height first; a task keeps its own. */
 .drawer { margin: 6px 0 0; border-top: 1px solid rgba(255, 255, 255, 0.14); max-height: 340px; overflow-y: auto; }
 .panel > .drawer { flex: 0 100 auto; min-height: 0; }
 
-/* Whole wherever the screen has room: its switch sits below what turning it on sends. */
-.voice { max-height: none; display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 16px; padding: 8px 0 2px; font-size: 13px; line-height: 18px; }
-.voice-sources { display: flex; flex-direction: column; gap: 2px; }
-.voice-source {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  height: 32px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 11px;
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  font-weight: 500;
-}
-.voice-source[aria-pressed="true"] { background: rgba(255, 255, 255, 0.2); }
-.voice-source:not(:disabled):hover { background: rgba(255, 255, 255, 0.14); }
-.voice-source:disabled:not([aria-pressed="true"]) { opacity: 0.45; }
-.voice-source-note { font-size: 12px; font-weight: 400; color: var(--meta); }
-.voice-about { padding: 6px 8px 6px 0; color: var(--meta); }
-.voice-about strong { font-size: 14px; color: var(--text); }
-.voice-about p { margin: 0; }
 .voice-checklist { display: flex; flex-direction: column; gap: 8px; }
 .voice-item { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .voice-item:empty { display: none; }
 .voice-item input { flex: 1 1 160px; min-width: 0; font: inherit; padding: 5px 9px; border: 1px solid rgba(255, 255, 255, 0.24); border-radius: 9px; background: rgba(0, 0, 0, 0.2); color: inherit; }
 .voice-item .btn { height: 28px; padding: 0 12px; font-size: 12px; }
 .voice-error { flex-basis: 100%; }
-.welcome .voice-option { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; padding: 10px 12px; margin-top: 8px; font-size: 13px; background: #fff; border: 1px solid #cfd3da; border-radius: 8px; }
+.welcome .voice-fields { border: 0; margin: 0; padding: 0; min-width: 0; }
+.welcome .recommended-note {
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: rgba(31, 111, 235, 0.08);
+  border: 1px solid rgba(31, 111, 235, 0.22);
+  color: #1c1e24;
+}
+.welcome .voice-title-row { display: inline-flex; align-items: center; gap: 6px; }
+.welcome .recommended-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(26, 127, 55, 0.12);
+  color: #1a7f37;
+}
+.welcome .verify-box {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #fff;
+  border: 1px solid #d5d8de;
+}
+.welcome .verify-box[hidden] { display: none; }
+.welcome .verify-rows p { margin: 4px 0; font-size: 12.5px; }
+.welcome .actions { flex-wrap: wrap; }
+.welcome .voice-option { display: grid; grid-template-columns: auto 1fr auto; gap: 2px 10px; padding: 10px 12px; margin-top: 8px; font-size: 13px; background: #fff; border: 1px solid #cfd3da; border-radius: 8px; cursor: pointer; align-items: center; }
+.welcome .voice-option:hover { border-color: #9ba3b2; }
 .welcome .voice-option:has(:checked) { border-color: #1f6feb; }
-.welcome .voice-option .hint { grid-column: 2; }
+.welcome .voice-option .hint { grid-column: 2 / -1; }
+.welcome .voice-option .recommended-badge { grid-row: 1; grid-column: 3; justify-self: end; }
 .welcome .voice-details { display: flex; flex-direction: column; gap: 6px; margin: 10px 0 0; font-size: 13px; }
 .welcome .voice-details[hidden] { display: none; }
 .welcome .voice-details select, .welcome .voice-item input { font: inherit; padding: 6px 9px; color: #1c1e24; background: #fff; border: 1px solid #cfd3da; border-radius: 7px; }
 .welcome .voice-error { margin: 0; color: #b42318; }
-.cloud-screen { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
-.cloud-screen-option { display: grid; grid-template-columns: auto 1fr; gap: 0 8px; color: var(--text); }
-.cloud-screen-option input { margin: 3px 0 0; }
-.cloud-screen-hint { grid-column: 2; color: var(--meta); }
 
 .past { list-style: none; padding: 6px 0 0; }
 .past li:has(> .past-body:not([hidden])) { border-radius: 11px; background: rgba(255, 255, 255, 0.1); }

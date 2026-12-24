@@ -3,8 +3,8 @@
 use openskydive_lib::brain;
 use openskydive_lib::keys::KeyVault;
 use openskydive_lib::model_ref::ModelRef;
-use openskydive_lib::settings::{Settings, TaskModel, VoiceSource};
-use openskydive_lib::voice_setup::{credentials, download, in_use, key, models, on_open, KeyState, Models, NO_ANSWER};
+use openskydive_lib::settings::{QwenRegion, QwenWorkspace, Settings, TaskModel, VoiceSource};
+use openskydive_lib::voice_setup::{check_connection, credentials, download, in_use, key, models, on_open, KeyState, Models, NO_ANSWER};
 use std::sync::Mutex;
 
 struct Vault(&'static [&'static str]);
@@ -50,6 +50,31 @@ fn only_the_picked_voices_variables_reach_the_bridge() {
 }
 
 #[test]
+fn a_chat_server_set_up_in_the_shell_is_ready_with_its_optional_values_or_without() {
+    let local = |name: &str| match name {
+        "OPENSKYDIVE_LIVE_BACKEND" => Some("asr-chat".into()),
+        "OPENSKYDIVE_LIVE_CHAT_API_BASE" => Some("http://localhost:11434/v1".into()),
+        _ => None,
+    };
+    let settings = picked(VoiceSource::AsrChat);
+    assert_eq!(state(VoiceSource::AsrChat, &settings, &local).0, KeyState::Ready);
+    assert_eq!(credentials(&settings, &local, &Vault(&[])).len(), 2);
+    let names: Vec<_> = credentials(&settings, &everything, &Vault(&[])).into_iter().map(|(name, _)| name).collect();
+    assert!(names.contains(&"OPENSKYDIVE_LIVE_CHAT_API_KEY".to_string()) && names.contains(&"OPENSKYDIVE_LIVE_CHAT_MODEL".to_string()));
+    assert_eq!(state(VoiceSource::AsrChat, &settings, &nothing).0, KeyState::Missing);
+}
+
+#[test]
+fn gpt_live_uses_openais_key_and_never_starts_with_the_bar() {
+    let settings = Settings { voice_on: Some(true), ..picked(VoiceSource::GptLive) };
+    assert_eq!(credentials(&settings, &everything, &Vault(&[])), [("OPENAI_API_KEY".to_string(), "set".to_string())]);
+    let models = || Ok(Models { missing_bytes: 0, problem: None });
+    assert_eq!(on_open(|| settings.clone(), &everything, &Vault(&[]), models), Ok(None));
+    let chat = Settings { voice_on: Some(true), ..picked(VoiceSource::AsrChat) };
+    assert_eq!(on_open(|| chat.clone(), &everything, &Vault(&[]), models), Ok(Some(VoiceSource::AsrChat)));
+}
+
+#[test]
 fn a_voice_key_kept_in_the_keychain_reaches_the_bridge() {
     let env = credentials(&picked(VoiceSource::Gemini), &nothing, &Vault(&["GEMINI_API_KEY"]));
     assert_eq!(env, [("GEMINI_API_KEY".to_string(), "kept".to_string())]);
@@ -80,6 +105,20 @@ fn only_the_variables_that_are_missing_are_named() {
 }
 
 #[test]
+fn a_qwen_workspace_saved_in_settings_reaches_the_bridge_with_the_kept_key() {
+    let workspace = Some(QwenWorkspace { region: QwenRegion::Singapore, id: "llm-abc1".into() });
+    let settings = Settings { qwen_workspace: workspace, ..picked(VoiceSource::Qwen) };
+    let vault = Vault(&["DASHSCOPE_API_KEY"]);
+    assert_eq!(key(VoiceSource::Qwen, &settings, &nothing, &vault).state, KeyState::Ready);
+    let env = credentials(&settings, &nothing, &vault);
+    let value = |name: &str| env.iter().find(|(given, _)| given == name).map(|(_, value)| value.as_str());
+    assert_eq!(value("DASHSCOPE_API_KEY"), Some("kept"));
+    assert_eq!(value("DASHSCOPE_REGION"), Some("ap-southeast-1"));
+    assert_eq!(value("DASHSCOPE_WORKSPACE_ID"), Some("llm-abc1"));
+    assert!(credentials(&Settings { private_mode: true, ..settings }, &nothing, &vault).is_empty());
+}
+
+#[test]
 fn demo_is_named_because_cloud_voice_is_off_in_it() {
     let demo = Settings { model: ModelRef { provider: "demo".into(), model: "demo".into() }, ..Settings::default() };
     assert!(key(VoiceSource::Gemini, &demo, &everything, &Vault(&[])).demo);
@@ -96,7 +135,7 @@ fn runtime(arguments: &str, lines: &str, code: i32) -> tempfile::TempDir {
     std::fs::create_dir_all(&bin).unwrap();
     let python = bin.join("python3");
     std::fs::write(&python, format!(
-        "#!/bin/sh\n[ \"$*\" = \"-B -s -E -m openskydive_bridge.voice_models{arguments}\" ] && cat <<'END'\n{lines}\nEND\nexit {code}\n"
+        "#!/bin/sh\n[ \"$*\" = \"-B -s -E -m openskydive_bridge.{arguments}\" ] && cat <<'END'\n{lines}\nEND\nexit {code}\n"
     )).unwrap();
     std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
     dir
@@ -105,10 +144,38 @@ fn runtime(arguments: &str, lines: &str, code: i32) -> tempfile::TempDir {
 #[cfg(unix)]
 #[test]
 fn the_models_answer_is_read_past_other_output() {
-    let dir = runtime("", "a warning\n{\"missing_bytes\": 5, \"problem\": null}", 0);
+    let dir = runtime("voice_models", "a warning\n{\"missing_bytes\": 5, \"problem\": null}", 0);
     assert_eq!(models(dir.path()), Ok(Models { missing_bytes: 5, problem: None }));
-    assert_eq!(models(runtime("", "a warning", 0).path()), Err(NO_ANSWER.into()));
+    assert_eq!(models(runtime("voice_models", "a warning", 0).path()), Err(NO_ANSWER.into()));
     assert_eq!(models(tempfile::tempdir().unwrap().path()), Err(NO_ANSWER.into()));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_connection_check_says_what_the_bridge_found() {
+    let check = |line: &str| {
+        let dir = runtime("voice_check openai", line, 0);
+        check_connection(dir.path(), VoiceSource::OpenAi, &picked(VoiceSource::OpenAi), &everything, &Vault(&[]))
+    };
+    assert_eq!(check("a warning\n{\"problem\": null}"), Ok(()));
+    assert_eq!(check("{\"problem\": \"OpenAI refused the key.\"}"), Err("OpenAI refused the key.".into()));
+    assert_eq!(check("a warning"), Err(NO_ANSWER.into()));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_connection_check_sends_no_key_the_voice_may_not_use() {
+    let dir = runtime("voice_check openai", "{\"problem\": null}", 0);
+    let check = |settings: &Settings, shell: &dyn Fn(&str) -> Option<String>| {
+        check_connection(dir.path(), VoiceSource::OpenAi, settings, shell, &Vault(&[]))
+    };
+    let refused = Err("Set this voice up first.".to_string());
+    assert_eq!(check(&picked(VoiceSource::Gemini), &everything), refused);
+    assert_eq!(check(&picked(VoiceSource::OpenAi), &nothing), refused);
+    // Its own voice is picked and has its key, but another one is asked about.
+    let other = check_connection(dir.path(), VoiceSource::Gemini, &picked(VoiceSource::OpenAi), &everything, &Vault(&[]));
+    assert_eq!(other, refused);
+    assert_eq!(check(&Settings { private_mode: true, ..picked(VoiceSource::OpenAi) }, &everything), refused);
 }
 
 #[test]
@@ -137,7 +204,7 @@ fn another_voice_needs_a_new_bridge_to_get_its_key() {
 fn a_download_tells_its_progress_and_how_it_ended() {
     let run = |lines: &str, code| {
         let seen = Mutex::new(vec![]);
-        let ended = download(runtime(" --download", lines, code).path(), |p| seen.lock().unwrap().push((p.done, p.total)));
+        let ended = download(runtime("voice_models --download", lines, code).path(), |p| seen.lock().unwrap().push((p.done, p.total)));
         (seen.into_inner().unwrap(), ended)
     };
     assert_eq!(run("{\"done\": 1, \"total\": 2}\n{\"ok\": true}", 0), (vec![(1, 2)], Ok(())));

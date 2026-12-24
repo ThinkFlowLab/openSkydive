@@ -50,6 +50,14 @@ Each patch's note says what it does in full. In short:
   Installed apps with a longer name that holds that one come with it, so that the bridge does not open the wrong one.
 - `0012-wait-for-a-linux-app-s-elements-after-opening-it.patch`: on Linux, opening an app and reading it in one call
   waits up to 1.5 s for the window's elements, which come a little after the window. That read was often empty.
+- `0016-read-many-unread-nodes-in-one-request.patch`: finding a control by name on a large page fills in the nodes it
+  has not read with a few requests, not hundreds. The search still reads every node before it accepts one match.
+- `0021-find-and-place-the-controls-of-gtk4-windows.patch`: on Linux with X11, the controls of a GTK4 window are found
+  wherever the window stands, not only in the top left corner. Pointer input is refused where GTK4 reports a
+  wrong place or something hidden is in the way: in a popover, scrolled out of view, on a page that is not shown.
+- `0023-compare-the-name-again-when-a-search-ends.patch`: when a control was renamed while it was
+  looked up by name, the search runs again within its own `timeout_ms` and then fails with `stale_target`, instead of
+  returning the renamed control to be clicked.
 
 ## Adding a patch
 

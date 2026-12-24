@@ -16,23 +16,30 @@ import {
   guideComplete,
   guideFinished,
   HANDS_BUSY,
+  hasSetupGaps,
+  isDemoActive,
   isRunning,
+  PICK_APP,
   PICTURE_MAX_SIDE,
   takesDictation,
+  talksThrough,
+  voiceActive,
   takesRequest,
   takesSteering,
   taskMode,
+  voiceOffline,
   type LiveVoice,
   type OverlayState,
   type Phase,
 } from "../core/overlayState";
 import type { Intent } from "../core/intent";
-import { isPreviewDataUrl, type OverlayMode, type VoiceState } from "../core/protocol";
+import { isPreviewDataUrl, type OverlayMode, type VoiceProvider, type VoiceState } from "../core/protocol";
 import { micIntent } from "../core/shortcutRouter";
 import { forInputMethod, NO_KEY_LABELS, type KeyLabels } from "../core/shortcuts";
+import { onboardingCopy, type OnboardingCopy, type UiLocale } from "../core/uiLocale";
 import { MODES, modeInfo } from "./modes";
+import { picturesSeen, TalkLine } from "./talkLine";
 import { billedTo, CLOUD_SOURCES, speechGoes } from "./voiceChecklist";
-import { makerOf, VoiceDrawer, voiceActive } from "./voiceDrawer";
 import { VOICE_UNAVAILABLE, type VoiceInfo } from "./voice";
 
 export type { Intent };
@@ -147,6 +154,63 @@ const DISMISS: ButtonSpec = { label: "Dismiss", intent: { type: "dismiss" }, ico
 const RETRY: ButtonSpec = { label: "Retry", intent: { type: "retry" }, key: "rerun" };
 const RUN_FOR_REAL: ButtonSpec = { label: "Run it for real", intent: { type: "runForReal" }, primary: true };
 const FOLLOW_UP: ButtonSpec = { label: "Follow up", intent: { type: "open" }, key: "toggle" };
+/** No key: the shortcut opens the bar for a new request. */
+const FOLLOW_UP_STOPPED: ButtonSpec = { label: "Follow up", intent: { type: "open", followUp: true } };
+
+// Translate only built-in controls. Confirmation wording supplied by the agent stays intact.
+const zhButtons = new Map<ButtonSpec, string>([
+  [PAUSE, "暂停"], [PAUSED, "暂停"], [STOP, "停止"], [RESUME, "继续"], [DISMISS, "关闭"],
+  [RETRY, "重试"], [RUN_FOR_REAL, "实际执行"], [FOLLOW_UP, "追问"], [FOLLOW_UP_STOPPED, "追问"], [EXPAND, "展开"],
+]);
+
+function localizedButtons(buttons: ButtonSpec[], locale: UiLocale): ButtonSpec[] {
+  return locale === "zh-CN" ? buttons.map((b) => ({ ...b, label: zhButtons.get(b) ?? b.label })) : buttons;
+}
+
+interface FailureRecovery {
+  button: ButtonSpec;
+  hint: string;
+}
+
+/**
+ * Maps a task failure to the most direct recovery destination and neutral hint, considering both error keywords and
+ * whether the failure happened before any desktop step ran (e.g., raw Gemini 404 before step 1), without assuming
+ * every 404 is a wrong model name.
+ */
+function recoveryForFailure(state: OverlayState, t: OnboardingCopy): FailureRecovery | null {
+  if (state.phase !== "failed") return null;
+  if (state.message === PICK_APP) {
+    return { button: { label: t.openPrivacy, intent: { type: "openPane", pane: "privacy" } }, hint: t.recoveryPrivacyHint };
+  }
+  const text = `${state.message} ${state.detail}`;
+  if (/\b(accessibility|screen recording|screen capture|not trusted|tcc)\b|辅助功能|录屏/i.test(text)) {
+    return { button: { label: t.openPermissions, intent: { type: "openWelcome" } }, hint: t.recoveryPermissionsHint };
+  }
+  if (/\b(microphone|mic|audio device|speech recognition|cloud voice|live voice)\b|麦克风|语音/i.test(text)) {
+    return { button: { label: t.openVoice, intent: { type: "openPane", pane: "voice" } }, hint: t.recoveryVoiceHint };
+  }
+  const modelLike =
+    /\b([a-z0-9_]*api[_ ]?key|keychain|provider|model|api version|endpoint|base_url|settings|unauthorized|authentication|invalid_api_key|connection refused|econnrefused|ollama|lm studio)\b|models\/|密钥|模型设置/i.test(
+      text,
+    );
+  const preStepHttp =
+    state.steps.length === 0 &&
+    /(?:\b(?:http|error\s+code|status(?:\s+code)?)\s*[:=]?\s*(?:401|403|404)\b|\b(?:401|403|404)\s+(?:unauthorized|forbidden|not\s+found)\b|['"]code['"]\s*:\s*(?:401|403|404)\b)/i.test(
+      text,
+    );
+  if (modelLike || preStepHttp) {
+    return { button: { label: t.openModels, intent: { type: "openPane", pane: "models" } }, hint: t.recoveryModelsHint };
+  }
+  return null;
+}
+
+/** One-line control reminder that matches the effective mode and pauseOnInput setting. */
+function quickTipsText(mode: OverlayMode, pauseOnInput: boolean, t: OnboardingCopy): string {
+  if (!pauseOnInput) return t.quickTipsBase;
+  if (mode === "act") return `${t.quickTipsBase} · ${t.quickTipsActPause}`;
+  if (mode === "background") return `${t.quickTipsBase} · ${t.quickTipsBgPause}`;
+  return t.quickTipsBase;
+}
 
 const TONES: Record<Phase, Tone> = {
   idle: "blue",
@@ -160,6 +224,11 @@ const TONES: Record<Phase, Tone> = {
   done: "green",
   failed: "red",
   stopped: "grey",
+};
+
+const STATUS_ZH: Record<Phase, string> = {
+  idle: "", prompt: "准备就绪", thinking: "思考中", working: "执行中", guiding: "引导中",
+  paused: "已暂停", confirm: "等待确认", undone: "已撤销", done: "已完成", failed: "失败", stopped: "已停止",
 };
 
 const STATUS: Record<Phase, string> = {
@@ -647,7 +716,7 @@ const guideButton = (state: OverlayState): ButtonSpec => ({
 function answerButtons(state: OverlayState): ButtonSpec[] {
   const { confirm } = state;
   if (confirm === null) return [];
-  const skip: ButtonSpec = { label: "Skip", intent: { type: "answer", allow: false }, key: "skip", answers: confirm.id };
+  const skip: ButtonSpec = { label: state.uiLocale === "zh-CN" ? "跳过" : "Skip", intent: { type: "answer", allow: false }, key: "skip", answers: confirm.id };
   const off = !canAllow(state);
   if (off && confirm.picture !== "none") return [skip];
   return [{ label: confirm.allow, intent: { type: "answer", allow: true }, primary: true, key: "allow", answers: confirm.id, off }, skip];
@@ -683,7 +752,12 @@ const NOT_LISTENING_WHY = "Voice is not listening while this task runs. Expand t
 /** What voice could not pass on, first on the open panel's line; the pill has it as its title. */
 const lostWords = (state: OverlayState): string => state.voiceAlert && `${alertText(state.voiceAlert)}. `;
 
-const openingLine = (provider: NonNullable<LiveVoice["opening"]>, waits: string): string => `Starting cloud voice with ${makerOf(provider)}. ${waits}`.trimEnd();
+const openingLine = (provider: NonNullable<LiveVoice["opening"]>, waits: string): string => `Starting cloud voice with ${CLOUD_SOURCES[provider].maker}. ${waits}`.trimEnd();
+
+const picturesToo = (state: OverlayState, provider: VoiceProvider): string => {
+  const seen = picturesSeen(state, provider);
+  return seen === "" ? "" : ` Pictures of ${seen} go too.`;
+};
 
 /** The active destination and the provider's cost or budget reservation. */
 export function cloudLine(state: OverlayState): string {
@@ -696,13 +770,19 @@ export function cloudLine(state: OverlayState): string {
       : liveVoice.connected ? "OpenAI receives all microphone audio."
       : `Microphone on. ${liveVoice.note || "Connecting to OpenAI…"}`;
     const budget = liveVoice.spentUsd > 0 ? ` $${liveVoice.spentUsd.toFixed(2)} reserved in your voice budget.` : "";
-    return `GPT-Live · ${status}${budget}`;
+    return `GPT-Live · ${status}${budget}${picturesToo(state, liveVoice.provider)}`;
   }
-  if (!liveVoice.listening) return liveVoice.note || "Please wait for microphone access. Allow it in System Settings if prompted.";
   const spent = `$${liveVoice.spentUsd.toFixed(2)} so far`;
   const { provider = "gemini", note } = liveVoice;
   const source = CLOUD_SOURCES[provider];
-  return `${lostWords(state)}${CLOUD_ON}: your microphone is on. ${speechGoes(source)}${billedTo(source)}, ${spent}.${note && ` ${note}`}`;
+  if (voiceOffline(liveVoice)) {
+    const review = takesRequest(state.phase) && state.draft ? " Review the text before pressing Run." : "";
+    const retry = liveVoice.listening ? " Mic on. Speak to retry." : "";
+    return `${lostWords(state)}${note}${review} Settings → Models → Check setup.${retry} ${speechGoes(source)}${billedTo(source)}, ${spent}.${picturesToo(state, provider)}`;
+  }
+  const waits = note || "Please wait for microphone access. Allow it in System Settings if prompted.";
+  if (!liveVoice.listening) return `${waits} ${speechGoes(source)}.${picturesToo(state, provider)}`;
+  return `${lostWords(state)}${CLOUD_ON}: your microphone is on. ${speechGoes(source)}${billedTo(source)}, ${spent}.${picturesToo(state, provider)}${note && ` ${note}`}`;
 }
 
 const cloudBadge = (): HTMLElement => el("span", { class: "cloud-badge", "data-part": "cloud-badge" }, [CLOUD_ON]);
@@ -723,9 +803,10 @@ function badgeText({ provider, activity }: LiveVoice, short: boolean): string {
 
 function updateBadge(badge: HTMLElement, { liveVoice, phase }: OverlayState, short: boolean): void {
   const { activity } = liveVoice;
-  setAttr(badge, "title", CLOUD_ON);
-  setAttr(badge, "data-voice", liveVoice.listening && activity ? activity.state : null);
-  setText(badge, liveVoice.listening ? badgeText(liveVoice, short) : "Starting voice…");
+  const offline = voiceOffline(liveVoice);
+  setAttr(badge, "title", offline ? liveVoice.note : CLOUD_ON);
+  setAttr(badge, "data-voice", offline ? "offline" : liveVoice.listening && activity ? activity.state : null);
+  setText(badge, offline ? "Voice offline" : liveVoice.listening ? badgeText(liveVoice, short) : "Starting voice…");
   setShown(badge, phase !== "stopped" && (liveVoice.on || liveVoice.opening === "gpt-live"));
 }
 
@@ -854,7 +935,7 @@ const failedButtons = (state: OverlayState): ButtonSpec[] => [...retryOf(state),
 const retryOf = (state: OverlayState): ButtonSpec[] => (state.request === "" ? [] : [RETRY]);
 
 /** Another agent's stopped task keeps no turns, so only the person's own can be followed up. */
-const stoppedButtons = (state: OverlayState): ButtonSpec[] => (state.turns.length > 0 ? [FOLLOW_UP, DISMISS] : [DISMISS]);
+const stoppedButtons = (state: OverlayState): ButtonSpec[] => (state.turns.length > 0 ? [FOLLOW_UP_STOPPED, DISMISS] : [DISMISS]);
 
 const ENDED: readonly Phase[] = ["done", "failed", "stopped"];
 
@@ -866,7 +947,10 @@ function markOutcome(node: Element, state: OverlayState): void {
 }
 
 function resultButtons(state: OverlayState): ButtonSpec[] {
-  if (state.phase === "failed") return [...retryOf(state), DISMISS];
+  if (state.phase === "failed") {
+    const fix = recoveryForFailure(state, onboardingCopy(state.uiLocale));
+    return [...retryOf(state), ...(fix === null ? [] : [fix.button]), DISMISS];
+  }
   if (canRunForReal(state)) return [RUN_FOR_REAL, DISMISS];
   return ENDED.includes(state.phase) ? [DISMISS] : [];
 }
@@ -911,7 +995,7 @@ class Pill {
     setAttr(this.title, "title", line.title);
     this.tag.update(line.tag);
     this.meta.update(line.meta);
-    this.buttons.update(line.buttons, { ...NO_KEY_LABELS, toggle: labels.toggle, stop: labels.stop });
+    this.buttons.update(localizedButtons(line.buttons, state.uiLocale), { ...NO_KEY_LABELS, toggle: labels.toggle, stop: labels.stop });
     this.buttons.look();
     this.showNewest(line.title === quoted(wordsSaid(state)));
     this.reportTall(state);
@@ -947,6 +1031,12 @@ class Pill {
 
 // ---- the panel --------------------------------------------------------------------------------
 
+/** Another agent's stopped task has no Follow up to press (`stoppedButtons`). */
+function notTaken({ fromAgent }: OverlayState): string {
+  const rerun = fromAgent ? "stop the task and run them" : "stop the task, press Follow up and run them";
+  return `The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: ${rerun}, or send them once it ends.`;
+}
+
 /** What the panel says of the last new instruction typed while the task works. */
 export function steerNote(state: OverlayState): string {
   const { steering } = state;
@@ -962,16 +1052,30 @@ export function steerNote(state: OverlayState): string {
     case "read":
       return "The agent has your change.";
     case "not_taken":
-      return "The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: stop the task and run them, or send them once it ends.";
+      return notTaken(state);
   }
+}
+
+const cloudOffer = ({ talk }: OverlayState): string => (talk.ready ? "Type what to do, or click the mic to talk" : "Type what to do");
+
+const picksCloud = (state: OverlayState): boolean => talksThrough(state).source !== "dictation";
+
+/** Whether dictation is the voice of this bar now: neither missing, nor in the place of a cloud voice. */
+const mayListen = (state: OverlayState, voice: VoiceInfo): boolean =>
+  voice.available && !blocksDictation(state.liveVoice) && (!picksCloud(state) || takesDictation(state));
+
+/** What the empty box of a bar that has done nothing yet says. */
+function firstWords(state: OverlayState, voice: boolean, listening: boolean): string {
+  if (!listening && picksCloud(state)) return cloudOffer(state);
+  if (!voice) return "Type what to do (voice is not available here)";
+  if (!state.micOn) return "Type what to do (mic is off, click the mic to turn it on)";
+  return listening ? "Say or type what to do" : "Type what to do";
 }
 
 function placeholder(state: OverlayState, voice: boolean, listening: boolean): string {
   if (isRunning(state.phase)) return takesSteering(state) ? "Change course: type and press Enter" : "Working…";
   if (state.phase !== "prompt" || state.turns.length > 0) return listening ? "Say or type a follow-up" : "Follow up";
-  if (!voice) return "Type what to do (voice is not available here)";
-  if (!state.micOn) return "Type what to do (mic is off, click the mic to turn it on)";
-  return listening ? "Say or type what to do" : "Type what to do";
+  return firstWords(state, voice, listening);
 }
 
 /** The key that starts dictation: the mic's own reaches only a panel with the keyboard. */
@@ -983,7 +1087,7 @@ function pressToTalk(state: OverlayState, labels: KeyLabels): string {
 /** Whether dictation listens now and, when it does not, how to talk; "" while something else has the microphone. */
 function dictationLine(state: OverlayState, voice: VoiceInfo, labels: KeyLabels): string {
   const { name = "dictation" } = voice;
-  if (!takesRequest(state.phase) || !voice.available || blocksDictation(state.liveVoice)) return "";
+  if (!takesRequest(state.phase) || !mayListen(state, voice)) return "";
   if (!state.micOn) return "Not listening. The mic is off.";
   if (state.typed) return "Not listening while the box has text you typed.";
   if (awaitsInvite(state)) return `Not listening. Click the mic${pressToTalk(state, labels)} to talk.`;
@@ -996,7 +1100,7 @@ function dictationLine(state: OverlayState, voice: VoiceInfo, labels: KeyLabels)
  */
 function voiceLine(state: OverlayState, voice: VoiceInfo, labels: KeyLabels): string {
   if (isRunning(state.phase))
-    return voice.available && state.micOn && !blocksDictation(state.liveVoice) ? "Not listening while the task runs." : "";
+    return state.micOn && mayListen(state, voice) ? "Not listening while the task runs." : "";
   const line = dictationLine(state, voice, labels);
   return awaitsInvite(state) && line !== "" ? line : (voice.stopped ?? voice.held ?? line);
 }
@@ -1046,17 +1150,29 @@ class Panel {
   private readonly badge = cloudBadge();
   private readonly sound: HTMLButtonElement;
   private readonly historyButton: HTMLButtonElement;
-  private readonly voiceButton: HTMLButtonElement;
-  private readonly voiceDrawer: VoiceDrawer;
+  private readonly talkLine: TalkLine;
   private readonly historyDrawer: HistoryDrawer;
   private readonly cloudStatus: HTMLElement;
   private readonly cloudNote: HTMLElement;
-  private readonly cloudOff: HTMLButtonElement;
   private readonly cloudNext: HTMLElement;
   private readonly cloudNextText: HTMLElement;
   private readonly run: HTMLButtonElement;
   private readonly modes = new Map<OverlayMode, HTMLButtonElement>();
   private readonly modeHint: HTMLElement;
+  private readonly demoBanner: HTMLElement;
+  private readonly demoBannerText: HTMLElement;
+  private readonly demoSwitch: HTMLButtonElement;
+  private readonly setupBanner: HTMLElement;
+  private readonly setupBannerText: HTMLElement;
+  private readonly setupPermBtn: HTMLButtonElement;
+  private readonly setupModelBtn: HTMLButtonElement;
+  private readonly setupDemoBtn: HTMLButtonElement;
+  private readonly starters: HTMLElement;
+  private readonly starterLabel: HTMLElement;
+  private readonly starterChips: HTMLElement;
+  private readonly screenPrivacyNote: HTMLElement;
+  private readonly quickTips: HTMLElement;
+  private shownStarterKey = "";
   private readonly voiceNote: HTMLElement;
   private readonly steerNote: HTMLElement;
   private readonly turns: HTMLOListElement;
@@ -1108,6 +1224,7 @@ class Panel {
   private readonly result: HTMLElement;
   private readonly answer: HTMLElement;
   private readonly detail: HTMLElement;
+  private readonly recoveryHint: HTMLElement;
   private readonly resultButtons: ButtonRow;
   private shownTurns = -1;
   /** The height the bar had room for when it was last drawn (`barRoom.ts`). */
@@ -1116,7 +1233,7 @@ class Panel {
   private broughtFor = "";
 
   constructor(
-    emit: Emit,
+    private readonly emit: Emit,
     private readonly voice: VoiceInfo,
     readHistory: ReadHistory,
     private readonly seeing: Seeing,
@@ -1157,22 +1274,18 @@ class Panel {
       }
       if (event.key === "Escape") emit({ type: "close" });
     });
-    this.mic = el("button", { type: "button", class: "btn icon mic", "aria-label": "Microphone" }, [icon("mic")]);
+    this.mic = el("button", { type: "button", class: "btn icon mic", "aria-label": "Microphone" }, [icon("mic"), icon("wave")]);
     this.mic.addEventListener("click", () => this.pressMic(emit));
     this.hinted.push([this.mic, "mic"]);
     this.voiceNote = el("p", { class: "voice-note", "data-part": "voice-note", role: "status" });
     this.steerNote = el("p", { class: "voice-note", "data-part": "steer-note", role: "status" });
-    this.voiceDrawer = new VoiceDrawer(emit, voice);
-    this.voiceButton = el("button", { type: "button", class: "btn voice-button" }, ["Voice", icon("expand")]);
-    this.voiceButton.addEventListener("click", () => emit({ type: "toggleDrawer", drawer: "voice" }));
+    this.talkLine = new TalkLine(emit);
     this.historyDrawer = new HistoryDrawer(readHistory, (text) => {
       emit({ type: "reuse", text });
       this.focus();
     });
     this.cloudNote = el("p", { class: "cloud-note", "data-part": "cloud-note", role: "status" });
-    this.cloudOff = el("button", { type: "button", class: "btn cloud-off", "data-part": "cloud-off" });
-    this.cloudOff.addEventListener("click", () => emit({ type: "toggleLiveVoice" }));
-    this.cloudStatus = el("div", { class: "cloud-status", "data-part": "cloud-status" }, [this.cloudNote, this.cloudOff]);
+    this.cloudStatus = el("div", { class: "cloud-status", "data-part": "cloud-status" }, [this.cloudNote]);
     this.cloudNextText = el("span", { class: "cloud-next-text", "data-part": "cloud-next-text" });
     const cancelNext = el("button", { type: "button", class: "cloud-next-cancel", "data-part": "cloud-next-cancel", "aria-label": "Cancel next request", title: "Cancel next request" }, ["×"]);
     cancelNext.addEventListener("click", () => emit({ type: "cancelVoiceQueue" }));
@@ -1187,6 +1300,34 @@ class Panel {
       return button;
     });
     this.modeHint = el("p", { class: "mode-hint", "data-part": "mode-hint" });
+    this.demoBannerText = el("span", { class: "demo-banner-text" });
+    this.demoSwitch = el("button", { type: "button", class: "btn cloud-off", "data-part": "demo-switch" });
+    this.demoSwitch.addEventListener("click", () => emit({ type: "openPane", pane: "models" }));
+    this.demoBanner = el("div", { class: "demo-banner", "data-part": "demo-banner", role: "status" }, [
+      this.demoBannerText,
+      this.demoSwitch,
+    ]);
+    this.setupBannerText = el("span", { class: "setup-banner-text" });
+    this.setupPermBtn = el("button", { type: "button", class: "btn cloud-off", "data-part": "setup-permissions" });
+    this.setupPermBtn.addEventListener("click", () => emit({ type: "openWelcome" }));
+    this.setupModelBtn = el("button", { type: "button", class: "btn cloud-off", "data-part": "setup-model" });
+    this.setupModelBtn.addEventListener("click", () => emit({ type: "openPane", pane: "models" }));
+    this.setupDemoBtn = el("button", { type: "button", class: "btn cloud-off", "data-part": "setup-demo" });
+    this.setupDemoBtn.addEventListener("click", () => emit({ type: "useDemo" }));
+    this.setupBanner = el("div", { class: "setup-banner", "data-part": "setup-banner", role: "status" }, [
+      this.setupBannerText,
+      el("span", { class: "setup-banner-actions" }, [this.setupPermBtn, this.setupModelBtn, this.setupDemoBtn]),
+    ]);
+    this.starterLabel = el("span", { class: "starter-label" }, ["Try"]);
+    this.starterChips = el("div", { class: "starter-chips" });
+    this.screenPrivacyNote = el("p", { class: "screen-privacy-note", "data-part": "screen-privacy-note" });
+    this.quickTips = el("p", { class: "quick-tips", "data-part": "quick-tips" });
+    this.starters = el("div", { class: "starters", "data-part": "starters" }, [
+      el("div", { class: "starter-row" }, [this.starterLabel, this.starterChips]),
+      this.screenPrivacyNote,
+      this.quickTips,
+    ]);
+    this.fillStarters(false, "en");
 
     this.turns = el("ol", { class: "turns", "data-part": "turns" });
     this.request = el("span", { class: "request", "data-part": "request" });
@@ -1228,7 +1369,8 @@ class Panel {
     this.askPreview = new Preview(this.ask, () => this.pictureMissing, (id, shown) => emit({ type: "picture", id, shown }));
     this.answer = el("p", { class: "answer", "data-part": "answer" });
     this.detail = el("p", { class: "detail", "data-part": "detail" });
-    this.result = el("div", { class: "result" }, [this.answer, this.detail]);
+    this.recoveryHint = el("p", { class: "recovery-hint", "data-part": "recovery-hint" });
+    this.result = el("div", { class: "result" }, [this.answer, this.detail, this.recoveryHint]);
     this.nowHead = el("div", { class: "now-head", "data-part": "now-head" }, [this.request, this.sharing, this.model, this.elapsed, this.nowButtons.node]);
     this.now = el("section", { class: "now", "data-part": "now" }, [
       this.nowHead,
@@ -1255,23 +1397,71 @@ class Panel {
       this.input,
       el("div", { class: "tools" }, [
         el("div", { class: "modes", role: "group", "aria-label": "Mode" }, segments),
-        el("div", { class: "tools-end" }, [this.mic, this.voiceButton, this.run]),
+        el("div", { class: "tools-end" }, [this.mic, this.run]),
       ]),
       this.modeHint,
+      this.demoBanner,
+      this.setupBanner,
+      this.talkLine.node,
       this.cloudStatus,
       this.cloudNext,
       this.voiceNote,
       this.steerNote,
-      this.voiceDrawer.node,
+      this.starters,
       this.historyDrawer.node,
       body,
       this.askFoot,
     ]);
   }
 
+  private fillStarters(demo: boolean, uiLocale: UiLocale): void {
+    const key = `${demo}:${uiLocale}`;
+    if (this.shownStarterKey === key) return;
+    this.shownStarterKey = key;
+    const t = onboardingCopy(uiLocale);
+    setText(this.starterLabel, t.starterLabel);
+    setText(this.screenPrivacyNote, t.screenPrivacyNote);
+    setShown(this.screenPrivacyNote, !demo);
+    const prompts = demo ? [t.demoStarter] : t.starters;
+    this.starterChips.replaceChildren(
+      ...prompts.map((text) => {
+        const chip = el("button", { type: "button", class: "starter-chip", "data-part": "starter-chip" }, [text]);
+        chip.addEventListener("click", () => {
+          this.emit({ type: "typed", text });
+          this.setInput(text);
+          this.focus();
+        });
+        return chip;
+      }),
+    );
+  }
+
+  private updateSetupBanner(state: OverlayState, demo: boolean, t: OnboardingCopy): void {
+    const gaps = state.setupGaps;
+    const show = !demo && hasSetupGaps(gaps) && !isRunning(state.phase) && state.phase !== "confirm";
+    setShown(this.setupBanner, show);
+    if (!show) return;
+    const perms = [
+      ...(gaps.accessibility ? [t.missingNames.accessibility] : []),
+      ...(gaps.screen ? [t.missingNames.screen] : []),
+    ].join(t.missingJoiner);
+    const text = gaps.model && perms
+      ? t.setupNeededBoth(perms)
+      : gaps.model
+        ? t.setupNeededModel
+        : t.setupNeededPermissions(perms);
+    setText(this.setupBannerText, text);
+    setText(this.setupPermBtn, t.finishPermissions);
+    setText(this.setupModelBtn, t.setUpModel);
+    setText(this.setupDemoBtn, t.tryDemoFirst);
+    setShown(this.setupPermBtn, perms !== "");
+    setShown(this.setupModelBtn, gaps.model);
+    setShown(this.setupDemoBtn, gaps.model);
+  }
+
   update(state: OverlayState, labels: KeyLabels): void {
     setAttr(this.dot, "data-tone", TONES[state.phase]);
-    setText(this.status, STATUS[state.phase]);
+    setText(this.status, (state.uiLocale === "zh-CN" ? STATUS_ZH : STATUS)[state.phase]);
     // A mic that cannot listen carries no key cap.
     for (const [button, key] of this.hinted) setHint(button, button === this.mic && !this.voice.available ? "" : labels[key]);
     this.last = state;
@@ -1355,10 +1545,6 @@ class Panel {
     this.seenParts.forget();
   }
 
-  resetCloudPermissions(): void {
-    this.voiceDrawer.reset();
-  }
-
   private updateModes(state: OverlayState, steers: boolean): void {
     // While a task runs, the mode it runs in; after that, the one the person's next request runs in.
     const shown = isRunning(state.phase) ? taskMode(state) : state.mode;
@@ -1372,18 +1558,14 @@ class Panel {
   }
 
   private updateDrawers(state: OverlayState): void {
-    const asking = state.phase === "confirm";
-    for (const [button, drawer] of [[this.voiceButton, "voice"], [this.historyButton, "history"]] as const) {
-      setAttr(button, "aria-expanded", String(state.drawer === drawer));
-      button.disabled = asking;
-    }
-    setAttr(this.voiceButton, "data-on", String(state.liveVoice.on));
-    this.voiceDrawer.update(state);
+    setAttr(this.historyButton, "aria-expanded", String(state.drawer === "history"));
+    this.historyButton.disabled = state.phase === "confirm";
     this.historyDrawer.update(state.drawer === "history", isRunning(state.phase));
   }
 
-  /** Stays in sight whichever drawer is open: where speech goes, and one click to stop it. */
+  /** Stays in sight whichever drawer is open: where speech goes. The microphone's button stops it. */
   private updateCloudStatus(state: OverlayState): void {
+    this.talkLine.update(state);
     updateBadge(this.badge, state, false);
     const voiceSound = state.voiceSound ? "Mute spoken replies" : "Turn spoken replies on";
     setAttr(this.sound, "aria-label", voiceSound);
@@ -1394,8 +1576,6 @@ class Panel {
     const line = [cloudLine(state), unsaved].filter((part) => part !== "").join(" ");
     setText(this.cloudNote, line);
     setAttr(this.cloudNote, "data-on", String(state.liveVoice.on));
-    setText(this.cloudOff, state.liveVoice.opening === undefined ? "Turn off" : "Cancel");
-    setShown(this.cloudOff, voiceActive(state));
     setShown(this.cloudStatus, line !== "");
     const next = state.liveVoice.on ? state.voiceNext : null;
     setText(this.cloudNextText, next === null ? "" : `Next: ${inSentenceCase(next.text)}${next.count > 1 ? ` (+${next.count - 1})` : ""}`);
@@ -1411,9 +1591,27 @@ class Panel {
     setAttr(this.input, "placeholder", cloud ? cloudPlaceholder(state) : placeholder(state, voice, this.dictates(state)));
     const typing = takes || steers;
     if (this.input.disabled === typing) this.input.disabled = !typing;
-    if (this.run.disabled === typing) this.run.disabled = !typing;
+    const runs = typing && state.draft.trim() !== "";
+    if (this.run.disabled === runs) this.run.disabled = !runs;
     this.updateModes(state, steers);
-    this.updateMic(state, cloud);
+    this.updateMic(state);
+    const t = onboardingCopy(state.uiLocale);
+    const demo = isDemoActive(state);
+    setText(this.demoBannerText, state.demoForced ? t.demoForcedBanner : t.demoSavedBanner);
+    setText(this.demoSwitch, t.switchRealModel);
+    setShown(this.demoSwitch, !state.demoForced);
+    setShown(this.demoBanner, demo && !isRunning(state.phase) && state.phase !== "confirm");
+    this.updateSetupBanner(state, demo, t);
+    this.fillStarters(demo, state.uiLocale);
+    setText(this.quickTips, quickTipsText(state.mode, state.pauseOnInput, t));
+    const freshPrompt =
+      state.phase === "prompt" &&
+      state.draft.trim() === "" &&
+      state.turns.length === 0 &&
+      state.request === "" &&
+      state.drawer === null &&
+      !state.asksGptLive;
+    setShown(this.starters, freshPrompt);
     const note = voiceLine(state, this.voice, labels);
     setText(this.voiceNote, note);
     setShown(this.voiceNote, note !== "");
@@ -1429,16 +1627,22 @@ class Panel {
     return this.voice.available && !this.voice.stopped && takesDictation(state);
   }
 
-  /** The mic is lit only while dictation listens. */
-  private updateMic(state: OverlayState, cloud: boolean): void {
-    const voice = this.voice.available && !cloud;
-    const usable = voice && takesRequest(state.phase);
+  /** The one button that starts and stops listening, with the voice picked in Settings. */
+  private updateMic(state: OverlayState): void {
+    const on = voiceActive(state) ? "cloud" : this.dictates(state) ? "dictation" : null;
+    const usable = micIntent(state) !== null && (on === "cloud" || picksCloud(state) || this.voice.available);
     if (this.mic.disabled === usable) this.mic.disabled = !usable;
-    const why = cloud ? "Turn off Cloud voice to use local dictation"
-      : !voice ? (this.voice.reason || VOICE_UNAVAILABLE)
-      : usable ? null : "Dictation waits until the task ends";
-    setAttr(this.mic, "title", why);
-    setAttr(this.mic, "aria-pressed", String(this.dictates(state)));
+    setAttr(this.mic, "title", on === null ? this.talkTitle(state, usable) : "Stop listening");
+    setAttr(this.mic, "aria-pressed", String(on !== null));
+    setAttr(this.mic, "data-on", on);
+  }
+
+  /** What a click on the mic would start, or why it is greyed out. */
+  private talkTitle(state: OverlayState, usable: boolean): string | null {
+    const { source } = talksThrough(state);
+    if (source === "dictation") return usable ? null : this.voice.available ? "Dictation waits until the task ends" : (this.voice.reason || VOICE_UNAVAILABLE);
+    if (usable) return `Talk. ${speechGoes(CLOUD_SOURCES[source])}`;
+    return isRunning(state.phase) ? "Voice is turned on before a task, not while one runs" : `${CLOUD_SOURCES[source].label} is not set up yet`;
   }
 
   private updateSteering(state: OverlayState): void {
@@ -1538,7 +1742,8 @@ class Panel {
     setAttr(this.model, "title", model.title || null);
     setAttr(this.model, "data-brain", String(state.taskModel?.brain === true));
     setShown(this.model, model.text !== "");
-    this.nowButtons.update(running ? (state.phase === "paused" ? [STOP] : [PAUSE, STOP]) : [], labels);
+    const controls = running ? (state.phase === "paused" ? [STOP] : [PAUSE, STOP]) : [];
+    this.nowButtons.update(localizedButtons(controls, state.uiLocale), labels);
     this.updateSteps(state, running);
     this.updateAsk(state, labels);
     this.updateResult(state, labels);
@@ -1600,7 +1805,7 @@ class Panel {
     setShown(this.ask, text !== "");
     setText(this.question, text);
     this.updateConfirmParts(state);
-    this.askButtons.update(buttons, labels);
+    this.askButtons.update(localizedButtons(buttons, state.uiLocale), labels);
     this.updateScrollHint();
   }
 
@@ -1709,7 +1914,10 @@ class Panel {
     setText(this.answer, finished ? state.message : "");
     setText(this.detail, state.phase === "failed" ? state.detail : "");
     setShown(this.detail, state.phase === "failed" && state.detail !== "");
-    this.resultButtons.update(resultButtons(state), labels);
+    const recovery = recoveryForFailure(state, onboardingCopy(state.uiLocale));
+    setText(this.recoveryHint, recovery === null ? "" : recovery.hint);
+    setShown(this.recoveryHint, recovery !== null);
+    this.resultButtons.update(localizedButtons(resultButtons(state), state.uiLocale), labels);
   }
 }
 
@@ -1751,7 +1959,6 @@ export function createView(
     if (state.phase === "idle") {
       if (root.firstChild !== null) root.replaceChildren();
       panel?.dropPreview();
-      panel?.resetCloudPermissions();
       focused = false;
       return;
     }
@@ -1765,7 +1972,6 @@ export function createView(
       put(pill.node);
       pill.update(state, keys());
       panel?.dropPreview();
-      if (state.sharing.kind !== "all") panel?.resetCloudPermissions();
     }
     focused = state.focused;
     finishStop(aim, state, emit);

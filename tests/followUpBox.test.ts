@@ -134,11 +134,11 @@ it("leaves the mic alone while a task runs, by key as by click", () => {
 
 const cloud = (on: boolean): AgentEvent => ({ type: "live_voice", on, connected: on, spent_usd: 0, reason: "" });
 
-it("leaves the mic alone while Cloud voice has the microphone, so dictation does not start when that ends", () => {
+it("the mic key stops Cloud voice while it is on, and dictation does not start when that ends", () => {
   const { agent, controller, listening, toggle } = bar();
   toggle();
   agent(cloud(true));
-  expect(routeShortcut("mic", controller.current)).toBeNull();
+  expect(routeShortcut("mic", controller.current)).toEqual({ type: "toggleLiveVoice" });
   agent(cloud(false));
   expect(listening()).toBe(false);
   expect(routeShortcut("mic", controller.current)).toEqual({ type: "toggleMic" });

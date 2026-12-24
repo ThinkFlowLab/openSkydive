@@ -1,15 +1,15 @@
 // Starts the view this window was opened for. Wiring only: each part is tested on its own.
-import { chosenIn, initialState, preferencesIn, type Chosen, type OverlayState } from "./core/overlayState";
+import { chosenIn, initialState, isRunning, preferencesIn, voiceActive, type Chosen, type OverlayState, type SetupGaps } from "./core/overlayState";
 import { routeRemote, type RemoteRequest } from "./core/remoteRouter";
 import { routeShortcut } from "./core/shortcutRouter";
 import type { OverlayMode, VoiceProvider } from "./core/protocol";
 import type { Platform } from "./core/shortcuts";
 import { createSettingsView } from "./settings/settingsView";
-import type { HistoryItem, Settings } from "./settings/api";
-import { openRepository, tauriSettingsApi } from "./settings/tauriSettingsApi";
+import type { HistoryItem, LocalModelStatus, Settings } from "./settings/api";
+import { openKeyPage, openRepository, tauriSettingsApi } from "./settings/tauriSettingsApi";
 import { fakeHistory } from "./transport/fakeHistory";
 import { FakeTransport } from "./transport/fakeTransport";
-import { tauriVoiceKeeper, tauriVoiceSetup } from "./transport/tauriVoiceSetup";
+import { tauriVoiceKeeper, tauriVoiceSetup, wanted } from "./transport/tauriVoiceSetup";
 import { inTauri, listenJson, tauriShell } from "./transport/tauriShell";
 import { TauriTransport } from "./transport/tauriTransport";
 import { Controller, type LiveTask, type VoiceKeeper } from "./ui/controller";
@@ -23,6 +23,7 @@ import { loadMicOff, saveMicOff } from "./ui/micOff";
 import { createShellSync } from "./ui/shellSync";
 import { keepPage } from "./ui/keepPage";
 import { PanelKeys, previewShortcuts, shellShortcuts, type ShortcutSource } from "./ui/panelKeys";
+import { TalkReader } from "./ui/talk";
 import { createView, PAGE_SEEING } from "./ui/view";
 import { speechLocale, speechSourceFor, VoiceLink, WebSpeechSource, type VoiceSink } from "./ui/voice";
 import type { VoiceSetupApi } from "./ui/voiceChecklist";
@@ -42,7 +43,7 @@ const shortcutSource = (): Promise<ShortcutSource> =>
 const readHistory = async (): Promise<HistoryItem[]> =>
   inTauri() ? ((await tauriShell.invoke("list_history")) as HistoryItem[]) : fakeHistory(Date.now());
 
-/** Cloud voice has no audio device on Linux yet (until it is checked on real hardware), nor in the browser preview. */
+/** Where cloud voice is offered in setup and may start with the bar: not on Linux until it is checked on real hardware, nor in the browser preview. */
 const voiceSetupOn = (platform: string): VoiceSetupApi | null => (["", "linux"].includes(platform) ? null : tauriVoiceSetup);
 
 const voiceOnOpen = async (platform: string): Promise<VoiceProvider | null> =>
@@ -73,9 +74,20 @@ const dictationInto = (bar: () => Controller, redraw: () => void): VoiceSink => 
   resumed: redraw,
 });
 
+/** Tells the Settings window when a voice is on or a task runs: its Voice page is locked meanwhile. */
+function busyTeller(tauri: boolean): (state: OverlayState) => void {
+  let busy: boolean | null = null; // a page loaded again tells anew: the one before may have said yes
+  return (state) => {
+    const now = voiceActive(state) || isRunning(state.phase);
+    if (tauri && now !== busy) void tauriShell.invoke("set_voice_busy", { on: now });
+    busy = now;
+  };
+}
+
 async function startBar(): Promise<void> {
   const tauri = inTauri();
   const settings = tauri ? await tauriShell.invoke("get_settings") as Settings : null;
+  const demoForced = tauri && (await tauriShell.invoke("is_forced_demo")) === true;
   const transport = tauri && params.get("fake") !== "1" ? new TauriTransport(tauriShell) : new FakeTransport();
   let appearance = settings?.appearance ?? "pill";
   // The popover hangs from the tray icon; a bar at the top can be dragged.
@@ -112,7 +124,6 @@ async function startBar(): Promise<void> {
         return voice?.held ?? null;
       },
       onDevice: speech.onDevice,
-      setup: voiceSetupOn(platform),
     },
     readHistory,
     PAGE_SEEING,
@@ -122,12 +133,20 @@ async function startBar(): Promise<void> {
     if (controller !== null) show(controller.current);
   };
   voice = new VoiceLink(speech, dictationInto(() => controller as Controller, redraw));
+  const tellBusy = busyTeller(tauri);
+  let talk: Pick<TalkReader, "settings" | "drawn"> = { settings: () => {}, drawn: () => {} };
+  let refreshSetupGaps: () => void = () => {};
+  let lastPhase: OverlayState["phase"] = "idle";
   const render = (state: OverlayState): void => {
     // First, so the panel says what dictation does now.
     voice.update(state);
     show(state);
     sync(state);
+    tellBusy(state);
+    talk.drawn(state);
     saveMicOff(sessionStorage, state);
+    if (state.phase === "prompt" && lastPhase !== "prompt") refreshSetupGaps();
+    lastPhase = state.phase;
   };
   controller = new Controller({
     transport,
@@ -135,12 +154,14 @@ async function startBar(): Promise<void> {
     clock: () => Date.now(),
     newTaskId,
     openPane: (pane) => void tauriShell.invoke("open_settings", { pane }),
+    openWelcome: () => void tauriShell.invoke("open_welcome"),
+    useDemo: async () => void (await tauriShell.invoke("use_demo_model")),
     declineRemote: (request) => void tauriShell.invoke("remote_declined", { request }),
     answerMode: (request, refusal) => void tauriShell.invoke("remote_mode_answered", { request, refusal }),
     voiceOnOpen: () => voiceOnOpen(platform),
     dictationHears: () => (voice as VoiceLink).hearing,
     keepVoice: voiceKeeperOn(platform),
-    preferences: { ...preferencesIn(settings), voiceSound: loadVoiceSound(localStorage), ...loadMicOff(sessionStorage) },
+    preferences: { talkRead: !tauri, ...preferencesIn(settings), demoForced, voiceSound: loadVoiceSound(localStorage), ...loadMicOff(sessionStorage) },
     keepMode: modeKeeperOn(tauri),
     saveVoiceSound: (on) => saveVoiceSound(localStorage, on),
     unreadSettings: unreadSettingsOn(tauri),
@@ -148,6 +169,17 @@ async function startBar(): Promise<void> {
   });
   const active = controller;
   if (tauri) {
+    let gapsRev = 0;
+    refreshSetupGaps = (): void => {
+      const current = ++gapsRev;
+      void (tauriShell.invoke("setup_gaps") as Promise<SetupGaps | null>)
+        .then((gaps) => {
+          if (current === gapsRev && gaps !== null) active.setSetupGaps(gaps);
+        })
+        .catch(() => {});
+    };
+    void listenJson<null>("voice-wanted", () => active.wantVoice());
+    talk = new TalkReader(tauriVoiceSetup, settings as Settings, voiceSetupOn(platform) !== null, (picked) => active.setTalk(picked));
     listenJson<Settings>("settings-changed", (next) => {
       appearance = next.appearance;
       if (next.language !== language) {
@@ -160,10 +192,13 @@ async function startBar(): Promise<void> {
       }
       markMovable();
       active.handle({ type: "setPreferences", chosen: chosenIn(next) });
+      talk.settings(next);
       void keys.reload().then(() => show(active.current));
       void active.tellUnreadSettings();
+      refreshSetupGaps();
     });
     void active.tellUnreadSettings();
+    refreshSetupGaps();
   }
   // Panel keys reach this window only while it has the keyboard; the global ones come as "shortcut" events.
   window.addEventListener("keydown", (event) => keys.press(event, active));
@@ -220,9 +255,12 @@ async function startSettings(): Promise<void> {
   const platform = (await tauriShell.invoke("platform")) as Platform;
   const settings = (await tauriShell.invoke("get_settings")) as Settings;
   const speech = await speechSourceFor(platform, tauriShell, () => speechLocale(settings.language, navigator.language));
-  const view = await createSettingsView(root, tauriSettingsApi(platform), params.get("pane") ?? "models", speech.available, speech.reason ?? undefined);
+  const pane = params.get("pane");
+  const view = await createSettingsView(root, tauriSettingsApi(platform), pane === null ? "models" : pane, speech.available, speech.reason, speech.onDevice);
   listenJson<string>("show-pane", (pane) => void view.show(pane));
   listenJson<Settings>("settings-changed", (next) => view.update(next));
+  await listenJson<boolean>("voice-busy", (on) => view.voiceBusy(on));
+  view.voiceBusy((await tauriShell.invoke("voice_busy")) === true);
 }
 
 /** Setup offers Streaming on Windows. Linux cannot run it yet, and on a Mac it is picked in Settings. */
@@ -231,11 +269,7 @@ const streamingSetup: StreamingApi = {
   choose: async (voiceSource, on) => {
     const settings = (await tauriShell.invoke("get_settings")) as Settings;
     const taskModel = on ? "gemini-live" : settings.taskModel === "gemini-live" ? "configured" : settings.taskModel;
-    try {
-      await tauriShell.invoke("save_settings", { settings: { ...settings, voiceSource, taskModel } });
-    } catch (error) {
-      throw new Error(String(error));
-    }
+    await wanted(tauriShell.invoke("save_settings", { settings: { ...settings, voiceSource, taskModel } }) as Promise<void>);
   },
 };
 
@@ -275,14 +309,22 @@ async function startWelcome(): Promise<void> {
         throw new Error(String(error));
       }
     },
+    openKeyPage,
     watchSettings: (changed) => void listenJson("settings-changed", changed),
     openShortcut: async () => ((await tauriShell.invoke("get_bindings")) as Record<string, string>)["toggle"] ?? "Alt+Space",
     voice: voiceSetupOn(platform),
     voicePicked: async () => ((await tauriShell.invoke("get_settings")) as Settings).voiceSource,
     streaming: platform === "windows" ? streamingSetup : null,
     recheckKeys: async () => void (await tauriShell.invoke("recheck_keys")),
+    checkSetup: async (online) => {
+      try {
+        return (await tauriShell.invoke("check_model_setup", { online })) as LocalModelStatus[];
+      } catch (error) {
+        throw new Error(String(error));
+      }
+    },
     dictation: platform === "mac" || new WebSpeechSource().available,
-    close: () => void tauriShell.invoke("close_welcome"),
+    close: (open) => void tauriShell.invoke("close_welcome", { open: open === true }),
   });
 }
 
