@@ -73,13 +73,18 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
 - **Setup on Windows and Linux** looks for every listed provider's key and shows the variable's name and where the key was
   found, never the key. **Check again** reads those variables again, and the ones Qwen and a custom server need: from your
   user and system environment variables in the Windows registry, or from your login shell on Linux. Nothing is sent.
-- **A Cloud voice key** goes to its provider while Cloud voice is on and when you click **Test connection**, and at no other time (with Streaming, the Gemini key also goes to Google for each task). The app looks a provider's variables up in your
+- **A Cloud voice key** goes to its provider while Cloud voice is on and when you click **Test connection** or opt into connection tests in **Check setup** (with Streaming, the Gemini key also goes to Google for each task). The app looks a provider's variables up in your
   environment, login shell or keychain when **Settings → Voice** or the setup window's voice page shows that provider, when it
   starts the bridge with that voice saved, and when the bar starts, opens or hears of changed settings with that voice picked. It looks up the Gemini key also when no voice is picked, at that start and as you open the bar. It hands them to the bridge after you click **Use this key** or **Save key**
   in **Settings → Voice** (**Save** for Qwen), or **Save and continue** in setup, and a Gemini key you gave the app also when no voice is picked, except in Private mode. Your task model's key also works for the same company's voice.
   The bridge sees every variable the app itself was started with, whatever you pick.
+- **Check setup** in **Settings → Models** looks up credentials locally. Only with **Include connection tests**
+  checked can it send “Reply with OK.” to the configured task model or open and close a realtime session with
+  the selected provider. It also checks the selected supported cloud voice with a session. Sessions include
+  setup instructions. No microphone audio, screenshots or user requests are sent. Providers may charge for
+  these checks. Connection tests are disabled in Private mode and Demo.
 - **Test connection** in **Settings → Voice** connects to the provider of the voice in use, with its key, when you click it
-  and at no other time. It sends the standing instructions Cloud voice begins with, and no sound, picture or task, and then
+  and sends the standing instructions Cloud voice begins with, and no sound, picture or task, and then
   closes the connection. It does not run in Private mode.
 - **The speech models for Cloud voice** are downloaded from `github.com` (which redirects to GitHub's file servers) when
   you click **Download**, and at no other time. The request has no key and nothing about you or your tasks. The files are

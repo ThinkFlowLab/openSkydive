@@ -2732,6 +2732,16 @@ describe("the microphone in the panel", () => {
     ({ type: "ui/setPreferences", chosen: { defaultView: "pill", sharing: { kind: "all" }, voicePictures: { [provider]: { task, idle } } } });
   const open: OverlayInput = { type: "ui/open" };
 
+  it("shows a cloud failure ahead of listening and keeps Run available for review", () => {
+    show(state([open, talk("qwen"), ...on("qwen"),
+      { type: "live_voice", voice_provider: "qwen", on: true, connected: false, spent_usd: 0, reason: "Voice connection failed. Check the network." },
+      { type: "voice_activity", state: "listening", text: "", resumes: false },
+      { type: "ui/draft", text: "open the calculator" }]));
+    expect(part("cloud-badge").textContent).toContain("offline");
+    expect(input().value).toBe("open the calculator");
+    expect(button("Run").disabled).toBe(false);
+  });
+
   it("is greyed out with a way to Settings while the picked voice is not set up", () => {
     show(state([open, talk("qwen", false)]));
     expect([mic().disabled, part("talk-line").hidden, text("[data-part=talk-line] p")]).toEqual([true, false, "Qwen is not set up yet."]);

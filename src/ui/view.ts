@@ -24,6 +24,7 @@ import {
   takesRequest,
   takesSteering,
   taskMode,
+  voiceOffline,
   type LiveVoice,
   type OverlayState,
   type Phase,
@@ -710,6 +711,11 @@ export function cloudLine(state: OverlayState): string {
   const spent = `$${liveVoice.spentUsd.toFixed(2)} so far`;
   const { provider = "gemini", note } = liveVoice;
   const source = CLOUD_SOURCES[provider];
+  if (voiceOffline(liveVoice)) {
+    const review = takesRequest(state.phase) && state.draft ? " Review the text before pressing Run." : "";
+    const retry = liveVoice.listening ? " Mic on. Speak to retry." : "";
+    return `${lostWords(state)}${note}${review} Settings → Models → Check setup.${retry} ${speechGoes(source)}${billedTo(source)}, ${spent}.${picturesToo(state, provider)}`;
+  }
   const waits = note || "Please wait for microphone access. Allow it in System Settings if prompted.";
   if (!liveVoice.listening) return `${waits} ${speechGoes(source)}.${picturesToo(state, provider)}`;
   return `${lostWords(state)}${CLOUD_ON}: your microphone is on. ${speechGoes(source)}${billedTo(source)}, ${spent}.${picturesToo(state, provider)}${note && ` ${note}`}`;
@@ -733,9 +739,10 @@ function badgeText({ provider, activity }: LiveVoice, short: boolean): string {
 
 function updateBadge(badge: HTMLElement, { liveVoice, phase }: OverlayState, short: boolean): void {
   const { activity } = liveVoice;
-  setAttr(badge, "title", CLOUD_ON);
-  setAttr(badge, "data-voice", liveVoice.listening && activity ? activity.state : null);
-  setText(badge, liveVoice.listening ? badgeText(liveVoice, short) : "Starting voice…");
+  const offline = voiceOffline(liveVoice);
+  setAttr(badge, "title", offline ? liveVoice.note : CLOUD_ON);
+  setAttr(badge, "data-voice", offline ? "offline" : liveVoice.listening && activity ? activity.state : null);
+  setText(badge, offline ? "Voice offline" : liveVoice.listening ? badgeText(liveVoice, short) : "Starting voice…");
   setShown(badge, phase !== "stopped" && (liveVoice.on || liveVoice.opening === "gpt-live"));
 }
 

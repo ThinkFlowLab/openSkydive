@@ -471,6 +471,46 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   };
   const voiceUnavailable = voiceWhy ?? `${VOICE_UNAVAILABLE}.`;
 
+  const setupCheck = (): HTMLElement => {
+    const run = el("button", { type: "button", class: "btn" }, ["Check setup"]);
+    const online = el("input", { type: "checkbox" });
+    const results = el("div", { role: "status" });
+    let revision = 0;
+    let localOnly = true;
+    follow((now) => {
+      revision++;
+      results.replaceChildren();
+      localOnly = now.privateMode || isDemoModel(now.model);
+      online.checked = false;
+      online.disabled = localOnly || run.disabled;
+    });
+    run.addEventListener("click", async () => {
+      const current = revision;
+      run.disabled = online.disabled = true;
+      results.textContent = "Checking…";
+      try {
+        const rows = await api.checkSetup(online.checked);
+        if (revision !== current) return;
+        results.replaceChildren(...rows.map(({ status, text, fix }) => {
+          const label = status === "ok" ? "OK" : status === "missing" ? "Action needed" : "Check";
+          const hint = fix && !text.includes(fix) ? " — " + fix : "";
+          return el("p", { class: status === "ok" ? "ok" : "warn" }, [label + " · " + text + hint]);
+        }));
+      } catch (error) {
+        if (revision === current) results.textContent = messageOf(error);
+      } finally {
+        run.disabled = online.checked = false;
+        online.disabled = localOnly;
+      }
+    });
+    return el("div", { "data-part": "setup-check" }, [
+      run,
+      field("Include connection tests (may incur charges)", online,
+        "Checks saved settings locally by default. Connection tests may send a fixed prompt or open a session. No audio or screenshots."),
+      results,
+    ]);
+  };
+
   /** Filled in when the check answers, a few seconds later; the pane is usable meanwhile. */
   const localModelLine = (): HTMLElement => {
     const line = el("div", { "data-part": "local-model" }, [el("p", { class: "hint" }, ["Checking…"])]);
@@ -580,6 +620,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         await show("models");
       });
       into.append(
+        setupCheck(),
         modes.node,
         modelSection(follow, [
           demoOn,

@@ -311,6 +311,9 @@ export interface LiveVoice {
   note: string;
 }
 
+export const voiceOffline = (voice: LiveVoice): boolean =>
+  voice.on && !voice.connected && voice.note.startsWith("Voice connection failed.");
+
 export const LIVE_VOICE_OFF: LiveVoice = { listening: false, on: false, connected: false, spentUsd: 0, note: "" };
 
 /** What the person chose about cloud voice, which outlives a session, and whether choices could be saved or read. */

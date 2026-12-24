@@ -52,6 +52,7 @@ export function tauriSettingsApi(platform: Platform): SettingsApi {
     removeAppNote: (app, index) => notesCall("remove_app_note", { app, index }),
     setNeverSendNotes: (on) => notesCall("set_never_send_notes", { on }),
     runningApps: () => readable(invoke<string[]>("list_running_apps")),
+    checkSetup: (online) => readable(invoke<LocalModelStatus[]>("check_setup", { online })),
     localModelStatus: () => invoke<LocalModelStatus>("local_model_status"),
     startAtLogin: () => readable(invoke<boolean>("start_at_login")),
     setStartAtLogin: (on) => readable(invoke<void>("set_start_at_login", { on })),
