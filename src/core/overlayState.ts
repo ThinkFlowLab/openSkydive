@@ -75,7 +75,7 @@ export interface SetupGaps {
 export const NO_SETUP_GAPS: SetupGaps = { model: false, accessibility: false, screen: false };
 export const hasSetupGaps = (gaps: SetupGaps): boolean => gaps.model || gaps.accessibility || gaps.screen;
 
-type VoiceSettings = Partial<Pick<Settings, "voiceApprovals" | "voicePictures" | "model" | "pauseOnInput" | "language">>;
+type VoiceSettings = Partial<Pick<Settings, "voiceApprovals" | "voicePictures" | "model" | "pauseOnInput" | "language" | "uiLanguage">>;
 
 /** What the overlay starts with: the stored settings, or its own defaults in the browser preview, which has none. */
 export function preferencesIn(
@@ -90,11 +90,11 @@ export function preferencesIn(
 export type Chosen = Pick<OverlayState, "defaultView" | "sharing"> & Partial<Pick<OverlayState, "micOn" | "voiceApprovals" | "voicePictures" | "demo" | "pauseOnInput" | "uiLocale">>;
 
 export function chosenIn(settings: Pick<Settings, "micOn" | "defaultView" | "privateMode" | "privateApp"> & VoiceSettings): Chosen {
-  const { micOn, defaultView, privateMode, privateApp, voicePictures = {}, model, pauseOnInput, language } = settings;
+  const { micOn, defaultView, privateMode, privateApp, voicePictures = {}, model, pauseOnInput, uiLanguage } = settings;
   const voiceApprovals = settings.voiceApprovals !== false; // on unless turned off (settings from before it: on)
   const demo = model === undefined ? {} : { demo: isDemoModel(model) };
   const pause = pauseOnInput === undefined ? {} : { pauseOnInput };
-  const uiLocale = language === undefined ? {} : { uiLocale: resolveUiLocale(language) };
+  const uiLocale = uiLanguage === undefined ? {} : { uiLocale: resolveUiLocale(uiLanguage) };
   if (!privateMode) return { micOn, defaultView, sharing: { kind: "all" }, voiceApprovals, voicePictures, ...demo, ...pause, ...uiLocale };
   return {
     micOn,
@@ -161,6 +161,13 @@ export const unseenYes = ({ allow, picture }: ConfirmRequest): string =>
   picture === "missing"
     ? `${NOT_ALLOWED}: the question's picture cannot be shown. Say no or press Skip`
     : `${NOT_ALLOWED} yet: the whole question was not in view. Read it, then say yes again or press ${allow || "Allow"}`;
+
+/** Only an unambiguous, local request may replace a paused task on an explicit click. */
+export function replaceableVoiceRequest(state: OverlayState): boolean {
+  return state.phase === "paused" && state.task !== null && !state.fromAgent && state.sharing.kind === "all"
+    && state.liveVoice.on && state.liveVoice.provider !== "gpt-live" && state.voiceNext?.count === 1
+    && state.voiceNext.text.trim() !== "" && !state.confirm && !state.steering && !state.typed;
+}
 
 /** What of a question must be seen in the panel before it may be allowed there. */
 export function partsToSee(confirm: ConfirmRequest): AskPart[] {

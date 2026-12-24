@@ -49,7 +49,7 @@ class FakeApi implements WelcomeApi {
   pauseOnInput = true;
   confirmRisky = true;
   confirmAll = false;
-  language: Settings["language"] = "auto";
+  uiLanguage: "en" | "zh-CN" = "en";
   checkSetup?: (online: boolean) => Promise<LocalModelStatus[]>;
   /** Another window saves settings. */
   settingsChanged = (): void => {};
@@ -62,7 +62,7 @@ class FakeApi implements WelcomeApi {
     pauseOnInput: this.pauseOnInput,
     confirmRisky: this.confirmRisky,
     confirmAll: this.confirmAll,
-    language: this.language,
+    uiLanguage: this.uiLanguage,
   });
   keyStatus = async (provider: string): Promise<KeyStatus> => {
     const variable = PROVIDER_LIST.find((listed) => listed.id === provider)?.keyVariable ?? null;
@@ -1252,9 +1252,9 @@ describe("getting started polish", () => {
     expect(root.querySelector("[role=alert]")?.textContent).toBe("Disk full");
   });
 
-  it("renders Simplified Chinese copy across Welcome when language is zh-CN", async () => {
+  it("renders Simplified Chinese copy across Welcome when uiLanguage is zh-CN", async () => {
     api.platform = () => "windows";
-    api.language = "zh-CN";
+    api.uiLanguage = "zh-CN";
     api.voice = new FakeVoiceSetup();
     await start();
     expect(title()).toBe("配置你的任务模型");
@@ -1274,7 +1274,7 @@ describe("getting started polish", () => {
 
 it("Windows zh-CN keeps a failed connection visible through Continue and Skip until a successful retry", async () => {
   api.platform = () => "windows";
-  api.language = "zh-CN";
+  api.uiLanguage = "zh-CN";
   let ok = false;
   api.checkSetup = async (online) => online
     ? [{ name: "model_reply", status: ok ? "ok" : "missing", text: ok ? "OK" : "Model not found (404)", fix: null }]

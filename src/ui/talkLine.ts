@@ -14,6 +14,12 @@ export function picturesSeen(state: OverlayState, provider: VoiceProvider): stri
 
 function gptLiveAsks(state: OverlayState): string {
   const seen = picturesSeen(state, "gpt-live");
+  if (state.uiLocale === "zh-CN") {
+    const { task, idle } = picturesOf(state, "gpt-live");
+    const screens = [task && "任务窗口", idle && "无任务时的整个屏幕"].filter(Boolean).join("和");
+    return "在你停止前，所有麦克风音频（包括停顿和简短指令）都会发送给 OpenAI。" +
+      (screens ? `还会发送${screens}的画面，每秒最多一张。` : "");
+  }
   const pictures = seen === "" ? "" : ` So does up to 1 picture per second of ${seen}.`;
   return `All microphone audio goes to OpenAI until you stop it, with pauses and short commands.${pictures}`;
 }
@@ -42,11 +48,13 @@ export class TalkLine {
   }
 
   update(state: OverlayState): void {
+    const zh = state.uiLocale === "zh-CN";
     const asks = state.asksGptLive;
+    setText(this.cancel, zh ? "取消" : "Cancel");
     const unset = unsetVoice(state);
     this.clicked = asks ? agreedGptLive(state) : { type: "openPane", pane: "voice" };
-    setText(this.text, asks ? gptLiveAsks(state) : unset && `${unset} is not set up yet.`);
-    setText(this.go, asks ? "Agree and start" : "Set up in Settings");
+    setText(this.text, asks ? gptLiveAsks(state) : unset && (zh ? `${unset} 尚未配置。` : `${unset} is not set up yet.`));
+    setText(this.go, asks ? (zh ? "同意并开始" : "Agree and start") : (zh ? "前往设置" : "Set up in Settings"));
     setShown(this.cancel, asks);
     setShown(this.node, asks || unset !== "");
   }

@@ -13,7 +13,13 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   [what Private mode does not guarantee](private-mode.md#what-private-mode-does-not-guarantee). With Ollama or LM Studio, model calls stay on your computer.
   Outside Private mode, a task's first request also carries the names of the apps running then (each with its other
   names and its number of open windows, not their window titles), and, when the request names one app, that app's
-  accessibility text, read before the model asks for it. On macOS, with Cloud voice, a closed app a spoken request
+  accessibility text, read before the model asks for it. When a step names an app that is not found, the names of the
+  running and installed apps go to the model with the error, so that it can use the right one. On Windows openSkydive reads
+  the installed apps' names from the Start menu's list of apps, at that error only: names, not paths, at most about
+  6000 characters, and it writes that list to no file (only `OPENSKYDIVE_BRAIN_TRACE`, a debugging switch described below, can put it in one). A name
+  the model then uses in a step or an answer goes where every step and answer goes: the driver's log, the history, and
+  the voice that reads the answer out. In Private mode none of these names are read or sent. When a step is refused because its window was not read, or its element
+  numbers are old, openSkydive reads that window again and its accessibility text goes to the model with the error. On macOS, with Cloud voice, a closed app a spoken request
   names may be opened for that read (`OPENSKYDIVE_OPEN_FIRST=0` turns this off).
   Only the provider you select gets these requests, at the address below, with the key from the variable named beside it.
   When the app is started with `OPENSKYDIVE_GATEWAY_URL` set (your shell profile alone does not count,
@@ -172,14 +178,15 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   It does not listen to your keys and cannot learn here which key it was. It keeps only the last answer, in memory; it is
   not logged and not sent. The same setting turns it off.
 - **Run logs** of the agent stay on your computer: one JSONL file per task, kept 7 days (at most 2000), in the `runs` folder of
-  openSkydive's application data (`~/Library/Application Support/dev.thinkflowlab.openskydive/runs` on macOS). They hold timings, step kinds, what paused or resumed the task (your mouse or keyboard, a button, your voice), the model's id, token counts and generation ids, not your task, window titles, trees or code; typed
+  openSkydive's application data (`~/Library/Application Support/dev.thinkflowlab.openskydive/runs` on macOS). They hold timings, step kinds, what paused or resumed the task (your mouse or keyboard, a button, your voice), the kind of a failed step's error (one of a few fixed words, not its text), the model's id, token counts, generation ids and how many installed apps were found, but not the names of those apps, your task, window titles, trees or code; typed
   text only by its length. `OPENSKYDIVE_RUN_LOGS=off` turns them off, and a folder name there moves them.
 - **The driver's own log** is a second log, kept apart from the run logs, and it also stays on your computer. The
   computer-use driver writes one JSONL file per session to `.computer-use/logs` in your user folder
   (`~/.computer-use/logs`; on Windows `%USERPROFILE%\.computer-use\logs`). It holds the code of every step. On Windows, with
   Cloud voice on, it also gets a "Get ready" entry with its time when you start to speak and no task runs, even if no task follows; that entry holds nothing you said. Text
   the agent types is part of that code and is kept in plain text, a password or a private message included. It
-  also holds the titles and text the agent read from your windows. It holds no pictures. Private mode does not
+  also holds the titles and text the agent read from your windows, and the names of the apps it listed (on macOS and
+  Linux the installed ones too). It holds no pictures. Private mode does not
   turn it off, and openSkydive has no setting for it. On macOS and Linux other users of the computer cannot read
   the files: the driver creates the folder with mode `0700` and each file with mode `0600`. On Windows they have
   the access rights of your user folder. The driver never deletes these files and sets no limit on their number

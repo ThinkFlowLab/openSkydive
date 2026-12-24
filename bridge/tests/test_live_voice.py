@@ -2848,3 +2848,64 @@ async def test_a_touch_after_the_user_began_saying_go_on_is_not_undone_by_it():
                            LiveEvent("turn_done"))
     assert app.session._arbiter.holder == "user_input"
     await app.session.close()
+
+
+async def test_paused_repeated_request_is_not_a_second_task():
+    app = App()
+    await app.voice_on()
+    await app.start()
+    assert app.session._arbiter.signal(user_input("paused"))
+    try:
+        for words in ("Export this report.", "打开计算器", "打开计算器。"):
+            await app.speak(words)
+            await app.backend.says(ear("request", words), LiveEvent("turn_done"))
+        assert app.live._queued == ["打开计算器"]
+        assert app.session._arbiter.holder == "user_input"
+        assert not app.of("voice_request")
+        assert "排队" in app.of("voice_alert")[-1].fields["text"]
+    finally:
+        await app.session.close()
+
+
+async def test_paused_explicit_resume_misclassified_as_a_new_task():
+    app = App()
+    await app.voice_on()
+    await app.start()
+    assert app.session._arbiter.signal(user_input("paused"))
+    try:
+        await app.speak("继续执行。")
+        await app.backend.says(ear("request", "继续执行"), LiveEvent("turn_done"))
+        assert not app.live._queued
+        assert not app.session._arbiter.paused
+        assert not app.of("voice_request")
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.parametrize("said", ["不要继续执行", "继续执行吗？", "继续执行后删除文件"])
+async def test_partial_quoted_request_never_releases_a_pause(said):
+    app = App()
+    await app.voice_on()
+    await app.start()
+    assert app.session._arbiter.signal(user_input("paused"))
+    try:
+        await app.speak(said)
+        await app.backend.says(ear("request", "继续执行"), LiveEvent("turn_done"))
+        assert app.session._arbiter.holder == "user_input"
+        assert not app.of("voice_request")
+    finally:
+        await app.session.close()
+
+
+async def test_misclassified_continue_respects_manual_pause():
+    app = App()
+    await app.voice_on()
+    await app.start()
+    try:
+        await app.send("pause", task="t1")
+        await app.speak("继续")
+        await app.backend.says(ear("request", "继续"), LiveEvent("turn_done"))
+        assert app.session._arbiter.holder == "pause_button"
+        assert not app.live._queued
+    finally:
+        await app.session.close()

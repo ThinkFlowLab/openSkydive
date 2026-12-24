@@ -50,6 +50,7 @@ Two things the user does while it runs are seen at the next step boundary (``Wat
 import asyncio
 import logging
 import re
+import sys
 import time
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Protocol
@@ -58,6 +59,7 @@ from .app_selector import Selector, ambiguity_note, ambiguous, candidates, candi
 from .authorizer import NOT_RUN
 from .element_labels import same_element as _same, tree_labels
 from .gate import risky_element, risky_words
+from .id_ledger import UNREAD, WINDOW_FOR_STEP
 from .pixel_check import KIND as REGION_CHANGE
 from .pixel_check import READ_TIMEOUT as REGION_READ_TIMEOUT
 from .pixel_check import TIMEOUT as REGION_TIMEOUT
@@ -519,6 +521,8 @@ class PlanRun:
             if step.kind == "key" and step.text and unreadable_chord(step.text):
                 hint = (f" (the driver did not take the key {step.text!r} as written: name it with the driver's key "
                         "names, such as cmd+shift+t, or press it with computer_use)")
+            if sys.platform == "win32" and step.kind in ("key", "type") and UNREAD.search(reply.text):
+                hint = f" ({WINDOW_FOR_STEP})"
             if restarted(reply.text):
                 self._gone = True
                 hint = RESTARTED_HINT if await self._list_apps() else RESTARTED_UNLISTED_HINT
