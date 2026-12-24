@@ -251,6 +251,11 @@ class JiuwenAgent(RealAgent):
             # the model's next call runs (decided 12-23: pause with the reason, no new event).
             self._part("pressed_unasked", lambda shows: None)(outcome.pressed_risky)
 
+    def _rereads(self) -> bool:
+        """A live brain drops the rest of its reply on such a refusal and looks again itself (``LiveBrain._after_reset``):
+        a read made here would be a second one."""
+        return getattr(self, "_brain", None) is None
+
     def _model_sees(self, code: str) -> bool:
         """A live brain's own look may never reach the model, and an earlier action of its groups is said as done
         (``LiveBrain.hands_over``): neither sets what the driver compares an element with (patch 0009)."""

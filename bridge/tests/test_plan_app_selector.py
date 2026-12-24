@@ -4,6 +4,8 @@ As line 2b's local tools do (app_selector.py): a name the driver finds ambiguous
 first of its apps; an app id, as a number or as digits, is the one app it names.
 """
 
+from types import SimpleNamespace
+
 import pytest
 
 from openskydive_bridge.app_selector import literal, selector
@@ -63,12 +65,16 @@ async def test_a_name_two_running_apps_answer_to_runs_nothing_and_lists_them_for
     assert outcome.refused == refusal_kind(outcome.text) == "ambiguous_app"
 
 
-async def test_where_the_windows_may_not_be_listed_the_note_says_how_to_choose():
+@pytest.mark.parametrize("platform, call", (("darwin", 'print(computer.list_windows(app_name="Calculator"))'),
+                                            ("linux", "print(computer.list_apps())"), ("win32", "print(computer.list_apps())")))
+async def test_where_the_windows_may_not_be_listed_the_note_says_how_to_choose(monkeypatch, platform, call):
+    """Only the macOS driver has list_windows."""
+    monkeypatch.setattr("openskydive_bridge.app_selector.sys", SimpleNamespace(platform=platform))
     desktop = TwoCalculators()
     desktop.listing = Reply(False, "Not run: Private mode shares only Calculator")
     outcome = await runner(desktop)(plan(press(9, "7", "7")))
     assert not any(kind == "act" for kind, _ in desktop.log)
-    assert "print(computer.list_windows(app_name=\"Calculator\"))" in outcome.text
+    assert call in outcome.text
 
 
 async def test_an_app_id_whose_own_window_is_not_on_screen_is_not_taken_as_on_screen():
