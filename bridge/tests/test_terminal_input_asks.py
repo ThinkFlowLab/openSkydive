@@ -651,3 +651,36 @@ async def test_an_open_app_the_system_lists_under_another_name_is_not_asked_abou
     steps.apps = MAC
     await steps.step("Fill it in", code)
     assert len(steps.questions) == 3
+
+
+def _live(name, scoped, plain, **args):
+    from openskydive_bridge import live_brain
+
+    code = live_brain.translate(name, {"app": 1, "title": "Work", **args}, None)["code"]
+    code = code.replace(live_brain._read(0), 'app.read(view="both", window=0)') if plain else code
+    code = code.replace("import time\ntime.sleep(0.5)\n", "") if scoped else code
+    return code.replace("computer.app(1)", "computer.app('Terminal')")
+
+
+@pytest.mark.parametrize("scoped", [True, False])
+@pytest.mark.parametrize("calls", [[("type", {"text": "ls"}), ("key", {"key": "Return"})], [("type", {"text": "ls", "enter": True})],
+                                   [("type", {"element": 7, "text": "ls"}), ("key", {"element": 7, "key": "Return"})]])
+async def test_the_read_after_a_live_action_changes_no_question(calls, scoped):
+    asked_with = []
+    for plain in (True, False):
+        steps = in_terminal(scope=OneApp("Terminal") if scoped else EveryApp())
+        for name, args in calls:
+            await steps.step("Work", _live(name, scoped, plain, **args))
+        asked_with.append(list(steps.questions))
+    assert asked_with[0] == asked_with[1] != []
+
+
+@pytest.mark.parametrize("tried", [
+    "app.type_text('rm')", "text = 'rm'", "(text := 'rm')", "go()", "exec('x')", "[app.read() for a in b]", "app.read(lambda: 1)", "getattr(app, 'x')()",
+    "import os", "for a in b: app.read()", "del text", "read()"])
+@pytest.mark.parametrize("where", ["try:\n    {}\nexcept ValueError:\n    raise", "try:\n    app.read()\nexcept ValueError:\n    {}",
+                                   "try:\n    app.read()\nexcept ValueError:\n    raise\nelse:\n    {}", "try:\n    app.read()\nfinally:\n    {}"])
+def test_code_that_may_go_two_ways_is_straight_only_when_it_just_reads(tried, where):
+    from openskydive_bridge.runs_commands import _straight
+
+    assert not _straight(where.format(tried)) and _straight(where.format("app.read()"))

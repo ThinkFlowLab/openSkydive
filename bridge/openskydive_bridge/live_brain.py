@@ -609,12 +609,18 @@ def _other_windows(text: str) -> str:
     return "\n" + OTHER_WINDOWS.format(shown=_shown_window(text), others=others) if others else ""
 
 
+HAS_CLOSED = "Window {window} has closed, so the whole app is read."
+_HAS_CLOSED = re.compile(r"^Window \d+ has closed, so the whole app is read\.$", re.M)
+
+
 def _look(window: int | None) -> str:
     return LOOK if window is None else f"app.read(view=\"both\", window={window}, full=True)"
 
 
 def _read(window: int = 0) -> str:
-    return f"app.read(view=\"both\", window={window})"
+    return (f'try:\n    app.read(view="both", window={window})\nexcept ComputerUseError as gone:\n'
+            '    if "Window identity no longer exists" not in str(gone) and "working window lifetime ended" not in str(gone):\n'
+            f'        raise\n    print("{HAS_CLOSED.format(window=window)}")\n    app.read(view="both", full=True)')
 
 
 def _after(window: int = 0) -> str:
@@ -733,7 +739,7 @@ def _target(act: str) -> str | None:
 
 
 _HEAD = re.compile(r"^app = computer\.app\((\d+)\)\n")
-_ENDS_READING = re.compile(r"(?m)^app\.read\([^\n]*\)\s*\Z")  # a read on a line of its own, last (not typed text)
+_ENDS_READING = re.compile(r"(?m)^(?:    )?app\.read\([^\n]*\)\s*\Z")  # a read on a line of its own, last (not typed text)
 
 
 def _parts(acts: list[str], calls: list[dict]) -> list[list[dict]]:
@@ -795,6 +801,11 @@ _EFFECT = re.compile(r"^Effect: (\w+)", re.M)
 def did_nothing(text: str) -> bool:
     return ("ComputerUseError" in text and set(_EFFECT.findall(text)) == {"none"}
             and not any(sent in text for sent in ("Action [", "Launch: ", "OUTCOME: unconfirmed")))
+
+
+def closed_after(text: str) -> bool:
+    closed = _HAS_CLOSED.search(text)
+    return closed is not None and went_through(text[:closed.start()])
 
 
 def cheaper(b64: str, longest: int) -> str:
@@ -2152,7 +2163,7 @@ class LiveBrain:
                 # One call for several of the model's actions: each answered, the last with the result itself.
                 members = self._members.pop(m["tool_call_id"])
                 text = text_of(parts)
-                through = went_through(text)
+                through = went_through(text) or closed_after(text)
                 for member in members[:-1]:
                     if member in self._pending:
                         await self._result(member, "Action [dispatched]" if through else FUSED_FAILED, [])
@@ -2211,7 +2222,9 @@ class LiveBrain:
         app = self._acting.get(call_id)
         name = self._names.get(call_id)
         if name not in ("look", "apps", "wait", "open", WATCH):
-            self._acted = went_through(text)
+            self._acted = went_through(text) or closed_after(text)
+        if closed_after(text) and "ComputerUseError" in text:
+            text = _UNCONFIRMED.sub("Sent.", text)
         if name == "apps":
             self._list(text)
         self._note_window(name, app, text)
@@ -2309,6 +2322,8 @@ class LiveBrain:
         if app is None:
             return
         failed, shown = text.lstrip().startswith("ComputerUseError"), _shown_window(text)
+        if _HAS_CLOSED.search(text):
+            self._chosen.pop(app, None)
         if not failed:
             self._numbers.setdefault(app, set()).update(
                 int(n) for found in _ANY_WINDOW.findall(text) for n in found.split(", "))

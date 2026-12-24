@@ -124,7 +124,7 @@ def test_actions_become_computer_use_code_on_one_app_ending_with_a_read():
     click = ask(b, history).calls[0]["args"]
     assert click["title"] == "Tick the first row"
     assert click["code"] == ("app = computer.app(2)\napp.click(at=app.point((100, 250), window=0))\n"
-                             "import time\ntime.sleep(0.5)\napp.read(view=\"both\", window=0)")
+                             "import time\ntime.sleep(0.5)\n" + live_brain._read(0))
     history += result("c2", "ok", pic)
     typed = ask(b, history).calls[0]["args"]["code"]
     assert 'app.element(65).type_text("Ada \\"x\\"", replace=True)\napp.element(65).press_key("Return")' in typed
@@ -149,7 +149,7 @@ def test_points_and_reads_name_the_window_the_apps_look_showed():
     history += result("c1", 'Window 1: "Calculator", App: "win32calc"; computer.app(\'application:x\').read(window=1).', pic)
     click = ask(b, history).calls[0]["args"]["code"]
     assert click == ("app = computer.app(2)\napp.click(at=app.point((100, 250), window=1))\n"
-                     "import time\ntime.sleep(0.5)\napp.read(view=\"both\", window=1)")
+                     "import time\ntime.sleep(0.5)\n" + live_brain._read(1))
     history += result("c2", "ok", pic)
     ask(b, history)
     history += result("c3", 'Window 0, App: "notepad"; computer.app(\'application:y\').read(window=0).', pic)
@@ -1750,7 +1750,7 @@ def test_when_looks_keep_failing_the_brain_stops_relooking_and_the_model_hears_t
         ran.append(call["id"])
         code = call["args"]["code"]
         history += result(call["id"], "ComputerUseError: app has no window | Effect: none"
-                          if "read(view=\"both\", full=True)" in code
+                          if call["id"].startswith("osk_look")
                           else "[app=2 'Notes' (running) · 1 window 'Notes']" if "list_apps" in code
                           else STALE_IDS if ".element(" in code else DONE, pic)
         if call["id"] == "c5":
@@ -1864,7 +1864,7 @@ def test_in_a_scope_the_model_opens_the_app_by_name_and_every_call_after_the_ref
     assert codes[0] == ("print(computer.list_apps())", SCOPE.refusal("print(computer.list_apps())"))
     assert codes[1][0] == 'app = computer.app("Calculator")\napp.read(view="both", full=True)'
     assert codes[2][0] == ('app = computer.app("Calculator")\napp.element(3).click()\napp.element(4).click()\n'
-                           'app.read(view="both", window=0)')
+                           + live_brain._read(0))
     assert [refusal for _, refusal in codes[1:]] == [None] * (len(codes) - 1)
     # Two points of a picture are two calls: no sleep may stand between them.
     assert [c.count("app.point(") for c, _ in codes[3:5]] == [1, 1]
@@ -1936,7 +1936,7 @@ def test_in_a_scope_the_brain_waits_itself_before_the_code_reads(monkeypatch):
                                [act(3, "click", app=1, title="Press 5", element=3), act(4, "wait", app=1, seconds=2)],
                                [act(5, "finish", answer="ok")]])
     assert slept == [3.0, 2.0]
-    assert codes[2][0] == codes[4][0] == 'app = computer.app("Calculator")\napp.read(view="both", window=0)'
+    assert codes[2][0] == codes[4][0] == 'app = computer.app("Calculator")\n' + live_brain._read(0)
 
 
 @pytest.mark.parametrize("answer", ["129312 plus 1231 results in 130,543.",
@@ -2291,3 +2291,113 @@ def test_text_the_driver_saw_in_the_field_counts_as_sent_and_the_reply_goes_on()
     assert b._names[listing["id"]] == "apps"
     assert ask(b, history + result(listing["id"], "Applications (1):")).text == "Done"
     assert _reminders() == [live_brain.NUDGE_AFTER_ACTIONS]
+
+DONE_IN_2 = "Action [dispatched]: #1 Window 2 / Element 7 / click. Native action click accepted."
+ENDED = ("ComputerUseError: the fixed Window identity no longer exists: the window was closed or rebuilt. Read the application again and "
+         "use the window handle it returns.\nEffect: none")
+ENDED_TOO = "ComputerUseError: [working window]: The fixed working window lifetime ended.\nEffect: none"
+DIALOG = 'Window 2: "Options", App: "Editor"\nTree: full\n2 dialog Options\n\t7 button OK\n\t8 text field Name'
+WHOLE = 'Window 0: "Page", App: "Editor"\nTree: full\n0 window Page\n\t30 text Two rows'
+CLOSED = live_brain.HAS_CLOSED.format(window=2)
+OK = {"do": "click", "element": 7, "title": "Click OK"}
+NAME = {"do": "type", "element": 8, "text": "Ann", "title": "Name it"}
+
+
+class ComputerUseError(Exception):
+    pass
+
+
+def _run_read(window, *errors):
+    told, left = [], list(errors)
+
+    class App:
+        def read(self, **asked):
+            told.append(asked)
+            if left and (error := left.pop(0)) is not None:
+                raise ComputerUseError(error)
+
+    names = {"app": App(), "ComputerUseError": ComputerUseError, "print": told.append}
+    try:
+        exec(live_brain._read(window), names)
+    except ComputerUseError as error:
+        told.append(error)
+    return told
+
+
+@pytest.mark.parametrize("ended", [ENDED, ENDED_TOO])
+def test_a_window_that_an_action_closed_is_named_and_the_app_is_read_once_instead(ended):
+    first, again = {"view": "both", "window": 2}, {"view": "both", "full": True}
+    assert _run_read(2) == [first] and _run_read(2, ended) == [first, CLOSED, again]
+    *before, error = _run_read(2, ended, ended)
+    assert before == [first, CLOSED, again] and str(error) == ended
+
+
+@pytest.mark.parametrize("other", [
+    "ComputerUseError: the observed application lifetime expired\nEffect: none", ENDED.replace("no longer exists", "changed"),
+    "ComputerUseError: window does not belong to this App's confirmed application\nEffect: none"])
+def test_any_other_error_of_the_read_is_told_as_it_was(other):
+    first, error = _run_read(2, other)
+    assert first["window"] == 2 and str(error) == other
+
+
+def test_the_read_between_two_actions_of_a_group_does_not_go_on_in_another_window():
+    assert live_brain._ENDS_READING.search(live_brain._read(2)) and live_brain._ENDS_READING.search(live_brain._between(2))
+    assert "except" not in live_brain._between(2) and not live_brain._look(2).startswith("try")
+
+
+@pytest.mark.parametrize("read", [False, True])
+def test_the_code_of_a_step_may_run_in_every_mode_and_asks_no_more_than_before(read):
+    from openskydive_bridge.code_check import check
+    from openskydive_bridge.code_loop import clicks_repeatedly as again
+    from openskydive_bridge.gate import needs_confirmation
+
+    args = {"app": 1, "element": 7, "title": "Click OK"}
+    step = live_brain.translate("click", args, None, read=read, window=2)
+    assert check(step["code"]) is None and not again(step["code"]) and not needs_confirmation(step["title"], step["code"])
+
+
+def _in_a_dialog(said, *actions, grouped=True, then=None, look=None):
+    first = ([act(2, "steps", app=1, actions=list(actions))] if grouped else
+             [act(2 + i, a["do"], app=1, **{k: v for k, v in a.items() if k != "do"}) for i, a in enumerate(actions)])
+    b = brain([[act(1, "look", app=1)], *([look] if look else []), first, then or live_brain.Reply(text="Done", input_tokens=10),
+               *[[act(n, "finish", answer="Done")] for n in (9, 10)]])
+    history = [SYSTEM, {"role": "user", "content": "Set it"}]
+    for _ in range(2 if look else 1):
+        history += result(ask(b, history).calls[0]["id"], DIALOG, png(100, 50))
+    call = ask(b, history).calls[0]
+    history += result(call["id"], said)
+    return b, call, ask(b, history)
+
+
+BEFORE = "OUTCOME: unconfirmed - the input may already have been delivered; never repeat.\n\n"
+
+
+@pytest.mark.parametrize("grouped", [False, True])
+@pytest.mark.parametrize("actions", [[OK], [NAME, OK], [{**NAME, "enter": True}]])
+@pytest.mark.parametrize("after, picture", [(WHOLE, True), (ENDED, False), ("ComputerUseError: no window", False)])
+def test_an_action_that_closed_its_window_is_told_as_sent_and_compared(after, picture, actions, grouped):
+    _, call, reply = _in_a_dialog(f"{BEFORE}{DONE_IN_2}\n{CLOSED}\n{after}", *actions, grouped=grouped)
+    assert call["args"]["code"].endswith(live_brain._read(2)) and reply.text == "Done"
+    answers = [s[2] for s in sent() if s[0] == "output" and s[1] not in ("c1", "c9", "c10")]
+    assert CLOSED in answers[-1] and after.split("\n")[0] in answers[-1]
+    assert ("The picture below" in answers[-1]) is picture and "Sent." in answers[-1] and "OUTCOME" not in answers[-1]
+    assert not any(live_brain.FUSED_FAILED in a for a in answers) and _reminders() == [live_brain.NUDGE_AFTER_ACTIONS]
+
+
+@pytest.mark.parametrize("said", [
+    ENDED, f"{DONE_IN_2}\n{ENDED}", f"{CLOSED}\n{WHOLE}\n{ENDED}", f"Stopped after 15 s.\n{DONE_IN_2}\n{CLOSED}\n{ENDED}",
+    f"{DONE_IN_2}\nComputerUseError: click: refused\n{CLOSED}\n{WHOLE}", f"{DONE_IN_2}\n\t5 text | {CLOSED}\n{ENDED}"])
+def test_what_was_not_sent_or_failed_before_the_window_closed_is_a_failure(said):
+    _in_a_dialog(said, OK)
+    assert _reminders() == [live_brain.NUDGE]
+
+
+def test_a_look_after_the_chosen_window_closed_does_not_ask_for_it_again():
+    look, again = [act(20, "look", app=1, window=2)], [act(21, "look", app=1)]
+    _, _, reply = _in_a_dialog(f"{DONE_IN_2}\n{CLOSED}\n{WHOLE}", OK, look=look, then=again)
+    assert "window=" not in reply.calls[0]["args"]["code"]
+
+
+def test_the_next_action_after_a_window_closed_is_made_in_the_window_that_was_read():
+    _, _, reply = _in_a_dialog(f"{DONE_IN_2}\n{CLOSED}\n{WHOLE}", OK, then=[act(21, "click", app=1, element=30, title="Click it")])
+    assert reply.calls[0]["args"]["code"].endswith(live_brain._read(0))

@@ -130,8 +130,8 @@ def test_a_model_that_keeps_naming_the_old_number_ends_and_does_not_loop():
     with pytest.raises(GaveUp):
         for _ in range(9):
             code = (call := ask(b, history).calls[0])["args"]["code"]
-            looks, clicks = looks + ("full=True" in code), clicks + ("element(249)" in code)
-            history += result(call["id"], "Window 0\nTree: full\n249 checkbox x" if "full=True" in code else EXPIRED)
+            looks, clicks = looks + ("osk_look" in call["id"]), clicks + ("element(249)" in code)
+            history += result(call["id"], "Window 0\nTree: full\n249 checkbox x" if "osk_look" in call["id"] else EXPIRED)
     assert (looks, clicks) == (1, 1)
 
 
