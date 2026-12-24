@@ -20,7 +20,8 @@ from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
-from .voice_numbers import in_digits, is_english_yes, joined_signs, quote_differs, to_compare
+from .voice_numbers import (has_sum, in_digits, is_english_yes, joined_signs, quote_differs, reads_two_ways,
+                            signs_kept, sums_to_compare, to_compare)
 
 # What a sentence does: the actions ``LiveVoice`` carries out.
 PAUSE, EXIT, RESUME, STEER, REQUEST, QUEUE, ANSWER = "pause", "exit", "resume", "steer", "request", "queue", "answer"
@@ -138,6 +139,9 @@ class Heard:
     local: str = ""  # what this computer's spotter heard of it, if anything
 
 
+_NEGATION = re.compile(r"[不别別勿]|禁止|取消|停止")
+
+
 def _plain(text: str) -> str:
     return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC", text).casefold())
 
@@ -155,7 +159,24 @@ def _within(quote: str, spoken: str) -> bool:
 
 def grounded(evidence: str, transcript: str) -> bool:
     """Whether the words the ear says it rests on were said: in the transcript, ignoring case, spaces and
-    punctuation, and whether a number is spelled out. Nothing to rest on is not grounded."""
+    punctuation, and whether a number is spelled out; or the whole transcript, with its sums written another way.
+    Nothing to rest on is not grounded."""
+    return _in_transcript(evidence, transcript) or _same_sums(evidence, transcript)
+
+
+def _same_sums(evidence: str, transcript: str) -> bool:
+    """Whether the quote is the whole transcript but for how its sums are written ("12乘以7", "12 * 7"). Only the
+    whole: a word that one of them lacks may be a negation, in any language. Every other sign must be the same, and
+    a negation that asks ("不要算…？") is refused, as ``_in_transcript`` does."""
+    if _NEGATION.search(transcript) and (_asks(evidence) or _asks(transcript)):
+        return False
+    if reads_two_ways(evidence) or reads_two_ways(transcript):
+        return False
+    quote, spoken = (_simplified()(sums_to_compare(text)) for text in (evidence, transcript))
+    return has_sum(spoken) and signs_kept(quote) == signs_kept(spoken)
+
+
+def _in_transcript(evidence: str, transcript: str) -> bool:
     spoken = to_compare(transcript)
     # Match alternate spellings of arithmetic without losing a negation, sign or decimal point.
     quote = to_compare(evidence)
@@ -163,7 +184,7 @@ def grounded(evidence: str, transcript: str) -> bool:
         # Every minus is compared as a sign here, so a quote that lost one ("99 42" from "99-42") is not grounded.
         if _signs_differ(quote, spoken):
             return False
-        if re.search(r"[不别別勿]|禁止|取消|停止", transcript):
+        if _NEGATION.search(transcript):
             return whole(evidence, transcript)
     return _within(quote, spoken)
 
