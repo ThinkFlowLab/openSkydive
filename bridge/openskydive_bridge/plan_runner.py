@@ -100,6 +100,8 @@ TIMEOUTS = {"tree_text": 2.5, "screen_change": 2.0, REGION_CHANGE: REGION_TIMEOU
 # with none.
 PLAN_BUDGET = 3300.0
 POLL = 0.15
+# How long the driver waits after a click before its picture. After a quick click (PlanRun._quick) the report waits it.
+CLICK_SETTLE = 0.5
 # After a yes that took longer than this (a question was open), a step's element is read again before it runs.
 RECHECK_AFTER = 0.2
 SHOWN_TREE = 8000  # characters of the tree given back with a plan that did not finish
@@ -248,6 +250,7 @@ class PlanRun:
         # is confirmed against it too, as the step's label was checked against it (plan_steps._check_element).
         self._first: str | None = None
         self._fresh = False  # whether that tree was read after the last step
+        self._quick_at: float | None = None  # when the last step run came back, if that was a quick click (_quick)
         self._before: dict = {}
         self._dialog: str | None = None  # a dialog a screen_change step opened: focus steps go to it
         self._since: list[Step] = []  # the steps run since the tree in self._tree was read
@@ -445,6 +448,7 @@ class PlanRun:
             picture_before = await self._picture_before(app, step, record)
 
         seen: list[str] | None = None
+        quick = False
         while True:
             await self._boundary(app, record)
             await self._pressed_still(app, number, record)
@@ -504,6 +508,7 @@ class PlanRun:
             record["result"] = "refused"
             raise _Stop(reply)
         self._fresh = False
+        self._quick_at = self._clock() if quick else None
         self._since.append(step)
         self._ran.append(step)
         if not reply.ok:
@@ -991,6 +996,13 @@ class PlanRun:
         if self._gone:
             return f"{text}\n\n(The app was not read again: it quit or restarted, and a read by name opens an app that is not running.)"
         try:
+            if self._quick_at is not None:
+                # The plan stopped right after a quick click: the app may still be on its way to that click's result.
+                # The model gets it as late as after a click that waited; the looks since then count towards that.
+                left = min(self._quick_at + CLICK_SETTLE, self._deadline) - self._clock()
+                if left > 0:
+                    await self._sleep(left)
+                    self._fresh = False
             if self._fresh and self._tree is not None:
                 tree = self._tree
             else:

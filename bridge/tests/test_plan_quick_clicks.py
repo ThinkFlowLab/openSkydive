@@ -12,7 +12,7 @@ from openskydive_bridge import driver_options
 from openskydive_bridge.authorizer import BRIDGE_ONLY_NOTE, quick_element_click
 from openskydive_bridge.gate import Gate, takes_over_input
 from openskydive_bridge.jiuwen_agent import JiuwenAgent, ToolkitDesktop
-from openskydive_bridge.plan_runner import PlanState
+from openskydive_bridge.plan_runner import PlanRun, PlanState
 from openskydive_bridge.scope import EveryApp
 from openskydive_bridge.window_frames import DeliveredFrames
 
@@ -143,6 +143,42 @@ async def test_a_new_name_reported_after_the_plans_last_click_is_found_at_the_en
     outcome = await runner(desktop)(plan(press(9, "7"), press(10, "8")))
     assert desktop.quick == [True, False]
     assert not outcome.complete and "which step 1 pressed" in outcome.text, outcome.text
+
+
+@pytest.mark.parametrize("reading", [0, 0.4], ids=["at once", "after slow looks"])
+async def test_a_plan_that_stops_after_a_quick_click_reports_as_late_as_after_a_click_that_waited(reading):
+    """The app may still be on its way to the click's result: the model must not be shown that as the app now."""
+    clock = SimpleNamespace(now=0.0)
+
+    class HalfWay(QuickCalculator):
+        clicked = None
+
+        def tree(self):
+            shown = super().tree()
+            if self.clicked is None:
+                return shown
+            half = clock.now < self.clicked + 0.45
+            return shown.replace("10 button 8", "10 button Next page") + f"\n40 text {'Half-way' if half else 'Result'}"
+
+        async def read(self, code):
+            if self.clicked is not None:
+                clock.now += reading
+            return await super().read(code)
+
+        async def act(self, title, code, **options):
+            reply = await super().act(title, code, **options)
+            self.clicked = clock.now
+            return reply
+
+    async def sleep(seconds):
+        clock.now += seconds
+
+    desktop = HalfWay()
+    outcome = await PlanRun(desktop, clock=lambda: clock.now, sleep=sleep)(
+        plan(press(9, "7"), press(10, "8"), press(11, "9")))
+    assert desktop.quick == [True] and not outcome.complete, outcome.text
+    assert "text Result" in outcome.text and "Half-way" not in outcome.text
+    assert clock.now < 0.5 + 3 * reading + 0.01  # no longer than that: the looks count towards it
 
 
 async def test_a_button_pressed_twice_may_become_what_the_second_press_said():
