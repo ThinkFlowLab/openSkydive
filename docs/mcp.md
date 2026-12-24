@@ -95,6 +95,8 @@ verify the checksum before opening it. Stop if the system is unsupported or the 
 Install and open the app, preserving my existing settings, shortcuts and credentials.
 Run the installed app's --doctor --json and inspect each check, even if healthy is true.
 Add the openSkydive MCP entry to this client using the exact command from --mcp --print-config.
+Ask me to turn on Settings → Privacy and safety → Let other agents use openSkydive (MCP) in the app.
+Do not change that setting yourself.
 Only I can grant the macOS permissions (Accessibility and Screen Recording for Jiuwen CUA) and approve
 system prompts; ask me to do that in System Settings instead of trying to grant them yourself.
 Never ask for secrets in chat. Ask before using a paid API or controlling my desktop for a test.
