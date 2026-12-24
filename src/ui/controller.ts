@@ -242,6 +242,8 @@ export class Controller {
         return this.pause();
       case "resume":
         return intent.byKey === true && this.pausedJustNow() ? this.pause() : this.resume();
+      case "toggleContinuous":
+        return this.apply({ type: "ui/toggleContinuous" });
       case "toggleMic":
         return this.toggleMic();
       case "toggleLiveVoice":

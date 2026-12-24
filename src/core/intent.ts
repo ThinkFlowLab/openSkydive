@@ -39,6 +39,7 @@ export type Intent =
   | { type: "pause" }
   /** `byKey`: with the shortcut that also pauses. */
   | { type: "resume"; byKey?: true }
+  | { type: "toggleContinuous" }
   | { type: "toggleMic" }
   /**
    * Turns cloud voice on or off. Only the person can give consent to continuous audio and to each screen scope.
