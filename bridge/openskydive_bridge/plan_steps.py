@@ -396,10 +396,10 @@ def count_shown(text: str, tree: str, entered: tuple[list[str], list[str]] | Non
     """How often the tree's words show this text, as a whole token where it starts or ends with a letter
     or a digit: "5" is not in "59". A number given as a control's value is the whole value, in either form
     the driver writes it; a number of four digits or more counts with its groups parted by commas or not, as apps
-    write 1368 both ways. With ``entered`` (typed texts, runs of pressed keys), only outside
+    write 1368 both ways, except where the text names a ``Value:``. With ``entered`` (typed texts, runs of pressed keys), only outside
     what those put on screen."""
     text, words = visible(text), visible(words_of(tree))
-    if re.search(r"\d{4}", _ungrouped(text)):
+    if re.search(r"\d{4}", _ungrouped(text)) and "Value:" not in text:
         text, words = _ungrouped(text), _ungrouped(words)
         entered = entered and ([_ungrouped(t) for t in entered[0]], entered[1])
     if entered is not None:
