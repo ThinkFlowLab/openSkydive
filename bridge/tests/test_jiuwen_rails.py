@@ -185,3 +185,25 @@ async def test_a_plan_s_result_passes_the_hints_without_an_error():
     rail._hints = SimpleNamespace(after_tool_call=nothing)
     await rail.after_tool_call(SimpleNamespace(inputs=SimpleNamespace(
         tool_name="run_plan", tool_msg=ToolMessage(content="1. Press 7 -> ok", tool_call_id="p"))))
+
+
+async def test_a_keypad_on_one_line_is_still_a_tree_to_later_compactions():
+    """computer-use finds the trees of a reply by where they begin and end, and only while the reply is the one it saw."""
+    from computer_use_agent.history import _digest, _observation_history
+
+    tree = ("Window 0, App: \"pad\"; computer.app('application:1a').read(window=0).\nTree: full\n0 window Pad\n\t"
+            + " | ".join(f"{i} button {i - 1}" for i in range(1, 11)))
+    text = "receipt\n\n" + tree
+    message = ToolMessage(content=text, tool_call_id="t")
+    message.metadata["computer_use_observations"] = {"digest": _digest(text), "observations": [(9, len(text), _digest(tree))]}
+    rail = HintRail(toolkit=SimpleNamespace())
+
+    async def seen(ctx):
+        return None
+
+    rail._hints = SimpleNamespace(after_tool_call=seen)
+    await rail.after_tool_call(SimpleNamespace(inputs=SimpleNamespace(
+        tool_msg=message, tool_name="computer_use", tool_args={"code": "app.read()"})))
+    (start, end, digest), = _observation_history(message)["observations"]
+    assert message.content[:start] == "receipt\n\n" and end == len(message.content)
+    assert "on-screen keys" in message.content[start:end] and digest == _digest(tree)
