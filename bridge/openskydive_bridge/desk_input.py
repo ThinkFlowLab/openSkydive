@@ -153,6 +153,8 @@ MAC_EVENT_TYPES = {
     "key": (10, 11, 12),  # kCGEventKeyDown, kCGEventKeyUp, kCGEventFlagsChanged
     "scroll": (22,),  # kCGEventScrollWheel
     "other_button": (3, 4, 7, 25, 26, 27),  # right down, up, dragged; other down, up, dragged
+    "left_press": (1,),  # kCGEventLeftMouseDown
+    "left_button": (1, 2, 6),  # left down, up, dragged
 }
 
 
@@ -337,6 +339,15 @@ def desk_pointer(system: str | None = None) -> Callable[[], tuple[float, float] 
         log.info("Cannot read where the pointer is here: %s", type(error).__name__)
         return None
     return None if desk is None else desk.pointer
+
+
+def desk_presses(system: str | None = None) -> Callable[[str], float | None] | None:
+    """Seconds since the last input of one kind (``hands_off.PRESSES``), which key never; macOS alone. None elsewhere,
+    where a press cannot be told from the pointer's movement."""
+    if (system or sys.platform) != "darwin":
+        return None
+    desk = desk_input("darwin")
+    return None if desk is None else desk.since
 
 
 def own_devices(system: str | None = None):

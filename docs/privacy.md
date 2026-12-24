@@ -177,6 +177,11 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   keyboard was used, which mouse buttons are down and how far the wheel has turned, to tell your input from the agent's.
   It does not listen to your keys and cannot learn here which key it was. It keeps only the last answer, in memory; it is
   not logged and not sent. The same setting turns it off.
+- **When your keyboard and mouse were used (macOS):** when a task starts or goes on after you pressed something, openSkydive
+  asks macOS how long ago the left mouse button and the keyboard were last used, to tell a click of yours. After such a click
+  it asks the same of keys, mouse buttons and the wheel, for about 5 seconds, so that only the movement of the mouse is
+  left out of the pause. It cannot learn here which key it was. It keeps none of the answers, and logs and sends none.
+  The same setting turns it off.
 - **Run logs** of the agent stay on your computer: one JSONL file per task, kept 7 days (at most 2000), in the `runs` folder of
   openSkydive's application data (`~/Library/Application Support/dev.thinkflowlab.openskydive/runs` on macOS). They hold timings, step kinds, what paused or resumed the task (your mouse or keyboard, a button, your voice), the kind of a failed step's error (one of a few fixed words, not its text), the model's id, token counts, generation ids and how many installed apps were found, but not the names of those apps, your task, window titles, trees or code; typed
   text only by its length. `OPENSKYDIVE_RUN_LOGS=off` turns them off, and a folder name there moves them.
