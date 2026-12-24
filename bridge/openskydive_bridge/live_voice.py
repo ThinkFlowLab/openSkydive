@@ -359,6 +359,9 @@ class VoiceHands:
     asking: Callable[[], bool] = lambda: False
     # Whether only the hold kept while the user speaks holds the running task (no pause of any kind).
     soft_held: Callable[[], bool] = lambda: False
+    # Gets the driver ready for the task the user may be about to say, if none runs and every app is shared; whether it
+    # started to. It is given nothing of what they say, and reads and does nothing on screen (driver_warm.py).
+    warm: Callable[[], bool] = lambda: False
 
 
 REPLY_BYTES_PER_S = 48000  # the reply's audio: 16-bit PCM at 24 kHz (Qwen, Gemini, OpenAI)
@@ -1576,6 +1579,9 @@ class LiveVoice:
             except Exception as error:  # noqa: BLE001
                 self._spot_failed(turn, error)
         self._mark("live_speech_start", turn=turn.n, held=turn.held)
+        # Not for a start that may be the app's own voice coming back.
+        if not turn.near_playback and not turn.overlapped and h.warm():
+            self._mark("live_driver_warm", turn=turn.n)
         if await self._would_pass_cap():
             return
         if self._input is not None and turn.local and self._backend is None:

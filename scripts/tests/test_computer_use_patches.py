@@ -61,8 +61,11 @@ class TheRealPatches(unittest.TestCase):
         checkout = Path(PINNED)
         self.assertEqual(git("rev-parse", "HEAD", cwd=checkout), cup.driver_ref())
         with cup.Checkout(checkout) as c:
-            self.assertEqual(c.apply(), [f"{p.name}: applied" for p in cup.patches()])
-            self.assertEqual(c.apply(), [f"{p.name}: already applied" for p in cup.patches()])
+            def said(what: str) -> list:
+                return [f"{p.name}: " + (what if p in c.patches() else "not for this commit") for p in cup.patches()]
+
+            self.assertEqual(c.apply(), said("applied"))
+            self.assertEqual(c.apply(), said("already applied"))
             self.assertFalse(c.own_changes())
             c.restore()
         self.assertEqual(git("status", "--porcelain", cwd=checkout), "")
@@ -147,6 +150,24 @@ class Mechanism(unittest.TestCase):
         self.assertIn("line eight\n", (self.repo / "a.py").read_text())
         self.assertEqual(self.run_apply(), ["0001-a.patch: already applied", "0002-b.patch: already applied"])
         self.assertFalse(self.own_changes())
+
+    def test_a_patch_is_left_out_only_on_the_commit_its_note_names(self):
+        self.add_patch("0001-a.patch", self.replace_in("line 1\n", "line one\n"))
+        self.add_patch("0002-b.patch", self.replace_in("line 8\n", "line eight\n"))
+        patch = self.patches / "0002-b.patch"
+        note = patch.read_text()
+        write(patch, f"Not for: {git('rev-parse', 'HEAD', cwd=self.repo)} (it has no line eight).\n" + note)
+        self.assertEqual(self.run_apply(), ["0001-a.patch: applied", "0002-b.patch: not for this commit"])
+        self.assertIn("line 8\n", (self.repo / "a.py").read_text())
+        self.assertEqual(self.run_apply(), ["0001-a.patch: already applied", "0002-b.patch: not for this commit"])
+        self.assertFalse(self.own_changes())
+        write(patch, f"Not for: {'0' * 40} (another commit).\n" + note)
+        self.assertEqual(self.run_apply(), ["0001-a.patch: applied", "0002-b.patch: applied"])
+
+    def test_only_the_note_can_leave_a_patch_out(self):
+        head = git("rev-parse", "HEAD", cwd=self.repo)
+        self.add_patch("0001-a.patch", self.replace_in("line 1\n", f"line one\nNot for: {head}\n"))
+        self.assertEqual(self.run_apply(), ["0001-a.patch: applied"])
 
     def test_a_patch_that_does_not_apply_is_named_with_gits_reason(self):
         self.add_patch("0001-a.patch", self.replace_in("line 1\n", "line one\n"))
