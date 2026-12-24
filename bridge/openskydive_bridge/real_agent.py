@@ -26,7 +26,7 @@ from .model_config import (
     THINKING_BINDING_BETA,
     ModelSettings,
     checks_thinking_history,
-    output_request,
+    for_provider,
     reasoning_request,
     routing_request,
     from_env,
@@ -623,15 +623,23 @@ class RealAgent:
                 client_provider=settings.client_provider, api_base=settings.api_base, api_key=key,
                 custom_headers=headers, **profile,
             ),
-            model_config=ModelRequestConfig(model=settings.model, **output_request(settings, settings.max_tokens), **thinking,
+            model_config=ModelRequestConfig(model=settings.model, max_tokens=settings.max_tokens, **thinking,
                                             **reasoning_request(settings, self._env),
                                             **routing_request(settings, self._env)),
         )
+        if settings.provider == "openai":
+            _ask_as_openai_takes(model._client, settings)
         if settings.through_gateway:
             _keep_to_the_gateway(model._client, on_this_computer(settings.api_base))
         install_stream_retry(model)
         self._screenshots.install(model)
         return model
+
+
+def _ask_as_openai_takes(client, settings: ModelSettings) -> None:
+    """Only the request changes: openJiuwen reads the config's max_tokens to refuse a reply cut off at the limit."""
+    build = client._build_request_params
+    client._build_request_params = lambda **asked: for_provider(settings, build(**asked))
 
 
 def _keep_to_the_gateway(client, here: bool) -> None:

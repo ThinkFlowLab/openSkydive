@@ -132,7 +132,7 @@ macOS 拦截应用后，设置里的**仍要打开**按钮会显示大约一小�
    | 服务商 | 模型 ID | 密钥 |
    | --- | --- | --- |
    | OpenRouter（默认） | `qwen/qwen4-35b-a3b` | [OpenRouter API 密钥](https://openrouter.ai/keys) |
-   | OpenAI | `gpt-6.1-terra`，或账号可调用的其他模型 | [OpenAI API 密钥](https://platform.openai.com/api-keys) |
+   | OpenAI | `gpt-6.1-terra`，或[其他可用的模型](docs/models.md#openai-models) | [OpenAI API 密钥](https://platform.openai.com/api-keys) |
    | Ollama 或 LM Studio | 启动本地服务，填入已加载模型的完整 ID。模型需支持图像输入和工具调用。 | 无需密钥 |
 
    例如，打开 [Ollama](https://ollama.com/download)，运行 `ollama pull qwen3.5:9b`（下载约 7 GB）。内存允许时，在 Ollama 中将上下文长度设为 64k。然后在 openSkydive 中选 **Ollama**，模型会自动填为 `qwen3.5:9b`。[本地模型要求](docs/models.md#run-the-agent-on-a-local-model)

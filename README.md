@@ -126,7 +126,7 @@ Setup skips steps you've already completed. Reopen it from **Permissions and key
    | Provider | Model ID | Key |
    | --- | --- | --- |
    | OpenRouter (default) | `qwen/qwen4-35b-a3b` | [OpenRouter API key](https://openrouter.ai/keys) |
-   | OpenAI | `gpt-6.1-terra`, or another model your API account can use | [OpenAI API key](https://platform.openai.com/api-keys) |
+   | OpenAI | `gpt-6.1-terra`, or [another model that works here](docs/models.md#openai-models) | [OpenAI API key](https://platform.openai.com/api-keys) |
    | Ollama or LM Studio | Start the local server and enter the exact ID of a loaded model that accepts images and calls tools. | None |
 
    For example, open [Ollama](https://ollama.com/download) and run `ollama pull qwen3.5:9b` (about 7 GB).
