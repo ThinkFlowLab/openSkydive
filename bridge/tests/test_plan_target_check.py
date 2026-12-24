@@ -105,6 +105,12 @@ class LastCellEmpty(Changing):
     def tree(self) -> str:
         return re.sub(rf"(\| {EIGHT} button \w+)[^\n]*", r"\1   | ", super().tree())
 
+    async def read(self, code: str) -> Reply:
+        """The element's own read has its line alone, with no bar of its row, as the driver answers it."""
+        reply = await super().read(code)
+        own = f".element({EIGHT})" in code
+        return Reply(reply.ok, re.sub(r"[ |]+$", "", reply.text, flags=re.M)) if own else reply
+
 
 def run(desktop) -> PlanRun:
     return PlanRun(desktop, sleep=instant)
