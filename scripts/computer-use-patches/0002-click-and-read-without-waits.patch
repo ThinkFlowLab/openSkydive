@@ -2,9 +2,9 @@ What: two options for a caller that reads the window itself, both off by default
   waits until 500 ms after the driver's last input (Native.SettleRecentInput, then DwmFlush), and a click is followed
   by an image read of the window. openSkydive's watch_and_click area loop paid about 0.8 s per click and 0.6-0.75 s
   per background check read for them, and the driver runs one call at a time, so clicks queued behind the reads.
-  - Computer.click(..., observe="none"): no read after this click (observation_status "not_requested"). Every
-    check before the click stays: the target's preview and window binding, global-input permission, the guard
-    that the point still falls in that window, the click cadence.
+  - Computer.click(..., observe="none") and App.press_key(..., observe="none"): no read after this input
+    (observation_status "not_requested"). Every check before the input stays: the target's preview and window
+    binding, global-input permission, the guard that the point still falls in that window, the click cadence.
   - App.read(..., settle="none"): this read's captures do not first wait for recent input to paint (Windows).
     Sent to the helper as settleInput: false only when it declares nativeCaptureSettleOptional, so an older helper
     is sent nothing new. What is captured, its scope, binding, stale-target and geometry checks, and its text
@@ -12,8 +12,9 @@ What: two options for a caller that reads the window itself, both off by default
   - In Windows MCP workers with global input disabled, reject allow_foreground=True before a read can
     raise a window, including when that option comes from a dictionary.
 Default behaviour changed: no. Only explicit foreground preparation in a restricted Windows worker is refused.
-Systems: Python engine (all three) and the Windows C# helper. openSkydive passes both on Windows only
-  (watch_click.QUICK_CLICK, watch_area.QUICK_CHECK); the Authorizer refuses them in the model's code.
+Systems: Python engine (all three) and the Windows C# helper. openSkydive passes click/read options on Windows
+  (watch_click.QUICK_CLICK, watch_area.QUICK_CHECK) and App.press_key(..., observe="none") on macOS/Windows for
+  its bridge-owned Instant fast path; the Authorizer refuses observe=/settle= in model and external driver code.
 Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
 Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (scripts/computer-use.ref).
 Upstream: issue/PR: TODO (to be offered upstream by the maintainer). The upstream version may also document both
@@ -119,6 +120,17 @@ index c641ac0..630e4f8 100644
          if visual not in ("auto", "always", "never"):
              raise local_failure("visual must be auto, always, or never")
          if self._window_title is not None and menu_path is not None:
+@@ -966,5 +991,8 @@ class App:
+-    def press_key(self, key, *, window=None):
++    def press_key(self, key, *, window=None, observe="default"):
+         _window(window)
++        if observe not in ("default", "none"):
++            raise local_failure('observe must be "default" or "none"')
+         key = _key(key, self._controller)
+-        return operation(lambda: self._controller.run(UIKeyboard(self, "press_key", dict(key=key), window)))
++        action = operation(lambda: self._controller.run(UIKeyboard(self, "press_key", dict(key=key), window)))
++        return action if observe == "default" else _with_postwrite_view(observe, action)
+ 
 diff --git a/computer_use_engine/interaction/write/request/observation.py b/computer_use_engine/interaction/write/request/observation.py
 index 576bb54..c35754a 100644
 --- a/computer_use_engine/interaction/write/request/observation.py
@@ -147,8 +159,8 @@ index 576bb54..c35754a 100644
              getattr(instance, "directory", None) is None and getattr(instance, "anchor", None) is None
          ):
              return replace(outcome, observation_status="not_requested")
-+        if POSTWRITE_VIEW.get() == "none" and request.intent.kind == "click":
-+            # The caller reads the window itself. Every check before the input was made; only the read after it is
++        if POSTWRITE_VIEW.get() == "none" and request.intent.kind in ("click", "key"):
++            # The caller checks the window itself. Every check before the input was made; only the read after it is
 +            # left out (on Windows an image, captured after a rendering grace; elsewhere a tree read).
 +            return replace(outcome, observation_status="not_requested")
          strict_window = getattr(owner, "_strict_window", False)

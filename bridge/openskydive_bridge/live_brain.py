@@ -836,7 +836,9 @@ class QwenWire:
                 if event["type"] == "session.updated":
                     return
                 if event["type"] == "error":
-                    raise ConnectionError(f"setup refused: {str(event.get('error'))[:200]}")
+                    from .live_port import ServerError
+
+                    raise ConnectionError("setup refused") from ServerError(event)
 
     async def text(self, text: str) -> None:
         await self._send("conversation.item.create", item={

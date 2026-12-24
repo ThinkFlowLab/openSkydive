@@ -161,7 +161,11 @@ pub fn check_connection(
     if in_use(settings, shell, vault) != source || !has_all(source, &env) {
         return Err("Set this voice up first.".into());
     }
-    let mut invocation = Invocation::voice_check(bridge_dir, source.id(), cfg!(windows));
+    check_session(bridge_dir, source.id(), env)
+}
+
+pub(crate) fn check_session(bridge_dir: &Path, provider: &str, env: Vec<(String, String)>) -> Result<(), String> {
+    let mut invocation = Invocation::voice_check(bridge_dir, provider, cfg!(windows));
     invocation.env.extend(env);
     let mut command = invocation.command();
     hide_console(&mut command);

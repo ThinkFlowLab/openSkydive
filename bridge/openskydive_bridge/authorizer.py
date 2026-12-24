@@ -482,6 +482,7 @@ class Authorizer:
         screen_text: list[str] | None = None,
         target: str | None = None,
         quick: bool = False,
+        bridge_owned: bool = False,
     ) -> str | None:
         """Why this call may not run, told to the model, or None once it may.
 
@@ -531,10 +532,12 @@ class Authorizer:
             always_ask, title = True, question
         if self.save and (why := self.save.refusal(code)):
             return why
-        own = repeat is not None or (quick and quick_element_click(code))
+        own = repeat is not None or bridge_owned or (quick and quick_element_click(code))
         bridge_only = None if own else bridge_only_note(code)
         if bridge_only is not None:
-            return bridge_only  # only the repeated clicking's clicks (``agreed_click``) and run_plan's may say them
+            # Only openSkydive's own calls may say observe= or settle=: the repeated clicking's clicks
+            # (``agreed_click``), Instant's steps, and run_plan's quick clicks.
+            return bridge_only
         withdrawn = self._confirmations.withdrawals  # a new instruction from here on: this call was planned before it
         await self._noted()  # where the last step left the front app is in before anything this call decides
         await self._arbiter.admit()

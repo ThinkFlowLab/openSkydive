@@ -44,6 +44,14 @@ Each patch's note says what it does in full. In short:
 - `0013-let-a-click-end-the-wait-on-the-windows-report-on-windows.patch`: `Element.click(settle="reported")`. On
   Windows the picture after that click is taken once the window has reported a change and is quiet, at most the 500 ms
   that every other picture waits. For a click whose picture nobody looks at.
+- `0016-read-many-unread-nodes-in-one-request.patch`: finding a control by name on a large page fills in the nodes it
+  has not read with a few requests, not hundreds. The search still reads every node before it accepts one match.
+- `0021-find-and-place-the-controls-of-gtk4-windows.patch`: on Linux with X11, the controls of a GTK4 window are found
+  wherever the window stands, not only in the top left corner. Pointer input is refused where GTK4 reports a
+  wrong place or something hidden is in the way: in a popover, scrolled out of view, on a page that is not shown.
+- `0023-compare-the-name-again-when-a-search-ends.patch`: when a control was renamed while it was
+  looked up by name, the search runs again within its own `timeout_ms` and then fails with `stale_target`, instead of
+  returning the renamed control to be clicked.
 
 ## Adding a patch
 

@@ -31,6 +31,32 @@ async def settle():
     await asyncio.sleep(0.08)
 
 
+def limit_passes_once_begun(monkeypatch, side, check, limit, after):
+    """The time ``limit`` that ``side``'s ``check`` waits for a reply passes when the reply has begun and is not over,
+    however long its first words took to arrive. The check begins to wait before that, as it does live; ``after`` is set
+    when it is over."""
+    made, sleep, wait, asked, most = getattr(side, check), asyncio.sleep, OneSession.wait, [], 987.5
+
+    async def checked(self, *args):
+        asked.append(args[-1])
+        await made(self, *args)
+        after.set()
+
+    async def begun():
+        await until(lambda: asked[-1].started)
+
+    async def slept(seconds, *args):
+        return await (begun() if seconds == most else sleep(seconds, *args))
+
+    async def waited(self, ready, seconds):
+        await (begun() if seconds == most else wait(self, ready, seconds))
+
+    monkeypatch.setattr(one_session, limit, most)
+    monkeypatch.setattr(side, check, checked)
+    monkeypatch.setattr(asyncio, "sleep", slept)
+    monkeypatch.setattr(OneSession, "wait", waited)
+
+
 class Model:
     """What the fake server's model does: ``task`` turns take the next of its steps, the person's turns ``voice``."""
 
@@ -238,7 +264,7 @@ async def test_a_question_back_is_one_sure_reply_that_can_call_nothing(during):
             rest.set()
             await until(lambda: ear.of("turn_done"))
         await ear.side.respond(ear.of("call")[0].call_id, "steer", "Ask which one")
-        await settle()
+        await (settle() if during else until(lambda: len(server.last.turns) == 2))
         assert during == (len(server.last.turns) == 1)  # it never cuts the reply it follows
         rest.set()
         await until(lambda: len(ear.of("turn_done")) == 2)
@@ -356,17 +382,15 @@ async def test_no_reply_at_all_to_the_second_question_is_no_request_and_costs_no
 
 
 async def test_a_second_answer_under_way_is_waited_for(monkeypatch):
-    monkeypatch.setattr(one_session, "ASK_WAIT_S", 0.05)
     slow = asyncio.Event()
+    limit_passes_once_begun(monkeypatch, one_session.SessionVoice, "_no_answer", "ASK_WAIT_S", slow)
     async with gemini(Model(voice=[[Call("listen")], [Say("Yes"), slow, Call("steer")]])) as server:
         session = session_on(server)
         ear = await Ear(session, lambda: True).open()
         await session.brain().open(HANDS[0], WAITING)
         await ear.say(WHOLE)
-        await until(lambda: len(server.last.turns) == 2)
-        await asyncio.sleep(0.15)
-        slow.set()
         await until(lambda: ear.of("turn_done"))
+        assert len(server.last.turns) == 2 and slow.is_set()
         assert ear.kinds() == ["heard", "call", "turn_done"]
 
 
@@ -569,11 +593,12 @@ async def test_speech_cuts_the_brain_s_reply_and_it_is_asked_for_again_after_the
 
 
 async def test_calls_that_come_after_the_cut_are_answered_as_not_run_and_a_cancelled_one_not_at_all():
-    async with gemini(Model([asyncio.Event()])) as server:
+    model = Model([asyncio.Event()])
+    async with gemini(model) as server:
         session = session_on(server)
         ear, brain = await Ear(session, lambda: True).open(), await hands_on(session)
         asking = asyncio.create_task(ask(brain))
-        await until(lambda: server.last.turns)
+        await until(lambda: not model.task)  # its reply is under way: from here ``_begun`` is this test's to set
         server.last.reading.clear()  # they speak, and the server does not know yet
         await ear.say("wait", end=False)
         server.last._begun = True
@@ -1000,7 +1025,7 @@ async def test_what_the_voice_reads_out_is_played_and_can_call_nothing():
     async with gemini(Model(voice=[[Say("Done."), Call("start_task", {"text": "x"})]])) as server:
         ear = await Ear(session_on(server)).open()
         await ear.side.say("Tell them: done")
-        await until(lambda: ear.of("turn_done"))
+        await until(lambda: ear.of("turn_done") and server.last.answers)
         assert ear.kinds() == ["audio", "turn_done"] and server.last.turns[0].text == one_session.QUESTION + "Tell them: done"
         assert server.last.answers["c0"]["response"]["result"] == one_session.REFUSED and not server.wrong
 
@@ -1027,10 +1052,9 @@ async def test_a_turn_the_model_stays_silent_on_is_asked_again_once(monkeypatch)
 
 
 async def test_a_slow_answer_that_has_begun_is_waited_for(monkeypatch):
-    monkeypatch.setattr(one_session, "SILENT_S", 0.05)
     later = asyncio.Event()
+    limit_passes_once_begun(monkeypatch, one_session.SessionBrain, "_end_if_silent", "SILENT_S", later)
     async with gemini(Model([Say("Hm"), later, Call("click", {"app": 1})])) as server:
         brain = await hands_on(session_on(server))
         await brain.text("Open the label")
-        asyncio.get_running_loop().call_later(0.2, later.set)
         assert len([await brain.reply(3)]) == 1 and len(server.last.turns) == 1

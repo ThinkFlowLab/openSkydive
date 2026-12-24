@@ -1,11 +1,12 @@
 import { historyMeta, inSentenceCase } from "../core/format";
 import { DEMO_MODEL, formatModelRef, isDemoModel, type ModelRef } from "../core/modelRef";
 import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, recordedKeys, usedBy, type Action, type Bindings, type Platform, type PressedKeys } from "../core/shortcuts";
+import { onboardingCopy, resolveUiLocale } from "../core/uiLocale";
 import { el } from "../ui/dom";
 import { repositoryLink } from "../ui/starPrompt";
 import { dictationNote, VOICE_UNAVAILABLE } from "../ui/voice";
 import type { View } from "../core/overlayState";
-import type { Appearance, HistoryItem, Install, Language, Settings, SettingsApi, UpdateStatus } from "./api";
+import { modelCheckHint, classifyModelConnection, type Appearance, type HistoryItem, type Install, type Language, type Settings, type SettingsApi, type UpdateStatus } from "./api";
 import { Drafts, hasUnsaved } from "./drafts";
 import { realtimeInUse, taskModelInUse, tasksInUse } from "./inUse";
 import { createModelPicker, whileLocked } from "./modelPicker";
@@ -34,6 +35,10 @@ const PANES = [
 ] as const;
 
 type Pane = (typeof PANES)[number][0];
+const ZH_PANES: Record<Pane, string> = {
+  models: "模型", voice: "语音", appearance: "外观", shortcuts: "快捷键",
+  privacy: "隐私与安全", notes: "应用备注", history: "任务历史", updates: "更新",
+};
 const LABELS = Object.fromEntries(PANES) as Record<Pane, string>;
 
 const ACTION_LABELS: Record<Action, string> = {
@@ -162,8 +167,9 @@ function segments<K extends "appearance" | "defaultView">(name: K, label: string
 function savedLine(model: ModelRef, now: Settings): string {
   const name = formatModelRef(model);
   if (name !== formatModelRef(now.model)) return "";
-  if (taskModelInUse(now) === "configured") return `Saved ${name}. It applies from the next task.`;
-  return `Saved ${name}. It is not in use yet. ${tasksInUse(now)} To use the saved model, pick “${configuredName(model)}” above.`;
+  const copy = onboardingCopy(resolveUiLocale(now.language));
+  if (taskModelInUse(now) === "configured") return copy.savedLocally(name);
+  return copy.savedNotInUse(name, tasksInUse(now), configuredName(model, resolveUiLocale(now.language) === "zh-CN"));
 }
 
 interface SavedNote {
@@ -199,7 +205,7 @@ function modelSection(follow: Saving["follow"], content: HTMLElement[]): HTMLEle
   let wasUsed: boolean | null = null;
   follow((now) => {
     const instead = realtimeInUse(now);
-    title.textContent = configuredName(now.model);
+    title.textContent = configuredName(now.model, resolveUiLocale(now.language) === "zh-CN");
     why.textContent = instead === null ? "" : ` (not used while ${instead} is on)`;
     const used = instead === null;
     if (used !== wasUsed) node.open = used || isBusy(node);
@@ -360,9 +366,9 @@ interface PrivateModeDeps extends Saving {
 }
 
 /** The Private mode switch and, while it is on, the app it shares. */
-function privateModeRows({ follow, save, running }: PrivateModeDeps): HTMLElement[] {
+function privateModeRows({ follow, save, running }: PrivateModeDeps, zh: boolean): HTMLElement[] {
   const input = el("input", { type: "checkbox" });
-  const row = field("Private mode", input, "The agent sees and acts in only the app you pick. Nothing is written to History. Turning this on, or picking another app, ends a task that runs.");
+  const row = field(zh ? "隐私模式" : "Private mode", input, zh ? "仅查看和操作所选应用，不记录历史。开启或切换应用会结束当前任务。" : "The agent sees and acts in only the app you pick. Nothing is written to History. Turning this on, or picking another app, ends a task that runs.");
   const shared = el("div", { "data-part": "shared-app" });
   let drawShared: Draw = () => {};
   input.addEventListener("change", () => {
@@ -381,14 +387,15 @@ function privateModeRows({ follow, save, running }: PrivateModeDeps): HTMLElemen
 /** Adds the choice of the running app to share, with the app picked earlier on top when it is not running now. */
 function addSharedApp(into: HTMLElement, initial: Settings, running: Promise<string[]>, save: Saving["save"]): Draw {
   const select = el("select");
-  const row = field("Shared app", select, "Running apps are listed. Steps that reach another app or the whole screen are refused.");
+  const zh = resolveUiLocale(initial.language) === "zh-CN";
+  const row = field(zh ? "共享应用" : "Shared app", select, zh ? "仅列出运行中的应用，拒绝访问其他应用或整个屏幕。" : "Running apps are listed. Steps that reach another app or the whole screen are refused.");
   let stored = initial;
   let apps: string[] = [];
   const draw: Draw = (next) => {
     stored = next;
     const picked = stored.privateApp;
     const names = picked === null || apps.includes(picked) ? apps : [picked, ...apps];
-    select.replaceChildren(el("option", { value: "" }, ["Pick an app…"]), ...names.map((name) => el("option", { value: name }, [name])));
+    select.replaceChildren(el("option", { value: "" }, [zh ? "选择应用…" : "Pick an app…"]), ...names.map((name) => el("option", { value: name }, [name])));
     select.value = picked === null ? "" : picked;
   };
   running.then(
@@ -414,13 +421,15 @@ function addSharedApp(into: HTMLElement, initial: Settings, running: Promise<str
 export async function createSettingsView(root: HTMLElement, api: SettingsApi, initial: string, voice: boolean, voiceWhy?: string | null, onDevice?: boolean): Promise<SettingsView> {
   const stored = new StoredSettings(await api.load(), (next) => api.save(next));
   const follow = (draw: Draw): void => stored.follow(draw);
+  const chinese = (): boolean => resolveUiLocale(stored.now.language) === "zh-CN";
   let pane: Pane = isPane(initial) ? initial : "models";
   const body = el("section", { class: "pane" });
-  const nav = el("nav", { "aria-label": "Settings" });
+  const nav = el("nav", { "aria-label": chinese() ? "设置" : "Settings" });
   root.replaceChildren(el("div", { class: "settings" }, [nav, body]));
 
   /** Looks again, on the open Models page, which modes can be picked: a key may have been saved elsewhere. */
-  let refreshModes = async (): Promise<void> => {};
+  let activeModes: TaskModes | undefined;
+  let busy = false;
 
   const refusals = new Refusals(body);
   const drafts = new Drafts<Pane>(body);
@@ -470,9 +479,74 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   };
   const voiceUnavailable = voiceWhy ?? `${VOICE_UNAVAILABLE}.`;
 
+  const setupCheck = (): HTMLElement => {
+    const zh = chinese();
+    const run = el("button", { type: "button", class: "btn" }, [zh ? "检查配置" : "Check setup"]);
+    const online = el("input", { type: "checkbox" });
+    const results = el("div", { role: "status" });
+    let revision = 0;
+    let localOnly = true;
+    follow((now) => {
+      revision++;
+      results.replaceChildren();
+      localOnly = now.privateMode || isDemoModel(now.model);
+      online.checked = false;
+      online.disabled = localOnly || run.disabled;
+    });
+    run.addEventListener("click", async () => {
+      const current = revision;
+      const testedOnline = online.checked;
+      run.disabled = online.disabled = true;
+      const copy = onboardingCopy(resolveUiLocale(stored.now.language));
+      results.textContent = copy.checking;
+      try {
+        const rows = await api.checkSetup(testedOnline);
+        if (revision !== current) return;
+        const verdict = classifyModelConnection(rows, testedOnline);
+        const summaryText =
+          verdict === "verified"
+            ? copy.connectionVerified
+            : verdict === "failed"
+              ? copy.connectionFailed
+              : copy.connectionNotTested;
+        const summary = testedOnline
+          ? [
+              el(
+                "p",
+                { class: verdict === "verified" ? "ok" : "warn", "data-part": "connection-status", "data-connection": verdict },
+                [summaryText],
+              ),
+            ]
+          : [];
+        results.replaceChildren(
+          ...summary,
+          ...rows.map((row) => {
+            const { name, status, text } = row;
+            const label = status === "ok" ? copy.localCheckOk : status === "missing" ? copy.localCheckActionNeeded : copy.localCheckWarn;
+            const hint = modelCheckHint(row, resolveUiLocale(stored.now.language));
+            return el("p", { class: status === "ok" ? "ok" : "warn", ...(name === undefined ? {} : { "data-row": name }) }, [
+              label + " · " + text + hint,
+            ]);
+          }),
+        );
+      } catch (error) {
+        if (revision === current) results.textContent = messageOf(error);
+      } finally {
+        run.disabled = online.checked = false;
+        online.disabled = localOnly;
+      }
+    });
+    return el("div", { "data-part": "setup-check" }, [
+      run,
+      field(zh ? "同时测试连接（可能产生费用）" : "Include connection tests (may incur charges)", online,
+        zh ? "默认仅在本机检查已保存的配置。测试连接可能发送固定提示词或建立会话，不发送音频或截图。" : "Checks saved settings locally by default. Connection tests may send a fixed prompt or open a session. No audio or screenshots."),
+      results,
+    ]);
+  };
+
   /** Filled in when the check answers, a few seconds later; the pane is usable meanwhile. */
   const localModelLine = (): HTMLElement => {
-    const line = el("div", { "data-part": "local-model" }, [el("p", { class: "hint" }, ["Checking…"])]);
+    const line = el("div", { "data-part": "local-model" }, [el("p", { class: "hint" }, [chinese() ? "检查中…" : "Checking…"])]);
     api.localModelStatus().then(
       (found) => {
         const parts = [el("p", { class: found.status === "ok" ? "ok" : "warn" }, [found.text])];
@@ -525,27 +599,32 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   };
 
   // Cloud voice does not start with the bar on Linux (`voiceOnOpen` in main.ts).
-  const voicePane = new VoicePane({ setup: api.voiceSetup, keeper: api.voiceKeeper, startsWithBar: api.platform() !== "linux",
-    dictation: dictationNote({ available: voice, reason: voiceWhy, onDevice }) });
+  const voicePane = new VoicePane({ zh: chinese(), setup: api.voiceSetup, keeper: api.voiceKeeper, startsWithBar: api.platform() !== "linux",
+    dictation: chinese() && voice
+      ? "说话时，文字会出现在输入框中。" + (onDevice ? "语音仅在这台 Mac 上转写。" : "系统听写可能将音频发送给系统提供商，例如 Windows 上的微软。")
+      : dictationNote({ available: voice, reason: voiceWhy, onDevice }) });
 
   const panes: Record<Pane, (into: HTMLElement) => Promise<void>> = {
     async models(into) {
-      const demoOn = el("p", { class: "ok" }, ["Demo is on. Save a model to turn it off."]);
-      const demo = el("button", { type: "button", class: "btn" }, ["Use Demo"]);
+      const zh = chinese();
+      const demoOn = el("p", { class: "ok" }, [zh ? "演示模式已开启，保存模型后退出。" : "Demo is on. Save a model to turn it off."]);
+      const demo = el("button", { type: "button", class: "btn" }, [zh ? "使用演示模式" : "Use Demo"]);
       const modes: TaskModes = await createTaskModes({
         api,
         dictates: voice,
-        keyStored: () => refreshModes(),
+        keyStored: async () => activeModes?.refresh(),
         settings: () => stored.now,
         pick: (taskModel) => save(() => ({ taskModel }), modes.node),
       });
-      refreshModes = () => modes.refresh();
+      activeModes = modes;
+      modes.busy(busy);
       follow(({ model }) => {
         modes.sync();
         demoOn.hidden = !isDemoModel(model);
         demo.disabled = isDemoModel(model);
       });
       const saved = savedNote(follow);
+      const verifyHint = el("p", { class: "hint", "data-part": "saved-verify-hint", hidden: "" });
       const picker = createModelPicker(
         {
           keyStatus: (provider) => api.keyStatus(provider),
@@ -557,20 +636,28 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
             await stored.change(() => change);
             refusals.clear();
           },
+          ...(api.openKeyPage === undefined ? {} : { openKeyPage: (provider) => api.openKeyPage!(provider) }),
         },
         {
           inUse: stored.now,
-          saveLabel: "Save",
+          saveLabel: zh ? "保存" : "Save",
+          locale: resolveUiLocale(stored.now.language),
           actions: [demo],
           saved: ({ model }) => {
             saved.say(model, stored.now);
+            const copy = onboardingCopy(resolveUiLocale(stored.now.language));
+            verifyHint.textContent = copy.savedCheckPrompt;
+            verifyHint.hidden = isDemoModel(model) || stored.now.privateMode;
             drafts.forget("models", picker, () => void render());
           },
           refused: (reason) => refusals.sayForForm(reason, picker),
         },
       );
       picker.dataset["draft"] = "model";
-      picker.addEventListener("input", saved.clear);
+      picker.addEventListener("input", () => {
+        saved.clear();
+        verifyHint.hidden = true;
+      });
       demo.addEventListener("click", async () => {
         if (!(await whileLocked(demo, () => save(() => ({ model: DEMO_MODEL }), picker)))) return;
         picker.reset();
@@ -578,17 +665,19 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         await show("models");
       });
       into.append(
+        setupCheck(),
         modes.node,
         modelSection(follow, [
           demoOn,
           picker,
           el("p", { class: "hint" }, [
-            "Demo plays a scripted task so you can see openSkydive work with no key. No model runs, nothing is sent over the network, and nothing is clicked or typed.",
+            zh ? "演示模式只播放预设任务，无需密钥，不调用模型、不联网，也不会实际点击或输入。" : "Demo plays a scripted task so you can see openSkydive work with no key. No model runs, nothing is sent over the network, and nothing is clicked or typed.",
           ]),
         ]),
         saved.node,
+        verifyHint,
       );
-      into.append(el("h3", {}, ["Fast local model"]), localModelLine());
+      into.append(el("h3", {}, [zh ? "快速本地模型" : "Fast local model"]), localModelLine());
     },
     async voice(into) {
       into.append(voicePane.node);
@@ -657,32 +746,33 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       );
     },
     async privacy(into) {
+      const zh = chinese();
       into.append(
         toggle(
-          "Ask before sending, deleting or paying",
+          zh ? "发送、删除或付款前询问" : "Ask before sending, deleting or paying",
           "confirmRisky",
-          "The agent asks before steps that look like these. This is best effort: it goes by how the agent names each step.",
+          zh ? "根据步骤名称识别这些操作并提前询问，可能漏检。" : "The agent asks before steps that look like these. This is best effort: it goes by how the agent names each step.",
         ),
-        toggle("Ask before every click or keystroke", "confirmAll", "The sure way: the agent asks before each step that changes anything."),
+        toggle(zh ? "每次点击或按键前询问" : "Ask before every click or keystroke", "confirmAll", zh ? "每次执行会产生更改的步骤前都要求确认。" : "The sure way: the agent asks before each step that changes anything."),
         toggle(
-          "Pause when I use the mouse or keyboard",
+          zh ? "使用鼠标或键盘时暂停" : "Pause when I use the mouse or keyboard",
           "pauseOnInput",
-          "Act mode only: if you touch the mouse or keyboard just before the agent clicks or types, it pauses. Resume carries on. " +
+          zh ? "执行模式下，在助手操作前使用鼠标或键盘会暂停任务，可点击继续。后台模式仅在接管鼠标和键盘时暂停。" : "Act mode only: if you touch the mouse or keyboard just before the agent clicks or types, it pauses. Resume carries on. " +
             "In Background mode they pause it only during a step that takes over the mouse and keyboard.",
         ),
         toggle(
-          "Approve confirmations by voice",
+          zh ? "允许语音确认" : "Approve confirmations by voice",
           "voiceApprovals",
-          "With cloud voice on, say “yes” or “确认” to approve a step, or “no” or “不要” to decline. “Okay” and “好的” leave the question open. " +
+          zh ? "云端语音开启后，说“确认”或“yes”允许操作，说“不要”或“no”拒绝。“好的”和“Okay”不作答。语音可能误识别且无法区分说话人。关闭后仅可点击确认，下次开启云端语音时生效。" : "With cloud voice on, say “yes” or “确认” to approve a step, or “no” or “不要” to decline. “Okay” and “好的” leave the question open. " +
             "Voice can mishear you and cannot identify speakers. Turn off to answer only by clicking. Applies the next time you turn cloud voice on.",
         ),
       );
       if (api.platform() === "windows") {
         into.append(
           toggle(
-            "Send input directly to controls (Windows)",
+            zh ? "直接向控件发送输入（Windows）" : "Send input directly to controls (Windows)",
             "backgroundInput",
-            "Click and type in supported windows without using global input. Apps may still come forward. Your pause setting above still applies in Act mode.",
+            zh ? "在支持的窗口中直接点击和输入，无需全局输入。应用仍可能切到前台，执行模式下的暂停设置仍有效。" : "Click and type in supported windows without using global input. Apps may still come forward. Your pause setting above still applies in Act mode.",
           ),
         );
       }
@@ -691,28 +781,29 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           follow,
           save,
           running: () => api.runningApps(),
-        }),
-        toggle("Keep history", "keepHistory", "What you asked and how it ended. No screenshots."),
-        toggle("Let other agents use openSkydive (MCP)", "mcpEnabled", "Lets tools like Claude Code start tasks here."),
+        }, zh),
+        toggle(zh ? "保留任务历史" : "Keep history", "keepHistory", zh ? "记录任务请求和结果，不保存截图。" : "What you asked and how it ended. No screenshots."),
+        toggle(zh ? "允许其他智能体使用 openSkydive（MCP）" : "Let other agents use openSkydive (MCP)", "mcpEnabled", zh ? "允许 Claude Code 等工具在此发起任务。" : "Lets tools like Claude Code start tasks here."),
       );
     },
     notes: (into) => notesPane(into, api),
     async history(into) {
+      const zh = chinese();
       const list = el("ul", { "data-part": "history", class: "history" });
       const fill = (entries: HistoryItem[]) => {
-        if (entries.length === 0) return list.replaceChildren(el("li", { class: "empty" }, ["No tasks yet."]));
+        if (entries.length === 0) return list.replaceChildren(el("li", { class: "empty" }, [zh ? "暂无任务。" : "No tasks yet."]));
         list.replaceChildren(
           ...entries.map((entry) =>
             el("li", { "data-outcome": entry.outcome }, [
               el("span", { class: "request" }, [inSentenceCase(entry.request)]),
               el("span", { class: "summary" }, [entry.summary || entry.outcome]),
-              el("span", { class: "meta" }, [historyMeta(entry.steps, entry.durationMs)]),
+              el("span", { class: "meta" }, [historyMeta(entry.steps, entry.durationMs, zh)]),
               el("span", { class: "when" }, [new Date(entry.atMs).toLocaleString()]),
             ]),
           ),
         );
       };
-      const clear = el("button", { type: "button", class: "btn" }, ["Clear history"]);
+      const clear = el("button", { type: "button", class: "btn" }, [zh ? "清空历史记录" : "Clear history"]);
       clear.addEventListener("click", async () => {
         await api.clearHistory();
         fill([]);
@@ -737,10 +828,11 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   ]);
 
   const render = async (): Promise<void> => {
+    const labels = chinese() ? ZH_PANES : LABELS;
     nav.replaceChildren(
       brand,
-      ...PANES.map(([id, label]) => {
-        const item = el("button", { type: "button", class: "nav-item" }, [label]);
+      ...PANES.map(([id]) => {
+        const item = el("button", { type: "button", class: "nav-item" }, [labels[id]]);
         if (id === pane) item.setAttribute("aria-current", "page");
         item.addEventListener("click", () => void show(id));
         return item;
@@ -752,7 +844,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     await refusals.whileLoading(async () => {
       await panes[drawn](content);
       if (drawn !== pane) return; // another page was asked for meanwhile
-      drafts.show(drawn, [el("h1", {}, [LABELS[drawn]]), content]);
+      drafts.show(drawn, [el("h1", {}, [labels[drawn]]), content]);
       shown();
     });
   };
@@ -765,8 +857,8 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   await render();
   const update = (next: Settings): void => {
     stored.update(next);
-    if (pane === "models") void refreshModes();
+    if (pane === "models") void activeModes?.refresh();
   };
 
-  return { show, update, voiceBusy: (on) => voicePane.busy(on) };
+  return { show, update, voiceBusy(on) { busy = on; voicePane.busy(on); activeModes?.busy(on); } };
 }

@@ -1,4 +1,5 @@
 // The providers as a list that says which key was found and where: setup on Windows and Linux shows it.
+import type { UiLocale } from "../core/uiLocale";
 import { PROVIDER_LIST, type ProviderInfo } from "../core/providers";
 import type { KeyStatus } from "../settings/api";
 import type { ProviderChooser } from "../settings/modelPicker";
@@ -13,12 +14,12 @@ export interface ProviderListApi {
 /** Shown at once; the others are folded until one is in use or has its key. */
 const FIRST = ["openrouter", "anthropic", "openai", "ollama"];
 
-function found(provider: ProviderInfo, status: KeyStatus | null): string {
-  if (status === null) return "Not checked";
-  if (status.source === "environment") return `From ${status.variable}`;
-  if (status.source === "keychain") return "Saved key";
-  if (provider.address === null) return status.addressFound ? "Address found" : "Your own server";
-  return provider.keyVariable === null ? "No key needed" : "No key";
+function found(provider: ProviderInfo, status: KeyStatus | null, zh: boolean): string {
+  if (status === null) return zh ? "未检查" : "Not checked";
+  if (status.source === "environment") return zh ? `来自 ${status.variable}` : `From ${status.variable}`;
+  if (status.source === "keychain") return zh ? "已保存密钥" : "Saved key";
+  if (provider.address === null) return status.addressFound ? zh ? "已找到地址" : "Address found" : zh ? "自定义服务器" : "Your own server";
+  return provider.keyVariable === null ? zh ? "无需密钥" : "No key needed" : zh ? "未配置密钥" : "No key";
 }
 
 interface Row {
@@ -41,12 +42,16 @@ export class ProviderList implements ProviderChooser {
   readonly node: HTMLElement;
   private rechecked: () => void = () => {};
 
-  constructor(private readonly api: ProviderListApi) {
+  constructor(private readonly api: ProviderListApi, private readonly locale: UiLocale = "en") {
+    if (locale === "zh-CN") {
+      this.again.textContent = "重新检查";
+      for (const { state } of this.rows) state.textContent = "检查中…";
+    }
     const nodes = (first: boolean): HTMLElement[] =>
       this.rows.filter(({ provider }) => FIRST.includes(provider.id) === first).map(({ node }) => node);
     const names = this.rows.filter(({ provider }) => !FIRST.includes(provider.id)).map(({ provider }) => provider.name);
     this.others = el("details", {}, [el("summary", { class: "hint" }, [names.join(", ")]), ...nodes(false)]);
-    this.node = el("div", { class: "provider-list", role: "radiogroup", "aria-label": "Provider" }, [...nodes(true), this.others, this.again]);
+    this.node = el("div", { class: "provider-list", role: "radiogroup", "aria-label": locale === "zh-CN" ? "服务商" : "Provider" }, [...nodes(true), this.others, this.again]);
     this.again.addEventListener("click", () => void this.recheck());
     void this.check();
   }
@@ -74,7 +79,7 @@ export class ProviderList implements ProviderChooser {
     await Promise.all(
       this.rows.map(async ({ provider, state }) => {
         const status = await this.api.keyStatus(provider.id).catch(() => null);
-        setText(state, found(provider, status));
+        setText(state, found(provider, status, this.locale === "zh-CN"));
         const has = status !== null && status.source !== null;
         state.classList.toggle("ok", has);
         if (has) this.unfoldFor(provider);
@@ -84,11 +89,11 @@ export class ProviderList implements ProviderChooser {
 
   private async recheck(): Promise<void> {
     this.again.disabled = true;
-    setText(this.again, "Checking…");
+    setText(this.again, this.locale === "zh-CN" ? "检查中…" : "Checking…");
     // When the look fails, the list still shows what was known.
     await this.api.recheckKeys().catch(() => {});
     await this.check();
-    setText(this.again, "Check again");
+    setText(this.again, this.locale === "zh-CN" ? "重新检查" : "Check again");
     this.again.disabled = false;
     this.rechecked();
   }

@@ -991,6 +991,9 @@ fn put_into_effect(app: &AppHandle, core: &Core, settings: &Settings) {
     if before.mcp_enabled != settings.mcp_enabled {
         set_remote(app, settings.mcp_enabled);
     }
+    if before.language != settings.language {
+        refresh_tray(app);
+    }
     nudge_update_check(core, &before, settings);
     if before.shortcuts != settings.shortcuts {
         bind_shortcuts(app, settings);
@@ -1133,6 +1136,17 @@ async fn check_for_update(app: AppHandle) -> Result<serde_json::Value, String> {
     let checked = tauri::async_runtime::spawn_blocking(move || update::check_now(&wake)).await;
     checked.map_err(|error| error.to_string())??;
     Ok(update_status(app))
+}
+
+#[tauri::command]
+fn is_forced_demo() -> bool {
+    demo_from_env()
+}
+
+#[tauri::command]
+fn open_key_page(provider: String) -> Result<(), String> {
+    let url = crate::providers::key_page_url(&provider).ok_or_else(|| format!("No key page is listed for {provider}."))?;
+    update::open_link(&url).map_err(|e| format!("Could not open {url}: {e}"))
 }
 
 #[tauri::command]
@@ -1328,6 +1342,153 @@ fn want_voice(app: AppHandle) {
     let _ = app.emit_to(BAR, "voice-wanted", ());
 }
 
+fn may_test_connections(settings: &Settings, demo: bool, busy: bool) -> bool {
+    !settings.private_mode && !settings.model.is_demo() && !demo && !busy
+}
+
+fn may_check_model_setup_window(label: &str) -> bool {
+    matches!(label, SETTINGS | WELCOME)
+}
+
+/// Only Settings may ask for full setup and voice network probes. A check never opens the microphone or reads a window.
+#[tauri::command]
+async fn check_setup(app: AppHandle, window: WebviewWindow, online: bool) -> Result<Vec<crate::doctor::Line>, String> {
+    let core = app.state::<Core>();
+    let settings = core.store.load();
+    if window.label() != SETTINGS || core.in_force.is_behind(&settings) {
+        return Err("Reopen Settings to check the current setup.".into());
+    }
+    if online && !may_test_connections(&settings, demo_from_env(), core.voice_busy.load(Ordering::SeqCst)) {
+        return Err("Stop voice and tasks, and leave Demo and Private mode before testing connections.".into());
+    }
+    let dir = bridge_dir(app.path().resource_dir().ok());
+    tauri::async_runtime::spawn_blocking(move || {
+        // A previous probe can take several seconds. Recheck before each new connection.
+        setup_lines(&dir, &settings, || {
+            let core = app.state::<Core>();
+            online && !core.in_force.is_behind(&settings) && !core.voice_busy.load(Ordering::SeqCst)
+        })
+    })
+    .await
+    .map_err(|_| "Setup check failed. Try again.".to_string())
+}
+
+/// Welcome (and Settings) check scoped strictly to the saved configured task model: never contacts voice or realtime brain providers.
+#[tauri::command]
+async fn check_model_setup(app: AppHandle, window: WebviewWindow, online: bool) -> Result<Vec<crate::doctor::Line>, String> {
+    let core = app.state::<Core>();
+    let settings = core.store.load();
+    if !may_check_model_setup_window(window.label()) || core.in_force.is_behind(&settings) {
+        return Err("Reopen setup to check the saved model.".into());
+    }
+    if online && !may_test_connections(&settings, demo_from_env(), core.voice_busy.load(Ordering::SeqCst)) {
+        return Err("Stop voice and tasks, and leave Demo and Private mode before testing connections.".into());
+    }
+    let dir = bridge_dir(app.path().resource_dir().ok());
+    tauri::async_runtime::spawn_blocking(move || {
+        model_setup_lines(&dir, &settings, || {
+            let core = app.state::<Core>();
+            online && !core.in_force.is_behind(&settings) && !core.voice_busy.load(Ordering::SeqCst)
+        })
+    })
+    .await
+    .map_err(|_| "Model check failed. Try again.".to_string())
+}
+
+fn model_setup_lines(dir: &std::path::Path, settings: &Settings, online: impl Fn() -> bool) -> Vec<crate::doctor::Line> {
+    let demo = settings.model.is_demo() || demo_from_env();
+    model_setup_lines_with(settings, demo, &login_env::lookup, online, |model, address, ping, bg| {
+        crate::doctor::inspect(dir, model, address, Options { ping, json: false }, bg)
+    })
+}
+
+fn model_setup_lines_with(
+    settings: &Settings,
+    demo: bool,
+    shell: &dyn Fn(&str) -> Option<String>,
+    online: impl Fn() -> bool,
+    inspect_model: impl FnOnce(&crate::model_ref::ModelRef, Option<(String, String)>, bool, bool) -> Vec<crate::doctor::Line>,
+) -> Vec<crate::doctor::Line> {
+    let runtime_only = crate::model_ref::ModelRef::demo();
+    let target = if demo { &runtime_only } else { &settings.model };
+    let address = if demo { None } else { settings.address_env(shell) };
+    let mut rows = inspect_model(target, address, !demo && online(), background_input(settings, demo));
+    rows.retain(|row| row.name != "local_model");
+    rows
+}
+
+fn setup_lines(dir: &std::path::Path, settings: &Settings, online: impl Fn() -> bool) -> Vec<crate::doctor::Line> {
+    use crate::doctor::{line, Status};
+    let lookup = key_lookup(&login_env::lookup, &SystemVault);
+    let demo = settings.model.is_demo() || demo_from_env();
+    let brain = settings.brain().filter(|_| !demo);
+    // In realtime mode the configured model is inactive. Probe the runtime without its key or address.
+    let runtime_only = crate::model_ref::ModelRef::demo();
+    let mut rows = crate::doctor::inspect(
+        dir,
+        if brain.is_some() || demo { &runtime_only } else { &settings.model },
+        if brain.is_some() || demo { None } else { settings.address_env(&login_env::lookup) },
+        Options { ping: brain.is_none() && online(), json: false },
+        background_input(settings, demo),
+    );
+    // The optional accelerator already has its own section below the model picker.
+    rows.retain(|row| row.name != "local_model");
+    if let Some(brain) = brain {
+        rows.retain(|row| !matches!(row.name, "model" | "model_key"));
+        let status = crate::brain::status(brain, settings, cfg!(target_os = "linux"), &lookup);
+        let (level, message) = if !status.missing.is_empty() {
+            (Status::Missing, format!("Set {} under Models.", status.missing.join(", ")))
+        } else if !status.available {
+            (Status::Missing, "Unavailable on this system. Choose another task model.".to_string())
+        } else if online() {
+            let provider = if brain == crate::brain::Brain::GeminiLive { "gemini" } else { "qwen-omni" };
+            connection_result(voice_setup::check_session(dir, provider, crate::brain::credentials(settings, &lookup)))
+        } else {
+            (Status::Ok, "Configured. Connection not tested.".to_string())
+        };
+        rows.push(line("realtime", level, format!("Task model ({}): {message}", brain.id()), None));
+    }
+    #[cfg(target_os = "macos")]
+    rows.push(crate::voice::microphone_check());
+    #[cfg(not(target_os = "macos"))]
+    rows.push(line("microphone", Status::Warn, "Check microphone access in system settings.".into(), None));
+    if demo || settings.private_mode {
+        rows.push(line("voice", Status::Warn, "Cloud voice is off in Demo or Private mode.".into(), None));
+        return rows;
+    }
+    let source = voice_setup::in_use(settings, &login_env::lookup, &SystemVault);
+    if source == VoiceSource::Dictation {
+        rows.push(line("voice", Status::Ok, "Dictation selected. No cloud voice needed.".into(), None));
+        return rows;
+    }
+    let models = voice_setup::models(dir);
+    let (level, text) = match models {
+        Ok(m) if m.problem.is_none() && m.missing_bytes == 0 => (Status::Ok, "Local speech models installed."),
+        Ok(m) if m.missing_bytes > 0 => (Status::Missing, "Download the missing speech models under Voice."),
+        _ => (Status::Warn, "Could not check the local speech models. See Voice."),
+    };
+    rows.push(line("speech_models", level, text.into(), None));
+    let key = voice_setup::key(source, settings, &login_env::lookup, &SystemVault);
+    let (level, message) = if key.state != voice_setup::KeyState::Ready {
+        (Status::Missing, format!("Check {} under Voice.", key.variables.join(", ")))
+    } else if matches!(source, VoiceSource::GptLive | VoiceSource::AsrChat) {
+        (Status::Warn, "Connection test unavailable for this voice.".to_string())
+    } else if online() {
+        connection_result(voice_setup::check_connection(dir, source, settings, &login_env::lookup, &SystemVault))
+    } else {
+        (Status::Ok, "Configured. Connection not tested.".to_string())
+    };
+    rows.push(line("voice", level, format!("Voice ({}): {message}", source.id()), None));
+    rows
+}
+
+fn connection_result(result: Result<(), String>) -> (crate::doctor::Status, String) {
+    match result {
+        Ok(()) => (crate::doctor::Status::Ok, "Connected and closed.".into()),
+        Err(reason) => (crate::doctor::Status::Missing, reason),
+    }
+}
+
 /// Opens one session with the voice in use and closes it. Rejects with why none opened.
 #[tauri::command]
 async fn check_voice(app: AppHandle, source: VoiceSource) -> Result<(), String> {
@@ -1508,9 +1669,12 @@ async fn reset_permission(permission: permissions::Permission) -> Result<(), Str
 }
 
 #[tauri::command]
-fn close_welcome(app: AppHandle) {
+fn close_welcome(app: AppHandle, open: Option<bool>) {
     if let Some(welcome) = window(&app, WELCOME) {
         let _ = welcome.close();
+    }
+    if open == Some(true) {
+        open_bar(&app);
     }
 }
 
@@ -1566,6 +1730,65 @@ fn show_welcome(app: &AppHandle) {
             eprintln!("openSkydive: could not note that setup was shown: {error}");
         }
     }
+}
+
+/// What prerequisites are still missing for running a real task with the current settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+struct SetupGaps {
+    model: bool,
+    accessibility: bool,
+    screen: bool,
+}
+
+fn compute_setup_gaps(
+    settings: &Settings,
+    mac: bool,
+    env_fake: bool,
+    shell: &dyn Fn(&str) -> Option<String>,
+    vault: &dyn KeyVault,
+    perms: impl FnOnce() -> Permissions,
+) -> SetupGaps {
+    if env_fake || settings.model.is_demo() {
+        return SetupGaps::default();
+    }
+    let model = match settings.brain() {
+        Some(brain) => !crate::brain::status(brain, settings, !mac && cfg!(target_os = "linux"), &key_lookup(shell, vault)).available,
+        None => !model_is_ready(settings, shell, vault),
+    };
+    let (accessibility, screen) = if mac {
+        let given = perms();
+        (!given.accessibility, !given.screen)
+    } else {
+        (false, false)
+    };
+    SetupGaps { model, accessibility, screen }
+}
+
+/// Reports what the person's current usage mode is missing before a real task can run (never flags unused cloud voice).
+#[tauri::command]
+async fn setup_gaps(app: AppHandle) -> SetupGaps {
+    let settings = app.state::<Core>().store.load();
+    let dir = bridge_dir(app.path().resource_dir().ok());
+    let env_fake = demo_from_env();
+    tauri::async_runtime::spawn_blocking(move || {
+        compute_setup_gaps(&settings, cfg!(target_os = "macos"), env_fake, &login_env::lookup, &SystemVault, || {
+            permissions::check(&dir).unwrap_or(Permissions { accessibility: true, screen: true })
+        })
+    })
+    .await
+    .unwrap_or_default()
+}
+
+/// Switches the saved model to Demo from the overlay panel so a person who skipped setup can try it safely.
+#[tauri::command]
+fn use_demo_model(app: AppHandle, core: tauri::State<'_, Core>) -> Result<(), String> {
+    change_settings(app, core, |settings| settings.model = crate::model_ref::ModelRef::demo())
+}
+
+/// Async: building a window from a sync command can deadlock on Windows.
+#[tauri::command]
+async fn open_welcome(app: AppHandle) {
+    show_welcome(&app);
 }
 
 /// Async: building a window from a sync command can deadlock on Windows.
@@ -2008,18 +2231,20 @@ const MENU_ICON: tauri::image::Image<'static> = tauri::include_image!("icons/32x
 const TRAY: &str = "main";
 
 fn tray_menu(app: &AppHandle, update: Option<&Update>) -> tauri::Result<Menu<tauri::Wry>> {
+    let zh = app.state::<Core>().store.load().language == crate::language::Language::SimplifiedChinese;
+    let setup = if cfg!(target_os = "macos") { "权限与密钥…" } else { "设置与密钥…" };
     let menu = MenuBuilder::new(app).icon("about", "openSkydive", MENU_ICON);
     let menu = match update {
-        Some(update) => menu.text("update", format!("Update available: {}", update.version)),
+        Some(update) => menu.text("update", if zh { format!("发现新版本 {}", update.version) } else { format!("Update available: {}", update.version) }),
         None => menu,
     };
     menu.separator()
-        .text("open", "Open openSkydive")
-        .text("history", "History")
-        .text("settings", "Settings…")
-        .text("welcome", permissions::SETUP_ITEM)
+        .text("open", if zh { "打开 openSkydive" } else { "Open openSkydive" })
+        .text("history", if zh { "任务历史" } else { "History" })
+        .text("settings", if zh { "设置…" } else { "Settings…" })
+        .text("welcome", if zh { setup } else { permissions::SETUP_ITEM })
         .separator()
-        .text("quit", "Quit openSkydive")
+        .text("quit", if zh { "退出 openSkydive" } else { "Quit openSkydive" })
         .build()
 }
 
@@ -2066,9 +2291,14 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
 
 /// Keeps what the last check found and shows it in the tray menu.
 fn set_update(app: &AppHandle, found: Option<Update>) {
-    app.state::<Core>().update.lock().unwrap().clone_from(&found);
+    *app.state::<Core>().update.lock().unwrap() = found;
+    refresh_tray(app);
+}
+
+fn refresh_tray(app: &AppHandle) {
     let handle = app.clone();
     let shown = app.run_on_main_thread(move || {
+        let found = handle.state::<Core>().update.lock().unwrap().clone();
         let menu = tray_menu(&handle, found.as_ref());
         match (handle.tray_by_id(TRAY), menu) {
             (Some(tray), Ok(menu)) => {
@@ -2541,6 +2771,10 @@ pub fn run() {
             choose_voice,
             want_voice,
             check_voice,
+            check_setup,
+            check_model_setup,
+            setup_gaps,
+            use_demo_model,
             save_qwen_workspace,
             set_voice_busy,
             voice_busy,
@@ -2550,12 +2784,15 @@ pub fn run() {
             keep_voice_pictures,
             voice_models,
             download_voice_models,
+            open_welcome,
             open_settings,
             update_status,
             check_for_update,
             install_update,
             cancel_install,
             open_update,
+            is_forced_demo,
+            open_key_page,
             open_repository,
             crate::voice::voice_status,
             crate::voice::voice_start,
@@ -2568,6 +2805,27 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn setup_connections_require_idle_non_private_non_demo_settings() {
+        let normal = Settings::default();
+        assert!(may_test_connections(&normal, false, false));
+        assert!(!may_test_connections(&normal, true, false));
+        assert!(!may_test_connections(&normal, false, true));
+        let private = Settings { private_mode: true, ..Settings::default() };
+        assert!(!may_test_connections(&private, false, false));
+        let demo = Settings { model: crate::model_ref::ModelRef::demo(), ..Settings::default() };
+        assert!(!may_test_connections(&demo, false, false));
+    }
+
+    #[test]
+    fn setup_reports_a_failed_session_as_a_missing_requirement() {
+        let (status, text) = connection_result(Err("Check your key.".into()));
+        let row = crate::doctor::line("voice", status, text, None);
+        let value = serde_json::to_value(row).unwrap();
+        assert_eq!(value["status"], "missing");
+        assert_eq!(value["text"], "Check your key.");
+    }
+
     #[test]
     fn only_its_own_menu_choice_hides_the_mascot() {
         assert!(hides_mascot(HIDE_MASCOT));
@@ -2814,6 +3072,99 @@ mod tests {
         let streaming = Settings { task_model: TaskModel::GeminiLive, ..Settings::default() };
         assert_eq!(brain(&streaming), ["gemini-live"]);
         assert_eq!(brain(&Settings { private_mode: true, ..streaming }), [""]);
+    }
+
+    #[test]
+    fn model_setup_check_window_allows_settings_and_welcome_only() {
+        assert!(may_check_model_setup_window(SETTINGS));
+        assert!(may_check_model_setup_window(WELCOME));
+        assert!(!may_check_model_setup_window(BAR));
+        assert!(!may_check_model_setup_window(INK));
+    }
+
+    #[test]
+    fn model_setup_lines_only_contacts_the_saved_model_provider_and_ignores_brain_and_voice() {
+        let settings = Settings {
+            model: crate::model_ref::ModelRef { provider: "custom".into(), model: "saved-model".into() },
+            custom_address: Some("http://127.0.0.1:18081/v1".into()),
+            task_model: crate::settings::TaskModel::GeminiLive,
+            voice_source: Some(VoiceSource::OpenAi),
+            ..Settings::default()
+        };
+        let mut contacted: Vec<(String, String, Option<String>, bool)> = Vec::new();
+        let rows = model_setup_lines_with(&settings, false, &|_| None, || true, |model, address, ping, _| {
+            contacted.push((
+                model.provider.clone(),
+                model.model.clone(),
+                address.map(|(_, value)| value),
+                ping,
+            ));
+            vec![
+                crate::doctor::line("model", crate::doctor::Status::Ok, "Model: custom/saved-model".into(), None),
+                crate::doctor::line("model_reply", crate::doctor::Status::Ok, "Model reply: custom/saved-model answered".into(), None),
+                crate::doctor::line("local_model", crate::doctor::Status::Warn, "Fast local model: off".into(), None),
+            ]
+        });
+        assert_eq!(
+            contacted,
+            vec![("custom".into(), "saved-model".into(), Some("http://127.0.0.1:18081/v1".into()), true)]
+        );
+        let names: Vec<&str> = rows.iter().map(|row| row.name).collect();
+        assert_eq!(names, vec!["model", "model_reply"]);
+        assert!(!names.contains(&"realtime"));
+        assert!(!names.contains(&"voice"));
+        assert!(!names.contains(&"microphone"));
+
+        // Local-only check must not request a network ping.
+        let mut local_ping = None;
+        model_setup_lines_with(&settings, false, &|_| None, || false, |_, _, ping, _| {
+            local_ping = Some(ping);
+            vec![]
+        });
+        assert_eq!(local_ping, Some(false));
+    }
+
+    #[test]
+    fn setup_gaps_reports_missing_model_and_mac_permissions_and_clears_in_demo() {
+        let missing_all = compute_setup_gaps(
+            &Settings::default(),
+            true,
+            false,
+            &|_| None,
+            &OneKey(""),
+            || Permissions { accessibility: false, screen: false },
+        );
+        assert_eq!(missing_all, SetupGaps { model: true, accessibility: true, screen: true });
+
+        let win_missing_model = compute_setup_gaps(
+            &Settings::default(),
+            false,
+            false,
+            &|_| None,
+            &OneKey(""),
+            || Permissions { accessibility: false, screen: false },
+        );
+        assert_eq!(win_missing_model, SetupGaps { model: true, accessibility: false, screen: false });
+
+        let forced_demo = compute_setup_gaps(
+            &Settings::default(),
+            true,
+            true,
+            &|_| None,
+            &OneKey(""),
+            || Permissions { accessibility: false, screen: false },
+        );
+        assert_eq!(forced_demo, SetupGaps::default());
+
+        let ready = compute_setup_gaps(
+            &Settings::default(),
+            true,
+            false,
+            &|name| (name == "OPENROUTER_API_KEY").then(|| "sk-test".into()),
+            &OneKey(""),
+            || Permissions { accessibility: true, screen: true },
+        );
+        assert_eq!(ready, SetupGaps::default());
     }
 
     #[test]
