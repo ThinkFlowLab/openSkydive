@@ -998,8 +998,9 @@ function pillMic(state: OverlayState, voice: VoiceInfo): ButtonSpec[] {
   return [{ label: MIC_LABELS[state.uiLocale][on ? "on" : "off"], intent, icon: on ? "wave" : "mic", listens: on }];
 }
 
-/** The words dictation hears for the next request, while the pill is all there is to show them. */
-const dictated = (state: OverlayState): string => (takesDictation(state) ? state.draft : "");
+/** The words dictation hears for the next request, while the pill is all there is to show them. A notice goes over them. */
+const dictated = (state: OverlayState): string =>
+  takesDictation(state) && state.handsNotice === "" && state.voiceAlert === "" ? state.draft : "";
 
 /** One steady line at a fixed width, more for a question or a failure: it is built once and only its words change. */
 class Pill {

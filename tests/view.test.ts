@@ -2314,16 +2314,22 @@ describe("how a task ended", () => {
       expect(button("Stop listening").getAttribute("aria-pressed")).toBe("true");
     });
 
-    it("is on every pill that listens", () => {
-      const ends: OverlayInput[][] = [[done], [{ type: "failed", task: "t1", reason: "No", detail: "" }], [{ type: "ui/dismiss" }, { type: "ui/open" }, { type: "ui/settingsUnread", detail: "Broken" }]];
-      for (const end of ends) {
-        for (const after of [[{ type: "ui/listen" }], [{ type: "ui/open" }, { type: "ui/close" }]] as OverlayInput[][]) {
-          const from = { ...state([...started, ...end]), continuous: true };
-          const shown = after.reduce(reduce, from);
-          show(shown);
-          if (shown.view === "pill" && takesDictation(shown)) expect(root.querySelector(".mic[aria-pressed=true]")).not.toBeNull();
-        }
-      }
+    it.each<[string, OverlayInput[], OverlayInput[], boolean]>([
+      ["a result, asked on the pill", [done], [{ type: "ui/listen" }], true],
+      ["a failure, asked on the pill", [{ type: "failed", task: "t1", reason: "No", detail: "" }], [{ type: "ui/listen" }], true],
+      ["a result, its panel collapsed", [done], [{ type: "ui/open" }, { type: "ui/close" }], true],
+      ["the card about the settings, collapsed", [{ type: "ui/dismiss" }, { type: "ui/open" }, { type: "ui/settingsUnread", detail: "Broken" }], [{ type: "ui/close" }], false],
+    ])("is lit on the pill of %s, if that listens", (_, end, after, listens) => {
+      const shown = after.reduce(reduce, { ...state([...started, ...end]), continuous: true });
+      show(shown);
+      expect([shown.view, takesDictation(shown), root.querySelector(".mic[aria-pressed=true]") !== null]).toEqual(["pill", listens, listens]);
+    });
+
+    it("lets a notice show over the words", () => {
+      show({ ...state(heard("now email it")), handsNotice: "The bar cannot be clicked" });
+      expect(text("[data-part=title]")).toBe("The bar cannot be clicked");
+      show({ ...state(heard("now email it")), voiceAlert: "Could not hear that" });
+      expect(text("[data-part=title]")).toBe("Could not hear that");
     });
 
     it("shows the words as they are heard", () => {

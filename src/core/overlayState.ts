@@ -799,7 +799,7 @@ function reuse(state: OverlayState, text: string): OverlayState {
   if (isRunning(state.phase)) return state;
   // The microphone is off: a sentence heard would replace the request and run.
   const box = { draft: boxed(text), typed: true };
-  return { ...toIdle(state), ...box, liveVoice: state.liveVoice, micOn: false, micTaken: false, phase: "prompt", view: "panel", focused: true };
+  return { ...toIdle(state), ...box, liveVoice: state.liveVoice, micOn: false, continuous: false, micTaken: false, phase: "prompt", view: "panel", focused: true };
 }
 
 function open(state: OverlayState, followUp: boolean): OverlayState {
@@ -919,6 +919,14 @@ function tooEarlyYes(state: OverlayState): OverlayState {
 const MIC_ACTIONS: readonly string[] = ["ui/listen", "ui/heldWords", "ui/toggleMic", "ui/micBack", "ui/micStopped", "ui/micWanted"] satisfies MicAction["type"][];
 const isMicAction = (action: UiAction): action is MicAction => MIC_ACTIONS.includes(action.type);
 
+/** The switch in the panel, and on a pill where a cloud voice is the picked one. */
+function toggleMic(state: OverlayState): OverlayState {
+  // On the pill nothing would show half a sentence that stays; the panel's box does, to edit or run.
+  const draft = state.view === "pill" ? withoutHeard(state) : state.draft;
+  // Turned on where a request is taken, the click is also the wish to talk.
+  return { ...state, draft, continuous: false, micOn: !state.micOn, micTaken: false, midSentence: false, invited: takesRequest(state.phase) && state.view === "panel" };
+}
+
 function reduceMic(state: OverlayState, action: MicAction): OverlayState {
   if (action.type === "ui/micBack") return { ...state, micOn: true, micTaken: false, midSentence: true };
   if (action.type === "ui/listen") return listen(state);
@@ -926,8 +934,7 @@ function reduceMic(state: OverlayState, action: MicAction): OverlayState {
   if (action.type === "ui/heldWords") return takesRequest(state.phase) ? { ...state, view: "panel" } : state;
   if (action.type === "ui/micStopped") return { ...state, continuous: false, micOn: false, micTaken: false };
   if (action.type === "ui/micWanted") return { ...state, micTaken: state.micAtOpen && !state.micOn };
-  // Turned on where a request is taken, the click is also the wish to talk.
-  return { ...state, continuous: false, micOn: !state.micOn, micTaken: false, midSentence: false, invited: takesRequest(state.phase) && state.view === "panel" };
+  return toggleMic(state);
 }
 
 const reduceAction = (state: OverlayState, action: UiAction): OverlayState =>

@@ -261,6 +261,18 @@ describe("VoiceLink", () => {
     }
   });
 
+  it("goes off with the microphone when a past request is put back", () => {
+    const over = { ...state([...keep, task(1), ended.done]), micTaken: true };
+    expect(reduce(over, { type: "ui/reuse", text: "export that" })).toMatchObject({ micOn: false, continuous: false, micTaken: false });
+  });
+
+  it("leaves no half a sentence unseen when the microphone goes off on the pill, and keeps it in the panel's box", () => {
+    const half = reduce(reduce(state([...running, ended.done]), { type: "ui/listen" }), { type: "heard", task: "", text: "now em", final: false });
+    const off = reduce({ ...half, micTaken: true, midSentence: true, continuous: true }, { type: "ui/toggleMic" });
+    expect(off).toMatchObject({ micOn: false, draft: "", micTaken: false, midSentence: false, continuous: false });
+    expect(reduce({ ...half, view: "panel" }, { type: "ui/toggleMic" })).toMatchObject({ micOn: false, draft: "now em" });
+  });
+
   it("drops Keep listening when leaving Private mode brings another voice back", () => {
     const talk = { source: "qwen", ready: true, startsWithBar: true } as const;
     const chosen = { sharing: { kind: "all" }, defaultView: "pill" } as unknown as Chosen;
