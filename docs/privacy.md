@@ -66,6 +66,9 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   bridge is started with `OPENSKYDIVE_BRAIN=qwen4-local`. It sends the request, window text and screenshots to the
   model server at `OPENSKYDIVE_API_BASE`, and only an address on this computer is accepted. Cloud voice, when it is on,
   still sends what you say to its provider.
+- **A long window with Streaming, the Qwen brain or local Qwen4**: an element list over 12,000 characters goes in parts.
+  The model gets the first part, and any later part when it asks for it, each with a new screenshot of the window. So text
+  far down a long window can reach the same provider too.
 - **Your keys** stay in the system keychain (or your environment) and go only to the provider they belong to. The
   keychain is Keychain on macOS, Credential Manager on Windows and Secret Service on Linux, and the entries are
   under `dev.thinkflowlab.openskydive`. openSkydive can replace a saved key but never deletes one: remove it in the
