@@ -1988,3 +1988,157 @@ async def test_patched_computer_use_press_key_observe_none_skips_postwrite_obser
     assert outcome.observation_status == "not_requested"
     assert outcome.observation is None
 
+
+@pytest.mark.asyncio
+async def test_warm_cached_tab_switch_verification_uses_current_rechecked_title_not_stale_worker_title(monkeypatch):
+    """PR #527 review regression: warm cached tab switches must verify against the current command's
+    rechecked title (never a stale title from an earlier command), and emit 'sent' when no trustworthy
+    pre-action title is available."""
+    from openskydive_bridge.instant import InstantTiming
+
+    monkeypatch.setattr(instant, "supports_press_key_observe_none", lambda: True)
+    monkeypatch.setattr(session_mod, "PLATFORM", "darwin")
+
+    class ControlledTabDesktop(FakeDesktop):
+        def __init__(self) -> None:
+            super().__init__()
+            self.worker_globals: dict[str, Any] = {}
+            self.driver_title = "Tab A"
+            self.next_title_after_press: str | None = None
+            self.list_calls = 0
+
+        async def call(self, title: str, code: str) -> Mapping[str, Any]:
+            self.calls.append((title, code))
+            desktop_ref = self
+
+            class FakeApp:
+                def press_key(self, chord: str, *, window: int, observe: str = "default") -> None:
+                    if desktop_ref.next_title_after_press is not None:
+                        desktop_ref.driver_title = desktop_ref.next_title_after_press
+
+            class FakeComputer:
+                def list_windows(self, *, app_name: str) -> Any:
+                    desktop_ref.list_calls += 1
+                    return SimpleNamespace(
+                        stop_reasons=(),
+                        windows=(SimpleNamespace(
+                            app_id=42,
+                            window_ref=7,
+                            title=desktop_ref.driver_title,
+                            app_is_foreground=True,
+                        ),),
+                    )
+
+                def app(self, app_id: int) -> FakeApp:
+                    return FakeApp()
+
+            self.worker_globals["computer"] = FakeComputer()
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                exec(code, self.worker_globals)
+            return {"content": [{"type": "text", "text": buf.getvalue()}], "isError": False}
+
+    desktop = ControlledTabDesktop()
+    timings: list[InstantTiming] = []
+    events: list[Event] = []
+    current_target = [Target("Google Chrome", window=101, title="Tab A", visible_count=1)]
+
+    session = Session(
+        FailIfCalledPlanner(),
+        lambda _: None,
+        confirm=True,
+        driving=Driving(desktop, lambda _: None),
+        scope=EveryApp(),
+        instant=True,
+        instant_target=lambda: current_target[0],
+        on_instant_timing=timings.append,
+    )
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+
+    async def run_tab(tid: str) -> InstantTiming:
+        events.clear()
+        before = len(timings)
+        await session.handle(Command("start", {"task": tid, "text": "next tab", "mode": "act"}))
+        await _wait_for(events, "done")
+        assert len(timings) == before + 1
+        return timings[-1]
+
+    # 1. Seed warm window binding cache on Tab A (switches Tab A -> Tab A2)
+    desktop.driver_title = "Tab A"
+    desktop.next_title_after_press = "Tab A2"
+    t0 = await run_tab("t0")
+    assert t0.window_cache_hit is False
+    assert t0.outcome == "verified"
+
+    # 2. User manually switches to Tab B in the same window; next shortcut is a NO-OP (stays on Tab B).
+    # Must NOT falsely report 'verified' by comparing Tab B against cached Tab A2!
+    current_target[0] = Target("Google Chrome", window=101, title="Tab B", visible_count=1)
+    desktop.driver_title = "Tab B"
+    desktop.next_title_after_press = "Tab B"
+    t1 = await run_tab("t1")
+    assert t1.window_cache_hit is True
+    assert t1.outcome == "sent"
+
+    # 3. Reverse case: user is on Tab B and shortcut genuinely switches BACK to previously seen Tab A2.
+    # Must report 'verified' because current rechecked title (Tab B) != post-action title (Tab A2)!
+    current_target[0] = Target("Google Chrome", window=101, title="Tab B", visible_count=1)
+    desktop.driver_title = "Tab B"
+    desktop.next_title_after_press = "Tab A2"
+    t2 = await run_tab("t2")
+    assert t2.window_cache_hit is True
+    assert t2.outcome == "verified"
+
+    # 4. Middle-ellipsis truncated unchanged title on a cached no-op must report 'sent', not 'verified'.
+    full_title = "Very Long Document Title - Google Chrome"
+    current_target[0] = Target("Google Chrome", window=101, title=full_title, visible_count=1)
+    desktop.driver_title = "Very Long Document…Chrome"
+    desktop.next_title_after_press = "Very Long Document…Chrome"
+    t3 = await run_tab("t3")
+    assert t3.window_cache_hit is True
+    assert t3.outcome == "sent"
+
+    # 5. No trustworthy pre-action title (target.title is None, e.g. macOS without Screen Recording):
+    # warm cached tab switch must report 'sent' only and skip post-action list_windows.
+    before_lists = desktop.list_calls
+    current_target[0] = Target("Google Chrome", window=101, title=None, visible_count=1)
+    desktop.driver_title = "Tab C"
+    desktop.next_title_after_press = "Tab D"
+    t4 = await run_tab("t4")
+    assert t4.window_cache_hit is True
+    assert t4.outcome == "sent"
+    assert desktop.list_calls == before_lists
+
+    await session.close()
+
+
+@pytest.mark.asyncio
+async def test_jiuwen_agent_gated_refuses_model_observe_none_without_bridge_owned():
+    """PR #527 review regression: ordinary model-generated code going through JiuwenAgent._gated
+    (without bridge_owned=True) must still be refused with BRIDGE_ONLY_NOTE."""
+    from openskydive_bridge.arbiter import Arbiter
+    from openskydive_bridge.authorizer import Authorizer, BRIDGE_ONLY_NOTE
+    from openskydive_bridge.confirmation import Confirmations
+    from openskydive_bridge.gate import Gate
+    from openskydive_bridge.jiuwen_agent import JiuwenAgent
+    from openskydive_bridge.run import Run
+
+    events: list[Event] = []
+    run = Run("t-jiuwen-gate", events.append, keys_timeout=0.5)
+    run.keys.ready()
+    auth = Authorizer(
+        run,
+        Gate("act", EveryApp(), confirm=True),
+        Confirmations(),
+        Arbiter(),
+        on_refused=lambda title, code: None,
+    )
+    agent = JiuwenAgent({})
+    agent._authorize = auth  # noqa: SLF001
+
+    model_code = 'computer.app("Google Chrome").press_key("ctrl+tab", window=1, observe="none")'
+    # Ordinary model call through _gated cannot opt out of observation checks.
+    assert await agent._gated("Switch tab", model_code) == BRIDGE_ONLY_NOTE  # noqa: SLF001
+    # Explicit bridge_owned=True forwards cleanly to Authorizer.
+    assert await agent._gated("Switch tab", model_code, bridge_owned=True) is None  # noqa: SLF001
+
+

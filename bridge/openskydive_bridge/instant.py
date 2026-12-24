@@ -501,7 +501,6 @@ def _build_every_app_code(
         f"        print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)))",
         f"        print({json.dumps(ABORT_PREFIX)} + abort)",
         "    else:",
-        "        instant_last_title = row.title",
         "        t1 = time.perf_counter()",
         f"        computer.app(row.app_id).press_key({chord_lit}, window=row.window_ref{obs_arg})",
         "        input_ms = (time.perf_counter() - t1) * 1000.0",
@@ -516,7 +515,6 @@ def _build_every_app_code(
             "            verify_ms = (time.perf_counter() - t2) * 1000.0",
             "            same = [r for r in after.windows if r.window_ref == row.window_ref]",
             "            now = same[0].title if (not after.stop_reasons and len(same) == 1) else None",
-            "            instant_last_title = now",
             f"            print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)) + ' input=' + str(round(input_ms, 1)) + ' verify=' + str(round(verify_ms, 1)))",
             "            if now and now != before:",
             f"                print({json.dumps(MARKER_VERIFIED)})",
@@ -541,15 +539,21 @@ def _build_cached_every_app_code(
     app_id: int,
     window_ref: int,
     verify_tab_change: bool,
+    before_title: str | None = None,
     skip_postwrite_observe: bool = False,
 ) -> str:
-    """Build a compact warm-worker script reusing a verified ``(app_id, window_ref)`` binding."""
+    """Build a compact warm-worker script reusing a verified ``(app_id, window_ref)`` binding.
+
+    Tab-switch verification compares the post-action title only against the current command's
+    rechecked ``before_title`` (never a stale title carried over from an earlier command).
+    When no trustworthy pre-action title is available, emits ``MARKER_SENT`` only.
+    """
     app_lit = json.dumps(app_name, ensure_ascii=False)
     chord_lit = json.dumps(chord, ensure_ascii=False)
     obs_arg = ', observe="none"' if skip_postwrite_observe else ""
     aid = int(app_id)
     wref = int(window_ref)
-    if not verify_tab_change:
+    if not verify_tab_change or not before_title:
         return "\n".join([
             "import time",
             "t1 = time.perf_counter()",
@@ -559,12 +563,10 @@ def _build_cached_every_app_code(
             f"print({json.dumps(TIMING_PREFIX)} + 'input=' + str(round(input_ms, 1)))",
             f"print({json.dumps(MARKER_SENT)})",
         ])
+    before_lit = json.dumps(before_title, ensure_ascii=False)
     return "\n".join([
         "import time",
-        "try:",
-        "    before = instant_last_title",
-        "except NameError:",
-        "    before = None",
+        f"before = {before_lit}",
         "t1 = time.perf_counter()",
         f"computer.app({aid}).press_key({chord_lit}, window={wref}{obs_arg})",
         "input_ms = (time.perf_counter() - t1) * 1000.0",
@@ -573,10 +575,10 @@ def _build_cached_every_app_code(
         "verify_ms = (time.perf_counter() - t2) * 1000.0",
         f"same = [r for r in after.windows if r.window_ref == {wref}]",
         "now = same[0].title if (not after.stop_reasons and len(same) == 1) else None",
-        "instant_last_title = now",
+        "unchanged = bool(now and (now == before or ('…' in now and before.startswith(now.split('…', 1)[0]) and before.endswith(now.split('…', 1)[1]))))",
         f"print({json.dumps(BINDING_PREFIX)} + 'app_id={aid} window_ref={wref}')",
         f"print({json.dumps(TIMING_PREFIX)} + 'input=' + str(round(input_ms, 1)) + ' verify=' + str(round(verify_ms, 1)))",
-        f"print({json.dumps(MARKER_VERIFIED)} if (before and now and now != before) else {json.dumps(MARKER_SENT)})",
+        f"print({json.dumps(MARKER_VERIFIED)} if (now and not unchanged) else {json.dumps(MARKER_SENT)})",
     ])
 
 
@@ -669,6 +671,7 @@ def build_step(
                 app_id=cached_binding[0],
                 window_ref=cached_binding[1],
                 verify_tab_change=verify_tab,
+                before_title=clean_title,
                 skip_postwrite_observe=skip_observe,
             )
         else:
