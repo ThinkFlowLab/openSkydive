@@ -174,11 +174,12 @@ class Refresher:
         ``closed``, an app's name: list the closed apps too, in the same call, for open_first.py (on Linux and
         Windows only that one and those whose longer name holds its); they are kept in
         ``closed_apps`` and not given to the model. When that call fails, the running apps are listed as without
-        it: looking for the app to open must not cost the task its app list."""
+        it: looking for the app to open must not cost the task its app list (``lookup_failed``: the closed apps are
+        then not known, which is not the same as none)."""
         from .open_first import split_listing, with_closed
 
         self._listed = True
-        self.closed_apps = []
+        self.closed_apps, self.lookup_failed = [], False
         started, self.listing_driver_s = self._clock(), 0.0
         for code in ([with_closed(OPENING_LIST, closed)] if closed else []) + [OPENING_LIST]:
             self._asked_driver = None
@@ -187,6 +188,7 @@ class Refresher:
                 self.listing_driver_s += self._clock() - self._asked_driver
             if not getattr(result, "isError", False):  # listed, not let by the run, or timed out
                 break
+            self.lookup_failed = bool(closed)
         self.listing_ms = round((self._clock() - started) * 1000, 1)
         if result is None or getattr(result, "isError", False):
             return None

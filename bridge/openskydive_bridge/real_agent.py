@@ -218,7 +218,9 @@ class RealAgent:
                             if hint is not None and request else (None, "not_asked"))
         named = named_apps(apps, request) if request else []
         app = opening or (named[0] if len(named) == 1 else None)
-        if app is None and not named and hint is not None and request:
+        # The closed apps tell whether the words name one of a longer name: not known after a failed lookup.
+        if (app is None and not named and hint is not None and request
+                and not getattr(self._refresher, "lookup_failed", False)):
             app = open_first.running_named(hint.app, request, apps, closed)
         windowed = sum(1 for _, windows, _ in apps if windows > 0)
         seen = {"hint": hinted, "windowed": windowed, "named": len(named), "closed": len(closed), "open": verdict,
@@ -227,6 +229,11 @@ class RealAgent:
             why = ("no_words" if request is None else "no_toolkit" if app is not None else "not_listed" if not apps
                    else "several_named" if named else "none_named" if windowed else "no_window")
             self._mark("first_look", ok=None, why=why, request=request is not None, **seen)
+            return None
+        # What the driver took to list the apps counts too; what the user took (a pause, a question) does not.
+        left = code_loop.PREPARE_LIMIT - getattr(self._refresher, "listing_driver_s", 0.0)
+        if left <= 0:
+            self._mark("first_look", ok=None, why="no_time", request=True, **seen)
             return None
         code, title = look_code(app), f"{'Open' if opening else 'Read'} {app}"
         started = time.monotonic()
@@ -238,8 +245,7 @@ class RealAgent:
         # An open that is the whole request is given to no model when it works (``_opened_only``): its read may not
         # become what the driver compares an element with (patch 0009). One that fails is given unmarked.
         token = _FOR_THE_BRIDGE.set(bool(opening and hint is not None and hint.only))
-        # What the driver took to list the apps counts too; what the user took (a pause, a question) does not.
-        preparing = _Preparing(code_loop.PREPARE_LIMIT - getattr(self._refresher, "listing_driver_s", 0.0))
+        preparing = _Preparing(left)
         prepared = _PREPARING.set(preparing)
         try:
             output = await self._toolkit.call(GATED_TOOL, dict(call.arguments))

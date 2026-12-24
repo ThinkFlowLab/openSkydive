@@ -730,6 +730,35 @@ async def test_both_listings_count_toward_the_limit_without_what_is_between_them
     assert refresher.listing_driver_s == 4.0 and refresher.listing_ms == 24000.0
 
 
+class ToolkitWithoutLookup(Toolkit):
+    """The lookup of the closed app fails; the plain listing works."""
+
+    async def connection_call(self, name, inputs):
+        result = await super().connection_call(name, inputs)
+        return SimpleNamespace(isError=CLOSED_MARK in inputs["code"], content=result.content)
+
+
+async def test_after_a_failed_lookup_the_ear_s_name_alone_reads_no_running_app(monkeypatch):
+    """Whether the words name a closed app of a longer name (Outlook Express) is not known then."""
+    monkeypatch.setattr("sys.platform", "win32")
+    words = "open outlook express and read it"
+    for kind in (Toolkit, ToolkitWithoutLookup):
+        toolkit, sent, asked, hints = kind(running="'Outlook' 1 window(s)", closed="'Outlook Express' 0 window(s)"), [], [], Hints()
+        hints.remember(words, "Outlook", False)
+        agent = agent_with(toolkit, sent, env={}, hints=hints)
+        await agent.run(act(words), "c", lambda kind, data: None, authorizing(asked, words=words))
+        assert toolkit.calls == [] and asked == []
+        assert "'Outlook' 1 window(s)" in sent[0]  # the model still has the list
+
+
+async def test_no_look_is_sent_when_the_listing_took_the_whole_limit(monkeypatch):
+    monkeypatch.setattr(code_loop, "PREPARE_LIMIT", 0.0)
+    toolkit, sent, asked = Toolkit(), [], []
+    agent = agent_with(toolkit, sent, env={})
+    await agent.run(act("In Notes, add a line"), "c", lambda kind, data: None, authorizing(asked, words="In Notes, add a line"))
+    assert sent and toolkit.calls == [] and asked == [] and agent.given is None
+
+
 async def _answer(value):
     return value
 

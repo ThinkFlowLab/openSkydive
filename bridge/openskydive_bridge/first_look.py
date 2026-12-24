@@ -63,19 +63,21 @@ def _names(request: str, name: str, any_case: bool = False) -> bool:
 
 
 _WORD_AFTER = re.compile(r"[^\S\n]+[A-Za-z0-9]")
-_CAPITAL_BEFORE = re.compile(r"(?<![A-Za-z0-9])[A-Z][A-Za-z0-9]*[^\S\n]+$")
+_CAPITAL_BEFORE = re.compile(r"(?<![A-Za-z0-9])[A-Za-z0-9]*[A-Z][A-Za-z0-9]*[^\S\n]+$")
+_POSSESSIVE_BEFORE = re.compile(r"['’]s[^\S\n]+$")
 
 
 def _names_alone(request: str, end: str) -> bool:
     """Whether the request has this end of an app's name (``_ends``) as a name of its own: with no Latin word or
-    number right after it, nor a capitalised word right before it unless that one starts the sentence ("Open Edge").
-    "Edge of Tomorrow" and "Cutting Edge" are other names, and the window of an app the request did not mean must not
-    be read and sent to the model. "Open Edge and search" is left to the model too: which words go on with a name
-    cannot be told without a list of them."""
-    for found in re.finditer(rf"(?<![A-Za-z0-9]){re.escape(end)}(?![A-Za-z0-9])", request):
+    number right after it, no hyphen joining it to one, no possessive right before it, nor a word with a capital
+    unless that one starts the sentence ("Open Edge"). "Edge of Tomorrow" and "Galaxy's Edge" are other names, and the
+    window of an app the request did not mean must not be read and sent to the model. "Open Edge and search" is left
+    to the model too: which words go on with a name cannot be told without a list of them."""
+    for found in re.finditer(rf"(?<![A-Za-z0-9-]){re.escape(end)}(?![A-Za-z0-9-])", request):
+        if _WORD_AFTER.match(request, found.end()) or _POSSESSIVE_BEFORE.search(request[:found.start()]):
+            continue
         before = _CAPITAL_BEFORE.search(request[:found.start()])
-        if not _WORD_AFTER.match(request, found.end()) and (
-                before is None or _SENTENCE_START.search(request[:before.start()])):
+        if before is None or _SENTENCE_START.search(request[:before.start()]):
             return True
     return False
 
