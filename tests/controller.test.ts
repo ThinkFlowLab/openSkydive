@@ -5,7 +5,7 @@ import type { Intent } from "../src/core/intent";
 import { routeRemote } from "../src/core/remoteRouter";
 import { routeShortcut } from "../src/core/shortcutRouter";
 import type { AgentTransport, EventListener } from "../src/transport/transport";
-import { Controller, NOTICE_MS, PAUSE_KEY_MS, VOICE_ALERT_MS, VOICE_CONNECT_MS } from "../src/ui/controller";
+import { Controller, NOTICE_MS, PAUSE_KEY_MS, RESULT_MS, VOICE_ALERT_MS, VOICE_CONNECT_MS } from "../src/ui/controller";
 
 class RecordingTransport implements AgentTransport {
   sent: AgentCommand[] = [];
@@ -601,7 +601,10 @@ describe("Controller", () => {
     start();
     transport.deliver({ type: "done", task: "t1", summary: "Sent the report", steps: 1 });
     expect(last()).toMatchObject({ phase: "done", fresh: true });
-    now += NOTICE_MS;
+    now += RESULT_MS - 1_000;
+    vi.advanceTimersByTime(1_000);
+    expect(last().fresh).toBe(true);
+    now += 1_000;
     vi.advanceTimersByTime(1_000);
     expect(last()).toMatchObject({ phase: "done", fresh: false, message: "Sent the report" });
   });

@@ -314,6 +314,8 @@ export interface OverlayState {
   demoForced: boolean;
   /** Whether touching the mouse or keyboard pauses the agent (Settings → Privacy and safety). */
   pauseOnInput: boolean;
+  /** The same as it was when the task that runs began: the bridge takes a change up with the next task. */
+  inputPauses: boolean;
   /** Prerequisites missing for running real tasks, read from the Rust core. */
   setupGaps: SetupGaps;
   /** UI language for onboarding banners, starter prompts, and recovery guidance. */
@@ -434,6 +436,8 @@ export type UiAction =
   | { type: "ui/tick"; at: number }
   /** The seconds after a task ended are over: the bar settles, and a stopped task's notice goes if it offers no Follow up. */
   | { type: "ui/settle" }
+  /** A stopped task's notice that had settled is shown again. */
+  | { type: "ui/unfold" }
   /** The voice alert `text` has been shown long enough; a newer one stays. */
   | { type: "ui/voiceAlertExpired"; text: string };
 
@@ -490,6 +494,7 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     demo: false,
     demoForced: false,
     pauseOnInput: true,
+    inputPauses: true,
     setupGaps: NO_SETUP_GAPS,
     uiLocale: "en",
     ...preferences,
@@ -553,6 +558,9 @@ const stopped = (state: OverlayState): OverlayState =>
         turns: state.fromAgent ? [] : [...state.turns, { request: adoptedRequest(state), summary: STOPPED }],
       }
     : toIdle(state);
+
+/** Whether your mouse and keyboard pause the task that runs: in Act, unless Settings say otherwise (`_hands_pause` in session.py). The demo has no hands to pause for. */
+export const handsPause = (state: OverlayState): boolean => state.inputPauses && taskMode(state) === "act" && !isDemoActive(state);
 
 /** The mode the task on the bar runs in. */
 export const taskMode = (state: OverlayState): OverlayMode =>
@@ -669,6 +677,7 @@ function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submi
     phase: "thinking",
     task: state.task ?? action.task,
     request: text,
+    inputPauses: state.pauseOnInput,
     followUp: turns.length > 0,
     fromAgent,
     agentsMode: action.agentsMode,
@@ -683,7 +692,7 @@ function pickUp(state: OverlayState, { task, text, at, fromAgent, mode = state.m
   if (state.task !== null) return state;
   const shared = state.sharing.kind === "app" ? state.sharing.app : null;
   const modes = fromAgent ? { agentsMode: mode } : { mode };
-  return { ...toIdle(state), phase: "thinking", ...modes, task, request: text, startedAt: at, fromAgent, shared };
+  return { ...toIdle(state), phase: "thinking", ...modes, inputPauses: state.pauseOnInput, task, request: text, startedAt: at, fromAgent, shared };
 }
 
 /** A guide the agent has finished explaining, its pointers still on screen while the person goes through them. */
@@ -885,17 +894,19 @@ function reduceKeptChoice(state: OverlayState, action: KeptChoice | AskAction): 
   }
 }
 
-type Work = Extract<UiAction, { type: "ui/submit" | "ui/newTask" | "ui/followTurns" | "ui/pickUp" | "ui/steer" }>;
-const isWork = (action: Work | KeptChoice | AskAction): action is Work => ["ui/submit", "ui/newTask", "ui/followTurns", "ui/pickUp", "ui/steer"].includes(action.type);
+type Work = Extract<UiAction, { type: "ui/submit" | "ui/newTask" | "ui/unfold" | "ui/followTurns" | "ui/pickUp" | "ui/steer" }>;
+const isWork = (action: Work | KeptChoice | AskAction): action is Work => ["ui/submit", "ui/newTask", "ui/unfold", "ui/followTurns", "ui/pickUp", "ui/steer"].includes(action.type);
 const isGuideAction = (action: UiAction): action is GuideAction => ["ui/guideNext", "ui/endGuide"].includes(action.type);
 
-/** What gives the bar a task, or the task new words. */
+/** What gives the bar a task or the task new words, or brings a stopped one's Follow up back. */
 function reduceWork(state: OverlayState, action: Work): OverlayState {
   switch (action.type) {
     case "ui/submit":
       return submit(state, action);
     case "ui/newTask":
       return newTask(state);
+    case "ui/unfold":
+      return state.phase === "stopped" ? { ...state, fresh: true } : state;
     case "ui/followTurns":
       return { ...state, turns: action.turns };
     case "ui/pickUp":

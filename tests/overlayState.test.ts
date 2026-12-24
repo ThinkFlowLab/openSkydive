@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { followedUp, adoptedRequest, canAllow, chosenIn, initialState, isDemoActive, partsToSee, preferencesIn, reduce, takesSteering, type OverlayInput, type OverlayState, type Sharing } from "../src/core/overlayState";
+import { type Chosen, followedUp, handsPause, adoptedRequest, canAllow, chosenIn, initialState, isDemoActive, partsToSee, preferencesIn, reduce, takesSteering, type OverlayInput, type OverlayState, type Sharing } from "../src/core/overlayState";
 
 const run = (inputs: OverlayInput[], from: OverlayState = initialState()): OverlayState =>
   inputs.reduce(reduce, from);
@@ -499,6 +499,16 @@ it("starts the next guide at its first pointer", () => {
   const mark = (n: number) => ({ type: "guide", task: "t1", n, total: 2, title: `Click ${n}`, shape: "circle", x: 0, y: 0, w: 1, h: 1, label: "" }) as const;
   const over = run([mark(1), mark(2), { type: "ui/guideNext" }, { type: "ui/guideNext" }], submitted("guide"));
   expect(over).toMatchObject({ phase: "done", fresh: true, guides: [], guideIndex: 0 });
+});
+
+it("goes by the pause setting its task began with: a change counts from the next one", () => {
+  const chosen = { sharing: { kind: "all" }, defaultView: "pill", pauseOnInput: false } as unknown as Chosen;
+  const changed = reduce(submitted(), { type: "ui/setPreferences", chosen });
+  expect([handsPause(initialState()), handsPause(submitted()), handsPause(changed)]).toEqual([true, true, true]);
+  const next = run([{ type: "done", task: "t1", summary: "ok", steps: 1 }, { type: "ui/open" }, { type: "ui/submit", task: "t2", text: "More", at: 1 }], changed);
+  expect(handsPause(next)).toBe(false);
+  const again = reduce(initialState({ pauseOnInput: false }), { type: "ui/pickUp", task: "t1", text: "Export", at: 0, fromAgent: false });
+  expect(handsPause(again)).toBe(false);
 });
 
 describe("a new task from the box of a finished one", () => {

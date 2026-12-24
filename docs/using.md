@@ -125,7 +125,11 @@ place, greyed out, and **Resume** is at the left of the other buttons.
 In the panel, a question or a failure scrolls into view by itself. The button that allows a question, and its key,
 work once the whole question has been in view for half a second. A question too long for the pill opens the panel.
 
-While the agent thinks or works without Cloud voice, the pill says **Not listening**. Expand it to type a change.
+While the agent thinks or works without Cloud voice, a crossed-out microphone on the pill says that nothing listens.
+The arrow beside it opens the steps, with a box to type a change.
+
+The bar shows **Pause** where your mouse does not already pause the task: in Background, Dry run and Guide, in Act with
+*Pause when I use the mouse or keyboard* off, in the demo, and always on Linux. ⌘P / Ctrl+P pauses in every mode.
 
 A panel shortcut goes by the letter, digit or mark on the key. On a layout without Latin letters, and for a shortcut with
 ⌥ or Alt, it goes by where a US keyboard has that letter. A shortcut you changed in an earlier version stays on the key you
@@ -147,8 +151,9 @@ Settings → Appearance has three choices, each independent of the others:
   up to 3 seconds; the bar's own buttons cannot be clicked meanwhile. **Esc Esc** still stops the task, unless that step
   presses keys itself.
 - **While a task runs**: what the bar shows, from the next task you send:
-  - **Current step** (default), the pill: one steady line that never changes width. A question or a failure takes
-    as many lines as it needs, with its buttons on the first.
+  - **Current step** (default), the pill: one line that keeps its width while the task works or is paused. A question or a
+    failure is wider and takes as many lines as it needs, with its buttons under it. A few seconds after a task is
+    done or stopped, the pill folds to a small **Done** or **Stopped**; its arrow shows the rest.
   - **All steps**, the panel: every step with a tick, the full answer, earlier turns, and a box to follow up. When the
     task ends, click the mic, there or on the pill, to say the follow-up. **Keep listening**, the arrows beside the mic, does that
     after each task of yours, until you turn it or the mic off; while the bar is closed nothing listens. The box says *Listening…* while dictation
@@ -160,7 +165,7 @@ Settings → Appearance has three choices, each independent of the others:
     <th width="50%">Panel</th>
   </tr>
   <tr>
-    <td valign="top"><img src="../assets/appearance/pill.png" width="100%" alt="The pill during a task: the current step, Choosing PDF, with the step count, time, an expand button, Pause and Stop."></td>
+    <td valign="top"><img src="../assets/appearance/pill.png" width="100%" alt="The pill during a task: the current step, Choosing PDF, a crossed-out microphone, an arrow that shows the steps, and Stop."></td>
     <td valign="top"><img src="../assets/appearance/panel.png" width="100%" alt="The panel after the task: four ticked steps, the answer Saved Q3-revenue.pdf to Desktop, and a box to follow up."></td>
   </tr>
 </table>

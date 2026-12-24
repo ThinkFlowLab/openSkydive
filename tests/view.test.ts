@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HANDS_BUSY, initialState, reduce, takesDictation, type OverlayInput, type OverlayState } from "../src/core/overlayState";
 import { defaultBindings, keyLabels, NO_KEY_LABELS, type KeyLabels } from "../src/core/shortcuts";
 import { routeKey, routeShortcut } from "../src/core/shortcutRouter";
@@ -156,7 +156,7 @@ describe("running", () => {
     expect(intents).toEqual([{ type: "stop" }]);
   });
 
-  it("shows the step, its number and the time", () => {
+  it("shows the step, and leaves its number and the time to the panel", () => {
     show(
       state([
         ...started,
@@ -165,13 +165,44 @@ describe("running", () => {
       ]),
     );
     expect(text("[data-part=title]")).toBe("Clicking Export");
-    expect(text("[data-part=meta]")).toBe("step 2 · 0:03");
+    expect(root.querySelector("[data-part=meta]")).toBeNull();
   });
 
-  it("offers Pause while working", () => {
-    show(state([...started, { type: "step", task: "t1", n: 1, title: "Clicking Export", dry: false }]));
-    button("Pause").click();
-    expect(intents).toEqual([{ type: "pause" }]);
+  describe("Pause", () => {
+    const names = (): string[] => [...root.querySelectorAll("button")].filter((b) => b.closest("[hidden]") === null).map((b) => b.getAttribute("aria-label") ?? b.firstChild?.textContent ?? "");
+    const working = (more: Partial<OverlayState> = {}): OverlayState =>
+      ({ ...state([...started, { type: "step", task: "t1", n: 1, title: "Clicking Export", dry: false }]), ...more });
+    afterEach(() => void delete document.documentElement.dataset["platform"]);
+
+    it("is not there in Act, where your mouse pauses the task before you reach it", () => {
+      for (const view of ["pill", "panel"] as const) {
+        show(working({ view }));
+        expect(names()).not.toContain("Pause");
+        expect(names()).toContain("Stop");
+      }
+    });
+
+    it.each<[string, Partial<OverlayState>, string]>([
+      ["Background", { mode: "background" }, "mac"],
+      ["Dry run", { mode: "dry" }, "mac"],
+      ["Guide", { mode: "guide" }, "windows"],
+      ["Act that your mouse does not pause", { inputPauses: false }, "mac"],
+      ["the demo, which has no hands to pause for", { demo: true }, "mac"],
+      ["Act on Linux, which may not tell of your mouse", {}, "linux"],
+    ])("is there in %s", (_, more, platform) => {
+      document.documentElement.dataset["platform"] = platform;
+      for (const view of ["pill", "panel"] as const) {
+        show(working({ ...more, view }));
+        button("Pause").click();
+        expect(intents.pop()).toEqual({ type: "pause" });
+      }
+    });
+
+    it("keeps its place, greyed out, while the task is paused", () => {
+      show(reduce(working({ mode: "background" }), { type: "paused", task: "t1", reason: "Paused", resumable: true }));
+      expect(names()).toEqual(["Resume", "Show steps", "Pause", "Stop"]);
+      expect(button("Pause").disabled).toBe(true);
+    });
   });
 
   it("tags a dry-run step", () => {
@@ -195,9 +226,9 @@ describe("running", () => {
     expect(root.querySelector("[data-part=steps]")).toBeNull();
   });
 
-  it("opens the panel from its Expand button", () => {
+  it("opens the panel from its Show steps button", () => {
     show(state([...started, { type: "step", task: "t1", n: 1, title: "Reading the window", dry: false }]));
-    button("Expand").click();
+    button("Show steps").click();
     expect(intents).toEqual([{ type: "open" }]);
   });
 
@@ -229,19 +260,13 @@ describe("a steady pill, so it does not flicker", () => {
     expect(root.querySelector("[data-part=pill]")).toBe(pill);
   });
 
-  it("changes only the time when the clock ticks", () => {
+  it("changes nothing when the clock ticks", () => {
     show(state([...started, step(1, "Reading the window")]));
-    const seen: string[] = [];
-    const watcher = new MutationObserver((records) => records.forEach((r) => seen.push((r.target as Element).nodeName ?? "")));
+    const watcher = new MutationObserver(() => {});
     watcher.observe(root, { subtree: true, childList: true, characterData: true, attributes: true });
     show(state([...started, step(1, "Reading the window"), { type: "ui/tick", at: 1_000 }]));
-    const changes = watcher.takeRecords();
+    expect(watcher.takeRecords()).toEqual([]);
     watcher.disconnect();
-    expect(changes.length).toBeGreaterThan(0);
-    for (const change of changes) {
-      const host = change.target.nodeType === Node.TEXT_NODE ? change.target.parentElement : (change.target as Element);
-      expect(host?.getAttribute("data-part")).toBe("meta");
-    }
   });
 
   it("shows the first line of a long answer in the pill", () => {
@@ -377,15 +402,15 @@ describe("your move", () => {
     expect(intents).toEqual([{ type: "resume" }, { type: "stop" }]);
   });
 
-  it.each(["mac", "windows", "linux"] as const)("opens from its Expand button while paused, on %s", (platform) => {
+  it.each(["mac", "windows", "linux"] as const)("opens from its Show steps button while paused, with no key on it, on %s", (platform) => {
     const keys = keyLabels(defaultBindings(platform), platform);
     createView(root, (intent) => intents.push(intent), () => keys, true, noHistory)(
       state([...working, { type: "paused", task: "t1", reason: "Paused", resumable: true }]),
     );
     const names = [...root.querySelectorAll("[data-part=pill] button")].map((b) => b.getAttribute("aria-label") ?? b.firstChild?.textContent);
-    expect(names).toEqual(["Resume", "Expand", "Pause", "Stop"]);
-    expect(root.querySelector("[aria-label=Expand] kbd")?.textContent).toBe(keys.toggle);
-    button("Expand").click();
+    expect(names).toEqual(["Resume", "Show steps", "Stop"]);
+    expect(button("Show steps").querySelector("kbd")).toBeNull();
+    button("Show steps").click();
     expect(intents).toEqual([{ type: "open" }]);
   });
 
@@ -510,13 +535,15 @@ describe("shortcut hints", () => {
 
   it("shows only the keys that work from any app on the pill, which never has the keyboard", () => {
     show(working);
-    expect(hint("Expand")).toBe("⌥Space");
     expect(hint("Stop")).toBe("Esc Esc");
+    show({ ...working, mode: "background" });
     expect(hint("Pause")).toBe("");
+    show(state([...started, { type: "done", task: "t1", summary: "ok", steps: 1 }, { type: "ui/settle" }]));
+    expect(hint("Expand")).toBe("⌥Space");
   });
 
   it("shows every key on the focused panel", () => {
-    show(opened([...started, step]));
+    show({ ...opened([...started, step]), mode: "background" });
     expect(hint("Pause")).toBe("⌘P");
     expect(hint("Stop")).toBe("Esc Esc");
     expect(hint("Collapse")).toBe("⌥Space");
@@ -559,9 +586,9 @@ describe("shortcut hints", () => {
   });
 
   it("redraws the key caps when the bindings change", () => {
-    show(opened([...started, step]));
+    show({ ...opened([...started, step]), mode: "background" });
     labels = { ...MAC, pause: "⌘K" };
-    show(opened([...started, step, { type: "ui/tick", at: 1_000 }]));
+    show({ ...opened([...started, step, { type: "ui/tick", at: 1_000 }]), mode: "background" });
     expect(hint("Pause")).toBe("⌘K");
   });
 
@@ -579,9 +606,9 @@ describe("icon buttons", () => {
     button(name).classList.contains("icon"),
   ];
 
-  it("draws Expand on the pill as an icon, not a font character", () => {
+  it("draws Show steps on the pill as an icon, not a font character", () => {
     show(state([...started, { type: "step", task: "t1", n: 1, title: "Clicking Export", dry: false }]));
-    expect(drawn("Expand")).toEqual([true, "", true]);
+    expect(drawn("Show steps")).toEqual([true, "", true]);
   });
 
   it("draws Collapse and Microphone on the panel as icons", () => {
@@ -2261,15 +2288,201 @@ describe("how a task ended", () => {
   const done: OverlayInput = { type: "done", task: "t1", summary: "Sent the report to Mara\nand saved a copy", steps: 2 };
   const failed: OverlayInput = { type: "failed", task: "t1", reason: "Couldn't find Export", detail: "nothing changed" };
 
-  it("turns the pill green with the result's first line, then settles to the plain done pill", () => {
+  it("shows the result's first line, then folds to a small Done with the result on hover", () => {
     show(state([...started, done]));
     expect(pill().dataset).toMatchObject({ outcome: "done", fresh: "true" });
     expect(text("[data-part=title]")).toBe("Sent the report to Mara");
     expect(root.querySelector(".dot")?.getAttribute("data-tone")).toBe("green");
     show(state([...started, done, settle]));
     expect(pill().dataset["outcome"]).toBe("done");
+    expect(pill().dataset["size"]).toBe("chip");
+    expect(text("[data-part=title]")).toBe("Done");
+    expect(root.querySelector<HTMLElement>("[data-part=title]")?.title).toContain("Sent the report to Mara");
+    button("Expand").click();
+    expect(intents).toEqual([{ type: "open" }]);
+  });
+
+  it("folds a stopped task to a small Stopped that brings its Follow up back", () => {
+    const folded = [...started, { type: "ui/stop" }, settle] as OverlayInput[];
+    show(state(folded));
+    expect([pill().dataset["size"], text("[data-part=title]")]).toEqual(["chip", "Stopped"]);
+    button("Show Follow up").click();
+    expect(intents).toEqual([{ type: "unfold" }]);
+    show(state([...folded, { type: "ui/unfold" }]));
+    expect(button("Follow up")).toBeDefined();
+  });
+
+  it("keeps a chip for the microphone only while it listens, and unfolds for the words", () => {
+    const folded = [...started, done, settle] as OverlayInput[];
+    show(state(folded));
+    expect(root.querySelector(".mic")).toBeNull();
+    show(state([...folded, { type: "ui/listen" }]));
+    expect([pill().dataset["size"], button("Stop listening").getAttribute("aria-pressed")]).toEqual(["chip", "true"]);
+    show(state([...folded, { type: "ui/listen" }, { type: "heard", task: "", text: "now email it", final: false }]));
+    expect([pill().dataset["size"], text("[data-part=title]")]).toEqual(["wide", "“now email it”"]);
+  });
+
+  it("offers a finished dry run for real on the pill", () => {
+    show(state([{ type: "ui/open" }, { type: "ui/setMode", mode: "dry" }, ...started.slice(1), { type: "step", task: "t1", n: 1, title: "Would click", dry: true }, done]));
+    button("Run it for real").click();
+    expect(intents).toEqual([{ type: "runForReal" }]);
+  });
+
+  it("names and explains its buttons in both languages, and leaves the agent's own words alone", () => {
+    const titles = (): string[] => [...pill().querySelectorAll("button")].map((b) => b.title);
+    const working = state([...started, { type: "step", task: "t1", n: 1, title: "Typing", dry: false }]);
+    show({ ...working, mode: "dry" });
+    expect(titles()).toEqual(["Show steps: What was done so far, and a box to change the task.", "Pause: Holds the task until you resume it.", "Stop: Ends the task at once. Its key works in any app."]);
+    show({ ...working, mode: "dry", uiLocale: "zh-CN" });
+    expect(titles()).toEqual(["查看步骤: 查看已完成的步骤，并可修改任务。", "暂停: 暂停任务，直到你点击继续。", "停止: 立即结束任务，快捷键在任何应用中都有效。"]);
+    show({ ...reduce(working, { type: "confirm", task: "t1", id: "c1", question: "Send?", allow: "Send it" }), uiLocale: "zh-CN" });
+    expect(titles().slice(0, 1)).toEqual(["Send it"]);
+    show({ ...state([...started, { type: "ui/stop" }, settle]), uiLocale: "zh-CN" });
+    expect(text("[data-part=title]")).toBe("已停止");
+  });
+
+  it("marks a Pause that works in any language, and sets Stop, the microphone and Dismiss apart from the answers", () => {
+    const marked = (name: string): string[] => [...pill().querySelectorAll<HTMLElement>(`button[data-${name}]`)].map((b) => b.getAttribute("aria-label") ?? b.firstChild?.textContent ?? "");
+    const working = { ...state([...started, { type: "step", task: "t1", n: 1, title: "Typing", dry: false }]), mode: "dry", uiLocale: "zh-CN" } as const;
+    show(working);
+    expect([marked("pauses"), marked("aside")]).toEqual([["暂停"], ["停止"]]);
+    show(reduce(working, { type: "paused", task: "t1", reason: "Paused", resumable: true }));
+    expect(marked("pauses")).toEqual([]);
+    show(state([...started, { type: "failed", task: "t1", reason: "No", detail: "" }]));
+    expect(marked("aside")).toEqual(["Say what’s next", "Dismiss"]);
+  });
+
+  it.each<[string, Partial<OverlayState>, string]>([
+    ["a plain task", {}, "short"],
+    ["an alert from voice", { voiceAlert: "Could not hear that" }, "wide"],
+    ["a notice about the bar", { handsNotice: "The bar cannot be clicked" }, "wide"],
+    ["Private mode", { shared: "Mail" }, "wide"],
+    ["Cloud voice", { liveVoice: { ...initialState().liveVoice, on: true } }, "wide"],
+  ])("has the width for %s", (_, more, size) => {
+    show({ ...state([...started, { type: "step", task: "t1", n: 1, title: "Typing", dry: false }]), ...more });
+    expect(pill().dataset["size"]).toBe(size);
+  });
+
+  it.each<[string, OverlayInput[], boolean]>([
+    ["a question", [{ type: "confirm", task: "t1", id: "c1", question: "Send?", allow: "Send it" }], true],
+    ["a failure", [{ type: "failed", task: "t1", reason: "No", detail: "" }], true],
+    ["the notice while the agent clicks in an area", [{ type: "hands", task: "t1", agreement: "a1", state: "busy", until_ms: 3000 }], true],
+    ["a plan that can run for real", [{ type: "step", task: "t1", n: 1, title: "Would click", dry: true }, done], true],
+    ["a step", [{ type: "step", task: "t1", n: 1, title: "Typing", dry: false }], false],
+    ["a result", [done], false],
+  ])("gives %s the lines it needs", (_, inputs, full) => {
+    show(state([...started, ...inputs]));
+    expect(pill().hasAttribute("data-full")).toBe(full);
+  });
+
+  it("does not fold over a notice about the bar", () => {
+    show({ ...state([...started, done, settle]), handsNotice: "The bar cannot be clicked" });
+    expect([pill().dataset["size"], text("[data-part=title]")]).toEqual(["wide", "The bar cannot be clicked"]);
+  });
+
+  it("does not fold over an alert from voice", () => {
+    show({ ...state([...started, done, settle]), voiceAlert: "Could not hear that" });
+    expect([pill().dataset["size"], text("[data-part=title]")]).toEqual(["wide", "Could not hear that"]);
+  });
+
+  describe("a pause that says something to act on", () => {
+    const WARNS = "Paused: a step may have clicked 'Delete' (text on the screen), which you were not asked about. Look at the app, then resume or stop.";
+    const pausedFor = (reason: string, resumable = true): OverlayState =>
+      state([...started, { type: "step", task: "t1", n: 1, title: "Typing", dry: false }, { type: "paused", task: "t1", reason, resumable }]);
+
+    it("shows the whole of it", () => {
+      show(pausedFor(WARNS));
+      expect([text("[data-part=title]"), pill().dataset["size"], pill().hasAttribute("data-full")]).toEqual([WARNS, "wide", true]);
+    });
+
+    it.each([
+      "Paused: you used the mouse or keyboard",
+      "Paused: you used the mouse or keyboard while voice held the task. Say 继续 or press Resume",
+      "Waiting until you stop using the mouse and keyboard",
+    ])("leaves Stop under the hand that made the pause: %s", (reason) => {
+      for (const voice of [[], [{ type: "live_voice", on: true, connected: true, spent_usd: 0, reason: "", voice_provider: "qwen" }]] as OverlayInput[][]) {
+        const working = [...started, { type: "step", task: "t1", n: 1, title: "Typing", dry: false }, ...voice] as OverlayInput[];
+        const shape = (): unknown[] => [pill().dataset["size"], pill().hasAttribute("data-full"), pill().querySelector(".actions")?.lastElementChild?.textContent];
+        show(state(working));
+        const before = shape();
+        show(state([...working, { type: "paused", task: "t1", reason, resumable: !reason.startsWith("Waiting") }]));
+        expect(shape()).toEqual(before);
+        expect(root.querySelector<HTMLElement>("[data-part=title]")?.title).toBe(reason);
+      }
+    });
+
+    it("shows why the agent itself waits", () => {
+      show(pausedFor("Waiting for the screen to be unlocked", false));
+      expect([text("[data-part=title]"), pill().hasAttribute("data-full")]).toEqual(["Waiting for the screen to be unlocked", true]);
+    });
+
+    it.each(["Paused", "Paused by voice", "Holding…"])("keeps to one line for: %s", (reason) => {
+      show(pausedFor(reason));
+      expect([pill().dataset["size"], pill().hasAttribute("data-full"), text("[data-part=title]")]).toEqual(["short", false, reason]);
+    });
+  });
+
+  it("keeps the microphone that turns Cloud voice off in the panel of a running task", () => {
+    document.head.innerHTML = `<style>${readFileSync(resolve("src/styles/glass.css"), "utf8")}</style>`;
+    const live = { type: "live_voice", on: true, connected: true, spent_usd: 0, reason: "", voice_provider: "qwen" } as const;
+    const shown = (selector: string): boolean => {
+      for (let node = root.querySelector<HTMLElement>(selector); node !== null && node !== root; node = node.parentElement) if (getComputedStyle(node).display === "none") return false;
+      return true;
+    };
+    show(state([...started, { type: "ui/open" }, live]));
+    expect(shown(".mics .mic")).toBe(true);
+    button("Microphone").click();
+    expect(intents).toEqual([{ type: "toggleLiveVoice" }]);
+    show(state([...started, { type: "ui/open" }]));
+    expect(shown(".mics .mic")).toBe(false);
+    document.head.innerHTML = "";
+  });
+
+  it("folds a finished dry run to one line, and gives a dry run's step its room", () => {
+    const dry = [{ type: "ui/open" }, { type: "ui/setMode", mode: "dry" }, ...started.slice(1), { type: "step", task: "t1", n: 1, title: "Would click", dry: true }] as OverlayInput[];
+    show(state(dry));
+    expect(pill().dataset["size"]).toBe("wide");
+    show(state([...dry, done, settle]));
+    expect([pill().dataset["size"], pill().hasAttribute("data-full")]).toEqual(["chip", false]);
+  });
+
+  it("does not fold under the pointer, and folds once it leaves", () => {
+    show(state([...started, done]));
+    const over = vi.spyOn(pill(), "matches").mockImplementation((selector) => selector === ":hover");
+    show(state([...started, done, settle]));
+    expect(pill().dataset["size"]).toBe("wide");
+    over.mockRestore();
+    pill().dispatchEvent(new MouseEvent("mouseleave"));
+    expect(pill().dataset["size"]).toBe("chip");
+    vi.spyOn(pill(), "matches").mockImplementation((selector) => selector === ":hover");
+    show(state([...started, done, settle]));
+    expect(pill().dataset["size"]).toBe("chip");
+  });
+
+  it("changes nothing else under the pointer", () => {
+    show(state([...started, { type: "failed", task: "t1", reason: "No", detail: "" }]));
+    vi.spyOn(pill(), "matches").mockImplementation((selector) => selector === ":hover");
+    show(state([...started, { type: "failed", task: "t1", reason: "No", detail: "" }, settle]));
     expect(pill().hasAttribute("data-fresh")).toBe(false);
-    expect(text("[data-part=title]")).toBe("Sent the report to Mara");
+  });
+
+  it("explains Next in a guide in both languages", () => {
+    const guide = { ...state([...started, { type: "guide", task: "t1", n: 1, total: 2, title: "Click Export", shape: "circle", x: 0, y: 0, w: 1, h: 1, label: "" }]) };
+    show(guide);
+    expect(button("Next").title).toBe("Next: You did this one: go on.");
+    show({ ...guide, uiLocale: "zh-CN" });
+    expect(button("Next").title).toBe("Next: 这一步已完成，继续。");
+    show({ ...state([...started, { type: "step", task: "t1", n: 1, title: "Typing", dry: false }]), uiLocale: "zh-CN" });
+    expect([...root.querySelectorAll<HTMLElement>("[data-part=not-listening]")].map((each) => [each.getAttribute("aria-label"), each.title])).toEqual([["未在监听", "任务执行期间不监听。查看步骤后可输入修改。"]]);
+  });
+
+  it("is as wide paused as working, so that Stop stays under your hand", () => {
+    const working = [...started, { type: "step", task: "t1", n: 1, title: "Typing", dry: false }] as OverlayInput[];
+    show(state(working));
+    const size = pill().dataset["size"];
+    show(state([...working, { type: "paused", task: "t1", reason: "Paused: you used the mouse or keyboard", resumable: true }]));
+    expect([pill().dataset["size"], text("[data-part=title]")]).toEqual([size, "Paused"]);
+    expect(root.querySelector<HTMLElement>("[data-part=title]")?.title).toBe("Paused: you used the mouse or keyboard");
   });
 
   it("marks a failure in its own colour with the reason and Retry, and keeps it after settling", () => {
@@ -2500,10 +2713,10 @@ describe("what cloud voice does now", () => {
     const step: OverlayInput = { type: "step", task: "t1", n: 1, title: "Typing", dry: false };
     for (const inputs of [started, [...started, step]]) {
       show(state(inputs));
-      expect(badge()).toBe("Not listening");
-      expect(part("cloud-badge").hidden).toBe(false);
-      expect(part("cloud-badge").title).toBe("Voice is not listening while this task runs. Expand the bar to type a change.");
-      expect(part("cloud-badge").dataset["voice"]).toBe("off");
+      expect(part("not-listening").hidden).toBe(false);
+      expect(part("not-listening").getAttribute("aria-label")).toBe("Not listening");
+      expect(part("not-listening").title).toBe("Not listening while this task runs. Show the steps to type a change.");
+      expect(part("cloud-badge").hidden).toBe(true);
     }
   });
 
@@ -2788,9 +3001,10 @@ describe("the mode buttons", () => {
     expect(shown).toEqual(["Run", "Run", "Plan", "Guide me"]);
   });
 
-  it("stay in sight but cannot be pressed while a task runs", () => {
-    show(state([...started, { type: "ui/open" }]));
-    expect(modes().every((b) => b.disabled && b.closest("[hidden]") === null)).toBe(true);
+  it("make way for the name of the mode while a task runs", () => {
+    show(state([{ type: "ui/open" }, { type: "ui/setMode", mode: "dry" }, ...started.slice(1), { type: "ui/open" }]));
+    expect(modes().every((b) => b.disabled && b.closest("[hidden]") !== null)).toBe(true);
+    expect(text("[data-part=run-mode]")).toBe("Dry run");
     expect(go()).toBe("Change");
     show(state([...started, { type: "ui/open" }, { type: "done", task: "t1", summary: "ok", steps: 1 }]));
     expect(modes().some((b) => b.disabled)).toBe(false);
