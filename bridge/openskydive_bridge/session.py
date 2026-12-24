@@ -198,6 +198,7 @@ class Session:
             "finish": self._finish,
             "set_live_voice": self._set_live_voice,
             "voice_pcm": self._voice_pcm,
+            "voice_device_reopens": self._device_reopens,
             "voice_device_failed": self._device_failed,
             "voice_queue_cancel": self._voice_queue_cancel,
             "voice_queue_wait": self._voice_queue_wait,
@@ -431,6 +432,10 @@ class Session:
     async def _voice_sound(self, command: Command) -> None:
         if self.live is not None:
             self.live.set_sound(command.on)
+
+    async def _device_reopens(self, command: Command) -> None:
+        if self.live is not None and self.live.on:
+            self.live.lost_microphone()
 
     async def _device_failed(self, command: Command) -> None:
         if self.live is not None and self.live.on:
