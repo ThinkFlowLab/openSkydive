@@ -3189,6 +3189,7 @@ describe("first-use onboarding in the panel", () => {
     const failed = [...started, { type: "failed" as const, task: "t1", reason: "Missing OPENROUTER_API_KEY", detail: "" }]
       .reduce(reduce, initialState({ defaultView: "panel", uiLocale: "zh-CN" }));
     show(failed);
+    expect(text("[data-part=status]")).toBe("失败");
     button("打开模型设置").click();
     expect(intents).toEqual([{ type: "openPane", pane: "models" }]);
   });

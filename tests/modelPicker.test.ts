@@ -304,8 +304,14 @@ describe("model picker", () => {
     await open();
     // OpenRouter has a prefilled model, so the example chip stays hidden.
     expect(root.querySelector<HTMLElement>("[data-part=example-row]")?.hidden).toBe(true);
-    // OpenAI only has placeholder YOUR_MODEL_ID, so no example chip is offered.
+    // OpenAI offers a preset directly in the editable field.
     await pick("openai");
+    expect(control("Model").value).toBe("gpt-4.1-mini");
+    expect(control("Model").list?.options[1]?.value).toBe("gpt-4.1");
+    await pick("google");
+    expect(control("Model").list?.options[0]?.value).toBe("gemini-3.5-flash-lite");
+    control("Model").value = "custom-model";
+    expect(control("Model").checkValidity()).toBe(true);
     expect(root.querySelector<HTMLElement>("[data-part=example-row]")?.hidden).toBe(true);
     // Ollama has a concrete example model and starts empty.
     await pick("ollama");

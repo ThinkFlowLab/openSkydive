@@ -108,6 +108,7 @@ class ModelPicker {
   private readonly select = el("select", {}, PROVIDER_LIST.map((listed) => el("option", { value: listed.id }, [listed.name])));
   private readonly address = el("input", { type: "text", spellcheck: "false", autocomplete: "off" });
   private readonly addressRow: HTMLLabelElement;
+  private readonly suggestions = el("datalist", { id: "task-model-options" });
   private readonly model = el("input", { type: "text", spellcheck: "false", autocomplete: "off" });
   private readonly exampleChip = el("button", { type: "button", class: "chip-link", "data-part": "example-model" });
   private readonly exampleRow: HTMLElement;
@@ -127,6 +128,7 @@ class ModelPicker {
 
   constructor(private readonly api: ModelPickerApi, private readonly options: ModelPickerOptions) {
     this.copy = onboardingCopy(options.locale ?? "en");
+    this.model.setAttribute("list", this.suggestions.id);
     this.addressRow = row(this.copy.addressLabel, this.address, null);
     this.exampleRow = el("div", { class: "example-row", "data-part": "example-row" }, [
       el("span", { class: "hint" }, [this.copy.tryExample]),
@@ -141,6 +143,7 @@ class ModelPicker {
       options.chooser === undefined ? row(this.copy.providerLabel, this.select, null) : options.chooser.node,
       this.addressRow,
       row(this.copy.modelLabel, this.model, null),
+      this.suggestions,
       this.exampleRow,
       this.keyRow,
       this.about,
@@ -181,8 +184,13 @@ class ModelPicker {
     const picked = this.provider;
     this.select.value = picked.id;
     this.options.chooser?.set(picked.id);
-    this.model.value = this.inUse.model.provider === picked.id ? this.inUse.model.model : picked.suggestedModel;
-    this.model.placeholder = picked.exampleModel;
+    // Examples only. No account discovery or extra network request.
+    const options = picked.id === "openai" ? ["gpt-4.1-mini", "gpt-4.1"]
+      : picked.id === "google" ? ["gemini-3.5-flash-lite", "gemini-3.5-flash"]
+      : [];
+    this.suggestions.replaceChildren(...options.map((value) => el("option", { value })));
+    this.model.placeholder = options[0] ?? picked.exampleModel;
+    this.model.value = this.inUse.model.provider === picked.id ? this.inUse.model.model : options[0] ?? picked.suggestedModel;
     this.key.value = "";
     this.addressRow.hidden = picked.address !== null;
     this.keyRow.hidden = picked.keyVariable === null;
