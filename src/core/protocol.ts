@@ -24,9 +24,8 @@ export type VoiceProvider = (typeof VOICE_PROVIDERS)[number];
 export const VOICE_EARS = ["gemini", "qwen", "openai", "openrouter", "asr-chat"] as const;
 export type VoiceEar = (typeof VOICE_EARS)[number];
 export const isVoiceEar = (provider: unknown): provider is VoiceEar => VOICE_EARS.includes(provider as VoiceEar);
-/** The ears whose switch and pictures are saved; `asr-chat` is set up by environment variables and starts by hand. */
-export type KeptEar = Exclude<VoiceEar, "asr-chat">;
-export const isKeptEar = (provider: unknown): provider is KeptEar => isVoiceEar(provider) && provider !== "asr-chat";
+/** How the person talks. Mirrors `VoiceSource` in src-tauri/src/settings.rs. */
+export type VoiceSource = "dictation" | VoiceProvider;
 
 export type AgentEvent =
   | { type: "heard"; task: string; text: string; final: boolean }

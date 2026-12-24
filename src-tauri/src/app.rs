@@ -41,7 +41,7 @@ use crate::providers::{required_variable, ADDRESS_VARIABLE, PROVIDERS};
 use crate::remote::{self, BarInbox, RemoteAction, RemoteHub, Reply};
 use crate::ring::{self, Marks, Ring};
 use crate::running_apps;
-use crate::settings::{Appearance, FileStore, InForce, OverlayMode, Settings, SettingsStore, VoicePictures, VoiceSource};
+use crate::settings::{Appearance, FileStore, InForce, OverlayMode, QwenWorkspace, Settings, SettingsStore, VoicePictures, VoiceSource};
 use crate::shortcuts::{self, Platform};
 use crate::install::{self, Installer, Install};
 use crate::update::{self, CheckError, Curl, LastCheck, Os, Update, Version, Wake};
@@ -61,6 +61,8 @@ struct Core {
     commands: Mutex<mpsc::Sender<String>>,
     /// Whether a task runs, so Esc should be held as a global shortcut.
     escape_on: AtomicBool,
+    /// What the bar last said with `set_voice_busy`.
+    voice_busy: AtomicBool,
     /// Whether a step of the agent is pressing keys, so Esc is let go until it is over.
     agent_keys: AtomicBool,
     /// Whether an area agreement holds Esc as its stop key.
@@ -386,7 +388,7 @@ fn voice_line_allowed(line: &str, private_mode: bool) -> bool {
         return false; // never accept multiple commands packed into one line
     };
     match command.get("type").and_then(Value::as_str) {
-        Some("private_mode" | "voice_pcm" | "voice_device_failed") => false,
+        Some("private_mode" | "voice_pcm" | "voice_device_reopens" | "voice_device_failed") => false,
         Some("set_live_voice") => !private_mode || command.get("on") == Some(&Value::Bool(false)),
         _ => true,
     }
@@ -967,6 +969,7 @@ fn keep_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Setting
         return Err(format!("{} is used by {}", clash.keys, clash.actions.join(" and ")));
     }
     let before = core.store.load();
+    settings.check_since(&before)?;
     let settings = settings.with_voice_consent_since(&before);
     crate::brain::check(&before, &settings, cfg!(target_os = "linux"), &key_lookup(&login_env::lookup, &SystemVault))?;
     core.store.save(&settings).map_err(|e| e.to_string())?;
@@ -1133,6 +1136,17 @@ async fn check_for_update(app: AppHandle) -> Result<serde_json::Value, String> {
 }
 
 #[tauri::command]
+fn is_forced_demo() -> bool {
+    demo_from_env()
+}
+
+#[tauri::command]
+fn open_key_page(provider: String) -> Result<(), String> {
+    let url = crate::providers::key_page_url(&provider).ok_or_else(|| format!("No key page is listed for {provider}."))?;
+    update::open_link(&url).map_err(|e| format!("Could not open {url}: {e}"))
+}
+
+#[tauri::command]
 fn open_repository() -> Result<(), String> {
     update::open_link(update::LINK_PREFIX).map_err(|e| format!("Could not open GitHub: {e}"))
 }
@@ -1265,8 +1279,9 @@ async fn recheck_keys(app: AppHandle) -> Result<(), String> {
 /// Whether each brain can be picked, and its spending cap, for Settings. Names only, never a value. Async, so a slow
 /// login shell never holds up the main thread; its answers are kept for `save_settings`'s own check.
 #[tauri::command]
-async fn brain_status() -> BTreeMap<&'static str, crate::brain::Status> {
-    crate::brain::statuses(cfg!(target_os = "linux"), &key_lookup(&login_env::lookup, &SystemVault))
+async fn brain_status(app: AppHandle) -> BTreeMap<&'static str, crate::brain::Status> {
+    let settings = app.state::<Core>().store.load();
+    crate::brain::statuses(&settings, cfg!(target_os = "linux"), &key_lookup(&login_env::lookup, &SystemVault))
 }
 
 #[tauri::command]
@@ -1274,6 +1289,8 @@ fn store_key(app: AppHandle, core: tauri::State<'_, Core>, variable: String, key
     keys::store_key(&SystemVault, &variable, &key)?;
     core.agent.restart();
     start_bridge(&app);
+    // The windows read which voice is set up when they hear of changed settings, and a key can complete it.
+    let _ = app.emit("settings-changed", core.in_force.get());
     Ok(())
 }
 
@@ -1302,11 +1319,154 @@ async fn voice_on_open(app: AppHandle) -> Result<Option<VoiceSource>, String> {
     .map_err(|error| error.to_string())?
 }
 
+/// Saves one change on top of the settings stored now.
+fn change_settings(app: AppHandle, core: tauri::State<'_, Core>, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
+    let mut settings = core.store.load();
+    change(&mut settings);
+    keep_settings(app, core, settings)
+}
+
 /// Keeps the voice the person picked, and with it the consent to use its key.
 #[tauri::command]
 fn choose_voice(app: AppHandle, core: tauri::State<'_, Core>, source: VoiceSource) -> Result<(), String> {
-    let settings = Settings { voice_source: Some(source), ..core.store.load() };
-    keep_settings(app, core, settings)
+    change_settings(app, core, |settings| settings.voice_source = Some(source))
+}
+
+/// Tells the bar that the person picked a voice, or ticked one to start with the bar: that ends an earlier stop. A window says
+/// so itself, because the app also saves a voice nobody asked for.
+#[tauri::command]
+fn want_voice(app: AppHandle) {
+    let _ = app.emit_to(BAR, "voice-wanted", ());
+}
+
+fn may_test_connections(settings: &Settings, demo: bool, busy: bool) -> bool {
+    !settings.private_mode && !settings.model.is_demo() && !demo && !busy
+}
+
+/// Only Settings may ask for network probes. A check never opens the microphone or reads a window.
+#[tauri::command]
+async fn check_setup(app: AppHandle, window: WebviewWindow, online: bool) -> Result<Vec<crate::doctor::Line>, String> {
+    let core = app.state::<Core>();
+    let settings = core.store.load();
+    if window.label() != SETTINGS || core.in_force.is_behind(&settings) {
+        return Err("Reopen Settings to check the current setup.".into());
+    }
+    if online && !may_test_connections(&settings, demo_from_env(), core.voice_busy.load(Ordering::SeqCst)) {
+        return Err("Stop voice and tasks, and leave Demo and Private mode before testing connections.".into());
+    }
+    let dir = bridge_dir(app.path().resource_dir().ok());
+    tauri::async_runtime::spawn_blocking(move || {
+        // A previous probe can take several seconds. Recheck before each new connection.
+        setup_lines(&dir, &settings, || {
+            let core = app.state::<Core>();
+            online && !core.in_force.is_behind(&settings) && !core.voice_busy.load(Ordering::SeqCst)
+        })
+    })
+    .await
+    .map_err(|_| "Setup check failed. Try again.".to_string())
+}
+
+fn setup_lines(dir: &std::path::Path, settings: &Settings, online: impl Fn() -> bool) -> Vec<crate::doctor::Line> {
+    use crate::doctor::{line, Status};
+    let lookup = key_lookup(&login_env::lookup, &SystemVault);
+    let demo = settings.model.is_demo() || demo_from_env();
+    let brain = settings.brain().filter(|_| !demo);
+    // In realtime mode the configured model is inactive. Probe the runtime without its key or address.
+    let runtime_only = crate::model_ref::ModelRef::demo();
+    let mut rows = crate::doctor::inspect(
+        dir,
+        if brain.is_some() || demo { &runtime_only } else { &settings.model },
+        if brain.is_some() || demo { None } else { settings.address_env(&login_env::lookup) },
+        Options { ping: brain.is_none() && online(), json: false },
+        background_input(settings, demo),
+    );
+    // The optional accelerator already has its own section below the model picker.
+    rows.retain(|row| row.name != "local_model");
+    if let Some(brain) = brain {
+        rows.retain(|row| !matches!(row.name, "model" | "model_key"));
+        let status = crate::brain::status(brain, settings, cfg!(target_os = "linux"), &lookup);
+        let (level, message) = if !status.missing.is_empty() {
+            (Status::Missing, format!("Set {} under Models.", status.missing.join(", ")))
+        } else if !status.available {
+            (Status::Missing, "Unavailable on this system. Choose another task model.".to_string())
+        } else if online() {
+            let provider = if brain == crate::brain::Brain::GeminiLive { "gemini" } else { "qwen-omni" };
+            connection_result(voice_setup::check_session(dir, provider, crate::brain::credentials(settings, &lookup)))
+        } else {
+            (Status::Ok, "Configured. Connection not tested.".to_string())
+        };
+        rows.push(line("realtime", level, format!("Task model ({}): {message}", brain.id()), None));
+    }
+    #[cfg(target_os = "macos")]
+    rows.push(crate::voice::microphone_check());
+    #[cfg(not(target_os = "macos"))]
+    rows.push(line("microphone", Status::Warn, "Check microphone access in system settings.".into(), None));
+    if demo || settings.private_mode {
+        rows.push(line("voice", Status::Warn, "Cloud voice is off in Demo or Private mode.".into(), None));
+        return rows;
+    }
+    let source = voice_setup::in_use(settings, &login_env::lookup, &SystemVault);
+    if source == VoiceSource::Dictation {
+        rows.push(line("voice", Status::Ok, "Dictation selected. No cloud voice needed.".into(), None));
+        return rows;
+    }
+    let models = voice_setup::models(dir);
+    let (level, text) = match models {
+        Ok(m) if m.problem.is_none() && m.missing_bytes == 0 => (Status::Ok, "Local speech models installed."),
+        Ok(m) if m.missing_bytes > 0 => (Status::Missing, "Download the missing speech models under Voice."),
+        _ => (Status::Warn, "Could not check the local speech models. See Voice."),
+    };
+    rows.push(line("speech_models", level, text.into(), None));
+    let key = voice_setup::key(source, settings, &login_env::lookup, &SystemVault);
+    let (level, message) = if key.state != voice_setup::KeyState::Ready {
+        (Status::Missing, format!("Check {} under Voice.", key.variables.join(", ")))
+    } else if matches!(source, VoiceSource::GptLive | VoiceSource::AsrChat) {
+        (Status::Warn, "Connection test unavailable for this voice.".to_string())
+    } else if online() {
+        connection_result(voice_setup::check_connection(dir, source, settings, &login_env::lookup, &SystemVault))
+    } else {
+        (Status::Ok, "Configured. Connection not tested.".to_string())
+    };
+    rows.push(line("voice", level, format!("Voice ({}): {message}", source.id()), None));
+    rows
+}
+
+fn connection_result(result: Result<(), String>) -> (crate::doctor::Status, String) {
+    match result {
+        Ok(()) => (crate::doctor::Status::Ok, "Connected and closed.".into()),
+        Err(reason) => (crate::doctor::Status::Missing, reason),
+    }
+}
+
+/// Opens one session with the voice in use and closes it. Rejects with why none opened.
+#[tauri::command]
+async fn check_voice(app: AppHandle, source: VoiceSource) -> Result<(), String> {
+    let settings = app.state::<Core>().store.load();
+    let dir = bridge_dir(app.path().resource_dir().ok());
+    tauri::async_runtime::spawn_blocking(move || {
+        voice_setup::check_connection(&dir, source, &settings, &login_env::lookup, &SystemVault)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Keeps the workspace Qwen is reached in, for its voice and for tasks.
+#[tauri::command]
+fn save_qwen_workspace(app: AppHandle, core: tauri::State<'_, Core>, workspace: QwenWorkspace) -> Result<(), String> {
+    workspace.check()?;
+    change_settings(app, core, |settings| settings.qwen_workspace = Some(workspace))
+}
+
+/// Whether a voice is on or a task runs, as the bar says. Settings locks its Voice page meanwhile.
+#[tauri::command]
+fn set_voice_busy(app: AppHandle, core: tauri::State<'_, Core>, on: bool) {
+    core.voice_busy.store(on, Ordering::SeqCst);
+    let _ = app.emit_to(SETTINGS, "voice-busy", on);
+}
+
+#[tauri::command]
+fn voice_busy(core: tauri::State<'_, Core>) -> bool {
+    core.voice_busy.load(Ordering::SeqCst)
 }
 
 /// Keeps where the person left cloud voice's switch, for the next time they open the bar: on with `source`, or off.
@@ -1319,8 +1479,7 @@ fn keep_voice_on(app: AppHandle, core: tauri::State<'_, Core>, source: Option<Vo
 /// Keeps the mode the person picked in the overlay, for the next start.
 #[tauri::command]
 fn keep_mode(app: AppHandle, core: tauri::State<'_, Core>, mode: OverlayMode) -> Result<(), String> {
-    let settings = Settings { mode, ..core.store.load() };
-    keep_settings(app, core, settings)
+    change_settings(app, core, |settings| settings.mode = mode)
 }
 
 /// Keeps the picture boxes ticked for one provider.
@@ -1331,9 +1490,9 @@ fn keep_voice_pictures(
     source: VoiceSource,
     pictures: VoicePictures,
 ) -> Result<(), String> {
-    let mut settings = core.store.load();
-    settings.voice_pictures.insert(source, pictures);
-    keep_settings(app, core, settings)
+    change_settings(app, core, |settings| {
+        settings.voice_pictures.insert(source, pictures);
+    })
 }
 
 /// Which speech models are missing. It starts the bridge's Python, so it runs off the async threads.
@@ -1459,9 +1618,12 @@ async fn reset_permission(permission: permissions::Permission) -> Result<(), Str
 }
 
 #[tauri::command]
-fn close_welcome(app: AppHandle) {
+fn close_welcome(app: AppHandle, open: Option<bool>) {
     if let Some(welcome) = window(&app, WELCOME) {
         let _ = welcome.close();
+    }
+    if open == Some(true) {
+        open_bar(&app);
     }
 }
 
@@ -2380,6 +2542,7 @@ pub fn run() {
                 agent,
                 commands: Mutex::new(commands),
                 escape_on: AtomicBool::new(false),
+                voice_busy: AtomicBool::default(),
                 agent_keys: AtomicBool::new(false),
                 hands_esc: AtomicBool::new(false),
                 mascot_away: Mutex::default(),
@@ -2489,6 +2652,12 @@ pub fn run() {
             store_key,
             voice_key,
             choose_voice,
+            want_voice,
+            check_voice,
+            check_setup,
+            save_qwen_workspace,
+            set_voice_busy,
+            voice_busy,
             voice_in_use,
             voice_on_open,
             keep_voice_on,
@@ -2501,6 +2670,8 @@ pub fn run() {
             install_update,
             cancel_install,
             open_update,
+            is_forced_demo,
+            open_key_page,
             open_repository,
             crate::voice::voice_status,
             crate::voice::voice_start,
@@ -2513,6 +2684,27 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn setup_connections_require_idle_non_private_non_demo_settings() {
+        let normal = Settings::default();
+        assert!(may_test_connections(&normal, false, false));
+        assert!(!may_test_connections(&normal, true, false));
+        assert!(!may_test_connections(&normal, false, true));
+        let private = Settings { private_mode: true, ..Settings::default() };
+        assert!(!may_test_connections(&private, false, false));
+        let demo = Settings { model: crate::model_ref::ModelRef::demo(), ..Settings::default() };
+        assert!(!may_test_connections(&demo, false, false));
+    }
+
+    #[test]
+    fn setup_reports_a_failed_session_as_a_missing_requirement() {
+        let (status, text) = connection_result(Err("Check your key.".into()));
+        let row = crate::doctor::line("voice", status, text, None);
+        let value = serde_json::to_value(row).unwrap();
+        assert_eq!(value["status"], "missing");
+        assert_eq!(value["text"], "Check your key.");
+    }
+
     #[test]
     fn only_its_own_menu_choice_hides_the_mascot() {
         assert!(hides_mascot(HIDE_MASCOT));
@@ -2559,7 +2751,7 @@ mod tests {
         let private = r#"{"dir":"command","type":"private_mode","on":false}"#;
         assert!(super::voice_line_allowed(on, false) && super::voice_line_allowed(off, true));
         assert!(!super::voice_line_allowed(on, true));
-        for kind in ["voice_pcm", "voice_device_failed"] {
+        for kind in ["voice_pcm", "voice_device_reopens", "voice_device_failed"] {
             let frame = serde_json::json!({"type":kind,"dir":"command"}).to_string();
             assert!(!super::voice_line_allowed(&frame, false));
             assert!(!super::voice_line_allowed(&format!("{off}\n{frame}"), false));

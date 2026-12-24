@@ -13,7 +13,7 @@ from dataclasses import KW_ONLY, dataclass, field
 from typing import Any, Callable, Mapping
 from uuid import uuid4
 
-from .arbiter import Arbiter, user_input
+from .arbiter import BUTTON_PRIORITY, Action, Arbiter, Signal, user_input
 from .confirmation import STEERED_NOTE, TAKE_OVER_ALLOW, Confirmations, allow_label, question_for, take_over_question
 from .foreground import Foreground, Shower
 from .gate import (
@@ -837,6 +837,15 @@ class Authorizer:
         """A loop of the agent's stopped because you used the mouse or keyboard: the run pauses, as for any step."""
         if self._arbiter.signal(user_input(YOU_MOVED)):
             self.paused(by_your_input=True)
+
+    def pressed_unasked(self, shows: str) -> None:
+        """A run_plan step's press may have landed on an element that changed after its check, to something hard to
+        take back (``shows``, screen text), and the user was not asked about it: the run pauses, as on Pause, with
+        that as the reason, and goes on only when they resume. The app stays in front, so they can see what it did."""
+        reason = (f"Paused: a step may have clicked {shows!r} (text on the screen), which you were not asked about. "
+                  "Look at the app, then resume or stop.")
+        if self._arbiter.signal(Signal("run_plan", Action.PAUSE, BUTTON_PRIORITY, reason)):
+            self._shown = None  # as paused(): going on shows the app again. Their app is not brought back over it
 
     def revoke_all(self) -> None:
         """A new instruction came: every agreement for repeated clicking ends."""

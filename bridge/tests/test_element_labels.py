@@ -275,12 +275,13 @@ def test_a_risky_label_outlives_many_risky_numbers(trees, number):
 
 
 def test_a_large_tree_is_read_quickly():
-    """It runs on the event loop: a tree near MAX_TEXT, every label different, in well under a second or two."""
+    """It runs on the event loop: a tree near MAX_TEXT, every label different, in well under a second or two.
+    Timed by this thread's own CPU, so other work on the computer does not count."""
     tree = "Tree: full\n" + "".join(f"\t{n} button Key {n} some words here, Actions: AXPress\n" for n in range(34000))
     assert len(tree) < 2_000_000
-    started = time.monotonic()
+    started = time.thread_time()
     ElementLabels().saw(tree)
-    assert time.monotonic() - started < 2.0
+    assert time.thread_time() - started < 2.0
 
 
 def test_a_risky_label_outlives_max_elements_minus_one_risky_numbers():

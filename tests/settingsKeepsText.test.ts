@@ -2,11 +2,12 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { defaultBindings } from "../src/core/shortcuts";
 import type { HistoryItem, KeyStatus, Settings, SettingsApi } from "../src/settings/api";
+import { FakeVoiceSetup } from "./fakeVoiceSetup";
 import { createSettingsView, type SettingsView } from "../src/settings/settingsView";
 
 const KEY = "fake-key-for-a-test";
 const STORED: Settings = {
-  model: { provider: "openrouter", model: "qwen/qwen4-35b-a3b" }, customAddress: null, taskModel: "configured",
+  model: { provider: "openrouter", model: "qwen/qwen4-35b-a3b" }, customAddress: null, qwenWorkspace: null, taskModel: "configured",
   appearance: "pill", showMascot: true, defaultView: "pill", mode: "act", micOn: true, confirmRisky: true, confirmAll: false,
   pauseOnInput: true, voiceApprovals: true, voiceSource: "dictation", voiceOn: null, voicePictures: {},
   language: "auto", backgroundInput: false, privateMode: false, privateApp: null, keepHistory: true, mcpEnabled: false,
@@ -40,6 +41,8 @@ const api: SettingsApi = {
     return { "gemini-live": { available: geminiKey, missing, capUsd: 3 }, "qwen-omni": { available: false, missing: ["DASHSCOPE_API_KEY"], capUsd: 3 } };
   },
   storeKey: async (variable, key) => void stored.push([variable, key]),
+  voiceSetup: new FakeVoiceSetup(),
+  voiceKeeper: { on: async () => {}, pictures: async () => {} },
   updateStatus: async () => ({ current: "0.1.0", available: null, lastCheck: "done", canInstall: false, install: { state: "idle" } }),
   checkForUpdate: async () => ({ current: "0.1.0", available: null, lastCheck: "done", canInstall: false, install: { state: "idle" } }),
   installUpdate: async () => {},
@@ -56,6 +59,7 @@ const api: SettingsApi = {
   setNeverSendNotes: async (neverSend) => ({ neverSend, apps: [] }),
   voiceInUse: async () => "dictation",
   runningApps: async () => [],
+  checkSetup: async () => [],
   localModelStatus: async () => ({ status: "ok", text: localModel, fix: null }),
   startAtLogin: async () => false,
   setStartAtLogin: async () => {},

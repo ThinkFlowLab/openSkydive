@@ -357,6 +357,10 @@ def _spelled(match: re.Match) -> str:
     return " ".join(str(n) for n in [*said, total + group])
 
 
+# 算一下 and 计算一下, "calculate": one recognizer puts a space between words, another none.
+_CALCULATE = r"(?:计\s*)?算\s*一\s*下"
+
+
 def han_digits(text: str) -> str:
     """Use the same Chinese digits for speech comparison and checking the displayed result. "5万" is 50000."""
     def digits(number: re.Match) -> str:
@@ -391,10 +395,59 @@ def to_compare(text: str) -> str:
     return re.sub(r"(?<=[0-9])\s*乘以?\s*(?=[0-9])", _SIGNS["×"], text)
 
 
+# The ways to write one operation, only between two numbers. A hyphen is a minus here only with a space on both sides:
+# close to both numbers it may be a range, a date or a phone number, and after a space alone it is a sign.
+_OPERATIONS = tuple((re.compile(rf"(?<=[0-9])(?:{ways})(?=[0-9])"), f" {word} ") for ways, word in (
+    (r"\s*加\s*", "plus"), (r"\s*除以\s*", "divided by"), (r"\s*(?:减去?|−)\s*|\s+-\s+", "minus")))
+_SUM = re.compile(r"[0-9]\s*(?:times|plus|divided by|minus)\s*[0-9]")
+
+
+def sums_to_compare(text: str) -> str:
+    """``to_compare`` with each operation between two numbers in one spelling: "12*7" as "12乘以7", "99 - 42" as
+    "99减42". The numbers, their signs, the order and every other word stay."""
+    # Before NFKC, which makes a Chinese comma, a pause, look like the comma inside "7,500".
+    text = re.sub(r"(?<![\d.,，])\d{1,3}(?:,\d{3})+(?!,?\d)", lambda m: m[0].replace(",", ""), text)
+    text = re.sub(r"[,，]", "、", text)
+    text = re.sub(r"(?<=[A-Za-z])\s+-\s+(?=[A-Za-z])", " minus ", text)  # "twenty - five" is not 25
+    text = unicodedata.normalize("NFKC", text)
+    for ways, sign in ((r"[*]", "×"), ("加上", "加")):  # as the 算一下 rule in ``to_compare`` knows them
+        text = re.sub(rf"(?<=[{_ANY_DIGIT}])\s*{ways}\s*(?=[{_ANY_DIGIT}])", sign, text)
+    # Its spaces, and a pause after it, only here: a quote of half a sentence is compared by ``to_compare`` alone.
+    text = re.sub(rf"{_CALCULATE}[\s:、]*(?={_NUMBER.pattern})", "算一下", text)
+    text = to_compare(text)
+    for ways, word in _OPERATIONS:
+        text = ways.sub(word, text)
+    return text
+
+
+def signs_kept(text: str) -> str:
+    """``text`` from ``sums_to_compare`` without its sentence punctuation, but with everything a sum may turn on: an
+    operator, a sign, a bracket, a comparison, a point. What stood apart stays apart ("7 2" is not 72, nor "7, -3" 7-3),
+    except beside a letter that is written without spaces, as in Chinese."""
+    text = re.sub(r"[、。;\"“”「」]|(?<!\.)[.:?](?![\w.])", " ", joined_signs(text))
+    return re.sub(r" (?=[^\W\x00-\x7f])|(?<=[^\W\x00-\x7f]) ", "", " ".join(text.split()))
+
+
+_ONE_TO_NINE = "[一二两三四五六七八九]"
+_MISREAD = re.compile(rf"(?:{_ONE_TO_NINE}|[0-9]){_ONE_TO_NINE}[十百千万亿萬億]|{_ONE_TO_NINE}[0-9]|[零〇]十")
+
+
+def reads_two_ways(text: str) -> bool:
+    """Whether a number in it would be compared as another one: 三四万 (30000 or 40000) as 340000,
+    "7二万" as 720000, 一千零十二 (1012) as 1002, "7²" as 72."""
+    return _MISREAD.search(text) is not None or any(
+        not char.isdecimal() and re.search(r"\d", unicodedata.normalize("NFKC", char)) for char in text)
+
+
+def has_sum(text: str) -> bool:
+    """Whether ``text``, from ``sums_to_compare``, has an operation between two numbers."""
+    return _SUM.search(text) is not None
+
+
 def find_quote_conflict(quote: str, transcript: str) -> Conflict | None:
     """Where a quote has a number that the transcript does not have there: "12.50" quoted from "1250"."""
     # The 一 in 算一下 is no number, whatever follows it: a comma after it is written in one text and not in the other.
-    said, whole = (_values(_plain(to_compare(_BELOW_ZERO.sub("负", _plain(text)).replace("算一下", "算"))))
+    said, whole = (_values(_plain(to_compare(re.sub(_CALCULATE, "算", _BELOW_ZERO.sub("负", _plain(text))))))
                    for text in (quote, transcript))
     if len(said) > len(whole):
         return Conflict("count", len(whole), (len(said), len(whole)))

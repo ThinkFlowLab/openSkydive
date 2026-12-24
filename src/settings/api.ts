@@ -2,7 +2,8 @@ import type { OverlayState, View } from "../core/overlayState";
 import type { ModelRef } from "../core/modelRef";
 import type { OverlayMode } from "../core/protocol";
 import type { Platform } from "../core/shortcuts";
-import type { VoiceSource } from "../ui/voiceChecklist";
+import type { VoiceKeeper } from "../ui/controller";
+import type { QwenWorkspace, VoiceSetupApi, VoiceSource } from "../ui/voiceChecklist";
 
 /** Where the bar opens: the top of the screen, or under the tray icon. */
 export type Appearance = "pill" | "popover";
@@ -21,6 +22,8 @@ export interface Settings {
   model: ModelRef;
   /** The Custom provider's server; `null` until one is entered. Kept while another provider is in use. */
   customAddress: string | null;
+  /** The Model Studio workspace Qwen is reached in; null while the shell's variables decide. */
+  qwenWorkspace: QwenWorkspace | null;
   /** Off ("configured") until picked here; the core refuses a realtime model in Private mode and without its key. */
   taskModel: TaskModel;
   appearance: Appearance;
@@ -142,6 +145,8 @@ export interface SettingsApi extends NotesApi {
   brainStatus(): Promise<Record<BrainId, BrainStatus>>;
   /** The voice in use: the one the person picked, or the one their keys decide. */
   voiceInUse(): Promise<VoiceSource>;
+  voiceSetup: VoiceSetupApi;
+  voiceKeeper: VoiceKeeper;
   /** Keeps the key in the system keychain. It is never written to a file. */
   storeKey(variable: string, key: string): Promise<void>;
   updateStatus(): Promise<UpdateStatus>;
@@ -155,10 +160,13 @@ export interface SettingsApi extends NotesApi {
   onInstall(heard: (install: Install) => void): void;
   /** Opens the newer release's download in the browser. */
   openUpdate(): Promise<void>;
+  /** Opens a listed provider's API key page in the browser. */
+  openKeyPage?(provider: string): Promise<void>;
   openRepository(): Promise<void>;
   /** The apps that are running now. Rejects with a message a person can read. */
   runningApps(): Promise<string[]>;
   /** Takes several seconds: the check starts the agent's runtime. */
+  checkSetup(online: boolean): Promise<LocalModelStatus[]>;
   localModelStatus(): Promise<LocalModelStatus>;
   /** Whether the system has openSkydive's login item switched on. Rejects with a message a person can read. */
   startAtLogin(): Promise<boolean>;

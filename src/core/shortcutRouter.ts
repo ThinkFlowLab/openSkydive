@@ -1,5 +1,6 @@
 import type { Intent } from "./intent";
-import { awaitsInvite, blocksDictation, canAllow, isRunning, type OverlayState } from "./overlayState";
+import { awaitsInvite, canAllow, isRunning, picturesOf, takesDictation, takesRequest, talksThrough, voiceActive, type OverlayState } from "./overlayState";
+import type { VoiceProvider } from "./protocol";
 import { actionFor, type Bindings, type Platform, type PressedKeys } from "./shortcuts";
 
 /** How much of the keyboard the overlay claims: more shortcuts are live the more is going on. */
@@ -10,10 +11,22 @@ export function activityOf(state: OverlayState): Activity {
   return isRunning(state.phase) ? "running" : "prompt";
 }
 
-/** What the mic and its key do: start dictation that waits for the person, else turn the mic on or off. */
-export const micIntent = (state: OverlayState): Intent | null =>
-  // The mic is greyed out while a task runs or Cloud voice has the microphone.
-  isRunning(state.phase) || blocksDictation(state.liveVoice) ? null : { type: awaitsInvite(state) ? "open" : "toggleMic" };
+/** Starts the picked cloud voice. GPT-Live asks first. */
+function startIntent(state: OverlayState, source: VoiceProvider): Intent {
+  if (source === "gpt-live") return { type: "askGptLive", asking: !state.asksGptLive };
+  const { task, idle } = picturesOf(state, source);
+  return { type: "toggleLiveVoice", provider: source, screen: task, screenIdle: idle };
+}
+
+/** What the mic and its key do: stop what listens, or start the voice picked in Settings. `null` while it is greyed out. */
+export function micIntent(state: OverlayState): Intent | null {
+  if (voiceActive(state)) return { type: "toggleLiveVoice" };
+  if (isRunning(state.phase) || !state.talkRead) return null;
+  const { source, ready } = talksThrough(state);
+  if (source === "dictation") return { type: awaitsInvite(state) ? "open" : "toggleMic" };
+  if (takesDictation(state)) return { type: "toggleMic" };
+  return ready && takesRequest(state.phase) ? startIntent(state, source) : null;
+}
 
 /** Turns a global shortcut into what it means right now, or `null` when it means nothing. */
 export function routeShortcut(action: string, state: OverlayState): Intent | null {

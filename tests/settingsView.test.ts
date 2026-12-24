@@ -6,10 +6,12 @@ import type { VoiceSource } from "../src/ui/voiceChecklist";
 import { createSettingsView, type SettingsView } from "../src/settings/settingsView";
 
 new Date(0).toLocaleString(); // The first call loads the locale's data: on a slow Windows runner that is longer than a test may take.
+import { FakeVoiceSetup } from "./fakeVoiceSetup";
 
 const DEFAULTS: Settings = {
   model: { provider: "openrouter", model: "qwen/qwen4-35b-a3b" },
   customAddress: null,
+  qwenWorkspace: null,
   taskModel: "configured",
   appearance: "pill",
   showMascot: true,
@@ -64,6 +66,8 @@ class FakeApi implements SettingsApi {
   async clearHistory() {
     this.entries = [];
   }
+  voiceSetup = new FakeVoiceSetup();
+  voiceKeeper = { on: async (): Promise<void> => {}, pictures: async (): Promise<void> => {} };
   storedKeys: [string, string][] = [];
   async storeKey(variable: string, key: string) {
     this.storedKeys.push([variable, key]);
@@ -153,6 +157,11 @@ class FakeApi implements SettingsApi {
     return this.apps;
   }
   localModel: LocalModelStatus | Error = { status: "ok", text: "Fast local model: on (locate and watch_and_click).", fix: null };
+  setupCalls: boolean[] = [];
+  async checkSetup(online: boolean): Promise<LocalModelStatus[]> {
+    this.setupCalls.push(online);
+    return [{ status: "missing", text: "Microphone blocked", fix: "Open system settings" }];
+  }
   async localModelStatus() {
     if (this.localModel instanceof Error) throw this.localModel;
     return this.localModel;
@@ -215,7 +224,7 @@ describe("navigation", () => {
   it("lists every pane and marks the open one", async () => {
     await open("models");
     const items = [...root.querySelectorAll("nav button")].map((b) => b.textContent);
-    expect(items).toEqual(["Models", "Appearance", "Shortcuts", "Privacy and safety", "Notes for one app", "History", "Updates"]);
+    expect(items).toEqual(["Models", "Voice", "Appearance", "Shortcuts", "Privacy and safety", "Notes for one app", "History", "Updates"]);
     expect(root.querySelector("nav [aria-current=page]")?.textContent).toBe("Models");
   });
 
@@ -246,6 +255,74 @@ describe("navigation", () => {
   it("falls back to Models for an unknown pane", async () => {
     await open("nonsense");
     expect(root.querySelector("h1")?.textContent).toBe("Models");
+  });
+});
+
+describe("setup checks", () => {
+  it("only tests connections on explicit request and clears old results", async () => {
+    await open("models");
+    const online = byLabel<HTMLInputElement>("Include connection tests");
+    button("Check setup").click();
+    await flush();
+    expect(text()).toContain("Microphone blocked");
+    expect(text()).toContain("Open system settings");
+    online.click();
+    button("Check setup").click();
+    await flush();
+    expect(api.setupCalls).toEqual([false, true]);
+    expect(online.checked).toBe(false);
+    view.update({ ...api.settings, privateMode: true });
+    expect(online.disabled).toBe(true);
+    expect(text()).not.toContain("Microphone blocked");
+  });
+
+  it("ignores an outstanding reply after switching to Demo", async () => {
+    await open("models");
+    button("Check setup").click();
+    view.update({ ...api.settings, model: { provider: "demo", model: "scripted" } });
+    await flush();
+    expect(text()).not.toContain("Microphone blocked");
+    expect(byLabel<HTMLInputElement>("Include connection tests").disabled).toBe(true);
+  });
+});
+
+describe("the Voice page", () => {
+  const list = (): HTMLSelectElement => root.querySelector("select[name=voiceSource]") as HTMLSelectElement;
+
+  it("keeps what was typed while another page is open", async () => {
+    await open("voice");
+    change(list() as unknown as HTMLInputElement, "qwen");
+    await flush();
+    (root.querySelector("[aria-label='Workspace ID']") as HTMLInputElement).value = "llm-abc1";
+    await view.show("models");
+    await view.show("voice");
+    await flush();
+    expect(list().value).toBe("qwen");
+    expect((root.querySelector("[aria-label='Workspace ID']") as HTMLInputElement).value).toBe("llm-abc1");
+  });
+
+  it.each([[true, "They are turned into text on this Mac."], [false, "may send your audio to its maker, such as Microsoft on Windows."]])("says where dictation is turned into text, on this computer: %s", async (onDevice, words) => {
+    view = await createSettingsView(root, api, "voice", true, undefined, onDevice);
+    await flush();
+    expect(text()).toContain(words);
+  });
+
+  it.each([["mac", true], ["linux", false]] as const)("offers to listen with the bar on %s: %s", async (os, offered) => {
+    api.os = os;
+    api.voiceSetup.source = "gemini";
+    await open("voice");
+    expect((root.querySelector("input[name=voiceOn]")?.closest("label") as HTMLElement).hidden).toBe(!offered);
+  });
+
+  it("follows settings another window saved, and locks while a voice is on", async () => {
+    await open("voice");
+    api.voiceSetup.source = "gemini";
+    view.update({ ...DEFAULTS, voiceSource: "gemini", voicePictures: { gemini: { task: true, idle: false } } });
+    await flush();
+    expect(list().value).toBe("gemini");
+    expect((root.querySelector("input[name=pictureTask]") as HTMLInputElement).checked).toBe(true);
+    view.voiceBusy(true);
+    expect((root.querySelector(".voice-page fieldset") as HTMLFieldSetElement).disabled).toBe(true);
   });
 });
 
@@ -732,13 +809,101 @@ describe("how tasks run", () => {
     expect(asked).toBe(2);
   });
 
+  it("saves a Qwen task workspace and key without picking a voice or a task model", async () => {
+    without("qwen-omni", ["DASHSCOPE_API_KEY", "DASHSCOPE_REGION", "DASHSCOPE_WORKSPACE_ID"]);
+    await open("models");
+    const qwen = row("qwen-omni");
+    const secret = qwen.querySelector<HTMLInputElement>("input[type=password]")!;
+    expect(secret).not.toBeNull();
+    secret.value = "  placeholder  ";
+    qwen.querySelector("select")!.value = "cn-beijing";
+    qwen.querySelector<HTMLInputElement>("input[type=text]")!.value = "  ws-example  ";
+    api.storeKey = async (name, value) => {
+      api.storedKeys.push([name, value]);
+      api.brains = { ...(api.brains as Record<BrainId, BrainStatus>), "qwen-omni": { available: true, missing: [], capUsd: 3 } };
+    };
+    button("Save Qwen setup").click();
+    await flush();
+    expect(api.voiceSetup.saved).toEqual({ region: "cn-beijing", id: "ws-example" });
+    expect(api.storedKeys).toEqual([["DASHSCOPE_API_KEY", "placeholder"]]);
+    expect(secret.value).toBe("");
+    expect(api.voiceSetup.picks).toBe(0);
+    expect(api.saved).toEqual([]);
+    expect(picked()).toEqual(["configured"]);
+    expect(radio("qwen-omni").disabled).toBe(false);
+  });
+
+  it("uses an existing key and keeps the selected voice when editing a workspace", async () => {
+    api.voiceSetup.source = "openai";
+    api.settings = { ...api.settings, qwenWorkspace: { region: "ap-southeast-1", id: "ws-test" } };
+    await open("models");
+    button("Change Qwen setup").click();
+    expect(row("qwen-omni").querySelector("select")!.value).toBe("ap-southeast-1");
+    view.voiceBusy(true);
+    button("Save Qwen setup").click();
+    await flush();
+    expect(api.voiceSetup.saved).toBeNull();
+    view.voiceBusy(false);
+    button("Save Qwen setup").click();
+    await flush();
+    expect(api.voiceSetup.saved).toEqual(api.settings.qwenWorkspace);
+    expect(api.storedKeys).toEqual([]);
+    expect(api.voiceSetup.source).toBe("openai");
+  });
+
+  it("keeps an invalid workspace editable without writing a key and clears it in Private mode", async () => {
+    without("qwen-omni", ["DASHSCOPE_API_KEY"]);
+    await open("models");
+    const qwen = row("qwen-omni");
+    const secret = qwen.querySelector<HTMLInputElement>("input[type=password]")!;
+    secret.value = "placeholder";
+    qwen.querySelector("select")!.value = "cn-beijing";
+    api.voiceSetup.refuseWorkspace = "Invalid workspace";
+    button("Save Qwen setup").click();
+    await flush();
+    expect(qwen.textContent).toContain("Invalid workspace");
+    expect(api.storedKeys).toEqual([]);
+    expect(secret.value).toBe("placeholder");
+    view.update({ ...api.settings, privateMode: true });
+    expect(qwen.querySelector("input[type=password]")).toBeNull();
+  });
+
+  it("reports a partial save without echoing a keychain error and lets the person retry", async () => {
+    without("qwen-omni", ["DASHSCOPE_API_KEY"]);
+    api.settings = { ...api.settings, qwenWorkspace: { region: "cn-beijing", id: "ws-test" } };
+    await open("models");
+    const qwen = row("qwen-omni");
+    const secret = qwen.querySelector<HTMLInputElement>("input[type=password]")!;
+    secret.value = "placeholder";
+    api.storeKey = async () => { throw new Error("sensitive detail"); };
+    button("Save Qwen setup").click();
+    await flush();
+    expect(qwen.textContent).toContain("Workspace saved");
+    expect(qwen.textContent).not.toContain("sensitive detail");
+    expect(secret.value).toBe("placeholder");
+    expect(button("Save Qwen setup").matches(":disabled")).toBe(false);
+    expect(api.voiceSetup.picks).toBe(0);
+  });
+
+  it("can add just the key when both workspace variables are already set", async () => {
+    without("qwen-omni", ["DASHSCOPE_API_KEY"]);
+    await open("models");
+    const qwen = row("qwen-omni");
+    qwen.querySelector<HTMLInputElement>("input[type=password]")!.value = "placeholder";
+    button("Save Qwen setup").click();
+    await flush();
+    expect(api.storedKeys).toEqual([["DASHSCOPE_API_KEY", "placeholder"]]);
+    expect(api.voiceSetup.saved).toBeNull();
+    expect(api.voiceSetup.picks).toBe(0);
+  });
+
   it("says what Qwen Omni sends and may spend, or the one variable it misses", async () => {
     await open("models");
     expect(hint("qwen-omni")).toContain("Alibaba Cloud Model Studio gets your request, window text and screenshots");
     expect(hint("qwen-omni")).toContain("$3.00");
     without("qwen-omni", ["DASHSCOPE_REGION"]);
     await open("models");
-    expect(hint("qwen-omni")).toBe("Needs DASHSCOPE_REGION set in your shell.");
+    expect(row("qwen-omni").querySelector("details")?.textContent).toContain("Missing DASHSCOPE_REGION.");
   });
 
   it("names the DashScope variables that Qwen Omni misses", async () => {
@@ -746,7 +911,7 @@ describe("how tasks run", () => {
     await open("models");
     expect(radio("qwen-omni").disabled).toBe(true);
     expect(radio("gemini-live").disabled).toBe(false);
-    expect(hint("qwen-omni")).toBe("Needs DASHSCOPE_REGION, DASHSCOPE_WORKSPACE_ID set in your shell.");
+    expect(row("qwen-omni").querySelector("details")?.textContent).toContain("Missing DASHSCOPE_REGION, DASHSCOPE_WORKSPACE_ID.");
   });
 
   it.each(["gemini-live", "qwen-omni"] as const)("runs the cloud model in Private mode, even after %s was picked", async (brain) => {
@@ -783,7 +948,7 @@ describe("how tasks run", () => {
     for (const [voiceSource, said] of [
       ["gemini", "Gemini listens when you open the bar"],
       [null, "Gemini listens when you open the bar"],
-      ["dictation", "turn on Gemini"],
+      ["dictation", "pick Gemini under Voice"],
       ["openai", "Your voice goes to OpenAI and your tasks to Google"],
     ] as const) {
       api.settings = { ...api.settings, taskModel: "gemini-live", voiceSource };

@@ -527,10 +527,11 @@ async def test_a_plan_that_proves_the_task_done_ends_it_without_another_model_ca
     assert agent.ledger._planned is not None  # the PlanningRail took what the reply was planned on (id_ledger)
     assert _acts(connection) == [f'computer.app("Calculator").element({n}).click()' for n in (9, 12, 10, 24)]
     # Every step and every read was put to the bridge first; the steps reached it as computer_use calls.
-    # The tree, then the app's windows on screen, before the first step; the step's element, just before each step.
+    # The tree, then the app's windows on screen, before the first step; the step's element, just before each step,
+    # after the element the step before pressed, read again (each step's check, or none, between).
     assert asked == ["Check the app", "Check the app", "Check the app", "Press 7", "Check the app",
-                     "Check the app", "Press 乘", "Check the app", "Press 8", "Check the app", "Press 等于",
-                     "Check the app"]
+                     "Check the app", "Check the app", "Press 乘", "Check the app", "Check the app", "Press 8",
+                     "Check the app", "Check the app", "Press 等于", "Check the app"]
     steps = [data for kind, data in events if kind == "tool_call"]
     assert [d["arguments"]["title"] for d in steps] == ["Press 7", "Press 乘", "Press 8", "Press 等于"]
     assert all(is_input(d["arguments"]["code"]) for d in steps)

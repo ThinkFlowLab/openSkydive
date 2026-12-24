@@ -15,6 +15,8 @@ export interface ModelPickerApi {
   storeKey(variable: string, key: string): Promise<void>;
   /** Rejects with a message a person can read. */
   saveModel(change: ModelChange): Promise<void>;
+  /** Opens a listed provider's API key page in the default browser. */
+  openKeyPage?(provider: string): Promise<void>;
 }
 
 /** What the provider is picked with, where it is not the plain list. It also says where each key was found. */
@@ -48,19 +50,35 @@ function row(label: string, control: HTMLElement, note: HTMLElement | null): HTM
   return el("label", { class: "field-row" }, [el("span", { class: "label" }, [label]), control, ...(note === null ? [] : [note])]);
 }
 
-function keyNote(provider: ProviderInfo, status: KeyStatus): string {
-  if (status.found) return `${status.variable} is set. To replace it, paste a new key. A variable set in your shell wins.`;
-  const source = provider.keyPage === null ? "" : `Get one at ${provider.keyPage}. `;
-  return `${source}Stored in the system keychain as ${status.variable}. A variable set in your shell wins.`;
+/** Whether `exampleModel` is a concrete model ID rather than a placeholder like YOUR_MODEL_ID. */
+const hasConcreteExample = (example: string): boolean => example !== "" && example !== "YOUR_MODEL_ID";
+
+function keySourceParts(provider: ProviderInfo, openKeyPage?: () => void): (string | HTMLElement)[] {
+  if (provider.keyPage === null) return [];
+  if (openKeyPage === undefined) return [`Get one at ${provider.keyPage}. `];
+  const link = el("button", { type: "button", class: "inline-link", "data-part": "key-page-link" }, [provider.keyPage]);
+  link.addEventListener("click", (event) => {
+    event.preventDefault();
+    openKeyPage();
+  });
+  return ["Get one at ", link, ". "];
+}
+
+function keyNoteParts(provider: ProviderInfo, status: KeyStatus, openKeyPage?: () => void): (string | HTMLElement)[] {
+  if (status.found) return [`${status.variable} is set. To replace it, paste a new key. A variable set in your shell wins.`];
+  return [
+    ...keySourceParts(provider, openKeyPage),
+    `Stored in the system keychain as ${status.variable}. A variable set in your shell wins.`,
+  ];
 }
 
 /** The key note beside a chooser, which can look for the keys again. */
-function sourceNote(provider: ProviderInfo, status: KeyStatus): string {
+function sourceNoteParts(provider: ProviderInfo, status: KeyStatus, openKeyPage?: () => void): (string | HTMLElement)[] {
   if (status.source === "environment") {
-    return `${status.variable} is set on this computer and wins over a saved key. To use another key, change it there, then choose Check again.`;
+    return [`${status.variable} is set on this computer and wins over a saved key. To use another key, change it there, then choose Check again.`];
   }
-  if (status.source === "keychain") return "Saved in the system keychain. To replace it, paste a new key.";
-  return `${provider.keyPage === null ? "" : `Get one at ${provider.keyPage}. `}It will be saved in the system keychain.`;
+  if (status.source === "keychain") return ["Saved in the system keychain. To replace it, paste a new key."];
+  return [...keySourceParts(provider, openKeyPage), "It will be saved in the system keychain."];
 }
 
 /** Whether a task can start with this choice: it has its key, or its address when it is a server of the person's own. */
@@ -87,6 +105,11 @@ class ModelPicker {
   private readonly address = el("input", { type: "text", spellcheck: "false", autocomplete: "off" });
   private readonly addressRow = row("Address", this.address, null);
   private readonly model = el("input", { type: "text", spellcheck: "false", autocomplete: "off" });
+  private readonly exampleChip = el("button", { type: "button", class: "chip-link", "data-part": "example-model" });
+  private readonly exampleRow = el("div", { class: "example-row", "data-part": "example-row" }, [
+    el("span", { class: "hint" }, ["Try example:"]),
+    this.exampleChip,
+  ]);
   private readonly key = el("input", { type: "password", spellcheck: "false", autocomplete: "off" });
   private readonly note = el("span", { class: "hint" });
   private readonly keyRow = row("API key", this.key, this.note);
@@ -106,6 +129,7 @@ class ModelPicker {
       options.chooser === undefined ? row("Provider", this.select, null) : options.chooser.node,
       this.addressRow,
       row("Model", this.model, null),
+      this.exampleRow,
       this.keyRow,
       this.about,
       this.error,
@@ -124,6 +148,8 @@ class ModelPicker {
     this.select.addEventListener("change", () => pick(this.select.value));
     options.chooser?.onPick(pick);
     options.chooser?.onRecheck(() => this.check());
+    this.model.addEventListener("input", () => this.updateExample());
+    this.exampleChip.addEventListener("click", () => this.useExample());
     this.form.addEventListener("submit", (event) => {
       event.preventDefault();
       if (!this.fields.disabled) void this.submit();
@@ -141,7 +167,27 @@ class ModelPicker {
     this.keyRow.hidden = picked.keyVariable === null;
     this.about.textContent = picked.about;
     this.error.textContent = "";
+    this.updateExample();
     this.check();
+  }
+
+  private updateExample(): void {
+    const example = this.provider.exampleModel;
+    const shown = this.model.value.trim() === "" && hasConcreteExample(example);
+    this.exampleRow.hidden = !shown;
+    if (shown) {
+      this.exampleChip.textContent = example;
+      this.exampleChip.setAttribute("aria-label", `Use example model ${example}`);
+    }
+  }
+
+  private useExample(): void {
+    const example = this.provider.exampleModel;
+    if (!hasConcreteExample(example)) return;
+    this.model.value = example;
+    this.model.dispatchEvent(new Event("input", { bubbles: true }));
+    if (!this.keyRow.hidden && !this.key.disabled && this.key.value.trim() === "") this.key.focus();
+    else this.model.focus();
   }
 
   /** Takes what the boxes show as stored: text typed after it differs from `defaultValue`. A key is never put there. */
@@ -164,8 +210,23 @@ class ModelPicker {
   private showKey(status: KeyStatus | null): void {
     this.address.placeholder = status?.addressFound === true ? "OPENSKYDIVE_API_BASE is set" : "https://your-server/v1";
     this.note.classList.toggle("ok", status !== null && status.found);
-    const noteOf = this.options.chooser === undefined ? keyNote : sourceNote;
-    this.note.textContent = status === null ? "Could not check the API key." : noteOf(this.provider, status);
+    if (status === null) {
+      this.note.textContent = "Could not check the API key.";
+    } else {
+      const openKeyPage = this.api.openKeyPage;
+      const open = openKeyPage === undefined
+        ? undefined
+        : () => {
+            this.error.textContent = "";
+            void openKeyPage(this.provider.id).catch((failure: unknown) => {
+              this.error.textContent = failure instanceof Error ? failure.message : String(failure);
+            });
+          };
+      const parts = this.options.chooser === undefined
+        ? keyNoteParts(this.provider, status, open)
+        : sourceNoteParts(this.provider, status, open);
+      this.note.replaceChildren(...parts);
+    }
     if (this.options.chooser === undefined || status?.source !== "environment") return;
     // A key pasted here would be saved and never used.
     this.key.value = "";

@@ -16,23 +16,28 @@ import {
   guideComplete,
   guideFinished,
   HANDS_BUSY,
+  isDemoActive,
   isRunning,
+  PICK_APP,
   PICTURE_MAX_SIDE,
   takesDictation,
+  talksThrough,
+  voiceActive,
   takesRequest,
   takesSteering,
   taskMode,
+  voiceOffline,
   type LiveVoice,
   type OverlayState,
   type Phase,
 } from "../core/overlayState";
 import type { Intent } from "../core/intent";
-import { isPreviewDataUrl, type OverlayMode, type VoiceState } from "../core/protocol";
+import { isPreviewDataUrl, type OverlayMode, type VoiceProvider, type VoiceState } from "../core/protocol";
 import { micIntent } from "../core/shortcutRouter";
 import { forInputMethod, NO_KEY_LABELS, type KeyLabels } from "../core/shortcuts";
 import { MODES, modeInfo } from "./modes";
+import { picturesSeen, TalkLine } from "./talkLine";
 import { billedTo, CLOUD_SOURCES, speechGoes } from "./voiceChecklist";
-import { makerOf, VoiceDrawer, voiceActive } from "./voiceDrawer";
 import { VOICE_UNAVAILABLE, type VoiceInfo } from "./voice";
 
 export type { Intent };
@@ -147,6 +152,39 @@ const DISMISS: ButtonSpec = { label: "Dismiss", intent: { type: "dismiss" }, ico
 const RETRY: ButtonSpec = { label: "Retry", intent: { type: "retry" }, key: "rerun" };
 const RUN_FOR_REAL: ButtonSpec = { label: "Run it for real", intent: { type: "runForReal" }, primary: true };
 const FOLLOW_UP: ButtonSpec = { label: "Follow up", intent: { type: "open" }, key: "toggle" };
+/** No key: the shortcut opens the bar for a new request. */
+const FOLLOW_UP_STOPPED: ButtonSpec = { label: "Follow up", intent: { type: "open", followUp: true } };
+const OPEN_MODEL_SETTINGS: ButtonSpec = { label: "Open Settings", intent: { type: "openPane", pane: "models" } };
+const OPEN_PRIVACY_SETTINGS: ButtonSpec = { label: "Open Settings", intent: { type: "openPane", pane: "privacy" } };
+
+/** Starter examples shown on a fresh empty prompt so new users can try a task in one click without auto-running it. */
+const STARTER_PROMPTS = [
+  "Calculate 12 × 7 in Calculator",
+  "Summarize what is on my screen",
+  "List my open windows",
+] as const;
+const DEMO_STARTER_PROMPTS = ["Play the 4-step demo"] as const;
+const DEMO_SAVED_NOTE = "Demo mode · Plays a scripted walkthrough without clicking.";
+const DEMO_FORCED_NOTE = "Demo mode (--demo) · Restart without --demo or unset OPENSKYDIVE_FAKE to run a real model.";
+
+/** One-line control reminder that matches the effective mode and pauseOnInput setting. */
+function quickTipsText(mode: OverlayMode, pauseOnInput: boolean): string {
+  const base = "Enter to run · Esc Esc to stop";
+  if (!pauseOnInput) return base;
+  if (mode === "act") return `${base} · Move mouse or type to pause`;
+  if (mode === "background") return `${base} · Input pauses during input steps`;
+  return base;
+}
+
+/** Whether a failure looks like a setup, key, permission, or model problem that Settings can fix. */
+function settingsForFailure(state: OverlayState): ButtonSpec | null {
+  if (state.phase !== "failed") return null;
+  if (state.message === PICK_APP) return OPEN_PRIVACY_SETTINGS;
+  const text = `${state.message} ${state.detail}`.toLowerCase();
+  return /\b(api[_ ]?key|keychain|permission|accessibility|screen recording|provider|model|settings)\b/.test(text)
+    ? OPEN_MODEL_SETTINGS
+    : null;
+}
 
 const TONES: Record<Phase, Tone> = {
   idle: "blue",
@@ -683,7 +721,12 @@ const NOT_LISTENING_WHY = "Voice is not listening while this task runs. Expand t
 /** What voice could not pass on, first on the open panel's line; the pill has it as its title. */
 const lostWords = (state: OverlayState): string => state.voiceAlert && `${alertText(state.voiceAlert)}. `;
 
-const openingLine = (provider: NonNullable<LiveVoice["opening"]>, waits: string): string => `Starting cloud voice with ${makerOf(provider)}. ${waits}`.trimEnd();
+const openingLine = (provider: NonNullable<LiveVoice["opening"]>, waits: string): string => `Starting cloud voice with ${CLOUD_SOURCES[provider].maker}. ${waits}`.trimEnd();
+
+const picturesToo = (state: OverlayState, provider: VoiceProvider): string => {
+  const seen = picturesSeen(state, provider);
+  return seen === "" ? "" : ` Pictures of ${seen} go too.`;
+};
 
 /** The active destination and the provider's cost or budget reservation. */
 export function cloudLine(state: OverlayState): string {
@@ -696,13 +739,19 @@ export function cloudLine(state: OverlayState): string {
       : liveVoice.connected ? "OpenAI receives all microphone audio."
       : `Microphone on. ${liveVoice.note || "Connecting to OpenAI…"}`;
     const budget = liveVoice.spentUsd > 0 ? ` $${liveVoice.spentUsd.toFixed(2)} reserved in your voice budget.` : "";
-    return `GPT-Live · ${status}${budget}`;
+    return `GPT-Live · ${status}${budget}${picturesToo(state, liveVoice.provider)}`;
   }
-  if (!liveVoice.listening) return liveVoice.note || "Please wait for microphone access. Allow it in System Settings if prompted.";
   const spent = `$${liveVoice.spentUsd.toFixed(2)} so far`;
   const { provider = "gemini", note } = liveVoice;
   const source = CLOUD_SOURCES[provider];
-  return `${lostWords(state)}${CLOUD_ON}: your microphone is on. ${speechGoes(source)}${billedTo(source)}, ${spent}.${note && ` ${note}`}`;
+  if (voiceOffline(liveVoice)) {
+    const review = takesRequest(state.phase) && state.draft ? " Review the text before pressing Run." : "";
+    const retry = liveVoice.listening ? " Mic on. Speak to retry." : "";
+    return `${lostWords(state)}${note}${review} Settings → Models → Check setup.${retry} ${speechGoes(source)}${billedTo(source)}, ${spent}.${picturesToo(state, provider)}`;
+  }
+  const waits = note || "Please wait for microphone access. Allow it in System Settings if prompted.";
+  if (!liveVoice.listening) return `${waits} ${speechGoes(source)}.${picturesToo(state, provider)}`;
+  return `${lostWords(state)}${CLOUD_ON}: your microphone is on. ${speechGoes(source)}${billedTo(source)}, ${spent}.${picturesToo(state, provider)}${note && ` ${note}`}`;
 }
 
 const cloudBadge = (): HTMLElement => el("span", { class: "cloud-badge", "data-part": "cloud-badge" }, [CLOUD_ON]);
@@ -723,9 +772,10 @@ function badgeText({ provider, activity }: LiveVoice, short: boolean): string {
 
 function updateBadge(badge: HTMLElement, { liveVoice, phase }: OverlayState, short: boolean): void {
   const { activity } = liveVoice;
-  setAttr(badge, "title", CLOUD_ON);
-  setAttr(badge, "data-voice", liveVoice.listening && activity ? activity.state : null);
-  setText(badge, liveVoice.listening ? badgeText(liveVoice, short) : "Starting voice…");
+  const offline = voiceOffline(liveVoice);
+  setAttr(badge, "title", offline ? liveVoice.note : CLOUD_ON);
+  setAttr(badge, "data-voice", offline ? "offline" : liveVoice.listening && activity ? activity.state : null);
+  setText(badge, offline ? "Voice offline" : liveVoice.listening ? badgeText(liveVoice, short) : "Starting voice…");
   setShown(badge, phase !== "stopped" && (liveVoice.on || liveVoice.opening === "gpt-live"));
 }
 
@@ -854,7 +904,7 @@ const failedButtons = (state: OverlayState): ButtonSpec[] => [...retryOf(state),
 const retryOf = (state: OverlayState): ButtonSpec[] => (state.request === "" ? [] : [RETRY]);
 
 /** Another agent's stopped task keeps no turns, so only the person's own can be followed up. */
-const stoppedButtons = (state: OverlayState): ButtonSpec[] => (state.turns.length > 0 ? [FOLLOW_UP, DISMISS] : [DISMISS]);
+const stoppedButtons = (state: OverlayState): ButtonSpec[] => (state.turns.length > 0 ? [FOLLOW_UP_STOPPED, DISMISS] : [DISMISS]);
 
 const ENDED: readonly Phase[] = ["done", "failed", "stopped"];
 
@@ -866,7 +916,10 @@ function markOutcome(node: Element, state: OverlayState): void {
 }
 
 function resultButtons(state: OverlayState): ButtonSpec[] {
-  if (state.phase === "failed") return [...retryOf(state), DISMISS];
+  if (state.phase === "failed") {
+    const fix = settingsForFailure(state);
+    return [...retryOf(state), ...(fix === null ? [] : [fix]), DISMISS];
+  }
   if (canRunForReal(state)) return [RUN_FOR_REAL, DISMISS];
   return ENDED.includes(state.phase) ? [DISMISS] : [];
 }
@@ -947,6 +1000,12 @@ class Pill {
 
 // ---- the panel --------------------------------------------------------------------------------
 
+/** Another agent's stopped task has no Follow up to press (`stoppedButtons`). */
+function notTaken({ fromAgent }: OverlayState): string {
+  const rerun = fromAgent ? "stop the task and run them" : "stop the task, press Follow up and run them";
+  return `The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: ${rerun}, or send them once it ends.`;
+}
+
 /** What the panel says of the last new instruction typed while the task works. */
 export function steerNote(state: OverlayState): string {
   const { steering } = state;
@@ -962,16 +1021,30 @@ export function steerNote(state: OverlayState): string {
     case "read":
       return "The agent has your change.";
     case "not_taken":
-      return "The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: stop the task and run them, or send them once it ends.";
+      return notTaken(state);
   }
+}
+
+const cloudOffer = ({ talk }: OverlayState): string => (talk.ready ? "Type what to do, or click the mic to talk" : "Type what to do");
+
+const picksCloud = (state: OverlayState): boolean => talksThrough(state).source !== "dictation";
+
+/** Whether dictation is the voice of this bar now: neither missing, nor in the place of a cloud voice. */
+const mayListen = (state: OverlayState, voice: VoiceInfo): boolean =>
+  voice.available && !blocksDictation(state.liveVoice) && (!picksCloud(state) || takesDictation(state));
+
+/** What the empty box of a bar that has done nothing yet says. */
+function firstWords(state: OverlayState, voice: boolean, listening: boolean): string {
+  if (!listening && picksCloud(state)) return cloudOffer(state);
+  if (!voice) return "Type what to do (voice is not available here)";
+  if (!state.micOn) return "Type what to do (mic is off, click the mic to turn it on)";
+  return listening ? "Say or type what to do" : "Type what to do";
 }
 
 function placeholder(state: OverlayState, voice: boolean, listening: boolean): string {
   if (isRunning(state.phase)) return takesSteering(state) ? "Change course: type and press Enter" : "Working…";
   if (state.phase !== "prompt" || state.turns.length > 0) return listening ? "Say or type a follow-up" : "Follow up";
-  if (!voice) return "Type what to do (voice is not available here)";
-  if (!state.micOn) return "Type what to do (mic is off, click the mic to turn it on)";
-  return listening ? "Say or type what to do" : "Type what to do";
+  return firstWords(state, voice, listening);
 }
 
 /** The key that starts dictation: the mic's own reaches only a panel with the keyboard. */
@@ -983,7 +1056,7 @@ function pressToTalk(state: OverlayState, labels: KeyLabels): string {
 /** Whether dictation listens now and, when it does not, how to talk; "" while something else has the microphone. */
 function dictationLine(state: OverlayState, voice: VoiceInfo, labels: KeyLabels): string {
   const { name = "dictation" } = voice;
-  if (!takesRequest(state.phase) || !voice.available || blocksDictation(state.liveVoice)) return "";
+  if (!takesRequest(state.phase) || !mayListen(state, voice)) return "";
   if (!state.micOn) return "Not listening. The mic is off.";
   if (state.typed) return "Not listening while the box has text you typed.";
   if (awaitsInvite(state)) return `Not listening. Click the mic${pressToTalk(state, labels)} to talk.`;
@@ -996,7 +1069,7 @@ function dictationLine(state: OverlayState, voice: VoiceInfo, labels: KeyLabels)
  */
 function voiceLine(state: OverlayState, voice: VoiceInfo, labels: KeyLabels): string {
   if (isRunning(state.phase))
-    return voice.available && state.micOn && !blocksDictation(state.liveVoice) ? "Not listening while the task runs." : "";
+    return state.micOn && mayListen(state, voice) ? "Not listening while the task runs." : "";
   const line = dictationLine(state, voice, labels);
   return awaitsInvite(state) && line !== "" ? line : (voice.stopped ?? voice.held ?? line);
 }
@@ -1046,17 +1119,22 @@ class Panel {
   private readonly badge = cloudBadge();
   private readonly sound: HTMLButtonElement;
   private readonly historyButton: HTMLButtonElement;
-  private readonly voiceButton: HTMLButtonElement;
-  private readonly voiceDrawer: VoiceDrawer;
+  private readonly talkLine: TalkLine;
   private readonly historyDrawer: HistoryDrawer;
   private readonly cloudStatus: HTMLElement;
   private readonly cloudNote: HTMLElement;
-  private readonly cloudOff: HTMLButtonElement;
   private readonly cloudNext: HTMLElement;
   private readonly cloudNextText: HTMLElement;
   private readonly run: HTMLButtonElement;
   private readonly modes = new Map<OverlayMode, HTMLButtonElement>();
   private readonly modeHint: HTMLElement;
+  private readonly demoBanner: HTMLElement;
+  private readonly demoBannerText: HTMLElement;
+  private readonly demoSwitch: HTMLButtonElement;
+  private readonly starters: HTMLElement;
+  private readonly starterChips: HTMLElement;
+  private readonly quickTips: HTMLElement;
+  private shownDemoStarters: boolean | null = null;
   private readonly voiceNote: HTMLElement;
   private readonly steerNote: HTMLElement;
   private readonly turns: HTMLOListElement;
@@ -1116,7 +1194,7 @@ class Panel {
   private broughtFor = "";
 
   constructor(
-    emit: Emit,
+    private readonly emit: Emit,
     private readonly voice: VoiceInfo,
     readHistory: ReadHistory,
     private readonly seeing: Seeing,
@@ -1157,22 +1235,18 @@ class Panel {
       }
       if (event.key === "Escape") emit({ type: "close" });
     });
-    this.mic = el("button", { type: "button", class: "btn icon mic", "aria-label": "Microphone" }, [icon("mic")]);
+    this.mic = el("button", { type: "button", class: "btn icon mic", "aria-label": "Microphone" }, [icon("mic"), icon("wave")]);
     this.mic.addEventListener("click", () => this.pressMic(emit));
     this.hinted.push([this.mic, "mic"]);
     this.voiceNote = el("p", { class: "voice-note", "data-part": "voice-note", role: "status" });
     this.steerNote = el("p", { class: "voice-note", "data-part": "steer-note", role: "status" });
-    this.voiceDrawer = new VoiceDrawer(emit, voice);
-    this.voiceButton = el("button", { type: "button", class: "btn voice-button" }, ["Voice", icon("expand")]);
-    this.voiceButton.addEventListener("click", () => emit({ type: "toggleDrawer", drawer: "voice" }));
+    this.talkLine = new TalkLine(emit);
     this.historyDrawer = new HistoryDrawer(readHistory, (text) => {
       emit({ type: "reuse", text });
       this.focus();
     });
     this.cloudNote = el("p", { class: "cloud-note", "data-part": "cloud-note", role: "status" });
-    this.cloudOff = el("button", { type: "button", class: "btn cloud-off", "data-part": "cloud-off" });
-    this.cloudOff.addEventListener("click", () => emit({ type: "toggleLiveVoice" }));
-    this.cloudStatus = el("div", { class: "cloud-status", "data-part": "cloud-status" }, [this.cloudNote, this.cloudOff]);
+    this.cloudStatus = el("div", { class: "cloud-status", "data-part": "cloud-status" }, [this.cloudNote]);
     this.cloudNextText = el("span", { class: "cloud-next-text", "data-part": "cloud-next-text" });
     const cancelNext = el("button", { type: "button", class: "cloud-next-cancel", "data-part": "cloud-next-cancel", "aria-label": "Cancel next request", title: "Cancel next request" }, ["×"]);
     cancelNext.addEventListener("click", () => emit({ type: "cancelVoiceQueue" }));
@@ -1187,6 +1261,20 @@ class Panel {
       return button;
     });
     this.modeHint = el("p", { class: "mode-hint", "data-part": "mode-hint" });
+    this.demoBannerText = el("span", { class: "demo-banner-text" }, [DEMO_SAVED_NOTE]);
+    this.demoSwitch = el("button", { type: "button", class: "btn cloud-off", "data-part": "demo-switch" }, ["Switch to real model"]);
+    this.demoSwitch.addEventListener("click", () => emit({ type: "openPane", pane: "models" }));
+    this.demoBanner = el("div", { class: "demo-banner", "data-part": "demo-banner", role: "status" }, [
+      this.demoBannerText,
+      this.demoSwitch,
+    ]);
+    this.starterChips = el("div", { class: "starter-chips" });
+    this.quickTips = el("p", { class: "quick-tips", "data-part": "quick-tips" });
+    this.starters = el("div", { class: "starters", "data-part": "starters" }, [
+      el("div", { class: "starter-row" }, [el("span", { class: "starter-label" }, ["Try"]), this.starterChips]),
+      this.quickTips,
+    ]);
+    this.fillStarters(false);
 
     this.turns = el("ol", { class: "turns", "data-part": "turns" });
     this.request = el("span", { class: "request", "data-part": "request" });
@@ -1255,18 +1343,37 @@ class Panel {
       this.input,
       el("div", { class: "tools" }, [
         el("div", { class: "modes", role: "group", "aria-label": "Mode" }, segments),
-        el("div", { class: "tools-end" }, [this.mic, this.voiceButton, this.run]),
+        el("div", { class: "tools-end" }, [this.mic, this.run]),
       ]),
       this.modeHint,
+      this.demoBanner,
+      this.talkLine.node,
       this.cloudStatus,
       this.cloudNext,
       this.voiceNote,
       this.steerNote,
-      this.voiceDrawer.node,
+      this.starters,
       this.historyDrawer.node,
       body,
       this.askFoot,
     ]);
+  }
+
+  private fillStarters(demo: boolean): void {
+    if (this.shownDemoStarters === demo) return;
+    this.shownDemoStarters = demo;
+    const prompts = demo ? DEMO_STARTER_PROMPTS : STARTER_PROMPTS;
+    this.starterChips.replaceChildren(
+      ...prompts.map((text) => {
+        const chip = el("button", { type: "button", class: "starter-chip", "data-part": "starter-chip" }, [text]);
+        chip.addEventListener("click", () => {
+          this.emit({ type: "typed", text });
+          this.setInput(text);
+          this.focus();
+        });
+        return chip;
+      }),
+    );
   }
 
   update(state: OverlayState, labels: KeyLabels): void {
@@ -1355,10 +1462,6 @@ class Panel {
     this.seenParts.forget();
   }
 
-  resetCloudPermissions(): void {
-    this.voiceDrawer.reset();
-  }
-
   private updateModes(state: OverlayState, steers: boolean): void {
     // While a task runs, the mode it runs in; after that, the one the person's next request runs in.
     const shown = isRunning(state.phase) ? taskMode(state) : state.mode;
@@ -1372,18 +1475,14 @@ class Panel {
   }
 
   private updateDrawers(state: OverlayState): void {
-    const asking = state.phase === "confirm";
-    for (const [button, drawer] of [[this.voiceButton, "voice"], [this.historyButton, "history"]] as const) {
-      setAttr(button, "aria-expanded", String(state.drawer === drawer));
-      button.disabled = asking;
-    }
-    setAttr(this.voiceButton, "data-on", String(state.liveVoice.on));
-    this.voiceDrawer.update(state);
+    setAttr(this.historyButton, "aria-expanded", String(state.drawer === "history"));
+    this.historyButton.disabled = state.phase === "confirm";
     this.historyDrawer.update(state.drawer === "history", isRunning(state.phase));
   }
 
-  /** Stays in sight whichever drawer is open: where speech goes, and one click to stop it. */
+  /** Stays in sight whichever drawer is open: where speech goes. The microphone's button stops it. */
   private updateCloudStatus(state: OverlayState): void {
+    this.talkLine.update(state);
     updateBadge(this.badge, state, false);
     const voiceSound = state.voiceSound ? "Mute spoken replies" : "Turn spoken replies on";
     setAttr(this.sound, "aria-label", voiceSound);
@@ -1394,8 +1493,6 @@ class Panel {
     const line = [cloudLine(state), unsaved].filter((part) => part !== "").join(" ");
     setText(this.cloudNote, line);
     setAttr(this.cloudNote, "data-on", String(state.liveVoice.on));
-    setText(this.cloudOff, state.liveVoice.opening === undefined ? "Turn off" : "Cancel");
-    setShown(this.cloudOff, voiceActive(state));
     setShown(this.cloudStatus, line !== "");
     const next = state.liveVoice.on ? state.voiceNext : null;
     setText(this.cloudNextText, next === null ? "" : `Next: ${inSentenceCase(next.text)}${next.count > 1 ? ` (+${next.count - 1})` : ""}`);
@@ -1411,9 +1508,24 @@ class Panel {
     setAttr(this.input, "placeholder", cloud ? cloudPlaceholder(state) : placeholder(state, voice, this.dictates(state)));
     const typing = takes || steers;
     if (this.input.disabled === typing) this.input.disabled = !typing;
-    if (this.run.disabled === typing) this.run.disabled = !typing;
+    const runs = typing && state.draft.trim() !== "";
+    if (this.run.disabled === runs) this.run.disabled = !runs;
     this.updateModes(state, steers);
-    this.updateMic(state, cloud);
+    this.updateMic(state);
+    const demo = isDemoActive(state);
+    setText(this.demoBannerText, state.demoForced ? DEMO_FORCED_NOTE : DEMO_SAVED_NOTE);
+    setShown(this.demoSwitch, !state.demoForced);
+    setShown(this.demoBanner, demo && !isRunning(state.phase) && state.phase !== "confirm");
+    this.fillStarters(demo);
+    setText(this.quickTips, quickTipsText(state.mode, state.pauseOnInput));
+    const freshPrompt =
+      state.phase === "prompt" &&
+      state.draft.trim() === "" &&
+      state.turns.length === 0 &&
+      state.request === "" &&
+      state.drawer === null &&
+      !state.asksGptLive;
+    setShown(this.starters, freshPrompt);
     const note = voiceLine(state, this.voice, labels);
     setText(this.voiceNote, note);
     setShown(this.voiceNote, note !== "");
@@ -1429,16 +1541,22 @@ class Panel {
     return this.voice.available && !this.voice.stopped && takesDictation(state);
   }
 
-  /** The mic is lit only while dictation listens. */
-  private updateMic(state: OverlayState, cloud: boolean): void {
-    const voice = this.voice.available && !cloud;
-    const usable = voice && takesRequest(state.phase);
+  /** The one button that starts and stops listening, with the voice picked in Settings. */
+  private updateMic(state: OverlayState): void {
+    const on = voiceActive(state) ? "cloud" : this.dictates(state) ? "dictation" : null;
+    const usable = micIntent(state) !== null && (on === "cloud" || picksCloud(state) || this.voice.available);
     if (this.mic.disabled === usable) this.mic.disabled = !usable;
-    const why = cloud ? "Turn off Cloud voice to use local dictation"
-      : !voice ? (this.voice.reason || VOICE_UNAVAILABLE)
-      : usable ? null : "Dictation waits until the task ends";
-    setAttr(this.mic, "title", why);
-    setAttr(this.mic, "aria-pressed", String(this.dictates(state)));
+    setAttr(this.mic, "title", on === null ? this.talkTitle(state, usable) : "Stop listening");
+    setAttr(this.mic, "aria-pressed", String(on !== null));
+    setAttr(this.mic, "data-on", on);
+  }
+
+  /** What a click on the mic would start, or why it is greyed out. */
+  private talkTitle(state: OverlayState, usable: boolean): string | null {
+    const { source } = talksThrough(state);
+    if (source === "dictation") return usable ? null : this.voice.available ? "Dictation waits until the task ends" : (this.voice.reason || VOICE_UNAVAILABLE);
+    if (usable) return `Talk. ${speechGoes(CLOUD_SOURCES[source])}`;
+    return isRunning(state.phase) ? "Voice is turned on before a task, not while one runs" : `${CLOUD_SOURCES[source].label} is not set up yet`;
   }
 
   private updateSteering(state: OverlayState): void {
@@ -1751,7 +1869,6 @@ export function createView(
     if (state.phase === "idle") {
       if (root.firstChild !== null) root.replaceChildren();
       panel?.dropPreview();
-      panel?.resetCloudPermissions();
       focused = false;
       return;
     }
@@ -1765,7 +1882,6 @@ export function createView(
       put(pill.node);
       pill.update(state, keys());
       panel?.dropPreview();
-      if (state.sharing.kind !== "all") panel?.resetCloudPermissions();
     }
     focused = state.focused;
     finishStop(aim, state, emit);

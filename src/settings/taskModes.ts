@@ -3,12 +3,12 @@ import { isDemoModel, type ModelRef } from "../core/modelRef";
 import { PROVIDER_LIST, type ProviderInfo } from "../core/providers";
 import type { Platform } from "../core/shortcuts";
 import { el, setShown, setText } from "../ui/dom";
-import { CLOUD_SOURCES } from "../ui/voiceChecklist";
+import { CLOUD_SOURCES, QWEN_KEY, reasonOf, workspaceFields, type QwenWorkspace } from "../ui/voiceChecklist";
 import type { BrainId, BrainStatus, Settings, SettingsApi, TaskModel } from "./api";
 import { inUseNote, taskModelInUse, type ReadVoice } from "./inUse";
 
 export interface TaskModesDeps {
-  api: Pick<SettingsApi, "brainStatus" | "storeKey" | "platform" | "voiceInUse">;
+  api: Pick<SettingsApi, "brainStatus" | "storeKey" | "platform" | "voiceInUse" | "voiceSetup">;
   /** Whether speech can be typed for the person without cloud voice. */
   dictates: boolean;
   settings: () => Settings;
@@ -22,6 +22,7 @@ export interface TaskModes {
   node: HTMLElement;
   /** Shows the settings as they are now. */
   sync(): void;
+  busy(on: boolean): void;
   /** Looks again which realtime models have their key, and shows it. */
   refresh(): Promise<void>;
 }
@@ -46,7 +47,7 @@ function brainHint(id: BrainId, status: BrainStatus, settings: Settings, platfor
     return `Off in Private mode: your model below runs every task.${back}`;
   }
   if (id === "qwen-omni") {
-    if (status.missing.length > 0) return `Needs ${status.missing.join(", ")} set in your shell.`;
+    if (status.missing.length > 0) return "Set up your Alibaba Cloud Model Studio workspace below.";
     return `Alibaba Cloud Model Studio gets your request, window text and screenshots of the apps it works in. Billed to your DashScope key. ${spend(status)}`;
   }
   const what = "One Gemini Live session hears you and acts. Faster, but it may get steps wrong.";
@@ -65,11 +66,11 @@ function noteFor(settings: Settings): string {
   switch (settings.voiceSource) {
     case null: // Streaming uses the Gemini key, so Gemini is the voice too.
     case "gemini":
-      return "Gemini listens when you open the bar, once it is set up under Voice there. Typed tasks work too.";
+      return "Gemini listens when you open the bar, once it is set up under Voice. Typed tasks work too.";
     case "dictation":
-      return "Typed tasks work now. To talk to it, open Voice in the panel and turn on Gemini.";
+      return "Typed tasks work now. To talk to it, pick Gemini under Voice.";
     default:
-      return `Your voice goes to ${CLOUD_SOURCES[settings.voiceSource].maker} and your tasks to Google. To use one session for both, pick Gemini under Voice in the panel.`;
+      return `Your voice goes to ${CLOUD_SOURCES[settings.voiceSource].maker} and your tasks to Google. To use one session for both, pick Gemini under Voice.`;
   }
 }
 
@@ -149,11 +150,63 @@ export async function createTaskModes({ api, dictates, keyStored, settings, pick
   const configured = modeRow("configured", "", []);
   const streaming = modeRow("gemini-live", "Streaming", [keyField]);
   streaming.name.after(el("span", { class: "mode-tag" }, ["Experimental"]));
-  const qwen = modeRow("qwen-omni", "Qwen Omni (realtime)", []);
+  const fields = el("fieldset", { "aria-label": "Qwen setup" });
+  const change = el("button", { type: "button", class: "btn link" }, ["Change Qwen setup"]);
+  const locked = el("span", { class: "hint", hidden: "" }, ["Stop the task or voice to change Qwen setup."]);
+  const missing = el("span");
+  const advanced = el("details", { class: "hint" }, [
+    el("summary", {}, ["Advanced · Environment variables"]),
+    "DASHSCOPE_API_KEY overrides a saved key. DASHSCOPE_REGION and DASHSCOPE_WORKSPACE_ID apply when no workspace is saved. ",
+    missing,
+  ]);
+  const setup = el("div", { class: "voice-page" }, [change, fields, locked, advanced]);
+  const qwen = modeRow("qwen-omni", "Qwen Omni (realtime)", [setup]);
   const other = el("details", { class: "mode-other" }, [el("summary", { class: "hint" }, ["Another realtime model"]), qwen.node]);
   const saved = el("p", { class: "ok", role: "status", "data-part": "task-model-saved" });
   const note = el("p", { class: "hint", "data-part": "task-model-note" });
   setText(configured.hint, "The model you set below decides each step. More reliable, slower.");
+
+  let busy = false;
+  let saving = false;
+  const lock = (): void => {
+    fields.disabled = busy || saving;
+    change.disabled = busy;
+    setShown(locked, busy);
+  };
+  const store = async (workspace: QwenWorkspace | null, pasted: string): Promise<string> => {
+    if (busy || saving || settings().privateMode) return "Qwen setup is unavailable right now.";
+    saving = true;
+    lock();
+    setText(saved, "");
+    let workspaceSaved = false;
+    try {
+      if (workspace) {
+        await api.voiceSetup.saveWorkspace(workspace);
+        workspaceSaved = true;
+      }
+      if (pasted) await api.storeKey(QWEN_KEY, pasted);
+      fields.replaceChildren();
+      await keyStored();
+      setText(saved, "Qwen setup saved. Your task model and voice selections are unchanged.");
+      return "";
+    } catch (error) {
+      if (workspace && !workspaceSaved) return reasonOf(error);
+      return (workspaceSaved ? "Workspace saved. " : "") + "Could not confirm the DashScope key was saved. Check your system keychain and try again.";
+    } finally {
+      saving = false;
+      lock();
+    }
+  };
+  const edit = (): void => {
+    const current = settings().qwenWorkspace;
+    const gaps = brains["qwen-omni"].missing;
+    const fromEnv = !current && gaps.every((name) => name === QWEN_KEY);
+    const boxes = workspaceFields(current, gaps.includes(QWEN_KEY), "Save Qwen setup", store,
+      fromEnv ? (key) => store(null, key) : undefined);
+    fields.replaceChildren(el("div", { class: "voice-item" }, boxes));
+    setShown(change, false);
+  };
+  change.addEventListener("click", edit);
 
   const syncBrain = (id: BrainId, { input, hint }: Row, now: Settings): void => {
     input.disabled = now.privateMode || !brains[id].available;
@@ -168,6 +221,13 @@ export async function createTaskModes({ api, dictates, keyStored, settings, pick
     setText(configured.name, configuredName(now.model));
     syncBrain("gemini-live", streaming, now);
     syncBrain("qwen-omni", qwen, now);
+    const status = brains["qwen-omni"];
+    const shown = !now.privateMode && (status.available || status.missing.length > 0);
+    setShown(setup, shown);
+    setText(missing, status.missing.length ? `Missing ${status.missing.join(", ")}.` : "");
+    if (!shown) fields.replaceChildren();
+    else if (!fields.childElementCount && status.missing.length) edit();
+    setShown(change, !fields.childElementCount);
     if (running === "qwen-omni") other.open = true;
     showKeyField(keyField, asksForKey(brains["gemini-live"], now, platform));
     setText(note, noteFor(now));
@@ -185,5 +245,6 @@ export async function createTaskModes({ api, dictates, keyStored, settings, pick
 
   await refresh();
   const group = el("div", { role: "radiogroup", "aria-label": "How tasks run" }, [configured.node, streaming.node, other]);
-  return { node: el("section", {}, [el("h3", {}, ["How tasks run"]), inUse.node, group, unchecked, saved, note]), sync, refresh };
+  const node = el("section", {}, [el("h3", {}, ["How tasks run"]), inUse.node, group, unchecked, saved, note]);
+  return { node, sync, refresh, busy(on) { busy = on; lock(); } };
 }

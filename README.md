@@ -138,9 +138,9 @@ Setup skips steps you've already completed. Reopen it from **Permissions and key
 <details>
 <summary><b>Talk to the agent while it works (macOS and Windows, preview)</b></summary>
 
-Open **Voice** in the bar, choose **Gemini** or **GPT Realtime** and select **Use this key** or
+Open **Settings → Voice**, choose **Gemini** or **GPT Realtime** and select **Use this key** or
 enter that provider's key and choose **Save key**. Click **Download** if prompted to install both local
-speech models. Allow microphone access and choose **Turn on cloud voice** if it is off.
+speech models. Then click the microphone in the bar and allow access to it.
 Gemini can start listening when the bar opens once configured. Cloud voice sends speech to its provider,
 even with a local desktop model. Choose **Dictation** to keep cloud voice off.
 
@@ -486,7 +486,7 @@ fully on the Mac.
 - **Dictation** turns your voice into text on your Mac on macOS. On Windows, the speech recognition may send your audio
   to Microsoft.
 - **Cloud voice** with Gemini starts when you open the bar, once you have given the app a Gemini key and downloaded the speech
-  models, unless **Dictation** is picked under **Voice** (settings saved by an earlier version may have it picked). Without them, and with the other providers, it is off until you turn it on. A voice you left on starts again with the bar. It sends your speech to the provider you choose: Google, OpenAI,
+  models, unless **Dictation** is picked in **Settings → Voice** (settings saved by an earlier version may have it picked). Without them, and with the other providers, it is off until you turn it on. A voice you left on starts again with the bar. It sends your speech to the provider you choose: Google, OpenAI,
   OpenRouter (which passes it on to OpenAI) or Alibaba Cloud. With **Local ASR + Chat**, which you set up yourself, your speech
   becomes text on your computer and the text goes to the chat server you chose, not the sound. Google also gets a task's result and its approval questions, to read them aloud, unless you mute it.
   Pictures of your screen go with it only if you turn that on. The GPT-Live preview, which you start from a

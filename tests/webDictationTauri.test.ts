@@ -19,7 +19,7 @@ it("on Windows, the bar says why dictation was refused and what to do", async ()
     stop(): void {}
   }
   const settings = { micOn: true, defaultView: "pill", privateMode: false, privateApp: null, appearance: "pill", language: "auto" };
-  const answers: Record<string, unknown> = { platform: "windows", get_bindings: {}, get_settings: settings };
+  const answers: Record<string, unknown> = { platform: "windows", get_bindings: {}, voice_in_use: "dictation", get_settings: settings };
   const callbacks: Handler[] = [];
   const listeners = new Map<string, Handler>();
   const invoke = async (command: string, args?: { event?: string; handler?: number }): Promise<unknown> => {

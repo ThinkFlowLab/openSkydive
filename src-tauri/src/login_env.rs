@@ -182,6 +182,7 @@ pub fn output_within(command: Command, timeout: Duration) -> Option<String> {
 
 /// As `output_within`. With `end`, a program that ended before it came is read on until it does, within the timeout.
 fn output_until(mut command: Command, timeout: Duration, end: Option<&str>) -> Option<String> {
+    crate::update::hide_console(&mut command);
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -301,6 +302,20 @@ mod tests {
         // Kept as "%SystemRoot%" in the registry.
         assert!(set_now("windir").is_some_and(|dir| !dir.contains('%')));
         assert_eq!(set_now("OPENSKYDIVE_NO_SUCH_VARIABLE"), None);
+    }
+
+    /// A console shared with this process, or one with a window, is one the person could see.
+    #[cfg(windows)]
+    #[test]
+    fn a_program_run_for_its_output_gets_a_console_of_its_own_without_a_window() {
+        let script = r#"
+            $k = Add-Type -PassThru -Name K -Namespace W -MemberDefinition '
+                [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();
+                [DllImport("kernel32.dll")] public static extern uint GetConsoleProcessList(uint[] ids, uint count);'
+            "window=$($k::GetConsoleWindow()) programs=$($k::GetConsoleProcessList((New-Object 'uint32[]' 8), 8))"
+        "#;
+        let printed = run_with_timeout("powershell", &["-NoProfile", "-Command", script], Duration::from_secs(60));
+        assert_eq!(printed.as_deref().map(str::trim), Some("window=0 programs=1"));
     }
 
     #[test]
