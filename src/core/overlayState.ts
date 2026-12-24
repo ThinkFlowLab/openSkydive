@@ -271,6 +271,7 @@ export interface OverlayState {
   micTaken: boolean;
   /** The person opened the bar, or clicked its mic, since it last began to take requests: dictation may listen. */
   invited: boolean;
+  /** Keep listening: dictation listens again when a task of the person's ends, until they turn it or the mic off. */
   continuous: boolean;
   /** Dictation got the microphone back when Cloud voice ended, maybe in mid-sentence: the first one it hears waits in the box. */
   midSentence: boolean;
@@ -370,6 +371,10 @@ type GuideAction =
 
 type MicAction =
   | { type: "ui/toggleMic" }
+  /** The microphone of a finished task's pill was pressed. */
+  | { type: "ui/listen" }
+  /** Dictation heard words that do not run by themselves. */
+  | { type: "ui/heldWords" }
   /** Cloud voice ended by itself: dictation may have the microphone, on the person's own opening or click. */
   | { type: "ui/micBack" }
   /** The person stopped cloud voice: dictation does not listen in its place. */
@@ -526,6 +531,7 @@ const toIdle = (state: OverlayState): OverlayState => ({
   liveVoice: { ...state.liveVoice, listening: false },
   voiceAlert: state.voiceAlert,
   voiceNext: state.voiceNext,
+  continuous: state.continuous,
   draft: state.typed ? state.draft : "",
   typed: state.typed,
   view: state.defaultView,
@@ -598,6 +604,20 @@ const mayDictate = (state: OverlayState): boolean => {
   return state.talkRead && (source === "dictation" || startsWithBar);
 };
 
+/** Whether Keep listening can be switched: on while dictation, picked in Settings, listens in the panel; off whenever it is on. */
+export function offersKeepListening(state: OverlayState): boolean {
+  if (state.continuous) return takesRequest(state.phase);
+  return state.micAtOpen && state.view === "panel" && talksThrough(state).source === "dictation" && takesDictation(state);
+}
+
+/** The microphone of a finished task's pill: dictation listens there, or stops, without the panel. */
+function listen(state: OverlayState): OverlayState {
+  if (!takesRequest(state.phase)) return state;
+  return takesDictation(state)
+    ? { ...state, invited: false, continuous: false }
+    : { ...state, invited: true, micOn: true, micTaken: false, midSentence: false };
+}
+
 /** A changed setting makes no quiet bar listen: the person opens it again or clicks. A bar that waits for the first answer goes on. */
 const staysQuiet = (before: OverlayState, after: OverlayState): OverlayState =>
   before.talkRead && mayDictate(after) && !mayDictate(before) ? { ...after, invited: false } : after;
@@ -640,7 +660,6 @@ function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submi
   }
   return {
     ...afterSending(state, text),
-    continuous: state.continuous && takesDictation(state) && !fromAgent,
     // The microphone session survives a typed task and follow-ups. Its first frame is reported only once.
     liveVoice: state.liveVoice,
     phase: "thinking",
@@ -753,7 +772,7 @@ function nextGuide(state: OverlayState): OverlayState {
 const GUIDE_FINISHED = "Guide finished";
 
 const endGuide = (state: OverlayState): OverlayState =>
-  ({ ...state, phase: "done", fresh: true, guide: null, guides: [], guideIndex: 0, message: state.message || GUIDE_FINISHED });
+  ended({ ...state, phase: "done", guides: [], guideIndex: 0, message: state.message || GUIDE_FINISHED });
 
 const reduceGuide = (state: OverlayState, action: GuideAction): OverlayState =>
   action.type === "ui/guideNext" ? nextGuide(state) : endGuide(state);
@@ -765,12 +784,12 @@ function addGuide(state: OverlayState, mark: GuideMark): OverlayState {
 
 function finish(state: OverlayState, summary: string): OverlayState {
   if (state.phase === "guiding") return { ...state, message: summary || GUIDE_FINISHED };
-  const done = unsent({ ...state, phase: "done", fresh: true, message: summary, detail: "", guide: null, confirm: null });
-  if (!done.continuous) return done;
-  const next = { ...done, view: "panel", invited: true, focused: false } as const;
-  return !done.draft && talksThrough(next).source === "dictation" && takesDictation(next)
-    ? next : { ...done, continuous: false };
+  return ended({ ...state, phase: "done", message: summary, detail: "" });
 }
+
+/** The end of a task that ran to it. Only Keep listening makes dictation listen by itself then, and never after another agent's task. */
+const ended = (state: OverlayState): OverlayState =>
+  unsent({ ...state, fresh: true, invited: state.invited || (state.continuous && !state.fromAgent), guide: null, confirm: null });
 
 function reuse(state: OverlayState, text: string): OverlayState {
   if (isRunning(state.phase)) return state;
@@ -815,7 +834,7 @@ function close(state: OverlayState): OverlayState {
   if (state.phase === "idle" || (state.view === "pill" && !state.focused)) return state;
   // Words heard so far go, as in a closed prompt.
   const draft = !state.typed && state.draft === state.heard ? "" : state.draft;
-  return { ...keepChosenView(state), view: "pill", focused: false, invited: false, draft };
+  return { ...keepChosenView(state), view: "pill", focused: false, invited: state.continuous && takesRequest(state.phase), draft };
 }
 
 function settled(state: OverlayState): OverlayState {
@@ -834,14 +853,14 @@ const openingVoice = (state: OverlayState, opening: VoiceProvider | null, note =
 
 /** The Settings switch for the microphone. Turned on, it never begins to listen by itself: the person opens or clicks. */
 const setMic = (state: OverlayState, micOn: boolean): OverlayState =>
-  ({ ...state, micOn, micAtOpen: micOn, micTaken: false, invited: state.invited && state.micOn });
+  ({ ...state, micOn, micAtOpen: micOn, micTaken: false, invited: state.invited && state.micOn, continuous: state.continuous && micOn });
 
 /** `micOn` counts only when it changed: any other saved setting leaves the mic as the person set it in the panel. */
 function setPreferences(state: OverlayState, { micOn = state.micAtOpen, ...chosen }: Chosen): OverlayState {
   // Cloud voice stays as the bridge says it is: the controller asks it off for Private mode, and the line and badge
   // go off when the bridge says it is off, never before.
   const liveVoice = chosen.sharing.kind === "all" ? state.liveVoice : { ...state.liveVoice, listening: false, note: "" };
-  return { ...(micOn === state.micAtOpen ? state : setMic(state, micOn)), ...chosen, liveVoice, continuous: false };
+  return { ...(micOn === state.micAtOpen ? state : setMic(state, micOn)), ...chosen, liveVoice };
 }
 
 function reduceKeptChoice(state: OverlayState, action: KeptChoice | AskAction): OverlayState {
@@ -849,7 +868,7 @@ function reduceKeptChoice(state: OverlayState, action: KeptChoice | AskAction): 
     case "ui/toggleVoiceSound":
       return { ...state, voiceSound: !state.voiceSound };
     case "ui/talk":
-      return staysQuiet(state, { ...state, continuous: false, talk: action.talk, talkRead: true });
+      return staysQuiet(state, { ...state, continuous: state.continuous && action.talk.source === state.talk.source, talk: action.talk, talkRead: true });
     case "ui/askGptLive":
       return { ...state, asksGptLive: action.asking };
     case "ui/unsaved":
@@ -892,11 +911,14 @@ function tooEarlyYes(state: OverlayState): OverlayState {
   return { ...state, view: "panel", voiceAlert: unseenYes(confirm), confirm: { ...confirm, returnTo, unseenYes: confirm.unseenYes + 1 } };
 }
 
-const MIC_ACTIONS: readonly string[] = ["ui/toggleMic", "ui/micBack", "ui/micStopped", "ui/micWanted"] satisfies MicAction["type"][];
+const MIC_ACTIONS: readonly string[] = ["ui/listen", "ui/heldWords", "ui/toggleMic", "ui/micBack", "ui/micStopped", "ui/micWanted"] satisfies MicAction["type"][];
 const isMicAction = (action: UiAction): action is MicAction => MIC_ACTIONS.includes(action.type);
 
 function reduceMic(state: OverlayState, action: MicAction): OverlayState {
   if (action.type === "ui/micBack") return { ...state, micOn: true, micTaken: false, midSentence: true };
+  if (action.type === "ui/listen") return listen(state);
+  // Only the panel's box shows words that wait for Run, and why.
+  if (action.type === "ui/heldWords") return takesRequest(state.phase) ? { ...state, view: "panel" } : state;
   if (action.type === "ui/micStopped") return { ...state, continuous: false, micOn: false, micTaken: false };
   if (action.type === "ui/micWanted") return { ...state, micTaken: state.micAtOpen && !state.micOn };
   // Turned on where a request is taken, the click is also the wish to talk.
@@ -911,10 +933,9 @@ function reduceUi(state: OverlayState, action: Exclude<UiAction, MicAction | Gui
     case "ui/open":
       return open(state, action.followUp === true);
     case "ui/toggleContinuous":
-      return state.micAtOpen && takesDictation(state) && talksThrough(state).source === "dictation" && state.view === "panel"
-        ? { ...state, continuous: !state.continuous } : state;
+      return offersKeepListening(state) ? { ...state, continuous: !state.continuous } : state;
     case "ui/close":
-      return close(state.continuous ? { ...state, continuous: false } : state);
+      return close(state);
     case "ui/setPreferences":
       return staysQuiet(state, setPreferences(state, action.chosen));
     case "ui/setupGaps":
@@ -1093,7 +1114,7 @@ function reduceTaskEvent(
     case "done":
       return finish(state, event.summary);
     case "failed":
-      return unsent({ ...state, continuous: false, phase: "failed", fresh: true, message: event.reason, detail: event.detail, guide: null, confirm: null });
+      return ended({ ...state, phase: "failed", message: event.reason, detail: event.detail });
     case "stopped":
       return stopped(state);
   }

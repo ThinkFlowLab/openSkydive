@@ -2301,6 +2301,77 @@ describe("how a task ended", () => {
     expect(placeholder()).toMatch(/what to do/i);
   });
 
+  describe("the microphone on a finished task's pill", () => {
+    const over = [...started, done] as OverlayInput[];
+    const heard = (words: string): OverlayInput[] => [...over, { type: "ui/listen" }, { type: "heard", task: "", text: words, final: false }];
+
+    it("starts and stops listening there", () => {
+      show(state(over));
+      expect(button("Say what’s next").getAttribute("aria-pressed")).toBe("false");
+      button("Say what’s next").click();
+      expect(intents).toEqual([{ type: "listen" }]);
+      show(state([...over, { type: "ui/listen" }]));
+      expect(button("Stop listening").getAttribute("aria-pressed")).toBe("true");
+    });
+
+    it("shows the words as they are heard", () => {
+      show(state(heard("now email it")));
+      expect(text("[data-part=title]")).toBe("“now email it”");
+    });
+
+    it("opens the panel instead where there is more to say there", () => {
+      show(state([...over, { type: "ui/typed", text: "half" }]));
+      button("Say what’s next").click();
+      expect(intents.at(-1)).toEqual({ type: "open" });
+      show = createView(root, (intent) => intents.push(intent), () => NO_KEY_LABELS, { available: true, stopped: "No microphone was found." }, noHistory);
+      show(state([...over, { type: "ui/listen" }]));
+      button("Say what’s next").click();
+      expect(intents.at(-1)).toEqual({ type: "open" });
+    });
+
+    it("offers Keep listening under the box in both languages, and only where it can be switched", () => {
+      const row = (): HTMLElement => root.querySelector<HTMLElement>("[data-part=continuous]")!;
+      const open = state([...over, { type: "ui/open" }]);
+      show(open);
+      expect([row().hidden, row().textContent]).toEqual([false, "Keep listening after each task, and run what you say"]);
+      show({ ...open, uiLocale: "zh-CN" });
+      expect(row().textContent).toBe("每个任务结束后继续听写并自动执行");
+      show({ ...open, micOn: false });
+      expect(row().hidden).toBe(true);
+      show = createView(root, () => {}, () => NO_KEY_LABELS, false, noHistory);
+      show(open);
+      expect(row().hidden).toBe(true);
+    });
+
+    it("asks in the panel before GPT-Live hears anything, and stops it at once", () => {
+      const talk = { source: "gpt-live", ready: true, startsWithBar: false } as const;
+      show({ ...state(over), talk });
+      button("Say what’s next").click();
+      expect(intents.at(-1)).toEqual({ type: "open" });
+      const live = { type: "live_voice", on: true, connected: true, spent_usd: 0, reason: "", voice_provider: "gpt-live" } as const;
+      show({ ...state([...over, live]), talk, uiLocale: "zh-CN" });
+      button("停止监听").click();
+      expect(intents.at(-1)).toEqual({ type: "toggleLiveVoice" });
+    });
+
+    it("is not there without speech recognition, or while a task runs", () => {
+      show(state(started));
+      expect(root.querySelector(".mic")).toBeNull();
+      show = createView(root, () => {}, () => NO_KEY_LABELS, false, noHistory);
+      show(state(over));
+      expect(root.querySelector(".mic")).toBeNull();
+    });
+
+    it("starts and stops the cloud voice picked in Settings", () => {
+      const cloud = { source: "qwen", ready: true, startsWithBar: false } as const;
+      show({ ...state(over), talk: cloud });
+      button("Say what’s next").click();
+      expect(intents.at(-1)).toMatchObject({ type: "toggleLiveVoice", provider: "qwen" });
+      show({ ...state(over), talk: { ...cloud, ready: false } });
+      expect(root.querySelector(".mic")).toBeNull();
+    });
+  });
+
   it("says which task the box goes on from, and offers a new one", () => {
     const following = (): HTMLElement => root.querySelector("[data-part=following]")!.parentElement as HTMLElement;
     const over = [...started, done, { type: "ui/open" }] as OverlayInput[];

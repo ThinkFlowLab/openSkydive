@@ -21,6 +21,7 @@ import {
   hasSetupGaps,
   isDemoActive,
   isRunning,
+  offersKeepListening,
   PICK_APP,
   PICTURE_MAX_SIDE,
   takesDictation,
@@ -142,6 +143,8 @@ interface ButtonSpec {
   answers?: string;
   /** Greyed out: it keeps its place and does nothing. */
   off?: boolean;
+  /** A microphone, and whether it is on. */
+  listens?: boolean;
   /** It takes a pointer's click however short it has been there (`Aim`). */
   atOnce?: true;
 }
@@ -269,6 +272,11 @@ function buttonFor(spec: ButtonSpec, emit: Emit, hint: string): HTMLButtonElemen
   if (spec.icon !== undefined) button.classList.add("icon");
   setHint(button, hint);
   button.disabled = spec.off === true;
+  if (spec.listens !== undefined) {
+    button.classList.add("mic");
+    button.title = spec.label;
+    setAttr(button, "aria-pressed", String(spec.listens));
+  }
   setAttr(button, "data-at-once", spec.atOnce === true ? "true" : null);
   setAttr(button, "data-pauses", spec === PAUSE ? "true" : null);
   button.addEventListener("click", () => emit(spec.intent));
@@ -961,6 +969,38 @@ function resultButtons(state: OverlayState): ButtonSpec[] {
   return ENDED.includes(state.phase) ? [DISMISS] : [];
 }
 
+/** Whether dictation listens now: it is wanted, and has not stopped on its own. */
+const dictates = (state: OverlayState, voice: VoiceInfo): boolean => voice.available && !voice.stopped && takesDictation(state);
+
+/** What the microphone of a finished task's pill does with dictation: listen there, or open the panel, which alone says what is wrong. */
+function dictationIntent(state: OverlayState, voice: VoiceInfo): Intent | null {
+  if (!voice.available) return null;
+  const stopped = takesDictation(state) && !dictates(state, voice);
+  return state.typed || stopped ? { type: "open" } : { type: "listen" };
+}
+
+/** GPT-Live asks for consent first, in the panel. */
+const cloudIntent = (state: OverlayState): Intent | null =>
+  talksThrough(state).source === "gpt-live" && !voiceActive(state) ? { type: "open" } : micIntent(state);
+
+const MIC_LABELS: Record<UiLocale, Record<"on" | "off", string>> = {
+  en: { on: "Stop listening", off: "Say what’s next" },
+  "zh-CN": { on: "停止监听", off: "说出后续要求" },
+};
+
+/** The microphone of a finished task's pill; none where no voice can follow up. */
+function pillMic(state: OverlayState, voice: VoiceInfo): ButtonSpec[] {
+  if (followedUp(state) === "") return [];
+  const cloud = picksCloud(state) || voiceActive(state);
+  const intent = cloud ? cloudIntent(state) : dictationIntent(state, voice);
+  if (intent === null) return [];
+  const on = voiceActive(state) || dictates(state, voice);
+  return [{ label: MIC_LABELS[state.uiLocale][on ? "on" : "off"], intent, icon: on ? "wave" : "mic", listens: on }];
+}
+
+/** The words dictation hears for the next request, while the pill is all there is to show them. */
+const dictated = (state: OverlayState): string => (takesDictation(state) ? state.draft : "");
+
 /** One steady line at a fixed width, more for a question or a failure: it is built once and only its words change. */
 class Pill {
   readonly node: HTMLElement;
@@ -974,6 +1014,7 @@ class Pill {
 
   constructor(
     private readonly emit: Emit,
+    private readonly voice: VoiceInfo,
     aim: Aim,
   ) {
     this.cloud = cloudBadge();
@@ -991,9 +1032,11 @@ class Pill {
   /** The pill never has the keyboard, so it shows only the keys that work from any app. */
   update(state: OverlayState, labels: KeyLabels): void {
     const line = withSharing(pillLine(state), state);
+    const saying = wordsSaid(state) || dictated(state);
+    if (dictated(state) !== "") line.title = quoted(dictated(state));
     updatePillBadge(this.cloud, state);
     // Words change several times a second: a screen reader hears the badge, not every word back.
-    setAttr(this.node, "aria-live", wordsSaid(state) === "" ? null : "off");
+    setAttr(this.node, "aria-live", saying === "" ? null : "off");
     setAttr(this.dot, "data-tone", TONES[state.phase]);
     markOutcome(this.node, state);
     setAttr(this.node, "data-full", showsInFull(state) ? "true" : null);
@@ -1001,9 +1044,9 @@ class Pill {
     setAttr(this.title, "title", line.title);
     this.tag.update(line.tag);
     this.meta.update(line.meta);
-    this.buttons.update(localizedButtons(line.buttons, state.uiLocale), { ...NO_KEY_LABELS, toggle: labels.toggle, stop: labels.stop });
+    this.buttons.update([...pillMic(state, this.voice), ...localizedButtons(line.buttons, state.uiLocale)], { ...NO_KEY_LABELS, toggle: labels.toggle, stop: labels.stop });
     this.buttons.look();
-    this.showNewest(line.title === quoted(wordsSaid(state)));
+    this.showNewest(line.title === quoted(saying));
     this.reportTall(state);
   }
 
@@ -1687,13 +1730,17 @@ class Panel {
       state.drawer === null &&
       !state.asksGptLive;
     setShown(this.starters, freshPrompt);
-    this.continuous.checked = state.continuous;
-    setText(this.continuousText, state.uiLocale === "zh-CN" ? "任务完成后继续听写并自动执行（关闭面板即停）" : "Listen and run after success until panel closes");
-    setShown(this.continuousLabel, this.dictates(state) && state.micAtOpen && !picksCloud(state) && state.view === "panel");
+    this.updateKeep(state);
     const note = voiceLine(state, this.voice, labels);
     setText(this.voiceNote, note);
     setShown(this.voiceNote, note !== "");
     if (this.input.value !== state.draft) this.setInput(state.draft);
+  }
+
+  private updateKeep(state: OverlayState): void {
+    this.continuous.checked = state.continuous;
+    setText(this.continuousText, state.uiLocale === "zh-CN" ? "每个任务结束后继续听写并自动执行" : "Keep listening after each task, and run what you say");
+    setShown(this.continuousLabel, this.voice.available && offersKeepListening(state));
   }
 
   private pressMic(emit: Emit): void {
@@ -1702,7 +1749,7 @@ class Panel {
   }
 
   private dictates(state: OverlayState): boolean {
-    return this.voice.available && !this.voice.stopped && takesDictation(state);
+    return dictates(state, this.voice);
   }
 
   /** The one button that starts and stops listening, with the voice picked in Settings. */
@@ -2051,7 +2098,7 @@ export function createView(
       panel.update(state, keys());
       if (state.focused && !focused) panel.focus();
     } else {
-      pill ??= new Pill(emit, aim);
+      pill ??= new Pill(emit, info, aim);
       put(pill.node);
       pill.update(state, keys());
       panel?.dropPreview();
