@@ -115,7 +115,7 @@ BRAIN_TOOLS: tuple[dict, ...] = (
            "part": {"type": "integer", "description": "Only when a result says it is part of a window's elements: the "
                                                       "part to read."}}, ["app"]),
     _tool("open", "Start an app that apps does not list because it is not running, by the name the system knows it "
-          "by (Notepad, Calculator, File Explorer). Then call apps: the started app gets its number there.",
+          "by (Notepad, Calculator, File Explorer). You are then told the number that the app got; if not, call apps.",
           {"app_name": {"type": "string", "description": "The app's name, such as Notepad."}, "title": _TITLE},
           ["app_name", "title"]),
     _tool("click", "Click a numbered element, or a spot of the latest picture. Then the window is read again."
@@ -173,7 +173,7 @@ BRAIN_PROMPT = (
     "How to work:\n"
     "1. You are given the running apps and, when one app has a window, a look at it. Use the app that is already "
     "open; call look to read another app, apps to list them again. When the task needs an app that apps does not "
-    "list, start it with open, then call apps for its number.\n"
+    "list, start it with open; you are told its number then, and if not, call apps.\n"
     "2. Plan from the picture. When it already shows the targets of the next several steps and none of them opens, "
     "moves or reloads anything, do them all in one steps call, in order: every key of a number or a sum on a "
     "keypad, every field of a form, every matching checkbox in view, a tool and then a colour. You get one picture "
@@ -332,6 +332,10 @@ GIVEN = {"click": "That control's number was gone, so nothing was clicked. It wa
                   "(done for you):",
          "apps": "The running apps (listed for you):",
          "look": "A look at app {app} (read for you), its picture below:"}
+OPENED_AS = "The app you opened is app {app} ({name}). Use this number for it."
+OPENED_UNSURE = ("It is not certain which of these is the app you opened, or its window is not there yet. Read the list, "
+                 "call apps again if it is not in it, and call look before you act in it.")
+_OPENED_APP = re.compile(r'^(?:App: |Window \d+[^\n]*?, App: )"((?:[^"\\]|\\.)*)"', re.M)
 # A run that ended before the model was told of the look at its start: what that look showed stays here (``run_over``).
 KEPT_BACK = ("App {app}, the one in front, was read. What it shows stays on this computer while the person is still speaking. "
              "If their words so far ask for something in this app, call look. Otherwise call listen.")
@@ -398,6 +402,7 @@ def _names_app(wanted: str, name: str, titles: list[str]) -> bool:
     return any(t.strip().lower() == w or t.strip().lower().endswith((" - " + w, " \u2014 " + w)) for t in titles)
 
 
+_RUNNING_NAME = re.compile(r"app=(\d+) '([^'\n]*)' \(running\)")
 _RUNNING_LINE = re.compile(r"app=(\d+) '([^'\n]*)' \(running\)[^\n]*?· [1-9]\d* windows?([^\n]*)")
 _DATA_URL = re.compile(r"^data:(image/[a-z0-9.+-]+);base64,(.*)$", re.S | re.I)
 _BOILER = re.compile(r",? ?Secondary Actions: (?:doDefault, )?showContextMenu|Value: ￼+,? ?|￼")
@@ -1390,6 +1395,7 @@ class LiveBrain:
         self._scrolled: set[int] = set()  # apps whose latest action was a scroll, not answered with a picture yet
         self._windowed: set[int] | None = None  # apps the last apps list showed running with a window
         self._running: dict[int, tuple[str, list[str]]] = {}  # running apps with a window: name, window titles
+        self._opened: dict[str, tuple[str, str, list[str]]] = {}
         self._warned: set[int] = set()  # apps without a window the model was told about once
         self._reread: str | None = None
         self._checking: str | None = None
@@ -1582,10 +1588,10 @@ class LiveBrain:
             self._chinese = "Chinese" in named if named is not None else bool(_CJK.search(asked))
         prints = [fingerprint(m) for m in rest]
         signature = tool_names(tools)
-        renewed = self._reset_seen(rest)
+        renewed = self._reset_seen(rest) or self._list_after_open(rest)
         if renewed is not None:
             self.handed += 1
-            self._note({"new_session": True, "handed": self.handed})
+            self._note({"new_session": renewed["id"] not in self._opened, "handed": self.handed})
             return Reply(calls=[renewed])
         handed = self._hand_out(rest, prints, signature)
         if handed is not None:
@@ -1718,6 +1724,51 @@ class LiveBrain:
         if not redrawn and RENUMBERED_SAID not in said and not said.lstrip().startswith(STALE_IDS):
             return None
         return self._look_after(last, said, redrawn) if self._reacted < REACT_MOST else None  # else the model decides
+
+    def _list_after_open(self, rest: list[dict]) -> dict | None:
+        results = [m for m in rest[len(self._sent):] if m.get("role") == "tool"]
+        last = str(results[-1].get("tool_call_id")) if results else None
+        if last is None or self._names.get(last) != "open" or self._unlisted:
+            return None
+        said = text_of(parts_of(results[-1].get("content")))
+        opened = _OPENED_APP.search(said)
+        if opened is None or "ComputerUseError" in said or said.lstrip().startswith(("Not run", "Stopped", "Error")):
+            return None
+        listed = self._own_call("apps", {})
+        shown = [m for m in rest[rest.index(results[-1]):]
+                 if m is results[-1] or _picture_message(m) and not _CROP.search(text_of(parts_of(m.get("content"))))]
+        self._opened[listed["id"]] = opened[1], said, [b64 for m in shown for b64 in pictures_of(parts_of(m.get("content")))]
+        self._handed = listed["id"]
+        return listed
+
+    def _names_opened(self, call_id: str, text: str) -> bool:
+        return (call_id in self._opened and call_id not in self._untitled and _RUNNING_NAME.search(text) is not None
+                and "ComputerUseError" not in text and not text.lstrip().startswith(("Not run", "Stopped", "Error")))
+
+    def _opened_now(self, call_id: str, text: str) -> str:
+        name, said, pictures = self._opened[call_id]
+        same = [int(app) for app, known in _RUNNING_NAME.findall(text) if known == name]
+        sure = len(same) == 1 and same[0] in self._running
+        if sure and RENUMBERED_SAID in text:
+            self._sizes.pop(same[0], None)
+            self._looks.pop(same[0], None)
+        elif sure and said:
+            self._opened[call_id] = name, "", []
+            whole = _TREE_WHOLE.search(said) is not None
+            window = _shown_window(said)
+            known = whole or window is not None and self._windows.get(same[0]) == window
+            lists = self._trees, self._newest, self._trees_given, self._newest_given
+            for kept in (self._sizes, self._looks, self._chosen, *(() if known else lists)):
+                kept.pop(same[0], None)
+            self._note_window("open", same[0], said)
+            self._keep_tree(same[0], said)
+            self._labels.saw(said)
+            size = picture_size(pictures[-1]) if pictures and known else None
+            if size is not None:
+                self._sizes[same[0]] = size
+                self._looks[same[0]] = hashlib.sha256(pictures[-1].encode()).hexdigest()
+        return "\n".join([*[RENUMBERED_SAID][:RENUMBERED_SAID in text], OPENED_AS.format(app=same[0], name=name) if sure else OPENED_UNSURE,
+                          *(line[0] for line in _RUNNING_LINE.finditer(text))])
 
     def _look_after(self, last: str, said: str, redrawn: bool) -> dict | None:
         self._reacted += 1
@@ -2407,7 +2458,9 @@ class LiveBrain:
             i = len(new)
             while i > 0 and new[i - 1].get("role") == "user" and not _picture_message(new[i - 1]):
                 i -= 1
-            history, users = self._with_the_look(self._as_given(new[:i])), new[i:]
+            history, users = self._as_given(new[:i]), new[i:]
+            history, opened = self._without_opened_list(history)
+            history = self._with_the_look(history)
             if history:
                 covered = len(self._noted) if [fingerprint(m) for m in new[:len(self._noted)]] == self._noted else 0
                 noted = len(self._as_given(new[:min(covered, i)]))
@@ -2423,6 +2476,8 @@ class LiveBrain:
                     await self._wire.text(stored)
                 for b64 in picture:
                     await self._picture(b64, last_app, whole=True)
+                if opened:
+                    await self._wire.text(opened)
             for m in users:
                 parts = parts_of(m.get("content"))
                 if text_of(parts):
@@ -2491,6 +2546,16 @@ class LiveBrain:
             else:
                 await self._picture(*value)
 
+    def _without_opened_list(self, history: list[dict]) -> tuple[list[dict], str]:
+        at = next((i for i in reversed(range(len(history))) if history[i].get("role") == "tool"), None)
+        call_id = None if at is None else history[at].get("tool_call_id")
+        text = "" if at is None else text_of(parts_of(history[at].get("content")))
+        if not self._names_opened(call_id, text):
+            return history, ""
+        self._list(text)
+        asked = next((i for i in range(at) if any(c.get("id") == call_id for c in history[i].get("tool_calls") or [])), at)
+        return [m for i, m in enumerate(history) if i not in (asked, at)], self._opened_now(call_id, text)
+
     async def _result(self, call_id: str, text: str, pictures: list[str], group: list[str] | None = None) -> int | None:
         """One action's result for the model: its call's output (or a line of its steps call's, or the start's words),
         then its pictures unless a later action of its group reads. Returns the app its pictures belong to."""
@@ -2501,7 +2566,7 @@ class LiveBrain:
             if text.lstrip().startswith("ComputerUseError"):
                 self._chosen.pop(app, None)
             return app
-        if not self._is_kept(call_id):  # an answer is held against what the app showed
+        if not self._is_kept(call_id) and call_id not in self._opened:  # an answer is held against what the app showed
             failed_open = self._names.get(call_id) == "open" and did_nothing(text)
             more = failed_open or call_id == self._checking and not _TREE_WHOLE.search(text)
             self._last_result = f"{self._last_result}\n{text}" if more else text
@@ -2590,6 +2655,9 @@ class LiveBrain:
         if call_id in self._kept_ids:
             await self._wire.text(KEPT_BACK.format(app=app))
             return []
+        if self._names_opened(call_id, text):
+            await self._wire.text(self._opened_now(call_id, text))
+            return pictures
         text = self._listed(call_id, text) if name == "apps" else text
         if call_id == self._checking and _TREE_WHOLE.search(text):
             self._same_part(call_id, app, text)

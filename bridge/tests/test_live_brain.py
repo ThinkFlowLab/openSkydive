@@ -1741,7 +1741,9 @@ def test_an_open_reads_the_app_it_starts_so_its_first_click_needs_no_other_look(
     history = [SYSTEM, {"role": "user", "content": "Open Notes"}]
     ask(b, history)
     history += result("c1", 'Window 0: "Notes", App: "Notes"\nTree: full\nWindow 0: 3 button New', pic)
-    assert ask(b, history).calls[0]["id"] == "c2"
+    listed = ask(b, history).calls[0]
+    history += result(listed["id"], "app=2 'Notes' (running) \u00b7 1 window 'Notes'")
+    assert listed["id"].startswith("osk_apps") and ask(b, history).calls[0]["id"] == "c2"
     assert not any(s[0] == "output" and s[2].startswith("Not run") for s in sent())
 
 
@@ -3190,3 +3192,303 @@ def test_a_risky_word_after_a_backslash_is_asked_about(code):
 def test_a_field_whose_window_closed_after_the_text_was_put_in_is_not_said_to_be_empty(on_linux, text, said, empty):
     _in_a_dialog(f"{DONE_IN_2}\n{said}", {**NAME, "text": text, "replace": True, "enter": True}, grouped=False)
     assert ("may be empty now" in str(sent())) is (empty and text != "Ann")
+
+
+TERMINAL = ('Window 4, App: "gnome-terminal-server"; computer.app(\'application:dd8a\').read(window=4).\nLaunch: The direct application process was launched.\n'
+            'Image: Window 4\nTree: full\n1327 window "user@machine: ~"\n\t1354 unknown (focusable, reports focus) Terminal')
+RUNNING = "app=0 'gnome-shell' (running) \u00b7 0 windows\napp=13 'gimp' (running) \u00b7 1 window 'GIMP'\napp=30 'Terminal'"
+ONE = RUNNING + "\napp=67 'gnome-terminal-server' (running) \u00b7 1 window 'user@machine: ~'"
+
+
+def _opens(said, listing=None, before=RUNNING):
+    b = brain([[act(1, "open", app_name="Terminal", title="Open Terminal")], [act(2, "type", app=67, title="Install it", text="ls")], [act(3, "apps")]])
+    if before is not None:
+        b._list(before)
+    history = [SYSTEM, {"role": "user", "content": "Install it"}]
+    assert ask(b, history).calls[0]["id"] == "c1"
+    history += result("c1", said, png(100, 100))
+    call = ask(b, history).calls[0]
+    asked = call["id"].startswith("osk_apps")
+    if asked and listing is not None:
+        history += result(call["id"], listing)
+        call = ask(b, history).calls[0]
+    return b, asked, call, [x[-1] for x in sent() if x[0] == "text"]
+
+
+def test_after_an_open_the_model_is_given_the_app_s_number_with_no_turn_of_its_own():
+    b, asked, call, texts = _opens(TERMINAL, ONE)
+    told = next(t for t in texts if live_brain.OPENED_AS.format(app=67, name="gnome-terminal-server") in t)
+    assert asked and call["id"] == "c2" and "app = computer.app(67)" in call["args"]["code"] and b.calls == 2
+    assert "app=13 'gimp'" in told and "app=30" not in told and "app=0 " not in told
+    assert next(x[-1] for x in sent() if x[0] == "output" and x[1] == "c1").startswith("Window 4") and live_brain.OPENED_UNSURE not in told
+
+
+@pytest.mark.parametrize("listing", [RUNNING, RUNNING + "\napp=67 'gnome-terminal-server' (running) \u00b7 0 windows",
+                                     ONE + "\napp=68 'gnome-terminal-server' (running) \u00b7 0 windows",
+                                     ONE + "\napp=68 'gnome-terminal-server' (running) \u00b7 1 window 'another'",
+                                         ONE.replace("gnome-terminal-server", "Terminal Server")])
+def test_when_the_list_does_not_show_for_certain_which_app_was_opened_no_number_is_named(listing):
+    _, asked, _, texts = _opens(TERMINAL, listing)
+    told = next(t for t in texts if live_brain.OPENED_UNSURE in t)
+    assert asked and "The app you opened is" not in "".join(texts) and "app=13 'gimp'" in told
+
+
+@pytest.mark.parametrize("said", ["Not run: the user said no.", "ComputerUseError: no unique match for 'Terminal'.\nEffect: none",
+    TERMINAL + "\nComputerUseError: read: failed.", "Stopped after 15 s.\n" + TERMINAL,
+                                  "This is a dry run: the action was recorded."])
+def test_an_open_that_did_not_go_through_is_followed_by_no_list(said):
+    assert not _opens(said)[1]
+
+
+@pytest.mark.parametrize("listing", ["ComputerUseError: the list could not be read.", "Nothing is running.", live_brain.INTERRUPTED + " paused."])
+def test_a_list_that_fails_after_an_open_is_given_as_it_is_and_no_older_list_is_read(listing):
+    _, asked, _, texts = _opens(TERMINAL, listing, before=ONE)
+    assert asked and listing in "".join(texts) and "The app you opened is" not in "".join(texts)
+    assert live_brain.OPENED_UNSURE not in "".join(texts)
+
+
+def _open_then(*replies, said=TERMINAL, listing=ONE, first=RUNNING, start=True):
+    b = brain([[act(1, "open", app_name="Terminal", title="Open Terminal")], *replies])
+    b._list(first)
+    history = [SYSTEM, {"role": "user", "content": "How much is left?"}]
+    ask(b, history)
+    history += result("c1", said, png(100, 100))
+    if start:
+        history += result(ask(b, history).calls[0]["id"], listing)
+    return b, history
+
+
+NAMED = live_brain.OPENED_AS.format(app=67, name="gnome-terminal-server")
+
+
+def test_an_answer_that_the_opened_window_shows_is_held_against_the_window_not_the_list():
+    b, history = _open_then([act(2, "finish", answer="The balance is 987654.")], said=TERMINAL + "\nBalance 987654")
+    assert ask(b, history).text == "The balance is 987654."
+
+
+@pytest.mark.parametrize("how", ["closed", "grown"])
+def test_a_new_connection_right_after_an_open_has_the_window_its_picture_and_the_number(how):
+    note = [live_brain.Reply(text="A note.")] if how == "grown" else []
+    b, history = _open_then(*note, [act(2, "wait", app=67, seconds=1)], said=TERMINAL + "\nx" * 400 + "\nThe end")
+    if how == "closed":
+        b._clean = False
+    else:
+        b._context = 10 ** 9
+    assert ask(b, history).calls[0]["id"] == "c2" and len(FakeWire.opened) == 2
+    words = "".join(s[1] for s in sent(1) if s[0] == "text")
+    assert NAMED in words and "The end" in words and ("picture", png(100,
+        100)) in sent(1) and "app=30 'Terminal'" not in words and "osk_apps" not in words and "[you: apps]" not in words
+
+
+@pytest.mark.parametrize("before", [RUNNING, ONE, None])
+@pytest.mark.parametrize("said", [TERMINAL, TERMINAL.replace("user@machine: ~", "A new window"),
+    'App: "gnome-terminal-server".\nWindow 4: "One"; window=4\nWindow 5: "Two"; window=5\nTree: full\n1 button A'])
+def test_the_only_running_app_of_that_name_is_the_one_whatever_ran_before_and_whichever_of_its_windows_is_listed(before, said):
+    assert NAMED in "".join(_opens(said, ONE, before)[3])
+
+
+def test_a_reset_that_the_list_tells_of_reaches_the_model_with_the_number():
+    texts = _opens(TERMINAL, RENUMBERED_SAID + "\n" + ONE)[3]
+    assert next(t for t in texts if NAMED in t).startswith(RENUMBERED_SAID)
+    assert not any(RENUMBERED_SAID in t for t in _opens(TERMINAL, ONE)[3])
+
+
+def test_a_reset_that_the_open_itself_tells_of_is_answered_with_a_look_as_before():
+    b = brain([[act(1, "look", app=13)], [act(2, "open", app_name="Terminal", title="Open Terminal")], [act(3, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Install it"}]
+    history += result(ask(b, history).calls[0]["id"], "Tree: full\n1 button A", png(100, 98))
+    history += result(ask(b, history).calls[0]["id"], TERMINAL + "\n" + RENUMBERED_SAID, png(100, 99))
+    history += result(ask(b, history).calls[0]["id"], ONE)
+    assert "full=True" in ask(b, history).calls[0]["args"]["code"] and not b._opened
+
+
+def test_the_log_does_not_call_a_list_after_an_open_a_new_session(tmp_path):
+    b = brain([[act(1, "open", app_name="Terminal", title="Open Terminal")], [act(2, "apps")]], OPENSKYDIVE_BRAIN_LOG=str(tmp_path / "log"))
+    b._log_path = str(tmp_path / "log")
+    history = [SYSTEM, {"role": "user", "content": "Install it"}]
+    ask(b, history + result(ask(b, history).calls[0]["id"], TERMINAL, png(100, 99)))
+    assert [json.loads(line)["new_session"] for line in open(b._log_path) if "new_session" in line] == [False]
+
+
+@pytest.mark.parametrize("listing", ["ComputerUseError: timed out\n" + ONE, "Stopped after 15 s.\n" + ONE])
+def test_a_list_that_was_cut_short_names_no_number(listing):
+    b, history = _open_then([act(2, "wait", app=67, seconds=1)], listing=listing)
+    ask(b, history)
+    words = "".join(s[1] for s in sent() if s[0] == "text")
+    assert NAMED not in words and live_brain.OPENED_UNSURE not in words and "app=67" in words
+
+
+def test_when_no_app_has_a_window_yet_the_model_is_told_to_read_the_list_and_given_no_app_that_is_not_running():
+    b, history = _open_then([act(2, "apps")], listing="app=0 'gnome-shell' (running) \u00b7 0 windows\napp=30 'Terminal'")
+    ask(b, history)
+    words = "".join(s[1] for s in sent() if s[0] == "text")
+    assert live_brain.OPENED_UNSURE in words and "app=30" not in words
+
+
+def test_in_a_scope_that_refuses_the_list_an_open_is_not_followed_by_one():
+    b = brain([[act(1, "open", app_name="Terminal", title="Open Terminal")], [act(2, "wait", app="Terminal", seconds=1)]])
+    b._list("Not run: this task may only use the app it was given.")
+    history = [SYSTEM, {"role": "user", "content": "Install it"}]
+    ask(b, history)
+    assert b._unlisted and ask(b, history + result("c1", TERMINAL, png(100, 100))).calls[0]["id"] == "c2"
+
+
+def test_a_list_after_an_open_that_an_earlier_run_left_is_given_without_window_titles():
+    b = brain([[act(1, "open", app_name="Terminal", title="Open Terminal")], [act(2, "apps")]])
+    b._list(RUNNING)
+    history = [SYSTEM, {"role": "user", "content": "Install it"}]
+    ask(b, history)
+    history += result("c1", TERMINAL, png(100, 100))
+    listed = ask(b, history).calls[0]
+    assert not b.hands_over()
+    b.run_over()
+    ask(b, history + result(listed["id"], ONE.replace("'user@machine: ~'", "'A private title'")) + [{"role": "user", "content": "Something else"}])
+    assert "A private title" not in "".join(str(x) for x in sent())
+
+
+def test_a_change_of_the_task_during_an_open_reaches_the_model_with_the_number():
+    b = brain([[act(1, "open", app_name="Terminal", title="Open Terminal")], [act(2, "apps")]])
+    b._list(RUNNING)
+    history = [SYSTEM, {"role": "user", "content": "Install it"}]
+    ask(b, history)
+    history += [*result("c1", TERMINAL, png(100, 100)), {"role": "user", "content": "[STEERING] Close it again"}]
+    listed = ask(b, history).calls[0]
+    ask(b, history + result(listed["id"], ONE))
+    texts = "".join(x[-1] for x in sent() if x[0] == "text")
+    assert "Close it again" in texts and live_brain.OPENED_AS.format(app=67, name="gnome-terminal-server") in texts
+
+
+FOUND = "app=67 'gnome-terminal-server' (running) \u00b7 1 window 'user@machine: ~'"
+KNOWN = TERMINAL.replace('1354 unknown (focusable, reports focus) Terminal', '1354 button Menu')
+
+
+@pytest.mark.parametrize("call, code", [
+    (act(2, "type", app=67, title="Install it", text="ls"), 'app.read(view="both", window=4)'),
+    (act(2, "click", app=67, title="Click there", at=[500, 500]), "app.click(at=app.point((50, 50), window=4))"),
+    (act(2, "click", app=67, title="Click Menu"), "app.element(1354).click()")])
+@pytest.mark.parametrize("reopened", [False, True])
+def test_the_first_action_after_an_open_is_made_in_the_window_that_the_open_showed(call, code, reopened):
+    b, history = _open_then([call], said=KNOWN, listing=FOUND)
+    b._clean = not reopened
+    assert code in ask(b, history).calls[0]["args"]["code"]
+
+
+def test_after_a_reset_the_opened_window_s_old_numbers_are_not_used():
+    b, history = _open_then([act(2, "click", app=67, title="Click Menu", at=[500, 500])], [act(3, "apps")], said=KNOWN, listing=RENUMBERED_SAID + "\n" + FOUND)
+    ask(b, history)
+    assert 67 not in b._trees and "element(1354)" not in str(sent())
+
+
+def test_a_click_after_an_open_that_leaves_its_picture_as_it_was_is_said_to_have_changed_nothing():
+    b, history = _open_then([act(2, "click", app=67, title="Click there", at=[500, 500])], [act(3, "apps")], said=KNOWN, listing=FOUND)
+    ask(b, history + result(ask(b, history).calls[0]["id"], DONE, png(100, 100)))
+    assert any(s[0] == "text" and s[1].startswith(live_brain.NO_EFFECT) for s in sent())
+
+
+def test_a_picture_from_before_the_open_is_not_taken_for_the_opened_window_s():
+    b = brain([[act(9, "look", app=13), act(1, "open", app_name="Terminal", title="Open Terminal")], [act(1, "open",
+        app_name="Terminal", title="Open Terminal")],
+               [act(2, "type", app=67, title="Write", text="ls")]])
+    b._list(RUNNING)
+    history = [SYSTEM, {"role": "user", "content": "Go"}]
+    history += result(ask(b, history).calls[0]["id"], "Tree: full\n1 button A", png(300, 300))
+    history += result(ask(b, history).calls[0]["id"], KNOWN)
+    ask(b, history + result(ask(b, history).calls[0]["id"], FOUND))
+    assert 67 not in b._sizes and 67 in b._trees
+
+
+CHANGED = KNOWN.replace("Tree: full", "Tree: diff").replace("1354 button Menu", "1355 button Later")
+
+
+@pytest.mark.parametrize("said, picture, window, size, listed", [
+    (KNOWN, png(200, 100), 3, (200, 100), "1354 button Menu"), (KNOWN, None, 4, None, "1354 button Menu"),
+    (CHANGED, png(200, 100), 4, (200, 100), "7 button Confirm"), (CHANGED, None, 4, None, "7 button Confirm"),
+    (CHANGED, png(200, 100), 3, None, ""), (CHANGED, png(200, 100), None, None, "")])
+def test_what_was_known_of_the_app_is_kept_only_when_the_open_shows_the_same_window_in_part(said, picture, window, size, listed):
+    b = brain([[act(1, "open", app_name="Terminal", title="Open Terminal")], [act(2, "click", app=67, title="Click Confirm", at=[500, 500])], [act(3, "apps")]])
+    b._list(RUNNING)
+    b._sizes[67], b._looks[67], b._chosen[67] = (300, 300), "old", 3
+    b._windows.update({67: window} if window is not None else {})
+    b._keep_tree(67, "Tree: full\n7 button Confirm")
+    b._labels.saw("Tree: full\n7 button Confirm")
+    history = [SYSTEM, {"role": "user", "content": "Go"}]
+    history += result(ask(b, history).calls[0]["id"], said, picture)
+    click = ask(b, history + result(ask(b, history).calls[0]["id"], FOUND)).calls[0]
+    assert b._sizes.get(67) == size and b._looks.get(67) != "old" and 67 not in b._chosen and b._windows[67] == 4
+    whole = b._trees.get(67, "")
+    assert listed in whole and ("7 button Confirm" in whole) is (listed == "7 button Confirm")
+    if listed == "7 button Confirm":
+        assert "app.element(7).click()" in click["args"]["code"] and gate.needs_confirmation("Go on", click["args"]["code"],
+            label=b._labels.of(click["args"]["code"]))
+    elif size is None:
+        assert click["id"] == "c3"
+
+
+@pytest.mark.parametrize("words", ["Look at this", "Image loaded from mcp: Point preview (magnified crop)"])
+def test_another_picture_after_the_open_is_not_taken_for_the_window_s(words):
+    b, history = _open_then([act(2, "apps")], said=KNOWN, listing=FOUND, start=False)
+    history.append({"role": "user", "content": [{"type": "text", "text": words}, {"type": "image_url",
+        "image_url": {"url": "data:image/png;base64," + png(50, 50)}}]})
+    ask(b, history + result(ask(b, history).calls[0]["id"], FOUND))
+    assert b._sizes[67] == (100, 100)
+
+
+def test_a_risky_button_of_the_opened_window_is_known_on_a_new_connection_too():
+    b, history = _open_then([act(2, "apps")], said=KNOWN.replace("Menu", "Send"), listing=FOUND)
+    b._clean = False
+    b._labels = type(b._labels)()
+    ask(b, history)
+    assert b._asks({"name": "click", "args": {"app": 67, "title": "Go on", "element": 1354}})
+
+
+def test_another_window_shown_only_in_part_is_not_clicked_at_a_point_on_a_new_connection_either():
+    b = brain([live_brain.Reply(calls=[act(1, "open", app_name="Terminal", title="Open Terminal")]),
+        live_brain.Reply(calls=[act(2, "wait", app=67, seconds=1)]),
+               [act(3, "click", app=67, title="Click Confirm", at=[500, 500])], [act(4, "apps")]])
+    b._list(RUNNING)
+    b._windows[67] = 3
+    history = [SYSTEM, {"role": "user", "content": "Go"}]
+    history += result(ask(b, history).calls[0]["id"], CHANGED, png(200, 100))
+    history += result(ask(b, history).calls[0]["id"], FOUND)
+    ask(b, history)
+    b._clean = False
+    assert ask(b, history).calls[0]["id"] == "c4" and 67 not in b._sizes
+
+
+def test_an_open_that_names_no_window_and_gives_no_whole_list_gives_no_picture_to_point_in():
+    said = CHANGED.replace("Window 4, App: ", "App: ").replace(".read(window=4)", "").replace("Image: Window 4\n", "")
+    b, history = _open_then([act(2, "click", app=67, title="Click Confirm", at=[500, 500])], [act(3, "apps")], said=said, listing=FOUND)
+    assert ask(b, history).calls[0]["id"] == "c3" and 67 not in b._sizes
+
+
+def test_after_a_reset_told_with_the_list_an_older_picture_under_that_number_is_not_pointed_in():
+    b, history = _open_then([act(2, "click", app=67, title="Click there", at=[500, 500])], [act(3, "apps")], said=KNOWN, listing=RENUMBERED_SAID + "\n" + FOUND)
+    b._sizes[67], b._looks[67] = (300, 300), "of another app"
+    assert ask(b, history).calls[0]["id"] == "c3" and 67 not in b._sizes and 67 not in b._looks
+
+
+def test_what_another_window_listed_is_not_used_when_the_open_gives_no_list_at_all():
+    b, history = _open_then([act(2, "click", app=67, title="Click Confirm", at=[500, 500])], [act(3, "apps")],
+        said='Window 4, App: "gnome-terminal-server"\nImage: Window 4', listing=FOUND)
+    b._windows[67] = 3
+    b._keep_tree(67, "Tree: full\n7 button Confirm")
+    assert ask(b, history).calls[0]["id"] == "c3" and "7 button" not in str([b._newest.get(67), b._newest_given.get(67), b._trees.get(67)])
+
+
+def test_the_last_picture_of_the_open_is_the_window_s():
+    b, history = _open_then([act(2, "apps")], said=KNOWN, listing=FOUND, start=False)
+    history.append(result("x", "", png(200, 50))[-1])
+    ask(b, history + result(ask(b, history).calls[0]["id"], FOUND))
+    assert b._sizes[67] == (200, 50)
+
+
+def test_a_new_connection_after_the_number_was_told_keeps_what_the_open_showed():
+    b, history = _open_then([act(2, "wait", app=67, seconds=1)], [act(3, "click", app=67, title="Click there", at=[500, 500])], said=KNOWN, listing=FOUND)
+    ask(b, history)
+    b._clean = False
+    assert "app.point((50, 50), window=4)" in ask(b, history).calls[0]["args"]["code"] and "1354 button Menu" in b._trees[67]
+
+
+def test_the_model_is_told_beforehand_that_open_gives_the_number():
+    said = next(t for t in live_brain.BRAIN_TOOLS if t["name"] == "open")["description"]
+    assert "told the number that the app got; if not, call apps" in said and "call apps for its number" not in live_brain.BRAIN_PROMPT
