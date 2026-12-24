@@ -1,4 +1,4 @@
-"""Driver input policy and the options of patch 0002 (scripts/computer-use-patches).
+"""Driver input policy and the options of patches 0002 and 0013 (scripts/computer-use-patches).
 
 Setup and the installers apply the patch, but a Windows development setup made before it does not re-run on its
 own (SETUP_VERSION is read by start.sh, on macOS and Linux), and a setup that stops after installing the driver
@@ -27,15 +27,29 @@ _LOG = logging.getLogger(__name__)
 UNPATCHED = ("The computer-use driver installed here does not have openSkydive's patches "
              "(scripts/computer-use-patches), so watch_and_click clicks without its quick options, more slowly. "
              "Run the setup again (scripts\\setup-agent.ps1 on Windows).")
-UNPATCHED_ELSEWHERE = ("The computer-use driver in the Python that OPENSKYDIVE_DRIVER_PYTHON names does not have openSkydive's "
-                       "patches (scripts/computer-use-patches), so watch_and_click clicks without its quick options, more "
-                       "slowly. openSkydive's setup does not change that Python: install a driver with the patches there.")
+UNPATCHED_ELSEWHERE = ("The computer-use driver in the Python that OPENSKYDIVE_DRIVER_PYTHON names does not have all of "
+                       "openSkydive's patches (scripts/computer-use-patches), so some clicks wait longer than they need to. "
+                       "openSkydive's setup does not change that Python: install a driver with the patches there.")
+
+
+PLAN_QUICK_CLICKS = "OPENSKYDIVE_PLAN_QUICK_CLICKS"
+UNPATCHED_ELEMENT = ("The computer-use driver installed here does not have openSkydive's patch 0013 "
+                     "(scripts/computer-use-patches), so run_plan waits half a second after every click. "
+                     "Run the setup again (scripts\\setup-agent.ps1).")
 
 
 def background_input(env: Mapping[str, str] | None = None, system: str | None = None) -> bool:
     """Windows App/Element input only. The app restarts the bridge when this setting changes."""
     settings = os.environ if env is None else env
     return (system or sys.platform) == "win32" and settings.get("OPENSKYDIVE_BACKGROUND_INPUT") == "1"
+
+
+def plan_quick_clicks(env: Mapping[str, str] | None = None, system: str | None = None) -> bool:
+    """Whether the picture after a plan's click that nobody looks at may be taken before the driver's half second is
+    over (``PlanRun._quick``): Windows only, where that wait is. On when the driver has patch 0013; 0 turns it off."""
+    settings = os.environ if env is None else env
+    return ((system or sys.platform) == "win32" and (settings.get(PLAN_QUICK_CLICKS) or "").strip() != "0"
+            and element_click_supported())
 
 
 def _source() -> Path | None:
@@ -56,32 +70,51 @@ def _takes(tree: ast.Module, cls: str, method: str, name: str) -> bool:
     return False
 
 
-def takes_options(source: Path | None) -> bool:
-    """Whether the driver source at ``source`` has both options."""
+def _all_taken(source: Path | str | None, *options: tuple[str, str, str]) -> bool:
+    """Whether the driver source at ``source`` has every (class, method, option)."""
     if source is None:
         return False
     try:
-        return _both(source.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError):
+        tree = ast.parse(source if isinstance(source, str) else source.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError, ValueError, UnicodeDecodeError):
         return False
+    return all(_takes(tree, *option) for option in options)
 
 
-def _both(text: str) -> bool:
-    try:
-        tree = ast.parse(text)
-    except (SyntaxError, ValueError):
-        return False
-    return _takes(tree, "Computer", "click", "observe") and _takes(tree, "App", "read", "settle")
+def takes_options(source: Path | str | None) -> bool:
+    """Whether the driver source at ``source`` has both options of patch 0002."""
+    return _all_taken(source, ("Computer", "click", "observe"), ("App", "read", "settle"))
+
+
+def takes_element_click(source: Path | str | None) -> bool:
+    """Whether the driver source at ``source`` takes ``Element.click(settle=)`` (patch 0013)."""
+    return _all_taken(source, ("Element", "click", "settle"))
+
+
+def _installed() -> Path | str | None:
+    elsewhere = driver_patches.driver_source()
+    return _source() if elsewhere is None else elsewhere
 
 
 @functools.cache
 def supported() -> bool:
     """Whether the installed driver takes ``click(observe=)`` and ``read(settle=)``; logged once when it does not."""
     try:
-        elsewhere = driver_patches.driver_source()
-        found = takes_options(_source()) if elsewhere is None else _both(elsewhere)
+        found = takes_options(_installed())
     except (ImportError, ValueError, AgentFailed):
         found = False
     if not found:
         _LOG.warning(UNPATCHED if driver_patches.driver_python() is None else UNPATCHED_ELSEWHERE)
+    return found
+
+
+@functools.cache
+def element_click_supported() -> bool:
+    """Whether the installed driver has patch 0013; logged once when it does not (asked only on Windows)."""
+    try:
+        found = takes_element_click(_installed())
+    except (ImportError, ValueError, AgentFailed):
+        found = False
+    if not found:
+        _LOG.warning(UNPATCHED_ELEMENT if driver_patches.driver_python() is None else UNPATCHED_ELSEWHERE)
     return found
