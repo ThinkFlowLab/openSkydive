@@ -95,10 +95,29 @@ export interface BrainStatus {
 
 /** Whether the fast local model is on, or why not: the `--doctor` check's line (src-tauri/src/doctor.rs). */
 export interface LocalModelStatus {
+  /** Stable row identifier from `doctor::Line` (e.g. "model", "model_key", "model_reply", "realtime", "microphone", "voice"). */
+  name?: string;
   status: "ok" | "warn" | "missing";
   text: string;
   /** Where to read how to turn it on, or null when it is on. */
   fix: string | null;
+}
+
+/** Explicit verdict for the task model's own network probe, independent from unrelated setup warnings. */
+export type ModelConnectionState = "verified" | "failed" | "not_tested";
+
+/**
+ * Classifies the task model's actual connection probe independently from overall setup warnings (such as Windows/Linux
+ * microphone reminders). A missing or skipped model probe never counts as verified.
+ */
+export function classifyModelConnection(rows: readonly LocalModelStatus[], testedOnline: boolean): ModelConnectionState {
+  if (!testedOnline) return "not_tested";
+  const probe = rows.find((row) => row.name === "model_reply" || row.name === "realtime");
+  if (probe === undefined) return "not_tested";
+  if (probe.status === "missing") return "failed";
+  if (probe.status === "warn") return "not_tested";
+  if (/\bnot (?:tried|tested)\b/i.test(probe.text)) return "not_tested";
+  return "verified";
 }
 
 export interface UpdateStatus {
