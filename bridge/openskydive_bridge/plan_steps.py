@@ -547,6 +547,11 @@ def is_toggle(tree: str, number: int | None) -> bool:
     return any(_TOGGLE.search(words.split(",", 1)[0]) for words in after)
 
 
+def has_toggle_role(words: str) -> bool:
+    """Whether an element's words begin with a toggle's role: "Switch" in a list's name does not make it one."""
+    return _TOGGLE.match(words) is not None
+
+
 # ---- the app's window ----------------------------------------------------------------------------
 #
 # What `computer.app(X).read(view="tree")` says about the app's windows, as the driver at 8f79c0b

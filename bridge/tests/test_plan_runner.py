@@ -1637,12 +1637,27 @@ async def test_a_check_that_names_the_switch_and_not_its_state_still_clicks():
     ("switch Backup, Value: not done", "done"),
     ("switch Backup, Value: not done", "Value: not"),
     ("checkbox Agree, Value: Agree", "Agree"),
+    # A state written as off outweighs a value, which may be another thing.
+    ("check box (off, focusable) Agree, Value: on", "on"),
+    ("check box (mixed) Agree, Value: on", "on"),
+    ("switch (off) Default, Value: on", "on"),
+    ("switch (off), Value: on", "on"),  # it has no name
+    ("[ ] checkbox Agree, Value: on", "on"),
+    ("[ ] checkbox Rename [13 text field Name, Value: on, Help: x]", "on"),  # the value of a control inside it
+    ("checkbox Rename [13 text field Name, Value: on, Help: x]", "on"),
+    # Not switches: only their names have the word, and a click opens their list.
+    ("pop up button Switch account, Value: Work", "Work"),
+    ("combo box Radio station, Value: Jazz", "Jazz"),
+    ("弹出式按钮 切换模型, Value: Fast", "Fast"),
+    # The step waits for a description that is not there yet.
+    ("toggle button (off, focusable) Play, Description: paused",
+     "toggle button (off, focusable) Play, Description: playing"),
 ])
 async def test_only_a_state_the_driver_writes_holds_a_click_back(box, text):
     """The control's name, its help and what can be done with it may hold the word: none of them is its state."""
     desktop = Boxes({True: box, False: box}, on=False)
     click = {**form_click(90, box), "expect": {"kind": "tree_text", "text": text}}
-    outcome = await runner(desktop)(form_plan(click))
+    outcome = await runner(desktop, timeouts={"tree_text": 0})(form_plan(click))
     assert desktop.clicks == 1, outcome.text
 
 
@@ -1656,6 +1671,8 @@ async def test_only_a_state_the_driver_writes_holds_a_click_back(box, text):
     ("check box (on, collapsed) Banana", "on"),  # Windows
     ("复选框 (on) Banana", "复选框 (on) Banana"),  # Windows in Chinese
     ("radio button (on) Banana", "on"),
+    ("开关按钮 Banana, Value: on", "on"),
+    ("toggle button (on) Play, Description: playing", "toggle button (on) Play, Description: playing"),
 ])
 async def test_a_state_with_attributes_around_it_still_holds_the_click_back(box, text):
     desktop = Boxes({True: box, False: box}, on=True)

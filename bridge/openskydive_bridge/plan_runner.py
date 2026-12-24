@@ -57,7 +57,7 @@ from typing import Awaitable, Callable, Protocol
 
 from .app_selector import Selector, ambiguity_note, ambiguous, candidates, candidates_code
 from .authorizer import NOT_RUN
-from .element_labels import same_element as _same, tree_labels
+from .element_labels import own_words, same_element as _same, tree_labels
 from .gate import risky_element, risky_words
 from .id_ledger import UNREAD, WINDOW_FOR_STEP
 from .pixel_check import KIND as REGION_CHANGE
@@ -72,6 +72,7 @@ from .plan_steps import (
     app_name,
     goes_to_focus,
     count_shown,
+    has_toggle_role,
     is_toggle,
     deletes,
     focus_may_be_secret,
@@ -1069,22 +1070,27 @@ _BOX = re.compile(r"^\s*\[[ xX✓-]?\]\s*")  # a checkbox's state, as the driver
 # The role is the driver's own word, or one word of the app's language. Any other parentheses are the name's.
 _TOGGLE_STATES = re.compile(
     r"^\s*(?:check ?box|switch|toggle(?: button)?|radio(?: button)?|(?=[^\s()]*[^\x00-\x7f])[^\s()]+) \([^()]*\)(?= \S)")
-_ON_OFF = re.compile(r"\b(?:on|off)\b")
+_ON_OFF = re.compile(r"\b(?:on|off|mixed)\b")
+_STATE_LAST = re.compile(r"\([^()]*\b(?:on|off|mixed)\b[^()]*\)\s*$")  # the state of a control with no name
 _ATTRIBUTE = re.compile(r", (?=[A-Z][A-Za-z ]*: )")  # where the driver starts an attribute after an element's name
 
 
 def _shows_state(text: str, words: str) -> bool:
     """Whether a text is, or includes, the state a checkbox or switch shows: it is in the element's words, and not in
-    them once the state is taken out. A value counts only whole: "完成" is not the value "未完成"."""
+    them once the state is taken out. Its value is its state only when no other is written ("check box (off) A,
+    Value: on" is off), and counts only whole: "完成" is not the value "未完成"."""
     text_head, text_value = _head_and_value(text)
-    head, value = _head_and_value(words)
-    said = ", ".join(filter(None, (text_head, text_value)))
-    if count_shown(said, _stateless(words)):
+    head, value = _head_and_value(own_words(words))
+    said, stateless = ", ".join(filter(None, (text_head, text_value))), _stateless(head)
+    others = [a for a in _ATTRIBUTE.split(text)[1:] if a != text_value]
+    if count_shown(said, stateless) or not all(count_shown(a, words) for a in others):
         return False
     if count_shown(said, head):
         return True
-    return bool(value) and (said in (value, value[7:], value[7:].strip(' "')) or
-                            text_value == value and count_shown(said, f"{head}, {value}") > 0)
+    if not value or stateless != head or _STATE_LAST.search(head) or not has_toggle_role(head):
+        return False
+    return said in (value, value[7:], value[7:].strip(' "')) or (
+        text_value == value and count_shown(said, f"{head}, {value}") > 0)
 
 
 def _head_and_value(words: str) -> tuple[str, str]:
@@ -1094,9 +1100,9 @@ def _head_and_value(words: str) -> tuple[str, str]:
     return head, next((a for a in attributes if a.startswith("Value: ") and a[7:].strip(' "')), "")
 
 
-def _stateless(words: str) -> str:
-    """An element's role, states and name without whether it is on: the box, or "on" or "off" among its states."""
-    head = _head_and_value(words)[0]
+def _stateless(head: str) -> str:
+    """An element's role, states and name without whether it is on: the box, or "on", "off" or "mixed" among its
+    states."""
     if _BOX.match(head):  # the box is the state: parentheses may be the name's ("Lights (on)")
         return _BOX.sub("", head)
     states = _TOGGLE_STATES.match(head)
