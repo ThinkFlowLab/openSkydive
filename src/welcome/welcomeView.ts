@@ -282,7 +282,11 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
       ...(granted.screen ? [] : ["Screen Recording"]),
       ...(modelReady ? [] : ["a model"]),
     ];
-    if (!mac) return howItWorks(api, shortcut, missing, [startButton, ...back()]);
+    if (!mac) {
+      return howItWorks(api, shortcut, choice, missing, [startButton, ...back()], (next) => {
+        choice = { ...choice, ...next };
+      });
+    }
     const macTips = macSafetyTips(shortcut, choice);
     const inUse = inUseNow(api, !modelReady, () => macTips.node.isConnected, (next) => {
       choice = { ...choice, ...next };
@@ -334,22 +338,31 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
   render();
 }
 
+/** Settings-aware pause/stop and confirmation guidance shared across macOS, Windows, and Linux. */
+function safetyLines({ pauseOnInput = true, confirmRisky = true, confirmAll = false }: SafetyChoice): {
+  pause: (string | HTMLElement)[];
+  ask: string;
+} {
+  const pause: (string | HTMLElement)[] = pauseOnInput
+    ? ["In Act mode, moving your mouse or typing pauses it (in Background mode, only during steps that take over input). Press ", el("kbd", {}, ["Esc"]), " twice to stop it."]
+    : ["Press ", el("kbd", {}, ["Esc"]), " twice to stop it. Pause on mouse or keyboard is off in Settings → Privacy and safety."];
+  const ask = confirmAll
+    ? "Asks before every click or keystroke. Try Dry run or Guide to preview without clicking."
+    : confirmRisky
+      ? "Tries to ask before risky steps such as sending, deleting or paying (best effort). Try Dry run or Guide to preview without clicking."
+      : "Risky-step confirmations are off in Settings → Privacy and safety. Try Dry run or Guide to preview without clicking.";
+  return { pause, ask };
+}
+
 /** Mac quick-start tips that match the person's effective safety settings. */
 function macSafetyTips(shortcut: string, initial: SafetyChoice): { node: HTMLElement; draw: (next: SafetyChoice) => void } {
   const node = el("ul", { class: "how", "data-part": "mac-tips" });
-  const draw = ({ pauseOnInput = true, confirmRisky = true, confirmAll = false }: SafetyChoice): void => {
-    const pauseLine: (string | HTMLElement)[] = pauseOnInput
-      ? ["In Act mode, moving your mouse or typing pauses it (in Background mode, only during steps that take over input). Press ", el("kbd", {}, ["Esc"]), " twice to stop."]
-      : ["Press ", el("kbd", {}, ["Esc"]), " twice to stop. Pause on mouse or keyboard is off in Settings → Privacy and safety."];
-    const askLine = confirmAll
-      ? "Asks before every click or keystroke. Try Dry run or Guide to preview without clicking."
-      : confirmRisky
-        ? "Tries to ask before risky steps such as sending, deleting or paying (best effort). Try Dry run or Guide to preview without clicking."
-        : "Risky-step confirmations are off in Settings → Privacy and safety. Try Dry run or Guide to preview without clicking.";
+  const draw = (safety: SafetyChoice): void => {
+    const { pause, ask } = safetyLines(safety);
     node.replaceChildren(
       el("li", {}, ["Press ", el("kbd", {}, [shortcut]), ", then say or type what to do."]),
-      el("li", {}, pauseLine),
-      el("li", {}, [askLine]),
+      el("li", {}, pause),
+      el("li", {}, [ask]),
     );
   };
   draw(initial);
@@ -382,25 +395,41 @@ function inUseNow(
 }
 
 /** The last page on Windows and Linux: how to start, pause and stop the agent, and when it asks. */
-function howItWorks(api: WelcomeApi, shortcut: string, missing: string[], buttons: HTMLElement[]): HTMLElement[] {
+function howItWorks(
+  api: WelcomeApi,
+  shortcut: string,
+  initial: SafetyChoice,
+  missing: string[],
+  buttons: HTMLElement[],
+  onChoice: (next: ModelChoice & TaskChoice & SafetyChoice) => void,
+): HTMLElement[] {
   const talks = api.voice !== null || api.dictation;
   const voice = api.voice === null
     ? "Cloud voice and Streaming are not available on Linux yet."
     : "If Gemini is your voice, it listens whenever you open the bar, unless you turn it off. Other cloud voices do once you leave them on.";
-  const lines: (string | HTMLElement)[][] = [
-    ["Press ", el("kbd", {}, [shortcut]), `, then ${talks ? "say or type" : "type"} what to do.`],
-    ["It sees your screen and uses your mouse and keyboard. Use them yourself, and it pauses."],
-    ["Press ", el("kbd", {}, ["Esc"]), " twice to stop it."],
-    ["It asks before steps that look risky, such as sending, deleting or paying."],
-    [voice],
-    ["To change a key, open Setup and keys… from the tray icon."],
-  ];
+  const list = el("ul", { class: "how" });
+  const draw = (safety: SafetyChoice): void => {
+    const { pause, ask } = safetyLines(safety);
+    const lines: (string | HTMLElement)[][] = [
+      ["Press ", el("kbd", {}, [shortcut]), `, then ${talks ? "say or type" : "type"} what to do.`],
+      pause,
+      [ask],
+      [voice],
+      ["To change a key, open Setup and keys… from the tray icon."],
+    ];
+    list.replaceChildren(...lines.map((line) => el("li", {}, line)));
+  };
+  draw(initial);
+  const inUse = inUseNow(api, missing.length > 0, () => list.isConnected, (next) => {
+    onChoice(next);
+    draw(next);
+  });
   const gap = `The agent can't act until it has ${missing.join(" and ")}. Go back, or open this window again from the tray icon: Setup and keys…`;
   return [
     el("h1", {}, [missing.length === 0 ? "How it works" : "Almost set"]),
     ...(missing.length === 0 ? [] : [el("p", {}, [gap])]),
-    el("ul", { class: "how" }, lines.map((line) => el("li", {}, line))),
-    ...inUseNow(api, missing.length > 0),
+    list,
+    ...inUse,
     actions(...buttons),
   ];
 }
@@ -468,8 +497,15 @@ function voicePage(
   const skip = button("Not now", "", () => void leave());
   const checklist = new VoiceChecklist(keptOnSave(api), () => void (save.disabled = busy || checklist.ready !== true), () => {});
   const details = el("div", { class: "voice-details" }, [list, goes, checklist.node]);
+  const fields = el("fieldset", { class: "voice-fields" }, [
+    dictation.node,
+    cloud.node,
+    ...(streaming === null ? [] : [stream.node]),
+    details,
+  ]);
   const setBusy = (on: boolean): void => {
     busy = on;
+    fields.disabled = on;
     save.disabled = on || checklist.ready !== true;
     skip.disabled = on;
     for (const b of back) b.disabled = on;
@@ -515,6 +551,7 @@ function voicePage(
   let clicked: HTMLElement | null = null;
   for (const node of [dictation.box, cloud.box, stream.box, list]) {
     node.addEventListener("change", () => {
+      if (busy) return;
       clicked = node;
       draw();
     });
@@ -522,7 +559,7 @@ function voicePage(
   dictation.box.checked = true;
   draw();
   void Promise.all([api.chosen(), streaming === null ? false : streaming.chosen()]).then(([kept, on]) => {
-    if (!isCurrent() || clicked !== null || (kept === "dictation" && !on)) return;
+    if (busy || !isCurrent() || clicked !== null || (kept === "dictation" && !on)) return;
     (on ? stream : cloud).box.checked = true;
     if (kept !== "dictation") list.value = kept;
     draw();
@@ -532,7 +569,7 @@ function voicePage(
     el("p", {}, [streaming === null
       ? "You can change this later in Settings → Voice."
       : "Change it later in Settings → Voice, or Streaming in Settings → Models."]),
-    dictation.node, cloud.node, ...(streaming === null ? [] : [stream.node]), details, error,
+    fields, error,
     actions(save, skip, ...back),
   ];
 }

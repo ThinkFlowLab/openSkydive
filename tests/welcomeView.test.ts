@@ -1019,4 +1019,72 @@ describe("getting started polish", () => {
     await click("Back");
     expect(title()).toBe("Choose your model");
   });
+
+  it.each(["windows", "linux"] as const)("matches %s safety summary to disabled pauseOnInput, disabled confirmRisky, and confirmAll", async (platform) => {
+    api.platform = () => platform;
+    api.pauseOnInput = false;
+    api.confirmRisky = false;
+    await start();
+    await click("Not now");
+    expect(title()).toBe("Almost set");
+    const how = (): string => root.querySelector(".how")?.textContent ?? "";
+    expect(how()).toContain("Esc twice to stop it");
+    expect(how()).toContain("Pause on mouse or keyboard is off");
+    expect(how()).not.toContain("Use them yourself, and it pauses");
+    expect(how()).not.toContain("moving your mouse or typing pauses it");
+    expect(how()).toContain("Risky-step confirmations are off");
+    expect(how()).not.toContain("asks before steps that look risky");
+    api.confirmAll = true;
+    api.settingsChanged();
+    await flush();
+    expect(how()).toContain("Asks before every click or keystroke");
+  });
+
+  it("locks voice radios, provider picker and checklist during pending save so displayed selection matches submitted value", async () => {
+    api.granted = { ...ALL };
+    api.keyFound = true;
+    const voice = (api.voice = new FakeVoiceSetup());
+    const submitted: VoiceSource[] = [];
+    let finishSave: () => void = () => {};
+    voice.choose = (source) => {
+      submitted.push(source);
+      return new Promise<void>((resolve) => (finishSave = resolve));
+    };
+    await start();
+    expect(title()).toBe("Choose how you talk");
+    const cloudRadio = root.querySelector<HTMLInputElement>("input[name=voice][value=cloud]")!;
+    const dictRadio = root.querySelector<HTMLInputElement>("input[name=voice][value=dictation]")!;
+    const providerSelect = root.querySelector<HTMLSelectElement>("select[aria-label='Voice provider']")!;
+    button("Save and continue").click();
+    // Entire voice section is locked while save is in flight.
+    expect(cloudRadio.matches(":disabled")).toBe(true);
+    expect(dictRadio.matches(":disabled")).toBe(true);
+    expect(providerSelect.matches(":disabled")).toBe(true);
+    cloudRadio.click();
+    await flush();
+    expect(dictRadio.checked).toBe(true);
+    expect(cloudRadio.checked).toBe(false);
+    expect(submitted).toEqual(["dictation"]);
+    finishSave();
+    await flush();
+    expect(title()).toBe("You're set");
+  });
+
+  it("restores voice controls after a failed voice save so the user can change selection", async () => {
+    api.granted = { ...ALL };
+    api.keyFound = true;
+    const voice = (api.voice = new FakeVoiceSetup());
+    let failSave: (error: Error) => void = () => {};
+    voice.choose = () => new Promise<void>((_, reject) => (failSave = reject));
+    await start();
+    const cloudRadio = root.querySelector<HTMLInputElement>("input[name=voice][value=cloud]")!;
+    button("Save and continue").click();
+    expect(cloudRadio.matches(":disabled")).toBe(true);
+    failSave(new Error("Keychain busy"));
+    await flush();
+    expect(cloudRadio.matches(":disabled")).toBe(false);
+    cloudRadio.click();
+    await flush();
+    expect(cloudRadio.checked).toBe(true);
+  });
 });
