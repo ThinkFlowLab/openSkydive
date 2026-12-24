@@ -158,7 +158,8 @@ them; nothing else changes.
   path, size and modification time) in `~/.cache/openskydive/locate/verified.json`, so later loads
   skip it until a file changes.
 - Then it links exactly those files into `~/.cache/openskydive/locate/staged/<revision>/` and
-  loads from there, so no other file next to them is read.
+  loads from there, so no other file next to them is read. If Windows cannot create a symlink and the files
+  are on another drive, the staged folder holds verified copies instead. Allow up to 4.5 GB extra disk space.
 
 Files that fail the check are not loaded, and `locate` answers "not available". The reason goes only to the bridge's log,
 because it can name this computer's folders.

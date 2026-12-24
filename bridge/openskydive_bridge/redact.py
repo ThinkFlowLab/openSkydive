@@ -91,5 +91,7 @@ class ScrubbedStream(io.TextIOBase):
 
 def scrub_stderr(redactor: Redactor) -> None:
     """Scrub every Python-level write to stderr and send log records there."""
+    if sys.platform == "win32" and isinstance(sys.stderr, io.TextIOWrapper):
+        sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
     sys.stderr = ScrubbedStream(sys.stderr, redactor)
     logging.basicConfig(stream=sys.stderr, level=logging.INFO, format=LOG_FORMAT, force=True)

@@ -8,6 +8,7 @@ import json
 import logging
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 from uuid import uuid4
@@ -32,7 +33,7 @@ from .instant_agent import InstantAgent
 from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands
 from .run_log import RunLog
 from .scope import OneApp, Scope
-from .hands_off import HandsOff
+from .hands_off import POINTER_EVERY, HandsOff
 from .task_outcome import TaskOutcome
 from .textedit_save import TextEditSave
 from .pointer import Box
@@ -123,6 +124,15 @@ def device_failure(reason: object, denied: object) -> str:
     text = " ".join(reason.split())[:240].rstrip(" .")
     return f"Cloud voice stopped: {text}. Check audio devices, then turn Cloud voice on again."
 
+
+@dataclass
+class _Ahead:
+    """A halting command that took effect as it was read, before its turn."""
+
+    command: Command
+    holds: int = 0  # how many holds it made (``Arbiter.epoch``)
+
+
 class Session:
     def __init__(
         self,
@@ -169,6 +179,7 @@ class Session:
         self._bar = bar  # whether the app's bar is over the screen, where a click could land on it
         self._hands_timeout = hands_timeout
         self._hands_off = hands_off
+        self._pointer_watch = hands_off if isinstance(hands_off, HandsOff) and hands_off.sees_pointer else None
         self._watch_every = watch_every
         self._screen = screen
         self._desktop_bounds = desktop_bounds
@@ -193,6 +204,7 @@ class Session:
         self._run: Run | None = None
         self._authorize: Authorizer | None = None
         self._worker: asyncio.Task | None = None
+        self._ahead: list[_Ahead] = []  # halting commands that were read and wait for their turn (``arrived``)
         self._commands = {
             "start": self._start,
             "follow_up": self._follow_up,
@@ -234,7 +246,32 @@ class Session:
         self._voice_steers: list[tuple[str, str, asyncio.Future]] = []  # spoken changes handed to the app, not yet sent
         self.live: LiveVoice | None = live_voice(self._voice_hands(), emit) if live_voice is not None else None
 
+    def arrived(self, command: Command) -> None:
+        """A command was read; ``handle`` gets it once those before it are done, which can take seconds. What halts the
+        task works now: no next step, and the call under way is cut. ``handle`` does the rest in its turn.
+
+        Only the task that runs now and that the command names is halted. The commands before this one do not undo it:
+        a yes given before a pause is void as ever (Authorizer), and see ``_resume``, ``_step`` and ``_private_mode``."""
+        halts = command.type in ("stop", "pause") or (command.type == "private_mode" and command.on)
+        if not halts:
+            return
+        before = self._arbiter.epoch
+        self._ahead.append(ahead := _Ahead(command))
+        try:
+            if command.type == "private_mode":
+                self._private = True
+                if self._brain_must_stop():
+                    self._arbiter.signal(stop())
+            elif self._running() and self._run.task == command.task:
+                if command.type == "stop":
+                    self._arbiter.signal(stop())
+                else:
+                    self._pause_by_button()
+        finally:  # also when telling others of it fails: a step sent before it must still count as sent before it
+            ahead.holds = self._arbiter.epoch - before
+
     async def handle(self, command: Command) -> None:
+        self._ahead = [ahead for ahead in self._ahead if ahead.command is not command]
         await self._commands[command.type](command)
 
     def _to_the_app(self, emit: Callable[[Event], None]) -> Callable[[Event], None]:
@@ -539,7 +576,9 @@ class Session:
             if self._driving is not None:
                 self._driving.answer(StepAnswer(command.id, "no_task", note=NO_TASK))
             return
-        driver.step(command.id, command.title, command.code, holds=self._arbiter.epoch)
+        # As if the holds of commands sent after this step were still to come: the step was asked for before them.
+        holds = self._arbiter.epoch - sum(ahead.holds for ahead in self._ahead)
+        driver.step(command.id, command.title, command.code, holds=holds)
 
     async def _finish(self, command: Command) -> None:
         driver = self._driver_of(command.task)
@@ -565,6 +604,9 @@ class Session:
 
     async def _pause(self, command: Command) -> None:
         self._clear_instant_cache()
+        self._pause_by_button()
+
+    def _pause_by_button(self) -> None:
         if self._arbiter.signal(pause_button(PAUSED_BY_USER), running=self._running()) and self._authorize is not None:
             self._authorize.paused(by_your_input=False)
 
@@ -575,6 +617,13 @@ class Session:
             self.live.resumed_by_button()
         if self._authorize is not None:
             self._authorize.resumed()
+        # A pause pressed after this Resume was read already: it holds again before any step could wake.
+        for ahead in self._ahead:
+            if ahead.command.type == "pause" and ahead.command.task == self._run.task:
+                before = self._arbiter.epoch
+                self._pause_by_button()
+                ahead.holds += self._arbiter.epoch - before
+                break
 
     async def _answer(self, command: Command) -> None:
         if self._hands_off is not None:
@@ -618,14 +667,18 @@ class Session:
         and so does a realtime brain. Its run ends now with why, and this bridge asks it nothing more (the core starts
         another bridge, without the brain, for the next task)."""
         self._clear_instant_cache()
-        self._private = command.on
+        self._private = command.on or any(ahead.command.type == "private_mode" for ahead in self._ahead)
         if command.on and self.live is not None and self.live.on:
             await self.live.turn_off(PRIVATE_REFUSAL)
         if command.on and self._task_model is not None and self._task_model[1]:
             self._brain_stopped = True
-            if self._running() and self._driver is None:
+            if self._brain_must_stop():
                 self._run.failed(RuntimeError(BRAIN_PRIVATE))
                 await self._halt()
+
+    def _brain_must_stop(self) -> bool:
+        """Whether a task runs with a realtime brain, which Private mode ends."""
+        return self._task_model is not None and self._task_model[1] and self._running() and self._driver is None
 
     def _voice_refusal(self, command: Command) -> str:
         if not self._every_app_shown():
@@ -876,6 +929,8 @@ class Session:
             return
         if kind == "tool_call" and run.sends_input(data):
             self._hands_off.acting()
+            if self._pointer_watch is not None and run.may_drag(data):
+                self._pointer_watch.may_drag()
         elif kind in CALL_ENDED:
             self._hands_off.acted()
 
@@ -884,13 +939,30 @@ class Session:
         while not run.ended:
             await asyncio.sleep(self._watch_every)
             self._hands_off.observe()  # busy or not: input that follows on from a start is traced through
-            # Input while voice holds the task (the user speaking, or a spoken pause) turns that hold into your hands'
-            # pause. Only a sentence begun after it (a spoken "继续" quoting the whole sentence) lets it go.
-            free = (self._arbiter.free or self._arbiter.holder in VOICE_HOLDS) and not self._confirmations.waiting and not run.ended
-            if free and self._hands_pause() and self._hands_off.user_active():
-                why = YOU_MOVED_WHILE_VOICE if self._arbiter.holder in VOICE_HOLDS else YOU_MOVED
-                if self._arbiter.signal(user_input(why)) and self._authorize is not None:
-                    self._authorize.paused(by_your_input=True)
+            if self._hands_count(run) and self._hands_off.user_active():
+                self._pause_for_hands()
+
+    async def _watch_pointer(self, run: Run) -> None:
+        """Pause when you keep moving the mouse, or (where your devices can be told from the agent's) press a key or
+        button, also in the middle of one of the agent's own steps, where the time of the last input cannot tell you
+        from the agent."""
+        while not run.ended:
+            await asyncio.sleep(POINTER_EVERY)
+            if not self._hands_count(run):
+                self._pointer_watch.look_away()
+            elif self._pointer_watch.waving() or self._pointer_watch.pressed():
+                self._pause_for_hands()
+
+    def _hands_count(self, run: Run) -> bool:
+        # Input while voice holds the task (the user speaking, or a spoken pause) turns that hold into your hands'
+        # pause. Only a sentence begun after it (a spoken "继续" quoting the whole sentence) lets it go.
+        free = (self._arbiter.free or self._arbiter.holder in VOICE_HOLDS) and not self._confirmations.waiting and not run.ended
+        return free and self._hands_pause()
+
+    def _pause_for_hands(self) -> None:
+        why = YOU_MOVED_WHILE_VOICE if self._arbiter.holder in VOICE_HOLDS else YOU_MOVED
+        if self._arbiter.signal(user_input(why)) and self._authorize is not None:
+            self._authorize.paused(by_your_input=True)
 
     def _hands_pause(self) -> bool:
         """Whether your mouse and keyboard pause the task now: always in Act; in Background only while a step that
@@ -1024,6 +1096,11 @@ class Session:
                 if self.live is not None:  # also when the worker was cancelled before it began: nothing queued starts
                     self.live.task_ended(False)
 
+    def _halted_early(self, run: Run) -> bool:
+        """Whether a stop halted ``run`` as it was read (``arrived``) and has not had its turn: that turn says how the run
+        ended. An agent whose call was cut may end by itself before it, which is neither done nor failed."""
+        return self._run is run and self._arbiter.stopped and not run.ended
+
     async def _drive(
         self, agent: AgentPort, run: Run, query: str, conversation_id: str, authorize: Authorizer
     ) -> None:
@@ -1038,7 +1115,11 @@ class Session:
             if was_live and run.ended:
                 worker.cancel()
 
-        watcher = asyncio.create_task(self._watch(run)) if self._task_hands_off and self._mode == "act" else None
+        watchers = []
+        if self._task_hands_off and self._mode == "act":
+            watchers.append(asyncio.create_task(self._watch(run)))
+            if self._pointer_watch is not None:
+                watchers.append(asyncio.create_task(self._watch_pointer(run)))
         stopped = finished = False
         result = ""  # of a task that ended by itself, for the voice to say
         try:
@@ -1048,8 +1129,12 @@ class Session:
             raise
         except Exception as error:  # noqa: BLE001 - any agent failure is reported, not raised
             log.error("Agent failed: %s", type(error).__name__)
-            run.failed(error)
+            stopped = self._halted_early(run)
+            if not stopped:
+                run.failed(error)
         else:
+            if stopped := self._halted_early(run):
+                return
             ended_before = run.ended  # a failure the mapper already reported (a tool error): no answer, not finished
             if not run.ended and self._mode == "act" and authorize.app_blocker:
                 run.incomplete(authorize.app_blocker)
@@ -1066,8 +1151,10 @@ class Session:
                 finished, result = True, summary
         finally:
             authorize.ended(stopped)
-            if watcher is not None:
+            for watcher in watchers:
                 watcher.cancel()
+            if self._pointer_watch is not None:
+                self._pointer_watch.look_away()
             if self.live is not None:
                 self.live.forget()  # what was said about this task is not told to a connection for the next
                 self.live.hold_next(self._arbiter.holder in (VOICE, "pause_button"))  # paused, and ended all the same

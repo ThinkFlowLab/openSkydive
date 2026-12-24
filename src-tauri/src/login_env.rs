@@ -165,7 +165,8 @@ impl Printed {
 
     /// Only a login shell is asked for an end.
     fn is_whole(&mut self, end: Option<&str>) -> bool {
-        end.is_none()
+        // A grandchild can keep the pipe open after the direct child exits. Never join past the deadline.
+        end.is_none() && self.reader.is_finished()
     }
 
     fn text(self) -> Option<String> {

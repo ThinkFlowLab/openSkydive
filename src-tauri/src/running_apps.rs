@@ -28,7 +28,10 @@ pub fn list(bridge_dir: &Path) -> Result<Vec<String>, String> {
     let mut args = python.flags.to_vec();
     args.extend(["-c", LISTER, &dir]);
     let output = run_with_timeout(&python.program.to_string_lossy(), &args, TIMEOUT)
-        .ok_or_else(|| "Couldn't list the running apps: run scripts/start.sh once to set up the agent.".to_string())?;
+        .ok_or_else(|| {
+            let setup = if cfg!(windows) { "scripts/setup-agent.ps1" } else { "scripts/start.sh" };
+            format!("Couldn't list the running apps: run {setup} once to set up the agent.")
+        })?;
     parse(&output).ok_or_else(|| "Couldn't read the list of running apps.".to_string())
 }
 

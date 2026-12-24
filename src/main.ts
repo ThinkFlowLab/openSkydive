@@ -202,6 +202,8 @@ async function startBar(): Promise<void> {
   }
   // Panel keys reach this window only while it has the keyboard; the global ones come as "shortcut" events.
   window.addEventListener("keydown", (event) => keys.press(event, active));
+  window.addEventListener("keyup", (event) => keys.release(event));
+  window.addEventListener("blur", () => keys.forget());
 
   if (tauri) {
     // Other agents' requests wait in the app until this listens (a bar never shown may not have run yet, on Linux).

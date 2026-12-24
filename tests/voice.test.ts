@@ -70,6 +70,21 @@ describe("VoiceLink", () => {
     expect(source.listening).toBe(true);
   });
 
+  it("does not keep retrying a missing WebView2 speech service", async () => {
+    const { WebSpeechSource } = await import("../src/ui/voice");
+    class Missing {
+      onerror?: (e: { error: string }) => void;
+      onend?: () => void;
+      start() { this.onerror?.({ error: "network" }); this.onend?.(); }
+      stop() {}
+    }
+    const source = new WebSpeechSource({ webkitSpeechRecognition: Missing }, "en-US", true);
+    const reasons: string[] = [];
+    source.start(() => {}, (why) => reasons.push(why));
+    expect(source.available).toBe(false);
+    expect(reasons).toEqual(["Windows dictation service unavailable. Type or choose Cloud Voice in Settings."]);
+  });
+
   it("stops local dictation before GPT-Live acknowledges the request and ignores late transcripts", () => {
     const { source, voice, submitted, heard } = link();
     voice.update(prompt);
@@ -381,6 +396,9 @@ describe("WebSpeechSource", () => {
     results.push({ isFinal: false, 0: { transcript: "next" } });
     (instance as unknown as { onresult: (e: unknown) => void }).onresult({ resultIndex: 2, results });
     expect(seen.at(-1)).toEqual(["next", false]);
+    source.stop();
+    (instance as unknown as { onresult: (e: unknown) => void }).onresult({ resultIndex: 0, results });
+    expect(seen).toEqual([["export this", true], ["next", false]]);
   });
 });
 

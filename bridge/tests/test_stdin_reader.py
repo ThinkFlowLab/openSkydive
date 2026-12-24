@@ -217,6 +217,9 @@ from openskydive_bridge.stdio import stdin_reader
 threading.Timer(15, os._exit, (9,)).start()
 
 class Session:
+    def arrived(self, command):
+        pass
+
     async def handle(self, command):
         print("handling", flush=True)
         if sys.argv[1] == "waits":

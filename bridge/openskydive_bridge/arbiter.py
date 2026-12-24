@@ -10,7 +10,8 @@ It is outside the agent's loop on purpose: the loop asks it before each step (th
 
 Rules, as the bridge had them before the arbiter (each has a test in test_session.py / test_hands_off.py):
 
-* A pause applies only to a running, unpaused run; a second pause says nothing.
+* A pause applies only to a running, unpaused run; a second pause says nothing. Only the Pause button takes over
+  your hands' pause, which its own press may have made, and says nothing either.
 * Your input while a confirmation is open does not pause: you are answering it.
 * Resume applies only to a paused run, and clears holds no stronger than itself.
 * A stop ends the run for good; nothing is admitted after it.
@@ -139,6 +140,11 @@ class Arbiter:
         return None if self._hold is None else self._hold.source
 
     @property
+    def stopped(self) -> bool:
+        """Whether a stop ended the run."""
+        return self._stopped
+
+    @property
     def free(self) -> bool:
         """Whether a step would be let through now."""
         return self._hold is None and not self._stopped
@@ -158,9 +164,14 @@ class Arbiter:
                 if signal.source == "user_input" and self._confirming():
                     return False
                 if self._hold is not None:
-                    # Only voice's holds give way. The hold kept while the user speaks yields to any other pause (your
+                    # Of the others, only voice's holds give way. The hold kept while the user speaks yields to any other pause (your
                     # hands, the button, a spoken pause); a spoken pause yields to your hands and the button. That one
                     # then holds, and nothing voice does lets it go.
+                    if self._hold.source == "user_input" and signal.source == "pause_button":
+                        # Your hand on its way to Pause may pause first: the press still counts, so that "继续" said
+                        # aloud, which lets go of your hands' pause, does not let go of this one. Nothing to say.
+                        self._hold = signal
+                        return True
                     if self._hold.source == VOICE_SOFT:
                         gives_way = signal.source != VOICE_SOFT
                     else:

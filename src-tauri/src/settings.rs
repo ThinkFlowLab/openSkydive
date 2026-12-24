@@ -509,6 +509,19 @@ fn behind_links(path: &Path) -> PathBuf {
 /// Puts these bytes in the file's place in one step: when they cannot all be written, the earlier file stays. The file
 /// gets the access rights of `like`, where that exists.
 fn replace(path: &Path, bytes: &[u8], like: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    for delay in [20, 50, 100, 200] {
+        match replace_once(path, bytes, like) {
+            Err(error) if matches!(error.raw_os_error(), Some(32 | 33)) => {
+                std::thread::sleep(std::time::Duration::from_millis(delay));
+            }
+            result => return result,
+        }
+    }
+    replace_once(path, bytes, like)
+}
+
+fn replace_once(path: &Path, bytes: &[u8], like: &Path) -> io::Result<()> {
     let target = behind_links(path);
     let beside = target.with_extension(format!("{}.tmp", crate::remote::new_token()));
     let replaced = write_beside(&beside, bytes, like).and_then(|()| fs::rename(&beside, &target));

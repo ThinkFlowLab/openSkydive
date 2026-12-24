@@ -82,7 +82,7 @@ mod platform {
 #[cfg(windows)]
 mod platform {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetWindowThreadProcessId, SetForegroundWindow,
+        GetForegroundWindow, GetWindowThreadProcessId, IsIconic, SetForegroundWindow, ShowWindowAsync, SW_RESTORE,
     };
 
     pub struct System;
@@ -106,6 +106,9 @@ mod platform {
         fn activate(&self, window: isize) {
             // SAFETY: the handle came from GetForegroundWindow; a stale handle makes the call fail harmlessly.
             unsafe {
+                if IsIconic(window as _) != 0 {
+                    ShowWindowAsync(window as _, SW_RESTORE);
+                }
                 SetForegroundWindow(window as _);
             }
         }
