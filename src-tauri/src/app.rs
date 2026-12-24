@@ -1136,6 +1136,12 @@ async fn check_for_update(app: AppHandle) -> Result<serde_json::Value, String> {
 }
 
 #[tauri::command]
+fn open_key_page(provider: String) -> Result<(), String> {
+    let url = crate::providers::key_page_url(&provider).ok_or_else(|| format!("No key page is listed for {provider}."))?;
+    update::open_link(&url).map_err(|e| format!("Could not open {url}: {e}"))
+}
+
+#[tauri::command]
 fn open_repository() -> Result<(), String> {
     update::open_link(update::LINK_PREFIX).map_err(|e| format!("Could not open GitHub: {e}"))
 }
@@ -1607,9 +1613,12 @@ async fn reset_permission(permission: permissions::Permission) -> Result<(), Str
 }
 
 #[tauri::command]
-fn close_welcome(app: AppHandle) {
+fn close_welcome(app: AppHandle, open: Option<bool>) {
     if let Some(welcome) = window(&app, WELCOME) {
         let _ = welcome.close();
+    }
+    if open == Some(true) {
+        open_bar(&app);
     }
 }
 
@@ -2656,6 +2665,7 @@ pub fn run() {
             install_update,
             cancel_install,
             open_update,
+            open_key_page,
             open_repository,
             crate::voice::voice_status,
             crate::voice::voice_start,

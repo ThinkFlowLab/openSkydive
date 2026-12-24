@@ -751,6 +751,27 @@ describe("private mode", () => {
     expect(sharing(true, "Mail")).toEqual(mail);
     expect(chosenIn({ micOn: true, defaultView: "panel", privateMode: true, privateApp: "Mail" }).defaultView).toBe("panel");
   });
+
+  it("tracks Demo mode from settings and preserves it across task resets", () => {
+    const demo = chosenIn({
+      micOn: true,
+      defaultView: "pill",
+      privateMode: false,
+      privateApp: null,
+      model: { provider: "demo", model: "scripted" },
+    });
+    expect(demo.demo).toBe(true);
+    const real = chosenIn({
+      micOn: true,
+      defaultView: "pill",
+      privateMode: false,
+      privateApp: null,
+      model: { provider: "openrouter", model: "qwen/qwen4-35b-a3b" },
+    });
+    expect(real.demo).toBe(false);
+    const afterClose = run([{ type: "ui/open" }, { type: "ui/close" }], initialState({ demo: true }));
+    expect(afterClose.demo).toBe(true);
+  });
 });
 
 describe("an area agreement, while the bar lets clicks through", () => {

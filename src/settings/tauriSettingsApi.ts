@@ -19,6 +19,7 @@ function notesCall(command: string, args: Record<string, unknown>): Promise<AppN
 }
 
 export const openRepository = (): Promise<void> => readable(invoke<void>("open_repository"));
+export const openKeyPage = (provider: string): Promise<void> => readable(invoke<void>("open_key_page", { provider }));
 
 export function tauriSettingsApi(platform: Platform): SettingsApi {
   return {
@@ -39,6 +40,7 @@ export function tauriSettingsApi(platform: Platform): SettingsApi {
     installUpdate: (version) => readable(invoke<void>("install_update", { version })),
     cancelInstall: () => invoke<void>("cancel_install"),
     onInstall: (heard) => void listenJson<Install>("update-install", heard),
+    openKeyPage,
     openRepository,
     openUpdate: async () => {
       try {

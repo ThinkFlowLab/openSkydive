@@ -6,7 +6,7 @@ import type { OverlayMode, VoiceProvider } from "./core/protocol";
 import type { Platform } from "./core/shortcuts";
 import { createSettingsView } from "./settings/settingsView";
 import type { HistoryItem, Settings } from "./settings/api";
-import { openRepository, tauriSettingsApi } from "./settings/tauriSettingsApi";
+import { openKeyPage, openRepository, tauriSettingsApi } from "./settings/tauriSettingsApi";
 import { fakeHistory } from "./transport/fakeHistory";
 import { FakeTransport } from "./transport/fakeTransport";
 import { tauriVoiceKeeper, tauriVoiceSetup, wanted } from "./transport/tauriVoiceSetup";
@@ -291,6 +291,7 @@ async function startWelcome(): Promise<void> {
         throw new Error(String(error));
       }
     },
+    openKeyPage,
     watchSettings: (changed) => void listenJson("settings-changed", changed),
     openShortcut: async () => ((await tauriShell.invoke("get_bindings")) as Record<string, string>)["toggle"] ?? "Alt+Space",
     voice: voiceSetupOn(platform),
@@ -298,7 +299,7 @@ async function startWelcome(): Promise<void> {
     streaming: platform === "windows" ? streamingSetup : null,
     recheckKeys: async () => void (await tauriShell.invoke("recheck_keys")),
     dictation: platform === "mac" || new WebSpeechSource().available,
-    close: () => void tauriShell.invoke("close_welcome"),
+    close: (open) => void tauriShell.invoke("close_welcome", { open: open === true }),
   });
 }
 

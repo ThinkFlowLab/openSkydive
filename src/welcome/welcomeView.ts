@@ -48,7 +48,8 @@ export interface WelcomeApi extends ModelPickerApi {
   recheckKeys(): Promise<void>;
   /** Whether speech can be typed for the person without cloud voice. */
   dictation: boolean;
-  close(): void;
+  /** Closes the welcome window; when `openBar` is true, opens the bar right away so the person can start. */
+  close(openBar?: boolean): void;
 }
 
 export interface Timer {
@@ -75,6 +76,14 @@ const HELPER = "Jiuwen CUA";
 
 export type PermissionStep = "accessibility" | "screen";
 type Step = PermissionStep | "model" | "voice" | "ready";
+
+const STEP_LABELS: Record<Step, string> = {
+  accessibility: "Accessibility",
+  screen: "Screen Recording",
+  model: "Model",
+  voice: "Voice",
+  ready: "Ready",
+};
 
 const PERMISSION_PAGES: Record<PermissionStep, { title: string; body: string; name: string }> = {
   accessibility: {
@@ -125,21 +134,39 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
   let index = 0;
   let stopPolling: () => void = () => {};
 
+  const skippableBack = (step: Step): boolean =>
+    (step === "voice" && isDemoModel(choice.model)) ||
+    (step === "accessibility" && granted.accessibility) ||
+    (step === "screen" && granted.screen);
+
+  const previousIndex = (from: number): number | null => {
+    for (let i = from - 1; i >= 0; i--) {
+      if (!skippableBack(steps[i] as Step)) return i;
+    }
+    return null;
+  };
+
   const go = (by: 1 | -1): void => {
     stopPolling();
     stopPolling = () => {};
-    index = Math.max(0, Math.min(index + by, steps.length - 1));
-    // Demo has no cloud voice.
-    if (steps[index] === "voice" && isDemoModel(choice.model)) index += by;
+    if (by === -1) {
+      const prev = previousIndex(index);
+      if (prev === null) return;
+      index = prev;
+    } else {
+      index = Math.max(0, Math.min(index + 1, steps.length - 1));
+      // Demo has no cloud voice.
+      if (steps[index] === "voice" && isDemoModel(choice.model)) index = Math.min(index + 1, steps.length - 1);
+    }
     render();
   };
   const next = (): void => go(1);
-  const back = (): HTMLElement[] => (mac || index === 0 ? [] : [button("Back", "", () => go(-1))]);
+  const back = (): HTMLElement[] => (previousIndex(index) === null ? [] : [button("Back", "", () => go(-1))]);
 
-  function progress(): HTMLElement {
+  function progress(step: Step): HTMLElement {
     return el("div", { class: "progress", "aria-label": `Step ${index + 1} of ${steps.length}` }, [
       el("span", { class: "dots" }, steps.map((_, i) => el("span", { class: i === index ? "dot on" : i < index ? "dot past" : "dot" }))),
-      `Step ${index + 1} of ${steps.length}`,
+      `Step ${index + 1} of ${steps.length} · ${STEP_LABELS[step]}`,
     ]);
   }
 
@@ -169,6 +196,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
       actions(
         button("Open System Settings", "primary", () => void api.openGuide()),
         button("Not now", "", next),
+        ...back(),
       ),
       status,
       el("p", { class: "hint" }, ["Not in the list? Drag the app tile from the guide into it."]),
@@ -206,7 +234,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     return [
       el("h1", {}, ["Choose your model"]),
       el("p", {}, [mac ? `Use a cloud provider or a model on this computer. ${later}` : `openSkydive looked for keys in your environment variables and the system keychain. ${later}`]),
-      createModelPicker(api, { inUse: choice, saveLabel: "Save and continue", actions: [demo, skip], saved: chosen, ...list }),
+      createModelPicker(api, { inUse: choice, saveLabel: "Save and continue", actions: [demo, skip, ...back()], saved: chosen, ...list }),
       error,
       el("p", { class: "hint" }, [
         "No key? Demo plays a scripted task. No model runs, nothing is sent over the network, and nothing is clicked or typed.",
@@ -215,30 +243,35 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
   }
 
   function readyPage(): HTMLElement[] {
+    const startButton = button("Start", "primary", () => api.close(true));
     const howDemo = el("p", {}, [
       `Demo is on: it plays a scripted task. No model runs, nothing is sent over the network, and nothing is clicked or typed. Press `,
       el("kbd", {}, [shortcut]),
       `, then say or type anything to play it. Pick a real model in Settings → Models when you have a key.`,
     ]);
     if (isDemoModel(choice.model)) {
-      return [el("h1", {}, ["You're set"]), howDemo, actions(button("Start", "primary", () => api.close()), ...back())];
+      return [el("h1", {}, ["You're set"]), howDemo, actions(startButton, ...back())];
     }
     const missing = [
       ...(granted.accessibility ? [] : ["Accessibility"]),
       ...(granted.screen ? [] : ["Screen Recording"]),
       ...(modelReady ? [] : ["a model"]),
     ];
-    if (!mac) return howItWorks(api, shortcut, missing, [button("Start", "primary", () => api.close()), ...back()]);
-    const how = el("p", {}, [`Press `, el("kbd", {}, [shortcut]), `, then say or type what to do. Press Esc twice to stop it.`]);
+    if (!mac) return howItWorks(api, shortcut, missing, [startButton, ...back()]);
+    const macTips = el("ul", { class: "how" }, [
+      el("li", {}, ["Press ", el("kbd", {}, [shortcut]), ", then say or type what to do."]),
+      el("li", {}, ["Move your mouse or type anytime to pause. Press ", el("kbd", {}, ["Esc"]), " twice to stop."]),
+      el("li", {}, ["Risky steps (sending, deleting, paying) ask first. Try Dry run or Guide to preview without clicking."]),
+    ]);
     if (missing.length === 0) {
-      return [el("h1", {}, ["You're set"]), how, ...inUseNow(api, false), actions(button("Start", "primary", () => api.close()))];
+      return [el("h1", {}, ["You're set"]), macTips, ...inUseNow(api, false), actions(startButton, ...back())];
     }
     return [
       el("h1", {}, ["Almost set"]),
-      el("p", {}, [`The agent can't act until it has ${missing.join(" and ")}. Open this window again from the menu bar: Permissions and key…`]),
-      how,
+      el("p", {}, [`The agent can't act until it has ${missing.join(" and ")}. Go back to finish now, or open this window again from the menu bar: Permissions and key…`]),
+      macTips,
       ...inUseNow(api, !modelReady),
-      actions(button("Start", "primary", () => api.close())),
+      actions(startButton, ...back()),
     ];
   }
 
@@ -252,7 +285,11 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
 
   function render(): void {
     const step = steps[index] ?? "ready";
-    root.replaceChildren(el("main", { class: "welcome" }, [progress(), ...pages[step]()]));
+    const brand = el("div", { class: "welcome-brand" }, [
+      el("img", { src: "/brand/logo.svg", alt: "", width: "22", height: "22" }),
+      el("span", {}, ["openSkydive"]),
+    ]);
+    root.replaceChildren(el("main", { class: "welcome" }, [brand, progress(step), ...pages[step]()]));
     document.documentElement.scrollTop = 0;
     root.querySelector<HTMLElement>("select")?.focus();
   }

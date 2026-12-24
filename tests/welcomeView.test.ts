@@ -29,6 +29,7 @@ class FakeApi implements WelcomeApi {
   guides = 0;
   stored: [string, string][] = [];
   closed = false;
+  openedBar: boolean | undefined;
   failCheck = false;
   platform = (): Platform => "mac";
   permissions = async (): Promise<Permissions> => {
@@ -64,7 +65,10 @@ class FakeApi implements WelcomeApi {
     if (customAddress !== undefined) this.customAddress = customAddress;
   };
   openShortcut = async (): Promise<string> => "Alt+Space";
-  close = (): void => void (this.closed = true);
+  close = (openBar?: boolean): void => {
+    this.closed = true;
+    this.openedBar = openBar;
+  };
 }
 
 /** A clock the test moves by hand. */
@@ -879,5 +883,50 @@ describe("the voice step", () => {
     await start();
     await click("Use Demo");
     expect(title()).toBe("You're set");
+  });
+});
+
+describe("getting started polish", () => {
+  it("labels each step clearly, lets Mac users go back to skipped steps, and skips already-granted permissions", async () => {
+    await start();
+    expect(root.textContent).toContain("Step 1 of 4 · Accessibility");
+    // Grant Accessibility: wizard auto-advances to Screen Recording.
+    api.granted.accessibility = true;
+    await timer.advance(1600);
+    expect(title()).toBe("Let openSkydive see your screen");
+    expect(root.textContent).toContain("Step 2 of 4 · Screen Recording");
+    // No Back button on Screen Recording because Accessibility is already granted.
+    expect([...root.querySelectorAll("button")].map((b) => b.textContent)).not.toContain("Back");
+    // Skip Screen Recording and Model to land on Almost set.
+    await click("Not now");
+    expect(root.textContent).toContain("Step 3 of 4 · Model");
+    await click("Not now");
+    expect(title()).toBe("Almost set");
+    expect(root.textContent).toContain("Step 4 of 4 · Ready");
+    // Going back from Almost set returns to the skipped Model step, then Screen Recording.
+    await click("Back");
+    expect(title()).toBe("Choose your model");
+    await click("Back");
+    expect(title()).toBe("Let openSkydive see your screen");
+  });
+
+  it("opens the bar when clicking Start, and shows quick-start safety tips on Mac", async () => {
+    api.granted = { ...ALL };
+    api.keyFound = true;
+    await start();
+    expect(title()).toBe("You're set");
+    expect(root.textContent).toContain("Move your mouse or type anytime to pause");
+    expect(root.textContent).toContain("Dry run or Guide");
+    await click("Start");
+    expect(api.closed).toBe(true);
+    expect(api.openedBar).toBe(true);
+  });
+
+  it("does not request opening the bar when closing the setup error screen", async () => {
+    api.failCheck = true;
+    await start();
+    await click("Close");
+    expect(api.closed).toBe(true);
+    expect(api.openedBar).toBeUndefined();
   });
 });
