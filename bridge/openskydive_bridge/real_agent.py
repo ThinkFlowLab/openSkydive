@@ -15,7 +15,7 @@ from .agent_port import Authorize, OnEvent
 from .code_check import KNOWN, check
 from .code_loop import Cut, Worker, begin_run, limited, reset_when_held
 from .app_bindings import Bindings
-from .element_check import LOOK_TITLE, RECHECK_AFTER, ElementCheck, aimed, unresolved_note
+from .element_check import LOOK_TITLE, RECHECK_AFTER, ElementCheck, aimed
 from .driver_options import background_input
 from .id_ledger import RENUMBERED_SAID, STALE_IDS, IdLedger, plan_app
 from .model_config import (
@@ -633,22 +633,20 @@ async def screen(arguments: object, authorize: Authorize, offers_watch: bool = F
         if note is not None:
             return note
         seen, asked_at = {}, 0.0
-        aims, missed = aimed(call.code, element_check.names()) if element_check is not None else ([], {})
+        names = element_check.names() if element_check is not None else {}
+        aims, missed = aimed(call.code, names) if element_check is not None else ([], {})
         if aims and element_check.stale(call.code):
             # Numbers from an earlier driver session are refused at dispatch (STALE_IDS), not read here.
             element_check.unchecked({}, "stale_session")
             aims = []
         if missed:
             element_check.unchecked(missed)  # by shape and count only: never the code's or the app's text
-            note = unresolved_note(missed)
-            if note is not None:
-                return note
         if aims and await authorize(call.title, call.code, probe=True) is None:
             note, seen = await element_check.before(aims)
             if note is not None:
                 return note
             asked_at = element_check.clock()
-        note = await authorize(call.title, call.code)
+        note = await authorize(call.title, call.code, **({"names": names} if names else {}))
         granted = note is None
         if granted and seen and element_check.clock() - asked_at > RECHECK_AFTER:
             note = await element_check.after(seen)

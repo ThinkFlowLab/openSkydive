@@ -15,11 +15,14 @@ new driver session make it unknown. A function's body is read with its parameter
 An element is used when it is acted on: any attribute but ``read`` taken from it (``e.click()``, ``e.type_text``),
 or passed anywhere (an argument, a container). Binding it to a name, or reading it, is not a use. An element by name
 (``.element("Send")``, looked up when it runs) is not counted. An element by number whose app or number this cannot
-name is counted by its shape only (``Resolved.unresolved``), never its text.
+name is counted by its shape only (``Resolved.unresolved``), never its text. A whole number bound to a name is kept as
+an app is, and a sum of such numbers is worked out. ``Resolved.earlier`` says that an earlier call left the element, or
+the function that acts on one: nothing in this call says its number. ``Bindings`` keeps that for every name that may
+hold one, also where the value itself is unknown (a list that was filled, a branch, a lambda, a call that failed).
 """
 
 import ast
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 UNKNOWN = object()  # a value this cannot name
 COMPUTER = object()  # the worker's ``computer``
@@ -40,11 +43,14 @@ class Element:
 @dataclass(frozen=True)
 class _Unresolved:
     shape: str
+    element: bool = True  # an element, or a value that holds some; False: an app
+    earlier: bool = False  # an earlier call left it
 
 
 @dataclass(frozen=True)
 class _Function:
     acts: bool  # its body acts on an element by number
+    earlier: bool = False  # an earlier call defined it
 
 
 # Builtins that can bind or unbind names in the worker (or run code that does). code_check refuses them; should one
@@ -59,14 +65,23 @@ _MAY_REBIND = frozenset({"exec", "eval", "globals", "locals", "vars", "setattr",
 class Resolved:
     elements: list[Element] = field(default_factory=list)  # in order, each once
     unresolved: dict[str, int] = field(default_factory=dict)  # shape: how many uses
+    earlier: bool = False  # an element, or a function that acts on one, of an earlier call whose number is unknown here
     names: dict = field(default_factory=dict)  # every name the code bound, to its value at the end
 
+
+# Methods that put what they are given into a list, set or dict, and those that give out what one holds.
+FILL = frozenset({"append", "appendleft", "add", "insert", "extend", "extendleft", "update", "setdefault",
+                  "__setitem__", "__iadd__"})
+_GIVE = frozenset({"get", "pop", "popleft", "popitem", "items", "keys", "values", "copy", "setdefault", "__getitem__",
+                   "target"})  # the last one: where an element is, which a click takes too
+_READS = frozenset({"read", "read_text", "text", "screenshot"})
 
 _STATEMENT_LISTS = ("body", "orelse", "finalbody")
 
 
 class _Scope:
-    def __init__(self, base: dict, names: dict | None = None):
+    def __init__(self, base: dict, names: dict | None = None, earlier: frozenset = frozenset()):
+        self.earlier = earlier  # the names of earlier calls
         self.base = base  # names from earlier calls (or the enclosing scope)
         self.names = dict(names or {})  # names bound here
 
@@ -78,7 +93,7 @@ class _Scope:
         return COMPUTER if name == "computer" else UNKNOWN
 
     def copy(self) -> "_Scope":
-        return _Scope(self.base, self.names)
+        return _Scope(self.base, self.names, self.earlier)
 
     def merge(self, *others: "_Scope") -> None:
         """This scope's names as any of the ways that end here leaves them: one value only where all agree."""
@@ -92,7 +107,7 @@ class _Scope:
 
 class _Walk:
     def __init__(self, base: dict):
-        self.scope = _Scope(base)
+        self.scope = _Scope(base, earlier=frozenset(base))
         self.result = Resolved()
         self.recording = True
         self.depth = 0  # inside a function's body: it runs when called, with names this cannot know then
@@ -103,6 +118,10 @@ class _Walk:
     def _use(self, value) -> None:
         if not self.recording:
             return
+        if isinstance(value, _Function) and value.earlier and value.acts:
+            value = _Unresolved("called_function", earlier=True)  # handed on: called where this does not see
+        if isinstance(value, _Unresolved) and value.earlier and value.element:
+            self.result.earlier = True
         if self.depth and isinstance(value, (Element, _Unresolved)):
             self.inside += 1
             value = _Unresolved("inside_function")
@@ -116,8 +135,8 @@ class _Walk:
 
     def _bind(self, target: ast.AST, value) -> None:
         if isinstance(target, ast.Name):
-            self.scope.names[target.id] = (value if isinstance(value, (App, Element, _Unresolved)) or value is COMPUTER
-                                           else UNKNOWN)
+            self.scope.names[target.id] = (value if isinstance(value, (App, Element, _Unresolved, _Function))
+                                           or value is COMPUTER or type(value) is int else UNKNOWN)
             return
         if isinstance(value, (Element, _Unresolved)):
             self._use(value)  # stored somewhere this does not follow
@@ -148,8 +167,18 @@ class _Walk:
     def _eval(self, node: ast.AST):
         match node:
             case ast.Name():
-                return self.scope.get(node.id)
+                value = self.scope.get(node.id)
+                if node.id not in self.scope.names and node.id in self.scope.earlier and isinstance(
+                        value, (_Unresolved, _Function)):
+                    return replace(value, earlier=True)
+                return value
             case ast.Constant():
+                return node.value if type(node.value) is int else UNKNOWN
+            case ast.BinOp(op=ast.Add() | ast.Sub() | ast.Mult() as op):
+                left, right = self._value(node.left), self._value(node.right)
+                if type(left) is int and type(right) is int and max(abs(left), abs(right)) < 1 << 31:
+                    return left + right if isinstance(op, ast.Add) else (
+                        left - right if isinstance(op, ast.Sub) else left * right)
                 return UNKNOWN
             case ast.NamedExpr():
                 value = self._value(node.value, binding=True)
@@ -189,9 +218,8 @@ class _Walk:
             return UNKNOWN
         callee = self._eval(func)  # a method of an element (``e.click``) is its use; ``e.read`` is not
         self._arguments(node)
-        if (isinstance(callee, _Function) and callee.acts and isinstance(func, ast.Name)
-                and func.id not in self.scope.names):
-            self._use(_Unresolved("called_function"))  # one an earlier call defined: its uses were not read here
+        if isinstance(callee, (_Function, _Unresolved)) and callee.earlier and _acts_or_is_element(callee):
+            self._use(_Unresolved("called_function", earlier=True))  # one an earlier call defined: its uses were not read here
         called = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else None
         if called in _MAY_REBIND or not isinstance(func, (ast.Name, ast.Attribute)):
             self._forget_all()  # it may rebind any name (a computed callee may be one of them)
@@ -230,11 +258,13 @@ class _Walk:
             literal = node.keywords[0].value
         if isinstance(literal, ast.Constant) and type(literal.value) in (int, str):
             return App(literal.value)
-        return _Unresolved("app_not_a_literal")
+        return _Unresolved("app_not_a_literal", element=False)
 
     def _element(self, node: ast.Call, base):
-        self._arguments(node)
+        given = [self._value(a.value if isinstance(a, ast.Starred) else a) for a in node.args]
+        named = {keyword.arg: self._value(keyword.value) for keyword in node.keywords}
         number = node.args[0] if node.args else None
+        which = given[0] if given else named.get("target")
         options = []
         for keyword in node.keywords:
             if keyword.arg == "target" and number is None:
@@ -247,13 +277,13 @@ class _Walk:
             return UNKNOWN  # an element by name: looked up when it runs
         if len(node.args) > 1:
             return _Unresolved("element_with_more_arguments")
-        if not (isinstance(number, ast.Constant) and type(number.value) is int):
+        if type(which) is not int or isinstance(number, ast.Starred):
             return _Unresolved("computed_number")
         if isinstance(base, _Unresolved):
-            return base
+            return _Unresolved(base.shape)
         if not isinstance(base, App):
             return _Unresolved("app_not_resolved")
-        return Element(base.literal, number.value, tuple(options))
+        return Element(base.literal, which, tuple(options))
 
     def _comprehension(self, node) -> None:
         outer = self.scope
@@ -275,7 +305,7 @@ class _Walk:
         for default in [*arguments.defaults, *(d for d in arguments.kw_defaults if d is not None)]:
             self._value(default)
         outer = self.scope
-        inner = _Scope({**outer.base, **outer.names})
+        inner = _Scope({**outer.base, **outer.names}, earlier=outer.earlier - outer.names.keys())
         for argument in ast.walk(arguments):
             if isinstance(argument, ast.arg):
                 inner.names[argument.arg] = UNKNOWN
@@ -335,6 +365,8 @@ class _Walk:
         match node:
             case ast.Assign():
                 value = self._value(node.value, binding=True)
+                if value is UNKNOWN and _holds_elements(node.value):
+                    value = _Unresolved("kept_in_a_value")
                 for target in node.targets:
                     self._bind(target, value)
             case ast.AnnAssign():
@@ -417,6 +449,127 @@ class _Walk:
                     self._unknown_names(case)
 
 
+def _holds_elements(value: ast.expr) -> bool:
+    """Whether a list, tuple, set or dict written here holds elements themselves, not what was read from them."""
+    if not isinstance(value, (ast.List, ast.Tuple, ast.Set, ast.Dict, ast.ListComp, ast.SetComp, ast.DictComp)):
+        return False
+    taken_from = {id(node.value) for node in ast.walk(value) if isinstance(node, ast.Attribute)}
+    return any(isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "element"
+               and id(node) not in taken_from for node in ast.walk(value))
+
+
+_ELEMENT = "."  # stands among the names for an element the code takes itself; no name is written like this
+
+
+class _Holders:
+    """The names that may hold an element, or a function that acts on one, once this code ran. The order of the
+    statements is not followed: a name that anything in the code may have given one counts. Each part of the code is
+    read once, as this runs where Stop is read."""
+
+    def __init__(self, tree: ast.Module, earlier: dict):
+        nodes = list(ast.walk(tree))
+        self._called = {id(node.func) for node in nodes if isinstance(node, ast.Call)}
+        self._lambdas: dict[int, set[str]] = {}
+        gives: dict[str, set[str]] = {}  # a name, and the names that hold one if it does
+        for node in nodes:
+            targets, sources = self._binding(node)
+            for source in sources if targets else ():
+                gives.setdefault(source, set()).update(targets)
+        self.names = {name for name, value in earlier.items() if _acts_or_is_element(value)}
+        self.given: set[str] = set()  # those this code gave one
+        waiting = [_ELEMENT, *self.names]
+        while waiting:
+            for name in gives.pop(waiting.pop(), ()):
+                self.given.add(name)
+                if name not in self.names:
+                    self.names.add(name)
+                    waiting.append(name)
+
+    def _binding(self, node: ast.AST) -> tuple[set[str], set[str]]:
+        """The names this gives a value, and the names (or ``_ELEMENT``) that value may be or act on."""
+        match node:
+            case ast.Assign(targets=targets, value=value):
+                pass
+            case (ast.AnnAssign(target=target, value=value) | ast.AugAssign(target=target, value=value)
+                  | ast.NamedExpr(target=target, value=value) | ast.For(target=target, iter=value)
+                  | ast.comprehension(target=target, iter=value)
+                  | ast.withitem(optional_vars=target, context_expr=value)):
+                targets = [target]
+            case ast.FunctionDef(name=name, body=body) | ast.AsyncFunctionDef(name=name, body=body):
+                return {name}, set().union(*(self._sources(statement, _READS) for statement in body))
+            case ast.Call(func=ast.Attribute(attr=attr, value=filled), args=arguments, keywords=keywords) if attr in FILL:
+                values = [*arguments, *(keyword.value for keyword in keywords)]
+                return _roots(filled), set().union(*map(self._sources, values))
+            case _:
+                return set(), set()
+        names = set().union(*(_roots(target) for target in targets if target is not None))
+        return names, self._sources(value) if value is not None and names else set()
+
+    def _sources(self, tree: ast.AST, reads: frozenset | None = None) -> set[str]:
+        """The names that make what this gives an element, or something that acts on one; not what was taken from one,
+        such as its text. ``reads``: in code that runs later, where only these are taken from an element without
+        acting."""
+        found: set[str] = set()
+        apart: set[int] = set()  # what only gives something that is taken from it
+        nodes = list(ast.walk(tree))
+        for node in nodes:
+            if isinstance(node, ast.Lambda):
+                if id(node) not in self._lambdas:
+                    self._lambdas[id(node)] = self._sources(node.body, _READS)
+                found |= self._lambdas[id(node)]
+            if isinstance(node, ast.Attribute) and node.attr not in _GIVE and (reads is None or node.attr in reads):
+                base = node.value
+                while isinstance(base, (ast.Attribute, ast.Subscript, ast.Call)) and id(base) not in apart:
+                    apart.add(id(base))
+                    base = base.func if isinstance(base, ast.Call) else base.value
+                apart.add(id(base))
+        for node in nodes:
+            if id(node) in apart and not (isinstance(node, ast.Attribute) and node.attr == "element"
+                                          and id(node) not in self._called):
+                continue
+            match node:
+                case ast.Attribute(attr="element"):
+                    found.add(_ELEMENT)
+                case ast.Call(func=ast.Name(id="getattr"), args=[_, name, *_]) if not (
+                        isinstance(name, ast.Constant) and name.value != "element"):
+                    found.add(_ELEMENT)
+                case ast.Name(id=name):
+                    found.add(name)
+        return found
+
+
+def _acts_or_is_element(value) -> bool:
+    match value:
+        case _Unresolved(element=held) | _Function(acts=held):
+            return held
+    return isinstance(value, Element)
+
+
+def _roots(target: ast.AST) -> set[str]:
+    """The names a target binds, or whose value it changes: ``d`` in ``d["x"] = ...``."""
+    if isinstance(target, (ast.Tuple, ast.List)):
+        return set().union(*map(_roots, target.elts))
+    while isinstance(target, (ast.Attribute, ast.Subscript, ast.Starred, ast.Call)):
+        target = target.func if isinstance(target, ast.Call) else target.value
+    return {target.id} if isinstance(target, ast.Name) else set()
+
+
+def _left(code: str, before: dict, names: dict, whole: bool) -> dict:
+    """``names`` after this code, those of unknown value that may hold an element marked as such."""
+    try:
+        tree = ast.parse(code)
+        holders = _Holders(tree, before)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return names
+    held = holders.names
+    if whole:  # a name surely given a new value since, and never one that may hold an element
+        given = {name for node in tree.body if isinstance(node, ast.Assign) for target in node.targets
+                 for name in _roots(target) if not isinstance(target, (ast.Attribute, ast.Subscript))}
+        held = held - (given - holders.given)
+    return {name: _Unresolved("kept_in_a_value") if name in held and (value is UNKNOWN or value == _Function(False))
+            else value for name, value in names.items()}
+
+
 def resolve(code: str, names: dict | None = None) -> Resolved:
     """The elements this code acts on by number, with their apps, given the names earlier calls left (``names``)."""
     try:
@@ -450,6 +603,7 @@ class Bindings:
         before = self.names(session)
         after = resolve(code, before).names
         if whole:
-            self._names = {**before, **after}
+            self._names = _left(code, before, {**before, **after}, whole)
             return
-        self._names = {**before, **{name: UNKNOWN for name in after}}  # it may have stopped anywhere
+        # It may have stopped anywhere.
+        self._names = _left(code, before, {**before, **{name: UNKNOWN for name in after}}, whole)
