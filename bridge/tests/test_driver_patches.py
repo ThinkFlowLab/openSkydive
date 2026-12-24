@@ -279,7 +279,7 @@ async def test_a_slow_driver_python_holds_up_nothing_else(monkeypatch, tmp_path,
 
     class Connection:
         def __init__(self, config):
-            started.append(config.command)
+            started.append((config.command, config.env["COMPUTER_USE_EXPERIENCE_DISABLED"]))
 
         @asynccontextmanager
         async def activity_turn(self):
@@ -308,7 +308,7 @@ async def test_a_slow_driver_python_holds_up_nothing_else(monkeypatch, tmp_path,
             _let_go(tmp_path)
         await asyncio.sleep(0.01)
     await waiting
-    assert ticks >= 3 and started == [python]
+    assert ticks >= 3 and started == [(python, "1")]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for the other Python")
