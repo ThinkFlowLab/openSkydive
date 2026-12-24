@@ -367,8 +367,9 @@ Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgp
   always asked about, except a terminal in a web page or a remote desktop, and a script opened by double-clicking it.
   [How sure is "asks first"?](docs/using.md#how-sure-is-asks-first)
 - **Stop and pause.** Esc Esc stops the task. In Act mode, touching the mouse or keyboard pauses it, unless you turn
-  that off. While the agent is clicking or typing, a brief touch may not count. If you keep going, it pauses when that
-  step ends.
+  that off. While the agent is clicking or typing, a brief touch may not count: keep moving the mouse for about half a
+  second to pause it there and then. On Linux (X11), a key, a click or the wheel does so too. In the other cases (keys,
+  clicks and the wheel on Windows and macOS, moving the mouse during a step that drags, Wayland) it pauses when that step ends, if you keep going.
 - **[Change course mid-task](docs/using.md#change-course-mid-task).** Type "not 30, make it 20" while it works.
 - **[Private mode](docs/private-mode.md).** The agent works in one app you pick. openSkydive checks each step's
   code before it runs. Code written to get past the check could still reach another app.

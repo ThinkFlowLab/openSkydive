@@ -41,6 +41,16 @@ def test_a_pause_holds_and_says_why_once():
     assert arbiter.paused and not arbiter.free
 
 
+def test_pause_pressed_after_your_hands_paused_holds_until_resume_is_pressed():
+    arbiter, said, _ = started()
+    arbiter.signal(user_input("moved"))
+    assert arbiter.signal(pause_button("Paused")) and arbiter.holder == "pause_button" and not arbiter.free
+    assert not arbiter.signal(user_input("moved")) and not arbiter.signal(voice_pause())
+    assert not arbiter.signal(voice_resume())
+    assert [fields["reason"] for _, fields in said] == ["moved"]
+    assert arbiter.signal(resume_button()) and arbiter.free
+
+
 def test_nothing_happens_when_no_run_is_going():
     arbiter, said, _ = started()
     assert not arbiter.signal(pause_button("Paused"), running=False)
