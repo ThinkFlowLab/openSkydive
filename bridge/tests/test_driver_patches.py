@@ -3,14 +3,10 @@
 import asyncio
 import contextlib
 import logging
-import os
-import shutil
-import subprocess
 import sys
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
 from types import SimpleNamespace
 
 import pytest
@@ -244,36 +240,6 @@ def test_the_setup_check_asks_the_other_python(monkeypatch, tmp_path):
         assert (doctor.runtime_problem(load) or "None").find(str(said)) >= 0
 
 
-def test_the_python_that_is_asked_is_the_one_that_is_started(monkeypatch, tmp_path):
-    pytest.importorskip("mcp")
-
-    @dataclass
-    class Program:
-        command: str = "the bridge's"
-
-    @dataclass
-    class Config:
-        mcp: Program = field(default_factory=Program)
-
-        def mcp_config(self):
-            return self.mcp
-
-    def run(command, **options):
-        asked.append(command[0])
-        raise OSError
-
-    asked, program = [], tmp_path / ("driver-python" + (".exe" if sys.platform == "win32" else ""))
-    program.touch()
-    program.chmod(0o755)
-    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
-    monkeypatch.setenv(driver_patches.DRIVER_PYTHON, "driver-python")
-    monkeypatch.setattr(subprocess, "run", run)
-    with pytest.raises(AgentFailed):
-        driver_patches.require()
-    started = driver_patches.with_driver_python(Config()).mcp.command
-    assert asked == [started] and os.path.samefile(started, program) and shutil.which(started) == started
-
-
 def test_the_driver_python_changes_the_program_only(monkeypatch, tmp_path):
     pytest.importorskip("computer_use_agent")
     from openskydive_bridge.jiuwen_agent import JiuwenAgent
@@ -338,7 +304,7 @@ async def test_a_stop_while_the_other_python_is_asked_starts_no_driver_and_needs
     monkeypatch.setattr(connection, "McpConnection", started.append)
     monkeypatch.setenv(driver_patches.DRIVER_PYTHON, _other_python(tmp_path, PATCHED, says=_until_let_go(tmp_path)))
     calling, worker = asyncio.ensure_future(desktop.call("Look", "1")), Worker(desktop.reset)
-    while not (tmp_path / "asked").exists():
+    while not calling.done() and not (tmp_path / "asked").exists():
         await asyncio.sleep(0.01)
     calling.cancel()
     await asyncio.gather(calling, return_exceptions=True)

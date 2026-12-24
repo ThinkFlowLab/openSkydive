@@ -1,9 +1,16 @@
 """driver_options: the bridge reads the installed driver's source for patch 0002's options before it uses them."""
 
 import logging
+import os
+import shutil
+import sys
+from dataclasses import dataclass, field
 from pathlib import Path
 
+import pytest
+
 from openskydive_bridge import driver_options, driver_patches
+from openskydive_bridge.openjiuwen_shapes import AgentFailed
 
 REAL_SUPPORTED = driver_options.supported  # before conftest's stand-in
 
@@ -62,3 +69,37 @@ def test_an_unpatched_driver_in_another_python_is_not_sent_to_the_setup(monkeypa
         REAL_SUPPORTED.cache_clear()
     assert [r.getMessage() for r in caplog.records] == [driver_options.UNPATCHED_ELSEWHERE]
     assert "OPENSKYDIVE_DRIVER_PYTHON" in caplog.text and "Run the setup" not in caplog.text
+
+
+def test_the_driver_python_that_is_asked_is_the_one_that_is_started(monkeypatch, tmp_path):
+    @dataclass
+    class Program:
+        command: str = "the bridge's"
+
+    @dataclass
+    class Config:
+        mcp: Program = field(default_factory=Program)
+
+        def mcp_config(self):
+            return self.mcp
+
+    def run(python, *args, **options):
+        asked.append(python)
+        raise OSError
+
+    asked, real, named = [], tmp_path / "real-python", tmp_path / "path" / "driver-python"
+    named.parent.mkdir()
+    real.touch()
+    real.chmod(0o755)
+    if sys.platform == "win32":
+        named = named.with_suffix(".exe")
+        named.touch()
+    else:
+        named.symlink_to(real)
+    monkeypatch.setenv("PATH", str(named.parent) + os.pathsep + os.environ["PATH"])
+    monkeypatch.setenv(driver_patches.DRIVER_PYTHON, "driver-python")
+    monkeypatch.setattr(driver_patches, "_run", run)
+    with pytest.raises(AgentFailed):
+        driver_patches.require()
+    started = driver_patches.with_driver_python(Config()).mcp.command
+    assert asked == [started] and os.path.normcase(started) == os.path.normcase(named) and shutil.which(started) == started
