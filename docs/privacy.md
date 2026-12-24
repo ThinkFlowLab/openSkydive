@@ -35,7 +35,7 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   | Custom server | the address you enter | `OPENSKYDIVE_API_KEY`, optional |
 
   OpenRouter passes a request on to a company that runs the model you chose. For the default, `qwen/qwen4-35b-a3b`, openSkydive names
-  the companies to try first (PrimeIntellect, Inworld, DeepInfra). `OPENSKYDIVE_HOSTS` names others, or `default` none.
+  the companies to try first (PrimeIntellect at its standard tier, Inworld, DeepInfra). `OPENSKYDIVE_HOSTS` names others, or `default` none.
 - **A custom server** receives the same model requests, and `OPENSKYDIVE_API_KEY` if it is set, at the address you enter.
   The address is kept in `settings.json` on your computer.
 - **The Qwen brain** is off by default. Only **Settings → Models → How tasks run → Another realtime model → Qwen Omni (realtime)** turns
@@ -72,6 +72,9 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   bridge is started with `OPENSKYDIVE_BRAIN=qwen4-local`. It sends the request, window text and screenshots to the
   model server at `OPENSKYDIVE_API_BASE`, and only an address on this computer is accepted. Cloud voice, when it is on,
   still sends what you say to its provider.
+- **A long window with Streaming, the Qwen brain or local Qwen4**: an element list over 12,000 characters goes in parts.
+  The model gets the first part, and any later part when it asks for it, each with a new screenshot of the window. So text
+  far down a long window can reach the same provider too.
 - **Your keys** stay in the system keychain (or your environment) and go only to the provider they belong to. The
   keychain is Keychain on macOS, Credential Manager on Windows and Secret Service on Linux, and the entries are
   under `dev.thinkflowlab.openskydive`. openSkydive can replace a saved key but never deletes one: remove it in the

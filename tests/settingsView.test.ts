@@ -158,9 +158,10 @@ class FakeApi implements SettingsApi {
   }
   localModel: LocalModelStatus | Error = { status: "ok", text: "Fast local model: on (locate and watch_and_click).", fix: null };
   setupCalls: boolean[] = [];
+  setupRows: LocalModelStatus[] = [{ status: "missing", text: "Microphone blocked", fix: "Open system settings" }];
   async checkSetup(online: boolean): Promise<LocalModelStatus[]> {
     this.setupCalls.push(online);
-    return [{ status: "missing", text: "Microphone blocked", fix: "Open system settings" }];
+    return this.setupRows;
   }
   async localModelStatus() {
     if (this.localModel instanceof Error) throw this.localModel;
@@ -283,6 +284,53 @@ describe("setup checks", () => {
     await flush();
     expect(text()).not.toContain("Microphone blocked");
     expect(byLabel<HTMLInputElement>("Include connection tests").disabled).toBe(true);
+  });
+
+  it("reports Connection verified even with a Windows microphone warning, and keeps warnings visible independently", async () => {
+    api.setupRows = [
+      { name: "model", status: "ok", text: "Model: openrouter/qwen/qwen4-35b-a3b", fix: null },
+      { name: "model_reply", status: "ok", text: "Model reply: openrouter/qwen/qwen4-35b-a3b answered", fix: null },
+      { name: "microphone", status: "warn", text: "Check microphone access in system settings.", fix: null },
+    ];
+    await open("models");
+    byLabel<HTMLInputElement>("Include connection tests").click();
+    button("Check setup").click();
+    await flush();
+    const status = root.querySelector<HTMLElement>("[data-part=connection-status]")!;
+    expect(status.dataset["connection"]).toBe("verified");
+    expect(status.textContent).toContain("Connection verified");
+    expect(text()).toContain("Check microphone access in system settings.");
+  });
+
+  it("reports failed on a failed model probe and never counts a missing or skipped model probe as verified", async () => {
+    await open("models");
+    api.setupRows = [
+      { name: "model_reply", status: "missing", text: "Model reply: HTTP 404", fix: "Check model ID" },
+      { name: "microphone", status: "ok", text: "Microphone: ready", fix: null },
+    ];
+    byLabel<HTMLInputElement>("Include connection tests").click();
+    button("Check setup").click();
+    await flush();
+    expect(root.querySelector<HTMLElement>("[data-part=connection-status]")?.dataset["connection"]).toBe("failed");
+
+    // Missing model_reply row must not count as verified.
+    api.setupRows = [
+      { name: "model", status: "ok", text: "Model: openrouter/qwen/qwen4-35b-a3b", fix: null },
+      { name: "microphone", status: "ok", text: "Microphone: ready", fix: null },
+    ];
+    byLabel<HTMLInputElement>("Include connection tests").click();
+    button("Check setup").click();
+    await flush();
+    expect(root.querySelector<HTMLElement>("[data-part=connection-status]")?.dataset["connection"]).toBe("not_tested");
+    expect(text()).not.toContain("Connection verified");
+
+    // Skipped realtime probe ("not tested") must not count as verified.
+    api.setupRows = [{ name: "realtime", status: "ok", text: "Task model (gemini-live): Configured. Connection not tested.", fix: null }];
+    byLabel<HTMLInputElement>("Include connection tests").click();
+    button("Check setup").click();
+    await flush();
+    expect(root.querySelector<HTMLElement>("[data-part=connection-status]")?.dataset["connection"]).toBe("not_tested");
+    expect(text()).not.toContain("Connection verified");
   });
 });
 
@@ -2212,4 +2260,24 @@ describe("a change that is refused or still being saved", () => {
     await answer();
     expect(api.settings).toMatchObject({ confirmAll: true, language: "ja" });
   });
+});
+
+it("shows Chinese Windows settings, optional billing and voice controls without translating model IDs", async () => {
+  api.os = "windows";
+  api.settings.language = "zh-CN";
+  await open("models");
+  expect(text()).toContain("任务执行方式");
+  expect(text()).toContain("可能产生费用");
+  expect(text()).toContain(api.settings.model.model);
+  api.setupRows = [{ name: "model_reply", status: "missing", text: "HTTP 401", fix: null }];
+  byLabel<HTMLInputElement>("同时测试连接").click();
+  button("检查配置").click();
+  await flush();
+  expect(text()).toContain("请检查服务商和 API 密钥");
+  await view.show("voice");
+  expect(byLabel<HTMLSelectElement>("语音方式").selectedOptions[0]?.textContent).toBe("系统听写");
+  await view.show("privacy");
+  expect(text()).toContain("直接向控件发送输入");
+  await view.show("history");
+  expect(text()).toContain("暂无任务");
 });

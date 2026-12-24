@@ -1,3 +1,4 @@
+import type { UiLocale } from "../core/uiLocale";
 import type { OverlayState, View } from "../core/overlayState";
 import type { ModelRef } from "../core/modelRef";
 import type { OverlayMode } from "../core/protocol";
@@ -95,10 +96,47 @@ export interface BrainStatus {
 
 /** Whether the fast local model is on, or why not: the `--doctor` check's line (src-tauri/src/doctor.rs). */
 export interface LocalModelStatus {
+  /** Stable row identifier from `doctor::Line` (e.g. "model", "model_key", "model_reply", "realtime", "microphone", "voice"). */
+  name?: string;
   status: "ok" | "warn" | "missing";
   text: string;
   /** Where to read how to turn it on, or null when it is on. */
   fix: string | null;
+}
+
+/** Add a next step only to the relevant failed check. Retain the provider diagnostic. */
+export function modelCheckHint({ name, text, status, fix }: LocalModelStatus, locale: UiLocale): string {
+  const detail = fix && !text.includes(fix) ? " — " + fix : "";
+  if (status !== "missing" || (name !== "model_reply" && name !== "realtime" && name !== "model_key")) return detail;
+  const zh = locale === "zh-CN";
+  const reason = text + detail;
+  let hint = "";
+  if (/\b402\b|insufficient[_ ]quota|balance|billing|credits|余额|额度/i.test(reason))
+    hint = zh ? "请检查账户余额和用量限额。" : "Check your balance and usage limits.";
+  else if (/\b401\b|invalid[_ ]api[_ ]key|model key was refused|unauthorized/i.test(reason) || name === "model_key")
+    hint = zh ? "请检查服务商和 API 密钥。" : "Check the provider and API key.";
+  else if (/\b404\b|model.+not found|model_not_found|model isn't available/i.test(reason))
+    hint = zh ? "请检查模型 ID、服务地址和模型访问权限。" : "Check the model ID, endpoint and model access.";
+  else if (/timed? ?out|connection refused|network|dns|超时/i.test(reason))
+    hint = zh ? "请检查网络和服务地址后重试。" : "Check the network and endpoint, then retry.";
+  return hint ? detail + " — " + hint : detail;
+}
+
+/** Explicit verdict for the task model's own network probe, independent from unrelated setup warnings. */
+export type ModelConnectionState = "verified" | "failed" | "not_tested";
+
+/**
+ * Classifies the task model's actual connection probe independently from overall setup warnings (such as Windows/Linux
+ * microphone reminders). A missing or skipped model probe never counts as verified.
+ */
+export function classifyModelConnection(rows: readonly LocalModelStatus[], testedOnline: boolean): ModelConnectionState {
+  if (!testedOnline) return "not_tested";
+  const probe = rows.find((row) => row.name === "model_reply" || row.name === "realtime");
+  if (probe === undefined) return "not_tested";
+  if (probe.status === "missing") return "failed";
+  if (probe.status === "warn") return "not_tested";
+  if (/\bnot (?:tried|tested)\b/i.test(probe.text)) return "not_tested";
+  return "verified";
 }
 
 export interface UpdateStatus {

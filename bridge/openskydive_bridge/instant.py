@@ -15,6 +15,7 @@ Scope of the first milestone (#417):
 from __future__ import annotations
 
 import ctypes
+import inspect
 import json
 import os
 import re
@@ -23,7 +24,7 @@ import subprocess
 import sys
 import unicodedata
 from dataclasses import dataclass
-from typing import Callable, Mapping
+from typing import Any, Callable, Mapping
 
 from . import code_check
 from .foreground import (
@@ -52,6 +53,25 @@ VERIFIED_PLATFORMS = frozenset({"darwin", "win32"})
 ABORT_PREFIX = "INSTANT_ABORT:"
 MARKER_VERIFIED = "INSTANT_VERIFIED"
 MARKER_SENT = "INSTANT_SENT"
+TIMING_PREFIX = "INSTANT_TIMING "
+BINDING_PREFIX = "INSTANT_BINDING "
+WINDOW_CACHE_TTL_S = 15.0
+
+_KEY_OBSERVE_NONE_SUPPORTED: bool | None = None
+
+
+def supports_press_key_observe_none() -> bool:
+    """Whether the installed computer-use driver supports ``App.press_key(..., observe='none')``."""
+    global _KEY_OBSERVE_NONE_SUPPORTED
+    if _KEY_OBSERVE_NONE_SUPPORTED is not None:
+        return _KEY_OBSERVE_NONE_SUPPORTED
+    try:
+        from computer_use.client.computer import App
+
+        _KEY_OBSERVE_NONE_SUPPORTED = "observe" in inspect.signature(App.press_key).parameters
+    except Exception:  # noqa: BLE001 - optional driver import
+        _KEY_OBSERVE_NONE_SUPPORTED = False
+    return _KEY_OBSERVE_NONE_SUPPORTED
 
 # Verified web browser display names and explicit official release channels only.
 # Helper/renderer/companion processes (e.g. "Safari Helper", "Google Chrome Helper",
@@ -158,6 +178,108 @@ class Intent:
 
 
 @dataclass(frozen=True)
+class InstantTiming:
+    """Privacy-safe per-stage timing breakdown for one Instant command (numbers and fixed codes only).
+
+    Never carries command text, window titles, app names, screenshots, audio or typed values.
+    """
+
+    action: str  # "next_tab" | "prev_tab" | "zoom_in" | "zoom_out" | "zoom_reset"
+    mode: str  # "act" | "dry" | "guide"
+    scope: str  # "every_app" | "one_app"
+    outcome: str  # "verified" | "sent" | "abort" | "not_run" | "uncertain" | "error" | "stopped"
+    total_ms: float
+    target_lookup_ms: float
+    build_step_ms: float
+    authorize_ms: float | None = None
+    recheck_ms: float | None = None
+    driver_call_ms: float | None = None
+    cua_window_lookup_ms: float | None = None
+    cua_input_ms: float | None = None
+    cua_verify_ms: float | None = None
+    driver_overhead_ms: float | None = None
+    abort_code: str | None = None
+    # True when the driver script did not expose per-stage CUA timings (e.g. Private/OneApp mode
+    # where scope forbids imports, or a call that failed before emitting script timings).
+    driver_timing_combined: bool = False
+    # True whenever ``cua_input_ms`` is present and post-write observation was not skipped.
+    input_includes_postwrite_observation: bool = False
+    # True when a verified warm-worker (app_id, window_ref) binding was reused without pre-dispatch list_windows.
+    window_cache_hit: bool = False
+
+    def as_log_fields(self) -> dict[str, str | float | bool | None]:
+        """Return privacy-safe fields suitable for ``RunLog.mark``."""
+        fields: dict[str, str | float | bool | None] = {
+            "action": self.action,
+            "mode": self.mode,
+            "scope": self.scope,
+            "outcome": self.outcome,
+            "total_ms": self.total_ms,
+            "target_lookup_ms": self.target_lookup_ms,
+            "build_step_ms": self.build_step_ms,
+            "driver_timing_combined": self.driver_timing_combined,
+            "input_includes_postwrite_observation": self.input_includes_postwrite_observation,
+            "window_cache_hit": self.window_cache_hit,
+        }
+        if self.authorize_ms is not None:
+            fields["authorize_ms"] = self.authorize_ms
+        if self.recheck_ms is not None:
+            fields["recheck_ms"] = self.recheck_ms
+        if self.driver_call_ms is not None:
+            fields["driver_call_ms"] = self.driver_call_ms
+        if self.cua_window_lookup_ms is not None:
+            fields["cua_window_lookup_ms"] = self.cua_window_lookup_ms
+        if self.cua_input_ms is not None:
+            fields["cua_input_ms"] = self.cua_input_ms
+        if self.cua_verify_ms is not None:
+            fields["cua_verify_ms"] = self.cua_verify_ms
+        if self.driver_overhead_ms is not None:
+            fields["driver_overhead_ms"] = self.driver_overhead_ms
+        if self.abort_code is not None:
+            fields["abort_code"] = self.abort_code
+        return fields
+
+
+@dataclass(frozen=True)
+class CachedWindowBinding:
+    """Verified warm-worker driver window binding, valid only while OS window identity, scope, worker, and holds match."""
+
+    app: str  # casefolded app display name
+    os_window: int | str
+    title: str | None
+    visible_count: int | None
+    app_id: int
+    window_ref: int
+    worker_token: object
+    holds: int
+    saved_at: float
+    match_title: bool = True
+    ttl_s: float = WINDOW_CACHE_TTL_S
+
+    def matches(
+        self,
+        target: Target,
+        *,
+        worker_token: object,
+        holds: int,
+        now: float,
+    ) -> bool:
+        if now - self.saved_at > self.ttl_s:
+            return False
+        if worker_token is not self.worker_token or holds != self.holds:
+            return False
+        if target.app.strip().casefold() != self.app or target.window != self.os_window:
+            return False
+        if self.visible_count is not None and target.visible_count != self.visible_count:
+            return False
+        if self.match_title:
+            clean_title = target.title.strip() if isinstance(target.title, str) and target.title.strip() else None
+            if clean_title != self.title:
+                return False
+        return True
+
+
+@dataclass(frozen=True)
 class InstantStep:
     """One verified, target-bound desktop step produced without calling a model."""
 
@@ -171,6 +293,8 @@ class InstantStep:
     target: Target
     cjk: bool = False
     risky: bool = False
+    skip_postwrite_observe: bool = False
+    used_window_cache: bool = False
 
     @property
     def summary(self) -> str:
@@ -315,6 +439,7 @@ def _build_every_app_code(
     *,
     visible_count: int | None = None,
     verify_tab_change: bool,
+    skip_postwrite_observe: bool = False,
 ) -> str:
     """Build a metadata-only window-catalogue lookup + directed press_key script for macOS/Windows.
 
@@ -326,9 +451,14 @@ def _build_every_app_code(
     chord_lit = json.dumps(chord, ensure_ascii=False)
     title_lit = json.dumps(title, ensure_ascii=False) if title else "None"
     count_lit = str(int(visible_count)) if visible_count is not None and visible_count > 0 else "None"
+    obs_arg = ', observe="none"' if skip_postwrite_observe else ""
     lines = [
+        "import time",
+        "t0 = time.perf_counter()",
         f"cat = computer.list_windows(app_name={app_lit})",
+        "lookup_ms = (time.perf_counter() - t0) * 1000.0",
         "if cat.stop_reasons:",
+        f"    print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)))",
         f"    print({json.dumps(ABORT_PREFIX + 'incomplete')})",
         "else:",
         f"    expected = {title_lit}",
@@ -368,27 +498,88 @@ def _build_every_app_code(
         "        else:",
         "            abort = 'ambiguous'",
         "    if abort is not None:",
+        f"        print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)))",
         f"        print({json.dumps(ABORT_PREFIX)} + abort)",
         "    else:",
-        f"        computer.app(row.app_id).press_key({chord_lit}, window=row.window_ref)",
+        "        t1 = time.perf_counter()",
+        f"        computer.app(row.app_id).press_key({chord_lit}, window=row.window_ref{obs_arg})",
+        "        input_ms = (time.perf_counter() - t1) * 1000.0",
+        f"        print({json.dumps(BINDING_PREFIX)} + 'app_id=' + str(row.app_id) + ' window_ref=' + str(row.window_ref))",
     ]
     if verify_tab_change:
         lines.extend([
-            "        before = row.title",
+            "        before = (row.title or '').strip()",
             "        if before:",
+            "            t2 = time.perf_counter()",
             f"            after = computer.list_windows(app_name={app_lit})",
+            "            verify_ms = (time.perf_counter() - t2) * 1000.0",
             "            same = [r for r in after.windows if r.window_ref == row.window_ref]",
-            "            now = same[0].title if (not after.stop_reasons and len(same) == 1) else None",
+            "            now = (same[0].title or '').strip() if (not after.stop_reasons and len(same) == 1) else None",
+            f"            print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)) + ' input=' + str(round(input_ms, 1)) + ' verify=' + str(round(verify_ms, 1)))",
             "            if now and now != before:",
             f"                print({json.dumps(MARKER_VERIFIED)})",
             "            else:",
             f"                print({json.dumps(MARKER_SENT)})",
             "        else:",
+            f"            print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)) + ' input=' + str(round(input_ms, 1)))",
             f"            print({json.dumps(MARKER_SENT)})",
         ])
     else:
-        lines.append(f"        print({json.dumps(MARKER_SENT)})")
+        lines.extend([
+            f"        print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)) + ' input=' + str(round(input_ms, 1)))",
+            f"        print({json.dumps(MARKER_SENT)})",
+        ])
     return "\n".join(lines)
+
+
+def _build_cached_every_app_code(
+    app_name: str,
+    chord: str,
+    *,
+    app_id: int,
+    window_ref: int,
+    verify_tab_change: bool,
+    before_title: str | None = None,
+    skip_postwrite_observe: bool = False,
+) -> str:
+    """Build a compact warm-worker script reusing a verified ``(app_id, window_ref)`` binding.
+
+    Tab-switch verification compares the post-action title only against the current command's
+    rechecked ``before_title`` (never a stale title carried over from an earlier command).
+    When no trustworthy pre-action title is available, emits ``MARKER_SENT`` only.
+    """
+    app_lit = json.dumps(app_name, ensure_ascii=False)
+    chord_lit = json.dumps(chord, ensure_ascii=False)
+    obs_arg = ', observe="none"' if skip_postwrite_observe else ""
+    aid = int(app_id)
+    wref = int(window_ref)
+    if not verify_tab_change or not before_title:
+        return "\n".join([
+            "import time",
+            "t1 = time.perf_counter()",
+            f"computer.app({aid}).press_key({chord_lit}, window={wref}{obs_arg})",
+            "input_ms = (time.perf_counter() - t1) * 1000.0",
+            f"print({json.dumps(BINDING_PREFIX)} + 'app_id={aid} window_ref={wref}')",
+            f"print({json.dumps(TIMING_PREFIX)} + 'input=' + str(round(input_ms, 1)))",
+            f"print({json.dumps(MARKER_SENT)})",
+        ])
+    before_lit = json.dumps(before_title, ensure_ascii=False)
+    return "\n".join([
+        "import time",
+        f"before = {before_lit}",
+        "t1 = time.perf_counter()",
+        f"computer.app({aid}).press_key({chord_lit}, window={wref}{obs_arg})",
+        "input_ms = (time.perf_counter() - t1) * 1000.0",
+        "t2 = time.perf_counter()",
+        f"after = computer.list_windows(app_name={app_lit})",
+        "verify_ms = (time.perf_counter() - t2) * 1000.0",
+        f"same = [r for r in after.windows if r.window_ref == {wref}]",
+        "now = (same[0].title or '').strip() if (not after.stop_reasons and len(same) == 1) else None",
+        "unchanged = bool(now and (now == before or ('…' in now and before.startswith(now.split('…', 1)[0]) and before.endswith(now.split('…', 1)[1]))))",
+        f"print({json.dumps(BINDING_PREFIX)} + 'app_id={aid} window_ref={wref}')",
+        f"print({json.dumps(TIMING_PREFIX)} + 'input=' + str(round(input_ms, 1)) + ' verify=' + str(round(verify_ms, 1)))",
+        f"print({json.dumps(MARKER_VERIFIED)} if (now and not unchanged) else {json.dumps(MARKER_SENT)})",
+    ])
 
 
 def _build_one_app_code(app_name: str, chord: str, title: str | None) -> str:
@@ -439,6 +630,8 @@ def build_step(
     scope: Scope,
     platform: str | None = None,
     language: str | None = None,
+    cached_binding: tuple[int, int] | None = None,
+    skip_postwrite_observe: bool | None = None,
 ) -> InstantStep | None:
     """Build a directed, scope-checked ``InstantStep`` bound to ``target``, or ``None`` to fall back."""
     plat = _platform_key(platform)
@@ -459,17 +652,37 @@ def build_step(
 
     chord = _chord(intent.action, plat)
     clean_title = target.title.strip() if isinstance(target.title, str) and target.title.strip() else None
+    used_cache = False
+    skip_observe = False
     if isinstance(scope, OneApp):
         code = _build_one_app_code(app_name, chord, clean_title)
     else:
         verify_tab = intent.action in ("next_tab", "prev_tab")
-        code = _build_every_app_code(
-            app_name,
-            chord,
-            clean_title,
-            visible_count=target.visible_count if plat == "darwin" else None,
-            verify_tab_change=verify_tab,
+        skip_observe = (
+            supports_press_key_observe_none()
+            if skip_postwrite_observe is None
+            else bool(skip_postwrite_observe)
         )
+        if cached_binding is not None:
+            used_cache = True
+            code = _build_cached_every_app_code(
+                app_name,
+                chord,
+                app_id=cached_binding[0],
+                window_ref=cached_binding[1],
+                verify_tab_change=verify_tab,
+                before_title=clean_title,
+                skip_postwrite_observe=skip_observe,
+            )
+        else:
+            code = _build_every_app_code(
+                app_name,
+                chord,
+                clean_title,
+                visible_count=target.visible_count if plat == "darwin" else None,
+                verify_tab_change=verify_tab,
+                skip_postwrite_observe=skip_observe,
+            )
 
     # Hard invariants: directed app input only (never global takeover or unaimed keys), passes Private mode and code_check.
     if (
@@ -506,6 +719,8 @@ def build_step(
         target=bound,
         cjk=zh,
         risky=risky,
+        skip_postwrite_observe=skip_observe,
+        used_window_cache=used_cache,
     )
 
 
@@ -538,20 +753,21 @@ _WIN_BROWSER_DRIVER_NAMES: dict[str, str] = {
 }
 
 
-def _mac_front_window(pid: int | None) -> tuple[str, int, str | None, int] | None:
-    """Return ``(owner_name, CGWindowNumber, title_or_none, app_visible_count)`` for the frontmost layer-0 window.
+_MAC_CG_CACHE: dict[str, Any] | None = None
+_MAC_WS_CACHE: dict[str, Any] | None = None
 
-    When ``pid`` is an integer, only a layer-0 window owned by ``pid`` matches as the front window.
-    When ``pid`` is ``None`` (openSkydive's own bar is focused), picks the topmost non-openSkydive
-    layer-0 window on the current Space. ``app_visible_count`` counts all on-screen layer-0 windows
-    sharing that owner display name (matching ``DesktopCapture.windowCatalogue``'s filter).
-    """
+
+def _mac_cg_handles() -> dict[str, Any] | None:
+    """Lazily load and cache macOS CoreGraphics/CoreFoundation handles and constant CFString keys."""
+    global _MAC_CG_CACHE
+    if _MAC_CG_CACHE is not None:
+        return _MAC_CG_CACHE or None
     try:
         cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
         cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
     except OSError:
+        _MAC_CG_CACHE = {}
         return None
-
     c_void_p = ctypes.c_void_p
     cg.CGWindowListCopyWindowInfo.restype = c_void_p
     cg.CGWindowListCopyWindowInfo.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
@@ -568,28 +784,106 @@ def _mac_front_window(pid: int | None) -> tuple[str, int, str | None, int] | Non
     cf.CFNumberGetValue.restype = ctypes.c_bool
     cf.CFNumberGetValue.argtypes = [c_void_p, ctypes.c_long, c_void_p]
     cf.CFRelease.argtypes = [c_void_p]
+    utf8 = 0x08000100
+    _MAC_CG_CACHE = {
+        "cg": cg,
+        "cf": cf,
+        "k_owner": cf.CFStringCreateWithCString(None, b"kCGWindowOwnerName", utf8),
+        "k_name": cf.CFStringCreateWithCString(None, b"kCGWindowName", utf8),
+        "k_pid": cf.CFStringCreateWithCString(None, b"kCGWindowOwnerPID", utf8),
+        "k_num": cf.CFStringCreateWithCString(None, b"kCGWindowNumber", utf8),
+        "k_layer": cf.CFStringCreateWithCString(None, b"kCGWindowLayer", utf8),
+        "k_bounds": cf.CFStringCreateWithCString(None, b"kCGWindowBounds", utf8),
+        "k_width": cf.CFStringCreateWithCString(None, b"Width", utf8),
+        "k_height": cf.CFStringCreateWithCString(None, b"Height", utf8),
+    }
+    return _MAC_CG_CACHE
+
+
+def _mac_nsworkspace_front() -> tuple[str, int | None] | None:
+    """In-process macOS frontmost app lookup via AppKit NSWorkspace (~0.07 ms, zero subprocess forks)."""
+    global _MAC_WS_CACHE
+    if _MAC_WS_CACHE is None:
+        try:
+            objc = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
+            ctypes.CDLL("/System/Library/Frameworks/AppKit.framework/AppKit")
+            c_void_p = ctypes.c_void_p
+            objc.objc_getClass.restype = c_void_p
+            objc.objc_getClass.argtypes = [ctypes.c_char_p]
+            objc.sel_registerName.restype = c_void_p
+            objc.sel_registerName.argtypes = [ctypes.c_char_p]
+            ws_cls = objc.objc_getClass(b"NSWorkspace")
+            if not ws_cls:
+                _MAC_WS_CACHE = {}
+                return None
+            _MAC_WS_CACHE = {
+                "ws_cls": ws_cls,
+                "send_ptr": ctypes.CFUNCTYPE(c_void_p, c_void_p, c_void_p)(("objc_msgSend", objc)),
+                "send_int": ctypes.CFUNCTYPE(ctypes.c_int, c_void_p, c_void_p)(("objc_msgSend", objc)),
+                "send_cstr": ctypes.CFUNCTYPE(ctypes.c_char_p, c_void_p, c_void_p)(("objc_msgSend", objc)),
+                "sel_shared": objc.sel_registerName(b"sharedWorkspace"),
+                "sel_front": objc.sel_registerName(b"frontmostApplication"),
+                "sel_pid": objc.sel_registerName(b"processIdentifier"),
+                "sel_bid": objc.sel_registerName(b"bundleIdentifier"),
+                "sel_utf8": objc.sel_registerName(b"UTF8String"),
+            }
+        except (OSError, AttributeError):
+            _MAC_WS_CACHE = {}
+            return None
+    if not _MAC_WS_CACHE:
+        return None
+    try:
+        ws = _MAC_WS_CACHE["send_ptr"](_MAC_WS_CACHE["ws_cls"], _MAC_WS_CACHE["sel_shared"])
+        if not ws:
+            return None
+        app = _MAC_WS_CACHE["send_ptr"](ws, _MAC_WS_CACHE["sel_front"])
+        if not app:
+            return None
+        pid = int(_MAC_WS_CACHE["send_int"](app, _MAC_WS_CACHE["sel_pid"]))
+        bid_ns = _MAC_WS_CACHE["send_ptr"](app, _MAC_WS_CACHE["sel_bid"])
+        bundle = None
+        if bid_ns:
+            raw_bid = _MAC_WS_CACHE["send_cstr"](bid_ns, _MAC_WS_CACHE["sel_utf8"])
+            if raw_bid:
+                bundle = raw_bid.decode("utf-8", "replace")
+        if bundle == OWN_BUNDLE_ID:
+            return ("own", None)
+        return ("app", pid) if pid > 0 else ("unknown", None)
+    except Exception:  # noqa: BLE001 - fall back cleanly to lsappinfo
+        return None
+
+
+def _mac_front_window(pid: int | None) -> tuple[str, int, str | None, int] | None:
+    """Return ``(owner_name, CGWindowNumber, title_or_none, app_visible_count)`` for the frontmost layer-0 window.
+
+    When ``pid`` is an integer, only a layer-0 window owned by ``pid`` matches as the front window.
+    When ``pid`` is ``None`` (openSkydive's own bar is focused), picks the topmost non-openSkydive
+    layer-0 window on the current Space. ``app_visible_count`` counts all on-screen layer-0 windows
+    sharing that owner display name (matching ``DesktopCapture.windowCatalogue``'s filter).
+    """
+    handles = _mac_cg_handles()
+    if handles is None:
+        return None
+    cg = handles["cg"]
+    cf = handles["cf"]
+    k_owner = handles["k_owner"]
+    k_name = handles["k_name"]
+    k_pid = handles["k_pid"]
+    k_num = handles["k_num"]
+    k_layer = handles["k_layer"]
+    k_bounds = handles["k_bounds"]
+    k_width = handles["k_width"]
+    k_height = handles["k_height"]
 
     kCFStringEncodingUTF8 = 0x08000100
     kCFNumberSInt64Type = 4
     kCGWindowListOptionOnScreenOnly = 1
     kCGWindowListExcludeDesktopElements = 16
+    kCFNumberFloat64Type = 6
 
-    k_owner = cf.CFStringCreateWithCString(None, b"kCGWindowOwnerName", kCFStringEncodingUTF8)
-    k_name = cf.CFStringCreateWithCString(None, b"kCGWindowName", kCFStringEncodingUTF8)
-    k_pid = cf.CFStringCreateWithCString(None, b"kCGWindowOwnerPID", kCFStringEncodingUTF8)
-    k_num = cf.CFStringCreateWithCString(None, b"kCGWindowNumber", kCFStringEncodingUTF8)
-    k_layer = cf.CFStringCreateWithCString(None, b"kCGWindowLayer", kCFStringEncodingUTF8)
-    k_bounds = cf.CFStringCreateWithCString(None, b"kCGWindowBounds", kCFStringEncodingUTF8)
-    k_width = cf.CFStringCreateWithCString(None, b"Width", kCFStringEncodingUTF8)
-    k_height = cf.CFStringCreateWithCString(None, b"Height", kCFStringEncodingUTF8)
     arr = cg.CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, 0)
     if not arr:
-        for key in (k_owner, k_name, k_pid, k_num, k_layer, k_bounds, k_width, k_height):
-            if key:
-                cf.CFRelease(key)
         return None
-
-    kCFNumberFloat64Type = 6
 
     def _cf_int(dictionary: int, key: int) -> int | None:
         val = cf.CFDictionaryGetValue(dictionary, key)
@@ -651,9 +945,6 @@ def _mac_front_window(pid: int | None) -> tuple[str, int, str | None, int] | Non
             found = (owner or "", win_id, title)
     finally:
         cf.CFRelease(arr)
-        for key in (k_owner, k_name, k_pid, k_num, k_layer, k_bounds, k_width, k_height):
-            if key:
-                cf.CFRelease(key)
     if found is None:
         return None
     owner_name, win_id, title = found
@@ -663,6 +954,9 @@ def _mac_front_window(pid: int | None) -> tuple[str, int, str | None, int] | Non
 
 def _mac_front_state() -> tuple[str, int | None]:
     """Return ``('own', None)`` when openSkydive's bar is frontmost, ``('app', pid)`` for another app, or ``('unknown', None)``."""
+    fast = _mac_nsworkspace_front()
+    if fast is not None:
+        return fast
     try:
         asn = _lsappinfo("front").strip()
         if not asn:

@@ -59,5 +59,9 @@ export type Intent =
   | { type: "dismiss" }
   /** Opens the Settings window on a pane. */
   | { type: "openPane"; pane: Pane }
+  /** Opens the first-run setup / permissions wizard. */
+  | { type: "openWelcome" }
+  /** Switches the saved model to Demo so the person can try the bar without a key. */
+  | { type: "useDemo" }
   | { type: "retry" }
   | PanelIntent;

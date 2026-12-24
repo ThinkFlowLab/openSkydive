@@ -2,6 +2,7 @@
 
 import asyncio
 import inspect
+import time
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Mapping, Protocol
@@ -115,14 +116,28 @@ async def run_step(
     risky: bool = False,
     recheck_target: Callable[[], Awaitable[str | None] | str | None] | None = None,
     on_error: Callable[[], None] | None = None,
+    timings: dict[str, float] | None = None,
+    bridge_owned: bool = False,
 ) -> StepExecution:
     """Shared single-step desktop execution for Driver and InstantAgent."""
-    note = check(code, known=known)
-    if note is None:
-        if risky:
-            note = await authorize(title, code, risky=True)
-        else:
-            note = await authorize(title, code)
+    t_auth = time.perf_counter() if timings is not None else 0.0
+    try:
+        note = check(code, known=known)
+        if note is None:
+            auth_kwargs: dict[str, Any] = {}
+            if risky:
+                auth_kwargs["risky"] = True
+            if bridge_owned:
+                try:
+                    sig = inspect.signature(authorize)
+                    if "bridge_owned" in sig.parameters:
+                        auth_kwargs["bridge_owned"] = True
+                except (TypeError, ValueError):
+                    pass
+            note = await authorize(title, code, **auth_kwargs)
+    finally:
+        if timings is not None:
+            timings["authorize_ms"] = round((time.perf_counter() - t_auth) * 1000.0, 1)
     if note is not None:
         return StepExecution("not_run", note=note)
 
@@ -130,25 +145,36 @@ async def run_step(
     held = getattr(authorize, "held", None)
 
     if recheck_target is not None:
+        t_recheck = time.perf_counter() if timings is not None else 0.0
         try:
-            interrupted, reason = await _run_recheck(recheck_target, held)
-        except asyncio.CancelledError:
-            if check_step is not None:
-                check_step(cancelled=True)
-            raise
-        if interrupted:
-            cancelled_note = check_step(cancelled=True) if check_step is not None else None
-            return StepExecution("not_run", note=cancelled_note or "Not run: interrupted before dispatch.")
-        if reason is not None:
-            if check_step is not None:
-                check_step(cancelled=True)
-            return StepExecution("not_run", note=reason)
-        if check_step is not None and (reason := check_step()) is not None:
-            return StepExecution("not_run", note=reason)
+            try:
+                interrupted, reason = await _run_recheck(recheck_target, held)
+            except asyncio.CancelledError:
+                if check_step is not None:
+                    check_step(cancelled=True)
+                raise
+            if interrupted:
+                cancelled_note = check_step(cancelled=True) if check_step is not None else None
+                return StepExecution("not_run", note=cancelled_note or "Not run: interrupted before dispatch.")
+            if reason is not None:
+                if check_step is not None:
+                    check_step(cancelled=True)
+                return StepExecution("not_run", note=reason)
+            if check_step is not None and (reason := check_step()) is not None:
+                return StepExecution("not_run", note=reason)
+        finally:
+            if timings is not None:
+                timings["recheck_ms"] = round((time.perf_counter() - t_recheck) * 1000.0, 1)
 
     async def send() -> Mapping[str, Any]:
         on_event("tool_call", {"name": TOOL, "arguments": {"code": code, "title": title}})
-        return await desktop.call(title, code)
+        if timings is None:
+            return await desktop.call(title, code)
+        t_call = time.perf_counter()
+        try:
+            return await desktop.call(title, code)
+        finally:
+            timings["driver_call_ms"] = round((time.perf_counter() - t_call) * 1000.0, 1)
 
     try:
         # Cut at code_loop's limit, or when the run is paused or stopped; the desktop's worker is then reset.

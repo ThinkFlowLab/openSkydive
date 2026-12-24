@@ -1,11 +1,11 @@
 // Starts the view this window was opened for. Wiring only: each part is tested on its own.
-import { chosenIn, initialState, isRunning, preferencesIn, voiceActive, type Chosen, type OverlayState } from "./core/overlayState";
+import { chosenIn, initialState, isRunning, preferencesIn, voiceActive, type Chosen, type OverlayState, type SetupGaps } from "./core/overlayState";
 import { routeRemote, type RemoteRequest } from "./core/remoteRouter";
 import { routeShortcut } from "./core/shortcutRouter";
 import type { OverlayMode, VoiceProvider } from "./core/protocol";
 import type { Platform } from "./core/shortcuts";
 import { createSettingsView } from "./settings/settingsView";
-import type { HistoryItem, Settings } from "./settings/api";
+import type { HistoryItem, LocalModelStatus, Settings } from "./settings/api";
 import { openKeyPage, openRepository, tauriSettingsApi } from "./settings/tauriSettingsApi";
 import { fakeHistory } from "./transport/fakeHistory";
 import { FakeTransport } from "./transport/fakeTransport";
@@ -135,6 +135,8 @@ async function startBar(): Promise<void> {
   voice = new VoiceLink(speech, dictationInto(() => controller as Controller, redraw));
   const tellBusy = busyTeller(tauri);
   let talk: Pick<TalkReader, "settings" | "drawn"> = { settings: () => {}, drawn: () => {} };
+  let refreshSetupGaps: () => void = () => {};
+  let lastPhase: OverlayState["phase"] = "idle";
   const render = (state: OverlayState): void => {
     // First, so the panel says what dictation does now.
     voice.update(state);
@@ -143,6 +145,8 @@ async function startBar(): Promise<void> {
     tellBusy(state);
     talk.drawn(state);
     saveMicOff(sessionStorage, state);
+    if (state.phase === "prompt" && lastPhase !== "prompt") refreshSetupGaps();
+    lastPhase = state.phase;
   };
   controller = new Controller({
     transport,
@@ -150,6 +154,8 @@ async function startBar(): Promise<void> {
     clock: () => Date.now(),
     newTaskId,
     openPane: (pane) => void tauriShell.invoke("open_settings", { pane }),
+    openWelcome: () => void tauriShell.invoke("open_welcome"),
+    useDemo: async () => void (await tauriShell.invoke("use_demo_model")),
     declineRemote: (request) => void tauriShell.invoke("remote_declined", { request }),
     answerMode: (request, refusal) => void tauriShell.invoke("remote_mode_answered", { request, refusal }),
     voiceOnOpen: () => voiceOnOpen(platform),
@@ -163,6 +169,15 @@ async function startBar(): Promise<void> {
   });
   const active = controller;
   if (tauri) {
+    let gapsRev = 0;
+    refreshSetupGaps = (): void => {
+      const current = ++gapsRev;
+      void (tauriShell.invoke("setup_gaps") as Promise<SetupGaps | null>)
+        .then((gaps) => {
+          if (current === gapsRev && gaps !== null) active.setSetupGaps(gaps);
+        })
+        .catch(() => {});
+    };
     void listenJson<null>("voice-wanted", () => active.wantVoice());
     talk = new TalkReader(tauriVoiceSetup, settings as Settings, voiceSetupOn(platform) !== null, (picked) => active.setTalk(picked));
     listenJson<Settings>("settings-changed", (next) => {
@@ -180,8 +195,10 @@ async function startBar(): Promise<void> {
       talk.settings(next);
       void keys.reload().then(() => show(active.current));
       void active.tellUnreadSettings();
+      refreshSetupGaps();
     });
     void active.tellUnreadSettings();
+    refreshSetupGaps();
   }
   // Panel keys reach this window only while it has the keyboard; the global ones come as "shortcut" events.
   window.addEventListener("keydown", (event) => keys.press(event, active));
@@ -299,6 +316,13 @@ async function startWelcome(): Promise<void> {
     voicePicked: async () => ((await tauriShell.invoke("get_settings")) as Settings).voiceSource,
     streaming: platform === "windows" ? streamingSetup : null,
     recheckKeys: async () => void (await tauriShell.invoke("recheck_keys")),
+    checkSetup: async (online) => {
+      try {
+        return (await tauriShell.invoke("check_model_setup", { online })) as LocalModelStatus[];
+      } catch (error) {
+        throw new Error(String(error));
+      }
+    },
     dictation: platform === "mac" || new WebSpeechSource().available,
     close: (open) => void tauriShell.invoke("close_welcome", { open: open === true }),
   });
