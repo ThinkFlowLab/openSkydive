@@ -1,8 +1,10 @@
+from dataclasses import replace
+
 import pytest
 
 from openskydive_bridge.model_config import (
-    DROP_OUTDATED_THINKING, MAX_OUTPUT_TOKENS, THINKING_BINDING_BETA, MissingKey, ModelSettings, UnknownProvider,
-    checks_thinking_history, from_env, resolve,
+    DROP_OUTDATED_THINKING, MAX_OUTPUT_TOKENS, THINKING_BINDING_BETA, ConfigError, MissingKey, ModelSettings,
+    UnknownProvider, checks_thinking_history, from_env, reasoning_request, resolve, routing_request,
 )
 
 KEYS = {
@@ -215,3 +217,37 @@ def test_the_anthropic_client_drops_outdated_thinking_on_the_models_that_check_i
     assert (request.get("thinking") == DROP_OUTDATED_THINKING) is drops
     assert ((client.custom_headers or {}).get("anthropic-beta") == THINKING_BINDING_BETA) is drops
 
+
+@pytest.mark.parametrize("provider, key", [("openrouter", "OPENROUTER_API_KEY"), ("anthropic", "ANTHROPIC_API_KEY")])
+@pytest.mark.parametrize("address", ["https://gateway.example/v1", "http://127.0.0.1:8080/unit/v1", "http://[::1]:9/v1",
+                                     "http://localhost:4000/v1"])
+def test_a_gateway_changes_the_address_and_nothing_else(provider, key, address):
+    env = {"OPENSKYDIVE_PROVIDER": provider, "OPENSKYDIVE_MODEL": "qwen/qwen4-35b-a3b", key: "k"}
+    plain, through = from_env(env), from_env({**env, "OPENSKYDIVE_GATEWAY_URL": address})
+    assert through.api_base == address and replace(through, api_base=plain.api_base) == plain
+    assert reasoning_request(through, env) == reasoning_request(plain, env)
+    assert routing_request(through, env) == routing_request(plain, env)
+
+
+@pytest.mark.parametrize("address", ["http://gateway.example/v1", "http://10.0.0.5/v1", "ftp://127.0.0.1/v1", "gateway",
+                                     "https://name:secret@gateway.example/v1", "https://gateway.example/v1?key=1",
+                                     "https://gateway.example/v1?", "https://gateway.example/v1#", "https://gateway.example/v1#part",
+                                     "https://", "http://127.0.0.1.example/v1", "http://127.0.0.1:port/v1"])
+def test_a_gateway_that_would_show_the_key_is_refused(address):
+    env = {"OPENROUTER_API_KEY": "k", "OPENSKYDIVE_GATEWAY_URL": address}
+    with pytest.raises(ConfigError, match="OPENSKYDIVE_GATEWAY_URL") as refused:
+        from_env(env)
+    assert "secret" not in str(refused.value)
+
+
+@pytest.mark.parametrize("provider", ["ollama", "lmstudio"])
+def test_a_model_on_this_computer_is_never_sent_to_a_gateway(provider):
+    env = {"OPENSKYDIVE_PROVIDER": provider, "OPENSKYDIVE_MODEL": "m"}
+    assert from_env({**env, "OPENSKYDIVE_GATEWAY_URL": "https://gateway.example/v1"}) == from_env(env)
+    assert from_env({**env, "OPENSKYDIVE_GATEWAY_URL": "http://gateway.example/v1"}) == from_env(env)
+
+
+def test_your_own_server_keeps_its_own_address():
+    env = {"OPENSKYDIVE_PROVIDER": "custom", "OPENSKYDIVE_API_BASE": "http://localhost:1/v1",
+           "OPENSKYDIVE_GATEWAY_URL": "https://gateway.example/v1"}
+    assert from_env(env).api_base == "http://localhost:1/v1"

@@ -21,7 +21,9 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   the voice that reads the answer out. In Private mode none of these names are read or sent. When a step is refused because its window was not read, or its element
   numbers are old, openSkydive reads that window again and its accessibility text goes to the model with the error. On macOS, with Cloud voice, a closed app a spoken request
   names may be opened for that read (`OPENSKYDIVE_OPEN_FIRST=0` turns this off).
-  Only the provider you select gets these requests, at the address below, with the key from the variable named beside it:
+  Only the provider you select gets these requests, at the address below, with the key from the variable named beside it.
+  When the app is started with `OPENSKYDIVE_GATEWAY_URL` set (your shell profile alone does not count,
+  [models](models.md)), a provider with a key is reached at that address instead:
 
   | Provider | Address | Key |
   | --- | --- | --- |
@@ -75,7 +77,8 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
 - **A long window with Streaming, the Qwen brain or local Qwen4**: an element list over 12,000 characters goes in parts.
   The model gets the first part, and any later part when it asks for it, each with a new screenshot of the window. So text
   far down a long window can reach the same provider too.
-- **Your keys** stay in the system keychain (or your environment) and go only to the provider they belong to. The
+- **Your keys** stay in the system keychain (or your environment) and go only to the provider they belong to, or to the
+  gateway the app was started with (`OPENSKYDIVE_GATEWAY_URL`, [models](models.md)). The
   keychain is Keychain on macOS, Credential Manager on Windows and Secret Service on Linux, and the entries are
   under `dev.thinkflowlab.openskydive`. openSkydive can replace a saved key but never deletes one: remove it in the
   keychain itself.
@@ -98,8 +101,8 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
 - **The speech models for Cloud voice** are downloaded from `github.com` (which redirects to GitHub's file servers) when
   you click **Download**, and at no other time. The request has no key and nothing about you or your tasks. The files are
   kept in `~/.cache/openskydive/voice`, with an empty `download.lock` that keeps two downloads apart.
-- **The setup check** (`--doctor`) sends nothing to a model unless you add `--ping`. It then sends the selected provider
-  one short fixed request with your key ([setup check](setup-check.md)).
+- **The setup check** (`--doctor`) sends nothing to a model unless you add `--ping`. It then sends the selected provider,
+  or the gateway you set, one short fixed request with your key ([setup check](setup-check.md)).
 - **Notes for one app** stay on your computer, in `app-notes.json`. An app's notes go to the model provider with a
   request that names the app or, on macOS, when that app was in front as you last opened the bar. In Private mode the shared app's notes go
   with every request, and no other notes are sent. **Settings → Notes for one app → Never send notes**

@@ -29,6 +29,7 @@ from .model_config import (
     reasoning_request,
     routing_request,
     from_env,
+    on_this_computer,
 )
 from . import driver_patches
 from .driver_warm import CONNECT_ONLY, CONNECT_TITLE, Warmth
@@ -314,6 +315,7 @@ class RealAgent:
 
         config = AgentConfig(pause_on_user_input=False, routing=RoutingConfig(enabled=False),
                              allow_global_input=not background_input(self._env))
+        config = driver_patches.with_driver_python(config, self._env)
         return with_driver_env(with_prestart(config, self._env),
                                {**driver_patches.NO_SAVED_METHODS_ENV,
                                 **(driver_patches.ELEMENT_BASELINE_ENV if self._marks() else {})})
@@ -600,6 +602,8 @@ class RealAgent:
         headers, thinking = None, {}
         # Only when set: the other providers' config stays as it was, whatever fields this openJiuwen accepts.
         profile = {"endpoint_profile": settings.endpoint_profile} if settings.endpoint_profile else {}
+        if not settings.marks_caching:
+            profile["openrouter_enable_explicit_prompt_caching"] = False
         if settings.client_provider == ANTHROPIC_CLIENT and checks_thinking_history(settings.model):
             headers, thinking = {"anthropic-beta": THINKING_BINDING_BETA}, {"thinking": DROP_OUTDATED_THINKING}
         model = Model(
@@ -611,9 +615,29 @@ class RealAgent:
                                             **reasoning_request(settings, self._env),
                                             **routing_request(settings, self._env)),
         )
+        if settings.through_gateway:
+            _keep_to_the_gateway(model._client, on_this_computer(settings.api_base))
         install_stream_retry(model)
         self._screenshots.install(model)
         return model
+
+
+def _keep_to_the_gateway(client, here: bool) -> None:
+    names = ("_build_async_anthropic_client", "_build_async_openai_client")
+    name = next((name for name in names if hasattr(client, name)), None)
+    if name is None:
+        raise AgentFailed("The installed openJiuwen makes its model connection in a way openSkydive does not know, so "
+                          "the key could leave your gateway. Unset OPENSKYDIVE_GATEWAY_URL, or run the setup again.")
+    build = getattr(client, name)
+
+    def built(*args, **kwargs):
+        made = build(*args, **kwargs)
+        made._client.follow_redirects = False
+        if here:
+            made._client._mounts.clear()
+        return made
+
+    setattr(client, name, built)
 
 
 def _close_failed(closing: asyncio.Future) -> None:

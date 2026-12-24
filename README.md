@@ -503,7 +503,7 @@ fully on the Mac.
   is on your screen. An agent that drives also gets the screenshots and text its steps return.
   Whatever they get also goes to their own model provider.
 - **GitHub** gets one request at launch and once a day, to check for updates, and one when you click **Check now**. You can turn the daily check off. A new version is downloaded only when you click **Install and restart** or **Download**.
-- **Your keys** go only to the provider they belong to.
+- **Your keys** go only to the provider they belong to, or to the gateway you set ([models](docs/models.md)).
 
 **Text the agent types is kept on your computer in plain text, passwords included.** The computer-use driver writes it to
 `.computer-use/logs` in your user folder, in Private mode too. The log also keeps the code of every step, and the titles
