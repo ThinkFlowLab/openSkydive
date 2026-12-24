@@ -45,7 +45,8 @@ Each patch's note says what it does in full. In short:
   has not read with a few requests, not hundreds. The search still reads every node before it accepts one match.
 - `0017-wait-in-a-read-until-text-appears.patch`: `app.read(until_text="…")` returns as soon as the app shows that text,
   so a model need not guess a sleep while a page loads. Only the read it returns is shown to the model. The search it
-  just typed does not count as a result, though the window title, the tab, the address and the search box all show it.
+  just typed does not count as a result (unless `until_text` is all of it), though the window title, the tab, the
+  address and the search box all show it.
 - `0021-find-and-place-the-controls-of-gtk4-windows.patch`: on Linux with X11, the controls of a GTK4 window are found
   wherever the window stands, not only in the top left corner. Pointer input is refused where GTK4 reports a
   wrong place or something hidden is in the way: in a popover, scrolled out of view, on a page that is not shown.
