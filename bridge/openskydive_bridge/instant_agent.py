@@ -83,8 +83,8 @@ class InstantAgent:
         finally:
             watching.cancel()
 
-        await self._worker.clear()
-
+        # Instant runs only our static, import-free script (no background threads or subprocesses),
+        # so clean completion keeps the desktop worker warm for subsequent instant commands.
         if execution.outcome == "not_run":
             if self._mode in ("dry", "guide"):
                 return step.dry_summary

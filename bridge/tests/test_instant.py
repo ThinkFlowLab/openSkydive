@@ -533,6 +533,58 @@ def test_real_driver_pipeline_single_tab_noop_reports_sent_not_verified():
     assert MARKER_VERIFIED not in out
 
 
+def test_real_driver_pipeline_matches_middle_ellipsis_titles_and_skips_untitled_zoom_bubble():
+    """Handles computer-use's middle-ellipsis title truncation and Chrome's transient untitled zoom bubble."""
+    # 1. Middle-ellipsis truncated title returned by list_windows
+    full_title = (
+        "ThinkFlowLab/openSkydive: Open-source alternative to OpenAI Skydive. "
+        "Control your desktop by voice, text or MCP with any model. macOS, Windows and Linux."
+    )
+    truncated = "ThinkFlowLab/openSkydive: Ope…l. macOS, Windows and Linux."
+    step_trunc = plan(
+        "zoom in",
+        target=Target("Google Chrome", window=101, title=full_title),
+        scope=EveryApp(),
+        platform="darwin",
+    )
+    assert step_trunc is not None
+    writes, out = _run_on_real_driver_pipeline(
+        platform_name="macos",
+        app_name="Google Chrome",
+        code=step_trunc.code,
+        window_titles=[("A", "Other Tab"), ("B", truncated)],
+    )
+    assert writes == [("B", {"key": "super+="})]
+    assert MARKER_SENT in out
+
+    # 2. Chrome transient untitled zoom popup bubble at index 0 + 2 real titled windows (visible_count=2)
+    step_bubble = plan(
+        "zoom in",
+        target=Target("Google Chrome", window=202, title=None, visible_count=2),
+        scope=EveryApp(),
+        platform="darwin",
+    )
+    assert step_bubble is not None
+    writes, out = _run_on_real_driver_pipeline(
+        platform_name="macos",
+        app_name="Google Chrome",
+        code=step_bubble.code,
+        window_titles=[("BUBBLE", ""), ("WIN2", "Win2-TabY"), ("WIN1", "Win1-TabA")],
+    )
+    assert writes == [("WIN2", {"key": "super+="})]
+    assert MARKER_SENT in out
+
+    # 3. Window count changed between bind and dispatch -> abort ambiguous, 0 writes
+    writes, out = _run_on_real_driver_pipeline(
+        platform_name="macos",
+        app_name="Google Chrome",
+        code=step_bubble.code,
+        window_titles=[("WIN3", "Win3"), ("WIN2", "Win2-TabY"), ("WIN1", "Win1-TabA")],
+    )
+    assert writes == []
+    assert f"{ABORT_PREFIX}ambiguous" in out
+
+
 # ---- 3. Session acceptance tests -----------------------------------------------------------------
 
 
@@ -931,6 +983,7 @@ async def test_acceptance_bridge_cold_and_warm_latency_separately():
     warm_p50 = warm_ms[len(warm_ms) // 2]
     assert planner.calls == 0
     assert len(desktop.calls) == 21
+    assert desktop.resets == 0  # clean instant completions keep the worker warm
     assert cold_ms >= 25.0
     assert warm_p50 < 20.0
     await session.close()

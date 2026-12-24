@@ -133,6 +133,9 @@ class Target:
     ``window`` is an OS window identifier (CGWindowNumber on macOS, HWND on Windows, XID on Linux)
     so switching between two windows of the same browser is detected and aborts dispatch.
     ``title`` is the OS window title when available, used to uniquely match the driver window ref.
+    ``visible_count`` is the number of on-screen normal windows of ``app`` observed in WindowServer
+    Z-order when ``window`` was frontmost (macOS), allowing safe front-window binding when the
+    bridge process itself lacks Screen Recording permission for window titles.
     ``driver_window`` is an optional pre-resolved driver window ref (for callers/tests).
     """
 
@@ -140,6 +143,7 @@ class Target:
     window: int | str
     title: str | None = None
     driver_window: int | None = None
+    visible_count: int | None = None
 
 
 TargetReader = Callable[[], Target | None]
@@ -300,7 +304,14 @@ def target_matches(bound: Target, current: Target | None, scope: Scope) -> str |
     return None
 
 
-def _build_every_app_code(app_name: str, chord: str, title: str | None, *, verify_tab_change: bool) -> str:
+def _build_every_app_code(
+    app_name: str,
+    chord: str,
+    title: str | None,
+    *,
+    visible_count: int | None = None,
+    verify_tab_change: bool,
+) -> str:
     """Build a metadata-only window-catalogue lookup + directed press_key script for macOS/Windows.
 
     Establishes a valid driver window reference on a fresh worker (no prior observation needed),
@@ -310,19 +321,51 @@ def _build_every_app_code(app_name: str, chord: str, title: str | None, *, verif
     app_lit = json.dumps(app_name, ensure_ascii=False)
     chord_lit = json.dumps(chord, ensure_ascii=False)
     title_lit = json.dumps(title, ensure_ascii=False) if title else "None"
+    count_lit = str(int(visible_count)) if visible_count is not None and visible_count > 0 else "None"
     lines = [
         f"cat = computer.list_windows(app_name={app_lit})",
         "if cat.stop_reasons:",
         f"    print({json.dumps(ABORT_PREFIX + 'incomplete')})",
         "else:",
         f"    expected = {title_lit}",
-        "    rows = [r for r in cat.windows if r.title == expected] if expected is not None else list(cat.windows)",
-        "    if len(rows) == 0:",
-        f"        print({json.dumps(ABORT_PREFIX + 'missing')})",
-        "    elif len(rows) != 1:",
-        f"        print({json.dumps(ABORT_PREFIX + 'ambiguous')})",
+        f"    expected_count = {count_lit}",
+        "    def matches_title(shown, wanted):",
+        "        if not shown:",
+        "            return False",
+        "        if shown == wanted:",
+        "            return True",
+        "        if '…' in shown:",
+        "            head, tail = shown.split('…', 1)",
+        "            return wanted.startswith(head) and wanted.endswith(tail)",
+        "        return False",
+        "    row = None",
+        "    abort = None",
+        "    if expected is not None:",
+        "        rows = [r for r in cat.windows if matches_title(r.title, expected)]",
+        "        if len(rows) == 0:",
+        "            abort = 'missing'",
+        "        elif len(rows) != 1:",
+        "            abort = 'ambiguous'",
+        "        else:",
+        "            row = rows[0]",
+        "    elif len(cat.windows) == 0:",
+        "        abort = 'missing'",
+        "    elif len(cat.windows) == 1:",
+        "        row = cat.windows[0]",
         "    else:",
-        "        row = rows[0]",
+        "        candidates = [r for r in cat.windows if r.title] or list(cat.windows)",
+        "        if len(candidates) == 1:",
+        "            row = candidates[0]",
+        "        elif expected_count is not None and len(candidates) == expected_count:",
+        "            if candidates[0].app_is_foreground is True:",
+        "                row = candidates[0]",
+        "            else:",
+        "                abort = 'not_foreground'",
+        "        else:",
+        "            abort = 'ambiguous'",
+        "    if abort is not None:",
+        f"        print({json.dumps(ABORT_PREFIX)} + abort)",
+        "    else:",
         f"        computer.app(row.app_id).press_key({chord_lit}, window=row.window_ref)",
     ]
     if verify_tab_change:
@@ -374,11 +417,13 @@ def abort_message(code: str, *, cjk: bool = False) -> str:
         return {
             "incomplete": "未执行：窗口列表不完整，未能安全确认目标窗口。",
             "missing": "未执行：目标浏览器窗口已不存在。",
+            "not_foreground": "未执行：浏览器已不在前台，已停止发送快捷键。",
             "ambiguous": "未执行：检测到多个匹配窗口，无法唯一确定目标窗口。",
         }.get(code, "未执行：未能确认目标浏览器窗口。")
     return {
         "incomplete": "Not run: browser window lookup was incomplete; nothing was sent.",
         "missing": "Not run: the target browser window is no longer available.",
+        "not_foreground": "Not run: the target browser is no longer in the foreground; nothing was sent.",
         "ambiguous": "Not run: multiple browser windows matched; could not bind the exact window safely.",
     }.get(code, "Not run: could not verify the target browser window.")
 
@@ -414,7 +459,13 @@ def build_step(
         code = _build_one_app_code(app_name, chord, clean_title)
     else:
         verify_tab = intent.action in ("next_tab", "prev_tab")
-        code = _build_every_app_code(app_name, chord, clean_title, verify_tab_change=verify_tab)
+        code = _build_every_app_code(
+            app_name,
+            chord,
+            clean_title,
+            visible_count=target.visible_count if plat == "darwin" else None,
+            verify_tab_change=verify_tab,
+        )
 
     # Hard invariants: directed app input only (never global takeover or unaimed keys), passes Private mode and code_check.
     if (
@@ -433,7 +484,13 @@ def build_step(
     skipped_summary = f"已跳过：{title}。" if zh else f"Skipped: {title}."
     risky = normalize_chord(chord) in _RISKY_CHORDS
 
-    bound = Target(app=app_name, window=target.window, title=clean_title, driver_window=target.driver_window)
+    bound = Target(
+        app=app_name,
+        window=target.window,
+        title=clean_title,
+        driver_window=target.driver_window,
+        visible_count=target.visible_count,
+    )
     return InstantStep(
         action=intent.action,
         title=title,
@@ -477,12 +534,13 @@ _WIN_BROWSER_DRIVER_NAMES: dict[str, str] = {
 }
 
 
-def _mac_front_window(pid: int | None) -> tuple[str, int, str | None] | None:
-    """Return ``(owner_name, CGWindowNumber, title_or_none)`` for the frontmost on-screen layer-0 window.
+def _mac_front_window(pid: int | None) -> tuple[str, int, str | None, int] | None:
+    """Return ``(owner_name, CGWindowNumber, title_or_none, app_visible_count)`` for the frontmost layer-0 window.
 
-    When ``pid`` is an integer, only a layer-0 window owned by ``pid`` matches.
-    When ``pid`` is ``None`` (openSkydive's own bar is focused), returns the topmost non-openSkydive
-    layer-0 window on the current Space.
+    When ``pid`` is an integer, only a layer-0 window owned by ``pid`` matches as the front window.
+    When ``pid`` is ``None`` (openSkydive's own bar is focused), picks the topmost non-openSkydive
+    layer-0 window on the current Space. ``app_visible_count`` counts all on-screen layer-0 windows
+    sharing that owner display name (matching ``DesktopCapture.windowCatalogue``'s filter).
     """
     try:
         cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
@@ -517,12 +575,17 @@ def _mac_front_window(pid: int | None) -> tuple[str, int, str | None] | None:
     k_pid = cf.CFStringCreateWithCString(None, b"kCGWindowOwnerPID", kCFStringEncodingUTF8)
     k_num = cf.CFStringCreateWithCString(None, b"kCGWindowNumber", kCFStringEncodingUTF8)
     k_layer = cf.CFStringCreateWithCString(None, b"kCGWindowLayer", kCFStringEncodingUTF8)
+    k_bounds = cf.CFStringCreateWithCString(None, b"kCGWindowBounds", kCFStringEncodingUTF8)
+    k_width = cf.CFStringCreateWithCString(None, b"Width", kCFStringEncodingUTF8)
+    k_height = cf.CFStringCreateWithCString(None, b"Height", kCFStringEncodingUTF8)
     arr = cg.CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, 0)
     if not arr:
-        for key in (k_owner, k_name, k_pid, k_num, k_layer):
+        for key in (k_owner, k_name, k_pid, k_num, k_layer, k_bounds, k_width, k_height):
             if key:
                 cf.CFRelease(key)
         return None
+
+    kCFNumberFloat64Type = 6
 
     def _cf_int(dictionary: int, key: int) -> int | None:
         val = cf.CFDictionaryGetValue(dictionary, key)
@@ -530,6 +593,13 @@ def _mac_front_window(pid: int | None) -> tuple[str, int, str | None] | None:
             return None
         out = ctypes.c_int64(0)
         return out.value if cf.CFNumberGetValue(val, kCFNumberSInt64Type, ctypes.byref(out)) else None
+
+    def _cf_float(dictionary: int, key: int) -> float | None:
+        val = cf.CFDictionaryGetValue(dictionary, key)
+        if not val:
+            return None
+        out = ctypes.c_double(0.0)
+        return out.value if cf.CFNumberGetValue(val, kCFNumberFloat64Type, ctypes.byref(out)) else None
 
     buf = ctypes.create_string_buffer(1024)
 
@@ -542,6 +612,7 @@ def _mac_front_window(pid: int | None) -> tuple[str, int, str | None] | None:
         return None
 
     found: tuple[str, int, str | None] | None = None
+    owner_counts: dict[str, int] = {}
     try:
         count = cf.CFArrayGetCount(arr)
         for i in range(count):
@@ -550,24 +621,40 @@ def _mac_front_window(pid: int | None) -> tuple[str, int, str | None] | None:
                 continue
             if _cf_int(entry, k_layer) != 0:
                 continue
+            # Ignore small transient popups/bubbles (e.g. Chrome's zoom indicator bubble ~300x80).
+            bounds = cf.CFDictionaryGetValue(entry, k_bounds)
+            if bounds:
+                w = _cf_float(bounds, k_width)
+                h = _cf_float(bounds, k_height)
+                if (w is not None and w < 200.0) or (h is not None and h < 140.0):
+                    continue
             owner = _cf_str(entry, k_owner)
+            win_id = _cf_int(entry, k_num)
+            if not win_id or win_id <= 0:
+                continue
+            if owner:
+                key = owner.casefold()
+                owner_counts[key] = owner_counts.get(key, 0) + 1
+            if found is not None:
+                continue
             if pid is not None:
                 if _cf_int(entry, k_pid) != pid:
                     continue
             else:
                 if not owner or owner.casefold() == OWN_PROGRAM:
                     continue
-            win_id = _cf_int(entry, k_num)
-            if win_id is not None and win_id > 0:
-                title = _cf_str(entry, k_name)
-                found = (owner or "", win_id, title)
-                break
+            title = _cf_str(entry, k_name)
+            found = (owner or "", win_id, title)
     finally:
         cf.CFRelease(arr)
-        for key in (k_owner, k_name, k_pid, k_num, k_layer):
+        for key in (k_owner, k_name, k_pid, k_num, k_layer, k_bounds, k_width, k_height):
             if key:
                 cf.CFRelease(key)
-    return found
+    if found is None:
+        return None
+    owner_name, win_id, title = found
+    vis = owner_counts.get(owner_name.casefold(), 1) if owner_name else 1
+    return (owner_name, win_id, title, vis)
 
 
 def _mac_front_state() -> tuple[str, int | None]:
@@ -589,10 +676,12 @@ def _mac_target_reader(foreground: Foreground | None) -> TargetReader:
     use_default = foreground is None or isinstance(foreground, MacForeground)
     fg = foreground if foreground is not None else MacForeground()
 
-    def _unpack(hit: tuple[str, int] | tuple[str, int, str | None]) -> tuple[str, int, str | None]:
+    def _unpack(hit: tuple) -> tuple[str, int, str | None, int | None]:
         if len(hit) == 2:
-            return hit[0], hit[1], None
-        return hit[0], hit[1], hit[2]
+            return hit[0], hit[1], None, None
+        if len(hit) == 3:
+            return hit[0], hit[1], hit[2], None
+        return hit[0], hit[1], hit[2], hit[3]
 
     def read() -> Target | None:
         if use_default:
@@ -602,11 +691,11 @@ def _mac_target_reader(foreground: Foreground | None) -> TargetReader:
             hit = _mac_front_window(None if state == "own" else pid)
             if hit is None:
                 return None
-            owner, win_id, title = _unpack(hit)
+            owner, win_id, title, vis = _unpack(hit)
             name = owner or (fg.name(pid) if pid is not None else None)
             if not name or name.casefold() == OWN_PROGRAM:
                 return None
-            return Target(app=name, window=win_id, title=title)
+            return Target(app=name, window=win_id, title=title, visible_count=vis)
 
         pid = fg.front()
         if pid is None:
@@ -614,11 +703,11 @@ def _mac_target_reader(foreground: Foreground | None) -> TargetReader:
         hit = _mac_front_window(pid)
         if hit is None:
             return None
-        owner, win_id, title = _unpack(hit)
+        owner, win_id, title, vis = _unpack(hit)
         name = fg.name(pid) or owner
         if not name:
             return None
-        return Target(app=name, window=win_id, title=title)
+        return Target(app=name, window=win_id, title=title, visible_count=vis)
 
     return read
 
