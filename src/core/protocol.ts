@@ -26,9 +26,6 @@ export type VoiceEar = (typeof VOICE_EARS)[number];
 export const isVoiceEar = (provider: unknown): provider is VoiceEar => VOICE_EARS.includes(provider as VoiceEar);
 /** How the person talks. Mirrors `VoiceSource` in src-tauri/src/settings.rs. */
 export type VoiceSource = "dictation" | VoiceProvider;
-/** The ears whose switch and pictures are saved: not the GPT-Live preview, which asks each time. */
-export type KeptEar = VoiceEar;
-export const isKeptEar = isVoiceEar;
 
 export type AgentEvent =
   | { type: "heard"; task: string; text: string; final: boolean }

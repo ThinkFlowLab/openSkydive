@@ -1152,7 +1152,10 @@ async def test_a_sentence_cannot_last_for_ever():
     assert app.live._turn is not None and not app.live._turn.spoken
     clock[0] = lv.MAX_SPEECH_S + 1
     await app.live.listen(loud)
-    assert ("speech_end",) in app.backend.sent
+    sent = len(app.backend.sent)
+    for _ in range(100):  # a loud room goes on: no more of it is sent
+        await app.live.listen(loud)
+    assert len(app.backend.sent) == sent and len(app.backends) == 1 and app.live._backend is None
 
 
 async def test_a_turn_stops_when_another_bridge_spends_past_the_cap(tmp_path):

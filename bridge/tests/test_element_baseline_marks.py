@@ -139,6 +139,7 @@ async def test_run_plan_s_confirmation_of_a_step_s_element_is_judged_and_its_rec
     await PlanRun(desktop, sleep=instant)(steps(eight_risky=True))
     element = [(code, judged) for code, judged in desktop.marked if ".element(" in code]
     assert element == [('computer.app("Calculator").element(9).read()', True),
+                       ('computer.app("Calculator").element(9).read()', False),  # looked at again after its press
                        ('computer.app("Calculator").element(10).read()', True),
                        ('computer.app("Calculator").element(10).read()', False)], desktop.marked
     assert all(not judged for code, judged in desktop.marked if ".element(" not in code)
