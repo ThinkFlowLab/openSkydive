@@ -16,6 +16,7 @@ import {
   guideComplete,
   guideFinished,
   HANDS_BUSY,
+  isDemoActive,
   isRunning,
   PICK_APP,
   PICTURE_MAX_SIDE,
@@ -163,6 +164,17 @@ const STARTER_PROMPTS = [
   "List my open windows",
 ] as const;
 const DEMO_STARTER_PROMPTS = ["Play the 4-step demo"] as const;
+const DEMO_SAVED_NOTE = "Demo mode · Plays a scripted walkthrough without clicking.";
+const DEMO_FORCED_NOTE = "Demo mode (--demo) · Restart without --demo or unset OPENSKYDIVE_FAKE to run a real model.";
+
+/** One-line control reminder that matches the effective mode and pauseOnInput setting. */
+function quickTipsText(mode: OverlayMode, pauseOnInput: boolean): string {
+  const base = "Enter to run · Esc Esc to stop";
+  if (!pauseOnInput) return base;
+  if (mode === "act") return `${base} · Move mouse or type to pause`;
+  if (mode === "background") return `${base} · Input pauses during input steps`;
+  return base;
+}
 
 /** Whether a failure looks like a setup, key, permission, or model problem that Settings can fix. */
 function settingsForFailure(state: OverlayState): ButtonSpec | null {
@@ -1117,8 +1129,11 @@ class Panel {
   private readonly modes = new Map<OverlayMode, HTMLButtonElement>();
   private readonly modeHint: HTMLElement;
   private readonly demoBanner: HTMLElement;
+  private readonly demoBannerText: HTMLElement;
+  private readonly demoSwitch: HTMLButtonElement;
   private readonly starters: HTMLElement;
   private readonly starterChips: HTMLElement;
+  private readonly quickTips: HTMLElement;
   private shownDemoStarters: boolean | null = null;
   private readonly voiceNote: HTMLElement;
   private readonly steerNote: HTMLElement;
@@ -1246,18 +1261,18 @@ class Panel {
       return button;
     });
     this.modeHint = el("p", { class: "mode-hint", "data-part": "mode-hint" });
-    const switchModel = el("button", { type: "button", class: "btn cloud-off", "data-part": "demo-switch" }, ["Switch to real model"]);
-    switchModel.addEventListener("click", () => emit({ type: "openPane", pane: "models" }));
+    this.demoBannerText = el("span", { class: "demo-banner-text" }, [DEMO_SAVED_NOTE]);
+    this.demoSwitch = el("button", { type: "button", class: "btn cloud-off", "data-part": "demo-switch" }, ["Switch to real model"]);
+    this.demoSwitch.addEventListener("click", () => emit({ type: "openPane", pane: "models" }));
     this.demoBanner = el("div", { class: "demo-banner", "data-part": "demo-banner", role: "status" }, [
-      el("span", { class: "demo-banner-text" }, ["Demo mode · Plays a scripted walkthrough without clicking."]),
-      switchModel,
+      this.demoBannerText,
+      this.demoSwitch,
     ]);
     this.starterChips = el("div", { class: "starter-chips" });
+    this.quickTips = el("p", { class: "quick-tips", "data-part": "quick-tips" });
     this.starters = el("div", { class: "starters", "data-part": "starters" }, [
       el("div", { class: "starter-row" }, [el("span", { class: "starter-label" }, ["Try"]), this.starterChips]),
-      el("p", { class: "quick-tips", "data-part": "quick-tips" }, [
-        "Enter to run · Esc Esc to stop · Move mouse to pause",
-      ]),
+      this.quickTips,
     ]);
     this.fillStarters(false);
 
@@ -1497,8 +1512,12 @@ class Panel {
     if (this.run.disabled === runs) this.run.disabled = !runs;
     this.updateModes(state, steers);
     this.updateMic(state);
-    setShown(this.demoBanner, state.demo && !isRunning(state.phase) && state.phase !== "confirm");
-    this.fillStarters(state.demo);
+    const demo = isDemoActive(state);
+    setText(this.demoBannerText, state.demoForced ? DEMO_FORCED_NOTE : DEMO_SAVED_NOTE);
+    setShown(this.demoSwitch, !state.demoForced);
+    setShown(this.demoBanner, demo && !isRunning(state.phase) && state.phase !== "confirm");
+    this.fillStarters(demo);
+    setText(this.quickTips, quickTipsText(state.mode, state.pauseOnInput));
     const freshPrompt =
       state.phase === "prompt" &&
       state.draft.trim() === "" &&

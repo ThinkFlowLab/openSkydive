@@ -45,10 +45,21 @@ class FakeApi implements WelcomeApi {
   };
   customAddress: string | null = null;
   taskModel: Settings["taskModel"] = "configured";
+  pauseOnInput = true;
+  confirmRisky = true;
+  confirmAll = false;
   /** Another window saves settings. */
   settingsChanged = (): void => {};
   watchSettings = (changed: () => void): void => void (this.settingsChanged = changed);
-  choice = async (): Promise<ModelChoice & TaskChoice> => ({ model: this.inUse, customAddress: this.customAddress, taskModel: this.taskModel, privateMode: false });
+  choice = async (): Promise<ModelChoice & TaskChoice & Partial<Pick<Settings, "pauseOnInput" | "confirmRisky" | "confirmAll">>> => ({
+    model: this.inUse,
+    customAddress: this.customAddress,
+    taskModel: this.taskModel,
+    privateMode: false,
+    pauseOnInput: this.pauseOnInput,
+    confirmRisky: this.confirmRisky,
+    confirmAll: this.confirmAll,
+  });
   keyStatus = async (provider: string): Promise<KeyStatus> => {
     const variable = PROVIDER_LIST.find((listed) => listed.id === provider)?.keyVariable ?? null;
     const source = variable === null ? null : this.inEnvironment.has(variable) ? "environment" : this.keyFound ? "keychain" : null;
@@ -915,11 +926,31 @@ describe("getting started polish", () => {
     api.keyFound = true;
     await start();
     expect(title()).toBe("You're set");
-    expect(root.textContent).toContain("Move your mouse or type anytime to pause");
+    expect(root.textContent).toContain("In Act mode, moving your mouse or typing pauses it");
+    expect(root.textContent).toContain("in Background mode, only during steps that take over input");
+    expect(root.textContent).toContain("best effort");
     expect(root.textContent).toContain("Dry run or Guide");
     await click("Start");
     expect(api.closed).toBe(true);
     expect(api.openedBar).toBe(true);
+  });
+
+  it("matches Mac safety tips to disabled pauseOnInput, disabled confirmRisky, and confirmAll", async () => {
+    api.granted = { ...ALL };
+    api.keyFound = true;
+    api.pauseOnInput = false;
+    api.confirmRisky = false;
+    await start();
+    const tips = (): string => root.querySelector("[data-part=mac-tips]")?.textContent ?? "";
+    expect(tips()).toContain("Esc twice to stop");
+    expect(tips()).toContain("Pause on mouse or keyboard is off");
+    expect(tips()).not.toContain("moving your mouse or typing pauses it");
+    expect(tips()).toContain("Risky-step confirmations are off");
+    expect(tips()).not.toContain("Tries to ask before risky steps");
+    api.confirmAll = true;
+    api.settingsChanged();
+    await flush();
+    expect(tips()).toContain("Asks before every click or keystroke");
   });
 
   it("does not request opening the bar when closing the setup error screen", async () => {
@@ -928,5 +959,64 @@ describe("getting started polish", () => {
     await click("Close");
     expect(api.closed).toBe(true);
     expect(api.openedBar).toBeUndefined();
+  });
+
+  it("keeps polling Screen Recording and hides Back when Accessibility is granted while on Screen Recording", async () => {
+    await start();
+    await click("Not now");
+    expect(title()).toBe("Let openSkydive see your screen");
+    const backBtn = button("Back");
+    api.granted.accessibility = true;
+    await timer.advance(1100);
+    // Back is now ineligible and hidden/disabled; even if triggered, polling must keep running.
+    expect(backBtn.hidden || backBtn.disabled).toBe(true);
+    backBtn.click();
+    await flush();
+    api.granted.screen = true;
+    await timer.advance(3000);
+    expect(title()).toBe("Choose your model");
+  });
+
+  it("locks navigation while voice save is pending and ignores stale completions after leaving the page", async () => {
+    api.granted = { ...ALL };
+    api.keyFound = false;
+    const voice = (api.voice = new FakeVoiceSetup());
+    let finishSave: () => void = () => {};
+    voice.choose = () => new Promise<void>((resolve) => (finishSave = resolve));
+    await start();
+    await click("Not now");
+    expect(title()).toBe("Choose how you talk");
+    const backBtn = button("Back");
+    const skipBtn = button("Not now");
+    const saveBtn = button("Save and continue");
+    saveBtn.click();
+    expect([saveBtn.disabled, skipBtn.disabled, backBtn.disabled]).toEqual([true, true, true]);
+    backBtn.click();
+    await flush();
+    expect(title()).toBe("Choose how you talk");
+    finishSave();
+    await flush();
+    expect(title()).toBe("Almost set");
+  });
+
+  it("restores Save, Not now and Back when voice save fails", async () => {
+    api.granted = { ...ALL };
+    api.keyFound = false;
+    const voice = (api.voice = new FakeVoiceSetup());
+    let failSave: (error: Error) => void = () => {};
+    voice.choose = () => new Promise<void>((_, reject) => (failSave = reject));
+    await start();
+    await click("Not now");
+    const backBtn = button("Back");
+    const skipBtn = button("Not now");
+    const saveBtn = button("Save and continue");
+    saveBtn.click();
+    expect([saveBtn.disabled, skipBtn.disabled, backBtn.disabled]).toEqual([true, true, true]);
+    failSave(new Error("Save failed"));
+    await flush();
+    expect([saveBtn.disabled, skipBtn.disabled, backBtn.disabled]).toEqual([false, false, false]);
+    expect(root.querySelector("[role=alert]")?.textContent).toBe("Save failed");
+    await click("Back");
+    expect(title()).toBe("Choose your model");
   });
 });

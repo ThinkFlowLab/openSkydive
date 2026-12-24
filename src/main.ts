@@ -87,6 +87,7 @@ function busyTeller(tauri: boolean): (state: OverlayState) => void {
 async function startBar(): Promise<void> {
   const tauri = inTauri();
   const settings = tauri ? await tauriShell.invoke("get_settings") as Settings : null;
+  const demoForced = tauri && (await tauriShell.invoke("is_forced_demo")) === true;
   const transport = tauri && params.get("fake") !== "1" ? new TauriTransport(tauriShell) : new FakeTransport();
   let appearance = settings?.appearance ?? "pill";
   // The popover hangs from the tray icon; a bar at the top can be dragged.
@@ -154,7 +155,7 @@ async function startBar(): Promise<void> {
     voiceOnOpen: () => voiceOnOpen(platform),
     dictationHears: () => (voice as VoiceLink).hearing,
     keepVoice: voiceKeeperOn(platform),
-    preferences: { talkRead: !tauri, ...preferencesIn(settings), voiceSound: loadVoiceSound(localStorage), ...loadMicOff(sessionStorage) },
+    preferences: { talkRead: !tauri, ...preferencesIn(settings), demoForced, voiceSound: loadVoiceSound(localStorage), ...loadMicOff(sessionStorage) },
     keepMode: modeKeeperOn(tauri),
     saveVoiceSound: (on) => saveVoiceSound(localStorage, on),
     unreadSettings: unreadSettingsOn(tauri),

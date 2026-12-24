@@ -1136,6 +1136,11 @@ async fn check_for_update(app: AppHandle) -> Result<serde_json::Value, String> {
 }
 
 #[tauri::command]
+fn is_forced_demo() -> bool {
+    demo_from_env()
+}
+
+#[tauri::command]
 fn open_key_page(provider: String) -> Result<(), String> {
     let url = crate::providers::key_page_url(&provider).ok_or_else(|| format!("No key page is listed for {provider}."))?;
     update::open_link(&url).map_err(|e| format!("Could not open {url}: {e}"))
@@ -2665,6 +2670,7 @@ pub fn run() {
             install_update,
             cancel_install,
             open_update,
+            is_forced_demo,
             open_key_page,
             open_repository,
             crate::voice::voice_status,

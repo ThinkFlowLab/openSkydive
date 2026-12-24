@@ -3090,9 +3090,29 @@ describe("first-use onboarding in the panel", () => {
     show(reduce(initialState({ demo: true }), { type: "ui/open" }));
     expect(demoBanner().hidden).toBe(false);
     expect(demoBanner().textContent).toContain("Demo mode");
+    expect(root.querySelector<HTMLButtonElement>("[data-part=demo-switch]")?.hidden).toBe(false);
     expect(chips().map((c) => c.textContent)).toEqual(["Play the 4-step demo"]);
     root.querySelector<HTMLButtonElement>("[data-part=demo-switch]")!.click();
     expect(intents).toEqual([{ type: "openPane", pane: "models" }]);
+  });
+
+  it("shows forced Demo guidance without a model-switch button when started with --demo", () => {
+    show(reduce(initialState({ demo: false, demoForced: true }), { type: "ui/open" }));
+    expect(demoBanner().hidden).toBe(false);
+    expect(demoBanner().textContent).toContain("Restart without --demo");
+    expect(root.querySelector<HTMLButtonElement>("[data-part=demo-switch]")?.hidden).toBe(true);
+    expect(chips().map((c) => c.textContent)).toEqual(["Play the 4-step demo"]);
+  });
+
+  it("adapts quick tips to mode and pauseOnInput while always showing Esc Esc to stop", () => {
+    show(reduce(initialState({ mode: "act", pauseOnInput: true }), { type: "ui/open" }));
+    expect(text("[data-part=quick-tips]")).toBe("Enter to run · Esc Esc to stop · Move mouse or type to pause");
+    show(reduce(initialState({ mode: "background", pauseOnInput: true }), { type: "ui/open" }));
+    expect(text("[data-part=quick-tips]")).toBe("Enter to run · Esc Esc to stop · Input pauses during input steps");
+    show(reduce(initialState({ mode: "dry", pauseOnInput: true }), { type: "ui/open" }));
+    expect(text("[data-part=quick-tips]")).toBe("Enter to run · Esc Esc to stop");
+    show(reduce(initialState({ mode: "act", pauseOnInput: false }), { type: "ui/open" }));
+    expect(text("[data-part=quick-tips]")).toBe("Enter to run · Esc Esc to stop");
   });
 
   it("offers Open Settings on setup-related failures, and not on ordinary task failures", () => {
