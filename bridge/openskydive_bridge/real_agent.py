@@ -16,7 +16,7 @@ from .agent_port import Authorize, OnEvent
 from .code_check import KNOWN, check
 from .code_loop import Cut, Worker, begin_run, limited, reset_when_held
 from .app_bindings import Bindings
-from .element_check import LOOK_TITLE, RECHECK_AFTER, ElementCheck, aimed
+from .element_check import LOOK_TITLE, RECHECK_AFTER, ElementCheck, aimed, not_held
 from .driver_options import background_input
 from .id_ledger import (PLANNED_BEFORE, READ_FOR_YOU, RENUMBERED_SAID, STALE_IDS, UNREAD, UNREAD_READ, WINDOW_FOR_KEYS,
                         IdLedger, one_app, plan_app, shows_window)
@@ -410,8 +410,9 @@ class RealAgent:
         judged = (lambda code: self._bridge_look(code, judged=True)) if self._marks() else None
         return ElementCheck(self._bridge_look, known, saw_element=saw_element, saw=saw,
                             given_back=lambda: before_dispatch(cancelled=True), mark=self._mark,
-                            stale=self.ledger.stale, names=lambda: self._bindings.names(self.session),
-                            judged_look=judged)
+                            stale=self._outdated, names=lambda: self._bindings.names(self.session),
+                            judged_look=judged, stale_note=self._outdated_note,
+                            admitted=getattr(authorize, "admitted", not_held))
 
     async def _bridge_look(self, code: str, *, judged: bool = False, given: bool = False):
         """A read of the bridge's own on the driver connection, not a step: asked only of ``_may_look``. ``judged``:
@@ -485,7 +486,7 @@ class RealAgent:
             # call (a read in this same code included): run_plan's steps are checked by the plan (plan_runner).
             from openjiuwen.core.foundation.tool.schema import ToolOutput
 
-            said = STALE_IDS + await self._read_again(code, READ_FOR_YOU)
+            said = await self._outdated_note(code)
             return ToolOutput(success=False, data={"content": said}, error=said)
         if not plan_step and not _FOR_THE_BRIDGE.get() and self.ledger.superseded():
             from openjiuwen.core.foundation.tool.schema import ToolOutput
@@ -534,6 +535,16 @@ class RealAgent:
     def _rereads(self) -> bool:
         """Whether a call refused for its numbers is answered with a new read (a live brain looks again itself)."""
         return True
+
+    def _outdated(self, code: str) -> bool:
+        """Whether a call of the model's would be refused at dispatch, whatever the person says to it."""
+        return self.ledger.stale(code) or self.ledger.superseded()
+
+    async def _outdated_note(self, code: str) -> str:
+        """What the model is told of such a call; for numbers of an earlier session, with the window as it is now."""
+        if not self.ledger.stale(code):
+            return PLANNED_BEFORE
+        return STALE_IDS + await self._read_again(code, READ_FOR_YOU)
 
     async def _read_again(self, code: str, said: str) -> str:
         """After a call refused for its numbers (``STALE_IDS``) or for a window not read yet (``UNREAD``): ``said`` and
@@ -705,6 +716,18 @@ def unknown_arguments(names: list[str]) -> str:
             "\"title\" (one short string). Nothing ran and the tool works: send the call again with those.")
 
 
+async def _refuse_outdated(call: Call, authorize: Authorize, element_check: ElementCheck | None) -> str | None:
+    """The note for a call planned before a driver reset or a new read. A yes could not make it run, so the person is
+    not asked. Dispatch checks again, for a reset after the yes."""
+    if element_check is None or not element_check.stale(call.code):
+        return None
+    await element_check.admitted()  # paused: the window is read, and the model told, once the person resumes
+    if await authorize(call.title, call.code, probe=True) is not None:
+        return None
+    element_check.unchecked({}, "stale_session")
+    return await element_check.stale_note(call.code)
+
+
 async def screen(arguments: object, authorize: Authorize, offers_watch: bool = False, offers_plan: bool = False,
                  element_check: ElementCheck | None = None) -> Call | str:
     """The call to run, as it was checked, or the note the model is told in its place.
@@ -726,11 +749,9 @@ async def screen(arguments: object, authorize: Authorize, offers_watch: bool = F
             return note
         seen, asked_at = {}, 0.0
         names = element_check.names() if element_check is not None else {}
+        if (note := await _refuse_outdated(call, authorize, element_check)) is not None:
+            return note
         aims, missed = aimed(call.code, names) if element_check is not None else ([], {})
-        if aims and element_check.stale(call.code):
-            # Numbers from an earlier driver session are refused at dispatch (STALE_IDS), not read here.
-            element_check.unchecked({}, "stale_session")
-            aims = []
         if missed:
             element_check.unchecked(missed)  # by shape and count only: never the code's or the app's text
         if aims and await authorize(call.title, call.code, probe=True) is None:
