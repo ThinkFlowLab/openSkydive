@@ -125,6 +125,13 @@ def _auto_ack_keys(session: Session, events: list[Event]):
     return on_event
 
 
+@pytest.fixture(autouse=True)
+def _verified_session_platform(monkeypatch):
+    """Session acceptance tests exercise verified platforms even when pytest runs on Linux CI."""
+    if session_mod.PLATFORM not in instant.VERIFIED_PLATFORMS:
+        monkeypatch.setattr(session_mod, "PLATFORM", "darwin")
+
+
 # ---- 1. Pure grammar, browser allowlist, scope & target-binding checks ---------------------------
 
 
@@ -1170,3 +1177,31 @@ async def test_before_dispatch_accepts_cancelled_kwarg_when_cut_before_start():
     assert execution.outcome == "not_run"
     assert desktop.calls == []
     assert cancelled_calls == [True]
+
+
+@pytest.mark.asyncio
+async def test_acceptance_linux_session_falls_back_to_planner(monkeypatch):
+    """On Linux (where windowCatalogue is unsupported), Session._start must fall back cleanly to the planner."""
+    monkeypatch.setattr(session_mod, "PLATFORM", "linux")
+    events: list[Event] = []
+    desktop = FakeDesktop()
+    planner = RecordingPlanner()
+    target = Target("Google Chrome", window=101, title="Docs")
+
+    session = Session(
+        planner,
+        lambda _: None,
+        confirm=True,
+        driving=Driving(desktop, lambda _: None),
+        scope=EveryApp(),
+        instant=True,
+        instant_target=lambda: target,
+    )
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+
+    await session.handle(Command("start", {"task": "t-linux", "text": "next tab", "mode": "act"}))
+    await _wait_for(events, "done")
+
+    assert len(planner.queries) == 1
+    assert desktop.calls == []
+    await session.close()
