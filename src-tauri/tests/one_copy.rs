@@ -171,12 +171,17 @@ fn at_most_sixteen_connections_are_read_at_once_and_later_starts_are_heard_again
     let (running, _asks) = first(home.path());
     let port = port_in(home.path(), &running);
     let connect = || std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
-    let mut silent: Vec<_> = (0..15).map(|_| connect()).collect();
+    let silent: Vec<_> = (0..15).map(|_| connect()).collect();
     assert!(is_second(home.path()));
-    silent.push(connect());
-    let took = closed_after(connect());
+    // That start may still count, so either of the next two can be the one too many: it is closed first.
+    let (closed, closings) = std::sync::mpsc::channel();
+    for stream in [connect(), connect()] {
+        let closed = closed.clone();
+        std::thread::spawn(move || closed.send(closed_after(stream)));
+    }
+    let took = closings.recv().unwrap();
     assert!(took < Duration::from_millis(700), "{took:?}");
-    let last = silent.into_iter().map(closed_after).max().unwrap();
+    let last = silent.into_iter().map(closed_after).max().unwrap().max(closings.recv().unwrap());
     assert!(last > took, "{last:?}");
     std::thread::sleep(Duration::from_millis(100)); // its thread counts itself out after it closed the connection
     assert!(is_second(home.path()));
