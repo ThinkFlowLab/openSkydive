@@ -80,6 +80,7 @@ describe("VoiceLink", () => {
     const source = new WebSpeechSource({ webkitSpeechRecognition: Missing }, "en-US", true);
     const reasons: string[] = [];
     source.start(() => {}, (why) => reasons.push(why));
+    expect(source.available).toBe(false);
     expect(reasons).toEqual(["Windows dictation service unavailable. Type or choose Cloud Voice in Settings."]);
   });
 

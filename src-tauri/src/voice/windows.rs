@@ -156,7 +156,10 @@ mod device {
     // Follow the taskbar selection. Some devices expose only a communications endpoint.
     unsafe fn endpoint(devices: &IMMDeviceEnumerator, flow: EDataFlow) -> WinResult<(IMMDevice, String)> {
         let device = devices.GetDefaultAudioEndpoint(flow, eConsole)
-            .or_else(|_| devices.GetDefaultAudioEndpoint(flow, eCommunications))?;
+            .or_else(|err| match err.code().0 as u32 {
+                0x8007_0490 => devices.GetDefaultAudioEndpoint(flow, eCommunications), // E_NOTFOUND
+                _ => Err(err),
+            })?;
         let id = take(device.GetId()?);
         Ok((device, id))
     }

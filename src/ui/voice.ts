@@ -341,7 +341,18 @@ export class WebSpeechSource implements SpeechSource, VoiceInfo {
   }
 
   get available(): boolean {
-    return this.Recognition !== undefined;
+    return this.Recognition !== undefined && this.reason === null;
+  }
+
+  get reason(): string | null {
+    return this.unavailable;
+  }
+
+  private unavailable: string | null = null;
+
+  private disable(reason: string): void {
+    this.unavailable = reason;
+    this.stops(reason);
   }
 
   /** Why listening last stopped on its own, or null since it listens again. */
@@ -350,7 +361,7 @@ export class WebSpeechSource implements SpeechSource, VoiceInfo {
   }
 
   start(onText: (text: string, final: boolean) => void, ended?: (reason: string) => void, onSound: (on: boolean | null) => void = () => {}, resumed?: () => void): void {
-    if (this.Recognition === undefined) return;
+    if (this.Recognition === undefined || !this.available) return;
     this.stoppedWhy = null;
     this.tell = { ended, resumed };
     this.sounds = onSound;
@@ -399,7 +410,7 @@ export class WebSpeechSource implements SpeechSource, VoiceInfo {
     // WebView2 can expose the constructor without a working browser speech service.
     if (this.webView2 && error === "network") {
       this.recognition = null;
-      this.stops("Windows dictation service unavailable. Type or choose Cloud Voice in Settings.");
+      this.disable("Windows dictation service unavailable. Type or choose Cloud Voice in Settings.");
       return;
     }
     if (REFUSALS.includes(error)) this.giveUp(error);

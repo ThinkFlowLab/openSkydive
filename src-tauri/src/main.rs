@@ -2,13 +2,15 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    #[cfg(all(windows, not(debug_assertions)))]
-    attach_parent_console();
+    #[cfg(windows)]
+    if !cfg!(debug_assertions) {
+        attach_parent_console();
+    }
     openskydive_lib::run()
 }
 
 /// GUI builds have no console. Preserve redirected pipes, in particular the MCP transport.
-#[cfg(all(windows, not(debug_assertions)))]
+#[cfg(windows)]
 fn attach_parent_console() {
     use windows_sys::Win32::System::Console::{
         AttachConsole, GetStdHandle, ATTACH_PARENT_PROCESS, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,

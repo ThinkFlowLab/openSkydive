@@ -244,7 +244,7 @@ def _load(kind: str, folder: Path, env: Mapping[str, str], manifest: Mapping[str
     cache = locate_weights.own_cache(env)
     try:
         files = locate_weights.verify(folder, cache / "verified.json", manifest)
-        staged = locate_weights.stage(files, cache / "staged" / REVISION)
+        staged = locate_weights.stage(files, cache / "staged" / REVISION, manifest)
     except WeightsError as error:
         raise BackendError(str(error)) from error
     if kind == "mlx":

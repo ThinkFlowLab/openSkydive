@@ -86,3 +86,64 @@ def test_two_reservations_cannot_both_spend_the_last_dollar(tmp_path):
         futures = [pool.submit(spend) for _ in range(2)]
         assert sorted(f.result(timeout=15) for f in futures) == [False, True]
     assert live_voice.Ledger(path).hour() == 1
+
+
+def test_model_across_windows_volumes_is_verified_before_use(monkeypatch, tmp_path):
+    from pathlib import Path
+    from openskydive_bridge import locate_weights as weights
+
+    source = tmp_path / "weights"
+    source.write_bytes(b"model")
+    target = tmp_path / "staged"
+    manifest = {"weights": weights.Pinned(5, weights.sha256(source))}
+    different_drive = OSError("another volume")
+    different_drive.winerror = 17
+    monkeypatch.setattr(Path, "symlink_to", Mock(side_effect=PermissionError()))
+    monkeypatch.setattr(os, "link", Mock(side_effect=different_drive))
+    weights.stage({"weights": source}, target, manifest)
+    assert (target / "weights").read_bytes() == b"model"
+    (target / "weights").unlink()
+    source.write_bytes(b"wrong")
+    with pytest.raises(weights.WeightsError):
+        weights.stage({"weights": source}, target, manifest)
+    assert not list(target.iterdir())
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell")
+@pytest.mark.parametrize(("stage", "message"), [
+    ("venv", "Creating the bridge environment failed."),
+    ("pip", "Installing bridge dependencies failed."),
+])
+def test_windows_setup_stops_at_failed_tool_and_restores_location(tmp_path, stage, message):
+    import shutil
+    from pathlib import Path
+
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    for name in ("setup-agent.ps1", "computer-use.ref"):
+        shutil.copy(Path(__file__).resolve().parents[2] / "scripts" / name, scripts)
+    (tmp_path / "checkout" / ".git").mkdir(parents=True)
+    (tmp_path / "bridge").mkdir()
+    # No real checkout, downloads, toolchain or user environment.
+    command = r"""
+    function git { $global:LASTEXITCODE = 0; 'fixture' }
+    function cargo { throw 'Unexpected cargo invocation' }
+    function uv {
+        if ($args[0] -eq $env:FAIL_STAGE) { $global:LASTEXITCODE = 9 }
+        else { $global:LASTEXITCODE = 0 }
+    }
+    $start = $PWD.Path
+    try { & .\scripts\setup-agent.ps1 -CuDir .\checkout }
+    catch {
+        Write-Output $_.Exception.Message
+        if ($PWD.Path -ne $start) { exit 2 }
+        exit 1
+    }
+    exit 0
+    """
+    result = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", command],
+        cwd=tmp_path, env={**os.environ, "FAIL_STAGE": stage}, capture_output=True, timeout=30,
+    )
+    assert result.returncode == 1 and message.encode() in result.stdout, result
+    assert b"Done." not in result.stdout

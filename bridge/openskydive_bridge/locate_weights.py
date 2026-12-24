@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 import shutil
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
@@ -126,7 +127,18 @@ def verify(folder: Path, record: Path, manifest: Mapping[str, Pinned] = MANIFEST
     return resolved
 
 
-def stage(files: Mapping[str, Path], into: Path) -> Path:
+def _copy_verified(source: Path, target: Path, expected: str) -> None:
+    # A standard Windows account cannot always create symlinks, and a hard link cannot span volumes.
+    # Publish only a complete verified copy. Keep temporary files outside the directory the model loads.
+    with tempfile.TemporaryDirectory(dir=target.parent.parent) as temp:
+        partial = Path(temp) / target.name
+        shutil.copyfile(source, partial)
+        if sha256(partial) != expected:
+            raise WeightsError(f"{target.name} changed while preparing the local model")
+        os.replace(partial, target)
+
+
+def stage(files: Mapping[str, Path], into: Path, manifest: Mapping[str, Pinned] = MANIFEST) -> Path:
     """A folder holding exactly these files (links to them), for a backend to load. Anything else there goes."""
     into.mkdir(parents=True, exist_ok=True)
     for entry in into.iterdir():
@@ -142,6 +154,9 @@ def stage(files: Mapping[str, Path], into: Path) -> Path:
         if target.exists() or target.is_symlink():
             if not target.is_symlink() and os.path.samefile(target, source):
                 continue
+            if (not target.is_symlink() and name in manifest and target.is_file()
+                    and target.stat().st_size == manifest[name].size and sha256(target) == manifest[name].sha256):
+                continue
             target.unlink()
         try:
             target.symlink_to(source)
@@ -149,5 +164,11 @@ def stage(files: Mapping[str, Path], into: Path) -> Path:
             try:
                 os.link(source, target)
             except OSError as error:
+                if getattr(error, "winerror", None) == 17 and name in manifest:  # ERROR_NOT_SAME_DEVICE
+                    try:
+                        _copy_verified(source, target, manifest[name].sha256)
+                        continue
+                    except OSError as copy_error:
+                        raise WeightsError(f"cannot copy model to {into}: {copy_error}") from copy_error
                 raise WeightsError(f"cannot prepare the model's files in {into}: {error}") from error
     return into

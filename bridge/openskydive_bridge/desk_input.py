@@ -243,7 +243,12 @@ class WindowsDesk:
 
 
 def _windows() -> DeskInput | None:
-    desk = WindowsDesk(ctypes.WinDLL("user32"))  # type: ignore[attr-defined]
+    user32 = ctypes.WinDLL("user32")  # type: ignore[attr-defined]
+    user32.GetCursorPos.argtypes = [ctypes.POINTER(_WinPoint)]
+    user32.GetCursorPos.restype = ctypes.c_int
+    user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+    user32.GetAsyncKeyState.restype = ctypes.c_short
+    desk = WindowsDesk(user32)
     return desk if desk.pointer() is not None else None
 
 

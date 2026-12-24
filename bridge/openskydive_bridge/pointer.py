@@ -182,6 +182,13 @@ class _Rect(ctypes.Structure):
     _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double), ("w", ctypes.c_double), ("h", ctypes.c_double)]
 
 
+def _system_metrics():
+    metrics = ctypes.WinDLL("user32").GetSystemMetrics
+    metrics.argtypes = [ctypes.c_int]
+    metrics.restype = ctypes.c_int
+    return metrics
+
+
 def screen_size() -> Size | None:
     """The main screen's size in points, the units the overlay draws in; None where unknown."""
     try:
@@ -193,7 +200,7 @@ def screen_size() -> Size | None:
             bounds = graphics.CGDisplayBounds(graphics.CGMainDisplayID())
             return (bounds.w, bounds.h)
         if sys.platform == "win32":
-            metrics = ctypes.WinDLL("user32").GetSystemMetrics
+            metrics = _system_metrics()
             return (float(metrics(0)), float(metrics(1)))
         if sys.platform.startswith("linux"):
             return _x11_screen_size()
@@ -217,7 +224,7 @@ def desktop_bounds() -> Box | None:
             left, top = min(box.x for box in boxes), min(box.y for box in boxes)
             return (left, top, max(box.x + box.w for box in boxes) - left, max(box.y + box.h for box in boxes) - top)
         if sys.platform == "win32":
-            metrics = ctypes.WinDLL("user32").GetSystemMetrics
+            metrics = _system_metrics()
             left, top, width, height = (float(metrics(n)) for n in (76, 77, 78, 79))  # SM_XVIRTUALSCREEN and the next
             return (left, top, width, height) if width and height else None
     except (OSError, AttributeError):

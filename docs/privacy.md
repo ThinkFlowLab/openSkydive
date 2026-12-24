@@ -180,7 +180,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   stays after you remove openSkydive: delete the folder, and on macOS remove Jiuwen CUA from both permission lists.
 - **The screen stream's helper** on macOS is copied from the app to `~/Library/Application Support/openSkydive/` the first
   time it is needed. It is a program and has none of your data.
-- **The local models** are files you download yourself. `~/.cache/openskydive/locate` has links to the files of the
+- **The local models** are files you download yourself. `~/.cache/openskydive/locate` has links (or verified copies when Windows cannot link across drives) to the files of the
   [local model](local-model.md) and the result of checking them, and `~/.cache/openskydive/voice` has the speech models
   for Cloud voice. Neither has any of your data.
 - **The webview** that draws the windows keeps its own cache. On macOS it is in a folder named after the app in

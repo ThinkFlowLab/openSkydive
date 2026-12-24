@@ -307,7 +307,10 @@ function usedElsewhere(action: Action, pressed: PressedKeys, bindings: Bindings,
 /** Why these keys cannot be bound to the action, or `null` when they can. */
 function refusal(action: Action, pressed: PressedKeys, bindings: Bindings, platform: Platform): string | null {
   const keys = recordedKeys(action, pressed, platform);
-  if (isGlobal(action) && !keys.includes("+")) return `The open shortcut needs Ctrl, ⌥, ⇧ or ⌘ with the key.`;
+  if (isGlobal(action) && !keys.includes("+")) {
+    const modifiers = platform === "mac" ? "Ctrl, ⌥, ⇧ or ⌘" : "Ctrl, Alt, Shift or Win";
+    return `The open shortcut needs ${modifiers} with the key.`;
+  }
   const clash = findClashes({ ...bindings, [action]: keys })[0];
   if (clash === undefined) return usedElsewhere(action, pressed, bindings, platform);
   return `${keysLabel(clash.keys, platform)} is used by ${clash.actions.map((a) => ACTION_LABELS[a]).join(" and ")}`;
