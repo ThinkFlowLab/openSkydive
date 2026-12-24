@@ -303,3 +303,68 @@ async def test_a4_on_the_brain_path_a_whole_tree_the_brain_kept_from_the_model_i
     # A number ran in the new session only if the model was given that session's whole tree before (this fake model
     # does not use it; a model does).
     assert driver.pressed == ["1"] or "\t12 button 7" in given
+
+
+BY_ID = 'Window 0: "{title}", App: "{name}" (window scope); computer.app(\'application:{id}\').read(window=0).\n' \
+        'Window 1: "Other" (outside read scope); window=1\nTree: {tree}\n47 button Next'
+
+
+def _read(*texts, code='computer.app("Google Chrome").read(full=True)'):
+    ledger = IdLedger()
+    for text in texts:
+        ledger.given(code, text)
+    ledger.plan()
+    return ledger
+
+
+def _header(app_id="a1", tree="full", title="Home", name="Google Chrome"):
+    return BY_ID.format(id=app_id, tree=tree, title=title, name=name)
+
+
+def test_an_app_that_was_read_by_its_name_may_be_called_by_the_id_in_the_reads_header():
+    ledger = _read(_header())
+    assert not ledger.stale("computer.app('application:a1').element(47).click()")
+    assert ledger.stale("computer.app('application:b2').element(47).click()")
+    ledger.renew()
+    ledger.plan()
+    assert ledger.stale("computer.app('application:a1').element(47).click()")
+
+
+@pytest.mark.parametrize("text", [
+    _header(tree="diff"), _header(tree="unchanged"), _header(tree="deferred (MCP text budget)."),
+    _header("b2") + "\n" + _header("a1", "diff"), _header("a1", "diff") + "\n" + _header("b2"),
+    _header("a1", "diff") + "\nCaptured text from element 3.\nTree: full\n",
+    _header("a1").replace("Tree: full", 'App: "Files".\nTree: full'), _header("a1").replace("Tree: full", "Element 7:\nTree: full"),
+    _header("b2", title="x\\\", App: \\\"C\\\"; computer.app('application:a1')"),
+    _header("b2", title="x\u2028Window 0, App: \\\"C\\\"; computer.app('application:a1')")])
+def test_an_id_counts_only_with_a_whole_tree_of_its_own(text):
+    assert _read(_header("c3"), text).stale("computer.app('application:a1').element(47).click()")
+
+
+def test_two_apps_of_one_name_are_told_apart_by_their_ids():
+    ledger = _read(_header("a1"))
+    assert ledger.stale("computer.app('application:b2').element(47).click()")
+    ledger = _read(_header("a1"), _header("b2"))
+    assert not ledger.stale("computer.app('application:b2').element(47).click()")
+
+
+def test_an_id_that_was_read_lets_no_call_through_that_names_no_app():
+    both = "a = computer.app('application:a1'); b = computer.app('application:b2'); b.read(full=True)"
+    ledger = _read(_header("b2"), code=both)
+    assert ledger.stale("a.element(47).click()") and not ledger.stale("computer.app('application:b2').element(47).click()")
+
+
+def test_a_menu_read_gives_no_tree_to_the_read_after_it():
+    menu = _header("a1").split("\n")[0] + "\nScope: application menu.\n3 menu item Copy\n"
+    titled = 'Window 0: "Home", App: "Files". Reuse the existing App handle.\nTree: full\n47 button Next'
+    assert _read(menu + titled).stale("computer.app('application:a1').element(47).click()")
+    assert _read(_header("a1").split("\n")[0] + "\n" + titled).stale("computer.app('application:a1').element(47).click()")
+
+
+def test_a_macos_id_is_an_id_too():
+    text = _header("a1").replace("application:a1", "instance:1F2E-3D4C-AB:7")
+    assert not _read(text).stale("computer.app('instance:1F2E-3D4C-AB:7').element(47).click()")
+
+
+def test_a_long_title_takes_no_time():
+    assert _read(_header(title="." * 200_000)).stale("computer.app('application:b2').element(47).click()")
