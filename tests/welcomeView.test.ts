@@ -4,7 +4,7 @@ import { createWelcomeView, STALE_MS, type Permissions, type WelcomeApi } from "
 import { DEMO_MODEL, type ModelRef } from "../src/core/modelRef";
 import { PROVIDER_LIST } from "../src/core/providers";
 import type { Platform } from "../src/core/shortcuts";
-import type { KeyStatus, Settings } from "../src/settings/api";
+import type { KeyStatus, LocalModelStatus, Settings } from "../src/settings/api";
 import type { TaskChoice } from "../src/settings/inUse";
 import type { VoiceSource } from "../src/ui/voiceChecklist";
 import { FakeVoiceSetup } from "./fakeVoiceSetup";
@@ -48,10 +48,12 @@ class FakeApi implements WelcomeApi {
   pauseOnInput = true;
   confirmRisky = true;
   confirmAll = false;
+  language: Settings["language"] = "auto";
+  checkSetup?: (online: boolean) => Promise<LocalModelStatus[]>;
   /** Another window saves settings. */
   settingsChanged = (): void => {};
   watchSettings = (changed: () => void): void => void (this.settingsChanged = changed);
-  choice = async (): Promise<ModelChoice & TaskChoice & Partial<Pick<Settings, "pauseOnInput" | "confirmRisky" | "confirmAll">>> => ({
+  choice = async (): Promise<ModelChoice & TaskChoice & Partial<Pick<Settings, "pauseOnInput" | "confirmRisky" | "confirmAll" | "language">>> => ({
     model: this.inUse,
     customAddress: this.customAddress,
     taskModel: this.taskModel,
@@ -59,6 +61,7 @@ class FakeApi implements WelcomeApi {
     pauseOnInput: this.pauseOnInput,
     confirmRisky: this.confirmRisky,
     confirmAll: this.confirmAll,
+    language: this.language,
   });
   keyStatus = async (provider: string): Promise<KeyStatus> => {
     const variable = PROVIDER_LIST.find((listed) => listed.id === provider)?.keyVariable ?? null;
@@ -1086,5 +1089,132 @@ describe("getting started polish", () => {
     cloudRadio.click();
     await flush();
     expect(cloudRadio.checked).toBe(true);
+  });
+
+  it("highlights the recommended path on model and voice pages", async () => {
+    api.granted = { ...ALL };
+    api.voice = new FakeVoiceSetup();
+    await start();
+    expect(root.querySelector("[data-part=recommended-note]")?.textContent).toContain("Recommended path");
+    await click("Not now");
+    expect(title()).toBe("Choose how you talk");
+    expect(root.querySelector("[data-part=voice-optional-note]")?.textContent).toContain("Live cloud voice is optional");
+    expect(root.querySelector(".recommended-badge")?.textContent).toBe("Recommended");
+  });
+
+  it("separates Saved from Connection verified on Save and test, keeps inputs on failure, and ignores stale checks", async () => {
+    api.platform = () => "windows";
+    const calls: boolean[] = [];
+    let nextRows: LocalModelStatus[] = [{ status: "ok", text: "Model ready", fix: null }];
+    api.checkSetup = async (online) => {
+      calls.push(online);
+      return nextRows;
+    };
+    await start();
+    (root.querySelector("input[name=provider][value=ollama]") as HTMLInputElement).click();
+    await flush();
+    const modelInput = [...root.querySelectorAll("label")].find((l) => l.textContent === "Model")!.querySelector("input")!;
+    modelInput.value = "bad-model";
+    await click("Save and test");
+    // Runs local check only by default and clearly says connection is not tested yet.
+    expect(calls).toEqual([false]);
+    expect(root.querySelector("[data-part=verify-status]")?.textContent).toContain("connection not tested");
+    expect(root.textContent).toContain("may incur charges");
+    // Explicit Test connection fails -> preserves typed model ID for in-place edit & retry.
+    nextRows = [{ status: "missing", text: "Model bad-model not found (404)", fix: "Check model ID" }];
+    await click("Test connection");
+    expect(calls).toEqual([false, true]);
+    expect(root.querySelector("[data-part=verify-status]")?.textContent).toContain("Connection check failed");
+    expect(modelInput.value).toBe("bad-model");
+    // Edit in place clears old verification box; save & verify again succeeds.
+    modelInput.value = "qwen3.5:9b";
+    modelInput.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(root.querySelector<HTMLElement>("[data-part=model-verify]")?.hidden).toBe(true);
+    nextRows = [{ status: "ok", text: "Model replied", fix: null }];
+    await click("Save and test");
+    await click("Test connection");
+    expect(root.querySelector("[data-part=verify-status]")?.textContent).toContain("Connection verified");
+    await click("Continue");
+    expect(title()).toBe("How it works");
+  });
+
+  it("offers direct fix actions on Almost set for missing model, permissions, and Demo fallback", async () => {
+    await start();
+    await click("Not now");
+    await click("Not now");
+    await click("Not now");
+    expect(title()).toBe("Almost set");
+    // Finish permissions jumps straight to Accessibility.
+    await click("Finish permissions");
+    expect(title()).toBe("Let openSkydive use your apps");
+    await click("Not now");
+    await click("Not now");
+    await click("Not now");
+    // Set up model jumps straight to Model.
+    await click("Set up model");
+    expect(title()).toBe("Choose your model");
+    await click("Not now");
+    // Try Demo first saves DEMO_MODEL and renders You're set.
+    await click("Try Demo first");
+    expect(api.inUse).toEqual(DEMO_MODEL);
+    expect(title()).toBe("You're set");
+  });
+
+  it("ignores stale checkSetup completions when inputs change or provider switches while a check is pending", async () => {
+    api.platform = () => "windows";
+    let finishCheck: (rows: LocalModelStatus[]) => void = () => {};
+    api.checkSetup = () => new Promise<LocalModelStatus[]>((resolve) => (finishCheck = resolve));
+    await start();
+    (root.querySelector("input[name=provider][value=ollama]") as HTMLInputElement).click();
+    await flush();
+    const modelInput = [...root.querySelectorAll("label")].find((l) => l.textContent === "Model")!.querySelector("input")!;
+    modelInput.value = "qwen3.5:9b";
+    await click("Save and test");
+    const box = root.querySelector<HTMLElement>("[data-part=model-verify]")!;
+    expect(box.hidden).toBe(false);
+    expect(root.querySelector("[data-part=verify-status]")?.textContent).toContain("Checking");
+    // Edit model input before check finishes -> hides verification and cancels the pending check.
+    modelInput.value = "qwen3.5:14b";
+    modelInput.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(box.hidden).toBe(true);
+    finishCheck([{ status: "missing", text: "Stale error", fix: null }]);
+    await flush();
+    expect(box.hidden).toBe(true);
+    expect(root.textContent).not.toContain("Stale error");
+  });
+
+  it("locks sibling Almost set buttons while Try Demo first is saving and restores them on failure", async () => {
+    api.platform = () => "windows";
+    let failDemo: (err: Error) => void = () => {};
+    api.saveModel = () => new Promise<void>((_, reject) => (failDemo = reject));
+    await start();
+    await click("Not now");
+    expect(title()).toBe("Almost set");
+    const setupBtn = button("Set up model");
+    const demoBtn = button("Try Demo first");
+    const startBtn = button("Start");
+    demoBtn.click();
+    expect([setupBtn.disabled, demoBtn.disabled, startBtn.disabled]).toEqual([true, true, true]);
+    failDemo(new Error("Disk full"));
+    await flush();
+    expect([setupBtn.disabled, demoBtn.disabled, startBtn.disabled]).toEqual([false, false, false]);
+    expect(root.querySelector("[role=alert]")?.textContent).toBe("Disk full");
+  });
+
+  it("renders Simplified Chinese copy across Welcome when language is zh-CN", async () => {
+    api.platform = () => "windows";
+    api.language = "zh-CN";
+    api.voice = new FakeVoiceSetup();
+    await start();
+    expect(title()).toBe("配置你的任务模型");
+    expect(root.textContent).toContain("第 1/3 步 · 任务模型");
+    expect(root.textContent).toContain("推荐配置");
+    await click("暂时跳过");
+    expect(title()).toBe("选择交互方式");
+    expect(root.querySelector(".recommended-badge")?.textContent).toBe("推荐");
+    await click("暂时跳过");
+    expect(title()).toBe("还差一步即可运行");
+    expect(button("去配置模型")).toBeDefined();
+    expect(button("先试 Demo")).toBeDefined();
   });
 });

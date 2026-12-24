@@ -158,9 +158,10 @@ class FakeApi implements SettingsApi {
   }
   localModel: LocalModelStatus | Error = { status: "ok", text: "Fast local model: on (locate and watch_and_click).", fix: null };
   setupCalls: boolean[] = [];
+  setupRows: LocalModelStatus[] = [{ status: "missing", text: "Microphone blocked", fix: "Open system settings" }];
   async checkSetup(online: boolean): Promise<LocalModelStatus[]> {
     this.setupCalls.push(online);
-    return [{ status: "missing", text: "Microphone blocked", fix: "Open system settings" }];
+    return this.setupRows;
   }
   async localModelStatus() {
     if (this.localModel instanceof Error) throw this.localModel;
@@ -283,6 +284,15 @@ describe("setup checks", () => {
     await flush();
     expect(text()).not.toContain("Microphone blocked");
     expect(byLabel<HTMLInputElement>("Include connection tests").disabled).toBe(true);
+  });
+
+  it("distinguishes Saved from Connection verified when running online setup check", async () => {
+    api.setupRows = [{ status: "ok", text: "Model replied", fix: null }];
+    await open("models");
+    byLabel<HTMLInputElement>("Include connection tests").click();
+    button("Check setup").click();
+    await flush();
+    expect(root.querySelector("[data-part=connection-status]")?.textContent).toContain("Connection verified");
   });
 });
 

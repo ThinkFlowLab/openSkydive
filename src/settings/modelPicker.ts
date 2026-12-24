@@ -1,6 +1,7 @@
 // The provider, model and key fields that the welcome window and Settings both show.
 import type { ModelRef } from "../core/modelRef";
 import { PROVIDER_LIST, type ProviderInfo } from "../core/providers";
+import { onboardingCopy, type OnboardingCopy, type UiLocale } from "../core/uiLocale";
 import { el } from "../ui/dom";
 import type { KeyStatus, Settings } from "./api";
 
@@ -32,11 +33,15 @@ export interface ModelPickerOptions {
   chooser?: ProviderChooser;
   inUse: ModelChoice;
   saveLabel: string;
+  /** Optional second submit button (e.g. "Save and test") that saves and calls its own callback without leaving the page. */
+  secondarySave?: { label: string; saved: (choice: ModelChoice) => void };
   /** Buttons shown beside Save. */
   actions: HTMLElement[];
   saved: (choice: ModelChoice) => void;
   /** Told each reason the form shows for a refused save, which nobody sees once the form is gone. */
   refused?: (reason: string) => void;
+  /** UI language for labels, notes and validation errors; defaults to English. */
+  locale?: UiLocale;
 }
 
 /** Why a save stopped, and the field to fix it in. */
@@ -53,32 +58,30 @@ function row(label: string, control: HTMLElement, note: HTMLElement | null): HTM
 /** Whether `exampleModel` is a concrete model ID rather than a placeholder like YOUR_MODEL_ID. */
 const hasConcreteExample = (example: string): boolean => example !== "" && example !== "YOUR_MODEL_ID";
 
-function keySourceParts(provider: ProviderInfo, openKeyPage?: () => void): (string | HTMLElement)[] {
+function keySourceParts(provider: ProviderInfo, copy: OnboardingCopy, openKeyPage?: () => void): (string | HTMLElement)[] {
   if (provider.keyPage === null) return [];
-  if (openKeyPage === undefined) return [`Get one at ${provider.keyPage}. `];
+  if (openKeyPage === undefined) return [`${copy.keyGetPrefix}${provider.keyPage}. `];
   const link = el("button", { type: "button", class: "inline-link", "data-part": "key-page-link" }, [provider.keyPage]);
   link.addEventListener("click", (event) => {
     event.preventDefault();
     openKeyPage();
   });
-  return ["Get one at ", link, ". "];
+  return [copy.keyGetPrefix, link, ". "];
 }
 
-function keyNoteParts(provider: ProviderInfo, status: KeyStatus, openKeyPage?: () => void): (string | HTMLElement)[] {
-  if (status.found) return [`${status.variable} is set. To replace it, paste a new key. A variable set in your shell wins.`];
+function keyNoteParts(provider: ProviderInfo, status: KeyStatus, copy: OnboardingCopy, openKeyPage?: () => void): (string | HTMLElement)[] {
+  if (status.found) return [copy.keySetNote(status.variable ?? "")];
   return [
-    ...keySourceParts(provider, openKeyPage),
-    `Stored in the system keychain as ${status.variable}. A variable set in your shell wins.`,
+    ...keySourceParts(provider, copy, openKeyPage),
+    copy.keyStoreKeychain(status.variable ?? ""),
   ];
 }
 
 /** The key note beside a chooser, which can look for the keys again. */
-function sourceNoteParts(provider: ProviderInfo, status: KeyStatus, openKeyPage?: () => void): (string | HTMLElement)[] {
-  if (status.source === "environment") {
-    return [`${status.variable} is set on this computer and wins over a saved key. To use another key, change it there, then choose Check again.`];
-  }
-  if (status.source === "keychain") return ["Saved in the system keychain. To replace it, paste a new key."];
-  return [...keySourceParts(provider, openKeyPage), "It will be saved in the system keychain."];
+function sourceNoteParts(provider: ProviderInfo, status: KeyStatus, copy: OnboardingCopy, openKeyPage?: () => void): (string | HTMLElement)[] {
+  if (status.source === "environment") return [copy.keyEnvNote(status.variable ?? "")];
+  if (status.source === "keychain") return [copy.keyKeychainNote];
+  return [...keySourceParts(provider, copy, openKeyPage), copy.keyStoreKeychainShort];
 }
 
 /** Whether a task can start with this choice: it has its key, or its address when it is a server of the person's own. */
@@ -101,21 +104,20 @@ function providerFor(id: string): ProviderInfo {
 }
 
 class ModelPicker {
+  private readonly copy: OnboardingCopy;
   private readonly select = el("select", {}, PROVIDER_LIST.map((listed) => el("option", { value: listed.id }, [listed.name])));
   private readonly address = el("input", { type: "text", spellcheck: "false", autocomplete: "off" });
-  private readonly addressRow = row("Address", this.address, null);
+  private readonly addressRow: HTMLLabelElement;
   private readonly model = el("input", { type: "text", spellcheck: "false", autocomplete: "off" });
   private readonly exampleChip = el("button", { type: "button", class: "chip-link", "data-part": "example-model" });
-  private readonly exampleRow = el("div", { class: "example-row", "data-part": "example-row" }, [
-    el("span", { class: "hint" }, ["Try example:"]),
-    this.exampleChip,
-  ]);
+  private readonly exampleRow: HTMLElement;
   private readonly key = el("input", { type: "password", spellcheck: "false", autocomplete: "off" });
   private readonly note = el("span", { class: "hint" });
-  private readonly keyRow = row("API key", this.key, this.note);
+  private readonly keyRow: HTMLLabelElement;
   private readonly about = el("p", { class: "hint" });
   private readonly error = el("p", { class: "alert", role: "alert" });
   private readonly saveButton: HTMLButtonElement;
+  private readonly secondaryButton: HTMLButtonElement | null;
   private readonly fields: HTMLFieldSetElement;
   readonly form: HTMLFormElement;
   private inUse: ModelChoice;
@@ -124,16 +126,30 @@ class ModelPicker {
   private checking: Promise<KeyStatus | null> = Promise.resolve(null);
 
   constructor(private readonly api: ModelPickerApi, private readonly options: ModelPickerOptions) {
+    this.copy = onboardingCopy(options.locale ?? "en");
+    this.addressRow = row(this.copy.addressLabel, this.address, null);
+    this.exampleRow = el("div", { class: "example-row", "data-part": "example-row" }, [
+      el("span", { class: "hint" }, [this.copy.tryExample]),
+      this.exampleChip,
+    ]);
+    this.keyRow = row(this.copy.apiKeyLabel, this.key, this.note);
     this.saveButton = el("button", { type: "submit", class: "btn primary" }, [options.saveLabel]);
+    this.secondaryButton = options.secondarySave === undefined
+      ? null
+      : el("button", { type: "button", class: "btn", "data-part": "save-verify" }, [options.secondarySave.label]);
     this.fields = el("fieldset", {}, [
-      options.chooser === undefined ? row("Provider", this.select, null) : options.chooser.node,
+      options.chooser === undefined ? row(this.copy.providerLabel, this.select, null) : options.chooser.node,
       this.addressRow,
-      row("Model", this.model, null),
+      row(this.copy.modelLabel, this.model, null),
       this.exampleRow,
       this.keyRow,
       this.about,
       this.error,
-      el("div", { class: "actions" }, [this.saveButton, ...options.actions]),
+      el("div", { class: "actions" }, [
+        this.saveButton,
+        ...(this.secondaryButton === null ? [] : [this.secondaryButton]),
+        ...options.actions,
+      ]),
     ]);
     this.form = el("form", { class: "model-picker" }, [this.fields]);
     this.inUse = options.inUse;
@@ -150,9 +166,14 @@ class ModelPicker {
     options.chooser?.onRecheck(() => this.check());
     this.model.addEventListener("input", () => this.updateExample());
     this.exampleChip.addEventListener("click", () => this.useExample());
+    this.secondaryButton?.addEventListener("click", () => {
+      if (!this.fields.disabled && options.secondarySave !== undefined) {
+        void this.submit(options.secondarySave.saved, this.secondaryButton!);
+      }
+    });
     this.form.addEventListener("submit", (event) => {
       event.preventDefault();
-      if (!this.fields.disabled) void this.submit();
+      if (!this.fields.disabled) void this.submit(options.saved, this.saveButton);
     });
   }
 
@@ -200,7 +221,7 @@ class ModelPicker {
     const asked = this.provider;
     this.note.textContent = "";
     this.key.disabled = false;
-    this.key.placeholder = asked.keyOptional ? "Only if your server needs one" : `Paste your ${asked.name} key`;
+    this.key.placeholder = asked.keyOptional ? this.copy.keyOptionalPlaceholder : this.copy.keyPastePlaceholder(asked.name);
     this.checking = this.api.keyStatus(asked.id).catch(() => null);
     void this.checking.then((status) => {
       if (this.provider === asked) this.showKey(status);
@@ -211,7 +232,7 @@ class ModelPicker {
     this.address.placeholder = status?.addressFound === true ? "OPENSKYDIVE_API_BASE is set" : "https://your-server/v1";
     this.note.classList.toggle("ok", status !== null && status.found);
     if (status === null) {
-      this.note.textContent = "Could not check the API key.";
+      this.note.textContent = this.copy.keyCheckError;
     } else {
       const openKeyPage = this.api.openKeyPage;
       const open = openKeyPage === undefined
@@ -223,18 +244,18 @@ class ModelPicker {
             });
           };
       const parts = this.options.chooser === undefined
-        ? keyNoteParts(this.provider, status, open)
-        : sourceNoteParts(this.provider, status, open);
+        ? keyNoteParts(this.provider, status, this.copy, open)
+        : sourceNoteParts(this.provider, status, this.copy, open);
       this.note.replaceChildren(...parts);
     }
     if (this.options.chooser === undefined || status?.source !== "environment") return;
     // A key pasted here would be saved and never used.
     this.key.value = "";
     this.key.disabled = true;
-    this.key.placeholder = `Using ${status.variable}`;
+    this.key.placeholder = this.copy.keyUsingEnv(status.variable ?? "");
   }
 
-  private async submit(): Promise<void> {
+  private async submit(onSaved: (choice: ModelChoice) => void, trigger: HTMLButtonElement): Promise<void> {
     this.fields.disabled = true;
     this.error.textContent = "";
     try {
@@ -242,14 +263,14 @@ class ModelPicker {
     } catch (failure) {
       this.fields.disabled = false;
       this.error.textContent = failure instanceof Error ? failure.message : String(failure);
-      (failure instanceof Refused ? failure.field : this.saveButton).focus();
+      (failure instanceof Refused ? failure.field : trigger).focus();
       this.options.refused?.(this.error.textContent);
       return;
     }
     this.fields.disabled = false;
     this.settle();
-    this.saveButton.focus();
-    this.options.saved(this.inUse);
+    trigger.focus();
+    onSaved(this.inUse);
   }
 
   /** The key goes first: when it cannot be stored, the model in use stays. */
@@ -257,7 +278,7 @@ class ModelPicker {
     const status = await this.checkedStatus();
     const address = this.provider.address === null ? { customAddress: this.enteredAddress(status) } : {};
     const model = { provider: this.provider.id, model: this.model.value.trim() };
-    if (model.model === "") throw new Refused("Enter a model ID.", this.model);
+    if (model.model === "") throw new Refused(this.copy.enterModelId, this.model);
     await this.saveKey(status);
     await this.api.saveModel({ model, ...address });
     return { ...this.inUse, model, ...address };
@@ -267,22 +288,22 @@ class ModelPicker {
     const status = await this.checking;
     if (status !== null) return status;
     this.check();
-    throw new Refused("Could not check the API key. Try again.", this.saveButton);
+    throw new Refused(this.copy.keyCheckRetry, this.saveButton);
   }
 
   private enteredAddress(status: KeyStatus): string | null {
     const entered = this.address.value.trim();
     if (entered === "" && status.addressFound) return null;
-    if (entered === "") throw new Refused("Enter the server address.", this.address);
+    if (entered === "") throw new Refused(this.copy.enterServerAddress, this.address);
     if (isServerAddress(entered)) return entered;
-    throw new Refused("Enter an address that starts with http:// or https://, with no key in it.", this.address);
+    throw new Refused(this.copy.invalidServerAddress, this.address);
   }
 
   private async saveKey(status: KeyStatus): Promise<void> {
     const pasted = this.key.value.trim();
     if (pasted === "") {
       if (status.found || this.provider.keyOptional) return;
-      throw new Refused(`Paste your ${this.provider.name} key.`, this.key);
+      throw new Refused(this.copy.pasteProviderKey(this.provider.name), this.key);
     }
     if (status.variable !== null) await this.storeKey(status.variable, pasted);
   }
@@ -291,7 +312,7 @@ class ModelPicker {
     try {
       await this.api.storeKey(variable, pasted);
     } catch {
-      throw new Refused(`Could not confirm that ${variable} was saved. Check your system keychain and try again.`, this.key);
+      throw new Refused(this.copy.keySaveFailed(variable), this.key);
     }
     this.key.value = "";
     this.check();

@@ -778,6 +778,29 @@ describe("private mode", () => {
     const afterClose = run([{ type: "ui/open" }, { type: "ui/close" }], initialState({ demo: true, demoForced: true, pauseOnInput: false }));
     expect(afterClose).toMatchObject({ demo: true, demoForced: true, pauseOnInput: false });
   });
+
+  it("tracks setupGaps and uiLocale across settings updates and resets to idle", () => {
+    const zh = chosenIn({
+      micOn: true,
+      defaultView: "pill",
+      privateMode: false,
+      privateApp: null,
+      language: "zh-CN",
+    });
+    expect(zh.uiLocale).toBe("zh-CN");
+    const gaps = { model: true, accessibility: true, screen: false };
+    const updated = run(
+      [
+        { type: "ui/setPreferences", chosen: zh },
+        { type: "ui/setupGaps", gaps },
+        { type: "ui/open" },
+        { type: "ui/close" },
+      ],
+      initialState(),
+    );
+    expect(updated.uiLocale).toBe("zh-CN");
+    expect(updated.setupGaps).toEqual(gaps);
+  });
 });
 
 describe("an area agreement, while the bar lets clicks through", () => {

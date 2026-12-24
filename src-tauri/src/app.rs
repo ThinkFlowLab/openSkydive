@@ -1343,12 +1343,16 @@ fn may_test_connections(settings: &Settings, demo: bool, busy: bool) -> bool {
     !settings.private_mode && !settings.model.is_demo() && !demo && !busy
 }
 
-/// Only Settings may ask for network probes. A check never opens the microphone or reads a window.
+fn may_check_setup_window(label: &str) -> bool {
+    matches!(label, SETTINGS | WELCOME)
+}
+
+/// Only Settings and Welcome may ask for network probes. A check never opens the microphone or reads a window.
 #[tauri::command]
 async fn check_setup(app: AppHandle, window: WebviewWindow, online: bool) -> Result<Vec<crate::doctor::Line>, String> {
     let core = app.state::<Core>();
     let settings = core.store.load();
-    if window.label() != SETTINGS || core.in_force.is_behind(&settings) {
+    if !may_check_setup_window(window.label()) || core.in_force.is_behind(&settings) {
         return Err("Reopen Settings to check the current setup.".into());
     }
     if online && !may_test_connections(&settings, demo_from_env(), core.voice_busy.load(Ordering::SeqCst)) {
@@ -1679,6 +1683,65 @@ fn show_welcome(app: &AppHandle) {
             eprintln!("openSkydive: could not note that setup was shown: {error}");
         }
     }
+}
+
+/// What prerequisites are still missing for running a real task with the current settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+struct SetupGaps {
+    model: bool,
+    accessibility: bool,
+    screen: bool,
+}
+
+fn compute_setup_gaps(
+    settings: &Settings,
+    mac: bool,
+    env_fake: bool,
+    shell: &dyn Fn(&str) -> Option<String>,
+    vault: &dyn KeyVault,
+    perms: impl FnOnce() -> Permissions,
+) -> SetupGaps {
+    if env_fake || settings.model.is_demo() {
+        return SetupGaps::default();
+    }
+    let model = match settings.brain() {
+        Some(brain) => !crate::brain::status(brain, settings, !mac && cfg!(target_os = "linux"), &key_lookup(shell, vault)).available,
+        None => !model_is_ready(settings, shell, vault),
+    };
+    let (accessibility, screen) = if mac {
+        let given = perms();
+        (!given.accessibility, !given.screen)
+    } else {
+        (false, false)
+    };
+    SetupGaps { model, accessibility, screen }
+}
+
+/// Reports what the person's current usage mode is missing before a real task can run (never flags unused cloud voice).
+#[tauri::command]
+async fn setup_gaps(app: AppHandle) -> SetupGaps {
+    let settings = app.state::<Core>().store.load();
+    let dir = bridge_dir(app.path().resource_dir().ok());
+    let env_fake = demo_from_env();
+    tauri::async_runtime::spawn_blocking(move || {
+        compute_setup_gaps(&settings, cfg!(target_os = "macos"), env_fake, &login_env::lookup, &SystemVault, || {
+            permissions::check(&dir).unwrap_or(Permissions { accessibility: true, screen: true })
+        })
+    })
+    .await
+    .unwrap_or_default()
+}
+
+/// Switches the saved model to Demo from the overlay panel so a person who skipped setup can try it safely.
+#[tauri::command]
+fn use_demo_model(app: AppHandle, core: tauri::State<'_, Core>) -> Result<(), String> {
+    change_settings(app, core, |settings| settings.model = crate::model_ref::ModelRef::demo())
+}
+
+/// Async: building a window from a sync command can deadlock on Windows.
+#[tauri::command]
+async fn open_welcome(app: AppHandle) {
+    show_welcome(&app);
 }
 
 /// Async: building a window from a sync command can deadlock on Windows.
@@ -2655,6 +2718,8 @@ pub fn run() {
             want_voice,
             check_voice,
             check_setup,
+            setup_gaps,
+            use_demo_model,
             save_qwen_workspace,
             set_voice_busy,
             voice_busy,
@@ -2664,6 +2729,7 @@ pub fn run() {
             keep_voice_pictures,
             voice_models,
             download_voice_models,
+            open_welcome,
             open_settings,
             update_status,
             check_for_update,
@@ -2951,6 +3017,57 @@ mod tests {
         let streaming = Settings { task_model: TaskModel::GeminiLive, ..Settings::default() };
         assert_eq!(brain(&streaming), ["gemini-live"]);
         assert_eq!(brain(&Settings { private_mode: true, ..streaming }), [""]);
+    }
+
+    #[test]
+    fn setup_check_window_allows_settings_and_welcome_only() {
+        assert!(may_check_setup_window(SETTINGS));
+        assert!(may_check_setup_window(WELCOME));
+        assert!(!may_check_setup_window(BAR));
+        assert!(!may_check_setup_window(INK));
+    }
+
+    #[test]
+    fn setup_gaps_reports_missing_model_and_mac_permissions_and_clears_in_demo() {
+        let missing_all = compute_setup_gaps(
+            &Settings::default(),
+            true,
+            false,
+            &|_| None,
+            &OneKey(""),
+            || Permissions { accessibility: false, screen: false },
+        );
+        assert_eq!(missing_all, SetupGaps { model: true, accessibility: true, screen: true });
+
+        let win_missing_model = compute_setup_gaps(
+            &Settings::default(),
+            false,
+            false,
+            &|_| None,
+            &OneKey(""),
+            || Permissions { accessibility: false, screen: false },
+        );
+        assert_eq!(win_missing_model, SetupGaps { model: true, accessibility: false, screen: false });
+
+        let forced_demo = compute_setup_gaps(
+            &Settings::default(),
+            true,
+            true,
+            &|_| None,
+            &OneKey(""),
+            || Permissions { accessibility: false, screen: false },
+        );
+        assert_eq!(forced_demo, SetupGaps::default());
+
+        let ready = compute_setup_gaps(
+            &Settings::default(),
+            true,
+            false,
+            &|name| (name == "OPENROUTER_API_KEY").then(|| "sk-test".into()),
+            &OneKey(""),
+            || Permissions { accessibility: true, screen: true },
+        );
+        assert_eq!(ready, SetupGaps::default());
     }
 
     #[test]

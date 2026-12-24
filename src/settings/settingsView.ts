@@ -1,6 +1,7 @@
 import { historyMeta, inSentenceCase } from "../core/format";
 import { DEMO_MODEL, formatModelRef, isDemoModel, type ModelRef } from "../core/modelRef";
 import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, recordedKeys, usedBy, type Action, type Bindings, type Platform, type PressedKeys } from "../core/shortcuts";
+import { onboardingCopy, resolveUiLocale } from "../core/uiLocale";
 import { el } from "../ui/dom";
 import { repositoryLink } from "../ui/starPrompt";
 import { dictationNote, VOICE_UNAVAILABLE } from "../ui/voice";
@@ -162,8 +163,9 @@ function segments<K extends "appearance" | "defaultView">(name: K, label: string
 function savedLine(model: ModelRef, now: Settings): string {
   const name = formatModelRef(model);
   if (name !== formatModelRef(now.model)) return "";
-  if (taskModelInUse(now) === "configured") return `Saved ${name}. It applies from the next task.`;
-  return `Saved ${name}. It is not in use yet. ${tasksInUse(now)} To use the saved model, pick “${configuredName(model)}” above.`;
+  const copy = onboardingCopy(resolveUiLocale(now.language));
+  if (taskModelInUse(now) === "configured") return copy.savedLocally(name);
+  return copy.savedNotInUse(name, tasksInUse(now), configuredName(model));
 }
 
 interface SavedNote {
@@ -486,16 +488,25 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     });
     run.addEventListener("click", async () => {
       const current = revision;
+      const testedOnline = online.checked;
       run.disabled = online.disabled = true;
-      results.textContent = "Checking…";
+      const copy = onboardingCopy(resolveUiLocale(stored.now.language));
+      results.textContent = copy.checking;
       try {
-        const rows = await api.checkSetup(online.checked);
+        const rows = await api.checkSetup(testedOnline);
         if (revision !== current) return;
-        results.replaceChildren(...rows.map(({ status, text, fix }) => {
-          const label = status === "ok" ? "OK" : status === "missing" ? "Action needed" : "Check";
-          const hint = fix && !text.includes(fix) ? " — " + fix : "";
-          return el("p", { class: status === "ok" ? "ok" : "warn" }, [label + " · " + text + hint]);
-        }));
+        const okAll = rows.length > 0 && rows.every(({ status }) => status === "ok");
+        const summary = testedOnline
+          ? [el("p", { class: okAll ? "ok" : "warn", "data-part": "connection-status" }, [okAll ? copy.connectionVerified : copy.connectionFailed])]
+          : [];
+        results.replaceChildren(
+          ...summary,
+          ...rows.map(({ status, text, fix }) => {
+            const label = status === "ok" ? copy.localCheckOk : status === "missing" ? copy.localCheckActionNeeded : copy.localCheckWarn;
+            const hint = fix && !text.includes(fix) ? " — " + fix : "";
+            return el("p", { class: status === "ok" ? "ok" : "warn" }, [label + " · " + text + hint]);
+          }),
+        );
       } catch (error) {
         if (revision === current) results.textContent = messageOf(error);
       } finally {
@@ -588,6 +599,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         demo.disabled = isDemoModel(model);
       });
       const saved = savedNote(follow);
+      const verifyHint = el("p", { class: "hint", "data-part": "saved-verify-hint", hidden: "" });
       const picker = createModelPicker(
         {
           keyStatus: (provider) => api.keyStatus(provider),
@@ -604,16 +616,23 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         {
           inUse: stored.now,
           saveLabel: "Save",
+          locale: resolveUiLocale(stored.now.language),
           actions: [demo],
           saved: ({ model }) => {
             saved.say(model, stored.now);
+            const copy = onboardingCopy(resolveUiLocale(stored.now.language));
+            verifyHint.textContent = copy.savedCheckPrompt;
+            verifyHint.hidden = isDemoModel(model) || stored.now.privateMode;
             drafts.forget("models", picker, () => void render());
           },
           refused: (reason) => refusals.sayForForm(reason, picker),
         },
       );
       picker.dataset["draft"] = "model";
-      picker.addEventListener("input", saved.clear);
+      picker.addEventListener("input", () => {
+        saved.clear();
+        verifyHint.hidden = true;
+      });
       demo.addEventListener("click", async () => {
         if (!(await whileLocked(demo, () => save(() => ({ model: DEMO_MODEL }), picker)))) return;
         picker.reset();
@@ -631,6 +650,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           ]),
         ]),
         saved.node,
+        verifyHint,
       );
       into.append(el("h3", {}, ["Fast local model"]), localModelLine());
     },
