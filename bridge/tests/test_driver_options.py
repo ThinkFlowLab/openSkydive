@@ -13,6 +13,7 @@ from openskydive_bridge import driver_options, driver_patches
 from openskydive_bridge.openjiuwen_shapes import AgentFailed
 
 REAL_SUPPORTED = driver_options.supported  # before conftest's stand-in
+REAL_ELEMENT_CLICK = driver_options.element_click_supported
 
 PATCHED = '''
 class Computer:
@@ -103,3 +104,41 @@ def test_the_driver_python_that_is_asked_is_the_one_that_is_started(monkeypatch,
         driver_patches.require()
     started = driver_patches.with_driver_python(Config()).mcp.command
     assert asked == [started] and os.path.normcase(started) == os.path.normcase(named) and shutil.which(started) == started
+
+
+def test_the_click_of_an_element_is_looked_for_on_its_own(tmp_path: Path):
+    source = tmp_path / "computer.py"
+    source.write_text(PATCHED)
+    assert not driver_options.takes_element_click(source)  # patch 0002 alone
+    source.write_text(PATCHED + '''
+class Element:
+    def click(self, options=None, *, settle="default"):
+        pass
+''')
+    assert driver_options.takes_element_click(source) and driver_options.takes_options(source)
+
+
+def test_a_driver_without_patch_0013_is_named_once(monkeypatch, caplog):
+    monkeypatch.setattr(driver_options, "_source", lambda: None)
+    REAL_ELEMENT_CLICK.cache_clear()
+    try:
+        with caplog.at_level(logging.WARNING):
+            assert REAL_ELEMENT_CLICK() is False
+            assert REAL_ELEMENT_CLICK() is False
+    finally:
+        REAL_ELEMENT_CLICK.cache_clear()
+    assert [r.getMessage() for r in caplog.records].count(driver_options.UNPATCHED_ELEMENT) == 1
+
+
+@pytest.mark.parametrize("source, found", [("class Element:\n    def click(self, *, settle=None): ...\n", True), (PATCHED, False), ("", False)])
+def test_the_click_of_an_element_is_looked_for_in_the_driver_python_that_is_used(monkeypatch, caplog, source, found):
+    monkeypatch.setenv(driver_patches.DRIVER_PYTHON, "/opt/driver/python")
+    monkeypatch.setattr(driver_patches, "driver_source", lambda: source)
+    monkeypatch.setattr(driver_options, "_source", lambda: pytest.fail("the bridge's own driver was read"))
+    REAL_ELEMENT_CLICK.cache_clear()
+    try:
+        with caplog.at_level(logging.WARNING):
+            assert REAL_ELEMENT_CLICK() is found
+    finally:
+        REAL_ELEMENT_CLICK.cache_clear()
+    assert [r.getMessage() for r in caplog.records] == ([] if found else [driver_options.UNPATCHED_ELSEWHERE])

@@ -36,6 +36,8 @@ https://github.com/user-attachments/assets/86c48cc8-d33d-4a9b-8b21-6c6cd51c13e8
 
 ## 下载
 
+**从 0.3.1 或更早版本升级？** 请手动安装首个包含 `latest.json` 的正式版本或后续签名版。使用 Apple 芯片的 Mac 用户请将应用拖入“应用程序”，再为 Jiuwen CUA 重新授权。之后，Apple 芯片 Mac 和 Windows x64 用户可在 **Settings → Updates** 点击 **Install and restart** 安装新版本。也可以点 **Download** 手动安装，Linux 用户仍需手动安装。
+
 选择适合你电脑的安装包。包里已包含桌面智能体，**无需克隆仓库或安装开发工具**。安装后按[快速开始](#快速开始)完成配置。
 
 <details>
