@@ -64,6 +64,8 @@ Each patch's note says what it does in full. In short:
   returning the renamed control to be clicked.
 - `0025-open-a-folder-window-when-only-the-desktop-is-there-on-windows.patch`: on Windows `app.reopen()` for File
   Explorer opens one folder window at This PC when only the desktop and the taskbar are there, and the lists say so.
+- `0026-handle-repeated-records-once-on-windows.patch`: on Windows a read handles the records that almost every element
+  repeats (absent fields, empty relations) once, not at every element. The reply is the same.
 
 ## Adding a patch
 
