@@ -108,6 +108,22 @@ class Tests(unittest.TestCase):
         self.assertNotEqual(read("a" * 32, "AC"), read("a" * 32, "Delete"))
         self.assertNotEqual(read("a" * 32, "AC"), read("not-an-id", "AC"))
 
+    def test_only_the_id_and_clocks_of_a_held_drag_may_differ(self):
+        held = dict(gestureId="238eb0c0-6ce2-4533-9583-e07d649d1749", state="holding", remainingMs=59199,
+                    timeoutMs=60000, endReason=None, position=dict(x=510, y=866), sampledAtUptimeMs=11113826381.95452)
+        rerun = dict(gestureId="9a95884b-a887-46c4-a89f-c4c3381f6385", remainingMs=58, sampledAtUptimeMs=42)
+        for write in (json.dumps, repr):  # both are in the driver's answer
+            def drag(role="tool", **changed):
+                text = f"Drag feedback: {write({**held, **changed})}"
+                return fingerprint(dict(REQ, messages=[dict(role=role, content=text)]))
+            self.assertEqual(drag(), drag(**rerun))
+            for changed in (dict(state="ended"), dict(timeoutMs=59199), dict(endReason="timeout"),
+                            dict(position=dict(x=511, y=866)), dict(gestureId="none"), dict(remainingMs=None),
+                            dict(sampledAtUptimeMs=None), dict(otherMs=1)):
+                self.assertNotEqual(drag(), drag(**changed), changed)
+            for name, value in rerun.items():  # only in the driver's words
+                self.assertNotEqual(drag("user"), drag("user", **{name: value}), name)
+
     def test_remove_service_metadata(self):
         message = dict(content="visible", reasoning_details=[dict(signature="opaque")],
                        tool_calls=[dict(id="external", function=dict(name="read", arguments="{}"))])
