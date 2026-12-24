@@ -63,7 +63,8 @@ Each patch's note says what it does in full. In short:
   looked up by name, the search runs again within its own `timeout_ms` and then fails with `stale_target`, instead of
   returning the renamed control to be clicked.
 - `0025-open-a-folder-window-when-only-the-desktop-is-there-on-windows.patch`: on Windows `app.reopen()` for File
-  Explorer opens one folder window at This PC when only the desktop and the taskbar are there, and the lists say so.
+  Explorer opens one folder window at This PC when only the desktop and the taskbar are there. The lists
+  say so and name the action that opens an item on the desktop.
 - `0026-handle-repeated-records-once-on-windows.patch`: on Windows a read handles the records that almost every element
   repeats (absent fields, empty relations) once, not at every element. The reply is the same.
 - `0030-ask-for-a-linux-window-in-one-go.patch`: on Linux a read asks for the facts of many controls at once instead
@@ -71,6 +72,10 @@ Each patch's note says what it does in full. In short:
 - `0032-wait-for-the-answer-to-an-action-by-number.patch`: on Linux, an action on an element by number ends when the
   application has reported a change and is quiet, or after 350 ms. A GTK 4 button acts 250 ms after it was told to, and
   the result showed the window as it was before the click.
+- `0033-say-what-opening-or-selecting-an-item-did-on-windows.patch`: on Windows a click that only selected a list item
+  says so and how to open it, a refused short action name comes with the full names, and, only where the host sets
+  `COMPUTER_USE_REPORT_OPENED_APPS=1`, an action that can open something names the other applications that newly show
+  a window.
 - `0037-write-repeated-read-records-once-on-linux.patch`: on Linux a reply holds each repeated read record once. What a
   caller gets is the same; the reply for a web page is half as long.
 - `0038-open-list-items-that-can-only-be-opened-on-windows.patch`: on Windows an ordinary click on a list item that can
