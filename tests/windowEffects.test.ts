@@ -57,10 +57,11 @@ describe("windowEffects", () => {
     expect(types(working, after(working, [{ type: "ui/stop" }]))).toContain("returnFocus");
   });
 
-  it("keeps a stopped task's notice on screen, then hides it once it settles", () => {
+  it("keeps a stopped task's notice on screen until it is dismissed", () => {
     const stopped = after(working, [{ type: "ui/stop" }]);
     expect(types(working, stopped)).not.toContain("hide");
-    expect(types(stopped, after(stopped, [{ type: "ui/settle" }]))).toEqual(["hide", "returnFocus"]);
+    expect(types(stopped, after(stopped, [{ type: "ui/settle" }]))).toEqual([]);
+    expect(types(stopped, after(stopped, [{ type: "ui/dismiss" }]))).toEqual(["hide", "returnFocus"]);
   });
 
   it("records a finished task with what was asked and how it ended", () => {

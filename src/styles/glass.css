@@ -396,6 +396,11 @@ body {
 /* The question needs the room more than words typed meanwhile. */
 [data-phase="confirm"] .field { max-height: 64px; }
 
+/* What the box goes on from: one line, its button at the end. */
+.following { display: flex; align-items: center; gap: 8px; padding-left: 10px; font-size: 13px; color: var(--meta); }
+.following-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.following .btn { height: 26px; padding: 0 10px; font-size: 12px; }
+
 /* Always one line, spaced the same on every system: "Ctrl+1" just fits, and a longer key of the person's own is cut
    short in its cap. No button moves to a second line. */
 .tools { display: flex; align-items: center; gap: 8px; margin-top: 6px; }

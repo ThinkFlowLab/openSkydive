@@ -12,6 +12,7 @@ import {
   canRunForReal,
   replaceableVoiceRequest,
   drawnInFull,
+  followedUp,
   partsToSee,
   type AskPart,
   guideComplete,
@@ -1175,6 +1176,9 @@ class Panel {
   /** Buttons built once, whose key caps follow the bindings. */
   private readonly hinted: [HTMLElement, keyof KeyLabels][] = [];
   private readonly input: HTMLTextAreaElement;
+  private readonly following = el("span", { class: "following-text", "data-part": "following" });
+  private readonly newTask = el("button", { type: "button", class: "btn", "data-part": "new-task" });
+  private readonly followingRow = el("div", { class: "following" }, [this.following, this.newTask]);
   private readonly mic: HTMLButtonElement;
   private readonly badge = cloudBadge();
   private readonly sound: HTMLButtonElement;
@@ -1312,6 +1316,7 @@ class Panel {
     this.mic = el("button", { type: "button", class: "btn icon mic", "aria-label": "Microphone" }, [icon("mic"), icon("wave")]);
     this.mic.addEventListener("click", () => this.pressMic(emit));
     this.hinted.push([this.mic, "mic"]);
+    this.newTask.addEventListener("click", () => emit({ type: "newTask" }));
     this.continuous.addEventListener("change", () => emit({ type: "toggleContinuous" }));
     this.voiceNote = el("p", { class: "voice-note", "data-part": "voice-note", role: "status" });
     this.steerNote = el("p", { class: "voice-note", "data-part": "steer-note", role: "status" });
@@ -1436,6 +1441,7 @@ class Panel {
 
     this.node = el("div", { class: "glass panel", "data-part": "panel" }, [
       head,
+      this.followingRow,
       this.input,
       el("div", { class: "tools" }, [
         el("div", { class: "modes", role: "group", "aria-label": "Mode" }, segments),
@@ -1639,7 +1645,19 @@ class Panel {
     setShown(this.cloudNext, next !== null);
   }
 
+  /** Says which task the words in the box go on from, and offers one that does not. */
+  private updateFollowing(state: OverlayState): void {
+    const zh = state.uiLocale === "zh-CN";
+    const last = firstLine(inSentenceCase(followedUp(state)));
+    setText(this.following, zh ? `追问：${last}` : `Following up on: ${last}`);
+    setAttr(this.following, "title", followedUp(state));
+    setText(this.newTask, zh ? "新任务" : "New task");
+    setAttr(this.newTask, "title", zh ? "重新开始，不带上一个任务的内容" : "Starts fresh. The last task is not passed on.");
+    setShown(this.followingRow, last !== "");
+  }
+
   private updateInput(state: OverlayState, labels: KeyLabels): void {
+    this.updateFollowing(state);
     const takes = takesRequest(state.phase);
     const steers = takesSteering(state);
     this.updateSteering(state);

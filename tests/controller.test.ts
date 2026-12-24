@@ -572,7 +572,7 @@ describe("Controller", () => {
     expect(transport.sent.at(-1)).toMatchObject({ type: "follow_up", task: "t3", previous_request: "Try the File menu" });
   });
 
-  it("stops the task, says so for a few seconds, then goes idle", () => {
+  it("stops the task, and keeps its Follow up until it is dismissed", () => {
     start();
     controller.handle({ type: "stop" });
     expect(transport.sent.at(-1)).toEqual({ type: "stop", task: "t1" });
@@ -582,7 +582,19 @@ describe("Controller", () => {
     expect(last().phase).toBe("stopped");
     now += 1_000;
     vi.advanceTimersByTime(1_000);
+    expect(last()).toMatchObject({ phase: "stopped", fresh: false });
+    controller.handle({ type: "dismiss" });
     expect(last().phase).toBe("idle");
+  });
+
+  it("starts a task of its own from a finished one's box once New task was pressed", () => {
+    start();
+    transport.deliver({ type: "done", task: "t1", summary: "Saved", steps: 1 });
+    controller.handle({ type: "open" });
+    controller.handle({ type: "newTask" });
+    controller.handle({ type: "submit", text: "What is the weather" });
+    expect(transport.sent.at(-1)).toMatchObject({ type: "start", task: "t2", text: "What is the weather" });
+    expect(transport.sent.at(-1)).not.toHaveProperty("previous_request");
   });
 
   it("shows a finished task fresh for a few seconds, then keeps its result", () => {
@@ -819,13 +831,13 @@ describe("settings that could not be read", () => {
     expect(last()).toMatchObject({ ...card, detail: "Broken meanwhile." });
   });
 
-  it("are told once the notice of a stopped task goes", async () => {
+  it("are told once the notice of a stopped task is dismissed", async () => {
     start();
     await settle();
     untold = ["Broken meanwhile."];
     controller.handle({ type: "stop" });
-    now += NOTICE_MS;
-    await vi.advanceTimersByTimeAsync(1_000);
+    controller.handle({ type: "dismiss" });
+    await settle();
     expect(last()).toMatchObject(card);
   });
 

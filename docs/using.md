@@ -83,7 +83,10 @@ its conversation, so "now delete it" still knows what "it" is. The classic agent
 says so: stop it, press **Follow up** and send the change.
 
 After you stop a task, opening the bar starts a new one that knows nothing of it. To go on from the stopped task,
-press **Follow up** while the bar says **Stopped**.
+press **Follow up** while the bar says **Stopped**. It says so until you dismiss it or open the bar.
+
+After a task is done or failed, what you type or say next goes on from it: the box says *Following up on* and names it.
+Press **New task** there to start one that knows nothing of it.
 
 ## Windows direct input to controls (preview)
 

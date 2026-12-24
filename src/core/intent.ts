@@ -14,6 +14,8 @@ export type PanelIntent =
   | { type: "askGptLive"; asking: boolean }
   /** The speaker button: whether Cloud voice may be heard. */
   | { type: "toggleVoiceSound" }
+  /** The next request starts a task of its own, not a follow-up of the last one. */
+  | { type: "newTask" }
   /** Puts a past request back in the box, to edit; it does not run. */
   | { type: "reuse"; text: string }
   /** Runs what a finished dry run planned, in Act mode. */
