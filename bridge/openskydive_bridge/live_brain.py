@@ -851,7 +851,7 @@ class QwenWire:
         await self._send("input_image_buffer.append", image=b64)
         await self._send("input_audio_buffer.commit")
 
-    async def reply(self, timeout: float) -> Reply:
+    async def reply(self, timeout: float, *, progress=None) -> Reply:
         await self._send("response.create")
         reply, said = Reply(), []
         async with asyncio.timeout(timeout):
@@ -860,6 +860,8 @@ class QwenWire:
                 kind = event.get("type")
                 if kind == "error":
                     raise ConnectionError(f"the model refused: {str(event.get('error'))[:200]}")
+                if progress and kind == "response.created":
+                    progress(event, reply)
                 if kind in ("response.text.delta", "response.audio_transcript.delta"):
                     said.append(event.get("delta") or "")
                 elif kind == "response.function_call_arguments.done":
@@ -869,11 +871,15 @@ class QwenWire:
                         args = {}
                     reply.calls.append({"id": event.get("call_id") or f"call_{len(reply.calls)}",
                                         "name": event.get("name"), "args": args if isinstance(args, dict) else {}})
+                    if progress and len(reply.calls) == 1:
+                        progress(event, reply)
                 elif kind == "response.done":
                     usage = (event.get("response") or {}).get("usage") or {}
                     if "input_tokens" in usage and "output_tokens" in usage:
                         reply.usd = live_qwen.price(usage, self._region)
                         reply.input_tokens = int(usage["input_tokens"])
+                    if progress:
+                        progress(event, reply)
                     break
         reply.text = "".join(said).strip()
         return reply
@@ -1111,6 +1117,9 @@ class LiveBrain:
         self._env = env
         self._start = start  # list the apps and look at the one with a window before the first model call
         self._wire_factory = wire
+        self._stream = env.get("OPENSKYDIVE_STREAM_EXECUTION", "off")
+        self._tail: asyncio.Task | None = None
+        self._read_epoch = 0
         self.model = model_name(env) or ""  # the wire's own name for it once one is open
         self._clock = clock
         self._wire: BrainWire | None = None
@@ -1213,6 +1222,7 @@ class LiveBrain:
         self._note({"opened_ms": int((self._clock() - started) * 1000)})
 
     async def close(self) -> None:
+        self._cancel_tail()
         wire, self._wire = self._wire, None
         if wire is not None:
             try:
@@ -1286,21 +1296,129 @@ class LiveBrain:
         except Exception as error:  # noqa: BLE001 - the record alone still lets the task go on
             self._note({"memo_failed": type(error).__name__})
 
-    async def _reply(self) -> Reply:
+    def _known_look(self, call: dict) -> bool:
+        args = call["args"]
+        app, window = args.get("app"), args.get("window")
+        return (call["name"] == "look" and not self._unlisted
+                and isinstance(call["id"], str) and call["id"] not in self._names
+                and call["id"] not in self._parent and set(args) == {"app", "window"}
+                and type(app) is int and app >= 0 and type(window) is int and window >= 0
+                and app in (self._windowed or ())
+                and window == self._windows.get(app) and window in self._numbers.get(app, ())
+                and _action_key(call) not in self._failed and not self._banned and not self._asks(call))
+
+    async def _stream_reply(self, wire: QwenWire) -> Reply:
+        """Only release a leading look. The usual agent still authorizes and executes it.
+        A look ends its group, so no later call can depend on its result in this reply."""
+        ready = asyncio.get_running_loop().create_future()
+        start = self._clock()
+        epoch = self._read_epoch
+        first_ms = response_id = None
+        eligible = early = False
+
+        def observe(event, reply):
+            nonlocal first_ms, response_id, eligible
+            response = event.get("response") or {}
+            if event["type"] == "response.created":
+                response_id = response.get("id")
+            elif event["type"] == "response.function_call_arguments.done":
+                first_ms = round((self._clock() - start) * 1000, 3)
+                call = reply.calls[0]
+                eligible = bool(epoch == self._read_epoch and response_id and event.get("response_id") == response_id
+                                and event.get("output_index") == 0 and event.get("call_id")
+                                and self._known_look(call))
+                if eligible and self._stream == "read":
+                    ready.set_result(call)
+            else:
+                self._charge(reply)
+                self._mark("brain_stream", dict(first_ms=first_ms, eligible_ms=first_ms if eligible else None,
+                           eligible=eligible, calls=len(reply.calls),
+                           packed=any(c["name"] in (STEPS, PRESS) for c in reply.calls),
+                           end_ms=round((self._clock() - start) * 1000, 3), early=early))
+                if early:
+                    output = response.get("output") or []
+                    first = output[0] if output else {}
+                    call = ready.result()
+                    if (response.get("id") != response_id or response.get("status") != "completed"
+                            or any(c["id"] in self._names for c in reply.calls[1:])
+                            or first.get("call_id") != call["id"] or first.get("name") != "look"
+                            or json.loads(first.get("arguments") or "{}") != call["args"]
+                            or len({c["id"] for c in reply.calls}) != len(reply.calls)):
+                        raise AgentFailed("The streamed read could not be verified. Its result was withheld.")
+
+        reader = asyncio.create_task(wire.reply(REPLY_SECONDS, progress=observe))
+        try:
+            await asyncio.wait((reader, ready), return_when=asyncio.FIRST_COMPLETED)
+            if reader.done():  # Both events already buffered. Use the complete reply as usual.
+                return reader.result()
+            if epoch != self._read_epoch:
+                return await reader
+            early = True
+            self._tail = reader
+            return Reply(calls=[ready.result()])
+        except asyncio.CancelledError:
+            reader.cancel()
+            await asyncio.gather(reader, return_exceptions=True)
+            raise
+
+    async def _finish_read(self) -> None:
+        # Before any result, picture or new request can leave. Outside the whole-turn retry.
+        if self._tail is None:
+            return
+        self._clean = False
+        try:
+            reply = await self._tail
+        except (Exception, asyncio.CancelledError):
+            self.invalidate_read()
+            raise
+        finally:
+            self._tail = None
+        if self._handed in self._kept_ids:
+            return  # Reopen with the existing redacted history after a pause or new instruction.
+        for call in reply.calls[1:]:
+            self._hold(call, FINISH_LATER if call["name"] == FINISH else AFTER_CHANGE.format(title="look"))
+        self._clean = True
+
+    def invalidate_read(self) -> None:
+        self._read_epoch += 1
+        if self._tail is not None and self._handed is not None:
+            self._kept_ids.add(self._handed)
+
+    def _cancel_tail(self) -> None:
+        self.invalidate_read()
+        reader, self._tail = self._tail, None
+        if reader is not None:
+            self._clean = False
+            reader.cancel()
+            reader.add_done_callback(lambda task: None if task.cancelled() else task.exception())
+
+    async def _reply(self, *, actions=False) -> Reply:
         if self.plan is not None:
             self.plan()
         try:
+            if actions and self._stream in ("observe", "read") and isinstance(self._wire, QwenWire):
+                return await self._stream_reply(self._wire)
             reply = await self._wire.reply(REPLY_SECONDS)
         except Exception as error:
             self._note({"error": f"{type(error).__name__}: {str(error)[:200]}"})
             raise
+        self._charge(reply)
+        return reply
+
+    def _charge(self, reply: Reply) -> None:
         self.spent += reply.usd
         self._context = reply.input_tokens or self._context
         self._note({"usage_usd": round(reply.usd, 6), "input_tokens": reply.input_tokens, "spent": round(self.spent, 6)})
-        return reply
 
     # -- one model call --
     async def ask(self, messages: list[dict], tools: list[dict] | None) -> Reply:
+        if self._tail is not None:
+            current = _task_messages(messages)
+            if (tool_names(tools) != self._signature
+                    or [fingerprint(m) for m in current[:len(self._sent)]] != self._sent
+                    or any(m["role"] == "user" and not _picture_message(m) for m in current[len(self._sent):])):
+                self.invalidate_read()
+            await self._finish_read()
         if self._opening is not None:
             opening, self._opening = self._opening, None
             await opening
@@ -1352,7 +1470,7 @@ class LiveBrain:
                 raise
             # The server ended the connection (seen once, 38 s into a reply), or no whole reply came in time (seen
             # once, a long-expression run that then stopped): a new one, from a record of the task. Nothing of the
-            # unfinished reply was run: its calls are handed out only once it is whole.
+            # unfinished reply ran here. An early look drains outside this retry in _finish_read.
             self._note({"retry": type(error).__name__})
             await self._open(signature)
             await self._send_new(rest, opening=True)
@@ -1547,7 +1665,7 @@ class LiveBrain:
 
     async def _actions(self) -> Reply:
         """The model's next actions as the agent's calls; actions that cannot be made into calls go back to it."""
-        reply = await self._reply()
+        reply = await self._reply(actions=True)
         for _ in range(NUDGES):
             if reply.calls:
                 break
@@ -2107,6 +2225,7 @@ class LiveBrain:
     def run_over(self) -> None:
         """The agent's run ended. What the brain read and the model was not yet told of stays here: the next run in this
         conversation is about other words."""
+        self._cancel_tail()
         untold = self._own - self._own_given
         self._untitled |= {call_id for call_id in untold if self._names.get(call_id) == "apps"}
         self._kept_ids |= {call_id for call_id in untold if self._names.get(call_id) == "look"}
@@ -2344,6 +2463,7 @@ class BrainClient:
 
     def __init__(self, brain: LiveBrain):
         self.brain = brain
+        self._reported = brain.spent  # A streamed read's usage can arrive between calls.
 
     @staticmethod
     def _dicts(messages) -> list[dict]:
@@ -2362,13 +2482,14 @@ class BrainClient:
         from openjiuwen.core.foundation.llm.schema.message_chunk import AssistantMessageChunk
         from openjiuwen.core.foundation.llm.schema.tool_call import ToolCall
 
-        before = self.brain.spent
+        before = self._reported if self.brain._stream == "read" else self.brain.spent
         reply = await self.brain.ask(self._dicts(messages), self._tools(tools))
         calls = [ToolCall(id=c["id"], type="function", name=c["name"],
                           arguments=json.dumps(c["args"], ensure_ascii=False), index=i)
                  for i, c in enumerate(reply.calls)] or None
         usage = UsageMetadata(model_name=self.brain.model, total_cost=round(self.brain.spent - before, 6),
                               total_latency=reply.ms / 1000)
+        self._reported = self.brain.spent
         kind = AssistantMessageChunk if chunk else AssistantMessage
         return kind(content="" if calls else reply.text, tool_calls=calls, usage_metadata=usage,
                     finish_reason="tool_calls" if calls else "stop")

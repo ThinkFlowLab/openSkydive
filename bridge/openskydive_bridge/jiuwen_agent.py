@@ -130,6 +130,8 @@ class JiuwenAgent(RealAgent):
         """A new instruction for the run going on: read at its next model call. False when none is going."""
         taken = self._steering.push(text)
         if taken:
+            if getattr(self, "_brain", None) is not None:
+                self._brain.invalidate_read()
             self._run_log.mark("steered", text_len=len(text))
             revoke = self._part("revoke_all", None)
             if revoke is not None:  # repeated clicking agreed to before ends now, not at the loop's next check
@@ -137,6 +139,8 @@ class JiuwenAgent(RealAgent):
         return taken
 
     def hold_changed(self, event: str, by: str) -> None:
+        if event == "paused" and getattr(self, "_brain", None) is not None:
+            self._brain.invalidate_read()
         self._run_log.mark(event, by=by)
 
     def steered(self) -> bool:

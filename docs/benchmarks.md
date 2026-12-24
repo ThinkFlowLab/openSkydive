@@ -223,6 +223,22 @@ changed edge cases. Mac Studio, Apple M5 Max, 36 GB, macOS 27. Three counted run
   such difference.
 - A real microphone, Windows, Linux and other brain models were not tested.
 
+## Timing the first read with Qwen Omni
+
+With `OPENSKYDIVE_BRAIN=qwen-omni`, set `OPENSKYDIVE_STREAM_EXECUTION` in the bridge environment.
+The default is `off`. Use `observe` to measure without changing tool order. On the first action request
+of each turn, the `brain_stream` run mark gives milliseconds from the request to the first complete call
+(`first_ms`), its eligibility for an early read (`eligible_ms`, null if ineligible), and response end
+(`end_ms`). Compare `end_ms - eligible_ms` with actual read time. Count calls and separate packed
+`steps` or `press` replies using `calls` and `packed`.
+
+Use `read` to allow one leading `look` at a previously seen, explicitly numbered window through the usual
+tool gate. `early` means the bridge handed it off before response end. A buffered reply takes the usual
+path. The result waits for the final response before sharing. A pause, a changed instruction or an
+inconsistent response invalidates the pending result. Compare paired runs of the same task with `off`,
+including failures. Run `cd bridge && .venv/bin/python -m pytest -q tests/test_stream_execution.py`
+to check the ordering with a controlled stream.
+
 ## Run profiles
 
 The live tasks, the spoken tasks and the comparison demo write a `.profile.svg` beside each run of v2, and its totals
