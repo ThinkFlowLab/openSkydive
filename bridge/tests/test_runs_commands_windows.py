@@ -1,5 +1,6 @@
 """Which Windows apps run their input as commands, from made-up processes, windows and files."""
 
+import os
 import struct
 
 import pytest
@@ -34,6 +35,7 @@ class Fake:
         self._folder, self._processes, self._windows, self._front = folder, processes, windows, front
         self._lines, self._kinds = lines or {}, kinds or {}
         self._about = {"Code.exe": ("Visual Studio Code",), **(about or {})}
+        self.began = {}
 
     def processes(self):
         return self._processes
@@ -57,6 +59,9 @@ class Fake:
 
     def app_id(self, pid):
         return ""
+
+    def started(self, pid):
+        return self.began.get(pid, pid)  # a higher number started later, unless said otherwise
 
     def about(self, path):
         return self._about.get(path.replace("\\", "/").rsplit("/", 1)[-1], ())
@@ -278,3 +283,94 @@ def test_the_shortcuts_that_leave_another_app_in_front_or_open_a_pane(read):
     apps = read(CODE, [EDITOR], EDITOR)
     assert {chord("alt+tab"), chord("win+1")} <= apps.switch_keys
     assert {chord("ctrl+`"), chord("alt+f12")} <= apps.run_keys
+
+
+BRIDGE, WORKER = Process(60, 10, "openskydive-bridge.exe"), Process(61, 60, "python.exe")
+DRIVER = Process(62, 61, "computer-use-driver.exe")
+OVERLAY = Window(620, 62, "WindowsForms10.Window.0.app.0.2c040a7_r6_ad1")
+CMD = Process(70, 10, "cmd.exe")
+
+
+@pytest.fixture
+def with_driver(tmp_path):
+    """The computer as read while openSkydive's own driver, a console program, shows a window of its own."""
+    def reader(processes=(BRIDGE, WORKER, DRIVER), windows=(OVERLAY,), front=NOTE, *, driver=None, began=None,
+               kinds=None, **more):
+        fake = Fake(tmp_path, [EXPLORER, NOTEPAD, *processes], [DESKTOP, NOTE, *windows], front,
+                    kinds={DRIVER.program: CONSOLE, WORKER.program: CONSOLE, CMD.program: CONSOLE, **(kinds or {})},
+                    **more)
+        fake.began = began or {}
+        return WindowsApps(fake, [], driver=driver or (lambda: str(tmp_path / DRIVER.program)), own_pid=BRIDGE.pid)()
+
+    return reader
+
+
+def test_our_own_driver_is_no_open_terminal(with_driver):
+    """Windows, 12-24: after the first read of a browser the driver has a window, and an app this could not name was
+    then asked about as if a terminal were open."""
+    apps = with_driver()
+    assert (apps.open, apps.front) == (False, None)
+    assert "computer-use-driver" in apps.commands  # by its name it still counts
+
+
+def test_a_real_terminal_beside_our_driver_counts(with_driver):
+    window = Window(700, 70, "ConsoleWindowClass", "Build")
+    assert with_driver([BRIDGE, WORKER, DRIVER, CMD], [OVERLAY, window]).open
+    assert with_driver([BRIDGE, WORKER, DRIVER, *CODE, Process(32, 31, "conhost.exe")], [OVERLAY, EDITOR],
+                       lines={32: PANE}).open
+
+
+def test_our_driver_in_front_or_with_a_terminal_window_counts(with_driver):
+    assert with_driver(front=OVERLAY).front is Kind.COMMANDS
+    assert with_driver(windows=[OVERLAY, Window(621, 62, "ConsoleWindowClass")]).open
+    assert with_driver([BRIDGE, WORKER, DRIVER, Process(63, 62, "conhost.exe")], lines={63: PANE}).open
+
+
+@pytest.mark.parametrize("processes, more", [
+    pytest.param([BRIDGE, WORKER, DRIVER], {"driver": lambda: os.path.join(os.sep, "app", DRIVER.program)},
+                 id="the same name in another folder"),
+    pytest.param([BRIDGE, WORKER, Process(62, 61, "other.exe")], {"kinds": {"other.exe": CONSOLE}},
+                 id="another program of ours"),
+    pytest.param([BRIDGE, WORKER, Process(62, 10, DRIVER.program)], {}, id="started by someone else"),
+    pytest.param([BRIDGE, Process(62, 61, DRIVER.program)], {}, id="what started it is gone"),
+    pytest.param([BRIDGE, WORKER, DRIVER], {"began": {61: 90}}, id="its parent's number was given anew"),
+    pytest.param([BRIDGE, WORKER, DRIVER], {"began": {60: 90}}, id="the number above that was given anew"),
+    pytest.param([BRIDGE, WORKER, DRIVER], {"began": {61: None}}, id="a start that cannot be read"),
+    pytest.param([BRIDGE, WORKER, DRIVER], {"driver": lambda: 1 / 0}, id="our driver's path is not known"),
+    pytest.param([BRIDGE, WORKER, DRIVER], {"driver": lambda: ""}, id="our driver's path is empty"),
+])
+def test_a_program_that_is_not_surely_our_driver_counts(with_driver, processes, more):
+    assert with_driver(processes, **more).open
+
+
+@pytest.mark.parametrize("path, ours, same", [("driver.exe", "driver.exe", True), ("", "driver.exe", False),
+                                              ("driver.exe", "", False), ("", "", False)])
+def test_a_driver_whose_file_cannot_be_read_is_not_told_as_ours(tmp_path, path, ours, same):
+    def full(name):
+        return str(tmp_path / name) if name else ""
+
+    (tmp_path / "driver.exe").write_bytes(header(CONSOLE))
+    processes = {process.pid: process for process in (EXPLORER, BRIDGE, WORKER, DRIVER)}
+    apps = WindowsApps(Fake(tmp_path, [], []), [], driver=lambda: full(ours), own_pid=BRIDGE.pid)
+    assert apps._our_driver(DRIVER, full(path), processes, {EXPLORER.pid}) is same  # noqa: SLF001
+
+
+def test_a_driver_whose_place_is_not_known_is_warned_of_once(tmp_path, caplog):
+    fake = Fake(tmp_path, [EXPLORER, BRIDGE, WORKER, DRIVER], [DESKTOP, OVERLAY],
+                kinds={DRIVER.program: CONSOLE, WORKER.program: CONSOLE})
+    apps = WindowsApps(fake, [], driver=lambda: 1 / 0, own_pid=BRIDGE.pid)
+    assert apps().open and apps().open
+    assert len(caplog.records) == 1
+
+
+def test_a_driver_that_restarted_is_told_anew_and_its_old_number_counts(tmp_path):
+    """Nothing is kept by a process's number: another program that gets the old one counts at once."""
+    fake = Fake(tmp_path, [EXPLORER, BRIDGE, WORKER, DRIVER], [DESKTOP, OVERLAY],
+                kinds={DRIVER.program: CONSOLE, WORKER.program: CONSOLE, "tool.exe": CONSOLE})
+    apps = WindowsApps(fake, [], driver=lambda: str(tmp_path / DRIVER.program), own_pid=BRIDGE.pid)
+    assert not apps().open
+    again, taken = Process(80, 61, DRIVER.program), Process(62, 10, "tool.exe")
+    fake._processes, fake._windows = [EXPLORER, BRIDGE, WORKER, again], [DESKTOP, Window(800, 80, OVERLAY.kind)]
+    assert not apps().open
+    fake._processes, fake._windows = [EXPLORER, BRIDGE, WORKER, again, taken], [DESKTOP, OVERLAY]
+    assert apps().open
