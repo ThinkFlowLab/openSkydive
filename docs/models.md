@@ -72,8 +72,9 @@ or more characters, with a digit, after `Bearer`, after `sk-`, or after a name s
 ## OpenAI models
 
 openSkydive uses OpenAI's Chat Completions API. From GPT-5.4 on, that API calls tools only with reasoning off, so
-openSkydive turns reasoning off for these models. We ran `gpt-6.1-terra`, `gpt-6-luna` and `gpt-4.1-mini` this way on
-2026-12-24. A model that cannot turn reasoning off, such as GPT-6.1 Sol or GPT-6 Astra, does not work here yet.
+openSkydive turns reasoning off for these models. On 2026-12-24, `gpt-6.1-terra` and `gpt-6-luna` read pictures and
+called tools this way, and so did the older `gpt-4.1-mini`, which has no reasoning. A model that cannot turn reasoning
+off, such as GPT-6.1 Sol or GPT-6 Astra, does not work here yet.
 
 A gateway in front of OpenAI must accept `max_completion_tokens`. A **Custom server** is sent `max_tokens`: for OpenAI's
 own API, choose **OpenAI**.
