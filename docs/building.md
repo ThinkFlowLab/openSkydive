@@ -56,9 +56,10 @@ The agent's AT-SPI driver runs on the system Python, because it uses the system'
 the driver for the system `python3` versions 3.11 to 3.14 (`scripts/linux_driver_pythons.py`; only Pillow's
 compiled modules differ between them, about 5.6 MB each), whatever Python the build machine has. The `.deb`
 depends on `python3 (>= 3.11)`, `python3 (<< 3.15)` and on `python3-gi`, `gir1.2-atspi-2.0`, `at-spi2-core`,
-`libx11-6`, `libxi6`, `libxss1` and `libxkbcommon0`. apt installs them with it. `libxss1` lets the agent see that
+`libx11-6`, `libxext6`, `libxi6`, `libxss1` and `libxkbcommon0`. apt installs them with it. `libxss1` lets the agent see that
 the mouse or keyboard was used on X11 and pause; without it, the agent does not pause for the user. `libxi6` tells
-your keys, wheel and other buttons apart by kind for the area mode of `watch_and_click`.
+your keys, wheel and other buttons apart by kind for the area mode of `watch_and_click`, and, with `libxext6`, your
+input from the agent's while it clicks or types; without them, a key of yours during a step pauses nothing.
 
 To check a built `.deb` as a user gets it, run `scripts/check-linux-install.sh` on a machine where you have sudo and
 an X display, and that you do not mind changing: it installs the package with apt, checks the installed app (the

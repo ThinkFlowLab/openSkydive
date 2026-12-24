@@ -1,5 +1,6 @@
-"""The X11 display, read through libX11 (ctypes): window properties (the app in front), the pointer, and your
-keys, wheel and buttons by kind (``RawInput``, the XInput2 extension), on Linux.
+"""The X11 display, read through libX11 (ctypes): window properties (the app in front), the pointer, your keys, wheel
+and buttons by kind (``RawInput``, the XInput2 extension), and when your own devices were last used (``OwnDevices``),
+on Linux.
 
 Linux only, and X11 sessions only. A Wayland session is refused (``session_problem``), even when it runs XWayland
 and so has a ``DISPLAY``: there an X client sees only the other X clients' windows, never which app is in front.
@@ -21,7 +22,7 @@ import os
 import select
 import threading
 import time
-from typing import Callable, Mapping
+from typing import Callable, Mapping, NamedTuple
 
 log = logging.getLogger(__name__)
 
@@ -343,8 +344,8 @@ def raw_kind(evtype: int, detail: int, mapping: bytes = b"", valuators: tuple[in
     return None
 
 
-def _axes(state: _ValuatorState) -> tuple[int, ...]:
-    """The axes a raw event moved (the bits set in its valuator mask)."""
+def _axes(state) -> tuple[int, ...]:
+    """The bits set in a mask: the axes a raw event moved, or the buttons a device holds."""
     return tuple(byte * 8 + bit for byte in range(max(0, state.mask_len)) for bit in range(8)
                  if state.mask[byte] & (1 << bit))
 
@@ -452,3 +453,239 @@ class RawInput:
     def close(self) -> None:
         self._stop.set()
         self._thread.join(timeout=2 * _POLL + 1)
+
+
+# --- Your own devices, told from the agent's: how long each has been idle --------------------------------------------
+
+XI_SLAVE_POINTER, XI_SLAVE_KEYBOARD = 3, 4  # a device's use; 1 and 2 are the pairs they feed, 5 feeds none
+XI_BUTTON_CLASS, XI_VALUATOR_CLASS, XI_SCROLL_CLASS = 1, 2, 3
+# The server's own devices for synthetic input, one pair for each pointer: the driver's clicks and keys come from them.
+_SYNTHETIC = ("XTEST pointer", "XTEST keyboard")
+_IDLE_COUNTER = "DEVICEIDLETIME "  # then the device's number: ms since its last event
+_SAME = 0.003  # s: idle times are whole milliseconds, so two times this close may be one
+
+
+class _SyncValue(ctypes.Structure):  # XSyncValue
+    _fields_ = [("hi", ctypes.c_int), ("lo", ctypes.c_uint)]
+
+
+class _SystemCounter(ctypes.Structure):  # XSyncSystemCounter
+    _fields_ = [("name", ctypes.c_char_p), ("counter", ctypes.c_ulong), ("resolution", _SyncValue)]
+
+
+class _AnyClass(ctypes.Structure):  # XIAnyClassInfo
+    _fields_ = [("type", ctypes.c_int), ("sourceid", ctypes.c_int)]
+
+
+class _ButtonClass(ctypes.Structure):  # XIButtonClassInfo
+    _fields_ = [("type", ctypes.c_int), ("sourceid", ctypes.c_int), ("num_buttons", ctypes.c_int),
+                ("labels", ctypes.c_void_p), ("mask_len", ctypes.c_int), ("mask", ctypes.POINTER(ctypes.c_ubyte))]
+
+
+class _ValuatorClass(ctypes.Structure):  # XIValuatorClassInfo
+    _fields_ = [("type", ctypes.c_int), ("sourceid", ctypes.c_int), ("number", ctypes.c_int),
+                ("label", ctypes.c_ulong), ("min", ctypes.c_double), ("max", ctypes.c_double),
+                ("value", ctypes.c_double), ("resolution", ctypes.c_int), ("mode", ctypes.c_int)]
+
+
+class _ScrollClass(ctypes.Structure):  # XIScrollClassInfo
+    _fields_ = [("type", ctypes.c_int), ("sourceid", ctypes.c_int), ("number", ctypes.c_int),
+                ("scroll_type", ctypes.c_int), ("increment", ctypes.c_double), ("flags", ctypes.c_int)]
+
+
+class _DeviceInfo(ctypes.Structure):  # XIDeviceInfo
+    _fields_ = [("deviceid", ctypes.c_int), ("name", ctypes.c_char_p), ("use", ctypes.c_int),
+                ("attachment", ctypes.c_int), ("enabled", ctypes.c_int), ("num_classes", ctypes.c_int),
+                ("classes", ctypes.POINTER(ctypes.POINTER(_AnyClass)))]
+
+
+def load_devices(lib: ctypes.CDLL) -> ctypes.CDLL:
+    """The device calls of libXi (``load_xi``'s library), typed."""
+    lib.XIQueryDevice.restype = ctypes.POINTER(_DeviceInfo)
+    lib.XIQueryDevice.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_int)]
+    lib.XIFreeDeviceInfo.restype = None
+    lib.XIFreeDeviceInfo.argtypes = [ctypes.POINTER(_DeviceInfo)]
+    return lib
+
+
+def load_sync() -> ctypes.CDLL:
+    """libXext's SYNC calls, typed."""
+    lib = ctypes.CDLL(ctypes.util.find_library("Xext") or "libXext.so.6")
+    lib.XSyncQueryExtension.restype = ctypes.c_int
+    lib.XSyncQueryExtension.argtypes = [ctypes.c_void_p] + [ctypes.POINTER(ctypes.c_int)] * 2
+    lib.XSyncInitialize.restype = ctypes.c_int
+    lib.XSyncInitialize.argtypes = [ctypes.c_void_p] + [ctypes.POINTER(ctypes.c_int)] * 2
+    lib.XSyncListSystemCounters.restype = ctypes.POINTER(_SystemCounter)
+    lib.XSyncListSystemCounters.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int)]
+    lib.XSyncFreeSystemCounterList.restype = None
+    lib.XSyncFreeSystemCounterList.argtypes = [ctypes.POINTER(_SystemCounter)]
+    lib.XSyncQueryCounter.restype = ctypes.c_int
+    lib.XSyncQueryCounter.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(_SyncValue)]
+    return lib
+
+
+class _Device(NamedTuple):
+    synthetic: bool
+    keyboard: bool
+    down: frozenset[int]  # the mouse buttons held now
+    wheel: tuple[float, ...]  # where its scroll axes stand
+
+
+def _held(info: _DeviceInfo) -> tuple[frozenset[int], tuple[float, ...]]:
+    """The buttons a device holds down, and where its scroll axes stand."""
+    down, places, wheels = set(), {}, []
+    for each in info.classes[:info.num_classes]:
+        kind = each.contents.type
+        if kind == XI_BUTTON_CLASS:
+            buttons = ctypes.cast(each, ctypes.POINTER(_ButtonClass)).contents
+            down.update(_axes(buttons))
+        elif kind == XI_VALUATOR_CLASS:
+            axis = ctypes.cast(each, ctypes.POINTER(_ValuatorClass)).contents
+            places[axis.number] = axis.value
+        elif kind == XI_SCROLL_CLASS:
+            wheels.append(ctypes.cast(each, ctypes.POINTER(_ScrollClass)).contents.number)
+    return frozenset(down), tuple(places.get(number, 0.0) for number in sorted(wheels))
+
+
+class OwnDevices:
+    """When you last pressed a key or a mouse button, or turned the wheel, on a device of your own, also while the
+    driver types and clicks: its input comes from the server's XTEST devices, yours from your keyboard and mouse.
+
+    Nothing is listened to: no event is asked for, and which key it was cannot be learned here. Each look asks the
+    server how long each keyboard has been idle (as the desktop's idle time, for one device), and which buttons each
+    mouse holds and where its wheel stands. A mouse's own idle time is not used: a knock would count.
+
+    A program that sends its input through XTEST (x11vnc, xdotool) looks like the agent. A click shorter than the time
+    between two looks, and a wheel without a scroll axis, are not seen.
+    """
+
+    def __init__(self, lib=None, xi=None, sync=None, name: str | None = None,
+                 clock: Callable[[], float] = time.monotonic):
+        self._lib = lib if lib is not None else load()
+        self._xi = xi if xi is not None else load_devices(load_xi())
+        self._sync = sync if sync is not None else load_sync()
+        self._clock = clock
+        self._used: dict[int, float] = {}  # keyboard: when it was last used, at the latest
+        self._mice: dict[int, _Device] = {}
+        self._display = connect(self._lib, name)
+        try:
+            with _lock:
+                self._begin()
+            used, devices = self._idle_since(), self._devices()
+            if not any(d.synthetic and n in used for n, d in devices.items()):
+                raise X11Error("the X server does not tell synthetic input from a device's own")
+        except Exception:
+            self.close()
+            raise
+
+    def _begin(self) -> None:
+        one, two, three = ctypes.c_int(), ctypes.c_int(), ctypes.c_int()
+        if not self._lib.XQueryExtension(self._display, b"XInputExtension", ctypes.byref(one), ctypes.byref(two),
+                                         ctypes.byref(three)):
+            raise X11Error("the X server has no XInput extension")
+        major, minor = ctypes.c_int(2), ctypes.c_int(2)
+        if (self._xi.XIQueryVersion(self._display, ctypes.byref(major), ctypes.byref(minor)) != SUCCESS
+                or (major.value, minor.value) < (2, 1)):
+            raise X11Error("the X server has no XInput 2.1 (scroll axes)")
+        if not (self._sync.XSyncQueryExtension(self._display, ctypes.byref(one), ctypes.byref(two))
+                and self._sync.XSyncInitialize(self._display, ctypes.byref(major), ctypes.byref(minor))):
+            raise X11Error("the X server has no SYNC extension")
+
+    def _check(self, before: int) -> None:
+        if _errors[0] != before or lost(self._display):
+            raise X11Error("the X server did not say when its devices were used")
+
+    def _idle_since(self) -> dict[int, tuple[float, float]]:
+        """Each device's last use, as the earliest and the latest time it can have been."""
+        found = {}
+        with _lock:
+            if not self._display or lost(self._display):
+                raise X11Error("the connection to the X server was lost")
+            before, count = _errors[0], ctypes.c_int()
+            counters = self._sync.XSyncListSystemCounters(self._display, ctypes.byref(count))
+            if not counters:
+                raise X11Error("the X server lists no counters")
+            try:
+                for counter in counters[:count.value]:
+                    name = (counter.name or b"").decode("ascii", "replace")
+                    number = name.removeprefix(_IDLE_COUNTER)
+                    if number == name or not number.isdigit():
+                        continue
+                    value, asked = _SyncValue(), self._clock()
+                    refused = _errors[0]
+                    if self._sync.XSyncQueryCounter(self._display, counter.counter, ctypes.byref(value)) and (
+                            _errors[0] == refused):  # refused: a device unplugged since the list
+                        idle = ((value.hi << 32) | value.lo) / 1000
+                        found[int(number)] = (asked - idle - 0.001, self._clock() - idle)
+                    before += _errors[0] - refused
+            finally:
+                self._sync.XSyncFreeSystemCounterList(counters)
+            self._check(before)
+        return found
+
+    def _devices(self) -> dict[int, _Device]:
+        found = {}
+        with _lock:
+            if not self._display or lost(self._display):
+                raise X11Error("the connection to the X server was lost")
+            before, count = _errors[0], ctypes.c_int()
+            devices = self._xi.XIQueryDevice(self._display, XI_ALL_DEVICES, ctypes.byref(count))
+            if not devices:
+                raise X11Error("the X server lists no devices")
+            try:
+                for info in devices[:count.value]:
+                    # A device turned off is left out: the server leaves its time alone when the screen is kept on.
+                    if info.enabled and info.use in (XI_SLAVE_POINTER, XI_SLAVE_KEYBOARD):
+                        name = (info.name or b"").decode("utf-8", "replace")
+                        found[info.deviceid] = _Device(name.endswith(_SYNTHETIC), info.use == XI_SLAVE_KEYBOARD,
+                                                       *_held(info))
+            finally:
+                self._xi.XIFreeDeviceInfo(devices)
+            self._check(before)
+        return found
+
+    def last(self) -> float | None:
+        """When you used a key, a button or the wheel since the last look, on this clock; None when you did not. The
+        first look, and a device's first, only take down how things stand."""
+        try:
+            return self._look()
+        except X11Error:
+            self.forget()
+            raise
+
+    def _look(self) -> float | None:
+        now, devices, since = self._clock(), self._devices(), self._idle_since()
+        mice = {n: d for n, d in devices.items() if not d.synthetic}
+        yours = [now for n, d in mice.items() if n in self._mice and (
+            d.down - self._mice[n].down or len(d.wheel) == len(self._mice[n].wheel) and d.wheel != self._mice[n].wheel)]
+        self._mice = mice
+        keyboards = [n for n, d in mice.items() if d.keyboard]
+        if any(n in self._used and n in since and since[n][0] > self._used[n] + _SAME for n in keyboards):
+            # A program that keeps the screen on (a film, a call) makes the server take every device as used at that
+            # moment, the XTEST ones too. Asked again, all of them have come at least that far; after a key of yours,
+            # the others have not.
+            since = self._idle_since()
+        used = {}
+        for n in keyboards:
+            if n not in since:
+                continue
+            earliest, used[n] = since[n]
+            if n not in self._used:
+                continue
+            if earliest <= self._used[n] + _SAME:
+                used[n] = min(used[n], self._used[n])  # no later use shown; a slow answer must not hide the next one
+            elif any(other in since and since[other][1] < earliest - _SAME for other in devices):
+                yours.append(used[n])
+        self._used = used
+        return max(yours, default=None)
+
+    def forget(self) -> None:
+        """What was used up to now, and up to the next look, does not count."""
+        self._used, self._mice = {}, {}
+
+    def close(self) -> None:
+        with _lock:
+            if self._display:
+                if not lost(self._display):
+                    self._lib.XCloseDisplay(self._display)
+                self._display = None

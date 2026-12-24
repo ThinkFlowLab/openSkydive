@@ -23,7 +23,7 @@ async function does(platform: Platform, event: KeyboardEvent, current: OverlaySt
   const bindings = { ...defaultBindings(platform), ...changed };
   const keys = await PanelKeys.load({ platform, bindings: async () => bindings, showHints: async () => true });
   const handled: Intent[] = [];
-  keys.press(event, { current, handle: (intent) => void handled.push(intent) });
+  keys.press(event, { pausedUnasked: null, current, handle: (intent) => void handled.push(intent) });
   expect(event.defaultPrevented).toBe(handled.length > 0);
   return handled[0] ?? null;
 }

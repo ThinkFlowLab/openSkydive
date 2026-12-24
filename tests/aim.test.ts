@@ -76,6 +76,25 @@ describe("a press aimed at Pause", () => {
     expect(intents).toEqual([]);
   });
 
+  it.each([["pill", []], ["panel", [inPanel]]] as const)("counts when its own press paused the task as your hand, in the %s", async (part, open) => {
+    settle(...started, step, ...open);
+    send("mousedown", button("Pause", `[data-part=${part}]`), 1);
+    show(state([...started, step, ...open, paused(true)]));
+    await Promise.resolve();
+    expect(intents).toEqual([{ type: "pause" }]);
+    show(state([...started, step, ...open, paused(true), thinking]));
+    await Promise.resolve();
+    expect(intents).toHaveLength(1);
+  });
+
+  it("does nothing when a question took its place under the press", async () => {
+    settle(...started, step);
+    send("mousedown", button("Pause"), 1);
+    show(state([...started, step, question("c1")]));
+    await Promise.resolve();
+    expect(intents).toEqual([]);
+  });
+
   it("goes on only from Resume, left of the others", () => {
     settle(...started, step, paused(true));
     expect(nameOf(buttons()[0]!)).toBe("Resume");

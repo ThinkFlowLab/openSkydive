@@ -24,6 +24,7 @@ class FakeSource implements ShortcutSource {
 
 class Overlay {
   handled: Intent[] = [];
+  pausedUnasked = null;
   constructor(public current: OverlayState) {}
   handle(intent: Intent) {
     this.handled.push(intent);
@@ -33,7 +34,7 @@ class Overlay {
 const press = (code: string, meta: boolean) => {
   let prevented = false;
   return {
-    event: { code, key: code, keyCode: 0, isComposing: false, metaKey: meta, ctrlKey: false, altKey: false, shiftKey: false, preventDefault: () => void (prevented = true) },
+    event: { code, key: code, keyCode: 0, isComposing: false, repeat: false, metaKey: meta, ctrlKey: false, altKey: false, shiftKey: false, preventDefault: () => void (prevented = true) },
     prevented: () => prevented,
   };
 };
