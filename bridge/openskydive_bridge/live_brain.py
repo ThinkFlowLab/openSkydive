@@ -1144,6 +1144,15 @@ def _pressable(tree: str, name: str) -> list[str]:
     return list(dict.fromkeys(number for number, listed in _CONTROL_LINE.findall(tree) if _said(listed) == _said(name)))
 
 
+def _menu_lines(text: str) -> dict[int, tuple[str, str]]:
+    return {int(number): (sign, kind) for sign, number, kind in _MENU_LINE.findall(_slimmed(text))}
+
+
+def _removed(text: str) -> set[int]:
+    said = " ".join(re.findall(r"^Removed element IDs: ([\d, ]+)", text, re.M))
+    return set(map(int, re.findall(r"\d+", said) + re.findall(r"^[+~]?[\t ]*(\d+) [^\n|]*\(hidden\)", text, re.M)))
+
+
 def _operator(title: str, tree: str) -> str | None:
     """The control of the operator key that a title of one or two words names, on a keypad with an Equals key."""
     words = title.lower().split()
@@ -1154,6 +1163,7 @@ def _operator(title: str, tree: str) -> str | None:
     return found[0] if len(found) == 1 else None
 
 
+_MENU_LINE = re.compile(r"(?:^|\|)([+~]?)[\t ]*(\d+) (?:\[[^\]]*\] )?((?:(?:check|radio) )?menu item|menu(?! (?:bar|button)\b))\b(?![^\n|]*\(hidden\))", re.M)
 _CONTROL_LINE = re.compile(r"(?:^|\|)[+~\t ]*(\d+) (?:\[[^\]]*\] )?(?:button|tick box|check ?box|radio button|link|tab|menu item|switch|toggle) "
                            r"(?:\([^)\n]*\) )*\"?([^,|(\n\"]+)", re.I | re.M)
 _VERB = re.compile(r"^(?:open|click|press|tap|tick|select|choose|go to|switch to)(?: on)? (?:the )?", re.I)
@@ -1394,6 +1404,7 @@ class LiveBrain:
         self._members: dict[str, list[str]] = {}  # one call for several actions -> their ids, in order
         self._groups: dict[str, list[str]] = {}
         self._fused: set[str] = set()  # such calls, ever (their picture message follows their result)
+        self._ended_by: dict[str, str] = {}
         self._parent: dict[str, str] = {}  # an action of a steps call -> that call's id (the one the model gets back)
         self._lines: dict[str, list[str]] = {}  # a steps call's id -> what its actions did so far
         self._answered: set[str] = set()  # steps calls already answered
@@ -1930,7 +1941,8 @@ class LiveBrain:
             for i, c in enumerate(group):
                 app = self._app_of(c)
                 if (c["name"] in ACTIONS and not self._ever_scrolled and self._picked >= 2 and not self._bulk_warned
-                        and "scroll" in self._last_result.lower() and BULK.search(str(c["args"].get("title") or ""))):
+                        and "scroll" in self._last_result.lower() and BULK.search(str(c["args"].get("title") or ""))
+                        and not (i == 0 and self._in_open_menu(c))):
                     self._bulk_warned = True
                     refusals.append((c, NOT_SCROLLED))
                     continue
@@ -2032,6 +2044,47 @@ class LiveBrain:
         call_id, text = next(iter(self._actions_done()), ("", ""))
         asked = str(self._args.get(call_id, {}).get("app_name") or "")
         return says_not_there(answer, asked) if no_such_app(text, asked) else None
+
+    def _in_open_menu(self, call: dict) -> bool:
+        app = self._app_of(call)
+        if call["name"] != "click" or is_right(call["args"]):
+            return False
+        try:
+            number = self._click_args(app, call["args"]).get("element")
+        except Refused:
+            return False
+        ids = [str(m.get("tool_call_id")) if m.get("role") == "tool" else "" for m in self._rest]
+        ids = [self._ended_by.get(call_id, call_id) for call_id in ids]
+        at = next((i for i in reversed(range(len(ids))) if ids[i] and self._names.get(ids[i]) not in ("look", "apps", "wait")), None)
+        if at is None or self._acting.get(ids[at]) != app:
+            return False
+        before: dict[int, tuple[str, str]] = {}
+        for call_id, m in zip(ids[:at], self._rest):
+            before.update(_menu_lines(text_of(parts_of(m.get("content")))) if self._acting.get(call_id) == app else {})
+        if not self._opens_a_menu(self._args.get(ids[at]) or {}, text_of(parts_of(self._rest[at].get("content"))), before):
+            return False
+        since = self._rest[at + 1:]
+        items = set(_menu_lines(text_of(parts_of(self._rest[at].get("content")))))
+        listed = bool(items)
+        for call_id, m in zip(ids[at + 1:], since):
+            text = text_of(parts_of(m.get("content")))
+            if RENUMBERED_SAID in text or text.lstrip().startswith(STALE_IDS):
+                return False
+            if self._acting.get(call_id) != app:
+                continue
+            here, whole = set(_menu_lines(text)), _TREE_WHOLE.search(text) is not None
+            items = (items | here) - _removed(text) if not whole else items & here if listed else here - before.keys()
+            listed = listed or whole or bool(items)
+        if number is not None:
+            return type(number) is int and number in items
+        return (bool(items) or not listed) and not any(m.get("role") == "user" and not _picture_message(m) for m in since)
+
+    def _opens_a_menu(self, args: dict, text: str, before: dict[int, tuple[str, str]]) -> bool:
+        number = args.get("element")
+        if is_right(args) or type(number) is not int or number not in before or not went_through(text):
+            return is_right(args) and went_through(text)
+        added = [sign for n, (sign, _) in _menu_lines(text).items() if n != number]
+        return bool(added) if before[number][1] == "menu" else "+" in added
 
     def _objection(self, answer: str) -> str | None:
         """Why this finish is sent back, each reason at most once in a task."""
@@ -2286,6 +2339,7 @@ class LiveBrain:
                      "args": {"title": "; ".join(c["args"]["title"] for c in part), "code": code}}
             self._members[fused["id"]] = self._groups[fused["id"]] = [c["id"] for c in part]
             self._fused.add(fused["id"])
+            self._ended_by[fused["id"]] = part[-1]["id"]
             out.append(fused)
         out += calls[len(body):]
         self._quiet.update(c["id"] for c in out[:-1])  # only the last call's picture is sent
