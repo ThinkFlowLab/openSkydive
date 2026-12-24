@@ -51,6 +51,7 @@ beforeEach(() => {
   root = document.getElementById("root") as HTMLElement;
   intents = [];
   now = 10_000;
+  document.documentElement.dataset["platform"] = "linux"; // where Pause shows in Act too
   show = createView(root, (intent) => intents.push(intent), () => NO_KEY_LABELS, true, async () => [], { ...PAGE_SEEING, now: () => now });
 });
 
@@ -60,7 +61,7 @@ describe("a press aimed at Pause", () => {
     now = 0;
     settle(...started, step);
     show(state([...started, step, paused(true)]));
-    click(button("Expand"));
+    click(button("Show steps"));
     expect(intents).toEqual([{ type: "open" }]);
   });
 
@@ -217,7 +218,7 @@ describe("a press aimed at a button that another one replaced", () => {
 describe("a press after an earlier one", () => {
   const askAfterAPress = (): void => {
     settle(...started, step);
-    click(button("Expand"));
+    click(button("Show steps"));
     show(state([...started, step, question("c1")]));
   };
 
@@ -360,7 +361,6 @@ describe("Stop", () => {
 
   it.each<[string, OverlayInput[]]>([
     ["the bar lets clicks through", [step, busy]],
-    ["a question comes", [step, question("c1")]],
     ["the panel opens", [step, inPanel]],
   ])("takes a press during which %s and Stop goes", async (_change, after) => {
     settle(...started, step);
@@ -371,6 +371,34 @@ describe("Stop", () => {
     show(state([...started, step]));
     await Promise.resolve();
     expect(intents).toHaveLength(1);
+  });
+
+  it.each<[string, OverlayInput[]]>([
+    ["a question comes", [step, question("c1")]],
+    ["a guide begins", [step, { type: "guide", task: "t1", n: 1, total: 1, title: "Click", shape: "circle", x: 0, y: 0, w: 1, h: 1, label: "" }]],
+  ])("takes a press during which %s and Stop moves away from the pointer, and only once", async (_change, after) => {
+    settle(...started, step);
+    const held = button("Stop");
+    const at = (left: number) => () => new DOMRect(left, 0, 80, 32);
+    held.getBoundingClientRect = at(0);
+    send("mousedown", held, 1);
+    held.getBoundingClientRect = at(300);
+    show(state([...started, ...after]));
+    await Promise.resolve();
+    expect(intents).toEqual([{ type: "stop" }]);
+    show(state([...started, ...after]));
+    await Promise.resolve();
+    expect(intents).toHaveLength(1);
+  });
+
+  it.each([[0, 0], [80, 32]])("is left to the browser while the pointer is on its very edge, at %i, %i", async (clientX, clientY) => {
+    settle(...started, step);
+    const held = button("Stop");
+    held.getBoundingClientRect = () => new DOMRect(0, 0, 80, 32);
+    held.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, detail: 1, clientX, clientY }));
+    show(state([...started, step, paused(true)]));
+    await Promise.resolve();
+    expect(intents).toEqual([]);
   });
 
   it.each<[string, OverlayInput[], () => void]>([
@@ -433,7 +461,7 @@ describe("a double-click", () => {
     again(button("Stop"), 100);
     expect(intents).toEqual([{ type: "close" }]);
     now += 1000;
-    click(button("Expand"));
+    click(button("Show steps"));
     show(state([...started, step, inPanel]));
     again(button("Settings", "[data-part=panel]"), 100);
     expect(intents).toEqual([{ type: "close" }, { type: "open" }]);

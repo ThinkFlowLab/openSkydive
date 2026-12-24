@@ -16,6 +16,8 @@ export type PanelIntent =
   | { type: "toggleVoiceSound" }
   /** The next request starts a task of its own, not a follow-up of the last one. */
   | { type: "newTask" }
+  /** Shows a stopped task's notice again, with its Follow up. */
+  | { type: "unfold" }
   /** The microphone of a finished task's pill, with dictation: listens for what is next there, or stops. */
   | { type: "listen" }
   /** Dictation heard words that wait to be run by hand. */

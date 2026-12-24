@@ -52,27 +52,33 @@ body {
   transform: translateX(-50%);
 }
 
-/* Fixed widths: the window only ever changes height, so it never jumps sideways. */
+/* Three widths, each around the same centre: no step of a task changes it, only what the bar has to say does. */
 .pill {
+  --width: 550px;
   box-sizing: border-box;
-  width: min(750px, var(--bar-max, 750px));
+  width: min(var(--width), var(--bar-max, 550px));
   border-radius: var(--radius);
   min-height: 48px;
   animation: drop 220ms ease-out;
 }
 
+.pill[data-size="short"] { --width: 380px; }
+/* As wide as its word and the shortcut, which a person may set to a long one. */
+.pill[data-size="chip"] { width: max-content; min-width: 200px; max-width: var(--bar-max, 550px); }
+
 .pill-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   height: 46px;
   padding: 0 8px 0 12px;
 }
 
 /* A question or a failure shows in full: its title takes the lines it needs, and a notice or a detail has its own
    lines under it. The buttons stay where they are on one line. */
-.pill[data-full] .pill-row { flex-wrap: wrap; row-gap: 4px; height: auto; min-height: 32px; padding-block: 7px; }
-.pill[data-full] .actions { align-self: flex-start; margin-left: auto; }
+.pill[data-full] .pill-row { flex-wrap: wrap; row-gap: 8px; height: auto; min-height: 32px; padding-block: 11px 8px; }
+.pill[data-full] .actions { order: 2; flex: 1 1 100%; box-sizing: border-box; padding-left: 14px; }
+.pill[data-full] .actions [data-aside]:first-of-type, .pill[data-full] .actions :not([data-aside]) + [data-aside] { margin-left: auto; }
 /* A question longer than this opens the panel. */
 .pill[data-full] .title { min-width: 200px; max-height: 160px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .pill[data-full] .meta {
@@ -94,7 +100,15 @@ body {
   background: radial-gradient(circle, rgba(255, 255, 255, 0.5) 1.1px, transparent 1.6px) 0 0 / 4px 5px;
   cursor: grab;
 }
+.pill:not(:hover) .grip { opacity: 0; }
 [data-movable="false"] .grip { display: none; }
+
+.pill .btn.icon:not([aria-pressed="true"]) { border-color: transparent; background: transparent; color: var(--meta); }
+.pill .btn.icon:not(:disabled):hover { background: rgba(255, 255, 255, 0.14); color: var(--text); }
+
+/* A task runs and voice does not listen. */
+.deaf { display: inline-flex; flex: none; color: var(--meta); }
+.deaf .glyph { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
 
 .dot {
   width: 9px;
@@ -112,14 +126,11 @@ body {
 
 /* How a task ended, in colour only. Done is green for the first seconds and then settles; a failure stays red until it
    is dismissed or retried; stopped stays neutral. */
-.pill, .result { transition: background-color 400ms ease, box-shadow 400ms ease; }
-.pill[data-outcome="done"][data-fresh="true"],
+.result { transition: background-color 400ms ease, box-shadow 400ms ease; }
 .result[data-outcome="done"][data-fresh="true"] {
   background-color: rgba(52, 168, 96, 0.55);
   box-shadow: inset 0 0 0 1px var(--green);
 }
-.pill[data-outcome="done"][data-fresh="true"] .title { font-weight: 650; font-size: 15px; }
-.pill[data-outcome="failed"],
 .result[data-outcome="failed"] {
   background-color: rgba(196, 64, 56, 0.45);
   box-shadow: inset 0 0 0 1px var(--red);
@@ -216,13 +227,23 @@ body {
   padding: 8px 8px 6px;
   animation: drop 220ms ease-out;
 }
+/* While a task runs: what it does, then the box to change it. A question gets the whole width, for its picture. */
+.panel[data-running] { width: min(480px, var(--bar-max, 480px)); }
+[data-phase="confirm"] .panel[data-running] { width: min(680px, var(--bar-max, 680px)); }
+.panel[data-running] > :is(.voice-note, .cloud-status, .cloud-next) { order: 1; }
+.panel[data-running] > .ask-row { order: 2; margin: 6px -8px 0; padding: 4px 8px 0; border-top: 1px solid rgba(255, 255, 255, 0.1); }
+.panel[data-running] :is(.mics:not(:has([data-on="cloud"])), .keep, [data-part="voice-note"]) { display: none; }
+.panel[data-running] .field { font-size: 15px; }
+.panel[data-running] .ask-foot { margin-bottom: 0; border-radius: 0; background: none; padding-block: 8px 4px; }
 .panel > * { flex: none; }
 .gap { flex: 1; }
 [hidden] { display: none !important; }
 /* Every row shares two edges: text and marks start 10 px in, buttons end flush with the panel's padding. */
 .panel-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-height: 26px; padding: 0 0 4px 10px; }
 .panel-head .status { font-size: 13px; font-weight: 600; color: var(--meta); letter-spacing: 0.02em; }
-.panel-head .btn.icon { width: 26px; height: 26px; }
+.panel-head .btn.icon { height: 26px; }
+.panel-head .btn.icon:not(:has(.key-hint)) { width: 26px; }
+.panel-head .btn:has(.key-hint) { color: var(--meta); border-color: transparent; background: transparent; }
 .field:disabled { opacity: 0.55; }
 
 .panel-body {
@@ -807,7 +828,6 @@ body {
 .cloud-note[data-on="true"] { color: var(--meta); font-size: 12px; }
 .cloud-badge { flex: none; font-size: 12px; font-weight: 700; color: #fff; background: #c2410c; border-radius: 999px; padding: 2px 8px; }
 .cloud-badge[data-voice="hearing"] { background: #15803d; }
-.cloud-badge[data-voice="off"] { background: rgba(255, 255, 255, 0.14); font-weight: 500; }
 
 .settings .ui-language { display: grid; gap: 6px; margin: 16px 10px 0; font-size: 12px; color: #505663; }
 .settings .ui-language select { width: 100%; padding: 6px 8px; font: inherit; font-size: 13px; color: #1c1e24; background: white; border: 1px solid #cbd0db; border-radius: 7px; }
