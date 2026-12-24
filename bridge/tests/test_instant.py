@@ -1,18 +1,32 @@
-"""Acceptance & unit tests for the zero-model Instant fast path (#417 first PR)."""
+"""Acceptance, driver-contract & unit tests for the zero-model Instant fast path (#417 / #508)."""
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import io
 import time
-from contextlib import asynccontextmanager
+import weakref
+from contextlib import asynccontextmanager, nullcontext
+from types import SimpleNamespace
 from typing import Any, Mapping
+from unittest.mock import AsyncMock
 
 import pytest
 
-from openskydive_bridge import code_loop, instant
+from openskydive_bridge import code_check, code_loop, instant, session as session_mod
 from openskydive_bridge.driver import Driving
-from openskydive_bridge.gate import takes_over_input
-from openskydive_bridge.instant import Target, is_browser, match, plan, target_matches
+from openskydive_bridge.gate import keys_to_front, takes_over_input
+from openskydive_bridge.instant import (
+    ABORT_PREFIX,
+    MARKER_SENT,
+    MARKER_VERIFIED,
+    Target,
+    is_browser,
+    match,
+    plan,
+    target_matches,
+)
 from openskydive_bridge.protocol import Command, Event
 from openskydive_bridge.scope import EveryApp, OneApp
 from openskydive_bridge.session import Session
@@ -26,6 +40,7 @@ class FakeDesktop:
         *,
         is_error: bool = False,
         error_text: str = "driver failed",
+        reply_text: str = MARKER_SENT,
         call_delay: float = 0.0,
         cold_connect_delay: float = 0.0,
     ):
@@ -35,6 +50,7 @@ class FakeDesktop:
         self._connected = False
         self._is_error = is_error
         self._error_text = error_text
+        self._reply_text = reply_text
         self._call_delay = call_delay
         self._cold_connect_delay = cold_connect_delay
 
@@ -53,7 +69,7 @@ class FakeDesktop:
             await asyncio.sleep(self._call_delay)
         if self._is_error:
             return {"content": [{"type": "text", "text": self._error_text}], "isError": True}
-        return {"content": [{"type": "text", "text": "ok"}], "isError": False}
+        return {"content": [{"type": "text", "text": self._reply_text}], "isError": False}
 
     async def reset(self) -> None:
         self.resets += 1
@@ -79,10 +95,8 @@ class FailIfCalledPlanner:
 class RecordingPlanner:
     """Planner stub for verifying pre-commit fallbacks."""
 
-    def __init__(self, *, support_early: bool = False) -> None:
+    def __init__(self) -> None:
         self.queries: list[str] = []
-        if support_early:
-            self.expect_more = lambda words: None
 
     async def run(self, query: str, conversation_id: str, on_event, authorize) -> str:
         self.queries.append(query)
@@ -111,7 +125,7 @@ def _auto_ack_keys(session: Session, events: list[Event]):
     return on_event
 
 
-# ---- 1. Pure grammar, scope & target-binding checks ----------------------------------------------
+# ---- 1. Pure grammar, browser allowlist, scope & target-binding checks ---------------------------
 
 
 def test_enabled_switch():
@@ -123,13 +137,29 @@ def test_enabled_switch():
 
 @pytest.mark.parametrize("app,expected", [
     ("Safari", True),
+    ("Safari Technology Preview", True),
     ("Google Chrome", True),
+    ("Google Chrome Beta", True),
     ("Google Chrome Canary", True),
+    ("Google Chrome Dev", True),
     ("chrome.exe", True),
+    ("Microsoft Edge", True),
     ("Microsoft Edge Beta", True),
+    ("Microsoft Edge Canary", True),
+    ("Firefox", True),
     ("Firefox Developer Edition", True),
+    ("Firefox Nightly", True),
+    ("Brave Browser", True),
     ("Arc", True),
     ("Safari浏览器", True),
+    # Helper/companion processes and unrelated apps must be rejected
+    ("Safari Helper", False),
+    ("Safari Web Content", False),
+    ("Google Chrome Helper", False),
+    ("Google Chrome Helper (Renderer)", False),
+    ("Firefox Notes", False),
+    ("Microsoft Edge WebView2", False),
+    ("Chrome Remote Desktop", False),
     ("Xcode", False),
     ("Mail", False),
     ("Notes", False),
@@ -218,79 +248,359 @@ def test_deferred_and_guarded_requests_return_none(text):
     assert match(text) is None
 
 
-def test_build_step_uses_directed_app_input_only_and_checks_platform_and_target():
-    chrome_win = Target("Google Chrome", window=101, driver_window=0)
+def test_build_step_uses_directed_driver_window_binding_and_checks_platform_and_target():
+    chrome_win = Target("Google Chrome", window=101, title="Docs - Google Chrome")
     mac_step = plan("zoom in", target=chrome_win, scope=EveryApp(), platform="darwin")
     assert mac_step is not None
-    assert mac_step.code == 'computer.app("Google Chrome").press_key("cmd+=", window=0)'
+    assert 'computer.list_windows(app_name="Google Chrome")' in mac_step.code
+    assert 'press_key("cmd+=", window=row.window_ref)' in mac_step.code
     assert not takes_over_input(mac_step.code)
+    assert not keys_to_front(mac_step.code)
+    assert code_check.check(mac_step.code) is None
 
-    win_step = plan("zoom out", target=Target("Microsoft Edge", window=42), scope=EveryApp(), platform="win32")
+    win_step = plan("zoom out", target=Target("Microsoft Edge", window=42, title="Home"), scope=EveryApp(), platform="win32")
     assert win_step is not None
-    assert win_step.code == 'computer.app("Microsoft Edge").press_key("ctrl+-")'
+    assert 'computer.list_windows(app_name="Microsoft Edge")' in win_step.code
+    assert 'press_key("ctrl+-", window=row.window_ref)' in win_step.code
     assert not takes_over_input(win_step.code)
+    assert not keys_to_front(win_step.code)
+    assert code_check.check(win_step.code) is None
 
-    lin_step = plan("next tab", target=Target("Firefox", window=999), scope=EveryApp(), platform="linux")
-    assert lin_step is not None
-    assert lin_step.code == 'computer.app("Firefox").press_key("ctrl+tab")'
-
+    # Unverified platforms (including Linux where list_windows is unsupported) fall back to planner
+    assert plan("next tab", target=Target("Firefox", window=999), scope=EveryApp(), platform="linux") is None
+    assert plan("next tab", target=Target("Safari", window=7), scope=EveryApp(), platform="freebsd") is None
     # Missing target or missing window id -> NEVER emits global computer.press_key, falls back to planner
     assert plan("next tab", target=None, scope=EveryApp(), platform="darwin") is None
     assert plan("next tab", target=Target("Safari", window=""), scope=EveryApp(), platform="darwin") is None
-    # Non-browser target -> falls back
+    # Non-browser or helper process -> falls back
     assert plan("zoom in", target=Target("Xcode", window=7), scope=EveryApp(), platform="darwin") is None
-    # Unverified platform -> falls back
-    assert plan("next tab", target=Target("Safari", window=7), scope=EveryApp(), platform="freebsd") is None
+    assert plan("zoom in", target=Target("Google Chrome Helper", window=8), scope=EveryApp(), platform="darwin") is None
 
 
 def test_private_mode_scope_and_target_matches():
-    safari_w1 = Target("Safari", window=101)
-    safari_w2 = Target("Safari", window=202)
+    safari_w1 = Target("Safari", window=101, title="Apple")
+    safari_w2 = Target("Safari", window=202, title="News")
     notes_w1 = Target("Notes", window=303)
 
     # Private mode sharing Notes refuses Safari target
     assert plan("next tab", target=safari_w1, scope=OneApp("Notes"), platform="darwin") is None
-    # Private mode sharing Safari accepts Safari target and rejects same-browser window switch
+    # Private mode sharing Safari uses computer.app("Safari") only (no list_windows) and establishes context via read
     step = plan("next tab", target=safari_w1, scope=OneApp("Safari"), platform="darwin")
     assert step is not None
-    assert step.code == 'computer.app("Safari").press_key("ctrl+tab")'
+    assert "list_windows" not in step.code
+    assert 'app = computer.app("Safari")' in step.code
+    assert 'app.read(view="tree")' in step.code
+    assert 'app.press_key("ctrl+tab")' in step.code
+    assert OneApp("Safari").refusal(step.code) is None
+    assert code_check.check(step.code) is None
+
     assert target_matches(step.target, safari_w1, OneApp("Safari")) is None
     assert target_matches(step.target, safari_w2, OneApp("Safari")) is not None
     assert target_matches(step.target, notes_w1, OneApp("Safari")) is not None
     assert target_matches(step.target, None, OneApp("Safari")) is not None
 
 
-# ---- 2. Session acceptance tests -----------------------------------------------------------------
+# ---- 2. Real pinned computer-use driver pipeline tests (macOS + Windows fresh workers) -----------
+
+
+def _run_on_real_driver_pipeline(
+    *,
+    platform_name: str,
+    app_name: str,
+    code: str,
+    window_titles: list[tuple[str, str]],
+    after_titles: list[tuple[str, str]] | None = None,
+    stop_reasons: list[str] | None = None,
+) -> tuple[list[tuple[str, dict[str, Any]]], str]:
+    """Execute generated Instant code against the pinned computer-use AgentInterfacePipeline on a fresh worker."""
+    computer_mod = pytest.importorskip("computer_use.client.computer")
+    factory_mod = pytest.importorskip("computer_use.client.factory")
+    contracts_mod = pytest.importorskip("computer_use.native.contracts")
+    lifecycle_mod = pytest.importorskip("computer_use.native.lifecycle")
+
+    class DirectExecutor:
+        def call(self, fn):
+            res = fn()
+            return asyncio.run(res) if asyncio.iscoroutine(res) else res
+
+        run = call
+
+    def make_surface(key: str, title: str) -> dict[str, Any]:
+        return {
+            "window": key,
+            "instance": "inst:" + key,
+            "surface": "surf:" + key,
+            "node": "node:" + key,
+            "title": title,
+            "kind": "window",
+            "nativeWindow": True,
+            "accessibility": True,
+            "modal": False,
+            "parent": None,
+            "parentState": "none",
+        }
+
+    writes: list[tuple[str, dict[str, Any]]] = []
+    current_titles = list(window_titles)
+
+    async def directory(token, target, query, timeout_ms=None, **kw):
+        kind = query["kind"]
+        surfaces = [make_surface(k, t) for k, t in current_titles]
+        if kind == "windowCatalogue":
+            return {
+                "kind": "windowCatalogue",
+                "session": "s1",
+                "platform": platform_name,
+                "appName": app_name,
+                "observed": {"id": "o1", "startedAt": 1, "completedAt": 2},
+                "stopReasons": list(stop_reasons or ()),
+                "windows": [
+                    {"selector": "app:browser", "window": s, "appIsForeground": True}
+                    for s in surfaces
+                ],
+            }
+        if kind == "surfaces":
+            return {
+                "kind": "surfaces",
+                "session": "s1",
+                "application": "app:browser",
+                "platform": platform_name,
+                "observed": {"id": "o2", "startedAt": 3, "completedAt": 4},
+                "surfaces": surfaces,
+                "focusedWindow": surfaces[0]["window"] if surfaces else None,
+                "stopReasons": list(stop_reasons or ()),
+                "rootDiscoveryComplete": not stop_reasons,
+                "endedWindows": [],
+                "provider": {"status": "notRequested", "attribute": None, "writeStatus": None},
+            }
+        raise AssertionError(f"Unexpected directory query: {query}")
+
+    conn = SimpleNamespace(
+        session="s1",
+        session_identity=(1, "s1"),
+        platform=platform_name,
+        capabilities=("nativeWindowCatalogue",),
+        retain_session=lambda _: nullcontext(),
+        canonical=lambda t: t or contracts_mod.Binding("s1", None, None, None),
+        close=lambda: None,
+    )
+    port = SimpleNamespace(
+        connection=conn,
+        connect=AsyncMock(return_value=conn),
+        begin_read=AsyncMock(return_value=SimpleNamespace(token="tok1", target=None, app_change_baseline=None)),
+        finish=AsyncMock(return_value=contracts_mod.Cleanup.COMPLETE),
+        directory=AsyncMock(side_effect=directory),
+        platform=platform_name,
+    )
+    port.calls = lifecycle_mod.CallLifecycle(port)
+    controller = factory_mod.session_controller(port)
+    controller._executor = DirectExecutor()
+
+    async def fake_write(action, control):
+        writes.append((action.target.root_window, dict(action.intent.parameters)))
+        if after_titles is not None:
+            current_titles[:] = list(after_titles)
+        return SimpleNamespace(status="dispatched", observation=None, window_lifecycle="observed", choices=())
+
+    controller.interfaces.write.arun = AsyncMock(side_effect=fake_write)
+
+    computer = computer_mod.Computer.__new__(computer_mod.Computer)
+    computer._allow_global_input = True
+    computer._app_provider = None
+    computer._executor = controller._executor
+    computer._controller = controller
+    computer._apps = weakref.WeakValueDictionary()
+
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        exec(code, {"computer": computer})  # noqa: S102 - executing our own generated code under test
+    return writes, buf.getvalue()
+
+
+@pytest.mark.parametrize("platform_key,driver_platform,text,expected_key", [
+    ("darwin", "macos", "next tab", "ctrl+Tab"),
+    ("darwin", "macos", "previous tab", "ctrl+shift+Tab"),
+    ("darwin", "macos", "zoom in", "super+="),
+    ("darwin", "macos", "zoom out", "super+-"),
+    ("darwin", "macos", "reset zoom", "super+0"),
+    ("win32", "windows", "next tab", "ctrl+Tab"),
+    ("win32", "windows", "previous tab", "ctrl+shift+Tab"),
+    ("win32", "windows", "zoom in", "ctrl+="),
+    ("win32", "windows", "zoom out", "ctrl+-"),
+    ("win32", "windows", "reset zoom", "ctrl+0"),
+])
+def test_real_driver_pipeline_accepts_all_10_fresh_worker_chords_on_targeted_window(
+    platform_key, driver_platform, text, expected_key
+):
+    """Fresh worker (no prior observation) with 2 Chrome windows: A focused, B targeted by title."""
+    step = plan(
+        text,
+        target=Target("Google Chrome", window=202, title="Tab 2 - Google Chrome"),
+        scope=EveryApp(),
+        platform=platform_key,
+    )
+    assert step is not None
+    writes, out = _run_on_real_driver_pipeline(
+        platform_name=driver_platform,
+        app_name="Google Chrome",
+        code=step.code,
+        window_titles=[("A", "Tab 1 - Google Chrome"), ("B", "Tab 2 - Google Chrome")],
+        after_titles=[("A", "Tab 1 - Google Chrome"), ("B", "Tab 3 - Google Chrome")],
+    )
+    assert writes == [("B", {"key": expected_key})]
+    if step.action in ("next_tab", "prev_tab"):
+        assert MARKER_VERIFIED in out
+    else:
+        assert MARKER_SENT in out
+
+
+def test_real_driver_pipeline_aborts_ambiguous_missing_or_incomplete_windows_with_zero_writes():
+    """Never guess window 0 when 2 windows share a title, OS title is missing, or catalogue is incomplete."""
+    # 1. Two Chrome windows with identical titles -> ambiguous, 0 writes
+    step_dup = plan(
+        "next tab",
+        target=Target("Google Chrome", window=101, title="New Tab"),
+        scope=EveryApp(),
+        platform="darwin",
+    )
+    assert step_dup is not None
+    writes, out = _run_on_real_driver_pipeline(
+        platform_name="macos",
+        app_name="Google Chrome",
+        code=step_dup.code,
+        window_titles=[("A", "New Tab"), ("B", "New Tab")],
+    )
+    assert writes == []
+    assert f"{ABORT_PREFIX}ambiguous" in out
+
+    # 2. Two Chrome windows when OS title is unavailable (None) -> ambiguous, 0 writes
+    step_notitle = plan(
+        "zoom in",
+        target=Target("Google Chrome", window=101, title=None),
+        scope=EveryApp(),
+        platform="darwin",
+    )
+    assert step_notitle is not None
+    writes, out = _run_on_real_driver_pipeline(
+        platform_name="macos",
+        app_name="Google Chrome",
+        code=step_notitle.code,
+        window_titles=[("A", "Docs"), ("B", "Mail")],
+    )
+    assert writes == []
+    assert f"{ABORT_PREFIX}ambiguous" in out
+
+    # 3. Incomplete catalogue (stop_reasons) -> incomplete, 0 writes
+    writes, out = _run_on_real_driver_pipeline(
+        platform_name="macos",
+        app_name="Google Chrome",
+        code=step_dup.code,
+        window_titles=[("A", "New Tab")],
+        stop_reasons=["catalogue time budget exceeded"],
+    )
+    assert writes == []
+    assert f"{ABORT_PREFIX}incomplete" in out
+
+    # 4. Target window disappeared -> missing, 0 writes
+    writes, out = _run_on_real_driver_pipeline(
+        platform_name="macos",
+        app_name="Google Chrome",
+        code=step_dup.code,
+        window_titles=[("A", "Other Page")],
+    )
+    assert writes == []
+    assert f"{ABORT_PREFIX}missing" in out
+
+
+def test_real_driver_pipeline_single_tab_noop_reports_sent_not_verified():
+    """When title does not change after next_tab (e.g. only 1 tab open), report SENT rather than VERIFIED."""
+    step = plan(
+        "next tab",
+        target=Target("Google Chrome", window=101, title="Only Tab"),
+        scope=EveryApp(),
+        platform="darwin",
+    )
+    assert step is not None
+    writes, out = _run_on_real_driver_pipeline(
+        platform_name="macos",
+        app_name="Google Chrome",
+        code=step.code,
+        window_titles=[("A", "Only Tab")],
+        after_titles=[("A", "Only Tab")],
+    )
+    assert writes == [("A", {"key": "ctrl+Tab"})]
+    assert MARKER_SENT in out
+    assert MARKER_VERIFIED not in out
+
+
+# ---- 3. Session acceptance tests -----------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_acceptance_instant_success_dispatches_once_with_zero_planner_calls():
-    events: list[Event] = []
-    desktop = FakeDesktop()
+async def test_acceptance_instant_verified_vs_sent_and_abort_summaries():
     planner = FailIfCalledPlanner()
-    current = Target("Google Chrome", window=101, driver_window=0)
+    current = Target("Google Chrome", window=101, title="Tab 1")
 
+    # 1. Verified tab switch -> "已切换到下一个标签页。"
+    desktop_verified = FakeDesktop(reply_text=MARKER_VERIFIED)
+    events: list[Event] = []
     session = Session(
         planner,
         lambda _: None,
         confirm=True,
-        driving=Driving(desktop, lambda _: None),
+        driving=Driving(desktop_verified, lambda _: None),
         scope=EveryApp(),
         task_model=("openrouter/qwen4", False),
         instant=True,
         instant_target=lambda: current,
     )
     session._emit = session._to_the_app(_auto_ack_keys(session, events))
-
     await session.handle(Command("start", {"task": "t1", "text": "切换到下一个标签页", "mode": "act"}))
     done = await _wait_for(events, "done")
-
     assert planner.calls == 0
     assert not any(e.type == "task_model" for e in events)
-    assert len(desktop.calls) == 1
-    assert desktop.calls[0][1] == 'computer.app("Google Chrome").press_key("ctrl+tab", window=0)'
+    assert len(desktop_verified.calls) == 1
     assert done.fields["summary"] == "已切换到下一个标签页。"
     await session.close()
+
+    # 2. Unverified / zoom / single-tab -> honest "Shortcut sent." (never claims zoomed/switched)
+    desktop_sent = FakeDesktop(reply_text=MARKER_SENT)
+    events.clear()
+    session2 = Session(
+        planner,
+        lambda _: None,
+        confirm=True,
+        driving=Driving(desktop_sent, lambda _: None),
+        scope=EveryApp(),
+        instant=True,
+        instant_target=lambda: current,
+    )
+    session2._emit = session2._to_the_app(_auto_ack_keys(session2, events))
+    await session2.handle(Command("start", {"task": "t2", "text": "zoom in", "mode": "act"}))
+    done2 = await _wait_for(events, "done")
+    assert planner.calls == 0
+    assert len(desktop_sent.calls) == 1
+    assert done2.fields["summary"] == "Shortcut sent."
+    await session2.close()
+
+    # 3. In-script ambiguity abort -> honest refusal, 0 planner retries
+    desktop_abort = FakeDesktop(reply_text=f"{ABORT_PREFIX}ambiguous")
+    events.clear()
+    session3 = Session(
+        planner,
+        lambda _: None,
+        confirm=True,
+        driving=Driving(desktop_abort, lambda _: None),
+        scope=EveryApp(),
+        instant=True,
+        instant_target=lambda: current,
+    )
+    session3._emit = session3._to_the_app(_auto_ack_keys(session3, events))
+    await session3.handle(Command("start", {"task": "t3", "text": "next tab", "mode": "act"}))
+    done3 = await _wait_for(events, "done")
+    assert planner.calls == 0
+    assert "multiple browser windows matched" in done3.fields["summary"]
+    await session3.close()
 
 
 @pytest.mark.asyncio
@@ -299,7 +609,7 @@ async def test_acceptance_same_browser_window_switch_during_confirmation_aborts_
     events: list[Event] = []
     desktop = FakeDesktop()
     planner = FailIfCalledPlanner()
-    active = [Target("Google Chrome", window=101)]
+    active = [Target("Google Chrome", window=101, title="Tab 1")]
 
     session = Session(
         planner,
@@ -317,7 +627,7 @@ async def test_acceptance_same_browser_window_switch_during_confirmation_aborts_
     confirm_ev = await _wait_for(events, "confirm")
 
     # User switches to another window of the SAME browser before clicking Allow
-    active[0] = Target("Google Chrome", window=202)
+    active[0] = Target("Google Chrome", window=202, title="Tab 2")
     await session.handle(Command("answer", {"id": confirm_ev.fields["id"], "allow": True}))
     done = await _wait_for(events, "done")
 
@@ -333,7 +643,7 @@ async def test_acceptance_stale_target_before_dispatch_does_not_dispatch():
     events: list[Event] = []
     desktop = FakeDesktop()
     planner = FailIfCalledPlanner()
-    reads = [Target("Safari", window=11), Target("Safari", window=22)]
+    reads = [Target("Safari", window=11, title="A"), Target("Safari", window=22, title="B")]
 
     def read_target() -> Target | None:
         return reads.pop(0) if len(reads) > 1 else reads[0]
@@ -359,10 +669,95 @@ async def test_acceptance_stale_target_before_dispatch_does_not_dispatch():
 
 
 @pytest.mark.asyncio
+async def test_acceptance_stop_during_slow_recheck_aborts_immediately_without_dispatch(monkeypatch):
+    """A slow OS target recheck must run off the event loop and abort immediately when Stop arrives."""
+    monkeypatch.setattr(session_mod, "TARGET_READ_TIMEOUT_S", 5.0)
+    events: list[Event] = []
+    desktop = FakeDesktop()
+    planner = FailIfCalledPlanner()
+    calls = 0
+    in_recheck = asyncio.Event()
+    loop = asyncio.get_running_loop()
+
+    def slow_reader() -> Target | None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return Target("Google Chrome", window=101, title="Tab 1")
+        loop.call_soon_threadsafe(in_recheck.set)
+        time.sleep(3.0)
+        return Target("Google Chrome", window=101, title="Tab 1")
+
+    session = Session(
+        planner,
+        lambda _: None,
+        confirm=True,
+        driving=Driving(desktop, lambda _: None),
+        scope=EveryApp(),
+        instant=True,
+        instant_target=slow_reader,
+    )
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+
+    await session.handle(Command("start", {"task": "t-slow-stop", "text": "next tab", "mode": "act"}))
+    await asyncio.wait_for(in_recheck.wait(), timeout=1.0)
+    t0 = time.perf_counter()
+    await session.handle(Command("stop", {}))
+    await _wait_for(events, "stopped")
+    stop_ms = (time.perf_counter() - t0) * 1000.0
+
+    assert stop_ms < 500.0
+    assert desktop.calls == []
+    assert planner.calls == 0
+    key_states = [e.fields.get("active") for e in events if e.type == "keys"]
+    assert key_states == [True, False]
+    await session.close()
+
+
+@pytest.mark.asyncio
+async def test_acceptance_slow_recheck_timeout_fails_closed_without_dispatch(monkeypatch):
+    """If the async target recheck times out, abort with 0 dispatches and release Esc keys."""
+    monkeypatch.setattr(session_mod, "TARGET_READ_TIMEOUT_S", 0.05)
+    events: list[Event] = []
+    desktop = FakeDesktop()
+    planner = FailIfCalledPlanner()
+    calls = 0
+
+    def timeout_reader() -> Target | None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return Target("Google Chrome", window=101, title="Tab 1")
+        time.sleep(0.3)
+        return Target("Google Chrome", window=101, title="Tab 1")
+
+    session = Session(
+        planner,
+        lambda _: None,
+        confirm=True,
+        driving=Driving(desktop, lambda _: None),
+        scope=EveryApp(),
+        instant=True,
+        instant_target=timeout_reader,
+    )
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+
+    await session.handle(Command("start", {"task": "t-recheck-timeout", "text": "zoom in", "mode": "act"}))
+    done = await _wait_for(events, "done")
+
+    assert desktop.calls == []
+    assert planner.calls == 0
+    assert "timed out" in done.fields["summary"]
+    key_states = [e.fields.get("active") for e in events if e.type == "keys"]
+    assert key_states == [True, False]
+    await session.close()
+
+
+@pytest.mark.asyncio
 async def test_acceptance_refusal_dry_run_and_guide_dispatch_nothing():
     desktop = FakeDesktop()
     planner = FailIfCalledPlanner()
-    target = Target("Safari", window=55)
+    target = Target("Safari", window=55, title="Home")
 
     session = Session(
         planner,
@@ -411,7 +806,7 @@ async def test_acceptance_timeout_after_input_reports_uncertainty_and_never_retr
     events: list[Event] = []
     desktop = FakeDesktop(call_delay=2.0)
     planner = FailIfCalledPlanner()
-    target = Target("Google Chrome", window=88)
+    target = Target("Google Chrome", window=88, title="Docs")
 
     session = Session(
         planner,
@@ -440,8 +835,8 @@ async def test_acceptance_follow_up_early_and_untargeted_fall_back_to_planner():
     """Follow-ups, early partial speech, and missing/non-browser targets must stay on the planner path."""
     events: list[Event] = []
     desktop = FakeDesktop()
-    planner = RecordingPlanner(support_early=True)
-    current: list[Target | None] = [Target("Google Chrome", window=101)]
+    planner = RecordingPlanner()
+    current: list[Target | None] = [Target("Google Chrome", window=101, title="Docs")]
 
     session = Session(
         planner,
@@ -488,7 +883,7 @@ async def test_acceptance_follow_up_early_and_untargeted_fall_back_to_planner():
     assert desktop.calls == []
 
     # 5. Deferred command ("下一页") -> must fall back to planner
-    current[0] = Target("Google Chrome", window=101)
+    current[0] = Target("Google Chrome", window=101, title="Docs")
     events.clear()
     await session.handle(Command("start", {"task": "t5", "text": "下一页", "mode": "act"}))
     await _wait_for(events, "done")
@@ -498,11 +893,11 @@ async def test_acceptance_follow_up_early_and_untargeted_fall_back_to_planner():
 
 
 @pytest.mark.asyncio
-async def test_acceptance_cold_and_warm_latency_separately():
-    """Measure cold (lazy desktop connect) and warm instant runs separately, with 0 planner calls."""
+async def test_acceptance_bridge_cold_and_warm_latency_separately():
+    """Bridge-layer cold (simulated lazy connect) and warm instant runs with 0 planner calls."""
     desktop = FakeDesktop(cold_connect_delay=0.03)
     planner = FailIfCalledPlanner()
-    target = Target("Google Chrome", window=501)
+    target = Target("Google Chrome", window=501, title="Docs")
 
     session = Session(
         planner,
@@ -514,7 +909,7 @@ async def test_acceptance_cold_and_warm_latency_separately():
         instant_target=lambda: target,
     )
 
-    # Cold run (first lazy connection)
+    # Cold run
     cold_events: list[Event] = []
     session._emit = session._to_the_app(_auto_ack_keys(session, cold_events))
     t0 = time.perf_counter()
@@ -522,7 +917,7 @@ async def test_acceptance_cold_and_warm_latency_separately():
     await _wait_for(cold_events, "done")
     cold_ms = (time.perf_counter() - t0) * 1000.0
 
-    # Warm runs (20 runs after desktop connection is up)
+    # Warm runs
     warm_ms: list[float] = []
     for i in range(20):
         ev_list: list[Event] = []
@@ -536,7 +931,7 @@ async def test_acceptance_cold_and_warm_latency_separately():
     warm_p50 = warm_ms[len(warm_ms) // 2]
     assert planner.calls == 0
     assert len(desktop.calls) == 21
-    assert cold_ms >= 25.0  # reflects cold lazy connect
+    assert cold_ms >= 25.0
     assert warm_p50 < 20.0
     await session.close()
 
@@ -547,7 +942,7 @@ async def test_acceptance_private_mode_toggle_during_confirmation_aborts_dispatc
     events: list[Event] = []
     desktop = FakeDesktop()
     planner = FailIfCalledPlanner()
-    target = Target("Google Chrome", window=777)
+    target = Target("Google Chrome", window=777, title="Docs")
 
     session = Session(
         planner,
@@ -579,7 +974,7 @@ async def test_acceptance_stop_mid_dispatch_resets_worker_and_closes_cleanly():
     events: list[Event] = []
     desktop = FakeDesktop(call_delay=5.0)
     planner = FailIfCalledPlanner()
-    target = Target("Safari", window=888)
+    target = Target("Safari", window=888, title="Home")
 
     session = Session(
         planner,
@@ -604,15 +999,19 @@ async def test_acceptance_stop_mid_dispatch_resets_worker_and_closes_cleanly():
 
 
 def test_mac_target_reader_handles_own_bar_and_active_app(monkeypatch):
-    """macOS reader resolves the underlying browser window when openSkydive's bar has focus, and fails closed otherwise."""
+    """macOS reader resolves the underlying browser window + title when openSkydive's bar has focus, and fails closed otherwise."""
     monkeypatch.setattr(instant, "_mac_front_state", lambda: ("own", None))
-    monkeypatch.setattr(instant, "_mac_front_window", lambda pid: ("Google Chrome", 4242) if pid is None else None)
+    monkeypatch.setattr(
+        instant,
+        "_mac_front_window",
+        lambda pid: ("Google Chrome", 4242, "Docs - Google Chrome") if pid is None else None,
+    )
     reader = instant._mac_target_reader(None)
-    assert reader() == Target(app="Google Chrome", window=4242)
+    assert reader() == Target(app="Google Chrome", window=4242, title="Docs - Google Chrome")
 
     monkeypatch.setattr(instant, "_mac_front_state", lambda: ("app", 9001))
-    monkeypatch.setattr(instant, "_mac_front_window", lambda pid: ("Safari", 5151) if pid == 9001 else None)
-    assert reader() == Target(app="Safari", window=5151)
+    monkeypatch.setattr(instant, "_mac_front_window", lambda pid: ("Safari", 5151, None) if pid == 9001 else None)
+    assert reader() == Target(app="Safari", window=5151, title=None)
 
     # Active app with no layer-0 window -> fails closed (None)
     monkeypatch.setattr(instant, "_mac_front_window", lambda pid: None)
@@ -630,14 +1029,13 @@ async def test_acceptance_app_switch_during_confirmation_never_raises_old_browse
     events: list[Event] = []
     desktop = FakeDesktop()
     planner = FailIfCalledPlanner()
-    chrome = Target("Google Chrome", window=101)
-    safari = Target("Safari", window=303)
+    chrome = Target("Google Chrome", window=101, title="Docs")
+    safari = Target("Safari", window=303, title="News")
     active = [chrome]
     show_calls: list[tuple[str, tuple[str, ...]]] = []
 
     def fake_show(name: str, titles: tuple[str, ...] = ()) -> bool:
         show_calls.append((name, titles))
-        # If Authorizer called show, it would bring Chrome back to front and hide the user's app switch!
         active[0] = chrome
         return True
 
@@ -666,7 +1064,6 @@ async def test_acceptance_app_switch_during_confirmation_never_raises_old_browse
     assert desktop.calls == []
     assert planner.calls == 0
     assert "target window changed" in done.fields["summary"]
-    # Esc key hold acquired in Authorizer._make_way must be released when before_dispatch rejects
     key_states = [e.fields.get("active") for e in events if e.type == "keys"]
     assert key_states == [True, False]
     await session.close()
@@ -674,7 +1071,7 @@ async def test_acceptance_app_switch_during_confirmation_never_raises_old_browse
 
 @pytest.mark.asyncio
 async def test_before_dispatch_accepts_cancelled_kwarg_when_cut_before_start():
-    """driver.run_step's before_dispatch wrapper must accept cancelled=True from code_loop.limited."""
+    """driver.run_step forwards cancelled=True cleanly when limited() cuts before worker start."""
     from openskydive_bridge.code_loop import Worker
     from openskydive_bridge.driver import run_step
 
@@ -693,7 +1090,6 @@ async def test_before_dispatch_accepts_cancelled_kwarg_when_cut_before_start():
         async def held(self) -> str:
             return "pause"
 
-    # Block worker with a pending reset so limited() cuts with started=False and calls before_dispatch(cancelled=True)
     gate = asyncio.Event()
 
     async def slow_reset():
@@ -715,7 +1111,7 @@ async def test_before_dispatch_accepts_cancelled_kwarg_when_cut_before_start():
         'computer.app("Google Chrome").press_key("ctrl+tab")',
         lambda kind, data: None,
         CutBeforeStartAuth(),
-        recheck_target=lambda: None,
+        recheck_target=None,
     )
     await releaser
     assert execution.outcome == "not_run"

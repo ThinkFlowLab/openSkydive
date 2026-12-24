@@ -41,34 +41,52 @@ from .foreground import (
     _user32,
     _value,
 )
-from .gate import takes_over_input
+from .gate import keys_to_front, takes_over_input
 from .plan_steps import _RISKY_CHORDS, normalize_chord
 from .scope import OneApp, Scope
 
 SWITCH = "OPENSKYDIVE_INSTANT"
 MAX_CHARS = 80
-VERIFIED_PLATFORMS = frozenset({"darwin", "win32", "linux"})
+VERIFIED_PLATFORMS = frozenset({"darwin", "win32"})
 
-# Verified web browsers whose tab-switch (Ctrl+Tab / Ctrl+Shift+Tab) and zoom
-# (Cmd/Ctrl + = / - / 0) bindings are standard across macOS, Windows and Linux.
+ABORT_PREFIX = "INSTANT_ABORT:"
+MARKER_VERIFIED = "INSTANT_VERIFIED"
+MARKER_SENT = "INSTANT_SENT"
+
+# Verified web browser display names and explicit official release channels only.
+# Helper/renderer/companion processes (e.g. "Safari Helper", "Google Chrome Helper",
+# "Firefox Notes", "Microsoft Edge WebView2") are intentionally excluded.
 _BROWSER_NAMES = frozenset({
     "chrome",
     "google chrome",
+    "google chrome beta",
+    "google chrome canary",
+    "google chrome dev",
     "chromium",
     "msedge",
     "edge",
     "microsoft edge",
+    "microsoft edge beta",
+    "microsoft edge dev",
+    "microsoft edge canary",
     "safari",
+    "safari technology preview",
     "safari浏览器",
     "firefox",
     "mozilla firefox",
+    "firefox developer edition",
+    "firefox nightly",
+    "firefox beta",
     "brave",
     "brave browser",
+    "brave browser beta",
+    "brave browser nightly",
     "arc",
     "orion",
     "zen",
     "zen browser",
     "opera",
+    "opera gx",
     "vivaldi",
     "duckduckgo",
     "librewolf",
@@ -76,25 +94,7 @@ _BROWSER_NAMES = frozenset({
     "mullvad browser",
     "waterfox",
     "floorp",
-    "sigmaos",
-    "dia",
-    "comet",
-    "thorium",
-    "yandex",
-    "whale",
-    "naver whale",
-    "epiphany",
-    "gnome web",
-    "konqueror",
-    "qqbrowser",
-    "qq browser",
-    "360chrome",
 })
-
-_BROWSER_FAMILY = re.compile(
-    r"^(?:google\s+chrome|chromium|microsoft\s+edge|mozilla\s+firefox|firefox|safari|brave(?:\s+browser)?|opera)"
-    r"(?:\s.*)?$"
-)
 
 _CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
 
@@ -132,11 +132,13 @@ class Target:
     ``app`` is the app name as the driver knows it (e.g. ``"Google Chrome"``).
     ``window`` is an OS window identifier (CGWindowNumber on macOS, HWND on Windows, XID on Linux)
     so switching between two windows of the same browser is detected and aborts dispatch.
-    ``driver_window`` is an optional driver window index passed to ``App.press_key(..., window=N)``.
+    ``title`` is the OS window title when available, used to uniquely match the driver window ref.
+    ``driver_window`` is an optional pre-resolved driver window ref (for callers/tests).
     """
 
     app: str
     window: int | str
+    title: str | None = None
     driver_window: int | None = None
 
 
@@ -158,11 +160,18 @@ class InstantStep:
     action: str
     title: str
     code: str
-    summary: str
+    verified_summary: str
+    sent_summary: str
     dry_summary: str
     skipped_summary: str
     target: Target
+    cjk: bool = False
     risky: bool = False
+
+    @property
+    def summary(self) -> str:
+        """Default honest summary when no state change was verified."""
+        return self.sent_summary
 
 
 def enabled(env: Mapping[str, str]) -> bool:
@@ -178,11 +187,11 @@ def _platform_key(platform: str | None) -> str:
 
 
 def is_browser(app: str | None) -> bool:
-    """Whether ``app`` is a known web browser where tab and zoom shortcuts are verified."""
+    """Whether ``app`` is an explicitly verified web browser display name or release channel."""
     if not isinstance(app, str):
         return False
     name = re.sub(r"\.(?:exe|app)$", "", app.strip().casefold()).strip()
-    return bool(name) and (name in _BROWSER_NAMES or bool(_BROWSER_FAMILY.match(name)))
+    return bool(name) and name in _BROWSER_NAMES
 
 
 def _normalize(text: str) -> str:
@@ -291,6 +300,89 @@ def target_matches(bound: Target, current: Target | None, scope: Scope) -> str |
     return None
 
 
+def _build_every_app_code(app_name: str, chord: str, title: str | None, *, verify_tab_change: bool) -> str:
+    """Build a metadata-only window-catalogue lookup + directed press_key script for macOS/Windows.
+
+    Establishes a valid driver window reference on a fresh worker (no prior observation needed),
+    refuses to guess when the catalogue is incomplete or multiple windows are ambiguous, and
+    optionally checks for a title change after tab switching.
+    """
+    app_lit = json.dumps(app_name, ensure_ascii=False)
+    chord_lit = json.dumps(chord, ensure_ascii=False)
+    title_lit = json.dumps(title, ensure_ascii=False) if title else "None"
+    lines = [
+        f"cat = computer.list_windows(app_name={app_lit})",
+        "if cat.stop_reasons:",
+        f"    print({json.dumps(ABORT_PREFIX + 'incomplete')})",
+        "else:",
+        f"    expected = {title_lit}",
+        "    rows = [r for r in cat.windows if r.title == expected] if expected is not None else list(cat.windows)",
+        "    if len(rows) == 0:",
+        f"        print({json.dumps(ABORT_PREFIX + 'missing')})",
+        "    elif len(rows) != 1:",
+        f"        print({json.dumps(ABORT_PREFIX + 'ambiguous')})",
+        "    else:",
+        "        row = rows[0]",
+        f"        computer.app(row.app_id).press_key({chord_lit}, window=row.window_ref)",
+    ]
+    if verify_tab_change:
+        lines.extend([
+            "        before = row.title",
+            "        if before:",
+            f"            after = computer.list_windows(app_name={app_lit})",
+            "            same = [r for r in after.windows if r.window_ref == row.window_ref]",
+            "            now = same[0].title if len(same) == 1 else (after.windows[0].title if len(after.windows) == 1 else None)",
+            "            if now and now != before:",
+            f"                print({json.dumps(MARKER_VERIFIED)})",
+            "            else:",
+            f"                print({json.dumps(MARKER_SENT)})",
+            "        else:",
+            f"            print({json.dumps(MARKER_SENT)})",
+        ])
+    else:
+        lines.append(f"        print({json.dumps(MARKER_SENT)})")
+    return "\n".join(lines)
+
+
+def _build_one_app_code(app_name: str, chord: str, title: str | None) -> str:
+    """Build a Private-mode (OneApp) script using only ``computer.app(app_name)``.
+
+    Calls ``app.read(view="tree")`` first so a fresh worker has a delivered input context,
+    refuses ambiguous multi-window states, and dispatches ``app.press_key(chord)`` only.
+    """
+    app_lit = json.dumps(app_name, ensure_ascii=False)
+    chord_lit = json.dumps(chord, ensure_ascii=False)
+    title_lit = json.dumps(title, ensure_ascii=False) if title else "None"
+    lines = [
+        f"app = computer.app({app_lit})",
+        'obs = app.read(view="tree")',
+        f"expected = {title_lit}",
+        "headers = [line for line in obs.text.splitlines() if line.startswith('Window ') or 'window=' in line]",
+        "multi = len(headers) > 1",
+        "if multi and (expected is None or sum(1 for h in headers if expected in h) != 1):",
+        f"    print({json.dumps(ABORT_PREFIX + 'ambiguous')})",
+        "else:",
+        f"    app.press_key({chord_lit})",
+        f"    print({json.dumps(MARKER_SENT)})",
+    ]
+    return "\n".join(lines)
+
+
+def abort_message(code: str, *, cjk: bool = False) -> str:
+    """Human-readable refusal message for an in-script window-binding abort."""
+    if cjk:
+        return {
+            "incomplete": "未执行：窗口列表不完整，未能安全确认目标窗口。",
+            "missing": "未执行：目标浏览器窗口已不存在。",
+            "ambiguous": "未执行：检测到多个匹配窗口，无法唯一确定目标窗口。",
+        }.get(code, "未执行：未能确认目标浏览器窗口。")
+    return {
+        "incomplete": "Not run: browser window lookup was incomplete; nothing was sent.",
+        "missing": "Not run: the target browser window is no longer available.",
+        "ambiguous": "Not run: multiple browser windows matched; could not bind the exact window safely.",
+    }.get(code, "Not run: could not verify the target browser window.")
+
+
 def build_step(
     intent: Intent,
     *,
@@ -317,34 +409,41 @@ def build_step(
         return None
 
     chord = _chord(intent.action, plat)
-    if target.driver_window is not None:
-        code = (
-            f"computer.app({json.dumps(app_name, ensure_ascii=False)})"
-            f".press_key({json.dumps(chord)}, window={int(target.driver_window)})"
-        )
+    clean_title = target.title.strip() if isinstance(target.title, str) and target.title.strip() else None
+    if isinstance(scope, OneApp):
+        code = _build_one_app_code(app_name, chord, clean_title)
     else:
-        code = f"computer.app({json.dumps(app_name, ensure_ascii=False)}).press_key({json.dumps(chord)})"
+        verify_tab = intent.action in ("next_tab", "prev_tab")
+        code = _build_every_app_code(app_name, chord, clean_title, verify_tab_change=verify_tab)
 
-    # Hard invariants: directed app input only (never global takeover), passes Private mode and code_check.
-    if takes_over_input(code) or scope.refusal(code) is not None or code_check.check(code) is not None:
+    # Hard invariants: directed app input only (never global takeover or unaimed keys), passes Private mode and code_check.
+    if (
+        takes_over_input(code)
+        or keys_to_front(code)
+        or scope.refusal(code) is not None
+        or code_check.check(code) is not None
+    ):
         return None
 
     zh = _use_zh(intent, language)
     labels = _LABELS_ZH if zh else _LABELS_EN
-    title, summary = labels[intent.action]
+    title, verified_summary = labels[intent.action]
+    sent_summary = "已发送快捷键。" if zh else "Shortcut sent."
     dry_summary = f"预览完成：{title}（未执行）。" if zh else f"Dry run: {title} (nothing clicked or pressed)."
     skipped_summary = f"已跳过：{title}。" if zh else f"Skipped: {title}."
     risky = normalize_chord(chord) in _RISKY_CHORDS
 
-    bound = Target(app=app_name, window=target.window, driver_window=target.driver_window)
+    bound = Target(app=app_name, window=target.window, title=clean_title, driver_window=target.driver_window)
     return InstantStep(
         action=intent.action,
         title=title,
         code=code,
-        summary=summary,
+        verified_summary=verified_summary,
+        sent_summary=sent_summary,
         dry_summary=dry_summary,
         skipped_summary=skipped_summary,
         target=bound,
+        cjk=zh,
         risky=risky,
     )
 
@@ -378,8 +477,8 @@ _WIN_BROWSER_DRIVER_NAMES: dict[str, str] = {
 }
 
 
-def _mac_front_window(pid: int | None) -> tuple[str, int] | None:
-    """Return ``(owner_name, CGWindowNumber)`` for the frontmost on-screen layer-0 window.
+def _mac_front_window(pid: int | None) -> tuple[str, int, str | None] | None:
+    """Return ``(owner_name, CGWindowNumber, title_or_none)`` for the frontmost on-screen layer-0 window.
 
     When ``pid`` is an integer, only a layer-0 window owned by ``pid`` matches.
     When ``pid`` is ``None`` (openSkydive's own bar is focused), returns the topmost non-openSkydive
@@ -414,12 +513,13 @@ def _mac_front_window(pid: int | None) -> tuple[str, int] | None:
     kCGWindowListExcludeDesktopElements = 16
 
     k_owner = cf.CFStringCreateWithCString(None, b"kCGWindowOwnerName", kCFStringEncodingUTF8)
+    k_name = cf.CFStringCreateWithCString(None, b"kCGWindowName", kCFStringEncodingUTF8)
     k_pid = cf.CFStringCreateWithCString(None, b"kCGWindowOwnerPID", kCFStringEncodingUTF8)
     k_num = cf.CFStringCreateWithCString(None, b"kCGWindowNumber", kCFStringEncodingUTF8)
     k_layer = cf.CFStringCreateWithCString(None, b"kCGWindowLayer", kCFStringEncodingUTF8)
     arr = cg.CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, 0)
     if not arr:
-        for key in (k_owner, k_pid, k_num, k_layer):
+        for key in (k_owner, k_name, k_pid, k_num, k_layer):
             if key:
                 cf.CFRelease(key)
         return None
@@ -431,7 +531,7 @@ def _mac_front_window(pid: int | None) -> tuple[str, int] | None:
         out = ctypes.c_int64(0)
         return out.value if cf.CFNumberGetValue(val, kCFNumberSInt64Type, ctypes.byref(out)) else None
 
-    buf = ctypes.create_string_buffer(512)
+    buf = ctypes.create_string_buffer(1024)
 
     def _cf_str(dictionary: int, key: int) -> str | None:
         val = cf.CFDictionaryGetValue(dictionary, key)
@@ -441,7 +541,7 @@ def _mac_front_window(pid: int | None) -> tuple[str, int] | None:
             return buf.value.decode("utf-8", "replace").strip() or None
         return None
 
-    found: tuple[str, int] | None = None
+    found: tuple[str, int, str | None] | None = None
     try:
         count = cf.CFArrayGetCount(arr)
         for i in range(count):
@@ -459,11 +559,12 @@ def _mac_front_window(pid: int | None) -> tuple[str, int] | None:
                     continue
             win_id = _cf_int(entry, k_num)
             if win_id is not None and win_id > 0:
-                found = (owner or "", win_id)
+                title = _cf_str(entry, k_name)
+                found = (owner or "", win_id, title)
                 break
     finally:
         cf.CFRelease(arr)
-        for key in (k_owner, k_pid, k_num, k_layer):
+        for key in (k_owner, k_name, k_pid, k_num, k_layer):
             if key:
                 cf.CFRelease(key)
     return found
@@ -488,6 +589,11 @@ def _mac_target_reader(foreground: Foreground | None) -> TargetReader:
     use_default = foreground is None or isinstance(foreground, MacForeground)
     fg = foreground if foreground is not None else MacForeground()
 
+    def _unpack(hit: tuple[str, int] | tuple[str, int, str | None]) -> tuple[str, int, str | None]:
+        if len(hit) == 2:
+            return hit[0], hit[1], None
+        return hit[0], hit[1], hit[2]
+
     def read() -> Target | None:
         if use_default:
             state, pid = _mac_front_state()
@@ -496,11 +602,11 @@ def _mac_target_reader(foreground: Foreground | None) -> TargetReader:
             hit = _mac_front_window(None if state == "own" else pid)
             if hit is None:
                 return None
-            owner, win_id = hit
+            owner, win_id, title = _unpack(hit)
             name = owner or (fg.name(pid) if pid is not None else None)
             if not name or name.casefold() == OWN_PROGRAM:
                 return None
-            return Target(app=name, window=win_id)
+            return Target(app=name, window=win_id, title=title)
 
         pid = fg.front()
         if pid is None:
@@ -508,11 +614,11 @@ def _mac_target_reader(foreground: Foreground | None) -> TargetReader:
         hit = _mac_front_window(pid)
         if hit is None:
             return None
-        owner, win_id = hit
+        owner, win_id, title = _unpack(hit)
         name = fg.name(pid) or owner
         if not name:
             return None
-        return Target(app=name, window=win_id)
+        return Target(app=name, window=win_id, title=title)
 
     return read
 
@@ -527,17 +633,25 @@ def _win_target_reader() -> TargetReader | None:
     def _canonical(stem: str) -> str:
         return _WIN_BROWSER_DRIVER_NAMES.get(stem.casefold(), stem)
 
+    def _window_title(hwnd: int) -> str | None:
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length <= 0:
+            return None
+        buf = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, buf, length + 1)
+        return buf.value.strip() or None
+
     def read() -> Target | None:
         try:
             hwnd = user32.GetForegroundWindow()
             if hwnd:
                 name = show._program(hwnd)
                 if name and name.casefold() != OWN_PROGRAM:
-                    return Target(app=_canonical(name), window=int(hwnd))
+                    return Target(app=_canonical(name), window=int(hwnd), title=_window_title(hwnd))
                 if name and name.casefold() == OWN_PROGRAM:
-                    for win, _title, prog in show._listed():
+                    for win, title, prog in show._listed():
                         if prog and prog.casefold() != OWN_PROGRAM:
-                            return Target(app=_canonical(prog), window=int(win))
+                            return Target(app=_canonical(prog), window=int(win), title=(title.strip() or None))
             return None
         except (OSError, AttributeError, ValueError, TypeError):
             return None

@@ -3,20 +3,35 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Callable, Mapping
+from typing import Any, Awaitable, Callable, Mapping
 
 from .agent_port import Authorize, OnEvent
 from .authorizer import NOT_RUN
 from .code_loop import Worker, begin_run, reset_when_held
 from .driver import Desktop, run_step
-from .instant import InstantStep
+from .instant import ABORT_PREFIX, MARKER_VERIFIED, InstantStep, abort_message
 from .openjiuwen_shapes import AgentFailed
 
 
-def _error_text(content: tuple[Mapping[str, Any], ...]) -> str:
+def _joined_text(content: tuple[Mapping[str, Any], ...]) -> str:
     parts = [b.get("text", "").strip() for b in content if isinstance(b.get("text"), str)]
-    joined = " ".join(p for p in parts if p)
-    return joined or "The instant desktop action failed."
+    return "\n".join(p for p in parts if p)
+
+
+def _error_text(content: tuple[Mapping[str, Any], ...]) -> str:
+    return _joined_text(content).replace("\n", " ") or "The instant desktop action failed."
+
+
+def _parse_outcome(content: tuple[Mapping[str, Any], ...]) -> tuple[str, str]:
+    """Parse structured markers emitted by the instant script: ``('abort', code)``, ``('verified', '')``, or ``('sent', '')``."""
+    text = _joined_text(content)
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith(ABORT_PREFIX):
+            return ("abort", stripped[len(ABORT_PREFIX):].strip())
+        if stripped == MARKER_VERIFIED:
+            return ("verified", "")
+    return ("sent", "")
 
 
 class InstantAgent:
@@ -33,7 +48,7 @@ class InstantAgent:
         *,
         worker: Worker | None = None,
         mode: str = "act",
-        recheck_target: Callable[[], str | None] | None = None,
+        recheck_target: Callable[[], Awaitable[str | None] | str | None] | None = None,
     ):
         self._step = step
         self._desktop = desktop
@@ -83,7 +98,12 @@ class InstantAgent:
         if execution.is_error:
             raise AgentFailed(_error_text(execution.content))
 
-        return self._worker.told(step.summary)
+        kind, code = _parse_outcome(execution.content)
+        if kind == "abort":
+            return self._worker.told(abort_message(code, cjk=step.cjk))
+        if kind == "verified":
+            return self._worker.told(step.verified_summary)
+        return self._worker.told(step.sent_summary)
 
     async def close(self) -> None:
         await self._worker.clear()

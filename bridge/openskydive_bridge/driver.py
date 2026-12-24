@@ -1,9 +1,10 @@
 """The agent of a task that another agent drives: it carries out each step that agent sends."""
 
 import asyncio
+import inspect
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
-from typing import Any, Callable, Mapping, Protocol
+from typing import Any, Awaitable, Callable, Mapping, Protocol
 
 from .agent_port import Authorize, OnEvent
 from .code_check import KNOWN, check
@@ -69,6 +70,39 @@ def _content_blocks(result: Mapping[str, Any]) -> tuple[Mapping[str, Any], ...]:
     return tuple(block for block in blocks if isinstance(block, Mapping)) if isinstance(blocks, list) else ()
 
 
+async def _run_recheck(
+    recheck_target: Callable[[], Awaitable[str | None] | str | None],
+    held: Callable[[], Awaitable[str]] | None,
+) -> tuple[bool, str | None]:
+    """Run ``recheck_target`` asynchronously, racing against pause/stop (``held``) so Stop never blocks.
+
+    Returns ``(interrupted_by_hold, reason)``.
+    """
+    outcome = recheck_target()
+    if not inspect.isawaitable(outcome):
+        return (False, outcome)
+    check_task = asyncio.ensure_future(outcome)
+    if held is None:
+        try:
+            return (False, await check_task)
+        except BaseException:
+            check_task.cancel()
+            raise
+    hold_task = asyncio.ensure_future(held())
+    try:
+        done, _ = await asyncio.wait({check_task, hold_task}, return_when=asyncio.FIRST_COMPLETED)
+        if check_task in done:
+            return (False, check_task.result())
+        check_task.cancel()
+        return (True, None)
+    except BaseException:
+        check_task.cancel()
+        raise
+    finally:
+        if not hold_task.done():
+            hold_task.cancel()
+
+
 async def run_step(
     desktop: Desktop,
     worker: Worker,
@@ -79,7 +113,7 @@ async def run_step(
     *,
     known: dict[str, str] | None = None,
     risky: bool = False,
-    recheck_target: Callable[[], str | None] | None = None,
+    recheck_target: Callable[[], Awaitable[str | None] | str | None] | None = None,
     on_error: Callable[[], None] | None = None,
 ) -> StepExecution:
     """Shared single-step desktop execution for Driver and InstantAgent."""
@@ -92,28 +126,33 @@ async def run_step(
     if note is not None:
         return StepExecution("not_run", note=note)
 
+    check_step = getattr(authorize, "before_dispatch", None)
+    held = getattr(authorize, "held", None)
+
+    if recheck_target is not None:
+        try:
+            interrupted, reason = await _run_recheck(recheck_target, held)
+        except asyncio.CancelledError:
+            if check_step is not None:
+                check_step(cancelled=True)
+            raise
+        if interrupted:
+            cancelled_note = check_step(cancelled=True) if check_step is not None else None
+            return StepExecution("not_run", note=cancelled_note or "Not run: interrupted before dispatch.")
+        if reason is not None:
+            if check_step is not None:
+                check_step(cancelled=True)
+            return StepExecution("not_run", note=reason)
+        if check_step is not None and (reason := check_step()) is not None:
+            return StepExecution("not_run", note=reason)
+
     async def send() -> Mapping[str, Any]:
         on_event("tool_call", {"name": TOOL, "arguments": {"code": code, "title": title}})
         return await desktop.call(title, code)
 
-    check_step = getattr(authorize, "before_dispatch", None)
-
-    if recheck_target is None:
-        before_dispatch = check_step
-    else:
-        def before_dispatch(*, cancelled: bool = False) -> str | None:
-            if check_step is not None and (reason := check_step(cancelled=cancelled)) is not None:
-                return reason
-            if not cancelled and (reason := recheck_target()) is not None:
-                if check_step is not None:
-                    check_step(cancelled=True)
-                return reason
-            return None
-
     try:
         # Cut at code_loop's limit, or when the run is paused or stopped; the desktop's worker is then reset.
-        result = await limited(send, code, getattr(authorize, "held", None),
-                               worker=worker, before_dispatch=before_dispatch)
+        result = await limited(send, code, held, worker=worker, before_dispatch=check_step)
     except asyncio.CancelledError:
         on_event("tool_cancelled", {"name": TOOL, "effect": "possible"})
         raise
