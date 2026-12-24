@@ -52,6 +52,7 @@ VERIFIED_PLATFORMS = frozenset({"darwin", "win32"})
 ABORT_PREFIX = "INSTANT_ABORT:"
 MARKER_VERIFIED = "INSTANT_VERIFIED"
 MARKER_SENT = "INSTANT_SENT"
+TIMING_PREFIX = "INSTANT_TIMING "
 
 # Verified web browser display names and explicit official release channels only.
 # Helper/renderer/companion processes (e.g. "Safari Helper", "Google Chrome Helper",
@@ -155,6 +156,67 @@ class Intent:
 
     action: str  # "next_tab" | "prev_tab" | "zoom_in" | "zoom_out" | "zoom_reset"
     cjk: bool = False
+
+
+@dataclass(frozen=True)
+class InstantTiming:
+    """Privacy-safe per-stage timing breakdown for one Instant command (numbers and fixed codes only).
+
+    Never carries command text, window titles, app names, screenshots, audio or typed values.
+    """
+
+    action: str  # "next_tab" | "prev_tab" | "zoom_in" | "zoom_out" | "zoom_reset"
+    mode: str  # "act" | "dry" | "guide"
+    scope: str  # "every_app" | "one_app"
+    outcome: str  # "verified" | "sent" | "abort" | "not_run" | "uncertain" | "error" | "stopped"
+    total_ms: float
+    target_lookup_ms: float
+    build_step_ms: float
+    authorize_ms: float | None = None
+    recheck_ms: float | None = None
+    driver_call_ms: float | None = None
+    cua_window_lookup_ms: float | None = None
+    cua_input_ms: float | None = None
+    cua_verify_ms: float | None = None
+    driver_overhead_ms: float | None = None
+    abort_code: str | None = None
+    # True when the driver script did not expose per-stage CUA timings (e.g. Private/OneApp mode
+    # where scope forbids imports, or a call that failed before emitting script timings).
+    driver_timing_combined: bool = False
+    # True whenever ``cua_input_ms`` is present: the pinned computer-use driver exposes a single
+    # combined duration for ``press_key`` that includes post-write observation.
+    input_includes_postwrite_observation: bool = False
+
+    def as_log_fields(self) -> dict[str, str | float | bool | None]:
+        """Return privacy-safe fields suitable for ``RunLog.mark``."""
+        fields: dict[str, str | float | bool | None] = {
+            "action": self.action,
+            "mode": self.mode,
+            "scope": self.scope,
+            "outcome": self.outcome,
+            "total_ms": self.total_ms,
+            "target_lookup_ms": self.target_lookup_ms,
+            "build_step_ms": self.build_step_ms,
+            "driver_timing_combined": self.driver_timing_combined,
+            "input_includes_postwrite_observation": self.input_includes_postwrite_observation,
+        }
+        if self.authorize_ms is not None:
+            fields["authorize_ms"] = self.authorize_ms
+        if self.recheck_ms is not None:
+            fields["recheck_ms"] = self.recheck_ms
+        if self.driver_call_ms is not None:
+            fields["driver_call_ms"] = self.driver_call_ms
+        if self.cua_window_lookup_ms is not None:
+            fields["cua_window_lookup_ms"] = self.cua_window_lookup_ms
+        if self.cua_input_ms is not None:
+            fields["cua_input_ms"] = self.cua_input_ms
+        if self.cua_verify_ms is not None:
+            fields["cua_verify_ms"] = self.cua_verify_ms
+        if self.driver_overhead_ms is not None:
+            fields["driver_overhead_ms"] = self.driver_overhead_ms
+        if self.abort_code is not None:
+            fields["abort_code"] = self.abort_code
+        return fields
 
 
 @dataclass(frozen=True)
@@ -327,8 +389,12 @@ def _build_every_app_code(
     title_lit = json.dumps(title, ensure_ascii=False) if title else "None"
     count_lit = str(int(visible_count)) if visible_count is not None and visible_count > 0 else "None"
     lines = [
+        "import time",
+        "t0 = time.perf_counter()",
         f"cat = computer.list_windows(app_name={app_lit})",
+        "lookup_ms = (time.perf_counter() - t0) * 1000.0",
         "if cat.stop_reasons:",
+        f"    print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)))",
         f"    print({json.dumps(ABORT_PREFIX + 'incomplete')})",
         "else:",
         f"    expected = {title_lit}",
@@ -368,26 +434,36 @@ def _build_every_app_code(
         "        else:",
         "            abort = 'ambiguous'",
         "    if abort is not None:",
+        f"        print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)))",
         f"        print({json.dumps(ABORT_PREFIX)} + abort)",
         "    else:",
+        "        t1 = time.perf_counter()",
         f"        computer.app(row.app_id).press_key({chord_lit}, window=row.window_ref)",
+        "        input_ms = (time.perf_counter() - t1) * 1000.0",
     ]
     if verify_tab_change:
         lines.extend([
             "        before = row.title",
             "        if before:",
+            "            t2 = time.perf_counter()",
             f"            after = computer.list_windows(app_name={app_lit})",
+            "            verify_ms = (time.perf_counter() - t2) * 1000.0",
             "            same = [r for r in after.windows if r.window_ref == row.window_ref]",
             "            now = same[0].title if (not after.stop_reasons and len(same) == 1) else None",
+            f"            print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)) + ' input=' + str(round(input_ms, 1)) + ' verify=' + str(round(verify_ms, 1)))",
             "            if now and now != before:",
             f"                print({json.dumps(MARKER_VERIFIED)})",
             "            else:",
             f"                print({json.dumps(MARKER_SENT)})",
             "        else:",
+            f"            print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)) + ' input=' + str(round(input_ms, 1)))",
             f"            print({json.dumps(MARKER_SENT)})",
         ])
     else:
-        lines.append(f"        print({json.dumps(MARKER_SENT)})")
+        lines.extend([
+            f"        print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)) + ' input=' + str(round(input_ms, 1)))",
+            f"        print({json.dumps(MARKER_SENT)})",
+        ])
     return "\n".join(lines)
 
 

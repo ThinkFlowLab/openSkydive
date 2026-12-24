@@ -1349,3 +1349,258 @@ async def test_p1_first_follow_up_after_instant_includes_recap_exactly_once():
     assert "Earlier in this task" not in planner.queries[1]
     assert "恢复一下" in planner.queries[1]
     await session.close()
+
+
+@pytest.mark.asyncio
+async def test_instant_stage_timing_separates_all_stages_and_writes_privacy_safe_run_log(tmp_path):
+    """#513 First PR: separates target_lookup, build_step, authorize, recheck, driver_call and in-script
+    CUA lookup/input/verify timings without changing dispatch or leaking user text/titles to RunLog."""
+    import json
+    from openskydive_bridge.instant import InstantTiming, TIMING_PREFIX
+
+    class TimedDesktop(FakeDesktop):
+        async def call(self, title: str, code: str) -> Mapping[str, Any]:
+            self.calls.append((title, code))
+            if "after = computer.list_windows" in code:
+                text = f"{TIMING_PREFIX}lookup=11.2 input=184.6 verify=9.4\n{MARKER_VERIFIED}"
+            else:
+                text = f"{TIMING_PREFIX}lookup=8.5 input=142.3\n{MARKER_SENT}"
+            return {"content": [{"type": "text", "text": text}], "isError": False}
+
+    events: list[Event] = []
+    timings: list[InstantTiming] = []
+    desktop = TimedDesktop()
+    planner = FailIfCalledPlanner()
+    secret_title = "Confidential Bank Statement Account 99887766"
+    target = Target("Google Chrome", window=101, title=secret_title)
+
+    session = Session(
+        planner,
+        lambda _: None,
+        confirm=True,
+        driving=Driving(desktop, lambda _: None),
+        scope=EveryApp(),
+        instant=True,
+        instant_target=lambda: target,
+        run_log_folder=tmp_path,
+        on_instant_timing=timings.append,
+    )
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+
+    # 1. Tab switch -> all stages including cua_verify_ms
+    await session.handle(Command("start", {"task": "t-tab", "text": "Please switch to the next tab", "mode": "act"}))
+    await _wait_for(events, "done")
+
+    # 2. Zoom -> cua_window_lookup_ms + cua_input_ms, cua_verify_ms is None
+    events.clear()
+    await session.handle(Command("start", {"task": "t-zoom", "text": "zoom in", "mode": "act"}))
+    await _wait_for(events, "done")
+
+    assert planner.calls == 0
+    assert len(timings) == 2
+
+    tab_t, zoom_t = timings
+    assert tab_t.action == "next_tab"
+    assert tab_t.mode == "act"
+    assert tab_t.scope == "every_app"
+    assert tab_t.outcome == "verified"
+    assert tab_t.abort_code is None
+    assert tab_t.total_ms >= 0.0
+    assert tab_t.target_lookup_ms >= 0.0
+    assert tab_t.build_step_ms >= 0.0
+    assert tab_t.authorize_ms is not None and tab_t.authorize_ms >= 0.0
+    assert tab_t.recheck_ms is not None and tab_t.recheck_ms >= 0.0
+    assert tab_t.driver_call_ms is not None and tab_t.driver_call_ms >= 0.0
+    assert tab_t.cua_window_lookup_ms == 11.2
+    assert tab_t.cua_input_ms == 184.6
+    assert tab_t.cua_verify_ms == 9.4
+    assert tab_t.driver_overhead_ms is not None and tab_t.driver_overhead_ms >= 0.0
+    assert tab_t.driver_timing_combined is False
+    assert tab_t.input_includes_postwrite_observation is True
+
+    assert zoom_t.action == "zoom_in"
+    assert zoom_t.outcome == "sent"
+    assert zoom_t.cua_window_lookup_ms == 8.5
+    assert zoom_t.cua_input_ms == 142.3
+    assert zoom_t.cua_verify_ms is None
+    assert zoom_t.driver_timing_combined is False
+    assert zoom_t.input_includes_postwrite_observation is True
+
+    # Verify privacy-safe JSONL RunLogs: numbers and fixed enums only; zero user text, titles, app names or code.
+    log_files = sorted(tmp_path.glob("*.jsonl"))
+    assert len(log_files) == 2
+    raw_all = "\n".join(p.read_text(encoding="utf-8") for p in log_files)
+    for forbidden in (
+        "Please switch to the next tab",
+        "zoom in",
+        secret_title,
+        "99887766",
+        "Google Chrome",
+        "press_key",
+        "list_windows",
+    ):
+        assert forbidden not in raw_all
+    entries = [json.loads(line) for line in raw_all.splitlines() if line.strip()]
+    finished = {e["action"]: e for e in entries if e["event"] == "instant_finished"}
+    assert set(finished) == {"next_tab", "zoom_in"}
+    assert finished["next_tab"]["cua_window_lookup_ms"] == 11.2
+    assert finished["next_tab"]["cua_input_ms"] == 184.6
+    assert finished["next_tab"]["cua_verify_ms"] == 9.4
+    assert finished["next_tab"]["input_includes_postwrite_observation"] is True
+    assert "cua_verify_ms" not in finished["zoom_in"]
+    assert finished["zoom_in"]["cua_input_ms"] == 142.3
+    await session.close()
+
+
+@pytest.mark.asyncio
+async def test_instant_stage_timing_reports_combined_driver_time_in_private_mode_and_dry_guide_not_run():
+    """OneApp (Private mode) forbids imports so driver_timing_combined=True is explicitly reported;
+    Dry run and Guide record outcome='not_run' with zero driver calls."""
+    from openskydive_bridge.instant import InstantTiming
+
+    events: list[Event] = []
+    timings: list[InstantTiming] = []
+    desktop = FakeDesktop(reply_text=MARKER_SENT)
+    planner = FailIfCalledPlanner()
+    target = Target("Safari", window=202, title="Private Page")
+
+    session = Session(
+        planner,
+        lambda _: None,
+        confirm=True,
+        driving=Driving(desktop, lambda _: None),
+        scope=OneApp("Safari"),
+        instant=True,
+        instant_target=lambda: target,
+        on_instant_timing=timings.append,
+    )
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+
+    # OneApp Act run -> combined driver time explicitly flagged, zero imports in script
+    await session.handle(Command("start", {"task": "t-oneapp", "text": "next tab", "mode": "act"}))
+    await _wait_for(events, "done")
+    assert len(desktop.calls) == 1
+    assert "import " not in desktop.calls[0][1]
+
+    # Dry run & Guide -> zero inputs, driver_call_ms is None
+    for mode in ("dry", "guide"):
+        events.clear()
+        await session.handle(Command("start", {"task": f"t-{mode}", "text": "zoom out", "mode": mode}))
+        await _wait_for(events, "done")
+
+    assert len(desktop.calls) == 1
+    assert planner.calls == 0
+    assert len(timings) == 3
+
+    priv_t, dry_t, guide_t = timings
+    assert priv_t.scope == "one_app"
+    assert priv_t.outcome == "sent"
+    assert priv_t.driver_call_ms is not None and priv_t.driver_call_ms >= 0.0
+    assert priv_t.cua_window_lookup_ms is None
+    assert priv_t.cua_input_ms is None
+    assert priv_t.cua_verify_ms is None
+    assert priv_t.driver_timing_combined is True
+    assert priv_t.input_includes_postwrite_observation is False
+
+    for t, expected_mode in ((dry_t, "dry"), (guide_t, "guide")):
+        assert t.mode == expected_mode
+        assert t.outcome == "not_run"
+        assert t.authorize_ms is not None
+        assert t.recheck_ms is None
+        assert t.driver_call_ms is None
+        assert t.driver_timing_combined is False
+    await session.close()
+
+
+@pytest.mark.asyncio
+async def test_instant_stage_timing_abort_records_lookup_only_and_abort_code():
+    """When in-script window lookup aborts, timing records lookup_ms + abort_code with zero input_ms."""
+    from openskydive_bridge.instant import InstantTiming, TIMING_PREFIX
+
+    events: list[Event] = []
+    timings: list[InstantTiming] = []
+    desktop = FakeDesktop(reply_text=f"{TIMING_PREFIX}lookup=14.7\n{ABORT_PREFIX}ambiguous")
+    planner = FailIfCalledPlanner()
+    target = Target("Google Chrome", window=101, title="Dup")
+
+    session = Session(
+        planner,
+        lambda _: None,
+        confirm=True,
+        driving=Driving(desktop, lambda _: None),
+        scope=EveryApp(),
+        instant=True,
+        instant_target=lambda: target,
+        on_instant_timing=timings.append,
+    )
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+
+    await session.handle(Command("start", {"task": "t-abort", "text": "next tab", "mode": "act"}))
+    await _wait_for(events, "done")
+
+    assert planner.calls == 0
+    assert len(timings) == 1
+    t = timings[0]
+    assert t.outcome == "abort"
+    assert t.abort_code == "ambiguous"
+    assert t.cua_window_lookup_ms == 14.7
+    assert t.cua_input_ms is None
+    assert t.cua_verify_ms is None
+    assert t.driver_timing_combined is False
+    assert t.input_includes_postwrite_observation is False
+    await session.close()
+
+
+def test_every_app_generated_script_emits_real_timing_marker_when_executed():
+    """Executing the generated EveryApp script emits numeric INSTANT_TIMING alongside outcome marker."""
+    from openskydive_bridge.instant_agent import _parse_outcome, _parse_script_timings
+
+    tab_step = instant.plan(
+        "next tab",
+        target=Target("Google Chrome", window=101, title="Tab A"),
+        scope=EveryApp(),
+        platform="darwin",
+    )
+    zoom_step = instant.plan(
+        "zoom in",
+        target=Target("Google Chrome", window=101, title="Tab A"),
+        scope=EveryApp(),
+        platform="darwin",
+    )
+    assert tab_step is not None and zoom_step is not None
+    assert code_check.check(tab_step.code) is None
+    assert code_check.check(zoom_step.code) is None
+
+    for step, expect_verify in ((tab_step, True), (zoom_step, False)):
+        calls = {"list": 0, "press": []}
+
+        class FakeAppHandle:
+            def press_key(self, chord: str, *, window=None):
+                calls["press"].append((chord, window))
+
+        class FakeComputer:
+            def list_windows(self, *, app_name: str):
+                calls["list"] += 1
+                title = "Tab A" if calls["list"] == 1 else "Tab B"
+                return SimpleNamespace(
+                    stop_reasons=(),
+                    windows=(SimpleNamespace(app_id="chrome-1", window_ref=1, title=title, app_is_foreground=True),),
+                )
+
+            def app(self, app_id: str):
+                return FakeAppHandle()
+
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            exec(step.code, {"computer": FakeComputer()})
+        content = ({"type": "text", "text": buf.getvalue()},)
+        parsed = _parse_script_timings(content)
+        outcome, code = _parse_outcome(content)
+        assert "lookup" in parsed and parsed["lookup"] >= 0.0
+        assert "input" in parsed and parsed["input"] >= 0.0
+        if expect_verify:
+            assert "verify" in parsed and parsed["verify"] >= 0.0
+            assert (outcome, code) == ("verified", "")
+        else:
+            assert "verify" not in parsed
+            assert (outcome, code) == ("sent", "")
