@@ -641,6 +641,7 @@ LOOK = "app.read(view=\"both\", full=True)"
 # A read's tree as the driver gives it: whole, or only what changed since the window's last read in this session.
 _TREE_WHOLE = re.compile(r"^Tree: full\b", re.M)
 _TREE_ROW = re.compile(r"^[~+ -]?(?:\t|\d+ ).*", re.M)
+_FIRST_LISTED = re.compile(r"^[ \t]*\d+ [^\n]*", re.M)
 STORED_TREE = ("The record's last read shows no whole tree. The tree of app {app}, as you got it in its latest whole read "
                "in this driver session (labels and values may have changed since; the element numbers still hold):")
 
@@ -1262,6 +1263,7 @@ class LiveBrain:
         self._windowed: set[int] | None = None  # apps the last apps list showed running with a window
         self._running: dict[int, tuple[str, list[str]]] = {}  # running apps with a window: name, window titles
         self._warned: set[int] = set()  # apps without a window the model was told about once
+        self._reread: str | None = None
         self._memo = ""  # the model's own progress note, written before a grown connection is closed
         self._noted: list[str] = []
         self._clean = True
@@ -1466,9 +1468,16 @@ class LiveBrain:
         self._asked_anew = any((words := _person_said(m)) is not None and not words.startswith(STEERING) for m in rest[since:])
         if grown:
             self._note({"reopen": {"context": self._context, "pictures": self._pictures}})
+            aim = self._to_look_at(rest)
             if self._clean and prints[:len(self._sent)] == self._sent:
                 await self._write_memo(rest[len(self._sent):])
                 self._noted = prints
+            if aim is not None:
+                look = self._own_call("look", aim)
+                self._reread = self._handed = look["id"]
+                self.handed += 1
+                self._note({"handed": self.handed, "action": "look"})
+                return Reply(calls=[look])
         if fresh:
             await self._open(signature)
         new = rest[len(self._sent):]
@@ -1504,6 +1513,38 @@ class LiveBrain:
     def _grown(self) -> bool:
         return self._wire is not None and (self._context > self._wire.reopen_at
                                            or self._pictures >= self._wire.pictures_at)
+
+    def _to_look_at(self, rest: list[dict]) -> dict | None:
+        last = next((m for m in reversed(rest) if m.get("role") == "tool"), {})
+        call_id, said = last.get("tool_call_id"), text_of(parts_of(last.get("content")))
+        app = self._acting.get(self._members.get(call_id, [call_id])[-1])
+        if (app is None or call_id == self._reread or _TREE_WHOLE.search(said) or "ComputerUseError" in said
+                or not said or said.lstrip().startswith(("Not run", "Stopped", "Error"))
+                or any(m.get("role") == "user" and not _picture_message(m) for m in rest[len(self._sent):])):
+            return None
+        window = _shown_window(said)
+        return {"app": app, "window": self._windows.get(app) if window is None else window}
+
+    def _with_the_look(self, history: list[dict]) -> list[dict]:
+        at = next((i for i in reversed(range(len(history))) if history[i].get("role") == "tool"), None)
+        if at is None or history[at].get("tool_call_id") != self._reread:
+            return history
+        text = text_of(parts_of(history[at].get("content")))
+        self._own_given.add(self._reread)
+        if not _TREE_WHOLE.search(text):
+            if text.lstrip().startswith("Stopped") or RENUMBERED_SAID in text:
+                return history
+            return [m for i, m in enumerate(history) if i != at and not (i > at and _picture_message(m))
+                    and not any(c.get("id") == self._reread for c in m.get("tool_calls") or [])]
+        app = self._acting[self._reread]
+        before, now = (_FIRST_LISTED.search(tree) for tree in (self._trees.get(app, ""), _slimmed(text)))
+        if before is not None and now is not None and before[0] == now[0] and self._parts.get(app) is not None:
+            self._args[self._reread]["part"] = self._parts[app]
+        self._trees_given.pop(app, None)
+        self._last_result = text
+        self._labels.saw(text)
+        self._note_window("look", app, text)
+        return history
 
     async def _wait_for(self, call: dict) -> None:
         seconds = self._waits.pop(call["id"], None)
@@ -2125,7 +2166,7 @@ class LiveBrain:
             i = len(new)
             while i > 0 and new[i - 1].get("role") == "user" and not _picture_message(new[i - 1]):
                 i -= 1
-            history, users = self._as_given(new[:i]), new[i:]
+            history, users = self._with_the_look(self._as_given(new[:i])), new[i:]
             if history:
                 covered = len(self._noted) if [fingerprint(m) for m in new[:len(self._noted)]] == self._noted else 0
                 noted = len(self._as_given(new[:min(covered, i)]))

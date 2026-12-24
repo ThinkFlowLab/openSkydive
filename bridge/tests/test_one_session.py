@@ -704,6 +704,8 @@ async def test_a_note_s_late_finish_does_not_end_the_task_when_the_connection_co
         history += result(first.calls[0]["id"], "Window 0 step", png(100, 50))
         _no_new_connection(monkeypatch)
         monkeypatch.setattr(live_brain.LiveBrain, "_grown", lambda self: self.calls == 1 and self._context > 0)
+        look = await asyncio.wait_for(brain.ask(history, TOOLS), 20)
+        history += result(look.calls[0]["id"], "ComputerUseError: read: failed.")
         second = await asyncio.wait_for(brain.ask(history, TOOLS), 20)
         assert [c["args"]["title"] for c in second.calls] == ["Fill it in"]
         await brain.close()
