@@ -120,7 +120,10 @@ async def test_the_check_of_gemini_goes_to_the_address_that_is_set(monkeypatch):
     assert reached == [("k", ["setup"])]
 
 
-async def test_the_check_of_gemini_sends_no_key_to_an_address_that_is_not_allowed(monkeypatch):
+@pytest.mark.parametrize("url", ["ws://example.com/live", "https://example.com/live", "wss://example.com/live?key=secret",
+                                 "wss://someone:secret@example.com/live"])
+async def test_an_address_that_is_not_allowed_gets_no_key_and_its_variable_is_named(monkeypatch, url):
     monkeypatch.setattr(websockets, "connect", lambda *a, **k: pytest.fail("a connection was opened"))
-    said = await voice_check.problem("gemini", {"GEMINI_API_KEY": "k", "OPENSKYDIVE_GEMINI_URL": "ws://example.com/live"})
-    assert said and "example.com" not in said
+    said = await voice_check.problem("gemini", {"GEMINI_API_KEY": "k", "OPENSKYDIVE_GEMINI_URL": url})
+    assert said.startswith("OPENSKYDIVE_GEMINI_URL must be a wss:// address") and "network" not in said
+    assert "example.com" not in said and "secret" not in said
