@@ -80,7 +80,15 @@ class InAppUpdate(unittest.TestCase):
             arguments = [paths["app"], release, paths["new-app"], paths["other"], paths["new-other"]]
             running = mock.patch.object(in_app, "ids", lambda app: {1} if (folder / "runs").exists() else set())
             limits = mock.patch.multiple(in_app, SETTLES_S=1, UPDATES_S=2)
-            with contextlib.redirect_stdout(said), running, limits:
+            # Failed checks can leave a stand-in waiting on stdin or sleeping. Reap it before deleting its files.
+            spawn = subprocess.Popen
+            with contextlib.ExitStack() as children, contextlib.redirect_stdout(said), running, limits:
+                def tracked(*args, **kwargs):
+                    child = children.enter_context(spawn(*args, **kwargs))
+                    children.callback(child.kill)
+                    return child
+
+                children.enter_context(mock.patch.object(in_app.subprocess, "Popen", tracked))
                 try:
                     in_app.main([str(argument) for argument in arguments])
                 except SystemExit as failed:
