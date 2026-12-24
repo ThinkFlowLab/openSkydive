@@ -10,7 +10,8 @@ node_modules/.bin/tauri signer generate --ci -p test -w "$1/key" >/dev/null
 cp "$1/key.pub" src-tauri/update-key.pub
 npm run build
 cd src-tauri
-TAURI_CONFIG='{"plugins":{"updater":{"dangerousInsecureTransportProtocol":true}}}' \
+# Give only the installed test app an older version. The target uses the real package version.
+TAURI_CONFIG='{"version":"0.0.0","plugins":{"updater":{"dangerousInsecureTransportProtocol":true}}}' \
   cargo build --release --features update-test,tauri/custom-protocol
 program=target/release/openskydive
 [ "$RUNNER_OS" != Windows ] || program="$program.exe"
