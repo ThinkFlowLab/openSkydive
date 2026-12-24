@@ -3,7 +3,9 @@
 Run `python3 scripts/computer_use_patches.py ref` from the repository root to see the computer-use
 commit for this platform. Windows and macOS use `ref` in `scripts/computer-use.ref`. Linux setup, builds
 and CI use `linux_ref` until the [desktop demos](../../qa/demo/README.md) have been recorded with the new
-prompts and tool descriptions. Keep each patch compatible with both commits and list both in its note.
+prompts and tool descriptions. Keep each patch compatible with both commits and list both in its note. Only a
+patch to code that one commit does not have at all may be left out there: its note says `Not for:`, the full
+commit and why, and setup prints that it left the patch out.
 
 When a pinned commit needs a
 change that upstream does not have yet, the change lives here as a patch, and is offered upstream too.
@@ -42,6 +44,9 @@ Each patch's note says what it does in full. In short:
 - `0009-check-an-element-before-acting-on-it-by-number.patch`: with `COMPUTER_USE_ELEMENT_BASELINE=1`, an action on an
   element by number is not sent when its role or name changed since the host's model last saw it. Off otherwise; the
   bridge turns it on where the driver has it and marks the calls whose reads count.
+- `0013-let-a-click-end-the-wait-on-the-windows-report-on-windows.patch`: `Element.click(settle="reported")`. On
+  Windows the picture after that click is taken once the window has reported a change and is quiet, at most the 500 ms
+  that every other picture waits. For a click whose picture nobody looks at.
 - `0015-prestart-only-the-python-worker-on-windows.patch`: with `COMPUTER_USE_PRESTART_WORKER=worker` (the bridge sets
   it on Windows), a reset starts the next Python worker only. Its native driver starts within the next call, after
   that call's input guard. On Windows the value `1` does the same.
@@ -57,6 +62,8 @@ Each patch's note says what it does in full. In short:
 - `0023-compare-the-name-again-when-a-search-ends.patch`: when a control was renamed while it was
   looked up by name, the search runs again within its own `timeout_ms` and then fails with `stale_target`, instead of
   returning the renamed control to be clicked.
+- `0025-open-a-folder-window-when-only-the-desktop-is-there-on-windows.patch`: on Windows `app.reopen()` for File
+  Explorer opens one folder window at This PC when only the desktop and the taskbar are there, and the lists say so.
 
 ## Adding a patch
 
