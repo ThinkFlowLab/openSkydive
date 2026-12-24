@@ -58,7 +58,7 @@ index 6c0347a..617b469 100644
  from computer_use.protocol.primitives import nonempty
  from computer_use.protocol.validation import normalize_key, validate_paste_text, validate_text
 +from computer_use.session import events
- from computer_use.session.capture_options import settle_scope, visual_text_scope
+ from computer_use.session.capture_options import settle_reported_scope, settle_scope, visual_text_scope
  from computer_use.session.events import drag_result_completed
 @@ -58,4 +61,51 @@ from .visual import VisualElement
  
