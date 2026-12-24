@@ -369,12 +369,14 @@ class JiuwenAgent(RealAgent):
 
     async def _gated(self, title: str, code: str, *, risky: bool = False, always_ask: bool = False,
                      repeat: object | None = None, probe: bool = False, preview: str | None = None,
-                     screen_text: list[str] | None = None, target: str | None = None) -> str | None:
+                     screen_text: list[str] | None = None, target: str | None = None,
+                     bridge_owned: bool = False) -> str | None:
         """The bridge's answer for one call; a call after a plan that ended the reply or the task is not asked about.
 
         ``risky`` (a run_plan step marked or found risky), ``always_ask`` and ``repeat``
         (watch_and_click's one question, asked even with confirmations off, and its later clicks),
-        ``probe`` (whether the code could run at all, asking nothing), and ``preview``, ``screen_text``
+        ``probe`` (whether the code could run at all, asking nothing), ``bridge_owned`` (static bridge-generated
+        Instant steps allowed to pass ``observe="none"``), and ``preview``, ``screen_text``
         and ``target`` (what the area mode shows with its question) are passed on only when set, to the
         bridge's Authorizer, with the Authorizer's own names; a computer_use call is judged by the gate as before.
         """
@@ -384,7 +386,8 @@ class JiuwenAgent(RealAgent):
         if self.steered():
             return STEERED_NOTE
         options: dict = {name: True for name, value in
-                         (("risky", risky), ("always_ask", always_ask), ("probe", probe)) if value}
+                         (("risky", risky), ("always_ask", always_ask), ("probe", probe),
+                          ("bridge_owned", bridge_owned)) if value}
         options |= {name: value for name, value in
                     (("repeat", repeat), ("preview", preview), ("screen_text", screen_text), ("target", target))
                     if value is not None}
