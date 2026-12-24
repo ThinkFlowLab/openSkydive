@@ -1,0 +1,1439 @@
+What: on Linux, reading a window asks the application for the facts of up to 32 controls at once, instead of waiting
+  for each reply before the next question. libatspi waits for one reply at a time, so a window cost thousands of
+  waits. The collector still decides what to read, in its own order and within its own limits: it takes an answer that
+  has already arrived, or asks libatspi as before. Only a reply of the expected type is used; an error, a missing
+  reply or an unexpected value is never interpreted, the collector asks again. The first question leaves alone and up
+  to 16 are under way while replies take less than 0.1 s, so an application that is slow from the start is not left
+  with a queue that later questions run into. One that becomes very slow in the middle of a read can still have up to
+  16 waiting, and some fields are then reported as errors. Measured before that pace was added, with 16 under way from
+  the start (read only, a container with its own virtual screen, 20 rounds each, old and new in turn), median: GTK 4
+  calculator, 98 controls: 1567 ms to 465 ms, 2998 waits to 400; browser page, 166 controls: 493 ms to 275 ms, 5670
+  waits to 516. Every round was faster, and both ways returned the same controls, values, states, actions and
+  relations. In the calculator 16 of 1922 questions a round got no usable reply and were asked the old way.
+  In a browser that made the read after a click slower than libatspi (322 ms to 265, 40 clicks each): the questions
+  went through the accessibility bus, while libatspi uses the browser's own socket, and the driver paid for some 3800
+  small questions. So an application that names a local socket of its own (GetApplicationBusAddress; Chrome and GTK 3
+  do, GTK 4 and Qt 6.4 do not) is asked there; one that does not answer that within 0.5 s, or names anything but a
+  unix socket, is asked through the bus. Every property is a question of its own: GetAll, which asks for all of an
+  interface at once, ends a Qt 6.4.2 application, so it is never sent (a test checks that). The same arguments are
+  built once, and no call has a timer of its own. Measured with this patch and 0032 against the pinned driver with the
+  other patches (clicks by number, a container, no model), the read alone, mean: Chrome, page of 163 controls, 24
+  clicks each: 307 ms and 305, so no gain there; GNOME Calculator, 15 clicks each: 982 ms to 511. Median of the reads
+  of a small window of some 130 controls: Qt 6.4.2 712 ms to 522, GTK 3 263 ms and 285. Read again with and without
+  this patch's questions, all controls came back the same (calculator, page, Qt and GTK 3).
+Default behaviour changed: no. The same content is returned, sooner. Nothing is clicked, typed or focused. Facts of up
+  to 32 controls are now asked together, so a control that changes later in the same read (5 s at most) can be
+  reported as it was. Checks before an action still ask at that moment. An application that hangs is given up up to
+  0.5 s later than before, still within the 5 s of a read.
+Systems: Linux only (Python); applied on all three.
+Not covered: large Qt and GTK 3 applications (a small test window was measured); other versions of Qt.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
+Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
+Upstream: TODO
+Remove when: the pinned commit reads a Linux window without waiting for each reply.
+diff --git a/os_adapter/linux/src/computer_use_linux/objects/accessibility_bus.py b/os_adapter/linux/src/computer_use_linux/objects/accessibility_bus.py
+index ccde653..0d3b9f0 100644
+--- a/os_adapter/linux/src/computer_use_linux/objects/accessibility_bus.py
++++ b/os_adapter/linux/src/computer_use_linux/objects/accessibility_bus.py
+@@ -8,6 +8,16 @@ import os
+ from computer_use_linux.contracts.protocol import Failure
+ 
+ 
++def open_accessibility_bus(gio):
++    """A second connection to the bus that ``connect_accessibility_bus`` verified."""
++    return gio.DBusConnection.new_for_address_sync(
++        os.environ["AT_SPI_BUS_ADDRESS"],
++        gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,
++        None,
++        None,
++    )
++
++
+ def connect_accessibility_bus(gio, glib):
+     """Fail before libatspi's fatal initialization on a missing/stale session bus.
+ 
+diff --git a/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py b/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
+index 7ed4f41..5a52d0b 100644
+--- a/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
++++ b/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
+@@ -9,11 +9,19 @@ composition and route choice are not part of this adapter.
+ 
+ from __future__ import annotations
+ 
++import time
+ from collections import OrderedDict
+ from typing import Any, NamedTuple
+ 
+ from computer_use_linux.contracts.protocol import Failure, gap
+ 
++UNDER_WAY = 16
++LAST_REPLIES_SECONDS = 0.5
++# More questions may wait at an application whose replies come sooner than this.
++QUICK_REPLY_SECONDS = 0.1
++NO_TIMER = 2**31 - 1  # G_MAXINT: GLib makes no timer for a call; the loop that waits has the time
++APPLICATION_ROOT, APPLICATION = "/org/a11y/atspi/accessible/root", "org.a11y.atspi.Application"
++
+ 
+ class Space(NamedTuple):
+     """How one window's provider places controls: its coordinate type and that type's origin on the screen."""
+@@ -37,6 +45,8 @@ class NativeAccessibility:
+         self.ctx, self.dead = None, {}
+         self._state, self._failure = "new", None
+         self._initialized, self.listener, self._registered = False, None, []
++        self._bus = None
++        self._direct = {}  # bus name: the connection to that application's own socket, or None if it has none
+         # Toolkit containers can emit a later focus notification even when
+         # their current FOCUSED state is false. Keep bounded candidates; the
+         # input unit validates live state and scope instead of trusting order.
+@@ -122,6 +132,13 @@ class NativeAccessibility:
+                 pass
+         self._registered.clear()
+         self.listener = None
++        connections, self._bus, self._direct = [self._bus, *self._direct.values()], None, {}
++        for connection in connections:
++            if connection is not None and not connection.is_closed():
++                try:
++                    connection.close_sync(None)
++                except self.glib.Error:
++                    pass
+         if self._initialized:
+             self._initialized = False
+             self._a.exit()
+@@ -194,17 +211,140 @@ class NativeAccessibility:
+         finally:
+             self._check()
+ 
+-    def live(self, obj):
++    def ask_together(self, questions, until):
++        """Send read-only questions without waiting in between.
++
++        Returns one unpacked reply per question, None for an error or no reply,
++        and whether every question got one of these before ``until`` (monotonic
++        seconds). A sent question cannot be withdrawn, and later questions wait
++        behind it, also those asked afterwards with their own short timeout. So
++        the first question leaves alone, more are under way only while replies
++        come quickly, and none leaves in the last moment before ``until``, which
++        is kept for those under way. An application that gives no reply for that
++        long is not waited for. Replies are taken on a private main context: no
++        accessibility event runs meanwhile.
++        """
++        self._ensure_started()
++        gio, glib = self.gio, self.glib
++        if self._bus is None or self._bus.is_closed():
++            from computer_use_linux.objects.accessibility_bus import open_accessibility_bus
++
++            self._bus = open_accessibility_bus(gio)
++        # ``under_way`` has the time at which each question left.
++        replies, under_way, stop = [None] * len(questions), {}, gio.Cancellable()
++        allowed, heard = 1, time.monotonic()
++
++        def done(bus, result, index):
++            nonlocal allowed, heard
++            heard = time.monotonic()
++            quick = heard - under_way.pop(index) < QUICK_REPLY_SECONDS
++            allowed = min(allowed + 1, UNDER_WAY) if quick else max(allowed // 2, 1)
++            try:
++                replies[index] = bus.call_finish(result).unpack()
++            except glib.Error:
++                pass
++
++        def wake(*_):
++            return True
++
++        connections, made = {}, {}  # and the arguments: many controls are asked the same
++        context = glib.MainContext.new()
++        context.push_thread_default()
++        timer = glib.timeout_source_new(20)
++        try:
++            timer.set_callback(wake)
++            timer.attach(context)
++            sent, last_question = 0, until - LAST_REPLIES_SECONDS
++            while True:
++                while sent < len(questions) and len(under_way) < allowed and time.monotonic() < last_question:
++                    q = questions[sent]
++                    if q.bus not in connections:
++                        connections[q.bus] = connection = self._connection_to(q.bus, context, until)
++                        if connection is None:
++                            return replies, False
++                        heard = time.monotonic()
++                        continue  # opening it took time
++                    connection = connections[q.bus]
++                    args = made.get((q.signature, q.args)) if q.signature else None
++                    if args is None and q.signature:
++                        args = made[q.signature, q.args] = glib.Variant(q.signature, q.args)
++                    flags = gio.DBusCallFlags.NO_AUTO_START
++                    under_way[sent] = time.monotonic()
++                    connection.call(q.bus, q.path, q.interface, q.member, args, None, flags, NO_TIMER, stop, done, sent)
++                    sent += 1
++                if not under_way or time.monotonic() >= min(until, heard + LAST_REPLIES_SECONDS):
++                    return replies, sent == len(questions) and not under_way
++                context.iteration(True)
++                self._check()
++        finally:
++            timer.destroy()
++            if under_way:
++                stop.cancel()
++                while under_way and context.iteration(False):
++                    pass
++            context.pop_thread_default()
++
++    def _connection_to(self, name, context, until):
++        """The application's own socket if it offers one, else the bus; None if it does not answer in time.
++
++        libatspi asks there too. The bus has to take in and pass on every question and every reply, which costs
++        about as much as Chrome's own work. GTK 4 has no such socket. Only a socket on this computer is opened.
++        """
++        gio, glib = self.gio, self.glib
++        known = self._direct.get(name)
++        if name in self._direct and (known is None or not known.is_closed()):
++            return known or self._bus
++        stop, found = gio.Cancellable(), []
++
++        def opened(_, result, _name):
++            try:
++                found.append(gio.DBusConnection.new_for_address_finish(result))
++            except glib.Error:
++                found.append(None)
++
++        def told(bus, result, _name):
++            try:
++                address = bus.call_finish(result).unpack()[0]
++            except glib.Error:
++                address = None
++            if isinstance(address, str) and address and all(a.startswith("unix:") for a in address.split(";")):
++                flags = gio.DBusConnectionFlags.AUTHENTICATION_CLIENT
++                gio.DBusConnection.new_for_address(address, flags, None, stop, opened, name)
++            else:
++                found.append(None)
++
++        flags = gio.DBusCallFlags.NO_AUTO_START
++        self._bus.call(name, APPLICATION_ROOT, APPLICATION, "GetApplicationBusAddress", None, None, flags, NO_TIMER, stop,
++                       told, name)
++        end = min(until, time.monotonic() + LAST_REPLIES_SECONDS)
++        try:
++            while not found and time.monotonic() < end:
++                context.iteration(True)
++                self._check()
++        finally:
++            late = not found
++            if late:
++                stop.cancel()
++                while not found and context.iteration(False):
++                    pass
++        if late:
++            return None
++        self._direct = {n: c for n, c in self._direct.items() if c is None or not c.is_closed()}
++        self._direct[name] = found[0]
++        return found[0] or self._bus
++
++    def live(self, obj, ask=None):
++        ask = ask or (lambda method: self.call(getattr(self.atspi.Accessible, method), obj))
+         if obj is None or self.native_key(obj) in self.dead:
+             raise Failure("Native accessible was destroyed.", "stale_target")
+         try:
+             self.refresh(obj)
+-            states = self.call(self.atspi.Accessible.get_state_set, obj)
++            states = ask("get_state_set")
+             if states is None:
+                 raise Failure("The native accessibility state was not available.", "observation_incomplete")
+             if states.contains(self.atspi.StateType.DEFUNCT):
+                 raise Failure("Native accessible is defunct.", "stale_target")
+-            if self.call(self.atspi.Accessible.get_role, obj) == self.atspi.Role.INVALID:
++            if ask("get_role") == self.atspi.Role.INVALID:
+                 raise Failure("Native accessible no longer exists.", "stale_target")
+             return states
+         except self.glib.Error as error:
+diff --git a/os_adapter/linux/src/computer_use_linux/read/native_facts.py b/os_adapter/linux/src/computer_use_linux/read/native_facts.py
+index 407b5d3..b23fc5c 100644
+--- a/os_adapter/linux/src/computer_use_linux/read/native_facts.py
++++ b/os_adapter/linux/src/computer_use_linux/read/native_facts.py
+@@ -14,6 +14,7 @@ from typing import Any, NamedTuple
+ from computer_use_linux.contracts.native_observation import diagnostic_result
+ from computer_use_linux.contracts.observation import stamp
+ from computer_use_linux.contracts.protocol import Failure, now
++from computer_use_linux.read.native_read_ahead import BATCH_NODES, BATCH_SECONDS, NOTHING, ReadAhead
+ 
+ RELATIONS = ("children", "parent", "labelled-by", "label-for", "TableCell.table")
+ # Ownership links are observable but are not traversal edges. In particular a
+@@ -105,6 +106,7 @@ class NativeFacts:
+     def __init__(self, ax, store, session):
+         self.ax, self.store, self.session = ax, store, session
+         self.until = 0
++        self.ahead = None  # only while one window is collected
+ 
+     def check(self):
+         self.ax.ctx.check()
+@@ -116,8 +118,30 @@ class NativeFacts:
+         fn = getattr(getattr(self.ax.atspi, interface, None), method, None)
+         if fn is None:
+             raise FieldUnavailable("unsupported", "This AT-SPI library does not expose " + method + ".")
++        if self.ahead is not None:
++            answer = self.ahead.take(interface, method, obj, args)
++            if answer is not NOTHING:
++                return answer
+         return self.ax.call(fn, obj, *args)
+ 
++    def live(self, obj):
++        if self.ahead is None or not self.ahead.answers:
++            return self.ax.live(obj)
++        return self.ax.live(obj, ask=lambda method: self.call("Accessible", method, obj))
++
++    def read_ahead(self, ref, pending, room, surface):
++        """Ask for this control's facts together with those of the next ones."""
++        if not self.ahead.wants(self.store.get(ref, surface).obj) or time.monotonic() >= self.until:
++            return
++        objects = {ref: self.store.get(ref, surface).obj}
++        for other, _ in pending:
++            if len(objects) >= min(BATCH_NODES, room):
++                break
++            node = self.store.nodes.get(other)
++            if node is not None and node.surface == surface and self.ahead.wants(node.obj):
++                objects[other] = node.obj
++        self.ahead.fetch(objects.values(), min(self.until, time.monotonic() + BATCH_SECONDS))
++
+     def cached(self, cache, name, read):
+         if name not in cache:
+             try:
+@@ -153,6 +177,12 @@ class NativeFacts:
+             raise FieldUnavailable("unsupported", "Protected text is not captured.")
+ 
+         def read():
++            if self.ahead is not None and not self.ahead.has_text(obj):
++                # The role above can be older than the text that is asked for now.
++                self.ahead.forget_counts(obj)
++                self.ax.refresh(obj)
++                if self.ax.call(self.ax.atspi.Accessible.get_role_name, obj) == "password text":
++                    raise FieldUnavailable("unsupported", "Protected text is not captured.")
+             count = self.call("Text", "get_character_count", obj)
+             # Exact types preserve scalar validation and identity contracts.
+             # pylint: disable-next=unidiomatic-typecheck
+@@ -318,7 +348,7 @@ class NativeFacts:
+         fields = list(fields)
+         try:
+             self.check()
+-            states = self.ax.live(reference.obj)
++            states = self.live(reference.obj)
+             if states is not None:
+                 cache["states"] = states
+         except (FieldUnavailable, Failure, self.ax.glib.Error) as error:
+@@ -709,6 +739,13 @@ class NativeFacts:
+             )
+ 
+     def collect(self, target, query, ctx):
++        self.ahead = ReadAhead(self.ax, query["fields"])
++        try:
++            return self._collect(target, query, ctx)
++        finally:
++            self.ahead = None
++
++    def _collect(self, target, query, ctx):
+         start = int(now())
+         self.until = min(time.monotonic() + 5, ctx.deadline - 0.1)
+         root = self.store.get(target["node"], target["surface"])
+@@ -744,6 +781,7 @@ class NativeFacts:
+                     continue
+                 node = self.store.get(ref, target["surface"])
+                 seen.add(ref)
++                self.read_ahead(ref, pending, query["maxNodes"] - len(nodes), target["surface"])
+                 collected = self.node(node, query["fields"])
+                 nodes.append(collected)
+                 wire_size += len(json.dumps(collected, ensure_ascii=True))
+diff --git a/os_adapter/linux/src/computer_use_linux/read/native_read_ahead.py b/os_adapter/linux/src/computer_use_linux/read/native_read_ahead.py
+new file mode 100644
+index 0000000..39a2f50
+--- /dev/null
++++ b/os_adapter/linux/src/computer_use_linux/read/native_read_ahead.py
+@@ -0,0 +1,313 @@
++# coding: utf-8
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++"""Ask an application for many raw facts at once, before the collector needs them.
++
++libatspi waits for one reply before it sends the next question, so a window
++costs thousands of waits. Here the same questions leave together. The collector
++still decides what to read, in its own order, and builds the same result: it
++finds an answer here or asks libatspi as before. Only a reply of the expected
++type becomes an answer. An error, a missing reply or an unexpected value is
++never interpreted here; the collector then asks again and reports what it gets.
++"""
++
++from __future__ import annotations
++
++import time
++from collections import deque
++from typing import Any, NamedTuple
++
++ACCESSIBLE, ACTION, COMPONENT, TEXT = (
++    "org.a11y.atspi." + name for name in ("Accessible", "Action", "Component", "Text")
++)
++PROPERTY = "org.freedesktop.DBus.Properties"
++# The interfaces of a control that atspi_accessible_get_interfaces can name
++# (releases 2.44 to 2.56). It can also name Application, which only an application has.
++NAMED_INTERFACES = frozenset((
++    "Accessible", "Action", "Collection", "Component", "Document", "EditableText", "Hyperlink", "Hypertext", "Image",
++    "Selection", "Table", "TableCell", "Text", "Value",
++))
++BATCH_NODES = 32
++# Longer text is read by the collector itself, only if it gets that far.
++TEXT_LIMIT = 16384
++# More actions than this are read by the collector itself.
++MAX_ACTIONS = 16
++# The last half second only waits for answers, see ask_together.
++BATCH_SECONDS = 1.5
++NOTHING = object()
++# One answer serves every later question of the same read. Counts and names are
++# used once: the collector asks for them again to notice a change.
++STEADY = frozenset(("get_state_set", "get_role", "get_role_name", "get_interfaces", "get_parent", "get_relation_set"))
++ROLE_AFTER_TEXT = "Accessible", "role after text"
++CHARACTER_COUNT = "Text", "get_character_count"
++PROPERTIES = dict(name="Name", description="Description", accessibleId="AccessibleId")
++
++
++class Question(NamedTuple):
++    bus: str
++    path: str
++    interface: str
++    member: str
++    signature: str
++    args: tuple
++
++
++class Extents(NamedTuple):
++    x: int
++    y: int
++    width: int
++    height: int
++
++
++class StateBits:
++    """The state words of one reply, read like an AtspiStateSet."""
++
++    def __init__(self, words):
++        self.bits = words[0] | words[1] << 32
++
++    def contains(self, state):
++        return bool(self.bits >> int(state) & 1)
++
++    def get_states(self):
++        return [bit for bit in range(64) if self.bits >> bit & 1]
++
++
++def integer(value):
++    # pylint: disable-next=unidiomatic-typecheck
++    return type(value) is int
++
++
++class ReadAhead:
++    def __init__(self, ax, fields):
++        self.ax, self.fields = ax, frozenset(fields)
++        self.answers, self.objects, self.addresses, self.asked = {}, {}, {}, set()
++        self.interface_lists, self.role_names = {}, {}
++        self.usable, self.until = callable(getattr(ax, "ask_together", None)), 0
++
++    def take(self, interface, method, obj, args):
++        key = self.ax.native_key(obj), interface, method, args
++        found = self.answers.get(key)
++        if not found:
++            return NOTHING
++        return found[0] if method in STEADY else found.popleft()
++
++    def wants(self, obj):
++        return self.usable and self.ax.native_key(obj) not in self.asked
++
++    def fetch(self, objects, until):
++        """Ask about these controls in three rounds; a round needs the one before."""
++        nodes, self.until = [], until
++        for obj in objects:
++            key = self.ax.native_key(obj)
++            address = getattr(getattr(obj, "app", None), "bus_name", None), getattr(obj, "path", None)
++            self.asked.add(key)
++            if all(address):
++                self.objects[address], self.addresses[key] = obj, address
++                nodes.append((obj, key, address))
++        for questions in (self.identity, self.shape, self.contents):
++            batch = [(node, *item) for node in nodes for item in questions(*node)] if self.usable else []
++            if not batch:
++                break
++            answers = self.ask([question for _, question, *_ in batch])
++            for (node, _, method, args, decode), value in zip(batch, answers):
++                value = NOTHING if value is None else decode(node[0], value)
++                if value is not NOTHING:
++                    self.answers.setdefault((node[1], *method, args), deque()).append(value)
++        for _, key, _ in nodes:
++            counts = self.answers.get((key, *CHARACTER_COUNT, ()))
++            if counts and len(counts) == 2 and "Text.characterCount" in self.fields:
++                # The collector asks for the count once more. Nothing is read between the two.
++                counts.append(counts[-1])
++            self.keep_text_of_one_role(key)
++
++    def ask(self, questions):
++        """One value per question, None where there is no usable reply."""
++        try:
++            replies, complete = self.ax.ask_together(questions, self.until)
++        except self.ax.glib.Error:
++            replies, complete = [None] * len(questions), False
++        # An application that is slow to answer is not asked ahead again
++        # in this read. What it did answer remains usable.
++        self.usable = complete
++        return [None if reply is None or len(reply) != 1 else reply[0] for reply in replies]
++
++    def keep_text_of_one_role(self, key):
++        """Drop a text unless the control still had its role after the text was read.
++
++        A field can start to hide its text at any moment. Its role is then
++        dropped as well, so the collector asks for both again.
++        """
++        after = self.answers.pop((key, *ROLE_AFTER_TEXT, ()), None)
++        length = self.answer(key, "Text", "get_character_count")
++        text = key, "Text", "get_text", (0, length)
++        if text in self.answers and (after is None or after[0] != self.answer(key, "Accessible", "get_role")):
++            del self.answers[text]
++            for method in ("get_role", "get_role_name"):
++                self.answers.pop((key, "Accessible", method, ()), None)
++
++    def has_text(self, obj):
++        """Whether the next count and the text of that length are both here."""
++        key = self.ax.native_key(obj)
++        count = self.answer(key, "Text", "get_character_count")
++        return count is not None and bool(self.answers.get((key, "Text", "get_text", (0, count))))
++
++    def forget_counts(self, obj):
++        self.answers.pop((self.ax.native_key(obj), "Text", "get_character_count", ()), None)
++
++    def answer(self, key, interface, method, args=()):
++        found = self.answers.get((key, interface, method, args))
++        return found[0] if found else None
++
++    @staticmethod
++    def prop(address, interface, name):
++        """Each property is a question of its own. Never ask for all at once (GetAll): Qt 6.4 crashes on that."""
++        return Question(*address, PROPERTY, "Get", "(ss)", (interface, name))
++
++    def properties(self, address, interface, wanted):
++        for name, method, decode in wanted:
++            yield self.prop(address, interface, name), method, (), decode
++
++    def identity(self, _obj, _key, address):
++        def ask(member, method, decode):
++            return Question(*address, ACCESSIBLE, member, "", ()), ("Accessible", method), (), decode
++
++        yield ask("GetState", "get_state_set", self.states)
++        yield ask("GetRole", "get_role", self.role)
++        yield ask("GetInterfaces", "get_interfaces", self.interfaces)
++        yield ask("GetRelationSet", "get_relation_set", self.no_relations)
++        if "attributes" in self.fields:
++            yield ask("GetAttributes", "get_attributes", self.dictionary)
++        wanted = [("Parent", ("Accessible", "get_parent"), self.parent),
++                  ("ChildCount", ("Accessible", "get_child_count"), self.count)]
++        for field, name in PROPERTIES.items():
++            if field in self.fields:
++                method = "get_" + ("accessible_id" if field == "accessibleId" else field)
++                wanted.append((name, ("Accessible", method), self.string))
++        yield from self.properties(address, ACCESSIBLE, wanted)
++
++    def shape(self, obj, key, address):
++        role = self.answer(key, "Accessible", "get_role")
++        if role is not None:
++            name = self.role_name(obj, role)
++            if name is not None:
++                self.answers[key, "Accessible", "get_role_name", ()] = deque([name])
++        if self.answer(key, "Accessible", "get_child_count") == 0:
++            # Nothing is read between the two counts of an empty list.
++            self.answers[key, "Accessible", "get_child_count", ()].append(0)
++        interfaces = self.answer(key, "Accessible", "get_interfaces") or ()
++        if "Component" in interfaces and "Component.extents" in self.fields:
++            screen = getattr(getattr(self.ax.atspi, "CoordType", None), "SCREEN", None)
++            if screen is not None:
++                yield (Question(*address, COMPONENT, "GetExtents", "(u)", (0,)), ("Component", "get_extents"),
++                       (screen,), self.extents)
++        if "Action" in interfaces:
++            yield self.prop(address, ACTION, "NActions"), ("Action", "get_n_actions"), (), self.count
++        if self.may_read_text(key, interfaces):
++            wanted = []
++            if self.fields & {"Text.text", "Text.characterCount"}:
++                wanted.append(("CharacterCount", CHARACTER_COUNT, self.count))
++            if "Text.caretOffset" in self.fields:
++                wanted.append(("CaretOffset", ("Text", "get_caret_offset"), self.count))
++            yield from self.properties(address, TEXT, wanted)
++            if "Text.selections" in self.fields:
++                yield Question(*address, TEXT, "GetNSelections", "", ()), ("Text", "get_n_selections"), (), self.count
++
++    def contents(self, _obj, key, address):
++        for index in range(min(MAX_ACTIONS, self.answer(key, "Action", "get_n_actions") or 0)):
++            for member, method in (("GetName", "get_action_name"), ("GetDescription", "get_action_description")):
++                yield Question(*address, ACTION, member, "(i)", (index,)), ("Action", method), (index,), self.string
++        length = self.answer(key, "Text", "get_character_count")
++        if "Text.text" in self.fields and length is not None and length <= TEXT_LIMIT:
++            # Replies come in the order of the questions, so the second count
++            # still tells whether the text changed while it was read.
++            span = (0, length)
++            yield Question(*address, TEXT, "GetText", "(ii)", span), ("Text", "get_text"), span, self.string
++            yield self.prop(address, TEXT, "CharacterCount"), CHARACTER_COUNT, (), self.count
++            yield Question(*address, ACCESSIBLE, "GetRole", "", ()), ROLE_AFTER_TEXT, (), self.role
++
++    def may_read_text(self, key, interfaces):
++        """Nothing about a protected text is asked ahead; the collector decides."""
++        name = self.answer(key, "Accessible", "get_role_name")
++        return "Text" in interfaces and name is not None and name != "password text"
++
++    def learn(self, known, reply, member, method, obj):
++        """libatspi's own wording for a reply, asked for once per different reply.
++
++        The control may have changed since that reply. The wording is shared
++        only if the control still gives the same reply afterwards. An
++        application that fails here is not asked ahead again in this read:
++        each further control could wait just as long.
++        """
++        key = tuple(reply) if isinstance(reply, list) else reply
++        if key not in known:
++            if not self.usable or time.monotonic() >= self.until:
++                return None
++            try:
++                self.ax.refresh(obj)
++                wording = self.ax.call(getattr(self.ax.atspi.Accessible, method), obj)
++            except self.ax.glib.Error:
++                self.usable = False
++                return None
++            if self.ask([Question(*self.addresses[self.ax.native_key(obj)], ACCESSIBLE, member, "", ())]) != [reply]:
++                return None
++            known[key] = wording
++        return known[key]
++
++    def role_name(self, obj, role):
++        # An extended role has no fixed name. The name of a protected text
++        # decides whether it is read, so it never comes from another control.
++        if role in (getattr(self.ax.atspi.Role, name, None) for name in ("EXTENDED", "PASSWORD_TEXT")):
++            return None
++        name = self.learn(self.role_names, int(role), "GetRole", "get_role_name", obj)
++        return name if isinstance(name, str) else None
++
++    def interfaces(self, obj, value):
++        if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
++            return NOTHING
++        names = self.learn(self.interface_lists, value, "GetInterfaces", "get_interfaces", obj)
++        if names is None:
++            return NOTHING
++        # libatspi asks for this reply once per interface. It leaves an interface
++        # out, without an error, when that reply is late. Such a list is not used.
++        replied = {item.rpartition(".")[2] for item in value if item.startswith("org.a11y.atspi.")}
++        if not replied & NAMED_INTERFACES <= set(names):
++            del self.interface_lists[tuple(value)]
++            return NOTHING
++        return names
++
++    def role(self, _obj, value):
++        try:
++            return self.ax.atspi.Role(value) if integer(value) else NOTHING
++        except (TypeError, ValueError):
++            return NOTHING
++
++    def parent(self, _obj, value):
++        # libatspi alone makes objects. A control outside this read is asked for.
++        valid = isinstance(value, tuple) and len(value) == 2 and all(isinstance(v, str) for v in value)
++        return self.objects.get(value, NOTHING) if valid else NOTHING
++
++    @staticmethod
++    def states(_obj, value):
++        valid = isinstance(value, list) and len(value) == 2 and all(integer(v) and 0 <= v < 2**32 for v in value)
++        return StateBits(value) if valid else NOTHING
++
++    @staticmethod
++    def no_relations(_obj, value):
++        return [] if isinstance(value, list) and not value else NOTHING
++
++    @staticmethod
++    def count(_obj, value):
++        return value if integer(value) and value >= 0 else NOTHING
++
++    @staticmethod
++    def string(_obj, value):
++        return value if isinstance(value, str) else NOTHING
++
++    @staticmethod
++    def dictionary(_obj, value):
++        return value if isinstance(value, dict) else NOTHING
++
++    @staticmethod
++    def extents(_obj, value) -> Any:
++        valid = isinstance(value, tuple) and len(value) == 4 and all(integer(v) for v in value)
++        return Extents(*value) if valid else NOTHING
+diff --git a/tests/regression/test_linux_read_ahead.py b/tests/regression/test_linux_read_ahead.py
+new file mode 100644
+index 0000000..2fe3233
+--- /dev/null
++++ b/tests/regression/test_linux_read_ahead.py
+@@ -0,0 +1,774 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++"""A whole-window read asks for many facts at once and reports the same facts as before."""
++
++import importlib
++import itertools
++import json
++import sys
++import threading
++import time
++from collections import Counter
++from pathlib import Path
++from types import SimpleNamespace
++from unittest.mock import patch
++
++import pytest
++
++A, C, T, X = (f"org.a11y.atspi.{name}" for name in ("Accessible", "Component", "Text", "Action"))
++FIELDS = [
++    "role", "name", "description", "accessibleId", "attributes", "interfaces", "enabled", "sensitive", "showing",
++    "Component.extents", "Value.currentValue", "Text.text", "Text.characterCount", "Text.caretOffset",
++    "Text.selections", "Selection.nSelectedChildren",
++]
++FLAGS = dict(ENABLED=8, SENSITIVE=24, SHOWING=25, DEFUNCT=6)
++ROLES = {0: "invalid", 23: "frame", 43: "push button", 40: "password text", 61: "text"}
++
++
++class ProviderError(Exception):
++    pass
++
++
++class States(set):
++    def contains(self, state):
++        return state in self
++
++    def get_states(self):
++        return sorted(self)
++
++
++class App:
++    """One accessible application. Counts how often the reader waits for it."""
++
++    bus_name = ":1.7"
++
++    def __init__(self):
++        self.nodes, self.waits, self.asked, self.broken, self.silent = {}, 0, [], set(), False
++        self.before = None
++
++    def add(self, path, parent=None, role=43, **facts):
++        node = SimpleNamespace(
++            app=self, path=path, parent=parent, role=role, children=[], states={8, 24, 25}, name="n" + path,
++            actions=[], text=None, caret=0, relations=[], rect=(1, -2, 30, 0),
++        )
++        node.__dict__.update(facts)
++        self.nodes[path] = node
++        if parent is not None:
++            parent.children.append(node)
++        return node
++
++    def interfaces(self, node):
++        return ["Accessible", "Component"] + ["Action"] * bool(node.actions) + ["Text"] * (node.text is not None)
++
++    def one(self, name, read):
++        def ask(node, *args):
++            self.waits += 1
++            self.asked.append((name, node.path))
++            if self.before:
++                self.before(name, node)
++            if (name, node.path) in self.broken:
++                raise ProviderError(name + " failed")
++            return read(node, *args)
++
++        ask.__name__ = name
++        return ask
++
++    def reply(self, q):
++        node = self.nodes[q.path]
++        assert q.member != "GetAll", "a Qt 6.4 application crashes on this question"
++        key = q.args[1] if q.member == "Get" else q.member
++        self.asked.append((q.interface.rsplit(".", 1)[-1] + "." + key, q.path))
++        if self.before:
++            self.before("ahead:" + key, node)
++        if ("ahead", key) in self.broken:
++            return None
++        bits = sum(1 << s for s in node.states)
++        ref = (self.bus_name, node.parent.path) if node.parent else ("", "/org/a11y/atspi/null")
++        if q.interface == X or (q.member == "Get" and q.args[0] == X):
++            return ((len(node.actions),) if key == "NActions"
++                    else (node.actions[q.args[0]][0 if key == "GetName" else 1],))
++        return {
++            "GetState": lambda: ([bits & 0xFFFFFFFF, bits >> 32],),
++            "GetRole": lambda: (node.role,),
++            "Name": lambda: (node.name,),
++            "Description": lambda: ("d",),
++            "AccessibleId": lambda: ("",),
++            "Parent": lambda: (ref,),
++            "ChildCount": lambda: (len(node.children),),
++            "GetAttributes": lambda: ({"k": "v"},),
++            "GetInterfaces": lambda: (["org.a11y.atspi." + i for i in self.interfaces(node)],),
++            "GetRelationSet": lambda: (node.relations,),
++            "GetExtents": lambda: (node.rect,),
++            "CharacterCount": lambda: (len(node.text),),
++            "CaretOffset": lambda: (node.caret,),
++            "GetNSelections": lambda: (0,),
++            "GetText": lambda: (node.text[q.args[0]:q.args[1]],),
++        }[key]()
++
++    def together(self, questions, until):
++        self.waits += 1
++        if self.silent:
++            return [None] * len(questions), False
++        return [self.reply(q) for q in questions], True
++
++
++@pytest.fixture(scope="module")
++def driver():
++    source = Path(__file__).resolve().parents[2] / "os_adapter/linux/src"
++    with patch.object(sys, "path", [str(source), *sys.path]):
++        return SimpleNamespace(
++            ax=importlib.import_module("computer_use_linux.objects.native_accessibility"),
++            facts=importlib.import_module("computer_use_linux.read.native_facts"),
++            ahead=importlib.import_module("computer_use_linux.read.native_read_ahead"),
++            store=importlib.import_module("computer_use_linux.objects.native_store"),
++            protocol=importlib.import_module("computer_use_linux.contracts.protocol"),
++        )
++
++
++def accessibility(driver, app, ahead):
++    one = app.one
++    raw = SimpleNamespace(
++        StateType=SimpleNamespace(**FLAGS),
++        Role=type("Role", (int,), {"INVALID": 0, "PASSWORD_TEXT": 40}),
++        CoordType=SimpleNamespace(SCREEN=0),
++        RelationType=SimpleNamespace(LABELLED_BY=2, LABEL_FOR=1),
++        set_timeout=lambda *_: None,
++        Accessible=SimpleNamespace(
++            get_state_set=one("get_state_set", lambda n: States(n.states)),
++            get_role=one("get_role", lambda n: n.role),
++            get_role_name=one("get_role_name", lambda n: ROLES[n.role]),
++            get_name=one("get_name", lambda n: n.name),
++            get_description=one("get_description", lambda n: "d"),
++            get_accessible_id=one("get_accessible_id", lambda n: ""),
++            get_attributes=one("get_attributes", lambda n: {"k": "v"}),
++            get_interfaces=one("get_interfaces", app.interfaces),
++            get_parent=one("get_parent", lambda n: n.parent),
++            get_child_count=one("get_child_count", lambda n: len(n.children)),
++            get_child_at_index=one("get_child_at_index", lambda n, i: n.children[i]),
++            get_relation_set=one("get_relation_set", lambda n: [
++                SimpleNamespace(get_relation_type=lambda k=k: k, get_n_targets=lambda t=t: len(t),
++                                get_target=lambda i, t=t: app.nodes[t[i][1]]) for k, t in n.relations]),
++        ),
++        Component=SimpleNamespace(get_extents=one("get_extents", lambda n, _: SimpleNamespace(
++            **dict(zip(("x", "y", "width", "height"), n.rect))))),
++        Action=SimpleNamespace(
++            get_n_actions=one("get_n_actions", lambda n: len(n.actions)),
++            get_action_name=one("get_action_name", lambda n, i: n.actions[i][0]),
++            get_action_description=one("get_action_description", lambda n, i: n.actions[i][1]),
++        ),
++        Text=SimpleNamespace(
++            get_character_count=one("get_character_count", lambda n: len(n.text)),
++            get_text=one("get_text", lambda n, a, b: n.text[a:b]),
++            get_caret_offset=one("get_caret_offset", lambda n: n.caret),
++            get_n_selections=one("get_n_selections", lambda n: 0),
++        ),
++    )
++    ax = object.__new__(driver.ax.NativeAccessibility)
++    ax._a, ax._state, ax.dead = raw, "ready", {}
++    ax.glib = SimpleNamespace(Error=ProviderError)
++    ax.native_key = lambda node: node.path
++    ax.pump = lambda: None
++    ax.ctx = driver.protocol.Request(time.monotonic() + 30, threading.Event())
++    if ahead:
++        ax.ask_together = app.together
++    else:
++        ax.ask_together = lambda questions, until: ([None] * len(questions), False)
++    return ax
++
++
++def read(driver, app, *, ahead=True, fields=FIELDS, max_nodes=2000):
++    numbers = itertools.count()
++    ax = accessibility(driver, app, ahead)
++    app.waits, app.asked = 0, []
++    with patch.object(driver.store, "token", lambda kind: f"{kind}{next(numbers)}"):
++        store = driver.store.NativeStore(ax)
++        facts = driver.facts.NativeFacts(ax, store, "s")
++        root = store.keep("w", app.nodes["/0"])
++        result = facts.collect(
++            dict(node=root, surface="w"), dict(fields=fields, maxNodes=max_nodes, maxDepth=64, followRelations=[]),
++            ax.ctx)
++    result.pop("observed")
++    return result
++
++
++def window(buttons=60):
++    app = App()
++    root = app.add("/0", role=23)
++    bar = app.add("/1", root, role=23)
++    for i in range(buttons):
++        button = app.add(f"/b{i}", bar if i % 2 else root, actions=[("click", "press"), ("menu", "")])
++        label = app.add(f"/t{i}", button, role=61, text=f"label {i} 你好")
++        button.relations = [(2, [(app.bus_name, label.path)])] if i % 5 == 0 else []
++    return app
++
++
++def test_a_window_is_read_with_few_waits_and_the_same_facts(driver):
++    app = window()
++    before, slow = read(driver, app, ahead=False), app.waits
++    after, fast = read(driver, app), app.waits
++    assert json.dumps(after, sort_keys=True) == json.dumps(before, sort_keys=True)
++    assert len(after["nodes"]) == 122
++    assert fast * 8 < slow
++
++
++def test_no_application_is_asked_for_all_properties_at_once(driver):
++    """Qt 6.4 reads a second argument of every properties question. GetAll has one, and the application crashes."""
++    app = window()
++    sent, together = [], app.together
++    app.together = lambda questions, until: sent.extend(questions) or together(questions, until)
++    read(driver, app)
++    properties = [q for q in sent if q.interface == driver.ahead.PROPERTY]
++    assert properties
++    assert {(q.member, q.signature, len(q.args)) for q in properties} == {("Get", "(ss)", 2)}
++    # Nothing is read between the second and the third count of a text: one question.
++    assert len([q for q in sent if q.args[1:] == ("CharacterCount",)]) == 120
++
++
++def test_the_text_of_a_password_box_is_never_asked_for(driver):
++    app = window(2)
++    app.add("/p", app.nodes["/0"], role=40, text="secret")
++    result = read(driver, app)
++    assert "secret" not in json.dumps(result)
++    assert not [a for a in app.asked if a[1] == "/p" and a[0] in ("get_text", "Text.GetText")]
++
++
++def test_each_password_box_is_asked_for_its_own_role(driver):
++    app = window(1)
++    for i in range(3):
++        app.add(f"/p{i}", app.nodes["/0"], role=40, text="secret")
++    read(driver, app)
++    assert {path for name, path in app.asked if name == "get_role_name"} >= {"/p0", "/p1", "/p2"}
++
++
++def test_only_requested_facts_are_asked_for(driver):
++    app = window(3)
++    read(driver, app, fields=["role", "name"])
++    asked = {name for name, _ in app.asked}
++    assert not asked & {"Text.GetText", "Text.CharacterCount", "Component.GetExtents", "Accessible.Description",
++                        "Accessible.GetAttributes", "Accessible.AccessibleId"}
++
++
++@pytest.mark.parametrize("key", ["GetState", "GetRole", "Name", "GetInterfaces", "Parent", "ChildCount",
++                                 "GetRelationSet", "GetExtents", "NActions", "GetName", "GetText", "CharacterCount"])
++def test_a_question_without_a_usable_reply_is_asked_the_old_way(driver, key):
++    app = window(6)
++    before = read(driver, app, ahead=False)
++    app.broken.add(("ahead", key))
++    assert json.dumps(read(driver, app), sort_keys=True) == json.dumps(before, sort_keys=True)
++
++
++def test_an_error_of_the_application_is_reported_as_before(driver):
++    app = window(3)
++    app.broken = {("get_name", "/b1"), ("ahead", "Name")}
++    before = read(driver, app, ahead=False)
++    after = read(driver, app)
++    assert after == before
++    assert any(n["fieldStatus"].get("name", {}).get("detail") == "get_name failed" for n in after["nodes"])
++
++
++def test_an_application_that_does_not_answer_in_time_is_not_asked_ahead_again(driver):
++    app = window(6)
++    before = read(driver, app, ahead=False)
++    app.silent, batches, together = True, [], app.together
++    app.together = lambda questions, until: batches.append(1) or together(questions, until)
++    assert read(driver, app) == before
++    assert len(batches) == 1
++
++
++def test_a_destroyed_control_is_still_reported_as_gone(driver):
++    app = window(3)
++    app.nodes["/b1"].states = {6}
++    app.nodes["/b2"].role = 0
++    before = read(driver, app, ahead=False)
++    after = read(driver, app)
++    assert after == before
++    assert sum("defunct" in json.dumps(n) or "no longer exists" in json.dumps(n) for n in after["nodes"]) == 2
++
++
++def test_text_that_changes_while_it_is_read_is_marked_incomplete(driver):
++    app = window(1)
++    label = app.nodes["/t0"]
++
++    def change(name, node):
++        if name in ("ahead:GetText", "get_text") and node is label:
++            label.text += "!"
++
++    app.before = change
++    status = {n["values"]["name"]: n["fieldStatus"] for n in read(driver, app)["nodes"]}
++    assert status["n/t0"]["Text.text"]["state"] == "truncated"
++
++
++def test_children_that_change_while_they_are_read_are_marked_incomplete(driver):
++    app = window(4)
++    root = app.nodes["/0"]
++
++    def change(name, node):
++        if name == "get_child_at_index" and node is root and "/new" not in app.nodes:
++            app.add("/new", root)
++
++    app.before = change
++    result = read(driver, app)
++    edge = next(r for r in result["relations"] if r["property"] == "children")
++    assert edge["state"] == "partial" and "changed" in edge["detail"]
++
++
++def test_a_node_limit_also_limits_what_is_asked_ahead(driver):
++    app = window()
++    read(driver, app, max_nodes=5)
++    assert len({path for name, path in app.asked if name == "Accessible.GetState"}) <= 5
++
++
++def test_answers_do_not_outlive_the_read(driver):
++    app = window(1)
++    ax = accessibility(driver, app, True)
++    store = driver.store.NativeStore(ax)
++    facts = driver.facts.NativeFacts(ax, store, "s")
++    root = store.keep("w", app.nodes["/0"])
++    query = dict(fields=FIELDS, maxNodes=99, maxDepth=9)
++    facts.collect(dict(node=root, surface="w"), query, ax.ctx)
++    app.nodes["/b0"].actions = [("other", "")]
++    assert facts.action_catalogue(app.nodes["/b0"], ax.ctx)["items"] == [{"name": "other", "description": ""}]
++
++
++def facts_of(result, name):
++    node = next(n for n in result["nodes"] if n["values"].get("name") == name)
++    return node["values"].get("Text.text"), node["fieldStatus"].get("Text.text", {}).get("state")
++
++
++def field_that_becomes_a_password(when, text="visible"):
++    """``when(name, node)`` says at which question the field starts to hide its text."""
++    app = App()
++    root = app.add("/0", role=23)
++    app.add("/l", root, role=61, text="x")
++    app.add("/a", root, relations=[(2, [(app.bus_name, "/l")])])
++    field = app.add("/p", root, role=61, text=text)
++
++    def hide(name, node):
++        if when(name, node):
++            field.role, field.text = 40, "secret"
++
++    app.before = hide
++    return app
++
++
++@pytest.mark.parametrize("name, path", [
++    ("ahead:CharacterCount", "/p"), ("ahead:GetText", "/p"), ("get_relation_set", "/a"),
++])
++@pytest.mark.parametrize("text, lost", [("visible", False), ("visible", True), ("v" * 17000, False)])
++def test_a_field_that_becomes_a_password_during_the_read_keeps_its_text(driver, name, path, text, lost):
++    app = field_that_becomes_a_password(lambda n, node: n == name and node.path == path, text)
++    if lost:
++        app.broken.add(("ahead", "GetText"))
++    assert "secret" not in json.dumps(read(driver, app))
++
++
++def test_text_asked_for_the_old_way_is_not_checked_against_an_early_count(driver):
++    app = App()
++    field = app.add("/p", app.add("/0", role=23), role=61, text="hello")
++    app.broken.add(("ahead", "GetText"))
++
++    def grow(name, node):
++        if name == "get_text":
++            field.text = "hello, world"
++
++    app.before = grow
++    assert facts_of(read(driver, app), "n/p")[1] == "truncated"
++
++
++@pytest.mark.parametrize("parent", [({}, "x"), ("x",), (1, 2), "x", None])
++def test_a_malformed_parent_is_asked_the_old_way(driver, parent):
++    app = window(2)
++    before = read(driver, app, ahead=False)
++    reply = app.reply
++    app.reply = lambda q: (parent,) if q.args[1:] == ("Parent",) else reply(q)
++    assert json.dumps(read(driver, app), sort_keys=True) == json.dumps(before, sort_keys=True)
++
++
++@pytest.mark.parametrize("name, change", [("get_role_name", dict(role=40)), ("get_interfaces", dict(text=None))])
++def test_a_control_that_changes_does_not_describe_the_others(driver, name, change):
++    app = App()
++    root = app.add("/0", role=23)
++    first = app.add("/a", root, role=61, text="a")
++    app.add("/b", root, role=61, text="b")
++    app.before = lambda n, node: n == name and node is first and node.__dict__.update(change)
++    assert facts_of(read(driver, app), "n/b") == ("b", None)
++
++
++def test_a_control_with_many_actions_does_not_flood_the_application(driver):
++    app = App()
++    app.add("/a", app.add("/0", role=23), actions=[(f"a{i}", "") for i in range(120)])
++    before = read(driver, app, ahead=False)
++    assert json.dumps(read(driver, app), sort_keys=True) == json.dumps(before, sort_keys=True)
++    assert len([n for n, _ in app.asked if n == "Action.GetName"]) <= 16
++
++
++class Bus:
++    """An application that takes ``each`` seconds per answer, on a private clock."""
++
++    def __init__(self, each):
++        self.each, self.now, self.queue, self.most, self.sent, self.left = each, 0.0, [], 0, 0, 0
++
++    def is_closed(self):
++        return False
++
++    def call(self, *args):
++        self.queue.append((args[-2], args[-1]))
++        self.sent += 1
++        self.left += 1
++        self.most = max(self.most, self.left)
++
++    def call_finish(self, result):
++        return SimpleNamespace(unpack=lambda: (result,))
++
++    def iteration(self, block):
++        if not self.queue:
++            return False
++        if not block:
++            done, index = self.queue.pop(0)
++            done(self, index, index)
++            return True
++        self.now += self.each
++        done, index = self.queue.pop(0)
++        self.left -= 1
++        done(self, index, index)
++        return True
++
++
++def slow_application(driver, each, questions, until):
++    bus = Bus(each)
++    ax = object.__new__(driver.ax.NativeAccessibility)
++    context = SimpleNamespace(push_thread_default=lambda: None, pop_thread_default=lambda: None,
++                              iteration=bus.iteration)
++    timer = SimpleNamespace(set_callback=lambda _: None, attach=lambda _: None, destroy=lambda: None)
++    ax._state, ax._bus, ax._direct, ax.ctx = "ready", bus, {"b": None}, None
++    ax.gio = SimpleNamespace(Cancellable=lambda: SimpleNamespace(cancel=lambda: None),
++                             DBusCallFlags=SimpleNamespace(NO_AUTO_START=0))
++    ax.glib = SimpleNamespace(Error=ProviderError, MainContext=SimpleNamespace(new=lambda: context),
++                              timeout_source_new=lambda _: timer)
++    ask = SimpleNamespace(bus="b", path="p", interface="i", member="m", signature="", args=())
++    with patch.object(driver.ax.time, "monotonic", lambda: bus.now):
++        return bus, ax.ask_together([ask] * questions, until)
++
++
++def test_few_questions_wait_at_the_application_at_once(driver):
++    bus, (replies, complete) = slow_application(driver, 0.001, 300, 1.5)
++    assert complete and replies == [(i,) for i in range(300)]
++    assert bus.most <= 16
++
++
++def test_a_slow_application_has_nothing_left_to_answer_afterwards(driver):
++    bus, (replies, complete) = slow_application(driver, 0.01, 300, 1.5)
++    assert not complete and bus.left == 0
++    # Whoever set the time has nothing left to wait for when it is up.
++    assert bus.now <= 1.5
++    assert bus.sent <= 120 and replies[: bus.sent] == [(i,) for i in range(bus.sent)]
++
++
++def test_nothing_is_sent_after_the_time_is_up(driver):
++    bus, (replies, complete) = slow_application(driver, 0.01, 5, 0.0)
++    assert not complete and bus.sent == 0 and replies == [None] * 5
++
++
++def test_an_application_that_hangs_does_not_hold_the_read(driver):
++    bus, (_, complete) = slow_application(driver, 60, 5, 1.0)
++    assert not complete and bus.now <= 60
++
++
++@pytest.mark.parametrize("each", [0.01, 0.02, 0.2])
++def test_the_last_answers_are_not_waited_for_beyond_the_time_given(driver, each):
++    # The time given can end just before the deadline of the whole request.
++    bus, (_, complete) = slow_application(driver, each, 300, 0.6)
++    assert not complete and bus.now <= 0.6 + each
++
++
++def test_nothing_more_is_prepared_once_the_application_was_too_slow(driver):
++    app = window()
++    together, live = app.together, []
++
++    def in_time(questions, until):
++        # The first question about many controls is answered, but too late.
++        # Nothing is sent after that.
++        if live:
++            return [None] * len(questions), False
++        many = len({q.path for q in questions}) > 1
++        replies, _ = together(questions, until)
++        live.extend([len(app.asked)] * many)
++        return replies, not many
++
++    app.together = in_time
++    read(driver, app)
++    # The collector goes on with one control. It did not first ask about all.
++    following = app.asked[live[0]:][:20]
++    assert len({path for _, path in following}) < 5
++
++
++def test_an_interface_missed_once_is_not_missing_on_other_controls(driver):
++    # libatspi asks once per interface and leaves out one whose reply came too late.
++    app = window(20)
++    complete, asked = app.interfaces, []
++
++    def miss_the_first_action(node):
++        names = complete(node)
++        if sys._getframe(1).f_code.co_name == "ask" and node.actions:
++            asked.append(node)
++            if len(asked) == 1:
++                names.remove("Action")
++        return names
++
++    app.interfaces = miss_the_first_action
++    buttons = [n for n in read(driver, app)["nodes"] if n["values"].get("role") == "push button"]
++    assert len(buttons) == 20 and all(n["actions"]["total"] == 2 for n in buttons)
++
++
++@pytest.mark.parametrize("raw, shared", [("org.a11y.atspi.Cache", True), ("org.example.Text", True),
++                                         ("org.a11y.atspi.Text", False)])
++def test_only_an_interface_that_libatspi_names_has_to_be_in_its_list(driver, raw, shared):
++    app = window(6)
++    reply = app.reply
++    app.reply = lambda q: (["org.a11y.atspi.Accessible", raw],) if q.member == "GetInterfaces" else reply(q)
++    app.interfaces = lambda node: ["Accessible"]
++    read(driver, app)
++    assert (len([n for n, _ in app.asked if n == "get_interfaces"]) == 1) == shared
++
++
++@pytest.mark.parametrize("hangs_at", ["get_role_name", "get_interfaces"])
++def test_an_application_that_hangs_while_a_reply_is_worded_does_not_extend_the_read(driver, hangs_at):
++    app, clock, hung = App(), [1000.0], []
++    root = app.add("/0", role=23)
++    for i in range(60):
++        app.add(f"/b{i}", root)
++
++    def before(name, node):
++        if name == hangs_at and node is not root:
++            hung.append(name)
++        if hung and not name.startswith("ahead"):
++            clock[0] += 0.25
++            raise ProviderError("timeout")
++
++    def together(questions, until):
++        if hung:
++            clock[0] = max(clock[0], until)
++            return [None] * len(questions), False
++        return [app.reply(q) for q in questions], True
++
++    app.before, app.together = before, together
++    with patch.object(time, "monotonic", lambda: clock[0]):
++        read(driver, app)
++    # The whole window has 5 s. One more wait can be under way when they end.
++    assert clock[0] - 1000 <= 5.5
++
++
++def test_an_application_that_is_gone_while_a_reply_is_worded_does_not_end_the_read(driver):
++    app = window(3)
++
++    def before(name, node):
++        if name == "get_role_name":
++            node.app = None
++
++    app.before = before
++    assert len(read(driver, app)["nodes"]) == 8
++
++
++class OneThread:
++    """An application with one thread and ``each`` seconds per answer, on a private clock.
++
++    It works through its questions in order, also through those nobody waits for any more.
++    """
++
++    def __init__(self, app, each):
++        self.app, self.each, self.now, self.free, self.queue, self.questions = app, each, 0.0, 0.0, [], []
++        app.before = self.one_question
++
++    def answered(self):
++        self.free = max(self.free, self.now) + self.each
++        return self.free
++
++    def one_question(self, name, _node):
++        if name.startswith("ahead"):
++            return
++        ready = self.answered()
++        if ready - self.now > 0.25:
++            self.now += 0.25
++            raise ProviderError("timeout")
++        self.now = ready
++
++    def is_closed(self):
++        return False
++
++    def call(self, *args):
++        if args[3] == "GetApplicationBusAddress":  # as a GTK 4 application answers it
++            self.queue.append((self.answered(), args[-2], args[-1], None))
++            return
++        self.queue.append((self.answered(), args[-2], args[-1], self.app.reply(self.questions[args[-1]])))
++
++    def call_finish(self, reply):
++        if reply is None:
++            raise ProviderError("cancelled")
++        return SimpleNamespace(unpack=lambda: reply)
++
++    def iteration(self, block):
++        if not self.queue:
++            return False
++        ready, done, index, reply = self.queue[0]
++        if block:
++            self.now = max(self.now, min(ready, self.now + 0.02))
++            if ready > self.now:
++                return True
++        self.queue.pop(0)
++        done(self, reply if block else None, index)
++        return True
++
++
++def timed_read(driver, each, ahead):
++    app = window(40)
++    slow, ax = OneThread(app, each), accessibility(driver, app, ahead)
++    if ahead:
++        context = SimpleNamespace(push_thread_default=lambda: None, pop_thread_default=lambda: None,
++                                  iteration=slow.iteration)
++        timer = SimpleNamespace(set_callback=lambda _: None, attach=lambda _: None, destroy=lambda: None)
++        ax._bus, ax._direct = slow, {}
++        ax.gio = SimpleNamespace(Cancellable=lambda: SimpleNamespace(cancel=lambda: None),
++                                 DBusCallFlags=SimpleNamespace(NO_AUTO_START=0))
++        ax.glib = SimpleNamespace(Error=ProviderError, MainContext=SimpleNamespace(new=lambda: context),
++                                  timeout_source_new=lambda _: timer, Variant=lambda *a: a)
++
++        def ask(questions, until):
++            slow.questions = questions
++            return driver.ax.NativeAccessibility.ask_together(ax, questions, until)
++
++        ax.ask_together = ask
++    with patch.object(driver.ax.time, "monotonic", lambda: slow.now):
++        ax.ctx = driver.protocol.Request(30, threading.Event())
++        store = driver.store.NativeStore(ax)
++        result = driver.facts.NativeFacts(ax, store, "s").collect(
++            dict(node=store.keep("w", app.nodes["/0"]), surface="w"),
++            dict(fields=FIELDS, maxNodes=2000, maxDepth=64), ax.ctx)
++    failed = [name for node in result["nodes"] for name, status in node["fieldStatus"].items()
++              if status["state"] == "error"]
++    named = [node for node in result["nodes"] if "name" in node["values"]]
++    return failed, len(named), slow.now
++
++
++@pytest.mark.parametrize("each", [0.02, 0.04, 0.05, 0.07, 0.1, 0.15, 0.2, 0.24])
++def test_a_slow_application_is_not_read_worse_than_one_question_at_a_time(driver, each):
++    before, after = timed_read(driver, each, False), timed_read(driver, each, True)
++    assert before[0] == after[0] == []
++    assert after[1] >= before[1]
++
++
++def test_an_application_that_hangs_is_given_up_nearly_as_soon(driver):
++    before, after = timed_read(driver, 60, False), timed_read(driver, 60, True)
++    assert after[2] <= before[2] + 0.6
++
++
++def test_one_late_answer_does_not_end_the_asking_ahead(driver):
++    bus, late = Bus(0.001), [0.2]
++    iteration = bus.iteration
++
++    def busy_at_first(block):
++        bus.now += late.pop() if late else 0
++        return iteration(block)
++
++    bus.iteration = busy_at_first
++    with patch.object(sys.modules[__name__], "Bus", lambda _: bus):
++        _, (replies, complete) = slow_application(driver, 0.001, 300, 1.5)
++    assert complete and None not in replies
++
++
++class Desktop:
++    """The accessibility bus, and one application (":1.7") with the address it gives for a socket of its own."""
++
++    def __init__(self, driver, address, *, refuses=False, silent=False):
++        self.address, self.refuses, self.silent = address, refuses, silent
++        self.asked, self.opened, self.queue, self.now = [], [], [], 0.0
++        self.ax = ax = object.__new__(driver.ax.NativeAccessibility)
++        context = SimpleNamespace(push_thread_default=lambda: None, pop_thread_default=lambda: None,
++                                  iteration=self.iteration)
++        timer = SimpleNamespace(set_callback=lambda _: None, attach=lambda _: None, destroy=lambda: None)
++        ax._state, ax._bus, ax._direct, ax.ctx = "ready", self.connection("bus"), {}, None
++        ax.gio = SimpleNamespace(
++            Cancellable=lambda: SimpleNamespace(cancel=lambda: None), DBusCallFlags=SimpleNamespace(NO_AUTO_START=0),
++            DBusConnectionFlags=SimpleNamespace(AUTHENTICATION_CLIENT=1),
++            DBusConnection=SimpleNamespace(new_for_address=self.open, new_for_address_finish=self.finish))
++        ax.glib = SimpleNamespace(Error=ProviderError, MainContext=SimpleNamespace(new=lambda: context),
++                                  timeout_source_new=lambda _: timer)
++
++    def connection(self, name):
++        found = SimpleNamespace(name=name, closed=False)
++        found.is_closed = lambda: found.closed
++        found.call = lambda to, path, interface, member, *rest: self.call(found, to, member, *rest[-2:])
++        found.call_finish = self.finish
++        return found
++
++    def call(self, connection, to, member, done, data):
++        self.asked.append((connection.name, member, to))
++        if self.silent:
++            return
++        reply = data
++        if member == "GetApplicationBusAddress":
++            reply = self.address
++        self.queue.append((done, connection, SimpleNamespace(unpack=lambda: (reply,)) if reply is not None else None, data))
++
++    def open(self, address, flags, observer, stop, done, data):
++        self.opened.append((address, flags))
++        self.queue.append((done, None, None if self.refuses else self.connection("direct"), data))
++
++    @staticmethod
++    def finish(result):
++        if result is None:
++            raise ProviderError("refused")
++        return result
++
++    def iteration(self, block):
++        if self.queue:
++            done, *rest = self.queue.pop(0)
++            done(*rest)
++            return True
++        self.now += 0.02 if block else 0
++        return False
++
++    def ask(self, driver, questions=40):
++        ask = SimpleNamespace(bus=":1.7", path="p", interface="i", member="m", signature="", args=())
++        self.asked.clear()
++        with patch.object(driver.ax.time, "monotonic", lambda: self.now):
++            return self.ax.ask_together([ask] * questions, self.now + 1.5)
++
++
++def test_an_application_with_a_socket_of_its_own_is_asked_there(driver):
++    """libatspi does the same. Through the bus, Chrome took as long for many questions as for one at a time."""
++    desktop = Desktop(driver, "unix:path=/run/user/1000/at-spi2-X/socket")
++    for _ in range(2):
++        replies, complete = desktop.ask(driver)
++        assert complete and replies == [(i,) for i in range(40)]
++        assert {name for name, member, _ in desktop.asked if member == "m"} == {"direct"}
++    assert len(desktop.opened) == 1, "one connection serves every later read"
++
++
++@pytest.mark.parametrize("address, refuses", [
++    (None, False), ("", False), (7, False), ("unix:path=/gone", True),
++    ("tcp:host=example.org,port=1", False), ("unix:path=/a;tcp:host=example.org,port=1", False),
++])
++def test_an_application_without_a_local_socket_is_asked_through_the_bus(driver, address, refuses):
++    desktop = Desktop(driver, address, refuses=refuses)
++    for _ in range(2):
++        replies, complete = desktop.ask(driver)
++        assert complete and replies == [(i,) for i in range(40)]
++        assert {name for name, member, _ in desktop.asked if member == "m"} == {"bus"}
++    assert "GetApplicationBusAddress" not in [member for _, member, _ in desktop.asked], "asked for once"
++    assert not any("tcp" in opened for opened, _ in desktop.opened)
++
++
++def test_a_socket_that_was_closed_is_opened_again(driver):
++    desktop = Desktop(driver, "unix:path=/a")
++    desktop.ask(driver)
++    desktop.ax._direct[":1.7"].closed = True
++    assert desktop.ask(driver)[1] and len(desktop.opened) == 2
++
++
++def test_an_application_that_does_not_say_whether_it_has_a_socket_is_not_waited_for(driver):
++    desktop = Desktop(driver, "unix:path=/a", silent=True)
++    replies, complete = desktop.ask(driver)
++    assert not complete and replies == [None] * 40 and desktop.now <= 0.55
++    assert [member for _, member, _ in desktop.asked] == ["GetApplicationBusAddress"]
++    desktop.silent = False
++    assert desktop.ask(driver)[1] and desktop.opened, "it was only busy: asked again at the next read"

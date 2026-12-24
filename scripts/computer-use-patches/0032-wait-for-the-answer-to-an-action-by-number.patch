@@ -1,0 +1,420 @@
+What: on Linux, an action on an element by number (AT-SPI do_action, app.element(12).click()) is over when the
+  element's application has reported a change and has been quiet for 30 ms, or 350 ms after the action was sent. A
+  GTK 4 button acts 250 ms after do_action has returned (gtkbutton.c, ACTIVATE_TIMEOUT), and drops a second
+  activation that comes before that while still answering yes. The driver read the window at once, so the result of
+  a click showed the state before it: in GNOME Calculator, "12×7" after "=".
+  Measured before the change (GTK 4.14.5, GNOME Calculator, in a container): the first content notice comes 254.6 ms
+  after the call (median of 40, 253.0-256.4); 84 of 100 clicks through the driver returned the window of the step
+  before. Every action by number is waited for, one after the other, so none is sent while the timer of the one
+  before runs. Notices that belong together came at most 6 ms apart (the calculator's "="), so 30 ms of quiet ends
+  the wait; with it 20 of 20 calculator clicks and 24 of 24 on a page that changes up to 200 ms late returned the new
+  state (without this patch and 0030: 3 of 20 and 22 of 24). Notices of the press itself (focused, active, armed,
+  pressed), of other applications, and those taken
+  in before the action was sent do not count. The wait looks for a cancelled or stopped request every 5 ms; the
+  action stays reported as sent. No notice by the limit is no error. The wait ends before the request's deadline.
+Default behaviour changed: yes, on Linux. An action by number returns later: by about 40 ms where the application
+  answers at once, 290 ms for a GTK 4 button, 350 ms at most (also when the action changes nothing). It makes
+  results right, not runs faster. Keys, typed text and the mouse are not waited for: GTK 4 acts on them at once.
+Systems: Linux only (os_adapter/linux); applied on all three.
+Not covered: an application that changes after 350 ms (a page that loads); an application that reports changes all the
+  time (a clock, a progress bar): the wait can end before the button's own change, as without this patch.
+Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
+Upstream: TODO
+Remove when: the pinned commit waits for the answer to an action by number upstream.
+Test: tests/regression/test_linux_action_reaction.py (fails on the pinned commit, passes with the patch).
+
+diff --git a/os_adapter/linux/src/computer_use_linux/control/action/pipeline.py b/os_adapter/linux/src/computer_use_linux/control/action/pipeline.py
+index 4380b88..188ac69 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/action/pipeline.py
++++ b/os_adapter/linux/src/computer_use_linux/control/action/pipeline.py
+@@ -3,6 +3,7 @@
+ 
+ """One action route; final guard, journal and send stay adjacent."""
+ 
++import time
+ from contextlib import nullcontext
+ 
+ from computer_use_linux.contracts.protocol import Failure
+@@ -29,14 +30,16 @@ class NativeActionPipeline:
+             self.ax.begin(ctx)
+             with measure("collectActionIndex"):
+                 index = collect_action_index(contract, selected, target, within, ctx, self.target, self.facts)
++            self.ax.listen()
+             with measure("checkActionBoundary"):
+                 obj = check_dispatch_conditions(contract, selected, target, within, index, ctx, self.target)
+             with measure("dispatchNativeAction"):
+                 mark_dispatch_in_flight(operation, ctx)
+-                dispatch = "unknown"
++                dispatch, sent = "unknown", time.monotonic()
+                 send_native_unit(obj, index, self.target, click_ledger)
+                 dispatch = "dispatched"
+                 detail = "Native action " + selected["name"] + " accepted; read to verify its effect."
++                self.ax.wait_for_answer(obj, sent, ctx)
+                 ctx.check()
+         except (Failure, self.ax.glib.Error) as error:
+             detail = str(error)
+@@ -47,6 +50,8 @@ class NativeActionPipeline:
+                 if dispatch == "notDispatched"
+                 else "execution_unknown"
+             )
++        finally:
++            self.ax.answers = None
+         receipt = build_dispatch_receipt(target, dispatch, detail, error_code)
+         if click_ledger is not None and dispatch == "notDispatched" and error_code in (
+             "input_unavailable", "unsupported_operation", "observation_incomplete",
+diff --git a/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py b/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
+index 5a52d0b..8552509 100644
+--- a/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
++++ b/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
+@@ -21,6 +21,10 @@ LAST_REPLIES_SECONDS = 0.5
+ QUICK_REPLY_SECONDS = 0.1
+ NO_TIMER = 2**31 - 1  # G_MAXINT: GLib makes no timer for a call; the loop that waits has the time
+ APPLICATION_ROOT, APPLICATION = "/org/a11y/atspi/accessible/root", "org.a11y.atspi.Application"
++# What an application reports of the press itself, before it acts on it.
++INPUT_ECHO = frozenset("object:state-changed:" + s for s in ("focused", "active", "armed", "pressed"))
++# Seconds. A GTK 4 button acts 250 ms after do_action (gtkbutton.c, ACTIVATE_TIMEOUT); 263 ms was the latest measured.
++ANSWER_LIMIT, ANSWER_QUIET = 0.35, 0.03
+ 
+ 
+ class Space(NamedTuple):
+@@ -34,6 +38,8 @@ class Space(NamedTuple):
+ 
+ 
+ class NativeAccessibility:
++    answers = None  # (when it was taken in, what reported it) since listen(); None while no action is under way
++
+     def __init__(self):
+         import gi
+ 
+@@ -168,6 +174,8 @@ class NativeAccessibility:
+             return
+         obj = event.source
+         if obj is not None:
++            if self.answers is not None and kind not in INPUT_ECHO:
++                self.answers.append((time.monotonic(), obj))
+             if kind == "object:state-changed:focused":
+                 key = self.native_key(obj)
+                 if event.detail1:
+@@ -195,6 +203,39 @@ class NativeAccessibility:
+                 break
+             loop.iteration(False)
+ 
++    def listen(self):
++        """Take in what came before an action, and keep from here on what reports a change."""
++        for _ in range(32):
++            if not self.glib.MainContext.default().pending():
++                break
++            self.pump()
++        self.answers = []
++
++    def wait_for_answer(self, obj, sent, ctx):
++        """Return when obj's application has reported a change and is quiet again, or at the limit: not every
++        action changes something, so no answer is no error."""
++        end = min(sent + ANSWER_LIMIT, ctx.deadline - 0.05)
++        try:
++            process = self.atspi.Accessible.get_process_id(obj)
++        except self.glib.Error:
++            process = None  # gone, or it cannot say: only the limit is left
++        until = end
++        while (now := time.monotonic()) < until:
++            ctx.check()
++            self.pump()
++            heard, self.answers = self.answers, []
++            # Each question goes to the accessibility bus: a flood from other applications must not pass the limit.
++            if process is not None and any(at >= sent and time.monotonic() < end and self._is_from(source, process)
++                                           for at, source in heard):
++                until = min(end, time.monotonic() + ANSWER_QUIET)
++            time.sleep(max(0, min(0.005, until - time.monotonic())))
++
++    def _is_from(self, source, process):
++        try:
++            return self.atspi.Accessible.get_process_id(source) == process
++        except self.glib.Error:
++            return False
++
+     def begin(self, ctx):
+         self.ctx = ctx
+         ctx.check()
+diff --git a/tests/regression/background/test_linux_click_continuation.py b/tests/regression/background/test_linux_click_continuation.py
+index 97ab962..73f3ac7 100644
+--- a/tests/regression/background/test_linux_click_continuation.py
++++ b/tests/regression/background/test_linux_click_continuation.py
+@@ -35,7 +35,7 @@ def test_action_withdrawn_before_send_retains_pointer_fallback(linux, send_start
+     from computer_use_linux.control.native_action import NativeAction
+ 
+     op, ctx = linux
+-    ax = NS(glib=NS(Error=RuntimeError), begin=lambda ctx: ctx.check())
++    ax = NS(glib=NS(Error=RuntimeError), begin=lambda ctx: ctx.check(), listen=lambda: None)
+     present = {"state": "complete", "items": [{"name": "click"}]}
+     absent = {"state": "complete", "items": []}
+     action = NativeAction(
+diff --git a/tests/regression/test_linux_action_reaction.py b/tests/regression/test_linux_action_reaction.py
+new file mode 100644
+index 0000000..bf787b9
+--- /dev/null
++++ b/tests/regression/test_linux_action_reaction.py
+@@ -0,0 +1,238 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++"""An action by number is over when the application has answered it, or after 350 ms.
++
++A GTK 4 button acts 250 ms after AT-SPI's do_action has returned, and drops a second one that comes before that. The
++read after the action showed the state before it, and the same button twice in a row could count once.
++"""
++
++import importlib
++import sys
++import threading
++import time
++from collections import OrderedDict
++from pathlib import Path
++from types import SimpleNamespace
++from unittest.mock import patch
++
++import pytest
++
++TEXT = "object:text-changed:insert"
++BUTTON_TIMER = 0.25  # gtkbutton.c, ACTIVATE_TIMEOUT
++LIMIT = 0.35
++SLACK = 0.08  # a busy test computer
++
++
++class ProviderError(Exception):
++    pass
++
++
++@pytest.fixture(scope="module")
++def native():
++    source = Path(__file__).resolve().parents[2] / "os_adapter/linux/src"
++    with patch.object(sys, "path", [str(source), *sys.path]):
++        return SimpleNamespace(
++            pipeline=importlib.import_module("computer_use_linux.control.action.pipeline"),
++            accessibility=importlib.import_module("computer_use_linux.objects.native_accessibility"),
++            protocol=importlib.import_module("computer_use_linux.contracts.protocol"),
++        )
++
++
++@pytest.fixture
++def desktop(native, monkeypatch):
++    """The real event callback and action pipeline; the application (process 7) is what ``answer`` makes of it."""
++    due = []  # (when, kind, process)
++
++    class Loop:
++        @staticmethod
++        def pending():
++            return bool(due) and min(due)[0] <= time.monotonic()
++
++        @staticmethod
++        def iteration(_):
++            event = min(due)
++            due.remove(event)
++            _, kind, process = event
++            ax.event(SimpleNamespace(type=kind, detail1=1, source=SimpleNamespace(process=process)))
++
++    ax = object.__new__(native.accessibility.NativeAccessibility)
++    accessible = SimpleNamespace(get_process_id=lambda obj: obj.process, clear_cache_single=lambda obj: None)
++    ax._a = SimpleNamespace(Accessible=accessible, set_timeout=lambda *_: None)
++    ax.glib = SimpleNamespace(Error=ProviderError, MainContext=SimpleNamespace(default=lambda: Loop))
++    ax.native_key, ax.ctx, ax.dead, ax._state = id, None, {}, "ready"
++    ax.focus_events, ax.focus_lost = OrderedDict(), None
++    button = SimpleNamespace(process=7)
++    d = SimpleNamespace(answer=lambda: None, check=lambda: None, clicks=0, ctx=None, ax=ax, order=[])
++
++    def later(seconds, kind=TEXT, process=7):
++        due.append((time.monotonic() + seconds, kind, process))
++
++    def do_action(interface, method, obj, index):
++        assert (interface, method, obj) == ("Action", "do_action", button)
++        d.clicks += 1
++        d.order.append("send")
++        return d.answer() is not False
++
++    module = native.pipeline
++    selected, target = {"name": "click"}, {"surface": "s", "node": "n"}
++    monkeypatch.setattr(module, "resolve_native_target", lambda *_: ({}, selected, target, []))
++    monkeypatch.setattr(module, "collect_action_index", lambda *_: 0)
++    monkeypatch.setattr(module, "check_dispatch_conditions",
++                        lambda *_: d.check() or d.order.append("check") or button)
++    monkeypatch.setattr(module, "mark_dispatch_in_flight", lambda operation, ctx: ctx.sent())
++    pipeline = module.NativeActionPipeline(ax, SimpleNamespace(call=do_action), None)
++
++    def click(seconds=10.0, stop_after=None, stop="cancelled"):
++        d.ctx = native.protocol.Request(time.monotonic() + seconds, threading.Event())
++        if stop_after is not None:
++            threading.Timer(stop_after, getattr(d.ctx, stop).set).start()
++        began = time.monotonic()
++        receipt = pipeline.run(SimpleNamespace(), {}, d.ctx)
++        return receipt, time.monotonic() - began
++
++    listen = ax.listen if hasattr(ax, "listen") else lambda: None
++    ax.listen = lambda: d.order.append("take in") or listen()
++    d.later, d.click, d.due = later, click, due
++    return d
++
++
++def succeeded(receipt):
++    return receipt["dispatch"] == "dispatched" and not receipt.get("errorCode") and not receipt.get("error")
++
++
++def test_a_button_that_acts_250_ms_later_has_acted_when_the_action_is_over(desktop):
++    desktop.answer = lambda: desktop.later(BUTTON_TIMER)
++    receipt, took = desktop.click()
++    assert succeeded(receipt)
++    assert not desktop.due, "the read after the action comes before the application acted"
++    assert BUTTON_TIMER <= took < LIMIT + SLACK
++
++
++def test_an_application_that_answers_at_once_costs_little(desktop):
++    desktop.answer = lambda: desktop.later(0.005)
++    receipt, took = desktop.click()
++    assert succeeded(receipt) and not desktop.due and took < 0.15
++
++
++def test_what_follows_the_first_notice_closely_is_waited_for(desktop):
++    """The calculator adds its line of history, and then changes the display."""
++    def answer():
++        desktop.later(0.1, "object:children-changed:add")
++        desktop.later(0.12)
++
++    desktop.answer = answer
++    desktop.click()
++    assert not desktop.due
++
++
++@pytest.mark.parametrize("kind, process", [
++    ("object:state-changed:focused", 7), ("object:state-changed:pressed", 7), ("object:state-changed:armed", 7),
++    ("object:state-changed:active", 7), (TEXT, 8),
++])
++def test_the_press_itself_and_other_applications_are_no_answer(desktop, kind, process):
++    def answer():
++        desktop.later(0.01, kind, process)
++        desktop.later(BUTTON_TIMER)
++
++    desktop.answer = answer
++    desktop.click()
++    assert not desktop.due
++
++
++def test_notices_from_before_the_action_are_no_answer(desktop):
++    for _ in range(100):  # more than one pump takes in
++        desktop.later(0)
++    desktop.answer = lambda: desktop.later(BUTTON_TIMER)
++    desktop.click()
++    assert not desktop.due
++
++
++def test_a_notice_that_comes_during_the_last_check_is_no_answer(desktop):
++    """The text typed just before the click is reported late: the button has not acted yet."""
++    def check():
++        desktop.later(0)
++        desktop.ax.pump()
++
++    desktop.check = check
++    desktop.answer = lambda: desktop.later(BUTTON_TIMER)
++    desktop.click()
++    assert not desktop.due
++
++
++def test_a_flood_from_another_application_does_not_break_the_limit(desktop):
++    def process(source):
++        time.sleep(0.001)  # asked of the accessibility bus
++        return source.process
++
++    desktop.ax._a.Accessible.get_process_id = process
++    desktop.answer = lambda: [desktop.ax.answers.append((time.monotonic(), SimpleNamespace(process=8)))
++                              for _ in range(1500)]
++    receipt, took = desktop.click()
++    assert succeeded(receipt) and took < LIMIT + SLACK
++
++
++def test_a_button_that_changes_nothing_ends_at_the_limit_and_is_no_error(desktop):
++    receipt, took = desktop.click()
++    assert succeeded(receipt)
++    assert LIMIT - 0.01 <= took < LIMIT + SLACK
++
++
++def test_the_same_button_twice_acts_twice(desktop):
++    """GTK 4 drops an activation while the timer of the one before runs, and still answers yes."""
++    acted, busy_until = [], [0.0]
++
++    def answer():
++        now = time.monotonic()
++        if now >= busy_until[0]:
++            busy_until[0] = now + BUTTON_TIMER
++            acted.append(now)
++            desktop.later(BUTTON_TIMER)
++
++    desktop.answer = answer
++    for n in (1, 2, 3):
++        desktop.click()
++        assert len(acted) == n and not desktop.due, f"click {n} was lost or is not done yet"
++
++
++@pytest.mark.parametrize("stop", ["cancelled", "stopped"])
++def test_a_pause_or_a_stop_ends_the_wait_at_once_and_the_click_stays_reported(desktop, stop):
++    """A pause cancels the call under way (openSkydive, arbiter.py). What was sent must not look unsent."""
++    receipt, took = desktop.click(stop_after=0.05, stop=stop)
++    assert 0.04 <= took < 0.05 + SLACK
++    assert receipt["dispatch"] == "dispatched"
++    assert "cancelled" in str(receipt)
++    assert desktop.clicks == 1
++
++
++def test_the_wait_ends_before_the_requests_deadline_and_does_not_make_it_fail(desktop):
++    receipt, took = desktop.click(seconds=0.2)
++    assert succeeded(receipt) and took < 0.2
++
++
++def test_nothing_comes_between_the_last_check_and_the_send(desktop):
++    desktop.click()
++    assert desktop.order[-2:] == ["check", "send"]
++
++
++def test_an_action_the_application_refused_is_not_waited_for(desktop):
++    desktop.answer = lambda: False
++    receipt, took = desktop.click()
++    assert receipt["dispatch"] != "dispatched" and took < 0.1
++    assert getattr(desktop.ax, "answers", None) is None, "notices would be kept for ever"
++
++
++def test_an_application_that_does_not_tell_its_process_is_given_the_whole_time(desktop):
++    def gone(_):
++        raise ProviderError
++
++    desktop.answer = lambda: desktop.later(BUTTON_TIMER)
++    desktop.ax._a.Accessible.get_process_id = gone
++    receipt, took = desktop.click()
++    assert succeeded(receipt) and not desktop.due and took >= LIMIT - 0.01
++
++
++def test_only_actions_by_number_wait(native):
++    """Keys, text and the mouse act at once in GTK 4; a wait there would only cost time."""
++    root = Path(native.pipeline.__file__).resolve().parents[2]
++    callers = [str(f.relative_to(root)) for f in root.rglob("*.py") if "wait_for_answer(" in f.read_text("utf-8")]
++    assert sorted(callers) == ["control/action/pipeline.py", "objects/native_accessibility.py"]
+diff --git a/tests/regression/test_linux_explicit_actions.py b/tests/regression/test_linux_explicit_actions.py
+index 1c0123a..fa0a936 100644
+--- a/tests/regression/test_linux_explicit_actions.py
++++ b/tests/regression/test_linux_explicit_actions.py
+@@ -121,6 +121,8 @@ def scene(native_modules):
+     )
+     ax = SimpleNamespace(
+         ctx=ctx,
++        listen=lambda: None,
++        wait_for_answer=lambda *_: None,
+         glib=SimpleNamespace(Error=ProviderError),
+         dead={},
+         refresh=refresh,
+diff --git a/tests/regression/test_linux_keyboard_hint_events.py b/tests/regression/test_linux_keyboard_hint_events.py
+index f5c5e87..b8eb731 100644
+--- a/tests/regression/test_linux_keyboard_hint_events.py
++++ b/tests/regression/test_linux_keyboard_hint_events.py
+@@ -68,6 +68,7 @@ def scene(native_modules):
+         _state="ready",
+         _clear_cache=Mock(),
+         focus_events=OrderedDict(),
++        answers=None,
+     )
+     desktop = SimpleNamespace(
+         active=lambda: "x-window",

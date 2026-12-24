@@ -66,6 +66,11 @@ Each patch's note says what it does in full. In short:
   Explorer opens one folder window at This PC when only the desktop and the taskbar are there, and the lists say so.
 - `0026-handle-repeated-records-once-on-windows.patch`: on Windows a read handles the records that almost every element
   repeats (absent fields, empty relations) once, not at every element. The reply is the same.
+- `0030-ask-for-a-linux-window-in-one-go.patch`: on Linux a read asks for the facts of many controls at once instead
+  of waiting for each reply. The content is the same; the patch says what was measured.
+- `0032-wait-for-the-answer-to-an-action-by-number.patch`: on Linux, an action on an element by number ends when the
+  application has reported a change and is quiet, or after 350 ms. A GTK 4 button acts 250 ms after it was told to, and
+  the result showed the window as it was before the click.
 
 ## Adding a patch
 
