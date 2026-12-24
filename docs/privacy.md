@@ -16,7 +16,8 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   accessibility text, read before the model asks for it. On macOS, with Cloud voice, a closed app a spoken request
   names may be opened for that read (`OPENSKYDIVE_OPEN_FIRST=0` turns this off).
   Only the provider you select gets these requests, at the address below, with the key from the variable named beside it.
-  With `OPENSKYDIVE_GATEWAY_URL` set ([models](models.md)), a provider with a key is reached at that address instead:
+  When the app is started with `OPENSKYDIVE_GATEWAY_URL` set (your shell profile alone does not count,
+  [models](models.md)), a provider with a key is reached at that address instead:
 
   | Provider | Address | Key |
   | --- | --- | --- |
@@ -68,7 +69,7 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   model server at `OPENSKYDIVE_API_BASE`, and only an address on this computer is accepted. Cloud voice, when it is on,
   still sends what you say to its provider.
 - **Your keys** stay in the system keychain (or your environment) and go only to the provider they belong to, or to the
-  gateway you set for it (`OPENSKYDIVE_GATEWAY_URL`, [models](models.md)). The
+  gateway the app was started with (`OPENSKYDIVE_GATEWAY_URL`, [models](models.md)). The
   keychain is Keychain on macOS, Credential Manager on Windows and Secret Service on Linux, and the entries are
   under `dev.thinkflowlab.openskydive`. openSkydive can replace a saved key but never deletes one: remove it in the
   keychain itself.
