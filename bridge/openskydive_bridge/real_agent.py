@@ -35,7 +35,7 @@ from .model_config import (
 )
 from . import driver_patches
 from .driver_warm import CONNECT_ONLY, CONNECT_TITLE, Warmth
-from .openjiuwen_shapes import AgentFailed, Call, answer_text, as_sent, read_call
+from .openjiuwen_shapes import AgentFailed, Call, answer_text, argument_names, as_sent, read_call
 from .first_look import exchange, look_code, named_apps, running_apps
 from . import open_first
 from .restart import Refresher, with_apps
@@ -770,10 +770,14 @@ def _with_note(output: Any, note: str | None) -> Any:
     return output
 
 
-def unknown_arguments(names: list[str]) -> str:
+def unknown_arguments(names: list[str], offers_plan: bool = False) -> str:
     """What the model is told of arguments computer_use does not have: the driver names only the wrong one, which a
-    model took for a broken tool."""
+    model took for a broken tool. The arguments of a plan are run_plan's: told to send the call again, a model sent the
+    same plan to computer_use up to four times."""
     said = ", ".join(json.dumps(name[:40], ensure_ascii=False) for name in names[:3])
+    if offers_plan and "steps" in names:
+        return (f"Not run: computer_use has no argument {said}. Those are run_plan's arguments, and run_plan is a tool "
+                "of its own. Nothing ran and both tools work: call run_plan with this plan, its steps as a list.")
     return (f"Not run: computer_use has no argument {said}. It takes only \"code\" (a string) and, if you like, "
             "\"title\" (one short string). Nothing ran and the tool works: send the call again with those.")
 
@@ -801,11 +805,11 @@ async def screen(arguments: object, authorize: Authorize, offers_watch: bool = F
     granted = False
     try:
         call = read_call(arguments)
+        unknown = [name for name in argument_names(arguments) if name not in ARGUMENTS and name != BASELINE]
+        if unknown:
+            return unknown_arguments(unknown, offers_plan and call is None)
         if call is None:
             return UNREADABLE
-        unknown = [name for name in call.arguments if name not in ARGUMENTS and name != BASELINE]
-        if unknown:
-            return unknown_arguments(unknown)
         note = check(call.code, offers_watch, KNOWN, offers_plan)
         if note is not None:
             return note
