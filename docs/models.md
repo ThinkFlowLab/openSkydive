@@ -4,8 +4,9 @@
 
 Pick a provider in **Settings → Models**, enter a model ID, paste the key if it needs one and choose **Save**. The
 setup window offers the same providers. Choose a model that supports tool calls and, for screenshots, vision. The
-default is OpenRouter with `qwen/qwen4-35b-a3b`. For Ollama or LM Studio, enter a model you have loaded, such
-as `qwen3.5:9b` in Ollama; see [what we tested](#run-the-agent-on-a-local-model).
+default is OpenRouter with `qwen/qwen4-35b-a3b`. Most providers start with one suggested model filled in; type another
+ID to use a different one. A suggestion is a starting point, and [what we tested](#run-the-agent-on-a-local-model) on a
+local model is listed below. For LM Studio and Custom server, enter the ID your server uses.
 
 With **Streaming** picked under **How tasks run**, Gemini Live runs your tasks, except in Private mode, which uses the
 model you set here. The line under **How tasks run** names what your tasks and your voice are set to. Saving a model does
@@ -50,17 +51,17 @@ or unset it, or that provider's key goes there too. Ollama, LM Studio and Custom
 Cloud voice, Streaming, Qwen Omni and the local Qwen brain do not use the gateway: they go to their own addresses, with the same key
 where the provider is the same. For Gemini Live, `OPENSKYDIVE_GEMINI_URL` names another one ([live voice](live-voice.md)).
 
-| Provider | Key |
-| --- | --- |
-| OpenRouter (default) | `OPENROUTER_API_KEY` |
-| Anthropic | `ANTHROPIC_API_KEY` |
-| OpenAI | `OPENAI_API_KEY` |
-| Google | `GEMINI_API_KEY` |
-| DeepSeek (e.g. `deepseek-flash`) | `DEEPSEEK_API_KEY` |
-| Ollama, on this computer | none |
-| LM Studio, on this computer | none |
-| Custom server, any OpenAI-compatible address | `OPENSKYDIVE_API_KEY`, if it needs one |
-| Demo (`demo/scripted`), a scripted task | none; no model runs, nothing is sent over the network, and nothing is clicked |
+| Provider | Suggested model | Key |
+| --- | --- | --- |
+| OpenRouter (default) | `qwen/qwen4-35b-a3b` | `OPENROUTER_API_KEY` |
+| Anthropic | `claude-haiku-5-5` | `ANTHROPIC_API_KEY` |
+| OpenAI | `gpt-4.1-mini` | `OPENAI_API_KEY` |
+| Google | `gemini-4-hydrogen` | `GEMINI_API_KEY` |
+| DeepSeek | `deepseek-flash` | `DEEPSEEK_API_KEY` |
+| Ollama, on this computer | `qwen3.5:9b` | none |
+| LM Studio, on this computer | none | none |
+| Custom server, any OpenAI-compatible address | none | `OPENSKYDIVE_API_KEY`, if it needs one |
+| Demo (`demo/scripted`), a scripted task | none | none; no model runs, nothing is sent over the network, and nothing is clicked |
 
 Error text in the overlay, in History and in the bridge's log shows `[redacted]` in place of a key. The bridge
 replaces the value of each variable above (8 characters or longer), and anything shaped like a key: a value of 16
@@ -95,7 +96,7 @@ Download the model, in a second terminal:
 ollama pull qwen3.5:9b
 ```
 
-Then pick **Ollama** in **Settings → Models**, enter `qwen3.5:9b` and choose **Save**.
+Then pick **Ollama** in **Settings → Models** and choose **Save**; `qwen3.5:9b` is filled in.
 
 Limits of local models:
 
