@@ -16,7 +16,10 @@ import {
   guideComplete,
   guideFinished,
   HANDS_BUSY,
+  hasSetupGaps,
+  isDemoActive,
   isRunning,
+  PICK_APP,
   PICTURE_MAX_SIDE,
   takesDictation,
   talksThrough,
@@ -24,6 +27,7 @@ import {
   takesRequest,
   takesSteering,
   taskMode,
+  voiceOffline,
   type LiveVoice,
   type OverlayState,
   type Phase,
@@ -32,6 +36,7 @@ import type { Intent } from "../core/intent";
 import { isPreviewDataUrl, type OverlayMode, type VoiceProvider, type VoiceState } from "../core/protocol";
 import { micIntent } from "../core/shortcutRouter";
 import { forInputMethod, NO_KEY_LABELS, type KeyLabels } from "../core/shortcuts";
+import { onboardingCopy, type OnboardingCopy, type UiLocale } from "../core/uiLocale";
 import { MODES, modeInfo } from "./modes";
 import { picturesSeen, TalkLine } from "./talkLine";
 import { billedTo, CLOUD_SOURCES, speechGoes } from "./voiceChecklist";
@@ -151,6 +156,51 @@ const RUN_FOR_REAL: ButtonSpec = { label: "Run it for real", intent: { type: "ru
 const FOLLOW_UP: ButtonSpec = { label: "Follow up", intent: { type: "open" }, key: "toggle" };
 /** No key: the shortcut opens the bar for a new request. */
 const FOLLOW_UP_STOPPED: ButtonSpec = { label: "Follow up", intent: { type: "open", followUp: true } };
+
+interface FailureRecovery {
+  button: ButtonSpec;
+  hint: string;
+}
+
+/**
+ * Maps a task failure to the most direct recovery destination and neutral hint, considering both error keywords and
+ * whether the failure happened before any desktop step ran (e.g., raw Gemini 404 before step 1), without assuming
+ * every 404 is a wrong model name.
+ */
+function recoveryForFailure(state: OverlayState, t: OnboardingCopy): FailureRecovery | null {
+  if (state.phase !== "failed") return null;
+  if (state.message === PICK_APP) {
+    return { button: { label: t.openPrivacy, intent: { type: "openPane", pane: "privacy" } }, hint: t.recoveryPrivacyHint };
+  }
+  const text = `${state.message} ${state.detail}`;
+  if (/\b(accessibility|screen recording|screen capture|not trusted|tcc)\b|辅助功能|录屏/i.test(text)) {
+    return { button: { label: t.openPermissions, intent: { type: "openWelcome" } }, hint: t.recoveryPermissionsHint };
+  }
+  if (/\b(microphone|mic|audio device|speech recognition|cloud voice|live voice)\b|麦克风|语音/i.test(text)) {
+    return { button: { label: t.openVoice, intent: { type: "openPane", pane: "voice" } }, hint: t.recoveryVoiceHint };
+  }
+  const modelLike =
+    /\b([a-z0-9_]*api[_ ]?key|keychain|provider|model|api version|endpoint|base_url|settings|unauthorized|authentication|invalid_api_key|connection refused|econnrefused|ollama|lm studio)\b|models\/|密钥|模型设置/i.test(
+      text,
+    );
+  const preStepHttp =
+    state.steps.length === 0 &&
+    /(?:\b(?:http|error\s+code|status(?:\s+code)?)\s*[:=]?\s*(?:401|403|404)\b|\b(?:401|403|404)\s+(?:unauthorized|forbidden|not\s+found)\b|['"]code['"]\s*:\s*(?:401|403|404)\b)/i.test(
+      text,
+    );
+  if (modelLike || preStepHttp) {
+    return { button: { label: t.openModels, intent: { type: "openPane", pane: "models" } }, hint: t.recoveryModelsHint };
+  }
+  return null;
+}
+
+/** One-line control reminder that matches the effective mode and pauseOnInput setting. */
+function quickTipsText(mode: OverlayMode, pauseOnInput: boolean, t: OnboardingCopy): string {
+  if (!pauseOnInput) return t.quickTipsBase;
+  if (mode === "act") return `${t.quickTipsBase} · ${t.quickTipsActPause}`;
+  if (mode === "background") return `${t.quickTipsBase} · ${t.quickTipsBgPause}`;
+  return t.quickTipsBase;
+}
 
 const TONES: Record<Phase, Tone> = {
   idle: "blue",
@@ -710,6 +760,11 @@ export function cloudLine(state: OverlayState): string {
   const spent = `$${liveVoice.spentUsd.toFixed(2)} so far`;
   const { provider = "gemini", note } = liveVoice;
   const source = CLOUD_SOURCES[provider];
+  if (voiceOffline(liveVoice)) {
+    const review = takesRequest(state.phase) && state.draft ? " Review the text before pressing Run." : "";
+    const retry = liveVoice.listening ? " Mic on. Speak to retry." : "";
+    return `${lostWords(state)}${note}${review} Settings → Models → Check setup.${retry} ${speechGoes(source)}${billedTo(source)}, ${spent}.${picturesToo(state, provider)}`;
+  }
   const waits = note || "Please wait for microphone access. Allow it in System Settings if prompted.";
   if (!liveVoice.listening) return `${waits} ${speechGoes(source)}.${picturesToo(state, provider)}`;
   return `${lostWords(state)}${CLOUD_ON}: your microphone is on. ${speechGoes(source)}${billedTo(source)}, ${spent}.${picturesToo(state, provider)}${note && ` ${note}`}`;
@@ -733,9 +788,10 @@ function badgeText({ provider, activity }: LiveVoice, short: boolean): string {
 
 function updateBadge(badge: HTMLElement, { liveVoice, phase }: OverlayState, short: boolean): void {
   const { activity } = liveVoice;
-  setAttr(badge, "title", CLOUD_ON);
-  setAttr(badge, "data-voice", liveVoice.listening && activity ? activity.state : null);
-  setText(badge, liveVoice.listening ? badgeText(liveVoice, short) : "Starting voice…");
+  const offline = voiceOffline(liveVoice);
+  setAttr(badge, "title", offline ? liveVoice.note : CLOUD_ON);
+  setAttr(badge, "data-voice", offline ? "offline" : liveVoice.listening && activity ? activity.state : null);
+  setText(badge, offline ? "Voice offline" : liveVoice.listening ? badgeText(liveVoice, short) : "Starting voice…");
   setShown(badge, phase !== "stopped" && (liveVoice.on || liveVoice.opening === "gpt-live"));
 }
 
@@ -876,7 +932,10 @@ function markOutcome(node: Element, state: OverlayState): void {
 }
 
 function resultButtons(state: OverlayState): ButtonSpec[] {
-  if (state.phase === "failed") return [...retryOf(state), DISMISS];
+  if (state.phase === "failed") {
+    const fix = recoveryForFailure(state, onboardingCopy(state.uiLocale));
+    return [...retryOf(state), ...(fix === null ? [] : [fix.button]), DISMISS];
+  }
   if (canRunForReal(state)) return [RUN_FOR_REAL, DISMISS];
   return ENDED.includes(state.phase) ? [DISMISS] : [];
 }
@@ -1085,6 +1144,20 @@ class Panel {
   private readonly run: HTMLButtonElement;
   private readonly modes = new Map<OverlayMode, HTMLButtonElement>();
   private readonly modeHint: HTMLElement;
+  private readonly demoBanner: HTMLElement;
+  private readonly demoBannerText: HTMLElement;
+  private readonly demoSwitch: HTMLButtonElement;
+  private readonly setupBanner: HTMLElement;
+  private readonly setupBannerText: HTMLElement;
+  private readonly setupPermBtn: HTMLButtonElement;
+  private readonly setupModelBtn: HTMLButtonElement;
+  private readonly setupDemoBtn: HTMLButtonElement;
+  private readonly starters: HTMLElement;
+  private readonly starterLabel: HTMLElement;
+  private readonly starterChips: HTMLElement;
+  private readonly screenPrivacyNote: HTMLElement;
+  private readonly quickTips: HTMLElement;
+  private shownStarterKey = "";
   private readonly voiceNote: HTMLElement;
   private readonly steerNote: HTMLElement;
   private readonly turns: HTMLOListElement;
@@ -1136,6 +1209,7 @@ class Panel {
   private readonly result: HTMLElement;
   private readonly answer: HTMLElement;
   private readonly detail: HTMLElement;
+  private readonly recoveryHint: HTMLElement;
   private readonly resultButtons: ButtonRow;
   private shownTurns = -1;
   /** The height the bar had room for when it was last drawn (`barRoom.ts`). */
@@ -1144,7 +1218,7 @@ class Panel {
   private broughtFor = "";
 
   constructor(
-    emit: Emit,
+    private readonly emit: Emit,
     private readonly voice: VoiceInfo,
     readHistory: ReadHistory,
     private readonly seeing: Seeing,
@@ -1211,6 +1285,34 @@ class Panel {
       return button;
     });
     this.modeHint = el("p", { class: "mode-hint", "data-part": "mode-hint" });
+    this.demoBannerText = el("span", { class: "demo-banner-text" });
+    this.demoSwitch = el("button", { type: "button", class: "btn cloud-off", "data-part": "demo-switch" });
+    this.demoSwitch.addEventListener("click", () => emit({ type: "openPane", pane: "models" }));
+    this.demoBanner = el("div", { class: "demo-banner", "data-part": "demo-banner", role: "status" }, [
+      this.demoBannerText,
+      this.demoSwitch,
+    ]);
+    this.setupBannerText = el("span", { class: "setup-banner-text" });
+    this.setupPermBtn = el("button", { type: "button", class: "btn cloud-off", "data-part": "setup-permissions" });
+    this.setupPermBtn.addEventListener("click", () => emit({ type: "openWelcome" }));
+    this.setupModelBtn = el("button", { type: "button", class: "btn cloud-off", "data-part": "setup-model" });
+    this.setupModelBtn.addEventListener("click", () => emit({ type: "openPane", pane: "models" }));
+    this.setupDemoBtn = el("button", { type: "button", class: "btn cloud-off", "data-part": "setup-demo" });
+    this.setupDemoBtn.addEventListener("click", () => emit({ type: "useDemo" }));
+    this.setupBanner = el("div", { class: "setup-banner", "data-part": "setup-banner", role: "status" }, [
+      this.setupBannerText,
+      el("span", { class: "setup-banner-actions" }, [this.setupPermBtn, this.setupModelBtn, this.setupDemoBtn]),
+    ]);
+    this.starterLabel = el("span", { class: "starter-label" }, ["Try"]);
+    this.starterChips = el("div", { class: "starter-chips" });
+    this.screenPrivacyNote = el("p", { class: "screen-privacy-note", "data-part": "screen-privacy-note" });
+    this.quickTips = el("p", { class: "quick-tips", "data-part": "quick-tips" });
+    this.starters = el("div", { class: "starters", "data-part": "starters" }, [
+      el("div", { class: "starter-row" }, [this.starterLabel, this.starterChips]),
+      this.screenPrivacyNote,
+      this.quickTips,
+    ]);
+    this.fillStarters(false, "en");
 
     this.turns = el("ol", { class: "turns", "data-part": "turns" });
     this.request = el("span", { class: "request", "data-part": "request" });
@@ -1252,7 +1354,8 @@ class Panel {
     this.askPreview = new Preview(this.ask, () => this.pictureMissing, (id, shown) => emit({ type: "picture", id, shown }));
     this.answer = el("p", { class: "answer", "data-part": "answer" });
     this.detail = el("p", { class: "detail", "data-part": "detail" });
-    this.result = el("div", { class: "result" }, [this.answer, this.detail]);
+    this.recoveryHint = el("p", { class: "recovery-hint", "data-part": "recovery-hint" });
+    this.result = el("div", { class: "result" }, [this.answer, this.detail, this.recoveryHint]);
     this.nowHead = el("div", { class: "now-head", "data-part": "now-head" }, [this.request, this.sharing, this.model, this.elapsed, this.nowButtons.node]);
     this.now = el("section", { class: "now", "data-part": "now" }, [
       this.nowHead,
@@ -1282,15 +1385,63 @@ class Panel {
         el("div", { class: "tools-end" }, [this.mic, this.run]),
       ]),
       this.modeHint,
+      this.demoBanner,
+      this.setupBanner,
       this.talkLine.node,
       this.cloudStatus,
       this.cloudNext,
       this.voiceNote,
       this.steerNote,
+      this.starters,
       this.historyDrawer.node,
       body,
       this.askFoot,
     ]);
+  }
+
+  private fillStarters(demo: boolean, uiLocale: UiLocale): void {
+    const key = `${demo}:${uiLocale}`;
+    if (this.shownStarterKey === key) return;
+    this.shownStarterKey = key;
+    const t = onboardingCopy(uiLocale);
+    setText(this.starterLabel, t.starterLabel);
+    setText(this.screenPrivacyNote, t.screenPrivacyNote);
+    setShown(this.screenPrivacyNote, !demo);
+    const prompts = demo ? [t.demoStarter] : t.starters;
+    this.starterChips.replaceChildren(
+      ...prompts.map((text) => {
+        const chip = el("button", { type: "button", class: "starter-chip", "data-part": "starter-chip" }, [text]);
+        chip.addEventListener("click", () => {
+          this.emit({ type: "typed", text });
+          this.setInput(text);
+          this.focus();
+        });
+        return chip;
+      }),
+    );
+  }
+
+  private updateSetupBanner(state: OverlayState, demo: boolean, t: OnboardingCopy): void {
+    const gaps = state.setupGaps;
+    const show = !demo && hasSetupGaps(gaps) && !isRunning(state.phase) && state.phase !== "confirm";
+    setShown(this.setupBanner, show);
+    if (!show) return;
+    const perms = [
+      ...(gaps.accessibility ? [t.missingNames.accessibility] : []),
+      ...(gaps.screen ? [t.missingNames.screen] : []),
+    ].join(t.missingJoiner);
+    const text = gaps.model && perms
+      ? t.setupNeededBoth(perms)
+      : gaps.model
+        ? t.setupNeededModel
+        : t.setupNeededPermissions(perms);
+    setText(this.setupBannerText, text);
+    setText(this.setupPermBtn, t.finishPermissions);
+    setText(this.setupModelBtn, t.setUpModel);
+    setText(this.setupDemoBtn, t.tryDemoFirst);
+    setShown(this.setupPermBtn, perms !== "");
+    setShown(this.setupModelBtn, gaps.model);
+    setShown(this.setupDemoBtn, gaps.model);
   }
 
   update(state: OverlayState, labels: KeyLabels): void {
@@ -1429,6 +1580,23 @@ class Panel {
     if (this.run.disabled === runs) this.run.disabled = !runs;
     this.updateModes(state, steers);
     this.updateMic(state);
+    const t = onboardingCopy(state.uiLocale);
+    const demo = isDemoActive(state);
+    setText(this.demoBannerText, state.demoForced ? t.demoForcedBanner : t.demoSavedBanner);
+    setText(this.demoSwitch, t.switchRealModel);
+    setShown(this.demoSwitch, !state.demoForced);
+    setShown(this.demoBanner, demo && !isRunning(state.phase) && state.phase !== "confirm");
+    this.updateSetupBanner(state, demo, t);
+    this.fillStarters(demo, state.uiLocale);
+    setText(this.quickTips, quickTipsText(state.mode, state.pauseOnInput, t));
+    const freshPrompt =
+      state.phase === "prompt" &&
+      state.draft.trim() === "" &&
+      state.turns.length === 0 &&
+      state.request === "" &&
+      state.drawer === null &&
+      !state.asksGptLive;
+    setShown(this.starters, freshPrompt);
     const note = voiceLine(state, this.voice, labels);
     setText(this.voiceNote, note);
     setShown(this.voiceNote, note !== "");
@@ -1730,6 +1898,9 @@ class Panel {
     setText(this.answer, finished ? state.message : "");
     setText(this.detail, state.phase === "failed" ? state.detail : "");
     setShown(this.detail, state.phase === "failed" && state.detail !== "");
+    const recovery = recoveryForFailure(state, onboardingCopy(state.uiLocale));
+    setText(this.recoveryHint, recovery === null ? "" : recovery.hint);
+    setShown(this.recoveryHint, recovery !== null);
     this.resultButtons.update(resultButtons(state), labels);
   }
 }

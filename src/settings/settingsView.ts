@@ -1,11 +1,12 @@
 import { historyMeta, inSentenceCase } from "../core/format";
 import { DEMO_MODEL, formatModelRef, isDemoModel, type ModelRef } from "../core/modelRef";
 import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, recordedKeys, usedBy, type Action, type Bindings, type Platform, type PressedKeys } from "../core/shortcuts";
+import { onboardingCopy, resolveUiLocale } from "../core/uiLocale";
 import { el } from "../ui/dom";
 import { repositoryLink } from "../ui/starPrompt";
 import { dictationNote, VOICE_UNAVAILABLE } from "../ui/voice";
 import type { View } from "../core/overlayState";
-import type { Appearance, HistoryItem, Install, Language, Settings, SettingsApi, UpdateStatus } from "./api";
+import { classifyModelConnection, type Appearance, type HistoryItem, type Install, type Language, type Settings, type SettingsApi, type UpdateStatus } from "./api";
 import { Drafts, hasUnsaved } from "./drafts";
 import { realtimeInUse, taskModelInUse, tasksInUse } from "./inUse";
 import { createModelPicker, whileLocked } from "./modelPicker";
@@ -162,8 +163,9 @@ function segments<K extends "appearance" | "defaultView">(name: K, label: string
 function savedLine(model: ModelRef, now: Settings): string {
   const name = formatModelRef(model);
   if (name !== formatModelRef(now.model)) return "";
-  if (taskModelInUse(now) === "configured") return `Saved ${name}. It applies from the next task.`;
-  return `Saved ${name}. It is not in use yet. ${tasksInUse(now)} To use the saved model, pick “${configuredName(model)}” above.`;
+  const copy = onboardingCopy(resolveUiLocale(now.language));
+  if (taskModelInUse(now) === "configured") return copy.savedLocally(name);
+  return copy.savedNotInUse(name, tasksInUse(now), configuredName(model));
 }
 
 interface SavedNote {
@@ -420,7 +422,8 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   root.replaceChildren(el("div", { class: "settings" }, [nav, body]));
 
   /** Looks again, on the open Models page, which modes can be picked: a key may have been saved elsewhere. */
-  let refreshModes = async (): Promise<void> => {};
+  let activeModes: TaskModes | undefined;
+  let busy = false;
 
   const refusals = new Refusals(body);
   const drafts = new Drafts<Pane>(body);
@@ -469,6 +472,69 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     return field(label, input, why);
   };
   const voiceUnavailable = voiceWhy ?? `${VOICE_UNAVAILABLE}.`;
+
+  const setupCheck = (): HTMLElement => {
+    const run = el("button", { type: "button", class: "btn" }, ["Check setup"]);
+    const online = el("input", { type: "checkbox" });
+    const results = el("div", { role: "status" });
+    let revision = 0;
+    let localOnly = true;
+    follow((now) => {
+      revision++;
+      results.replaceChildren();
+      localOnly = now.privateMode || isDemoModel(now.model);
+      online.checked = false;
+      online.disabled = localOnly || run.disabled;
+    });
+    run.addEventListener("click", async () => {
+      const current = revision;
+      const testedOnline = online.checked;
+      run.disabled = online.disabled = true;
+      const copy = onboardingCopy(resolveUiLocale(stored.now.language));
+      results.textContent = copy.checking;
+      try {
+        const rows = await api.checkSetup(testedOnline);
+        if (revision !== current) return;
+        const verdict = classifyModelConnection(rows, testedOnline);
+        const summaryText =
+          verdict === "verified"
+            ? copy.connectionVerified
+            : verdict === "failed"
+              ? copy.connectionFailed
+              : copy.connectionNotTested;
+        const summary = testedOnline
+          ? [
+              el(
+                "p",
+                { class: verdict === "verified" ? "ok" : "warn", "data-part": "connection-status", "data-connection": verdict },
+                [summaryText],
+              ),
+            ]
+          : [];
+        results.replaceChildren(
+          ...summary,
+          ...rows.map(({ name, status, text, fix }) => {
+            const label = status === "ok" ? copy.localCheckOk : status === "missing" ? copy.localCheckActionNeeded : copy.localCheckWarn;
+            const hint = fix && !text.includes(fix) ? " — " + fix : "";
+            return el("p", { class: status === "ok" ? "ok" : "warn", ...(name === undefined ? {} : { "data-row": name }) }, [
+              label + " · " + text + hint,
+            ]);
+          }),
+        );
+      } catch (error) {
+        if (revision === current) results.textContent = messageOf(error);
+      } finally {
+        run.disabled = online.checked = false;
+        online.disabled = localOnly;
+      }
+    });
+    return el("div", { "data-part": "setup-check" }, [
+      run,
+      field("Include connection tests (may incur charges)", online,
+        "Checks saved settings locally by default. Connection tests may send a fixed prompt or open a session. No audio or screenshots."),
+      results,
+    ]);
+  };
 
   /** Filled in when the check answers, a few seconds later; the pane is usable meanwhile. */
   const localModelLine = (): HTMLElement => {
@@ -535,17 +601,19 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       const modes: TaskModes = await createTaskModes({
         api,
         dictates: voice,
-        keyStored: () => refreshModes(),
+        keyStored: async () => activeModes?.refresh(),
         settings: () => stored.now,
         pick: (taskModel) => save(() => ({ taskModel }), modes.node),
       });
-      refreshModes = () => modes.refresh();
+      activeModes = modes;
+      modes.busy(busy);
       follow(({ model }) => {
         modes.sync();
         demoOn.hidden = !isDemoModel(model);
         demo.disabled = isDemoModel(model);
       });
       const saved = savedNote(follow);
+      const verifyHint = el("p", { class: "hint", "data-part": "saved-verify-hint", hidden: "" });
       const picker = createModelPicker(
         {
           keyStatus: (provider) => api.keyStatus(provider),
@@ -557,20 +625,28 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
             await stored.change(() => change);
             refusals.clear();
           },
+          ...(api.openKeyPage === undefined ? {} : { openKeyPage: (provider) => api.openKeyPage!(provider) }),
         },
         {
           inUse: stored.now,
           saveLabel: "Save",
+          locale: resolveUiLocale(stored.now.language),
           actions: [demo],
           saved: ({ model }) => {
             saved.say(model, stored.now);
+            const copy = onboardingCopy(resolveUiLocale(stored.now.language));
+            verifyHint.textContent = copy.savedCheckPrompt;
+            verifyHint.hidden = isDemoModel(model) || stored.now.privateMode;
             drafts.forget("models", picker, () => void render());
           },
           refused: (reason) => refusals.sayForForm(reason, picker),
         },
       );
       picker.dataset["draft"] = "model";
-      picker.addEventListener("input", saved.clear);
+      picker.addEventListener("input", () => {
+        saved.clear();
+        verifyHint.hidden = true;
+      });
       demo.addEventListener("click", async () => {
         if (!(await whileLocked(demo, () => save(() => ({ model: DEMO_MODEL }), picker)))) return;
         picker.reset();
@@ -578,6 +654,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         await show("models");
       });
       into.append(
+        setupCheck(),
         modes.node,
         modelSection(follow, [
           demoOn,
@@ -587,6 +664,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           ]),
         ]),
         saved.node,
+        verifyHint,
       );
       into.append(el("h3", {}, ["Fast local model"]), localModelLine());
     },
@@ -765,8 +843,8 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   await render();
   const update = (next: Settings): void => {
     stored.update(next);
-    if (pane === "models") void refreshModes();
+    if (pane === "models") void activeModes?.refresh();
   };
 
-  return { show, update, voiceBusy: (on) => voicePane.busy(on) };
+  return { show, update, voiceBusy(on) { busy = on; voicePane.busy(on); activeModes?.busy(on); } };
 }

@@ -36,7 +36,7 @@ async def checked(provider, monkeypatch, answer=None, status=None, close=None):
         return await voice_check.problem(provider, ENV), heard
 
 
-@pytest.mark.parametrize("provider", ["qwen", "openai"])
+@pytest.mark.parametrize("provider", ["qwen", "openai", "qwen-omni"])
 async def test_a_session_that_opens_is_no_problem_and_gets_no_sound(monkeypatch, provider):
     problem, heard = await checked(provider, monkeypatch, {"type": "session.updated"})
     assert problem is None
@@ -44,6 +44,7 @@ async def test_a_session_that_opens_is_no_problem_and_gets_no_sound(monkeypatch,
 
 
 @pytest.mark.parametrize(("provider", "answer", "said"), [
+    ("qwen-omni", {"type": "error", "error": {"code": "InvalidApiKey", "message": SECRET}}, "DashScope refused the key."),
     ("qwen", {"code": "Arrearage", "message": SECRET}, "Your Alibaba Cloud account has an unpaid balance."),
     ("qwen", {"type": "error", "error": {"code": "Arrearage", "message": SECRET}}, "has an unpaid balance"),
     ("qwen", {"type": "error", "error": {"code": "InvalidApiKey", "message": SECRET}}, "DashScope refused the key."),

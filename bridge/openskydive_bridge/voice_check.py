@@ -31,6 +31,19 @@ async def _ignore(_: LiveEvent) -> None:
 
 async def problem(provider: str, env: Mapping[str, str]) -> str | None:
     """Why no session opens, in words for the person; None when one did."""
+    if provider == "qwen-omni":
+        from .live_brain import BRAIN_PROMPT, BRAIN_TOOLS, QwenWire
+
+        try:
+            wire = QwenWire(env)
+            async with asyncio.timeout(LIMIT_S):
+                try:
+                    await wire.open(BRAIN_PROMPT, BRAIN_TOOLS)
+                finally:
+                    await wire.close()
+        except Exception as error:  # noqa: BLE001 - never echo a provider response
+            return why("qwen", error)
+        return None
     try:
         backend = create_backend(env, provider=provider)
         async with asyncio.timeout(LIMIT_S):
@@ -94,7 +107,7 @@ def why(provider: str, error: Exception) -> str:
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="python -m openskydive_bridge.voice_check")
-    parser.add_argument("provider", choices=sorted(NAMES))
+    parser.add_argument("provider", choices=[*sorted(NAMES), "qwen-omni"])
     print(json.dumps({"problem": asyncio.run(problem(parser.parse_args(argv).provider, os.environ))}))
     return 0
 

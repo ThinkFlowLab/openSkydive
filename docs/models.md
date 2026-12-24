@@ -12,6 +12,15 @@ model you set here. The line under **How tasks run** names what your tasks and y
 not turn Streaming off: pick your model there. While Streaming or Qwen Omni runs your tasks, the fields for your model
 are folded away; click their title to open them. [Agent architecture](architecture.md) compares the two.
 
+For **Qwen Omni**, expand **Another realtime model** under **How tasks run**. Enter your DashScope key,
+region and workspace ID, then choose **Save Qwen setup**. Select **Qwen Omni (realtime)** to use it for tasks.
+Use **Change Qwen setup** to edit it later. The same workspace and key also serve Qwen voice. Saving here
+leaves your voice selection alone. An environment key takes priority over a saved key. If you have no saved
+workspace, the app can use `DASHSCOPE_REGION` and `DASHSCOPE_WORKSPACE_ID` from your environment.
+Choose **Use workspace from environment** to keep both values and add only a key.
+
+[See the Qwen setup before and after the change](../assets/appearance/qwen-task-setup.png)
+
 | Setup | Settings → Models |
 | --- | --- |
 | ![Setup asks for a provider, a model and a key](../assets/appearance/setup-model.png) | ![Settings has the same three fields, and says that the Anthropic key is set](../assets/appearance/settings-models.png) |

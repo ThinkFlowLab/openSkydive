@@ -41,6 +41,11 @@ Each patch's note says what it does in full. In short:
 - `0009-check-an-element-before-acting-on-it-by-number.patch`: with `COMPUTER_USE_ELEMENT_BASELINE=1`, an action on an
   element by number is not sent when its role or name changed since the host's model last saw it. Off otherwise; the
   bridge turns it on where the driver has it and marks the calls whose reads count.
+- `0016-read-many-unread-nodes-in-one-request.patch`: finding a control by name on a large page fills in the nodes it
+  has not read with a few requests, not hundreds. The search still reads every node before it accepts one match.
+- `0023-compare-the-name-again-when-a-search-ends.patch`: when a control was renamed while it was
+  looked up by name, the search runs again within its own `timeout_ms` and then fails with `stale_target`, instead of
+  returning the renamed control to be clicked.
 
 ## Adding a patch
 
