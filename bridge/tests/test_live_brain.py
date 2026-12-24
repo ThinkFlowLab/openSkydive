@@ -260,6 +260,14 @@ def test_words_without_a_call_are_nudged_then_finish_gives_the_answer():
     assert reply.calls == [] and reply.text == "Done: 5"
 
 
+def ask_over(b, history, read="ComputerUseError: read: failed.", tools=TOOLS):
+    reply = asyncio.run(b.ask(history, tools))
+    if reply.calls and reply.calls[0]["id"] == b._checking:
+        history += result(b._checking, read)
+        reply = asyncio.run(b.ask(history, tools))
+    return reply
+
+
 def _reminders(i=-1):
     return [s[1] for s in sent(i) if s[0] == "text" and s[1].startswith("Do not reply in words")]
 
@@ -277,8 +285,8 @@ SENT = "Action [dispatched]: #1 Window 0 / Element 3 / click."
 def test_words_after_an_action_are_answered_with_a_comparison_and_no_call_more_than_before(call, said, asked):
     b = brain([[call], live_brain.Reply(text="I have saved it", input_tokens=10), [act(2, "finish", answer="Saved")]])
     history = [SYSTEM, {"role": "user", "content": "Save it"}]
-    ask(b, history)
-    reply = ask(b, history + result("c1", said, png(100, 50)))
+    ask_over(b, history)
+    reply = ask_over(b, history + result("c1", said, png(100, 50)))
     assert _reminders() == [asked] and reply.text == "Saved" and sent().count(("reply",)) == 3
 
 
@@ -299,10 +307,10 @@ def test_what_only_reads_leaves_the_reminder_as_the_last_action_made_it(after, s
     b = brain([[act(1, "click", app=1, title="Save", element=3)], [after], live_brain.Reply(text="Saved", input_tokens=10),
                [act(3, "finish", answer="Saved")]])
     history = [SYSTEM, {"role": "user", "content": "Save it"}]
-    ask(b, history)
+    ask_over(b, history)
     history += result("c1", said, png(100, 50))
-    ask(b, history)
-    ask(b, history + result("c2", "Window 0" if said == SENT else SENT, png(100, 51)))
+    ask_over(b, history)
+    ask_over(b, history + result("c2", "Window 0" if said == SENT else SENT, png(100, 51)))
     assert _reminders() == [asked]
 
 
@@ -314,7 +322,7 @@ def test_a_watch_leaves_the_reminder_as_the_last_action_made_it():
     for call_id, said in [("c0", "[app=1 'Game' (running) \u00b7 1 window 'Game']"), ("c1", SENT), ("c2", "Clicked 5 times")]:
         assert asyncio.run(b.ask(history, tools)).calls[0]["id"] == call_id
         history += result(call_id, said, png(100, 50 + len(history)))
-    assert asyncio.run(b.ask(history, tools)).text == "Done"
+    assert ask_over(b, history, tools=tools).text == "Done"
     assert _reminders() == [live_brain.NUDGE_AFTER_ACTIONS]
 
 
@@ -324,10 +332,10 @@ def test_a_drag_and_a_scroll_are_actions_to_compare(step):
     b = brain([[act(1, "look", app=1)], [step], live_brain.Reply(text="Drawn", input_tokens=10), [act(3, "finish", answer="Drawn")],
                [act(4, "finish", answer="Drawn")]])
     history = [SYSTEM, {"role": "user", "content": "Draw a line"}]
-    ask(b, history)
+    ask_over(b, history)
     history += result("c1", "Window 0", png(100, 50))
-    assert ask(b, history).calls[0]["id"] == "c2"
-    ask(b, history + result("c2", SENT, png(100, 51)))
+    assert ask_over(b, history).calls[0]["id"] == "c2"
+    ask_over(b, history + result("c2", SENT, png(100, 51)))
     assert _reminders() == [live_brain.NUDGE_AFTER_ACTIONS]
 
 
@@ -344,12 +352,12 @@ def test_a_message_that_was_sent_and_left_nothing_on_the_screen_is_looked_for_an
     b = brain([[act(1, "click", app=1, title="Send the mail", element=3)], live_brain.Reply(text="I have sent it", input_tokens=10),
                [act(2, "click", app=1, title="Open Sent", element=4)], [act(3, "finish", answer="The mail is in Sent")]])
     history = [SYSTEM, {"role": "user", "content": "Send it"}]
-    ask(b, history)
+    ask_over(b, history)
     history += result("c1", SENT + "\nWindow 0: \"Mail\"", png(100, 50))
-    looks = ask(b, history)
+    looks = ask_over(b, history)
     asked, = _reminders()
     assert "never repeat a step that went through" in asked and [c["id"] for c in looks.calls] == ["c2"]
-    assert ask(b, history + result("c2", SENT, png(100, 51))).text == "The mail is in Sent" and _reminders() == [asked]
+    assert ask_over(b, history + result("c2", SENT, png(100, 51))).text == "The mail is in Sent" and _reminders() == [asked]
 
 
 @pytest.mark.parametrize("answer", ["The file cannot be sent: there is no address.", "发件人无法使用", "Unable to send it", "I could not send it", "未能发送"])
@@ -357,8 +365,8 @@ def test_what_the_comparison_lets_the_model_say_is_not_sent_back_to_be_fixed(ans
     b = brain([[act(1, "click", app=1, title="Send", element=3)], live_brain.Reply(text="I tried", input_tokens=10),
                [act(2, "finish", answer=answer)]])
     history = [SYSTEM, {"role": "user", "content": "Send it"}]
-    ask(b, history)
-    reply = ask(b, history + result("c1", SENT, png(100, 50)))
+    ask_over(b, history)
+    reply = ask_over(b, history + result("c1", SENT, png(100, 50)))
     assert reply.text == answer and _reminders() == [live_brain.NUDGE_AFTER_ACTIONS] and sent().count(("reply",)) == 3
 
 
@@ -367,8 +375,8 @@ def test_an_answer_after_the_comparison_that_says_the_result_is_off_is_sent_back
     b = brain([[act(1, "click", app=1, title="Tick the row", element=3)], live_brain.Reply(text="I did it", input_tokens=10),
                [act(2, "finish", answer=answer)], [act(3, "finish", answer="The row is ticked")]])
     history = [SYSTEM, {"role": "user", "content": "Tick the row"}]
-    ask(b, history)
-    reply = ask(b, history + result("c1", SENT, png(100, 50)))
+    ask_over(b, history)
+    reply = ask_over(b, history + result("c1", SENT, png(100, 50)))
     assert ("output", "c2", live_brain.OFF) in sent() and reply.text == "The row is ticked"
 
 
@@ -385,21 +393,21 @@ def test_a_change_by_the_user_after_an_action_keeps_the_comparison():
     b = brain([[act(1, "click", app=1, title="Save", element=3)], [act(2, "finish", answer="Saved")], live_brain.Reply(text="Sure", input_tokens=10),
                [act(3, "finish", answer="Done")]])
     history = [SYSTEM, {"role": "user", "content": "Save it"}]
-    ask(b, history)
+    ask_over(b, history)
     history += result("c1", SENT, png(100, 50))
-    said = ask(b, history).text
+    said = ask_over(b, history).text
     history += [{"role": "assistant", "content": said}, {"role": "user", "content": live_brain.STEERING + "Make it blue"}]
-    assert ask(b, history).text == "Done" and _reminders() == [live_brain.NUDGE_AFTER_ACTIONS]
+    assert ask_over(b, history).text == "Done" and _reminders() == [live_brain.NUDGE_AFTER_ACTIONS]
 
 
 def test_a_finish_after_a_step_that_followed_the_comparison_is_held_against_its_words_again():
     b = brain([[act(1, "click", app=1, title="Send", element=3)], live_brain.Reply(text="I tried", input_tokens=10), [act(2, "look", app=1)],
                [act(3, "finish", answer="The file cannot be sent")], [act(4, "finish", answer="Sent")]])
     history = [SYSTEM, {"role": "user", "content": "Send it"}]
-    ask(b, history)
+    ask_over(b, history)
     history += result("c1", SENT, png(100, 50))
-    ask(b, history)
-    assert ask(b, history + result("c2", "Window 0", png(100, 51))).text == "Sent" and ("output", "c3", live_brain.OFF) in sent()
+    ask_over(b, history)
+    assert ask_over(b, history + result("c2", "Window 0", png(100, 51))).text == "Sent" and ("output", "c3", live_brain.OFF) in sent()
 
 
 def test_a_new_task_that_is_changed_before_its_first_step_does_not_start_with_the_comparison():
@@ -421,10 +429,10 @@ def test_a_result_left_unread_by_a_task_that_ended_does_not_count_for_the_next(s
                [act(3, "finish", answer="Done")]], start=start)
     history = [SYSTEM, {"role": "user", "content": "Save it"}]
     if start:
-        history += result(ask(b, history).calls[0]["id"], "[app=0 'Dock' (running) \u00b7 0 windows,\n app=1 'Notes' (running) "
+        history += result(ask_over(b, history).calls[0]["id"], "[app=0 'Dock' (running) \u00b7 0 windows,\n app=1 'Notes' (running) "
                           "\u00b7 1 window 'Notes',\n app=2 'Mail' (running) \u00b7 1 window 'Mail']")
-    ask(b, history)
-    ask(b, history + result("c1", SENT, png(100, 50)) + [{"role": "user", "content": words}])
+    ask_over(b, history)
+    ask_over(b, history + result("c1", SENT, png(100, 50)) + [{"role": "user", "content": words}])
     assert _reminders() == [asked]
 
 
@@ -2293,7 +2301,8 @@ def test_text_the_driver_saw_in_the_field_counts_as_sent_and_the_reply_goes_on()
     history += result(ask(b, history).calls[0]["id"], SENT.replace("dispatched", "verified"))
     listing = ask(b, history).calls[0]
     assert b._names[listing["id"]] == "apps"
-    assert ask(b, history + result(listing["id"], "Applications (1):")).text == "Done"
+    history += result(listing["id"], "Applications (1):")
+    assert ask(b, history + result(ask(b, history).calls[0]["id"], "Window 0\nTree: full\n0 window Page")).text == "Done"
     assert _reminders() == [live_brain.NUDGE_AFTER_ACTIONS]
 
 DONE_IN_2 = "Action [dispatched]: #1 Window 2 / Element 7 / click. Native action click accepted."
@@ -2621,3 +2630,139 @@ def test_a_later_new_connection_that_made_no_look_keeps_the_last_action_s_result
     history += result(ask(b, history).calls[0]["id"], NEW_PAGE.format("diff\n+91 text Thank you"), png(10, 13))
     ask(b, [*history, {"role": "user", "content": "[STEERING] Now close it"}])
     assert len(FakeWire.opened) == 3 and "91 text Thank you" in _words(2) and "Now close it" in _words(2)
+
+
+def _said_done(said, *, then, answered=None, first=None, more=()):
+    b = brain([[act(1, "look", app=1)], first or [act(2, "click", app=1, title="Click Save", element=7)],
+               live_brain.Reply(text="Done", input_tokens=10), *then])
+    history = [SYSTEM, {"role": "user", "content": "Save it"}]
+    history += result(ask(b, history).calls[0]["id"], DIALOG.replace("Window 2", "Window 0"), png(100, 50))
+    history += result(ask(b, history).calls[0]["id"], said)
+    return b, history, ask(b, history)
+
+
+def test_before_the_comparison_the_window_is_read_once_and_shown():
+    diff = 'Window 0: "Page", App: "Editor"\nTree: diff\n+\t30 text One row'
+    b, history, look = _said_done(f"{DONE_IN_2.replace('Window 2', 'Window 0')}\n{diff}", then=[
+        live_brain.Reply(text="Yes, done", input_tokens=10), [act(9, "finish", answer="Saved")]])
+    code = look.calls[0]["args"]["code"]
+    assert "app.read(" in code and "full=True" in code and "except" not in code and not _reminders() and "click" not in code
+    history += result(look.calls[0]["id"], WHOLE, png(100, 51))
+    assert ask(b, history).text == "Saved"
+    order = [s for s in sent() if s[0] in ("text", "picture")]
+    given = next(i for i, s in enumerate(order) if s[0] == "text" and "30 text Two rows" in s[1])
+    assert order[given][1].startswith("A look at app 1 (read for you)")
+    assert [s[0] for s in order[given:given + 3]] == ["text", "picture", "text"] and order[given + 2][1] == live_brain.NUDGE_AFTER_ACTIONS
+    assert _reminders() == [live_brain.NUDGE_AFTER_ACTIONS] * 2
+
+
+def test_a_whole_view_after_the_action_is_not_read_again():
+    b, history, reply = _said_done(f"{DONE_IN_2.replace('Window 2', 'Window 0')}\n{WHOLE}", then=[[act(9, "finish", answer="Saved")]])
+    assert reply.text == "Saved" and _reminders() == [live_brain.NUDGE_AFTER_ACTIONS]
+
+
+@pytest.mark.parametrize("read", ["ComputerUseError: read: failed.\nEffect: none", "Not run: reading is not allowed here."])
+def test_a_read_that_fails_leaves_the_comparison_alone(read):
+    b, history, look = _said_done(DONE_IN_2, then=[live_brain.Reply(text="Done", input_tokens=10), [act(9, "finish", answer="Saved")]])
+    before = len(sent())
+    assert ask(b, history + result(look.calls[0]["id"], read)).text == "Saved"
+    assert [s[1] for s in sent()[before:] if s[0] == "text"] == [live_brain.NUDGE_AFTER_ACTIONS] * 2
+
+
+def test_what_the_person_says_during_the_read_comes_before_and_instead_of_the_comparison():
+    b, history, look = _said_done(DONE_IN_2, then=[[act(9, "finish", answer="Blue")]])
+    history += result(look.calls[0]["id"], WHOLE, png(100, 51)) + [{"role": "user", "content": "Make it blue"}]
+    assert ask(b, history).text == "Blue" and not _reminders()
+    assert [s[1] for s in sent() if s[0] == "text"][-1].endswith("Make it blue")
+
+
+def test_after_a_window_closed_the_app_that_was_read_is_not_read_again():
+    b, _, reply = _said_done(f"{DONE_IN_2}\n{CLOSED}\n{WHOLE}", then=[[act(9, "finish", answer="Saved")]])
+    assert reply.text == "Saved" and b._checking is None
+
+
+@pytest.mark.parametrize("failed", [ENDED, "ComputerUseError: no window\nEffect: none"])
+def test_when_that_read_failed_too_it_is_not_tried_again(failed):
+    b, _, reply = _said_done(f"{DONE_IN_2}\n{CLOSED}\n{failed}", then=[[act(9, "finish", answer="Saved")]])
+    assert reply.text == "Saved" and b._checking is None and _reminders() == [live_brain.NUDGE_AFTER_ACTIONS]
+
+
+def test_after_a_group_of_actions_the_window_is_read_too():
+    b, history, look = _said_done(DONE_IN_2 + "\n" + DONE_IN_2.replace("#1", "#2"), first=[act(2, "steps", app=1, actions=[NAME, OK])], then=[])
+    assert look.calls[0]["id"] == b._checking
+
+
+def test_the_comparison_is_asked_on_a_new_connection_too():
+    b, history, look = _said_done(DONE_IN_2, then=[live_brain.Reply(text="Half is done", input_tokens=10), [act(9, "finish", answer="Saved")]])
+    b._context = 10 ** 9
+    assert ask(b, history + result(look.calls[0]["id"], WHOLE, png(100, 51))).text == "Saved"
+    assert len(FakeWire.opened) == 2 and not _reminders(0) and _reminders(1) == [live_brain.NUDGE_AFTER_ACTIONS]
+    assert "30 text Two rows" in "\n".join(str(s[1]) for s in sent(1) if s[0] == "text")
+
+
+def test_the_read_before_the_comparison_shows_the_part_the_model_was_working_in():
+    rows = "\n".join(f"\t{n} text Row {n} " + "x" * 80 for n in range(10, 10 + 3 * live_brain.RESULT_KEEP // 90))
+    long = f'Window 0: "Page", App: "Editor"\nTree: full\n0 window Page\n{rows}'
+    b = brain([[act(1, "look", app=1)], [act(2, "look", app=1, part=2)], [act(3, "key", app=1, title="Go on", key="escape")],
+               live_brain.Reply(text="Done", input_tokens=10), [act(9, "finish", answer="Saved")]])
+    history = [SYSTEM, {"role": "user", "content": "Save it"}]
+    for said in (long, long, DONE_IN_2.replace("Window 2", "Window 0")):
+        history += result(ask(b, history).calls[0]["id"], said, png(100, 50))
+    look = ask(b, history).calls[0]["id"]
+    assert look == b._checking and ask(b, history + result(look, long, png(100, 51))).text == "Saved"
+    second, given = next(s[2] for s in sent() if s[:2] == ("output", "c2")), next(s[1] for s in sent() if s[0] == "text" and "(read for you)" in s[1])
+    row = next(line for line in second.splitlines() if " text Row " in line)
+    assert row in given and "\t10 text Row 10 " not in given
+
+
+DONE_TWICE = [live_brain.Reply(text="Done", input_tokens=10), [act(9, "finish", answer="Saved")]]
+
+
+def test_a_read_that_says_the_numbers_changed_is_told_to_the_model_before_the_comparison():
+    b, history, look = _said_done(DONE_IN_2, then=DONE_TWICE)
+    before = len(sent())
+    ask(b, history + result(look.calls[0]["id"], f"ComputerUseError: window reference is unknown.\n{live_brain.RENUMBERED_SAID}"))
+    said = [s[1] for s in sent()[before:] if s[0] == "text"]
+    told = next(i for i, text in enumerate(said) if live_brain.RENUMBERED_SAID in text)
+    assert live_brain.NUDGE_AFTER_ACTIONS not in said[:told]
+
+
+def test_a_read_that_failed_before_a_new_connection_leaves_the_last_picture_to_compare_with():
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Click Save", element=7)], live_brain.Reply(text="Done", input_tokens=10), *DONE_TWICE])
+    history = [SYSTEM, {"role": "user", "content": "Save it"}]
+    history += result(ask(b, history).calls[0]["id"], DIALOG.replace("Window 2", "Window 0"), png(100, 50))
+    history += result(ask(b, history).calls[0]["id"], DONE_IN_2.replace("Window 2", "Window 0"), png(100, 51))
+    look = ask(b, history).calls[0]["id"]
+    b._context = 10 ** 9
+    assert ask(b, history + result(look, "ComputerUseError: read: failed.\nEffect: none")).text == "Saved"
+    assert len(FakeWire.opened) == 2 and sum(s[0] == "picture" for s in sent(1)) == 1
+    assert "read: failed" not in str(sent(1)) and live_brain.NUDGE_AFTER_ACTIONS in _reminders(1)
+
+
+def test_after_a_list_of_the_apps_the_window_worked_in_is_read():
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Click Save", element=7)], [act(3, "apps")],
+               live_brain.Reply(text="Done", input_tokens=10)])
+    history = [SYSTEM, {"role": "user", "content": "Save it"}]
+    for said in (DIALOG, DONE_IN_2, "Applications (1):\n[app=1 'Editor' (running) · 1 window 'Page']"):
+        history += result(ask(b, history).calls[0]["id"], said)
+    look = ask(b, history).calls[0]
+    assert look["id"] == b._checking and "computer.app(1)" in look["args"]["code"] and "window=2" in look["args"]["code"]
+
+
+def test_a_window_that_cannot_be_listed_is_read_once_and_not_again_for_the_same_answer():
+    b, history, reply = _said_done(DONE_IN_2, then=DONE_TWICE)
+    reads = 0
+    while reply.calls and reads < 5:
+        reads += 1
+        history += result(reply.calls[0]["id"], "Window reference: 2\nTree: deferred (900 elements).", png(100, 50 + reads))
+        reply = ask(b, history)
+    assert reads == 1 and reply.text == "Saved"
+
+
+def test_the_read_before_the_comparison_keeps_the_price_of_the_answer():
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Click Save", element=7)], live_brain.Reply(text="Done", input_tokens=10, usd=0.25)])
+    history = [SYSTEM, {"role": "user", "content": "Save it"}]
+    history += result(ask(b, history).calls[0]["id"], DIALOG)
+    history += result(ask(b, history).calls[0]["id"], DONE_IN_2)
+    look = ask(b, history)
+    assert look.calls[0]["id"] == b._checking and look.usd == 0.25

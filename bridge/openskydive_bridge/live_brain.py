@@ -1264,6 +1264,7 @@ class LiveBrain:
         self._running: dict[int, tuple[str, list[str]]] = {}  # running apps with a window: name, window titles
         self._warned: set[int] = set()  # apps without a window the model was told about once
         self._reread: str | None = None
+        self._checking: str | None = None
         self._memo = ""  # the model's own progress note, written before a grown connection is closed
         self._noted: list[str] = []
         self._clean = True
@@ -1473,10 +1474,8 @@ class LiveBrain:
                 await self._write_memo(rest[len(self._sent):])
                 self._noted = prints
             if aim is not None:
-                look = self._own_call("look", aim)
-                self._reread = self._handed = look["id"]
-                self.handed += 1
-                self._note({"handed": self.handed, "action": "look"})
+                look = self._look_first(aim)
+                self._reread = look["id"]
                 return Reply(calls=[look])
         if fresh:
             await self._open(signature)
@@ -1488,7 +1487,7 @@ class LiveBrain:
         try:
             await self._send_new(new, opening=fresh)
             self._sent = prints
-            reply = await self._actions()
+            reply = await self._actions(await self._ask_to_compare(rest))
         except Exception as error:  # noqa: BLE001 - a closed connection or a reply that never came: tried again, once
             if not (_closed(error) or isinstance(error, TimeoutError)):
                 raise
@@ -1499,7 +1498,7 @@ class LiveBrain:
             await self._open(signature)
             await self._send_new(rest, opening=True)
             self._sent = prints
-            reply = await self._actions()
+            reply = await self._actions(await self._ask_to_compare(rest))
         reply.ms = int((self._clock() - started) * 1000)
         self._clean = True
         self.calls += 1
@@ -1514,11 +1513,27 @@ class LiveBrain:
         return self._wire is not None and (self._context > self._wire.reopen_at
                                            or self._pictures >= self._wire.pictures_at)
 
-    def _to_look_at(self, rest: list[dict]) -> dict | None:
-        last = next((m for m in reversed(rest) if m.get("role") == "tool"), {})
+    def _look_first(self, aim: dict) -> dict:
+        look = self._own_call("look", aim)
+        self._queue, self._handed = [], look["id"]
+        self.handed += 1
+        self._note({"handed": self.handed, "action": "look"})
+        return look
+
+    async def _ask_to_compare(self, rest: list[dict]) -> bool:
+        last = next((i for i in reversed(range(len(rest))) if rest[i].get("role") == "tool"), None)
+        if last is None or rest[last].get("tool_call_id") != self._checking or any(
+                m.get("role") == "user" and not _picture_message(m) for m in rest[last:]):
+            return False
+        await self._wire.text(NUDGE_AFTER_ACTIONS)
+        return True
+
+    def _to_look_at(self, rest: list[dict], past_lists: bool = False) -> dict | None:
+        last = next((m for m in reversed(rest) if m.get("role") == "tool"
+                     and not (past_lists and self._names.get(str(m.get("tool_call_id"))) == "apps")), {})
         call_id, said = last.get("tool_call_id"), text_of(parts_of(last.get("content")))
-        app = self._acting.get(self._members.get(call_id, [call_id])[-1])
-        if (app is None or call_id == self._reread or _TREE_WHOLE.search(said) or "ComputerUseError" in said
+        app = self._acting.get(self._groups.get(call_id, [call_id])[-1])
+        if (app is None or call_id in (self._reread, self._checking) or _TREE_WHOLE.search(said) or "ComputerUseError" in said
                 or not said or said.lstrip().startswith(("Not run", "Stopped", "Error"))
                 or any(m.get("role") == "user" and not _picture_message(m) for m in rest[len(self._sent):])):
             return None
@@ -1527,24 +1542,28 @@ class LiveBrain:
 
     def _with_the_look(self, history: list[dict]) -> list[dict]:
         at = next((i for i in reversed(range(len(history))) if history[i].get("role") == "tool"), None)
-        if at is None or history[at].get("tool_call_id") != self._reread:
+        look = None if at is None else history[at].get("tool_call_id")
+        if look is None or look not in (self._reread, self._checking):
             return history
         text = text_of(parts_of(history[at].get("content")))
-        self._own_given.add(self._reread)
+        self._own_given.add(look)
         if not _TREE_WHOLE.search(text):
             if text.lstrip().startswith("Stopped") or RENUMBERED_SAID in text:
                 return history
             return [m for i, m in enumerate(history) if i != at and not (i > at and _picture_message(m))
-                    and not any(c.get("id") == self._reread for c in m.get("tool_calls") or [])]
-        app = self._acting[self._reread]
-        before, now = (_FIRST_LISTED.search(tree) for tree in (self._trees.get(app, ""), _slimmed(text)))
-        if before is not None and now is not None and before[0] == now[0] and self._parts.get(app) is not None:
-            self._args[self._reread]["part"] = self._parts[app]
+                    and not any(c.get("id") == look for c in m.get("tool_calls") or [])]
+        app = self._acting[look]
+        self._same_part(look, app, text)
         self._trees_given.pop(app, None)
         self._last_result = text
         self._labels.saw(text)
         self._note_window("look", app, text)
         return history
+
+    def _same_part(self, call_id: str, app: int, text: str) -> None:
+        before, now = (_FIRST_LISTED.search(tree) for tree in (self._trees.get(app, ""), _slimmed(text)))
+        if before is not None and now is not None and before[0] == now[0] and self._parts.get(app) is not None:
+            self._args[call_id]["part"] = self._parts[app]
 
     async def _wait_for(self, call: dict) -> None:
         seconds = self._waits.pop(call["id"], None)
@@ -1720,14 +1739,19 @@ class LiveBrain:
         await self._send_new(users, opening=True)
         self._sent, self._clean = prints, True
 
-    async def _actions(self) -> Reply:
+    async def _actions(self, asked: bool = False) -> Reply:
         """The model's next actions as the agent's calls; actions that cannot be made into calls go back to it."""
         reply = await self._reply()
         self._acted = self._acted and not self._asked_anew
-        self._compared = False
+        self._compared = asked
         for _ in range(NUDGES):
             if reply.calls:
                 break
+            aim = self._to_look_at(self._rest, past_lists=True) if self._acted else None
+            if aim is not None:
+                look = self._look_first(aim)
+                self._checking = look["id"]
+                return Reply(calls=[look], usd=reply.usd)
             self._compared = self._acted
             await self._wire.text(NUDGE_AFTER_ACTIONS if self._acted else NUDGE)
             reply = await self._reply()
@@ -2325,8 +2349,14 @@ class LiveBrain:
             await self._wire.text(KEPT_BACK.format(app=app))
             return []
         text = self._listed(call_id, text) if name == "apps" else text
+        if call_id == self._checking:
+            if text.lstrip().startswith(("ComputerUseError", "Not run")) and RENUMBERED_SAID not in text:
+                return []
+            if _TREE_WHOLE.search(text):
+                self._same_part(call_id, app, text)
         why = (RENUMBERED + "\n" if call_id in self._renumbered else "") + (REDRAWN + "\n" if call_id in self._redrawn else "")
-        await self._wire.text(why + GIVEN[name].format(app=app) + "\n" + (slim(text) or "(no output)") + _other_windows(text)
+        await self._wire.text(why + GIVEN[name].format(app=app) + "\n"
+                              + (slim(text, self._args[call_id].get("part")) or "(no output)") + _other_windows(text)
                               + (self._no_list() if name == "apps" else ""))
         return pictures
 
