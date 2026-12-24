@@ -226,3 +226,17 @@ def test_a_signal_that_changes_nothing_is_not_reported():
     arbiter.signal(pause_button("Paused"))
     arbiter.signal(voice_resume())
     assert changes == [("paused", "user_input")]
+
+
+def test_a_hold_of_your_hands_is_theirs_alone_until_you_ask_for_one_aloud():
+    arbiter = Arbiter()
+    arbiter.begin(lambda *_, **__: None)
+    assert not arbiter.held_by_hands_alone
+    arbiter.signal(user_input("Paused"))
+    arbiter.signal(user_input("Paused"))
+    assert arbiter.held_by_hands_alone
+    arbiter.signal(voice_pause())
+    assert arbiter.holder == "user_input" and not arbiter.held_by_hands_alone
+    arbiter.signal(resume_button())
+    arbiter.signal(user_input("Paused"))
+    assert arbiter.held_by_hands_alone

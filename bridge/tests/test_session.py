@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from openskydive_bridge import session as session_module
 from openskydive_bridge.fake_agent import FakeAgent
 from openskydive_bridge.preamble import with_preamble
 from openskydive_bridge.protocol import Event, parse_command
@@ -880,7 +881,6 @@ def test_the_same_spot_after_a_new_instruction_is_shown_again():
 
 @pytest.mark.parametrize("mode, shown", [("guide", ["Click Chrome in the Dock"]), ("act", []), ("dry", [])])
 async def test_only_guide_mode_offers_an_allowed_call_as_a_spot_to_circle(mode, shown):
-    from openskydive_bridge import session as session_module
 
     offered = []
     real = session_module.Run.pointed
@@ -1851,6 +1851,136 @@ async def test_a_follow_up_while_paused_for_your_hands_means_the_step_does_not_r
     await overlay.send("resume", task="t1")
     await overlay.until("done")
     assert len(answers) == 1 and answers[0] is not None
+
+
+async def held_by_hands(agent, hands):
+    overlay = Overlay(agent, confirm=False, hands_off=hands)
+    await overlay.start()
+    await overlay.until("paused")
+    return overlay
+
+
+async def test_a_change_typed_after_your_hands_paused_the_task_goes_on_with_it():
+    """Typing the change is what paused the task, so sending it hands the desk back."""
+    hands = Hands(active=True)
+    agent = Steerable([READ, CLICK], step_delay=0.02)
+    overlay = await held_by_hands(agent, hands)
+    hands.active = False
+    await overlay.send("follow_up", task="t1", text="Use the PDF format", steer=True)
+    said = [e.type for e in overlay.events if e.type in ("paused", "steer", "resumed")]
+    assert said == ["paused", "steer", "resumed"]
+    await overlay.until("done")
+    assert agent.instructions == ["Use the PDF format"] and agent.runs == 1
+
+
+async def test_a_typed_change_the_agent_does_not_take_leaves_your_hands_pause():
+    hands = Hands(active=True)
+    overlay = await held_by_hands(Steerable([READ, CLICK], step_delay=0.02, takes=False), hands)
+    hands.active = False
+    await overlay.send("follow_up", task="t1", text="Use the PDF format", steer=True)
+    await overlay.quiet()
+    assert overlay.of("steer") == [event("steer", state="not_taken")] and not overlay.of("resumed")
+    await overlay.session.close()
+
+
+async def test_a_typed_change_leaves_a_pause_from_the_button():
+    hands = Hands(active=True)
+    overlay = await held_by_hands(Steerable([READ, CLICK], step_delay=0.02), hands)
+    hands.active = False
+    await overlay.send("pause", task="t1")  # Pause pressed over your hands' pause: now it is the button's
+    begun = hands.starts
+    await overlay.send("follow_up", task="t1", text="Use the PDF format", steer=True)
+    await overlay.quiet()
+    assert hands.starts == begun
+    assert overlay.of("steer") == [event("steer", state="taken")] and not overlay.of("resumed")
+    await overlay.session.close()
+
+
+async def test_a_pause_read_after_a_typed_change_holds_the_task_again():
+    hands = Hands(active=True)
+    overlay = await held_by_hands(Steerable([READ, CLICK], step_delay=0.02), hands)
+    hands.active = False
+    pause = command("pause", task="t1")
+    overlay.session.arrived(pause)
+    await overlay.send("follow_up", task="t1", text="Use the PDF format", steer=True)
+    await overlay.session.handle(pause)
+    await overlay.quiet()
+    assert overlay.session._arbiter.holder == "pause_button"  # noqa: SLF001
+    await overlay.session.close()
+
+
+async def test_a_typed_change_is_taken_where_your_hands_pause_nothing():
+    agent = Steerable([READ, CLICK], step_delay=0.02)
+    overlay = Overlay(agent, confirm=False)
+    await overlay.start()
+    await overlay.until("step")
+    await overlay.send("follow_up", task="t1", text="Use the PDF format", steer=True)
+    await overlay.until("done")
+    assert agent.instructions == ["Use the PDF format"]
+
+
+@pytest.mark.parametrize("wait", [2.0, 0.01])  # the app sends the change on while voice still waits for it, and after
+async def test_a_spoken_change_leaves_your_hands_pause(monkeypatch, wait):
+    monkeypatch.setattr(session_module, "VOICE_STEER_WAIT_S", wait)
+    hands = Hands(active=True)
+    overlay = await held_by_hands(Steerable([READ, CLICK], step_delay=0.02), hands)
+    hands.active = False
+    said = asyncio.create_task(overlay.session._voice_hands().steer("Use the PDF format"))  # noqa: SLF001
+    await overlay.until("voice_steer")
+    if wait < 1:
+        assert await said is False
+    await overlay.send("follow_up", task="t1", text="Use the PDF format", steer=True)
+    await overlay.quiet()
+    assert not overlay.of("resumed")
+    assert wait < 1 or await said is True
+    await overlay.send("follow_up", task="t1", text="Use the PDF format", steer=True)  # the same words, typed now
+    assert len(overlay.of("resumed")) == 1
+    await overlay.session.close()
+
+
+async def test_a_pause_you_speak_over_your_hands_pause_stays_when_a_change_is_typed():
+    hands = Hands(active=True)
+    overlay = await held_by_hands(Steerable([READ, CLICK], step_delay=0.02), hands)
+    hands.active = False
+    overlay.session._voice_hands().pause()  # noqa: SLF001
+    await overlay.send("follow_up", task="t1", text="Use the PDF format", steer=True)
+    await overlay.quiet()
+    assert overlay.of("steer") == [event("steer", state="taken")] and not overlay.of("resumed")
+    await overlay.session.close()
+
+
+@pytest.mark.parametrize("hold", ["pause", "soft_hold"])
+async def test_typing_a_change_does_not_undo_a_pause_you_spoke(hold):
+    """The keys you type with take a spoken pause over: it is still the one you asked for aloud."""
+    hands = Hands(active=False)
+    overlay = Overlay(Steerable([READ, CLICK], step_delay=0.05), confirm=False, hands_off=hands)
+    await overlay.start()
+    await overlay.until("step")
+    getattr(overlay.session._voice_hands(), hold)()  # noqa: SLF001
+    hands.active = True
+    await overlay.until("paused", 2)
+    hands.active = False
+    await overlay.send("follow_up", task="t1", text="Use the PDF format", steer=True)
+    await overlay.quiet()
+    assert overlay.of("steer") == [event("steer", state="taken")] and not overlay.of("resumed")
+    await overlay.send("resume", task="t1")
+    hands.active = True  # a pause of your hands' own after that: sending a change ends it again
+    await overlay.until("paused", 3)
+    hands.active = False
+    await overlay.send("follow_up", task="t1", text="In colour", steer=True)
+    assert len(overlay.of("resumed")) == 2
+    await overlay.session.close()
+
+
+async def test_the_enter_that_sends_a_change_does_not_pause_the_task():
+    hands = Hands(active=False)
+    overlay = Overlay(Steerable([READ, CLICK], step_delay=0.05), confirm=False, hands_off=hands)
+    await overlay.start()
+    await overlay.until("step")
+    begun = hands.starts
+    await overlay.send("follow_up", task="t1", text="Use the PDF format", steer=True)
+    assert hands.starts == begun + 1  # what was pressed to send it does not count, as for an answer
+    await overlay.until("done")
 
 
 async def test_a_follow_up_in_a_dry_run_is_told_to_the_model_as_a_new_instruction_not_as_a_plan_step():
