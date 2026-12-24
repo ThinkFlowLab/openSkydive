@@ -3800,3 +3800,413 @@ def test_the_newest_read_is_asked_first():
     b = _two_mails()
     b._keep_tree(1, "Tree: diff\n+\t9 button Close")
     assert b._click_args(1, {"app": 1, "at": [500, 500], "title": "Close"})["element"] == 9
+
+
+SENT_CLICK = "Action [dispatched]: #1 Window 0 / Element 5 / click."
+LINUX = """Window 0, App: "soffice"
+Tree: full
+0 window Deck - Impress
+	1 container
+		2 container
+			3 button Close Document, Secondary Actions: Clicks the button [name: "click"]
+			6 menu bar Selected children: 0
+				7 menu (selectable) File, Selected children: 0, Secondary Actions: Clicks the menuitem [name: "click"]
+					Children: total unknown; partial: child facts have not been collected
+					Inspect subtree: app.element(7).read()
+				8 separator (selectable)
+					Children: 0/31 read; partial: "observed children partly collected; see Relation details"
+				9 menu item (disabled) Undo, Minimum: 0.0, Maximum: 1.0, Small step: 0.0, Range value: 0.0
+				10 menu (selectable, hidden) Recent, Selected children: 0, Secondary Actions: <unavailable>
+					11 menu item (selectable) Deck
+			12 toggle button (on, clickable) Bold, Value: 1.0, Secondary Actions: press
+			13 text field Name, Value: "a (hidden) word"
+			14 static text (read-only) Volume | 15 static text "Secondary, too"
+				Description: "<html><head><style type=\\"text/css\\"> p { margin: 0 } </style></head><body><p>How loud</p></body></html>"
+	16 scroll bar Minimum: 0.0, Maximum: 90.0, Value: 4.0"""
+
+
+def test_a_linux_tree_keeps_what_can_be_used_and_its_numbers():
+    assert live_brain.slim(LINUX).splitlines()[2:] == [
+        "0 window Deck - Impress",
+        "\t3 button Close Document",
+        "\t6 menu bar",
+        "\t\t7 menu (selectable) File",
+        "\t\t9 menu item (disabled) Undo",
+        "\t12 toggle button (on, clickable) Bold, Value: 1.0",
+        '\t13 text field Name, Value: "a (hidden) word"',
+        '\t14 static text (read-only) Volume | 15 static text "Secondary, too"',
+        LINUX.splitlines()[-2].replace("\t\t", "", 1),
+        "\t16 scroll bar Minimum: 0.0, Maximum: 90.0, Value: 4.0"]
+
+
+def test_what_changed_in_a_linux_window_is_not_lost_among_the_notes_on_the_read():
+    changed = """Tree: diff
+Previous tree body lines 243–255: no longer at this position.
+ 						151 menu (selectable) Slide, Selected children: 0, Secondary Actions: click
+Reading order: starting at display line 221.
+~							Children: total unknown; partial: child facts have not been collected
++						152 button Insert, Value: 0.0, Secondary Actions: click
++						153 menu item (off, selectable, hidden) Points
+Child coverage remains incomplete for elements 8, 11 (see captured details). Only captured contents were compared."""
+    assert live_brain.slim(changed).splitlines() == [
+        "Tree: diff", "Previous tree body lines 243–255: no longer at this position.", " \t\t\t\t\t\t151 menu (selectable) Slide, Selected children: 0",
+        "+\t\t\t\t\t\t152 button Insert, Value: 0.0"]
+
+
+def test_a_click_that_only_removed_something_says_so():
+    changed = "Tree: diff\nPrevious tree body lines 5–9: no longer at this position.\n \t3 button Go\n\t\tChildren: total unknown; partial: later"
+    assert live_brain.slim(changed).splitlines() == [
+        "Tree: diff", "Previous tree body lines 5–9: no longer at this position.", " \t3 button Go"]
+
+
+def test_a_change_under_a_hidden_line_of_a_difference_is_kept_and_so_is_what_hid():
+    changed = """Tree: diff
+~\t\t1322 button (hidden) Group tabs, Value: ""
+~\t\t\t1325 menu item (selectable, hidden) Copy
+ \t\t\t1330 tab (selected) Results
+~\t\t\t\t1331 button Close
+~\t9 static text ""
+~\t4 text field Name, Value: ""
++\t7 button (hidden) Later"""
+    assert live_brain.slim(changed).splitlines()[1:] == [
+        '~\t\t1322 button (hidden) Group tabs, Value: ""', "~\t\t\t1325 menu item (selectable, hidden) Copy", " \t\t\t1330 tab (selected) Results", "~\t\t\t\t1331 button Close",
+        '~\t9 static text ""', '~\t4 text field Name, Value: ""']
+
+
+def test_each_element_of_a_line_is_judged_on_its_own():
+    tree = "\n".join(("Tree: full", "0 window Draw", "\t8 separator | 9 button Save", "\t5 button Open | 6 menu item (selectable, hidden) Recent",
+                      "\t\t7 text field Size", "\t10 button (hidden) Old | 11 button New", '\t13 static text Name | 14 text field City, Value: ""',
+                      '\t15 button "a | b"'))
+    assert live_brain.slim(tree).splitlines()[2:] == [
+        "\t8 separator | 9 button Save", "\t5 button Open", "\t\t7 text field Size", "\t11 button New", '\t13 static text Name | 14 text field City, Value: ""',
+        '\t15 button "a | b"']
+
+
+def test_an_unnamed_element_that_can_be_pressed_keeps_its_number():
+    tree = "Tree: full\n0 window Draw\n\t12 container, Secondary Actions: click\n\t13 container, Secondary Actions: showContextMenu"
+    assert live_brain.slim(tree).splitlines()[2:] == ["\t12 container"]
+
+
+def _slimmed(*lines):
+    return live_brain.slim("\n".join(("Tree: full", "0 window Draw", *lines))).splitlines()[2:]
+
+
+@pytest.mark.parametrize("refs, kept", [("2-4", [2, 3, 4]), ("2\u20133", [2, 3]), ("2, 4", [2, 4])])
+def test_an_unnamed_element_keeps_its_number_when_an_action_is_written_once_for_several(refs, kept):
+    shared = f"\t\tSecondary Actions [elements {refs}]: click"
+    assert _slimmed("\t1 button Go", shared, "\t\t2 container", "\t\t3 container", "\t\t4 container") == [
+        "\t1 button Go", shared, *(f"\t\t{number} container" for number in kept)]
+
+
+def test_an_unnamed_element_is_left_out_when_what_is_shared_does_not_use_it():
+    for shared in ("\tSecondary Actions [elements 2-3]: showContextMenu", "\tChildren [elements 2-3]: 7"):
+        assert _slimmed(shared, "\t2 container", "\t3 container", "\t4 button Go") == [shared, "\t4 button Go"]
+
+
+@pytest.mark.parametrize("below", [['\t\tDescription: "Deletes the account"'], ["\t\tValue:", "\t\t| line one", "\t\t| line two"],
+                                   ["\t\t| line one"], ["\t\tSecondary Actions: click"]])
+def test_an_unnamed_element_keeps_its_number_when_its_text_stands_below_it(below):
+    for element in ("\t2 container", "\t2 static text"):
+        assert _slimmed("\t1 button Save", element, *below, "\t3 button Next") == ["\t1 button Save", element, *below, "\t3 button Next"]
+
+
+@pytest.mark.parametrize("line, kept", [
+    ("\t\tChildren: 4, 5", True), ("\t\tOmitted: captured content", True), ("\t\tSelected children: 1", True),
+    ("\t\tSecondary Actions: 按下", True), ("\t\tVisual records: Pay", False), ('\tDocument text: "Hello"', False)])
+def test_what_stands_below_an_unnamed_element_is_not_given_to_its_parent(line, kept):
+    assert _slimmed("\t2 container", line, "\t3 button Go") == [*(["\t2 container"] if kept else []), line if kept else line.replace("\t\t", "\t"),
+                                                                "\t3 button Go"]
+
+
+def test_an_unnamed_element_is_left_out_when_another_element_or_a_heading_stands_below_it():
+    assert _slimmed("\t2 container", "\t\tField: 3 static text Name", "\t4 container", "\t\tElements [button]:", "\t\t\t5 Save") == [
+        "\tField: 3 static text Name", "\tElements [button]:", "\t\t5 Save"]
+
+
+@pytest.mark.parametrize("role", ["container", "filler", "panel", "section", "unknown", "separator", "separator (selectable)", "separator (disabled)"])
+def test_an_unnamed_element_of_each_kind_is_left_out(role):
+    assert _slimmed(f"\t2 {role}", "\t\t3 button Go") == ["\t3 button Go"]
+
+
+def test_a_note_on_the_read_of_one_element_is_left_out():
+    assert _slimmed("\t3 button Go", "\t\tElement 3: Children: 0/3 read; partial: later", "\t\tElement 3: Inspect subtree: app.element(3).read()") == [
+        "\t3 button Go"]
+
+
+def test_a_line_without_a_number_ends_what_was_under_an_element_left_out():
+    assert _slimmed("\t1 container", "\t\t2 button A", "\tRegion [left]: Side", "\t\t4 button B") == [
+        "\t2 button A", "\tRegion [left]: Side", "\t\t4 button B"]
+
+
+@pytest.mark.parametrize("kind", ["link", "menu button", "document", "switch", "text area", "row header", "list item", "[x] check box",
+                                  "[ ] checkbox", "( ) radio button", "(*) radio button", "popup button", "scrollbar", "menu bar item"])
+def test_a_hidden_element_of_any_kind_is_left_out_and_no_click_goes_to_it(kind):
+    tree = f"Tree: full\n0 window Draw\n\t5 {kind} (hidden) Help\n\t\t6 button Child\n\t7 static text Help | 8 button Go"
+    assert live_brain.slim(tree).splitlines()[2:] == ["\t7 static text Help | 8 button Go"]
+    b = brain([])
+    b._keep_tree(1, tree)
+    assert b._click_args(1, {"app": 1, "at": [500, 500], "title": "Help"}).get("element") != 5
+
+
+@pytest.mark.parametrize("line", ["5 separator (clickable)", "5 separator (selected)", "5 section (focusable)", "5 link Home | 3 panel",
+                                  "5 static text Chapter 3 | 8 section", "Toolbar: 5 container", "5 menu button (clickable, hidden) Settings",
+                                  "5 slider Minimum: 0.0, Maximum: 1.0, Small step: 0.1", "5 button Minimum: 0.0, Maximum: 1.0, Small step: 0.1"])
+def test_what_may_be_used_or_named_is_not_taken_for_an_empty_element(line):
+    assert _slimmed("\t" + line, "\t9 button Go") == ["\t" + line, "\t9 button Go"]
+
+
+def test_how_much_of_a_list_was_read_stays():
+    said = "\t\tChildren: 3/10 read; partial: 7 more"
+    assert _slimmed("\t5 list Files", said) == ["\t5 list Files", said]
+
+
+def test_an_action_of_an_element_written_on_another_ones_line_is_kept():
+    assert _slimmed("\t1 link Read more, Secondary Actions: jump, Secondary Actions [element 7]: click") == [
+        "\t1 link Read more, Secondary Actions [element 7]: click"]
+
+
+def test_many_lines_of_quotes_and_shared_facts_take_no_time():
+    started = time.monotonic()
+    shown = live_brain.slim("Tree: full\n" + "\tSecondary Actions [elements 1-300000]: click\n" * 100 + "\t7 container\n"
+                            + '\t2 text field "' + '\\" | 3 ' * 50_000)
+    assert "7 container" not in shown
+    assert time.monotonic() - started < 5
+
+
+@pytest.mark.parametrize("text", [" " * 300_000, "  3 x" * 50_000, " | 3 x" * 50_000, "x | " + " " * 300_000 + "y", "(, " * 50_000, " [" * 100_000, " ; " * 100_000])
+def test_a_long_line_of_marks_that_part_elements_takes_no_time(text):
+    started = time.monotonic()
+    live_brain.slim("Tree: full\n\t2 text " + text)
+    assert time.monotonic() - started < 5
+
+
+def test_a_name_that_repeats_the_words_for_actions_takes_no_time():
+    started = time.monotonic()
+    live_brain.slim('Tree: full\n\t2 container "' + "Secondary Actions: a, " * 20_000 + '"\n\t3 container ' + "Secondary Actions: a, " * 20_000)
+    assert time.monotonic() - started < 5
+
+
+ACTIONS = ', Secondary Actions: Clicks it [name: "click"], showContextMenu'
+
+
+@pytest.mark.parametrize("line, shown", [
+    (f"10 | 11 Ada | 12  13 link Edit{ACTIONS}  14 link Delete{ACTIONS}", "10 | 11 Ada | 12  13 link Edit  14 link Delete"),
+    ("5 LibreOffice, Secondary Actions: expand or contract  6 cell Calc  7 button Reset", "5 LibreOffice  6 cell Calc  7 button Reset"),
+    (f"8 row Bob{ACTIONS} > 9 cell Rush{ACTIONS} > 10 button Pay", "8 row Bob > 9 cell Rush > 10 button Pay"),
+    (f"4 | 8 (3) | 9 > 7 text Rush{ACTIONS} ; 10 button Pay | 11 Now", "4 | 8 (3) | 9 > 7 text Rush ; 10 button Pay | 11 Now"),
+    (f"3 / 4 | 8 Bob | 9 | 7 text Rush{ACTIONS}; 10 button Pay", "3 / 4 | 8 Bob | 9 | 7 text Rush; 10 button Pay"),
+    (f"9 container Bob (clickable) [10 button Pay{ACTIONS}]", "9 container Bob (clickable) [10 button Pay]"),
+    ("9 button Bob, Secondary Actions: click [10 button Pay]", "9 button Bob [10 button Pay]"),
+    ("8 separator  9 button Pay", "8 separator  9 button Pay"), ("8 container > 9 button Pay", "8 container > 9 button Pay"),
+    ("8 menu item (selectable, hidden) Old  9 button Pay", "8 menu item (selectable, hidden) Old  9 button Pay"),
+    ("8 separator |   10 button Pay", "8 separator | 10 button Pay"), ("8 menu item (selectable, hidden) Old |  10 button Pay", "10 button Pay"),
+    ("4 | 8 section | 9 separator.css", "4 | 8 section | 9 separator.css"),
+    ("9 button Bob, Secondary Actions: click, Value: 5", "9 button Bob, Value: 5"),
+    ("26 button: Secondary Actions: click", "26 button: Secondary Actions: click")])
+def test_no_element_is_lost_with_what_is_left_out_of_another_one_on_its_line(line, shown):
+    assert _slimmed("\t1 button Go", "\t" + line) == ["\t1 button Go", "\t" + shown]
+
+
+def test_the_choices_of_a_closed_list_are_kept():
+    assert _slimmed("\t4 button Go | 5 combo box (collapsed) Security, Secondary Actions: open", "\t\t6 menu (clickable, hidden) None", "\t\t\t7 menu item (selected) None",
+                    "\t\t\t8 menu item (selectable) TLS", "\t\t\t9 menu item (selectable, hidden) Old", "\t10 menu (hidden) Recent",
+                    "\t\t11 menu item (selectable) Deck") == [
+        "\t4 button Go | 5 combo box (collapsed) Security", "\t\t\t7 menu item (selected) None", "\t\t\t8 menu item (selectable) TLS"]
+
+
+def test_a_list_of_changes_is_known_by_its_marks_when_its_heading_was_cut_off():
+    assert live_brain.slim("~\t478 static text (hidden) Old\n~\t\t498 button Attributes").splitlines() == [
+        "~\t478 static text (hidden) Old", "~\t\t498 button Attributes"]
+
+
+def test_a_line_whose_elements_are_all_hidden_is_left_out():
+    assert _slimmed("\t5 menu (hidden) Recent [6 menu item (hidden) Deck]", "\t7 button Go") == ["\t7 button Go"]
+
+
+@pytest.mark.parametrize("heading", ["Outline:", "Outline [tree]:", "Records:", "Visual records:", "Visual records: text | Actions"])
+def test_a_row_named_like_a_kind_of_element_is_kept_on_the_level_of_its_heading_too(heading):
+    rows = ["\t\t3 container", "\t\t4 separator.css", "\t\t5 section", "\t\t6 main.css"]
+    assert _slimmed("\t1 container Side", "\t\t" + heading, *("\t" + row for row in rows), "\t\t7 container", "\t2 container") == [
+        "\t1 container Side", "\t\t" + heading, *("\t" + row for row in rows), "\t\t7 container"]
+
+
+def test_an_unnamed_element_keeps_its_number_when_its_text_is_written_for_it_and_its_row():
+    shared = "\tDescription [element 5; same visual row 9]: Total price"
+    assert _slimmed(shared, "\t5 container", "\t6 container", "\t7 button Go") == [shared, "\t5 container", "\t7 button Go"]
+
+
+def test_a_hidden_row_or_tab_is_still_listed():
+    tree = "Tree: full\n0 window Draw\n\t2 row (selectable, hidden) Ada\n\t3 menu item (selectable, hidden) Copy"
+    assert live_brain.slim(tree).splitlines()[2:] == ["\t2 row (selectable, hidden) Ada"]
+
+
+@pytest.mark.parametrize("actions", ["按下", '按下 [name: "AXPress"]', '"AXPress"', "Clicks the panel", 'Click ancestor [name: "click ancestor"], Go',
+                                     "doDefault, showContextMenu", "Press", "Invoke", "open", "select", "check",
+                                     "activate", "toggle", "switch", "jump", "edit", "expand"])
+def test_an_unnamed_element_with_any_action_that_uses_it_keeps_its_number(actions):
+    tree = f"Tree: full\n0 window Draw\n\t12 container, Secondary Actions: {actions}"
+    assert live_brain.slim(tree).splitlines()[2:] == ["\t12 container"]
+
+
+@pytest.mark.parametrize("actions", ["<unavailable>", "clickAncestor, showContextMenu", 'Click ancestor [name: "click ancestor"]',
+                                     'Sets the focus [name: "SetFocus"]', '按页向下滚动 [name: "AXScrollDownByPage"], 显示菜单 [name: "AXShowMenu"]'])
+def test_an_unnamed_element_whose_actions_do_nothing_of_its_own_is_left_out(actions):
+    assert _slimmed(f"\t12 container, Secondary Actions: {actions}", "\t13 button Go") == ["\t13 button Go"]
+
+
+@pytest.mark.parametrize("line", ["5 container (focused)", "5 section (disabled)", "5 panel (clickable)", "5 list", "5 slider Volume, Minimum: 0.0, "
+                                  "Maximum: 1.0, Small step: 0.0, Range value: 0.0", "5 separator.css", '5 text field Name, Value: ""',
+                                  "5 button Pen, Value: 0.0"])
+def test_a_state_a_name_or_a_value_keeps_an_element_as_it_is(line):
+    assert _slimmed("\t" + line, "\t6 button Go") == ["\t" + line, "\t6 button Go"]
+
+
+@pytest.mark.parametrize("line", ["5 table cell total (hidden)", "5 text field Filter, Value: Sheet2 (hidden)", "5 page tab Data (hidden)",
+                                  "5 notes (hidden)", "5 list item x (hidden)"])
+def test_a_name_or_a_value_that_ends_like_a_hidden_element_is_no_state(line):
+    assert _slimmed("\t" + line, "\t\t6 text field Sum") == ["\t" + line, "\t\t6 text field Sum"]
+
+
+def test_a_long_tree_is_given_in_parts_that_together_have_every_element_left():
+    names = [f"\t{n} button Item {n}, Secondary Actions: press" if n % 3 else f"\t{n} button (hidden) Old {n}" for n in range(1, 1500)]
+    tree = "Tree: full\n0 window Shop\n" + "\n".join(names)
+    first = live_brain.slim(tree)
+    parts = int(re.search(r"part 1 of (\d+)", first)[1])
+    shown = [int(n) for part in range(1, parts + 1) for n in re.findall(r"(?m)^\t(\d+) button Item \d+$", live_brain.slim(tree, part))]
+    assert parts > 1 and shown == [n for n in range(1, 1500) if n % 3]
+
+
+def test_a_point_is_not_moved_to_an_element_that_was_left_out_of_the_tree():
+    tree = "Window 0: \"Shop\"\nTree: full\n0 window Shop\n\t5 button (hidden) Save\n\t6 button Open"
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Click Save", at=[500, 500])], [act(3, "click", app=1, title="Click Open", at=[500, 500])]])
+    history = [SYSTEM, {"role": "user", "content": "Save it"}]
+    ask(b, history)
+    history += result("c1", tree, png(100, 50))
+    assert "element(5)" not in ask(b, history).calls[0]["args"]["code"]
+
+
+def test_a_number_shown_for_its_action_is_in_the_stored_tree_of_a_reopened_connection_too():
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Go", element=5)], live_brain.Reply(text="Clicked", input_tokens=10),
+               [act(3, "finish", answer="Done")]])
+    history = [SYSTEM, {"role": "user", "content": "Go"}]
+    ask(b, history)
+    history += result("c1", "Window 0\nTree: full\n0 window Shop\n\t5 container, Secondary Actions: press\n\t6 button Stop", png(100, 50))
+    ask(b, history)
+    b._context = 10 ** 9
+    history += result("c2", SENT_CLICK, png(100, 51))
+    history += result(ask(b, history).calls[0]["id"], "ComputerUseError: read: failed.")
+    ask(b, history)
+    stored = next(said[1] for i in range(len(FakeWire.opened)) for said in sent(i) if said[0] == "text" and said[1].startswith("The record's last read"))
+    assert "\t5 container\n\t6 button Stop" in stored
+
+
+@pytest.mark.parametrize("line", [
+    "\t\t| <html><head><title>Old name</title></head>", "\t\t| <html>",
+    '\t\tDocument text: "<html><b>1 < 2 and 3 > 2</b></html>"',
+    '\t6 text field Notes, Value: "Selected children: 0, Secondary Actions: click here"',
+    '\t6 text field Notes, Value: "apples, | 2 pears"', '\t6 text field Notes, Value: "| 1 | 3 separator | 4 |"',
+    '\t6 text field Notes, Value: "a \\" | 3 separator | 4 b"', "\t6 list item notes (hidden).txt",
+    '\t6 text field Notes, Value: "a \\"quoted\\" Selected children: 0, b"'])
+def test_what_the_user_wrote_is_shown_as_it_is(line):
+    assert live_brain.slim(f"Tree: full\n0 window Editor\n\t5 text field Source\n{line}").splitlines()[-1] == line
+
+
+def test_elements_listed_by_number_and_name_alone_are_all_kept():
+    tree = "Tree: full\n0 window Draw\n\tElements [button]:\n\t\t6 unknown\n\t\t7 separator color\n\t8 separator\n\t9 button Go"
+    assert live_brain.slim(tree).splitlines()[2:] == ["\tElements [button]:", "\t\t6 unknown", "\t\t7 separator color", "\t9 button Go"]
+
+
+@pytest.mark.parametrize("mark", ["", "~", "+"])
+def test_the_cells_of_a_grid_are_kept_whatever_their_names(mark):
+    rows = ["Elements 6, 8–10, 12 [static text]", "6 web01 | 8 unknown | 9 section", "10 separator.png | 12 panel"]
+    shown = [mark + "\t\t" + row for row in rows]
+    assert _slimmed("\t3 button Go", *shown) == ["\t3 button Go", *shown]
+
+
+def test_the_cells_of_a_grid_are_kept_in_a_list_of_changes_that_leaves_its_heading_out():
+    changes = ["Tree: diff", "~\t4 web02 | 5 separator.png | 6 section", "~\t7 g | 8 h | 9 web01", "+\t10 unknown | 11 section | 12 panel",
+               "~\t13 separator.css"]
+    assert live_brain.slim("\n".join(changes)).splitlines() == changes
+
+
+def test_a_list_of_changes_keeps_what_changed_and_leaves_out_only_new_elements_that_are_hidden():
+    changes = ["Tree: diff", "+\t4 container", "+\t\t5 button Go", "+\t\t6 button (hidden) Old", "+\t\t\t7 link More", "+\t13 section",
+               "~\t8 menu item (selectable, hidden) Copy", "~\t9 list Files, Selected children: 0"]
+    assert live_brain.slim("\n".join(changes)).splitlines() == [*changes[:3], *changes[4:]]
+
+
+def test_a_cell_whose_name_ends_like_a_hidden_element_is_kept():
+    grid = ["\tElements 4–6 [static text]", "\t4 x (hidden) | 5 row (hidden) | 6 section"]
+    assert _slimmed("\t3 button Go", *grid) == ["\t3 button Go", *grid]
+
+
+def test_an_unnamed_element_beside_a_grid_is_still_left_out():
+    assert _slimmed("\tElements 6, 8 [static text]", "\t6 web01 | 8 unknown", "\t9 unknown", "\t11 button Go") == [
+        "\tElements 6, 8 [static text]", "\t6 web01 | 8 unknown", "\t11 button Go"]
+
+
+def test_items_under_a_heading_with_their_role_are_kept_whatever_their_names():
+    assert _slimmed("\tItems [list item]:", "\t\t6 unknown", "\t\t7 separator color", "\t8 separator", "\t9 button Go") == [
+        "\tItems [list item]:", "\t\t6 unknown", "\t\t7 separator color", "\t9 button Go"]
+
+
+@pytest.mark.parametrize("line, shown", [
+    ('button Save, Secondary Actions: "Press, then release" [name: "click"]', "button Save"),
+    ('button Save, Secondary Actions: "Press, then release"', "button Save"),
+    ('button Save, Secondary Actions: Hold, "Press > release" [name: "press"], Value: 5', "button Save, Value: 5"),
+    ('button Save, Secondary Actions: "Say \\"a, b\\"", expand  7 link "Read, more"', 'button Save  7 link "Read, more"'),
+    ('button Save, Secondary Actions: "Press, hold" (unavailable)', "button Save"),
+    ('button Save, Secondary Actions: "Press, then release" | 7 link Go', "button Save | 7 link Go")])
+def test_an_action_whose_label_is_in_quotes_is_left_out_whole(line, shown):
+    assert _slimmed("\t6 " + line) == ["\t6 " + shown]
+
+
+def test_a_hidden_element_marked_as_the_focus_is_left_out_with_what_it_holds():
+    tree = "Tree: full\n0 window Draw\n\t5 (*) button (hidden) Ghost\n\t\t6 button Child\n\t7 button Real"
+    assert live_brain.slim(tree).splitlines()[2:] == ["\t7 button Real"]
+
+
+@pytest.mark.parametrize("line, shown", [
+    ("6 text field Notes, Value: see Secondary Actions: open it", None), ("6 text field Notes, Value: total Selected children: 0", None),
+    ("6 text field Notes, Value: Selected children: 0", None), ("6 text field Notes, Value: 3, Secondary Actions: press, Selected children: 0", "6 text field Notes, Value: 3"),
+    ("6 check box Agree, Secondary Actions: showContextMenu, uncheck", "6 check box Agree"),
+    ("6 button Go, Value: \ufffc, Secondary Actions: showContextMenu, press [7 container]", "6 button Go [7 container]")])
+def test_what_a_field_holds_is_not_taken_for_the_drivers_words(line, shown):
+    assert _slimmed("\t" + line) == ["\t" + (shown or line)]
+
+
+def test_rows_of_an_outer_list_stay_after_a_list_inside_it():
+    rows = ["\tOutline:", "\t3 docs", "\t\tElements [link]:", "\t\t\t4 x", "\t5 section", "\t6 main"]
+    assert _slimmed(*rows) == rows
+
+
+def test_many_lists_of_rows_take_no_time():
+    started = time.perf_counter()
+    live_brain._slimmed("Tree: full\n" + "\tOutline:\n\t5 section\n" * 20_000)
+    assert time.perf_counter() - started < 2
+
+
+def test_the_actions_of_the_next_element_on_a_line_are_left_out_after_a_value():
+    assert _slimmed("\t6 cell Value: 3 | 7 button Go, Secondary Actions: press") == ["\t6 cell Value: 3 | 7 button Go"]
+
+
+def test_a_hidden_separator_of_a_menu_is_left_out():
+    assert _slimmed("\t5 button Open", "\t6 separator (selectable, hidden)") == ["\t5 button Open"]
+
+
+def test_a_row_of_a_grid_stays_when_all_its_cells_are_named_like_kinds():
+    rows = ["\tElements 8–11 [static text]", "\t8 web01 | 10 main.css", "\t9 section"]
+    assert _slimmed(*rows) == rows
+
+
+@pytest.mark.parametrize("line", ["5 button (" + "hidden, " * 8000, "5 button (" + "hidden, " * 8000 + "x)y", "5 button Go, Secondary Actions: a [name: \"" + "\\" * 8001])
+def test_a_long_line_that_never_ends_as_it_began_takes_no_time(line):
+    started = time.perf_counter()
+    live_brain._slimmed("Tree: full\n0 window Draw\n\t" + line)
+    assert time.perf_counter() - started < 1
+
+
+def test_the_line_about_a_closed_window_stays_in_every_kind_of_result():
+    for tree in (WHOLE, WHOLE.replace("full", "diff"), 'Window 0: "Page", App: "Editor"\n' + NO_TREE):
+        assert CLOSED in live_brain.slim(f"{DONE_IN_2}\n{CLOSED}\n{tree}")
+        assert live_brain.closed_after(f"{DONE_IN_2}\n{CLOSED}\n{tree}") and live_brain._shown_window(f"{DONE_IN_2}\n{CLOSED}\n{tree}") != 2

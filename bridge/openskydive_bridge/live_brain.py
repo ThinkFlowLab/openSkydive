@@ -46,6 +46,7 @@ import sys
 import time
 from dataclasses import dataclass
 from difflib import SequenceMatcher
+from functools import lru_cache
 from pathlib import PurePath
 from typing import Any, Callable, Iterable, Mapping
 
@@ -60,7 +61,7 @@ from .gate import needs_confirmation
 from .model_config import MODEL_VARIABLE
 from .openjiuwen_shapes import AgentFailed
 from .restart import NO_UNIQUE_MATCH, NOT_FOUND
-from .tree_lines import elements_on
+from .tree_lines import elements_on, shared_roles
 from .voice_numbers import in_digits
 
 _LOG = logging.getLogger(__name__)
@@ -409,6 +410,31 @@ _RUNNING_NAME = re.compile(r"app=(\d+) '([^'\n]*)' \(running\)")
 _RUNNING_LINE = re.compile(r"app=(\d+) '([^'\n]*)' \(running\)[^\n]*?· [1-9]\d* windows?([^\n]*)")
 _DATA_URL = re.compile(r"^data:(image/[a-z0-9.+-]+);base64,(.*)$", re.S | re.I)
 _BOILER = re.compile(r",? ?Secondary Actions: (?:doDefault, )?showContextMenu|Value: ￼+,? ?|￼")
+_EMPTY_VALUE = re.compile("Value: ￼+,? ?|￼")
+_NUMBERED = re.compile(r"^([+~ ]?)(\t*)((?:[A-Za-z ]+: )?\d+ .*)$")
+_HIDDEN = re.compile(r"^(?:[A-Za-z ]+: )?\d+ (?:(?:\([* ]\)|\[[x -]\]) )?(?:alert|application|browser|button|cell|check ?box|close button|code|color well|column|"
+                     r"column header|combo box|container|date field|dialog|disclosure triangle|document|filler|grid|handle|header item|heading|image|"
+                     r"incrementor|link|list|list item|menu|menu bar|menu bar item|menu button|menu item|outline|panel|pop-?up button|popover|"
+                     r"progress indicator|radio button|row|row header|ruler|scroll area|scroll ?bar|section|separator|sheet|slider|spinner|"
+                     r"split button|split group|static text|switch|tab|tab group|table|text|text area|text field|time field|toggle button|toolbar|tree|"
+                     r"tree item|unknown|value indicator|web area|window) \((?=(?:[^()\n]*, )?hidden(?:, |\)))[^()\n]*\)(?=[ ,]|$)")
+_USUAL = re.compile(r"(\"(?:[^\"\\]|\\.?)*(?:\"|$)|Value: [^,\"|]*)|,? ?(?<!: )Secondary Actions: (?:<unavailable>|(?<=[:,] )\"(?:[^\"\\]|\\.)*\"(?= \[name: |,|  | [|>;\[(]|$)|[^|\n;>\[\]\", ]|,(?! [A-Z][A-Za-z ]*(?: \[[^\]\n]*\])?: )| (?![ >\[;|])|"
+                    r" \[name: \"(?:[^\"\\]|\\.)*\"\])*")
+_NONE_SELECTED = re.compile(r"(\"(?:[^\"\\]|\\.?)*(?:\"|$)|Value: [^,\"|]*)|,? ?Selected children: 0(?=,|$)")
+_IN_MENU = re.compile(r"^(?:[A-Za-z ]+: )?\d+ (?:menu|menu item|separator)\b(?! button)")
+_NO_RANGE = re.compile(r"^(?:[A-Za-z ]+: )?\d+ (?:button|check box|container|menu|menu item|radio button|separator|toggle button)\b")
+_RANGE = re.compile(r"(\"(?:[^\"\\]|\\.?)*(?:\"|$))|,? ?Minimum: 0\.0, Maximum: 1\.0, Small step: 0\.0(?:, Range value: 0\.0)?(?=,|$)")
+_DIFFERENCE = re.compile(r"(?m)^(?:Tree: diff\b|[+~]\t)")
+_CHOICES = re.compile(r"^(?:[A-Za-z ]+: )?\d+ (?:\(\*\) )?combo box\b")
+_BARE = re.compile(r"^\d+ (?:container|filler|panel|section|unknown|separator(?: \((?:selectable|disabled)\))?)$")
+_ELEMENTS = re.compile(r"\"(?:[^\"\\]|\\.?)*(?:\"|$)|( \| ++)(?=(?:[A-Za-z ]+: )?\d+ )")
+_INSIDE = re.compile(r"\"(?:[^\"\\]|\\.?)*(?:\"|$)|((?<! )  +| > | ?; | \[)(?=\d+(?:[ \]]|$))")
+_SHARED = re.compile(r"(?m)^\t*(?P<label>[A-Za-z][A-Za-z ]*) \[elements? (?P<numbers>\d[^\]\n]*)\]: (?P<fact>.+)$")
+_IDLE = re.compile(r"(?:(?:<unavailable>|showContextMenu|clickAncestor|[^,\[\"]* \[name: \"(?:showContextMenu|click ancestor|SetFocus|AXShowMenu|AXScroll\w*)\"\])"
+                   r"(?:, |$))+")
+_ALIKE = re.compile(r"^(\t*)(?:(?:Elements|Items) \[.*\]:$|(Outline|(?:Visual |Visible )?[Rr]ecords)\b.*:)")
+_READ_NOTES = re.compile(r"^[+~ ]?\t*(?:Element \d+: )?(?:Children: (?:total unknown|0/\d+ read); partial: |Inspect subtree: app\.element\(|"
+                         r"Reading order: starting at display line |Child coverage remains incomplete )")
 _CROP = re.compile(r"magnified crop|Point preview", re.I)
 # The driver's own advice in a result is for a model that writes code; this one does not.
 _DRIVER_ADVICE = re.compile(r"(?m)^(?:Image point for window|Preview this point|App click|Global click|"
@@ -517,11 +543,92 @@ def picture_size(b64: str) -> tuple[int, int] | None:
     return None
 
 
+def _hides(element: str) -> bool:
+    return all(_HIDDEN.match(part) and ("(hidden)" in part or _IN_MENU.match(part)) for part in _parted(element, _INSIDE))
+
+
+def _acts(line: str) -> bool:
+    actions = line.partition("Secondary Actions: ")[2]
+    return bool(actions) and _IDLE.fullmatch(actions) is None
+
+
+def _number(element: str) -> int:
+    return int(re.search(r"\d+", element)[0])
+
+
+def _parted(line: str, joins: re.Pattern[str]) -> list[str]:
+    cuts = [found.span(1) for found in joins.finditer(line) if found[1]]
+    return [line[start:end] for start, end in zip([0, *(end for _, end in cuts)], [*(start for start, _ in cuts), len(line)])]
+
+
+def _sharing(text: str) -> set[int]:
+    numbers: set[int] = set()
+    for shared in _SHARED.finditer(text):
+        if shared["label"] in ("Children", "Selected children") or (shared["label"] == "Secondary Actions" and _IDLE.fullmatch(shared["fact"])):
+            continue
+        for part in re.split("[,;]", shared["numbers"]):
+            ends = [int(number) for number in re.findall(r"\d+", part)]
+            if ends and ends[-1] - ends[0] < 10_000:
+                numbers.update(range(ends[0], ends[-1] + 1))
+    return numbers
+
+
+def _worded(shown: str, *others: re.Pattern[str]) -> str:
+    shown = _EMPTY_VALUE.sub("", shown)
+    for pattern in (_USUAL, *others):
+        shown = pattern.sub(lambda found: found[1] or "", shown).rstrip(", ")
+    return _BOILER.sub("", shown).rstrip(", ")
+
+
+def _whole(lines: list[str]) -> list[str]:
+    out: list[str] = []
+    hidden_at: int | None = None
+    bare: list[int] = []
+    alike: int | None = None
+    choice_at: int | None = None
+    cells = {number for line in lines for number in shared_roles(line)}
+    shared = _sharing("\n".join(lines)) | cells
+    for line, below in zip(lines, [*lines[1:], ""]):
+        numbered = _NUMBERED.match(line)
+        depth = len(line) - len(line.lstrip("\t"))
+        if hidden_at is not None and depth > hidden_at:
+            continue
+        hidden_at = None
+        if (heading := _ALIKE.match(line)) is not None:
+            at = len(heading[1]) - (heading[2] is not None)
+            alike = at if alike is None else min(alike, at)
+        elif alike is not None and numbered and depth <= alike:
+            alike = None
+        bare = [d for d in bare if d < depth]
+        if numbered and choice_at is not None and depth <= choice_at:
+            choice_at = None
+        if not numbered:
+            out.append(_BOILER.sub("", line[len(bare):] if line.startswith("\t") else line).rstrip(", "))
+            continue
+        parts = _parted(numbered[3], _ELEMENTS)
+        seen = [e for e in parts if _number(e) in cells or not _hides(e)]
+        if not seen:
+            hidden_at = None if choice_at is not None else depth
+            continue
+        if any(map(_CHOICES.match, parts)):
+            choice_at = depth
+        detailed = len(below) - len(below.lstrip("\t")) > depth and not (_NUMBERED.match(below) or _ALIKE.match(below))
+        kept = [_worded(e, _NONE_SELECTED, *([_RANGE] if _NO_RANGE.match(e) else [])) for e in seen]
+        if any(alike is not None or detailed or _acts(e) or _number(e) in shared or not _BARE.match(w) for e, w in zip(seen, kept)):
+            out.append("\t" * (depth - len(bare)) + " | ".join(kept))
+        else:
+            bare.append(depth)
+    return out
+
+
 def slim(text: str, part: object = None) -> str:
     """A result as the model reads it (``_slimmed``): a tree of more than RESULT_KEEP characters is given in parts of
     whole lines, and says which part this is and how to read the next (``part`` of a look). What the driver wrote after
     the tree, such as an action's error, comes first, whole, with every part, unless it is itself longer than that."""
-    slimmed = _slimmed(text)
+    return _part_of(_slimmed(text), part)
+
+
+def _part_of(slimmed: str, part: object) -> str:
     if len(slimmed) <= RESULT_KEEP:
         return slimmed
     tree, after = _tree_and_after(slimmed)
@@ -561,26 +668,21 @@ def _in_parts(text: str) -> list[str]:
     return [*parts, "\n".join(held)]
 
 
+@lru_cache(maxsize=256)
 def _slimmed(text: str) -> str:
-    """The whole result without what the model has no use for: a tree's hidden elements (which cannot be acted on, nor
-    their children), the browser's boilerplate and the driver's advice to code-writing models left out. Element numbers
-    are not changed; the agent and its rails get the result as it was."""
-    out: list[str] = []
-    hidden_at: int | None = None
+    """The whole result without what the model has no use for: the usual actions, the notes on the read, the browser's
+    boilerplate and the driver's advice to code-writing models left out, and in a whole tree also hidden elements and
+    unnamed ones that nothing can be done with. Element numbers are not changed; the agent and its rails get the result
+    as it was."""
     text = _UNCONFIRMED.sub("Sent. The picture below shows the window after it.", _DRIVER_ADVICE.sub("", text))
     text = _NO_TREE.sub(WITHOUT_TREE, text)
-    for line in text.splitlines():
-        depth = len(line) - len(line.lstrip("\t"))
-        if hidden_at is not None and depth > hidden_at:
-            continue
-        hidden_at = None
-        if "(hidden)" in line and re.match(r"^\t*(?:[A-Za-z ]+: )?\d+ ", line):
-            hidden_at = depth
-            continue
-        line = _BOILER.sub("", line).rstrip(", ")
-        if line.strip():
-            out.append(line)
-    return "\n".join(out)
+    lines = [line for line in text.splitlines() if not _READ_NOTES.match(line)]
+    if _DIFFERENCE.search(text):
+        lines = [_worded(line) if _NUMBERED.match(line) else _BOILER.sub("", line).rstrip(", ") for line in lines
+                 if not (line.startswith("+") and all(map(_hides, _parted(line[1:].lstrip("\t"), _ELEMENTS))))]
+    else:
+        lines = _whole(lines)
+    return "\n".join(line for line in lines if line.strip())
 
 
 def _still_in(older: str, tree: str) -> str:
@@ -2798,7 +2900,7 @@ class LiveBrain:
             return None
         if app in self._kept_trees or app in self._outdated:
             return None
-        return STORED_TREE.format(app=app) + "\n" + slim(_tree_and_after(self._trees[app])[0], self._parts[app])
+        return STORED_TREE.format(app=app) + "\n" + _part_of(_tree_and_after(self._trees[app])[0], self._parts[app])
 
     @staticmethod
     def _prior_result(new: list[dict], picture: dict) -> str | None:
