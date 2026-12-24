@@ -37,7 +37,8 @@ Each patch's note says what it does in full. In short:
   by the name the user sees (计算器), not only by its English bundle name (Calculator), which stays an alias.
 - `0008-prestart-a-clean-worker-after-reset.patch`: with `COMPUTER_USE_PRESTART_WORKER=1` (the bridge sets it on
   macOS and Linux), a reset starts the next clean worker and its native connection, so the next task's first call
-  does not wait for them. Not on Windows: that worker's native driver would start without the session's input guard.
+  does not wait for them. Not with that value on Windows: that worker's native driver would start without the
+  session's input guard (see 0015).
 - `0009-check-an-element-before-acting-on-it-by-number.patch`: with `COMPUTER_USE_ELEMENT_BASELINE=1`, an action on an
   element by number is not sent when its role or name changed since the host's model last saw it. Off otherwise; the
   bridge turns it on where the driver has it and marks the calls whose reads count.
@@ -50,6 +51,9 @@ Each patch's note says what it does in full. In short:
   Installed apps with a longer name that holds that one come with it, so that the bridge does not open the wrong one.
 - `0012-wait-for-a-linux-app-s-elements-after-opening-it.patch`: on Linux, opening an app and reading it in one call
   waits up to 1.5 s for the window's elements, which come a little after the window. That read was often empty.
+- `0015-prestart-only-the-python-worker-on-windows.patch`: with `COMPUTER_USE_PRESTART_WORKER=worker` (the bridge sets
+  it on Windows), a reset starts the next Python worker only. Its native driver starts within the next call, after
+  that call's input guard. On Windows the value `1` does the same.
 - `0016-read-many-unread-nodes-in-one-request.patch`: finding a control by name on a large page fills in the nodes it
   has not read with a few requests, not hundreds. The search still reads every node before it accepts one match.
 - `0021-find-and-place-the-controls-of-gtk4-windows.patch`: on Linux with X11, the controls of a GTK4 window are found

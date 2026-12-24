@@ -596,7 +596,7 @@ def _close_failed(closing: asyncio.Future) -> None:
         _LOG.warning("Closing the agent after its build failed: %s", type(closing.exception()).__name__)
 
 
-PRESTART = "COMPUTER_USE_PRESTART_WORKER"  # the driver's switch (patch 0008): a clean worker after each reset
+PRESTART = "COMPUTER_USE_PRESTART_WORKER"  # the driver's switch (patches 0008, 0015): a clean worker after each reset
 
 
 def with_prestart(config, env, platform: str = sys.platform):
@@ -606,15 +606,17 @@ def with_prestart(config, env, platform: str = sys.platform):
     instead of 515 ms (2026-12-22, 4 alternating sets of 4). The prestarted worker runs no code until a call comes.
     A value set where the bridge starts wins, as the driver's other COMPUTER_USE_ settings do.
 
-    Not on Windows: there the prestarted worker's native driver would start before the session's input guard is
-    set (it is set around each call), so a held drag cut by a pause or a stop would rest on the worker's own
-    clean-up alone."""
-    if PRESTART in env or platform == "win32":
+    On Windows only the Python worker starts early ("worker", patch 0015). A native driver started early there would
+    start before the session's input guard is set (it is set around each call), so a held drag cut by a pause or a
+    stop would rest on the worker's own clean-up alone. It starts within the call, after the guard, as without a
+    prestart. A driver without patch 0015 starts nothing early for "worker"."""
+    if PRESTART in env:
         return config
     import dataclasses
 
     mcp = config.mcp_config()
-    return dataclasses.replace(config, mcp=dataclasses.replace(mcp, env={**mcp.env, PRESTART: "1"}))
+    value = "worker" if platform == "win32" else "1"
+    return dataclasses.replace(config, mcp=dataclasses.replace(mcp, env={**mcp.env, PRESTART: value}))
 
 
 def _connect_failed(starting: asyncio.Future) -> None:
