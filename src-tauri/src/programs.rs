@@ -9,7 +9,7 @@ use crate::login_env::output_within;
 /// PowerShell takes about a second to start, and longer on a busy computer.
 const TIMEOUT: Duration = Duration::from_secs(20);
 #[cfg(windows)]
-const LIST: &str = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; \
+const LIST: &str = "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); \
     Get-Process | Where-Object Path | ForEach-Object { \"$($_.Id) $($_.Path)\" }";
 
 /// Whether a program other than this one runs from `place`: a folder with what is in it, or one program's file. Not for
@@ -50,7 +50,7 @@ fn lister() -> Command {
 /// Whether a line of `list`, a process id and its program's path, has a program in one of `places` that is not process
 /// `own`. A list without `own` is not one of the running programs: the system's command failed.
 pub fn another_in(list: &str, own: u32, places: &[PathBuf]) -> Result<bool, String> {
-    let programs: Vec<(&str, &str)> = list.lines().filter_map(|line| line.trim().split_once(' ')).collect();
+    let programs: Vec<(&str, &str)> = list.trim_start_matches('\u{feff}').lines().filter_map(|line| line.trim().split_once(' ')).collect();
     let is_own = |id: &str| id.parse() == Ok(own);
     if !programs.iter().any(|(id, _)| is_own(id)) {
         return Err("could not list the running programs".into());
@@ -62,7 +62,20 @@ pub fn another_in(list: &str, own: u32, places: &[PathBuf]) -> Result<bool, Stri
 /// Windows compares paths without case, and `canonicalize` adds a prefix there that a program's path lacks.
 fn plain(path: &Path) -> PathBuf {
     match cfg!(windows) {
-        true => PathBuf::from(path.to_string_lossy().trim_start_matches(r"\\?\").to_lowercase()),
+        true => {
+            let lower = path.to_string_lossy().to_lowercase();
+            match lower.strip_prefix(r"\\?\unc\") {
+                Some(share) => PathBuf::from(format!(r"\\{share}")),
+                None => PathBuf::from(lower.trim_start_matches(r"\\?\")),
+            }
+        }
         false => path.to_path_buf(),
     }
+}
+
+#[test]
+fn powershell_bom_and_network_paths() {
+    assert_eq!(another_in("\u{feff}12 /home/app\n13 /home/app", 12, &["/home".into()]), Ok(true));
+    #[cfg(windows)]
+    assert_eq!(plain(Path::new(r"\\?\UNC\server\share")), PathBuf::from(r"\\server\share"));
 }

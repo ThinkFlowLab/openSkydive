@@ -133,24 +133,19 @@ def test_a_line_another_bridge_adds_while_this_one_prunes_is_kept(tmp_path, monk
     old = "".join(json.dumps({"at": 1.0, "mono": -1e9, "usd": 0.001}) + "\n" for _ in range(205))  # hours ago
     path.write_text(old)
     mine, other = Ledger(path), Ledger(path)
-    real = type(path).read_text
-    once = []
+    parse = mine._parse
+    worker = threading.Thread(target=other.add, args=(0.25,))
 
-    def read_text(self, *a, **k):  # the other bridge writes just after this one read the file
-        text = real(self, *a, **k)
-        if self == path and not once:
-            once.append(1)
-            worker = threading.Thread(target=other.add, args=(0.25,))
+    def during_read(text):
+        if worker.ident is None:
             worker.start()
-            worker.join(0.5)
-        return text
+            worker.join(0.1)
+        return parse(text)
 
-    monkeypatch.setattr(type(path), "read_text", read_text)
+    monkeypatch.setattr(mine, "_parse", during_read)
     mine.add(0.5)
-    monkeypatch.undo()
-    worker_done = threading.Event()
-    threading.Thread(target=lambda: (other.hour(), worker_done.set())).start()
-    worker_done.wait(1)
+    worker.join(5)
+    assert not worker.is_alive()
     usd = sorted(json.loads(line)["usd"] for line in path.read_text().splitlines())
     assert 0.25 in usd and 0.5 in usd
     assert Ledger(path).hour() == pytest.approx(0.75)

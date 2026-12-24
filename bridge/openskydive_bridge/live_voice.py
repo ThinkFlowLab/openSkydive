@@ -485,11 +485,22 @@ class Ledger:
         if self._path is None:
             return self._mine
         try:
-            text = self._path.read_text(encoding="utf-8") if self._path.exists() else ""
-            return self._parse(text) + self._mine
-        except (OSError, ValueError, KeyError, TypeError):
-            log.warning("Cloud voice spend ledger unreadable: counted as the cap reached")
-            self._write([(self._wall(), self._mono(), self.BROKEN_USD)], append=False)
+            if not self._path.exists():
+                return self._mine
+            with open(self._path, "r+", encoding="utf-8") as file:
+                _lock(file)
+                file.seek(0)
+                try:
+                    return self._parse(file.read()) + self._mine
+                except (ValueError, KeyError, TypeError):
+                    # Only replace malformed data while still holding the same lock.
+                    at, mono = self._wall(), self._mono()
+                    file.seek(0)
+                    file.write(json.dumps({"at": at, "mono": mono, "usd": self.BROKEN_USD}) + "\n")
+                    file.truncate()
+                    return [(at, mono, self.BROKEN_USD)]
+        except OSError:
+            log.warning("Cloud voice spend ledger unavailable: counted as the cap reached")
             return [(self._wall(), self._mono(), self.BROKEN_USD)]
 
     @staticmethod
@@ -505,16 +516,15 @@ class Ledger:
     def _recent(self) -> list[tuple[float, float, float]]:
         return [e for e in self._entries() if self._age(e[0], e[1]) <= 3600]
 
-    def _write(self, entries: list[tuple[float, float, float]], *, append: bool) -> bool:
+    def _append(self, entry: tuple[float, float, float]) -> bool:
         if self._path is None:
             return False
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             with open(self._path, "a", encoding="utf-8") as file:  # never "w": that empties it before the lock
                 _lock(file)
-                if not append:
-                    file.truncate(0)  # under the lock: another bridge's lines are not lost between open and lock
-                file.write("".join(json.dumps({"at": at, "mono": mono, "usd": usd}) + "\n" for at, mono, usd in entries))
+                at, mono, usd = entry
+                file.write(json.dumps({"at": at, "mono": mono, "usd": usd}) + "\n")
             return True
         except OSError as error:
             log.info("Cloud voice spend ledger not written: %s", type(error).__name__)
@@ -540,7 +550,7 @@ class Ledger:
         if self._path is None:
             self._mine[:] = [*self._recent(), entry]
             return
-        if not self._write([entry], append=True):
+        if not self._append(entry):
             self._mine[:] = [*(e for e in self._mine if self._age(e[0], e[1]) <= 3600), entry]
             return
         if len(self._entries()) > 200:  # old lines go now and then
@@ -580,7 +590,12 @@ class Ledger:
 def _lock(file) -> None:
     try:
         import fcntl
-    except ImportError:  # Windows: lines are short appends, which do not interleave
+    except ImportError:
+        import msvcrt
+
+        # Lock the same byte even on an empty file or an append handle parked at EOF.
+        file.seek(0)
+        msvcrt.locking(file.fileno(), msvcrt.LK_LOCK, 1)
         return
     fcntl.flock(file.fileno(), fcntl.LOCK_EX)  # let go when the file closes
 

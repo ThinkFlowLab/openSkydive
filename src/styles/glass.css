@@ -232,7 +232,7 @@ body {
 .gap { flex: 1; }
 [hidden] { display: none !important; }
 /* Every row shares two edges: text and marks start 10 px in, buttons end flush with the panel's padding. */
-.panel-head { display: flex; align-items: center; gap: 10px; padding: 4px 0 8px 10px; }
+.panel-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 4px 0 8px 10px; }
 .panel-head .status { font-size: 13px; font-weight: 600; color: var(--meta); letter-spacing: 0.02em; }
 .panel-head .btn.icon { width: 26px; height: 26px; }
 .panel-head .btn:not(.icon) { height: 26px; padding: 0 9px; font-size: 12px; color: var(--meta); background: transparent; border-color: transparent; }

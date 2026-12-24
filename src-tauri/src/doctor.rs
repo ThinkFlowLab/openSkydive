@@ -257,12 +257,14 @@ fn key_line(provider: &str, key: Option<(&str, Option<KeySource>)>) -> Line {
     }
 }
 
-fn runtime_line(probe: &Result<Probe, String>, checkout: bool) -> Line {
+fn runtime_line(probe: &Result<Probe, String>, checkout: bool, desktop: &Desktop) -> Line {
     let problem = match probe {
         Err(error) => Some(error.clone()),
         Ok(found) => found.runtime.clone(),
     };
-    let fix = if checkout {
+    let fix = if checkout && matches!(desktop, Desktop::Windows) {
+        "Run scripts/setup-agent.ps1 in PowerShell to set up the agent."
+    } else if checkout {
         "Run scripts/start.sh once to set up the agent."
     } else {
         "Reinstall openSkydive from the latest release."
@@ -347,7 +349,7 @@ pub fn lines(facts: &Facts) -> Vec<Line> {
     let mut lines = desktop_lines(&facts.desktop);
     lines.push(model_line(&facts.model, &facts.probe));
     lines.push(key_line(&facts.model.provider, facts.key));
-    lines.push(runtime_line(&facts.probe, facts.checkout));
+    lines.push(runtime_line(&facts.probe, facts.checkout, &facts.desktop));
     lines.push(local_model_line(&facts.probe, facts.checkout));
     if facts.ping_asked {
         lines.push(ping_line(&facts.model, &facts.probe));

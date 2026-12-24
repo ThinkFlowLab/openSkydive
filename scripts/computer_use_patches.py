@@ -107,7 +107,7 @@ class Checkout:
                check=False).returncode == 0:
             return (f"The patch {patch.name} is already in {where}: upstream has this change. Delete the patch "
                     f"(scripts/computer-use-patches/README.md).")
-        pins = tuple(line.split(":", 1)[1].split()[0] for line in patch.read_text().splitlines()
+        pins = tuple(line.split(":", 1)[1].split()[0] for line in patch.read_text(encoding="utf-8").splitlines()
                      if line.startswith(("Driver commit:", "Linux driver commit:")) and line.split(":", 1)[1].split())
         if pins and not head.startswith(pins):
             made_for = " or ".join(pin[:7] for pin in pins)

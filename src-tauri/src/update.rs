@@ -337,6 +337,15 @@ pub struct Curl;
 
 impl Fetch for Curl {
     fn get(&self, url: &str) -> Result<(u16, String), CheckError> {
+        #[cfg(windows)]
+        let mut command = {
+            let root = std::env::var_os("SystemRoot").ok_or_else(|| CheckError::Network {
+                code: None,
+                detail: "Cannot locate the Windows system folder.".into(),
+            })?;
+            Command::new(std::path::PathBuf::from(root).join(r"System32\curl.exe"))
+        };
+        #[cfg(not(windows))]
         let mut command = Command::new("curl");
         command
             .args(["--silent", "--show-error", "--location", "--max-time", "20"])
@@ -367,16 +376,25 @@ pub fn split_status(output: &str) -> Option<(u16, String)> {
 }
 
 /// Opens a release link in the default browser.
+#[cfg(windows)]
 pub fn open_link(url: &str) -> std::io::Result<()> {
-    let mut command = match Os::current() {
-        Os::MacOs => Command::new("open"),
-        Os::Windows => {
-            let mut command = Command::new("rundll32");
-            command.arg("url.dll,FileProtocolHandler");
-            command
-        }
-        Os::Linux => Command::new("xdg-open"),
-    };
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+    if !url.starts_with("https://") || url.contains('\0') {
+        return Err(std::io::Error::other("Expected an HTTPS link"));
+    }
+    let wide: Vec<u16> = url.encode_utf16().chain([0]).collect();
+    // SAFETY: the terminated URL lives until the call returns. Other arguments use shell defaults.
+    let result = unsafe { ShellExecuteW(null_mut(), null(), wide.as_ptr(), null(), null(), SW_SHOWNORMAL) } as isize;
+    if result <= 32 {
+        return Err(std::io::Error::other(format!("Windows could not open the link ({result})")));
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn open_link(url: &str) -> std::io::Result<()> {
+    let mut command = Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" });
     hide_console(&mut command);
     let mut child = command.arg(url).stdin(Stdio::null()).spawn()?;
     let url = url.to_string();

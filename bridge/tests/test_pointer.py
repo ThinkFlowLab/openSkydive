@@ -297,7 +297,7 @@ def test_on_macos_the_desktop_is_every_display_together(monkeypatch, boxes, erro
 ])
 def test_on_windows_the_desktop_is_the_virtual_screen(monkeypatch, metrics, bounds):
     monkeypatch.setattr(sys, "platform", "win32")
-    monkeypatch.setattr(ctypes, "WinDLL", lambda name: type("User32", (), {"GetSystemMetrics": metrics.get}), raising=False)
+    monkeypatch.setattr(ctypes, "WinDLL", lambda name: type("User32", (), {"GetSystemMetrics": staticmethod(lambda key: metrics.get(key))}), raising=False)
     assert desktop_bounds() == bounds
 
 
