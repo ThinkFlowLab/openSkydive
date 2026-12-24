@@ -222,3 +222,14 @@ async def test_a_slow_driver_python_holds_up_nothing_else(monkeypatch, tmp_path,
         await asyncio.sleep(0.05)
     await waiting
     assert ticks > 10 and started == [python]
+
+
+async def test_a_missing_library_is_said_before_another_python_is_asked(monkeypatch):
+    from openskydive_bridge.real_desktop import NOT_INSTALLED, ComputerUseDesktop
+
+    monkeypatch.setitem(sys.modules, "computer_use_agent", None)
+    monkeypatch.setitem(sys.modules, "mcp", None)
+    monkeypatch.setenv(driver_patches.DRIVER_PYTHON, "/missing/python")
+    with pytest.raises(AgentFailed) as failed:
+        await ComputerUseDesktop().call("Look", "1")
+    assert str(failed.value) == NOT_INSTALLED

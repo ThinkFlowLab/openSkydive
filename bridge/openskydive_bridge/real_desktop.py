@@ -13,6 +13,15 @@ from .openjiuwen_shapes import AgentFailed
 from .real_agent import GATED_TOOL, NOT_INSTALLED, RESET_TOOL
 
 
+def _library():
+    try:
+        from computer_use_agent import AgentConfig
+        from computer_use_agent.connection import McpConnection
+    except ModuleNotFoundError as error:
+        raise AgentFailed(NOT_INSTALLED) from error
+    return AgentConfig, McpConnection
+
+
 class ComputerUseDesktop:
     """Starts the helper on first use and keeps it for the life of the bridge.
 
@@ -52,16 +61,13 @@ class ComputerUseDesktop:
 
     async def _driver_checked(self) -> None:
         if self._connection is None and driver_patches.driver_python() is not None:
+            _library()
             await asyncio.to_thread(driver_patches.require)
 
     def _connected(self):
         if self._connection is None:
-            try:
-                from computer_use_agent import AgentConfig
-                from computer_use_agent.connection import McpConnection
-            except ModuleNotFoundError as error:
-                raise AgentFailed(NOT_INSTALLED) from error
+            agent_config, mcp_connection = _library()
             driver_patches.require()
-            config = AgentConfig(allow_global_input=not background_input())
-            self._connection = McpConnection(driver_patches.with_driver_python(config).mcp_config())
+            config = agent_config(allow_global_input=not background_input())
+            self._connection = mcp_connection(driver_patches.with_driver_python(config).mcp_config())
         return self._connection
