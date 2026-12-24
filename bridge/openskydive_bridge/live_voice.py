@@ -2916,7 +2916,10 @@ class LiveVoice:
             note = SAY_AGAIN_ZH if _SYLLABLE.search(heard) else SAY_AGAIN
             self._alert(note)
             return note
-        return VOICE_CANNOT_RESUME if reason == vd.CANNOT_RESUME else NOT_CAUGHT if kind == RESUME else ""
+        if reason == vd.CANNOT_RESUME:
+            self._alert("任务已手动暂停，请点击继续" if _SYLLABLE.search(heard) else VOICE_CANNOT_RESUME)
+            return VOICE_CANNOT_RESUME
+        return NOT_CAUGHT if kind == RESUME else ""
 
     def _writes_kanji(self) -> bool:
         """Whether "My language" is Japanese: words in Chinese characters alone are Japanese then."""
@@ -3127,6 +3130,10 @@ class LiveVoice:
             return (True, "", True) if taken else (False, STEER_NOT_TAKEN, False)
         if name == START_TASK:
             self._start_queue_head()  # one queued before it goes first, if nothing runs or starts now
+            if self._starting() and not self._queued and not self._deferred and words == self._started_words:
+                note = "相同指令正在启动，未重复排队" if _SYLLABLE.search(words) else "Same request already starting, not queued again"
+                self._alert(note)
+                return False, note, False
             if self._must_wait():  # a new request while a task runs (or one is starting): it waits
                 return True, QUEUED, False
             return True, "", True  # the transcript runs as typed, whatever words the model put in its call

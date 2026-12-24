@@ -228,6 +228,8 @@ export class Controller {
         return this.sendForTask((task) => ({ type: "pause", task }));
       case "resume":
         return this.resume();
+      case "toggleContinuous":
+        return this.apply({ type: "ui/toggleContinuous" });
       case "toggleMic":
         return this.toggleMic();
       case "toggleLiveVoice":
