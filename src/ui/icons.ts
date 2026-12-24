@@ -1,5 +1,5 @@
 /** Button icons as SVG paths on a 12 px grid, so they sit centred where a font character would sit on its baseline. */
-export type IconName = "expand" | "collapse" | "dismiss" | "mic" | "wave" | "sound" | "muted";
+export type IconName = "expand" | "collapse" | "dismiss" | "mic" | "wave" | "sound" | "muted" | "loop" | "history" | "settings";
 
 const PATHS: Record<IconName, string> = {
   expand: "M2.5 4.5 6 8l3.5-3.5",
@@ -8,6 +8,9 @@ const PATHS: Record<IconName, string> = {
   mic: "M6 1.5c.83 0 1.5.67 1.5 1.5v2.8a1.5 1.5 0 0 1-3 0V3c0-.83.67-1.5 1.5-1.5ZM2.8 5.8a3.2 3.2 0 0 0 6.4 0M6 9v1.6",
   wave: "M1.5 4.8v2.4M3.75 3v6M6 1.5v9M8.25 3v6M10.5 4.8v2.4",
   sound: "M1.5 4.6h1.7L6 2.3v7.4L3.2 7.4H1.5ZM7.8 4.4a2.3 2.3 0 0 1 0 3.2M9.3 2.9a4.4 4.4 0 0 1 0 6.2",
+  loop: "M2 5.5V5a2 2 0 0 1 2-2h5.5M8 1.3 9.7 3 8 4.7M10 6.5V7a2 2 0 0 1-2 2H2.5M4 7.3 2.3 9 4 10.7",
+  history: "M2.1 4.2A4.3 4.3 0 1 1 1.7 6.6M1.8 2.2v2.2H4M6 3.8V6l1.6 1",
+  settings: "M1.5 3.5h5M9.5 3.5h1M1.5 8.5h1M5.5 8.5h5M9.5 3.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0ZM5.5 8.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0Z",
   muted: "M1.5 4.6h1.7L6 2.3v7.4L3.2 7.4H1.5ZM8 4.6l2.8 2.8M10.8 4.6 8 7.4",
 };
 

@@ -31,6 +31,7 @@ const button = (name: string): HTMLButtonElement => {
 };
 
 beforeEach(() => {
+  localStorage.clear();
   document.body.innerHTML = '<div id="root"></div>';
   root = document.getElementById("root") as HTMLElement;
   intents = [];
@@ -65,7 +66,7 @@ describe("prompt", () => {
   beforeEach(() => show(state([{ type: "ui/open" }])));
 
   it("invites speech or typing while the mic is on", () => {
-    expect(root.querySelector("textarea")?.placeholder).toBe("Say or type what to do");
+    expect(root.querySelector("textarea")?.placeholder).toBe("Listening… say or type what to do");
   });
 
   it("says the mic is off when it is", () => {
@@ -130,9 +131,10 @@ describe("prompt", () => {
     ["background", "It clicks and types for you, without bringing the app to the front."],
     ["dry", "It plans every step and shows them, but touches nothing."],
     ["guide", "It points at where to click, and you do the clicking."],
-  ] as const)("explains %s mode under the mode buttons", (mode, hint) => {
+  ] as const)("explains %s mode on its button and on Run", (mode, hint) => {
     show(state([{ type: "ui/open" }, { type: "ui/setMode", mode }]));
-    expect(text("[data-part=mode-hint]")).toBe(hint);
+    expect(root.querySelector<HTMLElement>(".segment[aria-pressed=true]")?.title).toContain(hint);
+    expect(root.querySelector<HTMLElement>("[data-part=run]")?.title).toBe(hint);
   });
 
   it("shows heard words in the input", () => {
@@ -282,7 +284,7 @@ describe("the panel", () => {
   it("sends a follow-up typed under the answer", () => {
     show(opened([...started, { type: "done", task: "t1", summary: "Saved", steps: 1 }]));
     const input = root.querySelector("textarea") as HTMLTextAreaElement;
-    expect(input.placeholder).toBe("Say or type a follow-up");
+    expect(input.placeholder).toBe("Listening… say or type a follow-up");
     input.value = "Now email it";
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     expect(intents).toEqual([{ type: "submit", text: "Now email it" }]);
@@ -537,13 +539,13 @@ describe("shortcut hints", () => {
     expect(hint("Retry")).toBe("⌘R");
   });
 
-  it("opens History and Settings from the panel head, with their keys", () => {
+  it("opens History and Settings by icons that show their keys and say what they do", () => {
     show(state([{ type: "ui/open" }]));
     expect(hint("History")).toBe("⌘Y");
     expect(hint("Settings")).toBe("⌘,");
-    for (const name of ["History", "Settings"]) {
-      [...root.querySelectorAll("button")].find((b) => b.firstChild?.textContent === name)?.click();
-    }
+    expect(button("History").title).toBe("History: Your finished tasks. Open one to see it or run it again.");
+    expect(button("Settings").title).toBe("Settings: Models, voice, privacy and shortcuts.");
+    for (const name of ["History", "Settings"]) button(name).click();
     expect(intents).toEqual([
       { type: "toggleDrawer", drawer: "history" },
       { type: "openPane", pane: "models" },
@@ -661,7 +663,7 @@ describe("when listening stops on its own", () => {
     const voice: { available: boolean; reason: string | null; stopped: string | null } = { available: true, reason: null, stopped: null };
     show = createView(root, () => {}, () => keyLabels(defaultBindings("mac"), "mac"), voice, noHistory);
     show(prompt);
-    expect([button("Microphone").disabled, note().textContent]).toEqual([false, "Listening with dictation."]);
+    expect([button("Microphone").disabled, note().textContent]).toEqual([false, ""]);
     expect(button("Microphone").querySelector("kbd")).not.toBeNull();
     Object.assign(voice, { available: false, reason: WHY, stopped: WHY });
     show(prompt);
@@ -675,7 +677,7 @@ describe("when listening stops on its own", () => {
     const why = "No microphone was found. Turn the mic off and on, or reopen the bar, to try again. You can type instead.";
     show = createView(root, () => {}, () => NO_KEY_LABELS, { available: true, reason: null, stopped: why }, noHistory);
     show(prompt);
-    expect([button("Microphone").disabled, button("Microphone").getAttribute("title")]).toEqual([false, null]);
+    expect([button("Microphone").disabled, button("Microphone").title]).toEqual([false, "Start listening"]);
     expect([note().hidden, note().textContent]).toEqual([false, why]);
   });
 
@@ -705,15 +707,17 @@ describe("who is listening", () => {
     show = createView(root, (intent) => intents.push(intent), () => keyLabels(defaultBindings("mac"), "mac"), mac, noHistory);
   });
 
-  it("names dictation while it listens for a task", () => {
+  it("says in the box that it listens, and names dictation on the microphone", () => {
     show(state([{ type: "ui/open" }]));
-    expect([pressed(), note().hidden, note().textContent]).toEqual(["true", false, "Listening with Mac dictation."]);
+    expect([pressed(), note().hidden, note().textContent]).toEqual(["true", true, ""]);
+    expect(input().placeholder).toBe("Listening… say or type what to do");
+    expect(button("Microphone").title).toBe("Stop listening (Mac dictation)");
   });
 
   it("asks for a spoken or typed follow-up under the answer", () => {
     show(state([...done, { type: "ui/open" }]));
-    expect([pressed(), note().textContent]).toEqual(["true", "Listening for a follow-up with Mac dictation."]);
-    expect(input().placeholder).toBe("Say or type a follow-up");
+    expect([pressed(), note().textContent]).toEqual(["true", ""]);
+    expect(input().placeholder).toBe("Listening… say or type a follow-up");
   });
 
   it("shows the mic off, and how to talk, in a panel nobody opened; its mic opens it", () => {
@@ -815,7 +819,7 @@ describe("who is listening", () => {
     show(inPanel(done));
     expect(note().textContent).toBe("Not listening. Click the mic to talk.");
     show(state([{ type: "ui/open" }]));
-    expect(note().textContent).toBe("Listening with dictation.");
+    expect(note().textContent).toBe("");
   });
 });
 
@@ -2347,13 +2351,13 @@ describe("how a task ended", () => {
       expect(intents.at(-1)).toEqual({ type: "open" });
     });
 
-    it("offers Keep listening under the box in both languages, and only where it can be switched", () => {
+    it("offers Keep listening beside the microphone in both languages, and only where it can be switched", () => {
       const row = (): HTMLElement => root.querySelector<HTMLElement>("[data-part=continuous]")!;
       const open = state([...over, { type: "ui/open" }]);
       show(open);
-      expect([row().hidden, row().textContent]).toEqual([false, "Keep listening after each task, and run what you say"]);
+      expect([row().hidden, row().title]).toEqual([false, "Keep listening: Listens again after each task, and runs what you say."]);
       show({ ...open, uiLocale: "zh-CN" });
-      expect(row().textContent).toBe("每个任务结束后继续听写并自动执行");
+      expect(row().title).toBe("持续听写: 每个任务结束后继续听写，并执行你说的内容。");
       show({ ...open, micOn: false });
       expect(row().hidden).toBe(true);
       show = createView(root, () => {}, () => NO_KEY_LABELS, false, noHistory);
@@ -3202,6 +3206,65 @@ describe("first-use onboarding in the panel", () => {
     expect(starters().hidden).toBe(true);
   });
 
+  it("shows the examples and tips only until a task was done", () => {
+    show(state([...started, { type: "done", task: "t1", summary: "Saved", steps: 1 }]));
+    show(state([{ type: "ui/open" }]));
+    expect(starters().hidden).toBe(true);
+  });
+
+  it("is two rows before a task: the status row comes with a task or Cloud voice", () => {
+    const head = (): boolean => root.querySelector<HTMLElement>(".panel-head")!.hasAttribute("hidden");
+    show(state([{ type: "ui/open" }]));
+    expect(head()).toBe(true);
+    show(state([{ type: "ui/open" }, { type: "live_voice", on: true, connected: true, spent_usd: 0, reason: "", voice_provider: "qwen" }]));
+    expect(head()).toBe(false);
+    show(state([...started, { type: "ui/open" }]));
+    expect(head()).toBe(false);
+  });
+
+  it("tells a screen reader that it listens, and names the microphone's click, in both languages", () => {
+    const said = (): string => text("[data-part=listening-said]");
+    const open = state([{ type: "ui/open" }]);
+    const mic = (): string => button("Microphone").title;
+    show(open);
+    expect([said(), mic()]).toEqual(["Listening", "Stop listening"]);
+    show({ ...open, uiLocale: "zh-CN" });
+    expect([said(), mic()]).toEqual(["正在监听", "停止监听"]);
+    show({ ...open, micOn: false, uiLocale: "zh-CN" });
+    expect([said(), mic()]).toEqual(["", "开始监听"]);
+  });
+
+  it.each<[string, Partial<OverlayState>, string, string]>([
+    ["a first task", {}, "正在听… 说出或输入任务", "Listening… say or type what to do"],
+    ["a follow-up", { turns: [{ request: "Export", summary: "ok" }] }, "正在听… 说出或输入后续要求", "Listening… say or type a follow-up"],
+    ["a first task with the mic off", { micOn: false }, "输入任务，或点击麦克风开启语音", "Type what to do (mic is off, click the mic to turn it on)"],
+    ["a follow-up with the mic off", { micOn: false, turns: [{ request: "Export", summary: "ok" }] }, "输入后续要求", "Follow up"],
+  ])("says in the box, in both languages, how to give %s", (_, more, zh, en) => {
+    const placeholder = (): string | undefined => root.querySelector("textarea")?.placeholder;
+    show({ ...state([{ type: "ui/open" }]), ...more });
+    expect(placeholder()).toBe(en);
+    show({ ...state([{ type: "ui/open" }]), ...more, uiLocale: "zh-CN" });
+    expect(placeholder()).toBe(zh);
+  });
+
+  it("says what Run does while it changes a running task, in both languages", () => {
+    const run = (): HTMLElement => root.querySelector<HTMLElement>("[data-part=run]")!;
+    const open = state([...started, { type: "ui/open" }]);
+    show(open);
+    expect([run().textContent, run().title]).toEqual(["Change", "Gives the running task your change."]);
+    show({ ...open, uiLocale: "zh-CN" });
+    expect([run().textContent, run().title]).toEqual(["修改", "把新指令交给正在执行的任务。"]);
+  });
+
+  it("keeps listening by the button beside the microphone", () => {
+    show(state([{ type: "ui/open" }]));
+    expect(button("Keep listening").getAttribute("aria-pressed")).toBe("false");
+    button("Keep listening").click();
+    expect(intents).toEqual([{ type: "toggleContinuous" }]);
+    show(state([{ type: "ui/open" }, { type: "ui/toggleContinuous" }]));
+    expect(button("Keep listening").getAttribute("aria-pressed")).toBe("true");
+  });
+
   it("shows a clear Demo mode banner with a one-click switch to Settings, and a Demo starter chip", () => {
     show(reduce(initialState({ demo: true }), { type: "ui/open" }));
     expect(demoBanner().hidden).toBe(false);
@@ -3294,7 +3357,7 @@ describe("first-use onboarding in the panel", () => {
     show(reduce(initialState({ uiLocale: "zh-CN", setupGaps: { model: true, accessibility: false, screen: false } }), { type: "ui/open" }));
     expect(text("[data-part=run]")).toBe("执行");
     expect(text(".modes")).toContain("后台执行");
-    expect(text(".panel-head")).toContain("设置");
+    expect(button("设置").title).toContain("快捷键");
     expect(chips()[0]?.textContent).toBe("打开计算器，计算 12 × 7，把结果留在屏幕上");
     expect(text("[data-part=screen-privacy-note]")).toContain("屏幕内容");
     expect(text("[data-part=setup-banner]")).toContain("任务模型");
