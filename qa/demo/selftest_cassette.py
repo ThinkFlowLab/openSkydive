@@ -162,17 +162,23 @@ class Tests(unittest.TestCase):
         self.assertNotEqual(digest("red", (1, 2)), digest("red", (2, 1)))
         self.assertNotEqual(digest("red", (1, 2)), digest("red", (1, 2), 2))
 
-    def test_the_agent_runs_the_recorded_model_and_only_recording_has_an_upstream(self):
+    def test_the_demos_are_recorded_with_the_default_model_and_another_default_asks_for_new_recordings(self):
         for item in run_cassettes.ITEMS:
-            for row in Tape(run_cassettes.FOLDER / f"{item}.jsonl").rows:
-                self.assertIn(json.dumps(run_cassettes.RECORDED_MODEL), row["reply"])
-        for record, upstreams in ((False, []), (True, [run_cassettes.RECORDED_MODEL])):
+            run_cassettes.check_model(item, Tape(run_cassettes.FOLDER / f"{item}.jsonl").rows)
+        with patch.object(run_cassettes, "DEFAULT_MODEL", "maker/next"), patch.object(
+                run_cassettes.subprocess, "run") as worker:
+            with self.assertRaisesRegex(SystemExit, RERECORD):
+                run_cassettes.run("calc", False)
+        worker.assert_not_called()
+
+    def test_the_agent_runs_the_default_model_and_only_recording_has_an_upstream(self):
+        for record, upstreams in ((False, []), (True, [run_cassettes.DEFAULT_MODEL])):
             with patch.dict(os.environ, {run_demo.KEY_VARIABLE: "k"}), patch.object(
                     run_cassettes.subprocess, "run", side_effect=InterruptedError) as worker, patch.object(
                     model_proxy, "handler", wraps=model_proxy.handler) as upstream:
                 with self.assertRaises(InterruptedError):
                     run_cassettes.run("calc", record)
-            self.assertEqual(worker.call_args.kwargs["env"]["OPENSKYDIVE_MODEL"], run_cassettes.RECORDED_MODEL)
+            self.assertEqual(worker.call_args.kwargs["env"]["OPENSKYDIVE_MODEL"], run_cassettes.DEFAULT_MODEL)
             self.assertEqual([call.args[0] for call in upstream.call_args_list], upstreams)
 
     def test_reject_private_response(self):

@@ -199,7 +199,9 @@ Use the same browser build, fonts, Linux environment and Xvfb command on an isol
 outside CI. Only use synthetic demo data. With explicit spending approval, supply
 `OPENROUTER_API_KEY` through the local environment or use the loopback relay below for a remote
 machine. Append `--record-cassettes` after `--item $item` in the loop. Limit the loop to the
-items to refresh. Recording calls the default model and incurs charges.
+items to refresh. Recording calls the default model (`DEFAULT_MODEL` in `model_config.py`) and incurs charges.
+When the default model changes, replay stops and names both models: record all five again.
+For the relay, name that model in place of the one in its example.
 Review the replies for private data, paths, credentials and usernames before committing
 `qa/demo/cassettes/*.jsonl`. Replay again without the recording flag or credentials.
 
