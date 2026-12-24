@@ -12,6 +12,9 @@ const buttonAt = (target: EventTarget | null): HTMLElement | null => (target ins
 /** Stop: a press nobody meant is cheap there, a lost one is not. */
 const actsAtOnce = (button: HTMLElement | null): boolean => button?.dataset["atOnce"] === "true";
 
+/** Pause: your hand on it may pause the task before you let go of it. */
+const pauses = (button: HTMLElement | null): boolean => button?.dataset["pauses"] === "true";
+
 /**
  * Tells a press meant for a button from one that was on its way to what the button replaced. It judges only a
  * pointer's click: the keyboard and screen readers name the button they press, and their click counts no presses.
@@ -26,7 +29,7 @@ export class Aim {
   private aimedAt = Infinity;
   /** The press is the second of a double-click that began on another button: the only one Stop does not take. */
   private strays = false;
-  /** The Stop button held down now. */
+  /** The Stop or Pause button held down now. */
   private held: HTMLElement | null = null;
 
   constructor(
@@ -48,11 +51,12 @@ export class Aim {
     return since <= this.aimedAt;
   }
 
-  /** Whether Stop left the page while it was held down: the browser sends no click for that press. Asked once. */
-  lostStop(): boolean {
-    if (this.held === null || this.held.isConnected) return false;
+  /** The button that left the page while it was held down: the browser sends no click for that press. Asked once. */
+  lost(): "stop" | "pause" | null {
+    if (this.held === null || this.held.isConnected) return null;
+    const lost = pauses(this.held) ? "pause" : "stop";
     this.held = null;
-    return true;
+    return lost;
   }
 
   private pressed({ button, detail, target }: MouseEvent): void {
@@ -64,7 +68,7 @@ export class Aim {
     if (detail === 1 || gap > BURST_GAP_MS) this.burstAt = now;
     this.downAt = now;
     this.downOn = on;
-    this.held = actsAtOnce(on) && !this.strays ? on : null;
+    this.held = (actsAtOnce(on) && !this.strays) || pauses(on) ? on : null;
   }
 
   private clicked(event: MouseEvent): void {

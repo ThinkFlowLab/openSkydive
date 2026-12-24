@@ -33,7 +33,7 @@ from .gate import (
 )
 from .code_apps import Reading
 from .element_labels import ElementLabels, result_text
-from .hands_off import OWN_SLACK, HandsOff
+from .hands_off import OWN_SLACK, HandsOff, may_drag
 from .kept_names import KeptNames, StoredStep
 from .task_outcome import TaskOutcome
 from .textedit_save import TextEditSave
@@ -453,6 +453,7 @@ class Authorizer:
         # The names earlier steps left that may send input: the driver's worker's own, once the agent gives it.
         self._kept = KeptNames()
         run.counts_as_input = self.counts_as_input
+        run.counts_as_drag = self.counts_as_drag
         self._drags: set[str] = set()  # names of drags begun through computer in a step that took over
         self._may_still_send = False  # a step that took over was cancelled: its input may still be going
         self._give_back_after_step = False  # paused with Pause while a step that took over ran
@@ -720,6 +721,10 @@ class Authorizer:
     def counts_as_input(self, code: str) -> bool:
         """Whether this step may send input, by its own code or by a name that an earlier step left."""
         return is_input(code) or self._kept.used_by(code)
+
+    def counts_as_drag(self, code: str) -> bool:
+        """Whether this step may drag, by its own code or by a name left when an earlier step kept a drag for later."""
+        return may_drag(code) or (any(may_drag(step.code) for step in self._kept.stored) and self._kept.used_by(code))
 
     def labels_of(self, number: int) -> list[str]:
         """Every label an element number had in the trees this run has seen: what a call on it was planned on."""
