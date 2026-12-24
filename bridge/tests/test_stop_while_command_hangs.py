@@ -164,6 +164,20 @@ async def test_a_stop_for_another_task_halts_nothing_before_its_turn():
         assert await steps_too_late(bridge, VOICE_OFF, {"type": "stop", "task": "t0"}) > 0
 
 
+async def test_a_stale_stop_also_leaves_the_current_task_running_when_handled():
+    # Exercise dispatch itself, independently of how fast a voice connection closes.
+    app = App()
+    try:
+        await app.start()
+        await app.send("stop", task="t0")
+        assert app.session._running()
+        assert not app.of("stopped")
+        await app.send("stop", task="t1")
+        assert [event.fields["task"] for event in app.of("stopped")] == ["t1"]
+    finally:
+        await app.session.close()
+
+
 async def test_a_task_begun_behind_a_halt_of_the_last_one_runs():
     async with bridge_at_work() as bridge:
         start = {"type": "start", "task": "t2", "text": "Select every column", "mode": "act"}
