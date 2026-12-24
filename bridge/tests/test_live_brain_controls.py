@@ -5,6 +5,7 @@ import re
 
 import pytest
 
+from openskydive_bridge import live_brain, restart
 from openskydive_bridge.live_brain import KEPT_BACK, REDRAWN, REFUSED_LAST, TICKED_ONCE, GaveUp
 
 from .test_live_brain import SYSTEM, FakeWire, act, ask, gemini, png, preamble_act, result, sent
@@ -455,3 +456,78 @@ def test_a_watch_after_the_refusal_or_new_words_of_the_person_end_it():
     assert not b._last_did_nothing()
     b._rest = [*refused, {"role": "user", "content": "[STEERING] It is fine as it is"}]
     assert not b._last_did_nothing()
+
+
+NO_MATCH = "ComputerUseError: [application]: Application selector has no unique match: vlc\nEffect: none"
+NO_VLC = NO_MATCH + restart.NO_UNIQUE_MATCH_NOTE + restart.NAMES_NOTE.format(names="{names}") + restart.MAYBE_OPEN_NOTE
+OTHERS = "'Files' 1 window(s)\n'LibreOffice Calc' 0 window(s), also 'Calc'"
+WINDOWS = "ComputerUseError: [application]: No Windows launch entry matches vlc.\nEffect: none" + restart.NOT_FOUND_NOTE
+INSTALLED = restart.INSTALLED_NOTE.format(names="'Notepad', 'Paint'", more="{more}")
+NOT_THERE = ["VLC could not be found.", "VLC is not installed, but Files is open.", "I closed it, but couldn't open VLC. Should I use another one instead?",
+             "Which app do you mean?", "There is no app called VLC", "VLC is not on this computer", "I couldn't locate VLC", "No VLC on this computer",
+             "VLC нет на этом компьютере", "这台电脑上没有 VLC", "没能找到 VLC", "电脑上没装 VLC", "VLC не найден", "Не удалось открыть VLC", "窗口已关闭，但没有找到 VLC", "VLC 未安装"]
+
+
+def _finish_after(texts, answer, last=OPEN_VLC):
+    calls = [act(1, "click", app=1, element=364, title=VLC), last][2 - len(texts):]
+    b = gemini([*[[call] for call in calls], *[[act(n, "finish", answer=answer)] for n in range(3, 8)]])
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "Play the song in vlc"}]
+    for text in texts:
+        history += result(ask(b, history).calls[0]["id"], text)
+    assert ask(b, history).text == answer
+    return [why for why in (REFUSED_LAST, live_brain.OFF) if why in str(sent())] + ["number"] * str(sent()).count("your answer has")
+
+
+@pytest.mark.parametrize("text", [
+    NO_VLC.format(names=OTHERS), WINDOWS + INSTALLED.format(more=""),
+    "ComputerUseError: [application]: application not found: vlc\nEffect: none" + restart.NAMES_NOTE.format(names=OTHERS)])
+@pytest.mark.parametrize("answer", NOT_THERE)
+def test_an_answer_that_there_is_no_such_app_ends_the_task_at_once(answer, text):
+    assert _finish_after([text], answer) == _finish_after([CLICKED, text], answer) == []
+
+
+@pytest.mark.parametrize("text", [
+    NO_VLC.format(names="'VLC media player' 0 window(s)"), NO_VLC.format(names="'Player' 0 window(s), also 'VLC'"),
+    NO_VLC.format(names=OTHERS + "\n'计算器' 0 window(s)"),
+    NO_VLC.format(names=OTHERS + "\n" + restart.MORE_APPS), NO_MATCH + restart.NAMES_NOTE.format(names=OTHERS)
+    + restart.closed_not_listed_note("linux"), WINDOWS + INSTALLED.format(more="\n3 more are not shown: the app may be one of them."),
+    NO_MATCH + restart.NO_UNIQUE_MATCH_NOTE, WINDOWS, "ComputerUseError: [application]: launch failed\nEffect: none",
+    "ComputerUseError: [application]: launch failed\nEffect: none\n" + NO_VLC.format(names=OTHERS),
+    "ComputerUseError: [application]: multiple running instances match vlc\nEffect: none" + restart.NAMES_NOTE.format(names=OTHERS)])
+def test_when_the_app_may_be_there_or_the_open_failed_otherwise_the_answer_is_sent_back(text):
+    assert _finish_after([text], "VLC could not be opened.") == [REFUSED_LAST, live_brain.OFF]
+
+
+@pytest.mark.parametrize("asked, listed, alike", [
+    ("计算器", "Calculator", True), ("VS Code", "Visual Studio Code", True), ("MS Word", "Microsoft Word", True), ("Calk", "Calc", True), ("Spotify", "Sublime", False), ("Spotify", "Spotlight", True),
+    ("Google Chrome", "Chrome", True), ("Chrome", "Google Chrome", True), ("vlc", "Files", False), ("vlc", "Visual Studio Code", False),
+    ("Spotify", "LibreOffice Calc", False), ("Spotify", "Terminal", False)])
+def test_an_app_that_the_list_may_have_under_another_name(asked, listed, alike):
+    text = WINDOWS.replace("vlc", asked) + INSTALLED.replace("'Notepad', 'Paint'", repr(listed)).format(more="")
+    assert live_brain.no_such_app(text, asked) is not alike
+
+
+@pytest.mark.parametrize("answer", ["The song plays", "The song is playing in VLC. Anything else?", "Done, the song plays with no problems.",
+                                    "The song is playing in VLC. Which one would you like next?", "I didn't find any problems, the song is playing",
+                                    "The song wasn't playing, so I opened it", "The missing song is now playing",
+                                    "已在 VLC 中播放《不将就》。"])
+def test_an_answer_that_all_is_done_is_sent_back_after_an_app_that_is_not_there(answer):
+    assert _finish_after([NO_VLC.format(names=OTHERS)], answer) == [REFUSED_LAST]
+
+
+def test_what_went_wrong_in_an_action_before_the_app_was_looked_for_is_still_sent_back():
+    assert _finish_after([CLICKED, NO_VLC.format(names=OTHERS)], "The volume is wrong and VLC could not be found.") == [live_brain.OFF]
+
+
+def test_a_number_that_the_app_showed_before_the_open_that_found_nothing_is_taken():
+    total = CLICKED + "\nTree: full\n0 window Sums\n\t30 text 1234"
+    assert _finish_after([total, NO_VLC.format(names=OTHERS)], "The total is 1234. VLC is not installed.") == []
+    text = NO_VLC.replace("vlc", "Photoshop 2025").format(names=OTHERS)
+    call = act(2, "open", app_name="Photoshop 2025", title="Open it")
+    assert _finish_after([total, text], "The total is 1234. Photoshop 2025 is not installed.", last=call) == []
+    assert _finish_after([total.replace("1234", "5678")], "The total is 5678.") == []
+
+
+def test_another_action_refused_with_such_words_is_sent_back():
+    call = act(2, "click", app=1, element=5, title="Open vlc")
+    assert _finish_after([NO_VLC.format(names=OTHERS)], "VLC could not be found.", last=call) == [REFUSED_LAST, live_brain.OFF]

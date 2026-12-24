@@ -44,10 +44,11 @@ import re
 import struct
 import time
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from pathlib import PurePath
 from typing import Any, Callable, Iterable, Mapping
 
-from . import code_loop, live_gemini, live_qwen, preamble
+from . import code_loop, first_look, live_gemini, live_qwen, preamble
 from .agent_choice import BRAIN_VARIABLE
 from .authorizer import INTERRUPTED
 from .brain_port import BrainWire, Reply
@@ -57,6 +58,7 @@ from .id_ledger import RENUMBERED_SAID, STALE_IDS
 from .gate import needs_confirmation
 from .model_config import MODEL_VARIABLE
 from .openjiuwen_shapes import AgentFailed
+from .restart import NO_UNIQUE_MATCH, NOT_FOUND
 from .voice_numbers import in_digits
 
 _LOG = logging.getLogger(__name__)
@@ -270,6 +272,16 @@ NO_TARGET = "Not run: give element (a number from the latest look) or at ([x, y]
 OFF_GRID = ("Not run: {at} is not a point of the picture: at takes [x, y], each from 0 to 1000 (0 the left or top "
             "edge, 1000 the right or bottom one), not pixels.")
 NOT_AN_APP = "Not run: app must be a number from apps."
+_NAMES_CUT = re.compile(r"^(?!['\"]).*(?:not shown|left out of it)", re.M)
+_SAYS_NOT = re.compile(
+    r"\b(?:not|cannot|unable|\w+n['’]t)(?:\s+\w+){0,3}?\s+(?:(?:find|found|locate)(?!\s+(?:any\s+)?(?:problem|issue|error))|"
+    r"(?:installed|exist|available|open|opened|start|launch|there|here)\b|(?:on|in) (?:this|your|the) (?:computer|system|machine|list)\b)|"
+    r"\b(?:no such|no app|no program|is missing)\b|\bno\s[^.!?\n]{1,30}\son (?:this|your|the) (?:computer|system|machine)\b|"
+    r"\bwhich\b[^.!?\n]*\b(?:app|program|mean)\w*\b[^.!?\n]*\?|\bdid you mean\b|"
+    r"\bне\s+(?:был[аои]?\s+)?(?:наш|найд|установлен|существует|удалось|смог|могу)|\bнет\s+(?:такого|такой|программы|приложения|на)\b|"
+    r"\bотсутствует|\bкак(?:ое|ую|ая|ой)\b[^.!?\n]*\?|(?:没有?|没能|未能?|无法)(?:找到|安装|装|打开)|(?:电脑|系统)[^。！？\n]{0,4}没有|"
+    r"找不到|打不开|不存在|哪一?个", re.I)
+_WRONG = re.compile(r"\b(?:wrong|incorrect|mistake)\b|错|不正确", re.I)
 ALREADY_RUNNING = ("Not run: {name} is running already as app {app}; opening it again could start a second copy. "
                    "Use app {app}.")
 NOT_RUNNING = ("Not run: app {app} is not running (no window), so this would start a second copy. Use the running "
@@ -797,6 +809,26 @@ def went_through(text: str) -> bool:
 
 
 _EFFECT = re.compile(r"^Effect: (\w+)", re.M)
+
+
+def _letters(name: str) -> str:
+    return "".join(re.findall(r"[^\W_]", name.casefold()))
+
+
+def _alike(name: str, other: str) -> bool:
+    short, long = sorted((name, other), key=len)
+    rest = iter(long)
+    return (short in long or name.isascii() != other.isascii() or SequenceMatcher(None, name, other).ratio() > 0.6
+            or len(short) > 3 and short[0] == long[0] and all(letter in rest for letter in short))
+
+
+def no_such_app(text: str, name: str) -> bool:
+    error = text.strip().partition("\n")[0] + " "
+    listed = [_letters(quoted) for line in text.splitlines() if line[:1] in ("'", '"')
+              for quoted in re.findall(first_look._QUOTED, line)]
+    wanted = _letters(name)
+    return bool(wanted and listed and (NOT_FOUND.search(error) or NO_UNIQUE_MATCH.search(error))
+                and not _NAMES_CUT.search(text) and not any(app and _alike(app, wanted) for app in listed))
 
 
 def did_nothing(text: str) -> bool:
@@ -1899,22 +1931,31 @@ class LiveBrain:
         # A failure, not an answer: as an answer the task ended as done, with no Retry (seen on a Mac).
         raise GaveUp(GAVE_UP)
 
-    def _last_did_nothing(self) -> bool:
+    def _actions_done(self) -> Iterable[tuple[str, str]]:
         for m in reversed(self._rest):
             call_id = str(m.get("tool_call_id"))
             if m.get("role") == "user" and not _picture_message(m):
-                return False
+                return
             if m.get("role") == "tool" and (call_id in self._fused or self._names.get(call_id) in ACTIONS | {"open", WATCH}):
-                return did_nothing(text_of(parts_of(m.get("content"))))
-        return False
+                yield call_id, text_of(parts_of(m.get("content")))
+
+    def _last_did_nothing(self) -> bool:
+        return did_nothing(next(iter(self._actions_done()), ("", ""))[1])
+
+    def _says_no_such_app(self, answer: str) -> bool:
+        call_id, text = next(iter(self._actions_done()), ("", ""))
+        asked = str(self._args.get(call_id, {}).get("app_name") or "")
+        return _SAYS_NOT.search(answer) is not None and no_such_app(text, asked)
 
     def _objection(self, answer: str) -> str | None:
         """Why this finish is sent back, each reason at most once in a task."""
         if self.calls == 0:
             return None
-        reasons = ((REFUSED_LAST, self._last_did_nothing()),
+        missing = self._says_no_such_app(answer)
+        off = _WRONG if missing else ADMITS
+        reasons = ((REFUSED_LAST, self._last_did_nothing() and not missing),
                    (ENDS, self._scrolled_any),  # no picture has shown the list's end yet
-                   (OFF, ADMITS.search(_CANNOT.sub("", answer) if self._compared else answer)),
+                   (OFF, off.search(_CANNOT.sub("", answer) if self._compared else answer)),
                    (MISSED, self._missed),
                    (CHECK, self._check and not self._objected))
         for why, applies in reasons:
@@ -2289,7 +2330,8 @@ class LiveBrain:
                 self._chosen.pop(app, None)
             return app
         if not self._is_kept(call_id):  # an answer is held against what the app showed
-            more = call_id == self._checking and not _TREE_WHOLE.search(text)
+            failed_open = self._names.get(call_id) == "open" and did_nothing(text)
+            more = failed_open or call_id == self._checking and not _TREE_WHOLE.search(text)
             self._last_result = f"{self._last_result}\n{text}" if more else text
         self._labels.saw(text)
         if text.lstrip().startswith("ComputerUseError") and call_id in self._args and not self._is_kept(call_id):
