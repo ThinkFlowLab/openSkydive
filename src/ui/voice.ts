@@ -376,7 +376,10 @@ export class WebSpeechSource implements SpeechSource, VoiceInfo {
       runs.hears();
       let text = "";
       let final = false;
-      for (let i = 0; i < event.results.length; i++) {
+      // Results include previous finals as well as unchanged interim words.
+      let first = event.resultIndex ?? 0;
+      while (first > 0 && !event.results[first - 1]?.isFinal) first--;
+      for (let i = first; i < event.results.length; i++) {
         const result = event.results[i] as RecognitionResult;
         text += result[0].transcript;
         final ||= result.isFinal;

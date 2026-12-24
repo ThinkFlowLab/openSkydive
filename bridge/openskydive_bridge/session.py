@@ -786,7 +786,20 @@ class Session:
             answer=answer,
             asking=lambda: self._running() and self._confirmations.waiting,
             soft_held=lambda: self._running() and self._arbiter.holder == VOICE_SOFT,
+            warm=self._warm_driver,
         )
+
+    def _warm_driver(self) -> bool:
+        """The user starts to speak: get the driver ready, with no task going and every app shared. A failure is left
+        to the task, which connects at its own first call; it never ends the voice."""
+        warm = getattr(self._agent, "warm_driver", None)
+        if self._running() or self._arbiter.paused or not self._every_app_shown() or not callable(warm):
+            return False
+        try:
+            return warm() is True
+        except Exception as error:  # noqa: BLE001
+            log.info("Getting the driver ready failed: %s", type(error).__name__)
+            return False
 
     def _open_question(self) -> tuple[str, str] | None:
         """The question on screen now, as (id, words), for voice to answer: only with the user's switch for it, for the
