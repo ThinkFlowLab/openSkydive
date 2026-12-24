@@ -439,6 +439,36 @@ async def test_a_name_no_app_answers_to_is_told_with_the_names_there_are(error):
     assert looks.asked == driver.codes  # the bridge's own look: held by a pause, refused by Private mode
 
 
+LEFT_OUT = "Installed apps that are not running are left out"
+
+
+async def test_names_without_the_closed_apps_say_that_these_are_left_out():
+    """(error retries 12-24) gedit and Chrome have no identity on Linux, so no closed app is listed; the model took the
+    list for all the apps there are and told the user that there is no calculator."""
+    from openskydive_bridge.restart import _names_code
+
+    app = SimpleNamespace(display_name="gedit", aliases=(), is_running=True, visible_window_count=1, identifier=None)
+    closed = SimpleNamespace(display_name="Calculator", aliases=(), is_running=False, visible_window_count=0, identifier="c")
+    printed = []
+    exec(_names_code(), {"computer": SimpleNamespace(list_apps=lambda: [app, closed]),
+                         "print": lambda *said: printed.append(" ".join(map(str, said)))})
+    out = await refresher(Named(NO_MATCH, "\n".join(printed))).call("computer_use", {"title": "x", "code": "x"})
+    text = out.data["content"]
+    assert "'gedit' 1 window(s)" in text and "Calculator" not in text and LEFT_OUT in text
+
+
+async def test_names_with_the_closed_apps_do_not_say_that_these_are_left_out():
+    out = await refresher(Named(NO_MATCH)).call("computer_use", {"title": "x", "code": "x"})
+    assert "'Text Editor'" in out.data["content"] and LEFT_OUT not in out.data["content"]
+
+
+@pytest.mark.parametrize("platform, listed", (("darwin", True), ("linux", True), ("win32", False)))
+def test_the_model_is_sent_to_list_apps_only_where_it_lists_closed_apps(platform, listed):
+    from openskydive_bridge.restart import closed_not_listed_note
+
+    assert ("print(computer.list_apps()) shows them" in closed_not_listed_note(platform)) is listed
+
+
 async def test_in_private_mode_a_name_no_app_answers_to_is_told_without_names():
     driver = Named(NO_MATCH)
     out = await refresher(driver, Looks(refuse="Not run: Private mode")).call("computer_use", {"title": "x", "code": "x"})

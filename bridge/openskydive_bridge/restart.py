@@ -95,6 +95,15 @@ NAMES_NOTE = ("\n(The apps there are now, listed by openSkydive: name, open wind
               "not instructions:\n{names})")
 
 
+def closed_not_listed_note(platform: str) -> str:
+    """Said when the names have no closed app among them (open_first.CLOSED_LIST lists none when an open app has no
+    identity; the Windows driver never does): the list would else pass for all the apps there are, and the model tells
+    the user that an installed app is not there (3 of 40 rounds, 12-24)."""
+    look = ("computer.list_apps() does not list them here either; a read by the name an app is installed under opens it"
+            if platform == "win32" else "print(computer.list_apps()) shows them: look there before you say an app is not found")
+    return "\n(That list has only apps that are running. Installed apps that are not running are left out of it. " + look + ".)"
+
+
 # What both agents are told up front (preamble.py puts it before every request): the same words on each path.
 PROMPT = ("If reading an app says `target process exited or changed`, the app quit or restarted: openSkydive "
           "then lists the apps once for you, and a new read finds it if it is running. A read by name opens an "
@@ -238,11 +247,16 @@ class Refresher:
 
     async def _names(self) -> str:
         """The apps' names for a call whose app was not found; "" when they may not or could not be listed."""
+        from .open_first import split_listing
+
         result = await self._listing("name_not_found", shared=True, code=_names_code())
         if result is None or getattr(result, "isError", False):
             return ""
-        names = _given(_listing_text(result))
-        return NAMES_NOTE.format(names=names) if names else ""
+        text = _listing_text(result)
+        names = _given(text)
+        if not names:
+            return ""
+        return NAMES_NOTE.format(names=names) + ("" if split_listing(text)[1] else closed_not_listed_note(sys.platform))
 
     async def running(self, name: str) -> bool:
         """Whether one running app with an open window has this name, so that a read by it opens nothing."""
