@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from openskydive_bridge import driver_warm
+from openskydive_bridge.arbiter import pause_button
 from openskydive_bridge.driver_warm import CONNECT_ONLY
 from openskydive_bridge.jiuwen_agent import JiuwenAgent
 from openskydive_bridge.real_agent import RESET_TOOL, RealAgent
@@ -95,6 +96,24 @@ async def test_warming_only_connects_and_the_task_then_lists_the_apps(cls):
 def test_connecting_asks_the_driver_for_nothing_on_screen():
     for reads in ("list_apps", "list_windows", "read", "screenshot", "click", "press", "type", "app("):
         assert reads not in CONNECT_ONLY
+
+
+async def test_connecting_in_the_driver_itself_sends_its_handshake_alone(monkeypatch):
+    """``CONNECT_ONLY`` run by the installed driver's own runtime, with the native driver stood in for."""
+    runtime = pytest.importorskip("computer_use_mcp.runtime", reason="needs computer-use; CI installs only .[dev,mcp]")
+    pytest.importorskip("computer_use")
+    from computer_use.native.connection import Connection
+
+    asked = []
+
+    async def request(self, method, params, *_, **__):
+        asked.append((method, params))
+        return {"session": "s1", "platform": "windows", "capabilities": []}
+
+    monkeypatch.setattr(Connection, "request", request)
+    result = await runtime.Runtime([].append).execute({"code": CONNECT_ONLY, "title": "x", "executionId": 1})
+    assert "Completed" in str(result) and not result.get("isError")
+    assert asked == [(None, {})]  # the handshake has no operation: no listing, read, picture or input
 
 
 @CLASSES
@@ -284,6 +303,67 @@ async def test_a_closed_agent_is_not_connected_again(cls, monkeypatch):
     assert driver.calls == [WARM]
 
 
+@CLASSES
+async def test_a_connection_that_hangs_is_given_up_and_the_worker_let_go(cls, monkeypatch):
+    monkeypatch.setattr(driver_warm, "CONNECT_S", 0.03)
+    driver = Driver(warm_s=60)
+    agent = agent_with(cls, driver)
+    agent.warm_driver()
+    await asyncio.sleep(0.1)
+    assert driver.cut == [WARM] and driver.calls == [WARM, "reset"]
+    driver.warm_s = 0
+    assert agent.warm_driver() is True  # and the next speech tries again
+
+
+@CLASSES
+async def test_a_stop_s_reset_reaches_the_driver_after_a_connection_that_hangs(cls, monkeypatch):
+    monkeypatch.setattr(driver_warm, "CONNECT_S", 0.03)
+    driver = Driver(warm_s=60)
+    agent = agent_with(cls, driver)
+    agent.warm_driver()
+    await settle()
+    await agent.clear()
+    assert driver.calls == [WARM, "reset"] and not agent._worker.unconfirmed
+
+
+@CLASSES
+async def test_a_task_goes_on_after_a_connection_that_hangs(cls, monkeypatch):
+    monkeypatch.setattr(driver_warm, "CONNECT_S", 0.06)
+    monkeypatch.setattr(driver_warm, "WAIT_S", 0.02)
+    driver = Driver(warm_s=60)
+    agent = agent_with(cls, driver)
+    agent.warm_driver()
+    await settle()
+    assert await run(agent) == "Done."
+    assert driver.calls == [WARM, LIST, "reset"]  # not reset under the task
+
+
+@CLASSES
+async def test_the_run_log_does_not_call_a_worker_ready_that_was_reset_since(cls):
+    driver = Driver()
+    agent = agent_with(cls, driver)
+    agent.warm_driver()
+    await settle()
+    await agent.clear()  # a stop with no task
+    await run(agent)
+    assert driver.calls[:3] == [WARM, "reset", LIST]
+    assert [fields["ready"] for event, fields in agent.marks if event == "driver_warm"] == [False]
+
+
+@CLASSES
+async def test_a_stop_while_the_task_waits_for_the_connection(cls):
+    driver = Driver(warm_s=0.05)
+    agent = agent_with(cls, driver)
+    agent.warm_driver()
+    await settle()
+    task = asyncio.ensure_future(run(agent))
+    await asyncio.sleep(0.01)
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    await asyncio.sleep(0.1)
+    assert driver.calls == [WARM, "reset"] and driver.cut == []  # nothing listed, and the worker reset
+
+
 # --- speech -----------------------------------------------------------------------------------------------
 def voice(**options):
     app = App(**options)
@@ -316,6 +396,15 @@ async def test_private_mode_and_one_shared_app_warm_nothing():
     app.session._private = True
     await app.live.speech_start()
     app.session._private, app.session._scope = False, OneApp("Notes")
+    await app.live.speech_start()
+    assert app.warmed == []
+    await app.session.close()
+
+
+async def test_speech_while_paused_warms_nothing():
+    app = voice()
+    await app.voice_on()
+    app.session._arbiter.signal(pause_button("Paused"))
     await app.live.speech_start()
     assert app.warmed == []
     await app.session.close()

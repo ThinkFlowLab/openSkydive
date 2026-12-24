@@ -30,6 +30,7 @@ del connected_platform
 """
 CONNECT_TITLE = "Get ready"
 KEEP_S = 60.0  # how long a connected worker is kept with no task
+CONNECT_S = 10.0  # how long a connection may take: it holds the driver's lock, so a stop's reset waits behind it
 WAIT_S = 2.0  # how long a task waits for a connection under way; the listing's own time limit starts after it
 
 _LOG = logging.getLogger(__name__)
@@ -74,8 +75,8 @@ class Warmth:
         return True
 
     async def ready(self, mark: Callable[..., None]) -> None:
-        """Before a task's first call: wait a little for what is under way here. Nothing is cancelled: the driver resets
-        itself after a cancelled call, and the connection's lock holds the task's calls until this one ends."""
+        """Before a task's first call: wait a little for what is under way here. Nothing is cancelled then: the driver
+        resets itself after a cancelled call, and the connection's lock holds the task's calls until this one ends."""
         self._stop_timer()
         going = [each for each in (self._warming, self._letting_go) if _going(each)]
         if not going and self._ok is None:
@@ -84,7 +85,7 @@ class Warmth:
         if going:
             await asyncio.wait(going, timeout=WAIT_S)
         warmed = self._warming is not None
-        ready = self._ok is True
+        ready = self._ok is True and self._holds()  # not one that a stop reset since
         if warmed:
             mark("driver_warm", ready=ready, waited_ms=round((time.monotonic() - started) * 1000, 1),
                  **({"connect_ms": self._ms} if self._ok is not None else {}))
@@ -107,13 +108,16 @@ class Warmth:
         started = time.monotonic()
         self._worker.fresh = False  # a stop, a pause and a task's end reset it from here on
         self._connected = self._worker.started
+        hung = False
         try:
-            ok = getattr(await call(), "isError", None) is not True
+            ok = getattr(await asyncio.wait_for(call(), CONNECT_S), "isError", None) is not True
         except Exception as error:  # noqa: BLE001 - the task's own first call meets it again
             _LOG.info("Getting the driver ready failed: %s", type(error).__name__)
-            ok = False
+            ok, hung = False, isinstance(error, TimeoutError)
         self._ok, self._ms = ok, round((time.monotonic() - started) * 1000, 1)
-        if not self._busy():
+        if hung:
+            self._time_up()  # not kept: the driver resets the worker after a call given up
+        elif not self._busy():
             self._keep()
 
     def _keep(self) -> None:
