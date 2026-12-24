@@ -10,8 +10,9 @@ What: `app.read(until_text="Example Domain", timeout_ms=5000)` reads the app aga
   that searches the read is not misled. The tool description names the option and prefers it to a sleep.
   Words of the text that was typed last do not count as found where the whole typed text stands: a search is at once
   in the window title, the tab, the address bar and the page's own search box, and on six real result pages in Chrome
-  the wait ended there, 0.25 s after the return key, before any result. An address is matched with its spaces as "+" and
-  with %XX, and a value with a quote, a backslash or a line break the way a read writes it, as JSON. When the text waited for is all of the typed text the two cannot be told apart: the read returns as soon as
+  the wait ended there, 0.25 s after the return key, before any result. Between two words any run of
+  spaces, line breaks, "+", quotes and backslashes counts as the same, also as an address writes them (%XX) and as a
+  read writes them (JSON). When the text waited for is all of the typed text the two cannot be told apart: the read returns as soon as
   it is there, as before, and a line says so. The last typed text is kept in memory only, one per computer session.
   Not covered: an old page that also has the text, and a page that shows a part of its results first.
   A page whose every result repeats the whole typed text runs to the time limit, and the line then says so.
@@ -40,7 +41,7 @@ index 5809d86..c6420ef 100644
      ) -> Observation: ...
  
 diff --git a/computer_use_engine/client/computer.py b/computer_use_engine/client/computer.py
-index 6c0347a..295fddb 100644
+index 6c0347a..617b469 100644
 --- a/computer_use_engine/client/computer.py
 +++ b/computer_use_engine/client/computer.py
 @@ -10,7 +10,9 @@ import math
@@ -59,10 +60,17 @@ index 6c0347a..295fddb 100644
 +from computer_use.session import events
  from computer_use.session.capture_options import settle_scope, visual_text_scope
  from computer_use.session.events import drag_result_completed
-@@ -58,4 +61,47 @@ from .visual import VisualElement
+@@ -58,4 +61,51 @@ from .visual import VisualElement
  
  _DRAG_STATE_TIMEOUT_SECONDS = 2
 +_UNTIL_TEXT_PAUSE_SECONDS = 0.1
++# What may stand between two words, as it is and as JSON or an address writes it: a space, a line break, a control
++# character, "+", a quote or a backslash. Any run of these equals any other, and a pattern takes a run whole (++):
++# with more than one way to divide a run, a long text shown in part would take exponential time.
++_SEPARATOR = (
++    r"""[\s+"\x00-\x1f\x7f-\x9f]|(?:\\|%(?:25)?5[Cc])(?:[bfnrt]|u[0-9a-f]{4})?"""
++    r"""|%(?:25)?(?:[01][0-9A-Fa-f]|2[02Bb]|7[Ff])|%[Cc]2%[89][0-9A-Fa-f]|%[Ee]2%80%[Aa][89]"""
++)
 +
 +
 +def _remember_typed(controller, args):
@@ -81,21 +89,18 @@ index 6c0347a..295fddb 100644
 +    """
 +
 +    def __init__(self, text, typed):
-+        self.text, self.is_typed, self._copies, self.only_typed = text, text == typed, None, False
++        words, typed_words = ([word for word in re.split(f"(?:{_SEPARATOR})+", each) if word] for each in (text, typed))
++        self.text, self._copies, self.only_typed = text, None, False
++        self.is_typed = text in typed and words == typed_words
 +        if text in typed and not self.is_typed:
-+            self._copies = re.compile("".join(map(self._as_shown, re.findall(r"[\s+]+|\\+|[^\s+\\]", typed))))
++            self._copies = re.compile(f"(?:{_SEPARATOR})++".join(
++                "".join(map(self._as_shown, re.findall(r"[A-Za-z0-9]+|.", word))) for word in typed_words
++            ))
 +
 +    @staticmethod
 +    def _as_shown(part):
-+        # A run of spaces and "+", and a run of backslashes, is one piece: one per character takes very long.
-+        if part.isspace() or "+" in part:
-+            return r"(?:\s|\+|%20|%2[Bb]|\\[nrt])+"
-+        if part[0] == "\\":
-+            return r"(?:\\|%5[Cc])+"
-+        if part.isascii() and part.isalnum():
-+            return part
 +        code = quote(part, safe="", errors="replace")
-+        return (r"\\?" if part == '"' else "") + f"(?:{re.escape(part)}|(?i:{code}))"
++        return part if code == part else f"(?:{re.escape(part)}|(?i:{code}))"
 +
 +    def is_in(self, shown):
 +        found = self.text in shown
@@ -107,17 +112,17 @@ index 6c0347a..295fddb 100644
 +        return found
  
  
-@@ -318,4 +364,5 @@ class Computer:
+@@ -318,4 +368,5 @@ class Computer:
  
      def _global_input(self, intent, args, points=()):
 +        _remember_typed(self._controller, args)
          return operation(lambda: self._controller.run(ComputerInput(Intent(intent, args, global_input=True), points)))
  
-@@ -707,2 +754,3 @@ class App:
+@@ -707,2 +758,3 @@ class App:
                     settle="default",
 +                   until_text=None, timeout_ms=5000,
                     visual="never"):
-@@ -721,12 +769,51 @@ class App:
+@@ -721,12 +773,51 @@ class App:
          Attached references are numbered on a display-only image copy; the
          retained source screenshot stays unmarked for input mapping.
 +        ``until_text``: read again until the accessibility text contains it, for at most ``timeout_ms``, and
@@ -172,15 +177,15 @@ index 6c0347a..295fddb 100644
 +            await asyncio.sleep(_UNTIL_TEXT_PAUSE_SECONDS)
  
      async def _read(self, *, view="tree", full=False, menu_path=None, allow_foreground=False, window=None,
-@@ -980,2 +1067,3 @@ class App:
+@@ -980,2 +1071,3 @@ class App:
      def type_text(self, text, *, window=None):
 +        _remember_typed(self._controller, dict(text=text))
          _window(window)
-@@ -987,2 +1075,3 @@ class App:
+@@ -987,2 +1079,3 @@ class App:
      def paste(self, text, *, window=None):
 +        _remember_typed(self._controller, dict(text=text))
          _window(window)
-@@ -1087,4 +1176,5 @@ class Element:
+@@ -1087,4 +1180,5 @@ class Element:
  
      def _act(self, intent, args=None):
 +        _remember_typed(self._controller, args)
@@ -342,10 +347,10 @@ index a4145bc..e5a6772 100644
              result = event["result"]
 diff --git a/tests/regression/test_read_until_text.py b/tests/regression/test_read_until_text.py
 new file mode 100644
-index 0000000..8bc96a5
+index 0000000..4d10e57
 --- /dev/null
 +++ b/tests/regression/test_read_until_text.py
-@@ -0,0 +1,416 @@
+@@ -0,0 +1,421 @@
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +"""App.read(until_text=...) returns as soon as the text is there, and says when it never came."""
@@ -363,7 +368,7 @@ index 0000000..8bc96a5
 +from computer_use.diagnostics import local_failure
 +from computer_use.interaction.agent.requests import ObserveUI
 +from computer_use.interaction.read.presentation.document import DisplayDocument
-+from computer_use.interaction.read.presentation.formatting import field
++from computer_use.interaction.read.presentation.formatting import field, quoted
 +from computer_use.session import element_baseline, events
 +from computer_use.session.observation import CapturedTextDocument, lazy_observation
 +from computer_use_mcp import instructions
@@ -689,7 +694,8 @@ index 0000000..8bc96a5
 +
 +@pytest.mark.parametrize("text, wanted", [
 +    ('"Mate 80" price', "Mate 80"), ("Mate 80\nprice", "Mate 80"), (r"C:\new\report 80", "report"),
-+    ("Mate 80 + case", "Mate 80"),
++    ("Mate 80 + case", "Mate 80"), ("Mate 80\r\nprice\u2028now", "Mate 80"), (r'say \"Mate 80\" now', "Mate 80"),
++    ("100% Mate 80 %20 off", "Mate 80"), ('"Mate 80" \\ x', "Mate 80"),
 +])
 +def test_typed_text_is_found_the_way_a_read_writes_it(monkeypatch, text, wanted):
 +    shell = (f"window {field(text + ' - Search')}\n\t1 tab {field(text)}\n\t2 text field Value: "
@@ -701,13 +707,16 @@ index 0000000..8bc96a5
 +    assert screen.app.read(until_text=wanted).text == shell + result
 +
 +
-+@pytest.mark.parametrize("run", ["+ ", "\\", "\\ ", '\\"', '"', "%"])
-+def test_a_long_run_of_one_character_does_not_hold_the_read(run):
++@pytest.mark.parametrize("run", ["+ ", "\\", "\\ ", '\\"', '\\"k\\": ', '"', "%", "%20 ", "\\t ", "\\n", "\\n n", "n "])
++def test_a_typed_text_that_is_shown_in_part_does_not_hold_the_read(run):
 +    # The search for the typed text cannot be interrupted, so the time limit of the wait does not cover it.
-+    awaited = _Awaited("Mate", "x " + run * 30 + "y Mate")
++    typed = "x " + run * 40 + "end Mate"
++    awaited = _Awaited("Mate", typed)
 +    began = time.process_time()
-+    assert not awaited.is_in("x " + run * 300 + "z")
-+    assert awaited.is_in("x " + run * 300 + "z Mate")
++    for shown in (typed, quoted(typed), "?q=" + quote_plus(typed)):
++        assert not awaited.is_in(shown)
++        for part in (shown[:-6], shown[:-6].replace("x", "x x"), "x " + run * 300):
++            assert awaited.is_in(part + " | Mate")
 +    assert time.process_time() - began < 1
 +
 +
@@ -738,12 +747,13 @@ index 0000000..8bc96a5
 +    assert "Mate" not in said[0] and "华为" not in said[0]
 +
 +
-+def test_waiting_for_all_of_the_typed_text_returns_at_once_and_says_what_it_cannot_tell(monkeypatch):
++@pytest.mark.parametrize("typed", [TYPED, f'"{TYPED}"', TYPED + " +"])
++def test_waiting_for_all_of_the_typed_text_returns_at_once_and_says_what_it_cannot_tell(monkeypatch, typed):
 +    # A script also waits like this to see that its typing arrived, so it must not run to the limit.
 +    said = []
 +    monkeypatch.setattr(events, "read_noticed", said.append)
 +    screen = typing_screen(monkeypatch, (0, SEARCHED["search page"]))
-+    typed_with("app.type_text", screen)
++    typed_with("app.type_text", screen, typed)
 +    screen.app.read(until_text=TYPED)
 +    assert screen.views == ["tree"]
 +    assert len(said) == 1 and "text you typed" in said[0] and "Mate" not in said[0]
