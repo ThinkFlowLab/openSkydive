@@ -575,17 +575,18 @@ class PlanRun:
     def _quick(self, step: Step) -> bool:
         """Whether the driver may take its picture after this click as soon as the window has reported a change and is
         quiet (at most half a second, as always), not always half a second after the click: nobody looks at that
-        picture (only the plan's report goes to the model, from a read of its own).
+        picture (a check reads the app's tree itself, until it holds or its time is up, and only the plan's report
+        goes to the model, from a read of its own).
 
         Taken so early, the picture can show a state on the way to the click's result. So only a click of an element
-        that has no check, right before one of another element: that step looks at this element again, and reads its
+        right before one of another element: that step looks at this element again, and reads its
         own just before it acts (``_pressed_still``, ``_confirm``). A click whose title or element reads as risky,
         which often opens a dialog, keeps the whole wait, and so does one whose element is clicked again next, which
         often becomes another button (a "Next" that turns into "Pay"). A key, text or a point has no such look; nor
         has the last step.
         """
         following = self._rest[1] if len(self._rest) > 1 else None
-        return (getattr(self._desktop, "quick_clicks", False) and step.expect.kind == "none"
+        return (getattr(self._desktop, "quick_clicks", False) and step.expect.kind != REGION_CHANGE
                 and following is not None
                 and all(s.kind == "click" and s.element is not None for s in (step, following))
                 and following.element != step.element and not risky_words(step.title))

@@ -44,7 +44,7 @@ POINT = {"kind": "click", "title": "Click a point", "at": [100, 200], "expect": 
 WAIT = {"kind": "wait", "title": "Wait", "seconds": 0.1, "expect": {"kind": "none"}}
 
 
-async def test_only_an_unchecked_click_before_another_click_by_number_is_quick():
+async def test_a_click_before_another_click_by_number_is_quick():
     desktop = QuickCalculator()
     outcome = await runner(desktop)(plan(press(9, "7"), press(10, "8"), press(11, "9", "789")))
     assert outcome.complete, outcome.text
@@ -52,10 +52,15 @@ async def test_only_an_unchecked_click_before_another_click_by_number_is_quick()
     assert [record.get("quick") for record in outcome.records] == [True, True, None]
 
 
-async def test_a_step_with_a_check_and_the_last_step_keep_the_whole_wait():
+@pytest.mark.parametrize("check", [{"kind": "tree_text", "text": "text 7"}, {"kind": "screen_change"}],
+                         ids=lambda check: check["kind"])
+async def test_a_checked_click_is_quick_since_its_check_reads_the_tree_and_not_the_picture(check):
     desktop = QuickCalculator()
-    outcome = await runner(desktop)(plan(press(9, "7", "7"), press(10, "8")))
-    assert outcome.complete and desktop.quick == [False, False]
+    outcome = await runner(desktop)(plan({**press(9, "7"), "expect": check}, press(10, "8")))
+    assert outcome.complete and desktop.quick == [True, False], outcome.text
+
+
+async def test_the_last_step_keeps_the_whole_wait():
     alone = QuickCalculator()
     await runner(alone)(plan(press(9, "7")))
     assert alone.quick == [False]

@@ -15,6 +15,7 @@ from openskydive_bridge.plan_steps import (
     labels_match,
     names_elements,
     read_plan,
+    read_step,
     risky_chord,
     step_code,
     none_on_screen,
@@ -155,6 +156,30 @@ def test_a_sum_of_three_numbers_fits_in_one_plan():
 
 def test_the_model_is_told_how_many_steps_a_plan_takes():
     assert f"at most {MAX_STEPS} steps" in " ".join(PROMPT_SECTION.split())
+
+
+ICONS = "1 window Calculator\n\t56 button Plus, Visual label: 57\n\t\t57 text (read-only) \ue948\n\t58 button Equals, Visual label: 59\n\t\t59 text (read-only) \ue94e\n"
+
+
+def _press(element, label):
+    return {"kind": "click", "title": "Press", "element": element, "label": label, "expect": "none"}
+
+
+@pytest.mark.parametrize("label", ["Plus", "button Plus", "Plus, Visual label: 57"])
+def test_the_number_of_a_buttons_own_icon_means_the_button(label):
+    assert read_step(_press(57, label), ICONS).element == 56
+    assert read_step(_press(56, label), ICONS).element == 56
+
+
+@pytest.mark.parametrize("element, label", [(57, "Equals"), (59, "Plus"), (58, "Plus")])
+def test_an_icon_or_button_of_another_name_is_refused(element, label):
+    with pytest.raises(InvalidStep):
+        read_step(_press(element, label), ICONS)
+
+
+def test_an_icon_two_buttons_claim_is_refused():
+    with pytest.raises(InvalidStep):
+        read_step(_press(57, "Plus"), ICONS + "\t60 button Plus, Visual label: 57\n")
 
 
 def test_a_plan_needs_an_app_and_no_more_steps_than_the_limit():
@@ -517,7 +542,7 @@ def test_a_type_step_with_a_lone_surrogate_is_refused_as_invalid_not_a_codec_err
     step now, and, like a step too long, it refuses the whole plan."""
     import json
 
-    from openskydive_bridge.plan_steps import read_step, type_length
+    from openskydive_bridge.plan_steps import type_length
 
     lone = json.loads('"a\\ud800b"')
     assert type_length(lone) == 3
@@ -531,7 +556,7 @@ def test_a_type_step_with_a_lone_surrogate_is_refused_as_invalid_not_a_codec_err
 
 
 def test_a_check_found_only_inside_typed_text_is_the_plans_input():
-    from openskydive_bridge.plan_steps import check_is_input, read_step
+    from openskydive_bridge.plan_steps import check_is_input
 
     typed = [read_step({"kind": "type", "title": "Name", "text": "Ada", "expect": {"kind": "none"}}, None)]
     before, after = 'text field Name, Value: ""', 'text field Name, Value: "Hello Ada!"'

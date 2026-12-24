@@ -131,8 +131,8 @@ predict (a page loads, a menu or dialog opens, a list scrolls).
   switch or radio button needs `tree_text`.
 - Check only text that will show exactly so once the step is done. While a number or sum is typed a
   display often shows the whole entry (`text 12×7`), not the key just pressed: give those steps `none`
-  and check the result on the last one (`text 84` after =). A failed check says what the app shows
-  there instead.
+  and check the result on the last one (`text 84` after =). Write a result as the app shows numbers: many
+  group the digits (`1,368`, not `1368`). A failed check says what the app shows there instead.
 - A step whose check fails ends the plan; you get the tree and what ran. So does a dialog of the app
   coming to block its window, or its current window changing, after a step whose `expect` is not
   `screen_change`. Nothing runs while the app's window is minimized, on another desktop space or
@@ -329,6 +329,17 @@ def caption_fields(tree: str) -> dict[int, int]:
     pairs = re.finditer(r"(?m)^[ \t]*(\d{1,8}) ([^|\n]{1,100}?) +\| (\d{1,8}) text field "
                         r"(?:\([^\n)]*\) )?\2(?=,|$)", tree)
     return {int(m[1]): int(m[3]) for m in pairs}
+
+
+def button_of_icon(tree: str, icon: int, label: str | None) -> int:
+    """The button whose own icon or caption ``icon`` is, when ``label`` is the button's; else ``icon`` itself.
+
+    On Windows a button's line ends in the number of the text inside it ("56 button Plus, Visual label: 57"), and a
+    model may take that number for the button's. Only the button that says so itself, alone, and has the label."""
+    owners = [int(m[1]) for m in re.finditer(rf"(?m)^[ \t+~]*(\d{{1,8}}) [^\n]*, Visual label: {icon}(?=,|[ \t]*$)", tree)]
+    if not label or len(owners) != 1 or labels_match(label, element_label(tree, icon), str(icon)):
+        return icon
+    return owners[0] if labels_match(label, element_label(tree, owners[0]), str(owners[0])) else icon
 
 
 def element_line(tree: str, number: int) -> str:
@@ -839,6 +850,8 @@ def read_step(data: object, tree: str | None) -> Step:
     if kind == "wait" and (element is not None or not 0 < seconds <= MAX_WAIT):
         raise InvalidStep(f"wait takes no element and needs seconds in (0, {MAX_WAIT:g}]")
     if element is not None:
+        if tree is not None:
+            element = button_of_icon(tree, element, label)
         _check_element(element, label, tree)
         if kind == "type" and tree is not None:
             if (field := caption_fields(tree).get(element)) is not None:
