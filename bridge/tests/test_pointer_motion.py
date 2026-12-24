@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 from openskydive_bridge import __main__ as bridge_main, desk_input, session, x11
-from openskydive_bridge.hands_off import (GRACE, OWN_SLACK, POINTER_EVERY, WAVE_MOVED, HandsOff, PointerMotion,
+from openskydive_bridge.hands_off import (GRACE, MOVING_ON, OWN_SLACK, POINTER_EVERY, WAVE_MOVED, HandsOff, PointerMotion,
                                           may_drag)
 from openskydive_bridge.session import WATCH_EVERY, Session
 
@@ -87,12 +87,90 @@ class Desk:
         return False
 
 
-def test_the_move_that_goes_on_from_the_start_or_resume_button_does_not_count():
+def test_the_move_that_goes_on_from_the_start_or_resume_button_does_not_count_for_a_while():
     desk = Desk()
     hands = desk.hands()
     hands.started()
+    assert not desk.seen_in(hands, MOVING_ON)
+    assert desk.seen_in(hands, 0.2)
+
+
+def test_a_new_move_after_the_hand_stopped_counts_at_once():
+    desk = Desk()
+    hands = desk.hands()
+    hands.started()
+    assert not desk.seen_in(hands, 2.5)
+    desk.place = lambda now: (1.0, 1.0)
+    assert not desk.seen_in(hands, 0.8)
+    desk.place = shaking()
+    assert desk.seen_in(hands, 0.7)
+
+
+def test_a_move_that_begins_after_the_start_is_no_part_of_it():
+    desk = Desk()
+    desk.place = lambda now: (1.0, 1.0)
+    hands = desk.hands()
+    hands.started()
     assert not desk.seen_in(hands, GRACE)
-    assert desk.seen_in(hands, 1.0)
+    desk.place = shaking()
+    assert desk.seen_in(hands, 0.7)
+
+
+class ExactDesk:
+    """Looks every 1/16 s, a time that adds up without rounding. The hand moves in these spans, in seconds since the start."""
+
+    def __init__(self, *moves):
+        self.now, self.last, self.moves, self.reads = 100.0, 100.0, moves, []
+        self.hands = HandsOff(lambda: self.now - self.last, lambda: self.now, pointer=self.pointer)
+
+    def pointer(self):
+        self.reads.append(self.now)
+        begun = [min(max(self.now - 100 - start, 0), end - start) for start, end in self.moves]
+        return (sum(begun) * 1000, 0.0)
+
+    def seen_until(self, end):
+        """When the hand was seen as yours, in seconds since the start."""
+        seen = []
+        while self.now < 100 + end:
+            self.now += 1 / 16
+            if any(start < self.now - 100 <= stop for start, stop in self.moves):
+                self.last = self.now
+            if self.hands.waving():
+                seen.append(self.now - 100)
+        return seen
+
+
+def test_the_starts_move_is_forgiven_up_to_its_limit_and_not_a_look_longer():
+    desk = ExactDesk((0, 9))
+    desk.hands.started()
+    assert desk.seen_until(MOVING_ON + 1 / 16) == [MOVING_ON + 1 / 16]
+
+
+def test_a_later_move_counts_from_the_end_of_the_grace_on():
+    desk = ExactDesk((1.25, 9))
+    desk.hands.started()
+    assert desk.seen_until(GRACE + 1 / 16) == [GRACE + 1 / 16]
+
+
+def test_input_belongs_to_the_starts_move_until_half_a_second_after_the_pointer_last_showed_it():
+    desk = ExactDesk((0, 3))
+    desk.hands.started()
+    assert desk.seen_until(3) == []
+    ends = desk.hands._move_ends  # noqa: SLF001
+    for at, yours in ((ends, False), (ends + 1 / 16, True)):
+        desk.now = desk.last = at
+        assert desk.hands.user_active() is yours
+
+
+def test_the_pointer_is_not_read_until_a_drag_is_over():
+    desk = ExactDesk((0, 9))
+    desk.hands.acting()
+    desk.hands.may_drag()
+    desk.hands.acted()
+    desk.seen_until(OWN_SLACK)
+    assert desk.reads == []
+    desk.seen_until(OWN_SLACK + 1 / 16)
+    assert len(desk.reads) == 1
 
 
 def test_the_wave_that_paused_it_does_not_count_again_after_a_spoken_resume():
@@ -247,6 +325,15 @@ def simulate(steps, *, wave=None, code=CLICK, background=False, first=None):
 def test_shaking_the_mouse_during_the_agents_own_steps_pauses_within_a_second(steps):
     found = simulate(steps, wave=(4.0, 6.0))
     assert found["reason"] == REASON and found["paused"] - 4.0 <= 1.0, found
+
+
+def test_the_hand_that_pressed_run_may_move_on_without_pausing_the_task():
+    assert simulate([[0.2] * 20], wave=(0.0, 4.0))["paused"] is None
+
+
+def test_a_hand_that_never_stops_after_run_pauses_the_task():
+    found = simulate([[0.2] * 50], wave=(0.0, 20.0))
+    assert found["reason"] == REASON and MOVING_ON <= found["paused"] <= MOVING_ON + 0.5, found
 
 
 @pytest.mark.parametrize("wait", [0.1, 0.2, 0.5])
