@@ -139,6 +139,11 @@ class Arbiter:
         return None if self._hold is None else self._hold.source
 
     @property
+    def stopped(self) -> bool:
+        """Whether a stop ended the run."""
+        return self._stopped
+
+    @property
     def free(self) -> bool:
         """Whether a step would be let through now."""
         return self._hold is None and not self._stopped

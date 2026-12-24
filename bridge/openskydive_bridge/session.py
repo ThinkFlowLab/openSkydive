@@ -8,6 +8,7 @@ import json
 import logging
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 from uuid import uuid4
@@ -123,6 +124,15 @@ def device_failure(reason: object, denied: object) -> str:
     text = " ".join(reason.split())[:240].rstrip(" .")
     return f"Cloud voice stopped: {text}. Check audio devices, then turn Cloud voice on again."
 
+
+@dataclass
+class _Ahead:
+    """A halting command that took effect as it was read, before its turn."""
+
+    command: Command
+    holds: int = 0  # how many holds it made (``Arbiter.epoch``)
+
+
 class Session:
     def __init__(
         self,
@@ -193,6 +203,7 @@ class Session:
         self._run: Run | None = None
         self._authorize: Authorizer | None = None
         self._worker: asyncio.Task | None = None
+        self._ahead: list[_Ahead] = []  # halting commands that were read and wait for their turn (``arrived``)
         self._commands = {
             "start": self._start,
             "follow_up": self._follow_up,
@@ -234,7 +245,32 @@ class Session:
         self._voice_steers: list[tuple[str, str, asyncio.Future]] = []  # spoken changes handed to the app, not yet sent
         self.live: LiveVoice | None = live_voice(self._voice_hands(), emit) if live_voice is not None else None
 
+    def arrived(self, command: Command) -> None:
+        """A command was read; ``handle`` gets it once those before it are done, which can take seconds. What halts the
+        task works now: no next step, and the call under way is cut. ``handle`` does the rest in its turn.
+
+        Only the task that runs now and that the command names is halted. The commands before this one do not undo it:
+        a yes given before a pause is void as ever (Authorizer), and see ``_resume``, ``_step`` and ``_private_mode``."""
+        halts = command.type in ("stop", "pause") or (command.type == "private_mode" and command.on)
+        if not halts:
+            return
+        before = self._arbiter.epoch
+        self._ahead.append(ahead := _Ahead(command))
+        try:
+            if command.type == "private_mode":
+                self._private = True
+                if self._brain_must_stop():
+                    self._arbiter.signal(stop())
+            elif self._running() and self._run.task == command.task:
+                if command.type == "stop":
+                    self._arbiter.signal(stop())
+                else:
+                    self._pause_by_button()
+        finally:  # also when telling others of it fails: a step sent before it must still count as sent before it
+            ahead.holds = self._arbiter.epoch - before
+
     async def handle(self, command: Command) -> None:
+        self._ahead = [ahead for ahead in self._ahead if ahead.command is not command]
         await self._commands[command.type](command)
 
     def _to_the_app(self, emit: Callable[[Event], None]) -> Callable[[Event], None]:
@@ -538,7 +574,9 @@ class Session:
             if self._driving is not None:
                 self._driving.answer(StepAnswer(command.id, "no_task", note=NO_TASK))
             return
-        driver.step(command.id, command.title, command.code, holds=self._arbiter.epoch)
+        # As if the holds of commands sent after this step were still to come: the step was asked for before them.
+        holds = self._arbiter.epoch - sum(ahead.holds for ahead in self._ahead)
+        driver.step(command.id, command.title, command.code, holds=holds)
 
     async def _finish(self, command: Command) -> None:
         driver = self._driver_of(command.task)
@@ -564,6 +602,9 @@ class Session:
 
     async def _pause(self, command: Command) -> None:
         self._clear_instant_cache()
+        self._pause_by_button()
+
+    def _pause_by_button(self) -> None:
         if self._arbiter.signal(pause_button(PAUSED_BY_USER), running=self._running()) and self._authorize is not None:
             self._authorize.paused(by_your_input=False)
 
@@ -574,6 +615,13 @@ class Session:
             self.live.resumed_by_button()
         if self._authorize is not None:
             self._authorize.resumed()
+        # A pause pressed after this Resume was read already: it holds again before any step could wake.
+        for ahead in self._ahead:
+            if ahead.command.type == "pause" and ahead.command.task == self._run.task:
+                before = self._arbiter.epoch
+                self._pause_by_button()
+                ahead.holds += self._arbiter.epoch - before
+                break
 
     async def _answer(self, command: Command) -> None:
         if self._hands_off is not None:
@@ -617,14 +665,18 @@ class Session:
         and so does a realtime brain. Its run ends now with why, and this bridge asks it nothing more (the core starts
         another bridge, without the brain, for the next task)."""
         self._clear_instant_cache()
-        self._private = command.on
+        self._private = command.on or any(ahead.command.type == "private_mode" for ahead in self._ahead)
         if command.on and self.live is not None and self.live.on:
             await self.live.turn_off(PRIVATE_REFUSAL)
         if command.on and self._task_model is not None and self._task_model[1]:
             self._brain_stopped = True
-            if self._running() and self._driver is None:
+            if self._brain_must_stop():
                 self._run.failed(RuntimeError(BRAIN_PRIVATE))
                 await self._halt()
+
+    def _brain_must_stop(self) -> bool:
+        """Whether a task runs with a realtime brain, which Private mode ends."""
+        return self._task_model is not None and self._task_model[1] and self._running() and self._driver is None
 
     def _voice_refusal(self, command: Command) -> str:
         if not self._every_app_shown():
@@ -1022,6 +1074,11 @@ class Session:
                 if self.live is not None:  # also when the worker was cancelled before it began: nothing queued starts
                     self.live.task_ended(False)
 
+    def _halted_early(self, run: Run) -> bool:
+        """Whether a stop halted ``run`` as it was read (``arrived``) and has not had its turn: that turn says how the run
+        ended. An agent whose call was cut may end by itself before it, which is neither done nor failed."""
+        return self._run is run and self._arbiter.stopped and not run.ended
+
     async def _drive(
         self, agent: AgentPort, run: Run, query: str, conversation_id: str, authorize: Authorizer
     ) -> None:
@@ -1046,8 +1103,12 @@ class Session:
             raise
         except Exception as error:  # noqa: BLE001 - any agent failure is reported, not raised
             log.error("Agent failed: %s", type(error).__name__)
-            run.failed(error)
+            stopped = self._halted_early(run)
+            if not stopped:
+                run.failed(error)
         else:
+            if stopped := self._halted_early(run):
+                return
             ended_before = run.ended  # a failure the mapper already reported (a tool error): no answer, not finished
             if authorize.save and (reason := authorize.save.failure()):
                 run.incomplete(reason)
