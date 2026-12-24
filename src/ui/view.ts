@@ -1173,6 +1173,9 @@ class Panel {
   private readonly screenPrivacyNote: HTMLElement;
   private readonly quickTips: HTMLElement;
   private shownStarterKey = "";
+  private readonly continuous = el("input", { type: "checkbox" });
+  private readonly continuousText = el("span");
+  private readonly continuousLabel = el("label", { class: "hint", "data-part": "continuous" }, [this.continuous, this.continuousText]);
   private readonly voiceNote: HTMLElement;
   private readonly steerNote: HTMLElement;
   private readonly turns: HTMLOListElement;
@@ -1277,6 +1280,7 @@ class Panel {
     this.mic = el("button", { type: "button", class: "btn icon mic", "aria-label": "Microphone" }, [icon("mic"), icon("wave")]);
     this.mic.addEventListener("click", () => this.pressMic(emit));
     this.hinted.push([this.mic, "mic"]);
+    this.continuous.addEventListener("change", () => emit({ type: "toggleContinuous" }));
     this.voiceNote = el("p", { class: "voice-note", "data-part": "voice-note", role: "status" });
     this.steerNote = el("p", { class: "voice-note", "data-part": "steer-note", role: "status" });
     this.talkLine = new TalkLine(emit);
@@ -1405,6 +1409,7 @@ class Panel {
       this.talkLine.node,
       this.cloudStatus,
       this.cloudNext,
+      this.continuousLabel,
       this.voiceNote,
       this.steerNote,
       this.starters,
@@ -1612,6 +1617,9 @@ class Panel {
       state.drawer === null &&
       !state.asksGptLive;
     setShown(this.starters, freshPrompt);
+    this.continuous.checked = state.continuous;
+    setText(this.continuousText, state.uiLocale === "zh-CN" ? "任务完成后继续听写并自动执行（关闭面板即停）" : "Listen and run after success until panel closes");
+    setShown(this.continuousLabel, this.dictates(state) && state.micAtOpen && !picksCloud(state) && state.view === "panel");
     const note = voiceLine(state, this.voice, labels);
     setText(this.voiceNote, note);
     setShown(this.voiceNote, note !== "");

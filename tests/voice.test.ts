@@ -1,3 +1,4 @@
+import { alertText } from "../src/core/format";
 import { describe, expect, it } from "vitest";
 import { initialState, reduce, type OverlayInput, type OverlayState } from "../src/core/overlayState";
 import type { AgentCommand, AgentEvent } from "../src/core/protocol";
@@ -160,6 +161,21 @@ describe("VoiceLink", () => {
 
   const ended = { done: { type: "done", task: "t1", summary: "Saved", steps: 1 }, failed: { type: "failed", task: "t1", reason: "No", detail: "" } } as const;
   const running: OverlayInput[] = [{ type: "ui/open" }, { type: "ui/submit", task: "t1", text: "export this", at: 0 }];
+
+  it("only reopens dictation on success with a session invitation", () => {
+    const start: OverlayInput[] = [{ type: "ui/open" }, { type: "ui/toggleContinuous" }, ...running.slice(1)];
+    const next = state([...start, ended.done]);
+    expect(next.invited).toBe(true);
+    expect(next.focused).toBe(false);
+    expect(state([...start, { type: "ui/close" }, ended.done]).invited).toBe(false);
+    expect(state([...start, ended.failed]).invited).toBe(false);
+  });
+
+  it("distinguishes captured but unapplied words from missing audio", () => {
+    expect(alertText("没听清，请再说一遍: “改成汇编”")).toContain("已听到“改成汇编”");
+    expect(alertText("没听清，任务已暂停，请再说一遍: “改成汇编”")).toContain("任务已暂停");
+    expect(alertText("没听清，请再说一遍")).toBe("没听清，请再说一遍");
+  });
 
   it.each(["done", "failed"] as const)("listens for a follow-up once the person opens the panel of a %s task", (how) => {
     const { source, voice, submitted } = link();
@@ -354,6 +370,9 @@ describe("WebSpeechSource", () => {
     const results = [{ isFinal: false, 0: { transcript: "export " } }, { isFinal: true, 0: { transcript: "this" } }];
     (instance as unknown as { onresult: (e: unknown) => void }).onresult({ resultIndex: 0, results });
     expect(seen).toEqual([["export this", true]]);
+    results.push({ isFinal: false, 0: { transcript: "next" } });
+    (instance as unknown as { onresult: (e: unknown) => void }).onresult({ resultIndex: 2, results });
+    expect(seen.at(-1)).toEqual(["next", false]);
   });
 });
 

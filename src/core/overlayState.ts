@@ -264,6 +264,7 @@ export interface OverlayState {
   micTaken: boolean;
   /** The person opened the bar, or clicked its mic, since it last began to take requests: dictation may listen. */
   invited: boolean;
+  continuous: boolean;
   /** Dictation got the microphone back when Cloud voice ended, maybe in mid-sentence: the first one it hears waits in the box. */
   midSentence: boolean;
   /** The person typed the draft or was given it back: it outlives a closed bar, and dictation must not replace it. */
@@ -379,6 +380,7 @@ type AskAction =
 export type UiAction =
   /** `followUp`: a stopped task's turns stay, for the next request to go on from. */
   | { type: "ui/open"; followUp?: true }
+  | { type: "ui/toggleContinuous" }
   | { type: "ui/close" }
   | { type: "ui/submit"; task: string; text: string; at: number; fromAgent?: boolean; agentsMode?: OverlayMode | undefined }
   /** The next request goes on after these turns: a follow-up is tried again. */
@@ -483,6 +485,7 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     micAtOpen: preferences.micAtOpen ?? preferences.micOn ?? true,
     micTaken: false,
     invited: false,
+    continuous: false,
     midSentence: false,
     typed: false,
     typing: false,
@@ -590,7 +593,7 @@ const mayDictate = (state: OverlayState): boolean => {
 const staysQuiet = (before: OverlayState, after: OverlayState): OverlayState =>
   before.talkRead && mayDictate(after) && !mayDictate(before) ? { ...after, invited: false } : after;
 
-/** Whether dictated words are taken. Never because a task ended: talk in the room would then start another. */
+/** Whether dictated words are taken. Require an invitation even after success: talk in the room would then start another. */
 export const takesDictation = (state: OverlayState): boolean =>
   mayDictate(state) && takesRequest(state.phase) && state.micOn && state.invited && !state.typed && !blocksDictation(state.liveVoice);
 
@@ -628,6 +631,7 @@ function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submi
   }
   return {
     ...afterSending(state, text),
+    continuous: state.continuous && takesDictation(state) && !fromAgent,
     // The microphone session survives a typed task and follow-ups. Its first frame is reported only once.
     liveVoice: state.liveVoice,
     phase: "thinking",
@@ -752,7 +756,10 @@ function addGuide(state: OverlayState, mark: GuideMark): OverlayState {
 
 function finish(state: OverlayState, summary: string): OverlayState {
   if (state.phase === "guiding") return { ...state, message: summary || GUIDE_FINISHED };
-  return { ...state, phase: "done", fresh: true, message: summary, detail: "", guide: null, confirm: null };
+  const listen = state.continuous && state.micOn && !state.typed && !state.draft && !state.hands &&
+    talksThrough(state).source === "dictation" && !blocksDictation(state.liveVoice);
+  return { ...state, ...(listen ? { view: "panel" as const, invited: true, focused: false } : {}),
+    continuous: listen, phase: "done", fresh: true, message: summary, detail: "", guide: null, confirm: null };
 }
 
 function reuse(state: OverlayState, text: string): OverlayState {
@@ -817,7 +824,7 @@ function reduceKeptChoice(state: OverlayState, action: KeptChoice | AskAction): 
     case "ui/toggleVoiceSound":
       return { ...state, voiceSound: !state.voiceSound };
     case "ui/talk":
-      return staysQuiet(state, { ...state, talk: action.talk, talkRead: true });
+      return staysQuiet(state, { ...state, continuous: false, talk: action.talk, talkRead: true });
     case "ui/askGptLive":
       return { ...state, asksGptLive: action.asking };
     case "ui/unsaved":
@@ -866,7 +873,7 @@ function reduceMic(state: OverlayState, action: MicAction): OverlayState {
   if (action.type === "ui/micStopped") return { ...state, micOn: false, micTaken: false };
   if (action.type === "ui/micWanted") return { ...state, micTaken: state.micAtOpen && !state.micOn };
   // Turned on where a request is taken, the click is also the wish to talk.
-  return { ...state, micOn: !state.micOn, micTaken: false, midSentence: false, invited: takesRequest(state.phase) && state.view === "panel" };
+  return { ...state, continuous: false, micOn: !state.micOn, micTaken: false, midSentence: false, invited: takesRequest(state.phase) && state.view === "panel" };
 }
 
 const reduceAction = (state: OverlayState, action: UiAction): OverlayState =>
@@ -876,8 +883,11 @@ function reduceUi(state: OverlayState, action: Exclude<UiAction, MicAction | Gui
   switch (action.type) {
     case "ui/open":
       return open(state, action.followUp === true);
+    case "ui/toggleContinuous":
+      return takesDictation(state) && talksThrough(state).source === "dictation" && state.view === "panel"
+        ? { ...state, continuous: !state.continuous } : state;
     case "ui/close":
-      return close(state);
+      return close(state.continuous ? { ...state, continuous: false } : state);
     case "ui/setPreferences":
       return staysQuiet(state, setPreferences(state, action.chosen));
     case "ui/setupGaps":
