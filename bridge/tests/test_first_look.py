@@ -84,6 +84,22 @@ def test_the_end_of_an_app_s_name_names_it_when_its_program_is_called_so_too():
     assert choose_app([edge], "In Edges, look") is None
 
 
+@pytest.mark.parametrize("request_", [
+    "Find reviews of the Edge of Tomorrow film", "Find reviews of the Edge Of Tomorrow film",
+    "Search for Edge 2 on the shop's page", "Find the lyrics of Cutting Edge, please", "搜索 Cutting Edge 的影评",
+    "Look up Word Perfect's history", "Reply to Bob about the Word of the day"])
+def test_the_end_of_an_app_s_name_inside_a_longer_name_or_phrase_reads_no_app(request_):
+    """The words are about something else, so the window's text must not go to the model provider."""
+    apps = [("Microsoft Edge", 1, ("msedge",)), ("Microsoft Word", 1, ("WINWORD",))]
+    assert choose_app(apps, request_) is None
+
+
+@pytest.mark.parametrize("request_", ["Open Edge", "Open Edge.\nThen search for shoes", "In Edge, reload", "用 Edge 打开 example.com",
+                                      "打开Edge搜索手机", "Reload the page in Edge", "Copy it.\n- Open Edge"])
+def test_the_end_of_an_app_s_name_on_its_own_still_names_it(request_):
+    assert choose_app([("Microsoft Edge", 1, ("msedge",))], request_) == "Microsoft Edge"
+
+
 def test_the_end_of_another_of_its_names_names_it_the_same_way():
     """Windows may list the program (chrome) and have the Start menu's name beside it (driver patch 0011)."""
     chrome, edge = ("chrome", 1, ("Google Chrome",)), ("msedge", 1, ("Microsoft Edge",))

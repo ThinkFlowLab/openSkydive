@@ -659,6 +659,93 @@ async def test_the_ear_s_name_reaches_the_listing(monkeypatch, platform):
     assert refresher.closed_apps == [("记事本", 0, ())]
 
 
+class FailingLookup:
+    """A driver whose list_apps fails when a closed app is asked for (an unexpected reply to the Windows lookup)."""
+
+    def __init__(self, plain_fails=False):
+        self.codes, self.plain_fails = [], plain_fails
+
+    async def __call__(self, name, inputs):
+        self.codes.append(inputs["code"])
+        failed = CLOSED_MARK in inputs["code"] or self.plain_fails
+        text = "ValueError: Native discovery changed the requested session or application" if failed else RUNNING
+        return SimpleNamespace(isError=failed, content=[SimpleNamespace(type="text", text=text)])
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux", "win32"])
+async def test_a_failed_lookup_of_the_closed_app_does_not_cost_the_task_its_app_list(monkeypatch, platform):
+    from openskydive_bridge.open_first import with_closed
+    from openskydive_bridge.restart import OPENING_LIST, Refresher
+
+    judged = []
+
+    class Run:
+        async def may_look(self, code):
+            judged.append(code)
+            return None
+
+    monkeypatch.setattr("sys.platform", platform)
+    driver = FailingLookup()
+    refresher = Refresher(None, driver, Run)
+    assert await refresher.opening(closed="记事本") == RUNNING
+    assert refresher.closed_apps == []  # nothing to open
+    assert judged == driver.codes == [with_closed(OPENING_LIST, "记事本", platform), OPENING_LIST]
+
+
+async def test_the_plain_listing_after_a_failed_lookup_is_made_once_and_only_if_the_run_still_lets_it():
+    from openskydive_bridge.restart import Refresher
+
+    driver, refused = FailingLookup(plain_fails=True), []
+    let = SimpleNamespace(may_look=lambda code: _answer(None))
+    assert await Refresher(None, driver, lambda: let).opening(closed="记事本") is None
+    assert len(driver.codes) == 2
+
+    async def stopped_after_one(code):
+        refused.append(code)
+        return None if len(refused) == 1 else "Not run"
+
+    driver = FailingLookup()
+    run = SimpleNamespace(may_look=stopped_after_one)
+    assert await Refresher(None, driver, lambda: run).opening(closed="记事本") is None
+    assert len(refused) == 2 and len(driver.codes) == 1
+
+
+async def test_both_listings_count_toward_the_limit_without_what_is_between_them():
+    from openskydive_bridge.restart import Refresher
+
+    now = [0.0]
+    driver = FailingLookup()
+
+    async def slow(name, inputs):
+        now[0] += 2.0
+        return await driver(name, inputs)
+
+    async def paused(code):
+        now[0] += 10.0
+        return None
+
+    run = SimpleNamespace(may_look=paused)
+    refresher = Refresher(None, slow, lambda: run, clock=lambda: now[0])
+    assert await refresher.opening(closed="记事本") == RUNNING
+    assert refresher.listing_driver_s == 4.0 and refresher.listing_ms == 24000.0
+
+
+async def _answer(value):
+    return value
+
+
+@pytest.mark.parametrize("words", ["不要打开计算器", "别打开计算器，直接告诉我 12*7", "Do not open 计算器"])
+async def test_an_app_the_ear_leaves_out_is_not_opened_though_the_words_have_its_name(monkeypatch, words):
+    """What the words ask for is the ear's to say (OPEN_APP's description); an empty open_app opens nothing."""
+    monkeypatch.setattr("sys.platform", "win32")
+    toolkit, sent, asked, hints = Toolkit(), [], [], Hints()
+    hints.remember(words, "", False)
+    agent = agent_with(toolkit, sent, env={}, hints=hints)
+    await agent.run(act(words), "c", lambda kind, data: None, authorizing(asked, words=words))
+    assert sent and asked == [] and toolkit.calls == []
+    assert not any(CLOSED_MARK in code for code in toolkit.listed)  # nor is it looked up
+
+
 async def test_a_running_app_listed_by_its_program_is_read_by_its_start_menu_name_never_opened():
     """Windows lists the classic Calculator as win32calc; patch 0011 puts its launch entry's name beside it."""
     toolkit, asked, hints = Toolkit(running="'win32calc' 1 window(s), also '计算器'", closed=""), [], Hints()

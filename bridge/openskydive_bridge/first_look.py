@@ -62,6 +62,24 @@ def _names(request: str, name: str, any_case: bool = False) -> bool:
     return False
 
 
+_WORD_AFTER = re.compile(r"[^\S\n]+[A-Za-z0-9]")
+_CAPITAL_BEFORE = re.compile(r"(?<![A-Za-z0-9])[A-Z][A-Za-z0-9]*[^\S\n]+$")
+
+
+def _names_alone(request: str, end: str) -> bool:
+    """Whether the request has this end of an app's name (``_ends``) as a name of its own: with no Latin word or
+    number right after it, nor a capitalised word right before it unless that one starts the sentence ("Open Edge").
+    "Edge of Tomorrow" and "Cutting Edge" are other names, and the window of an app the request did not mean must not
+    be read and sent to the model. "Open Edge and search" is left to the model too: which words go on with a name
+    cannot be told without a list of them."""
+    for found in re.finditer(rf"(?<![A-Za-z0-9]){re.escape(end)}(?![A-Za-z0-9])", request):
+        before = _CAPITAL_BEFORE.search(request[:found.start()])
+        if not _WORD_AFTER.match(request, found.end()) and (
+                before is None or _SENTENCE_START.search(request[:before.start()])):
+            return True
+    return False
+
+
 _WORD = re.compile(r"[A-Za-z0-9]+|[^\sA-Za-z0-9]+")
 
 
@@ -104,8 +122,8 @@ def named_apps(apps: list[tuple], request: str) -> list[str]:
 
     ``apps`` are (name, open windows[, other names]). A request names an app by any of its names, as the name is
     written: by the whole name, or by a start of it that ends at a word's end ("Safari" for "Safari浏览器", "Google
-    Chrome" for "Google Chrome for Testing"), or by an end its program is called by too ("Edge" for "Microsoft Edge",
-    ``_ends``). An app named whole comes before one named by a part; among apps named whole, the one with the longest
+    Chrome" for "Google Chrome for Testing"), or by an end its program is called by too, said on its own ("Edge" for
+    "Microsoft Edge", ``_ends`` and ``_names_alone``). An app named whole comes before one named by a part; among apps named whole, the one with the longest
     name ("Google Chrome for Testing" over "Google Chrome").
     """
     windowed = {}
@@ -120,8 +138,15 @@ def named_apps(apps: list[tuple], request: str) -> list[str]:
              if not any(other != name and said != longer and _within(longer, said) for other, longer in whole.items())]
     if whole:
         return whole
-    return [name for name, names in windowed.items()
-            if any(_names(request, part) for each in names for part in (*_starts(each), *_ends(each, names)))]
+    starts = {name for name, names in windowed.items()
+              if any(_names(request, start) for each in names for start in _starts(each))}
+    ends = {name: said for name, names in windowed.items()
+            if (said := [end for each in names for end in _ends(each, names) if _names(request, end)])}
+    named = [name for name in windowed if name in starts or name in ends]
+    # An end inside another name still makes it two apps ("Copy from Edge into Word"), but is never the one app read.
+    if len(named) == 1 and named[0] not in starts and not any(_names_alone(request, end) for end in ends[named[0]]):
+        return []
+    return named
 
 
 def look_code(app: str) -> str:
