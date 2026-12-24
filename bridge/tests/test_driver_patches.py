@@ -153,6 +153,7 @@ def test_the_other_python_is_asked_once_by_all_who_wait(monkeypatch, tmp_path, s
 @pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for the other Python")
 def test_the_log_says_why_the_other_python_failed(monkeypatch, tmp_path, caplog):
     monkeypatch.setenv("OPENROUTER_API_KEY", "a-secret-key")
+    monkeypatch.setattr(driver_patches, "_of_the_desktop", dict)
     says = "echo a-secret-key no such module >&2; exit 3"
     python = _other_python(tmp_path, PATCHED, says=says)
     monkeypatch.setenv(driver_patches.DRIVER_PYTHON, python)
