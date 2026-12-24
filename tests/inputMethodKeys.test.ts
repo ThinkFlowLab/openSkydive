@@ -84,6 +84,14 @@ describe("a key the input method left alone while words are being composed", () 
 });
 
 describe("the same keys with nothing being composed", () => {
+  it("keeps Redo and delete-word in the steering box while editing", async () => {
+    const box = await panel(ASKING);
+    box.value = "change the file";
+    press(box, { key: "Backspace", code: "Backspace", ctrlKey: true });
+    press(box, { key: "y", code: "KeyY", ctrlKey: true });
+    expect(intents).toEqual([]);
+  });
+
   it("Escape closes the panel, and the shortcuts answer a question", async () => {
     press(await panel(PROMPT), { key: "Escape", code: "Escape", keyCode: 27 });
     expect(intents).toEqual([{ type: "close" }]);

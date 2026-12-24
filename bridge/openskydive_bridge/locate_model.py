@@ -26,6 +26,7 @@ import importlib.util
 import re
 import shutil
 import logging
+import os
 import platform
 import sys
 import threading
@@ -172,7 +173,10 @@ def gpu_present(system: str = sys.platform, machine: str | None = None,
     machine = machine if machine is not None else platform.machine()
     if system == "darwin":
         return machine == "arm64"
-    return which("nvidia-smi") is not None
+    if which("nvidia-smi") is not None:
+        return True
+    folder = os.environ.get("ProgramFiles")
+    return system == "win32" and bool(folder) and (Path(folder) / "NVIDIA Corporation" / "NVSMI" / "nvidia-smi.exe").is_file()
 
 
 CPU_BY_NAME = ("no nvidia-smi; on the CPU a frame takes about 1.9 s, so it is used only with "

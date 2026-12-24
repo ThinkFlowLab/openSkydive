@@ -77,7 +77,7 @@ https://github.com/ThinkFlowLab/openSkydive/blob/main/README.zh-CN.md#下载
 | 系统 | 安装与启动 |
 | --- | --- |
 | macOS 14 或更高版本，Apple 芯片 | 打开 DMG，将 **openSkydive** 拖入“应用程序”，再从“应用程序”打开。如果被拦截，点**完成**，再到**系统设置 → 隐私与安全性**点**仍要打开**。下方有截图。 |
-| Windows x64 | 运行安装程序，从“开始”菜单打开 **openSkydive**。如果已校验的安装包触发 SmartScreen 提醒，选**更多信息 → 仍要运行**。没有此选项时，查看[智能应用控制说明](docs/install.md#smart-app-control-on-windows)。 |
+| Windows x64（Windows 10 2004，内部版本 19041 或更高，.NET Framework 4.8） | 运行安装程序，从“开始”菜单打开 **openSkydive**。如果已校验的安装包触发 SmartScreen 提醒，选**更多信息 → 仍要运行**。没有此选项时，查看[智能应用控制说明](docs/install.md#smart-app-control-on-windows)。 |
 | Linux x64，Debian 或 Ubuntu | 使用 X11 桌面，系统 Python 版本需为 3.11–3.14。运行 `sudo apt install ./openSkydive-Linux.deb`，然后用普通用户运行 `/usr/bin/openskydive`。[Linux 系统要求](docs/linux.md) |
 
 Mac 版尚未经过 Apple 公证，Windows 安装包尚未签名。请保持系统安全保护开启。

@@ -102,7 +102,7 @@ def verify(folder: Path, record: Path, manifest: Mapping[str, Pinned] = MANIFEST
     if why is not None:
         raise WeightsError(why)
     try:
-        known = json.loads(record.read_text())
+        known = json.loads(record.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         known = {}
     resolved, changed = {}, False
@@ -121,7 +121,7 @@ def verify(folder: Path, record: Path, manifest: Mapping[str, Pinned] = MANIFEST
     if changed:
         record.parent.mkdir(parents=True, exist_ok=True)
         partial = record.with_suffix(".tmp")
-        partial.write_text(json.dumps(known, indent=1))
+        partial.write_text(json.dumps(known, indent=1), encoding="utf-8")
         os.replace(partial, record)
     return resolved
 

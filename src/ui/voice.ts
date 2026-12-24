@@ -335,6 +335,7 @@ export class WebSpeechSource implements SpeechSource, VoiceInfo {
   constructor(
     scope: Record<string, unknown> = window as unknown as Record<string, unknown>,
     private readonly locale: Locale = () => navigator.language,
+    private readonly webView2 = false,
   ) {
     this.Recognition = (scope["SpeechRecognition"] ?? scope["webkitSpeechRecognition"]) as RecognitionClass | undefined;
   }
@@ -358,7 +359,9 @@ export class WebSpeechSource implements SpeechSource, VoiceInfo {
     recognition.continuous = false;
     recognition.interimResults = true;
     recognition.lang = localeNow(this.locale);
+    const live = (): boolean => this.recognition === recognition;
     recognition.onresult = (event) => {
+      if (!live()) return;
       runs.hears();
       let text = "";
       let final = false;
@@ -369,7 +372,6 @@ export class WebSpeechSource implements SpeechSource, VoiceInfo {
       }
       onText(text, final);
     };
-    const live = (): boolean => this.recognition === recognition;
     recognition.onaudiostart = recognition.onsoundend = recognition.onspeechend = onlyWhile(live, () => this.sounds(false));
     recognition.onsoundstart = recognition.onspeechstart = onlyWhile(live, () => this.sounds(true));
     recognition.onstart = onlyWhile(live, () => this.listens());
@@ -394,6 +396,12 @@ export class WebSpeechSource implements SpeechSource, VoiceInfo {
     runs.fails(error);
     // It ends without speech every few seconds and starts anew; after any other error it is deaf.
     if (error !== "no-speech") this.sounds(null);
+    // WebView2 can expose the constructor without a working browser speech service.
+    if (this.webView2 && error === "network") {
+      this.recognition = null;
+      this.stops("Windows dictation service unavailable. Type or choose Cloud Voice in Settings.");
+      return;
+    }
     if (REFUSALS.includes(error)) this.giveUp(error);
   }
 
@@ -522,6 +530,7 @@ export class NativeSpeechSource implements SpeechSource, VoiceInfo {
 
 /** The listener for this platform: the app's own on macOS, the webview's elsewhere. */
 export async function speechSourceFor(platform: string, shell: VoiceShell | null, locale: Locale): Promise<SpeechSource & VoiceInfo> {
+  if (platform === "windows" && shell !== null) return new WebSpeechSource(undefined, locale, true);
   if (platform !== "mac" || shell === null) return new WebSpeechSource(undefined, locale);
   try {
     const status = (await shell.invoke("voice_status", { locale: localeNow(locale) })) as VoiceStatus;

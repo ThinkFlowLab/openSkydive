@@ -330,7 +330,7 @@ function keyRecorder(action: Action, shown: string, pressed: (keys: PressedKeys)
   });
   button.addEventListener("blur", () => recording && showKeys(shown, false));
   button.addEventListener("keydown", (event) => {
-    const keys = recording ? keysOf(event) : null;
+    const keys = recording && !event.isComposing && event.keyCode !== 229 ? keysOf(event) : null;
     if (keys === null) return;
     showKeys(shown, false);
     if (isLeaving(keys.place)) return;
