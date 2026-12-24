@@ -53,7 +53,7 @@ export interface WelcomeApi extends ModelPickerApi {
   recheckKeys(): Promise<void>;
   /** Reuses Settings' setup check (`online=false` local only; `online=true` live connection probe on explicit click). */
   checkSetup?(online: boolean): Promise<LocalModelStatus[]>;
-  /** Optional explicit UI locale override (used by tests); defaults to `resolveUiLocale(choice.language)`. */
+  /** Optional explicit UI locale override (used by tests); defaults to `resolveUiLocale(choice.uiLanguage)`. */
   uiLocale?: UiLocale;
   /** Whether speech can be typed for the person without cloud voice. */
   dictation: boolean;
@@ -96,7 +96,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
   const platform = api.platform();
   const mac = platform === "mac";
   let choice: ModelChoice & TaskChoice & SafetyChoice = await api.choice();
-  const locale = (): UiLocale => api.uiLocale ?? resolveUiLocale(choice.language);
+  const locale = (): UiLocale => api.uiLocale ?? resolveUiLocale(choice.uiLanguage);
   const copy = (): OnboardingCopy => onboardingCopy(locale());
   let modelReady = isDemoModel(choice.model) || isReady(choice, await api.keyStatus(choice.model.provider));
   // Session only. Saving the same model again cannot turn a failed probe into a success.

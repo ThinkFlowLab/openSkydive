@@ -1004,7 +1004,7 @@ fn put_into_effect(app: &AppHandle, core: &Core, settings: &Settings) {
     if before.mcp_enabled != settings.mcp_enabled {
         set_remote(app, settings.mcp_enabled);
     }
-    if before.language != settings.language {
+    if before.ui_language != settings.ui_language {
         refresh_tray(app);
     }
     nudge_update_check(core, &before, settings);
@@ -2251,7 +2251,7 @@ const MENU_ICON: tauri::image::Image<'static> = tauri::include_image!("icons/32x
 const TRAY: &str = "main";
 
 fn tray_menu(app: &AppHandle, update: Option<&Update>) -> tauri::Result<Menu<tauri::Wry>> {
-    let zh = app.state::<Core>().store.load().language == crate::language::Language::SimplifiedChinese;
+    let zh = app.state::<Core>().store.load().ui_language == crate::settings::UiLanguage::SimplifiedChinese;
     let setup = if cfg!(target_os = "macos") { "权限与密钥…" } else { "设置与密钥…" };
     let menu = MenuBuilder::new(app).icon("about", "openSkydive", MENU_ICON);
     let menu = match update {

@@ -1,15 +1,8 @@
-// UI copy for first-run onboarding, model setup, and error recovery in English and Simplified Chinese.
-// Existing English defaults stay exact when the language is not Chinese.
-import type { Language } from "../settings/api";
-
 export type UiLocale = "en" | "zh-CN";
 
-/** Resolves the UI locale from Settings' `language` ("auto" falls back to the browser/OS locale). */
-export function resolveUiLocale(language?: Language | null, browserLanguage?: string | null): UiLocale {
-  if (language === "zh-CN") return "zh-CN";
-  if (language !== undefined && language !== null && language !== "auto") return "en";
-  const detected = browserLanguage ?? (typeof navigator !== "undefined" ? navigator.language : "");
-  return detected.toLowerCase().startsWith("zh") ? "zh-CN" : "en";
+/** Opening an older profile always starts in English, whatever the OS or speech language. */
+export function resolveUiLocale(language?: UiLocale | null): UiLocale {
+  return language === "zh-CN" ? "zh-CN" : "en";
 }
 
 export interface OnboardingCopy {

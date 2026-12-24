@@ -142,9 +142,20 @@ pub struct VoicePictures {
     pub idle: bool,
 }
 
+/// Interface only. Speech recognition and task replies keep their own language.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UiLanguage {
+    #[serde(rename = "zh-CN")]
+    SimplifiedChinese,
+    #[default]
+    #[serde(rename = "en", other)]
+    English,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
+    pub ui_language: UiLanguage,
     pub model: ModelRef,
     /// The Custom provider's server; none until one is entered. Kept while another provider is in use.
     pub custom_address: Option<String>,
@@ -290,6 +301,7 @@ impl Default for Settings {
             voice_on: None,
             voice_pictures: BTreeMap::new(),
             language: Language::Auto,
+            ui_language: UiLanguage::English,
             background_input: false,
             private_mode: false,
             private_app: None,
@@ -1658,6 +1670,22 @@ mod tests {
         assert_eq!(Settings::default().from_window(&dry).mode, OverlayMode::Dry);
         let seen = Settings { setup_seen: true, ..Settings::default() };
         assert!(Settings::default().from_window(&seen).setup_seen && seen.clone().from_window(&Settings::default()).setup_seen);
+    }
+
+    #[test]
+    fn the_interface_defaults_to_english_and_persists_separately_from_speech() {
+        let (_dir, store) = store();
+        written(&store);
+        fs::write(&store.path, r#"{"language":"zh-CN"}"#).unwrap();
+        let mut settings = store.load();
+        assert_eq!(settings.ui_language, UiLanguage::English);
+        settings.ui_language = UiLanguage::SimplifiedChinese;
+        settings.language = Language::Auto;
+        store.save(&settings).unwrap();
+        assert_eq!(store.load(), settings);
+        assert_eq!(serde_json::to_value(&settings).unwrap()["uiLanguage"], "zh-CN");
+        let future: Settings = serde_json::from_str(r#"{"uiLanguage":"fr","privateMode":true}"#).unwrap();
+        assert_eq!((future.ui_language, future.private_mode), (UiLanguage::English, true));
     }
 
     #[test]

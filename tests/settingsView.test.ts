@@ -2264,7 +2264,7 @@ describe("a change that is refused or still being saved", () => {
 
 it("shows Chinese Windows settings, optional billing and voice controls without translating model IDs", async () => {
   api.os = "windows";
-  api.settings.language = "zh-CN";
+  api.settings.uiLanguage = "zh-CN";
   await open("models");
   expect(text()).toContain("任务执行方式");
   expect(text()).toContain("可能产生费用");
@@ -2280,4 +2280,46 @@ it("shows Chinese Windows settings, optional billing and voice controls without 
   expect(text()).toContain("直接向控件发送输入");
   await view.show("history");
   expect(text()).toContain("暂无任务");
+});
+
+it("defaults to English independently of speech, switches immediately and keeps the choice", async () => {
+  api.settings.language = "zh-CN";
+  await open("appearance");
+  const pick = () => root.querySelector<HTMLSelectElement>("nav select[name=uiLanguage]")!;
+  expect(pick().value).toBe("en");
+  expect(text()).toContain("Show mascot");
+  pick().value = "zh-CN";
+  pick().dispatchEvent(new Event("change"));
+  await flush();
+  expect(api.saved.at(-1)).toMatchObject({ uiLanguage: "zh-CN", language: "zh-CN" });
+  expect(text()).toContain("显示吉祥物");
+  await open("voice");
+  expect(byLabel<HTMLSelectElement>("语音方式")).toBeTruthy();
+  pick().value = "en";
+  pick().dispatchEvent(new Event("change"));
+  await flush();
+  expect(api.saved.at(-1)).toMatchObject({ uiLanguage: "en", language: "zh-CN" });
+  expect(root.querySelector("h1")?.textContent).toBe("Voice");
+});
+
+it("keeps English when saving the interface language fails", async () => {
+  await open("appearance");
+  api.rejectWith = "Could not save";
+  const pick = root.querySelector<HTMLSelectElement>("nav select[name=uiLanguage]")!;
+  pick.value = "zh-CN";
+  pick.dispatchEvent(new Event("change"));
+  await flush();
+  expect(pick.value).toBe("en");
+  expect(text()).toContain("Could not save");
+});
+
+it("preserves typed notes across interface language changes from the shell", async () => {
+  await open("notes");
+  byLabel<HTMLInputElement>("Note").value = "Keep this draft";
+  view.update({ ...api.settings, uiLanguage: "zh-CN" });
+  await flush();
+  expect(byLabel<HTMLInputElement>("备注").value).toBe("Keep this draft");
+  view.update({ ...api.settings, uiLanguage: "en" });
+  await flush();
+  expect(byLabel<HTMLInputElement>("Note").value).toBe("Keep this draft");
 });

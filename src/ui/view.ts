@@ -1074,6 +1074,14 @@ function firstWords(state: OverlayState, voice: boolean, listening: boolean): st
 }
 
 function placeholder(state: OverlayState, voice: boolean, listening: boolean): string {
+  if (state.uiLocale === "zh-CN") {
+    if (isRunning(state.phase)) return takesSteering(state) ? "输入新的指令，按回车修改任务" : "执行中…";
+    if (state.phase !== "prompt" || state.turns.length > 0) return listening ? "说出或输入后续要求" : "输入后续要求";
+    if (!listening && picksCloud(state)) return state.talk.ready ? "输入任务，或点击麦克风说话" : "输入任务";
+    if (!voice) return "输入任务（语音不可用）";
+    if (!state.micOn) return "输入任务，或点击麦克风开启语音";
+    return listening ? "说出或输入任务" : "输入任务";
+  }
   if (isRunning(state.phase)) return takesSteering(state) ? "Change course: type and press Enter" : "Working…";
   if (state.phase !== "prompt" || state.turns.length > 0) return listening ? "Say or type a follow-up" : "Follow up";
   return firstWords(state, voice, listening);
@@ -1089,6 +1097,15 @@ function pressToTalk(state: OverlayState, labels: KeyLabels): string {
 function dictationLine(state: OverlayState, voice: VoiceInfo, labels: KeyLabels): string {
   const { name = "dictation" } = voice;
   if (!takesRequest(state.phase) || !mayListen(state, voice)) return "";
+  if (state.uiLocale === "zh-CN") {
+    if (!state.micOn) return "麦克风已关闭，未在监听。";
+    if (state.typed) return "输入框内有手动输入的文字，已暂停监听。";
+    if (awaitsInvite(state)) {
+      const key = state.focused ? labels.mic : labels.toggle;
+      return `未在监听。点击麦克风${key ? `或按 ${key}` : ""}开始说话。`;
+    }
+    return state.task === null ? "正在听写…" : "正在监听后续要求…";
+  }
   if (!state.micOn) return "Not listening. The mic is off.";
   if (state.typed) return "Not listening while the box has text you typed.";
   if (awaitsInvite(state)) return `Not listening. Click the mic${pressToTalk(state, labels)} to talk.`;
@@ -1101,7 +1118,7 @@ function dictationLine(state: OverlayState, voice: VoiceInfo, labels: KeyLabels)
  */
 function voiceLine(state: OverlayState, voice: VoiceInfo, labels: KeyLabels): string {
   if (isRunning(state.phase))
-    return state.micOn && mayListen(state, voice) ? "Not listening while the task runs." : "";
+    return state.micOn && mayListen(state, voice) ? (state.uiLocale === "zh-CN" ? "任务执行期间暂停监听。" : "Not listening while the task runs.") : "";
   const line = dictationLine(state, voice, labels);
   return awaitsInvite(state) && line !== "" ? line : (voice.stopped ?? voice.held ?? line);
 }
@@ -1129,7 +1146,14 @@ export function stepLines(state: OverlayState): StepLine[] {
 }
 
 /** What the empty input says while Cloud voice is on or starting. */
-function cloudPlaceholder({ liveVoice, voiceSound }: OverlayState): string {
+function cloudPlaceholder({ liveVoice, voiceSound, uiLocale }: OverlayState): string {
+  if (uiLocale === "zh-CN") {
+    if (!liveVoice.listening) return liveVoice.opening === "gpt-live" ? "等待 GPT-Live 连接，或直接输入" : "等待麦克风开启，或直接输入";
+    if (liveVoice.provider === "gpt-live") return liveVoice.connected ? "与 GPT-Live 对话，输入文字操作电脑" : "等待 GPT-Live 连接";
+    if (!liveVoice.activity) return "等待麦克风开启，或直接输入";
+    if (liveVoice.activity.state === "hearing" && liveVoice.activity.text) return liveVoice.activity.text;
+    return voiceSound ? "说出或输入任务。说话可打断回复。" : "说出或输入任务。回复已静音。";
+  }
   if (!liveVoice.listening)
     return liveVoice.opening === "gpt-live" ? "Wait for GPT-Live to connect or type" : "Wait for the microphone or type";
   if (liveVoice.provider === "gpt-live")
@@ -1150,6 +1174,7 @@ class Panel {
   private readonly mic: HTMLButtonElement;
   private readonly badge = cloudBadge();
   private readonly sound: HTMLButtonElement;
+  private readonly settingsButton: HTMLButtonElement;
   private readonly historyButton: HTMLButtonElement;
   private readonly talkLine: TalkLine;
   private readonly historyDrawer: HistoryDrawer;
@@ -1251,6 +1276,7 @@ class Panel {
       this.hinted.push([button, spec.key]);
       return button;
     };
+    this.settingsButton = headButton({ label: "Settings", intent: { type: "openPane", pane: "models" }, key: "settings" });
     this.historyButton = headButton({ label: "History", intent: { type: "toggleDrawer", drawer: "history" }, key: "history" });
     this.sound = el("button", { type: "button", class: "btn icon sound", "data-part": "voice-sound" }, [icon("sound"), icon("muted")]);
     this.sound.addEventListener("click", () => emit({ type: "toggleVoiceSound" }));
@@ -1261,7 +1287,7 @@ class Panel {
       this.sound,
       el("span", { class: "gap" }),
       this.historyButton,
-      headButton({ label: "Settings", intent: { type: "openPane", pane: "models" }, key: "settings" }),
+      this.settingsButton,
       headButton({ label: "Collapse", intent: { type: "close" }, icon: "collapse", key: "toggle" }),
     ]);
 
@@ -1298,7 +1324,7 @@ class Panel {
     this.run = el("button", { type: "button", class: "btn primary run", "data-part": "run" }, ["Run"]);
     this.run.addEventListener("click", () => emit({ type: "submit", text: this.input.value }));
     const segments = MODES.map(({ mode, label, hint, more, key }) => {
-      const button = el("button", { type: "button", class: "segment", title: more === undefined ? hint : `${hint} ${more}` }, [label]);
+      const button = el("button", { type: "button", class: "segment", title: more === undefined ? hint : `${hint} ${more}` }, [el("span", {}, [label])]);
       button.addEventListener("click", () => emit({ type: "setMode", mode }));
       this.modes.set(mode, button);
       this.hinted.push([button, key]);
@@ -1554,26 +1580,35 @@ class Panel {
   private updateModes(state: OverlayState, steers: boolean): void {
     // While a task runs, the mode it runs in; after that, the one the person's next request runs in.
     const shown = isRunning(state.phase) ? taskMode(state) : state.mode;
+    const zh = state.uiLocale === "zh-CN";
+    setText(this.historyButton.firstElementChild!, zh ? "历史" : "History");
+    setText(this.settingsButton.firstElementChild!, zh ? "设置" : "Settings");
+    setAttr(this.input, "aria-label", zh ? "任务指令" : "What to do");
     for (const [mode, button] of this.modes) {
+      const info = modeInfo(mode, zh);
+      setText(button.firstElementChild!, info.label);
+      setAttr(button, "title", info.more ? `${info.hint} ${info.more}` : info.hint);
       setAttr(button, "aria-pressed", String(mode === shown));
       button.disabled = isRunning(state.phase);
     }
-    const { hint, run } = modeInfo(shown);
+    const { hint, run } = modeInfo(shown, zh);
     setText(this.modeHint, hint);
-    setText(this.run, steers ? "Change" : run);
+    setText(this.run, steers ? (zh ? "修改" : "Change") : run);
   }
 
   private updateDrawers(state: OverlayState): void {
     setAttr(this.historyButton, "aria-expanded", String(state.drawer === "history"));
     this.historyButton.disabled = state.phase === "confirm";
-    this.historyDrawer.update(state.drawer === "history", isRunning(state.phase));
+    this.historyDrawer.update(state.drawer === "history", isRunning(state.phase), state.uiLocale === "zh-CN");
   }
 
   /** Stays in sight whichever drawer is open: where speech goes. The microphone's button stops it. */
   private updateCloudStatus(state: OverlayState): void {
     this.talkLine.update(state);
     updateBadge(this.badge, state, false);
-    const voiceSound = state.voiceSound ? "Mute spoken replies" : "Turn spoken replies on";
+    const voiceSound = state.uiLocale === "zh-CN"
+      ? (state.voiceSound ? "关闭语音播报" : "开启语音播报")
+      : (state.voiceSound ? "Mute spoken replies" : "Turn spoken replies on");
     setAttr(this.sound, "aria-label", voiceSound);
     setAttr(this.sound, "title", voiceSound);
     setAttr(this.sound, "data-muted", String(!state.voiceSound));

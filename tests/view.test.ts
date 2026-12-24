@@ -3182,6 +3182,9 @@ describe("first-use onboarding in the panel", () => {
 
   it("renders Chinese panel onboarding, starters, setup banner, and recovery hints when uiLocale is zh-CN", () => {
     show(reduce(initialState({ uiLocale: "zh-CN", setupGaps: { model: true, accessibility: false, screen: false } }), { type: "ui/open" }));
+    expect(text("[data-part=run]")).toBe("执行");
+    expect(text(".modes")).toContain("后台执行");
+    expect(text(".panel-head")).toContain("设置");
     expect(chips()[0]?.textContent).toBe("打开计算器，计算 12 × 7，把结果留在屏幕上");
     expect(text("[data-part=screen-privacy-note]")).toContain("屏幕内容");
     expect(text("[data-part=setup-banner]")).toContain("任务模型");
