@@ -1559,12 +1559,24 @@ describe("cloud voice", () => {
     expect(transport.sent.length).toBe(sent);
   });
 
+  it("keeps typed words when a voice outage returns a draft", () => {
+    on();
+    transport.deliver({ type: "live_voice", voice_provider: "gemini", on: true, connected: false, spent_usd: 0, reason: "Voice connection failed. Timeout." });
+    controller.handle({ type: "typed", text: "my edit" });
+    transport.deliver({ type: "voice_request", text: "partial words", heard: "partial words", submit: false });
+    expect(last().draft).toBe("my edit");
+    expect(transport.sent.some((c) => c.type === "start")).toBe(false);
+  });
+
   it("puts a spoken task it may not run by itself in the box for Run", () => {
     on();
     transport.deliver({ type: "voice_request", text: "open the calculator for me", heard: "open the calculator for me", submit: false });
     expect(transport.sent.some((c) => c.type === "start")).toBe(false);
     expect(last().phase).toBe("prompt");
     expect(last().draft).toBe("open the calculator for me");
+    controller.handle({ type: "typed", text: "open Notes" });
+    controller.handle({ type: "submit", text: "open Notes" });
+    expect(transport.sent.filter((c) => c.type === "start")).toMatchObject([{ text: "open Notes" }]);
   });
 });
 

@@ -9,6 +9,8 @@ pub mod frames;
 pub(crate) mod duplex;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+pub(crate) use macos::microphone_check;
 #[cfg(any(windows, test))]
 mod windows;
 

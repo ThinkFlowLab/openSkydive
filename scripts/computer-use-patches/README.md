@@ -41,8 +41,17 @@ Each patch's note says what it does in full. In short:
 - `0009-check-an-element-before-acting-on-it-by-number.patch`: with `COMPUTER_USE_ELEMENT_BASELINE=1`, an action on an
   element by number is not sent when its role or name changed since the host's model last saw it. Off otherwise; the
   bridge turns it on where the driver has it and marks the calls whose reads count.
+- `0016-read-many-unread-nodes-in-one-request.patch`: finding a control by name on a large page fills in the nodes it
+  has not read with a few requests, not hundreds. The search still reads every node before it accepts one match.
 - `0017-wait-in-a-read-until-text-appears.patch`: `app.read(until_text="…")` returns as soon as the app shows that text,
-  so a model need not guess a sleep while a page loads. Only the read it returns is shown to the model.
+  so a model need not guess a sleep while a page loads. Only the read it returns is shown to the model. The search it
+  just typed does not count as a result, though the window title, the tab, the address and the search box all show it.
+- `0021-find-and-place-the-controls-of-gtk4-windows.patch`: on Linux with X11, the controls of a GTK4 window are found
+  wherever the window stands, not only in the top left corner. Pointer input is refused where GTK4 reports a
+  wrong place or something hidden is in the way: in a popover, scrolled out of view, on a page that is not shown.
+- `0023-compare-the-name-again-when-a-search-ends.patch`: when a control was renamed while it was
+  looked up by name, the search runs again within its own `timeout_ms` and then fails with `stale_target`, instead of
+  returning the renamed control to be clicked.
 
 ## Adding a patch
 

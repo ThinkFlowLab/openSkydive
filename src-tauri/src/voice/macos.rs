@@ -4,6 +4,7 @@
 //! Both run in the app's own process, so the Microphone and Speech Recognition permissions the person gives
 //! openSkydive apply, with the reasons from Info.plist.
 
+use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -12,6 +13,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use block2::RcBlock;
+use objc2::exception;
 use objc2::rc::Retained;
 use objc2::runtime::Bool;
 use objc2::AllocAnyThread;
@@ -147,6 +149,16 @@ fn recognizer(locale: &str) -> Result<(Retained<SFSpeechRecognizer>, bool), Stri
         }
         Ok((recognizer, on_device))
     }
+}
+
+pub(crate) fn microphone_check() -> crate::doctor::Line {
+    use crate::doctor::{line, Status};
+    let (status, text) = match mic_permission() {
+        AVAudioApplicationRecordPermission::Granted => (Status::Ok, "Microphone permission granted."),
+        AVAudioApplicationRecordPermission::Denied => (Status::Missing, DENIED_MIC),
+        _ => (Status::Warn, "Microphone permission not checked yet. Click the microphone to request access."),
+    };
+    line("microphone", status, text.to_string(), None)
 }
 
 fn mic_permission() -> AVAudioApplicationRecordPermission {
@@ -476,9 +488,30 @@ impl Session {
     }
 }
 
+/// Runs `audio`. AVAudioEngine raises an exception for a format it cannot use, as while headphones go on or off; in Rust
+/// that ends the app unless it is caught.
+fn without_exceptions(audio: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    exception::catch(AssertUnwindSafe(audio)).unwrap_or_else(|raised| {
+        let why = raised.map_or_else(|| "no reason given".into(), |raised| raised.to_string());
+        Err(format!("The audio device could not be used: {why}"))
+    })
+}
+
+/// `duplex` for the caller: what the system raises is its error.
+#[cfg(not(test))]
+pub(super) fn guarded_duplex(
+    sink: FrameSink,
+    output: super::duplex::Output,
+    generation: &AtomicU64,
+    stopped: &AtomicBool,
+    overflow: &AtomicBool,
+) -> Result<(), String> {
+    without_exceptions(|| duplex(sink, output, generation, stopped, overflow))
+}
+
 /// One engine runs both directions so system voice processing has the playback reference.
 #[cfg(not(test))]
-pub(super) fn duplex(
+fn duplex(
     sink: FrameSink,
     output: super::duplex::Output,
     generation: &AtomicU64,
@@ -578,5 +611,22 @@ pub(super) fn duplex(
         Err("The microphone sent audio faster than it could be passed on.".into())
     } else {
         Err("The audio device stopped (it may have been unplugged or taken by another app).".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_exception_from_the_system_is_an_error_with_its_reason() {
+        let raises = || {
+            NSString::from_str("ab").characterAtIndex(9);
+            Ok(())
+        };
+        let error = without_exceptions(raises).unwrap_err();
+        assert!(error.starts_with("The audio device could not be used: ") && error.contains("out of bounds"), "{error}");
+        assert_eq!(without_exceptions(|| Ok(())), Ok(()));
+        assert_eq!(without_exceptions(|| Err("No speaker".into())), Err("No speaker".into()));
     }
 }
