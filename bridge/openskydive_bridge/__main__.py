@@ -209,6 +209,12 @@ def _hands_off(args) -> HandsOff | None:
     return HandsOff(desktop_idle())
 
 
+def _run_log_folder():
+    from .run_log import folder
+
+    return folder(os.environ)
+
+
 def _show(args):
     """Bring the app a task acts on forward, so you see the agent work; never in the demo. Each task's mode decides
     whether it is used: Act shows the app, the overlay's Background mode leaves it where it is (``Session``)."""
@@ -252,6 +258,7 @@ async def _run(args, redactor: Redactor) -> None:
         bar=os.environ.get(BAR_VARIABLE) == "1",
         instant=not args.fake and not isinstance(agent, Refused) and instant.enabled(os.environ),
         instant_target=None if args.fake else instant.desktop_target_reader(foreground=foreground),
+        run_log_folder=None if args.fake else _run_log_folder(),
     )
     if live_voice is not None:
         # A new bridge starts with cloud voice off: the overlay's switch shows what this one says, not the last one.

@@ -7,6 +7,8 @@ import inspect
 import json
 import logging
 import sys
+import time
+from pathlib import Path
 from typing import Callable
 from uuid import uuid4
 
@@ -25,9 +27,10 @@ from .hands import READY_TIMEOUT as HANDS_TIMEOUT
 from .keys import READY_TIMEOUT
 from .protocol import Command, Event, StepAnswer
 from . import instant as instant_mod, live_openai, voice_screen
-from .instant import InstantStep, TargetReader
+from .instant import InstantStep, InstantTiming, TargetReader
 from .instant_agent import InstantAgent
 from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands
+from .run_log import RunLog
 from .scope import OneApp, Scope
 from .hands_off import HandsOff
 from .task_outcome import TaskOutcome
@@ -147,6 +150,8 @@ class Session:
         bar: bool = False,
         instant: bool = False,
         instant_target: TargetReader | None = None,
+        run_log_folder: Path | None = None,
+        on_instant_timing: Callable[[InstantTiming], None] | None = None,
     ):
         self._agent = agent
         self._task_model = task_model
@@ -222,6 +227,8 @@ class Session:
         self._asked_for = ""  # the words of the task being begun
         self._instant = instant
         self._instant_target = instant_target
+        self._run_log_folder = run_log_folder
+        self._on_instant_timing = on_instant_timing
         self._instant_tasks: set[str] = set()  # tasks handled locally by InstantAgent, not yet seen by the planner
         self._voice_steers: list[tuple[str, str, asyncio.Future]] = []  # spoken changes handed to the app, not yet sent
         self.live: LiveVoice | None = live_voice(self._voice_hands(), emit) if live_voice is not None else None
@@ -311,9 +318,17 @@ class Session:
             and not self._private
             and command.fields.get("early") is not True
         ):
-            step = await self._instant_step(command)
-            if step is not None:
-                await self._run_instant(command, step)
+            started_at = time.perf_counter()
+            planned = await self._instant_step(command)
+            if planned is not None:
+                step, lookup_ms, build_ms = planned
+                await self._run_instant(
+                    command,
+                    step,
+                    started_at=started_at,
+                    target_lookup_ms=lookup_ms,
+                    build_step_ms=build_ms,
+                )
                 return
         await self._ask(command, command.text)
 
@@ -325,24 +340,39 @@ class Session:
         await self._begin(command.task, self._scope.instructions(request), self._agent, pictures=_shows_pictures(command),
                           save=TextEditSave.requested(self._mode, command.text))
 
-    async def _instant_step(self, command: Command) -> InstantStep | None:
+    async def _instant_step(self, command: Command) -> tuple[InstantStep, float, float] | None:
         """Match a fresh finalized request and bind its concrete target window; None falls back to the planner."""
         intent = instant_mod.match(command.text)
         if intent is None:
             return None
+        t_lookup = time.perf_counter()
         try:
             target = await asyncio.wait_for(asyncio.to_thread(self._instant_target), TARGET_READ_TIMEOUT_S)
         except (TimeoutError, Exception):
             target = None
-        return instant_mod.build_step(
+        lookup_ms = (time.perf_counter() - t_lookup) * 1000.0
+        t_build = time.perf_counter()
+        step = instant_mod.build_step(
             intent,
             target=target,
             scope=self._scope,
             platform=PLATFORM,
             language=_language_name(command),
         )
+        build_ms = (time.perf_counter() - t_build) * 1000.0
+        if step is None:
+            return None
+        return (step, lookup_ms, build_ms)
 
-    async def _run_instant(self, command: Command, step: InstantStep) -> None:
+    async def _run_instant(
+        self,
+        command: Command,
+        step: InstantStep,
+        *,
+        started_at: float | None = None,
+        target_lookup_ms: float = 0.0,
+        build_step_ms: float = 0.0,
+    ) -> None:
         self._asked_for = command.text
         self._instant_tasks.add(command.task)
 
@@ -361,12 +391,23 @@ class Session:
                 return "Not run: Private mode turned on before the shortcut was sent."
             return instant_mod.target_matches(step.target, current, self._scope)
 
+        run_log = (
+            RunLog.start(self._run_log_folder, clock=time.perf_counter)
+            if self._run_log_folder is not None
+            else RunLog.off()
+        )
         agent = InstantAgent(
             step,
             self._driving.desktop,
             worker=self._driving.worker,
             mode=self._mode,
+            scope_kind="one_app" if isinstance(self._scope, OneApp) else "every_app",
             recheck_target=recheck,
+            started_at=started_at,
+            target_lookup_ms=target_lookup_ms,
+            build_step_ms=build_step_ms,
+            run_log=run_log,
+            on_timing=self._on_instant_timing,
         )
         await self._begin(command.task, command.text, agent, pictures=_shows_pictures(command))
     def _steer(self, command: Command) -> bool:
