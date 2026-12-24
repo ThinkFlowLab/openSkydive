@@ -1009,9 +1009,9 @@ function dictationIntent(state: OverlayState, voice: VoiceInfo): Intent | null {
 const cloudIntent = (state: OverlayState): Intent | null =>
   talksThrough(state).source === "gpt-live" && !voiceActive(state) ? { type: "open" } : micIntent(state);
 
-const MIC_LABELS: Record<UiLocale, Record<"on" | "off", string>> = {
-  en: { on: "Stop listening", off: "Say what’s next" },
-  "zh-CN": { on: "停止监听", off: "说出后续要求" },
+const MIC_LABELS: Record<UiLocale, Record<"on" | "off" | "start" | "listens", string>> = {
+  en: { on: "Stop listening", off: "Say what’s next", start: "Start listening", listens: "Listening" },
+  "zh-CN": { on: "停止监听", off: "说出后续要求", start: "开始监听", listens: "正在监听" },
 };
 
 /** The microphone of a finished task's pill; none where no voice can follow up. */
@@ -1278,6 +1278,8 @@ class Panel {
   private readonly quickTips: HTMLElement;
   private shownStarterKey = "";
   private readonly head: HTMLElement;
+  /** Said by a screen reader: the box shows it only while it is empty. */
+  private readonly listeningSaid = el("p", { class: "sr-only", "data-part": "listening-said", role: "status" });
   private readonly keep = el("button", { type: "button", class: "btn icon keep", "data-part": "continuous" }, [icon("loop")]);
   private readonly voiceNote: HTMLElement;
   private readonly steerNote: HTMLElement;
@@ -1515,6 +1517,7 @@ class Panel {
       this.talkLine.node,
       this.cloudStatus,
       this.cloudNext,
+      this.listeningSaid,
       this.voiceNote,
       this.steerNote,
       this.starters,
@@ -1782,23 +1785,25 @@ class Panel {
 
   /** The one button that starts and stops listening, with the voice picked in Settings. */
   private updateMic(state: OverlayState): void {
+    setText(this.listeningSaid, this.dictates(state) ? MIC_LABELS[state.uiLocale].listens : "");
     const on = voiceActive(state) ? "cloud" : this.dictates(state) ? "dictation" : null;
     const usable = micIntent(state) !== null && (on === "cloud" || picksCloud(state) || this.voice.available);
     if (this.mic.disabled === usable) this.mic.disabled = !usable;
-    setAttr(this.mic, "title", on === null ? this.talkTitle(state, usable) : this.stopTitle(on));
+    setAttr(this.mic, "title", on === null ? this.talkTitle(state, usable) : this.stopTitle(state, on));
     setAttr(this.mic, "aria-pressed", String(on !== null));
     setAttr(this.mic, "data-on", on);
   }
 
-  private stopTitle(on: "cloud" | "dictation"): string {
+  private stopTitle({ uiLocale }: OverlayState, on: "cloud" | "dictation"): string {
     const { name } = this.voice;
-    return on === "cloud" || name === undefined ? "Stop listening" : `Stop listening. Listening with ${name}.`;
+    const stop = MIC_LABELS[uiLocale].on;
+    return on === "cloud" || name === undefined ? stop : `${stop} (${name})`;
   }
 
   /** What a click on the mic would start, or why it is greyed out. */
   private talkTitle(state: OverlayState, usable: boolean): string {
     const { source } = talksThrough(state);
-    if (source === "dictation") return usable ? "Start listening" : this.voice.available ? "Dictation waits until the task ends" : (this.voice.reason || VOICE_UNAVAILABLE);
+    if (source === "dictation") return usable ? MIC_LABELS[state.uiLocale].start : this.voice.available ? "Dictation waits until the task ends" : (this.voice.reason || VOICE_UNAVAILABLE);
     if (usable) return `Talk. ${speechGoes(CLOUD_SOURCES[source])}`;
     return isRunning(state.phase) ? "Voice is turned on before a task, not while one runs" : `${CLOUD_SOURCES[source].label} is not set up yet`;
   }

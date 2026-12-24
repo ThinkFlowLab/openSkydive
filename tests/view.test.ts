@@ -711,7 +711,7 @@ describe("who is listening", () => {
     show(state([{ type: "ui/open" }]));
     expect([pressed(), note().hidden, note().textContent]).toEqual(["true", true, ""]);
     expect(input().placeholder).toBe("Listening… say or type what to do");
-    expect(button("Microphone").title).toBe("Stop listening. Listening with Mac dictation.");
+    expect(button("Microphone").title).toBe("Stop listening (Mac dictation)");
   });
 
   it("asks for a spoken or typed follow-up under the answer", () => {
@@ -3220,6 +3220,18 @@ describe("first-use onboarding in the panel", () => {
     expect(head()).toBe(false);
     show(state([...started, { type: "ui/open" }]));
     expect(head()).toBe(false);
+  });
+
+  it("tells a screen reader that it listens, and names the microphone's click, in both languages", () => {
+    const said = (): string => text("[data-part=listening-said]");
+    const open = state([{ type: "ui/open" }]);
+    const mic = (): string => button("Microphone").title;
+    show(open);
+    expect([said(), mic()]).toEqual(["Listening", "Stop listening"]);
+    show({ ...open, uiLocale: "zh-CN" });
+    expect([said(), mic()]).toEqual(["正在监听", "停止监听"]);
+    show({ ...open, micOn: false, uiLocale: "zh-CN" });
+    expect([said(), mic()]).toEqual(["", "开始监听"]);
   });
 
   it.each<[string, Partial<OverlayState>, string, string]>([

@@ -346,7 +346,7 @@ body {
 .ask-foot:not(:has(.btn)) { display: none; }
 /* A greyed out Allow keeps its label readable over any desktop. */
 .ask-foot .btn.primary:disabled { opacity: 1; background: rgba(255, 255, 255, 0.08); color: rgba(255, 255, 255, 0.8); }
-.ask-foot .btn.primary:disabled .key-hint { color: inherit; border-color: rgba(255, 255, 255, 0.22); }
+.ask-foot .btn.primary:disabled .key-hint { color: inherit; }
 /* Text on the left, "Show the rest" at the right end: never where Allow, the first answer button, appears below. */
 .scroll-hint { align-self: stretch; display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--amber); }
 .scroll-hint-text { flex: 1; min-width: 0; }
