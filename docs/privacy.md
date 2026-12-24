@@ -179,7 +179,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   not logged and not sent. The same setting turns it off.
 - **When your keyboard and mouse were used (macOS):** each time a task starts or goes on, also one started aloud or by
   another agent, openSkydive asks macOS how long ago the left mouse button and the keyboard were last used, to tell whether a
-  click of yours did it. After such a click it asks the same of keys, mouse buttons and the wheel, for about 5 seconds, so
+  click of yours did it. After such a click it asks the same of keys, mouse buttons and the wheel, for up to 8 seconds, so
   that only the movement of the mouse is left out of the pause. It cannot learn here which key it was. It keeps none of the
   answers, and logs and sends none. The same setting turns it off.
 - **Run logs** of the agent stay on your computer: one JSONL file per task, kept 7 days (at most 2000), in the `runs` folder of
