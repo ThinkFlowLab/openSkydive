@@ -306,8 +306,11 @@ answers without a gap can still confuse playback.
      question into view. For a question longer than the panel, each such yes shows the next part. Then say yes again,
      or press the button.
      Turn this off in **Settings → Privacy and safety → Approve confirmations by voice**.
-   The bar says what voice does: **Listening**, **Hearing you** (green, with your words as they are heard), **Heard you**
-   or **Speaking**. While voice has the task paused, it says whether "continue" works or the change must be repeated.
+   The bar says what voice does: **Listening**, **Hearing you** (green, with your words as they are heard), **Waiting
+   for** the provider or **Speaking**. While Gemini, GPT Realtime, OpenRouter or Qwen is not connected, it says
+   **Connecting…** or **Reconnecting…** (grey) instead, also while you speak, and **Voice offline** after a try that
+   failed. Moving bars show that the microphone picks up your voice. While voice has the task paused, it says whether
+   "continue" works or the change must be repeated.
    Stopping the task also turns Cloud voice off, and the bar says so.
 7. **If a change did not get through**, the task stays paused, and the bar says **没听清，任务已暂停，请再说一遍**
    (in English: *Didn't catch that: paused. Repeat the instruction or press Resume.*). Saying "继续" or "continue"
