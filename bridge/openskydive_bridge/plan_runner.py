@@ -91,6 +91,7 @@ from .plan_steps import (
     surprise,
     unusable,
     window_state,
+    without_focus,
 )
 from .tree_changes import changed_lines
 
@@ -1076,9 +1077,15 @@ _ATTRIBUTE = re.compile(r", (?=[A-Z][A-Za-z ]*: )")  # where the driver starts a
 
 
 def _shows_state(text: str, words: str) -> bool:
-    """Whether a text is, or includes, the state a checkbox or switch shows: it is in the element's words, and not in
-    them once the state is taken out. Its value is its state only when no other is written ("check box (off) A,
-    Value: on" is off), and counts only whole: "完成" is not the value "未完成"."""
+    """Whether a text is, or includes, the state a checkbox or switch shows, wherever the focus is: it is not a part
+    of that state, so the step may have been written with the driver's mark for it or without."""
+    return _has_state(text, words) or _has_state(without_focus(text), without_focus(words))
+
+
+def _has_state(text: str, words: str) -> bool:
+    """_shows_state for one form of the words: the text is in them, and not in them once the state is taken out. Its
+    value is its state only when no other is written ("check box (off) A, Value: on" is off), and counts only whole:
+    "完成" is not the value "未完成"."""
     text_head, text_value = _head_and_value(text)
     head, value = _head_and_value(own_words(words))
     said, stateless = ", ".join(filter(None, (text_head, text_value))), _stateless(head)
@@ -1125,9 +1132,10 @@ def _shows_new(text: str, before: str | None, after: str) -> bool:
 def _declared(step: Step, now: list[str], risky: bool) -> bool:
     """Whether the step said its element would become what it shows now: a tree_text check whose text the element
     shows (a Play button that becomes Pause, checked for "Pause"), or a screen_change, which says only that the app
-    changes and so covers no name that is hard to take back (``risky``: a Next that became Delete)."""
+    changes and so covers no name that is hard to take back (``risky``: a Next that became Delete). The focus the press
+    gave the element is no part of what it became."""
     expect = step.expect
-    if expect.kind == "tree_text" and expect.text and expect.text in "\n".join(now):
+    if expect.kind == "tree_text" and expect.text and expect.text in "\n".join([*now, *map(without_focus, now)]):
         return True
     return expect.kind == "screen_change" and not risky
 

@@ -20,6 +20,7 @@ from dataclasses import dataclass
 
 from .app_selector import DESCRIPTION as APP_DESCRIPTION
 from .app_selector import MAX_CANDIDATES, Selector, candidates, selector
+from .gate import _ROLES
 from .tree_lines import elements_on
 
 TOOL = "run_plan"
@@ -355,6 +356,37 @@ def _without_numbers(line: str) -> str:
     return line
 
 
+# Where the keyboard focus is, as the driver writes it among an element's states, in the parentheses right after its
+# role: "check box (on, reports focus) Lights". The same words in a name or a value are the app's.
+_FOCUS_MARK = "reports focus"
+_ROLE_STATES = re.compile(
+    rf"^(\s*(?:\[[ xX✓-]?\] )?(?:(?:{'|'.join(_ROLES)}|[^\s()]+) )?)\(([^()]*)\)", re.IGNORECASE)
+
+
+def without_focus(words: str) -> str:
+    """An element's words, or a part of them that begins at its role or states, without the driver's focus mark: a
+    click gives a control the focus, which says nothing about what it shows."""
+    states = _ROLE_STATES.match(words) if _FOCUS_MARK in words else None
+    if states is None:
+        return words
+    kept = ", ".join(state for state in states[2].split(", ") if state != _FOCUS_MARK)
+    if kept:
+        return f"{states[1]}({kept}){words[states.end():]}"
+    return (states[1].rstrip() + words[states.end():]).lstrip()
+
+
+def _tree_without_focus(tree: str) -> str:
+    return "\n".join(_line_without_focus(line) if _FOCUS_MARK in line else line for line in tree.splitlines())
+
+
+def _line_without_focus(line: str) -> str:
+    for element in reversed(elements_on(line)):
+        if element.at is not None:
+            start = element.at + len(f"{element.number} ")
+            line = line[:start] + without_focus(element.words) + line[start + len(element.words):]
+    return line
+
+
 # A control's value that is a number and nothing else. The driver writes the same one as ``Value: 84`` or as
 # ``Value: "84 "``; ASCII digits and spaces only, and the value must end where the number does.
 _NUMBER = r"[-−]?[0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?"
@@ -371,8 +403,10 @@ def _one_form(words: str) -> str:
 def count_shown(text: str, tree: str, entered: tuple[list[str], list[str]] | None = None) -> int:
     """How often the tree's words show this text, as a whole token where it starts or ends with a letter
     or a digit: "5" is not in "59". A number given as a control's value is the whole value, in either form
-    the driver writes it. With ``entered`` (typed texts, runs of pressed keys), only outside
-    what those put on screen."""
+    the driver writes it. The driver's focus mark counts only for a text that has it. With ``entered`` (typed
+    texts, runs of pressed keys), only outside what those put on screen."""
+    if _FOCUS_MARK not in text:
+        tree = _tree_without_focus(tree)
     text, words = visible(text), visible(words_of(tree))
     if entered is not None:
         words = _hide_input(words, *entered)
