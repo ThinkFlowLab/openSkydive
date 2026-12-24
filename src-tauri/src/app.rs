@@ -755,7 +755,7 @@ impl hands::Host for HandsHost<'_> {
     // ponytail: on Linux tao makes the change a moment after this returns, and leaves a corner pixel that takes clicks.
     fn step_through(&mut self, on: bool) -> Result<(), String> {
         let bar = window(self.0, BAR).ok_or("the bar window is missing")?;
-        bar.set_ignore_cursor_events(on).map_err(|e| e.to_string())
+        apply_click_through(&bar.as_ref().window(), on, false).map_err(|e| e.to_string())
     }
 
     fn send(&mut self, line: &str) {
@@ -875,10 +875,12 @@ fn mascot_clicked(app: AppHandle) {
     shortcut_fired(&app, "toggle");
 }
 
-/// Opens the mascot's own menu at the pointer.
+/// Opens the mascot's own menu at the pointer. Async: a modal popup menu from a sync command can deadlock WebView2 on
+/// Windows.
 #[tauri::command]
-fn mascot_menu(app: AppHandle, kept: tauri::State<'_, MascotMenu>) -> Result<(), String> {
+async fn mascot_menu(app: AppHandle) -> Result<(), String> {
     let mascot = window(&app, MASCOT).ok_or("the mascot window is missing")?;
+    let kept = app.state::<MascotMenu>();
     mascot.popup_menu(&kept.menu).map_err(|e| e.to_string())
 }
 
@@ -1932,10 +1934,13 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
             // Kept out of screen captures, so the agent never sees the overlay in its screenshots.
             .content_protected(hidden_from_capture())
             .visible(false);
-        // On Linux a strip that is not resizable stays at least 200 pixels thick (GTK), and one built at the default
-        // 800 by 600 is pushed inside the screen's edge when placed (ring::BUILT_PX).
+        let strip = match ring::strip_built_size(cfg!(windows), cfg!(target_os = "linux")) {
+            Some(px) => strip.inner_size(px, px),
+            None => strip,
+        };
+        // On Linux a strip that is not resizable stays at least 200 pixels thick (GTK).
         #[cfg(target_os = "linux")]
-        let strip = strip.inner_size(ring::BUILT_PX, ring::BUILT_PX).resizable(true);
+        let strip = strip.resizable(true);
         let strip = strip.build()?;
         above_the_dock(&strip);
         keep_click_through(&strip);
@@ -1959,18 +1964,29 @@ fn show_ring(app: &AppHandle, next: Ring) {
     let rects = ring::strips(at.x, at.y, size.width, size.height, screen.scale_factor());
     for (strip, rect) in strips.iter().zip(rects) {
         let _ = strip.set_background_color(Some(color.into()));
-        if !strip.is_visible().unwrap_or(false) {
-            let _ = show_click_through(strip);
+        let place = || {
+            let _ = strip.set_position(PhysicalPosition::new(rect.x, rect.y));
+            let _ = strip.set_size(PhysicalSize::new(rect.w, rect.h));
+        };
+        let hidden = !strip.is_visible().unwrap_or(false);
+        if ring::place_before_show(cfg!(windows)) {
+            place();
+            if hidden {
+                let _ = show_click_through(strip);
+            }
+        } else {
+            if hidden {
+                let _ = show_click_through(strip);
+            }
+            // Placed once it is up: at this level, showing it moves it off the top of the screen.
+            place();
         }
-        // Placed once it is up: at this level, showing it moves it off the top of the screen.
-        let _ = strip.set_position(PhysicalPosition::new(rect.x, rect.y));
-        let _ = strip.set_size(PhysicalSize::new(rect.w, rect.h));
-        opaque_layer(strip);
     }
 }
 
 /// Windows: click-through makes a window layered (WS_EX_LAYERED), and a layered window that was never given its
-/// layer's opacity is not drawn at all: the strips were there, took no clicks, and showed nothing. They are solid.
+/// layer's opacity is not drawn at all: the strips, ink, bar and mascot were there, took no clicks, and showed
+/// nothing. Give the layered window full opacity so per-pixel alpha or solid fill renders normally.
 #[cfg(windows)]
 fn opaque_layer(win: &Window) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{SetLayeredWindowAttributes, LWA_ALPHA};
@@ -1983,18 +1999,30 @@ fn opaque_layer(win: &Window) {
 #[cfg(not(windows))]
 fn opaque_layer(_win: &Window) {}
 
-/// Shows a window that never takes the mouse.
-fn show_click_through(win: &Window) -> tauri::Result<()> {
-    #[cfg(not(target_os = "linux"))]
-    win.set_ignore_cursor_events(true)?;
-    win.show()?;
-    // Shown first on Linux: tao panics on click-through for a window that is not shown yet (tao#1409).
-    #[cfg(target_os = "linux")]
-    {
-        win.set_ignore_cursor_events(true)?;
-        pass_every_click(win);
+/// Runs `opaque_layer` on the main thread after the `set_ignore_cursor_events(true)` queued ahead of it.
+fn queue_opaque_layer(win: &Window) {
+    let again = win.clone();
+    if let Err(error) = win.run_on_main_thread(move || opaque_layer(&again)) {
+        eprintln!("openSkydive: could not make {} visible while click-through: {error}", win.label());
+    }
+}
+
+/// Changes whether `win` lets clicks through, and shows it when `show` is set, in the order the system needs.
+fn apply_click_through(win: &Window, on: bool, show: bool) -> tauri::Result<()> {
+    for step in ring::click_through_steps(on, show, cfg!(windows), cfg!(target_os = "linux")) {
+        match step {
+            ring::ClickThroughStep::IgnoreCursor(ignore) => win.set_ignore_cursor_events(ignore)?,
+            ring::ClickThroughStep::OpaqueLayer => queue_opaque_layer(win),
+            ring::ClickThroughStep::Show => win.show()?,
+            ring::ClickThroughStep::EmptyInputShape => pass_every_click(win),
+        }
     }
     Ok(())
+}
+
+/// Shows a window that never takes the mouse.
+fn show_click_through(win: &Window) -> tauri::Result<()> {
+    apply_click_through(win, true, true)
 }
 
 /// On top of tao's click-through, which is set first and stays if this fails: an empty input shape, so the X server
@@ -2021,10 +2049,18 @@ fn pass_every_click(win: &Window) {
     }
 }
 
+#[cfg(not(target_os = "linux"))]
+fn pass_every_click(_win: &Window) {}
+
 fn show_ink(ink: &Window) -> tauri::Result<()> {
-    show_click_through(ink)?;
-    // Placed once it is up: at this level, showing it moves it off the top of the screen.
-    cover_screen(ink);
+    if ring::place_before_show(cfg!(windows)) {
+        cover_screen(ink);
+        show_click_through(ink)?;
+    } else {
+        show_click_through(ink)?;
+        // Placed once it is up: at this level, showing it moves it off the top of the screen.
+        cover_screen(ink);
+    }
     Ok(())
 }
 
@@ -2202,10 +2238,9 @@ fn let_agent_click_past_mascot(app: &AppHandle, ring: Ring) {
 }
 
 fn let_clicks_past(mascot: &WebviewWindow, on: bool) {
-    if let Err(error) = mascot.set_ignore_cursor_events(on) {
+    if let Err(error) = apply_click_through(&mascot.as_ref().window(), on, false) {
         eprintln!("openSkydive: could not change whether the mascot takes clicks: {error}");
     }
-    opaque_layer(&mascot.as_ref().window());
 }
 
 /// Where the tray icon is now, read from the system; none where it does not say (Linux).
