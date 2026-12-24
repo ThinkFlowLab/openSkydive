@@ -56,7 +56,7 @@ def serve(folder: Path) -> str:
 
 
 def start(app: Path, manifest: str, log: Path) -> subprocess.Popen[bytes]:
-    home = Path(tempfile.mkdtemp())
+    home = log.parent
     environment = {**os.environ, "OPENSKYDIVE_TEST_UPDATE": manifest, "OPENSKYDIVE_FAKE": "1",
                    "OPENSKYDIVE_HOME": str(home), "OPENSKYDIVE_MCP_FILE": str(home / "mcp.json")}
     with log.open("wb") as output:
@@ -88,6 +88,32 @@ def refuses_beside_an_agent(app: Path, installed: Callable[[], list[str | None]]
     agent.communicate(timeout=UPDATES_S)  # ends its input, as a client that quits does
 
 
+def refuses_tampering(app: Path, installed: Callable[[], list[str | None]], release: Path, manifest: str, log: Path) -> None:
+    """Change the payload without changing the signed manifest, then restore it for a clean retry."""
+    before = installed()
+    platforms = json.loads((release / "latest.json").read_text())["platforms"]
+    files = [release / entry["url"].rsplit("/", 1)[-1] for entry in platforms.values()]
+    sizes = {path: path.stat().st_size for path in files}
+    try:
+        for path in sizes:
+            with path.open("ab") as output:
+                output.write(b"!")
+        trial = start(app, manifest, log)
+        try:
+            wait("The tampered update was rejected",
+                 lambda: "signature verification failed" in log.read_text(errors="replace").lower(), log)
+            if trial.poll() is not None or installed() != before:
+                fail("the app shut down or installed a tampered file", log)
+        finally:
+            if trial.poll() is None:
+                trial.kill()
+            trial.wait()
+    finally:
+        for path, size in sizes.items():
+            with path.open("r+b") as output:
+                output.truncate(size)
+
+
 def main(arguments: list[str]) -> None:
     app, release, program, other, others = (Path(argument).resolve() for argument in arguments)
     log = Path(tempfile.mkdtemp()) / "app.log"
@@ -101,6 +127,9 @@ def main(arguments: list[str]) -> None:
     manifest = serve(release)
     refuses_beside_an_agent(app, installed, manifest, log)
 
+    refuses_tampering(app, installed, release, manifest, log)
+    settings = log.parent / "settings.json"
+    settings.write_text(json.dumps({"privateMode": True}))
     updater = start(app, manifest, log)
     wait("The files are the release's", lambda: installed() == wanted, log)
     wait("The app that installed it ended", lambda: updater.poll() is not None, log)
@@ -108,6 +137,8 @@ def main(arguments: list[str]) -> None:
     time.sleep(SETTLES_S)
     if not ids(app):
         fail("the release did not keep running", log)
+    if not settings.is_file() or json.loads(settings.read_text()).get("privateMode") is not True:
+        fail("settings were lost", log)
     print("The app updated itself and runs again.")
 
 

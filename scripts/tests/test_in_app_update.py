@@ -37,6 +37,11 @@ if agent.exists() and how != "ignores the agent":
     time.sleep(10)
 listed = json.load(urllib.request.urlopen(os.environ["OPENSKYDIVE_TEST_UPDATE"]))
 files = urllib.request.urlopen(listed["platforms"]["any"]["url"]).read().decode().split("|")
+if files[1].endswith("!") and how != "accepts tampering":
+    print("The signature verification failed", flush=True)
+    time.sleep(10)
+if how == "loses settings":
+    (Path(os.environ["OPENSKYDIVE_HOME"]) / "settings.json").write_text("{{}}")
 if how == "does nothing":
     time.sleep(10)
 if how != "forgets a file":
@@ -85,12 +90,15 @@ class InAppUpdate(unittest.TestCase):
     def test_an_app_that_updates_itself_passes(self) -> None:
         why, said = self.update("right")
         self.assertIsNone(why)
-        self.assertEqual(len(said.splitlines()), 5)
+        self.assertEqual(len(said.splitlines()), 6)
+        self.assertIn("The tampered update was rejected", said)
         self.assertIn("The app updated itself and runs again.", said)
 
     def test_each_mistake_is_found(self) -> None:
         for how, expected in {
             "installed already": "is the release's already",
+            "accepts tampering": "The tampered update was rejected",
+            "loses settings": "settings were lost",
             "silent": "With another agent's session open",
             "ignores the agent": "the app was replaced, or the agent's session ended",
             "agent ends": "the app was replaced, or the agent's session ended",
