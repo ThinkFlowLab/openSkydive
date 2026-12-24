@@ -24,7 +24,8 @@ from openskydive_bridge.locate_model import (
     hub_cache,
     weights_folder,
 )
-from openskydive_bridge.locate_weights import Pinned, WeightsError, stage, verify
+from openskydive_bridge.local_status import without_paths
+from openskydive_bridge.locate_weights import GUIDE, Pinned, WeightsError, stage, verify
 
 CONTENT = {WEIGHTS_FILE: b"weights", "config.json": b'{"a": 1}', "tokenizer.json": b'{"t": 2}'}
 MANIFEST = {name: Pinned(len(data), hashlib.sha256(data).hexdigest()) for name, data in CONTENT.items()}
@@ -88,10 +89,25 @@ def test_turned_off_means_unavailable_whatever_the_machine(tmp_path):
         assert pick({**env, "OPENSKYDIVE_LOCATE": value}) == Unavailable("turned off with OPENSKYDIVE_LOCATE")
 
 
-def test_with_no_backend_installed_it_says_why_for_each(tmp_path):
+def test_with_no_backend_installed_it_says_why_for_each_and_how_to_add_one(tmp_path):
     found = pick(snapshot(tmp_path), "linux", "aarch64", installed=lambda name: name in ("numpy", "PIL"))
     assert found == Unavailable("no local model backend: MLX needs Apple silicon, not linux/aarch64; "
-                                "PyTorch is not installed (torch, torchvision, transformers, safetensors missing)")
+                                "PyTorch is not installed (torch, torchvision, transformers, safetensors missing); "
+                                f"how to add it: {GUIDE}")
+
+
+def test_without_pytorch_and_without_a_gpu_it_says_so_before_pytorch_is_downloaded(tmp_path):
+    env, without = snapshot(tmp_path), lambda name: name != "torch"
+    found = pick(env, "win32", "AMD64", installed=without, gpu=lambda: False)
+    assert "PyTorch is not installed (torch missing)" in found.reason
+    assert "no GPU for it was found" in found.reason and "OPENSKYDIVE_LOCATE_DEVICE=cpu" in found.reason
+    named = pick({**env, "OPENSKYDIVE_LOCATE_DEVICE": "cpu"}, "win32", "AMD64", installed=without, gpu=lambda: False)
+    assert "no GPU" not in named.reason and GUIDE in named.reason
+
+
+def test_the_guide_it_names_is_there_and_its_address_survives_leaving_paths_out():
+    assert (Path(__file__).parents[2] / "docs" / GUIDE.rsplit("/docs/", 1)[1]).is_file()
+    assert without_paths(f"how to add it: {GUIDE}") == f"how to add it: {GUIDE}"
 
 
 def test_numpy_and_pillow_count_as_needed(tmp_path):
