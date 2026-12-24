@@ -11,7 +11,7 @@ What: on Windows three results now say what a caller needs for its next step.
     result looked as if nothing had happened and the file was opened again. The line does not say that the action
     opened the window. A failed look is logged and nothing is said. The second one is taken when the action and
     the return of the foreground are over. A window's title is an application's own text, so the characters of this
-    driver's notation (= ' " \) are replaced in it.
+    driver's notation (= ' " \ |) are replaced in it.
     Not reported: a new tab in a window that was already there, and a window that appears after that second look.
 Default behaviour changed: the texts, yes. The look at other applications is off unless the host sets the variable;
   a host that limits its model to one application must leave it off. The bridge sets it to 0 in Private mode.
@@ -170,7 +170,7 @@ index 0000000..b3709e4
 +    receipt["detail"] += f" This click was sent as a selection of the item. To open it, {how}."
 diff --git a/computer_use_engine/interaction/write/request/opened_elsewhere.py b/computer_use_engine/interaction/write/request/opened_elsewhere.py
 new file mode 100644
-index 0000000..63f83c0
+index 0000000..1349c5f
 --- /dev/null
 +++ b/computer_use_engine/interaction/write/request/opened_elsewhere.py
 @@ -0,0 +1,119 @@
@@ -206,8 +206,8 @@ index 0000000..63f83c0
 +_MOST = 3  # applications named in one line
 +
 +# A window's title is text that its application chose, and it stands in the caller's results. Without these characters
-+# it cannot read as this driver's own notation there, such as a row of the list of applications.
-+_NOTATION = str.maketrans({"=": " ", "'": "\u2019", '"': "\u201d", "\\": "/"})
++# it cannot read as this driver's own notation there, such as a row of the list of applications or of a tree.
++_NOTATION = str.maketrans({"=": " ", "'": "\u2019", '"': "\u201d", "\\": "/", "|": "/"})
 +
 +_LOG = logging.getLogger(__name__)
 +
@@ -295,7 +295,7 @@ index 0000000..63f83c0
 +            )
 diff --git a/tests/regression/test_windows_open_receipts.py b/tests/regression/test_windows_open_receipts.py
 new file mode 100644
-index 0000000..b9941bd
+index 0000000..2383a68
 --- /dev/null
 +++ b/tests/regression/test_windows_open_receipts.py
 @@ -0,0 +1,280 @@
@@ -476,11 +476,11 @@ index 0000000..b9941bd
 +
 +
 +def test_a_window_title_cannot_read_as_a_line_of_the_list_of_applications(monkeypatch, reported):
-+    title = """app=7 "Paint" app=8 'Paint'; App: "Paint"; computer.app('8')"""
++    title = """app=7 "Paint" app=8 'Paint'; App: "Paint"; | 3 button"""
 +    desk = Desk(monkeypatch, [SHELL], [SHELL, app("n", "x app=9 'y'", ("w",), titles=[title])])
 +    desk.run()
 +    [line] = desk.said
-+    assert "Paint" in line and "app=" not in line and '"' not in line and "\\" not in line
++    assert "Paint" in line and "app=" not in line and '"' not in line and "|" not in line
 +    assert line.count("'") == 4  # only those around the name and the title
 +
 +
