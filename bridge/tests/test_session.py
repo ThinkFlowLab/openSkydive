@@ -1938,6 +1938,17 @@ async def test_a_spoken_change_leaves_your_hands_pause(monkeypatch, wait):
     await overlay.session.close()
 
 
+async def test_a_pause_you_speak_over_your_hands_pause_stays_when_a_change_is_typed():
+    hands = Hands(active=True)
+    overlay = await held_by_hands(Steerable([READ, CLICK], step_delay=0.02), hands)
+    hands.active = False
+    overlay.session._voice_hands().pause()  # noqa: SLF001
+    await overlay.send("follow_up", task="t1", text="Use the PDF format", steer=True)
+    await overlay.quiet()
+    assert overlay.of("steer") == [event("steer", state="taken")] and not overlay.of("resumed")
+    await overlay.session.close()
+
+
 @pytest.mark.parametrize("hold", ["pause", "soft_hold"])
 async def test_typing_a_change_does_not_undo_a_pause_you_spoke(hold):
     """The keys you type with take a spoken pause over: it is still the one you asked for aloud."""

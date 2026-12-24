@@ -109,7 +109,7 @@ class Arbiter:
         self._free.set()
         self._held = asyncio.Event()  # set while something fully holds the run (not the soft hold of speaking)
         self._hold: Signal | None = None
-        self._over: Signal | None = None  # the hold voice made that the one in force took the place of
+        self._over: Signal | None = None  # a pause you spoke that the hold in force stands for too
         self._stopped = False
         self._say: Callable[..., None] = lambda kind, **fields: None
         self._on_resume: Callable[[], None] = lambda: None
@@ -142,7 +142,7 @@ class Arbiter:
 
     @property
     def held_by_hands_alone(self) -> bool:
-        """Whether your hands made the hold in force, and it did not take the place of one that you spoke."""
+        """Whether your hands made the hold in force, and you asked for none aloud."""
         return self.holder == "user_input" and self._over is None
 
     @property
@@ -182,6 +182,7 @@ class Arbiter:
                         gives_way = signal.source != VOICE_SOFT
                     else:
                         gives_way = self._hold.source == VOICE and signal.source not in VOICE_HOLDS
+                    self._note_spoken(signal)
                     if not gives_way:
                         return False
                     self._over = self._hold
@@ -214,6 +215,11 @@ class Arbiter:
                 self._held.clear()
                 return True
         return False
+
+    def _note_spoken(self, signal: Signal) -> None:
+        """Your hands' hold stays when you ask for one aloud as well, and stands for both."""
+        if self.holder == "user_input" and signal.source == VOICE:
+            self._over = signal
 
     def _pausing(self, signal: Signal) -> None:
         self._on_change("paused", signal.source)
