@@ -43,7 +43,7 @@ export function configuredName({ provider }: ModelRef, zh = false): string {
 const spend = ({ capUsd }: BrainStatus): string => `Actions stop at $${capUsd.toFixed(2)} until the agent restarts.`;
 
 function brainHint(id: BrainId, status: BrainStatus, settings: Settings, platform: Platform): string {
-  if (resolveUiLocale(settings.language) === "zh-CN") {
+  if (resolveUiLocale(settings.uiLanguage) === "zh-CN") {
     if (id === "gemini-live" && platform === "linux") return "Linux 暂不支持。";
     if (settings.privateMode) return "隐私模式下停用实时模型，所有任务使用下方模型。";
     const qwen = id === "qwen-omni";
@@ -140,7 +140,7 @@ function showKeyField(field: HTMLFormElement, shown: boolean): void {
  */
 export async function createTaskModes({ api, dictates, keyStored, settings, pick }: TaskModesDeps): Promise<TaskModes> {
   const platform = api.platform();
-  const zh = resolveUiLocale(settings().language) === "zh-CN";
+  const zh = resolveUiLocale(settings().uiLanguage) === "zh-CN";
   const inUse = inUseNote(readVoice(api), dictates);
   const unchecked = el("p", { class: "alert", role: "alert" });
   let brains: Brains = { "qwen-omni": NOT_CHECKED, "gemini-live": NOT_CHECKED };

@@ -20,7 +20,16 @@ const INFO: Record<OverlayMode, Omit<ModeInfo, "mode">> = {
   guide: { label: "Guide", hint: "It points at where to click, and you do the clicking.", run: "Guide me", key: "modeGuide" },
 };
 
-export const modeInfo = (mode: OverlayMode): ModeInfo => ({ mode, ...INFO[mode] });
+const ZH: Record<OverlayMode, Pick<ModeInfo, "label" | "hint" | "run" | "more">> = {
+  act: { label: "前台执行", hint: "将应用切到前台，自动点击和输入。", run: "执行" },
+  background: { label: "后台执行", hint: "在后台操作应用，无需切换到前台。", more: "仅当某一步接管键鼠时，使用键鼠才会暂停任务。", run: "执行" },
+  dry: { label: "预演", hint: "只列出操作步骤，不实际操作电脑。", run: "生成计划" },
+  guide: { label: "引导", hint: "标出点击位置，由你亲自操作。", run: "开始引导" },
+};
+
+export const modeInfo = (mode: OverlayMode, zh = false): ModeInfo => ({
+  mode, ...INFO[mode], ...(zh ? ZH[mode] : {}),
+});
 
 /** In this order; their keys, Cmd/Ctrl+1 to 4, follow it. */
-export const MODES: readonly ModeInfo[] = (["act", "background", "dry", "guide"] as const).map(modeInfo);
+export const MODES: readonly ModeInfo[] = (["act", "background", "dry", "guide"] as const).map((mode) => modeInfo(mode));

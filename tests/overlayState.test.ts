@@ -785,7 +785,8 @@ describe("private mode", () => {
       defaultView: "pill",
       privateMode: false,
       privateApp: null,
-      language: "zh-CN",
+      uiLanguage: "zh-CN",
+      language: "en",
     });
     expect(zh.uiLocale).toBe("zh-CN");
     const gaps = { model: true, accessibility: true, screen: false };
