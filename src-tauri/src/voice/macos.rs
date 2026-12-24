@@ -151,6 +151,16 @@ fn recognizer(locale: &str) -> Result<(Retained<SFSpeechRecognizer>, bool), Stri
     }
 }
 
+pub(crate) fn microphone_check() -> crate::doctor::Line {
+    use crate::doctor::{line, Status};
+    let (status, text) = match mic_permission() {
+        AVAudioApplicationRecordPermission::Granted => (Status::Ok, "Microphone permission granted."),
+        AVAudioApplicationRecordPermission::Denied => (Status::Missing, DENIED_MIC),
+        _ => (Status::Warn, "Microphone permission not checked yet. Click the microphone to request access."),
+    };
+    line("microphone", status, text.to_string(), None)
+}
+
 fn mic_permission() -> AVAudioApplicationRecordPermission {
     // SAFETY: reads the app's microphone permission.
     unsafe { AVAudioApplication::sharedInstance().recordPermission() }

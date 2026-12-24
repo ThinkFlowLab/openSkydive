@@ -387,6 +387,7 @@ class _Turn:
     done: list[str] = field(default_factory=list)  # the intents that did something
     held: bool = False
     local_words: str = ""  # final spotter result for checking numbers, approvals and a cloud resume
+    connect_failed: bool = False
     partial: str = ""  # the words so far, from this machine's recognizer: shown while they are said
     faint: bool = False  # all microphone frames were below the task threshold
     clear_frames: int | None = None  # counted on the microphone path only
@@ -1844,6 +1845,12 @@ class LiveVoice:
             await self._send(self._backend.speech_end)
         elif turn is not self._turn:
             self._cut_off(turn)
+        elif (turn.connect_failed and turn.task_epoch == self._task_epoch and not self._must_wait()
+              and not self._request_waits() and not turn.withheld and not turn.overlapped and not turn.intents):
+            # The local transcript can be incomplete. Never submit it or use it to answer a pending question.
+            words = turn.local_words.strip() or turn.partial.strip()
+            if words:
+                self._request(words, words, submit=False)
         if self._waiting is not None and self._waiting is not asyncio.current_task():
             self._waiting.cancel()
         self._waiting = asyncio.create_task(self._let_go_without_reply(turn))
@@ -2048,8 +2055,12 @@ class LiveVoice:
                         # is not about the language, which stays for the next connection.
                         refused = True
                         continue
-                    self._emit(Event("live_voice", {"voice_provider": self.provider, "on": self.on, "connected": False, "spent_usd": round(self.spent_usd, 4),
-                                                    "reason": "Could not reach the cloud voice model"}))
+                    from . import voice_check
+
+                    if self._turn is not None:
+                        self._turn.connect_failed = True
+                    detail = voice_check.why(self.provider, error) if self.provider in voice_check.NAMES else "Check your voice settings."
+                    self._say_state("Voice connection failed. " + detail)
                     return
             if refused:
                 # It connects without the hint, so the hint was why: the user is told that cloud voice works, guessing

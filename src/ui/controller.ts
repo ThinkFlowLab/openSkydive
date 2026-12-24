@@ -16,6 +16,7 @@ import {
   type Talk,
   takesSteering,
   taskMode,
+  voiceOffline,
   type OverlayInput,
   type OverlayState,
   type Phase,
@@ -625,7 +626,7 @@ export class Controller {
   private takeSpoken(words: string, submit: boolean): void {
     this.apply({ type: "ui/open" });
     if (submit) this.submit(words, false);
-    else this.apply({ type: "ui/draft", text: words });
+    else if (!this.state.typed || !voiceOffline(this.state.liveVoice)) this.apply({ type: "ui/draft", text: words });
   }
 
   /** The bridge is done with a guide while the person still goes through its pointers. */

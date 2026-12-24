@@ -157,6 +157,11 @@ class FakeApi implements SettingsApi {
     return this.apps;
   }
   localModel: LocalModelStatus | Error = { status: "ok", text: "Fast local model: on (locate and watch_and_click).", fix: null };
+  setupCalls: boolean[] = [];
+  async checkSetup(online: boolean): Promise<LocalModelStatus[]> {
+    this.setupCalls.push(online);
+    return [{ status: "missing", text: "Microphone blocked", fix: "Open system settings" }];
+  }
   async localModelStatus() {
     if (this.localModel instanceof Error) throw this.localModel;
     return this.localModel;
@@ -250,6 +255,34 @@ describe("navigation", () => {
   it("falls back to Models for an unknown pane", async () => {
     await open("nonsense");
     expect(root.querySelector("h1")?.textContent).toBe("Models");
+  });
+});
+
+describe("setup checks", () => {
+  it("only tests connections on explicit request and clears old results", async () => {
+    await open("models");
+    const online = byLabel<HTMLInputElement>("Include connection tests");
+    button("Check setup").click();
+    await flush();
+    expect(text()).toContain("Microphone blocked");
+    expect(text()).toContain("Open system settings");
+    online.click();
+    button("Check setup").click();
+    await flush();
+    expect(api.setupCalls).toEqual([false, true]);
+    expect(online.checked).toBe(false);
+    view.update({ ...api.settings, privateMode: true });
+    expect(online.disabled).toBe(true);
+    expect(text()).not.toContain("Microphone blocked");
+  });
+
+  it("ignores an outstanding reply after switching to Demo", async () => {
+    await open("models");
+    button("Check setup").click();
+    view.update({ ...api.settings, model: { provider: "demo", model: "scripted" } });
+    await flush();
+    expect(text()).not.toContain("Microphone blocked");
+    expect(byLabel<HTMLInputElement>("Include connection tests").disabled).toBe(true);
   });
 });
 

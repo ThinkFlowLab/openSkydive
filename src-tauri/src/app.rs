@@ -1328,6 +1328,105 @@ fn want_voice(app: AppHandle) {
     let _ = app.emit_to(BAR, "voice-wanted", ());
 }
 
+fn may_test_connections(settings: &Settings, demo: bool, busy: bool) -> bool {
+    !settings.private_mode && !settings.model.is_demo() && !demo && !busy
+}
+
+/// Only Settings may ask for network probes. A check never opens the microphone or reads a window.
+#[tauri::command]
+async fn check_setup(app: AppHandle, window: WebviewWindow, online: bool) -> Result<Vec<crate::doctor::Line>, String> {
+    let core = app.state::<Core>();
+    let settings = core.store.load();
+    if window.label() != SETTINGS || core.in_force.is_behind(&settings) {
+        return Err("Reopen Settings to check the current setup.".into());
+    }
+    if online && !may_test_connections(&settings, demo_from_env(), core.voice_busy.load(Ordering::SeqCst)) {
+        return Err("Stop voice and tasks, and leave Demo and Private mode before testing connections.".into());
+    }
+    let dir = bridge_dir(app.path().resource_dir().ok());
+    tauri::async_runtime::spawn_blocking(move || {
+        // A previous probe can take several seconds. Recheck before each new connection.
+        setup_lines(&dir, &settings, || {
+            let core = app.state::<Core>();
+            online && !core.in_force.is_behind(&settings) && !core.voice_busy.load(Ordering::SeqCst)
+        })
+    })
+    .await
+    .map_err(|_| "Setup check failed. Try again.".to_string())
+}
+
+fn setup_lines(dir: &std::path::Path, settings: &Settings, online: impl Fn() -> bool) -> Vec<crate::doctor::Line> {
+    use crate::doctor::{line, Status};
+    let lookup = key_lookup(&login_env::lookup, &SystemVault);
+    let demo = settings.model.is_demo() || demo_from_env();
+    let brain = settings.brain().filter(|_| !demo);
+    // In realtime mode the configured model is inactive. Probe the runtime without its key or address.
+    let runtime_only = crate::model_ref::ModelRef::demo();
+    let mut rows = crate::doctor::inspect(
+        dir,
+        if brain.is_some() || demo { &runtime_only } else { &settings.model },
+        if brain.is_some() || demo { None } else { settings.address_env(&login_env::lookup) },
+        Options { ping: brain.is_none() && online(), json: false },
+        background_input(settings, demo),
+    );
+    // The optional accelerator already has its own section below the model picker.
+    rows.retain(|row| row.name != "local_model");
+    if let Some(brain) = brain {
+        rows.retain(|row| !matches!(row.name, "model" | "model_key"));
+        let status = crate::brain::status(brain, settings, cfg!(target_os = "linux"), &lookup);
+        let (level, message) = if !status.missing.is_empty() {
+            (Status::Missing, format!("Set {} under Models.", status.missing.join(", ")))
+        } else if !status.available {
+            (Status::Missing, "Unavailable on this system. Choose another task model.".to_string())
+        } else if online() {
+            let provider = if brain == crate::brain::Brain::GeminiLive { "gemini" } else { "qwen-omni" };
+            connection_result(voice_setup::check_session(dir, provider, crate::brain::credentials(settings, &lookup)))
+        } else {
+            (Status::Ok, "Configured. Connection not tested.".to_string())
+        };
+        rows.push(line("realtime", level, format!("Task model ({}): {message}", brain.id()), None));
+    }
+    #[cfg(target_os = "macos")]
+    rows.push(crate::voice::microphone_check());
+    #[cfg(not(target_os = "macos"))]
+    rows.push(line("microphone", Status::Warn, "Check microphone access in system settings.".into(), None));
+    if demo || settings.private_mode {
+        rows.push(line("voice", Status::Warn, "Cloud voice is off in Demo or Private mode.".into(), None));
+        return rows;
+    }
+    let source = voice_setup::in_use(settings, &login_env::lookup, &SystemVault);
+    if source == VoiceSource::Dictation {
+        rows.push(line("voice", Status::Ok, "Dictation selected. No cloud voice needed.".into(), None));
+        return rows;
+    }
+    let models = voice_setup::models(dir);
+    let (level, text) = match models {
+        Ok(m) if m.problem.is_none() && m.missing_bytes == 0 => (Status::Ok, "Local speech models installed."),
+        Ok(m) if m.missing_bytes > 0 => (Status::Missing, "Download the missing speech models under Voice."),
+        _ => (Status::Warn, "Could not check the local speech models. See Voice."),
+    };
+    rows.push(line("speech_models", level, text.into(), None));
+    let key = voice_setup::key(source, settings, &login_env::lookup, &SystemVault);
+    let (level, message) = if key.state != voice_setup::KeyState::Ready {
+        (Status::Missing, format!("Check {} under Voice.", key.variables.join(", ")))
+    } else if matches!(source, VoiceSource::GptLive | VoiceSource::AsrChat) {
+        (Status::Warn, "Connection test unavailable for this voice.".to_string())
+    } else if online() {
+        connection_result(voice_setup::check_connection(dir, source, settings, &login_env::lookup, &SystemVault))
+    } else {
+        (Status::Ok, "Configured. Connection not tested.".to_string())
+    };
+    rows.push(line("voice", level, format!("Voice ({}): {message}", source.id()), None));
+    rows
+}
+
+fn connection_result(result: Result<(), String>) -> (crate::doctor::Status, String) {
+    match result {
+        Ok(()) => (crate::doctor::Status::Ok, "Connected and closed.".into()),
+        Err(reason) => (crate::doctor::Status::Missing, reason),
+    }
+}
+
 /// Opens one session with the voice in use and closes it. Rejects with why none opened.
 #[tauri::command]
 async fn check_voice(app: AppHandle, source: VoiceSource) -> Result<(), String> {
@@ -2541,6 +2640,7 @@ pub fn run() {
             choose_voice,
             want_voice,
             check_voice,
+            check_setup,
             save_qwen_workspace,
             set_voice_busy,
             voice_busy,
@@ -2568,6 +2668,27 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn setup_connections_require_idle_non_private_non_demo_settings() {
+        let normal = Settings::default();
+        assert!(may_test_connections(&normal, false, false));
+        assert!(!may_test_connections(&normal, true, false));
+        assert!(!may_test_connections(&normal, false, true));
+        let private = Settings { private_mode: true, ..Settings::default() };
+        assert!(!may_test_connections(&private, false, false));
+        let demo = Settings { model: crate::model_ref::ModelRef::demo(), ..Settings::default() };
+        assert!(!may_test_connections(&demo, false, false));
+    }
+
+    #[test]
+    fn setup_reports_a_failed_session_as_a_missing_requirement() {
+        let (status, text) = connection_result(Err("Check your key.".into()));
+        let row = crate::doctor::line("voice", status, text, None);
+        let value = serde_json::to_value(row).unwrap();
+        assert_eq!(value["status"], "missing");
+        assert_eq!(value["text"], "Check your key.");
+    }
+
     #[test]
     fn only_its_own_menu_choice_hides_the_mascot() {
         assert!(hides_mascot(HIDE_MASCOT));
