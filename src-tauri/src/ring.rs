@@ -7,10 +7,10 @@ use serde::Deserialize;
 /// How thick each strip is, in logical pixels.
 pub const RING_PX: f64 = 6.0;
 
-/// The size, in logical pixels, each strip's window is built at on Linux. Built at GTK's default of 800 by 600 and
-/// placed before it shrinks, the window manager keeps it on screen, so the right and bottom strips land inside the
-/// screen's edge; built smaller than any strip, a strip only grows to its place. (It must also be resizable there:
-/// GTK never shrinks a window that is not below its own minimum, 200 pixels for an empty one.)
+/// The size, in logical pixels, each strip's window is built at on Windows and Linux. Built at tao/GTK's default of
+/// 800 by 600, Linux window managers push the right and bottom strips inside the screen's edge and Windows can flash
+/// a full-sized rectangle before resize; built smaller than any strip, a strip only grows to its place. (On Linux it
+/// must also be resizable: GTK never shrinks a window that is not below its own minimum, 200 pixels for an empty one.)
 pub const BUILT_PX: f64 = 1.0;
 
 /// The four strips, in the order their windows are made.
@@ -91,6 +91,55 @@ pub fn change(prev: Marks, next: Marks) -> Change {
     }
 }
 
+/// The steps to change click-through on a window, and optionally show it, in the order each system requires.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClickThroughStep {
+    IgnoreCursor(bool),
+    /// Windows: give the layered window `set_ignore_cursor_events(true)` just created full opacity, queued after that
+    /// call runs on the main thread and before the window is shown.
+    OpaqueLayer,
+    Show,
+    /// Linux: replace tao's 1x1 input shape with an empty one, after the window is shown.
+    EmptyInputShape,
+}
+
+/// Returns the ordered steps for changing click-through (and optionally showing) an overlay window.
+pub fn click_through_steps(on: bool, show: bool, windows: bool, linux: bool) -> Vec<ClickThroughStep> {
+    let mut steps = Vec::with_capacity(3);
+    if linux {
+        // Shown first on Linux: tao panics on click-through for a window that is not shown yet (tao#1409).
+        if show {
+            steps.push(ClickThroughStep::Show);
+        }
+        steps.push(ClickThroughStep::IgnoreCursor(on));
+        if show && on {
+            steps.push(ClickThroughStep::EmptyInputShape);
+        }
+    } else {
+        steps.push(ClickThroughStep::IgnoreCursor(on));
+        if windows && on {
+            steps.push(ClickThroughStep::OpaqueLayer);
+        }
+        if show {
+            steps.push(ClickThroughStep::Show);
+        }
+    }
+    steps
+}
+
+/// The initial size each edge-ring strip is built at, so it never starts at tao's 800 by 600 default on Windows or
+/// Linux.
+pub fn strip_built_size(windows: bool, linux: bool) -> Option<f64> {
+    (windows || linux).then_some(BUILT_PX)
+}
+
+/// Whether an edge strip or full-screen ink window is positioned and sized before `show()`.
+/// On Windows, showing first briefly flashes the window at its old size and spot; macOS and Linux place after `show()`
+/// because showing at `above_the_dock` / WM level can move the window.
+pub fn place_before_show(windows: bool) -> bool {
+    windows
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,5 +216,33 @@ mod tests {
     fn marks_read_from_the_overlay() {
         let marks: Marks = serde_json::from_str(r#"{"ring":"amber","ink":false}"#).unwrap();
         assert_eq!(marks, Marks { ring: Ring::Amber, ink: false });
+    }
+
+    #[test]
+    fn windows_click_through_sets_opaque_layer_after_ignore_cursor_and_before_show() {
+        use ClickThroughStep::*;
+        assert_eq!(click_through_steps(true, true, true, false), vec![IgnoreCursor(true), OpaqueLayer, Show]);
+        assert_eq!(click_through_steps(true, false, true, false), vec![IgnoreCursor(true), OpaqueLayer]);
+        assert_eq!(click_through_steps(false, false, true, false), vec![IgnoreCursor(false)]);
+    }
+
+    #[test]
+    fn macos_and_linux_keep_their_click_through_order() {
+        use ClickThroughStep::*;
+        assert_eq!(click_through_steps(true, true, false, false), vec![IgnoreCursor(true), Show]);
+        assert_eq!(click_through_steps(true, false, false, false), vec![IgnoreCursor(true)]);
+        assert_eq!(click_through_steps(false, false, false, false), vec![IgnoreCursor(false)]);
+        assert_eq!(click_through_steps(true, true, false, true), vec![Show, IgnoreCursor(true), EmptyInputShape]);
+        assert_eq!(click_through_steps(true, false, false, true), vec![IgnoreCursor(true)]);
+        assert_eq!(click_through_steps(false, false, false, true), vec![IgnoreCursor(false)]);
+    }
+
+    #[test]
+    fn windows_builds_tiny_strips_and_places_before_show() {
+        assert_eq!(strip_built_size(true, false), Some(BUILT_PX));
+        assert_eq!(strip_built_size(false, true), Some(BUILT_PX));
+        assert_eq!(strip_built_size(false, false), None);
+        assert!(place_before_show(true));
+        assert!(!place_before_show(false));
     }
 }
