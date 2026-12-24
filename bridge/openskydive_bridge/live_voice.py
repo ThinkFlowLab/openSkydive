@@ -2683,7 +2683,7 @@ class LiveVoice:
             self._queued.append(words)
             paused = self._hands.running() and (self._paused_by_user() or self._hands.paused_by_other())
             self._mark("live_request_queued", turn=turn.n, paused=paused, count=len(self._queued))
-            if paused:
+            if paused and turn.paused_at_start:
                 self._alert("当前任务已暂停。新指令正在排队，请展开面板选择。" if _SYLLABLE.search(words)
                             else "Paused. New request queued. Open the panel to choose.")
             self._behind_start = self._behind_start or not self._hands.running()
