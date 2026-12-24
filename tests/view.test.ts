@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { HANDS_BUSY, initialState, reduce, type OverlayInput, type OverlayState } from "../src/core/overlayState";
+import { HANDS_BUSY, initialState, reduce, takesDictation, type OverlayInput, type OverlayState } from "../src/core/overlayState";
 import { defaultBindings, keyLabels, NO_KEY_LABELS, type KeyLabels } from "../src/core/shortcuts";
 import { routeKey, routeShortcut } from "../src/core/shortcutRouter";
 import type { VoiceProvider, VoiceSource } from "../src/core/protocol";
@@ -2299,6 +2299,95 @@ describe("how a task ended", () => {
     expect(placeholder()).toMatch(/follow.up/i);
     show(state([...started, { type: "ui/stop" }, { type: "ui/open" }]));
     expect(placeholder()).toMatch(/what to do/i);
+  });
+
+  describe("the microphone on a finished task's pill", () => {
+    const over = [...started, done] as OverlayInput[];
+    const heard = (words: string): OverlayInput[] => [...over, { type: "ui/listen" }, { type: "heard", task: "", text: words, final: false }];
+
+    it("starts and stops listening there", () => {
+      show(state(over));
+      expect(button("Say what’s next").getAttribute("aria-pressed")).toBe("false");
+      button("Say what’s next").click();
+      expect(intents).toEqual([{ type: "listen" }]);
+      show(state([...over, { type: "ui/listen" }]));
+      expect(button("Stop listening").getAttribute("aria-pressed")).toBe("true");
+    });
+
+    it.each<[string, OverlayInput[], OverlayInput[], boolean]>([
+      ["a result, asked on the pill", [done], [{ type: "ui/listen" }], true],
+      ["a failure, asked on the pill", [{ type: "failed", task: "t1", reason: "No", detail: "" }], [{ type: "ui/listen" }], true],
+      ["a result, its panel collapsed", [done], [{ type: "ui/open" }, { type: "ui/close" }], true],
+      ["the card about the settings, collapsed", [{ type: "ui/dismiss" }, { type: "ui/open" }, { type: "ui/settingsUnread", detail: "Broken" }], [{ type: "ui/close" }], false],
+    ])("is lit on the pill of %s, if that listens", (_, end, after, listens) => {
+      const shown = after.reduce(reduce, { ...state([...started, ...end]), continuous: true });
+      show(shown);
+      expect([shown.view, takesDictation(shown), root.querySelector(".mic[aria-pressed=true]") !== null]).toEqual(["pill", listens, listens]);
+    });
+
+    it("lets a notice show over the words", () => {
+      show({ ...state(heard("now email it")), handsNotice: "The bar cannot be clicked" });
+      expect(text("[data-part=title]")).toBe("The bar cannot be clicked");
+      show({ ...state(heard("now email it")), voiceAlert: "Could not hear that" });
+      expect(text("[data-part=title]")).toBe("Could not hear that");
+    });
+
+    it("shows the words as they are heard", () => {
+      show(state(heard("now email it")));
+      expect(text("[data-part=title]")).toBe("“now email it”");
+    });
+
+    it("opens the panel instead where there is more to say there", () => {
+      show(state([...over, { type: "ui/typed", text: "half" }]));
+      button("Say what’s next").click();
+      expect(intents.at(-1)).toEqual({ type: "open" });
+      show = createView(root, (intent) => intents.push(intent), () => NO_KEY_LABELS, { available: true, stopped: "No microphone was found." }, noHistory);
+      show(state([...over, { type: "ui/listen" }]));
+      button("Say what’s next").click();
+      expect(intents.at(-1)).toEqual({ type: "open" });
+    });
+
+    it("offers Keep listening under the box in both languages, and only where it can be switched", () => {
+      const row = (): HTMLElement => root.querySelector<HTMLElement>("[data-part=continuous]")!;
+      const open = state([...over, { type: "ui/open" }]);
+      show(open);
+      expect([row().hidden, row().textContent]).toEqual([false, "Keep listening after each task, and run what you say"]);
+      show({ ...open, uiLocale: "zh-CN" });
+      expect(row().textContent).toBe("每个任务结束后继续听写并自动执行");
+      show({ ...open, micOn: false });
+      expect(row().hidden).toBe(true);
+      show = createView(root, () => {}, () => NO_KEY_LABELS, false, noHistory);
+      show(open);
+      expect(row().hidden).toBe(true);
+    });
+
+    it("asks in the panel before GPT-Live hears anything, and stops it at once", () => {
+      const talk = { source: "gpt-live", ready: true, startsWithBar: false } as const;
+      show({ ...state(over), talk });
+      button("Say what’s next").click();
+      expect(intents.at(-1)).toEqual({ type: "open" });
+      const live = { type: "live_voice", on: true, connected: true, spent_usd: 0, reason: "", voice_provider: "gpt-live" } as const;
+      show({ ...state([...over, live]), talk, uiLocale: "zh-CN" });
+      button("停止监听").click();
+      expect(intents.at(-1)).toEqual({ type: "toggleLiveVoice" });
+    });
+
+    it("is not there without speech recognition, or while a task runs", () => {
+      show(state(started));
+      expect(root.querySelector(".mic")).toBeNull();
+      show = createView(root, () => {}, () => NO_KEY_LABELS, false, noHistory);
+      show(state(over));
+      expect(root.querySelector(".mic")).toBeNull();
+    });
+
+    it("starts and stops the cloud voice picked in Settings", () => {
+      const cloud = { source: "qwen", ready: true, startsWithBar: false } as const;
+      show({ ...state(over), talk: cloud });
+      button("Say what’s next").click();
+      expect(intents.at(-1)).toMatchObject({ type: "toggleLiveVoice", provider: "qwen" });
+      show({ ...state(over), talk: { ...cloud, ready: false } });
+      expect(root.querySelector(".mic")).toBeNull();
+    });
   });
 
   it("says which task the box goes on from, and offers a new one", () => {

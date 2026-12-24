@@ -495,6 +495,12 @@ describe("guide mode", () => {
   });
 });
 
+it("starts the next guide at its first pointer", () => {
+  const mark = (n: number) => ({ type: "guide", task: "t1", n, total: 2, title: `Click ${n}`, shape: "circle", x: 0, y: 0, w: 1, h: 1, label: "" }) as const;
+  const over = run([mark(1), mark(2), { type: "ui/guideNext" }, { type: "ui/guideNext" }], submitted("guide"));
+  expect(over).toMatchObject({ phase: "done", fresh: true, guides: [], guideIndex: 0 });
+});
+
 describe("a new task from the box of a finished one", () => {
   const over = (...more: OverlayInput[]): OverlayState => run([{ type: "done", task: "t1", summary: "Saved", steps: 1 }, { type: "ui/open" }, ...more], submitted());
 

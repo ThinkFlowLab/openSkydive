@@ -4,7 +4,7 @@ import type { Mode, OverlayMode, VoiceProvider } from "./protocol";
 /** The Settings panes the overlay opens. */
 export type Pane = "models" | "voice" | "privacy";
 
-/** What only the open panel offers. */
+/** What the panel, or a finished task's pill, offers. */
 export type PanelIntent =
   /** The person changed the words in the box to these. */
   | { type: "typed"; text: string }
@@ -16,6 +16,10 @@ export type PanelIntent =
   | { type: "toggleVoiceSound" }
   /** The next request starts a task of its own, not a follow-up of the last one. */
   | { type: "newTask" }
+  /** The microphone of a finished task's pill, with dictation: listens for what is next there, or stops. */
+  | { type: "listen" }
+  /** Dictation heard words that wait to be run by hand. */
+  | { type: "heldWords" }
   /** Puts a past request back in the box, to edit; it does not run. */
   | { type: "reuse"; text: string }
   /** Runs what a finished dry run planned, in Act mode. */

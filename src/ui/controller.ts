@@ -117,8 +117,8 @@ function recap(state: OverlayState): { previous_request: string; previous_summar
 const soundField = (state: OverlayState): { voice_sound?: false } => (state.voiceSound ? {} : { voice_sound: false });
 
 /** What the bar alone does, with an action of the same name. */
-type PlainIntent = Extract<PanelIntent, { type: "newTask" }>;
-const PLAIN: readonly string[] = ["newTask"] satisfies PlainIntent["type"][];
+type PlainIntent = Extract<PanelIntent, { type: "newTask" | "listen" | "heldWords" }>;
+const PLAIN: readonly string[] = ["newTask", "listen", "heldWords"] satisfies PlainIntent["type"][];
 const isPlain = (intent: PanelIntent): intent is PlainIntent => PLAIN.includes(intent.type);
 
 /** Joins the three parts: intents and agent events go into the reducer; the result is drawn. */

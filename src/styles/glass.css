@@ -725,8 +725,9 @@ body {
 /* The speaker button by the status: amber while Cloud voice is muted. */
 .sound[data-muted="true"] { color: #1d1f24; background: var(--amber); }
 .sound[data-muted="true"] .glyph:first-child, .sound[data-muted="false"] .glyph:last-child { display: none; }
-.mic .glyph:last-child, .mic[aria-pressed="true"] .glyph:first-child { display: none; }
-.mic[aria-pressed="true"] .glyph:last-child { display: block; }
+/* The panel's microphone has both icons, a pill's only the one it needs. */
+.mic .glyph:nth-of-type(2), .mic[aria-pressed="true"] .glyph:nth-of-type(1):not(:only-of-type) { display: none; }
+.mic[aria-pressed="true"] .glyph:nth-of-type(2) { display: block; }
 /* Cloud voice: loud on purpose while speech and the screen leave the machine. */
 .mic[data-on="cloud"] { background: #c2410c; border-color: #fb923c; color: #fff; }
 .cloud-status { display: flex; align-items: center; gap: 8px; padding: 0 0 4px 10px; }
