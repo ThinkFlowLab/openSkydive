@@ -420,7 +420,8 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   root.replaceChildren(el("div", { class: "settings" }, [nav, body]));
 
   /** Looks again, on the open Models page, which modes can be picked: a key may have been saved elsewhere. */
-  let refreshModes = async (): Promise<void> => {};
+  let activeModes: TaskModes | undefined;
+  let busy = false;
 
   const refusals = new Refusals(body);
   const drafts = new Drafts<Pane>(body);
@@ -469,6 +470,46 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     return field(label, input, why);
   };
   const voiceUnavailable = voiceWhy ?? `${VOICE_UNAVAILABLE}.`;
+
+  const setupCheck = (): HTMLElement => {
+    const run = el("button", { type: "button", class: "btn" }, ["Check setup"]);
+    const online = el("input", { type: "checkbox" });
+    const results = el("div", { role: "status" });
+    let revision = 0;
+    let localOnly = true;
+    follow((now) => {
+      revision++;
+      results.replaceChildren();
+      localOnly = now.privateMode || isDemoModel(now.model);
+      online.checked = false;
+      online.disabled = localOnly || run.disabled;
+    });
+    run.addEventListener("click", async () => {
+      const current = revision;
+      run.disabled = online.disabled = true;
+      results.textContent = "Checking…";
+      try {
+        const rows = await api.checkSetup(online.checked);
+        if (revision !== current) return;
+        results.replaceChildren(...rows.map(({ status, text, fix }) => {
+          const label = status === "ok" ? "OK" : status === "missing" ? "Action needed" : "Check";
+          const hint = fix && !text.includes(fix) ? " — " + fix : "";
+          return el("p", { class: status === "ok" ? "ok" : "warn" }, [label + " · " + text + hint]);
+        }));
+      } catch (error) {
+        if (revision === current) results.textContent = messageOf(error);
+      } finally {
+        run.disabled = online.checked = false;
+        online.disabled = localOnly;
+      }
+    });
+    return el("div", { "data-part": "setup-check" }, [
+      run,
+      field("Include connection tests (may incur charges)", online,
+        "Checks saved settings locally by default. Connection tests may send a fixed prompt or open a session. No audio or screenshots."),
+      results,
+    ]);
+  };
 
   /** Filled in when the check answers, a few seconds later; the pane is usable meanwhile. */
   const localModelLine = (): HTMLElement => {
@@ -535,11 +576,12 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       const modes: TaskModes = await createTaskModes({
         api,
         dictates: voice,
-        keyStored: () => refreshModes(),
+        keyStored: async () => activeModes?.refresh(),
         settings: () => stored.now,
         pick: (taskModel) => save(() => ({ taskModel }), modes.node),
       });
-      refreshModes = () => modes.refresh();
+      activeModes = modes;
+      modes.busy(busy);
       follow(({ model }) => {
         modes.sync();
         demoOn.hidden = !isDemoModel(model);
@@ -557,6 +599,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
             await stored.change(() => change);
             refusals.clear();
           },
+          ...(api.openKeyPage === undefined ? {} : { openKeyPage: (provider) => api.openKeyPage!(provider) }),
         },
         {
           inUse: stored.now,
@@ -578,6 +621,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         await show("models");
       });
       into.append(
+        setupCheck(),
         modes.node,
         modelSection(follow, [
           demoOn,
@@ -765,8 +809,8 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   await render();
   const update = (next: Settings): void => {
     stored.update(next);
-    if (pane === "models") void refreshModes();
+    if (pane === "models") void activeModes?.refresh();
   };
 
-  return { show, update, voiceBusy: (on) => voicePane.busy(on) };
+  return { show, update, voiceBusy(on) { busy = on; voicePane.busy(on); activeModes?.busy(on); } };
 }

@@ -2732,6 +2732,16 @@ describe("the microphone in the panel", () => {
     ({ type: "ui/setPreferences", chosen: { defaultView: "pill", sharing: { kind: "all" }, voicePictures: { [provider]: { task, idle } } } });
   const open: OverlayInput = { type: "ui/open" };
 
+  it("shows a cloud failure ahead of listening and keeps Run available for review", () => {
+    show(state([open, talk("qwen"), ...on("qwen"),
+      { type: "live_voice", voice_provider: "qwen", on: true, connected: false, spent_usd: 0, reason: "Voice connection failed. Check the network." },
+      { type: "voice_activity", state: "listening", text: "", resumes: false },
+      { type: "ui/draft", text: "open the calculator" }]));
+    expect(part("cloud-badge").textContent).toContain("offline");
+    expect(input().value).toBe("open the calculator");
+    expect(button("Run").disabled).toBe(false);
+  });
+
   it("is greyed out with a way to Settings while the picked voice is not set up", () => {
     show(state([open, talk("qwen", false)]));
     expect([mic().disabled, part("talk-line").hidden, text("[data-part=talk-line] p")]).toEqual([true, false, "Qwen is not set up yet."]);
@@ -3052,5 +3062,67 @@ describe("the speaker button", () => {
     expect(button().getAttribute("aria-label")).toBe("Turn spoken replies on");
     expect(button().dataset["muted"]).toBe("true");
     expect(root.querySelector<HTMLInputElement>("[data-part=input]")!.placeholder).toBe("Speak or type. Replies are muted.");
+  });
+});
+
+describe("first-use onboarding in the panel", () => {
+  const starters = (): HTMLElement => root.querySelector<HTMLElement>("[data-part=starters]")!;
+  const chips = (): HTMLButtonElement[] => [...root.querySelectorAll<HTMLButtonElement>("[data-part=starter-chip]")];
+  const demoBanner = (): HTMLElement => root.querySelector<HTMLElement>("[data-part=demo-banner]")!;
+
+  it("shows starter prompt chips and quick tips on a fresh empty prompt, and fills without auto-running", () => {
+    show(state([{ type: "ui/open" }]));
+    expect(starters().hidden).toBe(false);
+    expect(demoBanner().hidden).toBe(true);
+    expect(chips().length).toBeGreaterThanOrEqual(3);
+    expect(text("[data-part=quick-tips]")).toContain("Esc Esc");
+    const first = chips()[0]!;
+    const expected = first.textContent!;
+    first.click();
+    expect(intents).toEqual([{ type: "typed", text: expected }]);
+    expect((root.querySelector("textarea") as HTMLTextAreaElement).value).toBe(expected);
+    // Typing hides the starter strip so the panel stays focused.
+    show(state([{ type: "ui/open" }, { type: "ui/typed", text: expected }]));
+    expect(starters().hidden).toBe(true);
+  });
+
+  it("shows a clear Demo mode banner with a one-click switch to Settings, and a Demo starter chip", () => {
+    show(reduce(initialState({ demo: true }), { type: "ui/open" }));
+    expect(demoBanner().hidden).toBe(false);
+    expect(demoBanner().textContent).toContain("Demo mode");
+    expect(root.querySelector<HTMLButtonElement>("[data-part=demo-switch]")?.hidden).toBe(false);
+    expect(chips().map((c) => c.textContent)).toEqual(["Play the 4-step demo"]);
+    root.querySelector<HTMLButtonElement>("[data-part=demo-switch]")!.click();
+    expect(intents).toEqual([{ type: "openPane", pane: "models" }]);
+  });
+
+  it("shows forced Demo guidance without a model-switch button when started with --demo", () => {
+    show(reduce(initialState({ demo: false, demoForced: true }), { type: "ui/open" }));
+    expect(demoBanner().hidden).toBe(false);
+    expect(demoBanner().textContent).toContain("Restart without --demo");
+    expect(root.querySelector<HTMLButtonElement>("[data-part=demo-switch]")?.hidden).toBe(true);
+    expect(chips().map((c) => c.textContent)).toEqual(["Play the 4-step demo"]);
+  });
+
+  it("adapts quick tips to mode and pauseOnInput while always showing Esc Esc to stop", () => {
+    show(reduce(initialState({ mode: "act", pauseOnInput: true }), { type: "ui/open" }));
+    expect(text("[data-part=quick-tips]")).toBe("Enter to run · Esc Esc to stop · Move mouse or type to pause");
+    show(reduce(initialState({ mode: "background", pauseOnInput: true }), { type: "ui/open" }));
+    expect(text("[data-part=quick-tips]")).toBe("Enter to run · Esc Esc to stop · Input pauses during input steps");
+    show(reduce(initialState({ mode: "dry", pauseOnInput: true }), { type: "ui/open" }));
+    expect(text("[data-part=quick-tips]")).toBe("Enter to run · Esc Esc to stop");
+    show(reduce(initialState({ mode: "act", pauseOnInput: false }), { type: "ui/open" }));
+    expect(text("[data-part=quick-tips]")).toBe("Enter to run · Esc Esc to stop");
+  });
+
+  it("offers Open Settings on setup-related failures, and not on ordinary task failures", () => {
+    const opened = (inputs: OverlayInput[]): OverlayState =>
+      inputs.reduce(reduce, initialState({ defaultView: "panel" }));
+    show(opened([...started, { type: "failed", task: "t1", reason: "Missing OPENROUTER_API_KEY", detail: "Set your API key" }]));
+    button("Open Settings").click();
+    expect(intents).toEqual([{ type: "openPane", pane: "models" }]);
+    intents = [];
+    show(opened([...started, { type: "failed", task: "t1", reason: "Couldn't find Export", detail: "nothing changed" }]));
+    expect([...root.querySelectorAll("[data-part=ask-foot] button")].map((b) => b.textContent)).not.toContain("Open Settings");
   });
 });

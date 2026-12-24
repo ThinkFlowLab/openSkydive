@@ -6,7 +6,7 @@ import type { OverlayMode, VoiceProvider } from "./core/protocol";
 import type { Platform } from "./core/shortcuts";
 import { createSettingsView } from "./settings/settingsView";
 import type { HistoryItem, Settings } from "./settings/api";
-import { openRepository, tauriSettingsApi } from "./settings/tauriSettingsApi";
+import { openKeyPage, openRepository, tauriSettingsApi } from "./settings/tauriSettingsApi";
 import { fakeHistory } from "./transport/fakeHistory";
 import { FakeTransport } from "./transport/fakeTransport";
 import { tauriVoiceKeeper, tauriVoiceSetup, wanted } from "./transport/tauriVoiceSetup";
@@ -87,6 +87,7 @@ function busyTeller(tauri: boolean): (state: OverlayState) => void {
 async function startBar(): Promise<void> {
   const tauri = inTauri();
   const settings = tauri ? await tauriShell.invoke("get_settings") as Settings : null;
+  const demoForced = tauri && (await tauriShell.invoke("is_forced_demo")) === true;
   const transport = tauri && params.get("fake") !== "1" ? new TauriTransport(tauriShell) : new FakeTransport();
   let appearance = settings?.appearance ?? "pill";
   // The popover hangs from the tray icon; a bar at the top can be dragged.
@@ -154,7 +155,7 @@ async function startBar(): Promise<void> {
     voiceOnOpen: () => voiceOnOpen(platform),
     dictationHears: () => (voice as VoiceLink).hearing,
     keepVoice: voiceKeeperOn(platform),
-    preferences: { talkRead: !tauri, ...preferencesIn(settings), voiceSound: loadVoiceSound(localStorage), ...loadMicOff(sessionStorage) },
+    preferences: { talkRead: !tauri, ...preferencesIn(settings), demoForced, voiceSound: loadVoiceSound(localStorage), ...loadMicOff(sessionStorage) },
     keepMode: modeKeeperOn(tauri),
     saveVoiceSound: (on) => saveVoiceSound(localStorage, on),
     unreadSettings: unreadSettingsOn(tauri),
@@ -291,6 +292,7 @@ async function startWelcome(): Promise<void> {
         throw new Error(String(error));
       }
     },
+    openKeyPage,
     watchSettings: (changed) => void listenJson("settings-changed", changed),
     openShortcut: async () => ((await tauriShell.invoke("get_bindings")) as Record<string, string>)["toggle"] ?? "Alt+Space",
     voice: voiceSetupOn(platform),
@@ -298,7 +300,7 @@ async function startWelcome(): Promise<void> {
     streaming: platform === "windows" ? streamingSetup : null,
     recheckKeys: async () => void (await tauriShell.invoke("recheck_keys")),
     dictation: platform === "mac" || new WebSpeechSource().available,
-    close: () => void tauriShell.invoke("close_welcome"),
+    close: (open) => void tauriShell.invoke("close_welcome", { open: open === true }),
   });
 }
 

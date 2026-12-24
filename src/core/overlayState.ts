@@ -1,4 +1,5 @@
 import { isPreviewDataUrl, isScreenText, isTarget, type AgentEvent, type Mode, type OverlayMode, type SteerState, type VoiceProvider, type VoiceSource, type VoiceState } from "./protocol";
+import { isDemoModel } from "./modelRef";
 import type { Settings } from "../settings/api";
 import { heardWords, inSentenceCase } from "./format";
 
@@ -63,7 +64,7 @@ export interface VoicePictures {
   idle: boolean;
 }
 
-type VoiceSettings = Partial<Pick<Settings, "voiceApprovals" | "voicePictures">>;
+type VoiceSettings = Partial<Pick<Settings, "voiceApprovals" | "voicePictures" | "model" | "pauseOnInput">>;
 
 /** What the overlay starts with: the stored settings, or its own defaults in the browser preview, which has none. */
 export function preferencesIn(
@@ -75,18 +76,22 @@ export function preferencesIn(
 }
 
 /** The overlay's part of the settings, which can change while it is open. */
-export type Chosen = Pick<OverlayState, "defaultView" | "sharing"> & Partial<Pick<OverlayState, "micOn" | "voiceApprovals" | "voicePictures">>;
+export type Chosen = Pick<OverlayState, "defaultView" | "sharing"> & Partial<Pick<OverlayState, "micOn" | "voiceApprovals" | "voicePictures" | "demo" | "pauseOnInput">>;
 
 export function chosenIn(settings: Pick<Settings, "micOn" | "defaultView" | "privateMode" | "privateApp"> & VoiceSettings): Chosen {
-  const { micOn, defaultView, privateMode, privateApp, voicePictures = {} } = settings;
+  const { micOn, defaultView, privateMode, privateApp, voicePictures = {}, model, pauseOnInput } = settings;
   const voiceApprovals = settings.voiceApprovals !== false; // on unless turned off (settings from before it: on)
-  if (!privateMode) return { micOn, defaultView, sharing: { kind: "all" }, voiceApprovals, voicePictures };
+  const demo = model === undefined ? {} : { demo: isDemoModel(model) };
+  const pause = pauseOnInput === undefined ? {} : { pauseOnInput };
+  if (!privateMode) return { micOn, defaultView, sharing: { kind: "all" }, voiceApprovals, voicePictures, ...demo, ...pause };
   return {
     micOn,
     defaultView,
     sharing: privateApp === null || privateApp === "" ? { kind: "unpicked" } : { kind: "app", app: privateApp },
     voiceApprovals,
     voicePictures,
+    ...demo,
+    ...pause,
   };
 }
 
@@ -281,7 +286,16 @@ export interface OverlayState {
   voiceNext: { text: string; count: number } | null;
   /** The model this task's run asks, as the bridge said when the run began; `null` until it says. */
   taskModel: TaskModel | null;
+  /** True while the Demo model is selected in Settings, so the panel can surface a quick switch to a real model. */
+  demo: boolean;
+  /** True when the app was started with forced Demo (`OPENSKYDIVE_FAKE=1` / `--demo`), overriding any saved model. */
+  demoForced: boolean;
+  /** Whether touching the mouse or keyboard pauses the agent (Settings → Privacy and safety). */
+  pauseOnInput: boolean;
 }
+
+/** True whenever the scripted Demo agent runs, either because Demo is saved or forced via `--demo` / `OPENSKYDIVE_FAKE=1`. */
+export const isDemoActive = (state: Pick<OverlayState, "demo" | "demoForced">): boolean => state.demo || state.demoForced;
 
 export interface TaskModel {
   /** The configured provider/model, or the realtime model's name. */
@@ -310,6 +324,9 @@ export interface LiveVoice {
   /** Why it is off when it was not turned off, or the last thing it heard and did. */
   note: string;
 }
+
+export const voiceOffline = (voice: LiveVoice): boolean =>
+  voice.on && !voice.connected && voice.note.startsWith("Voice connection failed.");
 
 export const LIVE_VOICE_OFF: LiveVoice = { listening: false, on: false, connected: false, spentUsd: 0, note: "" };
 
@@ -392,7 +409,7 @@ const RUNNING: readonly Phase[] = ["thinking", "working", "guiding", "paused", "
 
 export const isRunning = (phase: Phase): boolean => RUNNING.includes(phase);
 
-export type Preferences = Partial<Pick<OverlayState, "micOn" | "micAtOpen" | "mode" | "defaultView" | "sharing" | "voiceApprovals" | "voiceSound" | "voicePictures" | "talkRead">>;
+export type Preferences = Partial<Pick<OverlayState, "micOn" | "micAtOpen" | "mode" | "defaultView" | "sharing" | "voiceApprovals" | "voiceSound" | "voicePictures" | "talkRead" | "demo" | "demoForced" | "pauseOnInput">>;
 
 export function initialState(preferences: Preferences = {}): OverlayState {
   const defaultView = preferences.defaultView ?? "pill";
@@ -436,6 +453,9 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     voiceAlert: "",
     voiceNext: null,
     taskModel: null,
+    demo: false,
+    demoForced: false,
+    pauseOnInput: true,
     ...preferences,
     view: defaultView,
     defaultView,
@@ -464,6 +484,9 @@ const toIdle = (state: OverlayState): OverlayState => ({
   voicePictures: state.voicePictures,
   talk: state.talk,
   talkRead: state.talkRead,
+  demo: state.demo,
+  demoForced: state.demoForced,
+  pauseOnInput: state.pauseOnInput,
   micAtOpen: state.micAtOpen,
   micTaken: state.micTaken,
   liveVoice: { ...state.liveVoice, listening: false },

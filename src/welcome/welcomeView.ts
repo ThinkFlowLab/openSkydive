@@ -5,6 +5,7 @@
 // the permission is turned on in System Settings.
 import { DEMO_MODEL, isDemoModel } from "../core/modelRef";
 import { keysLabel, type Platform } from "../core/shortcuts";
+import type { Settings } from "../settings/api";
 import { inUseNote, type TaskChoice } from "../settings/inUse";
 import { createModelPicker, isReady, whileLocked, type ModelChoice, type ModelPickerApi } from "../settings/modelPicker";
 import { el, setShown, setText } from "../ui/dom";
@@ -23,6 +24,9 @@ export interface StreamingApi {
   choose(source: VoiceSource, on: boolean): Promise<void>;
 }
 
+/** Safety preferences shown in the welcome summary when known; omitted defaults match app defaults. */
+export type SafetyChoice = Partial<Pick<Settings, "pauseOnInput" | "confirmRisky" | "confirmAll">>;
+
 /** Everything the welcome window needs from the core. */
 export interface WelcomeApi extends ModelPickerApi {
   platform(): Platform;
@@ -32,8 +36,8 @@ export interface WelcomeApi extends ModelPickerApi {
   openGuide(): Promise<void>;
   /** Forgets what macOS granted the helper for this permission, so it can be turned on again. */
   resetPermission(permission: PermissionStep): Promise<void>;
-  /** The model kept now, the Custom provider's address, and what runs the tasks. */
-  choice(): Promise<ModelChoice & TaskChoice>;
+  /** The model kept now, the Custom provider's address, what runs the tasks, and safety flags. */
+  choice(): Promise<ModelChoice & TaskChoice & SafetyChoice>;
   /** Hears each time settings were saved, whichever window saved them. */
   watchSettings(changed: () => void): void;
   /** The keys that open the bar, such as "Alt+Space". */
@@ -48,7 +52,8 @@ export interface WelcomeApi extends ModelPickerApi {
   recheckKeys(): Promise<void>;
   /** Whether speech can be typed for the person without cloud voice. */
   dictation: boolean;
-  close(): void;
+  /** Closes the welcome window; when `openBar` is true, opens the bar right away so the person can start. */
+  close(openBar?: boolean): void;
 }
 
 export interface Timer {
@@ -76,6 +81,14 @@ const HELPER = "Jiuwen CUA";
 export type PermissionStep = "accessibility" | "screen";
 type Step = PermissionStep | "model" | "voice" | "ready";
 
+const STEP_LABELS: Record<Step, string> = {
+  accessibility: "Accessibility",
+  screen: "Screen Recording",
+  model: "Model",
+  voice: "Voice",
+  ready: "Ready",
+};
+
 const PERMISSION_PAGES: Record<PermissionStep, { title: string; body: string; name: string }> = {
   accessibility: {
     title: "Let openSkydive use your apps",
@@ -92,7 +105,7 @@ const PERMISSION_PAGES: Record<PermissionStep, { title: string; body: string; na
 export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, timer: Timer = browserTimer): Promise<void> {
   const platform = api.platform();
   const mac = platform === "mac";
-  let choice: ModelChoice = await api.choice();
+  let choice: ModelChoice & TaskChoice & SafetyChoice = await api.choice();
   let modelReady = isDemoModel(choice.model) || isReady(choice, await api.keyStatus(choice.model.provider));
   let granted: Permissions;
   try {
@@ -123,52 +136,89 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
           "ready",
         ];
   let index = 0;
+  let revision = 0;
   let stopPolling: () => void = () => {};
 
+  const skippableBack = (step: Step): boolean =>
+    (step === "voice" && isDemoModel(choice.model)) ||
+    (step === "accessibility" && granted.accessibility) ||
+    (step === "screen" && granted.screen);
+
+  const previousIndex = (from: number): number | null => {
+    for (let i = from - 1; i >= 0; i--) {
+      if (!skippableBack(steps[i] as Step)) return i;
+    }
+    return null;
+  };
+
+  const destination = (by: 1 | -1): number | null => {
+    if (by === -1) return previousIndex(index);
+    let target = Math.max(0, Math.min(index + 1, steps.length - 1));
+    // Demo has no cloud voice.
+    if (steps[target] === "voice" && isDemoModel(choice.model)) target = Math.min(target + 1, steps.length - 1);
+    return target === index ? null : target;
+  };
+
   const go = (by: 1 | -1): void => {
+    const target = destination(by);
+    if (target === null) return;
     stopPolling();
     stopPolling = () => {};
-    index = Math.max(0, Math.min(index + by, steps.length - 1));
-    // Demo has no cloud voice.
-    if (steps[index] === "voice" && isDemoModel(choice.model)) index += by;
+    index = target;
     render();
   };
   const next = (): void => go(1);
-  const back = (): HTMLElement[] => (mac || index === 0 ? [] : [button("Back", "", () => go(-1))]);
+  /** Advances only if the wizard is still on the same rendered page that started an async step. */
+  const advanceFrom = (pageRevision: number): void => {
+    if (pageRevision === revision) next();
+  };
+  const back = (): HTMLButtonElement[] => (previousIndex(index) === null ? [] : [button("Back", "", () => go(-1))]);
 
-  function progress(): HTMLElement {
+  function progress(step: Step): HTMLElement {
     return el("div", { class: "progress", "aria-label": `Step ${index + 1} of ${steps.length}` }, [
       el("span", { class: "dots" }, steps.map((_, i) => el("span", { class: i === index ? "dot on" : i < index ? "dot past" : "dot" }))),
-      `Step ${index + 1} of ${steps.length}`,
+      `Step ${index + 1} of ${steps.length} · ${STEP_LABELS[step]}`,
     ]);
   }
 
   function permissionPage(step: PermissionStep): HTMLElement[] {
+    const pageRevision = revision;
     const page = PERMISSION_PAGES[step];
     const status = el("p", { class: "status", role: "status" }, [el("span", { class: "spinner" }), `Waiting for ${page.name}…`]);
+    const backButtons = back();
+    const syncBack = (): void => {
+      const eligible = previousIndex(index) !== null;
+      for (const b of backButtons) {
+        b.hidden = !eligible;
+        b.disabled = !eligible;
+      }
+    };
     stopPolling = timer.every(POLL_MS, () => {
       void api
         .permissions()
         .then((now) => {
+          if (pageRevision !== revision) return;
           granted = now;
+          syncBack();
           if (!now[step] || steps[index] !== step) return;
           stopPolling();
           status.replaceChildren(el("span", { class: "ok" }, ["✓ Done"]));
-          timer.after(ADVANCE_MS, () => {
-            if (steps[index] === step) next();
-          });
+          timer.after(ADVANCE_MS, () => advanceFrom(pageRevision));
         })
         .catch(() => {});
     });
     const stale = el("div", { class: "stale" });
     // Once the page has moved on, `stale` is no longer on screen, so filling it shows nothing.
-    timer.after(STALE_MS, () => stale.replaceChildren(...staleOffer(api, step, granted[step])));
+    timer.after(STALE_MS, () => {
+      if (pageRevision === revision) stale.replaceChildren(...staleOffer(api, step, granted[step]));
+    });
     return [
       el("h1", {}, [page.title]),
       el("p", {}, [page.body]),
       actions(
         button("Open System Settings", "primary", () => void api.openGuide()),
         button("Not now", "", next),
+        ...backButtons,
       ),
       status,
       el("p", { class: "hint" }, ["Not in the list? Drag the app tile from the guide into it."]),
@@ -177,11 +227,12 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
   }
 
   function modelPage(): HTMLElement[] {
+    const pageRevision = revision;
     const error = el("p", { class: "alert", role: "alert" });
     const chosen = (saved: ModelChoice): void => {
-      choice = saved;
+      choice = { ...choice, ...saved };
       modelReady = true;
-      next();
+      advanceFrom(pageRevision);
     };
     const demo = button("Use Demo", "", () => void chooseDemo());
     async function chooseDemo(): Promise<void> {
@@ -190,23 +241,25 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
         await whileLocked(demo, () => api.saveModel({ model: DEMO_MODEL }));
         chosen({ ...choice, model: DEMO_MODEL });
       } catch (failure) {
-        error.textContent = failure instanceof Error ? failure.message : String(failure);
+        if (pageRevision === revision) error.textContent = failure instanceof Error ? failure.message : String(failure);
       }
     }
     const later = "You can change the model later in Settings → Models.";
     const list = mac ? {} : { chooser: new ProviderList(api) };
     const skip = button("Not now", "", () => void skipped());
     async function skipped(): Promise<void> {
-      // The key may have been found by Check again.
-      if (!mac && !isDemoModel(choice.model)) {
-        modelReady = await api.keyStatus(choice.model.provider).then((status) => isReady(choice, status), () => modelReady);
-      }
-      next();
+      await whileLocked(skip, async () => {
+        // The key may have been found by Check again.
+        if (!mac && !isDemoModel(choice.model)) {
+          modelReady = await api.keyStatus(choice.model.provider).then((status) => isReady(choice, status), () => modelReady);
+        }
+      });
+      advanceFrom(pageRevision);
     }
     return [
       el("h1", {}, ["Choose your model"]),
       el("p", {}, [mac ? `Use a cloud provider or a model on this computer. ${later}` : `openSkydive looked for keys in your environment variables and the system keychain. ${later}`]),
-      createModelPicker(api, { inUse: choice, saveLabel: "Save and continue", actions: [demo, skip], saved: chosen, ...list }),
+      createModelPicker(api, { inUse: choice, saveLabel: "Save and continue", actions: [demo, skip, ...back()], saved: chosen, ...list }),
       error,
       el("p", { class: "hint" }, [
         "No key? Demo plays a scripted task. No model runs, nothing is sent over the network, and nothing is clicked or typed.",
@@ -215,30 +268,39 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
   }
 
   function readyPage(): HTMLElement[] {
+    const startButton = button("Start", "primary", () => api.close(true));
     const howDemo = el("p", {}, [
       `Demo is on: it plays a scripted task. No model runs, nothing is sent over the network, and nothing is clicked or typed. Press `,
       el("kbd", {}, [shortcut]),
       `, then say or type anything to play it. Pick a real model in Settings → Models when you have a key.`,
     ]);
     if (isDemoModel(choice.model)) {
-      return [el("h1", {}, ["You're set"]), howDemo, actions(button("Start", "primary", () => api.close()), ...back())];
+      return [el("h1", {}, ["You're set"]), howDemo, actions(startButton, ...back())];
     }
     const missing = [
       ...(granted.accessibility ? [] : ["Accessibility"]),
       ...(granted.screen ? [] : ["Screen Recording"]),
       ...(modelReady ? [] : ["a model"]),
     ];
-    if (!mac) return howItWorks(api, shortcut, missing, [button("Start", "primary", () => api.close()), ...back()]);
-    const how = el("p", {}, [`Press `, el("kbd", {}, [shortcut]), `, then say or type what to do. Press Esc twice to stop it.`]);
+    if (!mac) {
+      return howItWorks(api, shortcut, choice, missing, [startButton, ...back()], (next) => {
+        choice = { ...choice, ...next };
+      });
+    }
+    const macTips = macSafetyTips(shortcut, choice);
+    const inUse = inUseNow(api, !modelReady, () => macTips.node.isConnected, (next) => {
+      choice = { ...choice, ...next };
+      macTips.draw(next);
+    });
     if (missing.length === 0) {
-      return [el("h1", {}, ["You're set"]), how, ...inUseNow(api, false), actions(button("Start", "primary", () => api.close()))];
+      return [el("h1", {}, ["You're set"]), macTips.node, ...inUse, actions(startButton, ...back())];
     }
     return [
       el("h1", {}, ["Almost set"]),
-      el("p", {}, [`The agent can't act until it has ${missing.join(" and ")}. Open this window again from the menu bar: Permissions and key…`]),
-      how,
-      ...inUseNow(api, !modelReady),
-      actions(button("Start", "primary", () => api.close())),
+      el("p", {}, [`The agent can't act until it has ${missing.join(" and ")}. Go back to finish now, or open this window again from the menu bar: Permissions and key…`]),
+      macTips.node,
+      ...inUse,
+      actions(startButton, ...back()),
     ];
   }
 
@@ -246,13 +308,29 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     accessibility: () => permissionPage("accessibility"),
     screen: () => permissionPage("screen"),
     model: modelPage,
-    voice: () => voicePage(api.voice as VoiceSetupApi, () => api.voicePicked(), api.streaming, withoutCloud(api), next, back()),
+    voice: () => {
+      const pageRevision = revision;
+      return voicePage(
+        api.voice as VoiceSetupApi,
+        () => api.voicePicked(),
+        api.streaming,
+        withoutCloud(api),
+        () => advanceFrom(pageRevision),
+        () => pageRevision === revision,
+        back(),
+      );
+    },
     ready: readyPage,
   };
 
   function render(): void {
+    revision += 1;
     const step = steps[index] ?? "ready";
-    root.replaceChildren(el("main", { class: "welcome" }, [progress(), ...pages[step]()]));
+    const brand = el("div", { class: "welcome-brand" }, [
+      el("img", { src: "/brand/logo.svg", alt: "", width: "22", height: "22" }),
+      el("span", {}, ["openSkydive"]),
+    ]);
+    root.replaceChildren(el("main", { class: "welcome" }, [brand, progress(step), ...pages[step]()]));
     document.documentElement.scrollTop = 0;
     root.querySelector<HTMLElement>("select")?.focus();
   }
@@ -260,37 +338,98 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
   render();
 }
 
+/** Settings-aware pause/stop and confirmation guidance shared across macOS, Windows, and Linux. */
+function safetyLines({ pauseOnInput = true, confirmRisky = true, confirmAll = false }: SafetyChoice): {
+  pause: (string | HTMLElement)[];
+  ask: string;
+} {
+  const pause: (string | HTMLElement)[] = pauseOnInput
+    ? ["In Act mode, moving your mouse or typing pauses it (in Background mode, only during steps that take over input). Press ", el("kbd", {}, ["Esc"]), " twice to stop it."]
+    : ["Press ", el("kbd", {}, ["Esc"]), " twice to stop it. Pause on mouse or keyboard is off in Settings → Privacy and safety."];
+  const ask = confirmAll
+    ? "Asks before every click or keystroke. Try Dry run or Guide to preview without clicking."
+    : confirmRisky
+      ? "Tries to ask before risky steps such as sending, deleting or paying (best effort). Try Dry run or Guide to preview without clicking."
+      : "Risky-step confirmations are off in Settings → Privacy and safety. Try Dry run or Guide to preview without clicking.";
+  return { pause, ask };
+}
+
+/** Mac quick-start tips that match the person's effective safety settings. */
+function macSafetyTips(shortcut: string, initial: SafetyChoice): { node: HTMLElement; draw: (next: SafetyChoice) => void } {
+  const node = el("ul", { class: "how", "data-part": "mac-tips" });
+  const draw = (safety: SafetyChoice): void => {
+    const { pause, ask } = safetyLines(safety);
+    node.replaceChildren(
+      el("li", {}, ["Press ", el("kbd", {}, [shortcut]), ", then say or type what to do."]),
+      el("li", {}, pause),
+      el("li", {}, [ask]),
+    );
+  };
+  draw(initial);
+  return { node, draw };
+}
+
 /** What runs the tasks and which voice is set as setup ends, read again when settings change; nothing while the model is `missing`. */
-function inUseNow(api: WelcomeApi, missing: boolean): HTMLElement[] {
-  if (missing) return [];
+function inUseNow(
+  api: WelcomeApi,
+  missing: boolean,
+  isConnected?: () => boolean,
+  onRead?: (next: ModelChoice & TaskChoice & SafetyChoice) => void,
+): HTMLElement[] {
+  if (missing) {
+    if (onRead !== undefined) {
+      api.watchSettings(() => (isConnected?.() ?? true) && void api.choice().then(onRead, () => {}));
+    }
+    return [];
+  }
   const { voice } = api;
   const { node, draw } = inUseNote(voice === null ? null : () => voice.chosen(), api.dictation);
-  const read = (): void => void api.choice().then(draw, () => {});
+  const read = (): void =>
+    void api.choice().then((next) => {
+      draw(next);
+      onRead?.(next);
+    }, () => {});
   read();
   api.watchSettings(() => node.isConnected && read());
   return [node];
 }
 
 /** The last page on Windows and Linux: how to start, pause and stop the agent, and when it asks. */
-function howItWorks(api: WelcomeApi, shortcut: string, missing: string[], buttons: HTMLElement[]): HTMLElement[] {
+function howItWorks(
+  api: WelcomeApi,
+  shortcut: string,
+  initial: SafetyChoice,
+  missing: string[],
+  buttons: HTMLElement[],
+  onChoice: (next: ModelChoice & TaskChoice & SafetyChoice) => void,
+): HTMLElement[] {
   const talks = api.voice !== null || api.dictation;
   const voice = api.voice === null
     ? "Cloud voice and Streaming are not available on Linux yet."
     : "If Gemini is your voice, it listens whenever you open the bar, unless you turn it off. Other cloud voices do once you leave them on.";
-  const lines: (string | HTMLElement)[][] = [
-    ["Press ", el("kbd", {}, [shortcut]), `, then ${talks ? "say or type" : "type"} what to do.`],
-    ["It sees your screen and uses your mouse and keyboard. Use them yourself, and it pauses."],
-    ["Press ", el("kbd", {}, ["Esc"]), " twice to stop it."],
-    ["It asks before steps that look risky, such as sending, deleting or paying."],
-    [voice],
-    ["To change a key, open Setup and keys… from the tray icon."],
-  ];
+  const list = el("ul", { class: "how" });
+  const draw = (safety: SafetyChoice): void => {
+    const { pause, ask } = safetyLines(safety);
+    const lines: (string | HTMLElement)[][] = [
+      ["Press ", el("kbd", {}, [shortcut]), `, then ${talks ? "say or type" : "type"} what to do.`],
+      pause,
+      [ask],
+      [voice],
+      ["To change a key, open Setup and keys… from the tray icon."],
+    ];
+    list.replaceChildren(...lines.map((line) => el("li", {}, line)));
+  };
+  draw(initial);
+  const inUse = inUseNow(api, missing.length > 0, () => list.isConnected, (next) => {
+    onChoice(next);
+    draw(next);
+  });
   const gap = `The agent can't act until it has ${missing.join(" and ")}. Go back, or open this window again from the tray icon: Setup and keys…`;
   return [
     el("h1", {}, [missing.length === 0 ? "How it works" : "Almost set"]),
     ...(missing.length === 0 ? [] : [el("p", {}, [gap])]),
-    el("ul", { class: "how" }, lines.map((line) => el("li", {}, line))),
-    ...inUseNow(api, missing.length > 0),
+    list,
+    ...inUse,
     actions(...buttons),
   ];
 }
@@ -337,22 +476,6 @@ async function keepDictation(api: VoiceSetupApi, everPicked: () => Promise<Voice
   if ((await everPicked()) === null && (await api.chosen()) !== "dictation") await api.choose("dictation");
 }
 
-/** Leaves the page and keeps nothing, except Dictation where the person `selected` it. */
-function notNow(selected: () => boolean, keepDictation: () => Promise<void>, error: HTMLElement, next: () => void): HTMLButtonElement {
-  const skip = button("Not now", "", () => void leave());
-  async function leave(): Promise<void> {
-    skip.disabled = true;
-    try {
-      if (selected()) await keepDictation();
-      next();
-    } catch (failure) {
-      skip.disabled = false;
-      setText(error, reasonOf(failure));
-    }
-  }
-  return skip;
-}
-
 /** How the person talks. Picking cloud voice keeps the choice and turns no microphone on here. */
 function voicePage(
   api: VoiceSetupApi,
@@ -360,7 +483,8 @@ function voicePage(
   streaming: StreamingApi | null,
   free: [title: string, about: string],
   next: () => void,
-  back: HTMLElement[],
+  isCurrent: () => boolean,
+  back: HTMLButtonElement[],
 ): HTMLElement[] {
   const dictation = voiceOption("dictation", ...free);
   const cloud = voiceOption("cloud", "Cloud voice (preview)", "Change a task while it runs. The provider bills you.");
@@ -368,9 +492,24 @@ function voicePage(
   const list = el("select", { "aria-label": "Voice provider" }, VOICES.map(({ id, label }) => el("option", { value: id }, [label])));
   const goes = el("p", { class: "hint" });
   const error = el("p", { class: "alert", role: "alert" });
+  let busy = false;
   const save = button("Save and continue", "primary", () => void keep());
-  const checklist = new VoiceChecklist(keptOnSave(api), () => void (save.disabled = checklist.ready !== true), () => {});
+  const skip = button("Not now", "", () => void leave());
+  const checklist = new VoiceChecklist(keptOnSave(api), () => void (save.disabled = busy || checklist.ready !== true), () => {});
   const details = el("div", { class: "voice-details" }, [list, goes, checklist.node]);
+  const fields = el("fieldset", { class: "voice-fields" }, [
+    dictation.node,
+    cloud.node,
+    ...(streaming === null ? [] : [stream.node]),
+    details,
+  ]);
+  const setBusy = (on: boolean): void => {
+    busy = on;
+    fields.disabled = on;
+    save.disabled = on || checklist.ready !== true;
+    skip.disabled = on;
+    for (const b of back) b.disabled = on;
+  };
   const picked = (): CloudSource =>
     stream.box.checked ? CLOUD_SOURCES.gemini : (VOICES.find(({ id }) => id === list.value) as CloudSource);
   function draw(): void {
@@ -383,20 +522,36 @@ function voicePage(
     checklist.show(online ? picked() : null);
   }
   async function keep(): Promise<void> {
-    save.disabled = true;
+    if (busy) return;
+    setBusy(true);
     error.textContent = "";
     try {
       const source = dictation.box.checked ? "dictation" : (picked().id as VoiceSource);
       await (streaming === null ? api.choose(source) : streaming.choose(source, stream.box.checked));
       next();
     } catch (failure) {
-      save.disabled = false;
+      if (!isCurrent()) return;
+      setBusy(false);
       error.textContent = failure instanceof Error ? failure.message : String(failure);
+    }
+  }
+  async function leave(): Promise<void> {
+    if (busy) return;
+    setBusy(true);
+    error.textContent = "";
+    try {
+      if (clicked === dictation.box) await keepDictation(api, everPicked);
+      next();
+    } catch (failure) {
+      if (!isCurrent()) return;
+      setBusy(false);
+      setText(error, reasonOf(failure));
     }
   }
   let clicked: HTMLElement | null = null;
   for (const node of [dictation.box, cloud.box, stream.box, list]) {
     node.addEventListener("change", () => {
+      if (busy) return;
       clicked = node;
       draw();
     });
@@ -404,7 +559,7 @@ function voicePage(
   dictation.box.checked = true;
   draw();
   void Promise.all([api.chosen(), streaming === null ? false : streaming.chosen()]).then(([kept, on]) => {
-    if (clicked !== null || (kept === "dictation" && !on)) return;
+    if (busy || !isCurrent() || clicked !== null || (kept === "dictation" && !on)) return;
     (on ? stream : cloud).box.checked = true;
     if (kept !== "dictation") list.value = kept;
     draw();
@@ -414,8 +569,8 @@ function voicePage(
     el("p", {}, [streaming === null
       ? "You can change this later in Settings → Voice."
       : "Change it later in Settings → Voice, or Streaming in Settings → Models."]),
-    dictation.node, cloud.node, ...(streaming === null ? [] : [stream.node]), details, error,
-    actions(save, notNow(() => clicked === dictation.box, () => keepDictation(api, everPicked), error, next), ...back),
+    fields, error,
+    actions(save, skip, ...back),
   ];
 }
 

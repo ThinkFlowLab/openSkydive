@@ -100,6 +100,16 @@ def _bench(desk, monkeypatch, *args):
 
 
 def test_a_sentence_is_said_judged_and_profiled_run_by_run(desk, monkeypatch):
+    close = spoken.VoiceBridge.close
+
+    def read_all_then_close(bridge):  # killed at once, the stand-in may not have noted the last command yet
+        try:
+            bridge.process.stdin.close()
+            bridge.process.wait(timeout=10)
+        finally:
+            close(bridge)
+
+    monkeypatch.setattr(spoken.VoiceBridge, "close", read_all_then_close)
     out, runs = _bench(desk, monkeypatch, "--tasks", "sum", "--runs", "2")
     assert [(r["task"], r["run"], r["ok"], r["valid"], r["brain_calls"]) for r in runs] == [
         ("sum", 0, True, True, 1), ("sum", 1, True, True, 1)]
