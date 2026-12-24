@@ -1642,6 +1642,9 @@ async def test_a_check_that_names_the_switch_and_not_its_state_still_clicks():
     ("check box (mixed) Agree, Value: on", "on"),
     ("switch (off) Default, Value: on", "on"),
     ("switch (off), Value: on", "on"),  # it has no name
+    ("toggle switch (off, focusable) Wi-Fi, Value: on", "on"),  # a role that is not one of the known ones
+    ("Switch (off) Wi-Fi, Value: on", "on"),
+    ("toggle button (on) Play, Description: on hold", "toggle button (on) Play, Description: on"),
     ("[ ] checkbox Agree, Value: on", "on"),
     ("[ ] checkbox Rename [13 text field Name, Value: on, Help: x]", "on"),  # the value of a control inside it
     ("checkbox Rename [13 text field Name, Value: on, Help: x]", "on"),

@@ -1071,7 +1071,7 @@ _BOX = re.compile(r"^\s*\[[ xX✓-]?\]\s*")  # a checkbox's state, as the driver
 _TOGGLE_STATES = re.compile(
     r"^\s*(?:check ?box|switch|toggle(?: button)?|radio(?: button)?|(?=[^\s()]*[^\x00-\x7f])[^\s()]+) \([^()]*\)(?= \S)")
 _ON_OFF = re.compile(r"\b(?:on|off|mixed)\b")
-_STATE_LAST = re.compile(r"\([^()]*\b(?:on|off|mixed)\b[^()]*\)\s*$")  # the state of a control with no name
+_STATE_WRITTEN = re.compile(r"\([^()]*\b(?:on|off|mixed)\b")  # after any role, or in the name: its value is not used then
 _ATTRIBUTE = re.compile(r", (?=[A-Z][A-Za-z ]*: )")  # where the driver starts an attribute after an element's name
 
 
@@ -1083,11 +1083,11 @@ def _shows_state(text: str, words: str) -> bool:
     head, value = _head_and_value(own_words(words))
     said, stateless = ", ".join(filter(None, (text_head, text_value))), _stateless(head)
     others = [a for a in _ATTRIBUTE.split(text)[1:] if a != text_value]
-    if count_shown(said, stateless) or not all(count_shown(a, words) for a in others):
+    if count_shown(said, stateless) or not set(others) <= set(_ATTRIBUTE.split(words)):
         return False
     if count_shown(said, head):
         return True
-    if not value or stateless != head or _STATE_LAST.search(head) or not has_toggle_role(head):
+    if not value or stateless != head or _STATE_WRITTEN.search(head) or not has_toggle_role(head):
         return False
     return said in (value, value[7:], value[7:].strip(' "')) or (
         text_value == value and count_shown(said, f"{head}, {value}") > 0)
