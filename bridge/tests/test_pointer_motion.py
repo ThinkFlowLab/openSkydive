@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from openskydive_bridge import __main__ as bridge_main, desk_input, x11
+from openskydive_bridge import __main__ as bridge_main, desk_input, session, x11
 from openskydive_bridge.hands_off import (GRACE, OWN_SLACK, POINTER_EVERY, WAVE_MOVED, HandsOff, PointerMotion,
                                           may_drag)
 from openskydive_bridge.session import WATCH_EVERY, Session
@@ -292,9 +292,16 @@ def test_moving_the_mouse_while_it_pauses_nothing_does_not_count_afterwards():
         assert runner.run(go()) >= WAVE_MOVED * POINTER_EVERY - 1e-6
 
 
-def test_a_background_task_goes_on_while_you_use_the_mouse():
+def test_a_background_task_goes_on_while_you_use_the_mouse(monkeypatch):
+    monkeypatch.setattr(session, "APP_INPUT_TAKES_OVER", False)  # macOS and Windows: the app's input is its own
     found = simulate([[0.2] * 40], wave=(4.0, 20.0), background=True)
     assert found["paused"] is None and found["reads"] == 0, "nor is the pointer read where it can pause nothing"
+
+
+def test_a_background_step_that_uses_your_mouse_pauses_when_you_shake_it(monkeypatch):
+    monkeypatch.setattr(session, "APP_INPUT_TAKES_OVER", True)  # Linux: the driver may use the real one
+    found = simulate([[0.2] * 40], wave=(4.0, 20.0), background=True)
+    assert found["reason"] == REASON and found["paused"] - 4.0 <= 1.0, found
 
 
 def test_the_bridge_watches_the_pointer(monkeypatch):

@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from openskydive_bridge import __main__ as bridge_main, desk_input, x11
+from openskydive_bridge import __main__ as bridge_main, desk_input, session, x11
 from openskydive_bridge.hands_off import GRACE, POINTER_EVERY, HandsOff
 from openskydive_bridge.session import WATCH_EVERY
 
@@ -319,9 +319,16 @@ def test_the_agents_own_input_alone_pauses_nothing():
     assert simulate()["paused"] is None
 
 
-def test_a_background_task_goes_on_while_you_type():
+def test_a_background_task_goes_on_while_you_type(monkeypatch):
+    monkeypatch.setattr(session, "APP_INPUT_TAKES_OVER", False)  # macOS and Windows: the app's input is its own
     found = simulate([5.0, 6.0], background=True)
     assert found["paused"] is None and found["reads"] == 0
+
+
+def test_a_background_step_that_uses_your_mouse_and_keyboard_pauses_when_you_type(monkeypatch):
+    monkeypatch.setattr(session, "APP_INPUT_TAKES_OVER", True)  # Linux: the driver may use the real ones
+    found = simulate([5.0], background=True)
+    assert found["reason"] == REASON and 5.0 <= found["paused"] <= 5.2, found
 
 
 def _hands(times):
