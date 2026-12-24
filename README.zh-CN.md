@@ -36,6 +36,8 @@ https://github.com/user-attachments/assets/86c48cc8-d33d-4a9b-8b21-6c6cd51c13e8
 
 ## 下载
 
+**从 0.3.1 或更早版本升级？** 请手动安装首个包含 `latest.json` 的正式版本或后续签名版。使用 Apple 芯片的 Mac 用户请将应用拖入“应用程序”，再为 Jiuwen CUA 重新授权。之后，Apple 芯片 Mac 和 Windows x64 用户可在 **Settings → Updates** 点击 **Install and restart** 安装新版本。也可以点 **Download** 手动安装，Linux 用户仍需手动安装。
+
 选择适合你电脑的安装包。包里已包含桌面智能体，**无需克隆仓库或安装开发工具**。安装后按[快速开始](#快速开始)完成配置。
 
 <details>
@@ -327,7 +329,7 @@ OpenAI Skydive 的信息来自 OpenAI 的[使用条件说明](https://learn.chat
 - **[两种智能体架构](#两种智能体架构)。** 你说的话转成文字，交给你选择的大脑模型；或者由一个 Gemini Live 会话直接听你说话并操作（**Streaming**，实验功能）。
 - **[四种模式](docs/using.md#modes)。** Act 会把所操作的应用切到前台来完成任务。Background 完成任务时不把应用切到前台。Dry run 显示每一步，不点击任何东西，完成后可以选择真正执行。Guide 显示每一步，由你自己操作。
 - **有风险的步骤先问你。** 在发送、删除或付款前，智能体会尽量先问你，并等你回答。它会漏掉一些。如果需要严格保证，请打开 *Ask before every click or keystroke*。往终端或同类应用输入时总会先问你，但不包括网页或远程桌面里的终端，也不包括双击打开的脚本文件。[“先问你”有多可靠？](docs/using.md#how-sure-is-asks-first)
-- **停止和暂停。** Esc Esc 停止任务。在 Act 模式下，动鼠标或键盘会让它暂停，除非你关掉了这个设置。智能体正在点击或打字时，短暂碰一下可能不算。如果你继续操作，它会在这一步结束时暂停。
+- **停止和暂停。** Esc Esc 停止任务。在 Act 模式下，动鼠标或键盘会让它暂停，除非你关掉了这个设置。智能体正在点击或打字时，短暂碰一下可能不算：持续移动鼠标约半秒，它会立刻暂停。在 Linux（X11）上，按键、点击或滚动滚轮也会让它立刻暂停。其他情况（Windows 和 macOS 上的按键、点击和滚轮，正在拖动的步骤，以及 Wayland）会在这一步结束时暂停（前提是你还在继续操作）。
 - **[中途改变任务](docs/using.md#change-course-mid-task)。** 在它工作时输入“不是 30，改成 20”。
 - **[Private mode](docs/private-mode.md)。** 智能体只在你选择的一个应用里工作。openSkydive 会在每一步运行前检查它的代码。故意绕过检查的代码仍可能接触到其他应用。
 - **[任意模型](docs/models.md)。** OpenRouter、Anthropic、OpenAI、Google、DeepSeek、Ollama、LM Studio，或任何兼容 OpenAI 接口的服务器。

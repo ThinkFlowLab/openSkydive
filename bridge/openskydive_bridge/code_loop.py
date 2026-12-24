@@ -639,6 +639,7 @@ class Worker:
         self.withheld = False  # this task's last call was not run, since the driver confirmed no reset
         self._newest: object | None = None  # the newest reset asked for: only it can confirm that the worker is a new one
         self._started = 0  # calls started in this worker, to tell whether one ran while a reset was under way
+        self.idle = False  # the reset under way ends a worker no task used (driver_warm.py): the model is told nothing
 
     def set_reset(self, reset: Callable[[], Awaitable[Any]] | None) -> None:
         self._reset = reset
@@ -679,6 +680,21 @@ class Worker:
         _LOG.warning("The driver did not confirm a reset of its worker: code of an earlier call may still run.")
 
     @property
+    def started(self) -> int:
+        """How many of the model's calls were started so far."""
+        return self._started
+
+    @property
+    def clearing(self) -> bool:
+        """Whether a clear is under way."""
+        return self._clearing is not None and not self._clearing.done()
+
+    async def cleared(self) -> None:
+        """Wait for a clear under way, without ending it if the caller is cancelled."""
+        if self.clearing:
+            await asyncio.shield(self._clearing)
+
+    @property
     def resets(self) -> Callable[[], Awaitable[Any]] | None:
         """What ``limited`` is given as its ``reset``: None when this worker has no way to reset."""
         return self.reset if self._reset is not None else None
@@ -686,8 +702,7 @@ class Worker:
     async def running(self, start: Callable[[], Awaitable[Any]]) -> Any:
         """Run one call in the worker, counted as under way until it ends; after a clear under way ends. In a run that
         must not click it is not run while the last reset is not confirmed (a ``Cut``)."""
-        if self._clearing is not None and not self._clearing.done():
-            await asyncio.shield(self._clearing)
+        await self.cleared()
         if self.unconfirmed and not self.calls:
             await self.clear(again=True)  # the last reset failed: try once more before code runs in that worker
         self.withheld = self.unconfirmed and self.looks_only
@@ -701,18 +716,23 @@ class Worker:
         finally:
             self.calls -= 1
 
-    async def clear(self, again: bool = False) -> None:
+    async def clear(self, again: bool = False, idle: bool = False) -> None:
         """Reset the worker unless a call is under way in it or nothing ran since its last reset (``again``: also
-        then, after a reset that was not confirmed); one reset at a time, which a cancelled caller does not end."""
+        then, after a reset that was not confirmed); one reset at a time, which a cancelled caller does not end.
+        ``idle``: only the bridge's own connection was in it (driver_warm.py), so no result says it was cleared."""
         if self.calls or (self.fresh and not again) or self._reset is None:
             return
-        if self._clearing is None or self._clearing.done():
-            self._clearing = asyncio.ensure_future(self._clear_once())
+        if not self.clearing:
+            self._clearing = asyncio.ensure_future(self._clear_once(idle))
         await asyncio.shield(self._clearing)
 
-    async def _clear_once(self) -> None:
-        if await _reset(self.reset) and not self.unconfirmed:
-            self._cleared = True
+    async def _clear_once(self, idle: bool = False) -> None:
+        self.idle = idle
+        try:
+            if await _reset(self.reset) and not self.unconfirmed and not idle:
+                self._cleared = True
+        finally:
+            self.idle = False
 
     def cleared_note(self) -> str | None:
         """What the next call's result starts with after the worker was cleared between calls, or after a reset the

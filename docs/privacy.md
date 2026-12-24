@@ -161,12 +161,20 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   the app listens on a port of `127.0.0.1`, which other computers cannot reach. The port and a new token for each run are
   in `running.json`, with the same access rights as `mcp.json`. A program that can read the file can open the bar with it,
   which starts the microphone if you have it on when the bar opens. It can do nothing else with it. Quitting leaves both files, and the token then no longer works.
+- **Where your mouse pointer is:** in Act mode, or during a Background step that took over the mouse, openSkydive looks at the
+  pointer's position about 20 times a second, to pause when you move the mouse yourself. It keeps the places of the last
+  second in memory only. They are not logged and not sent. The setting *Pause when I use the mouse or keyboard* turns it off.
+- **When your keyboard and mouse were used (Linux with X11):** at the same times, openSkydive asks the X server how long ago each
+  keyboard was used, which mouse buttons are down and how far the wheel has turned, to tell your input from the agent's.
+  It does not listen to your keys and cannot learn here which key it was. It keeps only the last answer, in memory; it is
+  not logged and not sent. The same setting turns it off.
 - **Run logs** of the agent stay on your computer: one JSONL file per task, kept 7 days (at most 2000), in the `runs` folder of
   openSkydive's application data (`~/Library/Application Support/dev.thinkflowlab.openskydive/runs` on macOS). They hold timings, step kinds, what paused or resumed the task (your mouse or keyboard, a button, your voice), the model's id, token counts and generation ids, not your task, window titles, trees or code; typed
   text only by its length. `OPENSKYDIVE_RUN_LOGS=off` turns them off, and a folder name there moves them.
 - **The driver's own log** is a second log, kept apart from the run logs, and it also stays on your computer. The
   computer-use driver writes one JSONL file per session to `.computer-use/logs` in your user folder
-  (`~/.computer-use/logs`; on Windows `%USERPROFILE%\.computer-use\logs`). It holds the code of every step. Text
+  (`~/.computer-use/logs`; on Windows `%USERPROFILE%\.computer-use\logs`). It holds the code of every step. On Windows, with
+  Cloud voice on, it also gets a "Get ready" entry with its time when you start to speak and no task runs, even if no task follows; that entry holds nothing you said. Text
   the agent types is part of that code and is kept in plain text, a password or a private message included. It
   also holds the titles and text the agent read from your windows. It holds no pictures. Private mode does not
   turn it off, and openSkydive has no setting for it. On macOS and Linux other users of the computer cannot read
