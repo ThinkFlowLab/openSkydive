@@ -1836,6 +1836,16 @@ describe("the voice that starts with the bar", () => {
     expect([takesDictation(last()), last().liveVoice.note]).toEqual([true, "Voice reached its hourly limit"]);
   });
 
+  it.each([["", "Open Calculator"], ["my own words", "my own words"]])("puts a request that got no reply in the box over %j as %j, and runs nothing", async (typed, box) => {
+    await opens();
+    online(true, true);
+    if (typed) controller.handle({ type: "typed", text: typed });
+    online(true, false); // the bridge closes the line that never answered
+    transport.deliver({ type: "voice_request", text: "Open Calculator", heard: "Open Calculator", submit: false });
+    expect(last().draft).toBe(box);
+    expect(transport.sent.filter(({ type }) => type === "start")).toEqual([]);
+  });
+
   it("gives up when it does not connect, says so, and dictation listens", async () => {
     await opens();
     online(true, false);
