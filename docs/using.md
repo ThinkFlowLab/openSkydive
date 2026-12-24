@@ -114,7 +114,7 @@ off by default and leaves your confirmation settings unchanged.
 
 On Windows, Ctrl+Shift+Space opens the panel too, until you set your own key. Use it if another app has taken Alt+Space.
 
-Each button in the overlay shows its shortcut. The pill shows only the open key and Esc Esc, because the other keys
+Each button in the overlay shows its shortcut, and says what it does when you hover over it. The pill shows only the open key and Esc Esc, because the other keys
 work only while the panel has the keyboard.
 
 A click does nothing on a button that came or moved under the pointer in the last half second, so a click on its way to
@@ -150,9 +150,9 @@ Settings → Appearance has three choices, each independent of the others:
   - **Current step** (default), the pill: one steady line that never changes width. A question or a failure takes
     as many lines as it needs, with its buttons on the first.
   - **All steps**, the panel: every step with a tick, the full answer, earlier turns, and a box to follow up. When the
-    task ends, click the mic, there or on the pill, to say the follow-up. **Keep listening**, under the box, does that
-    after each task of yours, until you turn it or the mic off; while the bar is closed nothing listens. A line under the box says whether dictation is
-    listening. Empty the box while it listens to drop what you said. The next sentence then waits in the box for **Run**.
+    task ends, click the mic, there or on the pill, to say the follow-up. **Keep listening**, the arrows beside the mic, does that
+    after each task of yours, until you turn it or the mic off; while the bar is closed nothing listens. The box says *Listening…* while dictation
+    listens, and a line under it why it does not. Empty the box while it listens to drop what you said. The next sentence then waits in the box for **Run**.
 
 <table>
   <tr>
