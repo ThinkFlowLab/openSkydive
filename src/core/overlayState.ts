@@ -541,7 +541,7 @@ export const STOPPED_WITH_VOICE = "Stopped. Cloud voice is off";
  * be followed up as a new task by the notice's Follow up (`open`). Another agent's keeps nothing, whoever stopped it.
  */
 const stopped = (state: OverlayState): OverlayState =>
-  isRunning(state.phase)
+  state.phase === "stopped" ? state : isRunning(state.phase)
     ? {
         ...toIdle(state), phase: "stopped", message: state.liveVoice.on ? STOPPED_WITH_VOICE : STOPPED, view: "pill", fresh: true,
         turns: state.fromAgent ? [] : [...state.turns, { request: adoptedRequest(state), summary: STOPPED }],
@@ -803,9 +803,12 @@ export function followedUp(state: OverlayState): string {
   return last === undefined ? "" : last.request;
 }
 
-const newTask = (state: OverlayState): OverlayState =>
-  followedUp(state) === "" ? state
-    : { ...toIdle(state), liveVoice: state.liveVoice, phase: "prompt", view: "panel", focused: true, invited: true };
+/** The words in the box stay, typed or heard, and so does whether dictation listens. */
+function newTask(state: OverlayState): OverlayState {
+  if (followedUp(state) === "") return state;
+  const { liveVoice, draft, heard, invited } = state;
+  return { ...toIdle(state), liveVoice, draft, heard, invited, phase: "prompt", view: "panel", focused: true };
+}
 
 function close(state: OverlayState): OverlayState {
   if (state.phase === "prompt") return toIdle(state);

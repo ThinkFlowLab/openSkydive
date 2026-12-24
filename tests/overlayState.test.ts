@@ -504,6 +504,18 @@ describe("a new task from the box of a finished one", () => {
     expect(reduce(fresh, { type: "ui/submit", task: "t2", text: "Sort it", at: 1 })).toMatchObject({ task: "t2", followUp: false, turns: [] });
   });
 
+  it("keeps words that dictation or Cloud voice put in the box", () => {
+    for (const heard of [{ type: "heard", task: "", text: "Weather", final: false }, { type: "ui/draft", text: "Weather" }] as OverlayInput[]) {
+      expect(reduce(over(heard), { type: "ui/newTask" })).toMatchObject({ draft: "Weather", typed: false });
+    }
+    expect(reduce(over({ type: "heard", task: "", text: "Weather", final: false }), { type: "ui/newTask" }).heard).toBe("Weather");
+  });
+
+  it("starts no listening of its own", () => {
+    const quiet = run([{ type: "ui/open" }, { type: "done", task: "t1", summary: "Saved", steps: 1 }], submitted());
+    expect([quiet.invited, reduce(quiet, { type: "ui/newTask" }).invited]).toEqual([false, false]);
+  });
+
   it("keeps the words the person typed", () => {
     expect(reduce(over({ type: "ui/typed", text: "Sort it" }), { type: "ui/newTask" })).toMatchObject({ draft: "Sort it", typed: true });
   });
@@ -540,6 +552,11 @@ describe("stopping", () => {
   it("goes idle once another agent's stopped task settles: it has nothing to follow up", () => {
     const theirs = run([{ type: "ui/open" }, { type: "ui/submit", task: "t1", text: "Export the ledger", at: 0, fromAgent: true }, { type: "ui/stop" }]);
     expect(reduce(theirs, { type: "ui/settle" }).phase).toBe("idle");
+  });
+
+  it("keeps its notice when something says stop again, as another agent may", () => {
+    const stopped = reduce(submitted(), { type: "ui/stop" });
+    expect(reduce(stopped, { type: "ui/stop" })).toBe(stopped);
   });
 
   it("closes at once when there is nothing running to stop", () => {
