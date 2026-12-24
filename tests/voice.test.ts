@@ -167,6 +167,14 @@ describe("VoiceLink", () => {
     const next = state([...start, ended.done]);
     expect(next.invited).toBe(true);
     expect(next.focused).toBe(false);
+    const { source, voice, submitted } = link();
+    voice.update(state(start));
+    expect(source.listening).toBe(false);
+    voice.update(next);
+    source.say("open the calculator", true);
+    expect(submitted).toEqual(["open the calculator"]);
+    expect(state([...start, { type: "ui/micStopped" }, { type: "ui/micBack" }, ended.done]).invited).toBe(false);
+    expect(state([...start, ended.failed]).continuous).toBe(false);
     expect(state([...start, { type: "ui/close" }, ended.done]).invited).toBe(false);
     expect(state([...start, ended.failed]).invited).toBe(false);
   });

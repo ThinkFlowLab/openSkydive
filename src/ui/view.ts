@@ -1175,7 +1175,7 @@ class Panel {
   private shownStarterKey = "";
   private readonly continuous = el("input", { type: "checkbox" });
   private readonly continuousText = el("span");
-  private readonly continuousLabel = el("label", { class: "hint", "data-part": "continuous" }, [this.continuous, this.continuousText]);
+  private readonly continuousLabel = el("label", { class: "voice-note", "data-part": "continuous" }, [this.continuous, this.continuousText]);
   private readonly voiceNote: HTMLElement;
   private readonly steerNote: HTMLElement;
   private readonly turns: HTMLOListElement;

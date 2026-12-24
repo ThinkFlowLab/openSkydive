@@ -756,10 +756,11 @@ function addGuide(state: OverlayState, mark: GuideMark): OverlayState {
 
 function finish(state: OverlayState, summary: string): OverlayState {
   if (state.phase === "guiding") return { ...state, message: summary || GUIDE_FINISHED };
-  const listen = state.continuous && state.micOn && !state.typed && !state.draft && !state.hands &&
-    talksThrough(state).source === "dictation" && !blocksDictation(state.liveVoice);
-  return { ...state, ...(listen ? { view: "panel" as const, invited: true, focused: false } : {}),
-    continuous: listen, phase: "done", fresh: true, message: summary, detail: "", guide: null, confirm: null };
+  const done = unsent({ ...state, phase: "done", fresh: true, message: summary, detail: "", guide: null, confirm: null });
+  if (!done.continuous) return done;
+  const next = { ...done, view: "panel", invited: true, focused: false } as const;
+  return !done.draft && talksThrough(next).source === "dictation" && takesDictation(next)
+    ? next : { ...done, continuous: false };
 }
 
 function reuse(state: OverlayState, text: string): OverlayState {
@@ -816,7 +817,7 @@ function setPreferences(state: OverlayState, { micOn = state.micAtOpen, ...chose
   // Cloud voice stays as the bridge says it is: the controller asks it off for Private mode, and the line and badge
   // go off when the bridge says it is off, never before.
   const liveVoice = chosen.sharing.kind === "all" ? state.liveVoice : { ...state.liveVoice, listening: false, note: "" };
-  return { ...(micOn === state.micAtOpen ? state : setMic(state, micOn)), ...chosen, liveVoice };
+  return { ...(micOn === state.micAtOpen ? state : setMic(state, micOn)), ...chosen, liveVoice, continuous: false };
 }
 
 function reduceKeptChoice(state: OverlayState, action: KeptChoice | AskAction): OverlayState {
@@ -870,7 +871,7 @@ const isMicAction = (action: UiAction): action is MicAction => MIC_ACTIONS.inclu
 
 function reduceMic(state: OverlayState, action: MicAction): OverlayState {
   if (action.type === "ui/micBack") return { ...state, micOn: true, micTaken: false, midSentence: true };
-  if (action.type === "ui/micStopped") return { ...state, micOn: false, micTaken: false };
+  if (action.type === "ui/micStopped") return { ...state, continuous: false, micOn: false, micTaken: false };
   if (action.type === "ui/micWanted") return { ...state, micTaken: state.micAtOpen && !state.micOn };
   // Turned on where a request is taken, the click is also the wish to talk.
   return { ...state, continuous: false, micOn: !state.micOn, micTaken: false, midSentence: false, invited: takesRequest(state.phase) && state.view === "panel" };
@@ -884,7 +885,7 @@ function reduceUi(state: OverlayState, action: Exclude<UiAction, MicAction | Gui
     case "ui/open":
       return open(state, action.followUp === true);
     case "ui/toggleContinuous":
-      return takesDictation(state) && talksThrough(state).source === "dictation" && state.view === "panel"
+      return state.micAtOpen && takesDictation(state) && talksThrough(state).source === "dictation" && state.view === "panel"
         ? { ...state, continuous: !state.continuous } : state;
     case "ui/close":
       return close(state.continuous ? { ...state, continuous: false } : state);
@@ -1064,9 +1065,9 @@ function reduceTaskEvent(
     case "undone":
       return { ...state, phase: "undone", message: event.summary };
     case "done":
-      return unsent(finish(state, event.summary));
+      return finish(state, event.summary);
     case "failed":
-      return unsent({ ...state, phase: "failed", fresh: true, message: event.reason, detail: event.detail, guide: null, confirm: null });
+      return unsent({ ...state, continuous: false, phase: "failed", fresh: true, message: event.reason, detail: event.detail, guide: null, confirm: null });
     case "stopped":
       return stopped(state);
   }
