@@ -2,6 +2,7 @@
 
 import asyncio
 import re
+import time
 
 import pytest
 
@@ -463,9 +464,19 @@ NO_VLC = NO_MATCH + restart.NO_UNIQUE_MATCH_NOTE + restart.NAMES_NOTE.format(nam
 OTHERS = "'Files' 1 window(s)\n'LibreOffice Calc' 0 window(s), also 'Calc'"
 WINDOWS = "ComputerUseError: [application]: No Windows launch entry matches vlc.\nEffect: none" + restart.NOT_FOUND_NOTE
 INSTALLED = restart.INSTALLED_NOTE.format(names="'Notepad', 'Paint'", more="{more}")
-NOT_THERE = ["VLC could not be found.", "VLC is not installed, but Files is open.", "I closed it, but couldn't open VLC. Should I use another one instead?",
-             "Which app do you mean?", "There is no app called VLC", "VLC is not on this computer", "I couldn't locate VLC", "No VLC on this computer",
-             "VLC нет на этом компьютере", "这台电脑上没有 VLC", "没能找到 VLC", "电脑上没装 VLC", "VLC не найден", "Не удалось открыть VLC", "窗口已关闭，但没有找到 VLC", "VLC 未安装"]
+NOT_THERE = ["VLC could not be found.", "I closed it, but couldn't open VLC. Should I use another one instead?",
+             "I could not play the song because VLC is not installed.", "VLC media player isn't installed on this computer. Please install it first.",
+             "There is no app called VLC", "VLC is not on this computer", "I couldn't locate VLC", 'I could not find an app called "VLC"!', "The app is not available",
+             "VLC нет на этом компьютере", "这台电脑上没有 VLC", "没能找到 VLC", "电脑上没装 VLC", "VLC не найден", "Не удалось открыть VLC",
+             "窗口已关闭，但没有找到 VLC", "VLC 未安装", "没有名为 VLC 的应用。请先安装。", "Не удалось найти программу VLC. Открыть другую?"]
+SOMETHING_ELSE = ["The song is playing.", "VLC was not open, so I opened it and the song is playing.", "VLC wasn't open, so I started it. The song is playing now.",
+                  "The song did not start at first, but it is playing now.", "The song is playing. I have not opened any other files.",
+                  "The song is playing. Which program should I use next?", "The song is playing in VLC. I did not find any other app open.",
+                  "VLC could not be opened at first. It is playing the song.", "VLC could not be found at first and now it plays the song.",
+                  "VLC was not installed. I installed it and the song is playing.", "VLC is not installed, the song is playing in Files.",
+                  "The song is playing in VLC, the lyrics are not available.", "VLC is playing but lyrics are not available.", "VLC plays but lyrics aren't available.",
+                  "歌曲正在播放。接下来想听哪个？", "VLC 没有打开，所以我打开了它，歌曲正在播放。", "一开始找不到 VLC，现在歌曲正在播放。", "歌曲正在播放。没有打开其他应用。",
+                  "Песня играет. Какую включить следующей?", "Не удалось открыть VLC сначала. Теперь песня играет.", "VLC не был открыт, я открыл его, песня играет."]
 
 
 def _finish_after(texts, answer, last=OPEN_VLC):
@@ -507,16 +518,30 @@ def test_an_app_that_the_list_may_have_under_another_name(asked, listed, alike):
     assert live_brain.no_such_app(text, asked) is not alike
 
 
-@pytest.mark.parametrize("answer", ["The song plays", "The song is playing in VLC. Anything else?", "Done, the song plays with no problems.",
+@pytest.mark.parametrize("answer", [*SOMETHING_ELSE, "The song plays", "The song is playing in VLC. Anything else?", "Done, the song plays with no problems.",
                                     "The song is playing in VLC. Which one would you like next?", "I didn't find any problems, the song is playing",
                                     "The song wasn't playing, so I opened it", "The missing song is now playing",
                                     "已在 VLC 中播放《不将就》。"])
 def test_an_answer_that_all_is_done_is_sent_back_after_an_app_that_is_not_there(answer):
-    assert _finish_after([NO_VLC.format(names=OTHERS)], answer) == [REFUSED_LAST]
+    assert REFUSED_LAST in _finish_after([NO_VLC.format(names=OTHERS)], answer)
 
 
 def test_what_went_wrong_in_an_action_before_the_app_was_looked_for_is_still_sent_back():
-    assert _finish_after([CLICKED, NO_VLC.format(names=OTHERS)], "The volume is wrong and VLC could not be found.") == [live_brain.OFF]
+    for answer in ("The volume is wrong and VLC could not be found.", "The email could not be sent and VLC is not installed."):
+        assert _finish_after([CLICKED, NO_VLC.format(names=OTHERS)], answer) == [live_brain.OFF]
+
+
+def test_an_open_that_went_through_leaves_nothing_of_the_result_before_it():
+    total = CLICKED + "\nTree: full\n0 window Sums\n\t30 text 1234"
+    opened = "Launch: vlc\nTree: full\n0 window VLC\n\t30 text 5678"
+    assert _finish_after([total, opened], "The total is 1234.") == ["number"] * live_brain.UNSEEN_MOST
+
+
+def test_very_long_answers_are_judged_quickly():
+    began = time.monotonic()
+    for word in ("which app ", "VLC ", "not find ", "n't ", " ", "VLC is not installed. ", "没有", "电脑", "but ", "app 'x' "):
+        live_brain.says_not_there(word * (20000 // len(word)), "vlc")
+    assert time.monotonic() - began < 2
 
 
 def test_a_number_that_the_app_showed_before_the_open_that_found_nothing_is_taken():

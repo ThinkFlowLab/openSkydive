@@ -4,6 +4,7 @@ import base64
 import json
 import re
 import struct
+import time
 from pathlib import Path
 
 import pytest
@@ -2689,7 +2690,7 @@ def test_a_number_that_only_an_earlier_action_showed_is_sent_back_to_be_checked(
                [act(3, "finish", answer="The total is 1234")], [act(4, "finish", answer="It is empty")]])
     history = [SYSTEM, {"role": "user", "content": "Add it up"}]
     for shown in ("Total 1234", "Total 0"):
-        history += result(ask(b, history).calls[0]["id"], f"{SENT}\nTree: diff\n+\t30 text {shown}")
+        history += result(ask(b, history).calls[0]["id"], f"{SENT}\nTree: full\n+\t30 text {shown}")
     assert ask(b, history).text == "It is empty" and "The app is right and your answer is not" in str(sent())
 
 
@@ -2722,9 +2723,17 @@ def _finish_with_a_number(first, *shown, took=TYPED, answer="It is 987654.", wor
 @pytest.mark.parametrize("first, shown", [
     (_typing("987654"), [SHORT_LIST]), (_typing("987,654\t12"), [SHORT_LIST]), (IN_STEPS, [SHORT_LIST]), (_typing("Total"), [LONG_LIST]),
     (_typing("987654"), [LONG_LIST + "\n\t9000 cell 98765"]),
-    (_typing("Total"), [LONG_LIST, CHANGES]), (_typing("Total"), ["Tree: deferred (MCP text budget)"]),
+    (_typing("Total"), [CHANGES]), (_typing("Total"), [LONG_LIST, CHANGES]), (_typing("Total"), ["Tree: deferred (MCP text budget)"]),
     (_typing("Total"), [SHORT_LIST + "\n\tChildren: 40/5000 read; partial; read()"]),
     (_typing("Total"), [SHORT_LIST + "\nElement 31: Children: 40/5000 read; partial"]),
+    *[(_typing("Total"), [SHORT_LIST.replace("Tree: full", f"Tree: {head}")]) for head in (
+        "unavailable", "not requested", "not expanded; directory only.", "incomplete. Only the first 9 of 90 lines are shown.",
+        "partial (presentation budget exhausted; unprepared captured facts not expanded)",
+        "full (subtree 5 only; ancestors and other window contents not expanded)")],
+    *[(_typing("Total"), [SHORT_LIST + "\n" + left_out, *then]) for then in ([], [CHANGES], [TYPED]) for left_out in (
+        "\t\tChildren: 40/5000 read, offset 200; partial; cursor below", "\t\tChildren: showing 40 of 5000 items; partial: children not fully read",
+        "\t\tChildren: total 5000; partial: slow", "\t\tChildren: 40/5000 read, offset 4960; end of direct children",
+        "Window 0 tree partial: observation stopped at the time limit")],
     (_typing("Total"), [SHORT_LIST, CHANGES + "\n+\t\tChildren: 40/5000 read; partial"])])
 def test_a_number_that_was_typed_or_that_no_whole_list_lacks_is_to_be_compared_with_the_picture_once(first, shown, words):
     assert _finish_with_a_number(first, *shown, words=words) == ("It is 987654.", 1, 0)
@@ -2732,10 +2741,38 @@ def test_a_number_that_was_typed_or_that_no_whole_list_lacks_is_to_be_compared_w
 
 @pytest.mark.parametrize("first, shown", [
     (_typing("Total"), [SHORT_LIST + "\n\tChildren: 0/31 read; partial"]), (_typing("987654"), [LONG_LIST, CHANGES.replace("1235", "97654")]),
+    (_typing("Total"), [SHORT_LIST + "\n\tChildren [elements 1–3]: 0/20 read; partial; each read()"]),
+    (_typing("Total"), [SHORT_LIST.replace("full", "full (current UI only)")]), (_typing("Total"), [SHORT_LIST.replace("Total", "partial total")]),
     (_typing("Total"), [SHORT_LIST]), (_typing("Total"), [SHORT_LIST, CHANGES]), (_typing("987654"), [SHORT_LIST.replace("1234", "98765")]),
     (_typing("987654"), [SHORT_LIST.replace("1234", "9876554")]), (_typing("987654"), [SHORT_LIST, CHANGES.replace("1235", "97654")])])
 def test_a_number_that_nobody_typed_or_that_lost_a_digit_is_not_taken(first, shown):
     assert _finish_with_a_number(first, *shown) == ("I do not know", 0, 3)
+
+
+def test_each_task_of_a_conversation_has_its_own_comparison_with_the_picture():
+    said = [act(n, "finish", answer=f"It is {number}.") for n, number in ((3, "987654"), (4, "987654"), (6, "876543"), (7, "876543"))]
+    b = brain([[_typing("987654")], [act(2, "look", app=1)], [said[0]], [said[1]], [act(5, "type", app=1, title="Enter it", text="876543")],
+               [said[2]], [said[3]]])
+    history = [SYSTEM, {"role": "user", "content": "Put the number in the sheet"}]
+    for text in (TYPED, SHORT_LIST):
+        history += result(ask(b, history).calls[0]["id"], text)
+    assert ask(b, history).text == "It is 987654."
+    history += [{"role": "assistant", "content": "It is 987654."}, {"role": "user", "content": "Now the other one"}]
+    history += result(ask(b, history).calls[0]["id"], TYPED)
+    assert ask(b, history).text == "It is 876543."
+    assert str(sent()).count("Compare the number with the last picture") == 2
+
+
+def test_a_list_of_changes_after_a_new_whole_list_is_held_to_that_one():
+    left_out = SHORT_LIST + "\n\tChildren: total 5000; partial: slow\nWindow 0 tree partial: slow"
+    assert _finish_with_a_number(_typing("Total"), left_out, SHORT_LIST, CHANGES) == ("I do not know", 0, 3)
+
+
+def test_very_long_lists_are_judged_quickly():
+    began = time.monotonic()
+    for text in (HEAD + "\n" * 40000, HEAD + "\t" * 40000, HEAD + "Children " * 5000, HEAD + "Window " * 5000):
+        live_brain._whole_list(text)
+    assert time.monotonic() - began < 1
 
 
 def test_a_number_whose_typing_was_refused_is_not_taken():

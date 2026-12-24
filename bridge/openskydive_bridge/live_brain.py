@@ -236,7 +236,9 @@ NOT_IN_LIST = ("Not finished: your answer has {numbers}, which the last list of 
                "things out. Compare the number with the last picture, digit by digit. If it is the same there, call finish again and "
                "change nothing; if it is not, correct it first.")
 _APP_KEY = re.compile(r"computer\.app\('[^'\n]*'\)")
-_NOT_WHOLE = re.compile(r"^Tree: (?:deferred|partial)\b|^[+~]?\s*(?:Element \d+: )?Children\b.*?: [1-9]\d*/\d+ read; partial\b", re.M)
+_TREE_IS = re.compile(r"^Tree: (.*)$", re.M)
+_LEFT_OUT = re.compile(r"^[+~]?[\t ]*(?:(?:Element \d+: )?Children\b(?![^:\n]*: 0/)[^\n]*(?:partial|offsets? [1-9])|"
+                       r"(?:Window|Captured|Application)[^:\n]* tree partial:)", re.M)
 _ELEMENT_NUMBER = re.compile(r"(?:^[+~-]?[\t ]*|\| ?|\bElement )\d+(?=[ :])", re.M)
 _DIRECTION = re.compile("[\u200e\u200f]")  # the driver writes these between a display's numbers
 _GROUPS = re.compile(r"(?<=\d)[\u202f\u00a0,.'’](?=\d{3}(?!\d))")  # what may stand between a number's thousands
@@ -279,15 +281,19 @@ OFF_GRID = ("Not run: {at} is not a point of the picture: at takes [x, y], each 
             "edge, 1000 the right or bottom one), not pixels.")
 NOT_AN_APP = "Not run: app must be a number from apps."
 _NAMES_CUT = re.compile(r"^(?!['\"]).*(?:not shown|left out of it)", re.M)
-_SAYS_NOT = re.compile(
-    r"\b(?:not|cannot|unable|\w+n['’]t)(?:\s+\w+){0,3}?\s+(?:(?:find|found|locate)(?!\s+(?:any\s+)?(?:problem|issue|error))|"
-    r"(?:installed|exist|available|open|opened|start|launch|there|here)\b|(?:on|in) (?:this|your|the) (?:computer|system|machine|list)\b)|"
-    r"\b(?:no such|no app|no program|is missing)\b|\bno\s[^.!?\n]{1,30}\son (?:this|your|the) (?:computer|system|machine)\b|"
-    r"\bwhich\b[^.!?\n]*\b(?:app|program|mean)\w*\b[^.!?\n]*\?|\bdid you mean\b|"
-    r"\bне\s+(?:был[аои]?\s+)?(?:наш|найд|установлен|существует|удалось|смог|могу)|\bнет\s+(?:такого|такой|программы|приложения|на)\b|"
-    r"\bотсутствует|\bкак(?:ое|ую|ая|ой)\b[^.!?\n]*\?|(?:没有?|没能|未能?|无法)(?:找到|安装|装|打开)|(?:电脑|系统)[^。！？\n]{0,4}没有|"
-    r"找不到|打不开|不存在|哪一?个", re.I)
-_WRONG = re.compile(r"\b(?:wrong|incorrect|mistake)\b|错|不正确", re.I)
+_NOT_THERE = (
+    r"(?:\b(?:not|\w{1,7}n['’]t)(?: been| be| currently)?\s+(?:(?:find|found|locate|located)\b(?!\s+(?:any\s+)?(?:other|problem|issue|error))|"
+    r"(?:installed|exist|available)\b|(?:on|in) (?:this|your|the) (?:computer|system|machine|list)\b)|"
+    r"\b(?:can ?not|can['’]t|could not|couldn['’]t|unable to|failed to)(?: be)? (?:find|found|locate|located|open|opened|launch|launched|start|started)\b|"
+    r"\bno such\b|\bno (?:app|application|program) (?:called|named)\b|"
+    r"\bне\s+(?:был[аои]?\s+)?(?:наш[её]?л|найден|установлен|обнаружен|существует|(?:удалось|удаётся|смог|смогла|могу) (?:найти|открыть|запустить))\w{0,3}|"
+    r"\bнет\s+(?:такого|такой|программы|приложения|на)\b|"
+    r"(?:没有?|没能|未能?|无法)(?:找到|安装|装|打开|启动)|没有(?:名为|叫)|(?:电脑|系统)[^，。！？\n]{0,4}没有|找不到|打不开|不存在)")
+_GOES_ON = r"(?:\b(?:and|but|so|then|now|first|until|before|и|но|а|сначала|теперь|поэтому)\b|但|所以|现在|然后|后来)"
+_NEAR = rf"(?:[ \"'“”‘’«»《》]{{1,3}}(?!{_GOES_ON})[a-zа-яё'’]{{1,20}})"
+_ASKS = re.compile(r"[?？]\s*$|^\W*(?:please|if|请|如果|пожалуйста|если)", re.I)
+_JOINS = re.compile(r"\b(?:but|however|но)\W{1,3}(?:\w{1,20}\W{1,3})?$|[但却]\w{0,3}\W{0,3}$", re.I)
+_BECAUSE = re.compile(r"\b(?:because|since|потому|так как)\b|因为|[:：]\s{0,3}$", re.I)
 ALREADY_RUNNING = ("Not run: {name} is running already as app {app}; opening it again could start a second copy. "
                    "Use app {app}.")
 NOT_RUNNING = ("Not run: app {app} is not running (no window), so this would start a second copy. Use the running "
@@ -837,6 +843,26 @@ def no_such_app(text: str, name: str) -> bool:
                 and not _NAMES_CUT.search(text) and not any(app and _alike(app, wanted) for app in listed))
 
 
+def says_not_there(answer: str, name: str) -> str | None:
+    words = r"\W{1,3}".join(map(re.escape, re.findall(r"\w+", name)))
+    app = rf"(?<![a-zа-яё0-9])(?:{words}|app|application|program|приложени[ея]|программ[аы]?|应用|程序|软件)(?![a-zа-яё0-9])"
+    gap = r"[ \"'“”‘’«»《》]{0,3}"
+    says = rf"(?:{app}{_NEAR}{{0,3}}?{gap}{_NOT_THERE}|{_NOT_THERE}{_NEAR}{{0,2}}?{gap}{app})(?P<tail>[^.,;:!?。，；：！？\n]{{0,80}})"
+    for found in re.finditer(says, answer, re.I):
+        rest = re.findall(r"[^.!?。！？\n]+[.!?。！？]*", answer[found.end():].lstrip(".!。！"))
+        if not re.search(_GOES_ON, found["tail"], re.I) and all(_ASKS.search(part) for part in rest if part.strip()):
+            before = answer[:found.start()]
+            last = re.split(r"[.!?。！？\n]", before)[-1]
+            return before[:len(before) - len(last)] if _BECAUSE.search(last) else _JOINS.sub("", before)
+    return None
+
+
+def _whole_list(text: str) -> bool:
+    heads = [head.strip(" .") for head in _TREE_IS.findall(text)]
+    return (any(head.startswith("full") for head in heads) and not _LEFT_OUT.search(text)
+            and all(head in ("full", "full (current UI only)", "diff", "unchanged") for head in heads))
+
+
 def did_nothing(text: str) -> bool:
     return ("ComputerUseError" in text and set(_EFFECT.findall(text)) == {"none"}
             and not any(sent in text for sent in ("Action [", "Launch: ", "OUTCOME: unconfirmed")))
@@ -1361,6 +1387,7 @@ class LiveBrain:
         # app -> its latest whole tree as the model read it in this driver session: a new connection starts from a
         # record and the last picture, with no numbered tree unless the record's last read had one.
         self._trees: dict[int, str] = {}
+        self._not_whole: set[int] = set()
         self._newest: dict[int, str] = {}  # app -> what its latest read listed, whole or only what changed
         # The same two as the model was given them: of a long one, only the parts it read.
         self._trees_given: dict[int, str] = {}
@@ -1954,27 +1981,30 @@ class LiveBrain:
     def _last_did_nothing(self) -> bool:
         return did_nothing(next(iter(self._actions_done()), ("", ""))[1])
 
-    def _says_no_such_app(self, answer: str) -> bool:
+    def _besides_no_such_app(self, answer: str) -> str | None:
         call_id, text = next(iter(self._actions_done()), ("", ""))
         asked = str(self._args.get(call_id, {}).get("app_name") or "")
-        return _SAYS_NOT.search(answer) is not None and no_such_app(text, asked)
+        return says_not_there(answer, asked) if no_such_app(text, asked) else None
 
     def _objection(self, answer: str) -> str | None:
         """Why this finish is sent back, each reason at most once in a task."""
         if self.calls == 0:
             return None
-        missing = self._says_no_such_app(answer)
-        off = _WRONG if missing else ADMITS
-        reasons = ((REFUSED_LAST, self._last_did_nothing() and not missing),
+        besides = self._besides_no_such_app(answer)
+        said = answer if besides is None else besides
+        reasons = ((REFUSED_LAST, self._last_did_nothing() and besides is None),
                    (ENDS, self._scrolled_any),  # no picture has shown the list's end yet
-                   (OFF, off.search(_CANNOT.sub("", answer) if self._compared else answer)),
+                   (OFF, ADMITS.search(_CANNOT.sub("", said) if self._compared else said)),
                    (MISSED, self._missed),
                    (CHECK, self._check and not self._objected))
         for why, applies in reasons:
             if applies and why not in self._objected:
                 self._objected.append(why)
                 return why
-        return self._not_shown(answer) if self._objected.count(UNSEEN) < UNSEEN_MOST else None
+        unseen = self._not_shown(answer) if self._objected.count(UNSEEN) < UNSEEN_MOST else None
+        if unseen is None and NOT_IN_LIST in self._objected:
+            self._objected.remove(NOT_IN_LIST)
+        return unseen
 
     def _not_shown(self, answer: str) -> str | None:
         """What to say to an answer with a number of three digits or more that neither the app nor the person gave."""
@@ -1984,10 +2014,11 @@ class LiveBrain:
         if not missing:
             return None
         typed = self._typed()
-        tree = self._last_result if _TREE_WHOLE.search(self._last_result) else f"{self._last_result}\n{self._trees.get(self._shown_app, '')}"
-        whole = len(_slimmed(tree)) <= RESULT_KEEP and not _NOT_WHOLE.search(tree)
+        full = _TREE_WHOLE.search(self._last_result) is not None
+        tree = self._last_result if full else f"{self._last_result}\n{self._trees.get(self._shown_app, '')}"
+        whole = len(_slimmed(tree)) <= RESULT_KEEP and _whole_list(tree) and (full or self._shown_app not in self._not_whole)
         near = _long_numbers(_ELEMENT_NUMBER.sub("", _APP_KEY.sub("", self._last_result)))
-        lost = {n for n in missing if any(_one_lost(n, m) for m in near)} if whole or not _TREE_WHOLE.search(self._last_result) else set()
+        lost = {n for n in missing if any(_one_lost(n, m) for m in near)} if whole or not full else set()
         wrong = [n for n in missing if n in lost or whole and n not in typed]
         if not wrong:
             if NOT_IN_LIST in self._objected:
@@ -2519,6 +2550,7 @@ class LiveBrain:
                 self._newest_given[app] = self._trees_given[app] + "\n" + self._newest_given[app]
             self._trees[app], self._trees_given[app], self._parts[app] = _slimmed(text), self._newest_given[app], part
             self._kept_trees.discard(app)
+            (self._not_whole.discard if _whole_list(text) else self._not_whole.add)(app)
 
     def _found(self, app: int | None, find: Callable[[str], Any]) -> Any:
         """What ``find`` finds in the first of the app's lists that has it (``_lists``)."""
