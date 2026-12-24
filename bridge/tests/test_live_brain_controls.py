@@ -9,7 +9,7 @@ import pytest
 from openskydive_bridge import live_brain, restart
 from openskydive_bridge.live_brain import KEPT_BACK, REDRAWN, REFUSED_LAST, TICKED_ONCE, GaveUp
 
-from .test_live_brain import SYSTEM, FakeWire, act, ask, gemini, png, preamble_act, result, sent
+from .test_live_brain import SCOPE, SYSTEM, FakeWire, act, ask, gemini, png, preamble_act, result, sent
 
 MAIL = "Mock Mail"
 TREE = 'App: "Mail".\nTree: full\n0 window Mail\n\t34 button Newsletters'
@@ -556,3 +556,147 @@ def test_a_number_that_the_app_showed_before_the_open_that_found_nothing_is_take
 def test_another_action_refused_with_such_words_is_sent_back():
     call = act(2, "click", app=1, element=5, title="Open vlc")
     assert _finish_after([NO_VLC.format(names=OTHERS)], "VLC could not be found.", last=call) == [REFUSED_LAST, live_brain.OFF]
+
+
+FILES = "Window 0\nTree: full\n4 row Report\n5 row Notes\n6 tick box Keep"
+OPENED = "Action [dispatched]: #1 Window 0 / click.\nWindow 0\nTree: diff\n+40 menu item Rename\n+41 menu item Delete\n+42 menu item Properties"
+
+
+def files(*replies):
+    b = gemini([[act(1, "look", app=1)], *replies])
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "Tidy up"}]
+    return b, history + result(ask(b, history).calls[0]["id"], FILES, png(1000, 500))
+
+
+@pytest.mark.parametrize("target, code", [
+    ({"element": 4}, 'app.element(4).click(ClickOption(button="right"))'), ({"at": [500, 500]},
+        'app.click(ClickOption(button="right"), at=app.point((500, 250), window=0))'),
+    ({"element": 4, "double": True}, 'app.element(4).click(ClickOption(button="right"))')])
+@pytest.mark.parametrize("title", ["Right click on Report", "Open the menu of Report", "Click Notes"])
+def test_a_right_click_is_made_with_the_right_button_where_the_model_asked_for_it(target, code, title):
+    from openskydive_bridge import live_brain
+    from openskydive_bridge.gate import needs_confirmation
+
+    b, history = files([act(2, "click", app=1, title=title, right=True, **target)])
+    call = ask(b, history).calls[0]["args"]
+    assert code in call["code"] and "app.read(" in call["code"].split(code)[1] and not needs_confirmation(call["title"], call["code"], label="Report")
+    if "at" in target:
+        assert live_brain._POINTER.match(code)
+
+
+@pytest.mark.parametrize("title", ["Right click on Report", "Right-click Report", "right click", "右键点击 Report", "右击报告", "鼠标右键单击"])
+@pytest.mark.parametrize("target", [{"element": 4}, {"at": [500, 500]}, {}])
+@pytest.mark.parametrize("right", [{}, {"right": False}])
+def test_a_right_click_only_in_words_is_not_made_with_the_left_button_and_the_model_hears_how(title, target, right):
+    from openskydive_bridge.live_brain import SET_RIGHT
+
+    b, history = files([act(2, "click", app=1, title=title, **target, **right)], [act(3, "wait", app=1, seconds=1)])
+    assert ask(b, history).calls[0]["id"] == "c3" and ("output", "c2", SET_RIGHT) in sent()
+
+
+@pytest.mark.parametrize("title", [
+    "Click Copy in the right-click menu", "Click Copy in the right-click popup", "Right-click menu: Rename", "Right click context menu: Copy",
+    "右键菜单中点击重命名", "在右键弹出的菜单中点击复制", "Open right click notes.txt", "Enable secondary click", "Dismiss the right-click overlay",
+    "Нажать правую кнопку «Далее»", "Open context menu for Reddit", "Click the right arrow", "Choose Align right", "Click 右侧"])
+def test_other_titles_with_these_words_are_left_clicks_as_before(title):
+    b, history = files([act(2, "click", app=1, title=title, element=4)])
+    assert "app.element(4).click()" in ask(b, history).calls[0]["args"]["code"]
+
+
+@pytest.mark.parametrize("item", [dict(element=41, title="Click 41"), dict(element=41, title="Choose it"), dict(at=[300, 300],
+    title="Delete the file"), dict(at=[300, 300], title="Click Delete")])
+def test_a_menu_item_that_deletes_is_never_run_with_the_right_click_and_goes_to_the_gate_as_risky(item):
+    from openskydive_bridge.gate import needs_confirmation
+
+    b, history = files([act(2, "click", app=1, title="Right click on Report", element=4, right=True), act(3, "click", app=1,
+        **item)], [act(4, "click", app=1, **item)])
+    first = ask(b, history).calls[0]
+    assert first["args"]["code"].count(".click(") == 1 and 'button="right"' in first["args"]["code"]
+    chosen = ask(b, history + result(first["id"], OPENED, png(1000, 499))).calls[0]
+    code = chosen["args"]["code"]
+    assert chosen["id"] == "c4" and "right" not in code and needs_confirmation(chosen["args"]["title"], code, label=b._labels.of(code))
+    assert any(s[0] == "output" and s[1] == "c3" and s[2].startswith("Not run") for s in sent())
+
+
+def test_the_model_is_offered_the_right_button_in_click_and_in_steps():
+    from openskydive_bridge.live_brain import BRAIN_TOOLS
+
+    fields = {t["name"]: t["parameters"]["properties"] for t in BRAIN_TOOLS}
+    for offered in (fields["click"]["right"], fields["steps"]["actions"]["items"]["properties"]["right"]):
+        assert offered["type"] == "boolean" and "context menu" in offered["description"]
+
+
+def test_in_steps_a_right_click_is_the_last_action_that_runs():
+    b, history = files([act(2, "steps", app=1, actions=[{"do": "click", "title": "Notes", "element": 5}, {"do": "click",
+        "title": "Right click on Report", "element": 4, "right": True}, {"do": "click", "title": "Choose it", "element": 41}])])
+    code = ask(b, history).calls[0]["args"]["code"]
+    assert 'app.element(4).click(ClickOption(button="right"))' in code and "element(41)" not in code
+
+
+def test_a_right_click_on_a_control_drawn_anew_is_made_again_with_the_right_button():
+    b, history = files([act(2, "click", app=1, title="Open its menu", element=6, right=True)])
+    history += result(ask(b, history).calls[0]["id"], EXPIRED)
+    history += result(ask(b, history).calls[0]["id"], FILES.replace("6 tick", "16 tick"), png(1000, 500))
+    assert 'app.element(16).click(ClickOption(button="right"))' in ask(b, history).calls[0]["args"]["code"]
+
+
+@pytest.mark.parametrize("title", ["Click Confirm", "Right click on Confirm", "Right-click Confirm", "右键点击Confirm"])
+def test_a_right_click_at_a_point_on_a_control_the_person_is_asked_about_carries_its_label(title):
+    from openskydive_bridge.gate import needs_confirmation
+
+    b, history = files([act(2, "click", app=1, title="Open it", element=4)], [act(3, "click", app=1, title=title, at=[500, 500], right=True)])
+    history += result(ask(b, history).calls[0]["id"], OPENED + "\n+43 menu item Confirm", png(1000, 499))
+    call = ask(b, history).calls[0]["args"]
+    assert 'app.element(43).click(ClickOption(button="right"))' in call["code"] and call["title"] == title
+    assert needs_confirmation(call["title"], call["code"], label=b._labels.of(call["code"]))
+
+
+@pytest.mark.parametrize("value, made", [(True, "right"), ("true", "right"), ("True", "right"), (1, "right"), (False, "left"),
+    ("false", "left"), (0, "left"), (None, "left"), ("yes", None), (2, None), ([], "left")])
+def test_what_the_model_writes_for_right_is_taken_as_right_left_or_refused(value, made):
+    from openskydive_bridge.live_brain import RIGHT_IS
+
+    b, history = files([act(2, "click", app=1, title="Open the menu of Report", element=4, right=value)], [act(3, "wait", app=1, seconds=1)])
+    call = ask(b, history).calls[0]
+    assert call["id"] == ("c3" if made is None else "c2") and (("output", "c2", RIGHT_IS) in sent()) is (made is None)
+    assert ('button="right"' in call["args"]["code"]) is (made == "right")
+
+
+def test_a_right_click_whose_menu_is_not_in_the_picture_is_not_said_to_have_changed_nothing():
+    from openskydive_bridge.live_brain import MISSED, NO_EFFECT
+
+    b, history = files([act(2, "click", app=1, title="Right click on the page", at=[500, 500], right=True)], [act(3, "finish",
+        answer="Opened")], [act(4, "finish", answer="Opened")])
+    history += result(ask(b, history).calls[0]["id"], OPENED, png(1000, 500))
+    assert ask(b, history).text == "Opened" and MISSED not in str(sent()) and NO_EFFECT not in str(sent())
+
+
+def test_a_button_whose_own_name_has_these_words_is_clicked_and_pressed_as_before():
+    tree = FILES + "\n7 button Right Click Me"
+    for call in (act(2, "click", app=1, title="Click Right Click Me", element=7), act(2, "click", app=1,
+        title="Click Right Click Me", at=[500, 500]), act(2, "press", app=1, names=["Right Click Me"])):
+        b = gemini([[act(1, "look", app=1)], [call]])
+        history = [SYSTEM, {"role": "user", "content": preamble_act() + "Try it"}]
+        history += result(ask(b, history).calls[0]["id"], tree, png(1000, 500))
+        assert "app.element(7).click()" in ask(b, history).calls[0]["args"]["code"]
+
+
+def test_a_right_click_on_a_tick_box_does_not_count_as_ticking_it():
+    b, history = files([act(2, "click", app=1, title="Its menu", element=6, right=True), act(3, "click", app=1, title="Tick it",
+        element=6)], [act(4, "wait", app=1, seconds=1)])
+    first = ask(b, history).calls[0]
+    ask(b, history + result(first["id"], OPENED, png(1000, 499)))
+    assert ("output", "c3", TICKED_ONCE) not in sent()
+
+
+@pytest.mark.parametrize("target", ["app.element(4).click({})", "app.click({}, at=app.point((5, 5), window=0))"])
+def test_a_right_click_is_let_through_in_a_task_that_shares_the_app_it_is_in_and_no_other(target):
+    code = 'app = computer.app("{}")\n' + target.replace("{}", 'ClickOption(button="right")') + '\napp.read(view="both", window=0)'
+    assert SCOPE.refusal(code.replace("{}", "Calculator")) is None and SCOPE.refusal(code.replace("{}", "Mail"))
+
+
+def test_a_right_click_is_not_counted_as_picking_a_row():
+    row = act(2, "click", app=1, title="Right click on Report", element=4, right=True)
+    b, history = files([row], [act(3, "click", app=1, title="Right click on Notes", element=5, right=True)])
+    ask(b, history + result(ask(b, history).calls[0]["id"], OPENED, png(1000, 499)))
+    assert b._picked == 0

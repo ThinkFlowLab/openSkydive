@@ -94,6 +94,7 @@ CUT_REST = "[{left} more characters are not shown.]"
 _APP = {"type": "integer", "description": "The app's number from apps."}
 _DOUBLE = {"type": "boolean", "description": "A double-click (select a word, open an item); two single clicks are "
                                               "not one."}
+_RIGHT = {"type": "boolean", "description": "A right click, which opens the context menu of what is clicked."}
 _TITLE = {"type": "string", "description": "A short imperative title of this step, in the request's language."}
 _AT = {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2,
        "description": "[x, y] on a 0-1000 grid across the latest picture of this app (x from the left edge, y "
@@ -119,7 +120,7 @@ BRAIN_TOOLS: tuple[dict, ...] = (
           ["app_name", "title"]),
     _tool("click", "Click a numbered element, or a spot of the latest picture. Then the window is read again."
           " One action: when the picture already shows the next targets too, use steps instead.",
-          {"app": _APP, "title": _TITLE, "element": _ELEMENT, "at": _AT, "double": _DOUBLE}, ["app", "title"]),
+          {"app": _APP, "title": _TITLE, "element": _ELEMENT, "at": _AT, "double": _DOUBLE, "right": _RIGHT}, ["app", "title"]),
     _tool("type", "Type text into a numbered element (or, without one, where the app's focus is). Then the "
           "window is read again. One action: when the picture already shows the next targets too, use steps instead.",
           {"app": _APP, "title": _TITLE, "text": {"type": "string"}, "element": _ELEMENT,
@@ -146,7 +147,7 @@ BRAIN_TOOLS: tuple[dict, ...] = (
           {"app": _APP, "actions": {"type": "array", "minItems": 1, "maxItems": 16, "items": {
               "type": "object", "required": ["do", "title"], "properties": {
                   "do": {"type": "string", "enum": list(STEP_ACTIONS)}, "title": _TITLE,
-                  "element": _ELEMENT, "at": _AT, "double": _DOUBLE,
+                  "element": _ELEMENT, "at": _AT, "double": _DOUBLE, "right": _RIGHT,
                   "text": {"type": "string", "description": "type: the text."},
                   "replace": {"type": "boolean"}, "enter": {"type": "boolean"},
                   "key": {"type": "string", "description": "key: a key or combination."},
@@ -292,6 +293,10 @@ REPLACE_WHERE = ("Not run: replace needs element, the number of the field whose 
 NO_TARGET = "Not run: give element (a number from the latest look) or at ([x, y], 0-1000)."
 # A point off the grid was clamped to its edge before: the v6 calculator test's points were in another convention
 # (half the x, raw pixels for y), and clamped they still pressed keys, the wrong ones.
+SET_RIGHT = ("Not run: this would have been a left click. For a right click, make the same call with right set to true. For a left click, "
+             "leave the words about a right click out of the title.")
+RIGHT_IS = "Not run: right takes true or false."
+_RIGHT_SAID = re.compile(r"\W*right[\s-]*click\b(?![\s-]*(?:context[\s-]*)?(?:menu|popup))|(?:鼠标)?右键(?:单击|点击)|右击", re.I)
 OFF_GRID = ("Not run: {at} is not a point of the picture: at takes [x, y], each from 0 to 1000 (0 the left or top "
             "edge, 1000 the right or bottom one), not pixels.")
 NOT_AN_APP = "Not run: app must be a number from apps."
@@ -740,7 +745,7 @@ def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = 
     element = args.get("element")
     has_element = isinstance(element, int) and not isinstance(element, bool)
     if name == "click":
-        option = "ClickOption(count=2), " if args.get("double") is True else ""
+        option = 'ClickOption(button="right"), ' if is_right(args) else "ClickOption(count=2), " if args.get("double") is True else ""
         if has_element:
             act = f"app.element({element}).click({option.rstrip(', ')})"
         elif args.get("at") is not None:
@@ -821,7 +826,7 @@ def _parts(acts: list[str], calls: list[dict]) -> list[list[dict]]:
 POINTER_GAP = 0.25  # seconds between pointer actions run as one call
 _TIME_LINE = re.compile(r"(?m)^(?:import time|time\.sleep\(([\d.]+)\))\n")  # whole lines: typed text is one quoted line
 _POINT_PX = re.compile(r"app\.point\(\((-?\d+), (-?\d+)\)")
-_POINTER = re.compile(r"^app\.(?:click\((?:ClickOption\(count=2\), )?at=|drag\(|scroll\()")
+_POINTER = re.compile(r"^app\.(?:click\((?:ClickOption\((?:count=2|button=.right.)\), )?at=|drag\(|scroll\()")
 _LINES = re.compile(r"[\t\r\n\u2028\u2029]")
 _PLAIN_KEY = re.compile(r"^(?:[A-Za-z0-9]|[-+*/=.,%()]|BackSpace|Backspace|Delete|space|Space)$")
 
@@ -832,11 +837,17 @@ def _needs_time(call: dict) -> bool:
     return _POINTER.match(act) is not None or act.startswith("import time")
 
 
+def is_right(args: dict) -> bool:
+    return str(args.get("right")).strip().lower() in ("true", "1", "1.0")
+
+
 def ends_group(name: str, args: dict) -> bool:
     """Whether an action may change what the picture shows beyond its own target (a scroll, a drag, a wait, Enter,
     Escape, a shortcut, a read) or sends something: the actions after it in a reply were aimed at a picture that may
     no longer hold, so they are not run."""
     if name in ("apps", "look", "open", "scroll", "drag", "wait"):
+        return True
+    if name == "click" and is_right(args):
         return True
     if name == "key":
         return not _PLAIN_KEY.match(str(args.get("key") or "").strip())
@@ -1743,7 +1754,7 @@ class LiveBrain:
         if app is None or len(found) != 1 or not _TREE_WHOLE.search(tree):
             return None
         self._labels.saw(tree)
-        args = {"app": app, "title": again.get("title"), "element": int(found[0])}
+        args = {"app": app, "title": again.get("title"), "element": int(found[0]), "right": again.get("right")}
         if self._asks({"name": "click", "args": args}):
             return None
         self._acted_on.add(app)
@@ -1967,10 +1978,10 @@ class LiveBrain:
                             self._scrolled.add(app)
                             self._scrolled_any = self._ever_scrolled = True
                         elif c["name"] == "click":
-                            self._picked += 1
+                            self._picked += not is_right(c["args"])
                             self._acted_on.add(app)
                             at = c["args"].get("at")
-                            if at is not None and not isinstance(c["args"].get("element"), int):
+                            if at is not None and not isinstance(c["args"].get("element"), int) and not is_right(c["args"]):
                                 if app not in self._clicked:
                                     self._aimed[app] = []
                                 self._clicked.add(app)
@@ -2122,7 +2133,7 @@ class LiveBrain:
 
     def _box_of(self, call: dict) -> tuple[int | None, int] | None:
         """The app and number of the tick box or switch that a click is for, if it is for one."""
-        if call["name"] != "click":
+        if call["name"] != "click" or is_right(call["args"]):
             return None
         app = self._app_of(call)
         try:
@@ -2161,12 +2172,23 @@ class LiveBrain:
     def _click_args(self, app: int | None, args: dict) -> dict:
         """A click's arguments, by the control its title names in the app's latest read, else in its latest whole one.
         A target the model gave is changed only to a control that it was shown."""
+        if not is_right(args) and str(args.get("right") or "").strip().lower() not in ("", "false", "0", "none", "null"):
+            raise Refused(RIGHT_IS)
+        title = str(args.get("title") or "")
+        if is_right(args):
+            plain = {**args, "title": " ".join(_RIGHT_SAID.sub("Click ", title).split()), "right": None}
+            return {**self._click_args(app, plain), "title": title, "right": True}
         missing = str(args.get("title"))
         if args.get("element") is None and args.get("at") is None and missing in self._no_such:
             raise Refused(NO_SUCH.format(name=missing, count=self._no_such[missing] or "no"))
         aimed = args.get("element") is not None or args.get("at") is not None
         titled = (_as_titled(args, tree) for tree in self._lists(app)[:2 if aimed else None])
-        return next((given for given in titled if given != args), args)
+        given = next((given for given in titled if given != args), args)
+        number = given.get("element")
+        named = type(number) is int and any(title.lower() in w.lower() for w in self._labels.words(number))
+        if _RIGHT_SAID.match(title) and not named:
+            raise Refused(SET_RIGHT)
+        return given
 
     def _look_args(self, app: int | None, args: dict) -> dict:
         """A look's arguments, at the window the model chose in this app before when it names none.
