@@ -1,9 +1,10 @@
 """Gets the driver ready when the user starts to speak and no task runs, so that the task they say does not wait for it.
 
-On Windows every task ends with a reset of the driver's worker, and nothing starts the next one (patch 0008's prestart
-is off there: it starts before the session's input guard is set). So a task's first call waited 1.56 s (median of 29
-tasks, 2026-12-23): 0.75 s for the worker's Python, 0.5 s to connect to the native driver, 0.28 s for the listing itself.
-A spoken request took 4 s or more from its first sound to its task, so the first two can be done by then.
+On Windows a task's first call waited 1.56 s (median of 29 tasks, 2026-12-23): 0.75 s for the worker's Python, 0.5 s to
+connect to the native driver, 0.28 s for the listing itself. Since patch 0015 a reset starts the next worker's Python,
+but not the native driver, which must not start before a call's input guard is set; and before the first task there is no
+reset. So the first task still waits for both, and a later one for the connection. A spoken request took 4 s or more from
+its first sound to its task, so both can be done by then.
 
 ``CONNECT_ONLY`` is one ordinary computer_use call, so the driver sets its input guard around it as around any other. It
 starts the worker and connects, and that is all: it lists no app, reads no window, takes no picture and sends no input,
