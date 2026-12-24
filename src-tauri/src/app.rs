@@ -1040,7 +1040,10 @@ fn cancel_install(core: tauri::State<'_, Core>) {
 #[cfg(feature = "update-test")]
 fn install_test_update(app: &AppHandle) {
     let Ok(manifest) = std::env::var("OPENSKYDIVE_TEST_UPDATE") else { return };
-    if let Err(error) = install_from(app, manifest, app.package_info().version.to_string()) {
+    // The test app starts at 0.0.0. The signed target is the unmodified build of this checkout.
+    let target = env!("CARGO_PKG_VERSION");
+    assert_ne!(app.package_info().version.to_string(), target);
+    if let Err(error) = install_from(app, manifest, target.to_string()) {
         eprintln!("openSkydive: update: {error}");
     }
 }
