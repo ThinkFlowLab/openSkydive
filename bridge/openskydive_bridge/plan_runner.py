@@ -80,6 +80,8 @@ from .plan_steps import (
     Plan,
     Step,
     none_on_screen,
+    numbered,
+    other_window,
     element_read_code,
     on_screen_code,
     seen_instead,
@@ -335,7 +337,7 @@ class PlanRun:
     async def _plan(self, arguments: object) -> Plan | Outcome:
         plan = read_plan(arguments, None)
         current = getattr(self._watch, "ids_current", None)
-        stale = current is not None and any(s.element is not None for s in plan.steps) and not current(plan.app)
+        stale = current is not None and any(numbered(s) for s in plan.steps) and not current(plan.app)
         session = getattr(self._watch, "session", None)
         # One read before any step: the window's state, and the tree element numbers are checked against.
         started = self._clock()
@@ -467,7 +469,9 @@ class PlanRun:
                 await self._sleep(step.seconds)
                 reply: Reply | str | Held = Reply(True, "")
             else:
-                seen, confirmed_at = None, 0.0
+                seen, confirmed_at = None, self._clock()
+                if step.window is not None:
+                    self._goes_to(step, self._tree or "", record)
                 if step.element is not None:
                     # What the element shows now, not what the last read showed: a step judged on an old
                     # label may click a button that became "Pay" since (desktop 12-22).
@@ -487,10 +491,15 @@ class PlanRun:
                     if seen is not None and (asked or self._clock() - confirmed_at > RECHECK_AFTER):
                         record["rechecked"] = True
                         await self._still(app, step, seen, record)
+                    if step.window is not None and (asked or self._clock() - confirmed_at > RECHECK_AFTER):
+                        record["rechecked"] = True
+                        self._tree, self._fresh = await self._read(app), True
+                        self._goes_to(step, self._tree, record)
                     if step.expect.kind == REGION_CHANGE:
                         await ready()
 
-                hook = confirmed if step.expect.kind == REGION_CHANGE or seen is not None else None
+                hook = (confirmed if step.expect.kind == REGION_CHANGE or seen is not None or step.window is not None
+                        else None)
                 quick = not asked and self._quick(step)
                 record.pop("quick", None)  # from an attempt that a pause held back
                 if quick:
@@ -600,6 +609,13 @@ class PlanRun:
                 and following is not None
                 and all(s.kind == "click" and s.element is not None for s in (step, following))
                 and following.element != step.element and not risky_words(step.title))
+
+    def _goes_to(self, step: Step, tree: str, record: dict) -> None:
+        """The step does not run unless the window it names is the app's current one in this tree."""
+        why = other_window(step.window, tree)
+        if why is not None:
+            record["result"] = "refused"
+            raise _Stop(f"not run: {why}")
 
     async def _act(self, step: Step, code: str, risky: bool, record: dict, ready=None, *,
                    quick: bool = False) -> Reply | str | Held:
@@ -848,10 +864,10 @@ class PlanRun:
             raise _Stop(RENUMBERED)
 
     def _rest_renumbered(self, app: Selector) -> bool:
-        """Whether a step still to run names an element by a number of an earlier driver session."""
+        """Whether a step still to run names an element or a window by a number of an earlier driver session."""
         ids_current = getattr(self._watch, "ids_current", None)
         return (ids_current is not None and not ids_current(app)
-                and any(step.element is not None for step in self._rest))
+                and any(numbered(step) for step in self._rest))
 
     async def _after_pause(self, app: Selector, holds: int, record: dict) -> None:
         """A fresh look after a pause: a window that became unusable, or a tree not the one last read, stops the plan."""
