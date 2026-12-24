@@ -688,7 +688,7 @@ async def test_a_reply_that_never_ends_closes_the_turn_and_lets_the_connection_g
         while not app.backend.closed:
             await asyncio.sleep(0.01)
     await app.backend.on_event(call("start_task", text="open the calculator"))
-    assert not app.of("voice_request")
+    assert not [e for e in app.of("voice_request") if e.fields["submit"]]
 
 
 class SlowLine(FakeBackend):
