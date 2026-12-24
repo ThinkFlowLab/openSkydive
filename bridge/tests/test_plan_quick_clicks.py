@@ -12,7 +12,6 @@ from openskydive_bridge import driver_options
 from openskydive_bridge.authorizer import BRIDGE_ONLY_NOTE, quick_element_click
 from openskydive_bridge.gate import Gate, takes_over_input
 from openskydive_bridge.jiuwen_agent import JiuwenAgent, ToolkitDesktop
-from openskydive_bridge.jiuwen_tools import RunPlanTool
 from openskydive_bridge.plan_runner import PlanState
 from openskydive_bridge.scope import EveryApp
 from openskydive_bridge.window_frames import DeliveredFrames
@@ -331,6 +330,9 @@ REGION = {"kind": "click", "title": "Tap the star", "at": [40, 30], "expect": {"
 async def test_checks_looks_and_the_models_report_never_use_an_early_picture(last):
     """An early picture may show the app half-way, so nothing is judged by it and the model never gets it: each check,
     each look at a pressed button and the plan's report come from a call of their own that asks for no early picture."""
+    pytest.importorskip("openjiuwen")  # CI's bridge job runs without it; its bridge-jiuwen job has it
+    from openskydive_bridge.jiuwen_tools import RunPlanTool
+
     driver = PicturedDriver()
 
     async def yes(title, code, **options):
