@@ -13,6 +13,7 @@ from .code_loop import Worker, begin_run, reset_when_held
 from .driver import Desktop, run_step
 from .instant import (
     ABORT_PREFIX,
+    BINDING_PREFIX,
     MARKER_VERIFIED,
     TIMING_PREFIX,
     InstantStep,
@@ -42,6 +43,27 @@ def _parse_outcome(content: tuple[Mapping[str, Any], ...]) -> tuple[str, str]:
         if stripped == MARKER_VERIFIED:
             return ("verified", "")
     return ("sent", "")
+
+
+def _parse_binding(content: tuple[Mapping[str, Any], ...]) -> tuple[int, int] | None:
+    """Parse numeric ``INSTANT_BINDING app_id=<int> window_ref=<int>`` emitted by the EveryApp script."""
+    text = _joined_text(content)
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped.startswith(BINDING_PREFIX):
+            continue
+        vals: dict[str, int] = {}
+        for token in stripped[len(BINDING_PREFIX):].split():
+            key, sep, raw = token.partition("=")
+            if not sep or key not in ("app_id", "window_ref"):
+                continue
+            try:
+                vals[key] = int(raw)
+            except ValueError:
+                continue
+        if "app_id" in vals and "window_ref" in vals:
+            return (vals["app_id"], vals["window_ref"])
+    return None
 
 
 def _parse_script_timings(content: tuple[Mapping[str, Any], ...]) -> dict[str, float]:
@@ -86,6 +108,9 @@ class InstantAgent:
         build_step_ms: float = 0.0,
         run_log: RunLog | None = None,
         on_timing: Callable[[InstantTiming], None] | None = None,
+        on_binding: Callable[[int, int], None] | None = None,
+        on_invalidate_binding: Callable[[], None] | None = None,
+        holds_epoch: Callable[[], int] | None = None,
     ):
         self._step = step
         self._desktop = desktop
@@ -98,6 +123,9 @@ class InstantAgent:
         self._build_step_ms = round(build_step_ms, 1)
         self._run_log = run_log if run_log is not None else RunLog.off()
         self._on_timing = on_timing
+        self._on_binding = on_binding
+        self._on_invalidate_binding = on_invalidate_binding
+        self._holds_epoch = holds_epoch
 
     def _finish_timing(
         self,
@@ -136,7 +164,10 @@ class InstantAgent:
             driver_overhead_ms=driver_overhead_ms,
             abort_code=abort_code,
             driver_timing_combined=(driver_call_ms is not None and not has_script_parts),
-            input_includes_postwrite_observation=(cua_input is not None),
+            input_includes_postwrite_observation=(
+                cua_input is not None and not self._step.skip_postwrite_observe
+            ),
+            window_cache_hit=self._step.used_window_cache,
         )
         self._run_log.mark("instant_finished", **timing.as_log_fields())
         if self._on_timing is not None:
@@ -145,6 +176,7 @@ class InstantAgent:
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
         step = self._step
         started_at = self._started_at if self._started_at is not None else time.perf_counter()
+        start_holds = self._holds_epoch() if self._holds_epoch is not None else None
         step_timings: dict[str, float] = {}
         script_timings: dict[str, float] = {}
         outcome = "error"
@@ -157,6 +189,7 @@ class InstantAgent:
             scope=self._scope_kind,
             target_lookup_ms=self._target_lookup_ms,
             build_step_ms=self._build_step_ms,
+            window_cache_hit=step.used_window_cache,
         )
         self._worker.set_reset(getattr(self._desktop, "reset", None))
         begin_run(authorize, self._worker)
@@ -175,13 +208,18 @@ class InstantAgent:
                         risky=step.risky,
                         recheck_target=self._recheck_target,
                         timings=step_timings,
+                        bridge_owned=step.skip_postwrite_observe,
                     )
             except asyncio.CancelledError:
                 outcome = "stopped"
+                if self._on_invalidate_binding is not None:
+                    self._on_invalidate_binding()
                 self._worker.clear_soon()
                 raise
             except Exception:
                 outcome = "error"
+                if self._on_invalidate_binding is not None:
+                    self._on_invalidate_binding()
                 await self._worker.clear()
                 raise
             finally:
@@ -193,16 +231,22 @@ class InstantAgent:
                 outcome = "not_run"
                 if self._mode in ("dry", "guide"):
                     return step.dry_summary
+                if self._on_invalidate_binding is not None:
+                    self._on_invalidate_binding()
                 if execution.note == NOT_RUN["act"]:
                     return step.skipped_summary
                 return execution.note or step.skipped_summary
 
             if execution.uncertain:
                 outcome = "uncertain"
+                if self._on_invalidate_binding is not None:
+                    self._on_invalidate_binding()
                 raise AgentFailed(execution.note or "Timed out after sending input; the action may or may not have run.")
 
             if execution.is_error:
                 outcome = "error"
+                if self._on_invalidate_binding is not None:
+                    self._on_invalidate_binding()
                 raise AgentFailed(_error_text(execution.content))
 
             script_timings = _parse_script_timings(execution.content)
@@ -210,7 +254,15 @@ class InstantAgent:
             if kind == "abort":
                 outcome = "abort"
                 abort_code = code or "unknown"
+                if self._on_invalidate_binding is not None:
+                    self._on_invalidate_binding()
                 return self._worker.told(abort_message(code, cjk=step.cjk))
+            binding = _parse_binding(execution.content)
+            if binding is not None and self._on_binding is not None:
+                if self._holds_epoch is None or self._holds_epoch() == start_holds:
+                    self._on_binding(binding[0], binding[1])
+                elif self._on_invalidate_binding is not None:
+                    self._on_invalidate_binding()
             if kind == "verified":
                 outcome = "verified"
                 return self._worker.told(step.verified_summary)
