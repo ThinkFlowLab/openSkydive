@@ -492,6 +492,78 @@ def test_a_long_list_of_changes_says_that_a_look_reads_the_window():
     assert "part=" not in changes and "Call look with this app" in changes.splitlines()[-1]
 
 
+LATE_ERROR = "ComputerUseError: click [Window 0 / Element 7]: The window did not answer.\nEffect: possible"
+
+
+@pytest.mark.parametrize("kind", ["Tree: full", "Tree: changes"])
+def test_an_error_after_a_long_tree_is_told_whole_with_every_part(kind):
+    tree = long_page().replace("Tree: full", kind)
+    for part in (None, 2, 9):
+        given = live_brain.slim(f"{tree}\n\nImage: Window 0\n{LATE_ERROR}", part)
+        assert given == "Image: Window 0\n" + LATE_ERROR + "\n" + live_brain.slim(tree, part)
+
+
+def test_an_error_after_a_tree_that_just_fits_does_not_make_it_two_parts():
+    tree = long_page(200)
+    tree += "x" * (live_brain.RESULT_KEEP - len(live_brain.slim(tree)) - 20)
+    assert len(live_brain.slim(tree)) == live_brain.RESULT_KEEP - 20 and "part 1" not in live_brain.slim(tree)
+    assert live_brain.slim(f"{tree}\n{LATE_ERROR}") == LATE_ERROR + "\n" + live_brain.slim(tree)
+
+
+def test_a_very_long_text_after_a_tree_is_cut_as_the_rest():
+    text = long_page() + "\n" + "word " * 4000
+    given = [live_brain.slim(text, n) for n in range(1, 5)]
+    assert all(len(one) < live_brain.RESULT_KEEP + 400 for one in given) and given[0].startswith("Window 0")
+    assert sum(one.count("word") for one in given) == 4000
+
+
+@pytest.mark.parametrize("mark", ["~", "+", "-", " "])
+def test_an_error_after_a_long_list_of_marked_changes_is_told(mark):
+    changes = "Tree: diff\n" + "\n".join(f"{mark}\t{n} link Story number {n} of the day" for n in range(1, 500))
+    given = live_brain.slim(f"{changes}\n{LATE_ERROR}")
+    assert given == LATE_ERROR + "\n" + live_brain.slim(changes)
+
+
+@pytest.mark.parametrize("last", ["31 text (focusable, reports focus)", "\nWindow 1, App: \"Browser\"\nTree: full\n9 dialog Save changes?"])
+@pytest.mark.parametrize("rows", [5, 400])
+def test_a_new_connection_is_given_an_element_at_the_edge_that_comes_last(rows, last):
+    b = brain([])
+    b._keep_tree(1, f"{long_page(rows)}\n{last}\n\n{LATE_ERROR}", 9)
+    stored = b._stored_tree(1, "Tree: changes")
+    assert stored.count(last.split("\n")[-1]) == 1 and "The window did not answer." not in stored
+
+
+def test_a_new_connection_is_not_given_the_error_that_followed_an_older_tree():
+    for tree in (long_page(), long_page(5), "Tree: full\n0 window Story number 1 of"):
+        b = brain([])
+        b._keep_tree(1, f"{tree}\n\n{LATE_ERROR}")
+        stored = b._stored_tree(1, "Tree: changes")
+        assert "Story number 1 of" in stored and "The window did not answer." not in stored
+
+
+@pytest.mark.parametrize("kind", ["Tree: full", "Tree: changes"])
+def test_the_model_is_told_that_its_action_failed_in_a_long_window(kind):
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, at=[500, 500], title="Open it")],
+               [act(3, "wait", app=1, seconds=1)]])
+    history = [SYSTEM, {"role": "user", "content": "Open it"}]
+    ask(b, history)
+    history += result("c1", long_page(), png(10, 10))
+    ask(b, history)
+    history += result("c2", long_page().replace("Tree: full", kind) + "\n\n" + LATE_ERROR, png(10, 10))
+    ask(b, history)
+    assert any("The window did not answer." in str(entry) and "Effect: possible" in str(entry) for entry in sent())
+
+
+def test_an_earlier_result_in_a_recap_still_begins_with_its_window():
+    calls = [act(1, "look", app=1), act(2, "look", app=1)]
+    b = brain([[call] for call in calls])
+    history = [SYSTEM, {"role": "user", "content": "Read it"}]
+    for call_id in ("c1", "c2"):
+        ask(b, history)
+        history += result(call_id, long_page() + "\n\nImage: Window 0", png(10, 10))
+    assert '[result] Window 0, App: "Browser"' in live_brain.recap(history, b._names, b._args)[0]
+
+
 def test_a_look_at_a_later_part_gives_the_controls_the_first_left_out():
     b = brain([[act(1, "look", app=1)], [act(2, "look", app=1, part=2)],
                [act(3, "click", app=1, title="Send feedback", element=400)]])

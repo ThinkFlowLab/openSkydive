@@ -448,19 +448,32 @@ def picture_size(b64: str) -> tuple[int, int] | None:
 
 
 def slim(text: str, part: object = None) -> str:
-    """A result as the model reads it (``_slimmed``), at most about RESULT_KEEP characters of it: a longer tree is given
-    in parts of whole lines, and says which part this is and how to read the next (``part`` of a look)."""
+    """A result as the model reads it (``_slimmed``): a tree of more than RESULT_KEEP characters is given in parts of
+    whole lines, and says which part this is and how to read the next (``part`` of a look). What the driver wrote after
+    the tree, such as an action's error, comes first, whole, with every part, unless it is itself longer than that."""
     slimmed = _slimmed(text)
     if len(slimmed) <= RESULT_KEEP:
         return slimmed
+    tree, after = _tree_and_after(slimmed)
+    if len(after) <= RESULT_KEEP:
+        slimmed, after = tree, after + "\n" if after else ""
+        if len(slimmed) <= RESULT_KEEP:
+            return after + slimmed
+    else:
+        after = ""
     parts = _in_parts(slimmed)
     if not _TREE_WHOLE.search(slimmed):  # what changed, or no tree: a look reads the window, not the rest of this
         left = len(slimmed) - len(parts[0])
-        return parts[0] + "\n" + (CUT_CHANGES if "Tree:" in slimmed else CUT_REST).format(left=left)
+        return after + parts[0] + "\n" + (CUT_CHANGES if "Tree:" in slimmed else CUT_REST).format(left=left)
     asked = int(float(str(part))) if re.fullmatch(r"\d{1,6}(\.0)?", str(part)) else 1  # 2, "2" or 2.0
     n = min(max(asked, 1), len(parts))
     note = LAST_PART if n == len(parts) else MORE_PARTS
-    return parts[n - 1] + "\n" + note.format(part=n, parts=len(parts), next=n + 1)
+    return after + parts[n - 1] + "\n" + note.format(part=n, parts=len(parts), next=n + 1)
+
+
+def _tree_and_after(slimmed: str) -> tuple[str, str]:
+    end = max((row.end() for row in _TREE_ROW.finditer(slimmed)), default=len(slimmed))
+    return slimmed[:end], slimmed[end:].strip("\n")
 
 
 def _in_parts(text: str) -> list[str]:
@@ -607,6 +620,7 @@ AFTER = _after()
 LOOK = "app.read(view=\"both\", full=True)"
 # A read's tree as the driver gives it: whole, or only what changed since the window's last read in this session.
 _TREE_WHOLE = re.compile(r"^Tree: full\b", re.M)
+_TREE_ROW = re.compile(r"^[~+ -]?(?:\t|\d+ ).*", re.M)
 STORED_TREE = ("The record's last read shows no whole tree. The tree of app {app}, as you got it in its latest whole read "
                "in this driver session (labels and values may have changed since; the element numbers still hold):")
 
@@ -1101,7 +1115,7 @@ def recap(messages: list[dict], names: dict[str, str], actions: Mapping[str, dic
                 lines.append(f"[you said] {text[:600]}")
         elif role == "tool":
             part = ((actions or {}).get(m.get("tool_call_id")) or {}).get("part")
-            lines.append(f"[result] {slim(text, part) if i == last_result else slim(text)[:300]}")
+            lines.append(f"[result] {slim(text, part) if i == last_result else _slimmed(text)[:300]}")
         elif role == "user" and not _picture_message(m):
             text = request_of(text)
             lines.append(f"[user] {text[:6000]}")
@@ -2271,7 +2285,7 @@ class LiveBrain:
             return None
         if app in self._kept_trees:
             return None
-        return STORED_TREE.format(app=app) + "\n" + slim(self._trees[app], self._parts[app])
+        return STORED_TREE.format(app=app) + "\n" + slim(_tree_and_after(self._trees[app])[0], self._parts[app])
 
     @staticmethod
     def _prior_result(new: list[dict], picture: dict) -> str | None:
