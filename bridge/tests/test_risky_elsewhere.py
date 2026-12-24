@@ -7,6 +7,7 @@ The tree lines are as the driver wrote them on the desktop (12-16, the form and 
 where noted, as its source writes them (review 6).
 """
 
+import gc
 import time
 
 import pytest
@@ -243,9 +244,18 @@ def test_the_table_is_built_in_one_pass_and_kept_small():
     table have a bound."""
     tree = "Tree: full\n" + "".join(f"\t{n} button Key {n} " + "x" * 300 + "\n" for n in range(6000))
     labels = ElementLabels()
-    started = time.monotonic()
-    labels.saw(tree)
-    assert time.monotonic() - started < 0.5
+    # This thread's own processor time: other work on the computer does not count. Nor does a garbage collection,
+    # which late in a full run goes through what thousands of earlier tests left.
+    collecting = gc.isenabled()
+    gc.disable()
+    try:
+        started = time.thread_time()
+        labels.saw(tree)
+        took = time.thread_time() - started
+    finally:
+        if collecting:
+            gc.enable()
+    assert took < 0.5
     assert len(labels._words) == MAX_ELEMENTS
     assert all(len(w) <= MAX_LABEL for ws in tree_labels(tree).values() for w in ws)
 

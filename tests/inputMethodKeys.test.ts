@@ -23,7 +23,7 @@ async function panel(inputs: OverlayInput[]): Promise<HTMLTextAreaElement> {
   document.body.innerHTML = '<div id="root"></div>';
   createView(document.getElementById("root")!, emit, () => NO_KEY_LABELS, true, async () => [])(current);
   const keys = await PanelKeys.load({ platform: "windows", bindings: async () => defaultBindings("windows"), showHints: async () => false });
-  window.addEventListener("keydown", (event) => keys.press(event, { current, handle: emit }), { signal: page.signal });
+  window.addEventListener("keydown", (event) => keys.press(event, { pausedUnasked: null, current, handle: emit }), { signal: page.signal });
   return document.querySelector<HTMLTextAreaElement>("[data-part=input]")!;
 }
 
