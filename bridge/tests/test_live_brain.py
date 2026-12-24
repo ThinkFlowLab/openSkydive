@@ -3520,3 +3520,283 @@ def test_code_that_an_opened_app_shows_is_not_changed():
     shown = 'App: "Editor"\nTree: full\n0 window Editor\n\t5 text print(computer.list_apps())'
     ask(b, history + result(ask(b, history).calls[0]["id"], shown))
     assert "print(computer.list_apps())" in str(sent())
+
+
+NO_TREE = """Tree: deferred (MCP text budget).
+page = captured_observation_1.read_details()
+print(page)
+Continue with captured_observation_1.read_details(cursor=page.next) when page.next is set.
+
+Image 2.1
+Image: window 1914x1054 px
+Window reference: 3
+App soffice; observed windows
+Image point for window=3: p = computer.app('application:1').point((x, y), window=3)"""
+
+
+def test_a_window_too_large_to_list_is_worked_in_by_its_picture():
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, at=[500, 500], title="Pick the slide")]])
+    history = [SYSTEM, {"role": "user", "content": "Pick the slide"}]
+    ask(b, history)
+    history += result("c1", NO_TREE, png(1914, 1054))
+    clicked = ask(b, history).calls[0]["args"]["code"]
+    assert "window=3" in clicked and "1914" not in clicked
+    told = next(s for s in sent() if s[0] == "output" and s[1] == "c1")[-1]
+    assert live_brain.WITHOUT_TREE in told and "read_details" not in told
+    assert b._numbers[1] == {3}
+
+
+def test_a_point_is_not_turned_into_a_number_of_a_window_that_is_no_longer_listed():
+    b = brain([[act(1, "look", app=1)], [act(2, "look", app=1)], [act(3, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Close the message"}]
+    ask(b, history)
+    history += result("c1", "Tree: full\n0 window Mail\n\t7 button Close", png(100, 100))
+    ask(b, history)
+    point = {"app": 1, "at": [500, 500], "title": "Close"}
+    assert b._click_args(1, point)["element"] == 7
+    ask(b, history + result("c2", "Tree: deferred (MCP text budget).", png(100, 100)))
+    assert b._click_args(1, point) == point
+    b._keep_tree(1, "Tree: diff\n+\t9 button Later")
+    assert b._click_args(1, point) == point
+    b._keep_tree(1, "Tree: full\n\t12 button Close")
+    assert b._click_args(1, point)["element"] == 12
+
+
+@pytest.mark.parametrize("name", ["Confirm", "Buy now $5"])
+def test_a_button_to_ask_about_is_still_asked_about_when_its_window_is_no_longer_listed(name):
+    b = brain([[act(1, "look", app=1)], [act(2, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Go on"}]
+    ask(b, history)
+    ask(b, history + result("c1", f"Tree: full\n0 window Shop\n\t7 button {name}\n\t8 button Close", png(100, 100)))
+    b._sizes[1] = (100, 100)
+    point = {"app": 1, "at": [500, 500], "title": name}
+    for text in ("Tree: deferred (MCP text budget).", "Tree: diff\n+\t9 button Later"):
+        b._keep_tree(1, text)
+        clicked = b._click_args(1, point)
+        assert "element" not in clicked and clicked["at"] == [500, 500] and clicked["title"].startswith(name)
+        assert b._asks({"name": "click", "args": clicked}) and ("may submit" in clicked["title"]) is (name == "Confirm")
+        assert b._click_args(1, {**point, "title": "Close"}) == {**point, "title": "Close"}
+
+
+def test_a_right_click_on_such_a_button_is_still_asked_about_too():
+    b = brain([[act(1, "look", app=1)], [act(2, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Go on"}]
+    ask(b, history)
+    ask(b, history + result("c1", "Tree: full\n0 window Shop\n\t7 button Confirm\n\t8 button Close", png(100, 100)))
+    b._keep_tree(1, "Tree: deferred (MCP text budget).")
+    for name, asks in (("Confirm", True), ("Close", False)):
+        args = {"app": 1, "at": [500, 500], "title": name, "right": True}
+        clicked = b._click_args(1, args)
+        assert clicked["right"] is True and b._asks({"name": "click", "args": clicked}) is asks
+        assert asks or clicked == args
+
+
+def _two_mails():
+    b = brain([[act(1, "look", app=1)], [act(2, "look", app=1)], [act(3, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Answer the second mail"}]
+    ask(b, history)
+    history += result("c1", 'Window 3: "Mail A", App: "Mail"\nTree: full\n0 window Mail A\n\t7 button Send\n\t8 button Close', png(100, 100))
+    ask(b, history)
+    ask(b, history + result("c2", NO_TREE.replace("3", "5").replace("1914x1054", "100x100"), png(100, 100)))
+    return b
+
+
+@pytest.mark.parametrize("title", ["Send", "Close", "Send the reply"])
+def test_a_click_in_a_window_not_listed_never_goes_to_another_windows_button(title):
+    b = _two_mails()
+    call = {"name": "click", "args": {"app": 1, "at": [500, 500], "title": title}}
+    code = b._translated(call, 1, True)["code"]
+    assert "app.click(at=app.point((50, 50), window=5))" in code and "element(" not in code
+
+
+def test_a_press_by_name_takes_no_number_from_a_list_that_no_longer_holds():
+    b = _two_mails()
+    assert all("element" not in click for click in b._presses({"app": 1, "names": ["Close", "Send"]}))
+    b._keep_tree(1, "Tree: diff\n+\t9 button Later")
+    assert b._presses({"app": 1, "names": ["Later"]})[0]["element"] == 9
+
+
+def test_a_new_connection_is_not_given_a_list_that_no_longer_holds():
+    b = _two_mails()
+    assert b._stored_tree(1, "Action [dispatched]: #1") is None
+    b._keep_tree(1, "Tree: full\n\t12 button Close")
+    assert "12 button Close" in b._stored_tree(1, "Action [dispatched]: #1")
+    assert b._stored_tree(1, NO_TREE) is None and 1 in b._outdated
+
+
+def test_a_picture_of_two_windows_is_clicked_in_the_first_and_both_may_be_looked_at():
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, at=[500, 500], title="Pick the slide")]])
+    history = [SYSTEM, {"role": "user", "content": "Pick the slide"}]
+    ask(b, history)
+    two = NO_TREE.replace("Window reference: 3", "Window references: 3, 4").rsplit("\n", 1)[0]
+    clicked = ask(b, history + result("c1", two, png(1914, 1054))).calls[0]["args"]["code"]
+    assert "window=3)" in clicked and b._numbers[1] == {3, 4}
+
+
+def test_once_a_window_is_listed_again_or_the_driver_starts_anew_its_list_is_used():
+    point = {"app": 1, "at": [500, 500], "title": "Close"}
+    for again in (lambda b: b._keep_tree(1, "Tree: full\n\t12 button Close"), lambda b: b._forget_renumbered([live_brain.RENUMBERED_SAID])):
+        b = _two_mails()
+        again(b)
+        b._trees[1] = b._trees_given[1] = "\t12 button Close"
+        b._keep_tree(1, "Tree: diff\n+\t9 button Later")
+        assert b._click_args(1, point)["element"] == 12
+        assert b._click_args(1, {**point, "title": "Later"})["element"] == 9
+
+
+def test_a_part_read_after_a_window_was_not_listed_is_not_joined_to_the_older_list():
+    b = _two_mails()
+    assert 1 in b._outdated and b._trees_given[1]
+    older = b._trees_given[1]
+    b._keep_tree(1, "Tree: full\n\t12 button Close", 2)
+    numbers = [number for number, _ in live_brain._CONTROL_LINE.findall(older)]
+    assert numbers and all(f"\t{number} " not in b._trees_given[1] for number in numbers if number != "12")
+    assert "12 button Close" in b._trees_given[1]
+
+
+def _read_again(first, then, title):
+    b = brain([])
+    b._keep_tree(1, first)
+    b._keep_tree(1, NO_TREE)
+    b._keep_tree(1, then, 2)
+    return b, b._click_args(1, {"app": 1, "at": [500, 500], "title": title}).get("element")
+
+
+@pytest.mark.parametrize("name", ["Edit", "Confirm"])
+def test_a_button_renamed_since_it_was_read_is_not_taken_by_its_new_name(name):
+    rows = [f"\t{n} text Row {n} of a long list of things" for n in range(1000, 1500)]
+    first, then = (_shop([*rows, f"\t2000 button {name}"]).replace("7 button Confirm", f"7 button {said}") for said in ("Later", name))
+    b, element = _read_again(first, then, name)
+    assert element is None and "2000 button" not in b._trees_given[1]
+    first, then = (_shop([f"\t900 button {name}"]).replace("7 button Confirm", f"7 button {said}") for said in ("Later", name))
+    assert _read_again(first, then, name)[1] == 900
+
+
+@pytest.mark.parametrize("row", ["\tElements [button]: 7 Confirm | 8 Later", "\t7 button (focused) Confirm", "\t\t7 button Confirm",
+                                 "\tRow 1: C1 7 button Confirm | (column unknown) x"])
+def test_a_button_written_another_way_since_it_was_read_is_still_the_one_read(row):
+    assert _read_again(_shop([]), _shop([]).replace("\t7 button Confirm", row), "Confirm")[1] == 7
+
+
+def test_a_ticked_box_is_still_the_one_read():
+    first = _shop([]).replace("7 button Confirm", "7 check box Confirm")
+    assert _read_again(first, first.replace("7 check box", "7 [x] check box"), "Confirm")[1] == 7
+
+
+def test_of_a_row_of_buttons_only_those_still_there_stay_read():
+    first = _shop([]).replace("7 button Confirm", "7 button Confirm | 8 button Later")
+    b, element = _read_again(first, first.replace("8 button Later", "8 button Send"), "Confirm")
+    assert element == 7 and "Later" not in b._trees_given[1] and "Send" not in b._trees_given[1]
+
+
+def test_what_was_read_keeps_the_lines_it_was_read_on():
+    shop = _shop([]).replace("\t7 button Confirm", "\t7 button Confirm\n\tToolbar: 8 button Confirm")
+    assert _read_again(shop, shop, "Confirm")[1] == 7
+
+
+def test_a_button_in_a_part_not_read_is_not_taken_as_read():
+    rows = [f"\t{n} text Row {n} of a long list of things" for n in range(1000, 1500)]
+    shop = _shop([*rows, "\t2000 button Edit"])
+    b, element = _read_again(shop, shop, "Edit")
+    assert element is None and "\t7 button" in b._trees_given[1] and "2000 button" in b._trees[1]
+
+
+def _shop(below, rows=500):
+    return "\n".join(['Window 3: "Shop", App: "Shop"', "Tree: full", "0 window Shop", "\t7 button Confirm",
+                      *(f"\t{n} text Row {n} of a long list of things" for n in range(100, 100 + rows)), *below])
+
+
+def _asked_in_a_window_not_listed(*reads, title="Confirm"):
+    looks = [[act(i, "look", app=1, **({"window": 3, "part": part} if part else {}))] for i, (_, part) in enumerate(reads, 1)]
+    b = brain([*looks, [act(9, "click", app=1, at=[500, 500], title=title)]])
+    history = [SYSTEM, {"role": "user", "content": "Go on"}]
+    reply = ask(b, history)
+    for i, (text, _) in enumerate(reads):
+        history += result(reply.calls[0]["id"], text, png(100, 100 + i))
+        reply = ask(b, history)
+    clicked = reply.calls[0]["args"]
+    assert live_brain.needs_confirmation(clicked["title"], clicked["code"], label=b._labels.of(clicked["code"]))
+    return clicked
+
+
+@pytest.mark.parametrize("below, title", [(["\t900 button Confirm"], "Confirm"), (["\t900 link Confirm all", "\t901 link Confirm all"], "Confirm all rows")])
+def test_a_name_that_a_part_not_read_has_too_is_still_asked_about_when_its_window_is_no_longer_listed(below, title):
+    clicked = _asked_in_a_window_not_listed((_shop(below), None), (NO_TREE, None), title=title)
+    assert ".element(" not in clicked["code"] and clicked["title"].endswith("(may submit)")
+
+
+def test_a_button_that_only_the_part_read_before_had_is_still_asked_about():
+    later = _shop([]).replace("\t7 button Confirm", "\t7 text Paid")
+    clicked = _asked_in_a_window_not_listed((_shop([]), None), (later, 2), (NO_TREE, None))
+    assert ".element(" not in clicked["code"]
+
+
+def test_a_button_only_a_part_not_read_had_is_still_asked_about():
+    long = _shop(["\t900 button Confirm"]).replace("\t7 button Confirm", "\t7 text Paid")
+    clicked = _asked_in_a_window_not_listed((long, None), (NO_TREE, None))
+    assert ".element(" not in clicked["code"]
+
+
+def test_the_part_read_before_a_window_was_not_listed_counts_again_when_the_next_part_comes():
+    clicked = _asked_in_a_window_not_listed((_shop([]), None), (NO_TREE.replace("3", "5"), None), (_shop([]), 2))
+    assert ".element(7).click()" in clicked["code"]
+
+
+@pytest.mark.parametrize("line", ["\t7 button (reports focus) Confirm", "\t\t7 button Confirm", "\t8 button Close | 7 button Confirm", "\tToolbar: 7 button Confirm"])
+def test_a_button_read_before_a_window_was_not_listed_counts_again_where_its_line_has_changed(line):
+    later = _shop([]).replace("\t7 button Confirm", line)
+    clicked = _asked_in_a_window_not_listed((_shop([]), None), (NO_TREE.replace("3", "5"), None), (later, 2))
+    assert ".element(7).click()" in clicked["code"] or clicked["title"].endswith("(may submit)")
+
+
+def test_a_button_that_only_the_record_of_a_new_connection_showed_is_still_asked_about():
+    b = brain([[act(1, "look", app=1)], [act(2, "look", app=1)], [act(3, "click", app=1, at=[500, 500], title="Confirm")]])
+    history = [SYSTEM, {"role": "user", "content": "Go on"}]
+    history += result(ask(b, history).calls[0]["id"], _shop([], rows=3), png(100, 100))
+    b._clean = False
+    history += result(ask(b, history).calls[0]["id"], NO_TREE, png(100, 101))
+    clicked = ask(b, history).calls[0]["args"]
+    assert live_brain.needs_confirmation(clicked["title"], clicked["code"], label=b._labels.of(clicked["code"]))
+
+
+def test_a_tick_box_that_only_what_changed_shows_is_a_tick_box():
+    b = _two_mails()
+    b._keep_tree(1, "Tree: diff\n+\t9 check box Agree")
+    assert b._box_of(act(1, "click", app=1, element=9, title="Tick Agree")) == (1, 9)
+
+
+def test_only_a_window_that_is_not_listed_marks_a_step_as_one_that_may_submit():
+    b = brain([])
+    b._sizes[1] = (100, 100)
+    tree = _shop(["\t900 button Confirm"]).replace("\t7 button Confirm", "\t7 text Paid")
+    b._labels.saw(tree)
+    b._keep_tree(1, tree)
+    point = {"app": 1, "at": [500, 500], "title": "Confirm"}
+    assert b._click_args(1, point) == point
+    b._keep_tree(1, NO_TREE)
+    assert b._click_args(1, point)["title"] == "Confirm (may submit)"
+
+
+def test_a_long_title_is_cut_before_it_is_marked():
+    name = "Confirm " + "the order of the green chair " * 6
+    b = brain([])
+    b._sizes[1] = (100, 100)
+    for tree in (f"Tree: full\n0 window Shop\n\t7 button {name.strip()}", NO_TREE):
+        b._labels.saw(tree)
+        b._keep_tree(1, tree)
+    title = b._click_args(1, {"app": 1, "at": [500, 500], "title": name.strip()})["title"]
+    assert title == name[:90] + " (may submit)"
+
+
+def test_two_clicks_on_a_tick_box_are_one_when_its_window_is_no_longer_listed():
+    b = brain([])
+    b._keep_tree(1, "Tree: full\n0 window Shop\n\t5 check box Agree")
+    clicks = [act(i, "click", app=1, element=5, title="Tick Agree") for i in (1, 2)]
+    b._keep_tree(1, NO_TREE)
+    assert b._box_of(clicks[0]) == b._box_of(clicks[1]) == (1, 5)
+
+
+def test_the_newest_read_is_asked_first():
+    b = _two_mails()
+    b._keep_tree(1, "Tree: diff\n+\t9 button Close")
+    assert b._click_args(1, {"app": 1, "at": [500, 500], "title": "Close"})["element"] == 9

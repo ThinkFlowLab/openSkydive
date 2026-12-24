@@ -54,12 +54,13 @@ from .agent_choice import BRAIN_VARIABLE
 from .authorizer import INTERRUPTED
 from .brain_port import BrainWire, Reply
 from .confirmation import STEERED_NOTE
-from .element_labels import ElementLabels
+from .element_labels import ElementLabels, same_element, tree_labels
 from .id_ledger import RENUMBERED_SAID, STALE_IDS
 from .gate import needs_confirmation
 from .model_config import MODEL_VARIABLE
 from .openjiuwen_shapes import AgentFailed
 from .restart import NO_UNIQUE_MATCH, NOT_FOUND
+from .tree_lines import elements_on
 from .voice_numbers import in_digits
 
 _LOG = logging.getLogger(__name__)
@@ -413,6 +414,10 @@ _CROP = re.compile(r"magnified crop|Point preview", re.I)
 _DRIVER_ADVICE = re.compile(r"(?m)^(?:Image point for window|Preview this point|App click|Global click|"
                             r"Coordinate target|Displayed pixels|Window reference|\d+ image\(s\) attached|"
                             r"Window \d+ tree partial|Reported input window).*$")
+_NO_TREE = re.compile(r"(?m)^Tree: deferred \([^)\n]*\)\.[^\n]*(?:\n(?:page = |print\(page\)|Continue with )[^\n]*)*")
+WITHOUT_TREE = ("The window's elements are not listed here: there was too much to list. If a look at this window has not listed them "
+                "either, do not look again for them: work from the picture, with at, and with keys.")
+STILL_ASKED = "{title} (may submit)"
 _UNCONFIRMED = re.compile(r"(?m)^OUTCOME: unconfirmed\b.*$")
 
 
@@ -563,6 +568,7 @@ def _slimmed(text: str) -> str:
     out: list[str] = []
     hidden_at: int | None = None
     text = _UNCONFIRMED.sub("Sent. The picture below shows the window after it.", _DRIVER_ADVICE.sub("", text))
+    text = _NO_TREE.sub(WITHOUT_TREE, text)
     for line in text.splitlines():
         depth = len(line) - len(line.lstrip("\t"))
         if hidden_at is not None and depth > hidden_at:
@@ -575,6 +581,16 @@ def _slimmed(text: str) -> str:
         if line.strip():
             out.append(line)
     return "\n".join(out)
+
+
+def _still_in(older: str, tree: str) -> str:
+    before, now = ({n: [_TICKED.sub("", w) for w in words] for n, words in tree_labels(t).items()} for t in (older, tree))
+    lines = []
+    for line in older.split("\n"):
+        listed = list(elements_on(line))
+        same = [e for e in listed if same_element(before.get(e.number, []), now.get(e.number, []))]
+        lines += [line] if same and len(same) == len(listed) else [f"\t{e.number} {e.words}" for e in same]
+    return "\n".join(lines)
 
 
 def fingerprint(message: dict) -> str:
@@ -640,10 +656,10 @@ _WINDOW = re.compile(r"^Window (\d+)(?=[:,]|$)", re.M)
 
 # An app with several windows: the driver names those it does not show before the one it does (tests/fixtures/
 # driver-two-windows), so the first number in the text is not the picture's.
-_SHOWN = re.compile(r"^Image: [Ww]indows? (\d+)", re.M)
+_SHOWN = re.compile(r"^(?:Image: [Ww]indows? |Window references?: )(\d+)\b", re.M)
 _NOT_SHOWN = re.compile(r'^Window (\d+): ("(?:[^"\\]|\\.)*") \([^\n]*(?:not expanded|outside read scope)\)', re.M)
 # Every window number a result gives, however it words it ("Window 1: ...", "window=1", "Image: windows 0, 2").
-_ANY_WINDOW = re.compile(r"\b[Ww]indows?(?: |=)(\d+(?:, \d+)*)")
+_ANY_WINDOW = re.compile(r"\b[Ww]indows?(?: |=| references?: )(\d+(?:, \d+)*)\b")
 OTHER_WINDOWS = ("This is window {shown} of the app. Its other windows: {others}. To work in one of them, call look with its "
                  "window number: a click in this picture cannot reach it.")
 
@@ -1173,6 +1189,7 @@ def _operator(title: str, tree: str) -> str | None:
 _MENU_LINE = re.compile(r"(?:^|\|)([+~]?)[\t ]*(\d+) (?:\[[^\]]*\] )?((?:(?:check|radio) )?menu item|menu(?! (?:bar|button)\b))\b(?![^\n|]*\(hidden\))", re.M)
 _CONTROL_LINE = re.compile(r"(?:^|\|)[+~\t ]*(\d+) (?:\[[^\]]*\] )?(?:button|tick box|check ?box|radio button|link|tab|menu item|switch|toggle) "
                            r"(?:\([^)\n]*\) )*\"?([^,|(\n\"]+)", re.I | re.M)
+_TICKED = re.compile(r"^\[[^\]]*\] ")
 _VERB = re.compile(r"^(?:open|click|press|tap|tick|select|choose|go to|switch to)(?: on)? (?:the )?", re.I)
 # What a title may say after a control's name and still mean that control, not one row's: "Archive selected emails".
 _STILL_IT = re.compile(r"^(?: (?:the )?(?:label|button|checkbox|checkboxes|tick box|folder|tab|link|box|control)$"
@@ -1452,6 +1469,7 @@ class LiveBrain:
         # record and the last picture, with no numbered tree unless the record's last read had one.
         self._trees: dict[int, str] = {}
         self._not_whole: set[int] = set()
+        self._outdated: set[int] = set()
         self._newest: dict[int, str] = {}  # app -> what its latest read listed, whole or only what changed
         # The same two as the model was given them: of a long one, only the parts it read.
         self._trees_given: dict[int, str] = {}
@@ -1779,8 +1797,8 @@ class LiveBrain:
 
     def _forget_renumbered(self, texts: Iterable[str]) -> None:
         if any(RENUMBERED_SAID in text for text in texts):
-            for kept in (self._trees, self._newest, self._trees_given, self._newest_given, self._parts, self._windows,
-                         self._chosen, self._numbers):
+            for kept in (self._outdated, self._trees, self._newest, self._trees_given, self._newest_given, self._parts,
+                         self._windows, self._chosen, self._numbers):
                 kept.clear()
 
     def _look_redrawn(self, app: int, last: str, said: str) -> dict:
@@ -2247,7 +2265,8 @@ class LiveBrain:
         except Refused:
             return None  # refused again, with the reason, as it is translated
         box = re.compile(rf"(?:^|\|)[+~\t ]*{element} (?:\[[^\]]*\] )?(?:tick box|check ?box|switch|toggle)\b", re.I | re.M)
-        return (app, element) if isinstance(element, int) and self._found(app, box.search) else None
+        listed = any(box.search(kept.get(app, "")) for kept in (self._newest, self._trees))
+        return (app, element) if isinstance(element, int) and listed else None
 
     def _numbered(self, calls: list[dict]) -> list[dict]:
         """With no list of apps: each app that a call gives by name (always in open) gets a number of the brain's."""
@@ -2283,18 +2302,23 @@ class LiveBrain:
         title = str(args.get("title") or "")
         if is_right(args):
             plain = {**args, "title": " ".join(_RIGHT_SAID.sub("Click ", title).split()), "right": None}
-            return {**self._click_args(app, plain), "title": title, "right": True}
+            given = self._click_args(app, plain)
+            return {**given, "title": title if given["title"] == plain["title"] else given["title"], "right": True}
         missing = str(args.get("title"))
         if args.get("element") is None and args.get("at") is None and missing in self._no_such:
             raise Refused(NO_SUCH.format(name=missing, count=self._no_such[missing] or "no"))
         aimed = args.get("element") is not None or args.get("at") is not None
         titled = (_as_titled(args, tree) for tree in self._lists(app)[:2 if aimed else None])
-        given = next((given for given in titled if given != args), args)
-        number = given.get("element")
+        found = next((given for given in titled if given != args), args)
+        number = found.get("element")
         named = type(number) is int and any(title.lower() in w.lower() for w in self._labels.words(number))
         if _RIGHT_SAID.match(title) and not named:
             raise Refused(SET_RIGHT)
-        return given
+        if found != args or app not in self._outdated:
+            return found
+        now, *older = (self._asks({"name": "click", "args": given})
+                       for given in (args, *(_as_titled(args, kept.get(app, "")) for kept in (self._trees_given, self._trees))))
+        return {**args, "title": STILL_ASKED.format(title=missing[:90])} if any(older) and not now else args
 
     def _look_args(self, app: int | None, args: dict) -> dict:
         """A look's arguments, at the window the model chose in this app before when it names none.
@@ -2473,6 +2497,7 @@ class LiveBrain:
                 last = next((text_of(parts_of(m.get("content"))) for m in reversed(history) if m.get("role") == "tool"),
                             "")
                 # The record's last result is in it in full, but may show no whole tree.
+                self._labels.saw(last)
                 stored = self._stored_tree(last_app, last, self._args.get(last_id, {}).get("part"))
                 if stored is not None:
                     await self._wire.text(stored)
@@ -2740,14 +2765,20 @@ class LiveBrain:
         (``_reset_seen``). It is kept uncut, for a control in a part the model has not read, and as it was given."""
         if app is None:
             return
+        if _NO_TREE.search(text):
+            self._outdated.add(app)
         if "Tree:" in text:
             self._newest[app], self._newest_given[app] = _slimmed(text), slim(text, part)
         if _TREE_WHOLE.search(text):
             if part is not None and app in self._trees_given:  # one more part: a name in two of them is in the list twice
-                self._newest_given[app] = self._trees_given[app] + "\n" + self._newest_given[app]
+                if app in self._outdated:
+                    self._newest_given[app] = _still_in(self._trees_given[app], self._newest[app]) + "\n" + self._newest_given[app]
+                else:
+                    self._newest_given[app] = self._trees_given[app] + "\n" + self._newest_given[app]
             self._trees[app], self._trees_given[app], self._parts[app] = _slimmed(text), self._newest_given[app], part
             self._kept_trees.discard(app)
             (self._not_whole.discard if _whole_list(text) else self._not_whole.add)(app)
+            self._outdated.discard(app)
 
     def _found(self, app: int | None, find: Callable[[str], Any]) -> Any:
         """What ``find`` finds in the first of the app's lists that has it (``_lists``)."""
@@ -2756,15 +2787,16 @@ class LiveBrain:
     def _lists(self, app: int | None) -> list[str]:
         """The app's latest read, then its latest whole one (a read after an action lists only what changed): first both
         as the model was given them, then with the parts it has not read."""
-        return [kept.get(app, "") for kept in (self._newest_given, self._trees_given, self._newest, self._trees)]
+        older = ({}, {}) if app in self._outdated else (self._trees_given, self._trees)
+        return [kept.get(app, "") for kept in (self._newest_given, older[0], self._newest, older[1])]
 
     def _stored_tree(self, app: int | None, last: str, part: object = None) -> str | None:
         """For a new connection whose record ends on a result without a whole tree: the app's kept one (the model takes
         its element numbers from it; they hold for the whole driver session)."""
-        if app is None or _TREE_WHOLE.search(last) or app not in self._trees:
+        if app is None or _TREE_WHOLE.search(last) or _NO_TREE.search(last) or app not in self._trees:
             self._keep_tree(app, last, part)
             return None
-        if app in self._kept_trees:
+        if app in self._kept_trees or app in self._outdated:
             return None
         return STORED_TREE.format(app=app) + "\n" + slim(_tree_and_after(self._trees[app])[0], self._parts[app])
 
