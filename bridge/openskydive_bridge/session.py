@@ -222,6 +222,7 @@ class Session:
         self._asked_for = ""  # the words of the task being begun
         self._instant = instant
         self._instant_target = instant_target
+        self._instant_tasks: set[str] = set()  # tasks handled locally by InstantAgent, not yet seen by the planner
         self._voice_steers: list[tuple[str, str, asyncio.Future]] = []  # spoken changes handed to the app, not yet sent
         self.live: LiveVoice | None = live_voice(self._voice_hands(), emit) if live_voice is not None else None
 
@@ -343,6 +344,7 @@ class Session:
 
     async def _run_instant(self, command: Command, step: InstantStep) -> None:
         self._asked_for = command.text
+        self._instant_tasks.add(command.task)
 
         async def recheck() -> str | None:
             if self._private:
@@ -403,10 +405,11 @@ class Session:
             self._voice_steer_sent(command, False)
             return
         text = command.text
-        if command.task not in self._conversations:
-            # A bridge started after the task began (for example after a model change)
-            # has no memory of it, so the app says what came before.
-            self._conversations[command.task] = uuid4().hex
+        if command.task not in self._conversations or command.task in self._instant_tasks:
+            # A bridge started after the task began (for example after a model change) or a task whose
+            # initial turn ran locally via InstantAgent has not been seen by the planner yet, so include the recap once.
+            self._instant_tasks.discard(command.task)
+            self._conversations.setdefault(command.task, uuid4().hex)
             text = _with_recap(command, text)
         await self._ask(command, text)
 

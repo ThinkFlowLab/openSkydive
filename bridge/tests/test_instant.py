@@ -970,17 +970,20 @@ async def test_acceptance_bridge_cold_and_warm_latency_separately():
 
     async def run_once(task_id: str, text: str) -> float:
         done_flag = asyncio.Event()
+        terminal: list[str] = []
 
         def on_event(ev: Event) -> None:
             if ev.type == "keys" and ev.fields.get("active") is True:
                 asyncio.create_task(session.handle(Command("keys_ready", {"task": ev.fields["task"]})))
             elif ev.type in ("done", "failed"):
+                terminal.append(ev.type)
                 done_flag.set()
 
         session._emit = session._to_the_app(on_event)
         t0 = time.perf_counter()
         await session.handle(Command("start", {"task": task_id, "text": text, "mode": "act"}))
         await asyncio.wait_for(done_flag.wait(), timeout=2.0)
+        assert terminal == ["done"], f"Expected done terminal event, got {terminal!r}"
         return (time.perf_counter() - t0) * 1000.0
 
     # Cold run
@@ -1208,4 +1211,141 @@ async def test_acceptance_linux_session_falls_back_to_planner(monkeypatch):
 
     assert len(planner.queries) == 1
     assert desktop.calls == []
+    await session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("platform_key", ["darwin", "win32"])
+async def test_p0_stale_title_during_confirmation_aborts_without_redirecting_to_other_window(
+    monkeypatch, platform_key
+):
+    """P0 regression (#508): if window A (OS ID 101) changes title from 'New Tab' to 'Report' while B still shows
+    'New Tab', recheck must abort with 0 writes and 0 planner retries instead of redirecting to B."""
+    monkeypatch.setattr(session_mod, "PLATFORM", platform_key)
+    events: list[Event] = []
+    desktop = FakeDesktop()
+    planner = FailIfCalledPlanner()
+    active = [Target("Google Chrome", window=101, title="New Tab")]
+
+    session = Session(
+        planner,
+        lambda _: None,
+        confirm=True,
+        confirm_all=True,
+        driving=Driving(desktop, lambda _: None),
+        scope=EveryApp(),
+        instant=True,
+        instant_target=lambda: active[0],
+    )
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+
+    await session.handle(Command("start", {"task": f"t-stale-title-{platform_key}", "text": "next tab", "mode": "act"}))
+    confirm_ev = await _wait_for(events, "confirm")
+
+    # Window A stays foreground with OS ID 101, but its title changes to 'Report' (or disappears to None)
+    active[0] = Target("Google Chrome", window=101, title="Report")
+    await session.handle(Command("answer", {"id": confirm_ev.fields["id"], "allow": True}))
+    done = await _wait_for(events, "done")
+
+    assert desktop.calls == []
+    assert planner.calls == 0
+    assert "title changed" in done.fields["summary"]
+    assert target_matches(
+        Target("Google Chrome", window=101, title="New Tab"),
+        Target("Google Chrome", window=101, title=None),
+        EveryApp(),
+    ) is not None
+    await session.close()
+
+
+def test_p1_disappearing_target_after_tab_switch_reports_sent_not_verified():
+    """P1 regression (#508): if window A disappears after press_key and only B remains with a different title,
+    report INSTANT_SENT (not INSTANT_VERIFIED) with 1 write to A and no retry."""
+    step = plan(
+        "next tab",
+        target=Target("Google Chrome", window=101, title="Tab A"),
+        scope=EveryApp(),
+        platform="darwin",
+    )
+    assert step is not None
+    writes, out = _run_on_real_driver_pipeline(
+        platform_name="macos",
+        app_name="Google Chrome",
+        code=step.code,
+        window_titles=[("A", "Tab A"), ("B", "Tab B")],
+        # After press_key, A disappeared and only B remains in the second catalogue
+        after_titles=[("B", "Tab B")],
+    )
+    assert writes == [("A", {"key": "ctrl+Tab"})]
+    assert MARKER_SENT in out
+    assert MARKER_VERIFIED not in out
+
+
+@pytest.mark.asyncio
+async def test_p1_first_follow_up_after_instant_includes_recap_exactly_once():
+    """P1 regression (#508): first follow-up after an Instant task must hand off previous_request and
+    previous_summary to the planner once; subsequent follow-ups do not duplicate the recap."""
+    events: list[Event] = []
+    desktop = FakeDesktop(reply_text=MARKER_SENT)
+    planner = RecordingPlanner()
+    target = Target("Google Chrome", window=101, title="Docs")
+
+    session = Session(
+        planner,
+        lambda _: None,
+        confirm=True,
+        driving=Driving(desktop, lambda _: None),
+        scope=EveryApp(),
+        instant=True,
+        instant_target=lambda: target,
+    )
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+
+    # 1. Initial Instant turn ("放大") -> 0 planner calls, 1 desktop dispatch
+    await session.handle(Command("start", {"task": "t-zoom", "text": "放大", "mode": "act"}))
+    done1 = await _wait_for(events, "done")
+    assert len(planner.queries) == 0
+    assert len(desktop.calls) == 1
+    assert done1.fields["summary"] == "已发送快捷键。"
+
+    # 2. First follow-up ("再来一次") -> planner gets recap containing original request & outcome once
+    events.clear()
+    await session.handle(
+        Command(
+            "follow_up",
+            {
+                "task": "t-zoom",
+                "text": "再来一次",
+                "mode": "act",
+                "previous_request": "放大",
+                "previous_summary": "已发送快捷键。",
+            },
+        )
+    )
+    await _wait_for(events, "done")
+    assert len(planner.queries) == 1
+    assert len(desktop.calls) == 1
+    first_query = planner.queries[0]
+    assert first_query.count("放大") == 1
+    assert first_query.count("已发送快捷键。") == 1
+    assert "再来一次" in first_query
+
+    # 3. Second follow-up on the same task -> planner already has conversation memory, no duplicate recap
+    events.clear()
+    await session.handle(
+        Command(
+            "follow_up",
+            {
+                "task": "t-zoom",
+                "text": "恢复一下",
+                "mode": "act",
+                "previous_request": "放大",
+                "previous_summary": "已发送快捷键。",
+            },
+        )
+    )
+    await _wait_for(events, "done")
+    assert len(planner.queries) == 2
+    assert "Earlier in this task" not in planner.queries[1]
+    assert "恢复一下" in planner.queries[1]
     await session.close()

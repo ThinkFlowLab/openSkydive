@@ -294,11 +294,15 @@ def _use_zh(intent: Intent, language: str | None) -> bool:
 
 
 def target_matches(bound: Target, current: Target | None, scope: Scope) -> str | None:
-    """Verify ``current`` still names the exact ``bound`` window and honors ``scope``; else return refusal note."""
+    """Verify ``current`` still names the exact ``bound`` window, title, and scope; else return refusal note."""
     if current is None:
         return "Not run: the target window could not be verified before sending the shortcut."
     if current.app.casefold() != bound.app.casefold() or current.window != bound.window:
         return "Not run: the target window changed before the shortcut was sent."
+    if bound.title is not None and current.title != bound.title:
+        return "Not run: the target window title changed before the shortcut was sent."
+    if bound.visible_count is not None and current.visible_count != bound.visible_count:
+        return "Not run: the browser windows changed before the shortcut was sent."
     if isinstance(scope, OneApp) and current.app.casefold() != scope.name.casefold():
         return "Not run: Private mode shares another app than the target window."
     return None
@@ -374,7 +378,7 @@ def _build_every_app_code(
             "        if before:",
             f"            after = computer.list_windows(app_name={app_lit})",
             "            same = [r for r in after.windows if r.window_ref == row.window_ref]",
-            "            now = same[0].title if len(same) == 1 else (after.windows[0].title if len(after.windows) == 1 else None)",
+            "            now = same[0].title if (not after.stop_reasons and len(same) == 1) else None",
             "            if now and now != before:",
             f"                print({json.dumps(MARKER_VERIFIED)})",
             "            else:",
