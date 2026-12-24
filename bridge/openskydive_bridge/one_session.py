@@ -65,7 +65,8 @@ SPEAKS_S = 0.3  # a brain's reply that has spoken this long with no call is a ta
 MARK = "[DESKTOP TASK]"
 AGAIN = "Your last reply was cut and none of it was run. Decide the next step again from the latest result and picture."
 NOTE_BY_CALL = ("Stop acting for a moment and write a short progress note for yourself: which parts of the task are done (name "
-                "the items), which remain, and what the screen showed that you must remember. Call finish now with the note "
+                "the items), which remain, what you tried that did not work and must not be repeated (where you pointed, what "
+                "happened), and what the screen showed that you must remember. Call finish now with the note "
                 "as its answer. This call does not end the task. Say nothing.")
 NEW_TASK = "A new record starts here. Nothing said before it about a desktop task counts."
 GO_ON = "Go on with the task."

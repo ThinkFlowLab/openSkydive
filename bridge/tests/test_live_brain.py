@@ -1932,3 +1932,147 @@ def test_a_correction_has_the_request_beside_it_and_a_new_connection_gets_both_u
     ask(b, history)
     record = sent(1)[0][1]
     assert whole in record and change in record
+
+
+def _long_task(count):
+    history, names, args = [{"role": "user", "content": "Sort the list"}], {}, {}
+    for i in range(count):
+        names[f"c{i}"], args[f"c{i}"] = "click", {"title": f"Step {i}.", "at": [i, i], "why": "x" * 400}
+        history += result(f"c{i}", f"Result {i}. " + "y" * 400)
+    return history, names, args
+
+
+def _steps_in(record):
+    return [int(n) for n in re.findall(r"Step (\d+)\.", record)]
+
+
+def test_a_long_tasks_record_has_every_step_the_old_ones_in_a_few_words():
+    history, names, args = _long_task(100)
+    history[-1]["content"] = "Result 99. " + "y" * 9000
+    record, _ = live_brain.recap(history, names, args, "All is done.", len(history))
+    lines = record.splitlines()
+    assert "[user] Sort the list" in record and record.endswith(live_brain.YOUR_NOTE + "\nAll is done.")
+    assert "Result 99. " + "y" * 9000 in record and len(record) < 9000 + 17_000
+    assert [json.loads(line.split("] ", 1)[1].split(", \"title")[0] + "}")["at"][0] for line in lines if line.startswith("[you: ")] == list(range(100))
+    assert sum(line.startswith("[result] ") for line in lines) == 100
+    new, old = [[line for line in lines if f'"at": [{i}, {i}]' in line or f"Result {i}. " in line] for i in (98, 1)]
+    assert [len(line) for line in new] == [live_brain.STEP_KEEP] * 2 and [len(line) for line in old] == [live_brain.OLD_STEP_LEAST] * 2
+    assert all(line.endswith("\u2026") for line in new + old)
+
+
+def test_the_steps_of_a_task_that_is_not_so_long_keep_more_words():
+    record, _ = live_brain.recap(*_long_task(50))
+    assert len(next(line for line in record.splitlines() if "Step 1." in line)) == live_brain.OLD_STEP_KEEP
+
+
+def test_the_steps_of_the_longest_task_still_say_where_they_pointed():
+    record, _ = live_brain.recap(*_long_task(300))
+    old = [line for line in record.splitlines() if line.startswith("[you: click] ")][:200]
+    assert {len(line) for line in old} == {live_brain.OLD_STEP_LEAST} and [f'"at": [{i}, {i}]' in line for i, line in enumerate(old)] == [True] * 200
+
+
+def test_a_short_tasks_record_is_whole():
+    history, names, args = _long_task(5)
+    record, _ = live_brain.recap(history, names, args)
+    assert _steps_in(record) == list(range(5)) and "left out" not in record
+
+
+@pytest.mark.parametrize("memo", ["Sure.", "Okay, so the first", "Steps 0 to 79 are done."])
+def test_a_note_stands_where_it_was_written_and_takes_the_place_of_no_step(memo):
+    history, names, args = _long_task(100)
+    record, _ = live_brain.recap(history, names, args, memo, 161)
+    assert record.count("[you: click]") == 100 and record.count("[result]") == 100
+    assert record.index('"at": [79, 79]') < record.index(f"{live_brain.YOUR_NOTE}\n{memo}") < record.index('"at": [80, 80]')
+    older, _ = live_brain.recap(history, names, args, memo)
+    assert live_brain.YOUR_NOTE not in older and older.index(live_brain.OLDER_NOTE) < older.index('"at": [0, 0]')
+
+
+def test_a_step_of_several_actions_says_where_the_first_pointed_and_how_many_followed():
+    items = [{"do": "click", "title": f"Tick the row of customer number {n}", "element": 40 + n} for n in range(3)]
+    replies = [[act(1, "steps", app=1, actions=items)], *[[act(n, "look", app=1)] for n in range(2, 40)], ConnectionClosedOK("1000"),
+               [act(999, "look", app=1)]]
+    FakeWire.opened = []
+    b = live_brain.LiveBrain(ENV, wire=lambda: DropsWire(replies), start=False)
+    history = [{"role": "user", "content": "Tick them"}]
+    for _ in range(40):
+        history = history + result(ask(b, history).calls[0]["id"], 'Window 0: "Chat", App: "Chat"\nTree: full\n' + "\t1 text Row\n" * 30)
+    line = next(line for line in FakeWire.opened[-1].sent[0][1].splitlines() if line.startswith("[you: click"))
+    assert line.startswith('[you: click and 2 more] {"app": 1, "element": 40, "title": "Tick') and len(line) <= live_brain.OLD_STEP_KEEP
+
+
+def test_an_old_step_still_says_that_it_failed_and_where_it_pointed():
+    history, names, args = _long_task(60)
+    history[4]["content"] = "Action [dispatched]: #1 Window 0 / Element 7 / click. " + "z" * 200 + "\nComputerUseError: click [Window 0]: gone"
+    args["c1"] = {"title": "Send the message to " + "a person " * 30, "app": 1, "element": 47}
+    record, _ = live_brain.recap(history, names, args)
+    assert "[result] 1 sent, then ComputerUseError: click [Window 0]: gone" in record
+    assert '[you: click] {"app": 1, "element": 47, "title": "Send the message' in record
+
+
+class ConnectionClosedOK(Exception):
+    pass
+
+
+class DropsWire(FakeWire):
+    reopen_at = 100_000
+
+    async def reply(self, timeout):
+        if isinstance(self.replies[0], Exception):
+            raise self.replies.pop(0)
+        return await super().reply(timeout)
+
+
+@pytest.mark.parametrize("noted_after", [0, 20, 60])
+def test_after_a_lost_connection_every_step_is_in_the_record(noted_after):
+    replies = []
+    for i in range(1, 61):
+        step = act(i, "click", app=1, title=f"Step {i}.", element=i)
+        replies.append([step])
+        if i == noted_after:
+            replies[-1] = live_brain.Reply(calls=[step], input_tokens=100_001)
+            replies.append(live_brain.Reply(text=f"Steps 1 to {i} are done."))
+    replies += [ConnectionClosedOK("1000"), [act(999, "look", app=1)]]
+    FakeWire.opened = []
+    b = live_brain.LiveBrain(ENV, wire=lambda: DropsWire(replies), start=False)
+    history = [{"role": "user", "content": "Send hello to every person"}]
+    read = 'Action [dispatched]: #1 Window 0 / click.\nWindow 0: "Chat", App: "Chat"\nTree: full\n' + "\t1 text Row\n" * 30
+    for _ in range(61):
+        history = history + result(ask(b, history).calls[0]["id"], read)
+    record = FakeWire.opened[-1].sent[0][1]
+    assert [int(n) for n in re.findall(r'"element": (\d+)', record)] == list(range(1, 61))
+    assert (f"{live_brain.YOUR_NOTE}\nSteps 1 to {noted_after} are done." in record) is bool(noted_after)
+
+
+def test_a_note_of_another_history_is_called_an_older_one():
+    b = brain([[act(1, "look", app=1)]])
+    history, b._names, b._args = _long_task(100)
+    b._memo, b._noted = "Rows are done.", ["another history"] * 50
+    ask(b, history)
+    record = sent()[0][1]
+    assert record.count("[you: click]") == 100 and live_brain.OLDER_NOTE in record
+
+
+def test_a_note_keeps_its_place_when_a_look_before_it_is_not_in_the_record():
+    b = brain([[act(1, "look", app=1)]])
+    history, b._names, b._args = _long_task(10)
+    history[5:7] = result("c2", "Private.", png(4, 4))
+    b._kept_ids = {"c2"}
+    b._memo, b._noted = "Four are done.", [live_brain.fingerprint(m) for m in history[:10]]
+    ask(b, history)
+    record = sent()[0][1]
+    assert record.index("Step 3.") < record.index("Four are done.") < record.index("Step 4.") and "Private." not in record
+
+
+def test_a_long_note_is_kept_and_a_cut_one_shows_it():
+    b = brain([live_brain.Reply(text="n" * 2900), live_brain.Reply(text="n" * 4000)])
+    b._wire = FakeWire(b._wire_factory().replies)
+    asyncio.run(b._write_memo([]))
+    assert b._memo == "n" * 2900
+    asyncio.run(b._write_memo([]))
+    assert len(b._memo) == live_brain.MEMO_KEEP and b._memo.endswith("\u2026")
+
+
+def test_the_progress_note_asks_for_what_did_not_work():
+    from openskydive_bridge.one_session import NOTE_BY_CALL
+
+    assert all("did not work" in note for note in (live_brain.NOTE, NOTE_BY_CALL))

@@ -79,6 +79,8 @@ STEPS, PRESS = "steps", "press"
 STEPS_MOST = 40
 WATCH = "watch_and_click"
 STEP_ACTIONS = ("click", "type", "key", "drag", "scroll")
+NEW_STEPS_KEEP, OLD_STEPS_KEEP = 6000, 9000
+STEP_KEEP, OLD_STEP_KEEP, OLD_STEP_LEAST = 300, 90, 50
 RESULT_KEEP = 12000  # characters of one result's text the model is given at a time; a longer one is given in parts
 MORE_PARTS = ("[This is part {part} of {parts} of this window's elements. When what you need is not listed here, call "
               "look with this app and part={next} before you point at it with at.]")
@@ -237,9 +239,12 @@ NO_EFFECT = ("This picture is the same as the one before your click at a point: 
 WORKED = " Your clicks at points that did change the picture in this app before: {points}."
 UNMOVED = "This picture is the same as the one before the scroll: the content did not move, so it ends here."
 NOTE = ("Stop acting for a moment. In words only, with no tool call, write a short progress note for yourself: "
-        "which parts of the task are done (name the items), which remain, and what the screen showed that you must "
-        "remember. The conversation will continue from this note and the latest picture.")
-YOUR_NOTE = "Your progress note, written just before this record was made:"
+        "which parts of the task are done (name the items), which remain, what you tried that did not work and must not be "
+        "repeated (where you pointed, what happened), and what the screen showed that you must remember. The conversation "
+        "will continue from this note and the latest picture.")
+YOUR_NOTE = "Your progress note, written at this point of the record:"
+OLDER_NOTE = "A progress note of yours from earlier in this conversation:"
+MEMO_KEEP = 3000
 # The agent's mode line before a request speaks to a model that writes driver code; the brain says it its way.
 _MODES = {"act": "", "dry": ("This is a dry run: actions that click or type will not run, they are recorded as "
                              "the plan. Plan every step with an action, then finish with a one-line summary."),
@@ -296,6 +301,7 @@ RESET_DROPPED = ("Not run: the driver was reset after this action was planned (a
 REACT_MOST = 2  # relooks in a row the brain makes for a reset, before an action of the model's goes through
 # A page that draws a control anew (a list after each tick) retires the number it had, and the driver refuses that number.
 _SENT = re.compile(r"^Action \[dispatched\]", re.M)
+_ERROR_LINE = re.compile(r"^ComputerUseError\b", re.M)
 _RETIRED = re.compile(r"^ComputerUseError: [^\n]*(?:element reference expired|the original reference was retired|"
                       r"element reference was not observed)", re.M)
 REDRAWN = ("The app drew that control anew, so its number is gone. This look is new: find the control in it, check what is "
@@ -1103,14 +1109,17 @@ def _task_messages(messages: list[dict]) -> list[dict]:
 
 
 def recap(messages: list[dict], names: dict[str, str], actions: Mapping[str, dict] | None = None,
-          memo: str = "") -> tuple[str, list[str]]:
+          memo: str = "", noted: int = 0, groups: Mapping[str, list[str]] | None = None) -> tuple[str, list[str]]:
     """A history the connection never saw, as one record: the request in full, earlier steps in short, the last
     result in full (slimmed) with its last picture. A new connection starts from this, not every old picture."""
     lines: list[str] = [EARLIER]
+    steps: list[int] = []
     picture: list[str] = []
     results = [i for i, m in enumerate(messages) if m.get("role") == "tool"]
     last_result = results[-1] if results else -1
     for i, m in enumerate(messages):
+        if memo and i == noted:
+            lines += [YOUR_NOTE if noted else OLDER_NOTE, memo]
         role = m.get("role")
         parts = parts_of(m.get("content"))
         text = text_of(parts)
@@ -1118,22 +1127,54 @@ def recap(messages: list[dict], names: dict[str, str], actions: Mapping[str, dic
             for call in m.get("tool_calls") or []:
                 fn = call.get("function") or {}
                 # The model's own action as it wrote it (points on its 0-1000 grid), not the code it became.
-                own = (actions or {}).get(call.get("id"))
-                shown = json.dumps(own, ensure_ascii=False) if own is not None else str(fn.get("arguments"))
-                lines.append(f"[you: {names.get(call.get('id'), fn.get('name'))}] {shown[:300]}")
+                ids = (groups or {}).get(call.get("id")) or [call.get("id")]
+                own = [_aim_first(actions[n]) for n in ids if n in (actions or {})]
+                shown = " | ".join(json.dumps(one, ensure_ascii=False) for one in own) or str(fn.get("arguments"))
+                name = str(names.get(ids[0], fn.get("name"))) + (f" and {len(ids) - 1} more" if len(ids) > 1 else "")
+                steps.append(len(lines))
+                lines.append(_cut(f"[you: {name}] {shown}", STEP_KEEP))
             if text:
                 lines.append(f"[you said] {text[:600]}")
         elif role == "tool":
+            whole = i == last_result
+            if not whole:
+                steps.append(len(lines))
             part = ((actions or {}).get(m.get("tool_call_id")) or {}).get("part")
-            lines.append(f"[result] {slim(text, part) if i == last_result else _slimmed(text)[:300]}")
+            lines.append(f"[result] {slim(text, part)}" if whole else _cut(f"[result] {_error_first(_slimmed(text))}", STEP_KEEP))
         elif role == "user" and not _picture_message(m):
             text = request_of(text)
             lines.append(f"[user] {text[:6000]}")
         if pictures_of(parts) and i >= last_result and not _CROP.search(text):
             picture = pictures_of(parts)[-1:]
-    if memo:
+    if memo and noted >= len(messages):
         lines += [YOUR_NOTE, memo]
-    return "\n".join(lines), picture
+    return "\n".join(_shortened_steps(lines, steps)), picture
+
+
+def _cut(line: str, most: int) -> str:
+    return line if len(line) <= most else line[:most - 1] + "\u2026"
+
+
+def _aim_first(args: dict) -> dict:
+    aim = {k: args[k] for k in ("app", "element", "at", "from", "to", "key") if k in args}
+    return {**aim, **({"title": args["title"]} if "title" in args else {}), **args}
+
+
+def _error_first(said: str) -> str:
+    error = _ERROR_LINE.search(said)
+    if error is None or error.start() == 0:
+        return said
+    sent = len(_SENT.findall(said[:error.start()]))
+    return (f"{sent} sent, then " if sent else "") + f"{said[error.start():]}\n{said[:error.start()]}"
+
+
+def _shortened_steps(lines: list[str], steps: list[int]) -> list[str]:
+    old, used = list(steps), 0
+    while old and used < NEW_STEPS_KEEP:
+        used += len(lines[old.pop()])
+    most = max(OLD_STEP_LEAST, min(OLD_STEP_KEEP, OLD_STEPS_KEEP // max(1, len(old))))
+    short = set(old)
+    return [_cut(line, most) if at in short else line for at, line in enumerate(lines)]
 
 
 def _action_key(call: dict) -> str:
@@ -1205,6 +1246,7 @@ class LiveBrain:
         self._running: dict[int, tuple[str, list[str]]] = {}  # running apps with a window: name, window titles
         self._warned: set[int] = set()  # apps without a window the model was told about once
         self._memo = ""  # the model's own progress note, written before a grown connection is closed
+        self._noted: list[str] = []
         self._clean = True
         self._queue: list[dict] = []  # the rest of a reply's group of actions, as calls, handed out one per ask
         self._handed: str | None = None  # the id of the group's action handed out last
@@ -1212,6 +1254,7 @@ class LiveBrain:
         self._unrun: dict[str, str] = {}  # call id -> why it was not run, said when the model is next asked
         self._own: set[str] = set()  # calls the brain made itself (the apps list and look at the start)
         self._members: dict[str, list[str]] = {}  # one call for several actions -> their ids, in order
+        self._groups: dict[str, list[str]] = {}
         self._fused: set[str] = set()  # such calls, ever (their picture message follows their result)
         self._parent: dict[str, str] = {}  # an action of a steps call -> that call's id (the one the model gets back)
         self._lines: dict[str, list[str]] = {}  # a steps call's id -> what its actions did so far
@@ -1349,7 +1392,7 @@ class LiveBrain:
             await self._send_new(new, opening=False)
             await self._wire.text(NOTE)
             reply = await self._reply()
-            self._memo = reply.text[:1500]
+            self._memo = _cut(reply.text, MEMO_KEEP)
         except Exception as error:  # noqa: BLE001 - the record alone still lets the task go on
             self._note({"memo_failed": type(error).__name__})
 
@@ -1403,6 +1446,7 @@ class LiveBrain:
             self._note({"reopen": {"context": self._context, "pictures": self._pictures}})
             if self._clean and prints[:len(self._sent)] == self._sent:
                 await self._write_memo(rest[len(self._sent):])
+                self._noted = prints
         if fresh:
             await self._open(signature)
         new = rest[len(self._sent):]
@@ -1987,7 +2031,7 @@ class LiveBrain:
                 code += read
             fused = {"id": part[0]["id"] + "~g", "name": COMPUTER_USE,
                      "args": {"title": "; ".join(c["args"]["title"] for c in part), "code": code}}
-            self._members[fused["id"]] = [c["id"] for c in part]
+            self._members[fused["id"]] = self._groups[fused["id"]] = [c["id"] for c in part]
             self._fused.add(fused["id"])
             out.append(fused)
         out += calls[len(body):]
@@ -2058,7 +2102,9 @@ class LiveBrain:
                 i -= 1
             history, users = self._as_given(new[:i]), new[i:]
             if history:
-                record, picture = recap(history, self._names, self._args, self._memo)
+                covered = len(self._noted) if [fingerprint(m) for m in new[:len(self._noted)]] == self._noted else 0
+                noted = len(self._as_given(new[:min(covered, i)]))
+                record, picture = recap(history, self._names, self._args, self._memo, noted, self._groups)
                 await self._wire.text(record + self._no_list())
                 last_id = next((m.get("tool_call_id") for m in reversed(history) if m.get("role") == "tool"), None)
                 last_app = self._acting.get(last_id)
@@ -2086,7 +2132,7 @@ class LiveBrain:
                 ours = all(c.get("id") in self._pending or c.get("id") in self._fused
                            for c in m.get("tool_calls") or []) and (m.get("tool_calls") or text_of(parts) in self._said)
                 if not ours:
-                    later.append(("text", recap([m], self._names, self._args)[0]))
+                    later.append(("text", recap([m], self._names, self._args, groups=self._groups)[0]))
                 continue
             if role == "tool" and m.get("tool_call_id") in self._members:
                 # One call for several of the model's actions: each answered, the last with the result itself.
