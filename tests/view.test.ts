@@ -3159,6 +3159,11 @@ describe("first-use onboarding in the panel", () => {
     intents = [];
     show(opened([...started, { type: "step", task: "t1", n: 1, title: "Open link", dry: false }, { type: "failed", task: "t1", reason: "Page returned 404 Not Found", detail: "" }]));
     expect([...root.querySelectorAll("[data-part=ask-foot] button")].map((b) => b.textContent)).not.toContain("Open Models");
+    // Bare "not found" errors before step 1 (e.g. missing app or file) must NOT route to Models.
+    for (const ordinary of ["Application not found: Notepad", "File not found", "Window 404 closed"]) {
+      show(opened([...started, { type: "failed", task: "t1", reason: ordinary, detail: "" }]));
+      expect([...root.querySelectorAll("[data-part=ask-foot] button")].map((b) => b.textContent)).not.toContain("Open Models");
+    }
     // Microphone / voice failure -> Open Voice.
     show(opened([...started, { type: "failed", task: "t1", reason: "Microphone access denied", detail: "" }]));
     button("Open Voice").click();

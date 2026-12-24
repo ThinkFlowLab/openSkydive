@@ -286,13 +286,51 @@ describe("setup checks", () => {
     expect(byLabel<HTMLInputElement>("Include connection tests").disabled).toBe(true);
   });
 
-  it("distinguishes Saved from Connection verified when running online setup check", async () => {
-    api.setupRows = [{ status: "ok", text: "Model replied", fix: null }];
+  it("reports Connection verified even with a Windows microphone warning, and keeps warnings visible independently", async () => {
+    api.setupRows = [
+      { name: "model", status: "ok", text: "Model: openrouter/qwen/qwen4-35b-a3b", fix: null },
+      { name: "model_reply", status: "ok", text: "Model reply: openrouter/qwen/qwen4-35b-a3b answered", fix: null },
+      { name: "microphone", status: "warn", text: "Check microphone access in system settings.", fix: null },
+    ];
     await open("models");
     byLabel<HTMLInputElement>("Include connection tests").click();
     button("Check setup").click();
     await flush();
-    expect(root.querySelector("[data-part=connection-status]")?.textContent).toContain("Connection verified");
+    const status = root.querySelector<HTMLElement>("[data-part=connection-status]")!;
+    expect(status.dataset["connection"]).toBe("verified");
+    expect(status.textContent).toContain("Connection verified");
+    expect(text()).toContain("Check microphone access in system settings.");
+  });
+
+  it("reports failed on a failed model probe and never counts a missing or skipped model probe as verified", async () => {
+    await open("models");
+    api.setupRows = [
+      { name: "model_reply", status: "missing", text: "Model reply: HTTP 404", fix: "Check model ID" },
+      { name: "microphone", status: "ok", text: "Microphone: ready", fix: null },
+    ];
+    byLabel<HTMLInputElement>("Include connection tests").click();
+    button("Check setup").click();
+    await flush();
+    expect(root.querySelector<HTMLElement>("[data-part=connection-status]")?.dataset["connection"]).toBe("failed");
+
+    // Missing model_reply row must not count as verified.
+    api.setupRows = [
+      { name: "model", status: "ok", text: "Model: openrouter/qwen/qwen4-35b-a3b", fix: null },
+      { name: "microphone", status: "ok", text: "Microphone: ready", fix: null },
+    ];
+    byLabel<HTMLInputElement>("Include connection tests").click();
+    button("Check setup").click();
+    await flush();
+    expect(root.querySelector<HTMLElement>("[data-part=connection-status]")?.dataset["connection"]).toBe("not_tested");
+    expect(text()).not.toContain("Connection verified");
+
+    // Skipped realtime probe ("not tested") must not count as verified.
+    api.setupRows = [{ name: "realtime", status: "ok", text: "Task model (gemini-live): Configured. Connection not tested.", fix: null }];
+    byLabel<HTMLInputElement>("Include connection tests").click();
+    button("Check setup").click();
+    await flush();
+    expect(root.querySelector<HTMLElement>("[data-part=connection-status]")?.dataset["connection"]).toBe("not_tested");
+    expect(text()).not.toContain("Connection verified");
   });
 });
 

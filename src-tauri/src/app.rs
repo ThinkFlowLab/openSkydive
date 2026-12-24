@@ -1343,16 +1343,16 @@ fn may_test_connections(settings: &Settings, demo: bool, busy: bool) -> bool {
     !settings.private_mode && !settings.model.is_demo() && !demo && !busy
 }
 
-fn may_check_setup_window(label: &str) -> bool {
+fn may_check_model_setup_window(label: &str) -> bool {
     matches!(label, SETTINGS | WELCOME)
 }
 
-/// Only Settings and Welcome may ask for network probes. A check never opens the microphone or reads a window.
+/// Only Settings may ask for full setup and voice network probes. A check never opens the microphone or reads a window.
 #[tauri::command]
 async fn check_setup(app: AppHandle, window: WebviewWindow, online: bool) -> Result<Vec<crate::doctor::Line>, String> {
     let core = app.state::<Core>();
     let settings = core.store.load();
-    if !may_check_setup_window(window.label()) || core.in_force.is_behind(&settings) {
+    if window.label() != SETTINGS || core.in_force.is_behind(&settings) {
         return Err("Reopen Settings to check the current setup.".into());
     }
     if online && !may_test_connections(&settings, demo_from_env(), core.voice_busy.load(Ordering::SeqCst)) {
@@ -1368,6 +1368,50 @@ async fn check_setup(app: AppHandle, window: WebviewWindow, online: bool) -> Res
     })
     .await
     .map_err(|_| "Setup check failed. Try again.".to_string())
+}
+
+/// Welcome (and Settings) check scoped strictly to the saved configured task model: never contacts voice or realtime brain providers.
+#[tauri::command]
+async fn check_model_setup(app: AppHandle, window: WebviewWindow, online: bool) -> Result<Vec<crate::doctor::Line>, String> {
+    let core = app.state::<Core>();
+    let settings = core.store.load();
+    if !may_check_model_setup_window(window.label()) || core.in_force.is_behind(&settings) {
+        return Err("Reopen setup to check the saved model.".into());
+    }
+    if online && !may_test_connections(&settings, demo_from_env(), core.voice_busy.load(Ordering::SeqCst)) {
+        return Err("Stop voice and tasks, and leave Demo and Private mode before testing connections.".into());
+    }
+    let dir = bridge_dir(app.path().resource_dir().ok());
+    tauri::async_runtime::spawn_blocking(move || {
+        model_setup_lines(&dir, &settings, || {
+            let core = app.state::<Core>();
+            online && !core.in_force.is_behind(&settings) && !core.voice_busy.load(Ordering::SeqCst)
+        })
+    })
+    .await
+    .map_err(|_| "Model check failed. Try again.".to_string())
+}
+
+fn model_setup_lines(dir: &std::path::Path, settings: &Settings, online: impl Fn() -> bool) -> Vec<crate::doctor::Line> {
+    let demo = settings.model.is_demo() || demo_from_env();
+    model_setup_lines_with(settings, demo, &login_env::lookup, online, |model, address, ping, bg| {
+        crate::doctor::inspect(dir, model, address, Options { ping, json: false }, bg)
+    })
+}
+
+fn model_setup_lines_with(
+    settings: &Settings,
+    demo: bool,
+    shell: &dyn Fn(&str) -> Option<String>,
+    online: impl Fn() -> bool,
+    inspect_model: impl FnOnce(&crate::model_ref::ModelRef, Option<(String, String)>, bool, bool) -> Vec<crate::doctor::Line>,
+) -> Vec<crate::doctor::Line> {
+    let runtime_only = crate::model_ref::ModelRef::demo();
+    let target = if demo { &runtime_only } else { &settings.model };
+    let address = if demo { None } else { settings.address_env(shell) };
+    let mut rows = inspect_model(target, address, !demo && online(), background_input(settings, demo));
+    rows.retain(|row| row.name != "local_model");
+    rows
 }
 
 fn setup_lines(dir: &std::path::Path, settings: &Settings, online: impl Fn() -> bool) -> Vec<crate::doctor::Line> {
@@ -2718,6 +2762,7 @@ pub fn run() {
             want_voice,
             check_voice,
             check_setup,
+            check_model_setup,
             setup_gaps,
             use_demo_model,
             save_qwen_workspace,
@@ -3020,11 +3065,53 @@ mod tests {
     }
 
     #[test]
-    fn setup_check_window_allows_settings_and_welcome_only() {
-        assert!(may_check_setup_window(SETTINGS));
-        assert!(may_check_setup_window(WELCOME));
-        assert!(!may_check_setup_window(BAR));
-        assert!(!may_check_setup_window(INK));
+    fn model_setup_check_window_allows_settings_and_welcome_only() {
+        assert!(may_check_model_setup_window(SETTINGS));
+        assert!(may_check_model_setup_window(WELCOME));
+        assert!(!may_check_model_setup_window(BAR));
+        assert!(!may_check_model_setup_window(INK));
+    }
+
+    #[test]
+    fn model_setup_lines_only_contacts_the_saved_model_provider_and_ignores_brain_and_voice() {
+        let settings = Settings {
+            model: crate::model_ref::ModelRef { provider: "custom".into(), model: "saved-model".into() },
+            custom_address: Some("http://127.0.0.1:18081/v1".into()),
+            task_model: crate::settings::TaskModel::GeminiLive,
+            voice_source: Some(VoiceSource::OpenAi),
+            ..Settings::default()
+        };
+        let mut contacted: Vec<(String, String, Option<String>, bool)> = Vec::new();
+        let rows = model_setup_lines_with(&settings, false, &|_| None, || true, |model, address, ping, _| {
+            contacted.push((
+                model.provider.clone(),
+                model.model.clone(),
+                address.map(|(_, value)| value),
+                ping,
+            ));
+            vec![
+                crate::doctor::line("model", crate::doctor::Status::Ok, "Model: custom/saved-model".into(), None),
+                crate::doctor::line("model_reply", crate::doctor::Status::Ok, "Model reply: custom/saved-model answered".into(), None),
+                crate::doctor::line("local_model", crate::doctor::Status::Warn, "Fast local model: off".into(), None),
+            ]
+        });
+        assert_eq!(
+            contacted,
+            vec![("custom".into(), "saved-model".into(), Some("http://127.0.0.1:18081/v1".into()), true)]
+        );
+        let names: Vec<&str> = rows.iter().map(|row| row.name).collect();
+        assert_eq!(names, vec!["model", "model_reply"]);
+        assert!(!names.contains(&"realtime"));
+        assert!(!names.contains(&"voice"));
+        assert!(!names.contains(&"microphone"));
+
+        // Local-only check must not request a network ping.
+        let mut local_ping = None;
+        model_setup_lines_with(&settings, false, &|_| None, || false, |_, _, ping, _| {
+            local_ping = Some(ping);
+            vec![]
+        });
+        assert_eq!(local_ping, Some(false));
     }
 
     #[test]

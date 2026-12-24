@@ -318,7 +318,7 @@ async function startWelcome(): Promise<void> {
     recheckKeys: async () => void (await tauriShell.invoke("recheck_keys")),
     checkSetup: async (online) => {
       try {
-        return (await tauriShell.invoke("check_setup", { online })) as LocalModelStatus[];
+        return (await tauriShell.invoke("check_model_setup", { online })) as LocalModelStatus[];
       } catch (error) {
         throw new Error(String(error));
       }

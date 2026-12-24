@@ -183,7 +183,11 @@ function recoveryForFailure(state: OverlayState, t: OnboardingCopy): FailureReco
     /\b([a-z0-9_]*api[_ ]?key|keychain|provider|model|api version|endpoint|base_url|settings|unauthorized|authentication|invalid_api_key|connection refused|econnrefused|ollama|lm studio)\b|models\/|密钥|模型设置/i.test(
       text,
     );
-  const preStepHttp = state.steps.length === 0 && /\b(401|403|404|not_found|not found)\b/i.test(text);
+  const preStepHttp =
+    state.steps.length === 0 &&
+    /(?:\b(?:http|error\s+code|status(?:\s+code)?)\s*[:=]?\s*(?:401|403|404)\b|\b(?:401|403|404)\s+(?:unauthorized|forbidden|not\s+found)\b|['"]code['"]\s*:\s*(?:401|403|404)\b)/i.test(
+      text,
+    );
   if (modelLike || preStepHttp) {
     return { button: { label: t.openModels, intent: { type: "openPane", pane: "models" } }, hint: t.recoveryModelsHint };
   }

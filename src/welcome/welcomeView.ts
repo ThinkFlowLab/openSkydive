@@ -6,7 +6,7 @@
 import { DEMO_MODEL, formatModelRef, isDemoModel } from "../core/modelRef";
 import { keysLabel, type Platform } from "../core/shortcuts";
 import { onboardingCopy, resolveUiLocale, type OnboardingCopy, type UiLocale } from "../core/uiLocale";
-import type { LocalModelStatus, Settings } from "../settings/api";
+import { classifyModelConnection, type LocalModelStatus, type Settings, type TaskModel } from "../settings/api";
 import { inUseNote, type TaskChoice } from "../settings/inUse";
 import { createModelPicker, isReady, type ModelChoice, type ModelPickerApi } from "../settings/modelPicker";
 import { el, setShown, setText } from "../ui/dom";
@@ -232,44 +232,67 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     const error = el("p", { class: "alert", role: "alert" });
     const verifyBox = el("div", { class: "verify-box", "data-part": "model-verify", hidden: "" });
     const verifyStatus = el("p", { role: "status", "data-part": "verify-status" });
+    const activeModelNote = el("p", { class: "hint warn", "data-part": "active-task-model-note", hidden: "" });
     const verifyRows = el("div", { class: "verify-rows" });
+    const verifyTarget = el("p", { class: "hint", "data-part": "verify-target" });
     const testBtn = button(t.testConnection, "", () => void runVerify(true));
     const continueBtn = button(t.continueBtn, "primary", () => advanceFrom(pageRevision));
-    verifyBox.append(
-      verifyStatus,
-      verifyRows,
-      el("p", { class: "hint" }, [t.testConnectionChargeHint]),
-      actions(testBtn, continueBtn),
-    );
+    verifyBox.append(verifyStatus, activeModelNote, verifyRows, verifyTarget, actions(testBtn, continueBtn));
     let verifyRev = 0;
+
+    const activeTaskModelName = (taskModel: TaskModel): string =>
+      taskModel === "gemini-live" ? "Streaming (Gemini Live)" : taskModel === "qwen-omni" ? "Qwen Omni" : formatModelRef(choice.model);
+
+    const syncVerifyTarget = (): void => {
+      const savedRef = formatModelRef(choice.model);
+      setText(verifyTarget, t.testConnectionTarget(savedRef));
+      const differs = choice.taskModel !== "configured" && !isDemoModel(choice.model);
+      setShown(activeModelNote, differs);
+      setText(activeModelNote, differs ? t.activeTaskModelDiffers(activeTaskModelName(choice.taskModel), savedRef) : "");
+    };
 
     async function runVerify(online: boolean): Promise<void> {
       const check = api.checkSetup;
       if (check === undefined) return;
       const currentVerify = ++verifyRev;
+      const modelText = formatModelRef(choice.model);
+      syncVerifyTarget();
       testBtn.disabled = continueBtn.disabled = true;
       verifyStatus.className = "hint";
+      verifyStatus.dataset["connection"] = "not_tested";
       setText(verifyStatus, t.checking);
       verifyRows.replaceChildren();
       try {
         const rows = await check(online);
         if (pageRevision !== revision || currentVerify !== verifyRev) return;
-        const okAll = rows.length > 0 && rows.every(({ status }) => status === "ok");
-        verifyStatus.className = okAll ? "ok" : "warn";
+        const verdict = classifyModelConnection(rows, online);
+        verifyStatus.dataset["connection"] = verdict;
         if (online) {
-          setText(verifyStatus, okAll ? t.connectionVerified : t.connectionFailed);
+          verifyStatus.className = verdict === "verified" ? "ok" : "warn";
+          setText(
+            verifyStatus,
+            verdict === "verified"
+              ? t.connectionVerifiedFor(modelText)
+              : verdict === "failed"
+                ? t.connectionFailedFor(modelText)
+                : t.connectionNotTestedFor(modelText),
+          );
         } else {
-          setText(verifyStatus, `${formatModelRef(choice.model)} · ${t.savedCheckPrompt}`);
+          verifyStatus.className = rows.some((row) => row.status === "missing") ? "warn" : "ok";
+          setText(verifyStatus, `${modelText} · ${t.savedCheckPrompt}`);
         }
         verifyRows.replaceChildren(
-          ...rows.map(({ status, text, fix }) => {
+          ...rows.map(({ name, status, text, fix }) => {
             const label = status === "ok" ? t.localCheckOk : status === "missing" ? t.localCheckActionNeeded : t.localCheckWarn;
             const hint = fix && !text.includes(fix) ? ` — ${fix}` : "";
-            return el("p", { class: status === "ok" ? "ok" : "warn" }, [`${label} · ${text}${hint}`]);
+            return el("p", { class: status === "ok" ? "ok" : "warn", ...(name === undefined ? {} : { "data-row": name }) }, [
+              `${label} · ${text}${hint}`,
+            ]);
           }),
         );
       } catch (failure) {
         if (pageRevision !== revision || currentVerify !== verifyRev) return;
+        verifyStatus.dataset["connection"] = "failed";
         verifyStatus.className = "alert";
         setText(verifyStatus, failure instanceof Error ? failure.message : String(failure));
       } finally {

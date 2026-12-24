@@ -6,7 +6,7 @@ import { el } from "../ui/dom";
 import { repositoryLink } from "../ui/starPrompt";
 import { dictationNote, VOICE_UNAVAILABLE } from "../ui/voice";
 import type { View } from "../core/overlayState";
-import type { Appearance, HistoryItem, Install, Language, Settings, SettingsApi, UpdateStatus } from "./api";
+import { classifyModelConnection, type Appearance, type HistoryItem, type Install, type Language, type Settings, type SettingsApi, type UpdateStatus } from "./api";
 import { Drafts, hasUnsaved } from "./drafts";
 import { realtimeInUse, taskModelInUse, tasksInUse } from "./inUse";
 import { createModelPicker, whileLocked } from "./modelPicker";
@@ -495,16 +495,30 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       try {
         const rows = await api.checkSetup(testedOnline);
         if (revision !== current) return;
-        const okAll = rows.length > 0 && rows.every(({ status }) => status === "ok");
+        const verdict = classifyModelConnection(rows, testedOnline);
+        const summaryText =
+          verdict === "verified"
+            ? copy.connectionVerified
+            : verdict === "failed"
+              ? copy.connectionFailed
+              : copy.connectionNotTested;
         const summary = testedOnline
-          ? [el("p", { class: okAll ? "ok" : "warn", "data-part": "connection-status" }, [okAll ? copy.connectionVerified : copy.connectionFailed])]
+          ? [
+              el(
+                "p",
+                { class: verdict === "verified" ? "ok" : "warn", "data-part": "connection-status", "data-connection": verdict },
+                [summaryText],
+              ),
+            ]
           : [];
         results.replaceChildren(
           ...summary,
-          ...rows.map(({ status, text, fix }) => {
+          ...rows.map(({ name, status, text, fix }) => {
             const label = status === "ok" ? copy.localCheckOk : status === "missing" ? copy.localCheckActionNeeded : copy.localCheckWarn;
             const hint = fix && !text.includes(fix) ? " — " + fix : "";
-            return el("p", { class: status === "ok" ? "ok" : "warn" }, [label + " · " + text + hint]);
+            return el("p", { class: status === "ok" ? "ok" : "warn", ...(name === undefined ? {} : { "data-row": name }) }, [
+              label + " · " + text + hint,
+            ]);
           }),
         );
       } catch (error) {

@@ -78,10 +78,15 @@ export interface OnboardingCopy {
   savedNotInUse: (model: string, inUse: string, configuredName: string) => string;
   savedCheckPrompt: string;
   testConnection: string;
-  testConnectionChargeHint: string;
+  testConnectionTarget: (model: string) => string;
+  activeTaskModelDiffers: (activeLabel: string, savedModel: string) => string;
   checking: string;
   connectionVerified: string;
   connectionFailed: string;
+  connectionNotTested: string;
+  connectionVerifiedFor: (model: string) => string;
+  connectionFailedFor: (model: string) => string;
+  connectionNotTestedFor: (model: string) => string;
   localCheckOk: string;
   localCheckActionNeeded: string;
   localCheckWarn: string;
@@ -199,10 +204,16 @@ const EN: OnboardingCopy = {
   savedNotInUse: (model, inUse, configuredName) => `Saved ${model}. It is not in use yet. ${inUse} To use the saved model, pick “${configuredName}” above.`,
   savedCheckPrompt: "Saved (connection not tested). Run a live connection test to verify your key and model ID.",
   testConnection: "Test connection",
-  testConnectionChargeHint: "Sends one fixed prompt to your model (may incur charges). No audio or screenshots.",
+  testConnectionTarget: (model) => `Tests ${model} with one fixed request (may incur charges). No audio, screenshots, or voice providers are contacted.`,
+  activeTaskModelDiffers: (activeLabel, savedModel) =>
+    `Note: tasks currently run on ${activeLabel}, not ${savedModel}. This test checks only ${savedModel}; change the task model in Settings → Models to use it.`,
   checking: "Checking…",
-  connectionVerified: "Connection verified. Your model replied.",
+  connectionVerified: "Connection verified. Your task model replied.",
   connectionFailed: "Connection check failed. Edit your fields above and try again.",
+  connectionNotTested: "Connection not tested. Fix any missing model or runtime item below and try again.",
+  connectionVerifiedFor: (model) => `Connection verified. ${model} replied.`,
+  connectionFailedFor: (model) => `Connection check failed for ${model}. Edit your fields above and try again.`,
+  connectionNotTestedFor: (model) => `Connection not tested for ${model}. Fix any missing item below and try again.`,
   localCheckOk: "OK",
   localCheckActionNeeded: "Action needed",
   localCheckWarn: "Check",
@@ -322,10 +333,16 @@ const ZH: OnboardingCopy = {
   savedNotInUse: (model, inUse, configuredName) => `已保存 ${model}，但当前未启用。${inUse} 如需使用该模型，请在上方选择“${configuredName}”。`,
   savedCheckPrompt: "已保存（尚未联网验证）。可点击“测试连接”确认密钥与模型 ID 可正常响应。",
   testConnection: "测试连接",
-  testConnectionChargeHint: "将发送一次固定测试请求（可能产生少量费用），不发送音频或截图。",
+  testConnectionTarget: (model) => `将仅向 ${model} 发送一次固定短请求（可能产生少量费用），不发送音频或截图，也不会连接其他语音服务商。`,
+  activeTaskModelDiffers: (activeLabel, savedModel) =>
+    `提示：当前任务实际由 ${activeLabel} 执行，而非 ${savedModel}。此处仅测试 ${savedModel}；如需改用它执行任务，请到 Settings → Models 切换任务模型。`,
   checking: "正在检查…",
-  connectionVerified: "连接已验证：模型正常响应。",
+  connectionVerified: "连接已验证：任务模型正常响应。",
   connectionFailed: "连接验证失败。已保留上方填写内容，可直接修改后重试。",
+  connectionNotTested: "尚未完成联网验证。请先补齐下方缺少的模型或运行环境项，再重试测试。",
+  connectionVerifiedFor: (model) => `连接已验证：${model} 正常响应。`,
+  connectionFailedFor: (model) => `${model} 连接验证失败。已保留上方填写内容，可直接修改后重试。`,
+  connectionNotTestedFor: (model) => `${model} 尚未完成联网验证，请先检查下方项目后重试。`,
   localCheckOk: "正常",
   localCheckActionNeeded: "需处理",
   localCheckWarn: "提示",

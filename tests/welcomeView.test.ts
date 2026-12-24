@@ -1102,10 +1102,10 @@ describe("getting started polish", () => {
     expect(root.querySelector(".recommended-badge")?.textContent).toBe("Recommended");
   });
 
-  it("separates Saved from Connection verified on Save and test, keeps inputs on failure, and ignores stale checks", async () => {
+  it("separates Saved from Connection verified on Save and test, handles mixed warning rows, keeps inputs on failure, and discloses target model", async () => {
     api.platform = () => "windows";
     const calls: boolean[] = [];
-    let nextRows: LocalModelStatus[] = [{ status: "ok", text: "Model ready", fix: null }];
+    let nextRows: LocalModelStatus[] = [{ name: "model", status: "ok", text: "Model: ollama/bad-model", fix: null }];
     api.checkSetup = async (online) => {
       calls.push(online);
       return nextRows;
@@ -1116,26 +1116,60 @@ describe("getting started polish", () => {
     const modelInput = [...root.querySelectorAll("label")].find((l) => l.textContent === "Model")!.querySelector("input")!;
     modelInput.value = "bad-model";
     await click("Save and test");
-    // Runs local check only by default and clearly says connection is not tested yet.
+    // Runs local check only by default and clearly names the saved model being tested.
     expect(calls).toEqual([false]);
+    expect(root.querySelector<HTMLElement>("[data-part=verify-status]")?.dataset["connection"]).toBe("not_tested");
     expect(root.querySelector("[data-part=verify-status]")?.textContent).toContain("connection not tested");
-    expect(root.textContent).toContain("may incur charges");
+    expect(root.querySelector("[data-part=verify-target]")?.textContent).toContain("ollama/bad-model");
+    expect(root.querySelector("[data-part=verify-target]")?.textContent).toContain("may incur charges");
     // Explicit Test connection fails -> preserves typed model ID for in-place edit & retry.
-    nextRows = [{ status: "missing", text: "Model bad-model not found (404)", fix: "Check model ID" }];
+    nextRows = [{ name: "model_reply", status: "missing", text: "Model bad-model not found (404)", fix: "Check model ID" }];
     await click("Test connection");
     expect(calls).toEqual([false, true]);
+    expect(root.querySelector<HTMLElement>("[data-part=verify-status]")?.dataset["connection"]).toBe("failed");
     expect(root.querySelector("[data-part=verify-status]")?.textContent).toContain("Connection check failed");
     expect(modelInput.value).toBe("bad-model");
-    // Edit in place clears old verification box; save & verify again succeeds.
+    // Missing/skipped model_reply row must never report Connection verified.
+    nextRows = [
+      { name: "model", status: "ok", text: "Model: ollama/bad-model", fix: null },
+      { name: "model_reply", status: "warn", text: "Model reply: not tried until the model and its key are set", fix: null },
+    ];
+    await click("Test connection");
+    expect(root.querySelector<HTMLElement>("[data-part=verify-status]")?.dataset["connection"]).toBe("not_tested");
+    expect(root.querySelector("[data-part=verify-status]")?.textContent).not.toContain("Connection verified");
+    // Edit in place clears old verification box; mixed warning row alongside OK model_reply still verifies!
     modelInput.value = "qwen3.5:9b";
     modelInput.dispatchEvent(new Event("input", { bubbles: true }));
     expect(root.querySelector<HTMLElement>("[data-part=model-verify]")?.hidden).toBe(true);
-    nextRows = [{ status: "ok", text: "Model replied", fix: null }];
+    nextRows = [
+      { name: "model", status: "ok", text: "Model: ollama/qwen3.5:9b", fix: null },
+      { name: "model_reply", status: "ok", text: "Model reply: ollama/qwen3.5:9b answered", fix: null },
+      { name: "microphone", status: "warn", text: "Check microphone access in system settings.", fix: null },
+    ];
     await click("Save and test");
     await click("Test connection");
+    expect(root.querySelector<HTMLElement>("[data-part=verify-status]")?.dataset["connection"]).toBe("verified");
     expect(root.querySelector("[data-part=verify-status]")?.textContent).toContain("Connection verified");
+    expect(root.querySelector("[data-part=verify-status]")?.textContent).toContain("ollama/qwen3.5:9b");
+    expect(root.textContent).toContain("Check microphone access in system settings.");
     await click("Continue");
     expect(title()).toBe("How it works");
+  });
+
+  it("explains when the active task model differs from the saved model being tested in Welcome", async () => {
+    api.platform = () => "windows";
+    api.taskModel = "gemini-live";
+    api.checkSetup = async () => [{ name: "model", status: "ok", text: "Model: ollama/qwen3.5:9b", fix: null }];
+    await start();
+    (root.querySelector("input[name=provider][value=ollama]") as HTMLInputElement).click();
+    await flush();
+    const modelInput = [...root.querySelectorAll("label")].find((l) => l.textContent === "Model")!.querySelector("input")!;
+    modelInput.value = "qwen3.5:9b";
+    await click("Save and test");
+    const note = root.querySelector<HTMLElement>("[data-part=active-task-model-note]")!;
+    expect(note.hidden).toBe(false);
+    expect(note.textContent).toContain("Streaming (Gemini Live)");
+    expect(note.textContent).toContain("ollama/qwen3.5:9b");
   });
 
   it("offers direct fix actions on Almost set for missing model, permissions, and Demo fallback", async () => {
