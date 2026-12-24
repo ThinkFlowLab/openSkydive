@@ -7,7 +7,7 @@ it("the desktop bar takes a changed microphone switch from Settings without a re
   Object.assign(globalThis, { ResizeObserver: class { observe(): void {} } });
   const settings = { micOn: true, defaultView: "pill", privateMode: false, privateApp: null, appearance: "pill", language: "auto" };
   const answers: Record<string, unknown> = {
-    platform: "mac", get_bindings: {}, voice_status: { available: true, reason: null }, get_settings: settings, voice_on_open: "gemini",
+    platform: "mac", get_bindings: {}, voice_status: { available: true, reason: null }, voice_in_use: "dictation", get_settings: settings, voice_on_open: "gemini",
   };
   const callbacks: Handler[] = [];
   const listeners = new Map<string, Handler>();

@@ -240,6 +240,8 @@ def test_preview_preserves_a_quick_reply_for_a_longer_pause_unless_the_speaker_c
 async def test_preview_ducks_at_onset_without_queueing_a_second_copy(final):
     voice, peer, events, pauses = setup()
     voice._spotter = FakeSpotter(final, partial="")
+    now = [voice._clock()]
+    voice._clock = lambda: now[0]
     try:
         voice.feed(QUIET)
         await until(lambda: voice._backend is not None)
@@ -248,6 +250,7 @@ async def test_preview_ducks_at_onset_without_queueing_a_second_copy(final):
             voice.feed(LOUD)
         await until(lambda: len(peer.uplink) == 3)
         for _ in range(24):
+            now[0] += 0.02  # WebRTC gives the sound as it plays
             await peer.emit(LiveEvent("audio", data=OLD))
         assert len(played(events)) == 25 and pauses == [1]
         assert all(0 < int.from_bytes(b[:2], "little") <= 256 for b in played(events)[1:])

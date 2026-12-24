@@ -144,12 +144,13 @@ def test_the_code_is_parsed_once(monkeypatch):
 
 
 def test_the_check_takes_well_under_a_millisecond():
-    """About the cost of a call: the same order as the checks it replaces (0.06 ms median before, 12-18)."""
+    """About the cost of a call: the same order as the checks it replaces (0.06 ms median before, 12-18).
+    Timed by this thread's own CPU, so other work on the computer does not count."""
     codes = [BLUE_BOX, THREAD, "import time\napp = computer.app('Calculator')\napp.element(9).click()"] * 50
-    started_at = time.perf_counter()
+    started_at = time.thread_time()
     for code in codes:
         check(code)
-    assert (time.perf_counter() - started_at) / len(codes) < 0.002
+    assert (time.thread_time() - started_at) / len(codes) < 0.002
 
 
 # --- Every path that runs the model's code checks it -----------------------------------------------------

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adoptedRequest, canAllow, chosenIn, initialState, partsToSee, preferencesIn, reduce, takesSteering, type OverlayInput, type OverlayState, type Sharing } from "../src/core/overlayState";
+import { adoptedRequest, canAllow, chosenIn, initialState, isDemoActive, partsToSee, preferencesIn, reduce, takesSteering, type OverlayInput, type OverlayState, type Sharing } from "../src/core/overlayState";
 
 const run = (inputs: OverlayInput[], from: OverlayState = initialState()): OverlayState =>
   inputs.reduce(reduce, from);
@@ -751,6 +751,56 @@ describe("private mode", () => {
     expect(sharing(true, "Mail")).toEqual(mail);
     expect(chosenIn({ micOn: true, defaultView: "panel", privateMode: true, privateApp: "Mail" }).defaultView).toBe("panel");
   });
+
+  it("tracks Demo mode, forced Demo, and pauseOnInput across settings and task resets", () => {
+    const demo = chosenIn({
+      micOn: true,
+      defaultView: "pill",
+      privateMode: false,
+      privateApp: null,
+      pauseOnInput: false,
+      model: { provider: "demo", model: "scripted" },
+    });
+    expect(demo.demo).toBe(true);
+    expect(demo.pauseOnInput).toBe(false);
+    const real = chosenIn({
+      micOn: true,
+      defaultView: "pill",
+      privateMode: false,
+      privateApp: null,
+      pauseOnInput: true,
+      model: { provider: "openrouter", model: "qwen/qwen4-35b-a3b" },
+    });
+    expect(real.demo).toBe(false);
+    expect(real.pauseOnInput).toBe(true);
+    expect(isDemoActive(initialState({ demo: false, demoForced: true }))).toBe(true);
+    expect(isDemoActive(initialState({ demo: false, demoForced: false }))).toBe(false);
+    const afterClose = run([{ type: "ui/open" }, { type: "ui/close" }], initialState({ demo: true, demoForced: true, pauseOnInput: false }));
+    expect(afterClose).toMatchObject({ demo: true, demoForced: true, pauseOnInput: false });
+  });
+
+  it("tracks setupGaps and uiLocale across settings updates and resets to idle", () => {
+    const zh = chosenIn({
+      micOn: true,
+      defaultView: "pill",
+      privateMode: false,
+      privateApp: null,
+      language: "zh-CN",
+    });
+    expect(zh.uiLocale).toBe("zh-CN");
+    const gaps = { model: true, accessibility: true, screen: false };
+    const updated = run(
+      [
+        { type: "ui/setPreferences", chosen: zh },
+        { type: "ui/setupGaps", gaps },
+        { type: "ui/open" },
+        { type: "ui/close" },
+      ],
+      initialState(),
+    );
+    expect(updated.uiLocale).toBe("zh-CN");
+    expect(updated.setupGaps).toEqual(gaps);
+  });
 });
 
 describe("an area agreement, while the bar lets clicks through", () => {
@@ -1194,15 +1244,14 @@ describe("words heard for a follow-up", () => {
 });
 
 describe("the drawers", () => {
-  const toggle = (drawer: "voice" | "history"): OverlayInput => ({ type: "ui/toggleDrawer", drawer });
+  const toggle = (drawer: "history"): OverlayInput => ({ type: "ui/toggleDrawer", drawer });
   const started: OverlayInput[] = [{ type: "ui/open" }, { type: "ui/submit", task: "t1", text: "Export this report", at: 0 }];
   const ask: OverlayInput = { type: "confirm", task: "t1", id: "c1", question: "Send?", allow: "Send" };
 
-  it("open one at a time, and close from the same button", () => {
-    const voice = run([{ type: "ui/open" }, toggle("voice")]);
-    expect(voice.drawer).toBe("voice");
-    expect(reduce(voice, toggle("history")).drawer).toBe("history");
-    expect(reduce(voice, toggle("voice")).drawer).toBeNull();
+  it("open and close from the same button", () => {
+    const open = run([{ type: "ui/open" }, toggle("history")]);
+    expect(open.drawer).toBe("history");
+    expect(reduce(open, toggle("history")).drawer).toBeNull();
   });
 
   it("do not open where no panel shows them", () => {
@@ -1212,7 +1261,7 @@ describe("the drawers", () => {
   });
 
   it("close when a task starts, the panel closes, or a question comes, and stay closed over the question", () => {
-    expect(run([{ type: "ui/open" }, toggle("voice"), ...started.slice(1)]).drawer).toBeNull();
+    expect(run([{ type: "ui/open" }, toggle("history"), ...started.slice(1)]).drawer).toBeNull();
     const running = run([...started, { type: "ui/open" }, toggle("history")]);
     expect(running.drawer).toBe("history");
     expect(reduce(running, { type: "ui/close" }).drawer).toBeNull();
@@ -1222,8 +1271,8 @@ describe("the drawers", () => {
   });
 
   it("close when a pause over a question ends", () => {
-    const paused = run([...started, { type: "ui/open" }, ask, { type: "paused", task: "t1", reason: "Paused", resumable: true }, toggle("voice")]);
-    expect(paused.drawer).toBe("voice");
+    const paused = run([...started, { type: "ui/open" }, ask, { type: "paused", task: "t1", reason: "Paused", resumable: true }, toggle("history")]);
+    expect(paused.drawer).toBe("history");
     const back = reduce(paused, { type: "resumed", task: "t1" });
     expect([back.phase, back.drawer]).toEqual(["confirm", null]);
   });

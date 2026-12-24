@@ -1,5 +1,4 @@
 import { takesDictation, type OverlayState } from "../core/overlayState";
-import type { VoiceSetupApi } from "./voiceChecklist";
 import type { Language } from "../settings/api";
 
 /** A locale, or where to read the current one: "My language" can change while the bar is open. */
@@ -62,11 +61,19 @@ export interface VoiceInfo {
   readonly held?: string | null;
   /** True where speech is turned into text on this computer only; the web view's recogniser may send it to its maker. */
   readonly onDevice?: boolean | undefined;
-  /** Sets cloud voice up; none where it does not run. */
-  readonly setup?: VoiceSetupApi | null;
 }
 
 export const VOICE_UNAVAILABLE = "Voice is not available here";
+
+/** Where dictation is turned into text, or why there is none. */
+export function dictationNote({ available, reason, onDevice }: { available: boolean; reason: string | null | undefined; onDevice: boolean | undefined }): string {
+  if (!available) return reason || VOICE_UNAVAILABLE;
+  const where = onDevice
+    ? "They are turned into text on this Mac."
+    : "The system's speech recognition may send your audio to its maker, such as Microsoft on Windows.";
+  return `Your words appear in the box as you speak. ${where}`;
+}
+
 const NOT_STARTED = "Dictation did not start. Turn the mic off and on to try again. You can type instead.";
 
 /** What dictation hears now: `words` of a sentence that has not ended, or `nothing` while it does not listen or cannot tell. */

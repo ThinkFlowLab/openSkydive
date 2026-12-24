@@ -141,7 +141,7 @@ macOS 拦截应用后，设置里的**仍要打开**按钮会显示大约一小�
 <details>
 <summary><b>在任务执行期间用语音打断或改令（macOS 和 Windows 预览版）</b></summary>
 
-在面板打开 **Voice**，选择 **Gemini** 或 **GPT Realtime**。点 **Use this key** 使用已有密钥，或输入对应服务商的密钥并点 **Save key**。如有提示，点 **Download** 下载两个本地语音模型。允许麦克风访问，若云端语音尚未开启，点 **Turn on cloud voice**。
+打开 **Settings → Voice**，选择 **Gemini** 或 **GPT Realtime**。点 **Use this key** 使用已有密钥，或输入对应服务商的密钥并点 **Save key**。如有提示，点 **Download** 下载两个本地语音模型。然后点面板里的麦克风按钮，并允许麦克风访问。
 
 配置好 Gemini 后，打开面板可能会自动开始收音。即使桌面模型在本地，云端语音仍会把语音发给对应的服务商。要保持云端语音关闭，选择 **Dictation**。
 
@@ -430,9 +430,9 @@ flowchart TB
 
 ## 哪些内容会离开你的电脑
 
-- **你的模型服务商**会收到你的任务，以及智能体所操作应用的截图和无障碍文本。使用 Ollama 或 LM Studio 时，模型调用留在你的电脑上。如果在设置里选了 **Streaming**，这些内容会改为发送给 Google。
+- **你的模型服务商**会收到你的任务，以及智能体所操作应用的截图和无障碍文本。使用 Ollama 或 LM Studio 时，模型调用留在你的电脑上。如果在设置里选了 **Streaming**，这些内容会改为发送给 Google；选了 **Qwen Omni (realtime)**，则改为发送给阿里云。窗口内容很长时，文字会分段发送给它们，后面的部分在模型需要时才发送。
 - **听写**（Dictation）在 macOS 上由你的 Mac 把语音转成文字。在 Windows 上，语音识别可能会把你的声音发送给 Microsoft。
-- **云端语音**：给应用提供 Gemini 密钥并下载语音模型后，打开面板条时 Gemini 就会开始听，除非 **Voice** 里选中了 **Dictation**（旧版本保存的设置可能已选中它）。没有这些条件时，或使用其他服务商时，它默认关闭，由你打开。你没有关掉的云端语音，会在下次打开面板条时重新开始。它会把你说的话发送给你选择的服务商：Google、OpenAI、OpenRouter（它会转发给 OpenAI）或阿里云。使用需要你自行配置的 **Local ASR + Chat** 时，语音在你的电脑上转成文字，发送给你选择的聊天服务器的是文字，不是声音。除非你静音，任务结果和需要你确认的问题也会发送给 Google，用来朗读。只有你打开相应选项时，屏幕图片才会一起发送。GPT-Live 预览需要从源码启动，它在连接期间会一直发送麦克风的声音。
+- **云端语音**：给应用提供 Gemini 密钥并下载语音模型后，打开面板条时 Gemini 就会开始听，除非 **Settings → Voice** 里选中了 **Dictation**（旧版本保存的设置可能已选中它）。没有这些条件时，或使用其他服务商时，它默认关闭，由你打开。你没有关掉的云端语音，会在下次打开面板条时重新开始。它会把你说的话发送给你选择的服务商：Google、OpenAI、OpenRouter（它会转发给 OpenAI）或阿里云。使用需要你自行配置的 **Local ASR + Chat** 时，语音在你的电脑上转成文字，发送给你选择的聊天服务器的是文字，不是声音。除非你静音，任务结果和需要你确认的问题也会发送给 Google，用来朗读。只有你打开相应选项时，屏幕图片才会一起发送。GPT-Live 预览需要从源码启动，它在连接期间会一直发送麦克风的声音。
 - **其他智能体通过 MCP 连接**的功能默认关闭。它们会得到步骤标题、问题和结果，其中可能提到你屏幕上的内容。自己驱动操作的智能体还会得到它的步骤返回的截图和文字。它们得到的内容也会发送给它们自己的模型服务商。
 - **GitHub** 会在应用启动时和之后每天收到一次请求，用来检查更新；你点击 **Check now** 时也会收到一次。每天的检查可以关掉。只有在你点击 **Install and restart** 或 **Download** 时才会下载新版本。
 - **你的密钥**只会发送给它所属的服务商，或你设置的网关（[models](docs/models.md)）。
@@ -508,7 +508,7 @@ scripts/test.sh          # 全部测试：TypeScript、Rust 和 Python
              Tsvirka, Zakhar and Singh, Shashank and Sirata, Aleh},
   title   = {{openSkydive}: An Open-Source Desktop Overlay for Computer-Use Agents},
   year    = {2026},
-  version = {0.3.0},
+  version = {0.3.1},
   url     = {https://github.com/ThinkFlowLab/openSkydive}
 }
 ```

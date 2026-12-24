@@ -12,7 +12,7 @@ it("the desktop bar turns another agent's task down while the person types, and 
     platform: "mac",
     get_bindings: {},
     voice_status: { available: false, reason: null },
-    get_settings: { micOn: false, mode: "dry", defaultView: "pill", privateMode: false, privateApp: null, appearance: "pill", language: "auto" },
+    voice_in_use: "dictation", get_settings: { micOn: false, mode: "dry", defaultView: "pill", privateMode: false, privateApp: null, appearance: "pill", language: "auto" },
   };
   const invoke = async (command: string, args?: { event?: string; handler?: number }): Promise<unknown> => {
     if (command === "plugin:event|listen") listeners.set(args?.event ?? "", callbacks[args?.handler ?? 0] as Handler);

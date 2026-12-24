@@ -984,6 +984,60 @@ async def test_the_key_goes_only_into_the_header(monkeypatch):
     assert json.loads(sent[1])["clientContent"]["turns"][0]["parts"][0]["text"].endswith("Task: none")
 
 
+@pytest.mark.parametrize("final", ["帮我写一个程序", ""])
+async def test_failed_connection_offers_local_words_only_for_review(final):
+    from .test_local_words import FakeSpotter
+
+    class Offline(FakeBackend):
+        async def open(self, instructions, tools, on_event):
+            raise TimeoutError("private detail")
+
+    app = App(backend=Offline, spotter=FakeSpotter(final, "帮我写一个"))
+    await app.voice_on()
+    await app.speak()
+    request, = app.of("voice_request")
+    assert request.fields == {"text": final or "帮我写一个", "heard": final or "帮我写一个", "submit": False}
+    assert "did not answer in time" in app.of("live_voice")[-1].fields["reason"]
+    assert not app.live._starting()
+    await app.session.close()
+
+
+async def test_a_failed_voice_connection_never_offers_running_task_words_as_a_new_task():
+    from .test_local_words import FakeSpotter
+
+    class Offline(FakeBackend):
+        async def open(self, instructions, tools, on_event):
+            raise OSError("down")
+
+    app = App(spotter=FakeSpotter("write a program"), backend=Offline)
+    await app.voice_on()
+    await app.start()
+    await app.speak()
+    assert not app.of("voice_request")
+    await app.session.close()
+
+
+async def test_qwen_offline_then_connected_does_not_resend_the_first_request():
+    from .test_local_words import FakeSpotter
+
+    class OnceOffline(FakeBackend):
+        async def open(self, *args):
+            if len(app.backends) == 1:
+                raise OSError("down")
+            await super().open(*args)
+
+    app = App(spotter=FakeSpotter("open the calculator"), backend=OnceOffline)
+    app.live.providers = {"qwen": app.live._factory}
+    await app.voice_on(voice_provider="qwen")
+    await app.speak()
+    await wait_until(lambda: app.live._turn is None)
+    assert "workspace ID" in app.of("live_voice")[-1].fields["reason"]
+    await app.live.speech_start()
+    assert app.of("live_voice")[-1].fields["connected"]
+    assert [r.fields["submit"] for r in app.of("voice_request")] == [False]
+    await app.session.close()
+
+
 async def test_a_failed_connection_says_no_key_in_its_error(monkeypatch, caplog):
     async def connect(url, additional_headers, **kwargs):
         raise OSError(f"refused for {additional_headers['x-goog-api-key']}")
@@ -999,7 +1053,7 @@ async def test_a_failed_connection_says_no_key_in_its_error(monkeypatch, caplog)
     await app.voice_on()
     await app.live.speech_start()
     await app.live.speech_end()
-    assert app.of("live_voice")[-1].fields["reason"] == "Could not reach the cloud voice model"
+    assert app.of("live_voice")[-1].fields["reason"].startswith("Voice connection failed.")
     assert KEY not in caplog.text and KEY not in json.dumps([e.fields for e in app.events])
 
 
@@ -1152,7 +1206,10 @@ async def test_a_sentence_cannot_last_for_ever():
     assert app.live._turn is not None and not app.live._turn.spoken
     clock[0] = lv.MAX_SPEECH_S + 1
     await app.live.listen(loud)
-    assert ("speech_end",) in app.backend.sent
+    sent = len(app.backend.sent)
+    for _ in range(100):  # a loud room goes on: no more of it is sent
+        await app.live.listen(loud)
+    assert len(app.backend.sent) == sent and len(app.backends) == 1 and app.live._backend is None
 
 
 async def test_a_turn_stops_when_another_bridge_spends_past_the_cap(tmp_path):
@@ -2730,7 +2787,7 @@ async def test_a_lost_network_is_not_taken_for_a_refused_language(error):
     await app.speak()
     assert len(app.backends) == 1 and not app.of("voice_alert")
     assert app.live.language.name == "Japanese"  # kept for the next connection
-    assert app.of("live_voice")[-1].fields["reason"] == "Could not reach the cloud voice model"
+    assert app.of("live_voice")[-1].fields["reason"].startswith("Voice connection failed.")
     await app.session.close()
 
 
@@ -2744,7 +2801,7 @@ async def test_a_setup_refused_without_the_language_too_is_not_blamed_on_it():
     await app.speak()
     assert [b.language and b.language.name for b in app.backends] == ["Japanese", None]
     assert not app.of("voice_alert") and app.live.language.name == "Japanese"
-    assert app.of("live_voice")[-1].fields["reason"] == "Could not reach the cloud voice model"
+    assert app.of("live_voice")[-1].fields["reason"].startswith("Voice connection failed.")
     await app.session.close()
 
 
@@ -2762,7 +2819,7 @@ async def test_a_failure_is_not_blamed_on_a_hint_that_setup_does_not_carry():
     await app.speak()
     assert len(app.backends) == 1 and not app.of("voice_alert")
     assert app.backend.language.name == "Simplified Chinese"  # kept for the next connection
-    assert app.of("live_voice")[-1].fields["reason"] == "Could not reach the cloud voice model"
+    assert app.of("live_voice")[-1].fields["reason"].startswith("Voice connection failed.")
     await app.session.close()
 
 
@@ -2775,7 +2832,7 @@ async def test_a_failure_without_a_hint_is_not_tried_again():
     await app.voice_on()
     await app.speak()
     assert len(app.backends) == 1 and not app.of("voice_alert")
-    assert app.of("live_voice")[-1].fields["reason"] == "Could not reach the cloud voice model"
+    assert app.of("live_voice")[-1].fields["reason"].startswith("Voice connection failed.")
     await app.session.close()
 
 

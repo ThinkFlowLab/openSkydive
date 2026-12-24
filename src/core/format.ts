@@ -56,7 +56,7 @@ export function historyWhen(atMs: number, now: number): string {
 }
 
 /** The quiet detail under a History entry. Entries written before durations were kept have none to show. */
-export function historyMeta(steps: number, durationMs?: number | null): string {
-  const counted = steps === 1 ? "1 step" : `${steps} steps`;
+export function historyMeta(steps: number, durationMs?: number | null, zh = false): string {
+  const counted = zh ? `${steps} 步` : steps === 1 ? "1 step" : `${steps} steps`;
   return durationMs === undefined || durationMs === null ? counted : `${counted} · ${duration(durationMs)}`;
 }

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { HANDS_BUSY, initialState, reduce, type OverlayInput, type OverlayState } from "../src/core/overlayState";
 import { defaultBindings, keyLabels, NO_KEY_LABELS, type KeyLabels } from "../src/core/shortcuts";
 import { routeKey, routeShortcut } from "../src/core/shortcutRouter";
+import type { VoiceProvider, VoiceSource } from "../src/core/protocol";
 import type { HistoryItem } from "../src/settings/api";
 import { createView, LOOK_AGAIN_MS, PAGE_SEEING, SEEN_AFTER_MS, SPEAKING_HOLD, VOICE_PAUSE, type Intent, type Seeing } from "../src/ui/view";
 
@@ -94,7 +95,7 @@ describe("prompt", () => {
   });
 
   it("submits the typed text from the Run button", () => {
-    (root.querySelector("textarea") as HTMLTextAreaElement).value = "Sort it";
+    show(state([{ type: "ui/open" }, { type: "ui/typed", text: "Sort it" }]));
     button("Run").click();
     expect(intents).toEqual([{ type: "submit", text: "Sort it" }]);
   });
@@ -107,7 +108,7 @@ describe("prompt", () => {
   it("toggles the mic from its button and reports whether it is on", () => {
     expect(button("Microphone").getAttribute("aria-pressed")).toBe("true");
     expect(button("Microphone").disabled).toBe(false);
-    expect(button("Microphone").title).toBe("");
+    expect(button("Microphone").title).toBe("Stop listening");
     button("Microphone").click();
     expect(intents).toEqual([{ type: "toggleMic" }]);
   });
@@ -2153,6 +2154,7 @@ describe("changing course while the task works", () => {
     expect(input().disabled).toBe(false);
     input().value = "Not 30, make it 20";
     input().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    show(state([...working, { type: "ui/typed", text: "Not 30, make it 20" }]));
     button("Change").click();
     expect(intents).toEqual([
       { type: "submit", text: "Not 30, make it 20" },
@@ -2233,236 +2235,6 @@ describe("changing course while the task works", () => {
   });
 });
 
-describe("cloud voice picture switches", () => {
-  const box = (part: string): HTMLInputElement => root.querySelector(`[data-part=${part}]`) as HTMLInputElement;
-  const panel = (): HTMLElement => root.querySelector("[data-part=cloud-screen]") as HTMLElement;
-  const source = (value: string): HTMLButtonElement => root.querySelector(`[data-source=${value}]`) as HTMLButtonElement;
-  const cloud = (): HTMLButtonElement => root.querySelector("[data-part=cloud-switch]") as HTMLButtonElement;
-  const provider = (value: string): void => {
-    source(value).click();
-  };
-
-  it("explains the per-sentence pictures, names who gets them and leaves them off by default", () => {
-    show(state([{ type: "ui/open" }]));
-    expect(panel().hidden).toBe(true); // this computer, the first choice
-    provider("gemini");
-    expect(panel().hidden).toBe(false);
-    expect(panel().textContent).toContain("one small picture of the task's window goes to Gemini");
-    provider("qwen");
-    expect(panel().hidden).toBe(false);
-    expect(box("cloud-screen-task").checked).toBe(false);
-    expect(box("cloud-screen-idle").checked).toBe(false);
-    expect(panel().textContent).toContain("one small picture of the task's window goes to Qwen");
-    expect(panel().textContent).toContain("one picture of your whole screen goes to Qwen");
-    provider("gemini");
-    expect(panel().textContent).toContain("one picture of your whole screen goes to Gemini");
-    provider("openai");
-    expect(panel().textContent).toContain("one small picture of the task's window goes to OpenAI");
-    expect(panel().textContent).toContain("one picture of your whole screen goes to OpenAI");
-    expect((root.querySelector(".cloud-preview") as HTMLElement).hidden).toBe(true); // not the preview's consent
-  });
-
-  it("offers GPT-Live as a full voice ear next to the GPT-Live-1.2 preview, and names OpenAI as the destination", () => {
-    show(state([{ type: "ui/open" }]));
-    expect([...root.querySelectorAll("[data-source]")].map((s) => s.textContent)).toEqual([
-      "Dictation", "Gemini", "GPT Realtime", "OpenRouterGPT Realtime", "QwenVoice only", "GPT-Live-1.2Preview", "Local ASR + ChatNo replies",
-    ]);
-    expect(source("local").getAttribute("aria-pressed")).toBe("true");
-    provider("openai");
-    box("cloud-screen-task").click();
-    expect(cloud().disabled).toBe(false); // no continuous-mic consent needed
-    cloud().click();
-    expect(intents.at(-1)).toEqual({ type: "toggleLiveVoice", provider: "openai", screen: true, screenIdle: false });
-    show(state([{ type: "ui/open" }, { type: "live_voice", voice_provider: "openai", on: true, connected: true, spent_usd: 0.0031, reason: "" }, { type: "voice_listening" }]));
-    const note = root.querySelector("[data-part=cloud-note]") as HTMLElement;
-    expect(note.textContent).toContain("Speech goes to OpenAI, billed to your OpenAI key");
-  });
-
-  it("names both companies that get the speech with OpenRouter, and whose key pays", () => {
-    show(state([{ type: "ui/open" }]));
-    provider("openrouter");
-    expect(panel().textContent).toContain("Speech goes to OpenRouter and OpenAI");
-    cloud().click();
-    expect(intents.at(-1)).toEqual({ type: "toggleLiveVoice", provider: "openrouter", screen: false, screenIdle: false });
-    show(state([{ type: "ui/open" }, { type: "live_voice", voice_provider: "openrouter", on: true, connected: true, spent_usd: 0, reason: "" }, { type: "voice_listening" }]));
-    expect(root.querySelector("[data-part=cloud-note]")?.textContent).toContain("Speech goes to OpenRouter and OpenAI, billed to your OpenRouter key, $0.00 so far.");
-    expect(root.querySelector("[data-part=cloud-note]")?.textContent).not.toContain("so far. ");
-    const on = { type: "live_voice", voice_provider: "openrouter", on: true, connected: true, spent_usd: 0 } as const;
-    show(state([{ type: "ui/open" }, { ...on, reason: "" }, { type: "voice_listening" }, { ...on, reason: "Slow network" }]));
-    expect(root.querySelector("[data-part=cloud-note]")?.textContent).toContain("so far. Slow network");
-  });
-
-  it("says that only the text of the speech goes to the person's own chat server, and saves nothing for it", () => {
-    show(state([{ type: "ui/open" }]));
-    provider("asr-chat");
-    expect(panel().textContent).toContain("The text of your speech goes to your chat server");
-    expect(panel().textContent).toContain("one small picture of the task's window goes to your chat server");
-    box("cloud-screen-task").click();
-    expect(intents.filter(({ type }) => type === "keepPictures")).toEqual([]);
-    cloud().click();
-    expect(intents.at(-1)).toEqual({ type: "toggleLiveVoice", provider: "asr-chat", screen: true, screenIdle: false });
-    show(state([{ type: "ui/open" }, { type: "live_voice", voice_provider: "asr-chat", on: true, connected: true, spent_usd: 0, reason: "" }, { type: "voice_listening" }]));
-    expect(root.querySelector("[data-part=cloud-note]")?.textContent).toContain("The text of your speech goes to your chat server, $0.00 so far.");
-  });
-
-  it("keeps GPT-Live off without explicit consent and describes what OpenAI receives and bills", () => {
-    show(state([{ type: "ui/open" }]));
-    provider("gpt-live");
-    const consent = box("cloud-continuous");
-    const start = cloud();
-    expect(panel().hidden).toBe(false);
-    expect(panel().textContent).toContain("all microphone audio to OpenAI");
-    expect(panel().textContent).toContain("pauses and short commands");
-    expect(panel().textContent).toContain("cannot control your desktop");
-    expect(panel().textContent).toContain("stops playback and pauses any running task");
-    expect(panel().textContent).toContain("Resume");
-    expect(panel().textContent).toContain("60 seconds");
-    expect(panel().textContent).toContain("$0.05/min");
-    expect(panel().textContent).toContain("$0.07/min");
-    expect(panel().textContent).toContain("1 frame per second");
-    expect(panel().textContent).not.toContain("Qwen");
-    expect(consent.checked).toBe(false);
-    expect(box("cloud-screen-task").checked).toBe(false);
-    expect(box("cloud-screen-idle").checked).toBe(false);
-    box("cloud-screen-idle").click();
-    expect(start.disabled).toBe(true);
-    start.click();
-    expect(intents).toEqual([]);
-    consent.click();
-    expect(start.disabled).toBe(false);
-    start.click();
-    expect(intents).toEqual([{ type: "toggleLiveVoice", provider: "gpt-live", continuous: true, screen: false, screenIdle: true }]);
-  });
-
-  it("clears microphone consent and both picture choices across providers and in Private mode", () => {
-    show(state([{ type: "ui/open" }]));
-    provider("qwen");
-    box("cloud-screen-idle").click();
-    for (const next of ["qwen", "gemini", "private"]) {
-      provider("gpt-live");
-      expect(cloud().disabled).toBe(true);
-      expect(box("cloud-screen-idle").checked).toBe(false);
-      for (const part of ["cloud-continuous", "cloud-screen-task", "cloud-screen-idle"]) box(part).click();
-      if (next === "private") {
-        show(state([{ type: "ui/open" }, { type: "ui/setPreferences", chosen: { defaultView: "pill", sharing: { kind: "app", app: "Mail" } } }]));
-        expect(panel().hidden).toBe(true);
-        expect(cloud().disabled).toBe(true);
-      } else {
-        provider(next);
-        expect(cloud().disabled).toBe(false);
-      }
-      for (const part of ["cloud-continuous", "cloud-screen-task", "cloud-screen-idle"]) expect(box(part).checked).toBe(false);
-    }
-  });
-
-  it("keeps GPT-Live choices fixed and cancellable while opening, then clears them on refusal", () => {
-    const open = state([{ type: "ui/open" }]);
-    show(open);
-    provider("gpt-live");
-    box("cloud-continuous").click();
-    box("cloud-screen-idle").click();
-    cloud().click();
-    const opening = reduce(open, { type: "ui/openingVoice", provider: "gpt-live" });
-    show(opening);
-    expect(source("gemini").disabled).toBe(true);
-    expect(box("cloud-continuous").disabled).toBe(true);
-    expect(box("cloud-screen-idle").disabled).toBe(true);
-    expect(cloud().disabled).toBe(false);
-    cloud().click();
-    expect(intents.at(-1)).toEqual({ type: "toggleLiveVoice" });
-    show(reduce(opening, { type: "live_voice", on: false, connected: false, spent_usd: 0, reason: "Unavailable" }));
-    expect(source("gemini").disabled).toBe(false);
-    expect(box("cloud-continuous").checked).toBe(false);
-    expect(box("cloud-screen-idle").checked).toBe(false);
-    expect(cloud().disabled).toBe(true);
-  });
-
-  it("disables local dictation while GPT-Live opens and keeps typed tasks available", () => {
-    show(state([{ type: "ui/open" }, { type: "ui/openingVoice", provider: "gpt-live" }]));
-    expect(button("Microphone").disabled).toBe(true);
-    expect(button("Microphone").getAttribute("aria-pressed")).toBe("false");
-    const input = box("input");
-    expect(input.placeholder).toContain("Wait for GPT-Live");
-    expect(input.disabled).toBe(false);
-    input.value = "Open Notes";
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    expect(intents).toEqual([{ type: "submit", text: "Open Notes" }]);
-  });
-
-  it.each(["close", "private"])("clears GPT-Live permissions on %s even with the panel hidden", (how) => {
-    const open = state([{ type: "ui/open" }]);
-    show(open);
-    provider("gpt-live");
-    const parts = ["cloud-continuous", "cloud-screen-task", "cloud-screen-idle"];
-    for (const part of parts) box(part).click();
-    const running = state(started);
-    show({ ...running, view: "panel" });
-    expect(cloud().disabled).toBe(true);
-    for (const part of parts) expect(box(part).disabled).toBe(true);
-    show(how === "close" ? initialState() : { ...running, view: "pill", sharing: { kind: "app", app: "Mail" } });
-    show(open);
-    expect(cloud().disabled).toBe(true);
-    for (const part of parts) expect(box(part).checked).toBe(false);
-  });
-
-  it("shows a GPT-Live reservation, locks consent during use and requires fresh consent for a new session", () => {
-    show(state([{ type: "ui/open" }]));
-    provider("gpt-live");
-    box("cloud-continuous").click();
-    box("cloud-screen-task").click();
-    const waiting = state([{ type: "ui/open" },
-      { type: "live_voice", voice_provider: "gpt-live", on: true, connected: false, spent_usd: 0.07, reason: "" },
-      { type: "voice_listening" }]);
-    show(waiting);
-    expect(text("[data-part=cloud-note]")).toContain("Connecting to OpenAI");
-    expect(root.querySelector("[data-part=input]")?.getAttribute("placeholder")).toContain("Wait for GPT-Live");
-    show({ ...waiting, liveVoice: { ...waiting.liveVoice, note: "Connecting to GPT-Live…" } });
-    expect(text("[data-part=cloud-note]").match(/Connecting/g)).toHaveLength(1);
-    const on = reduce(waiting, { type: "live_voice", voice_provider: "gpt-live", on: true, connected: true, spent_usd: 0.07, reason: "" });
-    show(on);
-    expect(text("[data-part=cloud-note]")).toContain("OpenAI");
-    expect(root.querySelector("[data-part=input]")?.getAttribute("placeholder")).toContain("Talk to GPT-Live");
-    expect(text("[data-part=cloud-note]")).toContain("$0.07 reserved");
-    expect(text("[data-part=cloud-note]")).not.toContain("so far");
-    expect(box("cloud-continuous").disabled).toBe(true);
-    expect(box("cloud-screen-task").disabled).toBe(true);
-    expect(cloud().disabled).toBe(false);
-    cloud().click();
-    expect(intents.at(-1)).toEqual({ type: "toggleLiveVoice" });
-    show(reduce(on, { type: "live_voice", on: false, connected: false, spent_usd: 0.07, reason: "Session ended" }));
-    expect(box("cloud-continuous").checked).toBe(false);
-    expect(box("cloud-screen-task").checked).toBe(false);
-    expect(cloud().disabled).toBe(true);
-  });
-
-  it("go with the switch's click as ticked, for Gemini as for Qwen", () => {
-    show(state([{ type: "ui/open" }]));
-    provider("gemini");
-    cloud().click();
-    expect(intents.at(-1)).toEqual({ type: "toggleLiveVoice", provider: "gemini", screen: false, screenIdle: false });
-    provider("qwen");
-    cloud().click();
-    expect(intents.at(-1)).toEqual({ type: "toggleLiveVoice", provider: "qwen", screen: false, screenIdle: false });
-    box("cloud-screen-idle").click();
-    cloud().click();
-    expect(intents.at(-1)).toEqual({ type: "toggleLiveVoice", provider: "qwen", screen: false, screenIdle: true });
-  });
-
-  it("are hidden and cleared in Private mode, and fixed while voice is on", () => {
-    show(state([{ type: "ui/open" }]));
-    provider("qwen");
-    box("cloud-screen-task").click();
-    show(state([{ type: "ui/setPreferences", chosen: { defaultView: "pill", sharing: { kind: "app", app: "Mail" } } },
-      { type: "ui/open" }]));
-    expect(panel().hidden).toBe(true);
-    expect(box("cloud-screen-task").checked).toBe(false);
-    show(state([{ type: "ui/open" },
-      { type: "live_voice", voice_provider: "qwen", on: true, connected: true, spent_usd: 0, reason: "" }]));
-    expect(panel().hidden).toBe(false);
-    expect(box("cloud-screen-task").disabled).toBe(true);
-    expect(box("cloud-screen-idle").disabled).toBe(true);
-  });
-});
 
 describe("the request cloud voice queued", () => {
   it("shows the next request with its count, and its button cancels the queue", () => {
@@ -2947,113 +2719,176 @@ describe("a dry run's result", () => {
   });
 });
 
-describe("the Voice drawer", () => {
+
+describe("the microphone in the panel", () => {
   const part = (name: string): HTMLElement => root.querySelector(`[data-part=${name}]`) as HTMLElement;
-  const voiceOn: OverlayInput = { type: "live_voice", voice_provider: "gemini", on: true, connected: true, spent_usd: 0, reason: "" };
-  const open: OverlayInput[] = [{ type: "ui/open" }, { type: "ui/toggleDrawer", drawer: "voice" }];
+  const mic = (): HTMLButtonElement => button("Microphone");
+  const input = (): HTMLTextAreaElement => root.querySelector("[data-part=input]") as HTMLTextAreaElement;
+  const talk = (source: VoiceSource, ready = true): OverlayInput => ({ type: "ui/talk", talk: { source, ready, startsWithBar: false } });
+  const on = (provider: VoiceProvider): OverlayInput[] => [
+    { type: "live_voice", voice_provider: provider, on: true, connected: true, spent_usd: 0, reason: "" }, { type: "voice_listening" },
+  ];
+  const pictures = (provider: VoiceProvider, task: boolean, idle: boolean): OverlayInput =>
+    ({ type: "ui/setPreferences", chosen: { defaultView: "pill", sharing: { kind: "all" }, voicePictures: { [provider]: { task, idle } } } });
+  const open: OverlayInput = { type: "ui/open" };
 
-  it("keeps the voice choices out of the bar until its button opens it", () => {
-    show(state([{ type: "ui/open" }]));
-    expect(part("voice-drawer").hidden).toBe(true);
-    expect(button("Voice").getAttribute("aria-expanded")).toBe("false");
-    button("Voice").click();
-    expect(intents).toEqual([{ type: "toggleDrawer", drawer: "voice" }]);
-    show(state(open));
-    expect(part("voice-drawer").hidden).toBe(false);
-    expect(button("Voice").getAttribute("aria-expanded")).toBe("true");
+  it("shows a cloud failure ahead of listening and keeps Run available for review", () => {
+    show(state([open, talk("qwen"), ...on("qwen"),
+      { type: "live_voice", voice_provider: "qwen", on: true, connected: false, spent_usd: 0, reason: "Voice connection failed. Check the network." },
+      { type: "voice_activity", state: "listening", text: "", resumes: false },
+      { type: "ui/draft", text: "open the calculator" }]));
+    expect(part("cloud-badge").textContent).toContain("offline");
+    expect(input().value).toBe("open the calculator");
+    expect(button("Run").disabled).toBe(false);
   });
 
-  it.each([
-    ["the Mac's own recogniser", { available: true, onDevice: true }, "Your words appear in the box as you speak. They are turned into text on this Mac."],
-    ["another recogniser", { available: true }, "Your words appear in the box as you speak. The system's speech recognition may send your audio to its maker, such as Microsoft on Windows."],
-    ["none, with a reason", { available: false, reason: "Dictation is off in System Settings" }, "Dictation is off in System Settings"],
-    ["none", { available: false }, "Voice is not available here"],
-  ])("says where dictation is turned into text: %s", (_name, voice, words) => {
-    root = document.createElement("div");
-    show = createView(root, () => {}, () => NO_KEY_LABELS, voice, noHistory);
-    show(state(open));
-    expect(text("[data-source=local]")).toBe("Dictation");
-    expect(text("[data-part=voice-local] p")).toBe(words);
+  it("is greyed out with a way to Settings while the picked voice is not set up", () => {
+    show(state([open, talk("qwen", false)]));
+    expect([mic().disabled, part("talk-line").hidden, text("[data-part=talk-line] p")]).toEqual([true, false, "Qwen is not set up yet."]);
+    expect(part("talk-cancel").hidden).toBe(true);
+    button("Set up in Settings").click();
+    expect(intents).toEqual([{ type: "openPane", pane: "voice" }]);
   });
 
-  it("asks again for the GPT-Live preview after every session, also one that failed to start", () => {
-    const talking = { ...voiceOn, voice_provider: "gpt-live" } as OverlayInput;
-    for (const during of [talking, { type: "ui/openingVoice", provider: "gpt-live" } as OverlayInput]) {
-      show(state(open));
-      (root.querySelector("[data-source=gpt-live]") as HTMLButtonElement).click();
-      part("cloud-screen-idle").click();
-      show(state([...open, during]));
-      expect((part("cloud-screen-idle") as HTMLInputElement).checked).toBe(true);
-      show(state(open));
-      expect((part("cloud-screen-idle") as HTMLInputElement).checked).toBe(false);
+  it("shows no way to Settings while a task runs or a voice is on, set up or not", () => {
+    show({ ...state([...started, talk("qwen", false)]), view: "panel" });
+    expect([mic().disabled, part("talk-line").hidden]).toEqual([true, true]);
+    show(state([open, talk("qwen", false), ...on("gemini")]));
+    expect([mic().disabled, part("talk-line").hidden]).toEqual([false, true]);
+  });
+
+  it("sends no pictures with GPT-Live where none are ticked", () => {
+    show(state([open, talk("gpt-live"), { type: "ui/askGptLive", asking: true }]));
+    expect(text("[data-part=talk-line] p")).not.toContain("picture");
+    button("Agree and start").click();
+    expect(intents).toEqual([{ type: "toggleLiveVoice", provider: "gpt-live", continuous: true, screen: false, screenIdle: false }]);
+  });
+
+  it("has no line under it once the voice is set up, nor for dictation", () => {
+    for (const picked of [talk("qwen"), talk("dictation")]) {
+      show(state([open, picked]));
+      expect([mic().disabled, part("talk-line").hidden, part("cloud-status").hidden]).toEqual([false, true, true]);
     }
   });
 
-  it("has no switch for dictation", () => {
-    show(state(open));
-    expect(part("voice-local").hidden).toBe(false);
-    expect(part("cloud-switch").hidden).toBe(true);
-    (root.querySelector("[data-source=qwen]") as HTMLButtonElement).click();
-    expect(part("voice-local").hidden).toBe(true);
-    expect(text("[data-part=voice-billing]")).toBe("Left on, it listens whenever you open the bar. Billed to your DashScope key. Speak over a reply to interrupt. Silent screen tasks are unavailable.");
-    expect(text("[data-part=cloud-switch]")).toBe("Turn on cloud voice");
+  it("starts a cloud voice where there is no dictation, and says why there is none", () => {
+    root = document.createElement("div");
+    show = createView(root, (intent) => intents.push(intent), () => NO_KEY_LABELS, { available: false, reason: "No recognizer" }, noHistory);
+    show(state([open]));
+    expect([mic().disabled, mic().title]).toEqual([true, "No recognizer"]);
+    show(state([open, talk("qwen")]));
+    expect(mic().disabled).toBe(false);
   });
 
-  it("shows cloud voice is on, where speech goes and a way to turn it off with the drawer closed", () => {
-    show(state([{ type: "ui/open" }, voiceOn, { type: "voice_listening" }]));
-    expect(part("voice-drawer").hidden).toBe(true);
-    expect(part("cloud-badge").hidden).toBe(false);
-    expect(text("[data-part=cloud-badge]")).toBe("Cloud voice on");
-    expect(text("[data-part=cloud-note]")).toContain("Speech goes to Gemini");
-    expect(text("[data-part=cloud-off]")).toBe("Turn off");
-    part("cloud-off").click();
+  it("names who gets the speech before the click, and starts the voice with it", () => {
+    show(state([open, talk("openrouter"), pictures("openrouter", true, false)]));
+    expect([mic().title, mic().getAttribute("aria-pressed")]).toEqual(["Talk. Speech goes to OpenRouter and OpenAI", "false"]);
+    expect(input().placeholder).toBe("Type what to do, or click the mic to talk");
+    mic().click();
+    expect(intents).toEqual([{ type: "toggleLiveVoice", provider: "openrouter", screen: true, screenIdle: false }]);
+  });
+
+  it.each([
+    ["openai", "Speech goes to OpenAI, billed to your OpenAI key, $0.00 so far."],
+    ["asr-chat", "The text of your speech goes to your chat server, $0.00 so far."],
+  ] as const)("stops %s, says where speech goes while it is on, and names the pictures", (provider, words) => {
+    show(state([open, talk(provider), ...on(provider)]));
+    expect([mic().title, mic().dataset["on"], text("[data-part=cloud-badge]")]).toEqual(["Stop listening", "cloud", "Cloud voice on"]);
+    expect(text("[data-part=cloud-note]")).toContain(words);
+    expect(text("[data-part=cloud-note]")).not.toContain("Pictures");
+    show(state([open, talk(provider), pictures(provider, true, true), ...on(provider)]));
+    expect(text("[data-part=cloud-note]")).toContain("Pictures of the task's window and your whole screen while no task runs go too.");
+    mic().click();
     expect(intents).toEqual([{ type: "toggleLiveVoice" }]);
+  });
+
+  it("names who will get the speech and the pictures while it waits for microphone access", () => {
+    show(state([open, talk("openai"), pictures("openai", true, false), on("openai")[0]!]));
+    expect(text("[data-part=cloud-note]")).toContain("Please wait for microphone access.");
+    expect(text("[data-part=cloud-note]")).toContain("Speech goes to OpenAI. Pictures of the task's window go too.");
+  });
+
+  it("adds what the bridge says after the pictures", () => {
+    const talking = { type: "live_voice", voice_provider: "openai", on: true, connected: true, spent_usd: 0 } as const;
+    show(state([open, talk("openai"), pictures("openai", true, false), { ...talking, reason: "" }, { type: "voice_listening" }, { ...talking, reason: "Slow network" }]));
+    expect(text("[data-part=cloud-note]")).toContain("go too. Slow network");
   });
 
   it.each(["gemini", "gpt-live"] as const)("lets the person cancel while %s starts", (provider) => {
-    show(state([{ type: "ui/open" }, { type: "ui/openingVoice", provider }]));
-    expect(text("[data-part=cloud-off]")).toBe("Cancel");
-    expect(part("cloud-status").hidden).toBe(false);
+    show(state([open, talk(provider), { type: "ui/openingVoice", provider }]));
     expect(text("[data-part=cloud-note]")).toBe(`Starting cloud voice with ${provider === "gemini" ? "Gemini" : "OpenAI"}.`);
-    part("cloud-off").click();
+    expect(mic().disabled).toBe(false);
+    mic().click();
     expect(intents).toEqual([{ type: "toggleLiveVoice" }]);
   });
 
-  it("says when a choice could not be saved, also with the drawer closed", () => {
-    show({ ...state([{ type: "ui/open" }]), unsaved: "The disk is full" });
-    expect(part("voice-drawer").hidden).toBe(true);
-    expect([part("cloud-status").hidden, text("[data-part=cloud-note]")]).toEqual([false, "Your choice was not saved: The disk is full"]);
+  it("still stops a voice while a task runs, and starts none then", () => {
+    show({ ...state([...started, talk("qwen"), ...on("qwen")]), view: "panel" });
+    expect(mic().disabled).toBe(false);
+    show({ ...state([...started, talk("qwen")]), view: "panel" });
+    expect([mic().disabled, mic().title, part("talk-line").hidden]).toEqual([true, "Voice is turned on before a task, not while one runs", true]);
   });
 
-  it("shows why cloud voice went off, without a button to turn it off again", () => {
-    show(state([{ type: "ui/open" }, voiceOn, { ...voiceOn, on: false, connected: false, reason: "No key" }]));
-    expect(text("[data-part=cloud-note]")).toBe("No key");
-    expect(part("cloud-status").hidden).toBe(false);
-    show(state([{ type: "ui/open" }]));
-    expect(part("cloud-status").hidden).toBe(true);
-    expect(part("cloud-off").hidden).toBe(true);
-    expect(part("cloud-badge").hidden).toBe(true);
+  it("asks before each GPT-Live session, names all that OpenAI gets, and starts only on the agreement", () => {
+    const asking: OverlayInput[] = [open, talk("gpt-live"), pictures("gpt-live", false, true), { type: "ui/askGptLive", asking: true }];
+    show(state(asking.slice(0, 3)));
+    expect(part("talk-line").hidden).toBe(true);
+    mic().click();
+    show(state(asking));
+    expect(text("[data-part=talk-line] p")).toBe(
+      "All microphone audio goes to OpenAI until you stop it, with pauses and short commands. So does up to 1 picture per second of your whole screen while no task runs.",
+    );
+    button("Cancel").click();
+    button("Agree and start").click();
+    expect(intents).toEqual([
+      { type: "askGptLive", asking: true }, { type: "askGptLive", asking: false },
+      { type: "toggleLiveVoice", provider: "gpt-live", continuous: true, screen: false, screenIdle: true },
+    ]);
+    show(state([...asking, { type: "ui/openingVoice", provider: "gpt-live" }]));
+    expect(part("talk-line").hidden).toBe(true);
   });
 
-  it("shows the provider in use, and keeps what was ticked for it while it is on", () => {
-    show(state(open));
-    show(state([...open, voiceOn]));
-    expect(root.querySelector("[data-source=gemini]")?.getAttribute("aria-pressed")).toBe("true");
-    expect(text("[data-part=cloud-switch]")).toBe("Turn off cloud voice");
-    show(state(open));
-    part("cloud-screen-task").click();
-    const { provider, pictures } = intents.at(-1) as Extract<Intent, { type: "keepPictures" }>;
-    show(state([...open, { type: "ui/keepPictures", provider, pictures }, voiceOn]));
-    expect((part("cloud-screen-task") as HTMLInputElement).checked).toBe(true);
+  it("keeps typed tasks available while GPT-Live opens", () => {
+    show(state([open, talk("gpt-live"), { type: "ui/openingVoice", provider: "gpt-live" }]));
+    expect(input().placeholder).toContain("Wait for GPT-Live");
+    expect(input().disabled).toBe(false);
   });
 
-  it("offers no cloud source in Private mode and says why", () => {
-    show(state(open));
-    expect(part("voice-private").hidden).toBe(true);
-    show(state([...open, { type: "ui/setPreferences", chosen: { defaultView: "pill", sharing: { kind: "app", app: "Mail" } } }]));
-    expect(part("voice-private").hidden).toBe(false);
-    expect(text("[data-part=voice-private]")).toBe("Cloud voice is off in Private mode");
-    expect([...root.querySelectorAll<HTMLButtonElement>("[data-source]")].every((b) => b.disabled)).toBe(true);
+  it("says that OpenAI hears everything during GPT-Live, and what the session reserves", () => {
+    show(state([open, talk("gpt-live"),
+      { type: "live_voice", voice_provider: "gpt-live", on: true, connected: true, spent_usd: 0.07, reason: "" }, { type: "voice_listening" }]));
+    expect(text("[data-part=cloud-note]")).toBe("GPT-Live · OpenAI receives all microphone audio. $0.07 reserved in your voice budget.");
+    expect(text("[data-part=cloud-badge]")).toBe("OpenAI · live mic");
+  });
+
+  it("names the pictures OpenAI gets during GPT-Live too", () => {
+    show(state([open, talk("gpt-live"), pictures("gpt-live", false, true),
+      { type: "live_voice", voice_provider: "gpt-live", on: true, connected: true, spent_usd: 0, reason: "" }, { type: "voice_listening" }]));
+    expect(text("[data-part=cloud-note]")).toContain("Pictures of your whole screen while no task runs go too.");
+  });
+
+  it("is dictation's in Private mode, whatever cloud voice is picked", () => {
+    const mail: OverlayInput = { type: "ui/setPreferences", chosen: { defaultView: "pill", sharing: { kind: "app", app: "Mail" } } };
+    show(state([open, talk("qwen", false), mail]));
+    expect([mic().disabled, part("talk-line").hidden]).toEqual([false, true]);
+    mic().click();
+    expect(intents).toEqual([{ type: "open" }]);
+  });
+
+  it("says when a choice could not be saved, and why cloud voice went off", () => {
+    show({ ...state([open]), unsaved: "The disk is full" });
+    expect(text("[data-part=cloud-note]")).toBe("Your choice was not saved: The disk is full");
+    show(state([open, ...on("gemini"), { type: "live_voice", voice_provider: "gemini", on: false, connected: false, spent_usd: 0, reason: "No key" }]));
+    expect([text("[data-part=cloud-note]"), part("cloud-badge").hidden]).toEqual(["No key", true]);
+  });
+
+  it("leaves Run greyed out until there are words to run", () => {
+    show(state([open]));
+    expect(button("Run").disabled).toBe(true);
+    show(state([open, { type: "ui/typed", text: "  " }]));
+    expect(button("Run").disabled).toBe(true);
+    show(state([open, { type: "ui/typed", text: "Open Notes" }]));
+    expect(button("Run").disabled).toBe(false);
   });
 });
 
@@ -3184,9 +3019,16 @@ describe("the History drawer", () => {
     expect(root.querySelector(".past-request b")).toBeNull();
   });
 
-  it("cannot be opened over a question, nor can Voice", () => {
+  it("says on its button whether it is open", () => {
+    show(state([{ type: "ui/open" }]));
+    expect(button("History").getAttribute("aria-expanded")).toBe("false");
+    show(state(open));
+    expect(button("History").getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("cannot be opened over a question", () => {
     show(state([...started, { type: "ui/open" }, { type: "confirm", task: "t1", id: "c1", question: "Send?", allow: "Send" }]));
-    expect([button("History").disabled, button("Voice").disabled]).toEqual([true, true]);
+    expect(button("History").disabled).toBe(true);
   });
 });
 
@@ -3220,5 +3062,135 @@ describe("the speaker button", () => {
     expect(button().getAttribute("aria-label")).toBe("Turn spoken replies on");
     expect(button().dataset["muted"]).toBe("true");
     expect(root.querySelector<HTMLInputElement>("[data-part=input]")!.placeholder).toBe("Speak or type. Replies are muted.");
+  });
+});
+
+describe("first-use onboarding in the panel", () => {
+  const starters = (): HTMLElement => root.querySelector<HTMLElement>("[data-part=starters]")!;
+  const chips = (): HTMLButtonElement[] => [...root.querySelectorAll<HTMLButtonElement>("[data-part=starter-chip]")];
+  const demoBanner = (): HTMLElement => root.querySelector<HTMLElement>("[data-part=demo-banner]")!;
+
+  it("shows starter prompt chips with Calculator first, screen privacy note, and fills without auto-running", () => {
+    show(state([{ type: "ui/open" }]));
+    expect(starters().hidden).toBe(false);
+    expect(demoBanner().hidden).toBe(true);
+    expect(chips().map((c) => c.textContent)).toEqual([
+      "Open Calculator, calculate 12 × 7, and leave the result on screen",
+      "List my open windows",
+      "Summarize what is on my screen",
+    ]);
+    expect(root.querySelector<HTMLElement>("[data-part=screen-privacy-note]")?.hidden).toBe(false);
+    expect(text("[data-part=screen-privacy-note]")).toContain("cloud models may receive screen content");
+    expect(text("[data-part=quick-tips]")).toContain("Esc Esc");
+    const first = chips()[0]!;
+    const expected = first.textContent!;
+    first.click();
+    expect(intents).toEqual([{ type: "typed", text: expected }]);
+    expect((root.querySelector("textarea") as HTMLTextAreaElement).value).toBe(expected);
+    // Typing hides the starter strip so the panel stays focused.
+    show(state([{ type: "ui/open" }, { type: "ui/typed", text: expected }]));
+    expect(starters().hidden).toBe(true);
+  });
+
+  it("shows a clear Demo mode banner with a one-click switch to Settings, and a Demo starter chip", () => {
+    show(reduce(initialState({ demo: true }), { type: "ui/open" }));
+    expect(demoBanner().hidden).toBe(false);
+    expect(demoBanner().textContent).toContain("Demo mode");
+    expect(root.querySelector<HTMLButtonElement>("[data-part=demo-switch]")?.hidden).toBe(false);
+    expect(root.querySelector<HTMLElement>("[data-part=screen-privacy-note]")?.hidden).toBe(true);
+    expect(chips().map((c) => c.textContent)).toEqual(["Play the 4-step demo"]);
+    root.querySelector<HTMLButtonElement>("[data-part=demo-switch]")!.click();
+    expect(intents).toEqual([{ type: "openPane", pane: "models" }]);
+  });
+
+  it("shows forced Demo guidance without a model-switch button when started with --demo", () => {
+    show(reduce(initialState({ demo: false, demoForced: true }), { type: "ui/open" }));
+    expect(demoBanner().hidden).toBe(false);
+    expect(demoBanner().textContent).toContain("Restart without --demo");
+    expect(root.querySelector<HTMLButtonElement>("[data-part=demo-switch]")?.hidden).toBe(true);
+    expect(chips().map((c) => c.textContent)).toEqual(["Play the 4-step demo"]);
+  });
+
+  it("shows missing setup prerequisites with direct fix actions, hidden in Demo mode", () => {
+    const setupBanner = (): HTMLElement => root.querySelector<HTMLElement>("[data-part=setup-banner]")!;
+    show(reduce(initialState({ setupGaps: { model: true, accessibility: false, screen: false } }), { type: "ui/open" }));
+    expect(setupBanner().hidden).toBe(false);
+    expect(setupBanner().textContent).toContain("Missing a task model");
+    root.querySelector<HTMLButtonElement>("[data-part=setup-model]")!.click();
+    root.querySelector<HTMLButtonElement>("[data-part=setup-demo]")!.click();
+    expect(intents).toEqual([{ type: "openPane", pane: "models" }, { type: "useDemo" }]);
+    intents = [];
+    show(reduce(initialState({ setupGaps: { model: false, accessibility: true, screen: true } }), { type: "ui/open" }));
+    expect(setupBanner().textContent).toContain("Accessibility and Screen Recording");
+    root.querySelector<HTMLButtonElement>("[data-part=setup-permissions]")!.click();
+    expect(intents).toEqual([{ type: "openWelcome" }]);
+    // Demo mode clears the missing-setup banner.
+    show(reduce(initialState({ demo: true, setupGaps: { model: true, accessibility: true, screen: true } }), { type: "ui/open" }));
+    expect(setupBanner().hidden).toBe(true);
+  });
+
+  it("adapts quick tips to mode and pauseOnInput while always showing Esc Esc to stop", () => {
+    show(reduce(initialState({ mode: "act", pauseOnInput: true }), { type: "ui/open" }));
+    expect(text("[data-part=quick-tips]")).toBe("Enter to run · Esc Esc to stop · Move mouse or type to pause");
+    show(reduce(initialState({ mode: "background", pauseOnInput: true }), { type: "ui/open" }));
+    expect(text("[data-part=quick-tips]")).toBe("Enter to run · Esc Esc to stop · Input pauses during input steps");
+    show(reduce(initialState({ mode: "dry", pauseOnInput: true }), { type: "ui/open" }));
+    expect(text("[data-part=quick-tips]")).toBe("Enter to run · Esc Esc to stop");
+    show(reduce(initialState({ mode: "act", pauseOnInput: false }), { type: "ui/open" }));
+    expect(text("[data-part=quick-tips]")).toBe("Enter to run · Esc Esc to stop");
+  });
+
+  it("routes failure recovery by error category and stage while keeping the raw error", () => {
+    const opened = (inputs: OverlayInput[]): OverlayState =>
+      inputs.reduce(reduce, initialState({ defaultView: "panel" }));
+    // Raw Gemini 404 (#336) with empty detail before any step ran -> Open Models + raw error kept.
+    const rawGemini404 = "Error code: 404 - {'error': {'code': 404, 'message': 'models/gemini-2.0-flash is not found for API version v1beta', 'status': 'NOT_FOUND'}}";
+    show(opened([...started, { type: "failed", task: "t1", reason: rawGemini404, detail: "" }]));
+    expect(text("[data-part=answer]")).toBe(rawGemini404);
+    expect(text("[data-part=recovery-hint]")).toContain("Settings → Models");
+    button("Open Models").click();
+    expect(intents).toEqual([{ type: "openPane", pane: "models" }]);
+    // Generic 404 before any desktop step routes neutrally to Models without falsely claiming bad model name.
+    intents = [];
+    show(opened([...started, { type: "failed", task: "t1", reason: "HTTP 404 Not Found", detail: "" }]));
+    button("Open Models").click();
+    expect(intents).toEqual([{ type: "openPane", pane: "models" }]);
+    // Generic 404 AFTER a desktop step ran is not misclassified as a model config failure.
+    intents = [];
+    show(opened([...started, { type: "step", task: "t1", n: 1, title: "Open link", dry: false }, { type: "failed", task: "t1", reason: "Page returned 404 Not Found", detail: "" }]));
+    expect([...root.querySelectorAll("[data-part=ask-foot] button")].map((b) => b.textContent)).not.toContain("Open Models");
+    // Bare "not found" errors before step 1 (e.g. missing app or file) must NOT route to Models.
+    for (const ordinary of ["Application not found: Notepad", "File not found", "Window 404 closed"]) {
+      show(opened([...started, { type: "failed", task: "t1", reason: ordinary, detail: "" }]));
+      expect([...root.querySelectorAll("[data-part=ask-foot] button")].map((b) => b.textContent)).not.toContain("Open Models");
+    }
+    // Microphone / voice failure -> Open Voice.
+    show(opened([...started, { type: "failed", task: "t1", reason: "Microphone access denied", detail: "" }]));
+    button("Open Voice").click();
+    expect(intents).toEqual([{ type: "openPane", pane: "voice" }]);
+    // Permission failure -> Open Permissions (welcome wizard).
+    intents = [];
+    show(opened([...started, { type: "failed", task: "t1", reason: "Accessibility permission not granted", detail: "" }]));
+    button("Open Permissions").click();
+    expect(intents).toEqual([{ type: "openWelcome" }]);
+    // Ordinary task failure -> no recovery button.
+    show(opened([...started, { type: "failed", task: "t1", reason: "Couldn't find Export", detail: "nothing changed" }]));
+    expect(
+      [...root.querySelectorAll("[data-part=ask-foot] button")].map((b) => b.textContent || b.getAttribute("aria-label")),
+    ).toEqual(["Retry", "Dismiss"]);
+  });
+
+  it("renders Chinese panel onboarding, starters, setup banner, and recovery hints when uiLocale is zh-CN", () => {
+    show(reduce(initialState({ uiLocale: "zh-CN", setupGaps: { model: true, accessibility: false, screen: false } }), { type: "ui/open" }));
+    expect(chips()[0]?.textContent).toBe("打开计算器，计算 12 × 7，把结果留在屏幕上");
+    expect(text("[data-part=screen-privacy-note]")).toContain("屏幕内容");
+    expect(text("[data-part=setup-banner]")).toContain("任务模型");
+    expect(text("[data-part=quick-tips]")).toContain("连按两次 Esc 停止");
+    const failed = [...started, { type: "failed" as const, task: "t1", reason: "Missing OPENROUTER_API_KEY", detail: "" }]
+      .reduce(reduce, initialState({ defaultView: "panel", uiLocale: "zh-CN" }));
+    show(failed);
+    expect(text("[data-part=status]")).toBe("失败");
+    button("打开模型设置").click();
+    expect(intents).toEqual([{ type: "openPane", pane: "models" }]);
   });
 });

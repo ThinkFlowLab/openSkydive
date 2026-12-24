@@ -1,4 +1,6 @@
-import { isPreviewDataUrl, isScreenText, isTarget, type AgentEvent, type Mode, type OverlayMode, type SteerState, type KeptEar, type VoiceProvider, type VoiceState } from "./protocol";
+import { isPreviewDataUrl, isScreenText, isTarget, type AgentEvent, type Mode, type OverlayMode, type SteerState, type VoiceProvider, type VoiceSource, type VoiceState } from "./protocol";
+import { isDemoModel } from "./modelRef";
+import { resolveUiLocale, type UiLocale } from "./uiLocale";
 import type { Settings } from "../settings/api";
 import { heardWords, inSentenceCase } from "./format";
 
@@ -63,7 +65,17 @@ export interface VoicePictures {
   idle: boolean;
 }
 
-type VoiceSettings = Partial<Pick<Settings, "voiceApprovals" | "voicePictures">>;
+/** Prerequisites still missing for running real desktop tasks (never flags unused cloud voice). */
+export interface SetupGaps {
+  model: boolean;
+  accessibility: boolean;
+  screen: boolean;
+}
+
+export const NO_SETUP_GAPS: SetupGaps = { model: false, accessibility: false, screen: false };
+export const hasSetupGaps = (gaps: SetupGaps): boolean => gaps.model || gaps.accessibility || gaps.screen;
+
+type VoiceSettings = Partial<Pick<Settings, "voiceApprovals" | "voicePictures" | "model" | "pauseOnInput" | "language">>;
 
 /** What the overlay starts with: the stored settings, or its own defaults in the browser preview, which has none. */
 export function preferencesIn(
@@ -75,18 +87,24 @@ export function preferencesIn(
 }
 
 /** The overlay's part of the settings, which can change while it is open. */
-export type Chosen = Pick<OverlayState, "defaultView" | "sharing"> & Partial<Pick<OverlayState, "micOn" | "voiceApprovals" | "voicePictures">>;
+export type Chosen = Pick<OverlayState, "defaultView" | "sharing"> & Partial<Pick<OverlayState, "micOn" | "voiceApprovals" | "voicePictures" | "demo" | "pauseOnInput" | "uiLocale">>;
 
 export function chosenIn(settings: Pick<Settings, "micOn" | "defaultView" | "privateMode" | "privateApp"> & VoiceSettings): Chosen {
-  const { micOn, defaultView, privateMode, privateApp, voicePictures = {} } = settings;
+  const { micOn, defaultView, privateMode, privateApp, voicePictures = {}, model, pauseOnInput, language } = settings;
   const voiceApprovals = settings.voiceApprovals !== false; // on unless turned off (settings from before it: on)
-  if (!privateMode) return { micOn, defaultView, sharing: { kind: "all" }, voiceApprovals, voicePictures };
+  const demo = model === undefined ? {} : { demo: isDemoModel(model) };
+  const pause = pauseOnInput === undefined ? {} : { pauseOnInput };
+  const uiLocale = language === undefined ? {} : { uiLocale: resolveUiLocale(language) };
+  if (!privateMode) return { micOn, defaultView, sharing: { kind: "all" }, voiceApprovals, voicePictures, ...demo, ...pause, ...uiLocale };
   return {
     micOn,
     defaultView,
     sharing: privateApp === null || privateApp === "" ? { kind: "unpicked" } : { kind: "app", app: privateApp },
     voiceApprovals,
     voicePictures,
+    ...demo,
+    ...pause,
+    ...uiLocale,
   };
 }
 
@@ -170,7 +188,18 @@ const panelOnly = ({ picture, tall }: ConfirmRequest): boolean => picture !== "n
 export const asksInPanel = ({ confirm }: OverlayState): boolean => confirm !== null && panelOnly(confirm);
 
 /** What opens inside the panel, under the request box. */
-export type Drawer = "voice" | "history";
+export type Drawer = "history";
+
+/** The voice the panel's microphone starts. */
+export interface Talk {
+  source: VoiceSource;
+  /** Whether everything it needs is on this computer. */
+  ready: boolean;
+  /** It starts as the bar opens. Dictation listens until it does, and when it cannot. */
+  startsWithBar: boolean;
+}
+
+export const DICTATION: Talk = { source: "dictation", ready: true, startsWithBar: false };
 
 export interface OverlayState {
   phase: Phase;
@@ -189,7 +218,13 @@ export interface OverlayState {
   /** The speaker button: whether Cloud voice may be heard. */
   voiceSound: boolean;
   /** The picture boxes ticked for each provider. */
-  voicePictures: Partial<Record<KeptEar, VoicePictures>>;
+  voicePictures: Partial<Record<VoiceProvider, VoicePictures>>;
+  /** The voice picked in Settings, and whether it is set up (`readTalk`). */
+  talk: Talk;
+  /** Whether `talk` was read yet. Until then nothing listens: the person may have stopped their voice. */
+  talkRead: boolean;
+  /** The panel asks whether OpenAI may get all microphone audio, as before each GPT-Live session. */
+  asksGptLive: boolean;
   /** Why the last choice about the mode or cloud voice could not be saved; "" when it was. */
   unsaved: string;
   /** The task whose events are accepted. `null` means none is live. */
@@ -264,7 +299,20 @@ export interface OverlayState {
   voiceNext: { text: string; count: number } | null;
   /** The model this task's run asks, as the bridge said when the run began; `null` until it says. */
   taskModel: TaskModel | null;
+  /** True while the Demo model is selected in Settings, so the panel can surface a quick switch to a real model. */
+  demo: boolean;
+  /** True when the app was started with forced Demo (`OPENSKYDIVE_FAKE=1` / `--demo`), overriding any saved model. */
+  demoForced: boolean;
+  /** Whether touching the mouse or keyboard pauses the agent (Settings → Privacy and safety). */
+  pauseOnInput: boolean;
+  /** Prerequisites missing for running real tasks, read from the Rust core. */
+  setupGaps: SetupGaps;
+  /** UI language for onboarding banners, starter prompts, and recovery guidance. */
+  uiLocale: UiLocale;
 }
+
+/** True whenever the scripted Demo agent runs, either because Demo is saved or forced via `--demo` / `OPENSKYDIVE_FAKE=1`. */
+export const isDemoActive = (state: Pick<OverlayState, "demo" | "demoForced">): boolean => state.demo || state.demoForced;
 
 export interface TaskModel {
   /** The configured provider/model, or the realtime model's name. */
@@ -294,12 +342,16 @@ export interface LiveVoice {
   note: string;
 }
 
+export const voiceOffline = (voice: LiveVoice): boolean =>
+  voice.on && !voice.connected && voice.note.startsWith("Voice connection failed.");
+
 export const LIVE_VOICE_OFF: LiveVoice = { listening: false, on: false, connected: false, spentUsd: 0, note: "" };
 
 /** What the person chose about cloud voice, which outlives a session, and whether choices could be saved or read. */
 type KeptChoice =
   | { type: "ui/toggleVoiceSound" }
-  | { type: "ui/keepPictures"; provider: KeptEar; pictures: VoicePictures }
+  | { type: "ui/talk"; talk: Talk }
+  | { type: "ui/askGptLive"; asking: boolean }
   | { type: "ui/unsaved"; reason: string }
   | { type: "ui/settingsUnread"; detail: string };
 
@@ -311,7 +363,11 @@ type GuideAction =
 type MicAction =
   | { type: "ui/toggleMic" }
   /** Cloud voice ended by itself: dictation may have the microphone, on the person's own opening or click. */
-  | { type: "ui/micBack" };
+  | { type: "ui/micBack" }
+  /** The person stopped cloud voice: dictation does not listen in its place. */
+  | { type: "ui/micStopped" }
+  /** The person wants a voice again after such a stop: the next opening may listen. */
+  | { type: "ui/micWanted" };
 
 /** A question may not be allowed where it is, or not yet. */
 type AskAction =
@@ -358,6 +414,7 @@ export type UiAction =
   | { type: "ui/partSeen"; id: string; part: AskPart }
   | GuideAction
   | { type: "ui/setPreferences"; chosen: Chosen }
+  | { type: "ui/setupGaps"; gaps: SetupGaps }
   | { type: "ui/tick"; at: number }
   /** The seconds after a task ended are over: the bar settles, and a stopped task's notice goes away. */
   | { type: "ui/settle" }
@@ -370,7 +427,7 @@ const RUNNING: readonly Phase[] = ["thinking", "working", "guiding", "paused", "
 
 export const isRunning = (phase: Phase): boolean => RUNNING.includes(phase);
 
-export type Preferences = Partial<Pick<OverlayState, "micOn" | "micAtOpen" | "mode" | "defaultView" | "sharing" | "voiceApprovals" | "voiceSound" | "voicePictures">>;
+export type Preferences = Partial<Pick<OverlayState, "micOn" | "micAtOpen" | "mode" | "defaultView" | "sharing" | "voiceApprovals" | "voiceSound" | "voicePictures" | "talkRead" | "demo" | "demoForced" | "pauseOnInput" | "setupGaps" | "uiLocale">>;
 
 export function initialState(preferences: Preferences = {}): OverlayState {
   const defaultView = preferences.defaultView ?? "pill";
@@ -382,6 +439,9 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     voiceApprovals: true,
     voiceSound: true,
     voicePictures: {},
+    talk: DICTATION,
+    talkRead: true,
+    asksGptLive: false,
     unsaved: "",
     task: null,
     request: "",
@@ -411,6 +471,11 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     voiceAlert: "",
     voiceNext: null,
     taskModel: null,
+    demo: false,
+    demoForced: false,
+    pauseOnInput: true,
+    setupGaps: NO_SETUP_GAPS,
+    uiLocale: "en",
     ...preferences,
     view: defaultView,
     defaultView,
@@ -437,6 +502,13 @@ const toIdle = (state: OverlayState): OverlayState => ({
   voiceApprovals: state.voiceApprovals,
   voiceSound: state.voiceSound,
   voicePictures: state.voicePictures,
+  talk: state.talk,
+  talkRead: state.talkRead,
+  demo: state.demo,
+  demoForced: state.demoForced,
+  pauseOnInput: state.pauseOnInput,
+  setupGaps: state.setupGaps,
+  uiLocale: state.uiLocale,
   micAtOpen: state.micAtOpen,
   micTaken: state.micTaken,
   liveVoice: { ...state.liveVoice, listening: false },
@@ -499,9 +571,28 @@ export const awaitsInvite = (state: OverlayState): boolean => takesRequest(state
 /** GPT-Live is conversation only. Stop local task dictation as soon as the user requests it. */
 export const blocksDictation = (voice: LiveVoice): boolean => voice.on || voice.opening === "gpt-live";
 
+/** True from the click that turns cloud voice on until it is off again. */
+export const voiceActive = ({ liveVoice }: OverlayState): boolean => liveVoice.on || liveVoice.opening !== undefined;
+
+/** The voice the microphone starts now: Private mode has no cloud voice. */
+export const talksThrough = ({ talk, sharing }: OverlayState): Talk => (sharing.kind === "all" ? talk : DICTATION);
+
+/** The pictures ticked for a voice; none until the person ticks one. */
+export const picturesOf = ({ voicePictures }: OverlayState, provider: VoiceProvider): VoicePictures => ({ task: false, idle: false, ...voicePictures[provider] });
+
+/** Whether dictation is the person's voice, or fills in for a cloud voice that starts with the bar. */
+const mayDictate = (state: OverlayState): boolean => {
+  const { source, startsWithBar } = talksThrough(state);
+  return state.talkRead && (source === "dictation" || startsWithBar);
+};
+
+/** A changed setting makes no quiet bar listen: the person opens it again or clicks. A bar that waits for the first answer goes on. */
+const staysQuiet = (before: OverlayState, after: OverlayState): OverlayState =>
+  before.talkRead && mayDictate(after) && !mayDictate(before) ? { ...after, invited: false } : after;
+
 /** Whether dictated words are taken. Never because a task ended: talk in the room would then start another. */
 export const takesDictation = (state: OverlayState): boolean =>
-  takesRequest(state.phase) && state.micOn && state.invited && !state.typed && !blocksDictation(state.liveVoice);
+  mayDictate(state) && takesRequest(state.phase) && state.micOn && state.invited && !state.typed && !blocksDictation(state.liveVoice);
 
 /** Words that went out leave the input; others the person typed stay in it. */
 const sentDraft = (state: OverlayState, text: string): Pick<OverlayState, "draft" | "typed" | "typing"> =>
@@ -725,8 +816,10 @@ function reduceKeptChoice(state: OverlayState, action: KeptChoice | AskAction): 
   switch (action.type) {
     case "ui/toggleVoiceSound":
       return { ...state, voiceSound: !state.voiceSound };
-    case "ui/keepPictures":
-      return { ...state, voicePictures: { ...state.voicePictures, [action.provider]: action.pictures } };
+    case "ui/talk":
+      return staysQuiet(state, { ...state, talk: action.talk, talkRead: true });
+    case "ui/askGptLive":
+      return { ...state, asksGptLive: action.asking };
     case "ui/unsaved":
       return { ...state, unsaved: action.reason };
     case "ui/settingsUnread":
@@ -765,10 +858,13 @@ function tooEarlyYes(state: OverlayState): OverlayState {
   return { ...state, view: "panel", voiceAlert: unseenYes(confirm), confirm: { ...confirm, returnTo, unseenYes: confirm.unseenYes + 1 } };
 }
 
-const isMicAction = (action: UiAction): action is MicAction => action.type === "ui/toggleMic" || action.type === "ui/micBack";
+const MIC_ACTIONS: readonly string[] = ["ui/toggleMic", "ui/micBack", "ui/micStopped", "ui/micWanted"] satisfies MicAction["type"][];
+const isMicAction = (action: UiAction): action is MicAction => MIC_ACTIONS.includes(action.type);
 
 function reduceMic(state: OverlayState, action: MicAction): OverlayState {
   if (action.type === "ui/micBack") return { ...state, micOn: true, micTaken: false, midSentence: true };
+  if (action.type === "ui/micStopped") return { ...state, micOn: false, micTaken: false };
+  if (action.type === "ui/micWanted") return { ...state, micTaken: state.micAtOpen && !state.micOn };
   // Turned on where a request is taken, the click is also the wish to talk.
   return { ...state, micOn: !state.micOn, micTaken: false, midSentence: false, invited: takesRequest(state.phase) && state.view === "panel" };
 }
@@ -783,7 +879,9 @@ function reduceUi(state: OverlayState, action: Exclude<UiAction, MicAction | Gui
     case "ui/close":
       return close(state);
     case "ui/setPreferences":
-      return setPreferences(state, action.chosen);
+      return staysQuiet(state, setPreferences(state, action.chosen));
+    case "ui/setupGaps":
+      return { ...state, setupGaps: action.gaps };
     case "ui/draft":
       // The prompt, or a finished task's box, where words run as its follow-up.
       return takesRequest(state.phase) ? { ...state, draft: boxed(action.text), typed: false } : state;
@@ -1003,8 +1101,15 @@ const letGoOfMic = (state: OverlayState): OverlayState =>
 /** Nobody types in a box that is not on screen: opened again, the panel takes the keyboard anew. */
 const endTyping = (state: OverlayState): OverlayState => (state.typing && state.view !== "panel" ? { ...state, typing: false } : state);
 
+/** The question before a GPT-Live session goes once the session starts, or could not start from here any more. */
+const endAsk = (state: OverlayState): OverlayState => {
+  const { asksGptLive, phase, view } = state;
+  const stays = takesRequest(phase) && view === "panel" && talksThrough(state).source === "gpt-live" && !voiceActive(state);
+  return !asksGptLive || stays ? state : { ...state, asksGptLive: false };
+};
+
 /** What must hold after every change of phase or view. */
-const settle = (state: OverlayState): OverlayState => closeDrawer(letGoOfPicture(letGoOfMic(dropStaleYes(endTyping(state)))));
+const settle = (state: OverlayState): OverlayState => endAsk(closeDrawer(letGoOfPicture(letGoOfMic(dropStaleYes(endTyping(state))))));
 
 function reduceListening(state: OverlayState): OverlayState {
   if (!state.liveVoice.on || state.sharing.kind !== "all" || state.phase === "idle") return state;

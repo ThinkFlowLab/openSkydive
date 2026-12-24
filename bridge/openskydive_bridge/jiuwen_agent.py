@@ -66,7 +66,7 @@ Check the context of ambiguous matches. For omitted content, follow the driver's
 # a fallback here. Only an authorize that is not the Authorizer may lack them, and then gets the fallback given
 # with the part: between runs it is real_agent's ``_refuse``, and tests use stand-in functions that carry some.
 AUTHORIZER_PARTS = ("revoke", "revoke_all", "user_moved", "hands_busy", "hands_free", "holds", "saw", "saw_element",
-                    "may_look", "admitted", "before_dispatch")
+                    "may_look", "admitted", "before_dispatch", "pressed_unasked")
 
 
 POINTER = "COMPUTER_USE_POINTER"  # the driver's switch for its agent cursor (SHOW-02), read once when it starts
@@ -246,6 +246,10 @@ class JiuwenAgent(RealAgent):
         self.ledger.given_plan(outcome.app, outcome.text)  # its report ends with the app's tree, read after its last step
         self._run_log.mark("plan", before=outcome.before, steps=outcome.records, complete=outcome.complete,
                            finished=outcome.finished, refused=outcome.refused, cut=outcome.cut)
+        if outcome.pressed_risky:
+            # A press of the plan may have landed on something hard to take back, unasked: the user sees it before
+            # the model's next call runs (decided 12-23: pause with the reason, no new event).
+            self._part("pressed_unasked", lambda shows: None)(outcome.pressed_risky)
 
     def _model_sees(self, code: str) -> bool:
         """A live brain's own look may never reach the model, and an earlier action of its groups is said as done
@@ -365,12 +369,14 @@ class JiuwenAgent(RealAgent):
 
     async def _gated(self, title: str, code: str, *, risky: bool = False, always_ask: bool = False,
                      repeat: object | None = None, probe: bool = False, preview: str | None = None,
-                     screen_text: list[str] | None = None, target: str | None = None) -> str | None:
+                     screen_text: list[str] | None = None, target: str | None = None,
+                     bridge_owned: bool = False) -> str | None:
         """The bridge's answer for one call; a call after a plan that ended the reply or the task is not asked about.
 
         ``risky`` (a run_plan step marked or found risky), ``always_ask`` and ``repeat``
         (watch_and_click's one question, asked even with confirmations off, and its later clicks),
-        ``probe`` (whether the code could run at all, asking nothing), and ``preview``, ``screen_text``
+        ``probe`` (whether the code could run at all, asking nothing), ``bridge_owned`` (static bridge-generated
+        Instant steps allowed to pass ``observe="none"``), and ``preview``, ``screen_text``
         and ``target`` (what the area mode shows with its question) are passed on only when set, to the
         bridge's Authorizer, with the Authorizer's own names; a computer_use call is judged by the gate as before.
         """
@@ -380,7 +386,8 @@ class JiuwenAgent(RealAgent):
         if self.steered():
             return STEERED_NOTE
         options: dict = {name: True for name, value in
-                         (("risky", risky), ("always_ask", always_ask), ("probe", probe)) if value}
+                         (("risky", risky), ("always_ask", always_ask), ("probe", probe),
+                          ("bridge_owned", bridge_owned)) if value}
         options |= {name: value for name, value in
                     (("repeat", repeat), ("preview", preview), ("screen_text", screen_text), ("target", target))
                     if value is not None}

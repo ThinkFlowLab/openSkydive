@@ -14,6 +14,7 @@ from openskydive_bridge.speech_detect import SpeechDetector
 
 from .test_live_asr_chat import ScriptedAsr, _chat_response, _mock_transport
 from .test_live_voice import SLOW, App, FakeBackend, Steerable, _silero_stand_in, ear
+from .test_live_voice_answer import asking
 from .test_local_words import FakeSpotter, to_model
 from .test_voice_activity import LOUD, QUIET, SPEECH_ENDS, activity, hears
 
@@ -321,4 +322,13 @@ async def test_voice_is_not_on_until_its_microphone_may_open(monkeypatch):
     await asyncio.sleep(0)
     said = [e.type for e in app.events if e.type in ("live_voice", "voice_ready")]
     assert said == ["live_voice", "live_voice", "voice_ready"] and app.of("live_voice")[1].fields["on"] is True
+    await app.session.close()
+
+
+async def test_a_sentence_without_its_start_at_a_card_leaves_the_task_to_the_card():
+    app = await asking()
+    await app.live.speech_start(cut_in=True)
+    await app.live.audio(LOUD)
+    await app.live.speech_end()
+    assert app.live._last_cut is not None and not app.live._hands.paused()
     await app.session.close()

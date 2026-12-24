@@ -6,6 +6,7 @@ import os
 import sys
 from typing import Mapping
 
+from . import instant
 from .agent_choice import BRAIN_VARIABLE
 from .agent_port import AgentPort
 from .area_stream import own_app_pid
@@ -208,6 +209,12 @@ def _hands_off(args) -> HandsOff | None:
     return HandsOff(desktop_idle())
 
 
+def _run_log_folder():
+    from .run_log import folder
+
+    return folder(os.environ)
+
+
 def _show(args):
     """Bring the app a task acts on forward, so you see the agent work; never in the demo. Each task's mode decides
     whether it is used: Act shows the app, the overlay's Background mode leaves it where it is (``Session``)."""
@@ -229,6 +236,7 @@ async def _run(args, redactor: Redactor) -> None:
     agent = _agent(args, one_session)
     desktop = _desktop(args)
     live_voice = _live_voice(args, one_session)
+    foreground = None if args.fake else desktop_foreground()
     session = Session(
         agent,
         write,
@@ -239,7 +247,7 @@ async def _run(args, redactor: Redactor) -> None:
         desktop_bounds=desktop_bounds,
         driving=Driving(desktop, answer),
         scope=_scope(args),
-        foreground=None if args.fake else desktop_foreground(),
+        foreground=foreground,
         runs_commands=None if args.fake else command_apps_reader(),
         bar_in_front=None if args.fake else bar_in_front_reader(own_app_pid),
         show=_show(args),
@@ -248,6 +256,9 @@ async def _run(args, redactor: Redactor) -> None:
         live_voice=live_voice,
         task_model=_task_model(args, _agent_env(args)),
         bar=os.environ.get(BAR_VARIABLE) == "1",
+        instant=not args.fake and not isinstance(agent, Refused) and instant.enabled(os.environ),
+        instant_target=None if args.fake else instant.desktop_target_reader(foreground=foreground),
+        run_log_folder=None if args.fake else _run_log_folder(),
     )
     if live_voice is not None:
         # A new bridge starts with cloud voice off: the overlay's switch shows what this one says, not the last one.
