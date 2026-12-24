@@ -11,7 +11,7 @@ Usage: computer_use_patches.py ref                     print the driver commit f
        computer_use_patches.py restore <checkout>      undo the patches (only when own-changes says there are none)
 
 Each patch is applied in name order. A patch that does not apply stops with its name and git's reason: nothing is
-skipped silently. The tree the patches make is recorded in the checkout (PATCHED_REF), so that a later setup still
+skipped silently. A patch whose note says "Not for: <commit>" is left out on that commit, and apply says so. The tree the patches make is recorded in the checkout (PATCHED_REF), so that a later setup still
 knows them for the patches' edits after this folder's patches have changed.
 """
 
@@ -41,6 +41,12 @@ def driver_ref(platform: str = sys.platform) -> str:
 
 def patches() -> list[Path]:
     return sorted(PATCHES.glob("*.patch"))
+
+
+def not_for(patch: Path) -> "set[str]":
+    """The driver commits the patch's note says to leave it out on ("Not for: <full commit> (why)")."""
+    note = patch.read_text(encoding="utf-8").split("diff --git", 1)[0]
+    return {line.split()[2] for line in note.splitlines() if line.startswith("Not for: ") and len(line.split()) > 2}
 
 
 def git(checkout: Path, *args: str, index: "str | None" = None, check: bool = True,
@@ -77,11 +83,16 @@ class Checkout:
     def __exit__(self, *exc) -> None:
         self.tmp.cleanup()
 
+    def patches(self) -> list[Path]:
+        """The patches for the commit that is checked out."""
+        head = git(self.path, "rev-parse", "HEAD").stdout.strip()
+        return [patch for patch in patches() if head not in not_for(patch)]
+
     def patched_tree(self) -> str:
-        """The tree of HEAD with every patch applied, made in an index of its own: the checkout is not touched."""
+        """The tree of HEAD with every patch for it applied, made in an index of its own: the checkout is not touched."""
         index = os.path.join(self.tmp.name, "patched")
         git(self.path, "read-tree", "HEAD", index=index)
-        for patch in patches():
+        for patch in self.patches():
             r = git(self.path, "apply", "--cached", patch=patch, index=index, check=False)
             if r.returncode:
                 raise PatchError(self.why_not(patch, index, r))
@@ -163,20 +174,21 @@ class Checkout:
     def apply(self) -> list[str]:
         """Patches the checkout; says what it did with each patch. Raises PatchError naming a patch that fails."""
         expected = self.patched_tree()
-        done: list[str] = []
+        ours = self.patches()
+        done = [f"{p.name}: not for this commit" for p in patches() if p not in ours]
         if self.matches(expected):
-            done = [f"{p.name}: already applied" for p in patches()]
+            done += [f"{p.name}: already applied" for p in ours]
         elif self.matches(self.head_tree()) or (self.recorded_tree() and self.matches(self.recorded_tree())):
             # Unpatched, or patched by an earlier setup with patches that have changed since: start from HEAD.
             self.restore()
-            for patch in patches():
+            for patch in ours:
                 r = git(self.path, "apply", patch=patch, check=False)
                 if r.returncode:
                     raise PatchError(f"The patch {patch.name} does not apply in {self.path}: {reason(r)}")
                 done.append(f"{patch.name}: applied")
         else:
             # A checkout with edits of its own (one named by hand): apply what is not in it yet, keep the rest.
-            for patch in patches():
+            for patch in ours:
                 if git(self.path, "apply", "--check", patch=patch, check=False).returncode == 0:
                     git(self.path, "apply", patch=patch)
                     done.append(f"{patch.name}: applied")
@@ -187,7 +199,7 @@ class Checkout:
                     raise PatchError(f"The patch {patch.name} does not apply in {self.path}, which has changes of "
                                      f"its own: {reason(r)}")
         git(self.path, "update-ref", PATCHED_REF, expected)
-        return done
+        return sorted(done)  # by patch name
 
 
 def main(argv: list[str]) -> int:
