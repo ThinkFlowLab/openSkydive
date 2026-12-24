@@ -1754,3 +1754,529 @@ def test_a_correction_has_the_request_beside_it_and_a_new_connection_gets_both_u
     ask(b, history)
     record = sent(1)[0][1]
     assert whole in record and change in record
+
+
+# ---- #513 P0 · Voice-enabled LiveBrain batches pause between independent actions ------------------------------------
+
+
+class _TickDriver:
+    """Fake driver executing generated LiveBrain Python code while counting actual clicks and allowing
+    a deterministic gate immediately after Tick A (element 1) before the driver call finishes."""
+
+    def __init__(self, *, hold_after_a: bool = False) -> None:
+        self.clicks: dict[str, int] = {"A": 0, "B": 0}
+        self.driver_calls = 0
+        self.revalidations = 0
+        self.hold_after_a = hold_after_a
+        self.after_a = asyncio.Event()
+        self.release_a = asyncio.Event()
+        self.dispatched_log: list[str] = []
+        self.pic = png(1000, 1000)
+
+    def _run_code_sync(self, code: str, *, gate: list[bool]) -> str:
+        driver = self
+        out_lines: list[str] = []
+
+        class _Elem:
+            def __init__(self, num: int) -> None:
+                self._num = num
+
+            def click(self, *args, **kwargs) -> None:
+                label = "A" if self._num == 1 else "B" if self._num == 2 else f"E{self._num}"
+                driver.clicks[label] = driver.clicks.get(label, 0) + 1
+                driver.dispatched_log.append(label)
+                out_lines.append(f"Action [dispatched] clicked {label}")
+                if label == "A" and driver.hold_after_a and not gate[0]:
+                    gate[0] = True
+                    # Signal the coroutine loop and block this worker thread until the test releases A.
+                    driver._loop.call_soon_threadsafe(driver.after_a.set)
+                    driver._release_sync.wait(timeout=5.0)
+
+        class _App:
+            def element(self, num: int) -> _Elem:
+                return _Elem(num)
+
+            def point(self, xy, *, window: int = 0):
+                return (xy, window)
+
+            def click(self, *args, at=None, **kwargs) -> None:
+                driver.clicks["B"] += 1
+                driver.dispatched_log.append("B")
+                out_lines.append("Action [dispatched] clicked B (point)")
+
+            def read(self, *, view: str = "tree", window: int = 0, full: bool = False) -> str:
+                if full:
+                    driver.revalidations += 1
+                    tree = 'Tree: full\nWindow 0: "Form", App: "Demo"\n1 check box "Tick A"\n2 check box "Tick B"'
+                else:
+                    tree = 'Tree: delta\nWindow 0: "Form", App: "Demo"\n1 check box "Tick A"\n2 check box "Tick B"'
+                out_lines.append(tree)
+                return tree
+
+        class _Computer:
+            def list_apps(self) -> str:
+                return "[app=1 'Demo' (running) · 1 window 'Form']"
+
+            def app(self, app_id) -> _App:
+                return _App()
+
+        # Execute with instant no-op sleep so tests never depend on wall-clock sleeps.
+        fake_time = type("FakeTime", (), {"sleep": staticmethod(lambda _s: None)})
+        ns = {"computer": _Computer(), "print": lambda *a: out_lines.append(" ".join(str(x) for x in a))}
+        patched_code = code.replace("import time\n", "")
+        ns["time"] = fake_time
+        exec(patched_code, ns)
+        return "\n".join(out_lines) or DONE
+
+    async def execute(self, code: str) -> tuple[str, str | None]:
+        import threading
+
+        self.driver_calls += 1
+        self._loop = asyncio.get_running_loop()
+        self._release_sync = threading.Event()
+
+        async def _bridge_release() -> None:
+            await self.release_a.wait()
+            self._release_sync.set()
+
+        waiter = asyncio.create_task(_bridge_release()) if self.hold_after_a else None
+        try:
+            text = await asyncio.to_thread(self._run_code_sync, code, gate=[False])
+        finally:
+            if waiter is not None:
+                waiter.cancel()
+        has_pic = 'view="both"' in code
+        return text, (self.pic if has_pic else None)
+
+
+async def _drive_brain_loop(
+    b: live_brain.LiveBrain,
+    driver: _TickDriver,
+    arbiter,
+    confirmations,
+    steering_queue: list[str],
+    *,
+    ledger=None,
+    history: list[dict] | None = None,
+) -> tuple[str, list[dict]]:
+    """Minimal agent loop matching JiuwenAgent's HoldRail + SteeringRail + Authorizer + IdLedger."""
+    from openskydive_bridge.authorizer import Authorizer
+    from openskydive_bridge.gate import Gate
+    from openskydive_bridge.id_ledger import IdLedger
+    from openskydive_bridge.run import Run
+    from openskydive_bridge.scope import EveryApp
+
+    events: list = []
+    run = Run("t-voice-batch", events.append, keys_timeout=0.5)
+    run.keys.ready()
+    auth = Authorizer(run, Gate("act", EveryApp(), confirm=False), confirmations, arbiter,
+                      on_refused=lambda _t, _c: None)
+    led = ledger if ledger is not None else IdLedger()
+    b.plan = led.plan
+    hist = list(history) if history is not None else [SYSTEM, {"role": "user", "content": "Tick A and Tick B"}]
+
+    for _ in range(12):
+        # HoldRail.before_model_call + SteeringRail injection
+        await arbiter.admit()
+        while steering_queue:
+            hist.append({"role": "user", "content": "[STEERING] " + steering_queue.pop(0)})
+        reply = await b.ask(hist, TOOLS)
+        if not reply.calls:
+            return reply.text, hist
+        call = reply.calls[0]
+        code = call["args"]["code"]
+        title = call["args"]["title"]
+        refusal = await auth(title, code)
+        if refusal is not None:
+            hist += result(call["id"], refusal)
+        elif led.stale(code):
+            hist += result(call["id"], STALE_IDS)
+        else:
+            text, pic = await driver.execute(code)
+            led.given(code, text)
+            hist += result(call["id"], text, pic)
+        # HoldRail.after_tool_call
+        await arbiter.admit()
+    raise AssertionError("Loop did not finish within 12 turns")
+
+
+@pytest.mark.asyncio
+async def test_non_voice_tick_a_tick_b_batching_unchanged_and_reproduces_fused_click_during_soft_hold():
+    """Baseline reproduction (#513): with voice OFF, Tick A + Tick B stay fused into one driver call (c2~g).
+    Triggering VOICE_SOFT immediately after A lets B click inside the same in-flight fused call."""
+    from openskydive_bridge.arbiter import Arbiter, VOICE_SOFT, voice_soft_hold
+    from openskydive_bridge.confirmation import Confirmations
+
+    b = brain([
+        [act(1, "look", app=1)],
+        [act(2, "click", app=1, title="Tick A", element=1), act(3, "click", app=1, title="Tick B", element=2)],
+        [act(4, "finish", answer="done")],
+    ])
+    assert b.voice_active() is False
+    arbiter = Arbiter()
+    confirmations = Confirmations()
+    driver = _TickDriver(hold_after_a=True)
+    task = asyncio.create_task(_drive_brain_loop(b, driver, arbiter, confirmations, []))
+
+    await asyncio.wait_for(driver.after_a.wait(), timeout=2.0)
+    assert arbiter.signal(voice_soft_hold()) is True
+    assert arbiter.holder == VOICE_SOFT
+    driver.release_a.set()
+
+    # Wait briefly while soft-held: because non-voice fused A and B into one call, B still ran inside c2~g.
+    for _ in range(50):
+        if driver.clicks["B"] == 1:
+            break
+        await asyncio.sleep(0.01)
+    assert driver.clicks == {"A": 1, "B": 1}
+    assert driver.driver_calls == 2  # 1 look + 1 fused (A+B) call; non-voice batching unchanged
+    arbiter.let_go_of_speaking()
+    answer, _ = await asyncio.wait_for(task, timeout=2.0)
+    assert answer == "done"
+    assert b.calls == 3
+
+
+@pytest.mark.asyncio
+async def test_voice_enabled_tick_a_tick_b_holds_b_on_speech_onset_and_brief_ack_runs_b_once_without_replaying_a():
+    """#513 pass conditions: voice-enabled LiveBrain keeps one model reply and the same worker,
+    runs A once, holds B at 0 clicks during VOICE_SOFT, and a brief '嗯' lets B run once without replaying A."""
+    from openskydive_bridge.arbiter import Arbiter, VOICE_SOFT, voice_soft_hold
+    from openskydive_bridge.confirmation import Confirmations
+
+    arbiter = Arbiter()
+    confirmations = Confirmations()
+    b = live_brain.LiveBrain(
+        ENV,
+        wire=lambda: FakeWire([
+            [act(1, "look", app=1)],
+            [act(2, "click", app=1, title="Tick A", element=1), act(3, "click", app=1, title="Tick B", element=2)],
+            [act(4, "finish", answer="done")],
+        ]),
+        start=False,
+        voice_active=lambda: True,
+        holds=lambda: arbiter.epoch,
+    )
+    FakeWire.opened = []
+    driver = _TickDriver(hold_after_a=True)
+    task = asyncio.create_task(_drive_brain_loop(b, driver, arbiter, confirmations, []))
+
+    # Hold immediately after A clicks, trigger speech onset, verify soft hold, then release A's driver call.
+    await asyncio.wait_for(driver.after_a.wait(), timeout=2.0)
+    assert arbiter.signal(voice_soft_hold()) is True
+    assert arbiter.holder == VOICE_SOFT
+    driver.release_a.set()
+
+    # Let the event loop settle while soft-held: A ran once, B MUST stay at 0 clicks.
+    await asyncio.sleep(0.05)
+    assert driver.clicks == {"A": 1, "B": 0}
+    assert b.calls == 2  # 1 look + 1 batch reply
+
+    # Brief acknowledgement ("嗯"): let_go_of_speaking releases soft hold without bumping epoch or resetting worker.
+    assert arbiter.let_go_of_speaking() is True
+    assert arbiter.epoch == 0
+    answer, _ = await asyncio.wait_for(task, timeout=2.0)
+    assert answer == "done"
+    assert driver.clicks == {"A": 1, "B": 1}  # A never replayed; B ran exactly once
+    assert driver.dispatched_log == ["A", "B"]
+    assert driver.driver_calls == 3  # look + A + B (same worker, 0 resets)
+    assert driver.revalidations == 1  # only the initial look
+    assert b.calls == 3  # look + 1 batch reply (A+B) + finish (zero extra model calls for B!)
+
+
+@pytest.mark.asyncio
+async def test_voice_enabled_lost_correction_stays_paused_with_zero_clicks_on_b():
+    """#513 pass condition: if a spoken correction is lost/withheld, the run stays paused and B gets 0 clicks."""
+    from openskydive_bridge.arbiter import Arbiter, VOICE_SOFT, voice_pause, voice_soft_hold
+    from openskydive_bridge.confirmation import Confirmations
+
+    arbiter = Arbiter()
+    confirmations = Confirmations()
+    b = live_brain.LiveBrain(
+        ENV,
+        wire=lambda: FakeWire([
+            [act(1, "look", app=1)],
+            [act(2, "click", app=1, title="Tick A", element=1), act(3, "click", app=1, title="Tick B", element=2)],
+            [act(4, "finish", answer="done")],
+        ]),
+        start=False,
+        voice_active=lambda: True,
+        holds=lambda: arbiter.epoch,
+    )
+    FakeWire.opened = []
+    driver = _TickDriver(hold_after_a=True)
+    task = asyncio.create_task(_drive_brain_loop(b, driver, arbiter, confirmations, []))
+
+    await asyncio.wait_for(driver.after_a.wait(), timeout=2.0)
+    assert arbiter.signal(voice_soft_hold()) is True
+    assert arbiter.holder == VOICE_SOFT
+    driver.release_a.set()
+    await asyncio.sleep(0.05)
+
+    # Lost correction escalates to pause instead of letting go.
+    assert arbiter.signal(voice_pause()) is True
+    await asyncio.sleep(0.05)
+    assert arbiter.paused is True
+    assert not task.done()
+    assert driver.clicks == {"A": 1, "B": 0}
+
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert driver.clicks == {"A": 1, "B": 0}
+
+
+@pytest.mark.asyncio
+async def test_voice_enabled_user_cancels_b_discards_b_and_reports_a_already_sent():
+    """#513 pass conditions: cancelling B via steering discards B (0 clicks) and reports A as already sent
+    (actual dispatched output, not GROUP_DONE or 'earlier action did not go through')."""
+    from openskydive_bridge.arbiter import Arbiter, VOICE_SOFT, voice_soft_hold
+    from openskydive_bridge.confirmation import Confirmations
+
+    arbiter = Arbiter()
+    confirmations = Confirmations()
+    steering_queue: list[str] = []
+    FakeWire.opened = []
+    b = live_brain.LiveBrain(
+        ENV,
+        wire=lambda: FakeWire([
+            [act(1, "look", app=1)],
+            [act(2, "click", app=1, title="Tick A", element=1), act(3, "click", app=1, title="Tick B", element=2)],
+            [act(4, "finish", answer="A ticked, B cancelled")],
+        ]),
+        start=False,
+        voice_active=lambda: True,
+        holds=lambda: arbiter.epoch,
+    )
+    driver = _TickDriver(hold_after_a=True)
+    task = asyncio.create_task(_drive_brain_loop(b, driver, arbiter, confirmations, steering_queue))
+
+    await asyncio.wait_for(driver.after_a.wait(), timeout=2.0)
+    assert arbiter.signal(voice_soft_hold()) is True
+    assert arbiter.holder == VOICE_SOFT
+    driver.release_a.set()
+    await asyncio.sleep(0.05)
+    assert driver.clicks == {"A": 1, "B": 0}
+
+    # User cancels B via voice steer, then soft hold releases.
+    steering_queue.append("Cancel B, stop after A")
+    confirmations.withdraw()
+    assert arbiter.let_go_of_speaking() is True
+
+    answer, _ = await asyncio.wait_for(task, timeout=2.0)
+    assert answer == "A ticked, B cancelled"
+    assert driver.clicks == {"A": 1, "B": 0}  # B completely discarded
+    wire_sent = sent()
+    # A is reported with its real dispatched result (not misleading GROUP_DONE)
+    c2_outs = [s[2] for s in wire_sent if s[0] == "output" and s[1] == "c2"]
+    assert len(c2_outs) == 1 and "Action [dispatched] clicked A" in c2_outs[0]
+    assert live_brain.GROUP_DONE not in c2_outs[0]
+    # B is reported as cancelled by steering (STEERED_NOTE), NOT 'earlier action did not go through' (DROPPED)
+    c3_outs = [s[2] for s in wire_sent if s[0] == "output" and s[1] == "c3"]
+    assert c3_outs == [STEERED_NOTE]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("second_action", [
+    act(3, "click", app=1, title="Tick B", element=2),
+    act(3, "click", app=1, title="Tick B", at=[200, 300]),
+])
+async def test_voice_enabled_explicit_pause_and_resume_revalidates_then_runs_b_once(second_action):
+    """#513 pass condition: explicit pause (epoch bump + reset) then explicit resume of the unchanged plan
+    revalidates (apps + full look) before running B once, for both element and point clicks, never replaying A."""
+    from openskydive_bridge.arbiter import Arbiter, VOICE_SOFT, voice_pause, voice_resume, voice_soft_hold
+    from openskydive_bridge.confirmation import Confirmations
+    from openskydive_bridge.id_ledger import IdLedger
+
+    arbiter = Arbiter()
+    confirmations = Confirmations()
+    ledger = IdLedger()
+    FakeWire.opened = []
+    b = live_brain.LiveBrain(
+        ENV,
+        wire=lambda: FakeWire([
+            [act(1, "look", app=1)],
+            [act(2, "click", app=1, title="Tick A", element=1), second_action],
+            [act(4, "click", app=1, title="Tick B", element=2)],
+            [act(5, "finish", answer="done after revalidation")],
+        ]),
+        start=False,
+        voice_active=lambda: True,
+        holds=lambda: arbiter.epoch,
+    )
+    driver = _TickDriver(hold_after_a=True)
+    task = asyncio.create_task(_drive_brain_loop(b, driver, arbiter, confirmations, [], ledger=ledger))
+
+    await asyncio.wait_for(driver.after_a.wait(), timeout=2.0)
+    assert arbiter.signal(voice_soft_hold()) is True
+    assert arbiter.holder == VOICE_SOFT
+    driver.release_a.set()
+    await asyncio.sleep(0.05)
+    assert driver.clicks == {"A": 1, "B": 0}
+
+    # Explicit pause upgrades soft hold -> epoch increments and worker/session resets.
+    assert arbiter.signal(voice_pause()) is True
+    ledger.renew()
+    await asyncio.sleep(0.05)
+    assert driver.clicks == {"A": 1, "B": 0}
+
+    # Explicit resume of the unchanged plan: must revalidate (apps + full look) before running B once.
+    assert arbiter.signal(voice_resume()) is True
+    answer, _ = await asyncio.wait_for(task, timeout=2.0)
+    assert answer == "done after revalidation"
+    assert driver.clicks == {"A": 1, "B": 1}
+    assert driver.dispatched_log == ["A", "B"]
+    assert driver.revalidations == 2  # initial look + post-pause full look revalidation!
+    wire_sent = sent()
+    assert any(s[0] == "output" and s[1] == "c2" and "Action [dispatched] clicked A" in s[2] for s in wire_sent)
+    assert ("output", "c3", live_brain.RESET_DROPPED) in wire_sent
+
+
+@pytest.mark.asyncio
+async def test_voice_enabled_stop_discards_pending_b_and_reports_a_sent():
+    """#513 pass condition: Stop discards pending B (0 clicks), clears queue via run_over, and keeps A's record."""
+    from openskydive_bridge.arbiter import Arbiter, VOICE_SOFT, stop, voice_soft_hold
+    from openskydive_bridge.confirmation import Confirmations
+
+    arbiter = Arbiter()
+    confirmations = Confirmations()
+    FakeWire.opened = []
+    b = live_brain.LiveBrain(
+        ENV,
+        wire=lambda: FakeWire([
+            [act(1, "look", app=1)],
+            [act(2, "click", app=1, title="Tick A", element=1), act(3, "click", app=1, title="Tick B", element=2)],
+            [act(4, "finish", answer="should not run")],
+        ]),
+        start=False,
+        voice_active=lambda: True,
+        holds=lambda: arbiter.epoch,
+    )
+    driver = _TickDriver(hold_after_a=True)
+    task = asyncio.create_task(_drive_brain_loop(b, driver, arbiter, confirmations, []))
+
+    await asyncio.wait_for(driver.after_a.wait(), timeout=2.0)
+    assert arbiter.signal(voice_soft_hold()) is True
+    driver.release_a.set()
+    await asyncio.sleep(0.05)
+    assert driver.clicks == {"A": 1, "B": 0}
+    assert len(b._queue) == 1  # B is pending
+
+    # Stop cancels the run and discards pending work.
+    assert arbiter.signal(stop()) is True
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    b.run_over()
+    assert b._queue == []
+    assert driver.clicks == {"A": 1, "B": 0}
+    assert driver.dispatched_log == ["A"]
+
+
+@pytest.mark.asyncio
+async def test_voice_enabled_steps_batch_reports_a_dispatched_and_b_steered_when_cancelled():
+    """Voice-enabled `steps` tool batch also splits individually and reports A dispatched + B STEERED_NOTE."""
+    from openskydive_bridge.arbiter import Arbiter, voice_soft_hold
+    from openskydive_bridge.confirmation import Confirmations
+
+    arbiter = Arbiter()
+    confirmations = Confirmations()
+    steering_queue: list[str] = []
+    FakeWire.opened = []
+    b = live_brain.LiveBrain(
+        ENV,
+        wire=lambda: FakeWire([
+            [act(1, "look", app=1)],
+            [steps(2, 1, {"do": "click", "title": "Tick A", "element": 1},
+                   {"do": "click", "title": "Tick B", "element": 2})],
+            [act(3, "finish", answer="stopped after A")],
+        ]),
+        start=False,
+        voice_active=lambda: True,
+        holds=lambda: arbiter.epoch,
+    )
+    driver = _TickDriver(hold_after_a=True)
+    task = asyncio.create_task(_drive_brain_loop(b, driver, arbiter, confirmations, steering_queue))
+
+    await asyncio.wait_for(driver.after_a.wait(), timeout=2.0)
+    assert arbiter.signal(voice_soft_hold()) is True
+    driver.release_a.set()
+    await asyncio.sleep(0.05)
+    assert driver.clicks == {"A": 1, "B": 0}
+
+    steering_queue.append("Skip Tick B")
+    confirmations.withdraw()
+    arbiter.let_go_of_speaking()
+    answer, _ = await asyncio.wait_for(task, timeout=2.0)
+    assert answer == "stopped after A"
+    assert driver.clicks == {"A": 1, "B": 0}
+    steps_out = next(s[2] for s in sent() if s[0] == "output" and s[1] == "c2")
+    assert "1. Tick A:" in steps_out and "Action [dispatched] clicked A" in steps_out
+    assert "2. Tick B:" in steps_out and STEERED_NOTE in steps_out
+
+
+def test_session_wires_dynamic_voice_active_to_jiuwen_agent_and_live_brain():
+    """Session dynamically propagates live.on to JiuwenAgent and LiveBrain so non-voice batching stays unchanged."""
+    from types import SimpleNamespace
+    from openskydive_bridge.jiuwen_agent import JiuwenAgent
+    from openskydive_bridge.scope import EveryApp
+    from openskydive_bridge.session import Session
+
+    async def _noop_turn_off(**_kwargs):
+        return None
+
+    fake_live = SimpleNamespace(on=False, turn_off=_noop_turn_off)
+    agent = JiuwenAgent(ENV)
+    session = Session(agent, lambda _ev: None, scope=EveryApp(), live_voice=lambda _hands, _emit: fake_live)
+    b = live_brain.LiveBrain(ENV, wire=lambda: FakeWire([]), start=False)
+    agent._brain = b  # noqa: SLF001
+    agent.set_voice_active(agent._voice_active)  # noqa: SLF001
+
+    assert b.voice_active() is False
+    fake_live.on = True
+    assert b.voice_active() is True
+    fake_live.on = False
+    assert b.voice_active() is False
+    asyncio.run(session.close())
+
+
+@pytest.mark.asyncio
+async def test_voice_enabled_steer_at_authorizer_after_b_popped_still_reports_a_sent_not_group_done():
+    """Even if steering arrives in the narrow window after B is popped and enters Authorizer,
+    B receives 0 clicks (STEERED_NOTE) and A reports its real dispatched output instead of GROUP_DONE."""
+    from openskydive_bridge.arbiter import Arbiter
+    from openskydive_bridge.confirmation import Confirmations
+
+    arbiter = Arbiter()
+    confirmations = Confirmations()
+    FakeWire.opened = []
+    b = live_brain.LiveBrain(
+        ENV,
+        wire=lambda: FakeWire([
+            [act(1, "look", app=1)],
+            [act(2, "click", app=1, title="Tick A", element=1), act(3, "click", app=1, title="Tick B", element=2)],
+            [act(4, "finish", answer="only A ran")],
+        ]),
+        start=False,
+        voice_active=lambda: True,
+        holds=lambda: arbiter.epoch,
+    )
+    history = [SYSTEM, {"role": "user", "content": "Tick A and Tick B"}]
+    pic = png(1000, 1000)
+    await b.ask(history, TOOLS)
+    history += result("c1", "Tree: full\nWindow 0\n1 check box \"Tick A\"\n2 check box \"Tick B\"", pic)
+    c_a = (await b.ask(history, TOOLS)).calls[0]
+    assert c_a["id"] == "c2"
+    history += result("c2", "Action [dispatched] clicked A\nTree: delta", None)
+    # B is popped before steer, then Authorizer refuses B with STEERED_NOTE
+    c_b = (await b.ask(history, TOOLS)).calls[0]
+    assert c_b["id"] == "c3"
+    history += result("c3", STEERED_NOTE, None)
+    history.append({"role": "user", "content": "[STEERING] Cancel B"})
+    fin = await b.ask(history, TOOLS)
+    assert fin.text == "only A ran"
+    wire_sent = sent()
+    c2_outs = [s[2] for s in wire_sent if s[0] == "output" and s[1] == "c2"]
+    assert len(c2_outs) == 1 and "Action [dispatched] clicked A" in c2_outs[0]
+    assert live_brain.GROUP_DONE not in c2_outs[0]
+    assert ("output", "c3", STEERED_NOTE) in wire_sent
+

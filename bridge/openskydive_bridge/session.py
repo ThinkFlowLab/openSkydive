@@ -233,6 +233,9 @@ class Session:
         self._instant_tasks: set[str] = set()  # tasks handled locally by InstantAgent, not yet seen by the planner
         self._voice_steers: list[tuple[str, str, asyncio.Future]] = []  # spoken changes handed to the app, not yet sent
         self.live: LiveVoice | None = live_voice(self._voice_hands(), emit) if live_voice is not None else None
+        set_voice = getattr(self._agent, "set_voice_active", None)
+        if callable(set_voice):
+            set_voice(lambda: self.live is not None and self.live.on)
 
     async def handle(self, command: Command) -> None:
         await self._commands[command.type](command)

@@ -1109,12 +1109,19 @@ class LiveBrain:
     """One realtime connection used as the agent's model; ``ask`` is a chat-completions call's equivalent."""
 
     def __init__(self, env: Mapping[str, str], wire: Callable[[], BrainWire],
-                 clock: Callable[[], float] = time.monotonic, start: bool = True):
+                 clock: Callable[[], float] = time.monotonic, start: bool = True,
+                 voice_active: Callable[[], bool] | None = None,
+                 holds: Callable[[], int] | None = None):
         self._env = env
         self._start = start  # list the apps and look at the one with a window before the first model call
         self._wire_factory = wire
         self.model = model_name(env) or ""  # the wire's own name for it once one is open
         self._clock = clock
+        # When voice is enabled on the session, multi-action groups keep one model reply and the same worker
+        # but dispatch eligible actions individually so speech onset / pause / steer can stop before the next action.
+        self.voice_active: Callable[[], bool] = voice_active if voice_active is not None else (lambda: False)
+        self.holds: Callable[[], int] | None = holds
+        self._queue_holds: int | None = None
         self._wire: BrainWire | None = None
         self._no_such: dict[str, int] = {}  # a name that press gave and how many controls have it, when not one
         self._watches: tuple[dict, ...] = ()  # the agent's watch_and_click, when it offers one, with this brain's numbers and grid
@@ -1402,10 +1409,19 @@ class LiveBrain:
         app = self._acting.get(last, self._app_now)
         return self._look_redrawn(app, last, said) if redrawn and app is not None else self._after_reset(app)
 
+    def _current_holds(self) -> int | None:
+        return self.holds() if self.holds is not None else None
+
+    def _holds_changed(self) -> bool:
+        return self.holds is not None and self._queue_holds is not None and self.holds() != self._queue_holds
+
+    def _forget_trees(self) -> None:
+        for kept in (self._trees, self._newest, self._windows, self._chosen, self._numbers):
+            kept.clear()
+
     def _forget_renumbered(self, texts: Iterable[str]) -> None:
         if any(RENUMBERED_SAID in text for text in texts):
-            for kept in (self._trees, self._newest, self._windows, self._chosen, self._numbers):
-                kept.clear()
+            self._forget_trees()
 
     def _look_redrawn(self, app: int, last: str, said: str) -> dict:
         """The app drew a control anew: the calls planned with its old number are dropped, and the app is looked at."""
@@ -1452,14 +1468,14 @@ class LiveBrain:
         for call in self._queue:
             for member in self._members.get(call["id"], [call["id"]]):
                 self._unrun[member] = RESET_DROPPED
-        self._queue, self._handed = [], None
+        self._queue, self._handed, self._queue_holds = [], None, None
         if app is None:
             return None
         listed = [] if self._unlisted else [self._own_call("apps", {})]
         own = [*listed, self._own_call("look", {"app": app})]
         self._renumbered.add(own[-1]["id"])
         self._banned.clear()
-        self._queue, self._handed = own[1:], own[0]["id"]
+        self._queue, self._handed, self._queue_holds = own[1:], own[0]["id"], self._current_holds()
         return own[0]
 
     def _hand_out(self, rest: list[dict], prints: list[str], signature: tuple) -> dict | None:
@@ -1470,7 +1486,13 @@ class LiveBrain:
         last = results[-1] if results else None
         steered = any(m.get("role") == "user" and not _picture_message(m) for m in new)
         if self._queue:
-            return self._next_queued(None if steered else last)
+            if not steered and self._holds_changed():
+                if self._handed is not None:
+                    self._quiet.discard(self._handed)
+                self._forget_trees()
+                app = self._acting.get(self._handed, self._app_now) if self._handed is not None else self._app_now
+                return self._after_reset(app)
+            return self._next_queued(None if steered else last, steered=steered)
         if (again := None if steered else self._click_again(last)) is not None:
             self._handed = again["id"]
             return again
@@ -1484,16 +1506,23 @@ class LiveBrain:
             return self._own_call("apps", {})
         return None if last is None or steered or len(new) != 2 else self._after_apps(last)
 
-    def _next_queued(self, last: dict | None) -> dict | None:
+    def _next_queued(self, last: dict | None, *, steered: bool = False) -> dict | None:
         """The next call of the group when ``last``, the result of the one before it, lets it go on; else none of them."""
         if (last is not None and last.get("tool_call_id") == self._handed
                 and self._may_go_on(text_of(parts_of(last.get("content"))))):
             call = self._queue.pop(0)
             self._handed = call["id"]
             return call
+        if self._handed is not None:
+            # The group ended early (steering or failure): send the last ran action's real output instead of GROUP_DONE.
+            self._quiet.discard(self._handed)
+        if steered and self._holds_changed():
+            self._forget_trees()
+        why = STEERED_NOTE if steered else DROPPED
         for call in self._queue:
-            self._unrun[call["id"]] = DROPPED
-        self._queue, self._handed = [], None
+            for member in self._members.get(call["id"], [call["id"]]):
+                self._unrun[member] = why
+        self._queue, self._handed, self._queue_holds = [], None, None
         return None
 
     def _after_apps(self, last: dict) -> dict | None:
@@ -1675,7 +1704,7 @@ class LiveBrain:
                 calls = self._fuse(group, calls)
                 if last_app is not None:
                     self._app_now = last_app
-                self._queue, self._handed = calls[1:], calls[0]["id"]
+                self._queue, self._handed, self._queue_holds = calls[1:], calls[0]["id"], self._current_holds()
                 await self._wait_for(calls[0])
                 if len(calls) > 1:
                     self._note({"group": len(calls), "dropped": len(acting) + len(finish) - len(group)})
@@ -1856,8 +1885,8 @@ class LiveBrain:
             bool(words) and words[0].lower().strip(".,:;\"'") in RISKY_WORDS)
 
     def _fuse(self, group: list[dict], calls: list[dict]) -> list[dict]:
-        timed = self._unlisted and any(_needs_time(c) for c in calls[1:])
-        return [self._plainly(c) for c in self._reads_between(calls if timed else self._fused_calls(group, calls))]
+        split = self.voice_active() or (self._unlisted and any(_needs_time(c) for c in calls[1:]))
+        return [self._plainly(c) for c in self._reads_between(calls if split else self._fused_calls(group, calls))]
 
     def _reads_between(self, calls: list[dict]) -> list[dict]:
         """Every call of a group but the last that acts on an app ends with a read of it, on every path (a group on
@@ -1998,6 +2027,14 @@ class LiveBrain:
             if history:
                 await self._wire.text(CONTINUE)
             return
+        # If a later call of the group did not go through (e.g. STEERED_NOTE / refusal),
+        # the last earlier call that did run should report its real output rather than GROUP_DONE.
+        tool_msgs = [m for m in new if m.get("role") == "tool" and m.get("tool_call_id") in self._pending]
+        if tool_msgs and not went_through(text_of(parts_of(tool_msgs[-1].get("content")))):
+            for m in reversed(tool_msgs[:-1]):
+                if went_through(text_of(parts_of(m.get("content")))):
+                    self._quiet.discard(m["tool_call_id"])
+                    break
         app: int | None = None
         later: list[tuple[str, Any]] = []
         for m in new:
@@ -2109,6 +2146,7 @@ class LiveBrain:
     def run_over(self) -> None:
         """The agent's run ended. What the brain read and the model was not yet told of stays here: the next run in this
         conversation is about other words."""
+        self._queue, self._handed, self._queue_holds = [], None, None
         untold = self._own - self._own_given
         self._untitled |= {call_id for call_id in untold if self._names.get(call_id) == "apps"}
         self._kept_ids |= {call_id for call_id in untold if self._names.get(call_id) == "look"}

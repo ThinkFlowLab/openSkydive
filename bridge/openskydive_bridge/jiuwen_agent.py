@@ -124,7 +124,15 @@ class JiuwenAgent(RealAgent):
         self._run_log = RunLog.off()
         self._steering = Steering()
         self._model_run_over: Callable[[], None] = lambda: None  # the model's side of a run's end
+        self._voice_active: Callable[[], bool] = lambda: False
         self.pictures = LatestPicture()  # the newest picture its model was given: what cloud voice may be shown
+
+    def set_voice_active(self, active: Callable[[], bool]) -> None:
+        """Let a realtime brain know when cloud voice is active on the session."""
+        self._voice_active = active
+        brain = getattr(self, "_brain", None)
+        if isinstance(brain, live_brain.LiveBrain):
+            brain.voice_active = active
 
     def steer(self, text: str) -> bool:
         """A new instruction for the run going on: read at its next model call. False when none is going."""
@@ -278,6 +286,8 @@ class JiuwenAgent(RealAgent):
         self._brain = brain if isinstance(brain, live_brain.LiveBrain) else None
         if isinstance(brain, live_brain.LiveBrain):
             brain.mark = lambda event, **fields: self._run_log.mark(event, **fields)  # this run's log, when it runs
+            brain.voice_active = self._voice_active
+            brain.holds = self.holds
             self._model_run_over = brain.run_over
         config = self._config()
         toolkit = ComputerUseToolkit(config, on_event=lambda kind, data: self._on_event(kind, data))
