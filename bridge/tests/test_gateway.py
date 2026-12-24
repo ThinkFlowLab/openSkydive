@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import json
 import os
 import threading
@@ -7,8 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from openskydive_bridge import doctor
+from openskydive_bridge import doctor, real_agent
 from openskydive_bridge.model_config import from_env
+from openskydive_bridge.openjiuwen_shapes import AgentFailed
 from openskydive_bridge.real_agent import RealAgent
 
 
@@ -104,6 +106,39 @@ def test_without_a_gateway_here_the_clients_keep_their_proxies(monkeypatch):
     for more in ({}, {"OPENSKYDIVE_GATEWAY_URL": "https://gateway.example/v1"}):
         made = client_of(settings_env("openai", "m", **more))._build_async_openai_client()
         assert made._client._mounts
+
+
+def ask(env):
+    pytest.importorskip("computer_use_agent")
+    model = RealAgent(env)._model(from_env(env))
+
+    async def once():
+        with contextlib.suppress(Exception):
+            await model.invoke("Hello", timeout=5)
+
+    asyncio.run(once())
+
+
+@pytest.mark.parametrize("provider", ["openai", "anthropic", "google", "openrouter"])
+def test_a_models_request_goes_no_further_than_the_gateway(provider):
+    other = Server(200)
+    gateway = Server(307, {"Location": other.url + "/taken"})
+    ask(settings_env(provider, "m", OPENSKYDIVE_GATEWAY_URL=gateway.url))
+    assert gateway.seen and "sk-secret" in str(gateway.seen[0][1]) and other.seen == []
+
+
+@pytest.mark.parametrize("provider", ["openai", "anthropic", "google", "openrouter"])
+def test_a_models_request_reaches_a_gateway_here_past_a_proxy(monkeypatch, provider):
+    proxy, gateway = Server(200), Server(200)
+    for name in ("http_proxy", "HTTP_PROXY"):
+        monkeypatch.setenv(name, proxy.url)
+    ask(settings_env(provider, "m", OPENSKYDIVE_GATEWAY_URL=gateway.url))
+    assert gateway.seen and proxy.seen == []
+
+
+def test_a_model_client_that_cannot_be_kept_to_the_gateway_is_refused():
+    with pytest.raises(AgentFailed, match="OPENSKYDIVE_GATEWAY_URL"):
+        real_agent._keep_to_the_gateway(object(), False)
 
 
 @pytest.mark.parametrize("provider", ["openai", "anthropic"])

@@ -552,7 +552,10 @@ class RealAgent:
 
 def _keep_to_the_gateway(client, here: bool) -> None:
     names = ("_build_async_anthropic_client", "_build_async_openai_client")
-    name = next(name for name in names if hasattr(client, name))
+    name = next((name for name in names if hasattr(client, name)), None)
+    if name is None:
+        raise AgentFailed("The installed openJiuwen makes its model connection in a way openSkydive does not know, so "
+                          "the key could leave your gateway. Unset OPENSKYDIVE_GATEWAY_URL, or run the setup again.")
     build = getattr(client, name)
 
     def built(*args, **kwargs):

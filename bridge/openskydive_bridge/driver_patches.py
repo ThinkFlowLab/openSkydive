@@ -33,7 +33,7 @@ UNPATCHED = ("The computer-use driver installed here lacks openSkydive's patch {
 DRIVER_PYTHON = "OPENSKYDIVE_DRIVER_PYTHON"
 UNREADABLE = "The driver's Python in OPENSKYDIVE_DRIVER_PYTHON could not be asked for its driver: {why}"
 SOURCE = "client/computer.py"
-_ASK_SECONDS = 120
+_ASK_SECONDS = 20
 _ASK = """import importlib.util, json, pathlib, sys
 found = {}
 for name, marker in json.loads(sys.argv[1]):
