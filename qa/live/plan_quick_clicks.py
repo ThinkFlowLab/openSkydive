@@ -1,4 +1,4 @@
-"""Does an early picture after a click (OPENSKYDIVE_PLAN_QUICK_CLICKS, driver patch 0013) lose or misplace clicks?
+"""Does an early picture after a click (OPENSKYDIVE_PLAN_QUICK_CLICKS, driver patch 0027) lose or misplace clicks?
 
 Windows only, no model and no key. Real clicks on Calculator: 20 a pass in a fixed order, as run_plan carries them out
 (its checks of each element included), 10 passes as before and 10 with early pictures, taken in turn. The display after
@@ -27,7 +27,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bridge"))
 
-HALVES = ("7785009123", "4416620538")  # 20 clicks; two halves, since a plan holds 12 steps and the display 16 digits
+HALVES = ("7785009123", "4416620538")  # 20 clicks; two halves, since the display holds 16 digits
 KEYS = dict(zip("0123456789", ("Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine")))
 # "Display is" in the new Calculator, "Result" in the classic one: "57 " in quotes while a number is typed, 57 after "=".
 DISPLAY = re.compile(r"""(?:Display is |Result, Value: "?)([-\d,. \u00a0\u202a-\u202f]*\d)""")
@@ -112,7 +112,7 @@ async def with_desktops(work) -> None:
 
     env = {**os.environ, driver_options.PLAN_QUICK_CLICKS: "1"}
     if not driver_options.plan_quick_clicks(env):
-        raise SystemExit("The installed driver does not have patch 0013: run scripts\\setup-agent.ps1 first.")
+        raise SystemExit("The installed driver does not have patch 0027: run scripts\\setup-agent.ps1 first.")
 
     async def allowed(title, code, **options):
         return None

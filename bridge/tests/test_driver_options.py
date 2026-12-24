@@ -112,13 +112,13 @@ def test_the_click_of_an_element_is_looked_for_on_its_own(tmp_path: Path):
     assert not driver_options.takes_element_click(source)  # patch 0002 alone
     source.write_text(PATCHED + '''
 class Element:
-    def click(self, options=None, *, settle="default"):
+    def click(self, options=None, *, settle="default", observe="default"):
         pass
 ''')
     assert driver_options.takes_element_click(source) and driver_options.takes_options(source)
 
 
-def test_a_driver_without_patch_0013_is_named_once(monkeypatch, caplog):
+def test_a_driver_without_patch_0027_is_named_once(monkeypatch, caplog):
     monkeypatch.setattr(driver_options, "_source", lambda: None)
     REAL_ELEMENT_CLICK.cache_clear()
     try:

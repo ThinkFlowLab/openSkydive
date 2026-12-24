@@ -1,4 +1,4 @@
-"""run_plan may have the picture after a click that nobody looks at taken early (driver patch 0013); no one else may."""
+"""run_plan may have the picture after a click that nobody looks at left out (driver patch 0027); no one else may."""
 
 import base64
 from io import BytesIO
@@ -19,7 +19,7 @@ from openskydive_bridge.window_frames import DeliveredFrames
 from .test_always_ask import authorizer_for
 from .test_plan_runner import Calculator, plan, press, runner
 
-QUICK = 'computer.app("Wizard").element(3).click(settle="reported")'
+QUICK = 'computer.app("Wizard").element(3).click(observe="none")'
 PLAIN = 'computer.app("Wizard").element(3).click()'
 
 
@@ -34,7 +34,7 @@ class QuickCalculator(Calculator):
 
     async def act(self, title, code, *, quick=False, **options):
         self.quick.append(quick)
-        assert quick == ('settle="reported"' in code), code
+        assert quick == ('observe="none"' in code), code
         return await super().act(title, code, **options)
 
 
@@ -197,7 +197,7 @@ async def test_a_button_pressed_twice_may_become_what_the_second_press_said():
 async def test_without_the_setting_or_the_patch_every_step_is_as_before():
     desktop = Calculator()  # no quick_clicks, and an act that does not take ``quick``
     outcome = await runner(desktop)(plan(press(9, "7"), press(10, "8"), press(11, "9")))
-    assert outcome.complete and not any("settle" in code for _, code in desktop.log)
+    assert outcome.complete and not any("settle" in code or "observe" in code for _, code in desktop.log)
     assert all("quick" not in record for record in outcome.records)
 
 
@@ -206,12 +206,12 @@ async def test_the_authorizer_lets_only_the_plans_own_click_have_an_early_pictur
     assert await authorizer("Press Next", QUICK, quick=True) is None
     assert await authorizer("Press Next", QUICK) == BRIDGE_ONLY_NOTE  # the model's own code
     for code in ('computer.app("Wizard").element(3).click(settle="none")',
-                 'computer.app("Wizard").element(3).click(settle="reported", observe="none")',
-                 'computer.app("Wizard").element(3).click(ClickOption(count=2), settle="reported")',
-                 'computer.app("Wizard").element(True).click(settle="reported")',
-                 'computer.app("Wizard").element(n).click(settle="reported")',
-                 'computer.app("Wizard").click(at=(1, 2), settle="reported")',
-                 'computer.click(at=(1, 2), settle="reported")',
+                 'computer.app("Wizard").element(3).click(observe="none", settle="reported")',
+                 'computer.app("Wizard").element(3).click(ClickOption(count=2), observe="none")',
+                 'computer.app("Wizard").element(True).click(observe="none")',
+                 'computer.app("Wizard").element(n).click(observe="none")',
+                 'computer.app("Wizard").click(at=(1, 2), observe="none")',
+                 'computer.click(at=(1, 2), observe="none")',
                  f'{QUICK}\n{QUICK}', f'x = {QUICK}', f'print({QUICK})'):
         assert not quick_element_click(code), code
         assert await authorizer("Press Next", code, quick=True) == BRIDGE_ONLY_NOTE, code
@@ -288,7 +288,7 @@ async def test_a_quick_click_on_a_risky_control_is_still_asked_about():
 
 def test_it_is_on_by_default_on_windows_only_needs_the_patch_and_0_turns_it_off(monkeypatch):
     name = driver_options.PLAN_QUICK_CLICKS
-    assert not driver_options.plan_quick_clicks({}, "win32")  # conftest: the driver has no patch 0013
+    assert not driver_options.plan_quick_clicks({}, "win32")  # conftest: the driver has no patch 0027
     monkeypatch.setattr(driver_options, "element_click_supported", lambda: True)
     for env in ({}, {name: ""}, {name: "1"}):
         assert driver_options.plan_quick_clicks(env, "win32")
@@ -336,7 +336,7 @@ class PicturedDriver:
 
     async def call(self, name, inputs):
         code = inputs["code"]
-        early = "settle=" in code
+        early = "observe=" in code
         self.sent.append(("early click" if early else "click", code))
         reply = await self.app.act(inputs["title"], code, quick=early)
         self.painted = self.painted or ".click(at=(" in code
@@ -387,7 +387,7 @@ async def test_checks_looks_and_the_models_report_never_use_an_early_picture(las
     assert result.success, result.error
     kinds = [kind for kind, _ in driver.sent]
     assert kinds.count("early click") == (1 if last is REGION else 2)
-    assert [code for kind, code in driver.sent if kind != "early click" and "settle" in code] == []
+    assert [code for kind, code in driver.sent if kind != "early click" and ("settle" in code or "observe" in code)] == []
     # Every click is followed by a read of its own before the next one, and the plan ends on one.
     after = [following for kind, following in zip(kinds, kinds[1:] + ["nothing"]) if kind == "early click"]
     assert set(after) == {"read"}
@@ -423,4 +423,4 @@ async def test_a_key_the_driver_refuses_after_a_quick_click_ends_the_plan_with_o
     outcome = await runner(desktop)(plan(press(9, "7"), press(10, "8", "78"), KEY, press(11, "9")))
     assert desktop.quick == [True, False, False] and desktop.display == "78", outcome.text  # the click before the key is not quick
     assert not outcome.complete and "nothing was sent" in outcome.text, outcome.text
-    assert len(desktop.reads) == 1 and "settle" not in desktop.reads[0]
+    assert len(desktop.reads) == 1 and "settle" not in desktop.reads[0] and "observe" not in desktop.reads[0]

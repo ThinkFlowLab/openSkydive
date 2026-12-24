@@ -177,6 +177,21 @@ def test_an_icon_or_button_of_another_name_is_refused(element, label):
         read_step(_press(element, label), ICONS)
 
 
+KEYS = "1 window Calculator\n\t63 button One\n\t75 button Seven\n\t9 button 7\n\t38 button Clear\n"
+
+
+@pytest.mark.parametrize("title, element, label", [("Press 1", 75, "Seven"), ("1", 9, "7"), ("Click the digit 7", 63, "One")])
+def test_a_step_titled_with_one_digit_does_not_press_another(title, element, label):
+    with pytest.raises(InvalidStep, match="titled"):
+        read_step({**_press(element, label), "title": title}, KEYS)
+
+
+@pytest.mark.parametrize("title, element, label", [("Press 1", 63, "One"), ("Press 7", 9, "7"), ("Press 1", 38, "Clear"),
+                                                   ("Press 12", 63, "One"), ("Clear 1 entry", 75, "Seven")])
+def test_a_title_that_names_the_key_or_no_single_digit_is_let_through(title, element, label):
+    assert read_step({**_press(element, label), "title": title}, KEYS).element == element
+
+
 def test_an_icon_two_buttons_claim_is_refused():
     with pytest.raises(InvalidStep):
         read_step(_press(57, "Plus"), ICONS + "\t60 button Plus, Visual label: 57\n")

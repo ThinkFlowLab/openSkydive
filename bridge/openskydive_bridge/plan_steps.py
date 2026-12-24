@@ -77,7 +77,8 @@ STEP_SCHEMA = {
             "additionalProperties": False,
             "required": ["kind"],
             "properties": {
-                "kind": {"type": "string", "enum": list(EXPECT_KINDS)},
+                "kind": {"type": "string", "enum": list(EXPECT_KINDS),
+                         "description": "Keys of a keypad: none, and tree_text with the result on the last one."},
                 "text": {"type": "string", "description": "tree_text: exact text the tree will then contain."},
             },
         },
@@ -853,6 +854,8 @@ def read_step(data: object, tree: str | None) -> Step:
         if tree is not None:
             element = button_of_icon(tree, element, label)
         _check_element(element, label, tree)
+        if kind == "click" and tree is not None:
+            _check_digit(title, element_label(tree, element))
         if kind == "type" and tree is not None:
             if (field := caption_fields(tree).get(element)) is not None:
                 raise InvalidStep(f"type needs the text field (element {field}), not its caption")
@@ -889,6 +892,20 @@ def _check_element(element: int, label: str | None, tree: str | None) -> None:
     if shown and not labels_match(label, shown, str(element)):
         raise InvalidStep(f"element {element} is {shown!r} in the tree, not {label!r}; find {label!r} in the tree and "
                           "use the number written in front of it")
+
+
+_DIGITS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
+_PRESS_DIGIT = re.compile(r"(?:(?:press|click|tap|enter)(?: the)?(?: (?:key|digit|number|button))? )?([0-9])", re.I)
+
+
+def _check_digit(title: str, shown: str) -> None:
+    """A step titled "Press 1" on a key named "Seven" is refused: the title is what the user is shown."""
+    wanted = _PRESS_DIGIT.fullmatch(title.strip())
+    name = _name(shown).split(" ")[-1]
+    key = _DIGITS.index(name) if name in _DIGITS else int(name) if re.fullmatch("[0-9]", name) else None
+    if wanted and key is not None and int(wanted[1]) != key:
+        raise InvalidStep(f"the step is titled {title!r} and its element is the key {shown!r}; find the key "
+                          f"{_DIGITS[int(wanted[1])]} ({wanted[1]}) in the tree and use the number written in front of it")
 
 
 def names_elements(data: object) -> bool:
@@ -1029,12 +1046,12 @@ def _at(step: Step) -> str:
 def step_code(app: Selector, step: Step, *, quick: bool = False) -> str | None:
     """The SDK code that carries out this step through the app's object input; None for a wait.
 
-    ``quick``: a click of an element whose picture may be taken early (driver patch 0013; ``PlanRun._quick`` says when)."""
+    ``quick``: a click of an element with no picture after it (driver patch 0027; ``PlanRun._quick`` says when)."""
     target = _place(app, step)
     match step.kind:
         case "click":
             if quick and step.element is not None:
-                return f'{target}.click(settle="reported")'
+                return f'{target}.click(observe="none")'
             return f"{target}.click()" if step.element is not None else f"{target}.click({_at(step)})"
         case "double_click":
             option = "ClickOption(count=2)"

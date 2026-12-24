@@ -1,4 +1,4 @@
-"""Driver input policy and the options of patches 0002 and 0013 (scripts/computer-use-patches).
+"""Driver input policy and the options of patches 0002 and 0027 (scripts/computer-use-patches).
 
 Setup and the installers apply the patch, but a Windows development setup made before it does not re-run on its
 own (SETUP_VERSION is read by start.sh, on macOS and Linux), and a setup that stops after installing the driver
@@ -33,8 +33,8 @@ UNPATCHED_ELSEWHERE = ("The computer-use driver in the Python that OPENSKYDIVE_D
 
 
 PLAN_QUICK_CLICKS = "OPENSKYDIVE_PLAN_QUICK_CLICKS"
-UNPATCHED_ELEMENT = ("The computer-use driver installed here does not have openSkydive's patch 0013 "
-                     "(scripts/computer-use-patches), so run_plan waits half a second after every click. "
+UNPATCHED_ELEMENT = ("The computer-use driver installed here does not have openSkydive's patch 0027 "
+                     "(scripts/computer-use-patches), so run_plan waits for a picture after every click. "
                      "Run the setup again (scripts\\setup-agent.ps1).")
 
 
@@ -45,8 +45,8 @@ def background_input(env: Mapping[str, str] | None = None, system: str | None = 
 
 
 def plan_quick_clicks(env: Mapping[str, str] | None = None, system: str | None = None) -> bool:
-    """Whether the picture after a plan's click that nobody looks at may be taken before the driver's half second is
-    over (``PlanRun._quick``): Windows only, where that wait is. On when the driver has patch 0013; 0 turns it off."""
+    """Whether the picture after a plan's click that nobody looks at is left out, with the driver's half second before
+    it (``PlanRun._quick``): Windows only, where both are. On when the driver has patch 0027; 0 turns it off."""
     settings = os.environ if env is None else env
     return ((system or sys.platform) == "win32" and (settings.get(PLAN_QUICK_CLICKS) or "").strip() != "0"
             and element_click_supported())
@@ -87,8 +87,8 @@ def takes_options(source: Path | str | None) -> bool:
 
 
 def takes_element_click(source: Path | str | None) -> bool:
-    """Whether the driver source at ``source`` takes ``Element.click(settle=)`` (patch 0013)."""
-    return _all_taken(source, ("Element", "click", "settle"))
+    """Whether the driver source at ``source`` takes ``Element.click(observe=)`` (patch 0027)."""
+    return _all_taken(source, ("Element", "click", "observe"))
 
 
 def _installed() -> Path | str | None:
@@ -110,7 +110,7 @@ def supported() -> bool:
 
 @functools.cache
 def element_click_supported() -> bool:
-    """Whether the installed driver has patch 0013; logged once when it does not (asked only on Windows)."""
+    """Whether the installed driver has patch 0027; logged once when it does not (asked only on Windows)."""
     try:
         found = takes_element_click(_installed())
     except (ImportError, ValueError, AgentFailed):
