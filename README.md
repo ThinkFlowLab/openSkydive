@@ -482,7 +482,8 @@ fully on the Mac.
 
 - **Your model provider** gets your task, and the screenshots and accessibility text of the apps the agent works
   in. With Ollama or LM Studio, model calls stay on your computer. With **Streaming** picked in Settings, Google gets these
-  instead.
+  instead, and with **Qwen Omni (realtime)**, Alibaba Cloud does. Both get a long window's text in parts, the later ones when
+  the model asks for them.
 - **Dictation** turns your voice into text on your Mac on macOS. On Windows, the speech recognition may send your audio
   to Microsoft.
 - **Cloud voice** with Gemini starts when you open the bar, once you have given the app a Gemini key and downloaded the speech
