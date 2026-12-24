@@ -35,7 +35,7 @@ from .code_apps import Reading
 from .element_labels import ElementLabels, result_text
 from .hands_off import OWN_SLACK, HandsOff, may_drag
 from .kept_names import KeptNames, StoredStep
-from .task_outcome import TaskOutcome
+from .task_outcome import TaskOutcome, app_blocker
 from .textedit_save import TextEditSave
 from .redact import Redactor
 from .run import Run
@@ -449,6 +449,7 @@ class Authorizer:
         # The user's own words for this task, as typed or said, without what the session puts around them: the
         # agent's first look (first_look.py) names the app from them. Set by the session; "" when there are none.
         self.asked_for = ""
+        self.app_request = self.app_blocker = ""
         self._labels = ElementLabels()  # what the trees this run read show on each element
         # The names earlier steps left that may send input: the driver's worker's own, once the agent gives it.
         self._kept = KeptNames()
@@ -749,6 +750,8 @@ class Authorizer:
     def saw(self, result) -> None:
         """Observe both the toolkit's results and run_plan's separate verification reads."""
         self._labels.saw(result)
+        if self.app_request:
+            self.app_blocker = app_blocker(self.app_request, result)
         if self._commands is not None:
             self._commands.saw(result_text(result))
         if self.outcome:

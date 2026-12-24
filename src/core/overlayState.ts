@@ -1148,7 +1148,19 @@ export function reduce(state: OverlayState, input: OverlayInput): OverlayState {
     return state.liveVoice.on ? { ...state, voiceNext } : state;
   }
   if (input.type === "helper_ended" || input.type === "voice_alert") return reduceAlert(state, input);
-  if (input.type === "voice_intent") return { ...state, liveVoice: { ...state.liveVoice, note: intentNote(input) } };
+  if (input.type === "voice_intent") {
+    const liveVoice = { ...state.liveVoice, note: intentNote(input) };
+    // A lost instruction can be reviewed and sent manually. Never turn a transcript into a command.
+    if (input.intent === "pause" && input.done && input.heard.trim() && state.phase === "paused" &&
+        liveVoice.on && state.sharing.kind === "all" && !state.confirm && !state.draft && !state.fromAgent &&
+        !state.hands && state.steering?.state !== "sending" &&
+        (input.note === "没听清，任务已暂停，请再说一遍" || input.note === "Didn't catch that: paused. Repeat the instruction or press Resume.") &&
+        state.voiceAlert === `${input.note}: “${input.heard}”`) {
+      const note = state.uiLocale === "zh-CN" ? "改令未送达，请核对输入框中的内容后再提交。" : "Change not delivered. Review the draft before sending.";
+      return { ...state, liveVoice: { ...liveVoice, note }, ...giveBack(state, input.heard) };
+    }
+    return { ...state, liveVoice };
+  }
   if (input.type === "voice_listening") return reduceListening(state);
   if (input.type === "voice_activity") return reduceActivity(state, input);
   if (input.type === "voice_ready" || input.type === "voice_audio" || input.type === "voice_cut") return state; // consumed by native audio
