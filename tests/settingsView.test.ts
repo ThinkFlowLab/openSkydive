@@ -776,13 +776,101 @@ describe("how tasks run", () => {
     expect(asked).toBe(2);
   });
 
+  it("saves a Qwen task workspace and key without picking a voice or a task model", async () => {
+    without("qwen-omni", ["DASHSCOPE_API_KEY", "DASHSCOPE_REGION", "DASHSCOPE_WORKSPACE_ID"]);
+    await open("models");
+    const qwen = row("qwen-omni");
+    const secret = qwen.querySelector<HTMLInputElement>("input[type=password]")!;
+    expect(secret).not.toBeNull();
+    secret.value = "  placeholder  ";
+    qwen.querySelector("select")!.value = "cn-beijing";
+    qwen.querySelector<HTMLInputElement>("input[type=text]")!.value = "  ws-example  ";
+    api.storeKey = async (name, value) => {
+      api.storedKeys.push([name, value]);
+      api.brains = { ...(api.brains as Record<BrainId, BrainStatus>), "qwen-omni": { available: true, missing: [], capUsd: 3 } };
+    };
+    button("Save Qwen setup").click();
+    await flush();
+    expect(api.voiceSetup.saved).toEqual({ region: "cn-beijing", id: "ws-example" });
+    expect(api.storedKeys).toEqual([["DASHSCOPE_API_KEY", "placeholder"]]);
+    expect(secret.value).toBe("");
+    expect(api.voiceSetup.picks).toBe(0);
+    expect(api.saved).toEqual([]);
+    expect(picked()).toEqual(["configured"]);
+    expect(radio("qwen-omni").disabled).toBe(false);
+  });
+
+  it("uses an existing key and keeps the selected voice when editing a workspace", async () => {
+    api.voiceSetup.source = "openai";
+    api.settings = { ...api.settings, qwenWorkspace: { region: "ap-southeast-1", id: "ws-test" } };
+    await open("models");
+    button("Change Qwen setup").click();
+    expect(row("qwen-omni").querySelector("select")!.value).toBe("ap-southeast-1");
+    view.voiceBusy(true);
+    button("Save Qwen setup").click();
+    await flush();
+    expect(api.voiceSetup.saved).toBeNull();
+    view.voiceBusy(false);
+    button("Save Qwen setup").click();
+    await flush();
+    expect(api.voiceSetup.saved).toEqual(api.settings.qwenWorkspace);
+    expect(api.storedKeys).toEqual([]);
+    expect(api.voiceSetup.source).toBe("openai");
+  });
+
+  it("keeps an invalid workspace editable without writing a key and clears it in Private mode", async () => {
+    without("qwen-omni", ["DASHSCOPE_API_KEY"]);
+    await open("models");
+    const qwen = row("qwen-omni");
+    const secret = qwen.querySelector<HTMLInputElement>("input[type=password]")!;
+    secret.value = "placeholder";
+    qwen.querySelector("select")!.value = "cn-beijing";
+    api.voiceSetup.refuseWorkspace = "Invalid workspace";
+    button("Save Qwen setup").click();
+    await flush();
+    expect(qwen.textContent).toContain("Invalid workspace");
+    expect(api.storedKeys).toEqual([]);
+    expect(secret.value).toBe("placeholder");
+    view.update({ ...api.settings, privateMode: true });
+    expect(qwen.querySelector("input[type=password]")).toBeNull();
+  });
+
+  it("reports a partial save without echoing a keychain error and lets the person retry", async () => {
+    without("qwen-omni", ["DASHSCOPE_API_KEY"]);
+    api.settings = { ...api.settings, qwenWorkspace: { region: "cn-beijing", id: "ws-test" } };
+    await open("models");
+    const qwen = row("qwen-omni");
+    const secret = qwen.querySelector<HTMLInputElement>("input[type=password]")!;
+    secret.value = "placeholder";
+    api.storeKey = async () => { throw new Error("sensitive detail"); };
+    button("Save Qwen setup").click();
+    await flush();
+    expect(qwen.textContent).toContain("Workspace saved");
+    expect(qwen.textContent).not.toContain("sensitive detail");
+    expect(secret.value).toBe("placeholder");
+    expect(button("Save Qwen setup").matches(":disabled")).toBe(false);
+    expect(api.voiceSetup.picks).toBe(0);
+  });
+
+  it("can add just the key when both workspace variables are already set", async () => {
+    without("qwen-omni", ["DASHSCOPE_API_KEY"]);
+    await open("models");
+    const qwen = row("qwen-omni");
+    qwen.querySelector<HTMLInputElement>("input[type=password]")!.value = "placeholder";
+    button("Save Qwen setup").click();
+    await flush();
+    expect(api.storedKeys).toEqual([["DASHSCOPE_API_KEY", "placeholder"]]);
+    expect(api.voiceSetup.saved).toBeNull();
+    expect(api.voiceSetup.picks).toBe(0);
+  });
+
   it("says what Qwen Omni sends and may spend, or the one variable it misses", async () => {
     await open("models");
     expect(hint("qwen-omni")).toContain("Alibaba Cloud Model Studio gets your request, window text and screenshots");
     expect(hint("qwen-omni")).toContain("$3.00");
     without("qwen-omni", ["DASHSCOPE_REGION"]);
     await open("models");
-    expect(hint("qwen-omni")).toBe("Needs DASHSCOPE_REGION. Set up Qwen under Voice.");
+    expect(row("qwen-omni").querySelector("details")?.textContent).toContain("Missing DASHSCOPE_REGION.");
   });
 
   it("names the DashScope variables that Qwen Omni misses", async () => {
@@ -790,7 +878,7 @@ describe("how tasks run", () => {
     await open("models");
     expect(radio("qwen-omni").disabled).toBe(true);
     expect(radio("gemini-live").disabled).toBe(false);
-    expect(hint("qwen-omni")).toBe("Needs DASHSCOPE_REGION, DASHSCOPE_WORKSPACE_ID. Set up Qwen under Voice.");
+    expect(row("qwen-omni").querySelector("details")?.textContent).toContain("Missing DASHSCOPE_REGION, DASHSCOPE_WORKSPACE_ID.");
   });
 
   it.each(["gemini-live", "qwen-omni"] as const)("runs the cloud model in Private mode, even after %s was picked", async (brain) => {
