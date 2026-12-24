@@ -223,11 +223,8 @@ def _imports(tree: ast.AST, found: list[_Finding]) -> dict[str, str]:
         elif isinstance(node, ast.ImportFrom):
             module = node.module or ""
             if node.level or module not in MEMBERS:
-                fix = f"computer_use code can import only {allowed}; remove it"
-                if module.split(".")[0] == "computer_use":
-                    fix = ("nothing is imported from computer_use here: computer, ClickOption and ComputerUseError are "
-                           "already there, so remove the line and use them as they are")
-                found.append(_Finding(node.lineno, f"`from {'.' * node.level}{module} import ...` is not allowed", fix))
+                found.append(_Finding(node.lineno, f"`from {'.' * node.level}{module} import ...` is not allowed",
+                                      f"computer_use code can import only {allowed}; remove it"))
                 continue
             for alias in node.names:
                 if alias.name not in MEMBERS[module]:
