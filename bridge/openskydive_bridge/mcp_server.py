@@ -42,10 +42,11 @@ SDK_FALLBACK = (
 def _sdk_guide() -> str:
     """The SDK's own usage guide when computer-use is installed beside this server, else a short one."""
     try:
-        from computer_use_mcp.instructions import DESCRIPTION
+        from computer_use_mcp import instructions
     except ModuleNotFoundError:
         return SDK_FALLBACK
-    return DESCRIPTION
+    # Without its text on saved methods, which are off (driver_patches), as the driver leaves it out for its own agent.
+    return instructions.DESCRIPTION.replace(getattr(instructions, "EXPERIENCE_HINT", ""), "")
 
 
 ACT = """Carry out one step on the user's desktop through openSkydive, as computer-use Python code.

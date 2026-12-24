@@ -33,7 +33,7 @@ the name as a button's (or as the role the code gives) and the labels that eleme
 import ast
 import re
 from collections import Counter, OrderedDict
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from functools import lru_cache
 from itertools import chain
 from typing import Any
@@ -211,14 +211,19 @@ class ElementLabels:
         on, for a rule that stops a step without asking."""
         return self._lines(_written_numbers(code))
 
-    def to_ask_about(self, code: str) -> str:
-        """The same, with the elements the code may act on (``_guessed_numbers``): one question too many is safe."""
+    def to_ask_about(self, code: str, possible: Iterable[int] = ()) -> str:
+        """The same, with the elements the code may act on (``_guessed_numbers``, and ``possible``, those found by
+        element_numbers.py): one question too many is safe."""
         names, unsaid = _names(code)
         named = self._named(names)
         # Which element is not said: any that a tree showed, so one that is asked about is enough.
         shown = [words for labels in self._risky.values() for words in labels[:1]][:1] if unsaid else []
-        lines = self._lines([*_written_numbers(code), *_guessed_numbers(code)])
+        lines = self._lines([*_written_numbers(code), *_guessed_numbers(code), *possible])
         return "\n".join(filter(None, [lines, *named, *shown]))
+
+    def asked_about(self) -> str:
+        """Every label seen so far that the gate asks about, one line each."""
+        return "\n".join(dict.fromkeys(w for words in self._risky.values() for w in words))
 
     def _lines(self, numbers: list[int]) -> str:
         return "\n".join(w for n in dict.fromkeys(numbers) for w in self.words(n))
@@ -236,9 +241,10 @@ class ElementLabels:
                  if (roles := wanted.get(_name_of(words))) and ("" in roles or _role_and_name(words)[0] in roles)]
         return [*(f"{role or 'button'} {name}" for role, name in sorted(names)), *dict.fromkeys(found)]
 
-    def in_menu(self, code: str) -> bool:
-        """Whether this code names an element last seen as an item of a menu or popup that belongs to a window."""
-        return any(n in self._menu for n in _written_numbers(code))
+    def in_menu(self, code: str, numbers: Iterable[int] = ()) -> bool:
+        """Whether this code (or ``numbers``, those it was found to act on) names an element last seen as an item of a
+        menu or popup that belongs to a window."""
+        return any(n in self._menu for n in [*_written_numbers(code), *numbers])
 
 
 def _written_numbers(code: str) -> list[int]:

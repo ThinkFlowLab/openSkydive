@@ -10,7 +10,7 @@ import time
 from openskydive_bridge.plan_runner import HELD, RENUMBERED, Outcome, PlanRun, PlanState, Reply
 
 from .driver_delivery import Delivery, element_read, element_reply
-from .driver_fixtures import CALC_KEYS, CALCULATOR_TYPING, CHROME_FORM, LRM, calculator, shown, split
+from .driver_fixtures import CALC_KEYS, CALCULATOR_TYPING, CHROME_FORM, LRM, calculator, new_session, shown, split
 
 # Calculator as the driver at 8f79c0b wrote it on a real desktop (tests/fixtures/driver-8f79c0b), with its
 # display set; its window listed, and a TextEdit window minimized (its listing, below), from the same desktop.
@@ -542,6 +542,59 @@ async def test_after_a_pause_that_reset_the_driver_no_step_with_an_element_numbe
     assert f"2. Press 8 -> {RENUMBERED}" in outcome.text and "Steps after 2 were not run." not in outcome.text
     assert outcome.records[-1]["result"] == "renumbered"
     assert "The app now:" in outcome.text and "Tree: full" in outcome.text  # the new numbers, to plan again from
+
+
+def reset_while_paused(desktop, watch, also=lambda tree: tree, current=False):
+    """A pause after the check of step 1; the reads after it are a new driver session's, changed by ``also``."""
+    tree, read = desktop.tree, desktop.read
+
+    async def then_paused(code):
+        reply = await read(code)
+        if acts(desktop) == 1 and desktop.display == "7" and not watch.pauses:
+            watch.pauses, watch.current = 1, current
+            desktop.tree = lambda: also(new_session(tree(), 100))
+            desktop.delivery = Delivery()  # the new session has shown nothing yet
+        return reply
+
+    desktop.read = then_paused
+
+
+async def test_a_pause_that_only_renumbered_the_elements_is_not_said_to_have_changed_the_app():
+    desktop, watch = Calculator(), Watch()
+    reset_while_paused(desktop, watch)
+    outcome = await runner(desktop, watch=watch)(plan(press(9, "7", "7"), press(10, "8", "78")))
+    assert acts(desktop) == 1 and not outcome.complete
+    assert f"2. Press 8 -> {RENUMBERED}" in outcome.text and "not as it was" not in outcome.text
+    assert outcome.records[-1] == {**outcome.records[-1], "held": True, "result": "renumbered", "changed_lines": 0}
+
+
+@pytest.mark.parametrize("steps", ["no number left", "numbers of this session"])
+async def test_new_numbers_alone_still_hand_the_plan_back(steps):
+    desktop, watch = Calculator(), Watch()
+    reset_while_paused(desktop, watch, current=steps == "numbers of this session")
+    rest = ({"kind": "key", "title": "Enter 8", "text": "8", "expect": {"kind": "none"}} if steps == "no number left"
+            else press(10, "8", "78"))
+    outcome = await runner(desktop, watch=watch)(plan(press(9, "7", "7"), rest))
+    assert acts(desktop) == 1 and not outcome.complete
+    assert ("since then the driver's worker was reset, so its elements may have new numbers; no other difference was "
+            "found") in outcome.text
+    assert "not as it was" not in outcome.text
+    assert outcome.records[-1] == {**outcome.records[-1], "result": "changed while paused", "changed_lines": 0}
+
+
+@pytest.mark.parametrize("also, lines", [
+    (lambda tree: tree.replace(f"text {LRM}7", f"text {LRM}5"), 1),  # another value
+    (lambda tree: tree.replace("\t130 minimize button\n", ""), 1),  # an element less
+    (lambda tree: tree + "134 checkbox Rush\n", 1),
+    (lambda tree: tree.replace("capture: element 131", "capture: element 104"), 1),  # the focus moved
+])
+async def test_a_change_beside_the_new_numbers_is_said_and_counted(also, lines):
+    desktop, watch = Calculator(), Watch()
+    reset_while_paused(desktop, watch, also)
+    outcome = await runner(desktop, watch=watch)(plan(press(9, "7", "7"), press(10, "8", "78")))
+    assert acts(desktop) == 1
+    assert "2. Press 8 -> not run: the run was paused, and since then the app is not as it was" in outcome.text
+    assert outcome.records[-1] == {**outcome.records[-1], "result": "changed while paused", "changed_lines": lines}
 
 
 async def test_a_plan_written_on_numbers_of_an_earlier_driver_session_runs_nothing():

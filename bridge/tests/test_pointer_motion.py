@@ -159,12 +159,19 @@ def test_without_a_readable_pointer_there_is_no_reader(monkeypatch):
 
 def test_windows_reads_the_place(monkeypatch):
     class User32:
-        def GetCursorPos(self, point):
+        @staticmethod
+        def GetAsyncKeyState(key):
+            return 0
+
+        @staticmethod
+        def GetCursorPos(point):
             point._obj.x, point._obj.y = 7, 8
             return 1
 
     monkeypatch.setattr(ctypes, "WinDLL", lambda name: User32(), raising=False)
     assert desk_input.desk_pointer("win32")() == (7.0, 8.0)
+    assert User32.GetCursorPos.restype is ctypes.c_int
+    assert User32.GetAsyncKeyState.restype is ctypes.c_short
 
 
 # --- In a task -----------------------------------------------------------------------------------------------------

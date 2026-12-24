@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Mapping, Protocol
 
 from .agent_port import Authorize, OnEvent
+from .app_bindings import Bindings
 from .code_check import KNOWN, check
 from .code_loop import Cut, Worker, begin_run, kept_may_send, limited, reset_when_held
 from .protocol import Outcome, StepAnswer
@@ -40,6 +41,7 @@ class Driving:
     answer: Callable[[StepAnswer], None]
     # The worker of the desktop's helper process, which outlives a task: reset on a pause or a stop between steps.
     worker: Worker = field(default_factory=Worker)
+    bindings: Bindings = field(default_factory=Bindings)  # the names earlier steps left in that worker
 
 
 @dataclass(frozen=True)
@@ -118,8 +120,12 @@ async def run_step(
     on_error: Callable[[], None] | None = None,
     timings: dict[str, float] | None = None,
     bridge_owned: bool = False,
+    bindings: Bindings | None = None,
 ) -> StepExecution:
-    """Shared single-step desktop execution for Driver and InstantAgent."""
+    """Shared single-step desktop execution for Driver and InstantAgent.
+
+    ``bindings``: the names earlier steps left in the worker, told to ``authorize`` and kept up to date here.
+    """
     t_auth = time.perf_counter() if timings is not None else 0.0
     try:
         note = check(code, known=known)
@@ -134,6 +140,8 @@ async def run_step(
                         auth_kwargs["bridge_owned"] = True
                 except (TypeError, ValueError):
                     pass
+            if bindings is not None and (names := bindings.names(None)):
+                auth_kwargs["names"] = names
             note = await authorize(title, code, **auth_kwargs)
     finally:
         if timings is not None:
@@ -176,9 +184,11 @@ async def run_step(
         finally:
             timings["driver_call_ms"] = round((time.perf_counter() - t_call) * 1000.0, 1)
 
+    whole = False
     try:
         # Cut at code_loop's limit, or when the run is paused or stopped; the desktop's worker is then reset.
         result = await limited(send, code, held, worker=worker, before_dispatch=check_step)
+        whole = not isinstance(result, Cut) and dict(result).get("isError") is False
     except asyncio.CancelledError:
         on_event("tool_cancelled", {"name": TOOL, "effect": "possible"})
         raise
@@ -187,6 +197,9 @@ async def run_step(
             on_error()
         on_event("tool_error", {"name": TOOL, "error": str(error) or type(error).__name__})
         raise
+    finally:
+        if bindings is not None:
+            bindings.ran(code, None, whole=whole)
 
     if isinstance(result, Cut):
         if not result.started:
@@ -282,6 +295,7 @@ class Driver:
             authorize,
             known=KNOWN,
             on_error=report_failed,
+            bindings=self.driving.bindings,
         )
         return StepAnswer(
             step.id,

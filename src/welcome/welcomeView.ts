@@ -730,6 +730,7 @@ function voicePage(
     node.addEventListener("change", () => {
       if (busy) return;
       clicked = node;
+      save.disabled = busy;
       draw();
     });
   }
@@ -738,7 +739,13 @@ function voicePage(
   void Promise.all([api.chosen(), streaming === null ? false : streaming.chosen()]).then(([kept, on]) => {
     if (busy || !isCurrent() || clicked !== null || (kept === "dictation" && !on)) return;
     (on ? stream : cloud).box.checked = true;
-    if (kept !== "dictation") list.value = kept;
+    if (VOICES.some(({ id }) => id === kept)) list.value = kept;
+    else if (!on) {
+      // Settings-only providers must not be replaced just by reopening Setup.
+      cloud.box.checked = false;
+      save.disabled = true;
+      return;
+    }
     draw();
   }, () => {}); // Unread, the page starts on dictation, where the person can pick.
   return [
