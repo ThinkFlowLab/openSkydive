@@ -1,15 +1,21 @@
 """run_plan may have the picture after a click that nobody looks at taken early (driver patch 0013); no one else may."""
 
+import base64
+from io import BytesIO
 from types import SimpleNamespace
 
 import pytest
+from PIL import Image
 
 from openskydive_bridge import authorizer as authorizer_module
 from openskydive_bridge import driver_options
 from openskydive_bridge.authorizer import BRIDGE_ONLY_NOTE, quick_element_click
 from openskydive_bridge.gate import Gate, takes_over_input
 from openskydive_bridge.jiuwen_agent import JiuwenAgent, ToolkitDesktop
+from openskydive_bridge.jiuwen_tools import RunPlanTool
+from openskydive_bridge.plan_runner import PlanState
 from openskydive_bridge.scope import EveryApp
+from openskydive_bridge.window_frames import DeliveredFrames
 
 from .test_always_ask import authorizer_for
 from .test_plan_runner import Calculator, plan, press, runner
@@ -256,3 +262,95 @@ def test_it_is_on_by_default_on_windows_only_needs_the_patch_and_0_turns_it_off(
     for system in ("darwin", "linux"):
         for env in ({}, {name: "1"}):
             assert not driver_options.plan_quick_clicks(env, system)
+
+
+class EarlyPicture(dict):
+    """The data of a quick click's reply: its text may be read, its picture (``multimodal``, ``mcp_result``) not."""
+
+    def _only_text(self, key):
+        assert key == "content", f"the early picture was looked at: {key}"
+
+    def __getitem__(self, key):
+        self._only_text(key)
+        return super().__getitem__(key)
+
+    def get(self, key, default=None):
+        self._only_text(key)
+        return super().get(key, default)
+
+    def __iter__(self):
+        raise AssertionError("the early picture was passed on")
+
+    items = values = keys = __iter__
+
+
+class PicturedDriver:
+    """The toolkit over a driver that answers every call with a picture. Only a click that asked for it is pictured
+    early, and that reply (text and picture) shows the app half-way: ``Half-way`` is on no other picture or tree."""
+
+    def __init__(self):
+        self.app = QuickCalculator()
+        self.connection = SimpleNamespace(call=self.read)
+        self.sent: list[tuple[str, str]] = []  # what kind of call, and its code
+        self.painted = False
+
+    async def call(self, name, inputs):
+        code = inputs["code"]
+        early = "settle=" in code
+        self.sent.append(("early click" if early else "click", code))
+        reply = await self.app.act(inputs["title"], code, quick=early)
+        self.painted = self.painted or ".click(at=(" in code
+        if early:
+            half_way = reply.text + "\n\t99 button Half-way: Pay\n"
+            return SimpleNamespace(success=True, error=None, data=EarlyPicture(
+                content=half_way, multimodal=["Half-way"], mcp_result={"content": ["Half-way"]}))
+        return SimpleNamespace(success=reply.ok, error=None, data={"content": reply.text})
+
+    async def read(self, name, inputs):
+        code = inputs["code"]
+        if 'view="image"' not in code:
+            self.sent.append(("read", code))
+            reply = await self.app.read(code)
+            return SimpleNamespace(isError=not reply.ok, content=[SimpleNamespace(type="text", text=reply.text)])
+        self.sent.append(("picture", code))
+        image = Image.new("RGB", (200, 120), (255, 255, 255))
+        if self.painted:
+            image.paste((0, 0, 0), (32, 22, 48, 38))
+        out = BytesIO()
+        image.save(out, "PNG")
+        return SimpleNamespace(isError=False, content=[
+            SimpleNamespace(type="text", text='Image: window 200x120 px\nWindow 0: "Calculator", onScreen=true'),
+            SimpleNamespace(type="image", data=base64.b64encode(out.getvalue()).decode())])
+
+
+REGION = {"kind": "click", "title": "Tap the star", "at": [40, 30], "expect": {"kind": "region_change"}}
+
+
+@pytest.mark.parametrize("last", [press(11, "9", "789"), REGION, press(11, "9")],
+                         ids=["a check of the tree", "a check of the picture", "no check"])
+async def test_checks_looks_and_the_models_report_never_use_an_early_picture(last):
+    """An early picture may show the app half-way, so nothing is judged by it and the model never gets it: each check,
+    each look at a pressed button and the plan's report come from a call of their own that asks for no early picture."""
+    driver = PicturedDriver()
+
+    async def yes(title, code, **options):
+        return None
+
+    seen: list[str] = []
+    desktop = ToolkitDesktop(driver, yes, saw=seen.append, quick_clicks=True)
+    tool = RunPlanTool(lambda: desktop, PlanState(), frames=lambda: DeliveredFrames(driver.read, yes))
+    # A region_change step has no element, so the click before it is not quick either.
+    result = await tool.invoke(plan(press(9, "7"), press(10, "8"), last))
+    assert result.success, result.error
+    kinds = [kind for kind, _ in driver.sent]
+    assert kinds.count("early click") == (1 if last is REGION else 2)
+    assert [code for kind, code in driver.sent if kind != "early click" and "settle" in code] == []
+    # Every click is followed by a read of its own before the next one, and the plan ends on one.
+    after = [following for kind, following in zip(kinds, kinds[1:] + ["nothing"]) if kind == "early click"]
+    assert set(after) == {"read"}
+    assert kinds[-1] == "read"
+    if last is REGION:
+        assert kinds.count("picture") >= 2 and "picture" in kinds[kinds.index("click"):]
+    # The model gets the report's text only, from the last read.
+    assert set(result.data) == {"content"} and "The app now:" in result.data["content"]
+    assert not any("Half-way" in text for text in (result.data["content"], *seen))
