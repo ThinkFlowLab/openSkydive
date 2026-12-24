@@ -17,7 +17,8 @@ What stays: which window and control get the keys, every check before and betwee
   button whose label underlines a character ("&Yes") when that character comes through its queue. A single letter is
   often the shortcut of a command too. So text with any letter, with Enter, Tab or another control character, or with
   a character a label in the window underlines is sent as before and never through the queue. The labels are read
-  again before each character, which can be one character early: typing must not answer a question. A calculator gives
+  again before each character: typing must not answer a question. Windows has no way to tell that the application took
+  the character before, so on a slow one these looks can be some characters early. A calculator gives
   the focus to its frame and back while it handles a character, so a character waits up to 100 ms for the focus to
   return; when it stays away nothing more is sent and the receipt is partial.
 Not covered: app.press_key("+") and other keys that need Shift; they are sent, not posted, and a calculator can miss
@@ -25,7 +26,9 @@ Not covered: app.press_key("+") and other keys that need Shift; they are sent, n
   person types it. The "may not have taken them" receipt is given only when the control with the focus and every
   visible control without children is one of Windows' own, and none is an edit field; in a browser or a drawing area
   it stays unknown. A parent that draws the result itself can still get it. A label that changes by itself, such as a
-  clock, can hide that nothing was taken. After a stop, the character already in the queue can still land.
+  clock, can hide that nothing was taken, and one that changed for the first characters says nothing of the rest.
+  After a stop, what is already in the queue can still land: one character, or more when the application is slow. The
+  drop-down menu of a toolkit that draws its own (WinForms) is not seen as a menu; this was read, not tried.
 Default behaviour changed: yes, on Windows, in the case above.
 Systems: Windows (native C#). macOS and Linux run the code they ran before.
 Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (the Linux driver commit; it does not have these files).
