@@ -6,6 +6,8 @@ import pytest
 
 from openskydive_bridge.gate import Decision, Gate, is_input, takes_over_input
 from openskydive_bridge.plan_steps import (
+    MAX_STEPS,
+    PROMPT_SECTION,
     InvalidStep,
     element_label,
     element_line,
@@ -146,8 +148,18 @@ def test_a_step_that_cannot_run_as_written_is_refused(fields, message):
         read_plan(plan(step(**fields)), None)
 
 
-def test_a_plan_needs_an_app_and_one_to_twelve_steps():
-    for bad in ({"steps": [step(at=[1, 2])]}, plan(), plan(*[step(at=[1, 2])] * 13), "not json", ["x"]):
+def test_a_sum_of_three_numbers_fits_in_one_plan():
+    keys = ["Clear", *"123+456+789="]
+    assert len(read_plan(plan(*[step(at=[1, 2], title=key) for key in keys]), None).steps) == 13
+
+
+def test_the_model_is_told_how_many_steps_a_plan_takes():
+    assert f"at most {MAX_STEPS} steps" in " ".join(PROMPT_SECTION.split())
+
+
+def test_a_plan_needs_an_app_and_no_more_steps_than_the_limit():
+    assert len(read_plan(plan(*[step(at=[1, 2])] * MAX_STEPS), None).steps) == MAX_STEPS
+    for bad in ({"steps": [step(at=[1, 2])]}, plan(), plan(*[step(at=[1, 2])] * (MAX_STEPS + 1)), "not json", ["x"]):
         with pytest.raises(InvalidStep):
             read_plan(bad, None)
     assert read_plan('{"app": "Calculator", "steps": [{"kind": "key", "title": "k", "text": "a", '

@@ -26,7 +26,7 @@ TOOL = "run_plan"
 KINDS = ("click", "double_click", "type", "key", "scroll", "wait")
 EXPECT_KINDS = ("tree_text", "screen_change", "region_change", "none")
 DIRECTIONS = ("up", "down", "left", "right")
-MAX_STEPS = 12
+MAX_STEPS = 24
 MAX_WAIT = 10.0
 # The most characters one type step may type. A step that sends input is cut at code_loop.INPUT_CALL_LIMIT (15 s), and
 # a cut step has typed only part of its text; 200 characters leave 75 ms a character. Not measured on a desktop: the
@@ -118,6 +118,7 @@ a model turn. Where the tree does not show the targets (a page drawn in a canvas
 predict (a page loads, a menu or dialog opens, a list scrolls).
 
 - `app` is the exact selector you passed to computer.app(...); element numbers are that App's.
+- `steps` has at most {MAX_STEPS} steps; a longer plan is refused and none of it runs.
 - Each step: `kind` ({", ".join(KINDS)}), `title`, and its place: `element` with `label` (the words
   after the number in the tree), or `at`, a point in the app's latest screenshot.
 - `expect` is checked right after the step: `tree_text` with `text` (the tree will then contain
