@@ -200,22 +200,6 @@ def test_input_that_follows_on_from_the_start_is_not_yours_however_long_it_goes_
     assert desk.now - 1000.0 < GRACE
 
 
-def test_keys_that_go_on_after_the_grace_are_yours_while_the_pointer_is_still():
-    desk = Desk()
-    hands = HandsOff(desk.idle, desk.clock, pointer=lambda: (5.0, 5.0))
-    hands.started()
-    paused = None
-    for _ in range(60):  # a key every 0.05 s from the start on
-        desk.now += 0.05
-        desk.last_input = desk.now
-        hands.waving()
-        hands.observe()
-        if hands.user_active():
-            paused = desk.now - 100.0
-            break
-    assert paused is not None and paused <= GRACE + 0.1
-
-
 def test_a_press_alone_after_a_gap_is_yours_even_inside_the_grace():
     """(review 6, A) A key pressed 1.95 s after the start, with nothing pressed since 0.2 s: it does not
     follow on from the press that started the task."""

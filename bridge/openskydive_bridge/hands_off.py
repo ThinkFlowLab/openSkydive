@@ -35,9 +35,13 @@ ACTIVE_WITHIN = 3.0  # input this recent means you are using the desktop
 # so the chain is followed on every look the session makes (observe), busy or not.
 GRACE = 2.0
 CHAIN = 0.5
-# The hand that pressed Run, Resume or an answer often moves on for longer than GRACE. While the pointer shows that same
-# move, unbroken, it does not count either, for this long at most. Keys alone, with the pointer still, count as ever.
+# The hand that clicked Run, Resume or an answer often moves on for longer than GRACE. While the pointer shows that same
+# move, unbroken, it does not count either, for this long at most. A key, a button or the wheel ends it. Only where input
+# is told by kind (``presses``): elsewhere GRACE is all there is.
 MOVING_ON = 5.0
+CLICKED_WITHIN = 1.0  # a start this soon after the left button went down came from a click
+NEVER = float("-inf")
+PRESSES = ("left_press", "key", "scroll", "other_button")
 OWN_SLACK = 0.5  # input this close to one of the agent's own steps is the agent's
 
 # Your hand on the mouse, by the pointer's position (PointerMotion): among the last WAVE_LOOKS looks, POINTER_EVERY s
@@ -53,6 +57,7 @@ _MAY_DRAG = re.compile(r"drag|\b(?:move_to|move_and_observe|release)\b")
 
 Idle = Callable[[], float | None]
 Pointer = Callable[[], tuple[float, float] | None]
+Presses = Callable[[str], float | None]
 
 
 class OwnUse(Protocol):
@@ -102,13 +107,14 @@ class PointerMotion:
 class HandsOff:
     def __init__(
         self, idle: Idle | None, clock: Callable[[], float] = time.monotonic, *, own_slack: float = OWN_SLACK,
-        pointer: Pointer | None = None, own: OwnUse | None = None,
+        pointer: Pointer | None = None, own: OwnUse | None = None, presses: Presses | None = None,
     ):
         """``own_slack``: how close to one of the agent's own steps input still counts as the agent's.
 
         A loop that clicks more often than twice that apart needs a smaller one, or its spans cover
         all the time between its clicks and your input there is never counted.
         ``pointer``: where the pointer is, read only and kept for less than a second; None where it cannot be read.
+        ``presses``: seconds since the last input of one of PRESSES, from anyone; None where kinds cannot be told.
         ``own``: your devices apart from the agent's, looked at with the pointer; None where they cannot be told.
         """
         self._idle = idle
@@ -116,7 +122,7 @@ class HandsOff:
         self._slack = own_slack
         self._grace_until = float("-inf")
         self._chain_end = float("-inf")  # the latest input taken for the press that started or resumed
-        self._moving_until = float("-inf")  # the latest that the start's own move may go on
+        self._moving_until = NEVER  # the latest that the start's own move may go on
         self._move_seen_by = float("-inf")  # the latest that the pointer first shows it
         self._move_ends = float("-inf")  # until when what the pointer showed of it lasts; past while it showed none
         self._own: list[tuple[float, float]] = []  # the agent's own input spans, oldest first
@@ -124,6 +130,7 @@ class HandsOff:
         self._pointer = pointer
         self._motion = PointerMotion()
         self._own_use = own
+        self._presses = presses
         self._own_next = float("-inf")  # when to look at your devices again
         self._own_failed = False  # said once
         self._dragging = False  # the step under way may drag
@@ -139,7 +146,7 @@ class HandsOff:
         if self._pointer is None:
             return False
         now = self._clock()
-        if self._dragging or now <= self._dragged_until:
+        if self._looks_away(now):
             self._motion.forget()
             return False
         try:
@@ -148,10 +155,14 @@ class HandsOff:
             at = None
         if not self._motion.look(now, at):
             return False
-        if now <= min(max(self._move_seen_by, self._move_ends), self._moving_until):
+        if now <= min(max(self._move_seen_by, self._move_ends), self._moving_until) and not self._pressed_since_grace():
             self._move_ends = now + CHAIN
             return False
         return now > self._grace_until
+
+    def _looks_away(self, now: float) -> bool:
+        """Whether the pointer says nothing now: after a start that no click made, and in a step that may drag."""
+        return (now <= self._grace_until and self._moving_until == NEVER) or self._dragging or now <= self._dragged_until
 
     def pressed(self) -> bool:
         """Whether you pressed a key or button, or turned the wheel, since the last look, also during the agent's own
@@ -185,16 +196,18 @@ class HandsOff:
         """A task began or was resumed: what was pressed to do that, and what follows on from it, does not count."""
         now = self._clock()
         self._grace_until, self._chain_end = now + GRACE, now
-        # A hand that moves from the start on is seen WAVE_LOOKS later.
-        self._move_seen_by, self._moving_until = now + WAVE_LOOKS * POINTER_EVERY + CHAIN, now + MOVING_ON
-        self._move_ends = float("-inf")
+        self._move_seen_by = self._move_ends = self._moving_until = NEVER
+        clicked = self._since_press("left_press")
+        if clicked is not None and clicked <= CLICKED_WITHIN and not self._agents(now - clicked):
+            # A hand that moves from the start on is seen WAVE_LOOKS later.
+            self._move_seen_by, self._moving_until = now + WAVE_LOOKS * POINTER_EVERY + CHAIN, now + MOVING_ON
 
     def resumed_by_voice(self) -> None:
         """A spoken resume (the user's decision, 2026-12-21): the input before it, which paused the task, no longer
         counts; input after it does, at once. No grace after it: touch the desk again to pause again."""
         now = self._clock()
         self._grace_until, self._chain_end = now, now
-        self._move_seen_by = self._move_ends = self._moving_until = float("-inf")
+        self._move_seen_by = self._move_ends = self._moving_until = NEVER
         self._forget_yours()
 
     def observe(self) -> None:
@@ -208,7 +221,33 @@ class HandsOff:
 
     def _same_move(self, last_input: float) -> bool:
         """Whether this input is still the start's own move, as the pointer shows it."""
-        return last_input <= min(self._move_ends, self._moving_until)
+        return last_input <= min(self._move_ends, self._moving_until) and not self._pressed_since_grace()
+
+    def _pressed_since_grace(self) -> bool:
+        """Whether a key, a button or the wheel was used after the grace, but for the agent's own; so too when that
+        cannot be read."""
+        for kind in PRESSES:
+            since = self._since_press(kind)
+            if since is None:
+                return True
+            last = self._clock() - since
+            if last > self._grace_until and not self._agents(last):
+                return True
+        return False
+
+    def _since_press(self, kind: str) -> float | None:
+        if self._presses is None:
+            return None
+        try:
+            return self._presses(kind)
+        except Exception:  # noqa: BLE001 - as for the pointer: a look that fails must not end the watch
+            return None
+
+    def _agents(self, last_input: float) -> bool:
+        """Whether input at this time falls in one of the agent's own steps."""
+        if any(start - self._slack <= last_input <= end + self._slack for start, end in self._own):
+            return True
+        return self._acting_since is not None and last_input >= self._acting_since - self._slack
 
     def _follows_start(self, last_input: float) -> bool:
         if not self._goes_on_from_start(last_input):
@@ -247,11 +286,7 @@ class HandsOff:
         last_input = self._clock() - idle
         if self._follows_start(last_input) or self._same_move(last_input):
             return False
-        if any(start - self._slack <= last_input <= end + self._slack for start, end in self._own):
-            return False
-        if self._acting_since is not None and last_input >= self._acting_since - self._slack:
-            return False
-        return True
+        return not self._agents(last_input)
 
     def _read(self) -> float | None:
         if self._idle is None:
