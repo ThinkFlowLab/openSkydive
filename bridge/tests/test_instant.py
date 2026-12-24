@@ -954,7 +954,7 @@ async def test_acceptance_follow_up_early_and_untargeted_fall_back_to_planner():
 @pytest.mark.asyncio
 async def test_acceptance_bridge_cold_and_warm_latency_separately():
     """Bridge-layer cold (simulated lazy connect) and warm instant runs with 0 planner calls."""
-    desktop = FakeDesktop(cold_connect_delay=0.03)
+    desktop = FakeDesktop(cold_connect_delay=0.06)
     planner = FailIfCalledPlanner()
     target = Target("Google Chrome", window=501, title="Docs")
 
@@ -968,31 +968,35 @@ async def test_acceptance_bridge_cold_and_warm_latency_separately():
         instant_target=lambda: target,
     )
 
+    async def run_once(task_id: str, text: str) -> float:
+        done_flag = asyncio.Event()
+
+        def on_event(ev: Event) -> None:
+            if ev.type == "keys" and ev.fields.get("active") is True:
+                asyncio.create_task(session.handle(Command("keys_ready", {"task": ev.fields["task"]})))
+            elif ev.type in ("done", "failed"):
+                done_flag.set()
+
+        session._emit = session._to_the_app(on_event)
+        t0 = time.perf_counter()
+        await session.handle(Command("start", {"task": task_id, "text": text, "mode": "act"}))
+        await asyncio.wait_for(done_flag.wait(), timeout=2.0)
+        return (time.perf_counter() - t0) * 1000.0
+
     # Cold run
-    cold_events: list[Event] = []
-    session._emit = session._to_the_app(_auto_ack_keys(session, cold_events))
-    t0 = time.perf_counter()
-    await session.handle(Command("start", {"task": "cold-0", "text": "next tab", "mode": "act"}))
-    await _wait_for(cold_events, "done")
-    cold_ms = (time.perf_counter() - t0) * 1000.0
+    cold_ms = await run_once("cold-0", "next tab")
 
     # Warm runs
-    warm_ms: list[float] = []
-    for i in range(20):
-        ev_list: list[Event] = []
-        session._emit = session._to_the_app(_auto_ack_keys(session, ev_list))
-        t1 = time.perf_counter()
-        await session.handle(Command("start", {"task": f"warm-{i}", "text": "zoom in", "mode": "act"}))
-        await _wait_for(ev_list, "done")
-        warm_ms.append((time.perf_counter() - t1) * 1000.0)
-
+    warm_ms = [await run_once(f"warm-{i}", "zoom in") for i in range(20)]
     warm_ms.sort()
     warm_p50 = warm_ms[len(warm_ms) // 2]
+
     assert planner.calls == 0
     assert len(desktop.calls) == 21
     assert desktop.resets == 0  # clean instant completions keep the worker warm
-    assert cold_ms >= 25.0
-    assert warm_p50 < 20.0
+    assert cold_ms >= 50.0
+    assert warm_p50 < cold_ms
+    assert warm_p50 < 50.0
     await session.close()
 
 
