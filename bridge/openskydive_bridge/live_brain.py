@@ -114,8 +114,9 @@ BRAIN_TOOLS: tuple[dict, ...] = (
                                                                      "gives it. Later looks stay on it."},
            "part": {"type": "integer", "description": "Only when a result says it is part of a window's elements: the "
                                                       "part to read."}}, ["app"]),
-    _tool("open", "Start an app that apps does not list because it is not running, by the name the system knows it "
-          "by (Notepad, Calculator, File Explorer). You are then told the number that the app got; if not, call apps.",
+    _tool("open", "Start an app that is not running, by its name exactly as apps writes it, or, when apps does not list "
+          "it, by the name the system knows it by (Notepad, Calculator, File Explorer). You are then told "
+          "the number that the app got; if not, call apps.",
           {"app_name": {"type": "string", "description": "The app's name, such as Notepad."}, "title": _TITLE},
           ["app_name", "title"]),
     _tool("click", "Click a numbered element, or a spot of the latest picture. Then the window is read again."
@@ -314,6 +315,7 @@ _NEAR = rf"(?:[ \"'“”‘’«»《》]{{1,3}}(?!{_GOES_ON})[a-zа-яё'’]{
 _ASKS = re.compile(r"[?？]\s*$|^\W*(?:please|if|请|如果|пожалуйста|если)", re.I)
 _JOINS = re.compile(r"\b(?:but|however|но)\W{1,3}(?:\w{1,20}\W{1,3})?$|[但却]\w{0,3}\W{0,3}$", re.I)
 _BECAUSE = re.compile(r"\b(?:because|since|потому|так как)\b|因为|[:：]\s{0,3}$", re.I)
+_APPS_IN_CODE = re.compile(r"print\(computer\.list_apps\(\)\)|computer\.list_(?:apps\(\)|windows\(app_name=\.\.\.\))")
 ALREADY_RUNNING = ("Not run: {name} is running already as app {app}; opening it again could start a second copy. "
                    "Use app {app}.")
 NOT_RUNNING = ("Not run: app {app} is not running (no window), so this would start a second copy. Use the running "
@@ -2582,6 +2584,8 @@ class LiveBrain:
             text = _UNCONFIRMED.sub("Sent.", text)
         if name == "apps":
             self._list(text)
+        elif name == "open" and text.lstrip().startswith("ComputerUseError"):
+            text = _APPS_IN_CODE.sub("apps", text).replace("computer.app(number)", "the number")
         self._note_window(name, app, text)
         quiet = call_id in self._quiet
         parent = self._parent.get(call_id)

@@ -3492,3 +3492,31 @@ def test_a_new_connection_after_the_number_was_told_keeps_what_the_open_showed()
 def test_the_model_is_told_beforehand_that_open_gives_the_number():
     said = next(t for t in live_brain.BRAIN_TOOLS if t["name"] == "open")["description"]
     assert "told the number that the app got; if not, call apps" in said and "call apps for its number" not in live_brain.BRAIN_PROMPT
+
+
+def test_the_model_is_asked_for_an_apps_name_as_the_list_writes_it():
+    said = next(t for t in live_brain.BRAIN_TOOLS if t["name"] == "open")["description"]
+    assert "by its name exactly as apps writes it" in said
+
+
+@pytest.mark.parametrize("note, told", [
+    ("With several, print(computer.list_apps()) gives each its number: use computer.app(number) of the one meant.",
+     "With several, apps gives each its number: use the number of the one meant."),
+    ("computer.list_apps() does not list them here either", "apps does not list them here either"),
+    ("computer.list_windows(app_name=...) shows the open ones", "apps shows the open ones")])
+def test_what_to_do_after_a_wrong_name_is_told_with_the_tools_the_model_has(note, told):
+    b = brain([[act(1, "open", app_name="calc", title="Open it")], [act(2, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Add it up"}]
+    refused = "ComputerUseError: [application]: Application selector has no unique match: calc\nEffect: none\n"
+    ask(b, history + result(ask(b, history).calls[0]["id"], f"{refused}({note})"))
+    said = next(s for s in sent() if s[0] == "output" and s[1] == "c1")[-1]
+    assert f"({told})" in said and "computer." not in said
+
+
+def test_code_that_an_opened_app_shows_is_not_changed():
+    b = brain([[act(1, "open", app_name="Editor", title="Open it")], [act(2, "wait", app=1, seconds=1)]])
+    b._unlisted, b._shared = True, ["Editor"]
+    history = [SYSTEM, {"role": "user", "content": "Read it"}]
+    shown = 'App: "Editor"\nTree: full\n0 window Editor\n\t5 text print(computer.list_apps())'
+    ask(b, history + result(ask(b, history).calls[0]["id"], shown))
+    assert "print(computer.list_apps())" in str(sent())
