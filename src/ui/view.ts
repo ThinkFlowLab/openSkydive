@@ -16,7 +16,9 @@ import {
   guideComplete,
   guideFinished,
   HANDS_BUSY,
+  isDemoActive,
   isRunning,
+  PICK_APP,
   PICTURE_MAX_SIDE,
   takesDictation,
   talksThrough,
@@ -152,6 +154,37 @@ const RUN_FOR_REAL: ButtonSpec = { label: "Run it for real", intent: { type: "ru
 const FOLLOW_UP: ButtonSpec = { label: "Follow up", intent: { type: "open" }, key: "toggle" };
 /** No key: the shortcut opens the bar for a new request. */
 const FOLLOW_UP_STOPPED: ButtonSpec = { label: "Follow up", intent: { type: "open", followUp: true } };
+const OPEN_MODEL_SETTINGS: ButtonSpec = { label: "Open Settings", intent: { type: "openPane", pane: "models" } };
+const OPEN_PRIVACY_SETTINGS: ButtonSpec = { label: "Open Settings", intent: { type: "openPane", pane: "privacy" } };
+
+/** Starter examples shown on a fresh empty prompt so new users can try a task in one click without auto-running it. */
+const STARTER_PROMPTS = [
+  "Calculate 12 × 7 in Calculator",
+  "Summarize what is on my screen",
+  "List my open windows",
+] as const;
+const DEMO_STARTER_PROMPTS = ["Play the 4-step demo"] as const;
+const DEMO_SAVED_NOTE = "Demo mode · Plays a scripted walkthrough without clicking.";
+const DEMO_FORCED_NOTE = "Demo mode (--demo) · Restart without --demo or unset OPENSKYDIVE_FAKE to run a real model.";
+
+/** One-line control reminder that matches the effective mode and pauseOnInput setting. */
+function quickTipsText(mode: OverlayMode, pauseOnInput: boolean): string {
+  const base = "Enter to run · Esc Esc to stop";
+  if (!pauseOnInput) return base;
+  if (mode === "act") return `${base} · Move mouse or type to pause`;
+  if (mode === "background") return `${base} · Input pauses during input steps`;
+  return base;
+}
+
+/** Whether a failure looks like a setup, key, permission, or model problem that Settings can fix. */
+function settingsForFailure(state: OverlayState): ButtonSpec | null {
+  if (state.phase !== "failed") return null;
+  if (state.message === PICK_APP) return OPEN_PRIVACY_SETTINGS;
+  const text = `${state.message} ${state.detail}`.toLowerCase();
+  return /\b(api[_ ]?key|keychain|permission|accessibility|screen recording|provider|model|settings)\b/.test(text)
+    ? OPEN_MODEL_SETTINGS
+    : null;
+}
 
 const TONES: Record<Phase, Tone> = {
   idle: "blue",
@@ -883,7 +916,10 @@ function markOutcome(node: Element, state: OverlayState): void {
 }
 
 function resultButtons(state: OverlayState): ButtonSpec[] {
-  if (state.phase === "failed") return [...retryOf(state), DISMISS];
+  if (state.phase === "failed") {
+    const fix = settingsForFailure(state);
+    return [...retryOf(state), ...(fix === null ? [] : [fix]), DISMISS];
+  }
   if (canRunForReal(state)) return [RUN_FOR_REAL, DISMISS];
   return ENDED.includes(state.phase) ? [DISMISS] : [];
 }
@@ -1092,6 +1128,13 @@ class Panel {
   private readonly run: HTMLButtonElement;
   private readonly modes = new Map<OverlayMode, HTMLButtonElement>();
   private readonly modeHint: HTMLElement;
+  private readonly demoBanner: HTMLElement;
+  private readonly demoBannerText: HTMLElement;
+  private readonly demoSwitch: HTMLButtonElement;
+  private readonly starters: HTMLElement;
+  private readonly starterChips: HTMLElement;
+  private readonly quickTips: HTMLElement;
+  private shownDemoStarters: boolean | null = null;
   private readonly voiceNote: HTMLElement;
   private readonly steerNote: HTMLElement;
   private readonly turns: HTMLOListElement;
@@ -1151,7 +1194,7 @@ class Panel {
   private broughtFor = "";
 
   constructor(
-    emit: Emit,
+    private readonly emit: Emit,
     private readonly voice: VoiceInfo,
     readHistory: ReadHistory,
     private readonly seeing: Seeing,
@@ -1218,6 +1261,20 @@ class Panel {
       return button;
     });
     this.modeHint = el("p", { class: "mode-hint", "data-part": "mode-hint" });
+    this.demoBannerText = el("span", { class: "demo-banner-text" }, [DEMO_SAVED_NOTE]);
+    this.demoSwitch = el("button", { type: "button", class: "btn cloud-off", "data-part": "demo-switch" }, ["Switch to real model"]);
+    this.demoSwitch.addEventListener("click", () => emit({ type: "openPane", pane: "models" }));
+    this.demoBanner = el("div", { class: "demo-banner", "data-part": "demo-banner", role: "status" }, [
+      this.demoBannerText,
+      this.demoSwitch,
+    ]);
+    this.starterChips = el("div", { class: "starter-chips" });
+    this.quickTips = el("p", { class: "quick-tips", "data-part": "quick-tips" });
+    this.starters = el("div", { class: "starters", "data-part": "starters" }, [
+      el("div", { class: "starter-row" }, [el("span", { class: "starter-label" }, ["Try"]), this.starterChips]),
+      this.quickTips,
+    ]);
+    this.fillStarters(false);
 
     this.turns = el("ol", { class: "turns", "data-part": "turns" });
     this.request = el("span", { class: "request", "data-part": "request" });
@@ -1289,15 +1346,34 @@ class Panel {
         el("div", { class: "tools-end" }, [this.mic, this.run]),
       ]),
       this.modeHint,
+      this.demoBanner,
       this.talkLine.node,
       this.cloudStatus,
       this.cloudNext,
       this.voiceNote,
       this.steerNote,
+      this.starters,
       this.historyDrawer.node,
       body,
       this.askFoot,
     ]);
+  }
+
+  private fillStarters(demo: boolean): void {
+    if (this.shownDemoStarters === demo) return;
+    this.shownDemoStarters = demo;
+    const prompts = demo ? DEMO_STARTER_PROMPTS : STARTER_PROMPTS;
+    this.starterChips.replaceChildren(
+      ...prompts.map((text) => {
+        const chip = el("button", { type: "button", class: "starter-chip", "data-part": "starter-chip" }, [text]);
+        chip.addEventListener("click", () => {
+          this.emit({ type: "typed", text });
+          this.setInput(text);
+          this.focus();
+        });
+        return chip;
+      }),
+    );
   }
 
   update(state: OverlayState, labels: KeyLabels): void {
@@ -1436,6 +1512,20 @@ class Panel {
     if (this.run.disabled === runs) this.run.disabled = !runs;
     this.updateModes(state, steers);
     this.updateMic(state);
+    const demo = isDemoActive(state);
+    setText(this.demoBannerText, state.demoForced ? DEMO_FORCED_NOTE : DEMO_SAVED_NOTE);
+    setShown(this.demoSwitch, !state.demoForced);
+    setShown(this.demoBanner, demo && !isRunning(state.phase) && state.phase !== "confirm");
+    this.fillStarters(demo);
+    setText(this.quickTips, quickTipsText(state.mode, state.pauseOnInput));
+    const freshPrompt =
+      state.phase === "prompt" &&
+      state.draft.trim() === "" &&
+      state.turns.length === 0 &&
+      state.request === "" &&
+      state.drawer === null &&
+      !state.asksGptLive;
+    setShown(this.starters, freshPrompt);
     const note = voiceLine(state, this.voice, labels);
     setText(this.voiceNote, note);
     setShown(this.voiceNote, note !== "");

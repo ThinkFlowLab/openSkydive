@@ -599,6 +599,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
             await stored.change(() => change);
             refusals.clear();
           },
+          ...(api.openKeyPage === undefined ? {} : { openKeyPage: (provider) => api.openKeyPage!(provider) }),
         },
         {
           inUse: stored.now,

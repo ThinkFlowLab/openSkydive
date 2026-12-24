@@ -30,6 +30,7 @@ class FakeApi implements ModelPickerApi {
     if (this.failModel !== null) throw new Error(this.failModel);
     this.writes.push(`model ${model.provider}/${model.model}${customAddress === undefined ? "" : ` at ${customAddress}`}`);
   };
+  openKeyPage?: (provider: string) => Promise<void>;
 }
 
 let root: HTMLElement;
@@ -277,6 +278,48 @@ describe("model picker", () => {
     finish();
     await flush();
     expect(root.querySelector("fieldset")!.disabled).toBe(false);
+  });
+
+  it("opens the provider's API key page when clicked, and reports errors", async () => {
+    const opened: string[] = [];
+    let fail = false;
+    api.openKeyPage = async (provider) => {
+      if (fail) throw new Error("Could not open browser");
+      opened.push(provider);
+    };
+    await open();
+    const link = root.querySelector<HTMLButtonElement>("[data-part=key-page-link]");
+    expect(link?.textContent).toBe("openrouter.ai/keys");
+    link!.click();
+    await flush();
+    expect(opened).toEqual(["openrouter"]);
+    expect(alert()).toBe("");
+    fail = true;
+    link!.click();
+    await flush();
+    expect(alert()).toBe("Could not open browser");
+  });
+
+  it("offers a one-click example model chip for empty concrete examples, and hides it once filled", async () => {
+    await open();
+    // OpenRouter has a prefilled model, so the example chip stays hidden.
+    expect(root.querySelector<HTMLElement>("[data-part=example-row]")?.hidden).toBe(true);
+    // OpenAI only has placeholder YOUR_MODEL_ID, so no example chip is offered.
+    await pick("openai");
+    expect(root.querySelector<HTMLElement>("[data-part=example-row]")?.hidden).toBe(true);
+    // Ollama has a concrete example model and starts empty.
+    await pick("ollama");
+    expect(root.querySelector<HTMLElement>("[data-part=example-row]")?.hidden).toBe(false);
+    const chip = root.querySelector<HTMLButtonElement>("[data-part=example-model]")!;
+    expect(chip.textContent).toBe("qwen3.5:9b");
+    chip.click();
+    expect(control("Model").value).toBe("qwen3.5:9b");
+    expect(root.querySelector<HTMLElement>("[data-part=example-row]")?.hidden).toBe(true);
+    // Anthropic focuses the API key field after filling the example model.
+    await pick("anthropic");
+    root.querySelector<HTMLButtonElement>("[data-part=example-model]")!.click();
+    expect(control("Model").value).toBe("claude-haiku-5-5");
+    expect(document.activeElement).toBe(control("API key"));
   });
 });
 
