@@ -14,6 +14,10 @@ An app counts when one of these is true now:
 - its program is one named in runs_commands_fixed.py, by its file's name or by the names in its file (a portable copy
   is often renamed): PowerShell ISE shows none of the signs above.
 
+openSkydive's own driver is a console program too, and shows a window once it has read some apps. It is no terminal the
+person has open, so it does not count as one, when it is surely that process (``_our_driver``): the driver's own file, by
+its full path, started by this process or by one this started. Its name still counts, and so does its window in front.
+
 Those named there count by name also while closed, and a Start menu shortcut by the program it starts.
 Not told: a pane whose session is on another machine or in WSL (an editor's remote window has no console here), and a
 terminal that is closed, or draws itself with no console on this computer, and is not named there. Nor is another
@@ -25,6 +29,8 @@ Everything is read through ctypes, with no permission, and nothing is written. A
 """
 
 import ctypes
+import importlib
+import logging
 import os
 import re
 import struct
@@ -38,6 +44,8 @@ from .runs_commands import Apps, Kind, names, plain
 from .runs_commands_fixed import (
     WINDOWS_ALWAYS, WINDOWS_CONSOLE_HOSTS, WINDOWS_DIALOG, WINDOWS_HOSTS, WINDOWS_LAUNCHER_KEYS,
     WINDOWS_LAUNCHER_NAMES, WINDOWS_LAUNCHERS, WINDOWS_RUN_KEYS, WINDOWS_SWITCH_KEYS, WINDOWS_TERMINAL_WINDOWS)
+
+log = logging.getLogger(__name__)
 
 CONSOLE_PROGRAM = 3  # IMAGE_SUBSYSTEM_WINDOWS_CUI
 START_MENUS = tuple(os.path.join(os.environ.get(root, ""), "Microsoft", "Windows", "Start Menu", "Programs")
@@ -111,12 +119,21 @@ def shortcut(data: bytes) -> str:
     return relative
 
 
+def _driver_file() -> str:
+    return importlib.import_module("computer_use.paths").native_driver()["command"]
+
+
 class WindowsApps:
     def __init__(self, system: "System | None" = None, folders: Iterable[str] = START_MENUS,
-                 clock: Callable[[], float] = time.monotonic) -> None:
+                 clock: Callable[[], float] = time.monotonic, driver: Callable[[], str] = _driver_file,
+                 own_pid: int | None = None) -> None:
         self._system = system if system is not None else System()
         self._folders = tuple(folders)
         self._clock = clock
+        self._driver = driver
+        self._driver_path = ""  # kept once told: telling it may unpack files
+        self._driver_unknown = False
+        self._own_pid = os.getpid() if own_pid is None else own_pid
         self._files: dict[tuple[Callable, str], tuple[float, object]] = {}
         self._shortcuts: list[tuple[str, str]] = []  # the name shown, the program
         self._scanned: float | None = None
@@ -163,6 +180,13 @@ class WindowsApps:
                          [system.app_id(pid)] if pid in shown else ())
 
         run_now = [window for window in windows if runs(window)]
+        # Of the apps that count, only one with no sign but being a console program with a window can be our driver.
+        plain_console = {window.pid for window in run_now if window.pid in processes} - sessions - {
+            window.pid for window in run_now if window.kind.casefold() in WINDOWS_TERMINAL_WINDOWS
+            or window.kind == WINDOWS_DIALOG}
+        ours = {pid for pid in plain_console if kinds[pid] == CONSOLE_PROGRAM
+                and not self._known(processes[pid].program, paths[pid])
+                and self._our_driver(processes[pid], paths[pid], processes, launchers)}
         others = [window for window in windows if not runs(window)]
         command_paths = {paths[pid].casefold() for pid in commands if paths.get(pid)}
         menu: dict[bool | None, set[str]] = {True: set(), False: set(), None: set()}  # the last are asked about
@@ -182,7 +206,7 @@ class WindowsApps:
             hosts=hosts,
             others=names(menu[False], _titles(w for w in others if w.pid not in launchers),
                          *map(named, quiet)) - hosts,
-            open=bool(run_now or sessions),
+            open=bool(sessions or [window for window in run_now if window.pid not in ours]),
             run_keys=WINDOWS_RUN_KEYS | {WINDOWS_LAUNCHER_KEYS[name] for name in WINDOWS_LAUNCHER_KEYS.keys()
                                  & {stem(processes[pid].program) for pid in launchers}},
             switch_keys=WINDOWS_SWITCH_KEYS,
@@ -223,6 +247,29 @@ class WindowsApps:
             found |= {next(pid for pid in above if pid in shown)} if shown.intersection(above) else set(above)
         return found
 
+    def _our_driver(self, process: Process, path: str, processes: dict[int, Process], launchers: set[int]) -> bool:
+        """Whether this is surely the driver this openSkydive runs; told anew at each read, as numbers are reused."""
+        born = self._system.started(process.pid)
+        for pid in _above(process, processes, launchers):
+            # Windows keeps the number of a parent that is gone, and may give it to a later program.
+            above = self._system.started(pid)
+            if born is None or above is None or above > born:
+                return False
+            if pid == self._own_pid:
+                break
+            born = above
+        else:
+            return False
+        try:
+            self._driver_path = self._driver_path or self._driver()
+        except Exception:  # noqa: BLE001 - not known: the window counts
+            if not self._driver_unknown:  # said once: this is read at every step
+                log.warning("Could not tell where openSkydive's driver is; its window counts as a terminal",
+                            exc_info=True)
+            self._driver_unknown = True
+            return False
+        return bool(path and self._driver_path) and _one_file(path) == _one_file(self._driver_path)
+
     def _starts_commands(self, program: str, command_paths: set[str]) -> bool | None:
         """None when that cannot be told."""
         folded = program.casefold()
@@ -261,6 +308,10 @@ class WindowsApps:
         if known is None or known[0] != changed:
             known = self._files[read, path] = (changed, read(path))
         return known[1]
+
+
+def _one_file(path: str) -> str:
+    return os.path.normcase(os.path.realpath(path)).casefold()
 
 
 def _target(link: str) -> str | None:
@@ -304,7 +355,7 @@ class System:
 
         self._Entry = Entry
         self._Each = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
-        size, buffer = ctypes.POINTER(w.DWORD), ctypes.c_void_p
+        size, buffer, moment = ctypes.POINTER(w.DWORD), ctypes.c_void_p, ctypes.POINTER(w.FILETIME)
         for library, call, result, *arguments in (
             (self._user, "EnumWindows", w.BOOL, self._Each, w.LPARAM),
             (self._user, "GetForegroundWindow", w.HWND),
@@ -318,6 +369,7 @@ class System:
             (self._kernel, "ProcessIdToSessionId", w.BOOL, w.DWORD, size),
             (self._kernel, "OpenProcess", w.HANDLE, w.DWORD, w.BOOL, w.DWORD),
             (self._kernel, "CloseHandle", w.BOOL, w.HANDLE),
+            (self._kernel, "GetProcessTimes", w.BOOL, w.HANDLE, moment, moment, moment, moment),
             (self._kernel, "QueryFullProcessImageNameW", w.BOOL, w.HANDLE, w.DWORD, w.LPWSTR, size),
             (self._kernel, "GetApplicationUserModelId", w.LONG, w.HANDLE, size, w.LPWSTR),
             (self._nt, "NtQueryInformationProcess", w.LONG, w.HANDLE, ctypes.c_int, buffer, w.ULONG, size),
@@ -377,7 +429,7 @@ class System:
         self._user.GetWindowTextW(handle, title, len(title))
         return Window(handle, pid.value, kind.value, title.value)
 
-    def _ask(self, pid: int, question: Callable[[int], str | None]) -> str | None:
+    def _ask(self, pid: int, question: Callable[[int], object]):
         process = self._kernel.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
         if not process:
             return None
@@ -392,6 +444,18 @@ class System:
             return text.value if self._kernel.QueryFullProcessImageNameW(process, 0, text, ctypes.byref(size)) else ""
 
         return self._ask(pid, read) or ""
+
+    def started(self, pid: int) -> int | None:
+        """When it started, in Windows' own count."""
+        def read(process: int) -> int | None:
+            from ctypes import wintypes
+
+            made, ended, kernel, user = (wintypes.FILETIME() for _ in range(4))
+            read_ok = self._kernel.GetProcessTimes(process, ctypes.byref(made), ctypes.byref(ended),
+                                                   ctypes.byref(kernel), ctypes.byref(user))
+            return (made.dwHighDateTime << 32 | made.dwLowDateTime) or None if read_ok else None
+
+        return self._ask(pid, read)
 
     def app_id(self, pid: int) -> str:
         """A Store app's id, which the driver may name it by."""
