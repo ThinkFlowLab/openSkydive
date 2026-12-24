@@ -592,6 +592,10 @@ class Session:
         return self._driver
 
     async def _stop(self, command: Command) -> None:
+        # The active task may have changed since arrived() checked this command.
+        # Internal stops without a target still cancel the current run.
+        if "task" in command.fields and self._running() and self._run.task != command.task:
+            return
         self._clear_instant_cache()
         reason = command.fields.get("reason")
         await self._end_run(Run.stopped if reason is None else lambda run: run.incomplete(reason))
