@@ -385,7 +385,7 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install --quiet -e ".[dev]" numpy
       - run: >-
-          python -m pytest -q tests/test_stdin_reader.py tests/test_watch_area.py tests/test_always_ask.py tests/test_driver_options.py tests/test_forced_end.py
+          python -m pytest -q tests/test_voice_p0.py tests/test_stdin_reader.py tests/test_watch_area.py tests/test_always_ask.py tests/test_driver_options.py tests/test_forced_end.py
           tests/test_end_to_end.py::test_chinese_text_and_a_chinese_user_folder_path_come_back_whole_without_pythonioencoding
 
   # Every patch in scripts/computer-use-patches applies to the commit scripts/computer-use.ref pins, and a second run
@@ -437,6 +437,8 @@ jobs:
             tests/unit_tests/test_windows_background_keyboard.py \
             tests/unit_tests/test_capture_settle_scope.py \
             tests/unit_tests/test_click_observe_none.py \
+            tests/unit_tests/test_element_click_settle.py \
+            tests/unit_tests/test_prestart_python_worker.py \
             tests/regression/test_windows_native_build.py \
             tests/regression/test_windows_input_guard.py \
             tests/regression/test_windows_virtual_input.py \

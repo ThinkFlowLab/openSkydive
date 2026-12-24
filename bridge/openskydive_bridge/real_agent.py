@@ -29,6 +29,7 @@ from .model_config import (
     from_env,
 )
 from . import driver_patches
+from .driver_warm import CONNECT_ONLY, CONNECT_TITLE, Warmth
 from .openjiuwen_shapes import AgentFailed, Call, answer_text, as_sent, read_call
 from .first_look import choose_app, exchange, look_code, running_apps
 from . import open_first
@@ -93,6 +94,7 @@ class RealAgent:
         self._carried: tuple[str, float, tuple[dict, dict]] | None = None
         self._clock = time.monotonic
         self._worker = Worker()  # the driver's worker: reset on a pause or a stop between calls (code_loop.py)
+        self._warmth = Warmth(self._worker, lambda: self._runs > 0)  # connected as the user speaks (driver_warm.py)
         self._task_going = False  # a task of several runs (JiuwenAgent's follow-ups) clears the worker at its end
         # The driver session is the ledger's: counted up at each reset of the worker (a pause, a stop and a call cut at
         # its limit all reset it through ``Worker.reset``), after which the driver numbers the elements anew. A driver
@@ -118,6 +120,7 @@ class RealAgent:
             watching = asyncio.ensure_future(reset_when_held(authorize, self._worker))
             self._look, self._opened_only = None, None
             try:
+                await self._warmth.ready(lambda event, **fields: self._mark(event, **fields))
                 if self._refresher is not None and self._gives_apps():
                     hint = self._hints.take(self._asked_for()) if open_first.enabled(self._env) else None
                     if not (self._offers_look and getattr(authorize, "acts_on_apps", False) is True):
@@ -274,6 +277,11 @@ class RealAgent:
             self._building = asyncio.ensure_future(asyncio.to_thread(self._build))
             self._building.add_done_callback(self._build_ended)
 
+    def warm_driver(self) -> bool:
+        """The user starts to speak with no task going: on Windows, start the driver's worker and connect it, for the task
+        they may say (driver_warm.py). It reads nothing on screen and acts on nothing. Whether it started to."""
+        return self._warmth.warm()
+
     def _build_ended(self, building: asyncio.Future) -> None:
         self._building = None
         # The error is taken here too: a run stopped during the build no longer waits for it.
@@ -325,6 +333,7 @@ class RealAgent:
             except asyncio.CancelledError:  # the close itself was cancelled: close the agent when it is built
                 building.add_done_callback(self._close_when_built)
                 raise
+        self._warmth.use(None)
         agent, self._agent = self._agent, None
         if agent is not None:
             await agent.close()
@@ -374,6 +383,12 @@ class RealAgent:
         self._toolkit = toolkit
         self._worker.set_reset(self._new_session(lambda: toolkit.connection.call(RESET_TOOL, {})))
         toolkit.call = lambda name, inputs: self._limited_call(refreshed, name, inputs)
+        self._warmth.use(self._connect_worker)
+
+    async def _connect_worker(self) -> Any:
+        """The driver's worker started and connected, with nothing read (driver_warm.py): not a step, and no run's."""
+        self._driver_renewed()
+        return await self._toolkit.connection.call(GATED_TOOL, {"title": CONNECT_TITLE, "code": CONNECT_ONLY})
 
     def _element_check(self) -> ElementCheck | None:
         """The check of what a call's elements show now (element_check), for the run going on: None between runs,
@@ -421,7 +436,7 @@ class RealAgent:
         """``reset``, counting a new driver session first: once asked for, the old numbers are not trusted, even if
         the driver does not confirm the reset."""
         def renew() -> Any:
-            self.session += 1
+            self.ledger.renew(notice=not self._worker.idle)
             return reset()
         return renew
 
@@ -550,7 +565,7 @@ def _close_failed(closing: asyncio.Future) -> None:
         _LOG.warning("Closing the agent after its build failed: %s", type(closing.exception()).__name__)
 
 
-PRESTART = "COMPUTER_USE_PRESTART_WORKER"  # the driver's switch (patch 0008): a clean worker after each reset
+PRESTART = "COMPUTER_USE_PRESTART_WORKER"  # the driver's switch (patches 0008, 0015): a clean worker after each reset
 
 
 def with_prestart(config, env, platform: str = sys.platform):
@@ -560,15 +575,17 @@ def with_prestart(config, env, platform: str = sys.platform):
     instead of 515 ms (2026-12-22, 4 alternating sets of 4). The prestarted worker runs no code until a call comes.
     A value set where the bridge starts wins, as the driver's other COMPUTER_USE_ settings do.
 
-    Not on Windows: there the prestarted worker's native driver would start before the session's input guard is
-    set (it is set around each call), so a held drag cut by a pause or a stop would rest on the worker's own
-    clean-up alone."""
-    if PRESTART in env or platform == "win32":
+    On Windows only the Python worker starts early ("worker", patch 0015). A native driver started early there would
+    start before the session's input guard is set (it is set around each call), so a held drag cut by a pause or a
+    stop would rest on the worker's own clean-up alone. It starts within the call, after the guard, as without a
+    prestart. A driver without patch 0015 starts nothing early for "worker"."""
+    if PRESTART in env:
         return config
     import dataclasses
 
     mcp = config.mcp_config()
-    return dataclasses.replace(config, mcp=dataclasses.replace(mcp, env={**mcp.env, PRESTART: "1"}))
+    value = "worker" if platform == "win32" else "1"
+    return dataclasses.replace(config, mcp=dataclasses.replace(mcp, env={**mcp.env, PRESTART: value}))
 
 
 def _connect_failed(starting: asyncio.Future) -> None:

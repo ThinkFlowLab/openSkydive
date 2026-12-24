@@ -38,6 +38,11 @@ https://github.com/user-attachments/assets/86c48cc8-d33d-4a9b-8b21-6c6cd51c13e8
 
 ## Download
 
+**Upgrading from 0.3.1 or earlier?** Install the first release that includes `latest.json` (or a later signed
+release) manually. On Apple silicon Macs, copy the app to Applications and grant Jiuwen CUA its permissions again.
+For subsequent signed updates on Apple silicon and Windows x64, choose **Settings → Updates → Install and restart**.
+**Download** remains available for a manual install, including on Linux.
+
 Use the installer for your computer. It includes the desktop agent. **You don't need to clone the
 repository or install developer tools.** After installing, follow [Quick start](#quick-start).
 
@@ -482,7 +487,8 @@ fully on the Mac.
 
 - **Your model provider** gets your task, and the screenshots and accessibility text of the apps the agent works
   in. With Ollama or LM Studio, model calls stay on your computer. With **Streaming** picked in Settings, Google gets these
-  instead.
+  instead, and with **Qwen Omni (realtime)**, Alibaba Cloud does. Both get a long window's text in parts, the later ones when
+  the model asks for them.
 - **Dictation** turns your voice into text on your Mac on macOS. On Windows, the speech recognition may send your audio
   to Microsoft.
 - **Cloud voice** with Gemini starts when you open the bar, once you have given the app a Gemini key and downloaded the speech
@@ -598,7 +604,7 @@ from [CITATION.cff](CITATION.cff).
              Tsvirka, Zakhar and Singh, Shashank and Sirata, Aleh},
   title   = {{openSkydive}: An Open-Source Desktop Overlay for Computer-Use Agents},
   year    = {2026},
-  version = {0.3.0},
+  version = {0.3.1},
   url     = {https://github.com/ThinkFlowLab/openSkydive}
 }
 ```

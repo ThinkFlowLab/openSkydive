@@ -38,6 +38,7 @@ export type Intent =
   | { type: "stop" }
   | { type: "pause" }
   | { type: "resume" }
+  | { type: "toggleContinuous" }
   | { type: "toggleMic" }
   /**
    * Turns cloud voice on or off. Only the person can give consent to continuous audio and to each screen scope.
@@ -59,5 +60,9 @@ export type Intent =
   | { type: "dismiss" }
   /** Opens the Settings window on a pane. */
   | { type: "openPane"; pane: Pane }
+  /** Opens the first-run setup / permissions wizard. */
+  | { type: "openWelcome" }
+  /** Switches the saved model to Demo so the person can try the bar without a key. */
+  | { type: "useDemo" }
   | { type: "retry" }
   | PanelIntent;

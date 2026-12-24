@@ -76,6 +76,12 @@ on Windows.
 
 **If something fails**
 
+- **Voice offline** means the connection failed. When idle, the bar keeps any available local words
+  in an empty input box. Check the draft, correct it and click **Run** to submit it as text.
+  Speaking again retries the connection. It does not resend the draft. [Before and after](../assets/appearance/voice-recovery.png)
+- In **Settings → Models**, click **Check setup** to check the saved configuration, local speech
+  models for cloud voice and desktop permissions. Stop voice and tasks before opting into connection
+  tests. These can incur charges.
 - The switch says what is missing.
 - Run logs are in `~/Library/Application Support/dev.thinkflowlab.openskydive/runs` on macOS, or
   `%APPDATA%\dev.thinkflowlab.openskydive\runs` on Windows: one file per task, never your words.
@@ -577,6 +583,11 @@ the next one starts from a summary kept on this machine. Measured on 2026-12-18:
   audio hardware: they compile it and run it with `OPENSKYDIVE_VOICE_WAV` (a recording in place
   of the microphone, development only).
 
+- **Changing headphones while voice is on.** When the microphone or speaker stops, the app opens the new default one, up
+  to five times half a second apart, and voice stays on. Nobody listens in between. A sentence you were saying does not
+  run: a running task is paused and the bar asks you to say it again. After the change, wait about two seconds before you
+  speak, or the sentence is refused once. Tested with a scripted device, not with real headphones. On Windows, voice
+  stays on the old device while that one still works.
 - **The cloud model may name an app you did not ask to open.** With synthesized voices, 4 of 68 sentences that
   asked for no app opened one (such as "别打开计算器", heard as "计算器"), and 2 of those 4 ended as "Opened …"
   without the agent seeing the request. It only opens a closed app; it types and clicks nothing. Not measured with

@@ -67,7 +67,7 @@ def test_hosts_are_named_only_to_openrouter_and_only_when_set():
 def test_the_default_model_is_asked_for_its_fast_settings_with_nothing_set():
     settings = from_env({"OPENROUTER_API_KEY": "k"})
     assert reasoning_request(settings, {}) == {"reasoning": {"effort": "minimal"}}
-    assert routing_request(settings, {}) == {"extra_body": {"provider": {"order": ["PrimeIntellect", "Inworld", "DeepInfra"]}}}
+    assert routing_request(settings, {}) == {"extra_body": {"provider": {"order": ["primeintellect/fp8", "Inworld", "DeepInfra"]}}}
     own = {"OPENSKYDIVE_REASONING": "default", "OPENSKYDIVE_HOSTS": "default"}
     assert reasoning_request(settings, own) == routing_request(settings, own) == {}
     assert reasoning_request(settings, {"OPENSKYDIVE_REASONING": "high"}) == {"reasoning": {"effort": "high"}}

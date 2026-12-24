@@ -2,6 +2,7 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use super::frames::{Frame, FrameSink};
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -17,6 +18,15 @@ fn failed(reason: &str) -> String {
     }
     line.to_string()
 }
+
+/// The line that tells the bridge that nobody listens until the device is open again: what is said now is lost.
+const REOPENS: &str = r#"{"dir":"command","type":"voice_device_reopens"}"#;
+/// How often in a row a device that stopped by itself is opened again, and the wait before each: headphones that go on
+/// or off stop the old device before the new one is ready.
+const REOPEN_TRIES: u32 = 5;
+const REOPEN_WAIT: Duration = Duration::from_millis(if cfg!(test) { 10 } else { 500 });
+/// A device that ran this long gets all its tries again.
+const STEADY: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
 pub(crate) struct Duplex {
@@ -188,7 +198,7 @@ impl Duplex {
                     #[cfg(test)]
                     let device = self.test_device.lock().unwrap().unwrap_or(unavailable);
                     #[cfg(all(not(test), target_os = "macos"))]
-                    let device = super::macos::duplex;
+                    let device = super::macos::guarded_duplex;
                     #[cfg(all(not(test), windows))]
                     let device = super::windows::duplex;
                     #[cfg(all(not(test), not(target_os = "macos"), not(windows)))]
@@ -230,6 +240,44 @@ fn unavailable(_: FrameSink, _: Output, _: &AtomicU64, _: &AtomicBool, _: &Atomi
     Err("Audio unavailable".into())
 }
 
+/// How often the device may still be opened again: all its tries after its first sound and whenever it ran for long.
+/// One that never gave a sound gets none.
+fn tries_after(left: Option<u32>, worked: bool, ran: Duration) -> u32 {
+    match left {
+        Some(left) if !worked || ran < STEADY => left,
+        None if !worked => 0,
+        _ => REOPEN_TRIES,
+    }
+}
+
+/// Runs the device until voice stops, and opens it again when it stops by itself (`tries_after`). One with no permission,
+/// or that fell behind, is not opened again. The error is the last opening's.
+fn keep_open(
+    mut run: impl FnMut() -> Result<(), String>,
+    heard: &AtomicBool,
+    stopped: &AtomicBool,
+    overflow: &AtomicBool,
+    lost: impl Fn(),
+) -> Result<(), String> {
+    let mut left = None;
+    while !stopped.load(Ordering::Acquire) {
+        let opened = Instant::now();
+        let Err(reason) = run() else { return Ok(()) };
+        let worked = heard.swap(false, Ordering::AcqRel);
+        let tries = tries_after(left, worked, opened.elapsed());
+        if tries == 0 || reason == super::DENIED_MIC || overflow.load(Ordering::Acquire) {
+            return Err(reason);
+        }
+        left = Some(tries - 1);
+        if worked {
+            lost();
+        }
+        eprintln!("openSkydive: the voice device stopped, opening it again: {reason}");
+        std::thread::sleep(REOPEN_WAIT);
+    }
+    Ok(())
+}
+
 impl Stream {
     fn start(send: SendLine, device: Device) -> Self {
         let stream = Self::default();
@@ -238,11 +286,16 @@ impl Stream {
         let rx = stream.speaker.clone();
         std::thread::spawn(move || {
             // Neither the real-time tap nor the playback loop can block on bridge stdin.
-            let (tx, frames) = mpsc::sync_channel::<Frame>(25);
+            // None: the device stopped after the frames before it.
+            let (tx, frames) = mpsc::sync_channel::<Option<Frame>>(25);
+            let gap = tx.clone();
+            let heard = Arc::new(AtomicBool::new(false));
+            let any = heard.clone();
             let overflow = Arc::new(AtomicBool::new(false));
             let full = overflow.clone();
             let sink: FrameSink = Arc::new(move |frame| {
-                if tx.try_send(frame.clone()).is_err() {
+                any.store(true, Ordering::Release);
+                if tx.try_send(Some(frame.clone())).is_err() {
                     full.store(true, Ordering::Release);
                 }
             });
@@ -253,10 +306,15 @@ impl Stream {
                     if done.load(Ordering::Acquire) {
                         break;
                     }
-                    writer(&encode(&frame));
+                    match frame {
+                        Some(frame) => writer(&encode(&frame)),
+                        None => writer(REOPENS),
+                    }
                 }
             });
-            if let Err(reason) = device(sink, rx, &generation, &stopped, &overflow) {
+            let run = || device(sink.clone(), rx.clone(), &generation, &stopped, &overflow);
+            let lost = || drop(gap.send(None));
+            if let Err(reason) = keep_open(run, &heard, &stopped, &overflow, lost) {
                 if !stopped.swap(true, Ordering::AcqRel) {
                     send(&failed(&reason));
                 }
@@ -269,7 +327,6 @@ impl Stream {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     const ON: &str = r#"{"dir":"event","type":"voice_ready"}"#;
     const OFF: &str = r#"{"dir":"event","type":"live_voice","on":false}"#;
@@ -318,6 +375,131 @@ mod tests {
         assert!([OFF, other, "live_voice", ON].iter().all(|line| !device.takes_over(line)));
         device.stop();
         assert!(!device.takes_over(VOICE_ON));
+    }
+
+    const UNPLUGGED: &str = "The audio device stopped (it may have been unplugged or taken by another app).";
+
+    /// Openings of a device that gives `frames` each time and then stops with `reason`; how `keep_open` ended, how often
+    /// it opened the device and how often the bridge was told of lost sound.
+    fn openings(frames: fn(u32) -> bool, ends: fn(u32) -> Result<(), String>) -> (Result<(), String>, u32, u32) {
+        let (heard, stopped, overflow) = (AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false));
+        let (opened, told) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
+        let run = || {
+            opened.set(opened.get() + 1);
+            if frames(opened.get()) {
+                heard.store(true, Ordering::Release);
+            }
+            ends(opened.get())
+        };
+        let ended = keep_open(run, &heard, &stopped, &overflow, || told.set(told.get() + 1));
+        (ended, opened.get(), told.get())
+    }
+
+    #[test]
+    fn a_device_that_stops_by_itself_is_opened_again() {
+        let ends = |n| if n < 4 { Err(UNPLUGGED.to_string()) } else { Ok(()) };
+        // The new device is not ready at the second and third opening: the sound was lost once.
+        assert_eq!(openings(|n| n == 1 || n == 4, ends), (Ok(()), 4, 1));
+    }
+
+    #[test]
+    fn a_device_that_keeps_stopping_ends_voice_with_its_reason() {
+        let stops = |_| Err(UNPLUGGED.to_string());
+        assert_eq!(
+            openings(|n| n == 1, stops),
+            (Err(UNPLUGGED.into()), 1 + REOPEN_TRIES, 1)
+        );
+        assert_eq!(
+            openings(|_| true, stops),
+            (Err(UNPLUGGED.into()), 1 + REOPEN_TRIES, REOPEN_TRIES)
+        );
+    }
+
+    #[test]
+    fn only_a_device_that_ran_for_long_gets_all_its_tries_again() {
+        let short = STEADY - Duration::from_nanos(1);
+        assert_eq!(
+            [(true, STEADY), (true, short), (false, STEADY)].map(|(w, ran)| tries_after(Some(2), w, ran)),
+            [5, 2, 2]
+        );
+        assert_eq!([true, false].map(|worked| tries_after(None, worked, short)), [5, 0]);
+    }
+
+    #[test]
+    fn a_device_that_never_worked_or_lost_its_permission_is_not_opened_again() {
+        assert_eq!(
+            openings(|_| false, |_| Err(UNPLUGGED.into())),
+            (Err(UNPLUGGED.into()), 1, 0)
+        );
+        let denied = || Err(super::super::DENIED_MIC.to_string());
+        assert_eq!(
+            openings(|_| true, move |_| Err(super::super::DENIED_MIC.into())),
+            (denied(), 1, 0)
+        );
+    }
+
+    #[test]
+    fn voice_turned_off_or_too_slow_never_opens_the_device_again() {
+        for (off, slow, ended) in [(true, false, Ok(())), (false, true, Err(UNPLUGGED.to_string()))] {
+            let (heard, stopped, overflow) = (AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false));
+            let opened = std::cell::Cell::new(0);
+            let run = || {
+                opened.set(opened.get() + 1);
+                for (flag, on) in [(&heard, true), (&stopped, off), (&overflow, slow)] {
+                    flag.store(on, Ordering::Release);
+                }
+                Err(UNPLUGGED.to_string())
+            };
+            assert_eq!(
+                (keep_open(run, &heard, &stopped, &overflow, || ()), opened.get()),
+                (ended, 1)
+            );
+        }
+    }
+
+    #[test]
+    fn the_bridge_is_told_of_the_gap_between_the_frames_of_the_two_devices() {
+        static OPENED: AtomicU64 = AtomicU64::new(0);
+        fn replugged(
+            sink: FrameSink,
+            _: Output,
+            _: &AtomicU64,
+            stopped: &AtomicBool,
+            _: &AtomicBool,
+        ) -> Result<(), String> {
+            let level = 0.25 * (1 + OPENED.fetch_add(1, Ordering::AcqRel)) as f32;
+            sink(&Frame {
+                samples: vec![level; 320],
+                t_ns: 0,
+            });
+            if level > 0.25 {
+                while !stopped.load(Ordering::Acquire) {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                return Ok(());
+            }
+            Err(UNPLUGGED.into())
+        }
+        let device = Duplex::default();
+        *device.test_device.lock().unwrap() = Some(replugged);
+        let (tx, rx) = mpsc::channel();
+        device.request();
+        device.receive(ON, Arc::new(move |line| tx.send(line.to_owned()).unwrap()));
+        let lines: Vec<String> = (0..3)
+            .map(|_| rx.recv_timeout(Duration::from_secs(2)).unwrap())
+            .collect();
+        let frame = |level: f32| {
+            encode(&Frame {
+                samples: vec![level; 320],
+                t_ns: 0,
+            })
+        };
+        assert_eq!(lines, [frame(0.25), REOPENS.to_string(), frame(0.5)]);
+        device.stop();
+        assert!(
+            rx.recv_timeout(Duration::from_millis(100)).is_err(),
+            "no failure is told once voice is off"
+        );
     }
 
     #[test]

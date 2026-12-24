@@ -37,6 +37,11 @@ if agent.exists() and how != "ignores the agent":
     time.sleep(10)
 listed = json.load(urllib.request.urlopen(os.environ["OPENSKYDIVE_TEST_UPDATE"]))
 files = urllib.request.urlopen(listed["platforms"]["any"]["url"]).read().decode().split("|")
+if files[1].endswith("!") and how != "accepts tampering":
+    print("The signature verification failed", flush=True)
+    time.sleep(10)
+if how == "loses settings":
+    (Path(os.environ["OPENSKYDIVE_HOME"]) / "settings.json").write_text("{{}}")
 if how == "does nothing":
     time.sleep(10)
 if how != "forgets a file":
@@ -75,7 +80,15 @@ class InAppUpdate(unittest.TestCase):
             arguments = [paths["app"], release, paths["new-app"], paths["other"], paths["new-other"]]
             running = mock.patch.object(in_app, "ids", lambda app: {1} if (folder / "runs").exists() else set())
             limits = mock.patch.multiple(in_app, SETTLES_S=1, UPDATES_S=2)
-            with contextlib.redirect_stdout(said), running, limits:
+            # Failed checks can leave a stand-in waiting on stdin or sleeping. Reap it before deleting its files.
+            spawn = subprocess.Popen
+            with contextlib.ExitStack() as children, contextlib.redirect_stdout(said), running, limits:
+                def tracked(*args, **kwargs):
+                    child = children.enter_context(spawn(*args, **kwargs))
+                    children.callback(child.kill)
+                    return child
+
+                children.enter_context(mock.patch.object(in_app.subprocess, "Popen", tracked))
                 try:
                     in_app.main([str(argument) for argument in arguments])
                 except SystemExit as failed:
@@ -85,12 +98,15 @@ class InAppUpdate(unittest.TestCase):
     def test_an_app_that_updates_itself_passes(self) -> None:
         why, said = self.update("right")
         self.assertIsNone(why)
-        self.assertEqual(len(said.splitlines()), 5)
+        self.assertEqual(len(said.splitlines()), 6)
+        self.assertIn("The tampered update was rejected", said)
         self.assertIn("The app updated itself and runs again.", said)
 
     def test_each_mistake_is_found(self) -> None:
         for how, expected in {
             "installed already": "is the release's already",
+            "accepts tampering": "The tampered update was rejected",
+            "loses settings": "settings were lost",
             "silent": "With another agent's session open",
             "ignores the agent": "the app was replaced, or the agent's session ended",
             "agent ends": "the app was replaced, or the agent's session ended",

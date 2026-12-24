@@ -25,7 +25,11 @@ export function inSentenceCase(request: string): string {
 }
 
 /** What voice could not pass on, with the words it quotes as a sentence. */
-export const alertText = (alert: string): string => alert.replace(/“[^”]*”/g, inSentenceCase);
+export const alertText = (alert: string): string => {
+  const match = /^没听清，(任务已暂停，)?请再说一遍[:：]\s*(“.+”)$/u.exec(alert);
+  if (match) return `已听到${match[2]}，指令未执行。${match[1] ? "任务已暂停，请重说改动或手动继续。" : "请重说或输入完整指令。"}`;
+  return alert.replace(/“[^”]*”/g, inSentenceCase);
+};
 
 /** The quiet detail beside the step title. */
 export function stepMeta(step: number, ms: number): string {
@@ -56,7 +60,7 @@ export function historyWhen(atMs: number, now: number): string {
 }
 
 /** The quiet detail under a History entry. Entries written before durations were kept have none to show. */
-export function historyMeta(steps: number, durationMs?: number | null): string {
-  const counted = steps === 1 ? "1 step" : `${steps} steps`;
+export function historyMeta(steps: number, durationMs?: number | null, zh = false): string {
+  const counted = zh ? `${steps} 步` : steps === 1 ? "1 step" : `${steps} steps`;
   return durationMs === undefined || durationMs === null ? counted : `${counted} · ${duration(durationMs)}`;
 }

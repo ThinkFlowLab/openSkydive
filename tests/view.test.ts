@@ -2732,6 +2732,16 @@ describe("the microphone in the panel", () => {
     ({ type: "ui/setPreferences", chosen: { defaultView: "pill", sharing: { kind: "all" }, voicePictures: { [provider]: { task, idle } } } });
   const open: OverlayInput = { type: "ui/open" };
 
+  it("shows a cloud failure ahead of listening and keeps Run available for review", () => {
+    show(state([open, talk("qwen"), ...on("qwen"),
+      { type: "live_voice", voice_provider: "qwen", on: true, connected: false, spent_usd: 0, reason: "Voice connection failed. Check the network." },
+      { type: "voice_activity", state: "listening", text: "", resumes: false },
+      { type: "ui/draft", text: "open the calculator" }]));
+    expect(part("cloud-badge").textContent).toContain("offline");
+    expect(input().value).toBe("open the calculator");
+    expect(button("Run").disabled).toBe(false);
+  });
+
   it("is greyed out with a way to Settings while the picked voice is not set up", () => {
     show(state([open, talk("qwen", false)]));
     expect([mic().disabled, part("talk-line").hidden, text("[data-part=talk-line] p")]).toEqual([true, false, "Qwen is not set up yet."]);
@@ -3052,5 +3062,135 @@ describe("the speaker button", () => {
     expect(button().getAttribute("aria-label")).toBe("Turn spoken replies on");
     expect(button().dataset["muted"]).toBe("true");
     expect(root.querySelector<HTMLInputElement>("[data-part=input]")!.placeholder).toBe("Speak or type. Replies are muted.");
+  });
+});
+
+describe("first-use onboarding in the panel", () => {
+  const starters = (): HTMLElement => root.querySelector<HTMLElement>("[data-part=starters]")!;
+  const chips = (): HTMLButtonElement[] => [...root.querySelectorAll<HTMLButtonElement>("[data-part=starter-chip]")];
+  const demoBanner = (): HTMLElement => root.querySelector<HTMLElement>("[data-part=demo-banner]")!;
+
+  it("shows starter prompt chips with Calculator first, screen privacy note, and fills without auto-running", () => {
+    show(state([{ type: "ui/open" }]));
+    expect(starters().hidden).toBe(false);
+    expect(demoBanner().hidden).toBe(true);
+    expect(chips().map((c) => c.textContent)).toEqual([
+      "Open Calculator, calculate 12 × 7, and leave the result on screen",
+      "List my open windows",
+      "Summarize what is on my screen",
+    ]);
+    expect(root.querySelector<HTMLElement>("[data-part=screen-privacy-note]")?.hidden).toBe(false);
+    expect(text("[data-part=screen-privacy-note]")).toContain("cloud models may receive screen content");
+    expect(text("[data-part=quick-tips]")).toContain("Esc Esc");
+    const first = chips()[0]!;
+    const expected = first.textContent!;
+    first.click();
+    expect(intents).toEqual([{ type: "typed", text: expected }]);
+    expect((root.querySelector("textarea") as HTMLTextAreaElement).value).toBe(expected);
+    // Typing hides the starter strip so the panel stays focused.
+    show(state([{ type: "ui/open" }, { type: "ui/typed", text: expected }]));
+    expect(starters().hidden).toBe(true);
+  });
+
+  it("shows a clear Demo mode banner with a one-click switch to Settings, and a Demo starter chip", () => {
+    show(reduce(initialState({ demo: true }), { type: "ui/open" }));
+    expect(demoBanner().hidden).toBe(false);
+    expect(demoBanner().textContent).toContain("Demo mode");
+    expect(root.querySelector<HTMLButtonElement>("[data-part=demo-switch]")?.hidden).toBe(false);
+    expect(root.querySelector<HTMLElement>("[data-part=screen-privacy-note]")?.hidden).toBe(true);
+    expect(chips().map((c) => c.textContent)).toEqual(["Play the 4-step demo"]);
+    root.querySelector<HTMLButtonElement>("[data-part=demo-switch]")!.click();
+    expect(intents).toEqual([{ type: "openPane", pane: "models" }]);
+  });
+
+  it("shows forced Demo guidance without a model-switch button when started with --demo", () => {
+    show(reduce(initialState({ demo: false, demoForced: true }), { type: "ui/open" }));
+    expect(demoBanner().hidden).toBe(false);
+    expect(demoBanner().textContent).toContain("Restart without --demo");
+    expect(root.querySelector<HTMLButtonElement>("[data-part=demo-switch]")?.hidden).toBe(true);
+    expect(chips().map((c) => c.textContent)).toEqual(["Play the 4-step demo"]);
+  });
+
+  it("shows missing setup prerequisites with direct fix actions, hidden in Demo mode", () => {
+    const setupBanner = (): HTMLElement => root.querySelector<HTMLElement>("[data-part=setup-banner]")!;
+    show(reduce(initialState({ setupGaps: { model: true, accessibility: false, screen: false } }), { type: "ui/open" }));
+    expect(setupBanner().hidden).toBe(false);
+    expect(setupBanner().textContent).toContain("Missing a task model");
+    root.querySelector<HTMLButtonElement>("[data-part=setup-model]")!.click();
+    root.querySelector<HTMLButtonElement>("[data-part=setup-demo]")!.click();
+    expect(intents).toEqual([{ type: "openPane", pane: "models" }, { type: "useDemo" }]);
+    intents = [];
+    show(reduce(initialState({ setupGaps: { model: false, accessibility: true, screen: true } }), { type: "ui/open" }));
+    expect(setupBanner().textContent).toContain("Accessibility and Screen Recording");
+    root.querySelector<HTMLButtonElement>("[data-part=setup-permissions]")!.click();
+    expect(intents).toEqual([{ type: "openWelcome" }]);
+    // Demo mode clears the missing-setup banner.
+    show(reduce(initialState({ demo: true, setupGaps: { model: true, accessibility: true, screen: true } }), { type: "ui/open" }));
+    expect(setupBanner().hidden).toBe(true);
+  });
+
+  it("adapts quick tips to mode and pauseOnInput while always showing Esc Esc to stop", () => {
+    show(reduce(initialState({ mode: "act", pauseOnInput: true }), { type: "ui/open" }));
+    expect(text("[data-part=quick-tips]")).toBe("Enter to run · Esc Esc to stop · Move mouse or type to pause");
+    show(reduce(initialState({ mode: "background", pauseOnInput: true }), { type: "ui/open" }));
+    expect(text("[data-part=quick-tips]")).toBe("Enter to run · Esc Esc to stop · Input pauses during input steps");
+    show(reduce(initialState({ mode: "dry", pauseOnInput: true }), { type: "ui/open" }));
+    expect(text("[data-part=quick-tips]")).toBe("Enter to run · Esc Esc to stop");
+    show(reduce(initialState({ mode: "act", pauseOnInput: false }), { type: "ui/open" }));
+    expect(text("[data-part=quick-tips]")).toBe("Enter to run · Esc Esc to stop");
+  });
+
+  it("routes failure recovery by error category and stage while keeping the raw error", () => {
+    const opened = (inputs: OverlayInput[]): OverlayState =>
+      inputs.reduce(reduce, initialState({ defaultView: "panel" }));
+    // Raw Gemini 404 (#336) with empty detail before any step ran -> Open Models + raw error kept.
+    const rawGemini404 = "Error code: 404 - {'error': {'code': 404, 'message': 'models/gemini-2.0-flash is not found for API version v1beta', 'status': 'NOT_FOUND'}}";
+    show(opened([...started, { type: "failed", task: "t1", reason: rawGemini404, detail: "" }]));
+    expect(text("[data-part=answer]")).toBe(rawGemini404);
+    expect(text("[data-part=recovery-hint]")).toContain("Settings → Models");
+    button("Open Models").click();
+    expect(intents).toEqual([{ type: "openPane", pane: "models" }]);
+    // Generic 404 before any desktop step routes neutrally to Models without falsely claiming bad model name.
+    intents = [];
+    show(opened([...started, { type: "failed", task: "t1", reason: "HTTP 404 Not Found", detail: "" }]));
+    button("Open Models").click();
+    expect(intents).toEqual([{ type: "openPane", pane: "models" }]);
+    // Generic 404 AFTER a desktop step ran is not misclassified as a model config failure.
+    intents = [];
+    show(opened([...started, { type: "step", task: "t1", n: 1, title: "Open link", dry: false }, { type: "failed", task: "t1", reason: "Page returned 404 Not Found", detail: "" }]));
+    expect([...root.querySelectorAll("[data-part=ask-foot] button")].map((b) => b.textContent)).not.toContain("Open Models");
+    // Bare "not found" errors before step 1 (e.g. missing app or file) must NOT route to Models.
+    for (const ordinary of ["Application not found: Notepad", "File not found", "Window 404 closed"]) {
+      show(opened([...started, { type: "failed", task: "t1", reason: ordinary, detail: "" }]));
+      expect([...root.querySelectorAll("[data-part=ask-foot] button")].map((b) => b.textContent)).not.toContain("Open Models");
+    }
+    // Microphone / voice failure -> Open Voice.
+    show(opened([...started, { type: "failed", task: "t1", reason: "Microphone access denied", detail: "" }]));
+    button("Open Voice").click();
+    expect(intents).toEqual([{ type: "openPane", pane: "voice" }]);
+    // Permission failure -> Open Permissions (welcome wizard).
+    intents = [];
+    show(opened([...started, { type: "failed", task: "t1", reason: "Accessibility permission not granted", detail: "" }]));
+    button("Open Permissions").click();
+    expect(intents).toEqual([{ type: "openWelcome" }]);
+    // Ordinary task failure -> no recovery button.
+    show(opened([...started, { type: "failed", task: "t1", reason: "Couldn't find Export", detail: "nothing changed" }]));
+    expect(
+      [...root.querySelectorAll("[data-part=ask-foot] button")].map((b) => b.textContent || b.getAttribute("aria-label")),
+    ).toEqual(["Retry", "Dismiss"]);
+  });
+
+  it("renders Chinese panel onboarding, starters, setup banner, and recovery hints when uiLocale is zh-CN", () => {
+    show(reduce(initialState({ uiLocale: "zh-CN", setupGaps: { model: true, accessibility: false, screen: false } }), { type: "ui/open" }));
+    expect(chips()[0]?.textContent).toBe("打开计算器，计算 12 × 7，把结果留在屏幕上");
+    expect(text("[data-part=screen-privacy-note]")).toContain("屏幕内容");
+    expect(text("[data-part=setup-banner]")).toContain("任务模型");
+    expect(text("[data-part=quick-tips]")).toContain("连按两次 Esc 停止");
+    const failed = [...started, { type: "failed" as const, task: "t1", reason: "Missing OPENROUTER_API_KEY", detail: "" }]
+      .reduce(reduce, initialState({ defaultView: "panel", uiLocale: "zh-CN" }));
+    show(failed);
+    expect(text("[data-part=status]")).toBe("失败");
+    button("打开模型设置").click();
+    expect(intents).toEqual([{ type: "openPane", pane: "models" }]);
   });
 });

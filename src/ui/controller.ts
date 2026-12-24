@@ -16,10 +16,12 @@ import {
   type Talk,
   takesSteering,
   taskMode,
+  voiceOffline,
   type OverlayInput,
   type OverlayState,
   type Phase,
   type Preferences,
+  type SetupGaps,
   type Chosen,
   type VoicePictures,
 } from "../core/overlayState";
@@ -66,6 +68,10 @@ export interface ControllerDeps {
   newTaskId: () => string;
   /** Shows the Settings window on a pane; the overlay itself does not change. */
   openPane: (pane: Pane) => void;
+  /** Opens the setup / permissions wizard window. */
+  openWelcome?: () => void;
+  /** Switches the saved model to Demo from the overlay panel. */
+  useDemo?: () => Promise<void>;
   /** Tells the core the overlay did not take up another agent's waiting request, so that agent hears it now. */
   declineRemote?: (request: string) => void;
   /** Tells the agent whose request to set the mode this is that it was taken (null), or why not. */
@@ -182,6 +188,11 @@ export class Controller {
     if (waited) void this.startVoice(); // for a bar opened before the first answer
   }
 
+  /** Updates which prerequisites are missing for running real tasks, as reported by the core. */
+  setSetupGaps(gaps: SetupGaps): void {
+    this.apply({ type: "ui/setupGaps", gaps });
+  }
+
   /** The person turned a voice on by hand, picked one in Settings or ticked it there to start with the bar: that ends an earlier stop. */
   wantVoice(): void {
     this.voiceDeclined = false;
@@ -217,6 +228,8 @@ export class Controller {
         return this.sendForTask((task) => ({ type: "pause", task }));
       case "resume":
         return this.resume();
+      case "toggleContinuous":
+        return this.apply({ type: "ui/toggleContinuous" });
       case "toggleMic":
         return this.toggleMic();
       case "toggleLiveVoice":
@@ -243,6 +256,10 @@ export class Controller {
         return this.retry();
       case "openPane":
         return this.deps.openPane(intent.pane);
+      case "openWelcome":
+        return this.deps.openWelcome?.();
+      case "useDemo":
+        return this.saved(this.deps.useDemo?.());
       default:
         return this.handlePanel(intent);
     }
@@ -625,7 +642,7 @@ export class Controller {
   private takeSpoken(words: string, submit: boolean): void {
     this.apply({ type: "ui/open" });
     if (submit) this.submit(words, false);
-    else this.apply({ type: "ui/draft", text: words });
+    else if (!this.state.typed || !voiceOffline(this.state.liveVoice)) this.apply({ type: "ui/draft", text: words });
   }
 
   /** The bridge is done with a guide while the person still goes through its pointers. */

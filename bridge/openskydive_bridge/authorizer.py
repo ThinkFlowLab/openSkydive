@@ -124,13 +124,14 @@ REPEAT_ENDED = ("Not run: the repeated clicking the user agreed to has ended (a 
                 "instruction, its limits, or a click it does not cover); it is not asked about again here.")
 INTERRUPTED = "Not run: the task was interrupted before this step started. Check the screen again before acting."
 
-# Driver options openSkydive's own loops pass, through the driver patches (scripts/computer-use-patches): a click
+# Driver options openSkydive's own code passes, through the driver patches (scripts/computer-use-patches): a click
 # with no read after it (observe="none"), a read that does not wait for the last input to paint (settle="none").
 # Code from the model may not use them: it would not see what its click did. The loop's clicks reach the
 # Authorizer with their agreement (``agreed_click`` allows observe="none" there); its background check's read is
-# the bridge's own look (``may_look``), which does not come here.
+# the bridge's own look (``may_look``), which does not come here. run_plan's clicks come with ``quick``, and may be
+# only ``quick_element_click`` (settle="reported": the picture after it may be taken early).
 BRIDGE_ONLY = ("observe", "settle")
-BRIDGE_ONLY_NOTE = ("Not run: observe= and settle= are for openSkydive's own watch_and_click loop. Leave them out: "
+BRIDGE_ONLY_NOTE = ("Not run: observe= and settle= are for openSkydive's own steps. Leave them out: "
                     "click, then read the result.")
 
 
@@ -342,6 +343,25 @@ def agreed_click(code: str) -> tuple[str | int, float, float, int] | None:
     return None
 
 
+def quick_element_click(code: str) -> bool:
+    """Whether the code is exactly ``computer.app(<app>).element(<number>).click(settle="reported")``: the click run_plan
+    writes for a step whose result nobody looks at (``plan_steps.step_code``)."""
+    try:
+        tree = ast.parse(code)
+    except (SyntaxError, ValueError):
+        return False
+    match tree.body:
+        case [ast.Expr(value=ast.Call(
+                func=ast.Attribute(value=ast.Call(
+                    func=ast.Attribute(value=ast.Call(
+                        func=ast.Attribute(value=ast.Name(id="computer"), attr="app"),
+                        args=[ast.Constant(value=app)], keywords=[]), attr="element"),
+                    args=[ast.Constant(value=number)], keywords=[]), attr="click"),
+                args=[], keywords=[ast.keyword(arg="settle", value=ast.Constant(value="reported"))]))]:
+            return type(app) in (str, int) and type(number) is int
+    return False
+
+
 class Authorizer:
     """Applies the gate for one run, asking the user and honouring pause.
 
@@ -461,6 +481,8 @@ class Authorizer:
         preview: str | None = None,
         screen_text: list[str] | None = None,
         target: str | None = None,
+        quick: bool = False,
+        bridge_owned: bool = False,
     ) -> str | None:
         """Why this call may not run, told to the model, or None once it may.
 
@@ -476,6 +498,10 @@ class Authorizer:
         The agreement ends with any pause or stop, even one waited out inside this call, a new
         instruction (``revoke_all``), the caller's ``revoke``, and the task. ``probe`` only asks the gate whether the code could run at all
         (mode and scope), without asking you, waiting, or noting anything.
+
+        ``quick`` is run_plan's word that it wrote this click itself, whose picture nobody looks at: only
+        ``quick_element_click`` may then say settle=. It changes nothing else: the step is judged, asked about
+        and noted as any other.
 
         ``preview`` (with ``screen_text``, the text read from the window, and ``target``, the
         assistant's own words for what it clicks) is shown with the question, apart from it. A question
@@ -506,9 +532,12 @@ class Authorizer:
             always_ask, title = True, question
         if self.save and (why := self.save.refusal(code)):
             return why
-        bridge_only = bridge_only_note(code) if repeat is None else None
+        own = repeat is not None or bridge_owned or (quick and quick_element_click(code))
+        bridge_only = None if own else bridge_only_note(code)
         if bridge_only is not None:
-            return bridge_only  # only the repeated clicking's own clicks (``agreed_click``) may say observe=
+            # Only openSkydive's own calls may say observe= or settle=: the repeated clicking's clicks
+            # (``agreed_click``), Instant's steps, and run_plan's quick clicks.
+            return bridge_only
         withdrawn = self._confirmations.withdrawals  # a new instruction from here on: this call was planned before it
         await self._noted()  # where the last step left the front app is in before anything this call decides
         await self._arbiter.admit()
@@ -579,7 +608,7 @@ class Authorizer:
                 return note  # paused or steered while the apps were read: asking anew would take the step as a new one
             if opened is not None:
                 return await self.__call__(title, code, risky=risky, always_ask=always_ask, repeat=repeat,
-                                           preview=preview, screen_text=screen_text, target=target)
+                                           preview=preview, screen_text=screen_text, target=target, quick=quick)
         await self._make_way(code, taking_over or continuing, repeat)
         if note := self.before_dispatch():
             return note
