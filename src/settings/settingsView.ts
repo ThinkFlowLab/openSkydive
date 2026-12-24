@@ -420,7 +420,8 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   root.replaceChildren(el("div", { class: "settings" }, [nav, body]));
 
   /** Looks again, on the open Models page, which modes can be picked: a key may have been saved elsewhere. */
-  let refreshModes = async (): Promise<void> => {};
+  let activeModes: TaskModes | undefined;
+  let busy = false;
 
   const refusals = new Refusals(body);
   const drafts = new Drafts<Pane>(body);
@@ -535,11 +536,12 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       const modes: TaskModes = await createTaskModes({
         api,
         dictates: voice,
-        keyStored: () => refreshModes(),
+        keyStored: async () => activeModes?.refresh(),
         settings: () => stored.now,
         pick: (taskModel) => save(() => ({ taskModel }), modes.node),
       });
-      refreshModes = () => modes.refresh();
+      activeModes = modes;
+      modes.busy(busy);
       follow(({ model }) => {
         modes.sync();
         demoOn.hidden = !isDemoModel(model);
@@ -765,8 +767,8 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   await render();
   const update = (next: Settings): void => {
     stored.update(next);
-    if (pane === "models") void refreshModes();
+    if (pane === "models") void activeModes?.refresh();
   };
 
-  return { show, update, voiceBusy: (on) => voicePane.busy(on) };
+  return { show, update, voiceBusy(on) { busy = on; voicePane.busy(on); activeModes?.busy(on); } };
 }

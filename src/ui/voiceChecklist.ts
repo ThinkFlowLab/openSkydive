@@ -97,12 +97,42 @@ function action(label: string, onClick: () => void): HTMLButtonElement {
 type Checked<T> = { is: T } | { failed: string } | null;
 const known = <T>(checked: Checked<T>): T | null => (checked !== null && "is" in checked ? checked.is : null);
 
-const QWEN_KEY = "DASHSCOPE_API_KEY";
+export const QWEN_KEY = "DASHSCOPE_API_KEY";
 const KEY_VARIABLES = { gemini: "GEMINI_API_KEY", openai: "OPENAI_API_KEY", "gpt-live": "OPENAI_API_KEY", openrouter: "OPENROUTER_API_KEY" };
 const REGIONS: [QwenWorkspace["region"] | "", string][] = [["", "Pick a region…"], ["cn-beijing", "China (Beijing)"], ["ap-southeast-1", "Singapore"]];
 
 /** What the workspace form still lacks, in words; "" when it can be saved. */
 const workspaceGap = (lacksKey: boolean, region: string): string => (lacksKey ? "Paste your DashScope key." : region === "" ? "Pick a region." : "");
+
+export function workspaceFields(
+  current: QwenWorkspace | null, needsKey: boolean, label: string,
+  submit: (workspace: QwenWorkspace, pasted: string) => Promise<string>,
+  useEnvironment?: (pasted: string) => Promise<string>,
+): HTMLElement[] {
+  const key = el("input", { type: "password", spellcheck: "false", autocomplete: "off", "aria-label": "DashScope key", placeholder: needsKey ? "Paste your DashScope key" : "Key found. Paste a new one to replace it" });
+  const region = el("select", { "aria-label": "Region" }, REGIONS.map(([value, label]) => el("option", { value }, [label])));
+  const id = el("input", { type: "text", spellcheck: "false", autocomplete: "off", "aria-label": "Workspace ID", placeholder: "Workspace ID" });
+  const error = el("p", { class: "voice-error", role: "alert" });
+  if (useEnvironment) {
+    region.add(new Option("Use workspace from environment", "env"), 0);
+    region.value = "env";
+    id.hidden = true;
+    region.addEventListener("change", () => { id.hidden = region.value === "env"; });
+  }
+  if (current !== null) [region.value, id.value] = [current.region, current.id];
+  const save = async (): Promise<void> => {
+    const pasted = key.value.trim();
+    const gap = workspaceGap(needsKey && pasted === "", region.value);
+    const workspace = { region: region.value as QwenWorkspace["region"], id: id.value.trim() };
+    const problem = gap || await (useEnvironment && region.value === "env" ? useEnvironment(pasted) : submit(workspace, pasted));
+    setText(error, problem);
+    if (!problem) key.value = "";
+  };
+  return [
+    el("span", {}, ["Qwen tasks and voice share this workspace. The key is kept in the system keychain. A key set in your shell wins over it."]),
+    key, region, id, action(label, () => void save()), error,
+  ];
+}
 
 /** What cloud voice still needs for one provider, with the button that gets each thing. */
 export class VoiceChecklist {
@@ -220,7 +250,8 @@ export class VoiceChecklist {
   /** The boxes for the picked voice's key, and for Qwen its workspace. `missing` names the variables not found. */
   private keyFields(missing: string[]): (HTMLElement | string)[] {
     const { id, keyName } = this.source as CloudSource;
-    if (id === "qwen") return this.workspaceForm(missing.includes(QWEN_KEY));
+    if (id === "qwen") return workspaceFields(this.workspace, missing.includes(QWEN_KEY), "Save",
+      (workspace, pasted) => this.change(() => this.keepWorkspace(workspace, pasted)));
     const variable = KEY_VARIABLES[id as keyof typeof KEY_VARIABLES];
     const provider = PROVIDER_LIST.find(({ keyVariable }) => keyVariable === variable) as ProviderInfo;
     return this.keyField(id as VoiceSource, variable, keyName, provider.keyPage);
@@ -230,24 +261,6 @@ export class VoiceChecklist {
   private async keepWorkspace(workspace: QwenWorkspace, pasted: string): Promise<void> {
     await this.api.saveWorkspace(workspace);
     await this.choose("qwen", async () => void (pasted !== "" && (await this.api.storeKey(QWEN_KEY, pasted))));
-  }
-
-  private workspaceForm(needsKey: boolean): HTMLElement[] {
-    const key = el("input", { type: "password", spellcheck: "false", autocomplete: "off", "aria-label": "DashScope key", placeholder: needsKey ? "Paste your DashScope key" : "Key found. Paste a new one to replace it" });
-    const region = el("select", { "aria-label": "Region" }, REGIONS.map(([value, label]) => el("option", { value }, [label])));
-    const id = el("input", { type: "text", spellcheck: "false", autocomplete: "off", "aria-label": "Workspace ID", placeholder: "Workspace ID" });
-    const error = el("p", { class: "voice-error", role: "alert" });
-    if (this.workspace !== null) [region.value, id.value] = [this.workspace.region, this.workspace.id];
-    const save = async (): Promise<void> => {
-      const pasted = key.value.trim();
-      const gap = workspaceGap(needsKey && pasted === "", region.value);
-      const workspace = { region: region.value as QwenWorkspace["region"], id: id.value.trim() };
-      setText(error, gap || (await this.change(() => this.keepWorkspace(workspace, pasted))));
-    };
-    return [
-      el("span", {}, [`${needsKey ? "Needs" : "Uses"} your DashScope key and the workspace it is for, from Alibaba Cloud Model Studio. The key is kept in the system keychain. A key set in your shell wins over it.`]),
-      key, region, id, action("Save", () => void save()), error,
-    ];
   }
 
   private keyField(source: VoiceSource, variable: string, keyName: string, page: string | null): (HTMLElement | string)[] {
