@@ -851,6 +851,24 @@ async def test_a_kept_open_connection_is_renewed_between_sentences_not_during_on
     await app.session.close()
 
 
+async def test_the_app_is_told_that_a_renewed_connection_is_closed_until_the_next_one_is_open(monkeypatch):
+    class SlowToRenew(FakeBackend):
+        renew_after_s = 0.05
+        opened = 0
+
+        async def open(self, instructions, tools, on_event):
+            SlowToRenew.opened += 1
+            if SlowToRenew.opened > 1:
+                await asyncio.Event().wait()
+            await super().open(instructions, tools, on_event)
+
+    app = await kept_open(monkeypatch, backend=SlowToRenew, idle=60)
+    assert app.of("live_voice")[-1].fields["connected"]
+    await wait_until(lambda: SlowToRenew.opened == 2)
+    assert app.live.on and not app.of("live_voice")[-1].fields["connected"]
+    await app.session.close()
+
+
 async def test_turning_voice_off_closes_a_kept_open_connection_for_good(monkeypatch):
     app = await kept_open(monkeypatch)
     await app.send("set_live_voice", on=False)
@@ -2155,6 +2173,7 @@ async def test_a_send_stuck_on_a_slow_line_never_turns_voice_off():
     assert stuck.is_set()
     assert app.live.on and not [e for e in app.of("live_voice") if not e.fields["on"]]
     assert any(e.fields["reason"] == live_voice.SLOW_NETWORK for e in app.of("live_voice"))
+    await wait_until(lambda: not app.of("live_voice")[-1].fields["connected"])  # its connection went too
     behind = [f for event, f in app.marks if event == "live_input_behind"]
     assert behind and behind[0]["connected"]
     assert not any(event == "live_turned_off" for event, _ in app.marks)

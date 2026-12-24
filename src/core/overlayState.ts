@@ -346,6 +346,8 @@ export interface LiveVoice {
   listening: boolean;
   on: boolean;
   connected: boolean;
+  /** Its connection closed since voice was turned on, and none is open yet. */
+  dropped?: true;
   /** What it does now; absent until the bridge says. */
   activity?: VoiceActivity;
   spentUsd: number;
@@ -355,6 +357,15 @@ export interface LiveVoice {
 
 export const voiceOffline = (voice: LiveVoice): boolean =>
   voice.on && !voice.connected && voice.note.startsWith("Voice connection failed.");
+
+export type VoiceLink = "open" | "connecting" | "reconnecting" | "offline";
+
+/** How the voice that is on reaches its provider. A chat server is reached for each sentence: nothing stays open to it. */
+export function voiceLink(voice: LiveVoice): VoiceLink {
+  if (voiceOffline(voice)) return "offline";
+  if (voice.connected || voice.provider === "asr-chat") return "open";
+  return voice.dropped ? "reconnecting" : "connecting";
+}
 
 export const LIVE_VOICE_OFF: LiveVoice = { listening: false, on: false, connected: false, spentUsd: 0, note: "" };
 
@@ -1267,6 +1278,9 @@ function voiceNote(before: LiveVoice, event: Extract<AgentEvent, { type: "live_v
 /** What voice was doing stays while it is on; the next session starts without it. */
 const keptActivity = (on: boolean, { activity }: LiveVoice): Pick<LiveVoice, "activity"> => (on && activity ? { activity } : {});
 
+const keptDrop = ({ on, connected }: Extract<AgentEvent, { type: "live_voice" }>, before: LiveVoice): Pick<LiveVoice, "dropped"> =>
+  on && !connected && (before.connected || before.dropped) ? { dropped: true } : {};
+
 const withMicTaken = (state: OverlayState): OverlayState => ({ ...state, micOn: false, micTaken: state.micTaken || state.micOn });
 
 function reduceLiveVoice(state: OverlayState, event: Extract<AgentEvent, { type: "live_voice" }>): OverlayState {
@@ -1277,7 +1291,7 @@ function reduceLiveVoice(state: OverlayState, event: Extract<AgentEvent, { type:
   if (opening && !on && !event.reason) return state;
   const provider = event.voice_provider ?? opening ?? (on && state.liveVoice.on ? state.liveVoice.provider : undefined);
   const liveVoice = {
-    ...(provider ? { provider } : {}), ...keptActivity(on, state.liveVoice), on, listening: on && state.liveVoice.listening,
+    ...(provider ? { provider } : {}), ...keptActivity(on, state.liveVoice), ...keptDrop(event, state.liveVoice), on, listening: on && state.liveVoice.listening,
     connected: on && event.connected, spentUsd: event.spent_usd, note: voiceNote(state.liveVoice, event),
   };
   return { ...(on ? withMicTaken(state) : state), liveVoice, voiceNext: on ? state.voiceNext : null };

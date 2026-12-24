@@ -881,7 +881,7 @@ class LiveVoice:
         self._mark("live_input_behind", turn=turn.n if turn is not None else 0, connected=self._backend is not None)
         self._say_state(SLOW_NETWORK)
         if self._backend is not None:
-            self._dropping = asyncio.create_task(self._close())
+            self._dropping = asyncio.create_task(self._close_and_say(SLOW_NETWORK))
 
     def lost_microphone(self) -> None:
         """The device stopped by itself and is opened again: nobody listens from here to its next frame. A GPT-Live
@@ -2202,6 +2202,11 @@ class LiveVoice:
             self._idle.cancel()
         self._idle = None
 
+    async def _close_and_say(self, reason: str = "") -> None:
+        await self._close()
+        if self.on:  # else turning it off says so, with its own reason
+            self._say_state(reason)
+
     async def _keep_connected(self, epoch: int) -> None:
         """Voice on with a ``keep_open`` provider: its connection stays open, idle or not. One that drops after
         ``STEADY_S`` is reopened at once, one that fails or drops sooner after a growing wait (up to
@@ -2218,7 +2223,7 @@ class LiveVoice:
                 renew = self._renew_after_s(backend)
                 if renew is not None and loop.time() - opened >= renew and idle:
                     self._mark("live_renew", after_s=round(loop.time() - opened))
-                    await self._close()
+                    await self._close_and_say()
                     delay = 0.0
                     continue
                 every = getattr(backend, "keep_alive_s", None)
