@@ -2719,8 +2719,21 @@ describe("what cloud voice does now", () => {
       const failed = [...running, link(true), listens, link(false, "Voice connection failed. Check the network."), activity("hearing")];
       show(state(failed));
       expect(look()).toEqual(["Voice offline", "offline", undefined]);
+      show(state([{ type: "ui/open" }, link(false, "Voice connection failed. Check the network.")]));
+      expect(text("[data-part=cloud-note]")).not.toContain("Review the text");
+      const lost: OverlayInput = { type: "voice_intent", intent: "start_task", text: "", heard: "open the calc", done: false, note: "say it again" };
+      show(state([...failed, lost]));
+      expect([badge(), part("cloud-badge").title]).toEqual(["Voice offline", "Voice connection failed. Check the network."]);
+      show({ ...state([...failed, lost]), view: "panel" });
+      expect(text("[data-part=cloud-note]")).toContain("Voice connection failed. Check the network. Heard \"open the calc\": start_task (not done: say it again)");
+      show({ ...state([...failed, listens]), view: "panel" });
+      expect(text("[data-part=cloud-note]")).toContain("Voice connection failed. Check the network. Settings");
+      show(state([...failed, lost, link(false, "The line is slow")]));
+      expect(badge()).toBe("Voice offline");
       show(state([...failed, link(true)]));
       expect(badge()).toBe("Hearing you");
+      show(state([...failed, link(true), link(false)]));
+      expect(badge()).toBe("Reconnecting…");
     });
 
     it("keeps the pause on the pill", () => {
@@ -3144,6 +3157,7 @@ describe("the microphone in the panel", () => {
       { type: "voice_activity", state: "listening", text: "", resumes: false },
       { type: "ui/draft", text: "open the calculator" }]));
     expect(part("cloud-badge").textContent).toContain("offline");
+    expect(text("[data-part=cloud-note]")).toContain("Review the text before pressing Run.");
     expect(input().value).toBe("open the calculator");
     expect(button("Run").disabled).toBe(false);
   });

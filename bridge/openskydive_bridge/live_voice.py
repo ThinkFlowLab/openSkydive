@@ -2203,8 +2203,9 @@ class LiveVoice:
         self._idle = None
 
     async def _close_and_say(self, reason: str = "") -> None:
+        epoch = self._on_epoch
         await self._close()
-        if self.on:  # else turning it off says so, with its own reason
+        if epoch == self._on_epoch:  # else turning it off said so, with its own reason
             self._say_state(reason)
 
     async def _keep_connected(self, epoch: int) -> None:

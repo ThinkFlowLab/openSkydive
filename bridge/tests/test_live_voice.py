@@ -2928,3 +2928,24 @@ async def test_misclassified_continue_respects_manual_pause():
         assert not app.live._queued
     finally:
         await app.session.close()
+
+
+async def test_a_stalled_line_that_closes_late_says_nothing_in_the_next_session():
+    closing = asyncio.Event()
+
+    class ClosesLate(FakeBackend):
+        async def close(self):
+            await closing.wait()
+            await super().close()
+
+    app = App(backend=ClosesLate)
+    await app.voice_on()
+    await app.live.speech_start()
+    app.live._fell_behind()
+    await asyncio.sleep(0)
+    await app.send("set_live_voice", on=False)
+    await app.voice_on()
+    closing.set()
+    await asyncio.sleep(0.05)
+    assert app.live.on and app.of("live_voice")[-1].fields["reason"] == ""
+    await app.session.close()

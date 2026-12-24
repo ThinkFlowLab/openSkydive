@@ -33,7 +33,6 @@ import {
   takesSteering,
   taskMode,
   voiceLink,
-  voiceOffline,
   type LiveVoice,
   type VoiceLink,
   type OverlayState,
@@ -822,6 +821,13 @@ const picturesToo = (state: OverlayState, provider: VoiceProvider): string => {
   return seen === "" ? "" : ` Pictures of ${seen} go too.`;
 };
 
+/** Why voice is offline, what was heard and done since, and what to do. */
+function offlineLine({ phase, draft, liveVoice: { note, listening } }: OverlayState, failure: string): string {
+  const said = note === "" || note === failure ? failure : `${failure} ${note}`;
+  const review = takesRequest(phase) && draft ? " Review the text before pressing Run." : "";
+  return `${said}${review} Settings → Models → Check setup.${listening ? " Mic on. Speak to retry." : ""}`;
+}
+
 /** The active destination and the provider's cost or budget reservation. */
 export function cloudLine(state: OverlayState): string {
   const { liveVoice } = state;
@@ -836,12 +842,10 @@ export function cloudLine(state: OverlayState): string {
     return `GPT-Live · ${status}${budget}${picturesToo(state, liveVoice.provider)}`;
   }
   const spent = `$${liveVoice.spentUsd.toFixed(2)} so far`;
-  const { provider = "gemini", note } = liveVoice;
+  const { provider = "gemini", note, failure } = liveVoice;
   const source = CLOUD_SOURCES[provider];
-  if (voiceOffline(liveVoice)) {
-    const review = takesRequest(state.phase) && state.draft ? " Review the text before pressing Run." : "";
-    const retry = liveVoice.listening ? " Mic on. Speak to retry." : "";
-    return `${lostWords(state)}${note}${review} Settings → Models → Check setup.${retry} ${speechGoes(source)}${billedTo(source)}, ${spent}.${picturesToo(state, provider)}`;
+  if (failure !== undefined) {
+    return `${lostWords(state)}${offlineLine(state, failure)} ${speechGoes(source)}${billedTo(source)}, ${spent}.${picturesToo(state, provider)}`;
   }
   const waits = note || "Please wait for microphone access. Allow it in System Settings if prompted.";
   if (!liveVoice.listening) return `${waits} ${speechGoes(source)}.${picturesToo(state, provider)}`;
@@ -853,6 +857,7 @@ const cloudBadge = (): HTMLElement => el("span", { class: "cloud-badge", "data-p
 interface BadgeWords {
   on: string;
   starting: string;
+  offline: string;
   link: Record<Exclude<VoiceLink, "open">, string>;
   unconnected: (name: string) => string;
   activity: Record<Exclude<VoiceState, "thinking">, string>;
@@ -865,7 +870,8 @@ const BADGE: Record<UiLocale, BadgeWords> = {
   en: {
     on: CLOUD_ON,
     starting: "Starting voice…",
-    link: { connecting: "Connecting…", reconnecting: "Reconnecting…", offline: "Voice offline" },
+    offline: "Voice offline",
+    link: { connecting: "Connecting…", reconnecting: "Reconnecting…" },
     unconnected: (name) => `Your microphone is on. ${name} is not connected.`,
     activity: { listening: "Listening", hearing: "Hearing you", speaking: "Speaking" },
     waiting: (name) => `Waiting for ${name || "a reply"}…`,
@@ -874,7 +880,8 @@ const BADGE: Record<UiLocale, BadgeWords> = {
   "zh-CN": {
     on: "云端语音已开启",
     starting: "正在启动语音…",
-    link: { connecting: "正在连接…", reconnecting: "正在重新连接…", offline: "语音离线" },
+    offline: "语音离线",
+    link: { connecting: "正在连接…", reconnecting: "正在重新连接…" },
     unconnected: (name) => `麦克风已开启，${name} 未连接。`,
     activity: { listening: "正在听", hearing: "听到你说话", speaking: "正在说话" },
     waiting: (name) => `等待${name === "" ? "" : ` ${name} `}回复…`,
@@ -897,10 +904,10 @@ function doing(provider: VoiceProvider, state: VoiceState, words: BadgeWords): s
 /** `short`: on the pill, the badge leaves the room to the step's title. */
 function badgeOf({ liveVoice, uiLocale }: OverlayState, short: boolean): Badge {
   const words = BADGE[uiLocale];
-  const { provider = "gemini", activity, note, listening } = liveVoice;
+  const { provider = "gemini", activity, failure, listening } = liveVoice;
   const inFull = short ? (text: string): string => text : words.inFull;
+  if (failure !== undefined) return { text: words.offline, title: failure, voice: "offline" };
   const link = voiceLink(liveVoice);
-  if (link === "offline") return { text: words.link.offline, title: note, voice: link };
   if (!listening) return { text: words.starting, title: words.on, voice: null };
   if (provider === "gpt-live") return { text: "OpenAI · live mic", title: words.on, voice: null };
   if (link !== "open") return { text: inFull(words.link[link]), title: words.unconnected(CLOUD_SOURCES[provider].label), voice: "connecting" };
