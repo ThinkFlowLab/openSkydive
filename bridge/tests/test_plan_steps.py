@@ -183,11 +183,28 @@ KEYS = ("1 window Calculator\n\t63 button One, Visual label: 64\n\t\t64 text One
         "\t\t76 text Seven\n\t9 button 7\n\t38 button Clear, Visual label: 39\n")
 
 
-@pytest.mark.parametrize("title, element, label", [("Press 1", 75, "Seven"), ("1", 9, "7"), ("Click the digit 7", 63, "One")])
-def test_a_step_titled_with_one_digit_does_not_press_another(title, element, label):
+@pytest.mark.parametrize("title, element, label", [("Press 1", 75, "Seven"), ("1", 9, "7"),
+                                                   ("Press the digit 1", 75, "button Seven")])
+def test_a_step_titled_with_one_digit_presses_the_one_key_with_that_digit(title, element, label):
+    read = read_step({**_press(element, label), "title": title}, KEYS)
+    assert read.element == 63 and read.label == "button One, Visual label: 64"
+
+
+@pytest.mark.parametrize("title, element, label, tree", [
+    ("Click the digit 7", 63, "One", KEYS),  # two keys are 7
+    ("Press 5", 63, "One", KEYS),  # no key is 5
+    ("Press 1", 75, "Seven", KEYS.replace("button One", "text One")),  # only a text is 1
+])
+def test_a_step_titled_with_one_digit_does_not_press_another(title, element, label, tree):
     with pytest.raises(InvalidStep, match="titled") as refused:
-        read_step({**_press(element, label), "title": title}, KEYS)
+        read_step({**_press(element, label), "title": title}, tree)
     assert refusal_kind(str(refused.value)) == "digit"
+
+
+@pytest.mark.parametrize("label", ["One", "8"])
+def test_a_label_that_is_not_its_element_s_is_refused_whatever_the_title_says(label):
+    with pytest.raises(InvalidStep, match="in the tree, not"):
+        read_step({**_press(75, label), "title": "Press 1"}, KEYS)
 
 
 @pytest.mark.parametrize("title, element, label", [("Press 1", 63, "One"), ("Press 7", 9, "7"), ("Press 1", 38, "Clear"),

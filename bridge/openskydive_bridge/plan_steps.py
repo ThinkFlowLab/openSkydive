@@ -134,8 +134,6 @@ predict (a page loads, a menu or dialog opens, a list scrolls).
   display often shows the whole entry (`text 12×7`), not the key just pressed: give those steps `none`
   and check the result on the last one (`text 84` after =). Write a result as the app shows numbers: many
   group the digits (`1,368`, not `1368`). A failed check says what the app shows there instead.
-- A keypad's keys are not in counting order in the tree: most list 7, 8, 9 first. Find each digit's own
-  line (`63 button One` for 1) before you write its `element` and `label`.
 - A step that may change nothing (Clear on a display that may be at 0, a tab that may be open) gets
   `none` and stays in one plan with the steps after it: its check would fail and end the plan.
 - A step whose check fails ends the plan; you get the tree and what ran. So does a dialog of the app
@@ -859,7 +857,7 @@ def read_step(data: object, tree: str | None) -> Step:
             element = button_of_icon(tree, element, label)
         _check_element(element, label, tree)
         if kind == "click" and tree is not None:
-            _check_digit(title, element_label(tree, element))
+            element, label = _digit_key(title, element, label, tree)
         if kind == "type" and tree is not None:
             if (field := caption_fields(tree).get(element)) is not None:
                 raise InvalidStep(f"type needs the text field (element {field}), not its caption")
@@ -902,14 +900,27 @@ _DIGITS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight
 _PRESS_DIGIT = re.compile(r"(?:(?:press|click|tap|enter)(?: the)?(?: (?:key|digit|number|button))? )?([0-9])", re.I)
 
 
-def _check_digit(title: str, shown: str) -> None:
-    """A step titled "Press 1" on a key named "Seven" is refused: the title is what the user is shown."""
-    wanted = _PRESS_DIGIT.fullmatch(title.strip())
-    name = _name(shown.split(",")[0]).split(" ")[-1]  # "button Seven, Visual label: 76"
-    key = _DIGITS.index(name) if name in _DIGITS else int(name) if re.fullmatch("[0-9]", name) else None
-    if wanted and key is not None and int(wanted[1]) != key:
-        raise InvalidStep(f"the step is titled {title!r} and its element is the key {shown!r}; find the key "
-                          f"{_DIGITS[int(wanted[1])]} ({wanted[1]}) in the tree and use the number written in front of it")
+def _digit(shown: str) -> int | None:
+    """The digit a key is named by, in figures or in words ("button Seven, Visual label: 76"), or None."""
+    name = _name(shown.split(",")[0]).split(" ")[-1]
+    return _DIGITS.index(name) if name in _DIGITS else int(name) if re.fullmatch("[0-9]", name) else None
+
+
+def _digit_key(title: str, element: int, label: str | None, tree: str) -> tuple[int, str | None]:
+    """The key a step titled "Press 1" presses, and its label. A model often takes the first row of a keypad's tree
+    (7, 8, 9) for 1, 2, 3. The title is what the user is shown, so a step on another digit's key goes to the one
+    button with the title's digit; with none or several of them it is refused."""
+    wanted, shown = _PRESS_DIGIT.fullmatch(title.strip()), element_label(tree, element)
+    key = _digit(shown)
+    if wanted is None or key is None or key == int(wanted[1]):
+        return element, label
+    digit = int(wanted[1])
+    keys = {e.number: e.words for line in tree.splitlines() for e in elements_on(line)
+            if e.words.startswith("button ") and _digit(e.words) == digit}
+    if len(keys) == 1:
+        return next(iter(keys.items()))
+    raise InvalidStep(f"the step is titled {title!r} and its element is the key {shown!r}; find the key "
+                      f"{_DIGITS[digit]} ({digit}) in the tree and use the number written in front of it")
 
 
 def names_elements(data: object) -> bool:
