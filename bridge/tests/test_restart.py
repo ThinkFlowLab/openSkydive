@@ -504,6 +504,30 @@ async def test_installed_apps_that_cannot_be_read_leave_the_answer_as_it_was(mon
     assert "'Notepad' 1 window(s)" in text and LEFT_OUT in text and "Installed apps:" not in text
 
 
+async def test_a_read_of_the_installed_apps_that_breaks_leaves_the_error_as_it_was(monkeypatch):
+    marks = []
+
+    def broken(timeout_s):
+        raise RuntimeError("can't start new thread: 'Microsoft Edge'")
+
+    monkeypatch.setattr("openskydive_bridge.restart.sys.platform", "win32")
+    monkeypatch.setattr("openskydive_bridge.start_menu.names", broken)
+    out = await refresher(Named(NOT_FOUND[1], "'Notepad' 1 window(s)"), marks=marks).call("computer_use", {"title": "x", "code": "x"})
+    assert NOT_FOUND[1] in out.data["content"] and LEFT_OUT in out.data["content"]
+    assert "Edge" not in out.data["content"] + repr(marks)
+
+
+async def test_an_uninstaller_among_the_installed_names_is_not_to_be_opened_unasked(monkeypatch):
+    """The Start menu has shortcuts that are not apps too, and a read opens what it names."""
+    text, _ = await _told(monkeypatch, "win32", ["Demo", "Uninstall Demo"])
+    assert "uninstaller" in text and "unless the user asked for it" in text
+
+
+async def test_an_open_app_is_not_said_to_be_closed_for_its_name_in_other_letters(monkeypatch):
+    text, _ = await _told(monkeypatch, "win32", ["NOTEPAD", "Paint"])
+    assert "NOTEPAD" not in text and "'Paint'" in text
+
+
 async def test_installed_apps_are_told_also_when_no_window_is_open(monkeypatch):
     text, _ = await _told(monkeypatch, "win32", ["Microsoft Edge"], listing="")
     assert "'Microsoft Edge'" in text
@@ -542,14 +566,16 @@ async def test_on_linux_closed_apps_are_told_also_when_an_open_app_has_no_identi
     app = SimpleNamespace(display_name="gedit", aliases=(), is_running=True, visible_window_count=1, identifier=None)
     closed = SimpleNamespace(display_name="Calculator", aliases=("gnome-calculator",), is_running=False,
                              visible_window_count=0, identifier="c")
+    same = SimpleNamespace(display_name="Gedit", aliases=(), is_running=False, visible_window_count=0, identifier="g")
     printed = []
-    exec(_names_code("linux"), {"computer": SimpleNamespace(list_apps=lambda: [app, closed]),
+    exec(_names_code("linux"), {"computer": SimpleNamespace(list_apps=lambda: [app, closed, same]),
                                 "print": lambda *said: printed.append(" ".join(map(str, said)))})
     monkeypatch.setattr("openskydive_bridge.restart.sys.platform", "linux")
     out = await refresher(Named(NO_MATCH, "\n".join(printed))).call("computer_use", {"title": "x", "code": "x"})
     text = out.data["content"]
     assert "'gedit' 1 window(s)" in text and "'Calculator' 0 window(s), also 'gnome-calculator'" in text
     assert LEFT_OUT not in text and "may be open already" in text and "ask the user" in text
+    assert "'Gedit'" not in text  # a read of it would open a second one
 
 
 async def test_in_private_mode_a_name_no_app_answers_to_is_told_without_names():
