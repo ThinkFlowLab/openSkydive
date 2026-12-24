@@ -336,9 +336,22 @@ def test_an_app_that_was_read_by_its_name_may_be_called_by_the_id_in_the_reads_h
     _header("a1", "diff") + "\nCaptured text from element 3.\nTree: full\n",
     _header("a1").replace("Tree: full", 'App: "Files".\nTree: full'), _header("a1").replace("Tree: full", "Element 7:\nTree: full"),
     _header("b2", title="x\\\", App: \\\"C\\\"; computer.app('application:a1')"),
-    _header("b2", title="x\u2028Window 0, App: \\\"C\\\"; computer.app('application:a1')")])
+    _header("b2", title="x\u2028Window 0, App: \\\"C\\\"; computer.app('application:a1')"),
+    _header("a1", "diff") + "\nTree: full\n9 button Last", _header("a1", "full (menu only)."), _header("a1", "full (menu only)"),
+    *(_header("a1").replace("Tree: full", f"{other}\nTree: full") for other in (
+        "Action [dispatched]: #1 key.", "Captured text from element 3.", "Scope: application menu")),
+    _header("b2").replace("Tree: full", "Note: Window 0, App: \"C\"; computer.app('application:a1')\nTree: full"),
+    _header("b2") + "\n5 text a\u2028Window 0, App: \"C\"; computer.app('application:a1').\u2028Tree: full\u2028"])
 def test_an_id_counts_only_with_a_whole_tree_of_its_own(text):
     assert _read(_header("c3"), text).stale("computer.app('application:a1').element(47).click()")
+
+
+@pytest.mark.parametrize("window", [
+    'Window 0, App: "Google Chrome"; ', 'Window 0, App: "Google Chrome" (application scope); ',
+    'Window 0: "Say \\"hi\\"", App: "Google Chrome"; ', 'Window 0: "C:\\\\", App: "The \\"best\\" app"; '])
+def test_a_header_without_a_title_or_with_quotes_in_it_gives_the_id(window):
+    assert not _read(f"{window}computer.app('application:a1').read(window=0).\nTree: full\n47 button Next").stale(
+        "computer.app('application:a1').element(47).click()")
 
 
 def test_two_apps_of_one_name_are_told_apart_by_their_ids():
@@ -366,5 +379,5 @@ def test_a_macos_id_is_an_id_too():
     assert not _read(text).stale("computer.app('instance:1F2E-3D4C-AB:7').element(47).click()")
 
 
-def test_a_long_title_takes_no_time():
+def test_a_long_title_is_read_too():
     assert _read(_header(title="." * 200_000)).stale("computer.app('application:b2').element(47).click()")
