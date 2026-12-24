@@ -778,7 +778,8 @@ async def test_a_rename_to_something_risky_is_a_finding_though_the_step_expected
 
 async def test_numbers_of_an_earlier_driver_session_are_not_looked_at_again():
     """After a reset of the driver a number may name another element: that is not the pressed one renamed."""
-    for rest in (press(9, "7", "7"), {"kind": "key", "title": "Press Enter", "text": "enter", "expect": {"kind": "none"}}):
+    wait = {"kind": "wait", "title": "Wait", "seconds": 0.1, "expect": {"kind": "none"}}  # no number left in the plan
+    for rest in (press(9, "7", "7"), wait):
         desktop, watch = Changing("never", f"{EIGHT} button Delete all"), Watch()
         act = desktop.act
 
@@ -792,6 +793,7 @@ async def test_numbers_of_an_earlier_driver_session_are_not_looked_at_again():
         outcome = await PlanRun(desktop, watch=watch, sleep=instant)(plan(press(EIGHT, "8"), rest))
         assert "which step" not in outcome.text and not outcome.pressed_risky, outcome.text
         assert desktop.looks == [element_read(EIGHT)]  # the confirmation before the press, and no read after it
+        assert outcome.complete is (rest is wait), outcome.text
 
 
 async def test_a_look_after_a_press_that_the_driver_does_not_answer_is_no_finding_and_stops_nothing():

@@ -90,6 +90,7 @@ from .plan_steps import (
     unusable,
     window_state,
 )
+from .tree_changes import changed_lines
 
 from .window_frames import FrameSource
 
@@ -169,6 +170,7 @@ STEERED = "not run: the user gave a new instruction, which this plan was not wri
 # driver had given to other elements since its worker was reset.
 RENUMBERED = ("not run: the driver's worker was reset (a pause or a stop), and it numbers the elements anew, so this "
               "plan's element numbers now name other elements. Plan again from the app's tree below and its numbers")
+NEW_NUMBERS = "the driver's worker was reset, so its elements may have new numbers; no other difference was found"
 
 # Why a plan or a step of it was refused, as a kind with none of the message's words (element labels,
 # app names): for the run log. The first pattern that matches gives the kind.
@@ -828,12 +830,17 @@ class PlanRun:
         paused = holds != self._holds
         if paused:
             await self._after_pause(app, holds, record)
-        ids_current = getattr(self._watch, "ids_current", None)
-        if ids_current is not None and not ids_current(app) and any(s.element is not None for s in self._rest):
+        if self._rest_renumbered(app):
             if not paused:  # read just now after a pause; otherwise the tree may be from before the reset
                 self._tree, self._fresh = await self._read(app), True  # the new numbers, for the report
             record["result"] = "renumbered"
             raise _Stop(RENUMBERED)
+
+    def _rest_renumbered(self, app: Selector) -> bool:
+        """Whether a step still to run names an element by a number of an earlier driver session."""
+        ids_current = getattr(self._watch, "ids_current", None)
+        return (ids_current is not None and not ids_current(app)
+                and any(step.element is not None for step in self._rest))
 
     async def _after_pause(self, app: Selector, holds: int, record: dict) -> None:
         """A fresh look after a pause: a window that became unusable, or a tree not the one last read, stops the plan."""
@@ -852,8 +859,12 @@ class PlanRun:
         why = unusable(state)
         odd = None if before is None else surprise(window_state(before), state)
         # After a step with no check the tree was not read since, so a change may be the step's own.
-        if why is None and odd is None and fresh and before is not None and _changed(before, tree):
-            odd = "the app is not as it was"
+        if fresh and before is not None:
+            lines = record["changed_lines"] = changed_lines(_body(before), _body(tree))
+            if why is None and odd is None and _changed(before, tree):
+                if not lines and self._rest_renumbered(app):
+                    return  # _boundary stops the plan, and says why: the numbers, not the app
+                odd = "the app is not as it was" if lines else NEW_NUMBERS
         if why is not None or odd is not None:
             record["result"] = "changed while paused"
             raise _Stop(f"not run: the run was paused, and since then {odd or f'its window {why}'}. "
