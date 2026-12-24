@@ -1,6 +1,7 @@
 """Two running apps with one name (your Chrome and a second one): the local tools reach one, or say which."""
 
 import ast
+from types import SimpleNamespace
 
 import pytest
 
@@ -100,7 +101,7 @@ async def test_a_shared_name_reads_nothing_and_lists_the_candidates_for_the_mode
     assert [title for title, _ in bridge.asked] == ["Look at the app", "List the app's windows"]  # asked as any read
 
 
-async def test_with_the_listing_not_allowed_the_note_still_says_how_to_choose():
+async def test_with_the_listing_not_allowed_the_note_still_says_how_to_choose(on_macos):
     driver = TwoChromes()
 
     async def bridge(title, code):
@@ -111,7 +112,20 @@ async def test_with_the_listing_not_allowed_the_note_still_says_how_to_choose():
     assert found.point is None and "Run print(computer.list_windows(app_name=\"Google Chrome\"))" in found.text
 
 
-def test_the_drivers_refusals_for_a_shared_name_are_recognised_and_others_are_not():
+@pytest.fixture
+def on_macos(monkeypatch):
+    """Only the macOS driver has list_windows, so only there does the note name it."""
+    monkeypatch.setattr("openskydive_bridge.app_selector.sys", SimpleNamespace(platform="darwin"))
+
+
+@pytest.mark.parametrize("platform", ("linux", "win32"))
+def test_where_the_driver_has_no_list_windows_the_note_names_list_apps(monkeypatch, platform):
+    monkeypatch.setattr("openskydive_bridge.app_selector.sys", SimpleNamespace(platform=platform))
+    note = ambiguity_note("Mail", None)
+    assert "list_apps()" in note and "list_windows" not in note
+
+
+def test_the_drivers_refusals_for_a_shared_name_are_recognised_and_others_are_not(on_macos):
     assert ambiguous("Application selector has no unique match: Google Chrome")
     assert ambiguous("ambiguous_target")
     assert ambiguous("Several Windows apps match Notepad. Choose an application ID: …")

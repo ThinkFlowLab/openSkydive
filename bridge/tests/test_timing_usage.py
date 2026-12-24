@@ -43,3 +43,36 @@ async def test_a_model_call_with_no_usage_logs_its_time_only(tmp_path):
     await rail.after_model_call(ctx)
     ended = json.loads(log.path.read_text().splitlines()[-1])
     assert set(ended) == {"event", "t_ms", "n", "ms"}
+
+
+@pytest.mark.parametrize("said, kind", (
+    ("ComputerUseError: [application]: Application selector has no unique match: 秘密文档", "app_name"),
+    ("Not run: this code uses what computer_use code may not use here. line 1: `from computer_use import ...` is not "
+     "allowed: secret", "import_computer_use"),
+    ("Not run: this code uses what computer_use code may not use here. line 1: `import secretlib` is not allowed: x",
+     "import_other"),
+    ("NameError: name 'secret' is not defined", "python"),
+    ("ComputerUseError: this backend does not provide a metadata-only visible window catalogue", "unsupported"),
+    ("Not run: this code names an element number, and no read of its app", "stale_number"),
+    ("Not run: the user chose Skip. Do something else, or finish.", "not_run"),
+    ("something secret", "other")))
+async def test_a_failed_tool_call_logs_the_kind_of_its_error_and_none_of_its_words(tmp_path, said, kind):
+    log = RunLog.start(tmp_path)
+    rail = TimingRail(lambda: log)
+    result = SimpleNamespace(success=False, data={"content": said}, error=said)
+    ctx = SimpleNamespace(inputs=SimpleNamespace(tool_name="computer_use", tool_result=result, tool_msg=None), extra={})
+    await rail.before_tool_call(ctx)
+    await rail.after_tool_call(ctx)
+    text = log.path.read_text()
+    assert json.loads(text.splitlines()[-1])["error"] == kind
+    assert "secret" not in text and "秘密" not in text
+
+
+async def test_a_tool_call_that_went_well_logs_no_error(tmp_path):
+    log = RunLog.start(tmp_path)
+    rail = TimingRail(lambda: log)
+    result = SimpleNamespace(success=True, data={"content": "a window that says NameError: x"}, error=None)
+    ctx = SimpleNamespace(inputs=SimpleNamespace(tool_name="computer_use", tool_result=result, tool_msg=None), extra={})
+    await rail.before_tool_call(ctx)
+    await rail.after_tool_call(ctx)
+    assert "error" not in json.loads(log.path.read_text().splitlines()[-1])

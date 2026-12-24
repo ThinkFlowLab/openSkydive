@@ -1529,3 +1529,22 @@ def test_repeated_failed_checks_request_a_single_step_until_recovered():
     assert "one step" in result.text
     state.ran(Outcome("ok", complete=True))
     assert not state.invalid
+
+
+@pytest.mark.parametrize("platform", ["win32", "linux"])
+async def test_a_key_refused_for_want_of_an_input_window_says_on_windows_how_to_name_where_it_goes(monkeypatch, platform):
+    """Windows, 12-23: two plans stopped at a key step this way. A step has no window number, and a read does not
+    give the driver the window there; the key is not sent again."""
+    monkeypatch.setattr("sys.platform", platform)
+    desktop = Calculator()
+    sent = []
+
+    async def refuses(title, code, *, risky=False, ready=None):
+        sent.append(code)
+        return Reply(False, "ComputerUseError: this App has no delivered input context\nEffect: none")
+
+    desktop.act = refuses
+    key = {"kind": "key", "title": "Press Tab", "text": "tab", "expect": {"kind": "none"}}
+    outcome = await runner(desktop)(plan(key))
+    assert len(sent) == 1 and "failed: ComputerUseError: this App has no delivered input context" in outcome.text
+    assert ("give the step the `element`" in outcome.text and "window=" in outcome.text) is (platform == "win32")

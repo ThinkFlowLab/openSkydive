@@ -12,7 +12,7 @@ from openskydive_bridge import driver_options
 from openskydive_bridge.authorizer import BRIDGE_ONLY_NOTE, quick_element_click
 from openskydive_bridge.gate import Gate, takes_over_input
 from openskydive_bridge.jiuwen_agent import JiuwenAgent, ToolkitDesktop
-from openskydive_bridge.plan_runner import PlanRun, PlanState
+from openskydive_bridge.plan_runner import PlanRun, PlanState, Reply
 from openskydive_bridge.scope import EveryApp
 from openskydive_bridge.window_frames import DeliveredFrames
 
@@ -392,3 +392,30 @@ async def test_checks_looks_and_the_models_report_never_use_an_early_picture(las
     # The model gets the report's text only, from the last read.
     assert set(result.data) == {"content"} and "The app now:" in result.data["content"]
     assert not any("Half-way" in text for text in (result.data["content"], *seen))
+
+
+async def test_a_key_the_driver_refuses_after_a_quick_click_ends_the_plan_with_one_late_read(monkeypatch):
+    """The new read after a refused call is for computer_use only: a plan reads the app itself, and as late as ever."""
+    from openskydive_bridge import plan_runner
+
+    monkeypatch.setattr(plan_runner, "sys", SimpleNamespace(platform="win32"))
+
+    class Unread(QuickCalculator):
+        reads: list[str] = []
+
+        async def read(self, code):
+            self.reads.append(code)
+            return await super().read(code)
+
+        async def act(self, title, code, **options):
+            reply = await super().act(title, code, **options)
+            if "press_key" not in code:
+                return reply
+            self.reads.clear()
+            return Reply(False, "ComputerUseError: this App has no delivered input context\nEffect: none")
+
+    desktop = Unread()
+    outcome = await runner(desktop)(plan(press(9, "7"), press(10, "8", "78"), KEY, press(11, "9")))
+    assert desktop.quick == [True, False, False] and desktop.display == "78", outcome.text  # the click before the key is not quick
+    assert not outcome.complete and "nothing was sent" in outcome.text, outcome.text
+    assert len(desktop.reads) == 1 and "settle" not in desktop.reads[0]

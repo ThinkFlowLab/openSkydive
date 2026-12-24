@@ -10,32 +10,39 @@ import tempfile
 import threading
 from pathlib import Path
 
-from openskydive_bridge.model_config import KEY_VARIABLES
+from openskydive_bridge.model_config import DEFAULT_MODEL, KEY_VARIABLES
 
 import model_proxy
 import run_demo
 sys.path.insert(0, str(run_demo.HERE.parent))
 from isolated_x11 import require_test_display
-from cassette import Tape, replay_handler
+from cassette import RERECORD, Tape, replay_handler
 
 ITEMS = ("calc", "form", "inbox", "export", "whiteboard")
 FOLDER = Path(__file__).resolve().parent / "cassettes"
-# Part of every recorded request's fingerprint: changing it means recording all cassettes again.
-RECORDED_MODEL = "anthropic/claude-haiku-5.5"
+
+
+def check_model(item, rows):
+    """The demos run the default model. Another default needs new recordings, and this says so before the run."""
+    for row in rows:
+        told = model_proxy.summarize(row["reply"].encode(), "event-stream" if row["sse"] else "")["resp_model"]
+        if not model_proxy.model_matches(DEFAULT_MODEL, told):
+            raise SystemExit(f"{RERECORD} ({item}: recorded with {told}, the default model is {DEFAULT_MODEL})")
 
 
 def run(item, record):
     tape = Tape(FOLDER / f"{item}.jsonl", record=record)
+    check_model(item, tape.rows)
     with tempfile.TemporaryDirectory() as out:
         # Export runs on a real timer. The recorded seven calls took about 13 s longer
         # than instant replies. Restore that cadence without touching the page clock.
-        handler = (model_proxy.handler(RECORDED_MODEL, "anthropic", Path(out) / "proxy.jsonl", tape=tape)
+        handler = (model_proxy.handler(DEFAULT_MODEL, None, Path(out) / "proxy.jsonl", tape=tape)
                    if record else replay_handler(tape, delay=2 if item == "export" else 0))
         with model_proxy.S(("127.0.0.1", 0), handler) as proxy:
             worker = threading.Thread(target=proxy.serve_forever, daemon=True)
             worker.start()
             try:
-                env = run_demo.agent_env("jiuwen", RECORDED_MODEL, proxy.server_port, run_demo.REPO)
+                env = run_demo.agent_env("jiuwen", DEFAULT_MODEL, proxy.server_port, run_demo.REPO)
                 # Give GIO a dedicated desktop menu on both machines. Running windows
                 # still come from AT-SPI and the driver reports its entire app list.
                 data = Path(out) / "share"
@@ -64,6 +71,7 @@ def run(item, record):
         if rec["item"] != item or not all(rec[k] for k in ("ok", "valid", "oracle_ok")):
             raise SystemExit(f"{item}: failed demo or invalid run")
         if record:
+            check_model(item, tape.rows)
             tape.rows[0]["confirmations"] = rec["asked"]
             tape.finish()
         elif rec["asked"] != tape.rows[0]["confirmations"]:
