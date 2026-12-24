@@ -3,6 +3,7 @@
 import pytest
 
 from openskydive_bridge import __main__ as bridge_main
+from openskydive_bridge import real_desktop
 
 SWITCH = "COMPUTER_USE_REPORT_OPENED_APPS"
 
@@ -29,3 +30,17 @@ def test_an_agent_that_was_not_told_keeps_it_off(name):
 
     agent = getattr(real_agent if name == "RealAgent" else jiuwen_agent, name)({SWITCH: "1"})
     assert agent._config().mcp_config().env.get(SWITCH) == "0"  # noqa: SLF001
+
+
+@pytest.mark.parametrize("outside", [None, "0", "1"])
+def test_the_bridges_own_driver_connection_keeps_it_off_too(monkeypatch, outside):
+    connection = pytest.importorskip("computer_use_agent.connection")
+    launched = []
+    if outside is None:
+        monkeypatch.delenv("COMPUTER_USE_REPORT_OPENED_APPS", raising=False)
+    else:
+        monkeypatch.setenv("COMPUTER_USE_REPORT_OPENED_APPS", outside)
+    monkeypatch.setattr(real_desktop.driver_patches, "require", lambda: None)
+    monkeypatch.setattr(connection, "McpConnection", lambda config: launched.append(config) or object())
+    real_desktop.ComputerUseDesktop()._connected()  # noqa: SLF001
+    assert [config.env.get("COMPUTER_USE_REPORT_OPENED_APPS") for config in launched] == ["0"]

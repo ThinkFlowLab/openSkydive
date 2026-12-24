@@ -72,8 +72,8 @@ Each patch's note says what it does in full. In short:
 - `0032-wait-for-the-answer-to-an-action-by-number.patch`: on Linux, an action on an element by number ends when the
   application has reported a change and is quiet, or after 350 ms. A GTK 4 button acts 250 ms after it was told to, and
   the result showed the window as it was before the click.
-- `0033-say-what-opening-or-selecting-an-item-did-on-windows.patch`: on Windows a click that only selected a list item
-  says so and how to open it, a refused short action name comes with the full names, and, only where the host sets
+- `0033-say-what-opening-or-selecting-an-item-did-on-windows.patch`: on Windows a click that was sent as a selection of
+  a list item says so and how to open it, a refused short action name comes with the full names, and, only where the host sets
   `COMPUTER_USE_REPORT_OPENED_APPS=1`, an action that can open something names the other applications that newly show
   a window.
 - `0037-write-repeated-read-records-once-on-linux.patch`: on Linux a reply holds each repeated read record once. What a
