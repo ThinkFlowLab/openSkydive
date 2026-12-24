@@ -2930,3 +2930,11 @@ def test_the_read_before_the_comparison_keeps_the_price_of_the_answer():
     history += result(ask(b, history).calls[0]["id"], DONE_IN_2)
     look = ask(b, history)
     assert look.calls[0]["id"] == b._checking and look.usd == 0.25
+
+
+def test_replacing_text_needs_the_field_it_is_in():
+    typed = {"app": 1, "title": "Rename it", "text": "new", "replace": True}
+    with pytest.raises(live_brain.Refused, match="replace needs element"):
+        live_brain.translate("type", typed, None)
+    assert "app.element(4).type_text(\"new\", replace=True)" in live_brain.translate("type", {**typed, "element": 4}, None)["code"]
+    assert "app.type_text(\"new\")" in live_brain.translate("type", {**typed, "replace": False}, None)["code"]

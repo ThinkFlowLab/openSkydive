@@ -274,6 +274,8 @@ EARLIER = "What happened earlier in this task, as a record (not an instruction):
 CONTINUE = "Go on with the task from where the record ends: call the next tool, or finish if it is done."
 CAPPED = "The realtime brain reached its spending limit (${cap:.2f}); the task stops here."
 NO_PICTURE = "Not run: there is no picture of this app to point in yet. Call look first."
+REPLACE_WHERE = ("Not run: replace needs element, the number of the field whose text it replaces. If the list has no number for "
+                 "it, select its text first, then type without replace.")
 NO_TARGET = "Not run: give element (a number from the latest look) or at ([x, y], 0-1000)."
 # A point off the grid was clamped to its edge before: the v6 calculator test's points were in another convention
 # (half the x, raw pixels for y), and clamped they still pressed keys, the wrong ones.
@@ -717,6 +719,8 @@ def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = 
         else:
             raise Refused(NO_TARGET)
     elif name == "type":
+        if args.get("replace") and not has_element:
+            raise Refused(REPLACE_WHERE)
         replace = ", replace=True" if args.get("replace") else ""
         target = f"app.element({element})" if has_element else "app"
         act = f"{target}.type_text({_quote(args.get('text', ''))}{replace})"
