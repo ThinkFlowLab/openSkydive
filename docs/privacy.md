@@ -68,6 +68,9 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   bridge is started with `OPENSKYDIVE_BRAIN=qwen4-local`. It sends the request, window text and screenshots to the
   model server at `OPENSKYDIVE_API_BASE`, and only an address on this computer is accepted. Cloud voice, when it is on,
   still sends what you say to its provider.
+- **A long window with Streaming, the Qwen brain or local Qwen4**: an element list over 12,000 characters goes in parts.
+  The model gets the first part, and any later part when it asks for it, each with a new screenshot of the window. So text
+  far down a long window can reach the same provider too.
 - **Your keys** stay in the system keychain (or your environment) and go only to the provider they belong to, or to the
   gateway the app was started with (`OPENSKYDIVE_GATEWAY_URL`, [models](models.md)). When it was started with
   `OPENSKYDIVE_GEMINI_URL` ([live voice](live-voice.md)), the Gemini key and all that Cloud voice with Gemini, its

@@ -26,7 +26,8 @@ REPO = "microsoft/GUI-Actor-2B-Qwen2-VL"
 REVISION = "8f87b366d004425a9823502553e2097c71116ece"
 WEIGHTS_FILE = "model.safetensors"
 WEIGHTS_SETTING = "OPENSKYDIVE_LOCATE_WEIGHTS"
-DOCS = "https://github.com/ThinkFlowLab/openSkydive/blob/main/docs/local-model.md#2-download-the-files-about-45-gb-at-the-pinned-revision"
+GUIDE = "https://github.com/ThinkFlowLab/openSkydive/blob/main/docs/local-model.md"
+DOCS = f"{GUIDE}#2-download-the-files-about-45-gb-at-the-pinned-revision"
 
 
 @dataclass(frozen=True)

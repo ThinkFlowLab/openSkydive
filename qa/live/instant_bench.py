@@ -1126,6 +1126,14 @@ async def _run_benchmark(
 
         await session.close()
 
+        all_samples = [cold_sample, *(row for rows in warm.values() for row in rows)]
+        postwrite_included = any(s.get("input_includes_postwrite_observation") is True for s in all_samples)
+        cua_input_note = (
+            "Combined driver duration exposed for App.press_key(chord, window=...), which in the unpatched "
+            "driver includes key injection and WriteWithObservation post-write observation."
+            if postwrite_included
+            else "Driver duration for App.press_key(chord, window=..., observe='none') (post-write observation skipped)."
+        )
         report = {
             "platform": sys.platform,
             "os": platform.platform(),
@@ -1136,19 +1144,16 @@ async def _run_benchmark(
             "bound_pid": expected_pid,
             "samples_per_action": samples_per_action,
             "planner_calls": planner.calls,
+            "postwrite_observation_included": postwrite_included,
             "driver_notes": {
-                "cua_input_ms": (
-                    "Combined driver duration exposed for App.press_key(chord, window=...), which in the pinned "
-                    "computer-use driver combines key injection and WriteWithObservation post-write observation."
-                ),
+                "cua_input_ms": cua_input_note,
                 "visible_effect_ms": (
                     "Interval from command submission to the loopback fixture page's visibilitychange/resize + "
                     "requestAnimationFrame beacon on the same perf_counter clock (approximates visibility)."
                 ),
                 "fixture_to_done_ms": (
                     "Interval from the loopback fixture event to bridge done completion; includes remaining "
-                    "driver work inside press_key (such as post-write observation), optional post-switch "
-                    "list_windows verification, and bridge completion."
+                    "driver work inside press_key, optional post-switch list_windows verification, and bridge completion."
                 ),
             },
             "cold_start": cold_sample,
@@ -1213,10 +1218,15 @@ def _format_markdown(report: dict[str, Any]) -> str:
             f"{s['matched']} | {s['no_ops']} | {s['wrong_effects']} | "
             f"{s['unexpected_outcomes']} | {s['failures']} | {s['wrong_window_actions']} |"
         )
+    input_note = (
+        "*`cua_input_ms` combines key injection and `WriteWithObservation` post-write observation."
+        if report.get("postwrite_observation_included", True)
+        else "*`cua_input_ms` measures `App.press_key(chord, window=..., observe='none')` (post-write observation skipped); "
+        "`cua_lookup` is `—` when the warm-worker `(app_id, window_ref)` binding cache hit."
+    )
     lines.extend([
         "",
-        "*`cua_input_ms` is the combined driver duration exposed for `App.press_key(chord, window=...)`, "
-        "combining key injection and `WriteWithObservation` post-write observation. The loopback fixture "
+        f"{input_note} The loopback fixture "
         "timestamp approximates visibility; `fixture→done` is the interval from that fixture event to bridge completion.",
         f"- **Confirm window-switch safety check**: `{report['confirm_window_switch_check']}`",
     ])
