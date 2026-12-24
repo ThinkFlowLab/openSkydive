@@ -41,11 +41,20 @@ export const RESULT_MS = 8000;
 export const VOICE_ALERT_MS = 4000;
 /** How long a voice that started with the bar may take to connect before dictation gets the microphone back. */
 export const VOICE_CONNECT_MS = 10_000;
+/** The same while the bridge is still connecting: longer than its own limits, 15 s to connect and 15 s to set up. */
+export const VOICE_CONNECT_MAX_MS = 32_000;
+/** The bridge tells of a failure first and gives the sentence it was for right after: voice goes off once that is here. */
+export const VOICE_DRAFT_MS = 500;
 /** How long dictation must hear quiet before Cloud voice takes its microphone: longer than a pause inside a sentence. */
 export const QUIET_MS = 1800;
 /** How long Cloud voice waits for that in a room that is never quiet. It then takes no sentence that may be under way. */
 export const QUIET_WAIT_MS = 10_000;
 const WAITS_FOR_QUIET = "It takes over once it is quiet. Until then dictation listens.";
+
+type LiveVoiceEvent = Extract<AgentEvent, { type: "live_voice" }>;
+
+/** A bridge that still connects gives no reason. */
+const failedToConnect = ({ connected, reason }: LiveVoiceEvent): boolean => !connected && reason !== "";
 
 type VoiceStart = Extract<AgentCommand, { type: "set_live_voice"; on: true }>;
 
@@ -134,6 +143,9 @@ export class Controller {
   private barVoice: "connecting" | "connected" | null = null;
   /** Runs from that start until the voice connects. */
   private connectTimer: ReturnType<typeof setTimeout> | null = null;
+  /** `VOICE_CONNECT_MS` is over and the bridge still connects: its first word of a failure ends the wait. */
+  private connectOverdue = false;
+  private connectFailed = false;
   /** The voice asked for, from then until the bridge says it is on; `sent` once the bridge was told, and how. */
   private voiceStart: { command: VoiceStart; provider: VoiceProvider; sent: false | "quiet" | "unheard" } | null = null;
   private quietTimer: ReturnType<typeof setTimeout> | undefined;
@@ -463,7 +475,8 @@ export class Controller {
    * What the bridge says of the voice. A slow bridge may still answer for an earlier opening ("on", then "off") before
    * the last one, so only the switch ends `barVoice`.
    */
-  private followVoice({ on, connected, loading }: Extract<AgentEvent, { type: "live_voice" }>): void {
+  private followVoice(event: LiveVoiceEvent): void {
+    const { on, connected, loading } = event;
     // Loading the speech models is no part of connecting: the limit begins once voice is on.
     if (loading) return this.stopConnectTimer();
     if (on) {
@@ -472,6 +485,7 @@ export class Controller {
     }
     // A cold bridge says "off" before it takes the request up: the voice is still opening then.
     if (this.state.liveVoice.opening) return;
+    this.connectFailed = failedToConnect(event);
     if (on && !connected) return this.limitConnecting();
     this.stopConnectTimer();
     if (this.barVoice !== null) this.barVoice = on ? "connected" : "connecting";
@@ -485,8 +499,26 @@ export class Controller {
   }
 
   private limitConnecting(): void {
-    if (this.barVoice !== "connecting" || this.connectTimer !== null || this.voiceStart?.sent === false) return;
-    this.connectTimer = setTimeout(() => this.giveUpVoice(), VOICE_CONNECT_MS);
+    if (this.barVoice !== "connecting" || this.voiceStart?.sent === false) return;
+    if (this.connectOverdue && this.connectFailed) return this.giveUpSoon();
+    this.connectTimer ??= setTimeout(() => this.connectLate(), VOICE_CONNECT_MS);
+  }
+
+  private connectLate(): void {
+    if (this.connectFailed || !this.state.liveVoice.on) return this.giveUpUnlessSpeaking();
+    this.connectOverdue = true;
+    this.connectTimer = setTimeout(() => this.giveUpVoice(), VOICE_CONNECT_MAX_MS - VOICE_CONNECT_MS);
+  }
+
+  private giveUpSoon(): void {
+    this.stopConnectTimer();
+    this.connectTimer = setTimeout(() => this.giveUpUnlessSpeaking(), VOICE_DRAFT_MS);
+  }
+
+  /** Voice that goes off drops the sentence being said. */
+  private giveUpUnlessSpeaking(): void {
+    if (this.state.liveVoice.activity?.state === "hearing") return this.giveUpSoon();
+    this.giveUpVoice();
   }
 
   private voiceEnded(): void {
@@ -500,6 +532,7 @@ export class Controller {
   private stopConnectTimer(): void {
     if (this.connectTimer !== null) clearTimeout(this.connectTimer);
     this.connectTimer = null;
+    this.connectOverdue = false;
   }
 
   private giveUpVoice(): void {
