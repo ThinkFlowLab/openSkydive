@@ -3262,6 +3262,21 @@ def _open_then(*replies, said=TERMINAL, listing=ONE, first=RUNNING, start=True):
 NAMED = live_brain.OPENED_AS.format(app=67, name="gnome-terminal-server")
 
 
+LIKE_AN_ENTRY = "app=12 'gnome-terminal-server' (running)"
+OPENED_ENTRY, CHROME_ENTRY = "app=67 'gnome-terminal-server' (running) \u00b7 1 window '~'", "app=12 'Google Chrome' (running) \u00b7 2 windows"
+
+
+@pytest.mark.parametrize("listing, sure", [
+    (f"[{CHROME_ENTRY} \"{LIKE_AN_ENTRY}\"]", False), (f"[{CHROME_ENTRY} 'Say \"hi', \"{LIKE_AN_ENTRY}\"]", False), (f"[{CHROME_ENTRY} 'It\\'s \"', \"{LIKE_AN_ENTRY}\"]", False),
+    (f"[{OPENED_ENTRY},\n {CHROME_ENTRY} 'A', \"{LIKE_AN_ENTRY}\"]", True),
+    (f"[{CHROME_ENTRY} \"{LIKE_AN_ENTRY}\",\n {OPENED_ENTRY}]", True), (f"[{CHROME_ENTRY} 'A',\n {OPENED_ENTRY}]", True), (f"[{OPENED_ENTRY}, {OPENED_ENTRY.replace('67', '68')}]", False)])
+def test_the_app_that_was_opened_is_found_among_the_apps_of_the_list_and_not_in_a_window_s_title(listing, sure):
+    b, history = _open_then([act(2, "apps")], listing=listing)
+    ask(b, history)
+    told = "".join(x[-1] for x in sent() if x[0] == "text")
+    assert (NAMED in told) is sure and (live_brain.OPENED_UNSURE in told) is not sure and "The app you opened is app 12" not in told
+
+
 def test_an_answer_that_the_opened_window_shows_is_held_against_the_window_not_the_list():
     b, history = _open_then([act(2, "finish", answer="The balance is 987654.")], said=TERMINAL + "\nBalance 987654")
     assert ask(b, history).text == "The balance is 987654."
@@ -3500,18 +3515,29 @@ def test_the_model_is_asked_for_an_apps_name_as_the_list_writes_it():
     assert "by its name exactly as apps writes it" in said
 
 
+@pytest.mark.parametrize("why", ["[application]: Application selector has no unique match: calc", "application not found: calc",
+                                 "No Windows launch entry matches calc", "No observed running window matches calc",
+                                 "multiple running instances match calc"])
 @pytest.mark.parametrize("note, told", [
     ("With several, print(computer.list_apps()) gives each its number: use computer.app(number) of the one meant.",
      "With several, apps gives each its number: use the number of the one meant."),
     ("computer.list_apps() does not list them here either", "apps does not list them here either"),
     ("computer.list_windows(app_name=...) shows the open ones", "apps shows the open ones")])
-def test_what_to_do_after_a_wrong_name_is_told_with_the_tools_the_model_has(note, told):
+def test_what_to_do_after_a_wrong_name_is_told_with_the_tools_the_model_has(note, told, why):
     b = brain([[act(1, "open", app_name="calc", title="Open it")], [act(2, "apps")]])
     history = [SYSTEM, {"role": "user", "content": "Add it up"}]
-    refused = "ComputerUseError: [application]: Application selector has no unique match: calc\nEffect: none\n"
-    ask(b, history + result(ask(b, history).calls[0]["id"], f"{refused}({note})"))
+    refused = f"ComputerUseError: {why}\nEffect: none\n"
+    history += result(ask(b, history).calls[0]["id"], f"{refused}({note})")
+    ask(b, history)
     said = next(s for s in sent() if s[0] == "output" and s[1] == "c1")[-1]
-    assert f"({told})" in said and "computer." not in said
+    later = live_brain.recap([*history, *result("c9", "Tree: full")], b._names, b._args)[0]
+    for given in (said, live_brain.recap(history, b._names, b._args)[0], later):
+        assert f"({told})" in given and "computer." not in given
+
+
+def test_code_on_the_screen_is_not_changed_when_a_control_is_named_like_such_an_error():
+    text = "ComputerUseError: element 'application not found' is gone\nTree: full\n\t5 text print(computer.list_apps())"
+    assert "print(computer.list_apps())" in live_brain.slim(text)
 
 
 def test_code_that_an_opened_app_shows_is_not_changed():

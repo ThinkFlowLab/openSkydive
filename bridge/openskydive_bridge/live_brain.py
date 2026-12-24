@@ -317,6 +317,8 @@ _NEAR = rf"(?:[ \"'“”‘’«»《》]{{1,3}}(?!{_GOES_ON})[a-zа-яё'’]{
 _ASKS = re.compile(r"[?？]\s*$|^\W*(?:please|if|请|如果|пожалуйста|если)", re.I)
 _JOINS = re.compile(r"\b(?:but|however|но)\W{1,3}(?:\w{1,20}\W{1,3})?$|[但却]\w{0,3}\W{0,3}$", re.I)
 _BECAUSE = re.compile(r"\b(?:because|since|потому|так как)\b|因为|[:：]\s{0,3}$", re.I)
+_NO_SUCH_APP = re.compile(r"\s*ComputerUseError[^\n]*(?:no unique match|application not found|No Windows launch entry matches|"
+                          r"No observed running window matches|multiple running instances match)")
 _APPS_IN_CODE = re.compile(r"print\(computer\.list_apps\(\)\)|computer\.list_(?:apps\(\)|windows\(app_name=\.\.\.\))")
 ALREADY_RUNNING = ("Not run: {name} is running already as app {app}; opening it again could start a second copy. "
                    "Use app {app}.")
@@ -407,6 +409,7 @@ def _names_app(wanted: str, name: str, titles: list[str]) -> bool:
     return any(t.strip().lower() == w or t.strip().lower().endswith((" - " + w, " \u2014 " + w)) for t in titles)
 
 
+_QUOTED = re.compile(r"'(?:[^'\\\n]|\\.)*'|\"(?:[^\"\\\n]|\\.)*\"")
 _RUNNING_NAME = re.compile(r"app=(\d+) '([^'\n]*)' \(running\)")
 _RUNNING_LINE = re.compile(r"app=(\d+) '([^'\n]*)' \(running\)[^\n]*?· [1-9]\d* windows?([^\n]*)")
 _DATA_URL = re.compile(r"^data:(image/[a-z0-9.+-]+);base64,(.*)$", re.S | re.I)
@@ -677,6 +680,8 @@ def _slimmed(text: str) -> str:
     as it was."""
     text = _UNCONFIRMED.sub("Sent. The picture below shows the window after it.", _DRIVER_ADVICE.sub("", text))
     text = _NO_TREE.sub(WITHOUT_TREE, text)
+    if _NO_SUCH_APP.match(text) and "Tree:" not in text:
+        text = _APPS_IN_CODE.sub("apps", text).replace("computer.app(number)", "the number")
     lines = [line for line in text.splitlines() if not _READ_NOTES.match(line)]
     if _DIFFERENCE.search(text):
         lines = [_worded(line) if _NUMBERED.match(line) else _BOILER.sub("", line).rstrip(", ") for line in lines
@@ -1875,7 +1880,8 @@ class LiveBrain:
 
     def _opened_now(self, call_id: str, text: str) -> str:
         name, said, pictures = self._opened[call_id]
-        same = [int(app) for app, known in _RUNNING_NAME.findall(text) if known == name]
+        listed = _QUOTED.sub(lambda quoted: quoted[0] if quoted[0][0] == "'" else '""', text)
+        same = [int(app) for app, known in _RUNNING_NAME.findall(listed) if known == name]
         sure = len(same) == 1 and same[0] in self._running
         if sure and RENUMBERED_SAID in text:
             self._sizes.pop(same[0], None)
@@ -1890,7 +1896,6 @@ class LiveBrain:
                 kept.pop(same[0], None)
             self._note_window("open", same[0], said)
             self._keep_tree(same[0], said)
-            self._labels.saw(said)
             size = picture_size(pictures[-1]) if pictures and known else None
             if size is not None:
                 self._sizes[same[0]] = size
@@ -2718,8 +2723,6 @@ class LiveBrain:
             text = _UNCONFIRMED.sub("Sent.", text)
         if name == "apps":
             self._list(text)
-        elif name == "open" and text.lstrip().startswith("ComputerUseError"):
-            text = _APPS_IN_CODE.sub("apps", text).replace("computer.app(number)", "the number")
         self._note_window(name, app, text)
         quiet = call_id in self._quiet
         parent = self._parent.get(call_id)
