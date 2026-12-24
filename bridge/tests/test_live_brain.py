@@ -2669,6 +2669,56 @@ def test_a_read_that_fails_leaves_the_comparison_alone(read):
     assert [s[1] for s in sent()[before:] if s[0] == "text"] == [live_brain.NUDGE_AFTER_ACTIONS] * 2
 
 
+FAILED_READS = ["ComputerUseError: read: failed 404 times.\nEffect: none", "Not run: the user took the mouse."]
+TOTAL = f"{DONE_IN_2}\nTree: diff\n+\t30 text Total 1234"
+
+
+@pytest.mark.parametrize("read, answer, again", [
+    (FAILED_READS[0], "The total is 1234", False), (FAILED_READS[1], "The total is 1234", False),
+    (FAILED_READS[0], "The total is 404", True), ("Tree: partial\n31 text Tax 567", "The total is 1234, the tax 567", False),
+    (WHOLE, "The total is 1234", True)])
+def test_a_number_in_the_answer_is_held_against_what_was_shown_not_against_a_read_that_failed(read, answer, again):
+    answers = [[act(n, "finish", answer=answer)] for n in range(9, 9 + 1 + again * live_brain.UNSEEN_MOST)]
+    b, history, look = _said_done(TOTAL, then=answers)
+    assert ask(b, history + result(look.calls[0]["id"], read)).text == answer
+    assert ("The app is right and your answer is not" in str(sent())) is again
+
+
+def test_a_number_that_only_an_earlier_action_showed_is_sent_back_to_be_checked():
+    b = brain([[act(1, "click", app=1, title="Add", element=3)], [act(2, "click", app=1, title="Clear", element=4)],
+               [act(3, "finish", answer="The total is 1234")], [act(4, "finish", answer="It is empty")]])
+    history = [SYSTEM, {"role": "user", "content": "Add it up"}]
+    for shown in ("Total 1234", "Total 0"):
+        history += result(ask(b, history).calls[0]["id"], f"{SENT}\nTree: diff\n+\t30 text {shown}")
+    assert ask(b, history).text == "It is empty" and "The app is right and your answer is not" in str(sent())
+
+
+@pytest.mark.parametrize("read", FAILED_READS)
+def test_a_read_that_fails_before_the_comparison_changes_nothing_but_the_window_that_may_have_closed(read):
+    b, history, look = _said_done(DONE_IN_2, then=[[act(9, "look", app=1)]])
+    kept = lambda: (b._last_result, dict(b._failed), dict(b._windows), b._acted, dict(b._trees), dict(b._newest))  # noqa: E731
+    b._chosen[1] = 2
+    before = kept()
+    again = ask(b, history + result(look.calls[0]["id"], read)).calls[0]
+    assert kept() == before and again["id"] == "c9" and "took" not in str(sent()) and "404" not in str(sent())
+    assert ("window=2" in again["args"]["code"]) is read.startswith("Not run")
+
+
+def test_the_model_s_look_is_not_refused_for_a_read_of_an_earlier_run_that_failed():
+    b, history, look = _said_done(DONE_IN_2, then=[[act(9, "look", app=1)]])
+    b.run_over()
+    b._labels, args = live_brain.ElementLabels(), dict(b._args[look.calls[0]["id"]])
+    b._checking = None
+    ask(b, history + result(look.calls[0]["id"], FAILED_READS[0]) + [{"role": "user", "content": "Go on"}])
+    assert live_brain._action_key({"name": "look", "args": args}) not in b._failed and "404" not in str(sent())
+
+
+def test_after_the_comparison_an_answer_may_say_what_could_not_be_done_without_another_read():
+    answer = "Saved. The second file could not be found."
+    b, _, reply = _said_done(f"{DONE_IN_2}\n{WHOLE}", then=[[act(9, "finish", answer=answer)]])
+    assert reply.text == answer and b._checking is None and live_brain.OFF not in str(sent())
+
+
 def test_what_the_person_says_during_the_read_comes_before_and_instead_of_the_comparison():
     b, history, look = _said_done(DONE_IN_2, then=[[act(9, "finish", answer="Blue")]])
     history += result(look.calls[0]["id"], WHOLE, png(100, 51)) + [{"role": "user", "content": "Make it blue"}]

@@ -262,6 +262,9 @@ class JiuwenAgent(RealAgent):
         brain = getattr(self, "_brain", None)
         return brain is None or brain.hands_over()
 
+    def _window_closed(self, text: str) -> bool:
+        return live_brain.window_closed(text)
+
     def _record_local(self, tool: str, record: dict) -> None:
         self._run_log.mark(tool, **record)
 

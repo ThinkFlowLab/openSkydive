@@ -804,6 +804,10 @@ def did_nothing(text: str) -> bool:
             and not any(sent in text for sent in ("Action [", "Launch: ", "OUTCOME: unconfirmed")))
 
 
+def window_closed(text: str) -> bool:
+    return _HAS_CLOSED.search(text) is not None
+
+
 def closed_after(text: str) -> bool:
     closed = _HAS_CLOSED.search(text)
     return closed is not None and went_through(text[:closed.start()])
@@ -2278,13 +2282,19 @@ class LiveBrain:
         """One action's result for the model: its call's output (or a line of its steps call's, or the start's words),
         then its pictures unless a later action of its group reads. Returns the app its pictures belong to."""
         self._pending.pop(call_id)
+        app = self._acting.get(call_id)
+        if self._check_failed(call_id, text):
+            self._own_given.add(call_id)
+            if text.lstrip().startswith("ComputerUseError"):
+                self._chosen.pop(app, None)
+            return app
         if not self._is_kept(call_id):  # an answer is held against what the app showed
-            self._last_result = text
+            more = call_id == self._checking and not _TREE_WHOLE.search(text)
+            self._last_result = f"{self._last_result}\n{text}" if more else text
         self._labels.saw(text)
-        if text.lstrip().startswith("ComputerUseError") and call_id in self._args:
+        if text.lstrip().startswith("ComputerUseError") and call_id in self._args and not self._is_kept(call_id):
             self._failed[_action_key({"name": self._names.get(call_id), "args": self._args[call_id]})] = \
                 text.strip().splitlines()[0][:160]
-        app = self._acting.get(call_id)
         name = self._names.get(call_id)
         if name not in ("look", "apps", "wait", "open", WATCH):
             self._acted = went_through(text) or closed_after(text)
@@ -2320,6 +2330,10 @@ class LiveBrain:
                 await self._picture(b64, app, whole=not _CROP.search(text))
         return app
 
+    def _check_failed(self, call_id: str, text: str) -> bool:
+        return (call_id == self._checking and not self._is_kept(call_id) and RENUMBERED_SAID not in text
+                and text.lstrip().startswith(("ComputerUseError", "Not run")))
+
     def _pictures_to_send(self, new: list[dict], message: dict) -> list[str]:
         """Of a picture message: the last of a fused group's, and none of a look that is kept back."""
         if self._prior_result(new, message) in self._kept_ids:
@@ -2349,11 +2363,8 @@ class LiveBrain:
             await self._wire.text(KEPT_BACK.format(app=app))
             return []
         text = self._listed(call_id, text) if name == "apps" else text
-        if call_id == self._checking:
-            if text.lstrip().startswith(("ComputerUseError", "Not run")) and RENUMBERED_SAID not in text:
-                return []
-            if _TREE_WHOLE.search(text):
-                self._same_part(call_id, app, text)
+        if call_id == self._checking and _TREE_WHOLE.search(text):
+            self._same_part(call_id, app, text)
         why = (RENUMBERED + "\n" if call_id in self._renumbered else "") + (REDRAWN + "\n" if call_id in self._redrawn else "")
         await self._wire.text(why + GIVEN[name].format(app=app) + "\n"
                               + (slim(text, self._args[call_id].get("part")) or "(no output)") + _other_windows(text)

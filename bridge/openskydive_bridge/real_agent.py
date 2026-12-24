@@ -327,6 +327,9 @@ class RealAgent:
             self._baseline = driver_patches.offers_element_baseline()
         return self._baseline
 
+    def _window_closed(self, text: str) -> bool:
+        return False
+
     def _model_sees(self, code: str) -> bool:
         """Whether what this call of the model's returns goes to the model, as the driver returns it, when the call
         ends: only such a call is marked "model" (patch 0009)."""
@@ -503,7 +506,7 @@ class RealAgent:
             ran = getattr(self._authorize, "code_ran", None)
             if ran is not None and isinstance(code, str):
                 ran(code, outcome is not None and not isinstance(outcome, Cut)
-                    and getattr(outcome, "success", False) is True)
+                    and getattr(outcome, "success", False) is True and not self._window_closed(_content(outcome)))
             if not plan_step and session == self.session and isinstance(code, str):
                 # The names this call left in the worker, for the element check of later calls (app_bindings). A call
                 # that failed, was cut or never answered may have stopped anywhere.
