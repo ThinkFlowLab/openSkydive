@@ -158,9 +158,10 @@ describe("Cloud voice that starts while dictation has the microphone", () => {
     expect(waits()).toEqual([[], false]);
   });
 
-  it("is not switched on with a task when no voice was on its way", () => {
+  it("is not switched on with a task when no voice was on its way, and dictation takes nothing after the stop", () => {
     bar.handle({ type: "toggleLiveVoice" });
-    dictation.says(WHOLE, true);
+    dictation.says("something else", true);
+    bar.handle({ type: "submit", text: WHOLE });
     expect([ran(), switches()]).toEqual([[WHOLE], []]);
   });
 
@@ -246,7 +247,7 @@ it("a sound means nothing where no Cloud voice is on its way", async () => {
   bar.handle({ type: "toggleLiveVoice" });
   const before = sent.length;
   dictation.hears(true);
-  expect([dictation.listening, sent.length]).toEqual([true, before]);
+  expect([dictation.listening, sent.length]).toEqual([false, before]);
 });
 
 it("a dictation that cannot tell what it hears is not waited for, and vouches for nothing", async () => {

@@ -276,7 +276,7 @@ function howItWorks(api: WelcomeApi, shortcut: string, missing: string[], button
   const talks = api.voice !== null || api.dictation;
   const voice = api.voice === null
     ? "Cloud voice and Streaming are not available on Linux yet."
-    : "If Gemini is your voice, it listens whenever you open the bar, unless you turn it off. Other cloud voices do once you turn them on under Voice.";
+    : "If Gemini is your voice, it listens whenever you open the bar, unless you turn it off. Other cloud voices do once you leave them on.";
   const lines: (string | HTMLElement)[][] = [
     ["Press ", el("kbd", {}, [shortcut]), `, then ${talks ? "say or type" : "type"} what to do.`],
     ["It sees your screen and uses your mouse and keyboard. Use them yourself, and it pauses."],
@@ -412,8 +412,8 @@ function voicePage(
   return [
     el("h1", {}, ["Choose how you talk"]),
     el("p", {}, [streaming === null
-      ? "You can change this later under Voice in the bar."
-      : "Change it later under Voice in the bar, or Streaming in Settings → Models."]),
+      ? "You can change this later in Settings → Voice."
+      : "Change it later in Settings → Voice, or Streaming in Settings → Models."]),
     dictation.node, cloud.node, ...(streaming === null ? [] : [stream.node]), details, error,
     actions(save, notNow(() => clicked === dictation.box, () => keepDictation(api, everPicked), error, next), ...back),
   ];
