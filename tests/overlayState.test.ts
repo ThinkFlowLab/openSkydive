@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adoptedRequest, canAllow, chosenIn, initialState, isDemoActive, partsToSee, preferencesIn, reduce, takesSteering, type OverlayInput, type OverlayState, type Sharing } from "../src/core/overlayState";
+import { followedUp, adoptedRequest, canAllow, chosenIn, initialState, isDemoActive, partsToSee, preferencesIn, reduce, takesSteering, type OverlayInput, type OverlayState, type Sharing } from "../src/core/overlayState";
 
 const run = (inputs: OverlayInput[], from: OverlayState = initialState()): OverlayState =>
   inputs.reduce(reduce, from);
@@ -495,12 +495,68 @@ describe("guide mode", () => {
   });
 });
 
+describe("a new task from the box of a finished one", () => {
+  const over = (...more: OverlayInput[]): OverlayState => run([{ type: "done", task: "t1", summary: "Saved", steps: 1 }, { type: "ui/open" }, ...more], submitted());
+
+  it("starts a task that knows nothing of the last one", () => {
+    const fresh = reduce(over(), { type: "ui/newTask" });
+    expect(fresh).toMatchObject({ phase: "prompt", view: "panel", focused: true, invited: true, task: null, request: "", turns: [] });
+    expect(reduce(fresh, { type: "ui/submit", task: "t2", text: "Sort it", at: 1 })).toMatchObject({ task: "t2", followUp: false, turns: [] });
+  });
+
+  it("keeps words that dictation or Cloud voice put in the box", () => {
+    for (const heard of [{ type: "heard", task: "", text: "Weather", final: false }, { type: "ui/draft", text: "Weather" }] as OverlayInput[]) {
+      expect(reduce(over(heard), { type: "ui/newTask" })).toMatchObject({ draft: "Weather", typed: false });
+    }
+    expect(reduce(over({ type: "heard", task: "", text: "Weather", final: false }), { type: "ui/newTask" }).heard).toBe("Weather");
+  });
+
+  it("starts no listening of its own", () => {
+    const quiet = run([{ type: "ui/open" }, { type: "done", task: "t1", summary: "Saved", steps: 1 }], submitted());
+    expect([quiet.invited, reduce(quiet, { type: "ui/newTask" }).invited]).toEqual([false, false]);
+  });
+
+  it("keeps the words the person typed", () => {
+    expect(reduce(over({ type: "ui/typed", text: "Sort it" }), { type: "ui/newTask" })).toMatchObject({ draft: "Sort it", typed: true });
+  });
+
+  it("forgets a stopped task that was to be followed up", () => {
+    const following = run([{ type: "ui/stop" }, { type: "ui/open", followUp: true }], submitted());
+    expect(reduce(following, { type: "ui/newTask" })).toMatchObject({ phase: "prompt", turns: [] });
+  });
+
+  it("names the last request there is to follow up, or none", () => {
+    const first = { request: "Open Mail", summary: "Opened" };
+    const following = run([{ type: "ui/stop" }, { type: "ui/open", followUp: true }], { ...submitted(), turns: [first] });
+    expect(followedUp(following)).toBe("Export this report");
+    expect(followedUp(over())).toBe("Export this report");
+    expect([followedUp(run([{ type: "ui/open" }])), followedUp(submitted())]).toEqual(["", ""]);
+  });
+
+  it("does nothing while a task runs", () => {
+    const running = submitted();
+    expect(reduce(running, { type: "ui/newTask" })).toBe(running);
+  });
+});
+
 describe("stopping", () => {
-  it("says it stopped, forgets the task, and goes idle once it settles", () => {
+  it("says it stopped, forgets the task, and keeps its Follow up on screen once it settles", () => {
     const stopped = reduce(submitted(), { type: "ui/stop" });
     expect(stopped).toMatchObject({ phase: "stopped", message: "Stopped", fresh: true, task: null, view: "pill", focused: false });
-    expect(reduce(stopped, { type: "ui/settle" })).toMatchObject({ phase: "idle", task: null });
+    const settled = reduce(stopped, { type: "ui/settle" });
+    expect(settled).toMatchObject({ phase: "stopped", fresh: false, task: null });
+    expect(reduce(settled, { type: "ui/open", followUp: true }).turns).toEqual([{ request: "Export this report", summary: "Stopped" }]);
     expect(reduce(stopped, { type: "ui/dismiss" }).phase).toBe("idle");
+  });
+
+  it("goes idle once another agent's stopped task settles: it has nothing to follow up", () => {
+    const theirs = run([{ type: "ui/open" }, { type: "ui/submit", task: "t1", text: "Export the ledger", at: 0, fromAgent: true }, { type: "ui/stop" }]);
+    expect(reduce(theirs, { type: "ui/settle" }).phase).toBe("idle");
+  });
+
+  it("keeps its notice when something says stop again, as another agent may", () => {
+    const stopped = reduce(submitted(), { type: "ui/stop" });
+    expect(reduce(stopped, { type: "ui/stop" })).toBe(stopped);
   });
 
   it("closes at once when there is nothing running to stop", () => {
@@ -524,7 +580,7 @@ describe("stopping", () => {
     expect(reduce(next, { type: "stopped", task: "t1" })).toBe(next);
   });
 
-  it("forgets a stopped task once its notice goes, is dismissed, or its prompt is closed", () => {
+  it("forgets a stopped task once the bar is opened afresh, it is dismissed, or its prompt is closed", () => {
     const stopped = reduce(submitted(), { type: "ui/stop" });
     for (const end of [[{ type: "ui/settle" }], [{ type: "ui/dismiss" }], [{ type: "ui/open", followUp: true }, { type: "ui/close" }]] as OverlayInput[][]) {
       const state = run([...end, { type: "ui/open" }, { type: "ui/submit", task: "t2", text: "Sort it", at: 1 }], stopped);

@@ -2301,6 +2301,27 @@ describe("how a task ended", () => {
     expect(placeholder()).toMatch(/what to do/i);
   });
 
+  it("says which task the box goes on from, and offers a new one", () => {
+    const following = (): HTMLElement => root.querySelector("[data-part=following]")!.parentElement as HTMLElement;
+    const over = [...started, done, { type: "ui/open" }] as OverlayInput[];
+    show(state(over));
+    expect(text("[data-part=following]")).toBe("Following up on: Export this report");
+    expect(following().hidden).toBe(false);
+    button("New task").click();
+    expect(intents).toEqual([{ type: "newTask" }]);
+    show(state([...over, { type: "ui/newTask" }]));
+    expect(following().hidden).toBe(true);
+    show(state([...started, { type: "ui/stop" }, { type: "ui/open", followUp: true }]));
+    expect(following().hidden).toBe(false);
+    show({ ...state(over), uiLocale: "zh-CN" });
+    expect([text("[data-part=following]"), button("新任务").title]).toEqual(["追问：Export this report", "重新开始，不带上一个任务的内容"]);
+  });
+
+  it.each([[started], [[{ type: "ui/open" }] as OverlayInput[]]])("names no task to go on from while one runs, or before the first", (inputs) => {
+    show(state([...inputs, { type: "ui/open" }]));
+    expect(root.querySelector("[data-part=following]")!.parentElement!.hidden).toBe(true);
+  });
+
   it("follows a stopped task up by its button, which shows no shortcut: the bar's own starts afresh", () => {
     const keys = keyLabels(defaultBindings("windows"), "windows");
     createView(root, (intent) => intents.push(intent), () => keys, true, noHistory)(state([...started, { type: "ui/stop" }]));

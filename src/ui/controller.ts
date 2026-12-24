@@ -34,7 +34,7 @@ import type { Hearing } from "./voice";
 import { reasonOf } from "./voiceChecklist";
 
 const TICK_MS = 1000;
-/** How long the bar shows how a task ended before it settles; a stopped task's notice then goes away. */
+/** How long the bar shows how a task ended before it settles; a stopped task that cannot be followed up then goes away. */
 export const NOTICE_MS = 4000;
 /** How long the pill shows what voice could not pass on. */
 export const VOICE_ALERT_MS = 4000;
@@ -115,6 +115,11 @@ function recap(state: OverlayState): { previous_request: string; previous_summar
 }
 
 const soundField = (state: OverlayState): { voice_sound?: false } => (state.voiceSound ? {} : { voice_sound: false });
+
+/** What the bar alone does, with an action of the same name. */
+type PlainIntent = Extract<PanelIntent, { type: "newTask" }>;
+const PLAIN: readonly string[] = ["newTask"] satisfies PlainIntent["type"][];
+const isPlain = (intent: PanelIntent): intent is PlainIntent => PLAIN.includes(intent.type);
 
 /** Joins the three parts: intents and agent events go into the reducer; the result is drawn. */
 export class Controller {
@@ -291,6 +296,7 @@ export class Controller {
   }
 
   private handlePanel(intent: PanelIntent): void {
+    if (isPlain(intent)) return this.apply({ type: `ui/${intent.type}` });
     switch (intent.type) {
       case "typed":
         return this.apply({ type: "ui/typed", text: intent.text });

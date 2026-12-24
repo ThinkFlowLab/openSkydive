@@ -387,6 +387,8 @@ type AskAction =
 export type UiAction =
   /** `followUp`: a stopped task's turns stay, for the next request to go on from. */
   | { type: "ui/open"; followUp?: true }
+  /** The box of a finished or stopped task takes a request of its own: nothing of that task goes with it. */
+  | { type: "ui/newTask" }
   | { type: "ui/toggleContinuous" }
   | { type: "ui/close" }
   | { type: "ui/submit"; task: string; text: string; at: number; fromAgent?: boolean; agentsMode?: OverlayMode | undefined }
@@ -425,7 +427,7 @@ export type UiAction =
   | { type: "ui/setPreferences"; chosen: Chosen }
   | { type: "ui/setupGaps"; gaps: SetupGaps }
   | { type: "ui/tick"; at: number }
-  /** The seconds after a task ended are over: the bar settles, and a stopped task's notice goes away. */
+  /** The seconds after a task ended are over: the bar settles, and a stopped task's notice goes if it offers no Follow up. */
   | { type: "ui/settle" }
   /** The voice alert `text` has been shown long enough; a newer one stays. */
   | { type: "ui/voiceAlertExpired"; text: string };
@@ -539,7 +541,7 @@ export const STOPPED_WITH_VOICE = "Stopped. Cloud voice is off";
  * be followed up as a new task by the notice's Follow up (`open`). Another agent's keeps nothing, whoever stopped it.
  */
 const stopped = (state: OverlayState): OverlayState =>
-  isRunning(state.phase)
+  state.phase === "stopped" ? state : isRunning(state.phase)
     ? {
         ...toIdle(state), phase: "stopped", message: state.liveVoice.on ? STOPPED_WITH_VOICE : STOPPED, view: "pill", fresh: true,
         turns: state.fromAgent ? [] : [...state.turns, { request: adoptedRequest(state), summary: STOPPED }],
@@ -793,6 +795,21 @@ function open(state: OverlayState, followUp: boolean): OverlayState {
   return { ...state, ...opened, invited: takesRequest(state.phase) };
 }
 
+/** The task the next request in the box goes on from, in the person's words; "" when it starts one of its own. */
+export function followedUp(state: OverlayState): string {
+  if (!takesRequest(state.phase)) return "";
+  if (state.task !== null) return state.request;
+  const last = state.turns.at(-1);
+  return last === undefined ? "" : last.request;
+}
+
+/** The words in the box stay, typed or heard, and so does whether dictation listens. */
+function newTask(state: OverlayState): OverlayState {
+  if (followedUp(state) === "") return state;
+  const { liveVoice, draft, heard, invited } = state;
+  return { ...toIdle(state), liveVoice, draft, heard, invited, phase: "prompt", view: "panel", focused: true };
+}
+
 function close(state: OverlayState): OverlayState {
   if (state.phase === "prompt") return toIdle(state);
   if (state.phase === "idle" || (state.view === "pill" && !state.focused)) return state;
@@ -802,7 +819,7 @@ function close(state: OverlayState): OverlayState {
 }
 
 function settled(state: OverlayState): OverlayState {
-  if (state.phase === "stopped") return toIdle(state);
+  if (state.phase === "stopped" && state.turns.length === 0) return toIdle(state);
   return state.fresh ? { ...state, fresh: false } : state;
 }
 
@@ -844,8 +861,8 @@ function reduceKeptChoice(state: OverlayState, action: KeptChoice | AskAction): 
   }
 }
 
-type Work = Extract<UiAction, { type: "ui/submit" | "ui/followTurns" | "ui/pickUp" | "ui/steer" }>;
-const isWork = (action: Work | KeptChoice | AskAction): action is Work => ["ui/submit", "ui/followTurns", "ui/pickUp", "ui/steer"].includes(action.type);
+type Work = Extract<UiAction, { type: "ui/submit" | "ui/newTask" | "ui/followTurns" | "ui/pickUp" | "ui/steer" }>;
+const isWork = (action: Work | KeptChoice | AskAction): action is Work => ["ui/submit", "ui/newTask", "ui/followTurns", "ui/pickUp", "ui/steer"].includes(action.type);
 const isGuideAction = (action: UiAction): action is GuideAction => ["ui/guideNext", "ui/endGuide"].includes(action.type);
 
 /** What gives the bar a task, or the task new words. */
@@ -853,6 +870,8 @@ function reduceWork(state: OverlayState, action: Work): OverlayState {
   switch (action.type) {
     case "ui/submit":
       return submit(state, action);
+    case "ui/newTask":
+      return newTask(state);
     case "ui/followTurns":
       return { ...state, turns: action.turns };
     case "ui/pickUp":
