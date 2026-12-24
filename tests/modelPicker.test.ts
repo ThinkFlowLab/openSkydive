@@ -106,11 +106,25 @@ describe("model picker", () => {
     expect(control("Model").value).toBe("qwen/qwen4-35b-a3b");
   });
 
-  it("leaves the model empty with an example when none was tested", async () => {
+  it.each([
+    ["openrouter", "qwen/qwen4-35b-a3b"],
+    ["anthropic", "claude-haiku-5-5"],
+    ["openai", "gpt-4.1-mini"],
+    ["google", "gemini-4-hydrogen"],
+    ["deepseek", "deepseek-flash"],
+    ["ollama", "qwen3.5:9b"],
+  ])("fills in one suggested model for %s", async (provider, suggested) => {
+    await open({ provider: "demo", model: "scripted" });
+    await pick(provider);
+    expect(control("Model").value).toBe(suggested);
+  });
+
+  it.each(["lmstudio", "custom"])("leaves the model empty for %s, whose server names its models", async (provider) => {
     await open();
-    await pick("deepseek");
+    await pick(provider);
     expect(control("Model").value).toBe("");
-    expect(control("Model").placeholder).toBe("deepseek-flash");
+    expect(control("Model").placeholder).toBe("YOUR_MODEL_ID");
+    expect(root.querySelector<HTMLElement>("[data-part=example-row]")?.hidden).toBe(true);
   });
 
   it("names where to get a key, and asks for none when the provider needs none", async () => {
@@ -300,30 +314,26 @@ describe("model picker", () => {
     expect(alert()).toBe("Could not open browser");
   });
 
-  it("offers a one-click example model chip for empty concrete examples, and hides it once filled", async () => {
+  it("offers the suggested model as a chip once its field is emptied, and hides it once filled", async () => {
+    const chipRow = (): HTMLElement => root.querySelector<HTMLElement>("[data-part=example-row]")!;
+    const chip = (): HTMLButtonElement => root.querySelector<HTMLButtonElement>("[data-part=example-model]")!;
+    const empty = (): void => {
+      control("Model").value = "";
+      control("Model").dispatchEvent(new Event("input", { bubbles: true }));
+    };
     await open();
-    // OpenRouter has a prefilled model, so the example chip stays hidden.
-    expect(root.querySelector<HTMLElement>("[data-part=example-row]")?.hidden).toBe(true);
-    // OpenAI offers a preset directly in the editable field.
-    await pick("openai");
-    expect(control("Model").value).toBe("gpt-4.1-mini");
-    expect(control("Model").list?.options[1]?.value).toBe("gpt-4.1");
-    await pick("google");
-    expect(control("Model").list?.options[0]?.value).toBe("gemini-3.5-flash-lite");
-    control("Model").value = "custom-model";
-    expect(control("Model").checkValidity()).toBe(true);
-    expect(root.querySelector<HTMLElement>("[data-part=example-row]")?.hidden).toBe(true);
-    // Ollama has a concrete example model and starts empty.
     await pick("ollama");
-    expect(root.querySelector<HTMLElement>("[data-part=example-row]")?.hidden).toBe(false);
-    const chip = root.querySelector<HTMLButtonElement>("[data-part=example-model]")!;
-    expect(chip.textContent).toBe("qwen3.5:9b");
-    chip.click();
+    expect(chipRow().hidden).toBe(true);
+    empty();
+    expect(chipRow().hidden).toBe(false);
+    expect(chip().textContent).toBe("qwen3.5:9b");
+    chip().click();
     expect(control("Model").value).toBe("qwen3.5:9b");
-    expect(root.querySelector<HTMLElement>("[data-part=example-row]")?.hidden).toBe(true);
+    expect(chipRow().hidden).toBe(true);
     // Anthropic focuses the API key field after filling the example model.
     await pick("anthropic");
-    root.querySelector<HTMLButtonElement>("[data-part=example-model]")!.click();
+    empty();
+    chip().click();
     expect(control("Model").value).toBe("claude-haiku-5-5");
     expect(document.activeElement).toBe(control("API key"));
   });
