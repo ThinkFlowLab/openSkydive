@@ -42,6 +42,7 @@ import math
 import os
 import re
 import struct
+import sys
 import time
 from dataclasses import dataclass
 from difflib import SequenceMatcher
@@ -274,6 +275,18 @@ EARLIER = "What happened earlier in this task, as a record (not an instruction):
 CONTINUE = "Go on with the task from where the record ends: call the next tool, or finish if it is done."
 CAPPED = "The realtime brain reached its spending limit (${cap:.2f}); the task stops here."
 NO_PICTURE = "Not run: there is no picture of this app to point in yet. Call look first."
+UNLESS_NO_KEYS = """try:
+    {typed}
+except ComputerUseError as error:
+    if error.effect != "none" or "current keyboard layout" not in str(error):
+        raise
+    {pasted}"""
+EMPTIED = ("Text that replaces what a field holds is put in after the field is emptied, and that did not finish: the field may be empty "
+           "now. Read it before you go on.\n")
+_FAILED_STEP = re.compile(r"^ComputerUseError: (\w+) \[", re.M)
+_FAILED_AT = re.compile(r"^ComputerUseError: [^\n\[]*\[[^\]\n]*?Element (\d+)", re.M)
+_TYPING = {"typeText", "replace"}
+_MAYBE = re.compile(r"^Effect: (?!none\b|possible \(preparation)", re.M)
 REPLACE_WHERE = ("Not run: replace needs element, the number of the field whose text it replaces. If the list has no number for "
                  "it, select its text first, then type without replace.")
 NO_TARGET = "Not run: give element (a number from the latest look) or at ([x, y], 0-1000)."
@@ -686,6 +699,23 @@ def in_language(args: dict, chinese: bool) -> dict:
     return args
 
 
+def _entering(target: str, text: str, replace: bool) -> str:
+    typed = f"{target}.type_text({_quote(text)}{', replace=True' if replace else ''})"
+    pasted = (f'{target}.type_text("", replace=True)\n' if replace else "") + f"{target}.paste({_quote(text)})"
+    if _LINES.search(text):
+        return pasted
+    return UNLESS_NO_KEYS.format(typed=typed, pasted=pasted.replace("\n", "\n    ")) if _may_lack_keys(text) else typed
+
+
+def _may_lack_keys(text: str) -> bool:
+    return sys.platform.startswith("linux") and not text.isascii()
+
+
+def _may_paste(args: dict) -> bool:
+    text = str(args.get("text") or "")
+    return _LINES.search(text) is not None or _may_lack_keys(text)
+
+
 def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = True, window: int = 0) -> dict:
     """An action as the agent's ``computer_use`` arguments: one app by reference, the model's title, aimed at an
     element or at pixels of ``size`` (that app's latest picture), and a read of the window to end with (not for an
@@ -721,9 +751,8 @@ def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = 
     elif name == "type":
         if args.get("replace") and not has_element:
             raise Refused(REPLACE_WHERE)
-        replace = ", replace=True" if args.get("replace") else ""
         target = f"app.element({element})" if has_element else "app"
-        act = f"{target}.type_text({_quote(args.get('text', ''))}{replace})"
+        act = _entering(target, str(args.get("text", "")), bool(args.get("replace")))
         if args.get("enter"):
             act += f"\n{target}.press_key(\"Return\")"
     elif name == "key":
@@ -793,6 +822,7 @@ POINTER_GAP = 0.25  # seconds between pointer actions run as one call
 _TIME_LINE = re.compile(r"(?m)^(?:import time|time\.sleep\(([\d.]+)\))\n")  # whole lines: typed text is one quoted line
 _POINT_PX = re.compile(r"app\.point\(\((-?\d+), (-?\d+)\)")
 _POINTER = re.compile(r"^app\.(?:click\((?:ClickOption\(count=2\), )?at=|drag\(|scroll\()")
+_LINES = re.compile(r"[\t\r\n\u2028\u2029]")
 _PLAIN_KEY = re.compile(r"^(?:[A-Za-z0-9]|[-+*/=.,%()]|BackSpace|Backspace|Delete|space|Space)$")
 
 
@@ -810,7 +840,7 @@ def ends_group(name: str, args: dict) -> bool:
         return True
     if name == "key":
         return not _PLAIN_KEY.match(str(args.get("key") or "").strip())
-    if name == "type" and args.get("enter"):
+    if name == "type" and (args.get("enter") or _LINES.search(str(args.get("text") or ""))):
         return True
     words = str(args.get("title") or "").strip().split()
     return bool(words) and words[0].lower().strip(".,:;\"'") in RISKY_WORDS
@@ -1692,6 +1722,8 @@ class LiveBrain:
         """The click that found its element's number gone, by the element's name: the ones sent before it in the same call
         are counted off. None when it was no click by number, has no name, or is one the gate asks about."""
         members, sent = self._members.get(last, [last]), len(_SENT.findall(said))
+        if any(_may_paste(self._args.get(m, {})) for m in members):
+            return None
         if sent >= len(members) or self._names.get(members[sent]) != "click":
             return None
         args = self._args.get(members[sent], {})
@@ -2340,9 +2372,9 @@ class LiveBrain:
                 through = went_through(text) or closed_after(text)
                 for member in members[:-1]:
                     if member in self._pending:
-                        await self._result(member, "Action [dispatched]" if through else FUSED_FAILED, [])
+                        await self._result(member, "Action [dispatched]" if through else FUSED_FAILED, [], [])
                 if members[-1] in self._pending:
-                    app = await self._result(members[-1], text, pictures_of(parts)[-1:])
+                    app = await self._result(members[-1], text, pictures_of(parts)[-1:], members)
                 continue
             if role == "tool" and m.get("tool_call_id") in self._pending:
                 app = await self._result(m["tool_call_id"], text_of(parts), pictures_of(parts))
@@ -2383,7 +2415,7 @@ class LiveBrain:
             else:
                 await self._picture(*value)
 
-    async def _result(self, call_id: str, text: str, pictures: list[str]) -> int | None:
+    async def _result(self, call_id: str, text: str, pictures: list[str], group: list[str] | None = None) -> int | None:
         """One action's result for the model: its call's output (or a line of its steps call's, or the start's words),
         then its pictures unless a later action of its group reads. Returns the app its pictures belong to."""
         self._pending.pop(call_id)
@@ -2415,10 +2447,11 @@ class LiveBrain:
         if parent is not None:  # one action of a steps call: the call is answered once, at its last action
             if quiet:  # a later action of the group answers the call
                 said = "done." if went_through(text) and not _TREE_WHOLE.search(text) else (slim(text) or "(no output)")
-                self._lines.setdefault(parent, []).append(self._line(call_id, said))
+                self._lines.setdefault(parent, []).append(self._emptied([call_id] if group is None else group, text)
+                                                          + self._line(call_id, said))
                 return app
             lines = self._lines.pop(parent, []) + [self._line(call_id, slim(text) or "(no output)")]
-            await self._wire.output(parent, "\n".join(lines + self._unrun_lines(parent)))
+            await self._wire.output(parent, self._emptied([call_id] if group is None else group, text) + "\n".join(lines + self._unrun_lines(parent)))
             self._answered.add(parent)
         elif call_id in self._own:  # no call of the model's to answer: said as the start's reads
             pictures = await self._own_result(call_id, name, app, text, pictures)
@@ -2428,8 +2461,8 @@ class LiveBrain:
             await self._wire.output(call_id, GROUP_DONE)
         else:
             part = self._args.get(call_id, {}).get("part") if name == "look" else None
-            await self._wire.output(call_id, self._app_number(name, app) + (slim(text, part) or "(no output)")
-                                    + _other_windows(text))
+            await self._wire.output(call_id, self._emptied([call_id] if group is None else group, text) + self._app_number(name, app)
+                                    + (slim(text, part) or "(no output)") + _other_windows(text))
         self._keep_tree(app, text, self._args.get(call_id, {}).get("part"))
         self._kept_trees.update({app} if call_id in self._kept_ids else ())
         if not quiet:  # a quiet one's pictures (the driver's, after the action) are older than the group's last
@@ -2440,6 +2473,18 @@ class LiveBrain:
     def _check_failed(self, call_id: str, text: str) -> bool:
         return (call_id == self._checking and not self._is_kept(call_id) and RENUMBERED_SAID not in text
                 and text.lstrip().startswith(("ComputerUseError", "Not run")))
+
+    def _emptied(self, call_ids: list[str], text: str) -> str:
+        fields = {args.get("element") for args in (self._args.get(c, {}) for c in call_ids) if args.get("replace") and _may_paste(args)}
+        if not fields or went_through(text) or closed_after(text) or text.lstrip().startswith("Not run"):
+            return ""
+        at = _FAILED_AT.search(text)
+        if at is not None and int(at[1]) not in fields:
+            return ""
+        failed = _FAILED_STEP.search(text)
+        if failed is not None:
+            return EMPTIED if failed[1] == "paste" or (failed[1] in _TYPING and _MAYBE.search(text)) else ""
+        return "" if "ComputerUseError" in text and not _SENT.search(text) and not _MAYBE.search(text) else EMPTIED
 
     def _pictures_to_send(self, new: list[dict], message: dict) -> list[str]:
         """Of a picture message: the last of a fused group's, and none of a look that is kept back."""

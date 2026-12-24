@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from openskydive_bridge.code_loop import clicks_repeatedly
 
-from openskydive_bridge import live_brain, live_qwen
+from openskydive_bridge import code_check, gate, live_brain, live_qwen
 from openskydive_bridge.authorizer import INTERRUPTED, NOT_RUN
 from openskydive_bridge.confirmation import STEERED_NOTE
 from openskydive_bridge.id_ledger import RENUMBERED_SAID, STALE_IDS
@@ -2938,3 +2938,255 @@ def test_replacing_text_needs_the_field_it_is_in():
         live_brain.translate("type", typed, None)
     assert "app.element(4).type_text(\"new\", replace=True)" in live_brain.translate("type", {**typed, "element": 4}, None)["code"]
     assert "app.type_text(\"new\")" in live_brain.translate("type", {**typed, "replace": False}, None)["code"]
+
+
+def test_text_of_several_lines_is_pasted_as_the_driver_types_one():
+    def code(**more):
+        return live_brain.translate("type", {"app": 1, "title": "Write it", **more}, None)["code"]
+
+    assert 'app.paste("def f():\\n\\treturn 1")' in code(text="def f():\n\treturn 1")
+    assert "type_text" not in code(text="a\nb")
+    assert code(text="a\nb", enter=True).count('press_key("Return")') == 1
+
+
+@pytest.mark.parametrize("mark", ["\n", "\t", "\r", "\u2028", "\u2029"])
+def test_every_mark_the_driver_does_not_type_is_pasted(mark):
+    code = live_brain.translate("type", {"app": 1, "title": "Write it", "text": f"Ann{mark}Lee"}, None)["code"]
+    assert "app.paste(" in code and "type_text" not in code
+    assert live_brain.ends_group("type", {"text": f"Ann{mark}Lee", "title": "Write it"})
+
+
+@pytest.mark.parametrize("text", ["one\ntwo\nthree", "\ntwo", "Ann\tLee"])
+def test_several_lines_that_replace_a_fields_text_go_into_the_emptied_field_in_one_piece(text):
+    code = live_brain.translate("type", {"app": 1, "title": "Write it", "text": text, "element": 4, "replace": True}, None)["code"]
+    assert f'app.element(4).type_text("", replace=True)\napp.element(4).paste({live_brain._quote(text)})\n' in code
+
+
+class DriverError(Exception):
+    def __init__(self, said, effect):
+        super().__init__(f"typeText [Window 0]: {said}\nEffect: {effect}")
+        self.effect = effect
+
+
+class Field:
+    def __init__(self, fails=None):
+        self.fails, self.did = fails, []
+
+    def app(self, _number):
+        return self
+
+    element = app
+
+    def read(self, **_view):
+        pass
+
+    def press_key(self, key):
+        self.did.append(key)
+
+    def paste(self, text):
+        self.did.append(("paste", text))
+
+    def type_text(self, text, replace=False):
+        if self.fails and text:
+            raise self.fails
+        self.did.append(("type", text, replace))
+
+
+NOT_ON_IT = "The driver cannot type some characters of this text with the current keyboard layout; nothing was typed."
+
+
+@pytest.fixture
+def on_linux(monkeypatch):
+    monkeypatch.setattr(live_brain.sys, "platform", "linux")
+
+
+def _entered(field, text, **more):
+    args = {"app": 1, "title": "Write it", "element": 4, "text": text, "enter": True, **more}
+    code = live_brain.translate("type", args, None)["code"]
+    assert code_check.check(code) is None
+    exec(code.replace("time.sleep(", "abs("), {"computer": field, "ComputerUseError": DriverError})
+    return field.did
+
+
+@pytest.mark.parametrize("text", ["Привет", "abc 测试", "naïve {x} 'a' \"b\" \\n"])
+def test_text_the_keyboard_layout_does_not_have_is_pasted(on_linux, text):
+    assert _entered(Field(DriverError(NOT_ON_IT, "none")), text) == [("paste", text), "Return"]
+    assert _entered(Field(DriverError(NOT_ON_IT, "none")), text, replace=True) == [("type", "", True), ("paste", text), "Return"]
+    assert _entered(Field(), text) == [("type", text, False), "Return"]
+
+
+@pytest.mark.parametrize("said, effect", [
+    (NOT_ON_IT, "partial"), (NOT_ON_IT, "possible"), ("The original control lost keyboard focus during continuous input.", "partial"),
+    ("The element is not editable.", "none")])
+@pytest.mark.parametrize("replace", [False, True])
+def test_text_is_not_pasted_after_a_part_of_it_was_typed_or_for_another_reason(on_linux, said, effect, replace):
+    field = Field(DriverError(said, effect))
+    with pytest.raises(DriverError):
+        _entered(field, "Привет", replace=replace)
+    assert field.did == []
+
+
+@pytest.mark.parametrize("platform, text", [("linux", "Ann Lee"), ("darwin", "Привет"), ("win32", "Привет")])
+def test_text_the_driver_can_type_is_only_typed(monkeypatch, platform, text):
+    monkeypatch.setattr(live_brain.sys, "platform", platform)
+    assert "paste" not in live_brain.translate("type", {"app": 1, "title": "Write it", "text": text}, None)["code"]
+
+
+@pytest.mark.parametrize("title, text, label", [("Fill in", "пароль", ""), ("Fill in", "Привет", "4 secure text field Password"), ("Send it", "Привет", "")])
+def test_text_that_may_be_pasted_asks_as_typed_text_does(on_linux, title, text, label):
+    code = live_brain.translate("type", {"app": 1, "title": title, "element": 4, "text": text}, None)["code"]
+    asked = gate.needs_confirmation(title, f"app = computer.app(1)\napp.element(4).type_text({live_brain._quote(text)})", label=label)
+    assert gate.needs_confirmation(title, code, label=label) is asked
+
+
+CLEARED = "Action [dispatched]: #1 Window 0 / Element 4 / typeText. Native text replacement accepted."
+
+
+@pytest.mark.parametrize("said, told", [
+    (CLEARED + "\nComputerUseError: paste [Window 0]: the clipboard is not available", True),
+    ("Stopped after 15 s: the call was cut.", True),
+    (CLEARED + "\nAction [dispatched]: #2 Window 0 / Element 4 / paste. Sent.", False),
+    ("ComputerUseError: typeText [Window 0]: element 4 cannot be edited", False),
+    ("ComputerUseError: typeText [Window 0]: element 4 cannot be edited\nEffect: none", False),
+    ("ComputerUseError: typeText [Window 0]: no\nRequested input was not dispatched.\nEffect: possible (preparation or cleanup)", False),
+    ("ComputerUseError: typeText [Window 0]: the answer was lost\nEffect: possible", True),
+    ("ComputerUseError: typeText [Window 0]: the answer was lost\nEffect: partial", True),
+    ("Not run: the user said no.", False)])
+@pytest.mark.parametrize("grouped", [False, True])
+@pytest.mark.parametrize("text", ["one\ntwo", "Привет"])
+def test_the_model_is_told_when_a_field_was_emptied_and_its_text_may_not_be_in_it(on_linux, text, said, told, grouped):
+    typed = {"app": 1, "title": "Write it", "text": text, "element": 4, "replace": True}
+    first = act(1, "steps", app=1, actions=[{"do": "type", **typed}]) if grouped else act(1, "type", **typed)
+    b = brain([[first], [act(2, "look", app=1)]])
+    history = [{"role": "user", "content": "Write two lines"}]
+    call = ask(b, history).calls[0]
+    ask(b, history + result(call["id"], said))
+    answer = next(s[2] for s in sent() if s[0] == "output")
+    assert ("the field may be empty now" in answer) is told and said.splitlines()[-1] in answer
+
+
+NO_PASTE = "ComputerUseError: paste [Window 0]: paste was not started.\nEffect: none"
+CLICKED = "Action [dispatched]: #1 Window 0 / Element 6 / click."
+
+
+@pytest.mark.parametrize("said, told", [
+    (CLEARED + "\n" + NO_PASTE, True),
+    ("Stopped after 15 s: the call was cut.", True),
+    (CLEARED + "\nComputerUseError: the desktop session ended", True),
+    ("ComputerUseError: replace [Window 0 / Element 4]: the answer was lost\nEffect: possible", True),
+    ("ComputerUseError: replace [Window 0 / Element 4]: read-only\nEffect: none", False),
+    (CLEARED + "\nComputerUseError: click [Window 0 / Element 6]: no answer\nEffect: possible", False),
+    (CLEARED + "\nAction [dispatched]: #2 Window 0 / Element 6 / click.", False)])
+@pytest.mark.parametrize("grouped", [False, True])
+def test_a_field_emptied_by_the_first_action_of_a_group_is_told_once(on_linux, said, told, grouped):
+    typed, click = {"text": "Анна", "element": 4, "replace": True, "title": "Name"}, {"element": 6, "title": "Tick it"}
+    first = ([act(1, "steps", app=1, actions=[{"do": "type", **typed}, {"do": "click", **click}])] if grouped else
+             [act(1, "type", app=1, **typed), act(2, "click", app=1, **click)])
+    b = brain([first, [act(3, "look", app=1)]])
+    history = [{"role": "user", "content": "Fill it in"}]
+    call = ask(b, history).calls[0]
+    assert "paste" in call["args"]["code"] and "element(6)" in call["args"]["code"]
+    ask(b, history + result(call["id"], said))
+    answers = [s[2] for s in sent() if s[0] == "output"]
+    assert sum(answer.count("the field may be empty now") for answer in answers) == told
+    assert not told or answers[-1].startswith("Text that replaces")
+
+
+@pytest.mark.parametrize("clicks", [(6, 7, 8, 9), (6, 6)])
+@pytest.mark.parametrize("grouped", [False, True])
+@pytest.mark.parametrize("said", [CLEARED + "\n" + NO_PASTE, "Stopped after 15 s: the call was cut."])
+def test_an_emptied_field_is_told_when_the_actions_are_sent_in_two_calls(on_linux, clicks, grouped, said):
+    does = [("type", {"text": "Анна", "element": 4, "replace": True, "title": "Name"}),
+            *(("click", {"element": n, "title": f"Tick {n}"}) for n in clicks)]
+    first = ([act(1, "steps", app=1, actions=[{"do": do, **more} for do, more in does])] if grouped else
+             [act(i, do, app=1, **more) for i, (do, more) in enumerate(does, 1)])
+    b = brain([first, [act(9, "look", app=1)]])
+    history = [{"role": "user", "content": "Fill it in"}]
+    call = ask(b, history).calls[0]
+    assert f"element({clicks[-1]})" not in call["args"]["code"] or clicks == (6, 6)
+    ask(b, history + result(call["id"], said))
+    answers = [s[2] for s in sent() if s[0] == "output"]
+    assert sum(answer.count("the field may be empty now") for answer in answers) == 1
+    assert len(answers) == (1 if grouped else len(does))
+
+
+@pytest.mark.parametrize("failed", [
+    "ComputerUseError: [Element 5]: Element 5 changed since it was last read.\nEffect: none",
+    "ComputerUseError: paste [Window 0 / Element 5]: paste was not started.\nEffect: none",
+    "ComputerUseError: replace [Window 0 / Element 5]: the answer was lost\nEffect: possible"])
+def test_a_field_whose_text_went_in_is_not_told_as_empty_for_the_failure_of_another(on_linux, failed):
+    b = brain([[act(1, "type", app=1, text="Анна", element=4, replace=True, title="Name"),
+                act(2, "type", app=1, text="Минск", element=5, title="City")], [act(3, "look", app=1)]])
+    history = [{"role": "user", "content": "Fill it in"}]
+    call = ask(b, history).calls[0]
+    ask(b, history + result(call["id"], CLEARED + "\n" + failed))
+    assert not any("the field may be empty now" in s[2] for s in sent() if s[0] == "output")
+
+
+@pytest.mark.parametrize("said, told", [(CLICKED + "\nComputerUseError: replace [Window 0 / Element 4]: no\nEffect: none", False),
+                                        (CLICKED + "\n" + CLEARED + "\n" + NO_PASTE, True)])
+def test_a_field_is_told_as_emptied_only_when_the_group_got_to_it(on_linux, said, told):
+    b = brain([[act(1, "click", app=1, element=6, title="Tick it"), act(2, "type", app=1, text="Анна", element=4, replace=True, title="Name")],
+               [act(3, "look", app=1)]])
+    history = [{"role": "user", "content": "Fill it in"}]
+    call = ask(b, history).calls[0]
+    ask(b, history + result(call["id"], said))
+    assert any("the field may be empty now" in s[2] for s in sent() if s[0] == "output") is told
+
+
+@pytest.mark.parametrize("more", [{"text": "one"}, {"replace": False}])
+def test_text_that_empties_no_field_first_says_nothing_of_it(more):
+    b = brain([[act(1, "type", **{"app": 1, "title": "Write it", "text": "one\ntwo", "element": 4, "replace": True, **more})],
+               [act(2, "look", app=1)]])
+    history = [{"role": "user", "content": "Write two lines"}]
+    call = ask(b, history).calls[0]
+    ask(b, history + result(call["id"], CLEARED + "\nComputerUseError: paste [Window 0]: failed"))
+    assert "may be empty" not in next(s[2] for s in sent() if s[0] == "output")
+
+
+@pytest.mark.parametrize("text", ["Login: ann\nPassword: x", "ann\tPassword", "ann\rPassword", "ann\u2028Password"])
+def test_a_risky_word_after_a_new_line_still_asks(text):
+    code = live_brain.translate("type", {"app": 1, "title": "Fill in the form", "text": text}, None)["code"]
+    assert gate.needs_confirmation("Fill in the form", code)
+
+
+def test_a_word_that_only_looks_like_a_new_line_asks_no_more_than_before():
+    assert not gate.needs_confirmation("Write it", 'app.type_text("C:\\\\new")')
+    assert not gate.needs_confirmation("Write it", 'app.type_text("C:\\\\nsend")')
+
+
+def test_after_text_sent_in_two_parts_no_click_is_guessed_to_have_failed(on_linux):
+    b = brain([])
+    b._members = {"c0": ["c1", "c2", "c3"]}
+    b._names = {"c1": "type", "c2": "click", "c3": "click"}
+    b._trees = {1: "\t7 button Seven\n\t8 button Eight"}
+    b._args = {"c1": {"app": 1, "text": "a", "element": 4}, "c2": {"app": 1, "element": 7}, "c3": {"app": 1, "element": 8}}
+    said = "Action [dispatched]: #1\nComputerUseError: element reference expired"
+    assert b._retired_click("c0", said)["element"] == 7
+    for text in ("a\nb", "é"):
+        b._args["c1"]["text"] = text
+        assert b._retired_click("c0", "Action [dispatched]: #1\n" + said) is None
+
+
+def test_text_with_a_new_line_ends_its_group():
+    assert live_brain.ends_group("type", {"text": "ls\n", "title": "List"})
+    assert not live_brain.ends_group("type", {"text": "ls", "title": "List"})
+
+
+@pytest.mark.parametrize("replace", [True, "true", 1])
+def test_replace_replaces_however_it_is_written(replace):
+    code = live_brain.translate("type", {"app": 1, "element": 4, "text": "new", "replace": replace}, None)["code"]
+    assert "replace=True" in code
+
+
+@pytest.mark.parametrize("code", ['app.type_text(r"C:\\transfer")', 'app.type_text(r"C:\\remove")', 'app.type_text("one\\ntransfer")'])
+def test_a_risky_word_after_a_backslash_is_asked_about(code):
+    assert live_brain.needs_confirmation("Type it", code)
+
+
+@pytest.mark.parametrize("text", ["a\nb", "Анна", "Ann"])
+@pytest.mark.parametrize("said, empty", [
+    (f"{CLOSED}\n{WHOLE}", False), (f"{CLOSED}\n{ENDED}", False), ("ComputerUseError: paste: refused\nEffect: possible", True)])
+def test_a_field_whose_window_closed_after_the_text_was_put_in_is_not_said_to_be_empty(on_linux, text, said, empty):
+    _in_a_dialog(f"{DONE_IN_2}\n{said}", {**NAME, "text": text, "replace": True, "enter": True}, grouped=False)
+    assert ("may be empty now" in str(sent())) is (empty and text != "Ann")

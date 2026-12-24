@@ -21,7 +21,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from openskydive_bridge import authorizer
+from openskydive_bridge import authorizer, live_brain
 from openskydive_bridge.app_bindings import Bindings
 from openskydive_bridge.confirmation import STEERED_NOTE
 from openskydive_bridge.element_check import ElementCheck
@@ -279,6 +279,13 @@ FILE, SHELL = 'computer.app("Finder").point((5, 5), window=0)', 'computer.app("T
 async def test_pasted_text_is_asked_about_and_shown():
     for code in ('computer.app("Terminal").paste("rm x\\n")', 'computer.app("Terminal").element(7).paste("rm x\\n")'):
         assert await asked(code, confirm=False) == ['Run in Terminal: "rm x⏎"?']
+
+
+async def test_text_that_may_be_pasted_is_asked_about_and_shown(monkeypatch):
+    monkeypatch.setattr(live_brain.sys, "platform", "linux")
+    code = live_brain.translate("type", {"app": 1, "title": "Go on", "text": "rm тест", "enter": True}, None)["code"]
+    asks = await asked(code.replace("computer.app(1)", 'computer.app("Terminal")'), confirm=False)
+    assert len(asks) == 1 and asks[0].startswith('Run in Terminal: "rm тест"') and "\u23ce" in asks[0]
 
 
 @pytest.mark.parametrize("keys", ["cmd+v", "Ctrl+Shift+V", "shift+Insert"])

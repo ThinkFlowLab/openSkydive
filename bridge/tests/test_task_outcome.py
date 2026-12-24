@@ -4,6 +4,8 @@ import time
 
 import pytest
 
+from openskydive_bridge import task_outcome
+
 from .test_session import Overlay, Scripted
 
 FORM = 'Window 0, App: "Form".\nTree: full\n'
@@ -782,3 +784,11 @@ def test_direct_typing_cannot_fall_back_to_the_caption_after_a_plan_refusal():
     assert not task.refusal('computer.app("Form").element(1).read()\n' + correct, "")
     task.saw(FORM + '1 text field (text-input) 城市, Value: ""')
     assert not task.refusal(wrong, "")
+
+
+@pytest.mark.parametrize("call", ['type_text("Ada")', 'paste("Ada\\nByron")'])
+def test_text_is_not_put_into_a_fields_caption(call):
+    rules = task_outcome.TaskOutcome("Write the name in the form")
+    rules.captions = {5: 6}
+    assert "element 5 is a caption" in rules.refusal(f"app = computer.app(1)\napp.element(5).{call}", "")
+    assert rules.refusal(f"app = computer.app(1)\napp.element(6).{call}", "") is None
