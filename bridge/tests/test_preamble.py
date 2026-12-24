@@ -1,7 +1,7 @@
 import pytest
 
 from openskydive_bridge.id_ledger import WINDOW_FOR_KEYS
-from openskydive_bridge.preamble import mode_preamble, with_preamble
+from openskydive_bridge.preamble import TEXT_INSIDE, mode_preamble, with_preamble
 
 
 def test_acting_asks_for_titles_that_name_risky_actions():
@@ -111,3 +111,9 @@ def test_on_windows_the_model_is_told_to_name_the_window_its_keys_go_to(monkeypa
     # after it were refused.
     monkeypatch.setattr("openskydive_bridge.preamble.sys.platform", platform)
     assert all((WINDOW_FOR_KEYS in mode_preamble(mode)) is told for mode in ("act", "dry", "guide"))
+
+
+@pytest.mark.parametrize("platform, told", (("darwin", False), ("linux", False), ("win32", True)))
+def test_on_windows_the_model_is_told_which_number_of_a_button_to_act_on(monkeypatch, platform, told):
+    monkeypatch.setattr("openskydive_bridge.preamble.sys.platform", platform)
+    assert all((TEXT_INSIDE in mode_preamble(mode)) is told for mode in ("act", "dry", "guide"))

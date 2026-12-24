@@ -492,3 +492,59 @@ async def test_an_outdated_call_that_comes_during_a_pause_waits_for_resume_and_t
     await overlay.send("resume", task="t1")
     await overlay.until("done")
     assert seen["note"].startswith(STALE_IDS) and "Tree: full" in seen["note"]
+
+
+# ---- the text inside a button (Windows) --------------------------------------------------------------------------
+
+EQUALS = ("Window 0, App: \"Calculator\".\nTree: full\n0 window Calculator\n\t58 button Equals, Visual label: 59\n"
+          "\t\t59 text (read-only) \ue94e\n\t85 text (read-only) Standard\n")
+
+
+class Keypad(Desk):
+    """Windows' Calculator, whose keys each have their text as an element of its own; ``button``: what 58 is now."""
+
+    def __init__(self, button="button Equals, Visual label: 59"):
+        super().__init__()
+        self.button = button
+
+    def tree(self):
+        return EQUALS.replace("button Equals, Visual label: 59", self.button)
+
+    async def call(self, name, inputs):
+        number = element_read(inputs["code"])
+        self.reads.append(inputs["code"])
+        line = next((x.strip() for x in self.tree().splitlines() if x.strip().startswith(f"{number} ")), None)
+        text = self.tree() if number is None else f"Element {number}:\nTree: full\n{line}\n"
+        return SimpleNamespace(isError=False, content=[SimpleNamespace(type="text", text=text)])
+
+
+async def click_on(number, desk, kind, monkeypatch, platform="win32"):
+    monkeypatch.setitem(globals(), "calculator", lambda: EQUALS)
+    monkeypatch.setattr("openskydive_bridge.real_agent.sys", SimpleNamespace(platform=platform))
+    notes, asked, _ = await in_a_session(kind, desk, monkeypatch, [("Press =", f"{APP}.element({number}).click()")],
+                                         change="never")
+    assert asked == []
+    return notes[0]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_a_click_on_the_text_inside_a_button_is_told_the_button(kind, monkeypatch):
+    note = await click_on(59, Keypad(), kind, monkeypatch)
+    assert note is not None and note.startswith("Not run") and "element 58" in note and "Equals" in note, note
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("number", [58, 85])
+async def test_the_button_itself_and_a_text_of_no_button_are_clicked(kind, number, monkeypatch):
+    assert await click_on(number, Keypad(), kind, monkeypatch) is None
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_a_text_whose_button_was_another_app_s_is_clicked(kind, monkeypatch):
+    # Numbers are each app's own: here 58 is no button of this app, whatever an earlier tree showed under 58.
+    assert await click_on(59, Keypad("text (read-only) Total"), kind, monkeypatch) is None
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_only_windows_refuses_a_click_on_the_text_inside_a_button(kind, monkeypatch):
+    assert await click_on(59, Keypad(), kind, monkeypatch, platform="darwin") is None

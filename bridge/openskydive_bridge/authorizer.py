@@ -746,6 +746,10 @@ class Authorizer:
         """Every label an element number had in the trees this run has seen: what a call on it was planned on."""
         return self._labels.words(number)
 
+    def element_around(self, number: int) -> int | None:
+        """The element, a button say, last seen with this one as the text inside it."""
+        return self._labels.around(number)
+
     def saw_element(self, result) -> None:
         """A look of the bridge's own at one element, just before a step acts on it: its words go to the labels the
         gate judges. Not to the task's result checks, which read whole windows: a read of one element, with no app
