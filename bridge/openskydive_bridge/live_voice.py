@@ -2089,9 +2089,14 @@ class LiveVoice:
         return self._hands.paused() or self._hands.paused_by_hands()
 
     # --- the connection ----------------------------------------------------------------------------------
+    def _needs_no_try(self) -> bool:
+        """Connected, off, or the try that this sentence waited for failed: it is given back now, not after another."""
+        failed = self._turn is not None and self._turn.connect_failed
+        return self._backend is not None or not self.on or failed
+
     async def _connect(self) -> None:
         async with self._lock:
-            if self._backend is not None or not self.on:
+            if self._needs_no_try():
                 return
             backend = None
             epoch = self._on_epoch
