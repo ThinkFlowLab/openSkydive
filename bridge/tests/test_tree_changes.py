@@ -68,6 +68,7 @@ def test_many_ranges_in_an_app_s_text_take_no_time():
     started = time.monotonic()
     assert changed_lines(line, line.replace("1 text", "2 text")) == 0
     assert changed_lines(f"{line}\n" * 50, f"{line} x\n" * 50) == 50
-    for text in ("Elements [x]: 1–4999\n" * 1000, " | ".join(['5 "a"'] * 10_000), '1 text ' + '" ' * 50_000):
+    long = "Elements [x]: 1" + "0" * 4298 + "–" + "9" * 4299 + "\n"  # few numbers, each as long as int() reads
+    for text in (long * 10, "Elements [x]: 1–4999\n" * 1000, " | ".join(['5 "a"'] * 10_000), '1 text ' + '" ' * 50_000):
         changed_lines(text, text + "x")
     assert time.monotonic() - started < 3

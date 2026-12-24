@@ -20,6 +20,7 @@ from .tree_lines import Element, elements_on
 # The most numbers read from one tree, whose text may hold any ("1–4999", again and again). This runs on the event loop,
 # so the rest of a tree with more is compared as it is written: renumbered, it counts as changed.
 MAX_READ = 50_000
+MAX_NUMBER = 10**8  # an element's number has at most 8 digits here, as in _RANGE and _NESTED
 _APP_ID = re.compile(r"computer\.app\([^()\n]*\)")  # another id of the same app in each driver session
 _QUOTED = re.compile(r'(?<!\S)"[^"\n]*"')  # a window's title, a value
 _NUMBERS = re.compile(r"[0-9]+(?:(?:–|, )[0-9]+)*")  # a number, or a set of them: "5", "5–7, 9"
@@ -105,7 +106,7 @@ class _Reader:
         except ValueError:  # more digits than int() reads: no element's number
             return []
         self.left -= len(found)
-        return found
+        return [element for element in found if element.number < MAX_NUMBER]
 
     def each(self, numbers: str) -> list[str]:
         """The numbers of a set; a range that is none, or more than is left, as it is written."""
