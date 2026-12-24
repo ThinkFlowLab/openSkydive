@@ -134,6 +134,8 @@ predict (a page loads, a menu or dialog opens, a list scrolls).
   display often shows the whole entry (`text 12×7`), not the key just pressed: give those steps `none`
   and check the result on the last one (`text 84` after =). Write a result as the app shows numbers: many
   group the digits (`1,368`, not `1368`). A failed check says what the app shows there instead.
+- A keypad's keys are not in counting order in the tree: most list 7, 8, 9 first. Find each digit's own
+  line (`63 button One` for 1) before you write its `element` and `label`.
 - A step that may change nothing (Clear on a display that may be at 0, a tab that may be open) gets
   `none` and stays in one plan with the steps after it: its check would fail and end the plan.
 - A step whose check fails ends the plan; you get the tree and what ran. So does a dialog of the app

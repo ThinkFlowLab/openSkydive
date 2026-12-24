@@ -181,6 +181,7 @@ _REFUSALS = (
     ("ambiguous_app", r"more than one running app answers to"),
     ("steps", r"steps must be a list"),
     ("element_label", r"is .* in the tree, not "),
+    ("digit", r"its element is the key "),
     ("element_missing", r"is not in the app's tree now"),
     ("label_missing", r"give `label` with `element`"),
     ("focus_unchecked", r"into whatever has the focus"),

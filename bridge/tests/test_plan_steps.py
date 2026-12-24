@@ -5,6 +5,7 @@ import ast
 import pytest
 
 from openskydive_bridge.gate import Decision, Gate, is_input, takes_over_input
+from openskydive_bridge.plan_runner import refusal_kind
 from openskydive_bridge.plan_steps import (
     MAX_STEPS,
     PROMPT_SECTION,
@@ -184,8 +185,9 @@ KEYS = ("1 window Calculator\n\t63 button One, Visual label: 64\n\t\t64 text One
 
 @pytest.mark.parametrize("title, element, label", [("Press 1", 75, "Seven"), ("1", 9, "7"), ("Click the digit 7", 63, "One")])
 def test_a_step_titled_with_one_digit_does_not_press_another(title, element, label):
-    with pytest.raises(InvalidStep, match="titled"):
+    with pytest.raises(InvalidStep, match="titled") as refused:
         read_step({**_press(element, label), "title": title}, KEYS)
+    assert refusal_kind(str(refused.value)) == "digit"
 
 
 @pytest.mark.parametrize("title, element, label", [("Press 1", 63, "One"), ("Press 7", 9, "7"), ("Press 1", 38, "Clear"),
