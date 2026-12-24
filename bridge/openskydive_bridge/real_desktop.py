@@ -51,7 +51,8 @@ class ComputerUseDesktop:
 
     async def reset(self) -> Any:
         """Kill the worker running the code of a call that was cancelled (code_loop.py): the driver is not told."""
-        await self._driver_checked()
+        if self._connection is None and driver_patches.driver_python() is not None:
+            return None
         return await self._connected().call(RESET_TOOL, {})
 
     async def close(self) -> None:

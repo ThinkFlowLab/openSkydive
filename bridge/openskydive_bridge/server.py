@@ -7,6 +7,7 @@ import sys
 import threading
 from typing import Awaitable, Callable, Protocol
 
+from . import driver_patches
 from .protocol import Command, parse_command
 
 log = logging.getLogger(__name__)
@@ -76,7 +77,8 @@ def _own_programs(parent: int) -> list[str]:
     parents = {str(parent)}
     while parents:
         below = [row for row in rows if len(row) == 8 and row[1] in parents]
-        own = [row for row in below if row[1] == str(parent) or row[7].startswith(f"{sys.prefix}{os.sep}")]
+        own = [row for row in below if row[1] == str(parent) or row[7].startswith(f"{sys.prefix}{os.sep}")
+               or driver_patches.runs_the_driver(row[7])]
         found += [word for row in own for word in (row[0], " ".join(row[2:7]))]
         parents = {row[0] for row in own}
     return found

@@ -1,7 +1,10 @@
 """The bridge runs nothing on a driver that lacks a patch it relies on (review 12-18), and says what to do."""
 
 import asyncio
+import contextlib
+import logging
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
@@ -81,16 +84,21 @@ def test_each_way_to_the_driver_checks_it(monkeypatch):
             build()
 
 
+@pytest.fixture(autouse=True)
+def nothing_asked_yet(monkeypatch):
+    monkeypatch.setattr(driver_patches, "_answers", {})
+
+
 def _other_python(tmp_path, files, says=""):
     packages = tmp_path / "elsewhere"
     for name, text in files.items():
         (packages / name).parent.mkdir(parents=True, exist_ok=True)
         (packages / name).write_text(text)
     python = tmp_path / "driver-python"
-    python.write_text(f"#!/bin/sh\necho ran >> {tmp_path}/asked\n{says}\n"
-                      f"PYTHONPATH={packages} exec {sys.executable} \"$@\"\n")
+    python.write_text(f"#!/bin/sh\necho ran >> '{tmp_path}/asked'\n{says}\n"
+                      f"PYTHONPATH='{packages}' exec '{sys.executable}' \"$@\"\n")
     python.chmod(0o755)
-    driver_patches._asked.cache_clear()
+    driver_patches._answers.clear()
     return str(python)
 
 
@@ -114,7 +122,45 @@ def test_a_driver_in_another_python_is_the_one_that_is_checked(monkeypatch, tmp_
     monkeypatch.setattr(driver_patches, "_find", lambda name: Spec if here and name == "computer_use" else None)
     monkeypatch.setenv(driver_patches.DRIVER_PYTHON, _other_python(tmp_path, {**PATCHED, **change}))
     assert driver_patches.missing() == gone and driver_patches.offers_element_baseline() is baseline
+    assert (tmp_path / "asked").read_text().count("ran") == (2 if gone else 1)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for the other Python")
+def test_a_driver_put_right_in_the_other_python_is_used_without_a_restart(monkeypatch, tmp_path):
+    marker = "computer_use_mcp/leftover.py"
+    python = _other_python(tmp_path, {**PATCHED, marker: "REVISION = 6\n"})
+    monkeypatch.setenv(driver_patches.DRIVER_PYTHON, python)
+    for _ in range(2):
+        with pytest.raises(AgentFailed, match="0003-end-what-a-call-leaves-running.patch") as failed:
+            driver_patches.require()
+        assert "OPENSKYDIVE_DRIVER_PYTHON" in str(failed.value) and "setup-agent" not in str(failed.value)
+    (tmp_path / "elsewhere" / marker).write_text("REVISION = 7\n")
+    driver_patches.require()
+    driver_patches.require()
+    assert (tmp_path / "asked").read_text().count("ran") == 3
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for the other Python")
+@pytest.mark.parametrize("says", ["sleep 0.5", "sleep 0.5; exit 3"])
+def test_the_other_python_is_asked_once_by_all_who_wait(monkeypatch, tmp_path, says):
+    monkeypatch.setenv(driver_patches.DRIVER_PYTHON, _other_python(tmp_path, PATCHED, says=says))
+    with ThreadPoolExecutor(4) as pool:
+        asked = [pool.submit(driver_patches.require) for _ in range(4)]
+    assert {type(one.exception()) for one in asked} == {AgentFailed if "exit" in says else type(None)}
     assert (tmp_path / "asked").read_text().count("ran") == 1
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for the other Python")
+def test_the_log_says_why_the_other_python_failed(monkeypatch, tmp_path, caplog):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "a-secret-key")
+    says = "echo a-secret-key no such module >&2; exit 3"
+    python = _other_python(tmp_path, PATCHED, says=says)
+    monkeypatch.setenv(driver_patches.DRIVER_PYTHON, python)
+    for ask in (driver_patches.require, lambda: driver_patches.helper_problem(python)):
+        caplog.clear()
+        with caplog.at_level(logging.WARNING), contextlib.suppress(AgentFailed):
+            ask()
+        assert "no such module" in caplog.text and "a-secret-key" not in caplog.text
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for the other Python")
@@ -131,7 +177,7 @@ def test_the_other_python_is_asked_in_the_drivers_own_environment(monkeypatch, t
 
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-secret")
     monkeypatch.setenv("PYTHONPATH", str(tmp_path / "bridges"))
-    monkeypatch.setenv(driver_patches.DRIVER_PYTHON, _other_python(tmp_path, PATCHED, says=f"env > {tmp_path}/env"))
+    monkeypatch.setenv(driver_patches.DRIVER_PYTHON, _other_python(tmp_path, PATCHED, says=f"env > '{tmp_path}/env'"))
     driver_patches.require()
     given = {line.split("=")[0] for line in (tmp_path / "env").read_text().splitlines()}
     assert given - {"PWD", "SHLVL", "_", "OLDPWD"} == set(get_default_environment())
@@ -188,7 +234,7 @@ def test_the_driver_python_changes_the_program_only(monkeypatch, tmp_path):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for the other Python")
-@pytest.mark.parametrize("use", ["turn", "call", "reset"])
+@pytest.mark.parametrize("use", ["turn", "call"])
 async def test_a_slow_driver_python_holds_up_nothing_else(monkeypatch, tmp_path, use):
     connection = pytest.importorskip("computer_use_agent.connection")
     from openskydive_bridge.real_desktop import ComputerUseDesktop
@@ -214,7 +260,7 @@ async def test_a_slow_driver_python_holds_up_nothing_else(monkeypatch, tmp_path,
             async with desktop.turn():
                 pass
         else:
-            await (desktop.call("Look", "1") if use == "call" else desktop.reset())
+            await desktop.call("Look", "1")
 
     waiting = asyncio.ensure_future(using())
     while not waiting.done():
@@ -222,6 +268,27 @@ async def test_a_slow_driver_python_holds_up_nothing_else(monkeypatch, tmp_path,
         await asyncio.sleep(0.05)
     await waiting
     assert ticks > 10 and started == [python]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for the other Python")
+async def test_a_stop_while_the_other_python_is_asked_starts_no_driver_and_needs_no_reset(monkeypatch, tmp_path):
+    connection = pytest.importorskip("computer_use_agent.connection")
+    from openskydive_bridge.code_loop import Worker
+    from openskydive_bridge.real_desktop import ComputerUseDesktop
+
+    started, desktop = [], ComputerUseDesktop()
+    monkeypatch.setattr(connection, "McpConnection", started.append)
+    monkeypatch.setenv(driver_patches.DRIVER_PYTHON, _other_python(tmp_path, PATCHED, says="sleep 1"))
+    calling, worker = asyncio.ensure_future(desktop.call("Look", "1")), Worker(desktop.reset)
+    while not (tmp_path / "asked").exists():
+        await asyncio.sleep(0.01)
+    calling.cancel()
+    async with asyncio.timeout(0.5):
+        await asyncio.gather(calling, return_exceptions=True)
+        await worker.reset()
+    assert calling.cancelled() and not worker.unconfirmed and started == []
+    await asyncio.to_thread(driver_patches.require)
+    assert (tmp_path / "asked").read_text().count("ran") == 1 and started == []
 
 
 async def test_a_missing_library_is_said_before_another_python_is_asked(monkeypatch):
