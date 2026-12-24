@@ -523,3 +523,70 @@ async def test_a_new_task_is_not_held_back_by_the_last_ones_reply():
     assert agent.ledger.superseded()
     agent.ledger.new_task()
     assert not agent.ledger.superseded()
+
+
+# --- in the agent the product runs, built as it is there --------------------------------------------------------------
+
+@pytest.fixture
+def needs_computer_use():
+    pytest.importorskip("computer_use_agent")
+    pytest.importorskip("mcp")
+
+
+async def _task(code, answer, extra=None):
+    """One task through the bridge's Session and the default agent's own ``_build``; only the driver and the model
+    are stand-ins. What the model was told of ``code``."""
+    from .jiuwen_stand_ins import Connection, ScriptedModel, text_reply, tool_reply
+    from .test_session import Overlay
+    from openskydive_bridge.jiuwen_agent import JiuwenAgent
+
+    first = tool_reply(("computer_use", {"title": "Open the folder", "code": code, **(extra or {})}))
+    model = ScriptedModel([first, text_reply("Done")])
+    agent = JiuwenAgent(model.env)
+    agent._agent = agent._build()
+    agent._agent.toolkit.connection = Connection(answer)
+    overlay = Overlay(agent, confirm=False)
+    try:
+        await overlay.start()
+        async with asyncio.timeout(10):
+            while not overlay.of("done"):
+                assert not overlay.of("failed"), overlay.of("failed")
+                await asyncio.sleep(0.01)
+        return next(str(m["content"]) for m in model.requests[1]["messages"] if m.get("role") == "tool")
+    finally:
+        await overlay.session.close()
+        await agent.close()
+        model.close()
+
+
+async def test_the_agent_the_product_runs_reads_the_window_again_for_a_refused_number(needs_computer_use):
+    ran = []
+
+    def driver(name, inputs):
+        ran.append(inputs.get("code", ""))
+        if ".read(" in ran[-1]:
+            return "Tree: full\n1 window Notepad\n\t9 button Save"
+        return "'Notepad' 1 window(s)"
+
+    told = await _task('computer.app("Notepad").element(9).click()', driver)
+    assert "Not run: this code names an element number" in told
+    assert READ_FOR_YOU.strip()[:40] in told and "9 button Save" in told
+    assert not any(".click(" in code for code in ran)  # the refused click is not sent
+
+
+async def test_the_agent_the_product_runs_says_the_rest_of_what_a_failed_call_needs(needs_computer_use, monkeypatch):
+    """The other answers to a failed call, each through the default agent's own build as well."""
+    def driver(name, inputs):
+        code = inputs.get("code", "")
+        if ".read(" in code:
+            return "Tree: full\n1 window Notepad\n\t9 button Save"
+        if "press_key" in code:
+            return RuntimeError("ComputerUseError: app 'Notepad' has no delivered input context\nEffect: none")
+        return "'Notepad' 1 window(s)"
+
+    # Only real_agent's own look at the system: the rest of the bridge runs as on this one.
+    monkeypatch.setattr("openskydive_bridge.real_agent.sys", SimpleNamespace(platform="win32"))
+    told = await _task('computer.app("Notepad").press_key("enter")', driver)
+    assert WINDOW_FOR_KEYS in told and UNREAD_READ.strip()[:40] in told and "9 button Save" in told
+    told = await _task('computer.app("Notepad").press_key("enter")', driver, extra={"app": "Notepad"})
+    assert 'computer_use has no argument "app"' in told
