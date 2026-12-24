@@ -371,15 +371,15 @@ class JiuwenAgent(RealAgent):
     async def _gated(self, title: str, code: str, *, risky: bool = False, always_ask: bool = False,
                      repeat: object | None = None, probe: bool = False, preview: str | None = None,
                      screen_text: list[str] | None = None, target: str | None = None,
-                     quick: bool = False, bridge_owned: bool = False) -> str | None:
+                     quick: bool = False, bridge_owned: bool = False, names: dict | None = None) -> str | None:
         """The bridge's answer for one call; a call after a plan that ended the reply or the task is not asked about.
 
         ``risky`` (a run_plan step marked or found risky), ``always_ask`` and ``repeat``
         (watch_and_click's one question, asked even with confirmations off, and its later clicks),
         ``probe`` (whether the code could run at all, asking nothing), ``quick`` (run_plan's own click whose
         picture may be taken early), ``bridge_owned`` (static bridge-generated Instant steps allowed to pass
-        ``observe="none"``), and ``preview``, ``screen_text``
-        and ``target`` (what the area mode shows with its question) are passed on only when set, to the
+        ``observe="none"``), ``preview``, ``screen_text`` and ``target`` (what the area mode shows with its
+        question), and ``names`` (what earlier calls left in names) are passed on only when set, to the
         bridge's Authorizer, with the Authorizer's own names; a computer_use call is judged by the gate as before.
         """
         blocked = self._plans.blocked()
@@ -391,7 +391,8 @@ class JiuwenAgent(RealAgent):
                          (("risky", risky), ("always_ask", always_ask), ("probe", probe), ("quick", quick),
                           ("bridge_owned", bridge_owned)) if value}
         options |= {name: value for name, value in
-                    (("repeat", repeat), ("preview", preview), ("screen_text", screen_text), ("target", target))
+                    (("repeat", repeat), ("preview", preview), ("screen_text", screen_text), ("target", target),
+                     ("names", names))
                     if value is not None}
         note = await self._authorize(title, code, **options)
         return self._superseded(note)

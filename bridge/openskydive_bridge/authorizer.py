@@ -33,6 +33,7 @@ from .gate import (
 )
 from .code_apps import Reading
 from .element_labels import ElementLabels, result_text
+from .element_numbers import element_numbers
 from .hands_off import OWN_SLACK, HandsOff, may_drag
 from .kept_names import KeptNames, StoredStep
 from .task_outcome import TaskOutcome, app_blocker
@@ -120,6 +121,9 @@ NOT_RUN = {
 # would then be pressed on a menu gone (v8.1 test 12-21: Notes' "删除", asked about twice, the note left).
 MENU_CLOSES = ("Not run: this is an item of a context menu, and a context menu closes when the user answers the "
                "ask-first card. Use the menu bar or a keyboard shortcut for this step.")
+WRITE_THE_NUMBER = ("Not run: this call does not say which elements it acts on (their numbers come from the screen's text "
+                    "or from an earlier call), and the app shows buttons the user must be asked about. Write each "
+                    "element's number in this call, as in app.element(12).click().")
 REPEAT_ENDED = ("Not run: the repeated clicking the user agreed to has ended (a pause, a stop, a new "
                 "instruction, its limits, or a click it does not cover); it is not asked about again here.")
 INTERRUPTED = "Not run: the task was interrupted before this step started. Check the screen again before acting."
@@ -485,6 +489,7 @@ class Authorizer:
         target: str | None = None,
         quick: bool = False,
         bridge_owned: bool = False,
+        names: dict | None = None,
     ) -> str | None:
         """Why this call may not run, told to the model, or None once it may.
 
@@ -510,6 +515,9 @@ class Authorizer:
         that has one is never asked without it: not when it is not a usable picture, not when the text
         or the target break their limits as they will be sent (after the scrub, which can lengthen them),
         and not when the overlay cannot show it (``pictures``).
+
+        ``names``: what earlier calls of this driver session left in names (app_bindings), to find the element numbers
+        that this call does not write itself.
         """
         shown = None
         if preview is not None or screen_text is not None or target is not None:
@@ -554,7 +562,9 @@ class Authorizer:
         taking_over = takes_over_input(code) or (self._missed and is_input(code) and not continuing)
         looked = time.monotonic()
         reading, command = await self._runs_command(code) if repeat is None or always_ask else (None, None)
-        decision = self._gate.check(title, code, taking_over, risky=risky, label=self._labels.to_ask_about(code),
+        numbers = element_numbers(code, names)
+        decision = self._gate.check(title, code, taking_over, risky=risky,
+                                    label=self._labels.to_ask_about(code, numbers.possible),
                                     always_ask=always_ask or command is not None, kept=self._kept.used_by(code))
         if command is not None and decision is Decision.ALLOW:
             decision = Decision.CONFIRM  # a method kept by an earlier call (``send("ls")``): no input by its words
@@ -564,6 +574,10 @@ class Authorizer:
             case Decision.REFUSE:
                 self._on_refused(title, code)
                 return NOT_RUN[self._gate.mode]
+        if decision is Decision.ALLOW and not numbers.known and self._gate.check(
+                title, code, taking_over, label=self._labels.asked_about(),
+                kept=self._kept.used_by(code)) is Decision.CONFIRM:
+            return WRITE_THE_NUMBER  # it may be one of those buttons, and a question could not say which
         if agreed and decision is Decision.CONFIRM:
             decision = Decision.ALLOW  # asked when the repeated clicking began
         keys = keys_to_front(code)  # through computer only: App and Element input is never held to the aim rule
@@ -573,7 +587,7 @@ class Authorizer:
         if keys and not aimed_here and not self._aimed:
             return self._keys_not_run(self._front())
         asked = decision is Decision.CONFIRM
-        if asked and self._labels.in_menu(code):
+        if asked and self._labels.in_menu(code, numbers.exact):
             return MENU_CLOSES  # answering the card closes the menu: the item would be pressed on a menu gone
         # A pause while the question is open invalidates the action, even if a
         # yes and a quick resume both arrive before the waiting task wakes.
@@ -610,7 +624,8 @@ class Authorizer:
                 return note  # paused or steered while the apps were read: asking anew would take the step as a new one
             if opened is not None:
                 return await self.__call__(title, code, risky=risky, always_ask=always_ask, repeat=repeat,
-                                           preview=preview, screen_text=screen_text, target=target, quick=quick)
+                                           preview=preview, screen_text=screen_text, target=target, quick=quick,
+                                           names=names)
         await self._make_way(code, taking_over or continuing, repeat)
         if note := self.before_dispatch():
             return note

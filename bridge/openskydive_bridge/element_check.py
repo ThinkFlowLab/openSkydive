@@ -18,7 +18,7 @@ is given back.
 
 Covered: an element by number whose app this can name (app_bindings): ``computer.app(<literal>)`` in the call, or a
 name bound to one in it or in an earlier call of the same driver session, in any form Python parses. Not covered,
-counted by shape and left to ``unresolved_note`` (today: to the gate, as before): an app or number this cannot name
+counted by shape and left to the gate (``Authorizer``, WRITE_THE_NUMBER): an app or number this cannot name
 (a variable, a computed value, a binding a branch, loop, failed call or new session made unknown). Not counted: an
 element by name (``.element("Beta")``, looked up when it runs) and coordinates.
 """
@@ -56,13 +56,6 @@ def aimed(code: str, names: dict | None = None) -> tuple[list[Target], dict[str,
     other uses of an element by number it has, whose app or number cannot be named, by their shape (never text)."""
     resolved = resolve(code, names)
     return resolved.elements, resolved.unresolved
-
-
-# What a call on an element by number whose app or number cannot be named gets. The single place this is decided:
-# None leaves the call to the gate as on main (it is logged by its shape, ElementCheck.unchecked). Awaiting a
-# decision: ask the person, or hand back to the model without sending the call.
-def unresolved_note(shapes: dict[str, int]) -> str | None:
-    return None
 
 
 def element_code(target: Target) -> str:

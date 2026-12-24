@@ -30,7 +30,7 @@ must stay free to pause or stop. Nothing here makes a step run that would otherw
 import ast
 import re
 from collections import OrderedDict
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from itertools import chain
 from typing import Any
 
@@ -205,16 +205,22 @@ class ElementLabels:
         on, for a rule that stops a step without asking."""
         return self._lines(_written_numbers(code))
 
-    def to_ask_about(self, code: str) -> str:
-        """The same, with the elements the code may act on (``_guessed_numbers``): one question too many is safe."""
-        return self._lines([*_written_numbers(code), *_guessed_numbers(code)])
+    def to_ask_about(self, code: str, possible: Iterable[int] = ()) -> str:
+        """The same, with the elements the code may act on (``_guessed_numbers``, and ``possible``, those found by
+        element_numbers.py): one question too many is safe."""
+        return self._lines([*_written_numbers(code), *_guessed_numbers(code), *possible])
+
+    def asked_about(self) -> str:
+        """Every label seen so far that the gate asks about, one line each."""
+        return "\n".join(dict.fromkeys(w for words in self._risky.values() for w in words))
 
     def _lines(self, numbers: list[int]) -> str:
         return "\n".join(w for n in dict.fromkeys(numbers) for w in self.words(n))
 
-    def in_menu(self, code: str) -> bool:
-        """Whether this code names an element last seen as an item of a menu or popup that belongs to a window."""
-        return any(n in self._menu for n in _written_numbers(code))
+    def in_menu(self, code: str, numbers: Iterable[int] = ()) -> bool:
+        """Whether this code (or ``numbers``, those it was found to act on) names an element last seen as an item of a
+        menu or popup that belongs to a window."""
+        return any(n in self._menu for n in [*_written_numbers(code), *numbers])
 
 
 def _written_numbers(code: str) -> list[int]:
