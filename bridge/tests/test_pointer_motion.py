@@ -104,7 +104,8 @@ class ExactDesk:
         self.hands = HandsOff(lambda: self.now - self.last, lambda: self.now, pointer=self.pointer, presses=self.since)
 
     def since(self, kind):
-        before = [self.now - 100 - at for pressed, at in self.presses if pressed == kind and at <= self.now - 100]
+        kinds = ("left_press", "left_button") if kind == "left_button" else (kind,)  # a press is a use of the button too
+        before = [self.now - 100 - at for pressed, at in self.presses if pressed in kinds and at <= self.now - 100]
         return min(before, default=1000.0)
 
     def pointer(self):
@@ -152,6 +153,17 @@ def test_a_hand_that_moves_on_from_its_click_and_stops_pauses_nothing(moves):
 def test_a_press_during_or_after_the_starts_move_pauses_at_once(kind, stops, at):
     paused = ExactDesk((0, stops), presses=[(kind, at)]).paused_at(8)
     assert paused is not None and at <= paused <= at + 0.25
+
+
+def test_your_own_drag_that_began_within_the_grace_pauses_once_the_grace_is_over():
+    dragged = [("left_press", 1.0), *(("left_button", 1 + n / 16) for n in range(61))]
+    assert GRACE < ExactDesk((0, 4.75), presses=dragged).paused_at(8) <= GRACE + 0.25
+
+
+@pytest.mark.parametrize("key, forgiven", [(-0.125, False), (-0.25, False), (-0.3125, True)])
+def test_enter_after_a_click_in_the_box_is_no_click(key, forgiven):
+    paused = ExactDesk((0, 4), clicked=-0.25, presses=[("key", key)]).paused_at(9)
+    assert (paused is None) is forgiven
 
 
 @pytest.mark.parametrize("clicked", [-1.25, -60])
@@ -206,9 +218,18 @@ def test_the_pointer_is_not_read_in_the_grace_of_a_start_that_no_click_made():
     assert len(desk.reads) == 1
 
 
-@pytest.mark.parametrize("broken", [lambda desk, kind: None, lambda desk, kind: 1 / 0,
-                                    lambda desk, kind: desk.since(kind) if kind == "left_press" else None])
-def test_presses_that_cannot_be_read_leave_the_grace_alone(broken):
+@pytest.mark.parametrize("broken, looks", [
+    (lambda desk, kind: None, False), (lambda desk, kind: 1 / 0, False),
+    (lambda desk, kind: None if kind == "key" else desk.since(kind), False),
+    (lambda desk, kind: None if kind == "scroll" else desk.since(kind), True),
+])
+def test_presses_that_cannot_be_read_leave_the_grace_alone(broken, looks):
+    """``looks``: the click could be told, so the pointer is looked at from the start on."""
+    desk = ExactDesk((0, 9))
+    desk.hands._presses = lambda kind: broken(desk, kind)  # noqa: SLF001
+    desk.hands.started()
+    desk.seen_until(GRACE)
+    assert bool(desk.reads) is looks
     desk = ExactDesk((0, 9))
     desk.hands._presses = lambda kind: broken(desk, kind)  # noqa: SLF001
     assert GRACE < desk.paused_at(9) <= GRACE + 0.75
@@ -472,6 +493,13 @@ def test_the_bridge_watches_the_pointer(monkeypatch):
     monkeypatch.setattr(bridge_main, "desktop_idle", lambda: lambda: 0.0)
     monkeypatch.setattr(bridge_main, "desk_pointer", lambda: lambda: (1.0, 2.0))
     assert bridge_main._hands_off(SimpleNamespace(fake=False)).sees_pointer
+
+
+def test_a_drag_and_a_release_are_uses_of_the_left_button_on_macos():
+    since = {1: 9.0, 2: 9.0, 6: 0.1}
+    desk = object.__new__(desk_input.MacDesk)
+    desk._cg = SimpleNamespace(CGEventSourceSecondsSinceLastEventType=lambda state, event: since[event])  # noqa: SLF001
+    assert (desk.since("left_press"), desk.since("left_button")) == (9.0, 0.1)
 
 
 def test_presses_are_told_by_kind_on_macos_alone(monkeypatch):

@@ -154,6 +154,7 @@ MAC_EVENT_TYPES = {
     "scroll": (22,),  # kCGEventScrollWheel
     "other_button": (3, 4, 7, 25, 26, 27),  # right down, up, dragged; other down, up, dragged
     "left_press": (1,),  # kCGEventLeftMouseDown
+    "left_button": (1, 2, 6),  # left down, up, dragged
 }
 
 

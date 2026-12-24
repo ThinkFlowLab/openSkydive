@@ -41,7 +41,7 @@ CHAIN = 0.5
 MOVING_ON = 5.0
 CLICKED_WITHIN = 1.0  # a start this soon after the left button went down came from a click
 NEVER = float("-inf")
-PRESSES = ("left_press", "key", "scroll", "other_button")
+PRESSES = ("left_button", "key", "scroll", "other_button")  # each ends the move; a drag is a button in use
 OWN_SLACK = 0.5  # input this close to one of the agent's own steps is the agent's
 
 # Your hand on the mouse, by the pointer's position (PointerMotion): among the last WAVE_LOOKS looks, POINTER_EVERY s
@@ -114,7 +114,7 @@ class HandsOff:
         A loop that clicks more often than twice that apart needs a smaller one, or its spans cover
         all the time between its clicks and your input there is never counted.
         ``pointer``: where the pointer is, read only and kept for less than a second; None where it cannot be read.
-        ``presses``: seconds since the last input of one of PRESSES, from anyone; None where kinds cannot be told.
+        ``presses``: seconds since the last input of "left_press" or one of PRESSES, from anyone; None where kinds cannot be told.
         ``own``: your devices apart from the agent's, looked at with the pointer; None where they cannot be told.
         """
         self._idle = idle
@@ -197,8 +197,7 @@ class HandsOff:
         now = self._clock()
         self._grace_until, self._chain_end = now + GRACE, now
         self._move_seen_by = self._move_ends = self._moving_until = NEVER
-        clicked = self._since_press("left_press")
-        if clicked is not None and clicked <= CLICKED_WITHIN and not self._agents(now - clicked):
+        if self._clicked(now):
             # A hand that moves from the start on is seen WAVE_LOOKS later.
             self._move_seen_by, self._moving_until = now + WAVE_LOOKS * POINTER_EVERY + CHAIN, now + MOVING_ON
 
@@ -234,6 +233,13 @@ class HandsOff:
             if last > self._grace_until and not self._agents(last):
                 return True
         return False
+
+    def _clicked(self, now: float) -> bool:
+        """Whether the start came from a click of yours: the last thing pressed, just before it."""
+        click, key = self._since_press("left_press"), self._since_press("key")
+        if click is None or key is None:
+            return False
+        return click <= CLICKED_WITHIN and click < key and not self._agents(now - click)
 
     def _since_press(self, kind: str) -> float | None:
         if self._presses is None:
