@@ -225,6 +225,12 @@ def test_a_row_whose_last_cell_is_empty(empty):
     assert same_element(tree_labels(HEAD + line)[30], ["button Subtract"])
 
 
+@pytest.mark.parametrize("empty", [" | ", "   | ", " |", " |  | ", ""])
+def test_an_item_whose_last_part_is_empty(empty):
+    line = f"\tItem [element 10]: container Bob | 11 button Remove{empty}"
+    assert tree_labels(HEAD + line)[11] == ["button Remove"]
+
+
 def test_a_set_of_numbers_is_read_up_to_a_bound():
     assert len(elements_on("Elements [button Delete]: 1–999999999")) == 5_000
 
