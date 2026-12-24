@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from openskydive_bridge import doctor, driver_options, driver_patches
+from openskydive_bridge.failure import reason_for
 from openskydive_bridge.openjiuwen_shapes import AgentFailed
 
 pytestmark = pytest.mark.driver_patches
@@ -190,6 +191,22 @@ def test_a_driver_python_that_cannot_be_asked_runs_nothing(monkeypatch, tmp_path
         monkeypatch.setenv(driver_patches.DRIVER_PYTHON, python)
         with pytest.raises(AgentFailed, match="OPENSKYDIVE_DRIVER_PYTHON"):
             driver_patches.require()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for the other Python")
+@pytest.mark.parametrize("says, why", [
+    ("missing", "FileNotFoundError"), ("folder", "PermissionError"), ("exit 3", "CalledProcessError"),
+    ("echo hello; exit 0", "JSONDecodeError"), ("echo '[1, 2]'; exit 0", "TypeError"),
+    ("echo '{}'; exit 0", "KeyError"), ("exec sleep 30", "TimeoutExpired")])
+def test_the_user_is_told_which_setting_names_the_python_that_cannot_be_asked(monkeypatch, tmp_path, says, why):
+    named = {"missing": str(tmp_path / "missing"), "folder": str(tmp_path)}.get(says)
+    if says == "exec sleep 30":
+        monkeypatch.setattr(driver_patches, "_ASK_SECONDS", 0.3)
+    monkeypatch.setenv(driver_patches.DRIVER_PYTHON, named or _other_python(tmp_path, PATCHED, says=says))
+    for ask in (driver_patches.require, driver_patches.driver_source, driver_patches.offers_element_baseline):
+        with pytest.raises(AgentFailed) as failed:
+            ask()
+        assert reason_for(failed.value) == driver_patches.UNREADABLE.format(why=why)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for the other Python")

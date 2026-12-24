@@ -149,7 +149,8 @@ def _ask(python: str) -> Mapping[str, list[str]]:
         names = [PREFIX, *(f"{package}/{marker}" for package, marker in wanted)]
         return {name: [str(text) for text in found[name]] for name in names}
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as error:
-        raise AgentFailed(_unreadable(error)) from error
+        problem = _unreadable(error)
+    raise AgentFailed(problem)
 
 
 def runs_the_driver(command: str) -> bool:
