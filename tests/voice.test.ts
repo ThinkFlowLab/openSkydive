@@ -1,6 +1,6 @@
 import { alertText } from "../src/core/format";
 import { describe, expect, it } from "vitest";
-import { initialState, reduce, type OverlayInput, type OverlayState, type Chosen } from "../src/core/overlayState";
+import { initialState, reduce, takesDictation, type OverlayInput, type OverlayState, type Chosen } from "../src/core/overlayState";
 import type { AgentCommand, AgentEvent } from "../src/core/protocol";
 import { Controller } from "../src/ui/controller";
 import { NativeSpeechSource, speechLocale, tooShortToRun, VoiceLink, type SpeechSource, type VoiceShell } from "../src/ui/voice";
@@ -250,6 +250,33 @@ describe("VoiceLink", () => {
     });
   });
 
+  it("does not begin to listen when the panel is collapsed over what nobody asked it to listen to", () => {
+    const theirs = state([...keep, { type: "ui/submit", task: "t1", text: "export", at: 0, fromAgent: true }, ended.done]);
+    const unread = state([...keep, { type: "ui/close" }, { type: "ui/open" }, { type: "ui/settingsUnread", detail: "Broken" }]);
+    const unpicked = [{ type: "ui/open" }, { type: "ui/submit", task: "t1", text: "export", at: 0 }, { type: "ui/open" }].reduce(
+      (from, input) => reduce(from, input as OverlayInput), { ...state(keep), sharing: { kind: "unpicked" } } as OverlayState);
+    for (const over of [{ ...theirs, view: "panel" }, unread, unpicked] as OverlayState[]) {
+      expect(over.continuous).toBe(true);
+      expect(takesDictation(reduce({ ...over, view: "panel", focused: true }, { type: "ui/close" }))).toBe(false);
+    }
+  });
+
+  it("drops Keep listening when leaving Private mode brings another voice back", () => {
+    const talk = { source: "qwen", ready: true, startsWithBar: true } as const;
+    const chosen = { sharing: { kind: "all" }, defaultView: "pill" } as unknown as Chosen;
+    const mail = { ...state([{ type: "ui/open" }]), talk, sharing: { kind: "app", app: "Mail" } } as OverlayState;
+    const on = reduce(mail, { type: "ui/toggleContinuous" });
+    expect([on.continuous, reduce(on, { type: "ui/setPreferences", chosen }).continuous]).toEqual([true, false]);
+  });
+
+  it("keeps words in the box that are not half a sentence of dictation when it is put away", () => {
+    const over = state([...running, ended.done, { type: "ui/open" }]);
+    const put = (more: Partial<OverlayState>): string => reduce({ ...over, ...more }, { type: "ui/close" }).draft;
+    expect(put({ draft: "from Cloud voice", heard: "" })).toBe("from Cloud voice");
+    expect(put({ draft: "typed over", heard: "typed over", typed: true })).toBe("typed over");
+    expect(put({ draft: "half a sen", heard: "half a sen" })).toBe("");
+  });
+
   it("takes the whole first sentence said after its microphone was pressed", () => {
     const cut = { ...state([...running, ended.done]), midSentence: true, micOn: false, micTaken: true };
     expect(reduce(cut, { type: "ui/listen" })).toMatchObject({ midSentence: false, micOn: true, micTaken: false });
@@ -263,7 +290,11 @@ describe("VoiceLink", () => {
     expect([source.listening, listening.view]).toEqual([true, "pill"]);
     source.say("now email it", true);
     expect(submitted).toEqual(["now email it"]);
-    expect(reduce({ ...listening, continuous: true }, { type: "ui/listen" })).toMatchObject({ invited: false, continuous: false });
+    const half = reduce({ ...listening, continuous: true }, { type: "heard", task: "", text: "now em", final: false });
+    const off = reduce(half, { type: "ui/listen" });
+    expect(off).toMatchObject({ invited: false, continuous: false, micOn: false, draft: "", heard: "" });
+    expect(takesDictation(reduce(off, { type: "ui/open" }))).toBe(false);
+    expect(takesDictation(reduce(off, { type: "ui/listen" }))).toBe(true);
     const runs = state(running);
     expect(reduce(runs, { type: "ui/listen" })).toBe(runs);
   });

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { HANDS_BUSY, initialState, reduce, type OverlayInput, type OverlayState } from "../src/core/overlayState";
+import { HANDS_BUSY, initialState, reduce, takesDictation, type OverlayInput, type OverlayState } from "../src/core/overlayState";
 import { defaultBindings, keyLabels, NO_KEY_LABELS, type KeyLabels } from "../src/core/shortcuts";
 import { routeKey, routeShortcut } from "../src/core/shortcutRouter";
 import type { VoiceProvider, VoiceSource } from "../src/core/protocol";
@@ -2312,6 +2312,18 @@ describe("how a task ended", () => {
       expect(intents).toEqual([{ type: "listen" }]);
       show(state([...over, { type: "ui/listen" }]));
       expect(button("Stop listening").getAttribute("aria-pressed")).toBe("true");
+    });
+
+    it("is on every pill that listens", () => {
+      const ends: OverlayInput[][] = [[done], [{ type: "failed", task: "t1", reason: "No", detail: "" }], [{ type: "ui/dismiss" }, { type: "ui/open" }, { type: "ui/settingsUnread", detail: "Broken" }]];
+      for (const end of ends) {
+        for (const after of [[{ type: "ui/listen" }], [{ type: "ui/open" }, { type: "ui/close" }]] as OverlayInput[][]) {
+          const from = { ...state([...started, ...end]), continuous: true };
+          const shown = after.reduce(reduce, from);
+          show(shown);
+          if (shown.view === "pill" && takesDictation(shown)) expect(root.querySelector(".mic[aria-pressed=true]")).not.toBeNull();
+        }
+      }
     });
 
     it("shows the words as they are heard", () => {

@@ -610,11 +610,15 @@ export function offersKeepListening(state: OverlayState): boolean {
   return state.micAtOpen && state.view === "panel" && talksThrough(state).source === "dictation" && takesDictation(state);
 }
 
+/** What is in the box without the words of a sentence that dictation has not finished. */
+const withoutHeard = ({ typed, draft, heard }: OverlayState): string => (!typed && draft === heard ? "" : draft);
+
 /** The microphone of a finished task's pill: dictation listens there, or stops, without the panel. */
 function listen(state: OverlayState): OverlayState {
   if (!takesRequest(state.phase)) return state;
+  // Off here is off for the next opening too, as with the panel's button.
   return takesDictation(state)
-    ? { ...state, invited: false, continuous: false }
+    ? { ...state, invited: false, continuous: false, micOn: false, draft: withoutHeard(state), heard: "" }
     : { ...state, invited: true, micOn: true, micTaken: false, midSentence: false };
 }
 
@@ -833,8 +837,8 @@ function close(state: OverlayState): OverlayState {
   if (state.phase === "prompt") return toIdle(state);
   if (state.phase === "idle" || (state.view === "pill" && !state.focused)) return state;
   // Words heard so far go, as in a closed prompt.
-  const draft = !state.typed && state.draft === state.heard ? "" : state.draft;
-  return { ...keepChosenView(state), view: "pill", focused: false, invited: state.continuous && takesRequest(state.phase), draft };
+  const draft = withoutHeard(state);
+  return { ...keepChosenView(state), view: "pill", focused: false, invited: state.invited && state.continuous && followedUp(state) !== "", draft };
 }
 
 function settled(state: OverlayState): OverlayState {
@@ -860,7 +864,8 @@ function setPreferences(state: OverlayState, { micOn = state.micAtOpen, ...chose
   // Cloud voice stays as the bridge says it is: the controller asks it off for Private mode, and the line and badge
   // go off when the bridge says it is off, never before.
   const liveVoice = chosen.sharing.kind === "all" ? state.liveVoice : { ...state.liveVoice, listening: false, note: "" };
-  return { ...(micOn === state.micAtOpen ? state : setMic(state, micOn)), ...chosen, liveVoice };
+  const next = { ...(micOn === state.micAtOpen ? state : setMic(state, micOn)), ...chosen, liveVoice };
+  return { ...next, continuous: next.continuous && talksThrough(next).source === talksThrough(state).source };
 }
 
 function reduceKeptChoice(state: OverlayState, action: KeptChoice | AskAction): OverlayState {
