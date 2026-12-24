@@ -158,6 +158,11 @@ def _picture(b64: str) -> dict:
     return _realtime(video={"data": b64, "mimeType": kind})
 
 
+def _heard(task: asyncio.Future) -> None:
+    if not task.cancelled():
+        task.exception()
+
+
 class _Writing(asyncio.Lock):
     def __init__(self) -> None:
         super().__init__()
@@ -221,9 +226,16 @@ class _Link:
             for b64 in pictures:
                 await self.send(_picture(b64))
             arrived = asyncio.ensure_future(await self.ws.ping())
-            arrived.add_done_callback(lambda pong: pong.cancelled() or pong.exception())
-            await self.writing.rest(PICTURE_SENT_S, arrived)
-            await self.writing.rest(PICTURE_SEEN_S)
+            arrived.add_done_callback(_heard)
+            closed = asyncio.ensure_future(self.ws.wait_closed())
+            try:
+                await self.writing.rest(PICTURE_SENT_S, arrived)
+                if not closed.done():
+                    await self.writing.rest(PICTURE_SEEN_S, closed)
+                if closed.done():
+                    raise ConnectionClosed("the shared connection closed")
+            finally:
+                closed.cancel()
         finally:
             self.showing = False
 
@@ -652,7 +664,9 @@ class SessionBrain:
                 await self._session.wait(self._session.decided, DECIDE_S)
                 if (ahead := self._taken_ahead()) is not None:
                     return ahead
-                owed = await asyncio.shield(self._turn())  # stopped half-way, it would leave an activity open
+                turn = asyncio.ensure_future(self._turn())
+                turn.add_done_callback(_heard)
+                owed = await asyncio.shield(turn)  # stopped half-way, it would leave an activity open
         async with asyncio.timeout(timeout):
             if not self._noting and not self._asked_again:
                 await self._end_if_silent(owed)

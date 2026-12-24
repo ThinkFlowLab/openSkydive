@@ -1,6 +1,7 @@
 """One Gemini Live connection for the voice and the brain, against a server on this machine (``fake_gemini_live``)."""
 
 import asyncio
+import gc
 import json
 import logging
 from types import SimpleNamespace
@@ -1094,6 +1095,81 @@ async def test_a_connection_lost_while_the_picture_is_taken_in_sends_no_words(mo
         with pytest.raises(ConnectionClosed):
             await asked
         assert len(server.sessions[0].turns) == 1
+
+
+async def test_a_connection_the_server_closes_is_noticed_before_the_wait_is_over(monkeypatch):
+    monkeypatch.setattr(one_session, "PICTURE_SEEN_S", 5.0)
+    async with gemini(Model([Say("a")], [Say("b")])) as server:
+        session = session_on(server)
+        brain = await hands_on(session)
+        await ask(brain)
+        await brain.picture("/9j/AAAA")
+        await brain.text("What now?")
+        asked = asyncio.create_task(brain.reply(3))
+        await asyncio.sleep(0.1)
+        began = asyncio.get_running_loop().time()
+        await session.link.ws.close()
+        with pytest.raises(ConnectionClosed):
+            await asked
+        assert asyncio.get_running_loop().time() - began < 1
+        assert len(server.sessions[0].turns) == 1
+
+
+async def test_a_stop_in_the_wait_leaves_no_error_that_nobody_reads(monkeypatch):
+    monkeypatch.setattr(one_session, "PICTURE_SEEN_S", 0.2)
+    unread = []
+    asyncio.get_running_loop().set_exception_handler(lambda loop, context: unread.append(context["message"]))
+    async with gemini(Model([Say("a")], [Say("b")])) as server:
+        session = session_on(server)
+        brain = await hands_on(session)
+        await ask(brain)
+        await brain.picture("/9j/AAAA")
+        await brain.text("What now?")
+        asked = asyncio.create_task(brain.reply(3))
+        await asyncio.sleep(0.05)
+        asked.cancel()
+        await session.drop(session.link, "lost")
+        await asyncio.gather(asked, return_exceptions=True)
+        del asked
+        await asyncio.sleep(0.4)
+        gc.collect()
+        await asyncio.sleep(0)
+    assert unread == []
+
+
+async def test_who_spoke_in_one_wait_does_not_end_the_next_ones():
+    writing, loop = one_session._Writing(), asyncio.get_running_loop()
+
+    async def speak():
+        async with writing:
+            pass
+
+    async with writing:
+        speaking = asyncio.create_task(speak())
+        began = loop.time()
+        await writing.rest(1)
+        assert loop.time() - began < 0.5
+    await speaking
+    async with writing:
+        began = loop.time()
+        await writing.rest(0.2)
+        assert loop.time() - began >= 0.19
+
+
+async def test_a_task_closed_in_the_wait_owes_nothing_after_it(monkeypatch):
+    monkeypatch.setattr(one_session, "PICTURE_SEEN_S", 0.2)
+    async with gemini(Model([asyncio.Event()])) as server:
+        session = session_on(server)
+        ear, brain = await Ear(session).open(), await hands_on(session)
+        await brain.picture("/9j/AAAA")
+        await brain.text("What now?")
+        asked = asyncio.create_task(brain.reply(3))
+        await asyncio.sleep(0.05)
+        asked.cancel()
+        await brain.close()
+        await until(lambda: session.link.owed)
+        assert not session.link.brain_asked()
+        await ear.side.close()
 
 
 def test_a_picture_has_time_enough_to_be_seen():
