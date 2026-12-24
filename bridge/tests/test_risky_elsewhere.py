@@ -243,9 +243,9 @@ def test_the_table_is_built_in_one_pass_and_kept_small():
     table have a bound."""
     tree = "Tree: full\n" + "".join(f"\t{n} button Key {n} " + "x" * 300 + "\n" for n in range(6000))
     labels = ElementLabels()
-    started = time.monotonic()
+    started = time.process_time()  # this process's own work: a busy machine does not count
     labels.saw(tree)
-    assert time.monotonic() - started < 0.5
+    assert time.process_time() - started < 0.5
     assert len(labels._words) == MAX_ELEMENTS
     assert all(len(w) <= MAX_LABEL for ws in tree_labels(tree).values() for w in ws)
 

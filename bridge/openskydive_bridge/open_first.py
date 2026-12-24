@@ -87,6 +87,11 @@ def with_closed(opening: str, app: str = "", platform: str | None = None) -> str
 
 OPENED_NOTE = ("\n(openSkydive made this call before your first turn, not you: the request asks for {app}, which was "
                "not running, so openSkydive opened it and read its window. Nothing else was done.)")
+# For an open that failed or was cut (at code_loop.PREPARE_LIMIT, by a pause): it may have been sent, and cannot be
+# taken back. The bridge does not open the app a second time.
+UNFINISHED_NOTE = ("\n(openSkydive made this call before your first turn, not you: the request asks for {app}, which "
+                   "was not running. The call did not finish, so {app} may still be opening or may be open already. "
+                   "See what is running with computer.list_apps() before you open it or act in it.)")
 
 
 def enabled(env) -> bool:

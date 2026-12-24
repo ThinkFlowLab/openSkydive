@@ -169,6 +169,9 @@ Every change to cloud voice is checked against this rule.
   (asking first, pause and stop, Private mode, which refuses any app but the shared one). "Open Calculator" alone then
   ends with "Opened Calculator." and no model call; a follow-up is told what was done. With no app named, a name two
   apps share, or an app already running, the task goes to the agent as before.
+  Listing the apps, opening and the first read may take 8 s together, without the time you take for a pause or a
+  question. After that the bridge cuts the read, resets the driver's session and asks the agent, which is told that the
+  app may still be opening; the bridge does not open it again.
   The classic agent and the live brains never open. How an app is known to
   be closed: on macOS by its system identity, and nothing is opened while a window app runs without one. On Linux by
   the programs that run (their files, names and the menu entry they were started from) and the windows' own names; an

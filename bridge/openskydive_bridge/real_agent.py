@@ -11,6 +11,7 @@ import sys
 import time
 from typing import Any, Callable, Mapping
 
+from . import code_loop
 from .agent_port import Authorize, OnEvent
 from .code_check import KNOWN, check
 from .code_loop import Cut, Worker, begin_run, limited, reset_when_held
@@ -50,9 +51,19 @@ BASELINE = "_baseline"
 # Set while the bridge runs a call of its own through the model's path whose text the model does not get (the outcome's
 # readback, an open that is the whole request): the call is not marked (patch 0009).
 _FOR_THE_BRIDGE: contextvars.ContextVar[bool] = contextvars.ContextVar("for_the_bridge", default=False)
+# Set while the bridge makes its first look: that call's part of the limit on getting ready (code_loop.PREPARE_LIMIT).
+_PREPARING: contextvars.ContextVar["_Preparing | None"] = contextvars.ContextVar("preparing", default=None)
 LOOK_TIMEOUT = 120.0  # a look of the bridge's own on the driver connection, as jiuwen_agent.DRIVER_TIMEOUT
 
 _LOG = logging.getLogger(__name__)
+
+
+class _Preparing:
+    """The seconds left for the first look, and whether it was cut there."""
+
+    def __init__(self, left: float):
+        self.left = left
+        self.cut = False
 
 
 def _ignore(kind: str, data: dict[str, Any]) -> None:
@@ -198,7 +209,8 @@ class RealAgent:
         ``windowed`` and ``named`` (the running apps with a window, and those the request
         names as they are written), ``closed`` and
         ``open`` (with a hint: the closed apps listed, those of a longer name included, and what
-        open_first.open_or_why said), ``list_ms`` (the listing, the closed app's lookup included) and, for a read that was made, ``ms`` (the open included)."""
+        open_first.open_or_why said), ``list_ms`` (the listing, the closed app's lookup included) and,
+        for a read that was made, ``ms`` (the open included) and ``cut`` (it reached the limit on getting ready, code_loop.PREPARE_LIMIT)."""
         request = self._asked_for()
         apps = running_apps(listing) if listing else []
         closed = getattr(self._refresher, "closed_apps", [])
@@ -226,16 +238,21 @@ class RealAgent:
         # An open that is the whole request is given to no model when it works (``_opened_only``): its read may not
         # become what the driver compares an element with (patch 0009). One that fails is given unmarked.
         token = _FOR_THE_BRIDGE.set(bool(opening and hint is not None and hint.only))
+        # What the driver took to list the apps counts too; what the user took (a pause, a question) does not.
+        preparing = _Preparing(code_loop.PREPARE_LIMIT - getattr(self._refresher, "listing_driver_s", 0.0))
+        prepared = _PREPARING.set(preparing)
         try:
             output = await self._toolkit.call(GATED_TOOL, dict(call.arguments))
         finally:
+            _PREPARING.reset(prepared)
             _FOR_THE_BRIDGE.reset(token)
         ok = bool(getattr(output, "success", False))
         self._mark("first_look", ok=ok, ms=round((time.monotonic() - started) * 1000, 1), chars=len(_content(output)),
-                   **({"opened": True, "only": hint.only} if opening else {}), **seen)
+                   **({"opened": True, "only": hint.only} if opening else {}),
+                   **({"cut": True} if preparing.cut else {}), **seen)
         content = _content(output)
         if opening and content.strip():
-            content += open_first.OPENED_NOTE.format(app=app)
+            content += (open_first.OPENED_NOTE if ok else open_first.UNFINISHED_NOTE).format(app=app)
         if opening and ok and hint.only:
             self._opened_only = app  # the run ends with no model call; the exchange is kept for a follow-up
         # Given even when the read failed: the model sees the failure and the toolkit's notes, as for its own read.
@@ -481,12 +498,16 @@ class RealAgent:
             return ToolOutput(success=False, data={"content": STALE_IDS}, error=STALE_IDS)
         session = self.session
         check_step = getattr(self._authorize, "before_dispatch", None)
+        preparing = None if plan_step else _PREPARING.get()
         outcome = None
         try:
             outcome = await limited(lambda: call(name, inputs),
                                     code if isinstance(code, str) else "", getattr(self._authorize, "held", None),
                                     offers_watch=self._offers_watch, plan_step=plan_step,
-                                    worker=self._worker, before_dispatch=check_step)
+                                    worker=self._worker, before_dispatch=check_step,
+                                    prepare=None if preparing is None else preparing.left)
+            if preparing is not None and isinstance(outcome, Cut):
+                preparing.cut = outcome.timed_out
         finally:
             ran = getattr(self._authorize, "code_ran", None)
             if ran is not None and isinstance(code, str):

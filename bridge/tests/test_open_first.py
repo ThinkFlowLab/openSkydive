@@ -2,18 +2,22 @@
 OPENSKYDIVE_OPEN_FIRST=0: the ear names the app, the bridge finds it among the closed apps the driver lists, opens and
 reads it through the model's own checks, and tells the model truthfully that it did."""
 
+import asyncio
 import json
+import re
 from types import SimpleNamespace
 
 import pytest
 
-from openskydive_bridge import live_port
+from openskydive_bridge import code_loop, live_port
 from openskydive_bridge.first_look import look_code
-from openskydive_bridge.open_first import (CLOSED_MARK, ONLY_OPEN, OPEN_APP, OPENED_NOTE, SWITCH, Hints, choose_open,
-                                           enabled, only_answer, open_or_why, running_named, split_listing,
+from openskydive_bridge.open_first import (CLOSED_MARK, ONLY_OPEN, OPEN_APP, OPENED_NOTE, SWITCH, UNFINISHED_NOTE, Hints,
+                                           choose_open, enabled, only_answer, open_or_why, running_named, split_listing,
                                            with_open_fields)
 from openskydive_bridge.preamble import with_preamble
 from openskydive_bridge.restart import with_apps
+
+from .test_id_ledger import tool_output  # noqa: F401 - the toolkit's failure shape, where openJiuwen is missing
 
 ON = {}  # on by default
 OFF = {SWITCH: "0"}
@@ -759,3 +763,160 @@ async def test_a_running_app_named_in_another_case_is_read_only_when_the_ear_nam
         agent = agent_with(toolkit, sent, hints=hints)
         await agent.run(act(words), "c", lambda kind, data: None, authorizing(asked, words=words))
         assert asked == ([(f"Read {read}", look_code(read))] if read else []) and sent  # read, not opened
+
+
+# The limit on getting ready (code_loop.PREPARE_LIMIT): the driver's work before the brain's first call, the listing
+# and the open with its read. What the user takes (a pause, a question) is not counted.
+
+
+class HangingToolkit(Toolkit):
+    """A driver whose open is sent and never answers; its worker's reset waits for ``reset_done``."""
+
+    def __init__(self, hangs=1, **options):
+        super().__init__(**options)
+        self.hangs, self.opening, self.resetting = hangs, asyncio.Event(), asyncio.Event()
+        self.reset_done, self.resets = asyncio.Event(), 0
+        self.reset_done.set()
+
+    async def call(self, name, inputs):
+        self.calls.append(inputs)
+        if len(self.calls) <= self.hangs:
+            self.opening.set()
+            await asyncio.Event().wait()
+        return SimpleNamespace(success=True, data={"content": self.read}, error=None)
+
+    async def connection_call(self, name, inputs):
+        if "code" in inputs:
+            return await super().connection_call(name, inputs)
+        self.resets += 1
+        self.resetting.set()
+        await self.reset_done.wait()
+        return SimpleNamespace(isError=False, content=[])
+
+
+def _real_run(words):
+    """The real Authorizer and Arbiter of a run in Act mode."""
+    from openskydive_bridge.arbiter import Arbiter
+    from openskydive_bridge.authorizer import Authorizer
+    from openskydive_bridge.confirmation import Confirmations
+    from openskydive_bridge.gate import Gate
+    from openskydive_bridge.run import Run
+    from openskydive_bridge.scope import EveryApp
+
+    run, confirmations = Run("t1", lambda event: None), Confirmations()
+    arbiter = Arbiter(lambda: confirmations.waiting)
+    arbiter.begin(run.say)
+    authorize = Authorizer(run, Gate("act", EveryApp()), confirmations, arbiter,
+                           on_refused=lambda title, code: None, acts_on_apps=True)
+    authorize.asked_for = words
+    return arbiter, authorize
+
+
+def _spoken(toolkit, sent, words, only=False):
+    hints, marks = Hints(), []
+    hints.remember(words, "计算器", only)
+    agent = agent_with(toolkit, sent, env={}, hints=hints)
+    agent._mark = lambda event, **fields: marks.append((event, fields))
+    return agent, marks
+
+
+@pytest.mark.parametrize("words, only", [("打开计算器，算 12*7", False), ("打开计算器", True)])
+async def test_an_open_past_the_limit_is_cut_and_the_brain_is_told_the_app_may_still_be_opening(
+        monkeypatch, words, only):
+    monkeypatch.setattr(code_loop, "PREPARE_LIMIT", 0.1)
+    toolkit, sent = HangingToolkit(), []
+    agent, marks = _spoken(toolkit, sent, words, only)
+    await asyncio.wait_for(agent.run(act(words), "c", lambda kind, data: None, authorizing([], words=words)), 3)
+    assert len(sent) == 1 and len(toolkit.calls) == 1 and toolkit.resets == 1  # opened once, by nobody again
+    content = agent.given[1]["content"]
+    assert UNFINISHED_NOTE.format(app="计算器") in content and OPENED_NOTE.format(app="计算器") not in content
+    assert "15 s" not in content  # not the limit of the model's own calls
+    (mark,) = [fields for event, fields in marks if event == "first_look"]
+    assert mark["cut"] is True and mark["ok"] is False
+
+
+async def test_the_listing_counts_toward_the_limit_and_a_pause_does_not(monkeypatch):
+    from openskydive_bridge.arbiter import pause_button, resume_button
+
+    monkeypatch.setattr(code_loop, "PREPARE_LIMIT", 0.6)
+    words = "打开计算器，算 12*7"
+    toolkit, sent = HangingToolkit(), []
+    lists = toolkit.connection_call
+
+    async def slow(name, inputs):
+        await asyncio.sleep(0.4 if "code" in inputs else 0)
+        return await lists(name, inputs)
+
+    toolkit.connection = SimpleNamespace(call=slow)
+    agent, _ = _spoken(toolkit, sent, words)
+    await asyncio.wait_for(agent.run(act(words), "c", lambda kind, data: None, authorizing([], words=words)), 5)
+    seconds = float(re.search(r"Stopped after ([\d.]+) s", agent.given[1]["content"])[1])
+    assert seconds <= 0.21  # what the listing left
+
+    toolkit, sent = HangingToolkit(hangs=0), []
+    agent, _ = _spoken(toolkit, sent, words)
+    arbiter, authorize = _real_run(words)
+    arbiter.signal(pause_button("Paused"))
+    task = asyncio.ensure_future(agent.run(act(words), "c", lambda kind, data: None, authorize))
+    await asyncio.sleep(0.8)  # longer than the limit
+    assert toolkit.calls == [] and not task.done()
+    arbiter.signal(resume_button())
+    await asyncio.wait_for(task, 5)
+    assert len(toolkit.calls) == 1 and OPENED_NOTE.format(app="计算器") in agent.given[1]["content"]
+
+
+async def test_a_stop_after_the_limit_ends_the_run_with_no_second_open_and_no_brain(monkeypatch):
+    """The limit is reached and the driver's worker is being reset when the user stops."""
+    from openskydive_bridge.arbiter import stop
+
+    monkeypatch.setattr(code_loop, "PREPARE_LIMIT", 0.1)
+    words = "打开计算器，算 12*7"
+    toolkit, sent = HangingToolkit(), []
+    toolkit.reset_done.clear()
+    agent, _ = _spoken(toolkit, sent, words)
+    arbiter, authorize = _real_run(words)
+    task = asyncio.ensure_future(agent.run(act(words), "c", lambda kind, data: None, authorize))
+    await asyncio.wait_for(toolkit.resetting.wait(), 3)
+    arbiter.signal(stop())
+    task.cancel()
+    await asyncio.sleep(0.05)
+    toolkit.reset_done.set()
+    await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), 5)
+    assert task.cancelled() and sent == [] and len(toolkit.calls) == 1
+
+
+async def test_a_stop_while_the_app_is_being_opened_cuts_the_open_and_asks_no_brain():
+    from openskydive_bridge.arbiter import stop
+
+    words = "打开计算器，算 12*7"
+    toolkit, sent = HangingToolkit(), []
+    agent, _ = _spoken(toolkit, sent, words)
+    arbiter, authorize = _real_run(words)
+    task = asyncio.ensure_future(agent.run(act(words), "c", lambda kind, data: None, authorize))
+    await asyncio.wait_for(toolkit.opening.wait(), 3)
+    arbiter.signal(stop())
+    task.cancel()
+    await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), 5)
+    assert task.cancelled() and sent == [] and len(toolkit.calls) == 1 and toolkit.resets == 1
+
+
+async def test_element_numbers_from_before_the_limit_are_refused_after_it(monkeypatch):
+    """The cut resets the driver's worker, which numbers the elements anew: a number the model has from an earlier
+    turn must not reach the driver, which would press another button."""
+    from openskydive_bridge.id_ledger import STALE_IDS
+
+    monkeypatch.setattr(code_loop, "PREPARE_LIMIT", 0.1)
+    words, sent = "打开计算器，算 12*7", []
+    toolkit = HangingToolkit(hangs=0)
+    agent, _ = _spoken(toolkit, sent, words)
+    click = "app = computer.app('计算器')\napp.element(0).click()"
+    # An earlier turn's read gave the model the number, which works in that driver session.
+    await toolkit.call("computer_use", {"title": "Read", "code": look_code("计算器")})
+    agent.ledger.plan()
+    assert (await toolkit.call("computer_use", {"title": "AC", "code": click})).success
+    sent_before, session = len(toolkit.calls), agent.session
+    toolkit.hangs = sent_before + 1
+    await asyncio.wait_for(agent.run(act(words), "c", lambda kind, data: None, authorizing([], words=words)), 3)
+    assert agent.session == session + 1 and len(toolkit.calls) == sent_before + 1
+    out = await toolkit.call("computer_use", {"title": "AC", "code": click})
+    assert out.error == STALE_IDS and len(toolkit.calls) == sent_before + 1  # refused here, not sent

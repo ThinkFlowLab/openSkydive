@@ -159,6 +159,8 @@ class Refresher:
         self._listed = False
         self.closed_apps: list = []  # the closed apps of the last opening(closed=...), for open_first.py
         self.listing_ms: float | None = None  # how long the last opening's listing took, for the run log
+        self.listing_driver_s = 0.0  # of that, the driver's part: without a pause the listing waited for
+        self._asked_driver: float | None = None
 
     def started(self) -> None:
         """A new task: list the apps again before its first computer_use call."""
@@ -176,10 +178,11 @@ class Refresher:
 
         self._listed = True
         self.closed_apps = []
-        started = self._clock()
+        started, self._asked_driver = self._clock(), None
         code = with_closed(OPENING_LIST, closed) if closed else OPENING_LIST
         result = await self._listing("before_task", shared=True, code=code)
         self.listing_ms = round((self._clock() - started) * 1000, 1)
+        self.listing_driver_s = 0.0 if self._asked_driver is None else self._clock() - self._asked_driver
         if result is None or getattr(result, "isError", False):
             return None
         if not closed:
@@ -227,6 +230,7 @@ class Refresher:
             if note is not None:
                 self._mark("apps_not_listed", why=why)  # Private mode, or no run
                 return None
+            self._asked_driver = self._clock()
             listing = asyncio.ensure_future(
                 self._connection_call("computer_use", {"title": LIST_TITLE, "code": code}))
             listing.add_done_callback(_quietly)

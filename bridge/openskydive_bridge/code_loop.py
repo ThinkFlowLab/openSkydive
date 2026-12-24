@@ -53,6 +53,11 @@ INPUT_CALL_LIMIT = 15.0
 # The same runs, 777 calls that only read: p99 20 s; 4 took longer than this (63, 63, 65 and 126 s, all waits for
 # an export, which can wait in shorter calls). The ceiling for code whose input this module cannot see.
 READ_CALL_LIMIT = 60.0
+# What the driver may take for the bridge's own work before the model's first call: listing the apps and the first look,
+# the opening of an app included. Not counted: a pause or a question to the user. At the limit the look is cut and the
+# model is called, after the driver's reset (at most RESET_WAIT more). 12 Windows runs of 12-23: 2.5 to 2.6 s with the
+# app already open, 3.8 to 3.9 s with the open (6 each); this is twice the longest.
+PREPARE_LIMIT = 8.0
 # How long a cut or stopped call waits for the driver to say its worker was reset.
 RESET_WAIT = 5.0
 
@@ -453,6 +458,12 @@ def limit_note(seconds: float, offers_watch: bool, was_reset: bool = True) -> st
             + " To wait longer, wait in several shorter calls. " + (WATCH_HINT if offers_watch else STEP_HINT))
 
 
+def prepare_note(seconds: float, was_reset: bool = True) -> str:
+    """For openSkydive's own open or read before the model's first turn, cut at ``PREPARE_LIMIT``."""
+    return (f"Stopped after {seconds:.2g} s: openSkydive prepares for at most {PREPARE_LIMIT:g} s before your first "
+            "turn. " + (RESET_SAID if was_reset else NOT_RESET_SAID))
+
+
 # A run_plan step is one click, key, typing or wait that run_plan wrote, not the model's code: the notes for a cut step
 # keep the model on run_plan rather than send it to computer_use calls (review of #159, N1).
 PLAN_TYPE_HINT = ("A type step cut short may have typed only part of its text: read the field before typing again, "
@@ -491,9 +502,10 @@ STOPPED_NOTE = "Stopped: the user stopped the task while this call ran."
 class Cut:
     """A call interrupted before or during dispatch, and what the model is told about it."""
 
-    def __init__(self, note: str, *, started: bool = True):
+    def __init__(self, note: str, *, started: bool = True, timed_out: bool = False):
         self.note = note
         self.started = started
+        self.timed_out = timed_out  # cut at ``PREPARE_LIMIT``
 
 
 async def _reset(reset: Callable[[], Awaitable[Any]] | None) -> bool:
@@ -531,16 +543,21 @@ def _names_in(worker: "Worker | None") -> KeptNames:
 async def limited(start: Callable[[], Awaitable[Any]], code: str, held: Callable[[], Awaitable[Any]] | None,
                   *, offers_watch: bool = False, reset: Callable[[], Awaitable[Any]] | None = None,
                   plan_step: bool = False, worker: "Worker | None" = None,
-                  before_dispatch: Callable[..., str | None] | None = None) -> Any:
+                  before_dispatch: Callable[..., str | None] | None = None,
+                  prepare: float | None = None) -> Any:
     """The call's own result, or a ``Cut`` when it ran past its limit or ``held()`` came first.
 
     ``held`` waits for the run's next pause or stop (``Authorizer.held``, which says which: "pause" or "stop");
     None where nothing can pause the run. ``reset`` makes the driver kill the worker running the call; it is asked
     for when a dispatched call is cancelled here, including on stop. With a worker, check the authorization
     after it is ready, and use its reset. ``plan_step``: the call is a run_plan step, and its notes say so.
+    ``prepare``: what is left of ``PREPARE_LIMIT``, in seconds, for the bridge's own call before the model's first turn.
     """
     kept = _names_in(worker)
     limit = INPUT_CALL_LIMIT if kept_may_send(code, kept) else READ_CALL_LIMIT
+    preparing = prepare is not None and prepare < limit
+    if preparing:
+        limit = max(prepare, 0.0)
     started = False
 
     async def dispatch():
@@ -588,6 +605,8 @@ async def limited(start: Callable[[], Awaitable[Any]], code: str, held: Callable
         if hold.result() == "stop":
             return Cut(STOPPED_NOTE)
         return Cut(plan_paused_note(was_reset, code) if plan_step else paused_note(was_reset))
+    if preparing:
+        return Cut(prepare_note(limit, was_reset), timed_out=True)
     return Cut(plan_limit_note(limit, was_reset, code) if plan_step else limit_note(limit, offers_watch, was_reset))
 
 
