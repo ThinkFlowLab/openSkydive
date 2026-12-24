@@ -3,6 +3,9 @@ param([string]$CuDir = "$env:USERPROFILE\.openskydive\computer-use")
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 if (-not (Get-Command uv -ErrorAction SilentlyContinue)) { throw "uv is needed: https://docs.astral.sh/uv/" }
+foreach ($tool in @("git", "cargo")) {
+  if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "$tool is needed for Windows setup." }
+}
 # The default checkout is kept at the commit in scripts\computer-use.ref, the one the installers ship.
 # A checkout passed as -CuDir is used as it is.
 function CuValue([string]$key) {
@@ -30,7 +33,7 @@ $SetupMark = "refs/openskydive/setup/head"
 function FetchRef {
   git -C $CuDir fetch -q --depth 1 $CuRepo $CuRef; if ($LASTEXITCODE) { throw "Fetching computer-use failed." }
   git -C $CuDir checkout -q FETCH_HEAD; if ($LASTEXITCODE) { throw "Checking out computer-use failed." }
-  git -C $CuDir update-ref $SetupMark HEAD
+  git -C $CuDir update-ref $SetupMark HEAD; if ($LASTEXITCODE) { throw "Recording computer-use revision failed." }
 }
 # Commits reachable from HEAD but from no remote branch and from no commit setup checked out.
 # A checkout an earlier setup made has no mark, but its FETCH_HEAD is the commit it fetched.
@@ -74,11 +77,25 @@ if (-not (Test-Path "$CuDir\.git")) {
     FetchRef
   }
 }
-if ((git -C $CuDir rev-parse HEAD) -eq $CuRef) { git -C $CuDir update-ref $SetupMark HEAD }
+if ((git -C $CuDir rev-parse HEAD) -eq $CuRef) {
+  git -C $CuDir update-ref $SetupMark HEAD
+  if ($LASTEXITCODE) { throw "Recording computer-use revision failed." }
+}
 Push-Location "$Root\bridge"
-if (-not (Test-Path .venv)) { uv venv --python 3.12 }
-Patches apply $CuDir; if ($LASTEXITCODE) { throw "Patching computer-use failed; see above." }
-uv pip install --python .venv -e ".[dev,mcp,live]" -e "$CuDir[agent]" opentelemetry-exporter-otlp-proto-common
-Push-Location $CuDir; & "$Root\bridge\.venv\Scripts\computer-use-build.exe"; Pop-Location
-Pop-Location
+try {
+  if (-not (Test-Path .venv)) {
+    uv venv --python 3.12
+    if ($LASTEXITCODE) { throw "Creating the bridge environment failed." }
+  }
+  Patches apply $CuDir; if ($LASTEXITCODE) { throw "Patching computer-use failed; see above." }
+  uv pip install --python .venv -e ".[dev,mcp,live,local-words]" -e "$CuDir[agent]" opentelemetry-exporter-otlp-proto-common
+  if ($LASTEXITCODE) { throw "Installing bridge dependencies failed." }
+  Push-Location $CuDir
+  try {
+    & "$Root\bridge\.venv\Scripts\computer-use-build.exe"
+    if ($LASTEXITCODE) { throw "Building computer-use failed." }
+  } finally { Pop-Location }
+  & "$Root\scripts\build-screen-stream-win.ps1"
+  if ($LASTEXITCODE) { throw "Building the screen stream helper failed." }
+} finally { Pop-Location }
 Write-Host "Done."

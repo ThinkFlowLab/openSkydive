@@ -645,6 +645,14 @@ describe("the voice step", () => {
     voice = api.voice = new FakeVoiceSetup();
   });
 
+  it.each(["gpt-live", "asr-chat"] as const)("keeps %s when reopening Setup", async (source) => {
+    voice.source = source;
+    await start();
+    expect(chosen()).toBeUndefined();
+    await click("Not now");
+    expect(voice.source).toBe(source);
+  });
+
   it("starts on dictation, with nothing to set up, looked for or billed", async () => {
     await start();
     expect(title()).toBe("Choose how you talk");

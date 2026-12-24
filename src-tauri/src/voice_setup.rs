@@ -18,6 +18,9 @@ use crate::update::hide_console;
 const MODELS_TIMEOUT: Duration = Duration::from_secs(30);
 /// Longer than the check's own limit (`voice_check.LIMIT_S`), which says more.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(45);
+#[cfg(windows)]
+pub const NO_ANSWER: &str = "The agent's runtime did not answer. Reinstall openSkydive, or run scripts/setup-agent.ps1 in PowerShell.";
+#[cfg(not(windows))]
 pub const NO_ANSWER: &str = "The agent's runtime did not answer. Reinstall openSkydive, or run scripts/start.sh in a checkout.";
 
 /// The variables a provider needs. Qwen's say which workspace to reach as well.

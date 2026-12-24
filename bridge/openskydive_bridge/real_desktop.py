@@ -67,8 +67,10 @@ class ComputerUseDesktop:
 
     def _connected(self):
         if self._connection is None:
+            from .jiuwen_agent import with_driver_env
+
             agent_config, mcp_connection = _library()
             driver_patches.require()
-            config = agent_config(allow_global_input=not background_input())
-            self._connection = mcp_connection(driver_patches.with_driver_python(config).mcp_config())
+            config = driver_patches.with_driver_python(agent_config(allow_global_input=not background_input()))
+            self._connection = mcp_connection(with_driver_env(config, driver_patches.NO_SAVED_METHODS_ENV).mcp_config())
         return self._connection

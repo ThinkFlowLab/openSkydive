@@ -268,6 +268,7 @@ function buttonFor(spec: ButtonSpec, emit: Emit, hint: string): HTMLButtonElemen
   setHint(button, hint);
   button.disabled = spec.off === true;
   setAttr(button, "data-at-once", spec.atOnce === true ? "true" : null);
+  setAttr(button, "data-pauses", spec === PAUSE ? "true" : null);
   button.addEventListener("click", () => emit(spec.intent));
   return button;
 }
@@ -1173,6 +1174,9 @@ class Panel {
   private readonly screenPrivacyNote: HTMLElement;
   private readonly quickTips: HTMLElement;
   private shownStarterKey = "";
+  private readonly continuous = el("input", { type: "checkbox" });
+  private readonly continuousText = el("span");
+  private readonly continuousLabel = el("label", { class: "voice-note", "data-part": "continuous" }, [this.continuous, this.continuousText]);
   private readonly voiceNote: HTMLElement;
   private readonly steerNote: HTMLElement;
   private readonly turns: HTMLOListElement;
@@ -1277,6 +1281,7 @@ class Panel {
     this.mic = el("button", { type: "button", class: "btn icon mic", "aria-label": "Microphone" }, [icon("mic"), icon("wave")]);
     this.mic.addEventListener("click", () => this.pressMic(emit));
     this.hinted.push([this.mic, "mic"]);
+    this.continuous.addEventListener("change", () => emit({ type: "toggleContinuous" }));
     this.voiceNote = el("p", { class: "voice-note", "data-part": "voice-note", role: "status" });
     this.steerNote = el("p", { class: "voice-note", "data-part": "steer-note", role: "status" });
     this.talkLine = new TalkLine(emit);
@@ -1405,6 +1410,7 @@ class Panel {
       this.talkLine.node,
       this.cloudStatus,
       this.cloudNext,
+      this.continuousLabel,
       this.voiceNote,
       this.steerNote,
       this.starters,
@@ -1612,6 +1618,9 @@ class Panel {
       state.drawer === null &&
       !state.asksGptLive;
     setShown(this.starters, freshPrompt);
+    this.continuous.checked = state.continuous;
+    setText(this.continuousText, state.uiLocale === "zh-CN" ? "任务完成后继续听写并自动执行（关闭面板即停）" : "Listen and run after success until panel closes");
+    setShown(this.continuousLabel, this.dictates(state) && state.micAtOpen && !picksCloud(state) && state.view === "panel");
     const note = voiceLine(state, this.voice, labels);
     setText(this.voiceNote, note);
     setShown(this.voiceNote, note !== "");
@@ -1921,10 +1930,15 @@ class Panel {
   }
 }
 
-/** A press on Stop whose button this draw took away stops the task: the browser drops the rest of that press. */
-function finishStop(aim: Aim, state: OverlayState, emit: Emit): void {
+/**
+ * A press on Stop whose button this draw took away stops the task: the browser drops the rest of that press. One on
+ * Pause, when the press itself had paused the task as your hand on the mouse, still counts as Pause.
+ */
+function finishPress(aim: Aim, state: OverlayState, emit: Emit): void {
   // After this draw, so the state it changes is not drawn over by this one.
-  if (aim.lostStop() && isRunning(state.phase)) queueMicrotask(() => emit({ type: "stop" }));
+  const lost = aim.lost();
+  if (lost === "stop" && isRunning(state.phase)) queueMicrotask(() => emit({ type: "stop" }));
+  if (lost === "pause" && state.phase === "paused") queueMicrotask(() => emit({ type: "pause" }));
 }
 
 /**
@@ -1974,6 +1988,6 @@ export function createView(
       panel?.dropPreview();
     }
     focused = state.focused;
-    finishStop(aim, state, emit);
+    finishPress(aim, state, emit);
   };
 }

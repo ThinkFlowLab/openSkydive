@@ -35,7 +35,7 @@ describe("routeShortcut", () => {
 
   it("pauses a working agent and resumes a paused one", () => {
     expect(routeShortcut("pause", working)).toEqual({ type: "pause" });
-    expect(routeShortcut("pause", paused)).toEqual({ type: "resume" });
+    expect(routeShortcut("pause", paused)).toEqual({ type: "resume", byKey: true });
   });
 
   it("does not try to resume a pause that only the agent can end", () => {

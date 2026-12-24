@@ -129,3 +129,8 @@ describe("keyLabels", () => {
     expect(Object.keys(NO_KEY_LABELS).sort()).toEqual([...ACTIONS, "stop"].sort());
   });
 });
+
+it("lets AltGr enter a character instead of running a Ctrl+Alt binding", () => {
+  const altGr = { ...press("KeyQ", { ctrl: true, alt: true }), getModifierState: (key: string) => key === "AltGraph" };
+  expect(keysOf(altGr)).toBeNull();
+});

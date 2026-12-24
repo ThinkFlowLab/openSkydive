@@ -856,12 +856,28 @@ namespace OpenSkydive.ScreenStream
             }
         }
 
+        // Shell properties and Start menu names require STA. Keep capture on the MTA.
+        static object ShellWindows()
+        {
+            object result = null;
+            Exception failure = null;
+            var thread = new System.Threading.Thread(() => {
+                try { result = ListWindows(); }
+                catch (Exception error) { failure = error; }
+            });
+            thread.SetApartmentState(System.Threading.ApartmentState.STA);
+            thread.Start();
+            thread.Join();
+            if (failure != null) throw failure;
+            return result;
+        }
+
         [MTAThread]
         static int Main(string[] args)
         {
             Native.SetProcessDpiAwarenessContext(new IntPtr(-4));  // per-monitor v2: positions are physical pixels
             var o = Parse(args);
-            if (o.ListWindows) { PrintJson(ListWindows()); return 0; }
+            if (o.ListWindows) { PrintJson(ShellWindows()); return 0; }
             if (o.ListDisplays) { PrintJson(ListDisplays()); return 0; }
             WatchStdin();
             try

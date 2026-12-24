@@ -93,7 +93,7 @@ pub fn popover_origin(icon: Area, work_area: Area, width: f64, height: f64) -> (
     } else {
         icon.y - height - POPOVER_GAP
     };
-    (x, y)
+    (x, y.max(work_area.y))
 }
 
 /// The most room the bar has on the given work area: its page lays out within it.
@@ -351,6 +351,13 @@ mod tests {
         h: 1040.0,
         scale: 1.0,
     };
+
+    #[test]
+    fn a_tall_popover_never_starts_above_the_monitor() {
+        let icon = Area { x: 16.0, y: 920.0, w: 20.0, h: 20.0, scale: 1.25 };
+        let work = Area { x: 0.0, y: 100.0, w: 1200.0, h: 820.0, scale: 1.25 };
+        assert_eq!(popover_origin(icon, work, 680.0, 820.0).1, work.y);
+    }
 
     #[test]
     fn a_popover_hangs_below_an_icon_at_the_top() {

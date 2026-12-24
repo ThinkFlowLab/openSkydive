@@ -334,6 +334,8 @@ fn a_missing_runtime_points_a_checkout_at_start_sh_and_an_installed_app_at_a_rei
         ..facts()
     };
     assert!(fixes(&checkout)[0].contains("scripts/start.sh"));
+    let windows = Facts { desktop: Desktop::Windows, ..checkout };
+    assert!(fixes(&windows)[0].contains("scripts/setup-agent.ps1"));
 }
 
 #[test]

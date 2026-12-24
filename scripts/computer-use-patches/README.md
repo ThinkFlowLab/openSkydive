@@ -52,6 +52,10 @@ Each patch's note says what it does in full. In short:
   that call's input guard. On Windows the value `1` does the same.
 - `0016-read-many-unread-nodes-in-one-request.patch`: finding a control by name on a large page fills in the nodes it
   has not read with a few requests, not hundreds. The search still reads every node before it accepts one match.
+- `0017-wait-in-a-read-until-text-appears.patch`: `app.read(until_text="…")` returns as soon as the app shows that text,
+  so a model need not guess a sleep while a page loads. Only the read it returns is shown to the model. The search it
+  just typed does not count as a result (unless `until_text` is all of it), though the window title, the tab, the
+  address and the search box all show it.
 - `0021-find-and-place-the-controls-of-gtk4-windows.patch`: on Linux with X11, the controls of a GTK4 window are found
   wherever the window stands, not only in the top left corner. Pointer input is refused where GTK4 reports a
   wrong place or something hidden is in the way: in a popover, scrolled out of view, on a page that is not shown.
@@ -60,6 +64,8 @@ Each patch's note says what it does in full. In short:
   returning the renamed control to be clicked.
 - `0025-open-a-folder-window-when-only-the-desktop-is-there-on-windows.patch`: on Windows `app.reopen()` for File
   Explorer opens one folder window at This PC when only the desktop and the taskbar are there, and the lists say so.
+- `0026-handle-repeated-records-once-on-windows.patch`: on Windows a read handles the records that almost every element
+  repeats (absent fields, empty relations) once, not at every element. The reply is the same.
 
 ## Adding a patch
 

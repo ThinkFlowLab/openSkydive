@@ -87,6 +87,9 @@ async def test_a_command_that_blows_up_does_not_end_the_bridge(caplog):
     class Broken:
         handled = 0
 
+        def arrived(self, command):
+            raise RuntimeError("boom")
+
         async def handle(self, command):
             self.handled += 1
             raise RuntimeError("boom")
@@ -104,6 +107,9 @@ async def test_a_command_that_blows_up_does_not_end_the_bridge(caplog):
 class Stuck:
     """A session whose running task does not let go when the app goes away (seen on Windows: a task killed while
     it asked for a confirmation kept going and its close never returned, so the bridge outlived the app)."""
+
+    def arrived(self, command):
+        pass
 
     async def handle(self, command):
         pass
