@@ -231,6 +231,7 @@ def test_a_gateway_changes_the_address_and_nothing_else(provider, key, address):
 
 @pytest.mark.parametrize("address", ["http://gateway.example/v1", "http://10.0.0.5/v1", "ftp://127.0.0.1/v1", "gateway",
                                      "https://name:secret@gateway.example/v1", "https://gateway.example/v1?key=1",
+                                     "https://gateway.example/v1?", "https://gateway.example/v1#", "https://gateway.example/v1#part",
                                      "https://", "http://127.0.0.1.example/v1", "http://127.0.0.1:port/v1"])
 def test_a_gateway_that_would_show_the_key_is_refused(address):
     env = {"OPENROUTER_API_KEY": "k", "OPENSKYDIVE_GATEWAY_URL": address}
