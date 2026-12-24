@@ -117,16 +117,24 @@ async def run_step(
     recheck_target: Callable[[], Awaitable[str | None] | str | None] | None = None,
     on_error: Callable[[], None] | None = None,
     timings: dict[str, float] | None = None,
+    bridge_owned: bool = False,
 ) -> StepExecution:
     """Shared single-step desktop execution for Driver and InstantAgent."""
     t_auth = time.perf_counter() if timings is not None else 0.0
     try:
         note = check(code, known=known)
         if note is None:
+            auth_kwargs: dict[str, Any] = {}
             if risky:
-                note = await authorize(title, code, risky=True)
-            else:
-                note = await authorize(title, code)
+                auth_kwargs["risky"] = True
+            if bridge_owned:
+                try:
+                    sig = inspect.signature(authorize)
+                    if "bridge_owned" in sig.parameters:
+                        auth_kwargs["bridge_owned"] = True
+                except (TypeError, ValueError):
+                    pass
+            note = await authorize(title, code, **auth_kwargs)
     finally:
         if timings is not None:
             timings["authorize_ms"] = round((time.perf_counter() - t_auth) * 1000.0, 1)

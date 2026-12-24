@@ -1241,6 +1241,8 @@ describe("getting started polish", () => {
     api.voice = new FakeVoiceSetup();
     await start();
     expect(title()).toBe("配置你的任务模型");
+    expect(root.textContent).toContain("未配置密钥");
+    expect(root.textContent).toContain("重新检查");
     expect(root.textContent).toContain("第 1/3 步 · 任务模型");
     expect(root.textContent).toContain("推荐配置");
     await click("暂时跳过");
@@ -1251,4 +1253,49 @@ describe("getting started polish", () => {
     expect(button("去配置模型")).toBeDefined();
     expect(button("先试 Demo")).toBeDefined();
   });
+});
+
+it("Windows zh-CN keeps a failed connection visible through Continue and Skip until a successful retry", async () => {
+  api.platform = () => "windows";
+  api.language = "zh-CN";
+  let ok = false;
+  api.checkSetup = async (online) => online
+    ? [{ name: "model_reply", status: ok ? "ok" : "missing", text: ok ? "OK" : "Model not found (404)", fix: null }]
+    : [];
+  await start();
+  root.querySelector<HTMLInputElement>("input[value=ollama]")!.click();
+  await flush();
+  root.querySelector<HTMLInputElement>("input[placeholder='qwen3.5:9b']")!.value = "bad-model";
+  await click("保存并验证");
+  await click("测试连接");
+  expect(root.textContent).toContain("请检查模型 ID");
+  await click("继续");
+  expect(root.textContent).not.toContain("准备就绪");
+  expect(root.textContent).toContain("连接验证失败");
+  await click("去配置模型");
+  await click("暂时跳过");
+  expect(root.textContent).toContain("连接验证失败");
+  await click("去配置模型");
+  ok = true;
+  await click("保存并验证");
+  await click("测试连接");
+  expect(root.textContent).not.toContain("请检查模型 ID");
+  await click("继续");
+  expect(root.textContent).toContain("连接已验证");
+  expect(root.textContent).not.toContain("连接验证失败");
+});
+
+it("Windows distinguishes an untested save from an explicit verification", async () => {
+  api.platform = () => "windows";
+  api.keyFound = true;
+  api.checkSetup = async () => { throw new Error("offline"); };
+  await start();
+  await click("Save and continue");
+  expect(root.textContent).toContain("Connection not tested");
+  await click("Back");
+  await click("Save and test");
+  await click("Test connection");
+  await click("Continue");
+  expect(root.textContent).toContain("failed the connection check");
+  expect(root.textContent).not.toContain("How it works");
 });

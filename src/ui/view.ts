@@ -157,6 +157,16 @@ const FOLLOW_UP: ButtonSpec = { label: "Follow up", intent: { type: "open" }, ke
 /** No key: the shortcut opens the bar for a new request. */
 const FOLLOW_UP_STOPPED: ButtonSpec = { label: "Follow up", intent: { type: "open", followUp: true } };
 
+// Translate only built-in controls. Confirmation wording supplied by the agent stays intact.
+const zhButtons = new Map<ButtonSpec, string>([
+  [PAUSE, "暂停"], [PAUSED, "暂停"], [STOP, "停止"], [RESUME, "继续"], [DISMISS, "关闭"],
+  [RETRY, "重试"], [RUN_FOR_REAL, "实际执行"], [FOLLOW_UP, "追问"], [FOLLOW_UP_STOPPED, "追问"], [EXPAND, "展开"],
+]);
+
+function localizedButtons(buttons: ButtonSpec[], locale: UiLocale): ButtonSpec[] {
+  return locale === "zh-CN" ? buttons.map((b) => ({ ...b, label: zhButtons.get(b) ?? b.label })) : buttons;
+}
+
 interface FailureRecovery {
   button: ButtonSpec;
   hint: string;
@@ -214,6 +224,11 @@ const TONES: Record<Phase, Tone> = {
   done: "green",
   failed: "red",
   stopped: "grey",
+};
+
+const STATUS_ZH: Record<Phase, string> = {
+  idle: "", prompt: "准备就绪", thinking: "思考中", working: "执行中", guiding: "引导中",
+  paused: "已暂停", confirm: "等待确认", undone: "已撤销", done: "已完成", failed: "失败", stopped: "已停止",
 };
 
 const STATUS: Record<Phase, string> = {
@@ -701,7 +716,7 @@ const guideButton = (state: OverlayState): ButtonSpec => ({
 function answerButtons(state: OverlayState): ButtonSpec[] {
   const { confirm } = state;
   if (confirm === null) return [];
-  const skip: ButtonSpec = { label: "Skip", intent: { type: "answer", allow: false }, key: "skip", answers: confirm.id };
+  const skip: ButtonSpec = { label: state.uiLocale === "zh-CN" ? "跳过" : "Skip", intent: { type: "answer", allow: false }, key: "skip", answers: confirm.id };
   const off = !canAllow(state);
   if (off && confirm.picture !== "none") return [skip];
   return [{ label: confirm.allow, intent: { type: "answer", allow: true }, primary: true, key: "allow", answers: confirm.id, off }, skip];
@@ -980,7 +995,7 @@ class Pill {
     setAttr(this.title, "title", line.title);
     this.tag.update(line.tag);
     this.meta.update(line.meta);
-    this.buttons.update(line.buttons, { ...NO_KEY_LABELS, toggle: labels.toggle, stop: labels.stop });
+    this.buttons.update(localizedButtons(line.buttons, state.uiLocale), { ...NO_KEY_LABELS, toggle: labels.toggle, stop: labels.stop });
     this.buttons.look();
     this.showNewest(line.title === quoted(wordsSaid(state)));
     this.reportTall(state);
@@ -1446,7 +1461,7 @@ class Panel {
 
   update(state: OverlayState, labels: KeyLabels): void {
     setAttr(this.dot, "data-tone", TONES[state.phase]);
-    setText(this.status, STATUS[state.phase]);
+    setText(this.status, (state.uiLocale === "zh-CN" ? STATUS_ZH : STATUS)[state.phase]);
     // A mic that cannot listen carries no key cap.
     for (const [button, key] of this.hinted) setHint(button, button === this.mic && !this.voice.available ? "" : labels[key]);
     this.last = state;
@@ -1727,7 +1742,8 @@ class Panel {
     setAttr(this.model, "title", model.title || null);
     setAttr(this.model, "data-brain", String(state.taskModel?.brain === true));
     setShown(this.model, model.text !== "");
-    this.nowButtons.update(running ? (state.phase === "paused" ? [STOP] : [PAUSE, STOP]) : [], labels);
+    const controls = running ? (state.phase === "paused" ? [STOP] : [PAUSE, STOP]) : [];
+    this.nowButtons.update(localizedButtons(controls, state.uiLocale), labels);
     this.updateSteps(state, running);
     this.updateAsk(state, labels);
     this.updateResult(state, labels);
@@ -1789,7 +1805,7 @@ class Panel {
     setShown(this.ask, text !== "");
     setText(this.question, text);
     this.updateConfirmParts(state);
-    this.askButtons.update(buttons, labels);
+    this.askButtons.update(localizedButtons(buttons, state.uiLocale), labels);
     this.updateScrollHint();
   }
 
@@ -1901,7 +1917,7 @@ class Panel {
     const recovery = recoveryForFailure(state, onboardingCopy(state.uiLocale));
     setText(this.recoveryHint, recovery === null ? "" : recovery.hint);
     setShown(this.recoveryHint, recovery !== null);
-    this.resultButtons.update(resultButtons(state), labels);
+    this.resultButtons.update(localizedButtons(resultButtons(state), state.uiLocale), labels);
   }
 }
 

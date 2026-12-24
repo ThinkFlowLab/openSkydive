@@ -1,10 +1,11 @@
 // What runs the tasks and hears the person now, in words. Settings and setup both say it from here.
+import { resolveUiLocale } from "../core/uiLocale";
 import { formatModelRef, isDemoModel } from "../core/modelRef";
 import { el, setText } from "../ui/dom";
 import { CLOUD_SOURCES, type VoiceSource } from "../ui/voiceChecklist";
 import type { BrainId, Settings, TaskModel } from "./api";
 
-export type TaskChoice = Pick<Settings, "model" | "taskModel" | "privateMode">;
+export type TaskChoice = Pick<Settings, "model" | "taskModel" | "privateMode"> & Partial<Pick<Settings, "language">>;
 
 const REALTIME: Record<BrainId, { name: string; maker: string }> = {
   "gemini-live": { name: "Streaming", maker: "Google" },
@@ -16,6 +17,11 @@ export const taskModelInUse = ({ privateMode, taskModel }: TaskChoice): TaskMode
 
 export function tasksInUse(settings: TaskChoice): string {
   const running = taskModelInUse(settings);
+  if (resolveUiLocale(settings.language) === "zh-CN") {
+    if (running === "configured") return `任务模型为 ${formatModelRef(settings.model)}。`;
+    const { name, maker } = REALTIME[running];
+    return `任务由 ${name} 执行，${maker} 会收到请求、窗口文字和截图。`;
+  }
   if (running === "configured") return `Your tasks are set to run on ${formatModelRef(settings.model)}.`;
   const { name, maker } = REALTIME[running];
   return `Your tasks are set to run on ${name}: ${maker} gets your request, window text and screenshots.`;
@@ -35,6 +41,11 @@ function voiceSet(source: VoiceSource, privateMode: boolean, dictates: boolean):
 /** Both in one line; `voice` is null where it is not known. Demo runs no model and has no cloud voice: empty. */
 function inUseLine(settings: TaskChoice, voice: VoiceSource | null, dictates: boolean): string {
   if (isDemoModel(settings.model)) return "";
+  if (voice && resolveUiLocale(settings.language) === "zh-CN") {
+    const hearing = voice === "dictation" ? (dictates ? "已选择系统听写。" : "")
+      : settings.privateMode ? "隐私模式下已关闭云端语音。" : `语音使用 ${CLOUD_SOURCES[voice].label}。`;
+    return tasksInUse(settings) + hearing;
+  }
   return tasksInUse(settings) + (voice === null ? "" : voiceSet(voice, settings.privateMode, dictates));
 }
 

@@ -2,6 +2,7 @@
 import asyncio
 import base64
 import json
+import re
 import struct
 from pathlib import Path
 
@@ -398,6 +399,111 @@ def test_a_tree_is_slimmed_for_the_model_its_numbers_kept():
             "\t\t\t5 button (hidden) Back\n"
             "\t6 text field Name, Value: \"Ada\"")
     assert live_brain.slim(tree).splitlines() == ["0 window Page", "\t3 button Save", "\t6 text field Name, Value: \"Ada\""]
+
+
+def long_page(rows=400):
+    """A web page's whole tree, longer than one result gives: its last control is far past the limit."""
+    return "\n".join(["Window 0, App: \"Browser\"", "Tree: full", "0 window Page",
+                      *(f"\t{n} link Story number {n} of the day, Value: \"\"" for n in range(1, rows)),
+                      f"\t{rows} button Send feedback"])
+
+
+def test_a_long_tree_is_given_in_parts_of_whole_lines_that_together_hold_every_line():
+    tree = long_page()
+    first = live_brain.slim(tree)
+    assert "part=2" in first and "button Send feedback" not in first
+    count = int(re.search(r"part 1 of (\d+)", first).group(1))
+    given = [line for n in range(1, count + 1) for line in live_brain.slim(tree, n).splitlines()
+             if not line.startswith("[This is part ")]
+    assert given == tree.splitlines()
+    assert "part=" not in live_brain.slim(tree, count) and "Send feedback" in live_brain.slim(tree, count)
+    assert live_brain.slim(tree, count + 5) == live_brain.slim(tree, count)
+
+
+def test_a_line_longer_than_a_part_is_given_whole_over_several():
+    value = "".join(chr(97 + i % 26) for i in range(30000))
+    tree = f"Tree: full\n0 window Page\n\t1 text field Notes, Value: {value}\n\t2 button Save"
+    parts = [live_brain.slim(tree, n) for n in range(1, 5)]
+    assert all(len(p) < live_brain.RESULT_KEEP + 400 for p in parts) and "2 button Save" in parts[-1]
+    assert value in "".join(line for p in parts for line in p.splitlines() if not line.startswith("[This is part "))
+
+
+def test_a_short_tree_has_no_parts():
+    assert live_brain.slim("Tree: full\n0 window Page", 2) == "Tree: full\n0 window Page"
+
+
+def test_a_control_in_a_later_part_is_found_by_its_name():
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Click Send feedback")]])
+    history = [SYSTEM, {"role": "user", "content": "Send feedback on this page"}]
+    ask(b, history)
+    history += result("c1", long_page(), png(10, 10))
+    assert "app.element(400).click()" in ask(b, history).calls[0]["args"]["code"]
+
+
+@pytest.mark.parametrize(("target", "code"), [({"at": [500, 500]}, "app.element("), ({"element": 7}, "app.element(400)")])
+def test_a_click_the_model_aimed_is_not_moved_to_a_control_it_was_not_shown(target, code):
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Send feedback on this", **target)]])
+    history = [SYSTEM, {"role": "user", "content": "Send feedback on this page"}]
+    ask(b, history)
+    history += result("c1", long_page(), png(10, 10))
+    assert code not in ask(b, history).calls[0]["args"]["code"]
+
+
+def test_a_press_takes_the_control_the_model_was_shown_over_one_of_the_same_name_it_was_not():
+    b = brain([[act(1, "look", app=1)], [act(2, "press", app=1, names=["Reply"])]])
+    history = [SYSTEM, {"role": "user", "content": "Reply"}]
+    ask(b, history)
+    history += result("c1", long_page().replace("0 window Page", "0 window Page\n\t900 button Reply") + "\n\t901 button Reply",
+                      png(10, 10))
+    assert "app.element(900).click()" in ask(b, history).calls[0]["args"]["code"]
+
+
+def test_a_name_in_two_parts_the_model_read_is_refused_as_not_the_only_one():
+    b = brain([[act(1, "look", app=1)], [act(2, "look", app=1, part=2)], [act(3, "press", app=1, names=["Reply"])],
+               [act(4, "wait", app=1, seconds=1)]])
+    history = [SYSTEM, {"role": "user", "content": "Reply"}]
+    tree = long_page().replace("0 window Page", "0 window Page\n\t900 button Reply") + "\n\t901 button Reply"
+    ask(b, history)
+    history += result("c1", tree, png(10, 10))
+    ask(b, history)
+    history += result("c2", tree, png(10, 10))
+    code = ask(b, history).calls[0]["args"].get("code", "")
+    assert "element(900)" not in code and "element(901)" not in code
+    assert any("2 controls" in str(entry) for entry in sent())
+
+
+@pytest.mark.parametrize("part", ["2", 2.0])
+def test_a_part_may_be_written_as_text_or_a_decimal(part):
+    assert live_brain.slim(long_page(), part) == live_brain.slim(long_page(), 2) != live_brain.slim(long_page())
+
+
+def test_a_new_connection_gets_the_part_the_model_read_last():
+    b = brain([[act(1, "look", app=1, part=2)], [act(2, "click", app=1, title="Send feedback", element=400)]])
+    history = [SYSTEM, {"role": "user", "content": "Send feedback on this page"}]
+    ask(b, history)
+    history += result("c1", long_page(), png(10, 10))
+    ask(b, history)
+    assert "400 button Send feedback" in b._stored_tree(1, "Tree: changes")
+    assert "400 button Send feedback" in live_brain.recap(history, b._names, b._args)[0]
+
+
+def test_a_long_list_of_changes_says_that_a_look_reads_the_window():
+    changes = live_brain.slim(long_page().replace("Tree: full", "Tree: changes"))
+    assert "part=" not in changes and "Call look with this app" in changes.splitlines()[-1]
+
+
+def test_a_look_at_a_later_part_gives_the_controls_the_first_left_out():
+    b = brain([[act(1, "look", app=1)], [act(2, "look", app=1, part=2)],
+               [act(3, "click", app=1, title="Send feedback", element=400)]])
+    history = [SYSTEM, {"role": "user", "content": "Send feedback on this page"}]
+    ask(b, history)
+    history += result("c1", long_page(), png(10, 10))
+    again = ask(b, history).calls[0]["args"]["code"]
+    assert again == "app = computer.app(1)\n" + live_brain.LOOK
+    history += result("c2", long_page(), png(10, 10))
+    ask(b, history)
+    outputs = {entry[1]: entry[2] for entry in sent() if entry[0] == "output"}
+    assert "400 button Send feedback" not in outputs["c1"] and "400 button Send feedback" in outputs["c2"]
 
 
 def test_the_agent_must_offer_computer_use():
