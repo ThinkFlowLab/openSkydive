@@ -218,6 +218,8 @@ ADMITS = re.compile(r"\b(?:but|however|instead|wrong|incorrect|mistake|error|fai
 MISSED = ("Not finished: your last click changed nothing in the picture, so what it was for is not done. Look at the app, do it "
           "again with an element number, and finish only when the picture shows it. If the task was done before that click, "
           "call finish again.")
+REFUSED_LAST = ("Not finished: your last action was refused and did nothing (see its result), so what it was for is not done. Look at "
+                "the app and do it another way. If the task was done without it, call finish again.")
 OFF = ("Not finished: your answer says the result is not what the task asked. Fix it now (clear or undo, then do the "
        "wrong or missing steps again) and finish with what the last picture then shows. If it cannot be done, call "
        "finish again and say why.")
@@ -775,6 +777,14 @@ def went_through(text: str) -> bool:
             and not head.startswith(("Not run", "Stopped", "Error")))
 
 
+_EFFECT = re.compile(r"^Effect: (\w+)", re.M)
+
+
+def did_nothing(text: str) -> bool:
+    return ("ComputerUseError" in text and set(_EFFECT.findall(text)) == {"none"}
+            and not any(sent in text for sent in ("Action [", "Launch: ", "OUTCOME: unconfirmed")))
+
+
 def cheaper(b64: str, longest: int) -> str:
     """A picture at most ``longest`` pixels on its longer side, as JPEG; unchanged when ``longest`` is 0, Pillow is
     missing or the picture cannot be read. Points stay measured on the picture as the driver took it."""
@@ -1215,6 +1225,7 @@ class LiveBrain:
         self._scrolled_any = False  # a scroll in this task whose end no unmoved picture has shown yet
         self._ever_scrolled = False
         self._missed = False  # the latest click left the picture as it was
+        self._rest: list[dict] = []
         self._again: dict | None = None  # a click whose control was drawn anew, to be made once more by its name
         self._picked = 0  # clicks run so far (rows picked in a list, among others)
         self._bulk_warned = False
@@ -1364,7 +1375,7 @@ class LiveBrain:
             raise SpendCapped(CAPPED.format(cap=self.cap))
         if COMPUTER_USE not in tool_names(tools):
             raise RuntimeError("the brain needs the agent's computer_use tool")
-        rest = _task_messages(messages)
+        rest = self._rest = _task_messages(messages)
         self._request = _all_said(messages)
         self._watches = tuple(_watch_tool(fn) for fn in declared(tools) if fn["name"] == WATCH)
         request = next((m for m in rest if m.get("role") == "user" and not _picture_message(m)), None)
@@ -1750,11 +1761,21 @@ class LiveBrain:
         # A failure, not an answer: as an answer the task ended as done, with no Retry (seen on a Mac).
         raise GaveUp(GAVE_UP)
 
+    def _last_did_nothing(self) -> bool:
+        for m in reversed(self._rest):
+            call_id = str(m.get("tool_call_id"))
+            if m.get("role") == "user" and not _picture_message(m):
+                return False
+            if m.get("role") == "tool" and (call_id in self._fused or self._names.get(call_id) in ACTIONS | {"open", WATCH}):
+                return did_nothing(text_of(parts_of(m.get("content"))))
+        return False
+
     def _objection(self, answer: str) -> str | None:
         """Why this finish is sent back, each reason at most once in a task."""
         if self.calls == 0:
             return None
-        reasons = ((ENDS, self._scrolled_any),  # no picture has shown the list's end yet
+        reasons = ((REFUSED_LAST, self._last_did_nothing()),
+                   (ENDS, self._scrolled_any),  # no picture has shown the list's end yet
                    (OFF, ADMITS.search(answer)),
                    (MISSED, self._missed),
                    (CHECK, self._check and not self._objected))

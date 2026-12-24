@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from openskydive_bridge.live_brain import KEPT_BACK, REDRAWN, TICKED_ONCE, GaveUp
+from openskydive_bridge.live_brain import KEPT_BACK, REDRAWN, REFUSED_LAST, TICKED_ONCE, GaveUp
 
 from .test_live_brain import SYSTEM, FakeWire, act, ask, gemini, png, preamble_act, result, sent
 
@@ -382,3 +382,76 @@ def test_a_right_answer_read_from_the_window_at_the_start_is_taken_at_once():
     history += result(ask(b, history).calls[0]["id"], LISTED)
     history += result(ask(b, history).calls[0]["id"], TREE + "\n\t35 text Balance 987654")
     assert ask(b, history).text == "The balance is 987654." and b.calls == 1
+
+
+LIST = "Window 1\nTree: full\n363 menu item Videos\n364 menu item VLC media player"
+NOT_IN_WINDOW = ('App: "Settings".\nWindow 1: "Settings"; window=1\nTree: diff\n'
+                 "ComputerUseError: click [Window 2 / Element 364 / desktop]: The native control no longer belongs to the "
+                 "selected working window.\nEffect: none")
+CLICKED = "Action [dispatched]: #1 Window 1 / click.\nTree: unchanged"
+SENT_THEN_CLOSED = ("OUTCOME: unconfirmed - the input may already have been delivered; read the window. Never repeat this action "
+                    "to find out whether it landed.\n\nAction [dispatched]: #1 Window 1 / Element 364 / click. Sent once.\n"
+                    "ComputerUseError: [working window]: The fixed working window lifetime ended.\nEffect: none")
+VLC = "Select VLC media player"
+
+
+@pytest.mark.parametrize("said, asked", [
+    (NOT_IN_WINDOW, True),
+    (SENT_THEN_CLOSED, False),
+    (NOT_IN_WINDOW.replace("Effect: none", "Effect: possible"), False),
+    (NOT_IN_WINDOW.replace("Effect: none", "Effect: possible\nEffect: none"), False),
+    (NOT_IN_WINDOW.replace("\nEffect: none", ' The page says "Effect: none"'), False),
+    ("Not run: the user said no.", False),
+    (SENT_THEN_CLOSED.replace("Action [dispatched]: #1 Window 1 / Element 364 / click. Sent once.\n", ""), False),
+    (CLICKED + "\nEffect: none", False),
+    ("Tree: unchanged\nEffect: none", False),
+    (CLICKED, False)])
+def test_before_the_task_ends_the_model_is_first_asked_about_a_last_action_that_did_nothing(said, asked):
+    b = gemini([[act(1, "scroll", app=1, direction="down", title="Scroll")],
+                [act(2, "click", app=1, element=364, title=VLC)],
+                *[[act(n, "finish", answer="Set")] for n in (3, 4, 5)]])
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "Set the player"}]
+    scrolled = "Action [dispatched]: #1 Window 1 / scroll.\n" + LIST
+    history += result(ask(b, history).calls[0]["id"], scrolled, png(1000, 500))
+    history += result(ask(b, history).calls[0]["id"], said)
+    assert ask(b, history).text == "Set"
+    answers = [s[2] for s in sent() if s[0] == "output" and s[1] in ("c3", "c4")]
+    assert (answers[0] == REFUSED_LAST) is asked and answers.count(REFUSED_LAST) == asked
+
+
+OPEN_VLC = act(2, "open", app_name="vlc", title="Open it")
+LOOK = act(2, "look", app=1)
+TICKS = act(2, "steps", app=1, actions=[{"do": "click", "element": n, "title": f"Tick {n}"} for n in (363, 364)])
+
+
+@pytest.mark.parametrize("first, second, said, picture, asked", [
+    (NOT_IN_WINDOW, LOOK, LIST, None, True),
+    (NOT_IN_WINDOW, LOOK, LIST, png(1000, 500), True),
+    (NOT_IN_WINDOW, OPEN_VLC, "It is open.\nWindow 0", None, False),
+    (CLICKED, OPEN_VLC, "ComputerUseError: [application]: no unique match: vlc\nEffect: none", None, True),
+    (CLICKED, OPEN_VLC, "Launch: The direct application process was launched.\nComputerUseError: [working window]: ended.\nEffect: none", None, False),
+    (CLICKED, TICKS, NOT_IN_WINDOW, None, True),
+    (CLICKED, TICKS, CLICKED + "\n" + NOT_IN_WINDOW, None, False)])
+@pytest.mark.parametrize("reopened", [False, True])
+def test_which_action_was_the_last_one_also_on_a_new_connection(first, second, said, picture, asked, reopened):
+    b = gemini([[act(1, "click", app=1, element=364, title=VLC)], [second], *[[act(n, "finish", answer="Set")] for n in (3, 4)]])
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "Set the player"}]
+    history += result(ask(b, history).calls[0]["id"], first, png(1000, 499) if first == CLICKED else None)
+    history += result(ask(b, history).calls[0]["id"], said, picture)
+    b._clean = not reopened
+    assert ask(b, history).text == "Set" and len(FakeWire.opened) == 1 + reopened
+    assert (REFUSED_LAST in str([sent(n) for n in range(len(FakeWire.opened))])) is asked
+
+
+def test_a_watch_after_the_refusal_or_new_words_of_the_person_end_it():
+    b = gemini([[act(1, "click", app=1, element=364, title=VLC)], [act(2, "wait", app=1, seconds=1)]])
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "Set the player"}]
+    refused = history + result(ask(b, history).calls[0]["id"], NOT_IN_WINDOW)
+    ask(b, refused)
+    b._names["w1"] = "watch_and_click"
+    b._rest = refused
+    assert b._last_did_nothing()
+    b._rest = [*refused, *result("w1", "Clicked 12 times.")]
+    assert not b._last_did_nothing()
+    b._rest = [*refused, {"role": "user", "content": "[STEERING] It is fine as it is"}]
+    assert not b._last_did_nothing()
