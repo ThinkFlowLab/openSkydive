@@ -828,6 +828,21 @@ body {
 .cloud-note[data-on="true"] { color: var(--meta); font-size: 12px; }
 .cloud-badge { flex: none; font-size: 12px; font-weight: 700; color: #fff; background: #c2410c; border-radius: 999px; padding: 2px 8px; }
 .cloud-badge[data-voice="hearing"] { background: #15803d; }
+.cloud-badge[data-voice="connecting"] { background: #475569; }
+/* Three bars that move: the microphone picks up speech. */
+.cloud-badge[data-sound]::before {
+  content: "";
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 5px;
+  vertical-align: -1px;
+  background: linear-gradient(#fff, #fff) 0 50%, linear-gradient(#fff, #fff) 50% 50%, linear-gradient(#fff, #fff) 100% 50%;
+  background-repeat: no-repeat;
+  background-size: 2px 40%, 2px 100%, 2px 60%;
+  animation: sound 700ms ease-in-out infinite alternate;
+}
+@keyframes sound { to { background-size: 2px 100%, 2px 40%, 2px 90%; } }
 
 .settings .ui-language { display: grid; gap: 6px; margin: 16px 10px 0; font-size: 12px; color: #505663; }
 .settings .ui-language select { width: 100%; padding: 6px 8px; font: inherit; font-size: 13px; color: #1c1e24; background: white; border: 1px solid #cbd0db; border-radius: 7px; }

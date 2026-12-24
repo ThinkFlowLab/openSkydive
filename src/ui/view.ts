@@ -32,8 +32,9 @@ import {
   takesRequest,
   takesSteering,
   taskMode,
-  voiceOffline,
+  voiceLink,
   type LiveVoice,
+  type VoiceLink,
   type OverlayState,
   type Phase,
 } from "../core/overlayState";
@@ -820,6 +821,13 @@ const picturesToo = (state: OverlayState, provider: VoiceProvider): string => {
   return seen === "" ? "" : ` Pictures of ${seen} go too.`;
 };
 
+/** Why voice is offline, what was heard and done since, and what to do. */
+function offlineLine({ phase, draft, liveVoice: { note, listening } }: OverlayState, failure: string): string {
+  const said = note === "" || note === failure ? failure : `${failure} ${note}`;
+  const review = takesRequest(phase) && draft ? " Review the text before pressing Run." : "";
+  return `${said}${review} Settings → Models → Check setup.${listening ? " Mic on. Speak to retry." : ""}`;
+}
+
 /** The active destination and the provider's cost or budget reservation. */
 export function cloudLine(state: OverlayState): string {
   const { liveVoice } = state;
@@ -834,12 +842,10 @@ export function cloudLine(state: OverlayState): string {
     return `GPT-Live · ${status}${budget}${picturesToo(state, liveVoice.provider)}`;
   }
   const spent = `$${liveVoice.spentUsd.toFixed(2)} so far`;
-  const { provider = "gemini", note } = liveVoice;
+  const { provider = "gemini", note, failure } = liveVoice;
   const source = CLOUD_SOURCES[provider];
-  if (voiceOffline(liveVoice)) {
-    const review = takesRequest(state.phase) && state.draft ? " Review the text before pressing Run." : "";
-    const retry = liveVoice.listening ? " Mic on. Speak to retry." : "";
-    return `${lostWords(state)}${note}${review} Settings → Models → Check setup.${retry} ${speechGoes(source)}${billedTo(source)}, ${spent}.${picturesToo(state, provider)}`;
+  if (failure !== undefined) {
+    return `${lostWords(state)}${offlineLine(state, failure)} ${speechGoes(source)}${billedTo(source)}, ${spent}.${picturesToo(state, provider)}`;
   }
   const waits = note || "Please wait for microphone access. Allow it in System Settings if prompted.";
   if (!liveVoice.listening) return `${waits} ${speechGoes(source)}.${picturesToo(state, provider)}`;
@@ -848,26 +854,75 @@ export function cloudLine(state: OverlayState): string {
 
 const cloudBadge = (): HTMLElement => el("span", { class: "cloud-badge", "data-part": "cloud-badge" }, [CLOUD_ON]);
 
-const ACTIVITY: Record<VoiceState, string> = {
-  listening: "Listening",
-  hearing: "Hearing you",
-  thinking: "Heard you",
-  speaking: "Speaking",
-};
-
-/** `short`: on the pill, the badge leaves the room to the step's title. */
-function badgeText({ provider, activity }: LiveVoice, short: boolean): string {
-  if (provider === "gpt-live") return "OpenAI · live mic";
-  if (activity === undefined) return CLOUD_ON;
-  return short ? ACTIVITY[activity.state] : `Cloud voice: ${ACTIVITY[activity.state].toLowerCase()}`;
+interface BadgeWords {
+  on: string;
+  starting: string;
+  offline: string;
+  link: Record<Exclude<VoiceLink, "open">, string>;
+  unconnected: (name: string) => string;
+  activity: Record<Exclude<VoiceState, "thinking">, string>;
+  waiting: (name: string) => string;
+  /** In the panel, which has room to say what the words are about. */
+  inFull: (words: string) => string;
 }
 
-function updateBadge(badge: HTMLElement, { liveVoice, phase }: OverlayState, short: boolean): void {
-  const { activity } = liveVoice;
-  const offline = voiceOffline(liveVoice);
-  setAttr(badge, "title", offline ? liveVoice.note : CLOUD_ON);
-  setAttr(badge, "data-voice", offline ? "offline" : liveVoice.listening && activity ? activity.state : null);
-  setText(badge, offline ? "Voice offline" : liveVoice.listening ? badgeText(liveVoice, short) : "Starting voice…");
+const BADGE: Record<UiLocale, BadgeWords> = {
+  en: {
+    on: CLOUD_ON,
+    starting: "Starting voice…",
+    offline: "Voice offline",
+    link: { connecting: "Connecting…", reconnecting: "Reconnecting…" },
+    unconnected: (name) => `Your microphone is on. ${name} is not connected.`,
+    activity: { listening: "Listening", hearing: "Hearing you", speaking: "Speaking" },
+    waiting: (name) => `Waiting for ${name || "a reply"}…`,
+    inFull: (words) => `Cloud voice: ${words.charAt(0).toLowerCase()}${words.slice(1)}`,
+  },
+  "zh-CN": {
+    on: "云端语音已开启",
+    starting: "正在启动语音…",
+    offline: "语音离线",
+    link: { connecting: "正在连接…", reconnecting: "正在重新连接…" },
+    unconnected: (name) => `麦克风已开启，${name} 未连接。`,
+    activity: { listening: "正在听", hearing: "听到你说话", speaking: "正在说话" },
+    waiting: (name) => `等待${name === "" ? "" : ` ${name} `}回复…`,
+    inFull: (words) => `云端语音：${words}`,
+  },
+};
+
+interface Badge {
+  text: string;
+  title: string;
+  /** What the badge's colour shows. */
+  voice: string | null;
+}
+
+function doing(provider: VoiceProvider, state: VoiceState, words: BadgeWords): string {
+  if (state !== "thinking") return words.activity[state];
+  return words.waiting(provider === "asr-chat" ? "" : CLOUD_SOURCES[provider].label);
+}
+
+/** `short`: on the pill, the badge leaves the room to the step's title. */
+function badgeOf({ liveVoice, uiLocale }: OverlayState, short: boolean): Badge {
+  const words = BADGE[uiLocale];
+  const { provider = "gemini", activity, failure, listening } = liveVoice;
+  const inFull = short ? (text: string): string => text : words.inFull;
+  if (failure !== undefined) return { text: words.offline, title: failure, voice: "offline" };
+  const link = voiceLink(liveVoice);
+  if (!listening) return { text: words.starting, title: words.on, voice: null };
+  if (provider === "gpt-live") return { text: "OpenAI · live mic", title: words.on, voice: null };
+  if (link !== "open") return { text: inFull(words.link[link]), title: words.unconnected(CLOUD_SOURCES[provider].label), voice: "connecting" };
+  if (activity === undefined) return { text: words.on, title: words.on, voice: null };
+  return { text: inFull(doing(provider, activity.state, words)), title: words.on, voice: activity.state };
+}
+
+function updateBadge(badge: HTMLElement, state: OverlayState, short: boolean): void {
+  const { liveVoice, phase } = state;
+  const { text, title, voice } = badgeOf(state, short);
+  setAttr(badge, "title", title);
+  setAttr(badge, "data-voice", voice);
+  // The microphone picks up speech, whether or not the provider gets it yet.
+  setAttr(badge, "data-sound", (voice === "hearing" || voice === "connecting") && liveVoice.activity?.state === "hearing" ? "" : null);
+  setText(badge, text);
   setShown(badge, phase !== "stopped" && (liveVoice.on || liveVoice.opening === "gpt-live"));
 }
 

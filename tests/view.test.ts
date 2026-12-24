@@ -2667,14 +2667,105 @@ describe("what cloud voice does now", () => {
   const title = (): string => text("[data-part=pill] [data-part=title]");
   const paused = (reason: string): OverlayInput => ({ type: "paused", task: "t1", reason, resumable: true });
 
-  it.each([["listening", "Listening"], ["hearing", "Hearing you"], ["thinking", "Heard you"], ["speaking", "Speaking"]] as const)(
+  it.each([["listening", "Listening"], ["hearing", "Hearing you"], ["thinking", "Waiting for Qwen…"], ["speaking", "Speaking"]] as const)(
     "names %s on the badge: short on the pill, where the step needs the room", (now, words) => {
       show(state([...open, activity(now)]));
-      expect(badge()).toBe(`Cloud voice: ${words.toLowerCase()}`);
+      expect(badge()).toBe(`Cloud voice: ${words.charAt(0).toLowerCase()}${words.slice(1)}`);
       show(state([...working, activity(now)]));
       expect([badge(), title()]).toEqual([words, "Typing"]);
       expect(part("cloud-badge").title).toBe("Cloud voice on");
     });
+
+  describe("while its connection is not open", () => {
+    const link = (connected: boolean, reason = "", provider: VoiceProvider = "qwen"): OverlayInput =>
+      ({ type: "live_voice", voice_provider: provider, on: true, connected, spent_usd: 0, reason });
+    const listens: OverlayInput = { type: "voice_listening" };
+    const running: OverlayInput[] = [...started, { type: "step", task: "t1", n: 1, title: "Typing", dry: false }, { type: "ui/close" }];
+    const look = (): (string | undefined)[] => [badge(), part("cloud-badge").dataset["voice"], part("cloud-badge").dataset["sound"]];
+
+    it("says that it connects, also while the person speaks", () => {
+      show(state([...running, link(false), listens]));
+      expect(look()).toEqual(["Connecting…", "connecting", undefined]);
+      expect(part("cloud-badge").title).toBe("Your microphone is on. Qwen is not connected.");
+      show(state([...running, link(false), listens, activity("hearing", "open the calc")]));
+      expect(look()).toEqual(["Connecting…", "connecting", ""]);
+      show(state([{ type: "ui/open" }, link(false), listens, activity("hearing")]));
+      expect(badge()).toBe("Cloud voice: connecting…");
+    });
+
+    it("says that it hears once the connection is open", () => {
+      show(state([...running, link(false), listens, activity("hearing"), link(true)]));
+      expect(look()).toEqual(["Hearing you", "hearing", ""]);
+      expect(part("cloud-badge").title).toBe("Cloud voice on");
+    });
+
+    it.each(["listening", "hearing", "thinking", "speaking"] as const)("says that it connects again when the line drops while %s", (now) => {
+      const dropped = [...running, link(true), listens, activity(now), link(false)];
+      show(state(dropped));
+      expect(look().slice(0, 2)).toEqual(["Reconnecting…", "connecting"]);
+      show(state([...dropped, link(false, "The line is slow")]));
+      expect(badge()).toBe("Reconnecting…");
+      show(state([...dropped, link(true), activity("listening")]));
+      expect(look()).toEqual(["Listening", "listening", undefined]);
+    });
+
+    it("says that it connects for the first time after it was off", () => {
+      const off: OverlayInput = { type: "live_voice", on: false, connected: false, spent_usd: 0, reason: "" };
+      show(state([...running, link(true), listens, link(false), off, link(false), listens]));
+      expect(badge()).toBe("Connecting…");
+    });
+
+    it("says offline after a failure, until it is connected", () => {
+      const failed = [...running, link(true), listens, link(false, "Voice connection failed. Check the network."), activity("hearing")];
+      show(state(failed));
+      expect(look()).toEqual(["Voice offline", "offline", undefined]);
+      show(state([{ type: "ui/open" }, link(false, "Voice connection failed. Check the network.")]));
+      expect(text("[data-part=cloud-note]")).not.toContain("Review the text");
+      const lost: OverlayInput = { type: "voice_intent", intent: "start_task", text: "", heard: "open the calc", done: false, note: "say it again" };
+      show(state([...failed, lost]));
+      expect([badge(), part("cloud-badge").title]).toEqual(["Voice offline", "Voice connection failed. Check the network."]);
+      show({ ...state([...failed, lost]), view: "panel" });
+      expect(text("[data-part=cloud-note]")).toContain("Voice connection failed. Check the network. Heard \"open the calc\": start_task (not done: say it again)");
+      show({ ...state([...failed, listens]), view: "panel" });
+      expect(text("[data-part=cloud-note]")).toContain("Voice connection failed. Check the network. Settings");
+      show(state([...failed, lost, link(false, "The line is slow")]));
+      expect(badge()).toBe("Voice offline");
+      show(state([...failed, link(true)]));
+      expect(badge()).toBe("Hearing you");
+      show(state([...failed, link(true), link(false)]));
+      expect(badge()).toBe("Reconnecting…");
+    });
+
+    it("keeps the pause on the pill", () => {
+      show(state([...running, link(true), listens, paused("Paused by voice"), activity("listening", "", true), link(false)]));
+      expect([badge(), title()]).toEqual(["Reconnecting…", "Paused. Say “continue” or press Resume"]);
+    });
+
+    it("says what the voice does with a chat server, which is opened for each sentence", () => {
+      const chat = [...running, link(false, "", "asr-chat"), listens];
+      show(state([...chat, activity("listening")]));
+      expect(badge()).toBe("Listening");
+      show(state([...chat, activity("thinking")]));
+      expect(badge()).toBe("Waiting for a reply…");
+    });
+
+    it("says it in Chinese", () => {
+      const said = (...inputs: OverlayInput[]): string => {
+        show({ ...state([...running, ...inputs]), uiLocale: "zh-CN" });
+        return badge();
+      };
+      expect(said(link(false))).toBe("正在启动语音…");
+      expect(said(link(false), listens)).toBe("正在连接…");
+      expect(said(link(true), listens)).toBe("云端语音已开启");
+      expect(said(link(true), listens, activity("hearing"))).toBe("听到你说话");
+      expect(said(link(true), listens, activity("thinking"))).toBe("等待 Qwen 回复…");
+      expect(said(link(true), listens, link(false))).toBe("正在重新连接…");
+      expect(part("cloud-badge").title).toBe("麦克风已开启，Qwen 未连接。");
+      expect(said(link(true), listens, link(false, "Voice connection failed. x"))).toBe("语音离线");
+      show({ ...state([{ type: "ui/open" }, link(true), listens, activity("listening")]), uiLocale: "zh-CN" });
+      expect(badge()).toBe("云端语音：正在听");
+    });
+  });
 
   it("shows the words in the empty box as they are heard", () => {
     show(state([...open, activity("hearing", "open the calc")]));
@@ -3066,6 +3157,7 @@ describe("the microphone in the panel", () => {
       { type: "voice_activity", state: "listening", text: "", resumes: false },
       { type: "ui/draft", text: "open the calculator" }]));
     expect(part("cloud-badge").textContent).toContain("offline");
+    expect(text("[data-part=cloud-note]")).toContain("Review the text before pressing Run.");
     expect(input().value).toBe("open the calculator");
     expect(button("Run").disabled).toBe(false);
   });
