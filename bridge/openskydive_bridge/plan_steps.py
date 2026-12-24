@@ -901,7 +901,7 @@ _PRESS_DIGIT = re.compile(r"(?:(?:press|click|tap|enter)(?: the)?(?: (?:key|digi
 def _check_digit(title: str, shown: str) -> None:
     """A step titled "Press 1" on a key named "Seven" is refused: the title is what the user is shown."""
     wanted = _PRESS_DIGIT.fullmatch(title.strip())
-    name = _name(shown).split(" ")[-1]
+    name = _name(shown.split(",")[0]).split(" ")[-1]  # "button Seven, Visual label: 76"
     key = _DIGITS.index(name) if name in _DIGITS else int(name) if re.fullmatch("[0-9]", name) else None
     if wanted and key is not None and int(wanted[1]) != key:
         raise InvalidStep(f"the step is titled {title!r} and its element is the key {shown!r}; find the key "

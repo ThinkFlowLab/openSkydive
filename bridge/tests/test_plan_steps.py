@@ -177,7 +177,9 @@ def test_an_icon_or_button_of_another_name_is_refused(element, label):
         read_step(_press(element, label), ICONS)
 
 
-KEYS = "1 window Calculator\n\t63 button One\n\t75 button Seven\n\t9 button 7\n\t38 button Clear\n"
+# Windows Calculator's keys as the driver writes them, and one named by its digit (the classic Calculator's).
+KEYS = ("1 window Calculator\n\t63 button One, Visual label: 64\n\t\t64 text One\n\t75 button Seven, Visual label: 76\n"
+        "\t\t76 text Seven\n\t9 button 7\n\t38 button Clear, Visual label: 39\n")
 
 
 @pytest.mark.parametrize("title, element, label", [("Press 1", 75, "Seven"), ("1", 9, "7"), ("Click the digit 7", 63, "One")])

@@ -103,7 +103,8 @@ TIMEOUTS = {"tree_text": 2.5, "screen_change": 2.0, REGION_CHANGE: REGION_TIMEOU
 # with none.
 PLAN_BUDGET = 3300.0
 POLL = 0.15
-# How long the driver waits after a click before its picture. After a quick click (PlanRun._quick) the report waits it.
+# How long the driver waits after a click before its picture. A click with no picture that is not quick (PlanRun._quick)
+# is waited for here as long, and after a quick one the report waits it.
 CLICK_SETTLE = 0.5
 # After a yes that took longer than this (a question was open), a step's element is read again before it runs.
 RECHECK_AFTER = 0.2
@@ -124,7 +125,7 @@ HELD = Held()
 
 
 class Desktop(Protocol):
-    # Optional, off without it: ``quick_clicks``, whether the picture after a click may be taken early (PlanRun._quick).
+    # Optional, off without it: ``quick_clicks``, whether the picture after a click may be left out (PlanRun._unseen).
     # risky: the step is hard to take back, so the bridge asks the user first (when confirmations are on).
     # quick: the code is such a click, written by the plan (passed only then).
     async def act(self, title: str, code: str, *, risky: bool = False,
@@ -452,7 +453,7 @@ class PlanRun:
             picture_before = await self._picture_before(app, step, record)
 
         seen: list[str] | None = None
-        quick = False
+        unseen = quick = False
         while True:
             await self._boundary(app, record)
             await self._pressed_still(app, number, record)
@@ -485,12 +486,13 @@ class PlanRun:
                         await ready()
 
                 hook = confirmed if step.expect.kind == REGION_CHANGE or seen is not None else None
-                quick = not asked and self._quick(step)
+                unseen = not asked and self._unseen(step)
+                quick = unseen and self._quick(step)
                 record.pop("quick", None)  # from an attempt that a pause held back
                 if quick:
                     record["quick"] = True
                 try:
-                    reply = await self._act(step, step_code(app, step, quick=quick), asked, record, hook, quick=quick)
+                    reply = await self._act(step, step_code(app, step, quick=unseen), asked, record, hook, quick=unseen)
                 except _Stop:
                     if seen and record.get("result") in ("timed out", "error") and self._deadline > self._clock():
                         # (With the plan's own time used up nothing more can be read, and the tree it has is given.)
@@ -512,7 +514,7 @@ class PlanRun:
             record["result"] = "refused"
             raise _Stop(reply)
         self._fresh = False
-        self._quick_at = self._clock() if quick else None
+        self._quick_at = self._clock() if unseen else None
         self._since.append(step)
         self._ran.append(step)
         if not reply.ok:
@@ -531,6 +533,9 @@ class PlanRun:
             # The press may land after the confirmation, on the element changed meanwhile (Windows, 12-23): it is
             # looked at again before the next step and at the plan's end.
             self._pressed.append((number, step.element, seen, step, record))
+        if unseen and not quick:
+            await self._sleep(max(0.0, min(CLICK_SETTLE, self._deadline - self._clock())))
+            self._quick_at = None
         started = self._clock()
         if step.expect.kind == REGION_CHANGE and picture_before is None:
             # The desktop ran the step without taking the picture first.
@@ -572,22 +577,25 @@ class PlanRun:
 
         return await asyncio.wait_for(own(), left)
 
-    def _quick(self, step: Step) -> bool:
-        """Whether the driver leaves out its picture after this click, and the half second it waits before it: nobody
-        looks at that picture (a check reads the app's tree itself, until it holds or its time is up, and only the
-        plan's report goes to the model, from a read of its own).
+    def _unseen(self, step: Step) -> bool:
+        """Whether nobody looks at the driver's picture after this click, so that it is left out: a check reads the
+        app's tree itself, until it holds or its time is up, and only the plan's report goes to the model, from a read
+        of its own. A click whose title or element reads as risky, which often opens a dialog, keeps it."""
+        return (getattr(self._desktop, "quick_clicks", False) and step.kind == "click" and step.element is not None
+                and step.expect.kind != REGION_CHANGE and not risky_words(step.title))
 
-        The next look then comes sooner, maybe on the way to the click's result. So only a click of an element right
-        before one of another element: that step looks at this element again, and reads its own just before it acts
-        (``_pressed_still``, ``_confirm``). A click whose title or element reads as risky, which often opens a dialog,
-        keeps the whole wait, and so does one whose element is clicked again next, which often becomes another button
-        (a "Next" that turns into "Pay"). A key, text or a point has no such look; nor has the last step.
+    def _quick(self, step: Step) -> bool:
+        """Whether the plan goes on at once after this click with no picture, without waiting CLICK_SETTLE.
+
+        The next look then comes sooner, maybe on the way to the click's result. So only a click right before one of
+        another element: that step looks at this element again, and reads its own just before it acts
+        (``_pressed_still``, ``_confirm``). A click whose element is clicked again next, which often becomes another
+        button (a "Next" that turns into "Pay"), is waited for. A key, text or a point has no such look; nor has the
+        last step.
         """
         following = self._rest[1] if len(self._rest) > 1 else None
-        return (getattr(self._desktop, "quick_clicks", False) and step.expect.kind != REGION_CHANGE
-                and following is not None
-                and all(s.kind == "click" and s.element is not None for s in (step, following))
-                and following.element != step.element and not risky_words(step.title))
+        return (following is not None and following.kind == "click" and following.element is not None
+                and following.element != step.element)
 
     async def _act(self, step: Step, code: str, risky: bool, record: dict, ready=None, *,
                    quick: bool = False) -> Reply | str | Held:
