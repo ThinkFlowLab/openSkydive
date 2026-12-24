@@ -155,6 +155,7 @@ export class VoiceChecklist {
     private readonly api: VoiceSetupApi,
     private readonly changed: () => void,
     private readonly chose: (source: VoiceSource) => void,
+    private readonly zh = false,
   ) {
     api.watchDownload((at) => {
       if (at !== null) return this.drawDownload(Math.floor((at.done * 100) / at.total));
@@ -214,7 +215,10 @@ export class VoiceChecklist {
   private drawTitle(): void {
     const left = this.gaps().filter((gap) => gap === true).length;
     const checking = this.key === null || (this.models === null && !this.modelsItem.hidden);
-    setText(this.title, checking ? "Checking what cloud voice needs"
+    if (this.zh) {
+      setText(this.title, checking ? "正在检查云端语音配置…" : left > 0 ? `云端语音未开启，还需配置 ${left} 项`
+        : this.ready === null ? "无法完成云端语音检查" : "云端语音已就绪");
+    } else setText(this.title, checking ? "Checking what cloud voice needs"
       : left > 0 ? `Cloud voice is off. ${left} ${left === 1 ? "thing" : "things"} left to set up`
       : this.ready === null ? "Couldn't check all that cloud voice needs" : "Cloud voice is ready");
     this.changed();
@@ -230,12 +234,12 @@ export class VoiceChecklist {
     if ("failed" in this.key) return [this.key.failed];
     const { state, variables, demo } = this.key.is;
     const { id, keyName } = this.source;
-    if (demo) return ["Cloud voice does not work with the Demo model. Pick another in Settings → Models."];
+    if (demo) return [this.zh ? "演示模式不支持云端语音，请到设置中的模型页切换模型。" : "Cloud voice does not work with the Demo model. Pick another in Settings → Models."];
     if (id === "asr-chat") return this.chatServer(state);
-    if (state === "ready") return [`${keyName} key added`, action("Change", () => this.keyItem.replaceChildren(...this.keyFields([])))];
+    if (state === "ready") return [this.zh ? `已配置 ${keyName} 密钥` : `${keyName} key added`, action(this.zh ? "更换" : "Change", () => this.keyItem.replaceChildren(...this.keyFields([])))];
     if (state === "found") {
-      return [`Found ${variables.join(", ")} on this computer. Your ${keyName} account is billed for its use.`,
-        action("Use this key", () => void this.changeKey(() => this.choose(id as VoiceSource)))];
+      return [this.zh ? `本机已检测到 ${variables.join(", ")}，使用时由 ${keyName} 账户付费。` : `Found ${variables.join(", ")} on this computer. Your ${keyName} account is billed for its use.`,
+        action(this.zh ? "使用此密钥" : "Use this key", () => void this.changeKey(() => this.choose(id as VoiceSource)))];
     }
     return this.keyFields(variables);
   }
@@ -250,7 +254,7 @@ export class VoiceChecklist {
   /** The boxes for the picked voice's key, and for Qwen its workspace. `missing` names the variables not found. */
   private keyFields(missing: string[]): (HTMLElement | string)[] {
     const { id, keyName } = this.source as CloudSource;
-    if (id === "qwen") return workspaceFields(this.workspace, missing.includes(QWEN_KEY), "Save",
+    if (id === "qwen") return workspaceFields(this.workspace, missing.includes(QWEN_KEY), this.zh ? "保存" : "Save",
       (workspace, pasted) => this.change(() => this.keepWorkspace(workspace, pasted)));
     const variable = KEY_VARIABLES[id as keyof typeof KEY_VARIABLES];
     const provider = PROVIDER_LIST.find(({ keyVariable }) => keyVariable === variable) as ProviderInfo;
@@ -264,7 +268,7 @@ export class VoiceChecklist {
   }
 
   private keyField(source: VoiceSource, variable: string, keyName: string, page: string | null): (HTMLElement | string)[] {
-    const input = el("input", { type: "password", spellcheck: "false", autocomplete: "off", "aria-label": `${keyName} key`, placeholder: `Paste your ${keyName} key` });
+    const input = el("input", { type: "password", spellcheck: "false", autocomplete: "off", "aria-label": `${keyName} key`, placeholder: this.zh ? `粘贴 ${keyName} 密钥` : `Paste your ${keyName} key` });
     const save = (): void => {
       const key = input.value.trim();
       if (key === "") return input.focus();
@@ -273,6 +277,7 @@ export class VoiceChecklist {
     input.addEventListener("keydown", (event) => {
       if (event.key === "Enter") save();
     });
+    if (this.zh) return [`请填写 ${keyName} 密钥。${page ? "申请地址为 " + page + "。" : ""}密钥保存在系统钥匙串中，环境变量优先。`, input, action("保存密钥", save)];
     return [`Needs your ${keyName} key.${page === null ? "" : ` Get one at ${page}.`} It is kept in the system keychain. A key set in your shell wins over it.`, input, action("Save key", save)];
   }
 
@@ -311,15 +316,15 @@ export class VoiceChecklist {
   }
 
   private modelsParts(): (HTMLElement | string)[] {
-    if (this.percent !== null) return [`Downloading the speech models: ${this.percent}%`];
+    if (this.percent !== null) return [this.zh ? `正在下载语音模型 ${this.percent}%` : `Downloading the speech models: ${this.percent}%`];
     if (this.models === null) return [];
     if ("failed" in this.models) return [this.models.failed];
     const { missingBytes, problem } = this.models.is;
     if (problem !== null) return [problem];
-    if (missingBytes === 0) return ["Speech models are on this computer"];
+    if (missingBytes === 0) return [this.zh ? "本地语音模型已安装" : "Speech models are on this computer"];
     const size = Math.round(missingBytes / 1e6);
-    return [`Needs local speech models, ${size} MB from GitHub. They hear “stop” without the cloud.`,
-      action("Download", () => void this.download())];
+    return [this.zh ? `需从 GitHub 下载 ${size} MB 本地语音模型，以便离线识别停止指令。` : `Needs local speech models, ${size} MB from GitHub. They hear “stop” without the cloud.`,
+      action(this.zh ? "下载" : "Download", () => void this.download())];
   }
 
   private async download(): Promise<void> {

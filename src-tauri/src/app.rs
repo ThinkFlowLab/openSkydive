@@ -991,6 +991,9 @@ fn put_into_effect(app: &AppHandle, core: &Core, settings: &Settings) {
     if before.mcp_enabled != settings.mcp_enabled {
         set_remote(app, settings.mcp_enabled);
     }
+    if before.language != settings.language {
+        refresh_tray(app);
+    }
     nudge_update_check(core, &before, settings);
     if before.shortcuts != settings.shortcuts {
         bind_shortcuts(app, settings);
@@ -2228,18 +2231,20 @@ const MENU_ICON: tauri::image::Image<'static> = tauri::include_image!("icons/32x
 const TRAY: &str = "main";
 
 fn tray_menu(app: &AppHandle, update: Option<&Update>) -> tauri::Result<Menu<tauri::Wry>> {
+    let zh = app.state::<Core>().store.load().language == crate::language::Language::SimplifiedChinese;
+    let setup = if cfg!(target_os = "macos") { "权限与密钥…" } else { "设置与密钥…" };
     let menu = MenuBuilder::new(app).icon("about", "openSkydive", MENU_ICON);
     let menu = match update {
-        Some(update) => menu.text("update", format!("Update available: {}", update.version)),
+        Some(update) => menu.text("update", if zh { format!("发现新版本 {}", update.version) } else { format!("Update available: {}", update.version) }),
         None => menu,
     };
     menu.separator()
-        .text("open", "Open openSkydive")
-        .text("history", "History")
-        .text("settings", "Settings…")
-        .text("welcome", permissions::SETUP_ITEM)
+        .text("open", if zh { "打开 openSkydive" } else { "Open openSkydive" })
+        .text("history", if zh { "任务历史" } else { "History" })
+        .text("settings", if zh { "设置…" } else { "Settings…" })
+        .text("welcome", if zh { setup } else { permissions::SETUP_ITEM })
         .separator()
-        .text("quit", "Quit openSkydive")
+        .text("quit", if zh { "退出 openSkydive" } else { "Quit openSkydive" })
         .build()
 }
 
@@ -2286,9 +2291,14 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
 
 /// Keeps what the last check found and shows it in the tray menu.
 fn set_update(app: &AppHandle, found: Option<Update>) {
-    app.state::<Core>().update.lock().unwrap().clone_from(&found);
+    *app.state::<Core>().update.lock().unwrap() = found;
+    refresh_tray(app);
+}
+
+fn refresh_tray(app: &AppHandle) {
     let handle = app.clone();
     let shown = app.run_on_main_thread(move || {
+        let found = handle.state::<Core>().update.lock().unwrap().clone();
         let menu = tray_menu(&handle, found.as_ref());
         match (handle.tray_by_id(TRAY), menu) {
             (Some(tray), Ok(menu)) => {
