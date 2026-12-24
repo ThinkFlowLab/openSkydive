@@ -593,7 +593,8 @@ class Session:
 
     async def _stop(self, command: Command) -> None:
         # The active task may have changed since arrived() checked this command.
-        if self._running() and self._run.task != command.task:
+        # Internal stops without a target still cancel the current run.
+        if "task" in command.fields and self._running() and self._run.task != command.task:
             return
         self._clear_instant_cache()
         reason = command.fields.get("reason")
