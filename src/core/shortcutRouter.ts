@@ -37,7 +37,7 @@ export function routeShortcut(action: string, state: OverlayState): Intent | nul
     case "pause":
       if (!running) return null;
       if (state.phase !== "paused") return { type: "pause" };
-      return state.resumable ? { type: "resume" } : null;
+      return state.resumable ? { type: "resume", byKey: true } : null;
     case "mic":
       return micIntent(state);
     case "modeAct":

@@ -32,7 +32,7 @@ from .instant_agent import InstantAgent
 from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands
 from .run_log import RunLog
 from .scope import OneApp, Scope
-from .hands_off import HandsOff
+from .hands_off import POINTER_EVERY, HandsOff
 from .task_outcome import TaskOutcome
 from .textedit_save import TextEditSave
 from .pointer import Box
@@ -169,6 +169,7 @@ class Session:
         self._bar = bar  # whether the app's bar is over the screen, where a click could land on it
         self._hands_timeout = hands_timeout
         self._hands_off = hands_off
+        self._pointer_watch = hands_off if isinstance(hands_off, HandsOff) and hands_off.sees_pointer else None
         self._watch_every = watch_every
         self._screen = screen
         self._desktop_bounds = desktop_bounds
@@ -875,6 +876,8 @@ class Session:
             return
         if kind == "tool_call" and run.sends_input(data):
             self._hands_off.acting()
+            if self._pointer_watch is not None and run.may_drag(data):
+                self._pointer_watch.may_drag()
         elif kind in CALL_ENDED:
             self._hands_off.acted()
 
@@ -883,13 +886,30 @@ class Session:
         while not run.ended:
             await asyncio.sleep(self._watch_every)
             self._hands_off.observe()  # busy or not: input that follows on from a start is traced through
-            # Input while voice holds the task (the user speaking, or a spoken pause) turns that hold into your hands'
-            # pause. Only a sentence begun after it (a spoken "继续" quoting the whole sentence) lets it go.
-            free = (self._arbiter.free or self._arbiter.holder in VOICE_HOLDS) and not self._confirmations.waiting and not run.ended
-            if free and self._hands_pause() and self._hands_off.user_active():
-                why = YOU_MOVED_WHILE_VOICE if self._arbiter.holder in VOICE_HOLDS else YOU_MOVED
-                if self._arbiter.signal(user_input(why)) and self._authorize is not None:
-                    self._authorize.paused(by_your_input=True)
+            if self._hands_count(run) and self._hands_off.user_active():
+                self._pause_for_hands()
+
+    async def _watch_pointer(self, run: Run) -> None:
+        """Pause when you keep moving the mouse, or (where your devices can be told from the agent's) press a key or
+        button, also in the middle of one of the agent's own steps, where the time of the last input cannot tell you
+        from the agent."""
+        while not run.ended:
+            await asyncio.sleep(POINTER_EVERY)
+            if not self._hands_count(run):
+                self._pointer_watch.look_away()
+            elif self._pointer_watch.waving() or self._pointer_watch.pressed():
+                self._pause_for_hands()
+
+    def _hands_count(self, run: Run) -> bool:
+        # Input while voice holds the task (the user speaking, or a spoken pause) turns that hold into your hands'
+        # pause. Only a sentence begun after it (a spoken "继续" quoting the whole sentence) lets it go.
+        free = (self._arbiter.free or self._arbiter.holder in VOICE_HOLDS) and not self._confirmations.waiting and not run.ended
+        return free and self._hands_pause()
+
+    def _pause_for_hands(self) -> None:
+        why = YOU_MOVED_WHILE_VOICE if self._arbiter.holder in VOICE_HOLDS else YOU_MOVED
+        if self._arbiter.signal(user_input(why)) and self._authorize is not None:
+            self._authorize.paused(by_your_input=True)
 
     def _hands_pause(self) -> bool:
         """Whether your mouse and keyboard pause the task now: always in Act; in Background only while a step that
@@ -1036,7 +1056,11 @@ class Session:
             if was_live and run.ended:
                 worker.cancel()
 
-        watcher = asyncio.create_task(self._watch(run)) if self._task_hands_off and self._mode == "act" else None
+        watchers = []
+        if self._task_hands_off and self._mode == "act":
+            watchers.append(asyncio.create_task(self._watch(run)))
+            if self._pointer_watch is not None:
+                watchers.append(asyncio.create_task(self._watch_pointer(run)))
         stopped = finished = False
         result = ""  # of a task that ended by itself, for the voice to say
         try:
@@ -1061,8 +1085,10 @@ class Session:
                 finished, result = True, summary
         finally:
             authorize.ended(stopped)
-            if watcher is not None:
+            for watcher in watchers:
                 watcher.cancel()
+            if self._pointer_watch is not None:
+                self._pointer_watch.look_away()
             if self.live is not None:
                 self.live.forget()  # what was said about this task is not told to a connection for the next
                 self.live.hold_next(self._arbiter.holder in (VOICE, "pause_button"))  # paused, and ended all the same
