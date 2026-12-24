@@ -61,6 +61,9 @@ _ANY_APP = re.compile(r"computer\.app\b")
 _READ = re.compile(r"\.read\(")
 _TREE_WHOLE = re.compile(r"^Tree: full\b", re.M)
 _ERROR_LINE = re.compile(r"^ComputerUseError", re.M)  # the driver's error, not a window's text in the tree
+_HEADER_ID = re.compile(r"""Window \d+(?:: "(?:[^"\\]|\\.)*")?, App: "(?:[^"\\]|\\.)*"(?: \([^()]*\))?; computer\.app\('([^'\\\n]+)'\)""")
+_OTHER_PART = re.compile(r"""App: |Action \[|Element \d+:|Captured text |Scope: application menu|Window \d+(?:: "(?:[^"\\]|\\.)*")?, App: """)
+_WHOLE_LINE = re.compile(r"Tree: (?:full)(?:$|\.)")
 _FAILED = ("ComputerUseError", "Not run", "Stopped", "Error")
 _LISTED = re.compile(r"app=(\d+) '([^'\n]*)'")  # an apps list's line: the session's number of an app, and its name
 
@@ -68,6 +71,20 @@ _LISTED = re.compile(r"app=(\d+) '([^'\n]*)'")  # an apps list's line: the sessi
 def shows_window(text: str) -> bool:
     """Whether a read's result has the whole tree of a window."""
     return _TREE_WHOLE.search(text) is not None and _ERROR_LINE.search(text) is None
+
+
+def ids_of_whole_reads(text: str) -> set:
+    found, named = set(), None
+    for line in text.split("\n"):
+        if header := _HEADER_ID.match(line):
+            named = ("id", header[1].lower())
+        elif line.startswith("Tree: "):
+            if named is not None and _WHOLE_LINE.match(line):
+                found.add(named)
+            named = None
+        elif _OTHER_PART.match(line):
+            named = None
+    return found
 
 
 def names_elements(code: str) -> bool:
@@ -186,9 +203,9 @@ class IdLedger:
         if planned.session != self.session:
             return False
         if not apps:
-            return bool(planned.read)
+            return any(kind != "id" for kind, _ in planned.read)
         read = self._same(set(planned.read))
-        return all(self._same({app}) & read for app in apps)
+        return all(self._same({app}) & read or ("id", app[1]) in planned.read for app in apps)
 
     def given(self, code: str, text: str) -> None:
         """A result given to the model: a read that went through, of a whole tree (asked for, or as the session's first
@@ -200,6 +217,7 @@ class IdLedger:
                 self._names[("n", int(number))] = ("s", name.strip().lower())
         if not _READ.search(code) or not shows_window(text):
             return  # only a whole tree the model was given makes the numbers it shows the model's
+        self._read |= ids_of_whole_reads(text)
         apps = apps_of(code)
         header = app_of(text)
         name = ("s", header.strip().lower()) if header else None
