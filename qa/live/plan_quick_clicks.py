@@ -29,16 +29,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bridge"))
 
 HALVES = ("7785009123", "4416620538")  # 20 clicks; two halves, since a plan holds 12 steps and the display 16 digits
 KEYS = dict(zip("0123456789", ("Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine")))
-# "Display is" in the new Calculator, "Result" in the classic one.
-DISPLAY = re.compile(r"""(?:Display is |Result, Value: ")([\d,. \u00a0\u202a-\u202f]*)""")
+# "Display is" in the new Calculator, "Result" in the classic one: "57 " in quotes while a number is typed, 57 after "=".
+DISPLAY = re.compile(r"""(?:Display is |Result, Value: "?)([-\d,. \u00a0\u202a-\u202f]*\d)""")
 FIND = ("print([i for i, a in enumerate(computer.list_apps()) "
         "if any(name in repr(a) for name in (\"'Calculator' (running)\", \"'win32calc' (running)\"))])")
 
 
 def shown(tree: str) -> str | None:
-    """The digits on Calculator's display, without its separators."""
+    """The number on Calculator's display, without its separators; None when the tree shows no display."""
     found = DISPLAY.findall(tree)
-    return re.sub(r"\D", "", found[-1]) if found else None
+    return re.sub(r"[^-\d]", "", found[-1]) if found else None
 
 
 def button(tree: str, name: str) -> int | None:
@@ -153,6 +153,10 @@ def selftest() -> None:
                "\t11 button 7 | 17 button 8 | 22 button 9\n\t12 button 4 | 18 button 5 | 23 button 6 |\n"
                "\t13 button 1 | 19 button 2 | 24 button 3 | 30 button Subtract   | \n\t14 button 0 | 31 button Add\n")
     assert shown(classic) == "0" and button(classic, "Clear") == 21 and button(classic, "Memory") is None
+    # Copied from what the driver gave for the classic Calculator on Windows Server (2026-12-23): typing, then after "=".
+    typed = '\t\t\t6 text (read-only, reports focus) Result, Value: "84 "\n\t\t\t7 text 84\n'
+    summed = "\t\t\t10 text (read-only, reports focus) Result, Value: 43\n\t\t\t11 text 43\n\t\t12 dialog\n"
+    assert shown(typed) == "84" and shown(summed) == "43" and shown(typed + summed) == "43"
     assert key_buttons(classic)["8"] == (17, "8") and key_buttons(classic)["0"] == (14, "0")
 
     def row(quick, **changes):
