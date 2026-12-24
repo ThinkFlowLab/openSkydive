@@ -2463,7 +2463,7 @@ class BrainClient:
 
     def __init__(self, brain: LiveBrain):
         self.brain = brain
-        self._reported = brain.spent  # A streamed read's usage can arrive between calls.
+        self._reported: float | None = None  # A streamed read's usage can arrive between calls.
 
     @staticmethod
     def _dicts(messages) -> list[dict]:
@@ -2482,7 +2482,7 @@ class BrainClient:
         from openjiuwen.core.foundation.llm.schema.message_chunk import AssistantMessageChunk
         from openjiuwen.core.foundation.llm.schema.tool_call import ToolCall
 
-        before = self._reported if self.brain._stream == "read" else self.brain.spent
+        before = self._reported if self._reported is not None and self.brain._tail is not None else self.brain.spent
         reply = await self.brain.ask(self._dicts(messages), self._tools(tools))
         calls = [ToolCall(id=c["id"], type="function", name=c["name"],
                           arguments=json.dumps(c["args"], ensure_ascii=False), index=i)
