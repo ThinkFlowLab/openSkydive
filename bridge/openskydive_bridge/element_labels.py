@@ -25,6 +25,9 @@ its risky label (at most MAX_ELEMENTS - 1 numbers were seen since), and one it l
 verdict on each label is remembered (up to MAX_VERDICTS labels), since a tree repeats its labels. The table is built in one pass over a tree and holds at
 most MAX_ELEMENTS ordinary numbers, each label cut to MAX_LABEL characters: it runs on the event loop, which
 must stay free to pause or stop. Nothing here makes a step run that would otherwise be asked about.
+
+A step may name an element by its text too (``.element("Confirm")``, or a path of roles and names): the gate is handed
+the name as a button's (or as the role the code gives) and the labels that elements of that name had in the trees.
 """
 
 import ast
@@ -34,7 +37,7 @@ from collections.abc import Iterator
 from itertools import chain
 from typing import Any
 
-from .gate import risky_element
+from .gate import _role_and_name, risky_element
 from .tree_lines import HEADING, LEAD, Columns, columns_of, elements_on, shared_roles
 
 _ELEMENT = re.compile(r"\.element\(\s*(\d+)\s*\)")
@@ -207,10 +210,27 @@ class ElementLabels:
 
     def to_ask_about(self, code: str) -> str:
         """The same, with the elements the code may act on (``_guessed_numbers``): one question too many is safe."""
-        return self._lines([*_written_numbers(code), *_guessed_numbers(code)])
+        names, unsaid = _names(code)
+        named = [words for name in dict.fromkeys(names) for words in self._named(*name)]
+        # Which element is not said: any that a tree showed, so one that is asked about is enough.
+        shown = [words for labels in self._risky.values() for words in labels[:1]][:1] if unsaid else []
+        lines = self._lines([*_written_numbers(code), *_guessed_numbers(code)])
+        return "\n".join(filter(None, [lines, *named, *shown]))
 
     def _lines(self, numbers: list[int]) -> str:
         return "\n".join(w for n in dict.fromkeys(numbers) for w in self.words(n))
+
+    def _named(self, role: str, name: str) -> list[str]:
+        """What an element of this name shows: its labels in the trees seen so far, and the name as the code writes it,
+        as a button's when the code gives no role. A tree that showed only a heading or a field of this name does not
+        rule out a button: it may be from another window, or be cut short."""
+        wanted = _name_of(f"button {name}")
+        parts = wanted.split()  # most labels do not have them all: the rest is not read for those
+        shown = {words for table in (self._risky, self._words) for labels in table.values() for words in labels
+                 if parts and all(map(words.casefold().__contains__, parts))}
+        found = [words for words in shown if _name_of(words) == wanted
+                 and (not role or _role_and_name(words)[0] == role)]
+        return [f"{role or 'button'} {' '.join(name.split())}", *found]
 
     def in_menu(self, code: str) -> bool:
         """Whether this code names an element last seen as an item of a menu or popup that belongs to a window."""
@@ -229,9 +249,62 @@ def _guessed_numbers(code: str) -> list[int]:
     nodes = _nodes(code)
     unknown = [target for target in _targets(nodes) if not isinstance(target, ast.Constant)]
     values = [_only_value(target.id, code, nodes) if isinstance(target, ast.Name) else None for target in unknown]
-    if None in values:
+    if not all(isinstance(value, int) for value in values):
         return [n for node in nodes for n in _numbers_in(node)]
-    return [value for value in values if value is not None]
+    return values
+
+
+def _names(code: str) -> tuple[list[tuple[str, str]], bool]:
+    """The (role, name) of each element the code names by its text, "" for a role it does not give; and whether the text
+    of one is worked out, or not given, so that the code does not say which element it is."""
+    nodes = _nodes(code)
+    names: list[tuple[str, str]] = []
+    unsaid = False
+    for target in _targets(nodes):
+        values = _values(target.id, nodes) if isinstance(target, ast.Name) else [target]
+        if isinstance(target, ast.Name) and len(values) == 1 and _only_value(target.id, code, nodes) is not None:
+            target = values[0]
+        match target:
+            case ast.Constant(value=str(name)):
+                names.append(("", name))
+            case ast.Constant():
+                pass
+            case ast.List(elts=[*_, ast.Constant(value=str(name))]):  # the segments before it are places around it
+                names.append(("", name))
+            case ast.List(elts=[*_, ast.Dict() as last]) if (segment := _segment(last)) is not None:
+                names.append(segment)
+                unsaid = unsaid or not segment[1]
+            case _:  # as for a number: whatever text the code has may be the name
+                names += [("", node.value) for node in nodes if _is_text(node)]
+                unsaid = unsaid or any(map(_makes_text, values))
+    return [(role, name) for role, name in names if name.strip()], unsaid
+
+
+def _segment(last: ast.Dict) -> tuple[str, str] | None:
+    """The role and name a path's last segment gives, "" for one it does not; None when they are not written out."""
+    try:
+        given = ast.literal_eval(last)
+    except (ValueError, TypeError):
+        return None
+    return str(given.get("role", "")).replace("_", " "), str(given.get("name", ""))
+
+
+def _values(name: str, nodes: list[ast.AST]) -> list[ast.AST]:
+    """What the code sets a variable to with ``=``, wherever it does."""
+    return [node.value for node in nodes if isinstance(node, ast.Assign) and name in map(_name, node.targets)]
+
+
+def _makes_text(value: ast.AST | None) -> bool:
+    """Whether a value puts a text together: from parts, in an f-string, or by a method of a text."""
+    return value is not None and any(
+        isinstance(node, ast.JoinedStr)
+        or isinstance(node, ast.BinOp) and any(map(_is_text, (node.left, node.right)))
+        or isinstance(node, ast.Attribute) and _is_text(node.value)
+        for node in ast.walk(value))
+
+
+def _is_text(node: ast.AST) -> bool:
+    return isinstance(node, ast.Constant) and isinstance(node.value, str)
 
 
 def _nodes(code: str) -> list[ast.AST]:
@@ -242,13 +315,14 @@ def _nodes(code: str) -> list[ast.AST]:
         return []
 
 
-def _only_value(name: str, code: str, nodes: list[ast.AST]) -> int | None:
-    """The number a variable is set to at the start of a line, when all that follows of it in the code is reading it."""
+def _only_value(name: str, code: str, nodes: list[ast.AST]) -> int | str | None:
+    """The number or text a variable is set to at the start of a line, when all that follows of it in the code is
+    reading it."""
     match [node for node in nodes if isinstance(node, ast.Assign) and name in map(_name, node.targets)]:
-        case [ast.Assign(targets=[_], value=ast.Constant(value=int(number)), col_offset=0, lineno=line)]:
+        case [ast.Assign(targets=[_], value=ast.Constant(value=int(value) | str(value)), col_offset=0, lineno=line)]:
             reads = [node.lineno for node in nodes if _name(node) == name and isinstance(node.ctx, ast.Load)]
             mentions = len(re.findall(rf"\b{re.escape(name)}\b", code))  # however else it may be bound, it is named there
-            return number if mentions == len(reads) + 1 and line <= min(reads) else None
+            return value if mentions == len(reads) + 1 and line <= min(reads) else None
     return None
 
 
@@ -360,6 +434,11 @@ def identity(words: str) -> str:
     head = _ATTRIBUTE.split(_INLINE_CHILD.sub("", words), 1)[0]
     head = _USED_FIELD.split(head, 1)[0]
     return " ".join(_STATES.sub("", head, count=1).split())
+
+
+def _name_of(words: str) -> str:
+    """The name in an element's words, to compare: without its role, states and attributes, whatever its case."""
+    return " ".join(_role_and_name(identity(words))[1].casefold().split())
 
 
 def same_element(before: list[str], now: list[str]) -> bool:
