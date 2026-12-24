@@ -57,6 +57,7 @@ FORGET_AFTER_S = 0.3  # how often a session that worked on a task looks whether 
 IN_FLIGHT_S = 0.25  # what comes this soon after a new turn began may still be the reply to the last one
 ASK_WAIT_S = 3.0  # with nothing to say, the model may send nothing back at all: a second question then ends unanswered
 SILENT_S = 1.5  # a turn of the brain's that the model has sent nothing for by then is asked again: 95 of 100 begin in 0.9 s
+SILENT_ALONE_S = 6.0
 PICTURE_SEEN_S = 1.2
 PICTURE_SENT_S = 10.0
 SPOKEN_S = 5.0
@@ -695,11 +696,12 @@ class SessionBrain:
         def answered() -> bool:
             return owed.started or owed.over.is_set() or self._gone()
 
+        most = SILENT_ALONE_S if self._session.ear is None else SILENT_S
         await self._session.wait(lambda: answered() or not self._still_spoken(owed), SPOKEN_S)
-        await self._session.wait(answered, SILENT_S)
+        await self._session.wait(answered, most)
         if not answered():
             self._asked_again = True
-            log.info("The model sent nothing for %.1f s: asked again", SILENT_S)
+            log.info("The model sent nothing for %.1f s: asked again", most)
             owed.drops_as = TOO_LATE
             owed.end_early()
 

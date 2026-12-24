@@ -711,7 +711,7 @@ async def test_a_note_s_late_finish_does_not_end_the_task_when_the_connection_co
 
 async def test_a_call_that_comes_after_the_question_was_asked_again_is_told_as_that(monkeypatch):
     _nothing_is_cut(monkeypatch)
-    monkeypatch.setattr(one_session, "SILENT_S", 0.05)
+    monkeypatch.setattr(one_session, "SILENT_ALONE_S", 0.05)
     monkeypatch.setattr(one_session, "IN_FLIGHT_S", 5.0)
     late = asyncio.Event()
     async with gemini(Model([late, Call("click")], [Say("Hm")], [Say("Hm")])) as server:
@@ -730,7 +730,7 @@ async def test_a_call_that_comes_after_the_question_was_asked_again_is_told_as_t
 async def test_the_next_question_waits_while_the_old_reply_is_spoken_but_not_for_ever(monkeypatch, spoken, asked_again):
     _nothing_is_cut(monkeypatch)
     monkeypatch.setattr(one_session, "SPEAKS_S", 0.0)
-    monkeypatch.setattr(one_session, "SILENT_S", 0.1)
+    monkeypatch.setattr(one_session, "SILENT_ALONE_S", 0.1)
     monkeypatch.setattr(one_session, "SPOKEN_S", spoken)
     async with gemini(Model([Say("Well"), _Later(0.3), Say("then")], [Call("open")], [Call("open")])) as server:
         brain = await hands_on(session_on(server))
@@ -764,7 +764,7 @@ async def test_the_wait_for_an_old_reply_ends_when_the_person_speaks(monkeypatch
 
 @pytest.mark.parametrize("answered, old_began", [(True, True), (False, False)])
 async def test_nothing_is_waited_for_once_the_question_is_answered_or_when_no_old_reply_has_begun(monkeypatch, answered, old_began):
-    monkeypatch.setattr(one_session, "SILENT_S", 0.05)
+    monkeypatch.setattr(one_session, "SILENT_ALONE_S", 0.05)
     async with gemini(Model([Call("open")])) as server:
         brain = await hands_on(session_on(server))
         await ask(brain)
@@ -1352,7 +1352,7 @@ async def test_the_brain_does_not_wait_for_what_is_read_out():
 
 
 async def test_a_turn_the_model_stays_silent_on_is_asked_again_once(monkeypatch):
-    monkeypatch.setattr(one_session, "SILENT_S", 0.05)
+    monkeypatch.setattr(one_session, "SILENT_ALONE_S", 0.05)
     async with gemini(Model([asyncio.Event()], [Call("click", {"app": 1})])) as server:
         brain = await hands_on(session_on(server))
         await brain.text("Open the label")
@@ -1363,7 +1363,7 @@ async def test_a_turn_the_model_stays_silent_on_is_asked_again_once(monkeypatch)
 
 async def test_a_slow_answer_that_has_begun_is_waited_for(monkeypatch):
     later = asyncio.Event()
-    limit_passes_once_begun(monkeypatch, one_session.SessionBrain, "_end_if_silent", "SILENT_S", later)
+    limit_passes_once_begun(monkeypatch, one_session.SessionBrain, "_end_if_silent", "SILENT_ALONE_S", later)
     async with gemini(Model([Say("Hm"), later, Call("click", {"app": 1})])) as server:
         brain = await hands_on(session_on(server))
         await brain.text("Open the label")
@@ -1728,3 +1728,28 @@ async def test_a_server_that_answers_at_the_words_has_the_picture_by_then(monkey
         assert seen == [(["picture", "text"], ["/9j/AAAA"]), (["picture", "text"], ["/9j/BBBB"])]
         assert len(server.last.turns) == 2 and not server.wrong
         await brain.close()
+
+
+@pytest.mark.parametrize("ear, turns", [(None, 1), ("a voice", 2)])
+async def test_a_task_nobody_speaks_in_waits_longer_for_a_silent_model(monkeypatch, ear, turns):
+    monkeypatch.setattr(one_session, "SILENT_S", 0.05)
+    later = asyncio.Event()
+    async with gemini(Model([later, Call("click", {"app": 1})], [Call("click", {"app": 1})])) as server:
+        session = session_on(server)
+        brain = await hands_on(session)
+        if ear:
+            session.ear = SimpleNamespace(quiet=lambda: True, speaking=False, split=False, only_says=lambda: False,
+                                          may_split=lambda: False, idle=lambda: False, _ahead={}, receive=_nothing,
+                                          unanswered=_nothing, lost=_nothing)
+        await brain.text("Open the label")
+        asyncio.get_running_loop().call_later(0.3, later.set)
+        await brain.reply(3)
+        assert len(server.last.turns) == turns
+
+
+def test_a_silent_model_is_given_six_seconds_when_nobody_speaks_and_a_second_and_a_half_when_somebody_may():
+    assert (one_session.SILENT_ALONE_S, one_session.SILENT_S) == (6.0, 1.5)
+
+
+async def _nothing(*args):
+    return None
