@@ -1,5 +1,6 @@
 import { isPreviewDataUrl, isScreenText, isTarget, type AgentEvent, type Mode, type OverlayMode, type SteerState, type VoiceProvider, type VoiceSource, type VoiceState } from "./protocol";
 import { isDemoModel } from "./modelRef";
+import { resolveUiLocale, type UiLocale } from "./uiLocale";
 import type { Settings } from "../settings/api";
 import { heardWords, inSentenceCase } from "./format";
 
@@ -64,7 +65,17 @@ export interface VoicePictures {
   idle: boolean;
 }
 
-type VoiceSettings = Partial<Pick<Settings, "voiceApprovals" | "voicePictures" | "model" | "pauseOnInput">>;
+/** Prerequisites still missing for running real desktop tasks (never flags unused cloud voice). */
+export interface SetupGaps {
+  model: boolean;
+  accessibility: boolean;
+  screen: boolean;
+}
+
+export const NO_SETUP_GAPS: SetupGaps = { model: false, accessibility: false, screen: false };
+export const hasSetupGaps = (gaps: SetupGaps): boolean => gaps.model || gaps.accessibility || gaps.screen;
+
+type VoiceSettings = Partial<Pick<Settings, "voiceApprovals" | "voicePictures" | "model" | "pauseOnInput" | "language">>;
 
 /** What the overlay starts with: the stored settings, or its own defaults in the browser preview, which has none. */
 export function preferencesIn(
@@ -76,14 +87,15 @@ export function preferencesIn(
 }
 
 /** The overlay's part of the settings, which can change while it is open. */
-export type Chosen = Pick<OverlayState, "defaultView" | "sharing"> & Partial<Pick<OverlayState, "micOn" | "voiceApprovals" | "voicePictures" | "demo" | "pauseOnInput">>;
+export type Chosen = Pick<OverlayState, "defaultView" | "sharing"> & Partial<Pick<OverlayState, "micOn" | "voiceApprovals" | "voicePictures" | "demo" | "pauseOnInput" | "uiLocale">>;
 
 export function chosenIn(settings: Pick<Settings, "micOn" | "defaultView" | "privateMode" | "privateApp"> & VoiceSettings): Chosen {
-  const { micOn, defaultView, privateMode, privateApp, voicePictures = {}, model, pauseOnInput } = settings;
+  const { micOn, defaultView, privateMode, privateApp, voicePictures = {}, model, pauseOnInput, language } = settings;
   const voiceApprovals = settings.voiceApprovals !== false; // on unless turned off (settings from before it: on)
   const demo = model === undefined ? {} : { demo: isDemoModel(model) };
   const pause = pauseOnInput === undefined ? {} : { pauseOnInput };
-  if (!privateMode) return { micOn, defaultView, sharing: { kind: "all" }, voiceApprovals, voicePictures, ...demo, ...pause };
+  const uiLocale = language === undefined ? {} : { uiLocale: resolveUiLocale(language) };
+  if (!privateMode) return { micOn, defaultView, sharing: { kind: "all" }, voiceApprovals, voicePictures, ...demo, ...pause, ...uiLocale };
   return {
     micOn,
     defaultView,
@@ -92,6 +104,7 @@ export function chosenIn(settings: Pick<Settings, "micOn" | "defaultView" | "pri
     voicePictures,
     ...demo,
     ...pause,
+    ...uiLocale,
   };
 }
 
@@ -292,6 +305,10 @@ export interface OverlayState {
   demoForced: boolean;
   /** Whether touching the mouse or keyboard pauses the agent (Settings → Privacy and safety). */
   pauseOnInput: boolean;
+  /** Prerequisites missing for running real tasks, read from the Rust core. */
+  setupGaps: SetupGaps;
+  /** UI language for onboarding banners, starter prompts, and recovery guidance. */
+  uiLocale: UiLocale;
 }
 
 /** True whenever the scripted Demo agent runs, either because Demo is saved or forced via `--demo` / `OPENSKYDIVE_FAKE=1`. */
@@ -397,6 +414,7 @@ export type UiAction =
   | { type: "ui/partSeen"; id: string; part: AskPart }
   | GuideAction
   | { type: "ui/setPreferences"; chosen: Chosen }
+  | { type: "ui/setupGaps"; gaps: SetupGaps }
   | { type: "ui/tick"; at: number }
   /** The seconds after a task ended are over: the bar settles, and a stopped task's notice goes away. */
   | { type: "ui/settle" }
@@ -409,7 +427,7 @@ const RUNNING: readonly Phase[] = ["thinking", "working", "guiding", "paused", "
 
 export const isRunning = (phase: Phase): boolean => RUNNING.includes(phase);
 
-export type Preferences = Partial<Pick<OverlayState, "micOn" | "micAtOpen" | "mode" | "defaultView" | "sharing" | "voiceApprovals" | "voiceSound" | "voicePictures" | "talkRead" | "demo" | "demoForced" | "pauseOnInput">>;
+export type Preferences = Partial<Pick<OverlayState, "micOn" | "micAtOpen" | "mode" | "defaultView" | "sharing" | "voiceApprovals" | "voiceSound" | "voicePictures" | "talkRead" | "demo" | "demoForced" | "pauseOnInput" | "setupGaps" | "uiLocale">>;
 
 export function initialState(preferences: Preferences = {}): OverlayState {
   const defaultView = preferences.defaultView ?? "pill";
@@ -456,6 +474,8 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     demo: false,
     demoForced: false,
     pauseOnInput: true,
+    setupGaps: NO_SETUP_GAPS,
+    uiLocale: "en",
     ...preferences,
     view: defaultView,
     defaultView,
@@ -487,6 +507,8 @@ const toIdle = (state: OverlayState): OverlayState => ({
   demo: state.demo,
   demoForced: state.demoForced,
   pauseOnInput: state.pauseOnInput,
+  setupGaps: state.setupGaps,
+  uiLocale: state.uiLocale,
   micAtOpen: state.micAtOpen,
   micTaken: state.micTaken,
   liveVoice: { ...state.liveVoice, listening: false },
@@ -858,6 +880,8 @@ function reduceUi(state: OverlayState, action: Exclude<UiAction, MicAction | Gui
       return close(state);
     case "ui/setPreferences":
       return staysQuiet(state, setPreferences(state, action.chosen));
+    case "ui/setupGaps":
+      return { ...state, setupGaps: action.gaps };
     case "ui/draft":
       // The prompt, or a finished task's box, where words run as its follow-up.
       return takesRequest(state.phase) ? { ...state, draft: boxed(action.text), typed: false } : state;
