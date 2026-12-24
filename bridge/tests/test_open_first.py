@@ -751,6 +751,19 @@ async def test_after_a_failed_lookup_the_ear_s_name_alone_reads_no_running_app(m
         assert "'Outlook' 1 window(s)" in sent[0]  # the model still has the list
 
 
+@pytest.mark.parametrize("words, ear, running, closed", [
+    ("Open Outlook Express and read it", "Outlook Express", "Outlook", "Outlook Express"),
+    ("打开科学计算器，算 12*7", "科学计算器", "计算器", "科学计算器")])
+async def test_after_a_failed_lookup_no_running_app_of_a_shorter_name_is_read(monkeypatch, words, ear, running, closed):
+    monkeypatch.setattr("sys.platform", "win32")
+    toolkit = ToolkitWithoutLookup(running=f"'{running}' 1 window(s)", closed=f"'{closed}' 0 window(s)")
+    sent, asked, hints = [], [], Hints()
+    hints.remember(words, ear, False)
+    agent = agent_with(toolkit, sent, env={}, hints=hints)
+    await agent.run(act(words), "c", lambda kind, data: None, authorizing(asked, words=words))
+    assert toolkit.calls == [] and asked == [] and f"'{running}' 1 window(s)" in sent[0]
+
+
 async def test_no_look_is_sent_when_the_listing_took_the_whole_limit(monkeypatch):
     monkeypatch.setattr(code_loop, "PREPARE_LIMIT", 0.0)
     toolkit, sent, asked = Toolkit(), [], []

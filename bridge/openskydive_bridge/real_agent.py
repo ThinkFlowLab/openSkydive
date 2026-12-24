@@ -218,9 +218,7 @@ class RealAgent:
                             if hint is not None and request else (None, "not_asked"))
         named = named_apps(apps, request) if request else []
         app = opening or (named[0] if len(named) == 1 else None)
-        # The closed apps tell whether the words name one of a longer name: not known after a failed lookup.
-        if (app is None and not named and hint is not None and request
-                and not getattr(self._refresher, "lookup_failed", False)):
+        if app is None and not named and hint is not None and request:
             app = open_first.running_named(hint.app, request, apps, closed)
         windowed = sum(1 for _, windows, _ in apps if windows > 0)
         seen = {"hint": hinted, "windowed": windowed, "named": len(named), "closed": len(closed), "open": verdict,
@@ -229,6 +227,10 @@ class RealAgent:
             why = ("no_words" if request is None else "no_toolkit" if app is not None else "not_listed" if not apps
                    else "several_named" if named else "none_named" if windowed else "no_window")
             self._mark("first_look", ok=None, why=why, request=request is not None, **seen)
+            return None
+        if getattr(self._refresher, "lookup_failed", False):
+            # The words may name a closed app whose name holds the running one's (Outlook Express): not known now.
+            self._mark("first_look", ok=None, why="lookup_failed", request=True, **seen)
             return None
         # What the driver took to list the apps counts too; what the user took (a pause, a question) does not.
         left = code_loop.PREPARE_LIMIT - getattr(self._refresher, "listing_driver_s", 0.0)

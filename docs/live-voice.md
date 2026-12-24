@@ -172,7 +172,8 @@ Every change to cloud voice is checked against this rule.
   Listing the apps, opening and the first read may take 8 s together, without the time you take for a pause or a
   question. After that the bridge cuts the read, resets the driver's session and asks the agent, which is told that the
   app may still be opening; the bridge does not open it again.
-  When looking up the closed app fails, the running apps are listed once more without it, and nothing is opened. Each
+  When looking up the closed app fails, the running apps are listed once more without it, and nothing is opened or
+  read before the agent is asked. Each
   listing may take 5 s, so two slow ones can pass the 8 s; then nothing is read before the agent is asked.
   The classic agent and the live brains never open. How an app is known to
   be closed: on macOS by its system identity, and nothing is opened while a window app runs without one. On Linux by
