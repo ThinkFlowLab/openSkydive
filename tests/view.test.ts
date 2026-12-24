@@ -2375,6 +2375,11 @@ describe("how a task ended", () => {
     expect(pill().hasAttribute("data-full")).toBe(full);
   });
 
+  it("does not fold over a notice about the bar", () => {
+    show({ ...state([...started, done, settle]), handsNotice: "The bar cannot be clicked" });
+    expect([pill().dataset["size"], text("[data-part=title]")]).toEqual(["wide", "The bar cannot be clicked"]);
+  });
+
   it("does not fold over an alert from voice", () => {
     show({ ...state([...started, done, settle]), voiceAlert: "Could not hear that" });
     expect([pill().dataset["size"], text("[data-part=title]")]).toEqual(["wide", "Could not hear that"]);

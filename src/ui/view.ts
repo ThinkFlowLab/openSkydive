@@ -1001,7 +1001,7 @@ const showsInFull = (state: OverlayState): boolean =>
 
 /** A finished or stopped task's pill after its first seconds: how it ended, and a way back to the rest. */
 const folded = (state: OverlayState): boolean =>
-  !state.fresh && (state.phase === "done" || state.phase === "stopped") && state.voiceAlert === "" && dictated(state) === "";
+  !state.fresh && (state.phase === "done" || state.phase === "stopped") && state.voiceAlert === "" && state.handsNotice === "" && dictated(state) === "";
 
 function foldedLine(state: OverlayState): PillLine {
   const zh = state.uiLocale === "zh-CN";
