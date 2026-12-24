@@ -698,6 +698,7 @@ class SessionBrain:
             await link.send(_realtime(activityStart={}))
             words = self._words(link)
             if self._pictures:
+                self._session.works_on(link)
                 await link.show(self._pictures)
                 if self._session.link is not link:
                     raise ConnectionClosed("the shared connection closed")
@@ -841,7 +842,8 @@ class OneSession:
         while self.link is link:
             await asyncio.sleep(FORGET_AFTER_S)
             async with self._joining:
-                if self.link is link and self.ear is not None and self.ear.idle() and not link.brain_asked():
+                taking_in = link.showing and self.hands is not None
+                if self.link is link and self.ear is not None and self.ear.idle() and not link.brain_asked() and not taking_in:
                     await self._start_clean(link)
 
     async def _start_clean(self, old: _Link) -> None:

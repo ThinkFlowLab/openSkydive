@@ -1177,19 +1177,65 @@ def test_a_picture_has_time_enough_to_be_seen():
 
 
 async def test_a_task_closed_while_the_picture_is_taken_in_leaves_no_activity_open(monkeypatch):
-    monkeypatch.setattr(one_session, "PICTURE_SEEN_S", 0.2)
+    monkeypatch.setattr(one_session, "PICTURE_SEEN_S", 30)
     async with gemini(Model([Say("a")], [Say("b")], [Say("c")])) as server:
         session = session_on(server)
         ear, brain = await Ear(session).open(), await hands_on(session)
         await brain.picture("/9j/AAAA")
         await brain.text("What now?")
         asked = asyncio.create_task(brain.reply(3))
-        await asyncio.sleep(0.05)
+        await until(lambda: session.link.showing)
         asked.cancel()
         await brain.close()
         after = await hands_on(session)
         assert (await ask(after, "Something else")).text and not server.wrong
-        assert [t.order for t in server.sessions[0].turns][0] == ["picture", "text"]
+        old, new = server.sessions
+        assert not old.turns and ["What now?" in t.text for t in new.turns] == [False]
+        await ear.side.close()
+
+
+async def test_a_task_closed_in_its_first_pictures_wait_does_not_hold_its_connection(monkeypatch):
+    monkeypatch.setattr(one_session, "PICTURE_SEEN_S", 30)
+    monkeypatch.setattr(one_session, "FORGET_AFTER_S", 0.02)
+    async with gemini(Model([Say("a")])) as server:
+        session = session_on(server)
+        ear, brain = await Ear(session).open(), await hands_on(session)
+        await brain.picture("/9j/AAAA")
+        await brain.text("What now?")
+        asked = asyncio.create_task(brain.reply(3))
+        await until(lambda: session.link.showing)
+        asked.cancel()
+        await brain.close()
+        await until(lambda: len(server.sessions) == 2 and server.sessions[0].closed.is_set())
+        assert not server.sessions[0].turns and not server.wrong
+        await ear.side.close()
+
+
+async def test_a_task_that_waits_with_its_first_picture_keeps_its_connection(monkeypatch):
+    monkeypatch.setattr(one_session, "PICTURE_SEEN_S", 0.9)
+    monkeypatch.setattr(one_session, "FORGET_AFTER_S", 0.05)
+    async with gemini(Model([Say("a")])) as server:
+        session = session_on(server)
+        ear, brain = await Ear(session).open(), await hands_on(session)
+        assert ear.side.idle()
+        await brain.picture("/9j/AAAA")
+        assert (await ask(brain, "What now?")).text == "a" and len(server.sessions) == 1
+        await ear.side.close()
+
+
+async def test_the_voice_is_told_things_and_kept_alive_again_after_a_picture(monkeypatch):
+    monkeypatch.setattr(one_session, "PICTURE_SEEN_S", 0.05)
+    async with gemini(Model([Say("a")], [Say("b")])) as server:
+        session = session_on(server)
+        ear, brain = await Ear(session, lambda: True).open(), await hands_on(session)
+        await brain.picture("/9j/AAAA")
+        await ask(brain, "What now?")
+        assert not session.link.showing
+        sent = []
+        monkeypatch.setattr(ear.side, "_send", lambda message: sent.append(message) or asyncio.sleep(0))
+        await ear.side.context("Mail is open")
+        await ear.side.keep_alive()
+        assert len(sent) == 2
         await ear.side.close()
 
 
