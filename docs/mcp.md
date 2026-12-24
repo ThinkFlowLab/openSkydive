@@ -4,7 +4,7 @@
 
 ```mermaid
 flowchart TB
-  caller(["Claude Code or Codex"]) -->|"MCP over stdio"| mcp["<b>openSkydive --mcp</b>"]
+  caller(["Claude Code, Codex or Cursor"]) -->|"MCP over stdio"| mcp["<b>openSkydive --mcp</b>"]
   mcp -->|"socket on 127.0.0.1, with token"| app["<b>openSkydive app</b><br/>overlay, Allow or Skip"]
   app -->|"Drive: the caller's act code"| apps[["Your apps"]]
   app -->|"Hand off: openSkydive's agent, your key"| apps
@@ -65,6 +65,41 @@ tool_timeout_sec = 600
 On Windows, `command = 'C:\Users\you\AppData\Local\openSkydive\openskydive.exe'`. TOML does not expand
 `%LOCALAPPDATA%`, and single quotes keep the backslashes. On Linux, `command` is `/usr/bin/openskydive`. In a
 checkout, `command` is the full path of `bridge/.venv/bin/openskydive-mcp`, with no `args`.
+
+For Cursor, put this in `.cursor/mcp.json` in the project (or `~/.cursor/mcp.json` for every project). The
+`--mcp --print-config` output fills in the full path for your install:
+
+```json
+{
+  "mcpServers": {
+    "openskydive": {
+      "command": "/Applications/openSkydive.app/Contents/MacOS/openskydive",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
+
+On Windows, `command` is `C:\\Users\\you\\AppData\\Local\\openSkydive\\openskydive.exe`. On Linux, it is
+`/usr/bin/openskydive`. In a checkout, `command` is the full path of `bridge/.venv/bin/openskydive-mcp`, with no
+`args`. Restart Cursor or reload its MCP servers after saving the file.
+
+To have a coding agent install and connect it, paste this prompt:
+
+```text
+Install or update openSkydive on this computer. Use the README at
+https://github.com/ThinkFlowLab/openSkydive#download and the MCP guide at
+https://github.com/ThinkFlowLab/openSkydive/blob/main/docs/mcp.md
+Check the OS and CPU. Download the matching installer and SHA256SUMS from the latest GitHub release, and
+verify the checksum before opening it. Stop if the system is unsupported or the checksum fails.
+Install and open the app, preserving my existing settings, shortcuts and credentials.
+Run the installed app's --doctor --json and inspect each check, even if healthy is true.
+Add the openSkydive MCP entry to this client using the exact command from --mcp --print-config.
+Only I can grant the macOS permissions (Accessibility and Screen Recording for Jiuwen CUA) and approve
+system prompts; ask me to do that in System Settings instead of trying to grant them yourself.
+Never ask for secrets in chat. Ask before using a paid API or controlling my desktop for a test.
+Report the running version, MCP connection status and any remaining steps.
+```
 
 The agent can use openSkydive in two ways:
 
