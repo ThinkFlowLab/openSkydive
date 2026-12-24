@@ -187,6 +187,7 @@ def _request(settings: ModelSettings, env: Mapping[str, str]) -> Request:
             "max_tokens": PING_MAX_TOKENS}
     base = settings.api_base.rstrip("/")
     if settings.client_provider == ANTHROPIC_CLIENT:
+        base = base.removesuffix("/v1/messages" if base.endswith("/v1/messages") else "/v1")
         headers["anthropic-version"] = ANTHROPIC_VERSION
         if key is not None:
             headers["x-api-key"] = key

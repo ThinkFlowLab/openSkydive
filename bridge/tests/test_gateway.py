@@ -14,7 +14,7 @@ from openskydive_bridge.openjiuwen_shapes import AgentFailed
 from openskydive_bridge.real_agent import RealAgent
 
 
-PROXIES = ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "no_proxy")
+PROXIES = ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "no_proxy", "ALL_PROXY", "all_proxy")
 
 
 @pytest.fixture(autouse=True)
@@ -22,6 +22,13 @@ def without_proxies(monkeypatch):
     for name in PROXIES:
         monkeypatch.setenv(name, "")
         monkeypatch.delenv(name)
+
+
+@pytest.fixture(autouse=True)
+def servers():
+    yield
+    while SERVERS:
+        SERVERS.pop().close()
 
 
 def settings_env(provider, model, **more):
@@ -49,11 +56,21 @@ def test_a_gateway_is_sent_what_the_provider_would_be(provider, model, effort):
     assert through == plain
 
 
+SERVERS = []
+
+
 class Server(HTTPServer):
     def __init__(self, status, headers=None):
         self.seen, self.status, self.headers = [], status, headers or {}
         super().__init__(("127.0.0.1", 0), Answer)
-        threading.Thread(target=self.serve_forever, daemon=True).start()
+        self.serving = threading.Thread(target=self.serve_forever, args=(0.01,), daemon=True)
+        self.serving.start()
+        SERVERS.append(self)
+
+    def close(self):
+        self.shutdown()
+        self.serving.join()
+        self.server_close()
 
     @property
     def url(self):
@@ -108,32 +125,47 @@ def test_without_a_gateway_here_the_clients_keep_their_proxies(monkeypatch):
         assert made._client._mounts
 
 
-def ask(env):
+def ask(env, stream=False):
     pytest.importorskip("computer_use_agent")
     model = RealAgent(env)._model(from_env(env))
 
     async def once():
         with contextlib.suppress(Exception):
-            await model.invoke("Hello", timeout=5)
+            if stream:
+                async for _ in model.stream("Hello", timeout=5):
+                    pass
+            else:
+                await model.invoke("Hello", timeout=5)
 
     asyncio.run(once())
 
 
+@pytest.mark.parametrize("stream", [False, True])
 @pytest.mark.parametrize("provider", ["openai", "anthropic", "google", "openrouter"])
-def test_a_models_request_goes_no_further_than_the_gateway(provider):
+def test_a_models_request_goes_no_further_than_the_gateway(provider, stream):
     other = Server(200)
     gateway = Server(307, {"Location": other.url + "/taken"})
-    ask(settings_env(provider, "m", OPENSKYDIVE_GATEWAY_URL=gateway.url))
+    ask(settings_env(provider, "m", OPENSKYDIVE_GATEWAY_URL=gateway.url), stream)
     assert gateway.seen and "sk-secret" in str(gateway.seen[0][1]) and other.seen == []
 
 
+@pytest.mark.parametrize("stream", [False, True])
 @pytest.mark.parametrize("provider", ["openai", "anthropic", "google", "openrouter"])
-def test_a_models_request_reaches_a_gateway_here_past_a_proxy(monkeypatch, provider):
+def test_a_models_request_reaches_a_gateway_here_past_a_proxy(monkeypatch, provider, stream):
     proxy, gateway = Server(200), Server(200)
     for name in ("http_proxy", "HTTP_PROXY"):
         monkeypatch.setenv(name, proxy.url)
-    ask(settings_env(provider, "m", OPENSKYDIVE_GATEWAY_URL=gateway.url))
+    ask(settings_env(provider, "m", OPENSKYDIVE_GATEWAY_URL=gateway.url), stream)
     assert gateway.seen and proxy.seen == []
+
+
+@pytest.mark.parametrize("ending", ["", "/", "/v1", "/v1/", "/v1/messages"])
+def test_a_ping_asks_anthropics_gateway_where_the_agent_does(ending):
+    gateway = Server(200)
+    env = settings_env("anthropic", "m", OPENSKYDIVE_GATEWAY_URL=gateway.url + ending)
+    ask(env)
+    doctor._ping(from_env(env), env, doctor.send_request)
+    assert {path for path, _ in gateway.seen} == {"/v1/messages"} and len(gateway.seen) >= 2
 
 
 def test_a_model_client_that_cannot_be_kept_to_the_gateway_is_refused():

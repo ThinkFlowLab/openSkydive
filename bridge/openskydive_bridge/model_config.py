@@ -143,10 +143,10 @@ def gateway(env: Mapping[str, str], variable: str = GATEWAY_VARIABLE,
         host, _ = parts.hostname, parts.port
     except ValueError:
         host = None
-    if (not host or parts.username is not None or parts.password is not None or parts.query or parts.fragment
+    if (not host or parts.username is not None or parts.password is not None or "?" in address or "#" in address
             or not (parts.scheme == secure or parts.scheme == plain and _loopback(host))):
         raise ConfigError(f"{variable} must be a {secure}:// address, or {plain}:// on this computer, without a "
-                          "user name or a query.")
+                          "user name, a query (?) or a fragment (#). A port must be a number from 0 to 65535.")
     return address
 
 

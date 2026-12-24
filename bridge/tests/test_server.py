@@ -6,6 +6,7 @@ import subprocess
 import sys
 import threading
 import time
+import venv
 from contextlib import suppress
 
 import pytest
@@ -178,9 +179,9 @@ LEAVES = """
 import subprocess, sys
 from openskydive_bridge import server
 server.ORPHAN_SECONDS = 1
-driver = 'sleep 20 & echo $!; "$0" -c "import time; time.sleep(20)" & echo $!; wait'
-deaf = subprocess.Popen(["/bin/sh", "-c", driver, sys.executable], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                        stderr=subprocess.DEVNULL, start_new_session=True, text=True)
+driver = 'sleep 20 & echo $!; "$0" -c "import time; time.sleep(20)" $1 & echo $!; wait'
+deaf = subprocess.Popen(["/bin/sh", "-c", driver, *(sys.argv[1:] or [sys.executable])], stdin=subprocess.PIPE,
+                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True, text=True)
 print(deaf.stdout.readline().strip(), deaf.stdout.readline().strip(), deaf.pid, flush=True)
 server.leave(1)
 """
@@ -197,7 +198,28 @@ def _runs(pid: int) -> bool:
 @pytest.mark.skipif(sys.platform == "win32", reason="on Windows the driver runs in a job that ends with the bridge")
 @pytest.mark.parametrize("locale", ["C", "zh_CN.UTF-8"])  # ps writes the start of a process in the user's language
 def test_a_driver_that_reads_no_input_ends_with_the_bridge_and_the_app_it_opened_stays(locale):
-    bridge = subprocess.Popen([sys.executable, "-c", LEAVES], stdout=subprocess.PIPE, text=True, start_new_session=True,
+    _leaves(locale, LEAVES)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="on Windows the driver runs in a job that ends with the bridge")
+@pytest.mark.parametrize("in_a_venv", [True, False])
+def test_the_worker_of_a_driver_in_another_python_ends_with_the_bridge_too(tmp_path, in_a_venv):
+    if not in_a_venv and sys.prefix == sys.base_prefix:
+        pytest.skip("this Python is not in a venv: there is no other one outside a venv")
+    python, argument = os.path.realpath(sys.executable), "-m computer_use_mcp.runtime"
+    if in_a_venv:
+        venv.create(tmp_path / "driver", with_pip=False)
+        python, argument = str(tmp_path / "driver/bin/python"), ""
+    asked = """
+from openskydive_bridge import driver_patches
+driver_patches.REQUIRED = {}
+driver_patches._asked(sys.argv[1])
+"""
+    _leaves("C", LEAVES.replace("server.ORPHAN_SECONDS = 1\n", "server.ORPHAN_SECONDS = 1\n" + asked), python, argument)
+
+
+def _leaves(locale, program, *driver):
+    bridge = subprocess.Popen([sys.executable, "-c", program, *driver], stdout=subprocess.PIPE, text=True, start_new_session=True,
                               env={**os.environ, "LC_ALL": locale})
     app, *own = (int(pid) for pid in bridge.communicate(timeout=15)[0].split())
     with suppress(ProcessLookupError, PermissionError):

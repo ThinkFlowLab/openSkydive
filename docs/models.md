@@ -30,7 +30,13 @@ For a standalone Python bridge, set `OPENSKYDIVE_PROVIDER` and `OPENSKYDIVE_MODE
 To reach the chosen provider through a gateway of yours, set `OPENSKYDIVE_GATEWAY_URL` where the bridge starts. The
 provider's requests, its key included, then go to that address instead of the provider's own. It must be `https://`, or
 `http://` on this computer. End it as the provider's own address does: `/api/v1` for OpenRouter, `/v1` for OpenAI,
-`/v1beta/openai` for Google, and nothing after the server's name for Anthropic and DeepSeek. The address serves whichever provider with a key is chosen: when you choose another, change it
+`/v1beta/openai` for Google, and nothing after the server's name for Anthropic and DeepSeek.
+
+**The app does not look this variable up in your login shell, as it does the key.** It counts only when the app itself (or
+a bridge you run on its own) is started with it. Set in your shell profile alone, with the app opened from the Dock or a
+menu, it does nothing: the key and the requests go straight to the provider.
+
+The address serves whichever provider with a key is chosen: when you choose another, change it
 or unset it, or that provider's key goes there too. Ollama, LM Studio and Custom server keep their own address.
 Cloud voice, Streaming and the local Qwen brain do not use the gateway: they go to their own addresses, with the same key
 where the provider is the same. For Gemini Live, `OPENSKYDIVE_GEMINI_URL` names another one ([live voice](live-voice.md)).

@@ -16,7 +16,8 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   accessibility text, read before the model asks for it. On macOS, with Cloud voice, a closed app a spoken request
   names may be opened for that read (`OPENSKYDIVE_OPEN_FIRST=0` turns this off).
   Only the provider you select gets these requests, at the address below, with the key from the variable named beside it.
-  With `OPENSKYDIVE_GATEWAY_URL` set ([models](models.md)), a provider with a key is reached at that address instead:
+  When the app is started with `OPENSKYDIVE_GATEWAY_URL` set (your shell profile alone does not count,
+  [models](models.md)), a provider with a key is reached at that address instead:
 
   | Provider | Address | Key |
   | --- | --- | --- |
@@ -68,10 +69,11 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   model server at `OPENSKYDIVE_API_BASE`, and only an address on this computer is accepted. Cloud voice, when it is on,
   still sends what you say to its provider.
 - **Your keys** stay in the system keychain (or your environment) and go only to the provider they belong to, or to the
-  gateway you set for it (`OPENSKYDIVE_GATEWAY_URL`, [models](models.md)). With `OPENSKYDIVE_GEMINI_URL` set
-  ([live voice](live-voice.md)), the Gemini key and all that Cloud voice with Gemini, its **Test connection** and Streaming send
-  go to that address instead. A Google model picked for tasks does not use it: its requests go to Google, or to
-  `OPENSKYDIVE_GATEWAY_URL`. The keychain is Keychain on macOS, Credential Manager on Windows and Secret Service on Linux, and the entries are
+  gateway the app was started with (`OPENSKYDIVE_GATEWAY_URL`, [models](models.md)). When it was started with
+  `OPENSKYDIVE_GEMINI_URL` ([live voice](live-voice.md)), the Gemini key and all that Cloud voice with Gemini, its
+  **Test connection** and Streaming send go to that address instead. A Google model picked for tasks does not use it: its
+  requests go to Google, or to `OPENSKYDIVE_GATEWAY_URL`. The
+  keychain is Keychain on macOS, Credential Manager on Windows and Secret Service on Linux, and the entries are
   under `dev.thinkflowlab.openskydive`. openSkydive can replace a saved key but never deletes one: remove it in the
   keychain itself.
 - **Setup on Windows and Linux** looks for every listed provider's key and shows the variable's name and where the key was
@@ -89,7 +91,7 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   you click **Download**, and at no other time. The request has no key and nothing about you or your tasks. The files are
   kept in `~/.cache/openskydive/voice`, with an empty `download.lock` that keeps two downloads apart.
 - **The setup check** (`--doctor`) sends nothing to a model unless you add `--ping`. It then sends the selected provider,
-  or the gateway set for it, one short fixed request with your key ([setup check](setup-check.md)).
+  or the gateway you set, one short fixed request with your key ([setup check](setup-check.md)).
 - **Notes for one app** stay on your computer, in `app-notes.json`. An app's notes go to the model provider with a
   request that names the app or, on macOS, when that app was in front as you last opened the bar. In Private mode the shared app's notes go
   with every request, and no other notes are sent. **Settings → Notes for one app → Never send notes**
