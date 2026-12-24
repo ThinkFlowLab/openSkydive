@@ -121,6 +121,7 @@ async def test_the_check_of_gemini_goes_to_the_address_that_is_set(monkeypatch):
 
 
 @pytest.mark.parametrize("url", ["ws://example.com/live", "https://example.com/live", "wss://example.com/live?key=secret",
+                                 "wss://example.com/live?", "wss://example.com/live#",
                                  "wss://someone:secret@example.com/live"])
 async def test_an_address_that_is_not_allowed_gets_no_key_and_its_variable_is_named(monkeypatch, url):
     monkeypatch.setattr(websockets, "connect", lambda *a, **k: pytest.fail("a connection was opened"))
