@@ -62,7 +62,7 @@ body {
   animation: drop 220ms ease-out;
 }
 
-.pill[data-size="short"] { --width: 380px; }
+.pill[data-size="short"] { --width: 400px; }
 /* As wide as its word and the shortcut, which a person may set to a long one. */
 .pill[data-size="chip"] { width: max-content; min-width: 200px; max-width: var(--bar-max, 550px); }
 

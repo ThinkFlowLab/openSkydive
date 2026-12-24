@@ -129,7 +129,7 @@ While the agent thinks or works without Cloud voice, a crossed-out microphone on
 The arrow beside it opens the steps, with a box to type a change.
 
 The bar shows **Pause** where your mouse does not already pause the task: in Background, Dry run and Guide, in Act with
-*Pause when I use the mouse or keyboard* off, and always on Linux. ⌘P / Ctrl+P pauses in every mode.
+*Pause when I use the mouse or keyboard* off, in the demo, and always on Linux. ⌘P / Ctrl+P pauses in every mode.
 
 A panel shortcut goes by the letter, digit or mark on the key. On a layout without Latin letters, and for a shortcut with
 ⌥ or Alt, it goes by where a US keyboard has that letter. A shortcut you changed in an earlier version stays on the key you

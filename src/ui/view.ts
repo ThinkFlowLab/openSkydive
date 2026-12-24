@@ -988,9 +988,19 @@ function phaseLine(state: OverlayState): PillLine {
   }
 }
 
-/** What the bridge says of a pause that needs no reading: the person made it just now, by hand or aloud. */
 const HANDS_PAUSED = "Paused: you used the mouse or keyboard";
-const PLAIN_PAUSES: readonly string[] = ["Paused", HANDS_PAUSED, VOICE_PAUSE, SPEAKING_HOLD];
+/**
+ * What the bridge says of a pause that the person made just now, by hand or aloud. The pill keeps its size for these:
+ * the hand that made one may be on its way to Stop.
+ */
+const PLAIN_PAUSES: readonly string[] = [
+  "Paused",
+  HANDS_PAUSED,
+  `${HANDS_PAUSED} while voice held the task. Say 继续 or press Resume`,
+  "Waiting until you stop using the mouse and keyboard",
+  VOICE_PAUSE,
+  SPEAKING_HOLD,
+];
 
 /** A pause that says something to act on, such as a step that may have clicked Delete. */
 const warnsOnPause = (state: OverlayState): boolean => state.phase === "paused" && !PLAIN_PAUSES.includes(state.message);

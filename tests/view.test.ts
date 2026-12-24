@@ -2390,9 +2390,25 @@ describe("how a task ended", () => {
     const pausedFor = (reason: string, resumable = true): OverlayState =>
       state([...started, { type: "step", task: "t1", n: 1, title: "Typing", dry: false }, { type: "paused", task: "t1", reason, resumable }]);
 
-    it.each([WARNS, "Paused: you used the mouse or keyboard while voice held the task. Say 继续 or press Resume"])("shows the whole of: %s", (reason) => {
-      show(pausedFor(reason));
-      expect([text("[data-part=title]"), pill().dataset["size"], pill().hasAttribute("data-full")]).toEqual([reason, "wide", true]);
+    it("shows the whole of it", () => {
+      show(pausedFor(WARNS));
+      expect([text("[data-part=title]"), pill().dataset["size"], pill().hasAttribute("data-full")]).toEqual([WARNS, "wide", true]);
+    });
+
+    it.each([
+      "Paused: you used the mouse or keyboard",
+      "Paused: you used the mouse or keyboard while voice held the task. Say 继续 or press Resume",
+      "Waiting until you stop using the mouse and keyboard",
+    ])("leaves Stop under the hand that made the pause: %s", (reason) => {
+      for (const voice of [[], [{ type: "live_voice", on: true, connected: true, spent_usd: 0, reason: "", voice_provider: "qwen" }]] as OverlayInput[][]) {
+        const working = [...started, { type: "step", task: "t1", n: 1, title: "Typing", dry: false }, ...voice] as OverlayInput[];
+        const shape = (): unknown[] => [pill().dataset["size"], pill().hasAttribute("data-full"), pill().querySelector(".actions")?.lastElementChild?.textContent];
+        show(state(working));
+        const before = shape();
+        show(state([...working, { type: "paused", task: "t1", reason, resumable: !reason.startsWith("Waiting") }]));
+        expect(shape()).toEqual(before);
+        expect(root.querySelector<HTMLElement>("[data-part=title]")?.title).toBe(reason);
+      }
     });
 
     it("shows why the agent itself waits", () => {
