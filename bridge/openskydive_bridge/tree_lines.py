@@ -59,7 +59,8 @@ def elements_on(line: str) -> list[Element]:
     if item:
         return [Element(int(item[1]), line[item.end():], None), *_in_parts(line, item.end(), _PART)]
     row = _ROW.match(line)
-    return _in_parts(line, (row or _START.match(line)).end(), _CELL if row else _PART)
+    # A row's last cells can be empty ("30 button Subtract   | "): the bar's space again, so that it still parts them.
+    return _in_parts(line + " ", (row or _START.match(line)).end(), _CELL if row else _PART)
 
 
 @dataclass(frozen=True, slots=True)

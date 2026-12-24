@@ -99,6 +99,13 @@ class Changing(Calculator):
         return reply
 
 
+class LastCellEmpty(Changing):
+    """Element 10 is the last of its row, and the cell after it is empty, as beside Subtract in Windows' calculator."""
+
+    def tree(self) -> str:
+        return re.sub(rf"(\| {EIGHT} button \w+)[^\n]*", r"\1   | ", super().tree())
+
+
 def run(desktop) -> PlanRun:
     return PlanRun(desktop, sleep=instant)
 
@@ -118,6 +125,21 @@ async def test_an_element_renamed_to_something_risky_after_the_last_read_is_not_
     assert [c for c in clicks_on_eight(desktop) if not c[2]] == [], desktop.clicked
     assert not outcome.finished and not outcome.complete
     assert "2. Press 8 -> not run" in outcome.text and "Pay +¥30" in outcome.text
+
+
+async def test_an_element_before_an_empty_cell_of_its_row_is_acted_on():
+    """Its line ends in a bar in the tree of the window, and not in the element's own read."""
+    desktop = LastCellEmpty("never", None)
+    assert f"{EIGHT} button 8   | \n" in desktop.tree()
+    outcome = await run(desktop)(steps())
+    assert outcome.complete and len(clicks_on_eight(desktop)) == 1, outcome.text
+
+
+async def test_an_element_before_an_empty_cell_that_was_renamed_is_not_acted_on():
+    desktop = LastCellEmpty("after_check", f"{EIGHT} button 9")
+    outcome = await run(desktop)(steps())
+    assert clicks_on_eight(desktop) == []
+    assert "2. Press 8 -> not run" in outcome.text
 
 
 async def test_an_element_gone_since_the_last_read_is_not_acted_on():

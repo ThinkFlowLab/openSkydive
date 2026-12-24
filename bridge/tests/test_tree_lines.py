@@ -217,6 +217,14 @@ def test_a_row_whose_first_cell_is_empty(start, empty):
     assert tree_labels(HEAD + line)[10] == ["secure text field Code"] and is_secret_field(HEAD + line, 10)
 
 
+@pytest.mark.parametrize("empty", [" | ", "   | ", " |", " |  | ", ""])
+def test_a_row_whose_last_cell_is_empty(empty):
+    # Windows' classic calculator (12-23): the bar became part of the name, so it was never the element read alone.
+    line = f"\t24 button 3 | 30 button Subtract{empty}"
+    assert tree_labels(HEAD + line)[30] == ["button Subtract"]
+    assert same_element(tree_labels(HEAD + line)[30], ["button Subtract"])
+
+
 def test_a_set_of_numbers_is_read_up_to_a_bound():
     assert len(elements_on("Elements [button Delete]: 1–999999999")) == 5_000
 
