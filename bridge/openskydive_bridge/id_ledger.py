@@ -94,11 +94,12 @@ class IdLedger:
                 owners.setdefault(("s", alias.strip().lower()), set()).add(("s", name.strip().lower()))
         self._alias = {alias: next(iter(apps_)) for alias, apps_ in owners.items() if len(apps_) == 1}
 
-    def renew(self) -> None:
-        """A new driver session: its worker reset, or its connection replaced or restarted."""
+    def renew(self, notice: bool = True) -> None:
+        """A new driver session: its worker reset, or its connection replaced or restarted. ``notice``: the next result
+        says so; not for a worker that no task used (driver_warm.py)."""
         self.session += 1
         self._read, self._names = set(), {}  # app numbers are the session's too
-        self._notice_due = True
+        self._notice_due = self._notice_due or notice
 
     def plan(self) -> None:
         """A model call starts: what it is given is what its calls are planned on."""

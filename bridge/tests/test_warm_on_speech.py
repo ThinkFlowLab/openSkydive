@@ -1,0 +1,357 @@
+"""When you start to speak and no task runs, the driver's process starts and connects, ahead of the task (Windows).
+
+On Windows a task's first call waited 1.56 s (median of 29 tasks, 2026-12-23): 0.75 s for the driver's worker to start
+and 0.5 s for it to connect to the native driver. A spoken request takes 4 s or more from its first sound to its task,
+so both can be done by then. Connecting reads nothing on screen, acts on nothing and sends nothing anywhere.
+"""
+
+import asyncio
+import inspect
+from types import SimpleNamespace
+
+import pytest
+
+from openskydive_bridge import driver_warm
+from openskydive_bridge.driver_warm import CONNECT_ONLY
+from openskydive_bridge.jiuwen_agent import JiuwenAgent
+from openskydive_bridge.real_agent import RESET_TOOL, RealAgent
+from openskydive_bridge.run_log import VARIABLE as RUN_LOGS
+from openskydive_bridge.scope import OneApp
+
+from .test_build_off_loop import Built
+from .test_live_voice import App
+
+WARM, LIST = "warm", "list"
+
+
+class Driver:
+    """The driver's connection: one call at a time, as computer_use_agent/connection.py; it records each call."""
+
+    def __init__(self, warm_s=0.0, reset_s=0.0, warm_fails=False):
+        self.calls, self.cut = [], []
+        self.warm_s, self.reset_s, self.warm_fails = warm_s, reset_s, warm_fails
+        self._lock = asyncio.Lock()
+
+    async def call(self, name, arguments):
+        kind = "reset" if name == RESET_TOOL else WARM if arguments["code"] == CONNECT_ONLY else LIST
+        async with self._lock:
+            self.calls.append(kind)
+            try:
+                await asyncio.sleep({WARM: self.warm_s, "reset": self.reset_s}.get(kind, 0))
+            except asyncio.CancelledError:
+                self.cut.append(kind)
+                raise
+        text = "'Notes' 1 window(s)" if kind == LIST else ""
+        return SimpleNamespace(isError=kind == WARM and self.warm_fails,
+                               content=[SimpleNamespace(type="text", text=text)])
+
+
+class Authorize:
+    async def __call__(self, title, code, **options):
+        return None
+
+    async def may_look(self, code):
+        return None
+
+
+def agent_with(cls, driver, platform="win32"):
+    agent = cls({RUN_LOGS: "off"})
+    agent._agent = Built()
+
+    async def call(name, inputs):
+        return SimpleNamespace(success=True, data={"content": ""}, error=None)
+
+    agent._refresh_apps(SimpleNamespace(call=call, connection=driver))
+    agent._warmth.platform = platform
+    agent.marks = []
+    agent._mark = lambda event, **fields: agent.marks.append((event, fields))
+    return agent
+
+
+async def settle():
+    for _ in range(20):
+        await asyncio.sleep(0)
+
+
+def run(agent):
+    return agent.run("Do it", "c", lambda kind, data: None, Authorize())
+
+
+CLASSES = pytest.mark.parametrize("cls", [RealAgent, JiuwenAgent])
+
+
+# --- the driver -------------------------------------------------------------------------------------------
+@CLASSES
+async def test_warming_only_connects_and_the_task_then_lists_the_apps(cls):
+    driver = Driver()
+    agent = agent_with(cls, driver)
+    assert agent.warm_driver() is True
+    await settle()
+    assert driver.calls == [WARM]
+    assert await run(agent) == "Done."
+    assert driver.calls == [WARM, LIST, "reset"]  # listed at the task's start, not before it; reset at its end
+
+
+def test_connecting_asks_the_driver_for_nothing_on_screen():
+    for reads in ("list_apps", "list_windows", "read", "screenshot", "click", "press", "type", "app("):
+        assert reads not in CONNECT_ONLY
+
+
+@CLASSES
+async def test_a_driver_that_is_warm_or_warming_is_not_warmed_again(cls):
+    driver = Driver(warm_s=0.02)
+    agent = agent_with(cls, driver)
+    assert agent.warm_driver() is True
+    assert agent.warm_driver() is False  # while it connects
+    await asyncio.sleep(0.05)
+    assert agent.warm_driver() is False  # connected
+    assert driver.calls == [WARM]
+
+
+@CLASSES
+async def test_after_a_task_the_next_speech_warms_the_new_worker(cls):
+    driver = Driver()
+    agent = agent_with(cls, driver)
+    await run(agent)
+    before = len(driver.calls)
+    agent._worker.fresh = True  # the task's end reset the worker
+    assert agent.warm_driver() is True
+    await settle()
+    assert driver.calls[before:] == [WARM]
+
+
+@CLASSES
+async def test_nothing_is_warmed_while_a_task_runs(cls):
+    driver = Driver()
+    agent = agent_with(cls, driver)
+    agent._runs = 1
+    assert agent.warm_driver() is False
+    await settle()
+    assert driver.calls == []
+
+
+@CLASSES
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+async def test_mac_and_linux_stay_as_they_were(cls, platform):
+    driver = Driver()  # there the driver starts its next worker, connected, after each reset (patch 0008)
+    agent = agent_with(cls, driver, platform)
+    assert agent.warm_driver() is False
+    await run(agent)
+    assert WARM not in driver.calls
+
+
+@CLASSES
+async def test_before_the_agent_is_built_nothing_is_warmed(cls):
+    agent = cls({RUN_LOGS: "off"})
+    agent._warmth.platform = "win32"
+    assert agent.warm_driver() is False
+
+
+@CLASSES
+async def test_a_task_waits_a_little_for_the_connection_and_never_cancels_it(cls, monkeypatch):
+    monkeypatch.setattr(driver_warm, "WAIT_S", 0.02)
+    driver = Driver(warm_s=0.1)
+    agent = agent_with(cls, driver)
+    agent.warm_driver()
+    await settle()
+    assert await run(agent) == "Done."
+    assert driver.cut == []  # a cancelled call has the driver reset itself
+    assert driver.calls[:2] == [WARM, LIST]
+    waited = [fields for event, fields in agent.marks if event == "driver_warm"]
+    assert len(waited) == 1 and waited[0]["ready"] is False
+
+
+@CLASSES
+async def test_a_failed_connection_leaves_the_task_as_before(cls):
+    driver = Driver(warm_fails=True)
+    agent = agent_with(cls, driver)
+    agent.warm_driver()
+    await settle()
+    assert await run(agent) == "Done."
+    assert LIST in driver.calls
+
+
+@CLASSES
+async def test_with_no_task_the_worker_is_let_go(cls, monkeypatch):
+    monkeypatch.setattr(driver_warm, "KEEP_S", 0.03)
+    driver = Driver()
+    agent = agent_with(cls, driver)
+    agent.warm_driver()
+    await asyncio.sleep(0.1)
+    assert driver.calls == [WARM, "reset"]
+    assert agent._worker.cleared_note() is None  # nothing of the model's was in it: the next task is told nothing
+    assert agent.ledger.notice() is False and agent.session == 1  # nor that element numbers changed
+    assert agent.warm_driver() is True  # and speech warms the next one
+
+
+@CLASSES
+async def test_speech_keeps_a_warm_worker_for_the_same_time_again(cls, monkeypatch):
+    monkeypatch.setattr(driver_warm, "KEEP_S", 0.1)
+    driver = Driver()
+    agent = agent_with(cls, driver)
+    agent.warm_driver()
+    await asyncio.sleep(0.06)
+    agent.warm_driver()
+    await asyncio.sleep(0.06)
+    assert driver.calls == [WARM]
+    await asyncio.sleep(0.1)
+    assert driver.calls == [WARM, "reset"]
+
+
+@CLASSES
+async def test_a_task_going_on_is_not_reset_when_the_time_is_up(cls, monkeypatch):
+    monkeypatch.setattr(driver_warm, "KEEP_S", 0.02)
+    driver = Driver()
+    agent = agent_with(cls, driver)
+    agent.warm_driver()
+    await settle()
+    agent._runs = 1
+    await asyncio.sleep(0.06)
+    assert driver.calls == [WARM]
+
+
+@CLASSES
+async def test_speech_while_the_worker_is_let_go_warms_the_one_after_it(cls, monkeypatch):
+    monkeypatch.setattr(driver_warm, "KEEP_S", 0.01)
+    driver = Driver(reset_s=0.05)
+    agent = agent_with(cls, driver)
+    agent.warm_driver()
+    await asyncio.sleep(0.03)
+    assert driver.calls == [WARM, "reset"]  # under way
+    monkeypatch.setattr(driver_warm, "KEEP_S", 60)
+    assert agent.warm_driver() is True
+    await asyncio.sleep(0.1)
+    assert driver.calls == [WARM, "reset", WARM]
+    await run(agent)
+    assert driver.calls == [WARM, "reset", WARM, LIST, "reset"]
+
+
+@CLASSES
+async def test_a_task_while_the_worker_is_let_go_lists_the_apps_in_the_one_after_it(cls, monkeypatch):
+    monkeypatch.setattr(driver_warm, "KEEP_S", 0.01)
+    driver = Driver(reset_s=0.05)
+    agent = agent_with(cls, driver)
+    agent.warm_driver()
+    await asyncio.sleep(0.03)
+    assert await run(agent) == "Done."
+    assert driver.calls[:3] == [WARM, "reset", LIST]
+    listed = [fields for event, fields in agent.marks if event == "apps_listed"]
+    assert driver.cut == [] and all(fields["ok"] for fields in listed)
+
+
+@CLASSES
+async def test_a_stop_while_it_connects_still_resets_the_worker(cls):
+    driver = Driver(warm_s=0.02)
+    agent = agent_with(cls, driver)
+    agent.warm_driver()
+    await settle()
+    await agent.clear()
+    assert driver.calls == [WARM, "reset"] and driver.cut == []
+
+
+@CLASSES
+async def test_nothing_runs_in_a_worker_whose_last_reset_was_not_confirmed(cls):
+    driver = Driver()
+    agent = agent_with(cls, driver)
+    agent._worker.unconfirmed = True
+    assert agent.warm_driver() is False
+    await settle()
+    assert driver.calls == []
+
+
+@CLASSES
+async def test_what_an_earlier_task_is_owed_is_still_said_after_a_worker_is_let_go(cls, monkeypatch):
+    monkeypatch.setattr(driver_warm, "KEEP_S", 0.02)
+    driver = Driver()
+    agent = agent_with(cls, driver)
+    await run(agent)  # its end reset the worker: the conversation's next task is told so
+    agent.warm_driver()
+    await asyncio.sleep(0.06)
+    assert driver.calls[-2:] == [WARM, "reset"]
+    assert agent._worker.cleared_note() is not None and agent.ledger.notice() is True
+
+
+@CLASSES
+async def test_a_closed_agent_is_not_connected_again(cls, monkeypatch):
+    monkeypatch.setattr(driver_warm, "KEEP_S", 0.02)
+    driver = Driver()
+    agent = agent_with(cls, driver)
+    agent.warm_driver()
+    await settle()
+    await agent.close()
+    assert agent.warm_driver() is False
+    await asyncio.sleep(0.05)
+    assert driver.calls == [WARM]
+
+
+# --- speech -----------------------------------------------------------------------------------------------
+def voice(**options):
+    app = App(**options)
+    app.warmed = []
+    app.session._agent.warm_driver = lambda: app.warmed.append(1) or True
+    return app
+
+
+async def test_speech_with_no_task_warms_the_driver_at_its_first_sound():
+    app = voice()
+    await app.voice_on()
+    await app.live.speech_start()
+    assert app.warmed == [1]
+    assert ("live_driver_warm", {"turn": 1}) in app.marks
+    await app.session.close()
+
+
+async def test_speech_while_a_task_runs_warms_nothing():
+    app = voice()
+    await app.voice_on()
+    await app.start()
+    await app.live.speech_start()
+    assert app.warmed == []
+    await app.session.close()
+
+
+async def test_private_mode_and_one_shared_app_warm_nothing():
+    app = voice()
+    await app.voice_on()
+    app.session._private = True
+    await app.live.speech_start()
+    app.session._private, app.session._scope = False, OneApp("Notes")
+    await app.live.speech_start()
+    assert app.warmed == []
+    await app.session.close()
+
+
+async def test_the_app_s_own_sound_warms_nothing():
+    app = voice()
+    await app.voice_on()
+    app.live._overlap.until = app.live._clock() + 5  # its reply plays now: the start may be its echo
+    await app.live.speech_start()
+    assert app.live._turn.near_playback and app.warmed == []
+    await app.session.close()
+
+
+async def test_a_sentence_held_back_on_this_computer_warms_nothing():
+    app = voice()
+    await app.voice_on()
+    app.live._not_without_recognizer = lambda turn: True  # no recognizer to hear a stop: it goes nowhere
+    app.live._recognizer_failed = lambda: False
+    await app.live.speech_start()
+    assert app.live._turn.withheld and app.warmed == []
+    await app.session.close()
+
+
+async def test_a_warming_that_fails_never_stops_the_voice():
+    app = voice()
+
+    def broken():
+        raise RuntimeError("driver missing")
+
+    app.session._agent.warm_driver = broken
+    await app.voice_on()
+    await app.live.speech_start()
+    assert app.live.on and app.live._turn is not None
+    await app.session.close()
+
+
+def test_warming_takes_no_words_and_no_sound():
+    assert list(inspect.signature(RealAgent.warm_driver).parameters) == ["self"]
