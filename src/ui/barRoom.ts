@@ -23,7 +23,10 @@ function onScreenChange(page: Window, changed: () => void): void {
     changed();
     onScreenChange(page, changed);
   };
-  page.matchMedia(same).addEventListener("change", again, { once: true });
+  const exact = page.matchMedia(same);
+  // Device sizes reported by screen are rounded at fractional display scales.
+  const media = exact.matches === false ? page.matchMedia(`(resolution: ${devicePixelRatio}dppx)`) : exact;
+  media.addEventListener("change", again, { once: true });
 }
 
 export interface BarRoomDeps {

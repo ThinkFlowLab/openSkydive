@@ -70,6 +70,21 @@ describe("VoiceLink", () => {
     expect(source.listening).toBe(true);
   });
 
+  it("does not keep retrying a missing WebView2 speech service", async () => {
+    const { WebSpeechSource } = await import("../src/ui/voice");
+    class Missing {
+      onerror?: (e: { error: string }) => void;
+      onend?: () => void;
+      start() { this.onerror?.({ error: "network" }); this.onend?.(); }
+      stop() {}
+    }
+    const source = new WebSpeechSource({ webkitSpeechRecognition: Missing }, "en-US", true);
+    const reasons: string[] = [];
+    source.start(() => {}, (why) => reasons.push(why));
+    expect(source.available).toBe(false);
+    expect(reasons).toEqual(["Windows dictation service unavailable. Type or choose Cloud Voice in Settings."]);
+  });
+
   it("stops local dictation before GPT-Live acknowledges the request and ignores late transcripts", () => {
     const { source, voice, submitted, heard } = link();
     voice.update(prompt);
@@ -381,6 +396,9 @@ describe("WebSpeechSource", () => {
     results.push({ isFinal: false, 0: { transcript: "next" } });
     (instance as unknown as { onresult: (e: unknown) => void }).onresult({ resultIndex: 2, results });
     expect(seen.at(-1)).toEqual(["next", false]);
+    source.stop();
+    (instance as unknown as { onresult: (e: unknown) => void }).onresult({ resultIndex: 0, results });
+    expect(seen).toEqual([["export this", true], ["next", false]]);
   });
 });
 
@@ -564,4 +582,22 @@ describe("speechSourceFor", () => {
     expect(await speechSourceFor("linux", shell, "en-US")).toBeInstanceOf(WebSpeechSource);
     expect(shell.calls).toEqual([]);
   });
+});
+
+it("offers an unapplied spoken edit for review without resuming or replacing typed words", () => {
+  const paused = state([
+    { type: "live_voice", on: true, connected: true, spent_usd: 0, reason: "" },
+    { type: "ui/open" }, { type: "ui/submit", task: "t1", text: "写一段程序", at: 0 },
+    { type: "paused", task: "t1", reason: "Holding…", resumable: true },
+  ]);
+  const lost = { type: "voice_intent", intent: "pause", done: true, heard: "改成汇编", text: "", note: "没听清，任务已暂停，请再说一遍" } as const;
+  const notified = reduce(paused, { type: "voice_alert", text: `${lost.note}: “${lost.heard}”` });
+  expect(reduce(paused, lost).draft).toBe("");
+  expect(reduce(notified, lost)).toMatchObject({ phase: "paused", draft: "改成汇编", typed: true });
+  expect(reduce({ ...notified, draft: "改成 Java", typed: true }, lost).draft).toBe("改成 Java");
+  expect(reduce(paused, { ...lost, note: "" }).draft).toBe("");
+  expect(reduce({ ...notified, phase: "done" }, lost).draft).toBe("");
+  expect(reduce({ ...notified, fromAgent: true }, lost).draft).toBe("");
+  expect(reduce({ ...notified, steering: { text: "pending", state: "sending", after: null } }, lost).draft).toBe("");
+  expect(reduce(notified, { ...lost, heard: "别的指令" }).draft).toBe("");
 });

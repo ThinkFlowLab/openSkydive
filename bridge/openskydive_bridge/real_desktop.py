@@ -53,7 +53,10 @@ class ComputerUseDesktop:
                 from computer_use_agent.connection import McpConnection
             except ModuleNotFoundError as error:
                 raise AgentFailed(NOT_INSTALLED) from error
+            from .jiuwen_agent import with_driver_env
+
             driver_patches.require()
-            config = AgentConfig(allow_global_input=not background_input())
+            config = with_driver_env(AgentConfig(allow_global_input=not background_input()),
+                                     driver_patches.NO_SAVED_METHODS_ENV)
             self._connection = McpConnection(config.mcp_config())
         return self._connection

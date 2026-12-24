@@ -137,7 +137,10 @@ def system_available() -> int | None:
                         ("virtual_available", ctypes.c_ulonglong), ("extended", ctypes.c_ulonglong)]
 
         status = Status(length=ctypes.sizeof(Status))
-        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):  # type: ignore[attr-defined]
+        query = ctypes.WinDLL("kernel32").GlobalMemoryStatusEx
+        query.argtypes = [ctypes.POINTER(Status)]
+        query.restype = ctypes.c_int
+        if query(ctypes.byref(status)):
             return int(status.available)
         return None
     return None

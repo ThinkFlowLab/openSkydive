@@ -61,10 +61,15 @@ export class PanelKeys {
   }
 
   /** Answers a key pressed while the panel has the keyboard. A key that means nothing now reaches the page. */
-  press(event: KeyPress & ComposingKey & Pick<KeyboardEvent, "preventDefault" | "repeat">, target: KeyTarget): void {
+  press(event: KeyPress & ComposingKey & Pick<KeyboardEvent, "preventDefault" | "repeat"> & { target?: EventTarget | null }, target: KeyTarget): void {
     if (!event.repeat && !this.held.has(event.code) && MODIFIERS.some(([key]) => key === event.key)) {
       this.held.set(event.code, { key: event.key, pause: target.pausedUnasked });
     }
+    if (this.source.platform === "windows" && event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey &&
+        (event.code === "KeyY" || event.code === "Backspace") && event.target instanceof HTMLElement &&
+        (event.code === "KeyY" && event.target.matches("input,textarea") ||
+          event.target instanceof HTMLTextAreaElement && event.target.value.length > 0 ||
+          event.target instanceof HTMLInputElement && event.target.value.length > 0 || event.target.isContentEditable)) return;
     const pressed = forInputMethod(event) ? null : keysOf(event);
     const intent = pressed === null ? null : routeKey(pressed, this.bindings, this.source.platform, target.current);
     if (intent === null) return;

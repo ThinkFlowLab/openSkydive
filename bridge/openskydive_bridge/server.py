@@ -1,5 +1,6 @@
 """The bridge's loop: one command per line in, until the input ends."""
 
+import asyncio
 import logging
 import os
 import subprocess
@@ -23,6 +24,8 @@ ORPHAN_SECONDS = 6
 
 
 class CommandHandler(Protocol):
+    def arrived(self, command: Command) -> None: ...
+
     async def handle(self, command: Command) -> None: ...
 
     async def close(self) -> None: ...
@@ -33,24 +36,44 @@ async def serve(
     session: CommandHandler,
     on_input_end: Callable[[], None] = lambda: None,
 ) -> None:
-    """Hand each command line to the session; an empty read is the end of input.
+    """Hand each command line to the session, one after the other; an empty read is the end of input.
+
+    Lines are read while a command is still at work, and the session is told of each as it is read (``arrived``): a stop
+    or a pause halts the task then, not once the command before it is done (cloud voice took 5 s to close on a silent
+    line, and the task went on typing meanwhile).
 
     The input ends when the app goes away, even when it was ended by force. ``on_input_end`` is called then, before
     the session is closed: a task can fail to let go (on Windows, one ended while it asked for a confirmation went
     on and its close never returned), and the bridge must not outlive the app.
     """
+    commands: asyncio.Queue[Command | None] = asyncio.Queue()  # None: no more come
+
+    async def read() -> None:
+        try:
+            while line := await read_line():
+                command = parse_command(line)
+                if command is None:
+                    if line.strip():
+                        log.warning("Ignored a line that is not a command (%d characters)", len(line))
+                    continue
+                try:
+                    session.arrived(command)
+                except Exception as error:  # noqa: BLE001 - it is still handled in its turn
+                    log.error("Command %s failed as it arrived: %s", command.type, type(error).__name__)
+                commands.put_nowait(command)
+        finally:
+            commands.put_nowait(None)
+
+    reading = asyncio.create_task(read())
     try:
-        while line := await read_line():
-            command = parse_command(line)
-            if command is None:
-                if line.strip():
-                    log.warning("Ignored a line that is not a command (%d characters)", len(line))
-                continue
+        while (command := await commands.get()) is not None:
             try:
                 await session.handle(command)
             except Exception as error:  # noqa: BLE001 - one bad command must not end the bridge
                 log.error("Command %s failed: %s", command.type, type(error).__name__)
+        await reading  # a read that failed says so here
     finally:
+        reading.cancel()
         on_input_end()
         await session.close()
 

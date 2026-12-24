@@ -440,11 +440,12 @@ fn place_bar(app: AppHandle, width: f64, height: f64) -> Option<(f64, f64)> {
     let core = app.state::<Core>();
     let appearance = core.store.load().appearance;
     let spot = bar_spot(&core);
-    let area = bar_area(&bar, spot)?;
+    let tray = (appearance == Appearance::Popover).then(|| tray_icon_area(&app, &bar)).flatten();
+    let area = tray.map(|(_, work)| work).or_else(|| bar_area(&bar, spot))?;
     let (w, h) = clamp_size(area, width.ceil(), height.ceil());
     let (x, y) = match (appearance, spot) {
-        (Appearance::Popover, _) => match tray_icon_area(&app) {
-            Some(icon) => popover_origin(icon, area, w, h),
+        (Appearance::Popover, _) => match tray {
+            Some((icon, _)) => popover_origin(icon, area, w, h),
             None => bar_origin(area, w),
         },
         (_, Some(spot)) => spot_origin(spot, area, w, h),
@@ -558,11 +559,23 @@ fn saved_spot(file: &SpotFile) -> Option<Spot> {
     })
 }
 
+/// Only take_focus should activate the bar. A passive update must leave typing in the user's app.
+fn show_passively(win: &WebviewWindow) {
+    #[cfg(windows)]
+    if let Ok(hwnd) = win.hwnd() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindowAsync, SW_SHOWNOACTIVATE};
+        // SAFETY: this is the live Tauri window handle. A closed window makes the call fail.
+        unsafe { ShowWindowAsync(hwnd.0 as _, SW_SHOWNOACTIVATE) };
+        return;
+    }
+    let _ = win.show();
+}
+
 #[tauri::command]
 fn show_bar(app: AppHandle) {
     tell_room(&app); // the screens may have changed while it was hidden
     if let Some(bar) = window(&app, BAR) {
-        let _ = bar.show();
+        show_passively(&bar);
     }
 }
 
@@ -877,7 +890,7 @@ fn mascot_clicked(app: AppHandle) {
 
 /// Opens the mascot's own menu at the pointer.
 #[tauri::command]
-fn mascot_menu(app: AppHandle, kept: tauri::State<'_, MascotMenu>) -> Result<(), String> {
+async fn mascot_menu(app: AppHandle, kept: tauri::State<'_, MascotMenu>) -> Result<(), String> {
     let mascot = window(&app, MASCOT).ok_or("the mascot window is missing")?;
     mascot.popup_menu(&kept.menu).map_err(|e| e.to_string())
 }
@@ -2187,7 +2200,7 @@ fn place_mascot(app: &AppHandle) {
     let away = *core.mascot_away.lock().unwrap();
     if mascot_shows(core.store.load().show_mascot, can_draw, away) {
         move_mascot(&mascot, &core);
-        let _ = mascot.show();
+        show_passively(&mascot);
         // Queued after the show, which Linux needs (tao#1409); asked here, a window just shown may still say hidden.
         let ring = core.marks.lock().unwrap().ring;
         let_clicks_past(&mascot, ring.agent_clicks());
@@ -2212,18 +2225,22 @@ fn let_clicks_past(mascot: &WebviewWindow, on: bool) {
 }
 
 /// Where the tray icon is now, read from the system; none where it does not say (Linux).
-fn tray_icon_area(app: &AppHandle) -> Option<Area> {
+fn tray_icon_area(app: &AppHandle, bar: &WebviewWindow) -> Option<(Area, Area)> {
     let rect = app.tray_by_id(TRAY)?.rect().ok().flatten()?;
-    let scale = window(app, BAR).and_then(|bar| bar.scale_factor().ok()).unwrap_or(1.0);
+    let (work, scale) = if cfg!(windows) {
+        let pos = rect.position.to_physical::<f64>(bar.scale_factor().ok()?);
+        let monitor = bar.monitor_from_point(pos.x, pos.y).ok().flatten()?;
+        (logical_work_area(&monitor), monitor.scale_factor())
+    } else {
+        work_area(bar)?
+    };
     let position = rect.position.to_logical::<f64>(scale);
     let size = rect.size.to_logical::<f64>(scale);
-    Some(Area {
-        x: position.x,
-        y: position.y,
-        w: size.width,
-        h: size.height,
-        scale,
-    })
+    if size.width <= 0.0 || size.height <= 0.0 {
+        return None;
+    }
+    let icon = Area { x: position.x, y: position.y, w: size.width, h: size.height, scale };
+    Some((icon, work))
 }
 
 /// The menu bar glyph: one colour, drawn as a template so macOS tints it for light and dark menu bars.

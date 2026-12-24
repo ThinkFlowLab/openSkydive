@@ -595,7 +595,8 @@ def _list(flag: str | list[str], helper: Path | None, timeout: float = 10.0):
     if reason:
         raise ScreenStreamUnavailable(reason)
     flags = [flag] if isinstance(flag, str) else list(flag)
-    out = subprocess.run([str(helper or helper_path()), *flags], check=True, capture_output=True, timeout=timeout)
+    out = subprocess.run([str(helper or helper_path()), *flags], check=True, capture_output=True,
+                         timeout=timeout, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     return json.loads(out.stdout)
 
 
@@ -742,7 +743,8 @@ class ScreenStream:
             raise ScreenStreamUnavailable(reason)
         name = _shm_name()
         self._proc = subprocess.Popen(self._args + ["--shm", name], stdin=subprocess.PIPE,
-                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         try:
             if _PIPE_THREAD:
                 self._pipe = _PipeReader(self._proc.stdout)

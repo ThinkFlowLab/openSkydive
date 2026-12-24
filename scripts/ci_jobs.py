@@ -47,7 +47,7 @@ READS = {
     "bridge-jiuwen": (*BRIDGE, *DRIVER, ".github/workflows/bridge-jiuwen.yml"),
     "bridge-macos": (*SCREEN_STREAM, *SIGN_MAC),
     "bridge-linux-stream": SCREEN_STREAM,
-    "bridge-windows": BRIDGE,
+    "bridge-windows": (*BRIDGE, "scripts/build-screen-stream-win.ps1", "scripts/setup-agent.ps1", "scripts/computer-use.ref"),
     "linux-remote-start": (*APP, *DRIVER, "bridge/tests/__init__.py", "bridge/tests/jiuwen_stand_ins.py",
                            "scripts/setup-agent.sh", "qa/linux-remote-start/", "qa/isolated_x11.py"),
     "qa-demo": ("qa/demo/", "qa/live/", "bridge/openskydive_bridge/watch_click.py",
