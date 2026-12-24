@@ -354,7 +354,8 @@ desktop agent still uses its own model and sharing settings.
 - The ear's key in the bridge's environment (see the table above): `GEMINI_API_KEY` for Gemini. Without it the switch says cloud voice is not set up.
   The key is read only when a connection opens, goes only into the request header, and is scrubbed from
   everything the bridge sends or logs.
-- The `live` extra: `pip install -e "bridge[live]"` (`websockets`, `httpx`).
+- The `live` extra: `pip install -e "bridge[live]"` (`websockets`, `httpx`, and `python-socks` for a SOCKS proxy). Cloud voice
+  connects through the proxy set on the computer, SOCKS first, then HTTPS.
 - Local ASR + Chat (`voice_provider` `asr-chat`, opt-in): requires `OPENSKYDIVE_LIVE_BACKEND=asr-chat`,
   `OPENSKYDIVE_LIVE_CHAT_API_BASE` (`https://` for remote servers, or `http://` for loopback hosts like Ollama/vLLM),
   `OPENSKYDIVE_LIVE_CHAT_API_KEY` (required for remote servers; scrubbed from logs), and optionally

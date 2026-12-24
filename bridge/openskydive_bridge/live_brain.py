@@ -58,6 +58,7 @@ from .gate import needs_confirmation
 from .model_config import MODEL_VARIABLE
 from .openjiuwen_shapes import AgentFailed
 from .voice_numbers import in_digits
+from .voice_proxy import proxy_for
 
 _LOG = logging.getLogger(__name__)
 
@@ -860,7 +861,7 @@ class QwenWire:
         key = (self._env.get(KEY_VARIABLE) or "").strip()
         if not key:
             raise ValueError("Missing DashScope credential")
-        self.ws = await websockets.connect(self._url, additional_headers={"Authorization": "Bearer " + key},
+        self.ws = await websockets.connect(self._url, proxy=proxy_for(self._url), additional_headers={"Authorization": "Bearer " + key},
                                            open_timeout=15, max_size=16 << 20)
         await self._send("session.update", session={
             "modalities": ["text"], "instructions": instructions, "turn_detection": None,

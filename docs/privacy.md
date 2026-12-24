@@ -342,6 +342,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   A desktop task still uses its own configured model and sharing rules.
   - *Where:* Qwen sends speech to the selected Alibaba Cloud workspace at
     `{workspace}.{region}.maas.aliyuncs.com` over WebSocket with `DASHSCOPE_API_KEY` in the Authorization header.
+    Where a proxy is set on the computer, Cloud voice connects through it. The proxy sees that address, not the speech.
     Set `DASHSCOPE_WORKSPACE_ID` and `DASHSCOPE_REGION` (`cn-beijing` or `ap-southeast-1`) in the launch environment.
     The model is `qwen3.8-omni-flash-realtime`. DashScope transcribes speech and receives tool results.
     If you speak over a Qwen reply, the bridge asks DashScope to cancel that reply as soon as speech is
