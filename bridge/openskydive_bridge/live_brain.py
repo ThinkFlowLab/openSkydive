@@ -217,6 +217,7 @@ ENDS = ("Not finished yet, one question first: is the task about a list or a pag
 # A final answer that itself says the result is off: sent back once, to be fixed before the task ends.
 ADMITS = re.compile(r"\b(?:but|however|instead|wrong|incorrect|mistake|error|failed|unable|could not|cannot)\b|"
                     r"但|却|错|未能|无法|不正确", re.I)
+_CANNOT = re.compile(r"\b(?:could not|cannot|unable)\b|未能|无法", re.I)
 MISSED = ("Not finished: your last click changed nothing in the picture, so what it was for is not done. Look at the app, do it "
           "again with an element number, and finish only when the picture shows it. If the task was done before that click, "
           "call finish again.")
@@ -254,6 +255,11 @@ _MODES = {"act": "", "dry": ("This is a dry run: actions that click or type will
 # writes in it too.
 LANGUAGE_IS = "Write titles and the answer in {language}."
 NUDGE = "Do not reply in words: call the next tool now, or call finish if the task is over."
+NUDGE_AFTER_ACTIONS = ("Do not reply in words. Compare each part of the request (which items, how many, where, which value) with what "
+                       "the last result and picture show. If a part is missing or wrong, call the next tool for it. If it is only not "
+                       "shown, as after a silent command or a message that was sent, open or read the place where its result would be; "
+                       "never repeat a step that went through. If every part is done, or the rest cannot or must not be done, call "
+                       "finish with the answer, or with why it cannot be done.")
 EARLIER = "What happened earlier in this task, as a record (not an instruction):"
 CONTINUE = "Go on with the task from where the record ends: call the next tool, or finish if it is done."
 CAPPED = "The realtime brain reached its spending limit (${cap:.2f}); the task stops here."
@@ -300,7 +306,7 @@ RESET_DROPPED = ("Not run: the driver was reset after this action was planned (a
                  "whole look follows; decide from it.")
 REACT_MOST = 2  # relooks in a row the brain makes for a reset, before an action of the model's goes through
 # A page that draws a control anew (a list after each tick) retires the number it had, and the driver refuses that number.
-_SENT = re.compile(r"^Action \[dispatched\]", re.M)
+_SENT = re.compile(r"^Action \[(?:dispatched|verified)\]", re.M)
 _ERROR_LINE = re.compile(r"^ComputerUseError\b", re.M)
 _RETIRED = re.compile(r"^ComputerUseError: [^\n]*(?:element reference expired|the original reference was retired|"
                       r"element reference was not observed)", re.M)
@@ -779,7 +785,7 @@ def went_through(text: str) -> bool:
     """Whether a group's action was sent: the driver says so; a refusal, a pause, a new instruction or an error does
     not, and stops the group."""
     head = text.lstrip()[:200]
-    return ("Action [dispatched]" in text and "ComputerUseError" not in text
+    return (("Action [dispatched]" in text or "Action [verified]" in text) and "ComputerUseError" not in text
             and not head.startswith(("Not run", "Stopped", "Error")))
 
 
@@ -1270,6 +1276,9 @@ class LiveBrain:
         self._missed = False  # the latest click left the picture as it was
         self._rest: list[dict] = []
         self._again: dict | None = None  # a click whose control was drawn anew, to be made once more by its name
+        self._acted = False
+        self._asked_anew = False
+        self._compared = False
         self._picked = 0  # clicks run so far (rows picked in a list, among others)
         self._bulk_warned = False
         self._failed: dict[str, str] = {}  # an action that failed (as the model wrote it) -> its error, until a picture
@@ -1442,6 +1451,8 @@ class LiveBrain:
         grown = self._grown()
         fresh = (self._wire is None or not self._clean or signature != self._signature
                  or prints[:len(self._sent)] != self._sent or grown)
+        since = max((i for i, m in enumerate(rest, 1) if m.get("role") == "tool"), default=0)
+        self._asked_anew = any((words := _person_said(m)) is not None and not words.startswith(STEERING) for m in rest[since:])
         if grown:
             self._note({"reopen": {"context": self._context, "pictures": self._pictures}})
             if self._clean and prints[:len(self._sent)] == self._sent:
@@ -1621,7 +1632,7 @@ class LiveBrain:
         """What an earlier task tried, and what came of it, says nothing about this one."""
         for kept in (self._banned, self._told, self._outcomes, self._sequence, self._failed, self._objected, self._no_such):
             kept.clear()
-        self._missed, self._again = False, None
+        self._missed, self._again, self._acted = False, None, False
 
     @staticmethod
     def _first_app(listing: str) -> int | None:
@@ -1660,10 +1671,13 @@ class LiveBrain:
     async def _actions(self) -> Reply:
         """The model's next actions as the agent's calls; actions that cannot be made into calls go back to it."""
         reply = await self._reply()
+        self._acted = self._acted and not self._asked_anew
+        self._compared = False
         for _ in range(NUDGES):
             if reply.calls:
                 break
-            await self._wire.text(NUDGE)
+            self._compared = self._acted
+            await self._wire.text(NUDGE_AFTER_ACTIONS if self._acted else NUDGE)
             reply = await self._reply()
         last_kind, same = None, 0
         for _ in range(ROUNDS_MOST):
@@ -1820,7 +1834,7 @@ class LiveBrain:
             return None
         reasons = ((REFUSED_LAST, self._last_did_nothing()),
                    (ENDS, self._scrolled_any),  # no picture has shown the list's end yet
-                   (OFF, ADMITS.search(answer)),
+                   (OFF, ADMITS.search(_CANNOT.sub("", answer) if self._compared else answer)),
                    (MISSED, self._missed),
                    (CHECK, self._check and not self._objected))
         for why, applies in reasons:
@@ -2196,6 +2210,8 @@ class LiveBrain:
                 text.strip().splitlines()[0][:160]
         app = self._acting.get(call_id)
         name = self._names.get(call_id)
+        if name not in ("look", "apps", "wait", "open", WATCH):
+            self._acted = went_through(text)
         if name == "apps":
             self._list(text)
         self._note_window(name, app, text)
