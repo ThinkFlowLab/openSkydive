@@ -6,6 +6,7 @@ import { PROVIDER_LIST } from "../src/core/providers";
 import type { Platform } from "../src/core/shortcuts";
 import type { KeyStatus, LocalModelStatus, Settings } from "../src/settings/api";
 import type { TaskChoice } from "../src/settings/inUse";
+import { onboardingCopy } from "../src/core/uiLocale";
 import type { VoiceSource } from "../src/ui/voiceChecklist";
 import { FakeVoiceSetup } from "./fakeVoiceSetup";
 import type { ModelChange, ModelChoice } from "../src/settings/modelPicker";
@@ -571,6 +572,14 @@ describe.each(["windows", "linux"] as const)("setup on %s", (platform) => {
     await click("Not now");
     if (platform === "windows") await click("Not now");
     expect(root.textContent?.includes("not available on Linux")).toBe(platform === "linux");
+  });
+});
+
+describe("what the voice step says of Streaming", () => {
+  it.each(["en", "zh-CN"] as const)("does not call it faster (%s)", (locale) => {
+    const { streamingTitle, streamingAbout } = onboardingCopy(locale);
+    expect(streamingTitle + streamingAbout).toContain("Streaming");
+    expect(streamingTitle + streamingAbout).not.toMatch(/fast|quick|更快|快速/i);
   });
 });
 

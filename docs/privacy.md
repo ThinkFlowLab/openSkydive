@@ -71,7 +71,7 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
 - **Your keys** stay in the system keychain (or your environment) and go only to the provider they belong to, or to the
   gateway the app was started with (`OPENSKYDIVE_GATEWAY_URL`, [models](models.md)). When it was started with
   `OPENSKYDIVE_GEMINI_URL` ([live voice](live-voice.md)), the Gemini key and all that Cloud voice with Gemini, its
-  **Test connection** and Streaming send go to that address instead. A Google model picked for tasks does not use it: its
+  **Test connection**, a connection test in **Check setup** and Streaming send go to that address instead. A Google model picked for tasks does not use it: its
   requests go to Google, or to `OPENSKYDIVE_GATEWAY_URL`. The
   keychain is Keychain on macOS, Credential Manager on Windows and Secret Service on Linux, and the entries are
   under `dev.thinkflowlab.openskydive`. openSkydive can replace a saved key but never deletes one: remove it in the
@@ -88,7 +88,8 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   checked can it send “Reply with OK.” to the configured task model or open and close a realtime session with
   the selected provider. It also checks the selected supported cloud voice with a session. Sessions include
   setup instructions. No microphone audio, screenshots or user requests are sent. Providers may charge for
-  these checks. Connection tests are disabled in Private mode and Demo.
+  these checks. They use the addresses in `OPENSKYDIVE_GATEWAY_URL` and `OPENSKYDIVE_GEMINI_URL` where those are set.
+  Connection tests are disabled in Private mode and Demo.
 - **Test connection** in **Settings → Voice** connects to the provider of the voice in use, with its key, when you click it
   and sends the standing instructions Cloud voice begins with, and no sound, picture or task, and then
   closes the connection. It does not run in Private mode.
