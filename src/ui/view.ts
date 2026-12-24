@@ -10,6 +10,7 @@ import {
   blocksDictation,
   canAllow,
   canRunForReal,
+  replaceableVoiceRequest,
   drawnInFull,
   partsToSee,
   type AskPart,
@@ -888,6 +889,9 @@ function pillLine(state: OverlayState): PillLine {
   if (state.voiceAlert !== "") {
     return state.phase === "confirm" ? { ...line, meta: alertText(state.voiceAlert) } : { ...line, title: alertText(state.voiceAlert), meta: "" };
   }
+  if (state.phase === "paused" && state.voiceNext !== null) {
+    return { ...line, meta: state.uiLocale === "zh-CN" ? "新指令正在排队，展开面板查看" : "Request queued. Open the panel for options." };
+  }
   // The panel says which one waits.
   if (guideFinished(state) && state.voiceNext !== null) return { ...line, meta: "Request waits for Done" };
   return line;
@@ -1157,6 +1161,7 @@ class Panel {
   private readonly cloudNote: HTMLElement;
   private readonly cloudNext: HTMLElement;
   private readonly cloudNextText: HTMLElement;
+  private readonly replaceNext = el("button", { type: "button", class: "btn", "data-part": "replace-paused" });
   private readonly run: HTMLButtonElement;
   private readonly modes = new Map<OverlayMode, HTMLButtonElement>();
   private readonly modeHint: HTMLElement;
@@ -1294,7 +1299,13 @@ class Panel {
     this.cloudNextText = el("span", { class: "cloud-next-text", "data-part": "cloud-next-text" });
     const cancelNext = el("button", { type: "button", class: "cloud-next-cancel", "data-part": "cloud-next-cancel", "aria-label": "Cancel next request", title: "Cancel next request" }, ["×"]);
     cancelNext.addEventListener("click", () => emit({ type: "cancelVoiceQueue" }));
-    this.cloudNext = el("p", { class: "cloud-note cloud-next", "data-part": "cloud-next" }, [this.cloudNextText, cancelNext]);
+    this.replaceNext.addEventListener("click", () => {
+      const state = this.last;
+      if (state?.task && state.voiceNext && replaceableVoiceRequest(state)) {
+        emit({ type: "replacePaused", task: state.task, text: state.voiceNext.text });
+      }
+    });
+    this.cloudNext = el("p", { class: "cloud-note cloud-next", "data-part": "cloud-next" }, [this.cloudNextText, this.replaceNext, cancelNext]);
     this.run = el("button", { type: "button", class: "btn primary run", "data-part": "run" }, ["Run"]);
     this.run.addEventListener("click", () => emit({ type: "submit", text: this.input.value }));
     const segments = MODES.map(({ mode, label, hint, more, key }) => {
@@ -1584,7 +1595,12 @@ class Panel {
     setAttr(this.cloudNote, "data-on", String(state.liveVoice.on));
     setShown(this.cloudStatus, line !== "");
     const next = state.liveVoice.on ? state.voiceNext : null;
-    setText(this.cloudNextText, next === null ? "" : `Next: ${inSentenceCase(next.text)}${next.count > 1 ? ` (+${next.count - 1})` : ""}`);
+    const zh = state.uiLocale === "zh-CN";
+    const paused = state.phase === "paused";
+    const prefix = paused ? (zh ? "当前任务已暂停，等待执行：" : "Paused. Queued: ") : (zh ? "下一条：" : "Next: ");
+    setText(this.cloudNextText, next === null ? "" : `${prefix}${paused ? next.text : inSentenceCase(next.text)}${next.count > 1 ? ` (+${next.count - 1})` : ""}`);
+    setShown(this.replaceNext, replaceableVoiceRequest(state));
+    setText(this.replaceNext, zh ? "停止当前任务并执行这条" : "Stop current task and run this");
     setShown(this.cloudNext, next !== null);
   }
 

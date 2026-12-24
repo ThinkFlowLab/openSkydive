@@ -3,6 +3,7 @@ import {
   alertIn,
   canAllow,
   canRunForReal,
+  replaceableVoiceRequest,
   clicks,
   guideFinished,
   initialState,
@@ -248,6 +249,16 @@ export class Controller {
         return this.toggleMic();
       case "toggleLiveVoice":
         return this.switchVoice(intent);
+      case "replacePaused": {
+        const { task, voiceNext } = this.state;
+        if (!replaceableVoiceRequest(this.state) || task !== intent.task || voiceNext?.text !== intent.text) return;
+        // Explicit replacement only. Stop clears the queue and the old context. Use normal submission
+        // so the new request gets a fresh task ID, current sharing policy and all confirmation checks.
+        this.deps.transport.send({ type: "voice_queue_cancel" });
+        this.stop();
+        this.apply({ type: "ui/open" });
+        return this.submit(intent.text, false);
+      }
       case "cancelVoiceQueue":
         return this.deps.transport.send({ type: "voice_queue_cancel" });
       case "setMode":

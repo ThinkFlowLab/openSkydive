@@ -162,6 +162,13 @@ export const unseenYes = ({ allow, picture }: ConfirmRequest): string =>
     ? `${NOT_ALLOWED}: the question's picture cannot be shown. Say no or press Skip`
     : `${NOT_ALLOWED} yet: the whole question was not in view. Read it, then say yes again or press ${allow || "Allow"}`;
 
+/** Only an unambiguous, local request may replace a paused task on an explicit click. */
+export function replaceableVoiceRequest(state: OverlayState): boolean {
+  return state.phase === "paused" && state.task !== null && !state.fromAgent && state.sharing.kind === "all"
+    && state.liveVoice.on && state.liveVoice.provider !== "gpt-live" && state.voiceNext?.count === 1
+    && state.voiceNext.text.trim() !== "" && !state.confirm && !state.steering && !state.typed;
+}
+
 /** What of a question must be seen in the panel before it may be allowed there. */
 export function partsToSee(confirm: ConfirmRequest): AskPart[] {
   if (confirm.picture === "none") return ["question"];
