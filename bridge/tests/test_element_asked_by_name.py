@@ -1,10 +1,15 @@
 """A button the gate asks about is asked about when the code names it by its text too, not only by its number.
 
-"Confirm", "确定" and a price are asked about only on a control's label (gate.risky_element): in a title or in code the
-same words may mean anything. The label was looked up by number only, so a click on such a button by its name ran unasked.
+"Confirm", "确定" and a price are asked about only on a control's label (gate.risky_element): in a title or in code
+the same words may mean anything. The label was looked up by number only, so a click on such a button by its name ran
+unasked.
 Each call here goes through the run's own Authorizer, after a read of the app; the last test goes through the rail."""
 
+import time
+
 import pytest
+
+from openskydive_bridge.element_labels import ElementLabels
 
 from . import test_call_target_check
 from .driver_fixtures import calculator
@@ -76,6 +81,31 @@ async def test_an_ordinary_control_is_not_asked_about_by_its_name(code):
 async def test_a_price_the_tree_shows_on_a_button_of_that_name_is_asked_about(tree):
     code = 'app.element([{"role": "button", "name": "Extra socks"}]).click()'
     assert await questions(code, tree) == ("(+¥30)" in tree)
+
+
+@pytest.mark.parametrize("role", ["checkBox", "check box", "check_box"])  # the driver takes them for the same
+async def test_a_role_is_found_however_the_code_writes_it(role):
+    code = f'app.element([{{"role": "{role}", "name": "Gift wrap"}}]).click()'
+    assert await questions(code, TREE + "\t12 check box Gift wrap (+$5)\n") == 1
+
+
+@pytest.mark.parametrize("key", ["role", "name"])
+async def test_a_role_or_name_that_is_not_a_text_does_not_stop_the_check(key):
+    code = f'app.element([{{"{key}": 0x{"F" * 6000}}}]).click()\napp.element("Confirm").click()'
+    assert await questions(code) == 1
+
+
+@pytest.mark.parametrize("code", [
+    f'app.element("{"1," * 300_000}").click()',
+    f"names = {[f'Item {n}' for n in range(3_000)]}\nfor name in names:\n    app.element(name).click()",
+    "\n".join(f"app.element(x{n}).click()" for n in range(2_000)),
+])
+def test_long_code_does_not_hold_the_event_loop(code):
+    labels = ElementLabels()
+    labels.saw("Tree: full\n" + "\n".join(f"\t{n} button Send item {n} now" for n in range(5_000)))
+    start = time.perf_counter()
+    labels.to_ask_about(code)
+    assert time.perf_counter() - start < 1  # about 0.1 s
 
 
 async def test_a_heading_of_the_same_name_does_not_stand_for_a_button_not_read_yet():
