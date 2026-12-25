@@ -94,6 +94,7 @@ from . import open_first
 from .live_port import (ANSWER, INSTRUCTIONS, INSTRUCTIONS_WITH_ANSWERS, INTENT, INTENT_TOOL, INTENTS, ONE_HEARING, PAUSE, REPLACED, RESUME,
                         DROPPED, START_TASK, STEER, STOP, TAKES_TEXT, LiveBackend, LiveEvent, SetupRefused,
                         as_legacy)
+from .hands_off import GRACE
 from .local_words import Spotter
 from .messages import Message, sentence_of
 from .protocol import Event
@@ -497,6 +498,7 @@ class _Turn:
     paused_at_start: bool = False  # the task was paused when it began: only then can a stop in it end the task
     near_playback: bool = False  # it began while the app played audio, or within ECHO_TAIL_S: it may be its echo
     silent: bool = False  # its reply came before a new card, or read out a closed one: no more of it is played
+    asks_nothing: bool = False  # it answered a number read back, or was talk beside it: nothing in it can be lost
     loss_told: bool = False  # the user was told that this sentence did not get through
     say_again: str = ""  # its request was refused: what the bar says unless the user is told otherwise
     failed: bool = False  # it got no answer, for a reason the user was told: none is waited for
@@ -732,6 +734,7 @@ class LiveVoice:
         self.shows_number = False  # the page has a button for a number read back (``voice_number``)
         self._number_ends: asyncio.Task | None = None
         self._pressed: asyncio.Task | None = None
+        self._hand_paused_at = float("-inf")
         self._yes_over = range(0)  # the sentences begun between a number's question and its end: a yes in one is too late
         self._queued: list[str] = []  # new requests said while a task ran, in the user's words: run when it ends
         # Requests that wait for the sentence said after them (``WAITS_FOR_NEXT``): (their turn, task epoch, words, heard).
@@ -1531,7 +1534,8 @@ class LiveVoice:
         self._behind_guide = False
 
     def input_paused(self, source: str, during_voice: bool) -> None:
-        """Record the detector that paused the task, without key values or coordinates."""
+        """Record when your hands paused the task and what noticed it, without key values or coordinates."""
+        self._hand_paused_at = self._clock()
         self._mark("live_input_pause", source=source, during_voice=during_voice)
 
     def resumed_by_button(self) -> None:
@@ -2915,7 +2919,7 @@ class LiveVoice:
                     turn.duplicate_paused = True
                 turn.handed = done
                 if name == STEER and done and all(turn.n > lost.n for lost in self._unsettled):
-                    self._goes_on(corrects)
+                    self._correction_taken(corrects, turn.n)
             note = self._until_whole(turn, name, words, carried, done, note, half)
             if name == START_TASK and done and note == "" and any(d[0] < turn.n for d in self._deferred):
                 done, note, submit = True, QUEUED, False  # an earlier sentence's request waits: in the order said
@@ -2976,10 +2980,19 @@ class LiveVoice:
             return "duplicate_paused"
         return "read_back" if turn.checking else why_not(note, said)
 
-    def _goes_on(self, asked: _Number | None) -> None:
-        self._settle_all()
-        if asked is not None and asked.paused and self._hands.paused():  # the pause that the question made, and no other
-            self._hands.resume()
+    def _correction_taken(self, corrects: _Number | None, taken: int) -> None:
+        """After other words it may be no answer to the question: then it ends no pause by itself."""
+        answers = corrects is not None and not corrects.by_button
+        self._goes_on(corrects if answers else None, taken, reached=False)
+
+    def _goes_on(self, asked: _Number | None, taken: int, reached: bool) -> None:
+        """The task took what sentence ``taken`` asked: that settles it and what was lost before it, and nothing said
+        since. ``reached``: your hand paused the task on its way to the button."""
+        self._unsettled = [lost for lost in self._unsettled if lost.n > taken]
+        if self._unsettled:
+            self._tell_lost(self._unsettled[-1], self._unsettled[-1])
+        elif asked is not None and asked.paused and (self._hands.paused() or reached and self._hands.paused_by_hands()):
+            self._hands.resume()  # the pause that the question made, and no other
 
     def _corrects(self, turn: _Turn, name: str, heard: str) -> _Number | None:
         """The request whose number was read back, when this sentence says another number."""
@@ -3024,7 +3037,7 @@ class LiveVoice:
         turn.asked = turn.keep_hold = turn.checking = True
         turn.asking = self._asks_aloud(turn)
         # A correction keeps the pause of the first question.
-        paused = self._hands.pause() or (self._answers_check(turn) and self._unchecked.paused)
+        paused = self._hands.pause() or (self._answers_check(turn) and self._unchecked.paused and not self._unchecked.by_button)
         self._tell_owed()
         self._ask_number(_Number(turn.n, turn.task_epoch, name, words, paused, read_back(in_digits(heard))))
         if self._hands.running():
@@ -3074,9 +3087,28 @@ class LiveVoice:
             if self._echo(turn) or not (heard or self._stopped(turn)):
                 return  # the app's own words, or a noise
             if is_yes(heard):
+                turn.asks_nothing = True
                 self._tell_yes_refused(turn, heard, self._yes_doubt(turn, heard))
                 return
+        self._note_lost(turn, heard)
         self._answered_otherwise(turn, heard)
+
+    def _note_lost(self, turn: _Turn, heard: str) -> None:
+        if not self.shows_number or {START_TASK, STEER} & set(turn.done):
+            return
+        turn.asks_nothing = not self._lost_at_number(turn, heard)
+        if not turn.asks_nothing:
+            self._unsettled = [lost for lost in self._unsettled if lost is not turn] + [turn]
+
+    def _lost_at_number(self, turn: _Turn, heard: str) -> bool:
+        """Whether a sentence said to the question may have been a change that nobody took: another number, or words that
+        the ear could not place. An answer, a hold and talk ask nothing of the task."""
+        if is_no(heard):
+            return False
+        if corrects_number(heard) or {START_TASK, STEER} & set(turn.intents):
+            return True
+        placed = (turn.intent or {}).get("kind") in ("ack", ANSWER, RESUME, vd.CANCEL_QUEUED, "question", "chat")
+        return not (placed or self._held_by(turn) or vd.hold(heard))
 
     def _answered_otherwise(self, turn: _Turn, heard: str) -> None:
         if self.shows_number and not self._ends_number(turn, heard):
@@ -3107,7 +3139,6 @@ class LiveVoice:
             self._number_ends = None  # this task
             self._mark("live_number_dropped", turn=number.n, by="time")
             self._close_number(tell=True)
-            self._settle_all()
 
     def _show_number(self, number: _Number, note: str) -> None:
         self._emit(Event("voice_number", {"id": number.id, "question": number.question, "note": note}))
@@ -3129,8 +3160,13 @@ class LiveVoice:
             self._number_ends = None
         self._emit(Event("voice_number", {"id": "", "question": "", "note": ""}))
         if tell:
+            self._settle_question()
             self._tell_not_sent(number.words)
         return number
+
+    def _settle_question(self) -> None:
+        """The sentence that a number was read back from asks for nothing any more. What else was lost stays so."""
+        self._unsettled = [lost for lost in self._unsettled if not lost.checking]
 
     def answer_number(self, id: str, yes: bool) -> None:
         """The buttons beside a number read back (``voice_number_answer``)."""
@@ -3139,18 +3175,16 @@ class LiveVoice:
             return
         if yes:
             self._close_number(tell=False)
-            self._pressed = asyncio.create_task(self._send_pressed(number))  # the page sends a change on in a command of its own
+            reached = self._clock() - self._hand_paused_at <= GRACE
+            self._pressed = asyncio.create_task(self._send_pressed(number, reached))  # the page sends a change on in a command of its own
         else:
             self._mark("live_number_dropped", turn=number.n, by="button")
             self._close_number(tell=True)
-            self._settle_all()
 
-    async def _send_pressed(self, number: _Number) -> None:
-        if not await self._send_number(number, "", by="button"):
+    async def _send_pressed(self, number: _Number, reached: bool) -> None:
+        if not await self._send_number(number, "", by="button", reached=reached):
             self._tell_not_sent(number.words)
             return
-        if number.paused and self._hands.paused_by_hands():  # the hand that reached for the button
-            self._hands.resume()
         if self._turn is not None and not self._turn.spoken:  # someone is speaking: the task waits for the end of it
             self._turn.held = self._hands.soft_hold() or self._turn.held
 
@@ -3169,11 +3203,10 @@ class LiveVoice:
         if self.shows_number and not went_on:
             turn.loss_told = True
             self._mark("live_number_dropped", turn=turn.n)
-            self._settle_all()
             return
         if asked is None or corrects_number(heard) or not (went_on or (turn.intent or {}).get("kind") == "cancel_queued"):
             return
-        self._settle_all()  # the question itself, and a yes to it that did not count
+        self._settle_question()
         if went_on:
             self._mark("live_number_dropped", turn=turn.n)
             self._tell_not_sent(asked.words)
@@ -3181,6 +3214,9 @@ class LiveVoice:
     def _tell_not_sent(self, words: str) -> None:
         zh = _SYLLABLE.search(words)
         paused = self.on and self._hands.running() and self._hands.paused()
+        if paused and self._unsettled:  # "continue" does not go on: the bar says what must be said again
+            self._alert(Message("voiceSaid.notSentLost", words=words, lost=self._lost_note(self._unsettled[-1])))
+            return
         note = Message("voiceSaid.notSentPaused" if paused else "voiceSaid.notSent", words=words)
         self._alert(note.worded(NUMBER_DROPPED_ZH.format(words=words) + (NUMBER_PAUSED_ZH if paused else "")) if zh else note)
 
@@ -3271,18 +3307,18 @@ class LiveVoice:
         asked = self._close_number(tell=False)
         assert asked is not None
         turn.confirmed = True
-        if await self._send_number(asked, heard, by="voice"):
+        if await self._send_number(asked, heard, by="voice", reached=False):
             turn.done.append(asked.name)
         turn.intents.append(asked.name)
 
-    async def _send_number(self, asked: _Number, heard: str, by: str) -> bool:
+    async def _send_number(self, asked: _Number, heard: str, by: str, reached: bool) -> bool:
         """Whether what the number was asked in went on."""
         name, words = asked.name, asked.words
         done, note, submit = await self._apply(name, "", words, words)
         self._mark("live_number_confirmed", turn=asked.n, intent=name, done=done, by=by)
         self._emit(Event("voice_intent", {"intent": name, "text": words, "heard": heard, "done": done, "note": note}))
         if name == STEER and done:
-            self._goes_on(asked)
+            self._goes_on(asked, asked.n, reached)
         elif note == QUEUED:
             self._queued.append(words)
             self._say_queue()
@@ -3915,14 +3951,18 @@ class LiveVoice:
         """Whether it asked for something that was not taken, or the ear made no call for it. The app's own echo loses
         nothing, and a refused "continue" may simply be said again. In your hands' pause faint speech or a few
         words with no call ("hmm", or a "continue" that got no reply) are no loss: they paused nothing."""
-        if turn.asked or turn.duplicate_paused or self._echo(turn):
+        if any((turn.asked, turn.asks_nothing, turn.duplicate_paused, self._echo(turn))):
             return False
-        if turn.intents:
+        if turn.intents and turn.intents != ["unclear"]:
             return any(i in TAKES_TEXT and i not in turn.done for i in turn.intents)
         if turn.delivery_note:  # even a short committed change ("改成汇编") can be lost
             return True
-        slight = turn.faint or 0 < vd.syllables(" ".join(turn.heard) or turn.local_words) <= vd.HOLD_MAX_SYLLABLES
-        return not self._handled(turn) and not (slight and self._hands.paused_by_hands())
+        return not self._handled(turn) and not (self._hands.paused_by_hands() and self._is_slight(turn))
+
+    @staticmethod
+    def _is_slight(turn: "_Turn") -> bool:
+        words = " ".join(turn.heard) or turn.local_words
+        return turn.faint or (0 < vd.syllables(words) <= vd.HOLD_MAX_SYLLABLES and not corrects_number(words))
 
     def _remember_lost(self, turn: "_Turn") -> None:
         """The task is paused already: nothing pauses it again, and the bar says what was lost, once."""
@@ -4007,6 +4047,10 @@ class LiveVoice:
         self._mark("live_kept_held", turn=ended.n, undelivered=True)
         self._alert(quoting(note, heard) if heard else note)
         return note
+
+    def _lost_note(self, said: "_Turn") -> Message:
+        words = "" if said.checking else self._words_of(said)
+        return quoting(UNDELIVERED_EN, words) if words else UNDELIVERED_EN
 
     def _join_target(self, turn: "_Turn") -> str | None:
         """What the sentence is the rest of (RFC v2 step 5): begun within ``JOIN_GAP_S`` of the end of the one before,

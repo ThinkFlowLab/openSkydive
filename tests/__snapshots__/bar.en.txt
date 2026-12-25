@@ -4406,10 +4406,17 @@ data-chip: Expand · K1
 + title: Not sent: “E1”. Paused: say continue, or press Resume
 + Not sent: “E1”. Paused: say continue, or press Resume
 
-## voiceSaid.notCaught
+## voiceSaid.notSentLost
 (as before, but)
 - title: Not sent: “E1”. Paused: say continue, or press Resume
 - Not sent: “E1”. Paused: say continue, or press Resume
++ title: Not sent: “E1”. E1
++ Not sent: “E1”. E1
+
+## voiceSaid.notCaught
+(as before, but)
+- title: Not sent: “E1”. E1
+- Not sent: “E1”. E1
 + title: Didn't catch that
 + Didn't catch that
 

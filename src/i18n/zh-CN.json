@@ -1017,6 +1017,7 @@
       "numbersDiffer": "数字不一致，未执行。请重新说出完整指令。",
       "notSent": "没有发送：“{words}”。",
       "notSentPaused": "没有发送：“{words}”。任务已暂停：说“继续”，或点击“继续”",
+      "notSentLost": "没有发送：“{words}”。{lost}",
       "notCaught": "没听清",
       "sayAgain": "没听清，请再说一遍",
       "sayAgainWords": "已听到“{words}”，指令未执行。请重说或输入完整指令。",

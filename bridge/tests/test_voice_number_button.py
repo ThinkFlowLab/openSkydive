@@ -128,11 +128,21 @@ async def test_words_other_than_a_yes_said_during_the_press_still_count():
     await app.session.close()
 
 
-async def test_a_press_ends_the_pause_of_the_hand_that_reached_for_it():
+def hand_moves(app, ago):
+    """Your hand pauses the task, as the session does it, ``ago`` seconds before now."""
+    now = app.live._clock
+    app.live._clock = lambda: now() - ago
+    assert app.session._pause_for_hands("pointer_motion") and holder(app) == "user_input"
+    app.live._clock = now
+
+
+@pytest.mark.parametrize("ago, goes_on", [(0.0, True), (1.9, True), (2.1, False), (60.0, False)])
+async def test_a_press_ends_only_the_pause_of_the_hand_that_just_reached_for_it(ago, goes_on):
     app, agent = await asked()
-    hands(app)
+    hand_moves(app, ago)
     await press(app, True)
-    assert len(agent.steered) == 1 and holder(app) is None
+    assert len(agent.steered) == 1 and not is_open(app) and holder(app) == (None if goes_on else "user_input")
+    assert [e.type for e in app.events if e.type in ("paused", "resumed")][-1] == ("resumed" if goes_on else "paused")
     await app.session.close()
 
 
@@ -159,6 +169,7 @@ async def test_a_change_the_task_does_not_take_is_told():
     app, _ = await asked(Refusing([("Reading", "app.read()")] * 3, step_delay=SLOW))
     await press(app, True)
     assert alert(app).startswith(NOT_SENT) and holder(app) == "voice" and not is_open(app)
+    await stays_paused(app, PAY)
     await app.session.close()
 
 
@@ -186,7 +197,10 @@ async def test_an_answer_with_no_place_keeps_the_question_and_says_what_to_do(ki
     told = [e.fields["text"].code for e in app.of("voice_alert")]
     assert "voiceSaid.undeliveredWords" not in told or kind in ("resume", "answer")
     await press(app, True)
-    assert len(agent.steered) == 1 and holder(app) is None
+    # What the model could not place may have been a change: the number goes, and the task waits for it.
+    lost = kind in ("unclear", None)
+    assert len(agent.steered) == 1 and holder(app) == ("voice" if lost else None)
+    assert not lost or words in alert(app)
     await app.session.close()
 
 
@@ -321,6 +335,16 @@ async def test_a_correction_that_got_through_takes_the_question_away():
     await app.session.close()
 
 
+async def test_a_correction_after_other_words_goes_through_and_waits_for_continue():
+    app, agent = await asked()
+    await says(app, "what is the weather", "", ear("chat", "what is the weather"))
+    await says(app, "no, 1900", "", ear("change", "no, 1900"))
+    assert agent.steered[0].endswith(f"{PAY}, no, 1900") and holder(app) == "voice" and not is_open(app)
+    await says(app, "continue", "continue", ear("resume", "continue"))
+    assert holder(app) is None
+    await app.session.close()
+
+
 async def test_resume_and_a_stopped_task_end_it():
     for command in ("resume", "stop"):
         app, agent = await asked()
@@ -385,6 +409,231 @@ async def test_an_answered_question_does_not_end_the_next_one(monkeypatch):
     await asks(app, "no, 1900")
     await asyncio.sleep(0.12)
     assert is_open(app)
+    await app.session.close()
+
+
+# --- a change that did not get through, around the question ---
+CHANGE = "use the blue one instead"
+
+
+async def with_a_lost_change(agent=None):
+    """A change that the model could not place pauses the task; then a number is asked about."""
+    agent = agent or Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
+    app = App(agent, backend=Responds)
+    await app.voice_on(ui=["voice_number"])
+    await app.start()
+    await says(app, CHANGE, "", ear("unclear", CHANGE))
+    assert holder(app) == "voice" and CHANGE in alert(app)
+    await asks(app)
+    return app, agent
+
+
+async def stays_paused(app, *lost):
+    """"continue" alone does not go on, the bar has said which words were lost, and Resume still goes on."""
+    told = alert(app)
+    await says(app, "continue", "continue", ear("resume", "continue"))
+    assert app.session._arbiter.paused
+    assert all(words in told for words in lost) and "say continue" not in told
+    await app.send("resume", task="t1")
+    assert not app.session._arbiter.paused
+
+
+@pytest.mark.parametrize("kind", ["unclear", None, "chat", "ack", "resume"])
+async def test_a_correction_that_was_lost_keeps_the_task_paused(kind):
+    app, agent = await asked()
+    await says(app, "no, 1900", "", *([ear(kind, "no, 1900")] if kind else []))
+    assert agent.steered == [] and not is_open(app)
+    await stays_paused(app, PAY, "no, 1900")
+    await app.session.close()
+
+
+async def test_a_correction_too_quiet_to_act_on_keeps_the_task_paused():
+    app, agent = await asked()
+    await says(app, "no, 1900", "", ear("unclear", "no, 1900"), loud=False)
+    await stays_paused(app, PAY, "no, 1900")
+    await app.session.close()
+
+
+@pytest.mark.parametrize("no", ["no", "stop"])
+@pytest.mark.parametrize("kind", ["chat", None])
+async def test_a_spoken_no_or_stop_settles_no_earlier_change(no, kind):
+    app, _ = await with_a_lost_change()
+    await says(app, no, "", *([ear(kind, no)] if kind else []))
+    assert not is_open(app)
+    await stays_paused(app, PAY, CHANGE)
+    await app.session.close()
+
+
+async def test_a_change_that_was_refused_at_the_question_is_lost_also_with_a_hold_in_it():
+    app, _ = await asked()
+    await says(app, "wait, the blue one", "", ear("change", "use the green one"))
+    await press(app, False) if is_open(app) else None
+    await stays_paused(app, PAY)
+    await app.session.close()
+
+
+async def test_a_never_mind_settles_no_earlier_change():
+    app, _ = await with_a_lost_change()
+    await says(app, "never mind", "", ear("cancel_queued", "never mind"))
+    await stays_paused(app, PAY, CHANGE)
+    await app.session.close()
+
+
+async def test_the_time_limit_settles_no_earlier_change(monkeypatch):
+    monkeypatch.setattr(live_voice, "NUMBER_WAITS_S", 0.05)
+    app, _ = await with_a_lost_change()
+    await asyncio.sleep(0.1)
+    assert not is_open(app)
+    await stays_paused(app, PAY, CHANGE)
+    await app.session.close()
+
+
+async def test_a_press_on_no_settles_no_earlier_change():
+    app, _ = await with_a_lost_change()
+    await press(app, False)
+    await stays_paused(app, PAY, CHANGE)
+    await app.session.close()
+
+
+async def test_a_new_request_settles_no_earlier_change():
+    app, _ = await with_a_lost_change()
+    await says(app, "open notes", "", ear("request", "open notes"))
+    assert app.live._queued == ["open notes"] and not is_open(app)
+    await stays_paused(app, PAY, CHANGE)
+    await app.session.close()
+
+
+async def test_a_change_the_task_takes_settles_what_was_lost_before_it():
+    app, agent = await with_a_lost_change()
+    await says(app, "use the red one", "", ear("change", "use the red one"))
+    assert len(agent.steered) == 1 and not is_open(app)
+    await says(app, "continue", "continue", ear("resume", "continue"))
+    assert not app.session._arbiter.paused
+    await app.session.close()
+
+
+@pytest.mark.parametrize("end", ["no", "press"])
+async def test_two_numbers_settle_no_earlier_change_and_both_go(end):
+    app, agent = await with_a_lost_change()
+    await asks(app, "no, 1900")
+    await (press(app, False) if end == "press" else says(app, "no", "", ear("chat", "no")))
+    assert agent.steered == []
+    await stays_paused(app, "1900", CHANGE)
+    await app.session.close()
+
+    app, agent = await asked()
+    await asks(app, "no, 1900")
+    await press(app, False)
+    await says(app, "continue", "continue", ear("resume", "continue"))
+    assert not app.session._arbiter.paused and agent.steered == []
+    await app.session.close()
+
+
+async def test_voice_off_and_on_again_settles_no_earlier_change():
+    app, _ = await with_a_lost_change()
+    await app.send("set_live_voice", on=False, why="switch")
+    assert alert(app) == NOT_SENT and app.session._arbiter.paused
+    assert [turn.heard for turn in app.live._unsettled] == [[CHANGE]]
+    await app.session.close()
+
+
+async def test_the_end_of_the_task_settles_everything():
+    app, _ = await with_a_lost_change()
+    await app.send("stop", task="t1")
+    assert not is_open(app) and alert(app) == NOT_SENT
+    await app.send("start", task="t2", text="Export it again", mode="act")
+    await asyncio.sleep(0.02)
+    assert app.live._unsettled == [] and not app.session._arbiter.paused
+    await app.session.close()
+
+
+@pytest.mark.parametrize("words", [CHANGE, "no, 1900"])
+async def test_a_change_lost_after_the_question_ended_keeps_the_task_paused(words):
+    app, _ = await asked()
+    await press(app, False)
+    await says(app, words, "", ear("unclear", words))
+    await stays_paused(app, words)
+    await app.session.close()
+
+
+async def test_a_number_nobody_took_in_your_hands_pause_is_lost_though_it_is_short():
+    app = App(Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW), backend=Responds)
+    await app.voice_on(ui=["voice_number"])
+    await app.start()
+    hands(app)
+    await says(app, "no, 1900", "")
+    await asks(app)
+    await says(app, "no", "", ear("chat", "no"))
+    await says(app, "continue", "continue", ear("resume", "continue"))
+    assert holder(app) == "user_input"
+    await app.session.close()
+
+
+@pytest.mark.parametrize("words, loud, lost", [
+    ("hmm", True, False), ("make it blue please", True, False), ("make it blue now please", True, True),
+    ("make it blue now please", False, False), ("", True, True)])
+async def test_a_few_or_faint_words_with_no_call_are_no_loss_in_your_hands_pause(words, loud, lost):
+    app = App(Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW), backend=Responds)
+    await app.voice_on(ui=["voice_number"])
+    await app.start()
+    hands(app)
+    await says(app, words, "", loud=loud, seconds=1.2)
+    await app.backend.says(LiveEvent("turn_done"))
+    await says(app, "continue", "continue", ear("resume", "continue"))
+    assert holder(app) == ("user_input" if lost else None)
+    await app.session.close()
+
+
+async def test_the_bar_names_the_newest_of_two_lost_changes():
+    app, _ = await with_a_lost_change()
+    await says(app, "no, 1900", "", ear("unclear", "no, 1900"))
+    assert "no, 1900" in alert(app) and CHANGE not in alert(app)
+    await app.session.close()
+
+    app, _ = await asked()
+    for words in (CHANGE, "use the green one instead"):
+        await says(app, words, "", ear("unclear", words))
+    await press(app, True)
+    assert "green" in alert(app) and CHANGE not in alert(app)
+    await app.session.close()
+
+
+async def test_a_hand_that_paused_exactly_two_seconds_ago_reached_for_the_button():
+    app, agent = await asked()
+    app.live._clock = lambda: 100.0
+    hand_moves(app, 2.0)
+    await press(app, True)
+    assert holder(app) is None
+    await app.session.close()
+
+
+async def test_a_second_number_after_other_words_leaves_the_pause_when_it_is_confirmed():
+    app, agent = await asked()
+    await says(app, "Evet.", "", ear("ack", "Evet."))
+    await asks(app, "no, 1900")
+    await says(app, "yes", "yes")
+    assert len(agent.steered) == 1 and holder(app) == "voice"
+    await says(app, "continue", "continue", ear("resume", "continue"))
+    assert holder(app) is None
+    await app.session.close()
+
+
+async def test_a_change_lost_after_the_question_outlasts_the_press_on_yes_too():
+    app, agent = await asked()
+    await says(app, CHANGE, "", ear("unclear", CHANGE))
+    assert waits(app)
+    await press(app, True)
+    assert len(agent.steered) == 1 and holder(app) == "voice"
+    await stays_paused(app, CHANGE)
+    await app.session.close()
+
+
+async def test_a_yes_settles_what_was_lost_before_it():
+    app, agent = await with_a_lost_change()
+    await says(app, "yes", "yes")
+    assert len(agent.steered) == 1 and CHANGE not in agent.steered[0]
+    await says(app, "continue", "continue", ear("resume", "continue"))
+    assert not app.session._arbiter.paused
     await app.session.close()
 
 
