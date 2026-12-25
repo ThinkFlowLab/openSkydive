@@ -173,6 +173,10 @@ The interface's words are in `src/i18n`: one JSON file per language, with the sa
    its text. Where English has `one` and `other` forms, add the forms your language needs (`few`, `many`).
    The app's own checks of a spoken answer know English and Chinese only: where a text tells people to say “yes”, “no” or
    “continue”, keep that word as it is.
+   A yes to a number that was read back also counts in the languages of `bridge/openskydive_bridge/spoken_yes.json`.
+   To add one, list what is a clear yes on its own under `yes`, and what only counts beside a yes (“ok”, “right”) under
+   `beside`. Leave out a word that means something else in another language there, and add cases to
+   `bridge/tests/test_spoken_yes.py`.
 2. Add the tag and the language's own name to `src/i18n/locales.json`, and the file to `TEXT` in `src/i18n/index.ts`.
 3. Add the language to `UiLanguage` in `src-tauri/src/settings.rs` and to `native_text` in `src-tauri/src/native_text.rs`,
    for the menus and window titles.
