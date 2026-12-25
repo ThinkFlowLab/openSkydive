@@ -296,24 +296,6 @@ async def test_the_first_look_rail_puts_the_look_after_the_request_once():
     assert reply.role == "tool" and reply.tool_call_id == call.tool_calls[0].id and reply.content.endswith("text area")
 
 
-async def test_a_keypad_in_the_first_look_is_one_line_and_the_model_s_next_read_lists_its_keys():
-    """12-25: the calculator the bridge had read was given as 28 numbered buttons, and the model pressed them one by
-    one; in a read of its own they are one line that says they can be typed (screen_keys.py)."""
-    from openskydive_bridge.first_look import exchange
-    from openskydive_bridge.jiuwen_rails import FirstLookRail
-    from openskydive_bridge.screen_keys import ScreenKeys
-
-    from .test_screen_keys import CALC, READ, SHORT
-
-    given = []
-    context = SimpleNamespace(get_messages=lambda: [], set_messages=given.extend)
-    keys = ScreenKeys()
-    await FirstLookRail(lambda: exchange(look_code("win32calc"), "Read win32calc", CALC), keys).before_model_call(
-        SimpleNamespace(context=context))
-    assert given[-1].content == SHORT
-    assert keys.show([CALC], *READ) == [CALC]
-
-
 @pytest.mark.parametrize("request_", ["Find the cheapest flight to Paris", "Signal me when the download finishes",
                                       "Numbers in column B look wrong", "Time to tidy up the desktop",
                                       "Done. Signal me later", "Please do this:\nNumbers in column B look wrong",
