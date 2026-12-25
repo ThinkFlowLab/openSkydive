@@ -276,7 +276,7 @@ return c.toDataURL('image/png');
         }
         try? await Task.sleep(nanoseconds: 100_000_000)
         after = await ask("return JSON.stringify([setup.size(), setup.buttons()]);")
-        inside = after.contains("\"Save and continue\"") && !after.contains("\"inside\":false")
+        inside = ["Connect", "Try again", "Save and continue"].contains { after.contains("\"\($0)\"") } && !after.contains("\"inside\":false")
     }
     // Without a page taller than its window, the wheel would prove nothing.
     let ok = before.contains("\"taller\":true") && inside

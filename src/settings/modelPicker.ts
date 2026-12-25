@@ -33,8 +33,8 @@ export interface ModelPickerOptions {
   chooser?: ProviderChooser;
   inUse: ModelChoice;
   saveLabel: string;
-  /** Optional second submit button (e.g. "Save and test") that saves and calls its own callback without leaving the page. */
-  secondarySave?: { label: string; saved: (choice: ModelChoice) => void };
+  /** Shown between the fields and the buttons: what came of the last save. */
+  result?: HTMLElement;
   /** Buttons shown beside Save. */
   actions: HTMLElement[];
   saved: (choice: ModelChoice) => void;
@@ -171,7 +171,6 @@ class ModelPicker {
   private readonly about = el("p", { class: "hint" });
   private readonly error = el("p", { class: "alert", role: "alert" });
   private readonly saveButton: HTMLButtonElement;
-  private readonly secondaryButton: HTMLButtonElement | null;
   private readonly fields: HTMLFieldSetElement;
   readonly form: HTMLFormElement;
   private inUse: ModelChoice;
@@ -185,9 +184,6 @@ class ModelPicker {
     this.model = new ModelField(this.copy);
     this.keyRow = row(this.copy.apiKeyLabel, this.key, this.note);
     this.saveButton = el("button", { type: "submit", class: "btn primary" }, [options.saveLabel]);
-    this.secondaryButton = options.secondarySave === undefined
-      ? null
-      : el("button", { type: "button", class: "btn", "data-part": "save-verify" }, [options.secondarySave.label]);
     this.fields = el("fieldset", {}, [
       options.chooser === undefined ? row(this.copy.providerLabel, this.select, null) : options.chooser.node,
       this.addressRow,
@@ -195,11 +191,8 @@ class ModelPicker {
       this.keyRow,
       this.about,
       this.error,
-      el("div", { class: "actions" }, [
-        this.saveButton,
-        ...(this.secondaryButton === null ? [] : [this.secondaryButton]),
-        ...options.actions,
-      ]),
+      ...(options.result === undefined ? [] : [options.result]),
+      el("div", { class: "actions" }, [this.saveButton, ...options.actions]),
     ]);
     this.form = el("form", { class: "model-picker" }, [this.fields]);
     this.inUse = options.inUse;
@@ -214,14 +207,9 @@ class ModelPicker {
     this.select.addEventListener("change", () => pick(this.select.value));
     options.chooser?.onPick(pick);
     options.chooser?.onRecheck(() => this.check());
-    this.secondaryButton?.addEventListener("click", () => {
-      if (!this.fields.disabled && options.secondarySave !== undefined) {
-        void this.submit(options.secondarySave.saved, this.secondaryButton!);
-      }
-    });
     this.form.addEventListener("submit", (event) => {
       event.preventDefault();
-      if (!this.fields.disabled) void this.submit(options.saved, this.saveButton);
+      if (!this.fields.disabled) void this.submit();
     });
   }
 
@@ -282,7 +270,7 @@ class ModelPicker {
     this.key.placeholder = this.copy.keyUsingEnv(status.variable ?? "");
   }
 
-  private async submit(onSaved: (choice: ModelChoice) => void, trigger: HTMLButtonElement): Promise<void> {
+  private async submit(): Promise<void> {
     this.fields.disabled = true;
     this.error.textContent = "";
     try {
@@ -290,14 +278,14 @@ class ModelPicker {
     } catch (failure) {
       this.fields.disabled = false;
       this.error.textContent = failure instanceof Error ? failure.message : String(failure);
-      (failure instanceof Refused ? failure.field : trigger).focus();
+      (failure instanceof Refused ? failure.field : this.saveButton).focus();
       this.options.refused?.(this.error.textContent);
       return;
     }
     this.fields.disabled = false;
     this.settle();
-    trigger.focus();
-    onSaved(this.inUse);
+    this.saveButton.focus();
+    this.options.saved(this.inUse);
   }
 
   /** The key goes first: when it cannot be stored, the model in use stays. */
