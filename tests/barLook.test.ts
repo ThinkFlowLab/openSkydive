@@ -146,6 +146,13 @@ it("stops what Keep listening began when that is turned off, and nothing else", 
   set(false);
   expect(takesDictation(bar.state)).toBe(true);
   bar = new WholeBar({ keepListening: true });
+  bar.run();
+  bar.do({ type: "open" });
+  bar.done();
+  expect([bar.state.view, takesDictation(bar.state)]).toEqual(["panel", true]);
+  set(false);
+  expect(takesDictation(bar.state)).toBe(false);
+  bar = new WholeBar({ keepListening: true });
   bar.do({ type: "open" });
   set(false);
   expect(takesDictation(bar.state)).toBe(true);
