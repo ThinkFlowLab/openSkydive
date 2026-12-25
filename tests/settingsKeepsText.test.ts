@@ -132,6 +132,24 @@ describe("what the person typed in Settings", () => {
     expect(form()).toEqual(["anthropic", "claude-haiku-5-5", KEY]);
   });
 
+  it("shows the box again with another model typed in it, and the suggested one picked over a saved one", async () => {
+    const picked = (): string => find<HTMLInputElement>("[data-part=model-choice] input:checked").value;
+    const choose = (value: string): void => find(`[data-part=model-choice] input[value=${value}]`).click();
+    await open("models");
+    choose("another");
+    typeInto(model(), "typed/model");
+    await press("History");
+    await returnToSettings();
+    expect([picked(), model().value]).toEqual(["another", "typed/model"]);
+    settings.model.model = "saved/model";
+    await open("models");
+    expect(picked()).toBe("another");
+    choose("suggested");
+    await press("History");
+    await returnToSettings();
+    expect([picked(), model().value]).toEqual(["suggested", "qwen/qwen4-35b-a3b"]);
+  });
+
   it("keeps a provider picked before anything was typed", async () => {
     await open("models");
     await pickProvider("anthropic");

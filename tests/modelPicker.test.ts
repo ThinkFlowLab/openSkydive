@@ -54,6 +54,13 @@ const pick = async (provider: string): Promise<void> => {
   control("Provider").dispatchEvent(new Event("change"));
   await flush();
 };
+const choice = (): HTMLElement => root.querySelector<HTMLElement>("[data-part=model-choice]")!;
+const radio = (value: string): HTMLInputElement => choice().querySelector<HTMLInputElement>(`input[value=${value}]`)!;
+/** Which of the two is picked, and whether the box for a typed ID shows. */
+const choiceShown = (): [string | undefined, boolean] => [
+  choice().querySelector<HTMLInputElement>("input:checked")?.value,
+  !control("Model ID").closest(".field-row")!.classList.contains("folded"),
+];
 const save = async (): Promise<void> => {
   root.querySelector<HTMLButtonElement>("button[type=submit]")!.click();
   await flush();
@@ -77,7 +84,7 @@ describe("model picker", () => {
   it.each(PROVIDER_LIST.map((provider) => [provider.id, provider] as const))("saves a model from %s", async (id, provider) => {
     await open();
     await pick(id);
-    control("Model").value = "some-model";
+    control("Model ID").value = "some-model";
     if (provider.keyVariable !== null) control("API key").value = " sk-test ";
     const customAddress = provider.address === null ? "https://my-server/v1" : null;
     if (customAddress !== null) control("Address").value = ` ${customAddress} `;
@@ -93,17 +100,17 @@ describe("model picker", () => {
   it("starts with the saved model and shows it again after looking at another provider", async () => {
     await open({ provider: "openai", model: "my-model" });
     expect(control("Provider").value).toBe("openai");
-    expect(control("Model").value).toBe("my-model");
+    expect(control("Model ID").value).toBe("my-model");
     await pick("openrouter");
-    expect(control("Model").value).toBe("qwen/qwen4-35b-a3b");
+    expect(control("Model ID").value).toBe("qwen/qwen4-35b-a3b");
     await pick("openai");
-    expect(control("Model").value).toBe("my-model");
+    expect(control("Model ID").value).toBe("my-model");
   });
 
   it("starts at the first provider and its suggested model when Demo is on", async () => {
     await open({ provider: "demo", model: "scripted" });
     expect(control("Provider").value).toBe("openrouter");
-    expect(control("Model").value).toBe("qwen/qwen4-35b-a3b");
+    expect(control("Model ID").value).toBe("qwen/qwen4-35b-a3b");
   });
 
   it.each([
@@ -116,16 +123,17 @@ describe("model picker", () => {
   ])("fills in one suggested model for %s", async (provider, suggested) => {
     await open({ provider: "demo", model: "scripted" });
     await pick(provider);
-    expect(control("Model").value).toBe(suggested);
-    expect(control("Model").placeholder).toBe(suggested);
+    expect(control("Model ID").value).toBe(suggested);
+    expect(choice().textContent).toContain(suggested);
+    expect(choiceShown()).toEqual(["suggested", false]);
   });
 
   it.each(["lmstudio", "custom"])("leaves the model empty for %s, whose server names its models", async (provider) => {
     await open();
     await pick(provider);
-    expect(control("Model").value).toBe("");
-    expect(control("Model").placeholder).toBe("YOUR_MODEL_ID");
-    expect(root.querySelector<HTMLElement>("[data-part=example-row]")?.hidden).toBe(true);
+    expect(control("Model ID").value).toBe("");
+    expect(choice().hidden).toBe(true);
+    expect(choiceShown()[1]).toBe(true);
   });
 
   it("names where to get a key, and asks for none when the provider needs none", async () => {
@@ -141,7 +149,7 @@ describe("model picker", () => {
     await open();
     await pick("anthropic");
     expect(root.textContent).toContain("ANTHROPIC_API_KEY is set.");
-    control("Model").value = "claude-haiku-5-5";
+    control("Model ID").value = "claude-haiku-5-5";
     await save();
     expect(api.writes).toEqual(["model anthropic/claude-haiku-5-5"]);
   });
@@ -149,11 +157,11 @@ describe("model picker", () => {
   it("does not save without a model", async () => {
     await open();
     await pick("ollama");
-    control("Model").value = "  ";
+    control("Model ID").value = "  ";
     await save();
     expect(alert()).toBe("Enter a model ID.");
     expect(api.writes).toEqual([]);
-    expect(document.activeElement).toBe(control("Model"));
+    expect(document.activeElement).toBe(control("Model ID"));
   });
 
   it("does not save without a key the provider needs", async () => {
@@ -170,7 +178,7 @@ describe("model picker", () => {
     expect(row("Address")).toBeNull();
     await pick("custom");
     control("Address").value = "http://localhost:8000/v1";
-    control("Model").value = "my-model";
+    control("Model ID").value = "my-model";
     await save();
     expect(api.writes).toEqual(["model custom/my-model at http://localhost:8000/v1"]);
   });
@@ -234,7 +242,7 @@ describe("model picker", () => {
     api.failStore = true;
     await open();
     await pick("openai");
-    control("Model").value = "some-model";
+    control("Model ID").value = "some-model";
     control("API key").value = "sk-secret";
     await save();
     expect(alert()).toBe("Could not confirm that OPENAI_API_KEY was saved. Check your system keychain and try again.");
@@ -315,28 +323,41 @@ describe("model picker", () => {
     expect(alert()).toBe("Could not open browser");
   });
 
-  it("offers the suggested model as a chip once its field is emptied, and hides it once filled", async () => {
-    const chipRow = (): HTMLElement => root.querySelector<HTMLElement>("[data-part=example-row]")!;
-    const chip = (): HTMLButtonElement => root.querySelector<HTMLButtonElement>("[data-part=example-model]")!;
-    const empty = (): void => {
-      control("Model").value = "";
-      control("Model").dispatchEvent(new Event("input", { bubbles: true }));
-    };
+  it("opens a box for any other model, and saves what is typed there", async () => {
+    api.found.add("OPENROUTER_API_KEY");
+    await open({ provider: "demo", model: "scripted" });
+    radio("another").click();
+    expect(choiceShown()).toEqual(["another", true]);
+    expect([control("Model ID").value, document.activeElement]).toEqual(["", control("Model ID")]);
+    await save();
+    expect(alert()).toBe("Enter a model ID.");
+    control("Model ID").value = "anthropic/claude-sonnet-5.6";
+    await save();
+    expect(api.writes).toEqual(["model openrouter/anthropic/claude-sonnet-5.6"]);
+    expect(choiceShown()).toEqual(["another", true]);
+  });
+
+  it("saves the suggested model again after another one was typed, and keeps the typed one for a second look", async () => {
+    api.found.add("OPENROUTER_API_KEY");
+    await open();
+    expect(choiceShown()).toEqual(["another", true]);
+    control("Model ID").value = "typed/model";
+    radio("suggested").click();
+    expect(choiceShown()).toEqual(["suggested", false]);
+    radio("another").click();
+    expect(control("Model ID").value).toBe("typed/model");
+    radio("suggested").click();
+    await save();
+    expect(api.writes).toEqual(["model openrouter/qwen/qwen4-35b-a3b"]);
+  });
+
+  it("keeps the box open while the typed ID passes through the suggested one", async () => {
     await open();
     await pick("ollama");
-    expect(chipRow().hidden).toBe(true);
-    empty();
-    expect(chipRow().hidden).toBe(false);
-    expect(chip().textContent).toBe("qwen3.5:9b");
-    chip().click();
-    expect(control("Model").value).toBe("qwen3.5:9b");
-    expect(chipRow().hidden).toBe(true);
-    // Anthropic focuses the API key field after filling the example model.
-    await pick("anthropic");
-    empty();
-    chip().click();
-    expect(control("Model").value).toBe("claude-haiku-5-5");
-    expect(document.activeElement).toBe(control("API key"));
+    radio("another").click();
+    control("Model ID").value = "qwen3.5:9b";
+    control("Model ID").dispatchEvent(new Event("input", { bubbles: true }));
+    expect(choiceShown()).toEqual(["another", true]);
   });
 });
 

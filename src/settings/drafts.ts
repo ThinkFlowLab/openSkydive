@@ -29,7 +29,7 @@ function putBack(page: HTMLElement, values: Values): void {
     boxesIn(form).forEach((box, i) => {
       box.value = typed[i] as string;
       // A form fills its other boxes when its provider is picked: they come after it and get their text next.
-      if (box instanceof HTMLSelectElement) box.dispatchEvent(new Event("change"));
+      box.dispatchEvent(new Event("change"));
     });
   }
 }
