@@ -1,11 +1,13 @@
 """An app that quit or restarted: the apps listed before a task's first call, and after a call meets it."""
 
+import re
 from types import SimpleNamespace
 
 import pytest
 
 from openskydive_bridge.restart import (APPS_NOTE, LIST_APPS, LISTING_CAP, NO_UNIQUE_MATCH_NOTE, NOT_FOUND_NOTE,
                                         NOT_LISTED_NOTE, OPENING_LIST, RESTART_NOTE, Refresher, with_apps)
+from openskydive_bridge.runs_commands import Apps, CommandInput, Kind
 
 STALE = "ComputerUseError: inspect [native request]: target process exited or changed"
 
@@ -641,13 +643,38 @@ async def test_a_look_at_the_whole_windows_screen_says_how_to_open_a_desktop_ico
     assert text.startswith(WHOLE_SCREEN)
     note = text[len(WHOLE_SCREEN):]
     assert note.startswith("\n\n")  # else the toolkit's history (remember_observations) no longer knows the result
-    assert 'computer.app(0).read(window=1, view="tree")' in note and '"Invoke.Invoke"' in note
+    assert 'computer.app("explorer").read(window=1, view="tree")' in note and '"Invoke.Invoke"' in note
+    assert "computer.app(0)" not in note
 
 
-async def test_the_desktop_note_uses_the_numbers_of_the_look(monkeypatch):
-    text = await looked(monkeypatch, WHOLE_SCREEN.replace("window=1; application: computer.app(0)",
-                                                          "window=12; application: computer.app(3)"))
-    assert 'computer.app(3).read(window=12, view="tree")' in text
+async def test_the_desktop_note_uses_the_name_and_window_of_the_look(monkeypatch):
+    text = await looked(monkeypatch, WHOLE_SCREEN.replace('"explorer" —', '"Explorer" —').replace("window=1;", "window=12;"))
+    assert 'computer.app("Explorer").read(window=12, view="tree")' in text
+
+
+@pytest.mark.parametrize("other", ["; application: computer.app(3)", ""])
+async def test_the_desktop_note_keeps_the_number_when_another_app_may_have_the_name(monkeypatch, other):
+    text = await looked(monkeypatch, WHOLE_SCREEN.replace("window=0; application: computer.app(0)", "window=0" + other))
+    assert 'computer.app(0).read(window=1, view="tree")' in text and 'computer.app("explorer")' not in text
+
+
+def asked(code, **now):
+    """Whether the step is asked about as input an app may run as a command. No list of apps gave a number yet."""
+    apps = Apps(**{"commands": frozenset({"cmd"}), "launchers": frozenset({"explorer"}), "open": True, **now})
+    commands = CommandInput(lambda: apps, str, lambda number: [])
+    return commands.found(commands.reading(code, lambda number: None), commands.apps(), None) is not None
+
+
+async def test_the_rules_know_the_app_the_desktop_note_names(monkeypatch):
+    note = (await looked(monkeypatch, WHOLE_SCREEN))[len(WHOLE_SCREEN):]
+    app = re.search(r"computer\.app\([^()]*\)", note)[0]
+    opens = '.element(8).perform_action("Invoke.Invoke")'
+    assert not asked(app + opens)
+    assert asked("computer.app(0)" + opens)  # a number in no list may be any app
+    assert asked('computer.app("cmd")' + opens) and asked('computer.app("someone else")' + opens)
+    assert asked(app + '.type_text("notepad")')  # what is typed there may start a program
+    run = {"commands": frozenset({"run"}), "front": Kind.COMMANDS, "front_name": "Run"}  # as read with the Run dialog open
+    assert asked(app + '.type_text("notepad")', **run) and asked('computer.app("Run")' + opens, **run)
 
 
 async def test_a_folder_named_like_the_desktop_is_not_taken_for_it(monkeypatch):

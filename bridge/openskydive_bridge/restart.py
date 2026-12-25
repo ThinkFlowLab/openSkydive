@@ -108,8 +108,9 @@ def closed_not_listed_note(platform: str) -> str:
 # The desktop's own line in the Windows driver's look at the whole screen. The driver writes a window's title as a
 # JSON string, so a title cannot make a line of this form. "explorer" is the process's name in every language.
 _WHOLE_SCREEN = re.compile(r"^Desktop: full view$", re.MULTILINE)
-_DESKTOP_WINDOW = re.compile(r'^  "(?i:explorer)" — "Program Manager" \([^()\n]*\) window=([0-9]+); '
+_DESKTOP_WINDOW = re.compile(r'^  "((?i:explorer))" — "Program Manager" \([^()\n]*\) window=([0-9]+); '
                              r"application: computer\.app\(([0-9]+)\)$", re.MULTILINE)
+_EXPLORER_WINDOW = re.compile(r'^  "(?i:explorer)" — .*$', re.MULTILINE)
 # After a blank line: the toolkit's history knows a result by its own text and what follows a blank line (history.py).
 DESKTOP_NOTE = ('\n\n(The desktop\'s icons are in window {window} of computer.app({app}). To open one, read '
                 'computer.app({app}).read(window={window}, view="tree") and use the item\'s "Invoke.Invoke" action '
@@ -125,8 +126,11 @@ def desktop_note(text: str, platform: str) -> str:
     lines = _DESKTOP_WINDOW.findall(text)
     if not lines:
         return ""
-    window, app = lines[-1]  # windows are listed front to back: a folder of that name comes before the desktop
-    return DESKTOP_NOTE.format(window=window, app=app)
+    name, window, number = lines[-1]  # windows are listed front to back: a folder of that name comes before the desktop
+    # By its name the question before a step knows the app; by a number only after a list of apps gave it (runs of
+    # 12-25: the icon's own action was asked about). Two apps of that name: the number is the only one that tells.
+    shared = any(not line.endswith(f"; application: computer.app({number})") for line in _EXPLORER_WINDOW.findall(text))
+    return DESKTOP_NOTE.format(window=window, app=number if shared else f'"{name}"')
 
 
 # What both agents are told up front (preamble.py puts it before every request): the same words on each path.
