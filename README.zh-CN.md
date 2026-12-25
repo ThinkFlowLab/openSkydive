@@ -307,9 +307,27 @@ https://github.com/ThinkFlowLab/openSkydive/blob/main/README.zh-CN.md#下载
 
 - **macOS** 运行 `scripts/start.sh`。
 - **Debian 或 Ubuntu（X11）** 先运行 `sudo apt install $(cat scripts/linux-packages.txt)`，再运行 `scripts/start.sh`。
-- **Windows x64** 还需安装 Visual Studio C++ 生成工具和 .NET Framework 4.8。在 PowerShell 中运行 `.\scripts\build-exe.ps1 -Install`，即可构建并为当前用户安装。[Windows 构建说明](docs/install.md#windows)
+- **Windows x64** 还需安装 Visual Studio C++ 生成工具和 .NET Framework 4.8。要直接运行源码版，请在仓库根目录打开 PowerShell，逐条执行以下命令。等第一条命令输出 `Done.` 后再继续。
 
-首次启动会自动准备运行环境。然后按[快速开始](#快速开始)配置。Mac 和 Linux 可在仓库根目录运行 `cargo run --manifest-path src-tauri/Cargo.toml --quiet -- --doctor --json` 检查源码版。Windows 使用[安装版自检命令](#检查安装状态)。
+  ```powershell
+  .\scripts\setup-agent.ps1
+  npm ci
+  npx tauri dev
+  ```
+
+  如果欢迎窗口提示 **Agent runtime: not found**，并显示路径 `bridge\runtime\python.exe`，请重新运行 `.\scripts\setup-agent.ps1`，成功后点击 **Try again**。这个脚本会创建 `bridge\.venv` 并编译 Windows 驱动。驱动更新后也要重新运行该脚本。
+
+  如需构建安装包并为当前用户安装，请运行 `.\scripts\build-exe.ps1 -Install`。[Windows 构建说明](docs/install.md#windows)
+
+首次启动时，按[快速开始](#快速开始)配置。
+
+在 macOS、Linux 或 Windows 上，配置好智能体后，可在仓库根目录运行以下命令检查源码版。Windows 用户请先停止 `npx tauri dev`，以便 Cargo 在需要时重新构建可执行文件。
+
+```sh
+cargo run --manifest-path src-tauri/Cargo.toml --quiet -- --doctor --json
+```
+
+该命令检查本地运行环境，不会调用模型。安装版请参阅[检查安装状态](#检查安装状态)。
 
 ## 使用指南
 
