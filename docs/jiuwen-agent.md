@@ -25,9 +25,16 @@ It has two tools:
   check compares pictures. The plan still waits the half second, except after a click with no check when the next step
   clicks another numbered element: that next click then comes sooner, and its element is read again just before it, as
   always.
-  `OPENSKYDIVE_PLAN_QUICK_CLICKS=0` in the bridge's environment brings the picture back after every click, as does
-  a driver without patch 0027. A step titled with one digit ("Press 1") whose element is the key of another
-  digit presses the one key with that digit, and the report says so; with none or several such keys it does not run.
+  On Linux there is no such wait; the driver reads all the controls of the window after a click, which takes longer than
+  the click. After a click with no check, when the next step clicks another numbered element, that read is left out
+  (patch 0034) once the application has reported a change and is quiet (patch 0032), where a clock in the window does
+  not count once it has ticked before (patch 0044). When it reports none within 350 ms, the click had to be sent by the
+  mouse, or the control is on a web page (also in an application made of one), the window is read as before. A native
+  application that reports one change at once and changes the next control, or opens a dialog, later can be too late to
+  stop the next click, which the longer read often did. `OPENSKYDIVE_PLAN_QUICK_CLICKS=0` in the bridge's environment
+  brings the picture and the read back after every click, as does a driver without patch 0027 (on Linux: 0013 or 0034).
+  A step titled with one digit ("Press 1") whose element is the key of another digit presses the one key with that
+  digit, and the report says so; with none or several such keys it does not run.
 
 With the local model installed it has two more, `locate` and `watch_and_click` (below).
 

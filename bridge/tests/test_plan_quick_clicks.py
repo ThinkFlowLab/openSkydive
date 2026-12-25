@@ -17,16 +17,17 @@ from openskydive_bridge.scope import EveryApp
 from openskydive_bridge.window_frames import DeliveredFrames
 
 from .test_always_ask import authorizer_for
-from .test_plan_runner import Calculator, plan, press, runner
+from .test_plan_runner import Calculator, Watch, plan, press, runner
 
 QUICK = 'computer.app("Wizard").element(3).click(observe="none")'
+REPORTED = 'computer.app("Wizard").element(3).click(settle="reported")'  # on Linux
 PLAIN = 'computer.app("Wizard").element(3).click()'
 
 
 class QuickCalculator(Calculator):
     """A Calculator whose driver has the patch, with the setting on."""
 
-    quick_clicks = True
+    quick_clicks = driver_options.UNSEEN
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -34,8 +35,14 @@ class QuickCalculator(Calculator):
 
     async def act(self, title, code, *, quick=False, **options):
         self.quick.append(quick)
-        assert quick == ('observe="none"' in code), code
+        assert quick == (self.quick_clicks in code), code
         return await super().act(title, code, **options)
+
+
+class LinuxCalculator(QuickCalculator):
+    """Its driver answers early instead, and only a click that the plan does not wait for may ask for it."""
+
+    quick_clicks = driver_options.REPORTED
 
 
 async def waits(desktop, *steps) -> tuple[list[float], object]:
@@ -72,6 +79,41 @@ async def test_a_click_before_another_click_by_number_is_quick():
     assert outcome.complete, outcome.text
     assert desktop.quick == [True, True, True] and desktop.display == "789"
     assert [record.get("quick") for record in outcome.records] == [True, True, None]
+
+
+async def test_on_linux_only_an_unchecked_click_before_another_click_by_number_asks_for_an_early_answer():
+    desktop = LinuxCalculator()
+    waited, outcome = await waits(desktop, press(9, "7"), press(10, "8"), press(11, "9", "789"))
+    assert outcome.complete and desktop.quick == [True, True, False] and not any(waited), outcome.text
+    assert [record.get("quick") for record in outcome.records] == [True, True, None]
+    for steps in ([press(9, "7", "7"), press(10, "8")], [press(9, "7")], [press(9, "7"), KEY], [press(9, "7"), POINT],
+                  [press(10, "8"), press(10, "8")], [{**press(9, "7"), "title": "Delete the file"}, press(10, "8")]):
+        desktop = LinuxCalculator()
+        waited, _ = await waits(desktop, *steps)
+        assert not any(desktop.quick) and not any(waited), steps  # the driver's whole read, and no wait added to it
+
+
+async def test_a_pause_or_a_new_instruction_during_a_quick_click_is_seen_before_the_next_one():
+    """A touch of the mouse or keyboard pauses the run (hands_off.py), here while the first quick click is under way.
+    The next click knows of the pause (PlanRun._after_pause), as after any other step."""
+    for what in ("pause", "instruction"):
+        desktop, watch = QuickCalculator(), Watch()
+        act = desktop.act
+
+        async def touched(title, code, *, act=act, watch=watch, what=what, **options):
+            reply = await act(title, code, **options)
+            if what == "pause":
+                watch.pauses = watch.pauses or 1
+            else:
+                watch.instruction = True
+            return reply
+
+        desktop.act = touched
+        outcome = await runner(desktop, watch=watch)(plan(press(9, "7"), press(10, "8"), press(11, "9", "789")))
+        if what == "instruction":
+            assert desktop.quick == [True] and not outcome.complete, outcome.text
+        else:
+            assert outcome.complete and [bool(r.get("held")) for r in outcome.records] == [False, True, False]
 
 
 @pytest.mark.parametrize("check", [{"kind": "tree_text", "text": "text 7"}, {"kind": "screen_change"}],
@@ -267,11 +309,15 @@ async def test_without_the_setting_or_the_patch_every_step_is_as_before():
 
 async def test_the_authorizer_lets_only_the_plans_own_click_have_an_early_picture():
     authorizer, _, _ = authorizer_for()
-    assert await authorizer("Press Next", QUICK, quick=True) is None
-    assert await authorizer("Press Next", QUICK) == BRIDGE_ONLY_NOTE  # the model's own code
+    for code in (QUICK, REPORTED):
+        assert await authorizer("Press Next", code, quick=True) is None
+        assert await authorizer("Press Next", code) == BRIDGE_ONLY_NOTE  # the model's own code
     for code in ('computer.app("Wizard").element(3).click(settle="none")',
                  'computer.app("Wizard").element(3).click(observe="none", settle="reported")',
                  'computer.app("Wizard").element(3).click(ClickOption(count=2), observe="none")',
+                 'computer.app("Wizard").element(3).click(settle="reported", observe="none")',
+                 'computer.app("Wizard").element(3).click(settle="none")',
+                 'computer.app("Wizard").element(3).click(observe="reported")',
                  'computer.app("Wizard").element(True).click(observe="none")',
                  'computer.app("Wizard").element(n).click(observe="none")',
                  'computer.app("Wizard").click(at=(1, 2), observe="none")',
@@ -322,7 +368,7 @@ async def test_toolkit_desktop_passes_the_word_only_when_set_and_the_receipt_on(
     async def authorize(title, code, **options):
         asked.append(options)
 
-    desktop = ToolkitDesktop(Toolkit(), authorize, saw=seen.append, quick_clicks=True)
+    desktop = ToolkitDesktop(Toolkit(), authorize, saw=seen.append, quick_clicks=driver_options.UNSEEN)
     assert desktop.quick_clicks and not ToolkitDesktop(Toolkit(), authorize).quick_clicks
     assert (await desktop.act("Press", QUICK, quick=True)).text == receipt
     await desktop.act("Press", PLAIN)
@@ -350,22 +396,23 @@ async def test_a_quick_click_on_a_risky_control_is_still_asked_about():
     assert asked[0] == asked[1] and len(asked[0]) == 1, asked
 
 
-def test_it_is_on_by_default_on_windows_only_needs_the_patch_and_0_turns_it_off(monkeypatch):
+def test_it_is_on_by_default_on_windows_and_linux_needs_the_patch_and_0_turns_it_off(monkeypatch):
     name = driver_options.PLAN_QUICK_CLICKS
-    assert not driver_options.plan_quick_clicks({}, "win32")  # conftest: the driver has no patch 0027
-    monkeypatch.setattr(driver_options, "element_click_supported", lambda: True)
-    for env in ({}, {name: ""}, {name: "1"}):
-        assert driver_options.plan_quick_clicks(env, "win32")
-    for value in ("0", " 0 "):
-        assert not driver_options.plan_quick_clicks({name: value}, "win32")
+    assert driver_options.plan_quick_clicks({}, "win32") == ""  # conftest: the driver has neither patch
+    assert driver_options.plan_quick_clicks({}, "linux") == ""
+    monkeypatch.setattr(driver_options, "element_click_supported", lambda option: True)
+    for system, option in (("win32", driver_options.UNSEEN), ("linux", driver_options.REPORTED)):
+        for env in ({}, {name: ""}, {name: "1"}):
+            assert driver_options.plan_quick_clicks(env, system) == option
+        for value in ("0", " 0 "):
+            assert not driver_options.plan_quick_clicks({name: value}, system)
 
-    def asked():
-        raise AssertionError("the driver is looked at only on Windows")
+    def asked(option):
+        raise AssertionError("the driver is not looked at on macOS")
 
     monkeypatch.setattr(driver_options, "element_click_supported", asked)
-    for system in ("darwin", "linux"):
-        for env in ({}, {name: "1"}):
-            assert not driver_options.plan_quick_clicks(env, system)
+    for env in ({}, {name: "1"}):
+        assert not driver_options.plan_quick_clicks(env, "darwin")
 
 
 class EarlyPicture(dict):
@@ -444,7 +491,7 @@ async def test_checks_looks_and_the_models_report_never_use_an_early_picture(las
         return None
 
     seen: list[str] = []
-    desktop = ToolkitDesktop(driver, yes, saw=seen.append, quick_clicks=True)
+    desktop = ToolkitDesktop(driver, yes, saw=seen.append, quick_clicks=driver_options.UNSEEN)
     tool = RunPlanTool(lambda: desktop, PlanState(), frames=lambda: DeliveredFrames(driver.read, yes))
     # A region_change step is judged by pictures of its own and is no click of an element.
     result = await tool.invoke(plan(press(9, "7"), press(10, "8"), last))

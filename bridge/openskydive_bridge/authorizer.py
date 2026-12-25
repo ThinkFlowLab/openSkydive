@@ -134,7 +134,7 @@ INTERRUPTED = "Not run: the task was interrupted before this step started. Check
 # Code from the model may not use them: it would not see what its click did. The loop's clicks reach the
 # Authorizer with their agreement (``agreed_click`` allows observe="none" there); its background check's read is
 # the bridge's own look (``may_look``), which does not come here. run_plan's clicks come with ``quick``, and may be
-# only ``quick_element_click`` (observe="none": no picture after it).
+# only ``quick_element_click`` (observe="none": no picture after it; settle="reported": an early answer, on Linux).
 BRIDGE_ONLY = ("observe", "settle")
 BRIDGE_ONLY_NOTE = ("Not run: observe= and settle= are for openSkydive's own steps. Leave them out: "
                     "click, then read the result.")
@@ -349,8 +349,9 @@ def agreed_click(code: str) -> tuple[str | int, float, float, int] | None:
 
 
 def quick_element_click(code: str) -> bool:
-    """Whether the code is exactly ``computer.app(<app>).element(<number>).click(observe="none")``: the click run_plan
-    writes for a step whose result nobody looks at (``plan_steps.step_code``)."""
+    """Whether the code is exactly ``computer.app(<app>).element(<number>).click(observe="none")``, or the same with
+    ``settle="reported"`` (on Linux): the click run_plan writes for a step whose result nobody looks at
+    (``plan_steps.step_code``)."""
     try:
         tree = ast.parse(code)
     except (SyntaxError, ValueError):
@@ -362,7 +363,8 @@ def quick_element_click(code: str) -> bool:
                         func=ast.Attribute(value=ast.Name(id="computer"), attr="app"),
                         args=[ast.Constant(value=app)], keywords=[]), attr="element"),
                     args=[ast.Constant(value=number)], keywords=[]), attr="click"),
-                args=[], keywords=[ast.keyword(arg="observe", value=ast.Constant(value="none"))]))]:
+                args=[], keywords=[ast.keyword(arg="observe", value=ast.Constant(value="none"))
+                                   | ast.keyword(arg="settle", value=ast.Constant(value="reported"))]))]:
             return type(app) in (str, int) and type(number) is int
     return False
 
@@ -508,7 +510,7 @@ class Authorizer:
         (mode and scope), without asking you, waiting, or noting anything.
 
         ``quick`` is run_plan's word that it wrote this click itself, whose picture nobody looks at: only
-        ``quick_element_click`` may then say observe=. It changes nothing else: the step is judged, asked about
+        ``quick_element_click`` may then say observe= or settle=. It changes nothing else: the step is judged, asked about
         and noted as any other.
 
         ``preview`` (with ``screen_text``, the text read from the window, and ``target``, the

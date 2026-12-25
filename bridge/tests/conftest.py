@@ -71,4 +71,4 @@ def _driver_without_quick_options(monkeypatch):
     from openskydive_bridge import driver_options
 
     monkeypatch.setattr(driver_options, "supported", lambda: False)
-    monkeypatch.setattr(driver_options, "element_click_supported", lambda: False)  # patch 0027's
+    monkeypatch.setattr(driver_options, "element_click_supported", lambda option: False)  # patches 0013, 0027

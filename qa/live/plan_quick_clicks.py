@@ -99,7 +99,7 @@ async def half(desktop, app: int, digits: str) -> dict:
     outcome = await PlanRun(desktop)({"app": app, "steps": steps})
     seconds = round(time.monotonic() - started, 2)
     tree = (await desktop.read(f'computer.app({app}).read(view="tree", full=True)')).text
-    return {"quick": desktop.quick_clicks, "wanted": digits, "shown": shown(tree), "complete": outcome.complete,
+    return {"quick": bool(desktop.quick_clicks), "wanted": digits, "shown": shown(tree), "complete": outcome.complete,
             "early": sum(bool(r.get("quick")) for r in outcome.records), "seconds": seconds,
             "stopped": "" if outcome.complete else outcome.text[:500]}
 
@@ -111,8 +111,9 @@ async def with_desktops(work) -> None:
     from openskydive_bridge.jiuwen_agent import JiuwenAgent, ToolkitDesktop
 
     env = {**os.environ, driver_options.PLAN_QUICK_CLICKS: "1"}
-    if not driver_options.plan_quick_clicks(env):
-        raise SystemExit("The installed driver does not have patch 0027: run scripts\\setup-agent.ps1 first.")
+    option = driver_options.plan_quick_clicks(env)
+    if not option:
+        raise SystemExit("The installed driver does not have the patch for quick clicks: run the setup again first.")
 
     async def allowed(title, code, **options):
         return None
@@ -123,7 +124,7 @@ async def with_desktops(work) -> None:
         await toolkit.connection.start()
         async with toolkit.connection.activity_turn() as turn:
             await turn.run(work([ToolkitDesktop(toolkit, allowed, judges=agent._marks(), quick_clicks=quick)
-                                 for quick in (False, True)]))
+                                 for quick in ("", option)]))
     finally:
         await toolkit.close()
 

@@ -1203,16 +1203,17 @@ def _at(step: Step) -> str:
     return f"at=({x:g}, {y:g})"
 
 
-def step_code(app: Selector, step: Step, *, quick: bool = False) -> str | None:
+def step_code(app: Selector, step: Step, *, quick: str = "") -> str | None:
     """The SDK code that carries out this step through the app's object input; None for a wait.
 
-    ``quick``: a click of an element with no picture after it (driver patch 0027; ``PlanRun._unseen`` says when)."""
+    ``quick``: what a click of an element says so that the driver cuts short what it does after it
+    (``driver_options.plan_quick_clicks``; ``PlanRun._unseen`` and ``_quick`` say when)."""
     target = _place(app, step)
     window = "" if step.window is None else f", window={step.window}"
     match step.kind:
         case "click":
             if quick and step.element is not None:
-                return f'{target}.click(observe="none")'
+                return f"{target}.click({quick})"
             return f"{target}.click()" if step.element is not None else f"{target}.click({_at(step)})"
         case "double_click":
             option = "ClickOption(count=2)"

@@ -44,3 +44,11 @@ jobs:
             tests/test_gemini_signatures.py tests/test_background_input.py tests/test_live_brain_controls.py \
             tests/test_app_bindings.py tests/test_call_target_check.py tests/test_element_baseline_marks.py \
             tests/test_gateway.py tests/test_driver_patches.py tests/test_plan_quick_clicks.py
+      - name: Test when the Linux driver takes an action by number for answered
+        working-directory: ${{ runner.temp }}/computer-use
+        run: |
+          python -m pytest -o addopts= -q -rs \
+            tests/regression/test_linux_action_reaction.py \
+            tests/regression/test_linux_paste_until_taken.py \
+            tests/regression/test_linux_click_leaves_out_pointer.py \
+            tests/unit_tests/test_click_reported_linux.py

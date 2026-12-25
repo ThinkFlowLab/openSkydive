@@ -57,6 +57,7 @@ from typing import Awaitable, Callable, Protocol
 
 from .app_selector import Selector, ambiguity_note, ambiguous, candidates, candidates_code
 from .authorizer import NOT_RUN
+from . import driver_options
 from .element_labels import own_words, same_element as _same, tree_labels
 from .gate import risky_element, risky_words
 from .id_ledger import UNREAD, WINDOW_FOR_STEP
@@ -132,7 +133,8 @@ HELD = Held()
 
 
 class Desktop(Protocol):
-    # Optional, off without it: ``quick_clicks``, whether the picture after a click may be left out (PlanRun._unseen).
+    # Optional, off without it: ``quick_clicks``, what a click says so that the driver does less after it
+    # (driver_options.plan_quick_clicks; PlanRun._unseen and _quick say which clicks).
     # risky: the step is hard to take back, so the bridge asks the user first (when confirmations are on).
     # quick: the code is such a click, written by the plan (passed only then).
     async def act(self, title: str, code: str, *, risky: bool = False,
@@ -517,11 +519,15 @@ class PlanRun:
                         else None)
                 unseen = not asked and self._unseen(step)
                 quick = unseen and self._quick(step)
+                option = getattr(self._desktop, "quick_clicks", "")
+                if option == driver_options.REPORTED:
+                    unseen = quick  # it answers early but does not wait: a click that is waited for keeps the whole read
                 record.pop("quick", None)  # from an attempt that a pause held back
                 if quick:
                     record["quick"] = True
                 try:
-                    reply = await self._act(step, step_code(app, step, quick=unseen), asked, record, hook, quick=unseen)
+                    reply = await self._act(step, step_code(app, step, quick=option if unseen else ""), asked, record, hook,
+                                            quick=unseen)
                 except _Stop:
                     if seen and record.get("result") in ("timed out", "error") and self._deadline > self._clock():
                         # (With the plan's own time used up nothing more can be read, and the tree it has is given.)
@@ -616,7 +622,7 @@ class PlanRun:
         """Whether nobody looks at the driver's picture after this click, so that it is left out: a check reads the
         app's tree itself, until it holds or its time is up, and only the plan's report goes to the model, from a read
         of its own. A click whose title or element reads as risky, which often opens a dialog, keeps it."""
-        return (getattr(self._desktop, "quick_clicks", False) and step.kind == "click" and step.element is not None
+        return (bool(getattr(self._desktop, "quick_clicks", "")) and step.kind == "click" and step.element is not None
                 and step.expect.kind != REGION_CHANGE and not risky_words(step.title))
 
     def _quick(self, step: Step) -> bool:

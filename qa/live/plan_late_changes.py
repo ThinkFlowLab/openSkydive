@@ -137,7 +137,7 @@ async def trial(desktop, page: Page, app: int, number: int, kind: str, delay: in
     outcome = await PlanRun(desktop)({"app": app, "steps": steps})
     await asyncio.sleep(0.5)  # the page's last report
     clicks = [click for click in page.clicks if click["n"] == number]
-    return {"trial": number, "quick": desktop.quick_clicks, "kind": kind, "delay": delay,
+    return {"trial": number, "quick": bool(desktop.quick_clicks), "kind": kind, "delay": delay,
             "result": result(kind, clicks, outcome.complete, outcome.text),
             "early_picture": any(r.get("quick") for r in outcome.records),
             "ms": clicks[1]["ms"] if len(clicks) > 1 else None, "clicks": clicks,

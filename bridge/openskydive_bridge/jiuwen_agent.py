@@ -458,9 +458,9 @@ class ToolkitDesktop:
     """
 
     def __init__(self, toolkit: Any, authorize, holds=lambda: 0, steered=lambda: False, call=None, saw=None,
-                 look=None, undispatched=None, saw_element=None, judges=False, renewed=None, quick_clicks=False):
+                 look=None, undispatched=None, saw_element=None, judges=False, renewed=None, quick_clicks=""):
         self._toolkit = toolkit
-        self.quick_clicks = quick_clicks  # a plan's click may leave out the picture after it (PlanRun._unseen)
+        self.quick_clicks = quick_clicks  # what a plan's click may say (driver_options.plan_quick_clicks)
         # Counts a driver session that the connection is about to replace (RealAgent._driver_renewed): a read here may
         # be the call that sets the reset off.
         self._renewed = renewed or (lambda: None)
