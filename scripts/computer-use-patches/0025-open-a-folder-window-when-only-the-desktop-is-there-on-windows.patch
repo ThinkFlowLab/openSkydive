@@ -136,7 +136,7 @@ index 996a3ed..f002e31 100644
              # A window appeared before the native recheck. No request is pending.
              directory, _ = await resolve(controller, ui, "tree", allow_startup=False)
 diff --git a/computer_use_engine/interaction/query/instances/pipeline.py b/computer_use_engine/interaction/query/instances/pipeline.py
-index 8245697..f786c45 100644
+index ec28588..c5915df 100644
 --- a/computer_use_engine/interaction/query/instances/pipeline.py
 +++ b/computer_use_engine/interaction/query/instances/pipeline.py
 @@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
@@ -144,10 +144,10 @@ index 8245697..f786c45 100644
  from computer_use.diagnostics import local_failure
  from computer_use.identity import FrozenRecord
 +from computer_use.interaction.application_reopen import ONLY_DESKTOP
+ from computer_use.native.query.closed_apps import running_and_closed
  from computer_use.session.interfaces import ApplicationEntry
  
- if TYPE_CHECKING:
-@@ -56,6 +57,8 @@ class ApplicationDiscoveryPipeline:
+@@ -60,6 +61,8 @@ class ApplicationDiscoveryPipeline:
                  display += f" · {count} window" + ("" if count == 1 else "s")
                  if titles:
                      display += " " + ", ".join(repr(title) for title in titles)
@@ -178,11 +178,11 @@ index ddb147c..c5640c6 100644
      return "\n".join(lines)
  
 diff --git a/computer_use_engine/protocol/directory.py b/computer_use_engine/protocol/directory.py
-index 5680529..cf2e5b9 100644
+index dfdf820..4d6039c 100644
 --- a/computer_use_engine/protocol/directory.py
 +++ b/computer_use_engine/protocol/directory.py
-@@ -18,7 +18,9 @@ _application = obj(
-         identifier=string().nullable(),
+@@ -19,7 +19,9 @@ _application = obj(
+         closed=boolean().optional(),
          aliases=array(identity, max=16).optional(),
          matchKeys=array(identity, max=64).optional(),
 -        windowSummary=obj({"count": count, "titles": array(identity, max=2)}).optional(),
@@ -192,7 +192,7 @@ index 5680529..cf2e5b9 100644
          windows=array(obj(dict(selector=identity, window=identity)), max=512).optional(),
      )
  )
-@@ -86,6 +88,7 @@ _schemas = {
+@@ -88,6 +90,7 @@ _schemas = {
              appChange=app_change.nullable().optional(),
              surfaces=array(obj({**_surface_fields, "windowLayoutToken": unknown().optional()}), max=512),
              rootDiscoveryComplete=boolean(),
@@ -247,10 +247,10 @@ index 40492fd..23a2eaa 100644
  若要原样插入多行文本和制表符，使用 `paste`。收到派发回执后先观察原目标，再决定下一步操作。
  macOS 和 Windows 支持 `app.close_window(ref)`，保存确认由调用方处理。
 diff --git a/os_adapter/windows/Sources/Objects/NativeStore.cs b/os_adapter/windows/Sources/Objects/NativeStore.cs
-index 0131291..f7113f7 100644
+index 1a139f3..b0e432d 100644
 --- a/os_adapter/windows/Sources/Objects/NativeStore.cs
 +++ b/os_adapter/windows/Sources/Objects/NativeStore.cs
-@@ -432,14 +432,64 @@ namespace ComputerUse.Windows
+@@ -434,14 +434,64 @@ namespace ComputerUse.Windows
              applicationNames.Dispose();
          }
  
@@ -317,10 +317,10 @@ index 0131291..f7113f7 100644
              bool otherOpen = false;
              foreach (var window in roots)
 diff --git a/os_adapter/windows/Sources/Read/NativeRead.cs b/os_adapter/windows/Sources/Read/NativeRead.cs
-index b49277a..d2f961f 100644
+index 7c2d990..786aaf2 100644
 --- a/os_adapter/windows/Sources/Read/NativeRead.cs
 +++ b/os_adapter/windows/Sources/Read/NativeRead.cs
-@@ -1458,7 +1458,9 @@ namespace ComputerUse.Windows
+@@ -1469,7 +1469,9 @@ namespace ComputerUse.Windows
                  {
                      var visible = g.Where(w => NativeWindowDiscovery.Visible(w.Native.Handle)).ToArray();
                      var titles = visible.Select(w => Native.Title(w.Native.Handle)).Where(t => t.Length > 0).Take(2);
@@ -331,7 +331,7 @@ index b49277a..d2f961f 100644
                  }
                  if (item.DisplayName != item.Native.Name)
                      row["aliases"] = new[] { NativeReadStore.Text(item.Native.Name) };
-@@ -1716,7 +1718,7 @@ namespace ComputerUse.Windows
+@@ -1727,7 +1729,7 @@ namespace ComputerUse.Windows
              var ended = store.EndedWindows(application);
              if (selected.Count == 0 && ended.Length == 0)
                  throw new Failure("stale_target", "the observed running application no longer has an available window");
@@ -340,7 +340,7 @@ index b49277a..d2f961f 100644
                              "rootDiscoveryComplete", notes.Count == 0 && rows.Cast<Dictionary<string, object>>()
                                  .All(x => (string)x["parentState"] != "unknown"),
                              "stopReasons", notes, "application", application, "provider",
-@@ -1728,6 +1730,8 @@ namespace ComputerUse.Windows
+@@ -1739,6 +1741,8 @@ namespace ComputerUse.Windows
                                           : "unavailable",
                                       "attribute", null, "writeStatus", null),
                              "surfaces", rows, "endedWindows", ended);
@@ -350,7 +350,7 @@ index b49277a..d2f961f 100644
  
          public object Inspect(Dictionary<string, object> target, Dictionary<string, object> query, Request r)
 diff --git a/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs b/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
-index 6d8790d..bbc42cb 100644
+index 6dbbca4..8811469 100644
 --- a/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
 +++ b/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
 @@ -12,7 +12,7 @@ namespace ComputerUse.Windows
@@ -425,7 +425,7 @@ index 6d8790d..bbc42cb 100644
          internal object Lookup(Dictionary<string, object> query, Request request)
          {
              double start = Wire.Now;
-@@ -212,7 +251,8 @@ namespace ComputerUse.Windows
+@@ -213,7 +252,8 @@ namespace ComputerUse.Windows
          static bool Matches(NativeApplicationEntry entry, NativeWindowRecord window, Request request)
          {
              request.Check();
@@ -436,10 +436,10 @@ index 6d8790d..bbc42cb 100644
              // A hosted window can declare its own AUMID. Packaged desktop
              // apps such as Paint can instead expose it on the owning process.
 diff --git a/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs b/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
-index f3c2d72..025d0bb 100644
+index de5e570..4430ccd 100644
 --- a/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
 +++ b/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
-@@ -259,9 +259,26 @@ namespace ComputerUse.Windows
+@@ -304,9 +304,26 @@ namespace ComputerUse.Windows
              }
          }
  
@@ -467,7 +467,7 @@ index f3c2d72..025d0bb 100644
              try
              {
                  shell = Shell();
-@@ -280,7 +297,20 @@ namespace ComputerUse.Windows
+@@ -325,7 +342,20 @@ namespace ComputerUse.Windows
                          throw new Failure("stale_target", "the selected Windows launch entry changed");
                      target = AppsFolder + @"\" + entry.ShellId;
                  }
@@ -488,7 +488,7 @@ index f3c2d72..025d0bb 100644
                  windows = ((dynamic)shell).Windows();
                  int desktopHandle;
                  desktop = ((dynamic)windows).FindWindowSW(0, 0, 8, out desktopHandle, 1); // SWC_DESKTOP, SWFO_NEEDDISPATCH
-@@ -299,8 +329,6 @@ namespace ComputerUse.Windows
+@@ -344,8 +374,6 @@ namespace ComputerUse.Windows
                  Release(view);
                  Release(desktop);
                  Release(windows);
@@ -556,10 +556,10 @@ index 0000000..027fe4e
 +    }
 +}
 diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
-index b5f5082..8691a28 100644
+index 1cb1da7..69cd943 100644
 --- a/tests/native/windows/IntentTests.cs
 +++ b/tests/native/windows/IntentTests.cs
-@@ -1536,6 +1536,7 @@ namespace ComputerUse.Windows
+@@ -1575,6 +1575,7 @@ namespace ComputerUse.Windows
              TargetOrder();
              HeldDragTests.Run();
              AppHeldDragTests.Run();

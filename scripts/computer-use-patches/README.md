@@ -44,6 +44,15 @@ Each patch's note says what it does in full. In short:
 - `0009-check-an-element-before-acting-on-it-by-number.patch`: with `COMPUTER_USE_ELEMENT_BASELINE=1`, an action on an
   element by number is not sent when its role or name changed since the host's model last saw it. Off otherwise; the
   bridge turns it on where the driver has it and marks the calls whose reads count.
+- `0010-name-running-linux-apps-as-the-desktop-does.patch`: on Linux a running app also has the names of the one
+  installed entry whose program it runs (gnome-calculator is also Calculator and 计算器), and the MCP server gets the
+  desktop's language (`LANG`, `LANGUAGE`, `LC_ALL`, `LC_MESSAGES`), so that it lists apps by the names the menu shows.
+- `0011-find-a-closed-app-by-name.patch`: `computer.list_apps(closed=name)` also gives the closed app of exactly that
+  name on Linux and Windows, for the bridge to open the app a spoken request names before the model's first call. On
+  Windows a running app that is listed by its file (win32calc) then also has the name of its Start-menu entry.
+  Installed apps with a longer name that holds that one come with it, so that the bridge does not open the wrong one.
+- `0012-wait-for-a-linux-app-s-elements-after-opening-it.patch`: on Linux, opening an app and reading it in one call
+  waits up to 1.5 s for the window's elements, which come a little after the window. That read was often empty.
 - `0013-let-a-click-end-the-wait-on-the-windows-report-on-windows.patch`: `Element.click(settle="reported")`. On
   Windows the picture after that click is taken once the window has reported a change and is quiet, at most the 500 ms
   that every other picture waits. For a click whose picture nobody looks at.

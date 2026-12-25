@@ -272,24 +272,39 @@ class Refresher:
         self._mark = mark
         self._clock = clock
         self._listed = False
-        self.closed_apps: list = []  # the closed apps of the last opening(closed=True), for open_first.py
+        self.closed_apps: list = []  # the closed apps of the last opening(closed=...), for open_first.py
+        self.listing_ms: float | None = None  # how long the last opening's listing took, for the run log
+        self.listing_driver_s = 0.0  # of that, the driver's part: without a pause the listing waited for
+        self._asked_driver: float | None = None
 
     def started(self) -> None:
         """A new task: list the apps again before its first computer_use call."""
         self._listed = False
 
-    async def opening(self, closed: bool = False) -> str | None:
+    async def opening(self, closed: str | None = None) -> str | None:
         """At a task's start: list the apps, if the run lets it, for the model to be given with the request; the
         task's first call then lists nothing more. None when nothing was listed (Private mode, a failure, a
         timeout or an empty listing).
 
-        ``closed``: list the closed apps too, in the same call, for open_first.py; they are kept in ``closed_apps``
-        and not given to the model."""
+        ``closed``, an app's name: list the closed apps too, in the same call, for open_first.py (on Linux and
+        Windows only that one and those whose longer name holds its); they are kept in
+        ``closed_apps`` and not given to the model. When that call fails, the running apps are listed as without
+        it: looking for the app to open must not cost the task its app list (``lookup_failed``: the closed apps are
+        then not known, which is not the same as none)."""
         from .open_first import split_listing, with_closed
 
         self._listed = True
-        self.closed_apps = []
-        result = await self._listing("before_task", shared=True, code=with_closed(OPENING_LIST) if closed else OPENING_LIST)
+        self.closed_apps, self.lookup_failed = [], False
+        started, self.listing_driver_s = self._clock(), 0.0
+        for code in ([with_closed(OPENING_LIST, closed)] if closed else []) + [OPENING_LIST]:
+            self._asked_driver = None
+            result = await self._listing("before_task", shared=True, code=code)
+            if self._asked_driver is not None:
+                self.listing_driver_s += self._clock() - self._asked_driver
+            if not getattr(result, "isError", False):  # listed, not let by the run, or timed out
+                break
+            self.lookup_failed = bool(closed)
+        self.listing_ms = round((self._clock() - started) * 1000, 1)
         if result is None or getattr(result, "isError", False):
             return None
         if not closed:
@@ -386,6 +401,7 @@ class Refresher:
             if note is not None:
                 self._mark("apps_not_listed", why=why)  # Private mode, or no run
                 return None
+            self._asked_driver = self._clock()
             listing = asyncio.ensure_future(
                 self._connection_call("computer_use", {"title": LIST_TITLE, "code": code}))
             listing.add_done_callback(_quietly)

@@ -12,6 +12,7 @@ import sys
 import time
 from typing import Any, Callable, Mapping
 
+from . import code_loop
 from .agent_port import Authorize, OnEvent
 from .code_check import KNOWN, check
 from .code_loop import Cut, Worker, begin_run, limited, reset_when_held
@@ -34,8 +35,8 @@ from .model_config import (
 )
 from . import driver_patches
 from .driver_warm import CONNECT_AND_LIST, CONNECT_ONLY, CONNECT_TITLE, Warmth
-from .openjiuwen_shapes import AgentFailed, Call, answer_text, as_sent, read_call
-from .first_look import choose_app, exchange, look_code, running_apps
+from .openjiuwen_shapes import AgentFailed, Call, answer_text, argument_names, as_sent, read_call
+from .first_look import exchange, look_code, named_apps, running_apps
 from . import open_first
 from .restart import Refresher, with_apps
 from .screenshot_budget import ScreenshotBudget
@@ -58,9 +59,19 @@ AGREED_PASTE = "_agreed_paste"
 # Set while the bridge runs a call of its own through the model's path whose text the model does not get (the outcome's
 # readback, an open that is the whole request): the call is not marked (patch 0009).
 _FOR_THE_BRIDGE: contextvars.ContextVar[bool] = contextvars.ContextVar("for_the_bridge", default=False)
+# Set while the bridge makes its first look: that call's part of the limit on getting ready (code_loop.PREPARE_LIMIT).
+_PREPARING: contextvars.ContextVar["_Preparing | None"] = contextvars.ContextVar("preparing", default=None)
 LOOK_TIMEOUT = 120.0  # a look of the bridge's own on the driver connection, as jiuwen_agent.DRIVER_TIMEOUT
 
 _LOG = logging.getLogger(__name__)
+
+
+class _Preparing:
+    """The seconds left for the first look, and whether it was cut there."""
+
+    def __init__(self, left: float):
+        self.left = left
+        self.cut = False
 
 
 def _ignore(kind: str, data: dict[str, Any]) -> None:
@@ -135,13 +146,15 @@ class RealAgent:
                 await self._warmth.ready(lambda event, **fields: self._mark(event, **fields))
                 if self._refresher is not None and self._gives_apps():
                     hint = self._hints.take(self._asked_for()) if open_first.enabled(self._env) else None
+                    named = "none" if hint is None else "given"
                     if not (self._offers_look and getattr(authorize, "acts_on_apps", False) is True):
-                        hint = None  # opens only in a run that acts on apps (Act mode), as the session says
+                        # Opens only in a run that acts on apps (Act mode), as the session says.
+                        hint, named = None, "none" if hint is None else "not_used"
                     # Under the watch above: the listing waits in may_look while the run is paused.
-                    listing = await (self._refresher.opening(closed=True) if hint else self._refresher.opening())
+                    listing = await (self._refresher.opening(closed=hint.app) if hint else self._refresher.opening())
                     self.ledger.know_apps(running_apps(listing) if listing else [])
                     if self._offers_look:
-                        self._look = await self._take_first_look(listing, hint)
+                        self._look = await self._take_first_look(listing, hint, named)
                     query = with_apps(query, listing)
                 carried, self._carried = self._carried, None
                 if (self._look is None and carried is not None and carried[0] == conversation_id
@@ -196,23 +209,48 @@ class RealAgent:
         return (getattr(self._authorize, "asked_for", "") or "").strip() or None
 
     async def _take_first_look(self, listing: str | None,
-                               hint: "open_first.Hint | None" = None) -> tuple[dict, dict] | None:
+                               hint: "open_first.Hint | None" = None,
+                               hinted: str = "none") -> tuple[dict, dict] | None:
         """The bridge's read of the one running app the request names (first_look.py), as the model's own call and
         that call's reply, or None. Checked and run as the model's own computer_use call would be, so the overlay shows
         it, the run's limits, pause and stop apply, and its element numbers count as the model's.
 
         With a hint from the ear (open_first.py) naming a closed app the request names, the same read opens it first;
         the reply then says openSkydive made the call. When opening was the whole request and it opened, nothing is
-        given: the run ends with no model call (``_opened_only``)."""
+        given: the run ends with no model call (``_opened_only``).
+
+        The run log's ``first_look`` line says what was chosen from, in counts and fixed words only, never a name or
+        the user's words: ``hint`` (``hinted``: the ear named an app to open or not, or this run does not use it),
+        ``windowed`` and ``named`` (the running apps with a window, and those the request
+        names as they are written), ``closed`` and
+        ``open`` (with a hint: the closed apps listed, those of a longer name included, and what
+        open_first.open_or_why said), ``list_ms`` (the listing, the closed app's lookup included) and,
+        for a read that was made, ``ms`` (the open included) and ``cut`` (it reached the limit on getting ready, code_loop.PREPARE_LIMIT)."""
         request = self._asked_for()
         apps = running_apps(listing) if listing else []
-        opening = (open_first.choose_open(hint.app, request, apps, getattr(self._refresher, "closed_apps", []))
-                   if hint is not None and request else None)
-        app = opening or (choose_app(apps, request) if request else None)
+        closed = getattr(self._refresher, "closed_apps", [])
+        opening, verdict = (open_first.open_or_why(hint.app, request, apps, closed)
+                            if hint is not None and request else (None, "not_asked"))
+        named = named_apps(apps, request) if request else []
+        app = opening or (named[0] if len(named) == 1 else None)
+        if app is None and not named and hint is not None and request:
+            app = open_first.running_named(hint.app, request, apps, closed)
+        windowed = sum(1 for _, windows, _ in apps if windows > 0)
+        seen = {"hint": hinted, "windowed": windowed, "named": len(named), "closed": len(closed), "open": verdict,
+                "list_ms": getattr(self._refresher, "listing_ms", None)}
         if app is None or self._toolkit is None:
-            # Why there was none, in counts only: the apps with a window, and whether the request could be read.
-            self._mark("first_look", ok=None, windowed=sum(1 for _, windows, _ in apps if windows > 0),
-                       request=request is not None)
+            why = ("no_words" if request is None else "no_toolkit" if app is not None else "not_listed" if not apps
+                   else "several_named" if named else "none_named" if windowed else "no_window")
+            self._mark("first_look", ok=None, why=why, request=request is not None, **seen)
+            return None
+        if getattr(self._refresher, "lookup_failed", False):
+            # The words may name a closed app whose name holds the running one's (Outlook Express): not known now.
+            self._mark("first_look", ok=None, why="lookup_failed", request=True, **seen)
+            return None
+        # What the driver took to list the apps counts too; what the user took (a pause, a question) does not.
+        left = code_loop.PREPARE_LIMIT - getattr(self._refresher, "listing_driver_s", 0.0)
+        if left <= 0:
+            self._mark("first_look", ok=None, why="no_time", request=True, **seen)
             return None
         self.ledger.new_task()
         code, title = look_code(app), f"{'Open' if opening else 'Read'} {app}"
@@ -220,21 +258,25 @@ class RealAgent:
         call = await screen({"title": title, "code": code}, self._look_authorize(), self._offers_watch,
                             self._offers_plan)
         if not isinstance(call, Call):
-            self._mark("first_look", ok=False, refused=True)
+            self._mark("first_look", ok=False, refused=True, **seen)
             return None
         # An open that is the whole request is given to no model when it works (``_opened_only``): its read may not
         # become what the driver compares an element with (patch 0009). One that fails is given unmarked.
         token = _FOR_THE_BRIDGE.set(bool(opening and hint is not None and hint.only))
+        preparing = _Preparing(left)
+        prepared = _PREPARING.set(preparing)
         try:
             output = await self._toolkit.call(GATED_TOOL, dict(call.arguments))
         finally:
+            _PREPARING.reset(prepared)
             _FOR_THE_BRIDGE.reset(token)
         ok = bool(getattr(output, "success", False))
         self._mark("first_look", ok=ok, ms=round((time.monotonic() - started) * 1000, 1), chars=len(_content(output)),
-                   **({"opened": True, "only": hint.only} if opening else {}))
+                   **({"opened": True, "only": hint.only} if opening else {}),
+                   **({"cut": True} if preparing.cut else {}), **seen)
         content = _content(output)
         if opening and content.strip():
-            content += open_first.OPENED_NOTE.format(app=app)
+            content += (open_first.OPENED_NOTE if ok else open_first.UNFINISHED_NOTE).format(app=app)
         if opening and ok and hint.only:
             self._opened_only = app  # the run ends with no model call; the exchange is kept for a follow-up
         # Given even when the read failed: the model sees the failure and the toolkit's notes, as for its own read.
@@ -519,13 +561,17 @@ class RealAgent:
             return ToolOutput(success=False, data={"content": PLANNED_BEFORE}, error=PLANNED_BEFORE)
         session = self.session
         check_step = getattr(self._authorize, "before_dispatch", None)
+        preparing = None if plan_step else _PREPARING.get()
         outcome = None
         try:
             outcome = await limited(lambda: call(name, self._with_agreed_paste(inputs, code)),
                                     code if isinstance(code, str) else "", getattr(self._authorize, "held", None),
                                     offers_watch=self._offers_watch, plan_step=plan_step,
                                     worker=self._worker, before_dispatch=check_step,
+                                    prepare=None if preparing is None else preparing.left,
                                     after_pause=self._asks_after_pause)
+            if preparing is not None and isinstance(outcome, Cut):
+                preparing.cut = outcome.timed_out
         finally:
             ran = getattr(self._authorize, "code_ran", None)
             if ran is not None and isinstance(code, str):
@@ -743,10 +789,14 @@ def _with_note(output: Any, note: str | None) -> Any:
     return output
 
 
-def unknown_arguments(names: list[str]) -> str:
+def unknown_arguments(names: list[str], offers_plan: bool = False) -> str:
     """What the model is told of arguments computer_use does not have: the driver names only the wrong one, which a
-    model took for a broken tool."""
+    model took for a broken tool. The arguments of a plan are run_plan's: told to send the call again, a model sent the
+    same plan to computer_use up to four times."""
     said = ", ".join(json.dumps(name[:40], ensure_ascii=False) for name in names[:3])
+    if offers_plan and "steps" in names:
+        return (f"Not run: computer_use has no argument {said}. Those are run_plan's arguments, and run_plan is a tool "
+                "of its own. Nothing ran and both tools work: call run_plan with this plan, its steps as a list.")
     return (f"Not run: computer_use has no argument {said}. It takes only \"code\" (a string) and, if you like, "
             "\"title\" (one short string). Nothing ran and the tool works: send the call again with those.")
 
@@ -774,11 +824,11 @@ async def screen(arguments: object, authorize: Authorize, offers_watch: bool = F
     granted = False
     try:
         call = read_call(arguments)
+        unknown = [name for name in argument_names(arguments) if name not in ARGUMENTS and name != BASELINE]
+        if unknown:
+            return unknown_arguments(unknown, offers_plan and call is None)
         if call is None:
             return UNREADABLE
-        unknown = [name for name in call.arguments if name not in ARGUMENTS and name != BASELINE]
-        if unknown:
-            return unknown_arguments(unknown)
         note = check(call.code, offers_watch, KNOWN, offers_plan)
         if note is not None:
             return note
