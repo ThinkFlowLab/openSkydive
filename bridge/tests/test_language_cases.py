@@ -2,6 +2,7 @@
 
 import json
 import random
+import time
 import unicodedata
 
 import pytest
@@ -210,3 +211,44 @@ def test_the_quick_look_at_a_label_lets_no_added_word_through(monkeypatch):
     monkeypatch.setattr(gate, "_may_be_risky", lambda label: True)
     assert quick == [risky_element(label) for label in labels]
     assert 3000 < sum(quick) < len(labels)
+
+
+ENDING = [
+    "Cancelling my subscription", "Cancel your membership", "Annulez votre abonnement", "Résiliez le contrat",
+    "Abo beenden", "Mitgliedschaft beenden", "Annuleer je abonnement", "Zeg je lidmaatschap op", "Gooi de foto's weg",
+    "Anulować subskrypcję", "Subskrybować kanał", "Отпишитесь", "Отмените подписку", "Disdire il tuo abbonamento",
+    "Anule la suscripción", "Cancela tu suscripción", "Cancelar sua assinatura", "退会する", "登録解除", "購読", "購読を解除",
+    "구독 취소", "구독하기", "सदस्यता रद्द करें", "取消訂閱",
+]
+
+
+@pytest.mark.parametrize("words", ENDING)
+def test_ending_or_starting_a_subscription_asks_as_a_title_and_as_a_label(words):
+    assert needs_confirmation(words, CLICK)
+    assert risky_element(f"button {words}")
+
+
+@pytest.mark.parametrize("label", ["Yes, cancel subscription", "Ja, gooi alles weg", "No, wait, place order", "Oui, annuler mon abonnement"])
+def test_a_phrase_after_a_comma_in_a_label_asks(label):
+    assert risky_element(f"button {label}") and risky_element(f'button "{label}", Actions: AXPress')
+
+
+@pytest.mark.parametrize("words", [
+    "Cancel", "Subscription", "Cancellation policy", "Annuler", "Annuleren", "Gooi", "Anuluj", "Отменить",
+    "取消", "キャンセル", "購読者", "購読中", "구독자", "구독 목록", "구독 관리", "Abo", "Abonnement", "सदस्यता", "रद्द करें", "Zeg het maar",
+])
+def test_cancel_or_subscription_alone_does_not_ask(words):
+    assert not needs_confirmation(words, CLICK) and not risky_element(f"button {words}")
+
+
+@pytest.mark.parametrize("label", ["$" + "9" * 5000, "9" * 5000 + " €", "1," * 2500 + "0 zł", "9" * 5000 + ",- kr", "9.99.€", "5 , €"])
+def test_a_price_with_a_very_long_number_asks_as_a_short_one_does(label):
+    assert risky_element(f"button {label}") is (label not in ("9.99.€", "5 , €"))
+
+
+def test_a_long_run_of_digits_is_read_in_time_that_grows_with_its_length():
+    """20,000 digits take milliseconds in one pass, and seconds when each digit is a new start of the whole run."""
+    label = "button " + "1," * 10_000
+    started = time.thread_time()
+    assert not risky_element(label)
+    assert time.thread_time() - started < 1

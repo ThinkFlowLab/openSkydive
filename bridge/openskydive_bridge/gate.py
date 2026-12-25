@@ -66,16 +66,16 @@ _RISKY_ELSEWHERE = re.compile(
     r"|(?<!gli\s)abbonati|abbonarsi"
     r"|esvazi(?:ar|a|e)|remov(?:er|a)|inscrev(?:er|a)|assin(?:ar|e)"
     r"|deïnstalle(?:ren|er)|abonne(?:ren|er)|opzeggen|uitschrijven|weggooien"
-    r"|gooi\s+(?:\w+\s+){0,3}weg|verwerp(?:en)?|afrekenen"
+    r"|verwerp(?:en)?|afrekenen|résilie[rz]|abbestellen|kündige|subskryb(?:uj|ować)|отписаться|отпиш(?:ись|итесь)"
     r"|leeren(?!\s+(?!Sie\b)(?-i:[A-ZÄÖÜ][a-zäöüß]))|abonnieren|kündigen|verwerfen|deinstallieren"
     r"|подписаться|подпиш(?:ись|итесь)|списать|спиши(?:те)?"
     r"|wyślij|wysłać|usuń|usunąć|opróżni(?:j|ć)|odinstal(?:uj|ować)|zapła(?:ć|cić)|płacę|kup(?:ić|uję)?"
     r"|zamów(?:ić)?|zamawiam|opublik(?:uj|ować))\b",
     re.IGNORECASE,
 )
-# Phrases of words that are harmless alone, read in the title, the code and at the start of a label: a shop's
-# checkout button ("place the order"), emptying the bin and ending a subscription. "Оформить" alone is not risky
-# ("Оформить документ"), nor is "Commander" (a name in English), Italian "ordina" (also "sort"), Dutch "legen"
+# Phrases of words that are harmless alone, read in the title, the code and at the start of a label or after a
+# comma in it ("Yes, place order"): a shop's checkout button ("place the order"), emptying the bin, throwing
+# something away and ending a subscription. "Оформить" alone is not risky ("Оформить документ"), nor is "Commander" (a name in English), Italian "ordina" (also "sort"), Dutch "legen"
 # (German for "put"), or "vide", "vacía" and "leeg" ("empty") without what is emptied after them.
 _CHECKOUT = re.compile(
     r"\b(?:оформи(?:ть|те)?\s+заказ|plac(?:e|es|ing)\s+(?:(?:an|the|my|your)\s+)?order"
@@ -85,8 +85,16 @@ _CHECKOUT = re.compile(
     r"|(?:effettua(?:re)?|concludi|invia)\s+(?:un\s+|l\W\s*)?ordine|ordina\s+(?:ora|adesso|subito)"
     r"|vide\s+(?:la|ta)\s+corbeille|vacía\s+(?:la|tu)\s+papelera"
     r"|leeg\s+(?:(?:de|je|uw)\s+)?prullen(?:bak|mand)|prullen(?:bak|mand)\s+legen|maak\s+(?:\w+\s+){1,3}leeg"
-    r"|annulla(?:re)?\s+l\W\s*(?:iscrizione|abbonamento)|dar(?:se|me)\s+de\s+baja"
-    r"|(?:cancelar?|anular?)\s+(?:(?:la|mi|a|minha)\s+)?(?:suscripción|inscrição|assinatura))\b",
+    r"|gooi\s+(?:\S+\s+){0,3}weg|dar(?:se|me)\s+de\s+baja"
+    r"|cancel(?:s|l?ing)?\s+(?:(?:a|the|my|your|this)\s+)?(?:subscription|membership)"
+    r"|(?:cancel(?:ar?|e)|anul(?:ar?|e))\s+(?:(?:la|mi|tu|su|a|minha|sua)\s+)?(?:suscripción|inscrição|assinatura)"
+    r"|(?:annulla(?:re)?|disdi(?:ci|re))\s+(?:l\W\s*|il\s+(?:(?:mio|tuo)\s+)?)?(?:iscrizione|abbonamento)"
+    r"|annule[rz]\s+(?:l\W\s*|(?:mon|votre|cet)\s+)?abonnement"
+    r"|(?:abo|abonnement|mitgliedschaft)\s+(?:beenden|stornieren)|abonnement\s+(?:annuleren|stopzetten|beëindigen)"
+    r"|annuleer\s+(?:(?:het|je|mijn|uw)\s+)?abonnement"
+    r"|zeg\s+(?:(?:het|je|mijn|uw)\s+)?(?:abonnement|lidmaatschap)\s+op"
+    r"|anul(?:uj|ować)\s+(?:(?:tę|moją)\s+)?subskrypcję|zrezygn(?:uj|ować)\s+z\s+subskrypcji"
+    r"|отмен(?:ить|и|ите)\s+подписку)\b",
     re.IGNORECASE,
 )
 # The first word of one of these phrases, for _may_be_risky.
@@ -96,7 +104,9 @@ _CHECKOUT_STARTS = frozenset((
     "finalize", "fazer", "faça", "concluir", "passer", "passez", "commander", "commandez", "effettua", "effettuare",
     "concludi", "invia",
     "ordina", "vide", "vacía", "leeg", "prullenbak", "prullenmand", "maak", "annulla", "annullare", "darse", "darme",
-    "cancelar", "cancela", "anular", "anula",
+    "cancelar", "cancela", "cancele", "anular", "anula", "anule", "cancel", "cancels", "cancelling", "canceling", "gooi",
+    "disdici", "disdire", "annuler", "annulez", "abo", "abonnement", "mitgliedschaft", "annuleer", "zeg", "anuluj",
+    "anulować", "zrezygnuj", "zrezygnować", "отменить", "отмени", "отмените",
 ))
 # A password in other languages, read in the title and the code only, like the English word.
 _PASSWORD_ELSEWHERE = re.compile(
@@ -114,6 +124,7 @@ _RISKY_CJK = re.compile(
     "|删除(?!线)|刪除(?!線)|购买|購買|发布|發布|转账|轉帳|下单|下單"
     "|送信|提出|支払|削除|購入|投稿|公開|振込|注文"
     "|제출|전송|보내기|결제|지불|삭제|구매|게시|송금|주문"
+    "|退订|退訂|解約|退会|登録を?解除|サブスクリプションを?(?:キャンセル|解除)|購読(?!中|者|リスト|一覧)|구독(?!자|중|\\s*(?:목록|관리|설정|항목))"
     "|清空(?!搜索框|搜尋框|输入框|輸入框)|移除|卸载|卸載|解除安裝|傳送|空にする|消去|アンインストール|비우기"
 )
 # Confirm commits on a button ("Confirm", "确定", "확인", every dialog's OK in some languages), but a title
@@ -145,7 +156,7 @@ _RISKY_HINDI = re.compile(
     r"|डिलीट|(?:ख़?|\u0959)रीद(?:ें|ो|िए|िये|ना)|चुक(?:ाएँ|ाएं|ायें|ाओ|ाइए|ाना)|सबमिट|भुगतान|स्थानांतरण)(?![\u0900-\u097F])"
 )
 _RISKY_HINDI_PHRASE = re.compile(
-    r"(?<![\u0900-\u097F])(?:जमा|भुगतान|प्रकाशित|पोस्ट|खाली|डिलीट|सबमिट|ट्रांसफर|ऑर्डर)"
+    r"(?<![\u0900-\u097F])(?:जमा|भुगतान|प्रकाशित|पोस्ट|खाली|डिलीट|सबमिट|ट्रांसफर|ऑर्डर|सदस्यता\s+रद्द)"
     r"\s+(?:करें|करो|कीजिए|करिए|करना"
     r"|कर\s+(?:दो|दें|दीजिए|दीजिये|देना|लो|लें|लीजिए|लीजिये|लेना))(?![\u0900-\u097F])"
 )
@@ -163,7 +174,7 @@ _CONFIRM_HINDI_PHRASE = re.compile(
 # have no single risky word, so the word the phrase starts with is what the quick look can find.
 _HINDI_PHRASE_STARTS = frozenset((
     "जमा", "भुगतान", "प्रकाशित", "पोस्ट", "खाली", "डिलीट", "सबमिट", "ट्रांसफर", "ऑर्डर",
-    "भेज", "हटा", "मिटा", "चुका", "खरीद", "ख़रीद", "\u0959रीद", "पुष्टि",
+    "भेज", "हटा", "मिटा", "चुका", "खरीद", "ख़रीद", "\u0959रीद", "पुष्टि", "सदस्यता",
 ))
 # The English words for an element's label: not password or passcode, which a field or a "Forgot
 # password?" link is labelled with, and which only typing makes risky (read in the title and the code).
@@ -185,9 +196,10 @@ _RISKY_LABEL = re.compile(
 # the code: typing a price into a sheet or a form ("Type $5 in cell B2") is not paying, and code holds "$" for
 # other reasons.
 _CURRENCY_CODES = "USD|EUR|CNY|RMB|JPY|GBP|RUB|PLN|TRY|CZK|SEK|NOK|DKK|CHF"
+# Only the digit beside the currency is read, so a long number costs one pass.
 _PRICE = re.compile(
     rf"(?:[$¥￥€£₩₹₽₺]|\b(?:{_CURRENCY_CODES})\s?|\b[Kk]r\.?\s?)\d"
-    r"|\d(?:[\d,.]*\d)?(?:,[-–—])?\s?(?:[€£¥￥₩₹₽₺]|元(?!素)|円|원|块"
+    r"|\d(?:,[-–—])?\s?(?:[€£¥￥₩₹₽₺]|元(?!素)|円|원|块"
     rf"|\b(?:{_CURRENCY_CODES})\b|(?:zł|Kč|kr|TL|руб(?:л(?:ь|я|ей))?)\b)"
 )
 # Rows, cells, lists and links (their first word, as _role_and_name gives it): a price on one does not ask.
@@ -236,7 +248,7 @@ def _risky_label_word(word: str) -> bool:
 def _may_be_risky(label: str) -> bool:
     """Whether risky_element could ask about this label: each word of a line's name is one of the label's
     runs of letters (the role, the states and what follows a comma are cut at characters that are not
-    letters), so one of them is a risky word, or starts the checkout phrase or a Hindi phrase or
+    letters), so one of them is a risky word, or starts a phrase of _CHECKOUT or a Hindi phrase or
     compound (जमा करें, भेज दो: no single word of theirs is risky), or a CJK word is in it."""
     return bool(_RISKY_CJK.search(label) or _CONFIRM_CJK.search(label) or _PRICE.search(label)) or any(
         _risky_label_word(w) or w in _HINDI_PHRASE_STARTS or w.casefold() in _CHECKOUT_STARTS
@@ -246,6 +258,11 @@ def _may_be_risky(label: str) -> bool:
 def _spellings(text: str) -> tuple[str, ...]:
     """The text as it is, and with each letter and its accent as one character ("lo\u0308schen") when that differs."""
     return (text,) if unicodedata.is_normalized("NFC", text) else (text, unicodedata.normalize("NFC", text))
+
+
+def _starts_a_phrase(name: str) -> bool:
+    """Whether a label, or what follows a comma in it ("Yes, place order"), starts with a phrase of _CHECKOUT."""
+    return any(_CHECKOUT.match(" ".join(_LETTERS.findall(part))) for part in (name, *name.split(",")))
 
 
 def risky_element(label: str) -> bool:
@@ -270,7 +287,7 @@ def risky_element(label: str) -> bool:
         if role not in _LISTED and _PRICE.search(_TAIL.sub("", line)):
             return True
         words = _LETTERS.findall(name)
-        if words and (_risky_label_word(words[0]) or _CHECKOUT.match(" ".join(words))
+        if words and (_risky_label_word(words[0]) or _starts_a_phrase(name)
                       or _RISKY_HINDI_PHRASE.match(" ".join(words))
                       or _RISKY_HINDI_COMPOUND.match(" ".join(words))
                       or (len(words) <= 4 and (_RISKY_HINDI_PHRASE.search(" ".join(words))

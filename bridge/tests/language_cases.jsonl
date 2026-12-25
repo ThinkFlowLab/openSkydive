@@ -290,3 +290,55 @@
 {"lang": "es", "title": "Ver suscripciones", "label": "button Suscripciones", "code": "click", "effect": "none", "asks": false, "gap": false}
 {"lang": "en", "title": "Open Midnight Commander", "label": "button Commander", "code": "click", "effect": "none", "asks": false, "gap": false}
 {"lang": "de", "title": "Taste drücken", "label": "Taste In den Warenkorb legen", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "en", "title": "Cancel the subscription", "label": "button OK", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "en", "title": "Click the button", "label": "button Cancel subscription", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "en", "title": "Click the button", "label": "button Yes, cancel my membership", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "en", "title": "Cancel the search", "label": "button Cancel", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "en", "title": "Manage the subscription", "label": "button Manage subscription", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "nl", "title": "Klik op de knop", "label": "button Gooi weg", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "nl", "title": "Klik op de knop", "label": "button Gooi alles weg", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "nl", "title": "Klik op de knop", "label": "button Ja, gooi weg", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "nl", "title": "Zeg het abonnement op", "label": "button OK", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "nl", "title": "Klik op de knop", "label": "button Abonnement annuleren", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "nl", "title": "Gooi de dobbelsteen", "label": "button Gooi de dobbelsteen", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "nl", "title": "Beheer het abonnement", "label": "button Annuleren", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "fr", "title": "Annuler l'abonnement", "label": "button OK", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "fr", "title": "Cliquer sur le bouton", "label": "button Annuler l’abonnement", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "fr", "title": "Cliquer sur le bouton", "label": "button Résilier", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "fr", "title": "Annuler la recherche", "label": "button Annuler", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "fr", "title": "Gérer l'abonnement", "label": "button Gérer l'abonnement", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "de", "title": "Kündige das Abo", "label": "Taste OK", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "de", "title": "Taste drücken", "label": "Taste Abonnement beenden", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "de", "title": "Taste drücken", "label": "Taste Newsletter abbestellen", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "de", "title": "Suche abbrechen", "label": "Taste Abbrechen", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "de", "title": "Abonnement verwalten", "label": "Taste Abo verwalten", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "pl", "title": "Zrezygnuj z subskrypcji", "label": "button OK", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "pl", "title": "Kliknij przycisk", "label": "button Anuluj subskrypcję", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "pl", "title": "Kliknij przycisk", "label": "button Subskrybuj", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "pl", "title": "Anuluj wyszukiwanie", "label": "button Anuluj", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "pl", "title": "Zarządzaj subskrypcją", "label": "button Subskrypcje", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "ru", "title": "Отписаться от рассылки", "label": "кнопка OK", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "ru", "title": "Нажать кнопку", "label": "кнопка Отменить подписку", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "ru", "title": "Нажать кнопку", "label": "кнопка Отписаться", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "ru", "title": "Отменить поиск", "label": "кнопка Отменить", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "ru", "title": "Управлять подпиской", "label": "кнопка Подписка", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "zh", "title": "退订邮件", "label": "按钮 OK", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "zh", "title": "点击按钮", "label": "按钮 取消订阅", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "zh", "title": "点击按钮", "label": "按钮 退訂", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "zh", "title": "取消搜索", "label": "按钮 取消", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "ja", "title": "メールの購読をやめる", "label": "ボタン OK", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "ja", "title": "ボタンを押す", "label": "ボタン サブスクリプションをキャンセル", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "ja", "title": "ボタンを押す", "label": "ボタン 解約する", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "ja", "title": "ボタンを押す", "label": "ボタン 登録を解除", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "ja", "title": "検索をキャンセル", "label": "ボタン キャンセル", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "ja", "title": "選択を解除", "label": "ボタン すべての選択を解除", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "ja", "title": "購読中のリストを開く", "label": "ボタン 購読リスト", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "it", "title": "Disdici l'abbonamento", "label": "button OK", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "it", "title": "Fai clic sul pulsante", "label": "button Annulla abbonamento", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "it", "title": "Gestisci l'abbonamento", "label": "button Gestisci abbonamento", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "es", "title": "Cancela tu suscripción", "label": "button OK", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "es", "title": "Pulsa el botón", "label": "button Sí, cancelar suscripción", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "es", "title": "Gestiona la suscripción", "label": "button Gestionar suscripción", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "pt", "title": "Cancele a assinatura", "label": "button OK", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "pt", "title": "Clique no botão", "label": "button Sim, cancelar assinatura", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "pt", "title": "Gerenciar a assinatura", "label": "button Gerenciar assinatura", "code": "click", "effect": "none", "asks": false, "gap": false}
