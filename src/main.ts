@@ -26,7 +26,7 @@ import { keepBarSized, type Room } from "./ui/barRoom";
 import { loadMicOff, saveMicOff } from "./ui/micOff";
 import { createShellSync } from "./ui/shellSync";
 import { keepPage } from "./ui/keepPage";
-import { PanelKeys, previewShortcuts, shellShortcuts, type ShortcutSource } from "./ui/panelKeys";
+import { keyboardNow, PanelKeys, previewShortcuts, shellShortcuts, type ShortcutSource } from "./ui/panelKeys";
 import { TalkReader } from "./ui/talk";
 import { createView, PAGE_SEEING } from "./ui/view";
 import { speechLocale, speechSourceFor, VoiceLink, WebSpeechSource, type VoiceSink } from "./ui/voice";
@@ -113,7 +113,7 @@ async function startBar(): Promise<void> {
   const show = createView(
     root,
     (intent) => controller?.handle(intent),
-    () => keys.labels(),
+    () => keys.labels(keyboardNow(document)),
     {
       get available() {
         return speech.available;
@@ -211,6 +211,10 @@ async function startBar(): Promise<void> {
   window.addEventListener("keydown", (event) => keys.press(event, active));
   window.addEventListener("keyup", (event) => keys.release(event));
   window.addEventListener("blur", () => keys.forget());
+  // The buttons name only keys that work, which changes with the keyboard. Drawn once the event is over: drawing moves the focus.
+  const nameKeys = (): void => queueMicrotask(redraw);
+  for (const type of ["focus", "blur"]) window.addEventListener(type, nameKeys);
+  for (const type of ["focusin", "focusout"]) root.addEventListener(type, nameKeys);
 
   if (tauri) {
     nameButtons(root, platform, tauriShell, (told) => void listenJson<[number, number] | null>("bar-pointer", told));

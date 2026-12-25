@@ -1,7 +1,7 @@
 import type { Intent } from "../core/intent";
 import type { OverlayState } from "../core/overlayState";
 import { routeKey } from "../core/shortcutRouter";
-import { defaultBindings, forInputMethod, keyLabels, keysOf, NO_KEY_LABELS, type Bindings, type ComposingKey, type KeyLabels, type KeyPress, type Platform } from "../core/shortcuts";
+import { ACTIONS, defaultBindings, forInputMethod, keyLabels, keysOf, NO_KEY_LABELS, sameKeys, type Bindings, type ComposingKey, type KeyLabels, type KeyPress, type Platform } from "../core/shortcuts";
 import type { Settings } from "../settings/api";
 import type { Invoker } from "./shellSync";
 
@@ -34,6 +34,22 @@ export interface KeyTarget {
   handle(intent: Intent): void;
 }
 
+/** Where a key pressed now would go: whether this window has the keyboard, and what in its page has it. */
+export interface KeyboardAt {
+  readonly inWindow: boolean;
+  readonly on: Element | null;
+}
+
+export const keyboardNow = (page: Document): KeyboardAt => ({ inWindow: page.hasFocus(), on: page.activeElement });
+
+/** Windows edits text with these: Ctrl+Y does again what was undone, and Ctrl+Backspace erases a word, if there is one. */
+function boxKeeps(keys: string, on: EventTarget | null): boolean {
+  if (!(on instanceof HTMLElement)) return false;
+  const box = on instanceof HTMLTextAreaElement || on instanceof HTMLInputElement ? on : null;
+  if (sameKeys(keys, "Ctrl+Y")) return box !== null || on.isContentEditable;
+  return sameKeys(keys, "Ctrl+Backspace") && ((box !== null && box.value.length > 0) || on.isContentEditable);
+}
+
 const MODIFIERS = [["Control", "ctrlKey"], ["Alt", "altKey"], ["Shift", "shiftKey"], ["Meta", "metaKey"]] as const;
 
 /** The bar's shortcuts as last read: the key caps it draws and the panel keys it answers. */
@@ -56,8 +72,15 @@ export class PanelKeys {
     this.showHints = await this.source.showHints();
   }
 
-  labels(): KeyLabels {
-    return this.showHints ? keyLabels(this.bindings, this.source.platform) : NO_KEY_LABELS;
+  /** The keys that do something with the keyboard there: the others would send a person's press to another app or the box. */
+  labels(at: KeyboardAt): KeyLabels {
+    if (!this.showHints) return NO_KEY_LABELS;
+    const { platform } = this.source;
+    const labels = keyLabels(this.bindings, platform);
+    if (!at.inWindow) return { ...NO_KEY_LABELS, toggle: labels.toggle, stop: labels.stop };
+    if (!(at.on instanceof HTMLTextAreaElement)) labels.run = "";
+    if (platform === "windows") for (const action of ACTIONS) if (boxKeeps(this.bindings[action], at.on)) labels[action] = "";
+    return labels;
   }
 
   /** Answers a key pressed while the panel has the keyboard. A key that means nothing now reaches the page. */
@@ -66,10 +89,7 @@ export class PanelKeys {
       this.held.set(event.code, { key: event.key, pause: target.pausedUnasked });
     }
     if (this.source.platform === "windows" && event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey &&
-        (event.code === "KeyY" || event.code === "Backspace") && event.target instanceof HTMLElement &&
-        (event.code === "KeyY" && event.target.matches("input,textarea") ||
-          event.target instanceof HTMLTextAreaElement && event.target.value.length > 0 ||
-          event.target instanceof HTMLInputElement && event.target.value.length > 0 || event.target.isContentEditable)) return;
+        boxKeeps(event.code === "KeyY" ? "Ctrl+Y" : `Ctrl+${event.code}`, event.target ?? null)) return;
     const pressed = forInputMethod(event) ? null : keysOf(event);
     const intent = pressed === null ? null : routeKey(pressed, this.bindings, this.source.platform, target.current);
     if (intent === null) return;

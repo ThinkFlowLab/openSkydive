@@ -314,9 +314,14 @@ class ButtonRow {
 
   update(specs: ButtonSpec[], labels: KeyLabels): void {
     const before = this.placed;
-    const keys = specs.map((spec) => JSON.stringify([spec, hintOf(spec, labels)]));
+    const keys = specs.map((spec) => JSON.stringify(spec));
+    // On the button it has: the click that gives the bar the keyboard, and so the keys their names, must not lose its button.
+    specs.forEach((spec, i) => {
+      const kept = before.find((button) => button.key === keys[i]);
+      if (kept !== undefined && spec.icon !== undefined) setChip(kept.node, spec.label, hintOf(spec, labels));
+    });
     if (keys.join() === before.map(({ key }) => key).join()) return;
-    const spots = this.spots(specs, labels);
+    const spots = this.spots(specs);
     const since = spots.map((spot) => before.find((button) => button.spot === spot)?.since ?? this.aim.now());
     this.placed = specs.map((spec, i) => {
       const key = keys[i] as string;
@@ -339,8 +344,8 @@ class ButtonRow {
   }
 
   /** Where each button is: it stays there while it and all between it and the fixed end stay the same. */
-  private spots(specs: ButtonSpec[], labels: KeyLabels): string[] {
-    const shown = specs.map((spec) => [spec.label, hintOf(spec, labels), spec.answers]);
+  private spots(specs: ButtonSpec[]): string[] {
+    const shown = specs.map((spec) => [spec.label, spec.answers]);
     return shown.map((_, i) => JSON.stringify(this.fixed === "right" ? shown.slice(i) : shown.slice(0, i + 1)));
   }
 
@@ -1794,7 +1799,7 @@ class Panel {
     for (const [mode, button] of this.modes) {
       const info = modeText(mode, text);
       setText(button.lastElementChild!, info.label);
-      setChip(button, info.label, labels[this.modeKeys.get(mode)!]);
+      setChip(button, info.label, isRunning(state.phase) ? "" : labels[this.modeKeys.get(mode)!]);
       setAttr(button, "title", info.more ? `${info.hint} ${info.more}` : info.hint);
       setAttr(button, "aria-pressed", String(mode === shown));
       button.disabled = isRunning(state.phase);
@@ -1802,7 +1807,7 @@ class Panel {
     const { hint, run } = modeText(shown, text);
     const { change } = text.bar.panel;
     setAttr(this.run, "aria-label", steers ? change.label : run);
-    setChip(this.run, steers ? change.label : run, labels.toggle === "" ? "" : "Enter"); // no keys where Settings hide them
+    setChip(this.run, steers ? change.label : run, labels.run);
     setAttr(this.run, "title", steers ? change.help : hint);
   }
 
@@ -1947,7 +1952,7 @@ class Panel {
 
   private nameMic(state: OverlayState, on: boolean, labels: KeyLabels): void {
     const { mic } = barText(state);
-    setChip(this.mic, on ? mic.on : mic.off, labels.mic);
+    setChip(this.mic, on ? mic.on : mic.off, this.mic.disabled ? "" : labels.mic);
   }
 
   /** One main button: the microphone over an empty box, Run over words. A microphone that is on never hides. */

@@ -120,8 +120,11 @@ off by default and leaves your confirmation settings unchanged.
 
 On Windows, Ctrl+Shift+Space opens the panel too, until you set your own key. Use it if another app has taken Alt+Space.
 
-The bar's buttons are icons with no keys printed on them. Point at one to see its name and its key, also while
-another app has the keyboard; on Linux the system's tooltip says what it does. The box has one main button: the microphone
+The bar's buttons are icons with no keys printed on them. Point at one to see its name, and its key if pressing it does
+something now: while another app has the keyboard, only the keys that work anywhere show. Click in the panel to give it
+the keyboard. On Windows, Ctrl+Y in the box does again what you undid, and Ctrl+Backspace there erases a word, so in the
+box they do not open the history or skip a question; click on the panel beside the box first. On Linux the system's tooltip says what a
+button does. The box has one main button: the microphone
 while it is empty, **Run** (the arrow up) once it has words. A microphone that listens stays beside it, so that you can turn it off.
 
 A click does nothing on a button that came or moved under the pointer in the last half second, so a click on its way to

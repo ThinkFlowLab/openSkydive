@@ -107,7 +107,7 @@ const HISTORY: HistoryItem[] = [
   { atMs: NOW - 400 * 86_400_000, request: "open the notes", mode: "guide", outcome: "stopped", summary: "", steps: 0, durationMs: 3_700_000 },
 ] as HistoryItem[];
 
-const KEYS = { ...NO_KEY_LABELS, toggle: "K1", mic: "K2" };
+const KEYS = { ...NO_KEY_LABELS, toggle: "K1", mic: "K2", run: "Enter" };
 
 interface Bar {
   past?: HistoryItem[];
