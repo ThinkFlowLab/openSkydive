@@ -3,11 +3,10 @@ import type { VoiceEar, VoiceProvider } from "../core/protocol";
 import type { VoiceKeeper } from "../ui/controller";
 import { el, setShown, setText } from "../ui/dom";
 import { CLOUD_SOURCES, pictureHints, reasonOf, speechGoes, VoiceChecklist, type CloudSource, type VoiceSetupApi, type VoiceSource } from "../ui/voiceChecklist";
-import { textIn, type UiLocale } from "../i18n";
+import { fill, textIn, type UiLocale, type UiText } from "../i18n";
 import type { Settings } from "./api";
 
 export interface VoicePaneDeps {
-  zh?: boolean;
   locale: UiLocale;
   setup: VoiceSetupApi;
   keeper: VoiceKeeper;
@@ -22,8 +21,8 @@ type VoiceSettings = Pick<Settings, "voiceOn" | "voicePictures" | "privateMode">
 const SOURCES: VoiceSource[] = ["dictation", "gemini", "openai", "openrouter", "qwen", "gpt-live", "asr-chat"];
 /** The voices the bridge can open a session with just to see whether it opens (`voice_check.NAMES`). */
 const TESTED: VoiceSource[] = ["gemini", "openai", "openrouter", "qwen"];
-const BUSY = "Voice is on or a task runs. Stop it in the panel to change this page.";
-const PRIVATE = "Cloud voice is off in Private mode.";
+
+type VoiceText = UiText["settings"]["voice"];
 
 /** A tick box in a row of its own, and the line under it. */
 class Tick {
@@ -47,14 +46,14 @@ class Tick {
 /** One session opened and closed on a click, and how that ended. */
 class ConnectionTest {
   private readonly said = el("p", { role: "status" });
-  private readonly button = el("button", { type: "button", class: "btn" }, ["Test connection"]);
-  readonly node = el("div", { "data-part": "voice-check" }, [
-    this.button, this.said, el("p", { class: "hint" }, ["The test opens a connection and closes it. It sends no sound."]),
-  ]);
+  private readonly button = el("button", { type: "button", class: "btn" });
+  readonly node: HTMLElement;
   /** The test that runs, by what `forget` makes stale; null when none does. */
   private running: object | null = null;
 
-  constructor(private readonly check: VoiceSetupApi["check"], private readonly source: () => VoiceSource, private readonly changed: () => void) {
+  constructor(private readonly check: VoiceSetupApi["check"], private readonly source: () => VoiceSource, private readonly changed: () => void, private readonly text: VoiceText) {
+    this.button.textContent = text.test;
+    this.node = el("div", { "data-part": "voice-check" }, [this.button, this.said, el("p", { class: "hint" }, [text.aboutTest])]);
     this.button.addEventListener("click", () => void this.run());
   }
 
@@ -70,12 +69,12 @@ class ConnectionTest {
 
   private async run(): Promise<void> {
     const mine = (this.running = {});
-    this.say("hint", "Connecting…");
+    this.say("hint", this.text.connecting);
     this.changed();
     const problem = await this.check(this.source()).then(() => null, reasonOf);
     if (this.running !== mine) return;
     this.running = null;
-    if (problem === null) this.say("ok", "Connected. The connection is closed again.");
+    if (problem === null) this.say("ok", this.text.connected);
     else this.say("warn", problem);
     this.changed();
   }
@@ -95,9 +94,10 @@ export class VoicePane {
   private readonly unsaved = el("p", { class: "alert", role: "alert", "data-part": "voice-unsaved" });
   private readonly checklist: VoiceChecklist;
   private readonly test: ConnectionTest;
-  private readonly listens = new Tick("voiceOn", "Listen when the bar opens", () => this.keepListening());
-  private readonly task = new Tick("pictureTask", "Show the task's window", () => this.keepPictures());
-  private readonly idle = new Tick("pictureIdle", "Show my screen when no task runs", () => this.keepPictures());
+  private readonly listens: Tick;
+  private readonly task: Tick;
+  private readonly idle: Tick;
+  private readonly text: VoiceText;
   private readonly cloud: HTMLElement;
   private readonly fields: HTMLFieldSetElement;
   private now: VoiceSettings = { voiceOn: null, voicePictures: {}, privateMode: false };
@@ -108,7 +108,11 @@ export class VoicePane {
   private picks = 0;
 
   constructor(private readonly deps: VoicePaneDeps) {
-    const dictation = deps.zh ? "系统听写" : "Dictation";
+    this.text = textIn(deps.locale).settings.voice;
+    this.idle = new Tick("pictureIdle", this.text.showScreen, () => this.keepPictures());
+    this.task = new Tick("pictureTask", this.text.showTask, () => this.keepPictures());
+    this.listens = new Tick("voiceOn", this.text.listens, () => this.keepListening());
+    const dictation = textIn(deps.locale).dictation.label;
     this.list.replaceChildren(...SOURCES.map((id) =>
       el("option", { value: id }, [id === "dictation" ? dictation : CLOUD_SOURCES[id].label])));
     this.checklist = new VoiceChecklist(deps.setup, () => this.redraw(), (source) => {
@@ -116,12 +120,12 @@ export class VoicePane {
       this.test.forget();
       this.redraw();
     }, deps.locale);
-    this.test = new ConnectionTest((source) => deps.setup.check(source), () => this.picked, () => this.redraw());
+    this.test = new ConnectionTest((source) => deps.setup.check(source), () => this.picked, () => this.redraw(), this.text);
     this.cloud = el("div", { "data-part": "voice-cloud" }, [
-      this.checklist.node, this.test.node, this.listens.row, el("h3", {}, [deps.zh ? "画面共享" : "Pictures"]), this.task.row, this.idle.row,
+      this.checklist.node, this.test.node, this.listens.row, el("h3", {}, [this.text.pictures]), this.task.row, this.idle.row,
     ]);
     this.fields = el("fieldset", {}, [
-      el("label", { class: "field-row" }, [el("span", { class: "label" }, [deps.zh ? "语音方式" : "Talk through"]), this.list, this.goes]),
+      el("label", { class: "field-row" }, [el("span", { class: "label" }, [this.text.talkThrough]), this.list, this.goes]),
       this.unsaved, this.cloud,
     ]);
     this.node = el("div", { class: "voice-page" }, [this.locked, this.fields]);
@@ -204,21 +208,21 @@ export class VoicePane {
     try {
       await save();
     } catch (error) {
-      setText(this.unsaved, `Your choice was not saved: ${reasonOf(error)}`);
+      setText(this.unsaved, fill(textIn(this.deps.locale).settings.unsaved, { reason: reasonOf(error) }));
       this.redraw();
     }
   }
 
   private redraw(): void {
     const { source } = this;
-    const why = this.now.privateMode ? (this.deps.zh ? "隐私模式下已关闭云端语音。" : PRIVATE)
-      : this.isBusy ? (this.deps.zh ? "请先在面板中停止语音或任务，再修改设置。" : BUSY) : "";
+    const why = this.now.privateMode ? textIn(this.deps.locale).settings.inUse.cloudOff
+      : this.isBusy ? this.text.busy : "";
     setText(this.locked, why);
     this.fields.disabled = why !== "";
     setShown(this.cloud, source !== null);
     if (source === null) return setText(this.goes, this.deps.dictation);
     const inUse = this.saved === source.id;
-    setText(this.goes, `${speechGoes(source, this.deps.locale)}. ${inUse ? textIn(this.deps.locale).cloudVoice.sources[source.id].billing : "Not in use yet: finish the setup below."}`);
+    setText(this.goes, `${speechGoes(source, this.deps.locale)}. ${inUse ? textIn(this.deps.locale).cloudVoice.sources[source.id].billing : this.text.notInUse}`);
     setShown(this.test.node, TESTED.includes(source.id));
     this.test.draw(inUse && this.checklist.keyReady);
     // GPT-Live asks before each session.
@@ -231,9 +235,7 @@ export class VoicePane {
     const { voiceOn } = this.now;
     const usable = inUse && this.checklist.ready === true;
     const on = voiceOn === null ? id === "gemini" : voiceOn;
-    this.listens.draw(inUse && on, !usable, usable
-      ? "Starts the voice each time you open the bar. Turning the voice on or off in the panel changes this too."
-      : "Finish the setup above first.");
+    this.listens.draw(inUse && on, !usable, usable ? this.text.listensHelp : this.text.listensUnready);
   }
 
   private drawPictures(source: CloudSource): void {

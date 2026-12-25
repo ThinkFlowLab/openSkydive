@@ -12,7 +12,6 @@
     "start": "打开面板",
     "close": "关闭",
     "continueBtn": "继续",
-    "saveAndContinue": "保存并继续",
     "retryConnection": "{model} 连接验证失败，请检查模型和密钥后重新测试。",
     "uncheckedModel": "{model} 已保存，尚未验证连接。",
     "tryDemoFirst": "先试 Demo",
@@ -575,8 +574,8 @@
   "dictation": {
     "unavailable": "Voice is not available here",
     "name": "Mac dictation",
-    "onDevice": "Your words appear in the box as you speak. They are turned into text on this Mac.",
-    "bySystem": "Your words appear in the box as you speak. The system's speech recognition may send your audio to its maker, such as Microsoft on Windows.",
+    "onDevice": "说话时，文字会出现在输入框中。语音仅在这台 Mac 上转写。",
+    "bySystem": "说话时，文字会出现在输入框中。系统听写可能将音频发送给系统提供商，例如 Windows 上的微软。",
     "notStarted": "Dictation did not start. Turn the mic off and on to try again. You can type instead.",
     "held": "Heard “{words}”. That is short for a task: press Run to run it, or say or type more.",
     "cut": "Heard “{words}”. Cloud voice ended just before, so its start may be missing. Say it again, or press Run if it is all there.",
@@ -596,6 +595,256 @@
       "network": "Dictation could not reach its speech service. Check the internet connection.",
       "audio-capture": "Dictation could not open a microphone. Check that one is connected. On Windows, turn on “Let desktop apps access your microphone” in Settings → Privacy & security → Microphone."
     },
-    "windowsUnavailable": "Windows dictation service unavailable. Type or choose Cloud Voice in Settings."
+    "windowsUnavailable": "Windows dictation service unavailable. Type or choose Cloud Voice in Settings.",
+    "label": "系统听写"
+  },
+  "settings": {
+    "title": "设置",
+    "uiLanguage": "界面语言",
+    "save": "保存",
+    "checking": "检查中…",
+    "unsaved": "Your choice was not saved: {reason}",
+    "unsavedChange": "Your last change was not saved: {reason}",
+    "panes": {
+      "models": "模型",
+      "voice": "语音",
+      "appearance": "外观",
+      "shortcuts": "快捷键",
+      "privacy": "隐私与安全",
+      "notes": "应用备注",
+      "history": "任务历史",
+      "updates": "更新"
+    },
+    "actions": {
+      "toggle": "打开或关闭面板",
+      "pause": "暂停或继续",
+      "mic": "麦克风",
+      "modeAct": "前台执行",
+      "modeDry": "预演",
+      "modeGuide": "引导",
+      "modeBackground": "后台执行",
+      "allow": "允许操作",
+      "skip": "跳过操作",
+      "rerun": "重新执行",
+      "history": "任务历史",
+      "settings": "设置"
+    },
+    "inUse": {
+      "configured": "任务模型为 {model}。",
+      "realtime": "任务由 {name} 执行，{maker} 会收到请求、窗口文字和截图。",
+      "dictation": "已选择系统听写。",
+      "cloudOff": "隐私模式下已关闭云端语音。",
+      "cloud": "语音使用 {voice}。",
+      "both": "{tasks}{voice}"
+    },
+    "modelHints": {
+      "quota": "请检查账户余额和用量限额。",
+      "key": "请检查服务商和 API 密钥。",
+      "notFound": "请检查模型 ID、服务地址和模型访问权限。",
+      "network": "请检查网络和服务地址后重试。"
+    },
+    "models": {
+      "check": "检查配置",
+      "online": {
+        "label": "同时测试连接（可能产生费用）",
+        "help": "默认仅在本机检查已保存的配置。测试连接可能发送固定提示词或建立会话，不发送音频或截图。"
+      },
+      "demoOn": "演示模式已开启，保存模型后退出。",
+      "useDemo": "使用演示模式",
+      "aboutDemo": "演示模式只播放预设任务，无需密钥，不调用模型、不联网，也不会实际点击或输入。",
+      "localUnchecked": "Fast local model: not checked ({reason})",
+      "cloudModel": "云端模型",
+      "yourModel": "自定义模型",
+      "notUsed": "(not used while {name} is on)"
+    },
+    "modes": {
+      "title": "任务执行方式",
+      "configured": "由你连接的模型逐步决策，更可靠。",
+      "streaming": "边听边执行（Streaming）",
+      "experimental": "实验功能",
+      "qwen": "通义千问 Omni（实时）",
+      "other": "其他实时模型",
+      "notOnLinux": "Linux 暂不支持。",
+      "private": "隐私模式下停用实时模型，所有任务使用上方模型。",
+      "privatePicked": "隐私模式下停用实时模型，所有任务使用上方模型。",
+      "qwenMissing": "请在下方配置阿里云百炼工作空间。",
+      "qwenReady": "阿里云百炼 会收到请求、窗口文字和截图，并按密钥计费。费用达到 {cap} 时停止操作，重启助手后恢复。",
+      "geminiMissing": "请前往 {page} 获取 Gemini API 密钥。",
+      "geminiReady": "Gemini Live 边听边执行，但可能操作出错。Google 会收到请求、窗口文字和截图，并按密钥计费。费用达到 {cap} 时停止操作，重启助手后恢复。",
+      "demo": "Demo is on, so a scripted task plays in any mode.",
+      "talkGemini": "Gemini listens when you open the bar, once it is set up under Voice. Typed tasks work too.",
+      "talkTyped": "Typed tasks work now. To talk to it, pick Gemini under Voice.",
+      "talkOther": "Your voice goes to {maker} and your tasks to Google. To use one session for both, pick Gemini under Voice.",
+      "geminiKey": "Gemini API key",
+      "pasteGeminiKey": "粘贴 Gemini 密钥",
+      "saveKey": "保存密钥",
+      "noGeminiKey": "请粘贴 Gemini 密钥。",
+      "keyNotSaved": "Could not confirm that {variable} was saved. Check your system keychain and try again.",
+      "unchecked": "Streaming and Qwen Omni: not checked ({reason})",
+      "saved": "Saved. It applies from the next task. If Cloud voice was on, turn it on again in the panel, or open the bar again.",
+      "qwenSetup": {
+        "title": "Qwen setup",
+        "change": "修改通义千问配置",
+        "locked": "请先停止任务或语音，再修改通义千问配置。",
+        "advanced": "高级选项 · 环境变量",
+        "variables": "DASHSCOPE_API_KEY 优先于已保存的密钥。未保存工作空间时使用 DASHSCOPE_REGION 和 DASHSCOPE_WORKSPACE_ID。",
+        "missing": "Missing {variables}.",
+        "save": "Save Qwen setup",
+        "unavailable": "Qwen setup is unavailable right now.",
+        "saved": "Qwen setup saved. Your task model and voice selections are unchanged.",
+        "keyNotSaved": "Could not confirm the DashScope key was saved. Check your system keychain and try again.",
+        "onlyWorkspaceSaved": "Workspace saved. Could not confirm the DashScope key was saved. Check your system keychain and try again."
+      }
+    },
+    "voice": {
+      "talkThrough": "语音方式",
+      "pictures": "画面共享",
+      "busy": "请先在面板中停止语音或任务，再修改设置。",
+      "notInUse": "Not in use yet: finish the setup below.",
+      "listens": "Listen when the bar opens",
+      "listensHelp": "Starts the voice each time you open the bar. Turning the voice on or off in the panel changes this too.",
+      "listensUnready": "Finish the setup above first.",
+      "showTask": "Show the task's window",
+      "showScreen": "Show my screen when no task runs",
+      "test": "Test connection",
+      "aboutTest": "The test opens a connection and closes it. It sends no sound.",
+      "connecting": "Connecting…",
+      "connected": "Connected. The connection is closed again."
+    },
+    "appearance": {
+      "mascot": {
+        "label": "显示吉祥物",
+        "help": "点击吉祥物打开面板，拖动可移动位置，右键可暂时隐藏。"
+      },
+      "place": {
+        "label": "面板位置",
+        "help": "选择面板打开的位置。"
+      },
+      "placeOnLinux": "Linux 上面板始终显示在屏幕顶部。",
+      "top": "屏幕顶部",
+      "menuBar": "菜单栏图标下方",
+      "tray": "托盘图标旁",
+      "view": {
+        "label": "任务执行时",
+        "help": "从下个任务开始生效。执行中使用唤出快捷键可查看全部步骤。"
+      },
+      "currentStep": "当前步骤",
+      "allSteps": "全部步骤",
+      "mic": {
+        "label": "打开面板时开启麦克风",
+        "help": "关闭麦克风也会结束云端语音。你仍可输入文字。"
+      },
+      "noVoice": "Voice is not available here.",
+      "login": {
+        "label": "登录时启动",
+        "help": "登录后打开 openSkydive，不开启麦克风或启动任务。"
+      },
+      "loginUnread": "Not available: {reason}",
+      "loginStillOn": "The system did not change Start at login. It is still on.",
+      "loginStillOff": "The system did not change Start at login. It is still off.",
+      "languageTitle": "语音与回复",
+      "language": {
+        "label": "我的语言",
+        "help": "用于语音识别和任务回复。自动模式会根据输入判断语言。云端语音将在下次开启时生效。"
+      },
+      "automatic": "自动"
+    },
+    "shortcuts": {
+      "anywhere": "全局快捷键",
+      "stop": "执行任务时，在一秒内连按两次 Esc 停止任务。此快捷键不可更改。",
+      "panel": "面板快捷键",
+      "about": "面板获得焦点时生效。点击快捷键后，按下新的组合键。",
+      "hints": {
+        "label": "在按钮上显示快捷键",
+        "help": "显示面板按钮对应的快捷键。"
+      },
+      "reset": "重置",
+      "notSet": "Not set (its key is taken)",
+      "usedBy": "{keys} is used by {actions}",
+      "press": "Press keys…",
+      "needsModifierMac": "The open shortcut needs Ctrl, ⌥, ⇧ or ⌘ with the key.",
+      "needsModifier": "The open shortcut needs Ctrl, Alt, Shift or Win with the key."
+    },
+    "privacy": {
+      "risky": {
+        "label": "发送、删除或付款前询问",
+        "help": "根据步骤名称识别这些操作并提前询问，可能漏检。"
+      },
+      "all": {
+        "label": "每次点击或按键前询问",
+        "help": "每次执行会产生更改的步骤前都要求确认。"
+      },
+      "pause": {
+        "label": "使用鼠标或键盘时暂停",
+        "help": "执行模式下，在助手操作前使用鼠标或键盘会暂停任务，可点击继续。后台模式仅在接管鼠标和键盘时暂停。"
+      },
+      "byVoice": {
+        "label": "允许语音确认",
+        "help": "云端语音开启后，说“确认”或“yes”允许操作，说“不要”或“no”拒绝。“好的”和“Okay”不作答。语音可能误识别且无法区分说话人。关闭后仅可点击确认，下次开启云端语音时生效。"
+      },
+      "direct": {
+        "label": "直接向控件发送输入（Windows）",
+        "help": "在支持的窗口中直接点击和输入，无需全局输入。应用仍可能切到前台，执行模式下的暂停设置仍有效。"
+      },
+      "private": {
+        "label": "隐私模式",
+        "help": "仅查看和操作所选应用，不记录历史。开启或切换应用会结束当前任务。"
+      },
+      "shared": {
+        "label": "共享应用",
+        "help": "仅列出运行中的应用，拒绝访问其他应用或整个屏幕。"
+      },
+      "pickApp": "选择应用…",
+      "history": {
+        "label": "保留任务历史",
+        "help": "记录任务请求和结果，不保存截图。"
+      },
+      "mcp": {
+        "label": "允许其他智能体使用 openSkydive（MCP）",
+        "help": "允许 Claude Code 等工具在此发起任务。"
+      }
+    },
+    "notes": {
+      "about": "为特定应用添加操作偏好。仅在请求提及该应用或你正在使用该应用时，才将备注发给模型。最多 10 个应用，每个应用 5 条，每条 200 字。风险检查不会读取备注。",
+      "add": "添加备注",
+      "empty": "暂无备注。",
+      "remove": "删除",
+      "removeNamed": "Remove \"{note}\" from {app}",
+      "app": {
+        "label": "应用",
+        "help": "填写应用显示的名称，例如“邮件”。"
+      },
+      "note": {
+        "label": "备注",
+        "help": "一条简短指令，最多 200 字。"
+      },
+      "never": {
+        "label": "不发送备注",
+        "help": "备注仅保存在本机，不随请求发送。"
+      }
+    },
+    "history": {
+      "empty": "暂无任务。",
+      "clear": "清空历史记录"
+    },
+    "updates": {
+      "failed": "检查失败：{reason}",
+      "available": "有新版本 {version}",
+      "notYet": "尚未检查",
+      "latest": "已是最新版本",
+      "downloading": "下载中…",
+      "downloadingPercent": "下载中… {percent}%",
+      "ready": "已下载。{why}",
+      "installing": "正在安装，openSkydive 将自动重启。",
+      "notInstalled": "安装失败：{why}",
+      "checkNow": "立即检查",
+      "cancel": "取消",
+      "install": "安装并重启",
+      "download": "下载",
+      "daily": {
+        "label": "检查更新",
+        "help": "每天向 GitHub 查询一次最新版本。仅在你点击后安装。"
+      }
+    }
   }
 }
