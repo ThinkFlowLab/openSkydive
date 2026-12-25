@@ -147,6 +147,8 @@ pub struct VoicePictures {
 pub enum UiLanguage {
     #[serde(rename = "zh-CN")]
     SimplifiedChinese,
+    #[serde(rename = "ru")]
+    Russian,
     #[default]
     #[serde(rename = "en", other)]
     English,

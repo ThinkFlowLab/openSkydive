@@ -9,6 +9,7 @@ const localeNow = (locale: Locale): string => (typeof locale === "string" ? loca
 const REGIONS: Record<Exclude<Language, "auto">, string> = {
   en: "en-US",
   "zh-CN": "zh-CN",
+  ru: "ru-RU",
   ja: "ja-JP",
   ko: "ko-KR",
   es: "es-ES",

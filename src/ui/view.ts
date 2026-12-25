@@ -249,6 +249,13 @@ const PANEL_HELP: Record<UiLocale, Record<"history" | "settings" | "collapse" | 
     keep: ["持续听写", "每个任务结束后继续听写，并执行你说的内容。"],
     change: ["修改", "把新指令交给正在执行的任务。"],
   },
+  ru: {
+    history: ["История", "Ваши выполненные задачи. Откройте, чтобы посмотреть или повторить."],
+    settings: ["Настройки", "Модели, голос, конфиденциальность и горячие клавиши."],
+    collapse: ["Свернуть", "Убирает панель; те же клавиши открывают её снова."],
+    keep: ["Слушать дальше", "После каждой задачи слушает снова и выполняет сказанное."],
+    change: ["Изменить", "Передаёт идущей задаче ваше новое указание."],
+  },
 };
 
 const TONES: Record<Phase, Tone> = {
@@ -809,6 +816,7 @@ export const CLOUD_ON = "Cloud voice on";
 const NOT_LISTENING: Record<UiLocale, { deaf: string; why: string }> = {
   en: { deaf: "Not listening", why: "Not listening while this task runs. Show the steps to type a change." },
   "zh-CN": { deaf: "未在监听", why: "任务执行期间不监听。查看步骤后可输入修改。" },
+  ru: { deaf: "Не слушает", why: "Не слушает, пока идёт задача. Покажите шаги, чтобы ввести изменение." },
 };
 
 /** What voice could not pass on, first on the open panel's line; the pill has it as its title. */
@@ -886,6 +894,16 @@ const BADGE: Record<UiLocale, BadgeWords> = {
     activity: { listening: "正在听", hearing: "听到你说话", speaking: "正在说话" },
     waiting: (name) => `等待${name === "" ? "" : ` ${name} `}回复…`,
     inFull: (words) => `云端语音：${words}`,
+  },
+  ru: {
+    on: "Облачный голос включён",
+    starting: "Запускаю голос…",
+    offline: "Голос не в сети",
+    link: { connecting: "Соединяюсь…", reconnecting: "Переподключаюсь…" },
+    unconnected: (name) => `Микрофон включён, но ${name} не подключён.`,
+    activity: { listening: "Слушаю", hearing: "Слышу вас", speaking: "Говорю" },
+    waiting: (name) => `Ожидаю${name === "" ? "" : ` ${name} `}ответа…`,
+    inFull: (words) => `Облачный голос: ${words.charAt(0).toLowerCase()}${words.slice(1)}`,
   },
 };
 
@@ -1129,6 +1147,7 @@ const cloudIntent = (state: OverlayState): Intent | null =>
 const MIC_LABELS: Record<UiLocale, Record<"on" | "off" | "start" | "listens", string>> = {
   en: { on: "Stop listening", off: "Say what’s next", start: "Start listening", listens: "Listening" },
   "zh-CN": { on: "停止监听", off: "说出后续要求", start: "开始监听", listens: "正在监听" },
+  ru: { on: "Остановить слушание", off: "Скажите, что дальше", start: "Начать слушать", listens: "Слушаю" },
 };
 
 /** The microphone of a finished task's pill; none where no voice can follow up. */

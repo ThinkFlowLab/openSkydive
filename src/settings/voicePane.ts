@@ -7,6 +7,7 @@ import type { Settings } from "./api";
 
 export interface VoicePaneDeps {
   zh?: boolean;
+  ru?: boolean;
   setup: VoiceSetupApi;
   keeper: VoiceKeeper;
   /** Whether a voice can start as the bar opens on this system. */
@@ -106,7 +107,7 @@ export class VoicePane {
   private picks = 0;
 
   constructor(private readonly deps: VoicePaneDeps) {
-    const dictation = deps.zh ? "系统听写" : "Dictation";
+    const dictation = deps.zh ? "系统听写" : deps.ru ? "Диктовка" : "Dictation";
     this.list.replaceChildren(...SOURCES.map((id) =>
       el("option", { value: id }, [id === "dictation" ? dictation : CLOUD_SOURCES[id].label])));
     this.checklist = new VoiceChecklist(deps.setup, () => this.redraw(), (source) => {
@@ -116,10 +117,10 @@ export class VoicePane {
     }, deps.zh);
     this.test = new ConnectionTest((source) => deps.setup.check(source), () => this.picked, () => this.redraw());
     this.cloud = el("div", { "data-part": "voice-cloud" }, [
-      this.checklist.node, this.test.node, this.listens.row, el("h3", {}, [deps.zh ? "画面共享" : "Pictures"]), this.task.row, this.idle.row,
+      this.checklist.node, this.test.node, this.listens.row, el("h3", {}, [deps.zh ? "画面共享" : deps.ru ? "Показ экрана" : "Pictures"]), this.task.row, this.idle.row,
     ]);
     this.fields = el("fieldset", {}, [
-      el("label", { class: "field-row" }, [el("span", { class: "label" }, [deps.zh ? "语音方式" : "Talk through"]), this.list, this.goes]),
+      el("label", { class: "field-row" }, [el("span", { class: "label" }, [deps.zh ? "语音方式" : deps.ru ? "Как говорить" : "Talk through"]), this.list, this.goes]),
       this.unsaved, this.cloud,
     ]);
     this.node = el("div", { class: "voice-page" }, [this.locked, this.fields]);
@@ -209,8 +210,8 @@ export class VoicePane {
 
   private redraw(): void {
     const { source } = this;
-    const why = this.now.privateMode ? (this.deps.zh ? "隐私模式下已关闭云端语音。" : PRIVATE)
-      : this.isBusy ? (this.deps.zh ? "请先在面板中停止语音或任务，再修改设置。" : BUSY) : "";
+    const why = this.now.privateMode ? (this.deps.zh ? "隐私模式下已关闭云端语音。" : this.deps.ru ? "В приватном режиме облачный голос выключен." : PRIVATE)
+      : this.isBusy ? (this.deps.zh ? "请先在面板中停止语音或任务，再修改设置。" : this.deps.ru ? "Сначала остановите голос или задачу на панели." : BUSY) : "";
     setText(this.locked, why);
     this.fields.disabled = why !== "";
     setShown(this.cloud, source !== null);

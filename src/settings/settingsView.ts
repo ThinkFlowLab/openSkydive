@@ -39,12 +39,22 @@ const ZH_PANES: Record<Pane, string> = {
   models: "模型", voice: "语音", appearance: "外观", shortcuts: "快捷键",
   privacy: "隐私与安全", notes: "应用备注", history: "任务历史", updates: "更新",
 };
+const RU_PANES: Record<Pane, string> = {
+  models: "Модели", voice: "Голос", appearance: "Вид", shortcuts: "Горячие клавиши",
+  privacy: "Конфиденциальность", notes: "Заметки для приложения", history: "История", updates: "Обновления",
+};
 const LABELS = Object.fromEntries(PANES) as Record<Pane, string>;
 
 const ZH_ACTIONS: Record<Action, string> = {
   toggle: "打开或关闭面板", pause: "暂停或继续", mic: "麦克风", modeAct: "前台执行", modeDry: "预演",
   modeGuide: "引导", modeBackground: "后台执行", allow: "允许操作", skip: "跳过操作", rerun: "重新执行",
   history: "任务历史", settings: "设置",
+};
+
+const RU_ACTIONS: Record<Action, string> = {
+  toggle: "Открыть или закрыть панель", pause: "Пауза или продолжить", mic: "Микрофон", modeAct: "Режим Действия", modeDry: "Пробный запуск",
+  modeGuide: "Режим Подсказки", modeBackground: "Фоновый режим", allow: "Разрешить подтверждение", skip: "Пропустить подтверждение", rerun: "Повторить",
+  history: "История", settings: "Настройки",
 };
 
 const ACTION_LABELS: Record<Action, string> = {
@@ -77,6 +87,7 @@ export const LANGUAGES: [Language, string][] = [
   ["auto", "Automatic"],
   ["en", "English"],
   ["zh-CN", "中文（简体）"],
+  ["ru", "Русский"],
   ["ja", "日本語"],
   ["ko", "한국어"],
   ["es", "Español"],
@@ -221,27 +232,27 @@ function modelSection(follow: Saving["follow"], content: HTMLElement[]): HTMLEle
 }
 
 /** What the last check says: that this is the latest version, that there is a newer one, or why it is not known. */
-function checkResult({ available, lastCheck }: UpdateStatus, zh: boolean): HTMLElement[] {
+function checkResult({ available, lastCheck }: UpdateStatus, zh: boolean, ru = false): HTMLElement[] {
   const lines: HTMLElement[] = [];
-  if (typeof lastCheck === "object") lines.push(el("p", { class: "warn" }, [zh ? `检查失败：${lastCheck.failed}` : `Could not check: ${lastCheck.failed}`]));
-  if (available !== null) lines.push(el("p", { class: "ok" }, [zh ? `有新版本 ${available.version}` : `Update available: ${available.version}`]));
+  if (typeof lastCheck === "object") lines.push(el("p", { class: "warn" }, [zh ? `检查失败：${lastCheck.failed}` : ru ? `Не удалось проверить: ${lastCheck.failed}` : `Could not check: ${lastCheck.failed}`]));
+  if (available !== null) lines.push(el("p", { class: "ok" }, [zh ? `有新版本 ${available.version}` : ru ? `Доступно обновление: ${available.version}` : `Update available: ${available.version}`]));
   if (lines.length > 0) return lines;
-  return [el("p", { class: "hint" }, [lastCheck === "notYet" ? (zh ? "尚未检查" : "Not checked yet") : (zh ? "已是最新版本" : "Up to date")])];
+  return [el("p", { class: "hint" }, [lastCheck === "notYet" ? (zh ? "尚未检查" : ru ? "Ещё не проверялось" : "Not checked yet") : (zh ? "已是最新版本" : ru ? "У вас последняя версия" : "Up to date")])];
 }
 
 /** Where an install stands, in words; nothing when none was asked for. */
-function installResult(install: Install, zh: boolean): HTMLElement[] {
+function installResult(install: Install, zh: boolean, ru = false): HTMLElement[] {
   switch (install.state) {
     case "idle":
       return [];
     case "downloading":
-      return [el("p", { class: "hint" }, [(zh ? "下载中…" : "Downloading…") + (install.percent === null ? "" : ` ${install.percent}%`)])];
+      return [el("p", { class: "hint" }, [(zh ? "下载中…" : ru ? "Загружаюсь…" : "Downloading…") + (install.percent === null ? "" : ` ${install.percent}%`)])];
     case "ready":
-      return [el("p", { class: "warn" }, [zh ? `已下载。${install.why}` : `Downloaded. ${install.why}`])];
+      return [el("p", { class: "warn" }, [zh ? `已下载。${install.why}` : ru ? `Загружено. ${install.why}` : `Downloaded. ${install.why}`])];
     case "installing":
-      return [el("p", { class: "hint" }, [zh ? "正在安装，openSkydive 将自动重启。" : "Installing. openSkydive closes and opens again."])];
+      return [el("p", { class: "hint" }, [zh ? "正在安装，openSkydive 将自动重启。" : ru ? "Устанавливаюсь; openSkydive перезапустится сам." : "Installing. openSkydive closes and opens again."])];
     case "failed":
-      return [el("p", { class: "warn" }, [zh ? `安装失败：${install.why}` : `Could not install: ${install.why}`])];
+      return [el("p", { class: "warn" }, [zh ? `安装失败：${install.why}` : ru ? `Не удалось установить: ${install.why}` : `Could not install: ${install.why}`])];
   }
 }
 
@@ -249,7 +260,7 @@ type UpdateCalls = Pick<SettingsApi, "checkForUpdate" | "installUpdate" | "cance
 
 /** The running version, what the last check and an install say, and the buttons that go with it. While a check is
  * `running`, `api.checkForUpdate` returns that one. Give `moved` each step of an install. */
-function updateLine(first: UpdateStatus, running: boolean, api: UpdateCalls, zh: boolean): { line: HTMLElement; moved: (install: Install) => void } {
+function updateLine(first: UpdateStatus, running: boolean, api: UpdateCalls, zh: boolean, ru = false): { line: HTMLElement; moved: (install: Install) => void } {
   let status = first;
   const line = el("div", { "data-part": "update" });
   const result = el("div", { role: "status" });
@@ -258,15 +269,15 @@ function updateLine(first: UpdateStatus, running: boolean, api: UpdateCalls, zh:
     button.addEventListener("click", pressed);
     return button;
   };
-  const checkNow = press(zh ? "立即检查" : "Check now", "btn", () => askNow());
-  const cancel = press(zh ? "取消" : "Cancel", "btn", () => void api.cancelInstall());
-  const install = press(zh ? "安装并重启" : "Install and restart", "btn primary", () => {
+  const checkNow = press(zh ? "立即检查" : ru ? "Проверить сейчас" : "Check now", "btn", () => askNow());
+  const cancel = press(zh ? "取消" : ru ? "Отмена" : "Cancel", "btn", () => void api.cancelInstall());
+  const install = press(zh ? "安装并重启" : ru ? "Установить и перезапустить" : "Install and restart", "btn primary", () => {
     if (status.available === null) return;
     if (status.install.state !== "ready") moved({ state: "downloading", percent: null });
     api.installUpdate(status.available.version).catch((error: unknown) => moved({ state: "failed", why: messageOf(error) }));
   });
   const download = (kind: string): HTMLButtonElement =>
-    press(zh ? "下载" : "Download", kind, () => {
+    press(zh ? "下载" : ru ? "Скачать" : "Download", kind, () => {
       line.querySelector("[role=alert]")?.remove();
       api.openUpdate().catch((error: unknown) => line.append(alert(messageOf(error))));
     });
@@ -277,7 +288,7 @@ function updateLine(first: UpdateStatus, running: boolean, api: UpdateCalls, zh:
     return status.canInstall ? [install, download("btn"), checkNow] : [download("btn primary"), checkNow];
   };
   const show = (): void => {
-    result.replaceChildren(...checkResult(status, zh), ...installResult(status.install, zh));
+    result.replaceChildren(...checkResult(status, zh, ru), ...installResult(status.install, zh, ru));
     line.replaceChildren(el("p", {}, [`openSkydive ${status.current}`]), result, el("div", { class: "actions" }, buttons()));
   };
   const moved = (now: Install): void => {
@@ -286,7 +297,7 @@ function updateLine(first: UpdateStatus, running: boolean, api: UpdateCalls, zh:
   };
   const askNow = (): void => {
     checkNow.disabled = true;
-    result.replaceChildren(el("p", { class: "hint" }, [zh ? "检查中…" : "Checking…"]));
+    result.replaceChildren(el("p", { class: "hint" }, [zh ? "检查中…" : ru ? "Проверяем…" : "Checking…"]));
     void api
       .checkForUpdate()
       .catch((error: unknown): UpdateStatus => ({ ...status, lastCheck: { failed: messageOf(error) } }))
@@ -358,10 +369,11 @@ function shortcutRow(
   record: (action: Action, keys: PressedKeys) => void,
   reset: (action: Action) => void,
   zh: boolean,
+  ru = false,
 ): HTMLElement {
-  const parts: HTMLElement[] = [el("span", { class: "label" }, [(zh ? ZH_ACTIONS : ACTION_LABELS)[action]]), keyRecorder(action, shown, (keys) => record(action, keys))];
+  const parts: HTMLElement[] = [el("span", { class: "label" }, [(zh ? ZH_ACTIONS : ru ? RU_ACTIONS : ACTION_LABELS)[action]]), keyRecorder(action, shown, (keys) => record(action, keys))];
   if (changed) {
-    const button = el("button", { type: "button", class: "btn link" }, [zh ? "重置" : "Reset"]);
+    const button = el("button", { type: "button", class: "btn link" }, [zh ? "重置" : ru ? "Сброс" : "Reset"]);
     button.addEventListener("click", () => reset(action));
     parts.push(button);
   }
@@ -376,9 +388,9 @@ interface PrivateModeDeps extends Saving {
 }
 
 /** The Private mode switch and, while it is on, the app it shares. */
-function privateModeRows({ follow, save, running }: PrivateModeDeps, zh: boolean): HTMLElement[] {
+function privateModeRows({ follow, save, running }: PrivateModeDeps, zh: boolean, ru = false): HTMLElement[] {
   const input = el("input", { type: "checkbox" });
-  const row = field(zh ? "隐私模式" : "Private mode", input, zh ? "仅查看和操作所选应用，不记录历史。开启或切换应用会结束当前任务。" : "The agent sees and acts in only the app you pick. Nothing is written to History. Turning this on, or picking another app, ends a task that runs.");
+  const row = field(zh ? "隐私模式" : ru ? "Приватный режим" : "Private mode", input, zh ? "仅查看和操作所选应用，不记录历史。开启或切换应用会结束当前任务。" : ru ? "Агент видит и работает только в выбранном приложении. История не пишется. Включение или смена приложения завершает текущую задачу." : "The agent sees and acts in only the app you pick. Nothing is written to History. Turning this on, or picking another app, ends a task that runs.");
   const shared = el("div", { "data-part": "shared-app" });
   let drawShared: Draw = () => {};
   input.addEventListener("change", () => {
@@ -397,15 +409,17 @@ function privateModeRows({ follow, save, running }: PrivateModeDeps, zh: boolean
 /** Adds the choice of the running app to share, with the app picked earlier on top when it is not running now. */
 function addSharedApp(into: HTMLElement, initial: Settings, running: Promise<string[]>, save: Saving["save"]): Draw {
   const select = el("select");
-  const zh = resolveUiLocale(initial.uiLanguage) === "zh-CN";
-  const row = field(zh ? "共享应用" : "Shared app", select, zh ? "仅列出运行中的应用，拒绝访问其他应用或整个屏幕。" : "Running apps are listed. Steps that reach another app or the whole screen are refused.");
+  const locale = resolveUiLocale(initial.uiLanguage);
+  const zh = locale === "zh-CN";
+  const ru = locale === "ru";
+  const row = field(zh ? "共享应用" : ru ? "Разрешённое приложение" : "Shared app", select, zh ? "仅列出运行中的应用，拒绝访问其他应用或整个屏幕。" : ru ? "Перечислены запущенные приложения. Шаги, касающиеся другого приложения или всего экрана, будут отклонены." : "Running apps are listed. Steps that reach another app or the whole screen are refused.");
   let stored = initial;
   let apps: string[] = [];
   const draw: Draw = (next) => {
     stored = next;
     const picked = stored.privateApp;
     const names = picked === null || apps.includes(picked) ? apps : [picked, ...apps];
-    select.replaceChildren(el("option", { value: "" }, [zh ? "选择应用…" : "Pick an app…"]), ...names.map((name) => el("option", { value: name }, [name])));
+    select.replaceChildren(el("option", { value: "" }, [zh ? "选择应用…" : ru ? "Выберите приложение…" : "Pick an app…"]), ...names.map((name) => el("option", { value: name }, [name])));
     select.value = picked === null ? "" : picked;
   };
   running.then(
@@ -432,9 +446,10 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   const stored = new StoredSettings(await api.load(), (next) => api.save(next));
   const follow = (draw: Draw): void => stored.follow(draw);
   const chinese = (): boolean => resolveUiLocale(stored.now.uiLanguage) === "zh-CN";
+  const russian = (): boolean => resolveUiLocale(stored.now.uiLanguage) === "ru";
   let pane: Pane = isPane(initial) ? initial : "models";
   const body = el("section", { class: "pane" });
-  const nav = el("nav", { "aria-label": chinese() ? "设置" : "Settings" });
+  const nav = el("nav", { "aria-label": chinese() ? "设置" : russian() ? "Настройки" : "Settings" });
   root.replaceChildren(el("div", { class: "settings" }, [nav, body]));
 
   /** Looks again, on the open Models page, which modes can be picked: a key may have been saved elsewhere. */
@@ -491,7 +506,8 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
 
   const setupCheck = (): HTMLElement => {
     const zh = chinese();
-    const run = el("button", { type: "button", class: "btn" }, [zh ? "检查配置" : "Check setup"]);
+    const ru = russian();
+    const run = el("button", { type: "button", class: "btn" }, [zh ? "检查配置" : ru ? "Проверить настройку" : "Check setup"]);
     const online = el("input", { type: "checkbox" });
     const results = el("div", { role: "status" });
     let revision = 0;
@@ -548,29 +564,29 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     });
     return el("div", { "data-part": "setup-check" }, [
       run,
-      field(zh ? "同时测试连接（可能产生费用）" : "Include connection tests (may incur charges)", online,
-        zh ? "默认仅在本机检查已保存的配置。测试连接可能发送固定提示词或建立会话，不发送音频或截图。" : "Checks saved settings locally by default. Connection tests may send a fixed prompt or open a session. No audio or screenshots."),
+      field(zh ? "同时测试连接（可能产生费用）" : ru ? "Также тестировать связь (возможен расход)" : "Include connection tests (may incur charges)", online,
+        zh ? "默认仅在本机检查已保存的配置。测试连接可能发送固定提示词或建立会话，不发送音频或截图。" : ru ? "По умолчанию сохранённая настройка проверяется локально. Тест связи может отправить фиксированный запрос или открыть сессию. Без аудио и скриншотов." : "Checks saved settings locally by default. Connection tests may send a fixed prompt or open a session. No audio or screenshots."),
       results,
     ]);
   };
 
   /** Filled in when the check answers, a few seconds later; the pane is usable meanwhile. */
   const localModelLine = (): HTMLElement => {
-    const line = el("div", { "data-part": "local-model" }, [el("p", { class: "hint" }, [chinese() ? "检查中…" : "Checking…"])]);
+    const line = el("div", { "data-part": "local-model" }, [el("p", { class: "hint" }, [chinese() ? "检查中…" : russian() ? "Проверяем…" : "Checking…"])]);
     api.localModelStatus().then(
       (found) => {
         const parts = [el("p", { class: found.status === "ok" ? "ok" : "warn" }, [found.text])];
         if (found.fix !== null) parts.push(el("p", { class: "hint" }, [found.fix]));
         line.replaceChildren(...parts);
       },
-      (error: unknown) => line.replaceChildren(el("p", { class: "warn" }, [`Fast local model: not checked (${messageOf(error)})`])),
+      (error: unknown) => line.replaceChildren(el("p", { class: "warn" }, [russian() ? `Быстрая локальная модель: не проверена (${messageOf(error)})` : `Fast local model: not checked (${messageOf(error)})`])),
     );
     return line;
   };
 
   /** The Start at login switch. The system's login item is its only state, so it asks the system each time it is drawn. */
   const startAtLoginRow = async (): Promise<HTMLElement> => {
-    const label = chinese() ? "登录时启动" : "Start at login";
+    const label = chinese() ? "登录时启动" : russian() ? "Запуск при входе" : "Start at login";
     const row = el("div", { "data-part": "start-at-login" });
     /** Draws what the system says and returns it, or null when the system cannot be read. */
     const fill = async (): Promise<boolean | null> => {
@@ -598,10 +614,10 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         // The system can accept a change and keep the item as it was, for example one it cannot remove.
         const now = await fill();
         if (now !== null && now !== asked) {
-          refusals.say(`The system did not change Start at login. It is still ${now ? "on" : "off"}.`, row);
+          refusals.say(russian() ? `Система не изменила «Запуск при входе». Сейчас: ${now ? "вкл" : "выкл"}.` : `The system did not change Start at login. It is still ${now ? "on" : "off"}.`, row);
         }
       });
-      row.replaceChildren(field(label, input, chinese() ? "登录后打开 openSkydive，不开启麦克风或启动任务。" : "Opens openSkydive when you sign in. The microphone stays off and no task starts."));
+      row.replaceChildren(field(label, input, chinese() ? "登录后打开 openSkydive，不开启麦克风或启动任务。" : russian() ? "Открывает openSkydive при входе в систему. Микрофон остаётся выключенным, задачи не запускаются." : "Opens openSkydive when you sign in. The microphone stays off and no task starts."));
       return on;
     };
     await fill();
@@ -609,7 +625,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   };
 
   // Cloud voice does not start with the bar on Linux (`voiceOnOpen` in main.ts).
-  const makeVoicePane = () => new VoicePane({ zh: chinese(), setup: api.voiceSetup, keeper: api.voiceKeeper, startsWithBar: api.platform() !== "linux",
+  const makeVoicePane = () => new VoicePane({ zh: chinese(), ru: russian(), setup: api.voiceSetup, keeper: api.voiceKeeper, startsWithBar: api.platform() !== "linux",
     dictation: chinese() && voice
       ? "说话时，文字会出现在输入框中。" + (onDevice ? "语音仅在这台 Mac 上转写。" : "系统听写可能将音频发送给系统提供商，例如 Windows 上的微软。")
       : dictationNote({ available: voice, reason: voiceWhy, onDevice }) });
@@ -619,8 +635,9 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   const panes: Record<Pane, (into: HTMLElement) => Promise<void>> = {
     async models(into) {
       const zh = chinese();
-      const demoOn = el("p", { class: "ok" }, [zh ? "演示模式已开启，保存模型后退出。" : "Demo is on. Save a model to turn it off."]);
-      const demo = el("button", { type: "button", class: "btn" }, [zh ? "使用演示模式" : "Use Demo"]);
+      const ru = russian();
+      const demoOn = el("p", { class: "ok" }, [zh ? "演示模式已开启，保存模型后退出。" : ru ? "Демо включено. Сохраните модель, чтобы выключить." : "Demo is on. Save a model to turn it off."]);
+      const demo = el("button", { type: "button", class: "btn" }, [zh ? "使用演示模式" : ru ? "Включить демо" : "Use Demo"]);
       const modes: TaskModes = await createTaskModes({
         api,
         dictates: voice,
@@ -652,7 +669,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         },
         {
           inUse: stored.now,
-          saveLabel: zh ? "保存" : "Save",
+          saveLabel: zh ? "保存" : ru ? "Сохранить" : "Save",
           locale: resolveUiLocale(stored.now.uiLanguage),
           actions: [demo],
           saved: ({ model }) => {
@@ -683,13 +700,13 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           demoOn,
           picker,
           el("p", { class: "hint" }, [
-            zh ? "演示模式只播放预设任务，无需密钥，不调用模型、不联网，也不会实际点击或输入。" : "Demo plays a scripted task so you can see openSkydive work with no key. No model runs, nothing is sent over the network, and nothing is clicked or typed.",
+            zh ? "演示模式只播放预设任务，无需密钥，不调用模型、不联网，也不会实际点击或输入。" : ru ? "Демо проигрывает записанную задачу, чтобы показать openSkydive в работе, без ключа. Модель не запускается, ничего не отправляется в сеть, ничего не нажимается и не печатается." : "Demo plays a scripted task so you can see openSkydive work with no key. No model runs, nothing is sent over the network, and nothing is clicked or typed.",
           ]),
         ]),
         saved.node,
         verifyHint,
       );
-      into.append(el("h3", {}, [zh ? "快速本地模型" : "Fast local model"]), localModelLine());
+      into.append(el("h3", {}, [zh ? "快速本地模型" : ru ? "Быстрая локальная модель" : "Fast local model"]), localModelLine());
     },
     async voice(into) {
       into.append(voicePane.node);
@@ -698,15 +715,16 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     },
     async appearance(into) {
       const zh = chinese();
+      const ru = russian();
       into.append(
-        toggle(zh ? "显示吉祥物" : "Show mascot", "showMascot", zh ? "点击吉祥物打开面板，拖动可移动位置，右键可暂时隐藏。" : "Glide shows how the task is going. Click it to open the bar, drag it anywhere, or right-click it to hide it until the next start. Turn this off and on to bring it back sooner."),
-        segments("appearance", zh ? "面板位置" : "Bar position", zh ? [["pill", "屏幕顶部"], ["popover", api.platform() === "mac" ? "菜单栏图标下方" : "托盘图标旁"]] : barPlaces(api.platform()), { follow, save },
-          zh ? (api.platform() === "linux" ? "Linux 上面板始终显示在屏幕顶部。" : "选择面板打开的位置。") : api.platform() === "linux" ? "On Linux the bar opens at the top of the screen either way." : "Where the bar opens."),
-        segments("defaultView", zh ? "任务执行时" : "While a task runs", zh ? [["pill", "当前步骤"], ["panel", "全部步骤"]] : VIEWS, { follow, save },
-          zh ? "从下个任务开始生效。执行中使用唤出快捷键可查看全部步骤。" : "Applies to the next task you send. The open shortcut switches a running task to all steps."),
+        toggle(zh ? "显示吉祥物" : ru ? "Показывать маскота" : "Show mascot", "showMascot", zh ? "点击吉祥物打开面板，拖动可移动位置，右键可暂时隐藏。" : ru ? "Glide показывает ход задачи. Нажмите — откроется панель, перетащите куда нужно, правый клик — спрятать до следующего запуска. Выключите и включите, чтобы вернуть раньше." : "Glide shows how the task is going. Click it to open the bar, drag it anywhere, or right-click it to hide it until the next start. Turn this off and on to bring it back sooner."),
+        segments("appearance", zh ? "面板位置" : ru ? "Положение панели" : "Bar position", zh ? [["pill", "屏幕顶部"], ["popover", api.platform() === "mac" ? "菜单栏图标下方" : "托盘图标旁"]] : ru ? [["pill", "Сверху экрана"], ["popover", api.platform() === "mac" ? "Под значком в строке меню" : "У значка в трее"]] : barPlaces(api.platform()), { follow, save },
+          zh ? (api.platform() === "linux" ? "Linux 上面板始终显示在屏幕顶部。" : "选择面板打开的位置。") : ru ? (api.platform() === "linux" ? "В Linux панель всегда открывается сверху экрана." : "Где открывается панель.") : api.platform() === "linux" ? "On Linux the bar opens at the top of the screen either way." : "Where the bar opens."),
+        segments("defaultView", zh ? "任务执行时" : ru ? "Во время задачи" : "While a task runs", zh ? [["pill", "当前步骤"], ["panel", "全部步骤"]] : ru ? [["pill", "Текущий шаг"], ["panel", "Все шаги"]] : VIEWS, { follow, save },
+          zh ? "从下个任务开始生效。执行中使用唤出快捷键可查看全部步骤。" : ru ? "Применяется к следующей задаче. Горячая клавиша вызова переключает текущую задачу на все шаги." : "Applies to the next task you send. The open shortcut switches a running task to all steps."),
       );
-      const micLabel = zh ? "打开面板时开启麦克风" : "Microphone on when the bar opens";
-      into.append(voice ? toggle(micLabel, "micOn", zh ? "关闭麦克风也会结束云端语音。你仍可输入文字。" : "Turning it off also ends Cloud voice. You can always type instead.") : unavailableToggle(micLabel, voiceUnavailable));
+      const micLabel = zh ? "打开面板时开启麦克风" : ru ? "Микрофон при открытии панели" : "Microphone on when the bar opens";
+      into.append(voice ? toggle(micLabel, "micOn", zh ? "关闭麦克风也会结束云端语音。你仍可输入文字。" : ru ? "Выключение также завершает облачный голос. Печатать можно всегда." : "Turning it off also ends Cloud voice. You can always type instead.") : unavailableToggle(micLabel, voiceUnavailable));
       into.append(await startAtLoginRow());
       const language = el("select", { name: "language" });
       language.replaceChildren(...LANGUAGES.map(([value, label]) => el("option", { value }, [zh && value === "auto" ? "自动" : label])));
@@ -716,17 +734,18 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         void save(() => ({ language: picked }), language);
       });
       into.append(
-        el("h3", {}, [zh ? "语音与回复" : "Language"]),
+        el("h3", {}, [zh ? "语音与回复" : ru ? "Язык" : "Language"]),
         field(
-          zh ? "我的语言" : "My language",
+          zh ? "我的语言" : ru ? "Мой язык" : "My language",
           language,
-          zh ? "用于语音识别和任务回复。自动模式会根据输入判断语言。云端语音将在下次开启时生效。" : "The language you speak and type in. Speech recognition listens for it, and the agent writes its steps and answers in it. " +
+          zh ? "用于语音识别和任务回复。自动模式会根据输入判断语言。云端语音将在下次开启时生效。" : ru ? "Язык, на котором вы говорите и печатаете. Распознавание слушает его, и агент пишет на нём шаги и ответы. Автоматический режим угадывает по вводу. Смена облачного голоса применится при следующем включении." : "The language you speak and type in. Speech recognition listens for it, and the agent writes its steps and answers in it. " +
             "Automatic guesses from what you say and type. Cloud voice takes a change the next time you turn it on.",
         ),
       );
     },
     async shortcuts(into) {
       const zh = chinese();
+      const ru = russian();
       const bindings = (await api.bindings()) as Bindings;
       const platform = api.platform();
       const recorderOf = (action: Action): HTMLElement => into.querySelector(`[data-action="${action}"]`) as HTMLElement;
@@ -747,46 +766,47 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           action in stored.now.shortcuts,
           action === "mic" && !voice ? voiceUnavailable : null,
           record,
-          reset, zh,
+          reset, zh, ru,
         );
       into.append(
-        el("h3", {}, [zh ? "全局快捷键" : "Anywhere"]),
+        el("h3", {}, [zh ? "全局快捷键" : ru ? "Глобальные" : "Anywhere"]),
         ...ACTIONS.filter(isGlobal).map(row),
-        el("p", { class: "hint" }, [zh ? "执行任务时，在一秒内连按两次 Esc 停止任务。此快捷键不可更改。" : "Stop: Esc Esc (press Esc twice within a second) while a task runs. This one is fixed."]),
-        el("h3", {}, [zh ? "面板快捷键" : "In the panel"]),
+        el("p", { class: "hint" }, [zh ? "执行任务时，在一秒内连按两次 Esc 停止任务。此快捷键不可更改。" : ru ? "Стоп: Esc Esc (двойное Esc в течение секунды), пока задача идёт. Это сочетание неизменно." : "Stop: Esc Esc (press Esc twice within a second) while a task runs. This one is fixed."]),
+        el("h3", {}, [zh ? "面板快捷键" : ru ? "В панели" : "In the panel"]),
         ...ACTIONS.filter((action) => !isGlobal(action)).map(row),
-        el("p", { class: "hint" }, [zh ? "面板获得焦点时生效。点击快捷键后，按下新的组合键。" : "These work while the panel is open and has the keyboard. Click a shortcut, then press the new keys."]),
-        toggle(zh ? "在按钮上显示快捷键" : "Show shortcuts on buttons", "showShortcutHints", zh ? "显示面板按钮对应的快捷键。" : "Each button in the overlay shows its key."),
+        el("p", { class: "hint" }, [zh ? "面板获得焦点时生效。点击快捷键后，按下新的组合键。" : ru ? "Работают, когда панель открыта и клавиатура на ней. Нажмите на сочетание, затем введите новое." : "These work while the panel is open and has the keyboard. Click a shortcut, then press the new keys."]),
+        toggle(zh ? "在按钮上显示快捷键" : ru ? "Показывать клавиши на кнопках" : "Show shortcuts on buttons", "showShortcutHints", zh ? "显示面板按钮对应的快捷键。" : ru ? "Каждая кнопка на панели показывает свою клавишу." : "Each button in the overlay shows its key."),
       );
     },
     async privacy(into) {
       const zh = chinese();
+      const ru = russian();
       into.append(
         toggle(
-          zh ? "发送、删除或付款前询问" : "Ask before sending, deleting or paying",
+          zh ? "发送、删除或付款前询问" : ru ? "Спрашивать перед отправкой, удалением и оплатой" : "Ask before sending, deleting or paying",
           "confirmRisky",
-          zh ? "根据步骤名称识别这些操作并提前询问，可能漏检。" : "The agent asks before steps that look like these. This is best effort: it goes by how the agent names each step.",
+          zh ? "根据步骤名称识别这些操作并提前询问，可能漏检。" : ru ? "Агент спрашивает перед шагами, похожими на эти. Как получится: он судит по названию шага." : "The agent asks before steps that look like these. This is best effort: it goes by how the agent names each step.",
         ),
-        toggle(zh ? "每次点击或按键前询问" : "Ask before every click or keystroke", "confirmAll", zh ? "每次执行会产生更改的步骤前都要求确认。" : "The sure way: the agent asks before each step that changes anything."),
+        toggle(zh ? "每次点击或按键前询问" : ru ? "Спрашивать перед каждым нажатием" : "Ask before every click or keystroke", "confirmAll", zh ? "每次执行会产生更改的步骤前都要求确认。" : ru ? "Надёжный способ: агент спрашивает перед каждым шагом, который что-то меняет." : "The sure way: the agent asks before each step that changes anything."),
         toggle(
-          zh ? "使用鼠标或键盘时暂停" : "Pause when I use the mouse or keyboard",
+          zh ? "使用鼠标或键盘时暂停" : ru ? "Пауза, когда я пользуюсь мышью или клавиатурой" : "Pause when I use the mouse or keyboard",
           "pauseOnInput",
-          zh ? "执行模式下，在助手操作前使用鼠标或键盘会暂停任务，可点击继续。后台模式仅在接管鼠标和键盘时暂停。" : "Act mode only: if you touch the mouse or keyboard just before the agent clicks or types, it pauses. Resume carries on. " +
+          zh ? "执行模式下，在助手操作前使用鼠标或键盘会暂停任务，可点击继续。后台模式仅在接管鼠标和键盘时暂停。" : ru ? "Только в режиме Действия: если тронуть мышь или клавиатуру прямо перед кликом или вводом агента, он поставит задачу на паузу. «Продолжить» — продолжит. В фоновом режиме пауза только во время шага, перехватывающего мышь и клавиатуру." : "Act mode only: if you touch the mouse or keyboard just before the agent clicks or types, it pauses. Resume carries on. " +
             "In Background mode they pause it only during a step that takes over the mouse and keyboard.",
         ),
         toggle(
-          zh ? "允许语音确认" : "Approve confirmations by voice",
+          zh ? "允许语音确认" : ru ? "Подтверждать голосом" : "Approve confirmations by voice",
           "voiceApprovals",
-          zh ? "云端语音开启后，说“确认”或“yes”允许操作，说“不要”或“no”拒绝。“好的”和“Okay”不作答。语音可能误识别且无法区分说话人。关闭后仅可点击确认，下次开启云端语音时生效。" : "With cloud voice on, say “yes” or “确认” to approve a step, or “no” or “不要” to decline. “Okay” and “好的” leave the question open. " +
+          zh ? "云端语音开启后，说“确认”或“yes”允许操作，说“不要”或“no”拒绝。“好的”和“Okay”不作答。语音可能误识别且无法区分说话人。关闭后仅可点击确认，下次开启云端语音时生效。" : ru ? "С облачным голосом: скажите «yes» или «да», чтобы разрешить шаг, «no» или «нет» — отклонить. «Окей» оставляет вопрос открытым. Голос может ослышаться и не различает говорящих. Выключите, чтобы отвечать только нажатием. Применится при следующем включении облачного голоса." : "With cloud voice on, say “yes” or “确认” to approve a step, or “no” or “不要” to decline. “Okay” and “好的” leave the question open. " +
             "Voice can mishear you and cannot identify speakers. Turn off to answer only by clicking. Applies the next time you turn cloud voice on.",
         ),
       );
       if (api.platform() === "windows") {
         into.append(
           toggle(
-            zh ? "直接向控件发送输入（Windows）" : "Send input directly to controls (Windows)",
+            zh ? "直接向控件发送输入（Windows）" : ru ? "Прямой ввод в элементы управления (Windows)" : "Send input directly to controls (Windows)",
             "backgroundInput",
-            zh ? "在支持的窗口中直接点击和输入，无需全局输入。应用仍可能切到前台，执行模式下的暂停设置仍有效。" : "Click and type in supported windows without using global input. Apps may still come forward. Your pause setting above still applies in Act mode.",
+            zh ? "在支持的窗口中直接点击和输入，无需全局输入。应用仍可能切到前台，执行模式下的暂停设置仍有效。" : ru ? "Нажимать и печатать в поддерживаемых окнах без глобального ввода. Приложение всё ещё может выйти на передний план. Настройка паузы выше в режиме Действия сохраняется." : "Click and type in supported windows without using global input. Apps may still come forward. Your pause setting above still applies in Act mode.",
           ),
         );
       }
@@ -795,29 +815,30 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           follow,
           save,
           running: () => api.runningApps(),
-        }, zh),
-        toggle(zh ? "保留任务历史" : "Keep history", "keepHistory", zh ? "记录任务请求和结果，不保存截图。" : "What you asked and how it ended. No screenshots."),
-        toggle(zh ? "允许其他智能体使用 openSkydive（MCP）" : "Let other agents use openSkydive (MCP)", "mcpEnabled", zh ? "允许 Claude Code 等工具在此发起任务。" : "Lets tools like Claude Code start tasks here."),
+        }, zh, russian()),
+        toggle(zh ? "保留任务历史" : ru ? "Хранить историю задач" : "Keep history", "keepHistory", zh ? "记录任务请求和结果，不保存截图。" : ru ? "Что вы просили и чем закончилось. Без скриншотов." : "What you asked and how it ended. No screenshots."),
+        toggle(zh ? "允许其他智能体使用 openSkydive（MCP）" : ru ? "Разрешить другим агентам использовать openSkydive (MCP)" : "Let other agents use openSkydive (MCP)", "mcpEnabled", zh ? "允许 Claude Code 等工具在此发起任务。" : ru ? "Позволяет инструментам вроде Claude Code запускать задачи отсюда." : "Lets tools like Claude Code start tasks here."),
       );
     },
-    notes: (into) => notesPane(into, api, chinese()),
+    notes: (into) => notesPane(into, api, chinese(), russian()),
     async history(into) {
       const zh = chinese();
+      const ru = russian();
       const list = el("ul", { "data-part": "history", class: "history" });
       const fill = (entries: HistoryItem[]) => {
-        if (entries.length === 0) return list.replaceChildren(el("li", { class: "empty" }, [zh ? "暂无任务。" : "No tasks yet."]));
+        if (entries.length === 0) return list.replaceChildren(el("li", { class: "empty" }, [zh ? "暂无任务。" : ru ? "Задач пока нет." : "No tasks yet."]));
         list.replaceChildren(
           ...entries.map((entry) =>
             el("li", { "data-outcome": entry.outcome }, [
               el("span", { class: "request" }, [inSentenceCase(entry.request)]),
               el("span", { class: "summary" }, [entry.summary || entry.outcome]),
-              el("span", { class: "meta" }, [historyMeta(entry.steps, entry.durationMs, zh)]),
+              el("span", { class: "meta" }, [historyMeta(entry.steps, entry.durationMs, zh, ru)]),
               el("span", { class: "when" }, [new Date(entry.atMs).toLocaleString()]),
             ]),
           ),
         );
       };
-      const clear = el("button", { type: "button", class: "btn" }, [zh ? "清空历史记录" : "Clear history"]);
+      const clear = el("button", { type: "button", class: "btn" }, [zh ? "清空历史记录" : ru ? "Очистить историю" : "Clear history"]);
       clear.addEventListener("click", async () => {
         await api.clearHistory();
         fill([]);
@@ -827,11 +848,12 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     },
     async updates(into) {
       const zh = chinese();
-      const update = updateLine(await api.updateStatus(), checking !== null, updateCalls, zh);
+      const ru = russian();
+      const update = updateLine(await api.updateStatus(), checking !== null, updateCalls, zh, ru);
       installMoved = update.moved;
       into.append(
         update.line,
-        toggle(zh ? "检查更新" : "Check for updates", "checkUpdates", zh ? "每天向 GitHub 查询一次最新版本。仅在你点击后安装。" : "Asks GitHub once a day for the latest release. Nothing is installed until you click."),
+        toggle(zh ? "检查更新" : ru ? "Проверять обновления" : "Check for updates", "checkUpdates", zh ? "每天向 GitHub 查询一次最新版本。仅在你点击后安装。" : ru ? "Спрашивает GitHub о новой версии раз в день. Установка только по вашему нажатию." : "Asks GitHub once a day for the latest release. Nothing is installed until you click."),
         repositoryLink(() => api.openRepository()),
       );
     },
@@ -845,9 +867,10 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   const uiLanguage = el("select", { name: "uiLanguage" }, [
     el("option", { value: "en" }, ["English"]),
     el("option", { value: "zh-CN" }, ["简体中文"]),
+    el("option", { value: "ru" }, ["Русский"]),
   ]);
   uiLanguage.addEventListener("change", async () => {
-    const picked = uiLanguage.value === "zh-CN" ? "zh-CN" : "en";
+    const picked = uiLanguage.value === "zh-CN" || uiLanguage.value === "ru" ? uiLanguage.value : "en";
     uiLanguage.disabled = true;
     try {
       if (await save(() => ({ uiLanguage: picked }), uiLanguage)) await refreshLanguage();
@@ -869,9 +892,9 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   let revision = 0;
   const render = async (): Promise<void> => {
     const current = ++revision;
-    const labels = chinese() ? ZH_PANES : LABELS;
+    const labels = chinese() ? ZH_PANES : russian() ? RU_PANES : LABELS;
     root.lang = displayed;
-    nav.setAttribute("aria-label", chinese() ? "设置" : "Settings");
+    nav.setAttribute("aria-label", chinese() ? "设置" : russian() ? "Настройки" : "Settings");
     uiLanguage.value = displayed;
     nav.replaceChildren(
       brand,
@@ -881,7 +904,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         item.addEventListener("click", () => void show(id));
         return item;
       }),
-      el("label", { class: "ui-language" }, [chinese() ? "界面语言" : "Interface language", uiLanguage]),
+      el("label", { class: "ui-language" }, [chinese() ? "界面语言" : russian() ? "Язык интерфейса" : "Interface language", uiLanguage]),
     );
     const drawn = pane;
     const content = el("div", { class: "pane-body" });
