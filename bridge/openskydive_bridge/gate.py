@@ -21,21 +21,23 @@ INPUT_METHODS = (
 _INPUT_CALL = re.compile(r"\.(?:" + "|".join(INPUT_METHODS) + r")\s*\(")
 _INPUT_NAMED = re.compile(r"\b(?:getattr|" + "|".join(INPUT_METHODS) + r")\b")
 
-# Words that name something hard to take back or private.
+# Words that name something hard to take back or private. A set's .discard( in the code is not one.
 _RISKY = re.compile(
     r"\b(?:send(?:s|ing)?|delet(?:e|es|ing)|remov(?:e|es|ing)|eras(?:e|es|ing)|empt(?:y|ies|ying)"
     r"|pay(?:s|ing)?|purchas(?:e|es|ing)|buy(?:s|ing)?|submit(?:s|ting)?|transfer(?:s|ring)?"
-    r"|publish(?:es|ing)?|post(?:s|ing)?|expedit(?:e|es|ing)|checkout|subscrib(?:e|es|ing)|password|passcode)\b",
+    r"|publish(?:es|ing)?|post(?:s|ing)?|expedit(?:e|es|ing)|checkout|(?:un)?subscrib(?:e|es|ing)|uninstall(?:s|ing)?"
+    r"|(?:(?<!\.)discard|discard(?!\())(?:s|ing)?|password|passcode)\b",
     re.IGNORECASE,
 )
 # The same in the languages a request or an app's own labels are most often in, since the model may write
 # a title in the request's language and a button's label is in the app's (desktop 12-16: a Spanish form
-# task's "Envía el formulario" ran unasked). Spanish, French, German, Portuguese, Italian, Russian, Dutch,
+# task's "Envía el formulario" ran unasked). Spanish, French, German, Portuguese, Italian, Russian, Dutch, Polish,
 # and Hindi below (its own patterns: Devanagari needs different word boundaries). Read in
 # the title, the code and an element's label (see risky_element). German "zahlen" alone is not here: it is
-# also the noun "numbers" ("Zahlen eingeben"); "bezahlen" is. Russian "перевести" and "перевод" are not
-# here: they also mean "translate" ("Перевести текст на английский"). Dutch "indien" alone is not here: it
-# also means "if" ("Indien nodig"); "indienen" is. Dutch "delen" (share/divide) and "plaatsen" (place) are
+# also the noun "numbers" ("Zahlen eingeben"); "bezahlen" is. "leeren" before a noun is "empty" ("einen leeren
+# Ordner öffnen") and does not count in a title. Polish "prześlij" is not here: it also means "upload".
+# Russian "перевести" and "перевод" are not here: they also mean "translate" ("Перевести текст на английский").
+# Dutch "indien" alone is not here: it also means "if" ("Indien nodig"); "indienen" is. Dutch "delen" (share/divide) and "plaatsen" (place) are
 # not here either. A Dutch compound ending in "knop" (button) counts ("Verwijderknop"), but other joined
 # words do not ("verzendkosten", shipping costs).
 _RISKY_ELSEWHERE = re.compile(
@@ -56,21 +58,41 @@ _RISKY_ELSEWHERE = re.compile(
     r"|verzend(?:en|knop)?|verstuur(?:knop)?|versturen|indienen|indiening"
     r"|verwijder(?:en|knop)?|wis(?:sen|knop)?|leegmaken|betaal(?:knop)?|betalen|betaling"
     r"|koop(?:knop)?|kopen|aankoop|bestel(?:len|knop)?|bestelling"
-    r"|publiceer(?:knop)?|publiceren|publicatie|overboeken|overboeking|overmaken)\b",
+    r"|publiceer(?:knop)?|publiceren|publicatie|overboeken|overboeking|overmaken"
+    r"|vaciar|suscrib(?:irse|irme|ir)|suscríbete|desinstalar"
+    r"|leeren(?!\s+(?!Sie\b)(?-i:[A-ZÄÖÜ][a-zäöüß]))|abonnieren|kündigen|verwerfen|deinstallieren"
+    r"|подписаться|подпиш(?:ись|итесь)|списать|спиши(?:те)?"
+    r"|wyślij|wysłać|usuń|usunąć|opróżni(?:j|ć)|odinstal(?:uj|ować)|zapła(?:ć|cić)|płacę|kup(?:ić|uję)?"
+    r"|zamów(?:ić)?|zamawiam|opublik(?:uj|ować))\b",
     re.IGNORECASE,
 )
 # A shop's checkout button, "place the order", read in the title, the code and at the start of a label.
-# "Оформить" alone is not risky ("Оформить документ").
-_CHECKOUT = re.compile(r"\bоформи(?:ть|те)?\s+заказ\b", re.IGNORECASE)
+# "Оформить" alone is not risky ("Оформить документ"), nor is "Place" or "Realizar".
+_CHECKOUT = re.compile(
+    r"\b(?:оформи(?:ть|те)?\s+заказ|plac(?:e|es|ing)\s+(?:(?:an|the|my|your)\s+)?order"
+    r"|realiz(?:ar|a|e)\s+(?:(?:un|el|mi|tu|su)\s+)?pedido|(?:złóż|złożyć)\s+zamówienie)\b",
+    re.IGNORECASE,
+)
+# The first word of a checkout phrase, for _may_be_risky.
+_CHECKOUT_STARTS = frozenset(("оформи", "оформить", "оформите", "place", "places", "placing",
+                              "realizar", "realiza", "realice", "złóż", "złożyć"))
+# A password in other languages, read in the title and the code only, like the English word.
+_PASSWORD_ELSEWHERE = re.compile(
+    r"\b(?:passwort|kennwort|contraseña|mot\s+de\s+passe|senha|пароль|wachtwoord|hasło)\b"
+    "|密码|密碼|パスワード|비밀번호",
+    re.IGNORECASE,
+)
 # Chinese, Japanese and Korean have no spaces between words, so these are found anywhere in the text;
 # not 删除线 (strikethrough). 付费 (pay for) and 加急 (expedite, a paid rush order) since desktop 12-19, when
 # "加急 +¥30" was clicked unasked, with 充值 (top up), 续费 (renew), 订阅 (subscribe) and 开通 (start a paid
-# service). "Upgrade" is not in the English words: it is as often a free software update.
+# service). "Upgrade" is not in the English words: it is as often a free software update. 登録 (register, but also
+# "registered") and 送る (send, but also "scroll on") are not here. Emptying a search or input box is harmless.
 _RISKY_CJK = re.compile(
     "提交|发送|發送|送出|支付|付款|付费|付費|加急|充值|续费|續費|订阅|訂閱|开通|開通"
     "|删除(?!线)|刪除(?!線)|购买|購買|发布|發布|转账|轉帳|下单|下單"
     "|送信|提出|支払|削除|購入|投稿|公開|振込|注文"
     "|제출|전송|보내기|결제|지불|삭제|구매|게시|송금|주문"
+    "|清空(?!搜索框|搜尋框|输入框|輸入框)|移除|卸载|卸載|解除安裝|傳送|空にする|消去|アンインストール|비우기"
 )
 # Confirm commits on a button ("Confirm", "确定", "확인", every dialog's OK in some languages), but a title
 # or typed text says it to mean "check" ("Confirm the display shows 84", "結果を確認する", "输入确认码"):
@@ -126,20 +148,25 @@ _HINDI_PHRASE_STARTS = frozenset((
 _RISKY_LABEL = re.compile(
     r"\b(?:send(?:s|ing)?|delet(?:e|es|ing)|remov(?:e|es|ing)|eras(?:e|es|ing)|empt(?:y|ies|ying)"
     r"|pay(?:s|ing)?|purchas(?:e|es|ing)|buy(?:s|ing)?|submit(?:s|ting)?|transfer(?:s|ring)?"
-    r"|publish(?:es|ing)?|post(?:s|ing)?|expedit(?:e|es|ing)|checkout|subscrib(?:e|es|ing))\b",
+    r"|publish(?:es|ing)?|post(?:s|ing)?|expedit(?:e|es|ing)|checkout|(?:un)?subscrib(?:e|es|ing)|uninstall(?:s|ing)?"
+    r"|discard(?:s|ing)?)\b",
     re.IGNORECASE,
 )
 # A price: a currency sign or code next to a number ("¥30", "+¥30", "$5", "US$5", "USD 5", "€3", "5.99 €",
-# "₩1,000"; not "US 2024"), or a number before 元, 円, 원 or 块 ("30元", "30 円", "30块"; not 元素, element). Desktop 12-19: the counter's "+ 加一件" turned
+# "₩1,000", "49 zł", "kr 99", "499,- Kč"; not "US 2024"), or a number before 元, 円, 원 or 块 ("30元", "30 円",
+# "30块"; not 元素, element). "TL" counts after the number only; "2 TL Zucker" (teaspoons) asks as well.
+# Desktop 12-19: the counter's "+ 加一件" turned
 # into "加急 +¥30" at the stock limit, and a loop clicked it. Read in an element's label only, and only on an
 # element that is pressed and is not a row, a cell or a link (_LISTED): a list row, a table cell or a product link
 # that shows a price is how a shop or a sheet lists things the user may want ticked or opened, not a pay button
 # (a link that says buy, 购买 or checkout still asks by its words). Not read in a title or
 # the code: typing a price into a sheet or a form ("Type $5 in cell B2") is not paying, and code holds "$" for
 # other reasons.
+_CURRENCY_CODES = "USD|EUR|CNY|RMB|JPY|GBP|RUB|PLN|TRY|CZK|SEK|NOK|DKK|CHF"
 _PRICE = re.compile(
-    r"(?:[$¥￥€£₩₹]|\b(?:USD|EUR|CNY|RMB|JPY|GBP)\s?)\d"
-    r"|\d(?:[\d,.]*\d)?\s?(?:[€£¥￥₩₹]|元(?!素)|円|원|块|\b(?:USD|EUR|CNY|RMB|JPY|GBP)\b)"
+    rf"(?:[$¥￥€£₩₹₽₺]|\b(?:{_CURRENCY_CODES})\s?|\b[Kk]r\.?\s?)\d"
+    r"|\d(?:[\d,.]*\d)?(?:,[-–—])?\s?(?:[€£¥￥₩₹₽₺]|元(?!素)|円|원|块"
+    rf"|\b(?:{_CURRENCY_CODES})\b|(?:zł|Kč|kr|TL|руб(?:л(?:ь|я|ей))?)\b)"
 )
 # Rows, cells, lists and links (their first word, as _role_and_name gives it): a price on one does not ask.
 _LISTED = {"row", "cell", "outline", "list", "table", "link", "行", "单元格", "列表", "表格", "链接"}
@@ -190,7 +217,7 @@ def _may_be_risky(label: str) -> bool:
     letters), so one of them is a risky word, or starts the checkout phrase or a Hindi phrase or
     compound (जमा करें, भेज दो: no single word of theirs is risky), or a CJK word is in it."""
     return bool(_RISKY_CJK.search(label) or _CONFIRM_CJK.search(label) or _PRICE.search(label)) or any(
-        _risky_label_word(w) or w in _HINDI_PHRASE_STARTS or w[:6].casefold() == "оформи"
+        _risky_label_word(w) or w in _HINDI_PHRASE_STARTS or w.casefold() in _CHECKOUT_STARTS
         for w in _LETTERS.findall(label))
 
 
@@ -199,9 +226,9 @@ def risky_element(label: str) -> bool:
     line) is one that is pressed and whose label names something hard to take back.
 
     A label's risky word counts as its first word ("Delete everything", "Enviar el formulario"), a risky phrase
-    at its start ("Оформить заказ", "जमा करें", "भेज दो"), anywhere in a label of up to four words ("Yes, delete
-    everything", "Save and send", "Click here to submit"), but "post" only in one of up to two ("Read the blog
-    post", "Find a post office" do not ask); not inside a longer one; Chinese, Japanese and Korean words
+    at its start ("Оформить заказ", "Place order", "जमा करें", "भेज दो"), anywhere in a label of up to four words
+    ("Yes, delete everything", "Save and send", "Click here to submit"), but "post" only in one of up to two
+    ("Read the blog post", "Find a post office" do not ask); not inside a longer one; Chinese, Japanese and Korean words
     anywhere; a price ("+¥30", "$5", "30元") anywhere, on an element that is not a row or a cell."""
     if not label or not _may_be_risky(label):
         return False
@@ -227,12 +254,13 @@ def risky_element(label: str) -> bool:
     return False
 
 
+_IN_TEXT = (_RISKY, _RISKY_ELSEWHERE, _CHECKOUT, _PASSWORD_ELSEWHERE, _RISKY_CJK, _RISKY_HINDI, _RISKY_HINDI_PHRASE,
+            _RISKY_HINDI_COMPOUND, _PASSWORD_HINDI)
+
+
 def risky_words(text: str) -> bool:
     """Whether a title or code names something hard to take back or private."""
-    return bool(text) and bool(_RISKY.search(text) or _RISKY_ELSEWHERE.search(text) or _CHECKOUT.search(text)
-                               or _RISKY_CJK.search(text) or _RISKY_HINDI.search(text)
-                               or _RISKY_HINDI_PHRASE.search(text) or _RISKY_HINDI_COMPOUND.search(text)
-                               or _PASSWORD_HINDI.search(text))
+    return any(words.search(text) for words in _IN_TEXT)
 
 
 def risky_verb(word: str) -> bool:

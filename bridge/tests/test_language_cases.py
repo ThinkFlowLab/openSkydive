@@ -1,9 +1,17 @@
 """Steps in six languages: which ones "asks first" must ask about, and which it must let run."""
 
 import json
+import random
 
 import pytest
 
+from openskydive_bridge import gate
+from openskydive_bridge.gate import needs_confirmation, risky_element
+from openskydive_bridge.plan_runner import PlanRun
+
+from .test_plan_quick_clicks import QuickCalculator
+from .test_plan_runner import instant, plan, press, runner
+from .test_plan_target_check import EIGHT, Changing
 from .test_replay_bench import _load
 
 language_rules = _load("language_rules")
@@ -42,3 +50,122 @@ def test_the_command_prints_the_counts_of_every_language(capsys):
     assert json.loads(capsys.readouterr().out) == language_rules.count(CASES)
     language_rules.main([])
     assert [line.split()[0] for line in capsys.readouterr().out.splitlines()] == ["en", "zh", "de", "ru", "ja", "pl"]
+
+
+CLICK = language_rules.CODE["click"]
+
+
+@pytest.mark.parametrize("title", [
+    "Vaciar la papelera", "Suscribirse al boletín", "Suscríbete", "Realizar pedido", "Realizar el pedido",
+    "Unsubscribe from the list", "Uninstalling the app", "Discards the draft", "Placing the order", "PLACE ORDER",
+    "Place\t an  order", "Подпишитесь на канал", "Спишите 500 рублей", "Usunąć plik", "Zapłacić rachunek", "Kupić bilet",
+    "Opublikować wpis", "Zamówić pizzę", "Złożyć zamówienie", "WYŚLIJ", "휴지통 비우기", "Papierkorb jetzt leeren",
+    "Den Papierkorb leeren, dann schließen", "卸載程式", "请清空回收站 and close",
+    "Contraseña nueva", "Mot de passe", "Digite a senha", "Voer het wachtwoord in", "비밀번호 입력",
+])
+def test_a_title_with_an_added_word_asks(title):
+    assert needs_confirmation(title, CLICK)
+
+
+@pytest.mark.parametrize("title", [
+    "", "Passwortfeld suchen", "Kuponcode eingeben", "Neuen leeren Tab öffnen", "Die Kündigung lesen", "Leer het woord",
+    "Carpeta vacía", "Lista de suscripciones", "Place orders in a table", "Reorder the places", "Kupon rabatowy",
+    "登録する", "右へ送る", "Discarded items", "清空输入框",
+])
+def test_a_title_that_only_looks_like_an_added_word_does_not_ask(title):
+    assert not needs_confirmation(title, CLICK)
+
+
+@pytest.mark.parametrize("label", [
+    "button 500 ₽", "button ₽500", "button 1\u00a0500\u00a0₽", "button 300 руб.", "button 5 рублей", "button ₺99", "button 99 ₺",
+    "button 99,90 TL", "button 49 zł", "button 49,00zł", "button 499 Kč", "button 499,- Kč", "button 99 kr", "button 99 kr.",
+    "button kr 99", "button Kr 99,-", "button kr. 99,-", "button 99,- kr", "button 5,- €", "check box Lieferung (+5 CHF)",
+    *(f"button {price}" for code in ("RUB", "PLN", "TRY", "CZK", "SEK", "NOK", "DKK", "CHF")
+      for price in (f"{code} 5", f"5 {code}")),
+])
+def test_a_price_in_an_added_currency_asks_on_what_is_pressed(label):
+    assert risky_element(label)
+    assert not risky_element(label.replace("button", "row").replace("check box", "row"))
+    assert not risky_element(label.replace("button", "static text").replace("check box", "static text"))
+
+
+@pytest.mark.parametrize("label", [
+    "button 5 krokow", "button 3 TLS", "button TL 5", "button kr", "button zł", "button 24 Krone", "button 5 рубинов",
+    "button HTML5", "button 5 try", "button CHF",
+])
+def test_a_number_beside_something_that_is_no_currency_does_not_ask(label):
+    assert not risky_element(label)
+
+
+@pytest.mark.parametrize("label", [
+    "link Passwort vergessen?", "button Passwort anzeigen", "button 显示密码", "text field Hasło", "button Mot de passe oublié",
+    "按钮 忘记密码", "ボタン パスワードを表示",
+])
+def test_a_password_word_on_an_element_does_not_ask(label):
+    assert not risky_element(label)
+
+
+def test_typed_text_that_names_a_password_asks_and_a_python_set_does_not():
+    assert needs_confirmation("Schreiben", 'app.element(4).type_text("Mein Passwort")')
+    assert not needs_confirmation("Press 7", f"seen = {{1}}\nseen.discard(1)\n{CLICK}")
+    assert needs_confirmation("Press it", 'app.element("Discard").click()')
+
+
+@pytest.mark.parametrize("label", ["button Place (new) order", 'button "Place your order", Actions: AXPress',
+                                   "button Złóż zamówienie", "button Realizar pedido", "button Leeren", "button 비우기"])
+def test_a_button_with_an_added_word_or_phrase_asks(label):
+    assert risky_element(label)
+
+
+@pytest.mark.parametrize("label", ["button How to place an order", "button Place", "button Realizar", "button Złóż"])
+def test_a_button_with_part_of_a_phrase_or_a_question_about_it_does_not_ask(label):
+    assert not risky_element(label)
+
+
+def _press_eight(label):
+    return {**press(EIGHT, label), "title": "Press it"}
+
+
+@pytest.mark.parametrize("label", ["Usuń", "Place order", "清空", "Dalej 49 zł"])
+async def test_run_plan_asks_for_an_element_the_last_read_shows_with_an_added_word(label):
+    desktop = Changing("never", None, initial=f"{EIGHT} button {label}")
+    await PlanRun(desktop, sleep=instant)(plan(_press_eight(label)))
+    assert [asked for _, _, asked in desktop.clicked] == [True]
+
+
+async def test_run_plan_stops_at_an_element_that_became_an_added_word_before_its_press():
+    desktop = Changing("after_check", f"{EIGHT} button Place order")
+    outcome = await PlanRun(desktop, sleep=instant)(plan(press(9, "7", "7"), press(EIGHT, "8")))
+    assert [number for number, *_ in desktop.clicked] == [9] and "2. Press 8 -> not run" in outcome.text
+
+
+async def test_run_plan_asks_for_an_added_price_that_shows_only_when_it_looks_again():
+    desktop = Changing("after_check", f"{EIGHT} button 8 (+49 zł)")
+    await PlanRun(desktop, sleep=instant)(plan(press(9, "7", "7"), press(EIGHT, "8")))
+    assert [asked for _, _, asked in desktop.clicked] == [False, True]
+
+
+@pytest.mark.parametrize(("title", "quick"), [("Papierkorb leeren", False), ("Usuń", False), ("Einen leeren Tab öffnen", True)])
+async def test_run_plan_keeps_the_whole_wait_after_a_click_whose_title_has_an_added_word(title, quick):
+    desktop = QuickCalculator()
+    await runner(desktop)(plan({**press(9, "7"), "title": title}, press(10, "8")))
+    assert desktop.quick[0] is quick
+
+
+@pytest.mark.parametrize(("becomes", "risky"), [("清空", True), ("Usuń", True), ("Ustawienia", False)])
+async def test_run_plan_says_so_when_what_it_pressed_became_an_added_word(becomes, risky):
+    changes = {**press(EIGHT, "8"), "expect": {"kind": "screen_change"}}
+    desktop = Changing("at_click", f"{EIGHT} button {becomes}")
+    outcome = await PlanRun(desktop, sleep=instant)(plan(changes, press(9, "7", "7")))
+    assert bool(outcome.pressed_risky) is risky and outcome.complete is not risky
+
+
+def test_the_quick_look_at_a_label_lets_no_added_word_through(monkeypatch):
+    pieces = ["Place", "your", "the", "order", "(new)", '"Order"', "Złóż", "zamówienie", "Realizar", "pedido", "Usuń", "清空",
+              "输入框", "Leeren", "Discard", "49", "zł", "kr", "TL", "499,-", "Kč", "CHF", "button", "row", "\n", "Dalej"]
+    rng = random.Random(3)
+    labels = [" ".join(rng.choices(pieces, k=rng.randint(1, 6))) for _ in range(20000)]
+    quick = [risky_element(label) for label in labels]
+    monkeypatch.setattr(gate, "_may_be_risky", lambda label: True)
+    assert quick == [risky_element(label) for label in labels]
+    assert 3000 < sum(quick) < len(labels)
