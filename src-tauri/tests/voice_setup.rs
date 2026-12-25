@@ -4,6 +4,7 @@ use openskydive_lib::brain;
 use openskydive_lib::keys::KeyVault;
 use openskydive_lib::model_ref::ModelRef;
 use openskydive_lib::settings::{QwenRegion, QwenWorkspace, Settings, TaskModel, VoiceSource};
+use openskydive_lib::said::Said;
 use openskydive_lib::voice_setup::{check_connection, credentials, download, in_use, key, models, on_open, KeyState, Models, NO_ANSWER};
 use std::sync::Mutex;
 
@@ -13,7 +14,7 @@ impl KeyVault for Vault {
     fn get(&self, variable: &str) -> Option<String> {
         self.0.contains(&variable).then(|| "kept".into())
     }
-    fn set(&self, _: &str, _: &str) -> Result<(), String> {
+    fn set(&self, _: &str, _: &str) -> Result<(), Said> {
         unreachable!("nothing here stores a key")
     }
 }

@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use crate::backend::python;
 use crate::login_env::run_with_timeout;
+use crate::said::Said;
 
 /// Listing starts the computer-use helper, which takes a few seconds.
 pub const TIMEOUT: Duration = Duration::from_secs(20);
@@ -22,17 +23,17 @@ pub fn parse(output: &str) -> Option<Vec<String>> {
         .find_map(|line| serde_json::from_str(line).ok())
 }
 
-pub fn list(bridge_dir: &Path) -> Result<Vec<String>, String> {
+pub fn list(bridge_dir: &Path) -> Result<Vec<String>, Said> {
     let python = python(bridge_dir, cfg!(windows));
     let dir = bridge_dir.to_string_lossy();
     let mut args = python.flags.to_vec();
     args.extend(["-c", LISTER, &dir]);
     let output = run_with_timeout(&python.program.to_string_lossy(), &args, TIMEOUT)
         .ok_or_else(|| {
-            let setup = if cfg!(windows) { "scripts/setup-agent.ps1" } else { "scripts/start.sh" };
-            format!("Couldn't list the running apps: run {setup} once to set up the agent.")
+            let script = if cfg!(windows) { "scripts/setup-agent.ps1" } else { "scripts/start.sh" };
+            said!("core.apps.notSetUp", script = script)
         })?;
-    parse(&output).ok_or_else(|| "Couldn't read the list of running apps.".to_string())
+    parse(&output).ok_or_else(|| said!("core.apps.unreadable"))
 }
 
 #[cfg(test)]

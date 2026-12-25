@@ -44,10 +44,13 @@ Not now
 - Already on? That switch may belong to another copy of Jiuwen CUA. Reset it, then turn it on again.
 + Reset. Drag Jiuwen CUA from the guide into the list, then turn it on.
 
-## permissions unread
+## permissions, not set up
 Finish setting up
 Couldn't check permissions: run scripts/start.sh once to set up the agent.
 Close
+
+## permissions unread
+(as before, but)
 
 ## what runs the tasks
 openSkydive

@@ -388,7 +388,7 @@ pub fn parse_probe(output: &str) -> Option<Probe> {
 
 fn desktop(bridge_dir: &Path) -> Desktop {
     if cfg!(target_os = "macos") {
-        Desktop::MacOs(permissions::check(bridge_dir).map_err(Said::from))
+        Desktop::MacOs(permissions::check(bridge_dir))
     } else if cfg!(windows) {
         Desktop::Windows
     } else {

@@ -957,6 +957,33 @@
       "look": "请在系统设置中检查麦克风权限。",
       "off": "openSkydive 的麦克风权限未开启。请到 系统设置 → 隐私与安全性 → 麦克风 开启，也可以直接打字。",
       "offOnWindows": "桌面应用的麦克风权限未开启。请到 设置 → 隐私和安全性 → 麦克风 开启“允许桌面应用访问麦克风”，也可以直接打字。"
+    },
+    "checks": {
+      "reopenSettings": "请重新打开设置，再检查当前配置。",
+      "reopenSetup": "请重新打开引导，再检查已保存的模型。",
+      "busy": "测试连接前，请先停止语音和任务，并退出演示模式和隐私模式。",
+      "failed": "配置检查失败，请重试。",
+      "modelFailed": "模型检查失败，请重试。"
+    },
+    "permissions": {
+      "notSetUp": "无法检查系统权限：请运行一次 scripts/start.sh 来配置助手。",
+      "unreadable": "无法读取权限检查结果。",
+      "noSettings": "无法打开系统设置。",
+      "noReset": "无法运行 tccutil：{error}"
+    },
+    "apps": {
+      "notSetUp": "无法列出运行中的应用：请运行一次 {script} 来配置助手。",
+      "unreadable": "无法读取运行中的应用列表。"
+    },
+    "open": {
+      "noKeyPage": "没有 {provider} 的密钥页面。",
+      "failed": "无法打开 {url}：{error}",
+      "gitHub": "无法打开 GitHub：{error}"
+    },
+    "keys": {
+      "addressFirst": "请先填写服务器地址，再填写密钥。",
+      "unknown": "openSkydive 不使用 {variable} 这个密钥",
+      "empty": "密钥为空"
     }
   }
 }

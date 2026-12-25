@@ -3,6 +3,7 @@ import { chosenIn, initialState, isRunning, preferencesIn, voiceActive, type Cho
 import { routeRemote, type RemoteRequest } from "./core/remoteRouter";
 import { routeShortcut } from "./core/shortcutRouter";
 import type { OverlayMode, VoiceProvider } from "./core/protocol";
+import { readable } from "./core/said";
 import type { Platform } from "./core/shortcuts";
 import { createSettingsView } from "./settings/settingsView";
 import type { HistoryItem, LocalModelStatus, Settings } from "./settings/api";
@@ -281,50 +282,22 @@ async function startWelcome(): Promise<void> {
   const platform = (await tauriShell.invoke("platform")) as Platform;
   await createWelcomeView(root, {
     platform: () => platform,
-    permissions: async () => {
-      try {
-        return (await tauriShell.invoke("permission_status")) as Awaited<ReturnType<WelcomeApi["permissions"]>>;
-      } catch (error) {
-        throw new Error(String(error));
-      }
-    },
-    openGuide: async () => void (await tauriShell.invoke("open_permission_guide")),
-    resetPermission: async (permission) => {
-      try {
-        await tauriShell.invoke("reset_permission", { permission });
-      } catch (error) {
-        throw new Error(String(error));
-      }
-    },
+    permissions: () => readable(tauriShell.invoke("permission_status") as ReturnType<WelcomeApi["permissions"]>),
+    openGuide: async () => void (await readable(tauriShell.invoke("open_permission_guide"))),
+    resetPermission: async (permission) => void (await readable(tauriShell.invoke("reset_permission", { permission }))),
     choice: async () => (await tauriShell.invoke("get_settings")) as Settings,
     keyStatus: async (provider, server) => (await tauriShell.invoke("key_status", { provider, server })) as KeyStatus,
-    storeKey: async (variable, key, server) => {
-      try {
-        await tauriShell.invoke("store_key", { variable, key, server });
-      } catch (error) {
-        throw new Error(String(error));
-      }
-    },
+    storeKey: async (variable, key, server) => void (await readable(tauriShell.invoke("store_key", { variable, key, server }))),
     saveModel: async (change) => {
-      try {
-        const settings = (await tauriShell.invoke("get_settings")) as Settings;
-        await tauriShell.invoke("save_settings", { settings: { ...settings, ...changed(settings, change) } });
-      } catch (error) {
-        throw new Error(String(error));
-      }
+      const settings = (await tauriShell.invoke("get_settings")) as Settings;
+      await readable(tauriShell.invoke("save_settings", { settings: { ...settings, ...changed(settings, change) } }));
     },
     openKeyPage,
     watchSettings: (changed) => void listenJson("settings-changed", changed),
     openShortcut: async () => ((await tauriShell.invoke("get_bindings")) as Record<string, string>)["toggle"] ?? "Alt+Space",
     voice: voiceSetupOn(platform),
     recheckKeys: async () => void (await tauriShell.invoke("recheck_keys")),
-    checkSetup: async (online) => {
-      try {
-        return (await tauriShell.invoke("check_model_setup", { online })) as LocalModelStatus[];
-      } catch (error) {
-        throw new Error(String(error));
-      }
-    },
+    checkSetup: (online) => readable(tauriShell.invoke("check_model_setup", { online }) as Promise<LocalModelStatus[]>),
     dictation: platform === "mac" || new WebSpeechSource().available,
     close: (open) => void tauriShell.invoke("close_welcome", { open: open === true }),
   });
