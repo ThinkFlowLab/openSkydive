@@ -29,6 +29,8 @@ from pathlib import Path
 RATE = 16000
 BLOCK_MS = 20
 BLOCK_BYTES = RATE * 2 * BLOCK_MS // 1000
+LEVEL_MS = 5  # one loudness in ``has_a_sound``: a click lasts as long wherever the blocks begin
+LEVEL_BYTES = RATE * 2 * LEVEL_MS // 1000
 
 
 @dataclass(frozen=True)
@@ -41,6 +43,40 @@ class Edge:
 def _rms(block: bytes) -> float:
     samples = memoryview(block).cast("h")
     return math.sqrt(sum(s * s for s in samples) / len(samples))
+
+
+def levels(pcm: bytes) -> list[float]:
+    """How loud each ``LEVEL_MS`` is (``_rms``)."""
+    return [_rms(pcm[at:at + LEVEL_BYTES]) for at in range(0, len(pcm) - LEVEL_BYTES + 1, LEVEL_BYTES)]
+
+
+def has_a_sound(heard: list[float], start: int, stop: int, *, margin_db: float = 9.0, min_db: float = -60.0,
+                steady_ms: float = 300.0, click_ms: float = 25.0, click_db: float = 12.0, opening_ms: float = 40.0) -> bool:
+    """Whether a sound longer than a click is in these ``levels``, looking back at all that was heard since the microphone
+    opened. The end of a quiet word is quieter than what ``FloorDetector`` takes for one.
+
+    The room is the quietest tenth, and whatever holds for ``steady_ms``: a fan, until noise suppression takes it down. A
+    word that long is speech to the detector. A click is as long as it stays within ``click_db`` of its loudest: what
+    follows is its echo. What sounds as the microphone opens may be the very last of a word: in two blocks, it counts."""
+    window, margin = round(steady_ms / LEVEL_MS), 10 ** (margin_db / 20)
+    room = max(32768.0 * 10 ** (min_db / 20), sorted(heard)[len(heard) // 10])
+    held = [min(heard[n:n + window]) for n in range(len(heard) - window + 1)]
+    sounds: list[list[int]] = []
+    for n in range(start, stop):
+        if heard[n] > margin * max(room, *held[max(0, n - window + 1):n + 1]):
+            if not sounds or n - sounds[-1][-1] > 2:  # a dip as short as this is within a sound
+                sounds.append([])
+            sounds[-1].append(n)
+    for sound in sounds:
+        if sound[0] * LEVEL_MS <= opening_ms:
+            if sound[0] * LEVEL_MS // BLOCK_MS != sound[-1] * LEVEL_MS // BLOCK_MS:
+                return True
+            continue
+        faint = max(heard[n] for n in sound) * 10 ** (-click_db / 20)
+        lasts = [n for n in sound if heard[n] > faint]
+        if (lasts[-1] - lasts[0] + 1) * LEVEL_MS > click_ms:
+            return True
+    return False
 
 
 class _Blocks:
@@ -56,7 +92,8 @@ class _Blocks:
         self._loud_run = 0
         self._quiet_run = 0
         self.speaking = False
-        self._preroll: deque[bytes] = deque(maxlen=max(onset_blocks, round(preroll_ms / BLOCK_MS)))
+        self.preroll_blocks = max(onset_blocks, round(preroll_ms / BLOCK_MS))
+        self._preroll: deque[bytes] = deque(maxlen=self.preroll_blocks)
 
     def _voiced(self, block: bytes) -> bool:
         raise NotImplementedError
