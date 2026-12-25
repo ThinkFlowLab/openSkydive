@@ -110,6 +110,9 @@ Each patch's note says what it does in full. In short:
 - `0047-paste-into-a-terminal-on-linux.patch`: on Linux, pasting into a terminal works (Ctrl+Shift+V instead of Ctrl+V).
   Control characters are refused there, and so are several lines unless the host passes on that the person agreed to
   exactly that text.
+- `0048-select-the-old-text-of-an-address-bar-before-replacing-it-on-windows.patch`: on Windows, replacing the text of an
+  editor that shares its window with other controls, such as Chrome's address bar, selects the old text through the
+  editor and checks it. If the old text is known to be unselected, nothing is typed and the action fails.
 
 ## Adding a patch
 
