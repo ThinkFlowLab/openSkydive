@@ -756,7 +756,7 @@ export function taskModelLabel(state: Pick<OverlayState, "taskModel" | "uiLocale
 const cloudText = ({ uiLocale }: OverlayState): UiText["cloudVoice"] => textIn(uiLocale).cloudVoice;
 
 /** What stands on the bar for a few seconds. */
-const alertWords = (state: OverlayState): string => bridgeTextOf(state, "alert") ?? alertText(state.voiceAlert);
+const alertWords = (state: OverlayState): string => alertText(saidWords(state, "alert"));
 
 /** What voice could not pass on, first on the open panel's line; the pill has it as its title. */
 function lostWords(state: OverlayState): string {

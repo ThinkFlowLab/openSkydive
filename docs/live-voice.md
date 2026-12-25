@@ -341,8 +341,8 @@ answers without a gap can still confuse playback.
    failed. Moving bars show that the microphone picks up your voice. While voice has the task paused, it says whether
    "continue" works or the change must be repeated.
    Stopping the task also turns Cloud voice off, and the bar says so.
-7. **If a change did not get through**, the task stays paused, and the bar says **没听清，任务已暂停，请再说一遍**
-   (in English: *Didn't catch that: paused. Repeat the instruction or press Resume.*). Saying "继续" or "continue"
+7. **If a change did not get through**, the task stays paused, and the bar says so in the interface's language
+   (*Didn't catch that: paused. Repeat the instruction or press Resume.*, **没听清，任务已暂停，请再说一遍**), with your words when it has them. Saying "继续" or "continue"
    alone cannot restart it, and neither can a sentence begun while an earlier one was still undecided.
    - Repeat the change. Once the agent accepts it, say "继续" or "continue". The same goes for a request that was lost.
    - To go on with the current plan, press **Resume** (⌘P / Ctrl+P).
@@ -595,7 +595,7 @@ desktop agent still uses its own model and sharing settings.
   One gap stays: between the two microphones nobody listens. Words said wholly inside it are lost. Cloud voice asks for
   1.8 seconds of quiet when the gap was longer than half a second, but it cannot notice a "don't" lost in a shorter one.
 - **Words never meet silence.** With no task running, a sentence the voice model made no call for, or could not
-  place, and did not answer aloud, gets "没听清，请再说一遍" (*Didn't catch that request: say it again*) on the bar.
+  place, and did not answer aloud, gets *Didn't catch that request: say it again* ("没听清，请再说一遍") on the bar, in the interface's language.
 - **Qwen acts first and says no confirmation.** For anything that operates the computer it calls start_task, steer,
   pause, stop or resume at once, with nothing said before or after. It speaks only to ask which one you mean, to
   answer your question, or to give a result. It does not work out what you asked an app for ("用计算器算一下…").

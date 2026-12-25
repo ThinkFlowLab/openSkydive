@@ -147,6 +147,7 @@ const activity = (state: "listening" | "hearing" | "thinking" | "speaking", text
 const cloud: OverlayInput[] = [link("qwen"), listening];
 const pictures = (provider: VoiceProvider): OverlayInput =>
   ({ type: "ui/setPreferences", chosen: { sharing: { kind: "all" }, voicePictures: { [provider]: { task: true, idle: true } } } });
+const alert = (say: Say): OverlayInput => ({ type: "voice_alert", text: "R1", say: { text: say } });
 const steer: OverlayInput = { type: "ui/steer", text: "as a pdf" };
 const steered = (state: "taken" | "read" | "not_taken"): OverlayInput => ({ type: "steer", task: "t1", state });
 const FAILED_LINK = "Voice connection failed.";
@@ -228,8 +229,8 @@ const BAR: [string, Screen][] = [
   ["local voice on", bar({ inputs: [open, link("asr-chat"), listening] })],
   ["voice lost with the agent", bar({ inputs: [open, link("qwen", false, "Voice stopped with the agent. Turn Cloud voice on again.", false)] })],
   ["history, empty", bar({ inputs: [open, { type: "ui/toggleDrawer", drawer: "history" }], past: [] })],
-  ["the recognizer missed a change", bar({ inputs: [...working, ...cloud, paused("Paused"), { type: "voice_alert", text: "没听清，任务已暂停，请再说一遍：“改成蓝色”" }], more: { view: "pill" } })],
-  ["the recognizer missed a request", bar({ inputs: [...working, ...cloud, { type: "voice_alert", text: "没听清，请再说一遍：“改成蓝色”" }], more: { view: "pill" } })],
+  ["the recognizer missed a change", bar({ inputs: [...working, ...cloud, paused("Paused"), alert({ code: "voiceSaid.undeliveredWords", values: { words: "改成蓝色" } })], more: { view: "pill" } })],
+  ["the recognizer missed a request", bar({ inputs: [...working, ...cloud, alert({ code: "voiceSaid.sayAgainWords", values: { words: "改成蓝色" } })], more: { view: "pill" } })],
   ["private mode, no app", bar({ start: { sharing: { kind: "unpicked" } }, inputs: sent, more: { view: "panel" } })],
   ["settings unread", bar({ inputs: [open, { type: "ui/settingsUnread" } as OverlayInput], more: { view: "panel" } })],
   ...["replaced", "copied", "blocked"].flatMap((how) => (["pill", "panel"] as const).map((view): [string, Screen] => [`settings unread, ${how}, ${view}`, (root, tag) =>
@@ -300,8 +301,8 @@ const BAR: [string, Screen][] = [
   ]),
   ["voice cancelled the next", bar({ inputs: [open, ...cloud, { type: "voice_intent", intent: "cancel_next", text: "", heard: "", done: true, note: "" }] })],
   ["a change that was lost", bar({
-    inputs: [...working, ...cloud, paused("Paused by voice"), { type: "voice_alert", text: "Didn't catch that: paused. Repeat the instruction or press Resume.: “as a pdf”" },
-      { type: "voice_intent", intent: "pause", text: "", heard: "as a pdf", done: true, note: "Didn't catch that: paused. Repeat the instruction or press Resume." }],
+    inputs: [...working, ...cloud, paused("Paused by voice"), alert({ code: "voiceSaid.undeliveredWords", values: { words: "as a pdf" } }),
+      { type: "voice_intent", intent: "pause", text: "", heard: "as a pdf", done: true, note: "N1", say: { note: { code: "voiceSaid.undelivered", values: {} } } }],
     more: { view: "panel" },
   })],
   ...pillAndPanel("request waiting", { inputs: [...working, ...cloud, { type: "voice_queue", text: "next one", count: 3 }] }),
@@ -328,6 +329,8 @@ const BAR: [string, Screen][] = [
   ["nothing changed", bar({ inputs: [...sent, { ...failed("E1", "D1"), say: { detail: { code: "after.nothingChanged", values: {} } } } as OverlayInput], more: { view: "panel" } })],
   ...told("voiceOff").map(([code, reason]): [string, Screen] => [code, bar({ inputs: [open, { ...link("qwen", false, "R1", false), say: { reason } } as OverlayInput] })]),
   ...told("voiceLink").map(([code, reason]): [string, Screen] => [code, bar({ inputs: [open, ...cloud, { ...link("qwen", false, "R1"), say: { reason } } as OverlayInput] })]),
+  ...told("voiceSaid").map(([code, say]): [string, Screen] => [code, bar({ inputs: [...working, ...cloud, alert(say)], more: { view: "pill" } })]),
+  ["voice did not do it, in the bridge's words", bar({ inputs: [open, ...cloud, { type: "voice_intent", intent: "start_task", text: "", heard: "sort it", done: false, note: "N1", say: { note: { code: "voiceSaid.queued", values: {} } } }] })],
   ["mascot prompt", (root, tag) => createMascotView(root, { invoke: async () => undefined }, () => () => {})(reduce(initialState({ uiLocale: tag }), open))],
 ];
 

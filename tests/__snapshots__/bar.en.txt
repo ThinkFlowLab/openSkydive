@@ -654,8 +654,8 @@ data-chip: Collapse · K1
 ## the recognizer missed a change
 title: Cloud voice on
 Cloud voice on
-title: 已听到“改成蓝色”，指令未执行。任务已暂停，请重说改动或手动继续。
-已听到“改成蓝色”，指令未执行。任务已暂停，请重说改动或手动继续。
+title: Didn't catch that: paused. Repeat the instruction or press Resume.: “改成蓝色”
+Didn't catch that: paused. Repeat the instruction or press Resume.: “改成蓝色”
 title: Resume: Goes on from where it was.
 aria-label: Resume
 data-chip: Resume
@@ -668,13 +668,13 @@ data-chip: Expand · K1
 
 ## the recognizer missed a request
 (as before, but)
-- title: 已听到“改成蓝色”，指令未执行。任务已暂停，请重说改动或手动继续。
-- 已听到“改成蓝色”，指令未执行。任务已暂停，请重说改动或手动继续。
+- title: Didn't catch that: paused. Repeat the instruction or press Resume.: “改成蓝色”
+- Didn't catch that: paused. Repeat the instruction or press Resume.: “改成蓝色”
 - title: Resume: Goes on from where it was.
 - aria-label: Resume
 - data-chip: Resume
-+ title: 已听到“改成蓝色”，指令未执行。请重说或输入完整指令。
-+ 已听到“改成蓝色”，指令未执行。请重说或输入完整指令。
++ title: Didn't catch that request: say it again: “改成蓝色”
++ Didn't catch that request: say it again: “改成蓝色”
 
 ## private mode, no app
 Failed
@@ -3634,6 +3634,459 @@ data-chip: Collapse · K1
 (as before, but)
 - Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Connecting to GPT-Live…
 + Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Paused: the rest of your request did not reach the task.
+
+## voiceSaid.allowed
+title: Cloud voice on
+Cloud voice on
+title: allowed
+allowed
+title: Stop: Ends the task at once. Its key works in any app.
+aria-label: Stop
+data-chip: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
+data-chip: Expand · K1
+
+## voiceSaid.denied
+(as before, but)
+- title: allowed
+- allowed
++ title: denied
++ denied
+
+## voiceSaid.queued
+(as before, but)
+- title: denied
+- denied
++ title: queued: it starts when this task ends
++ queued: it starts when this task ends
+
+## voiceSaid.waitsForNext
+(as before, but)
+- title: queued: it starts when this task ends
+- queued: it starts when this task ends
++ title: waits for what you are saying now
++ waits for what you are saying now
+
+## voiceSaid.waitsForRest
+(as before, but)
+- title: waits for what you are saying now
+- waits for what you are saying now
++ title: waits for the rest of your request
++ waits for the rest of your request
+
+## voiceSaid.halfDropped
+(as before, but)
+- title: waits for the rest of your request
+- waits for the rest of your request
++ title: not started: only its first half was heard
++ not started: only its first half was heard
+
+## voiceSaid.stoppedAfter
+(as before, but)
+- title: not started: only its first half was heard
+- not started: only its first half was heard
++ title: not started: you said stop after it
++ not started: you said stop after it
+
+## voiceSaid.notStarted
+(as before, but)
+- title: not started: you said stop after it
+- not started: you said stop after it
++ title: not started: the task before it did not finish
++ not started: the task before it did not finish
+
+## voiceSaid.alreadyStarting
+(as before, but)
+- title: not started: the task before it did not finish
+- not started: the task before it did not finish
++ title: Same request already starting, not queued again
++ Same request already starting, not queued again
+
+## voiceSaid.duplicatePaused
+(as before, but)
+- title: Same request already starting, not queued again
+- Same request already starting, not queued again
++ title: Paused. Duplicate not queued. Press Resume.
++ Paused. Duplicate not queued. Press Resume.
+
+## voiceSaid.queuedPaused
+(as before, but)
+- title: Paused. Duplicate not queued. Press Resume.
+- Paused. Duplicate not queued. Press Resume.
++ title: Paused. New request queued. Open the panel to choose.
++ Paused. New request queued. Open the panel to choose.
+
+## voiceSaid.justFinished
+(as before, but)
+- title: Paused. New request queued. Open the panel to choose.
+- Paused. New request queued. Open the panel to choose.
++ title: That task just finished. Say it again to repeat it.
++ That task just finished. Say it again to repeat it.
+
+## voiceSaid.notTaken
+(as before, but)
+- title: That task just finished. Say it again to repeat it.
+- That task just finished. Say it again to repeat it.
++ title: not taken: repeat the instruction or press Resume
++ not taken: repeat the instruction or press Resume
+
+## voiceSaid.noTask
+(as before, but)
+- title: not taken: repeat the instruction or press Resume
+- not taken: repeat the instruction or press Resume
++ title: no task is running
++ no task is running
+
+## voiceSaid.noTaskToChange
+(as before, but)
+- title: no task is running
+- no task is running
++ title: no task is running: say it as a new task
++ no task is running: say it as a new task
+
+## voiceSaid.nothingToPause
+(as before, but)
+- title: no task is running: say it as a new task
+- no task is running: say it as a new task
++ title: nothing to pause
++ nothing to pause
+
+## voiceSaid.nothingRuns
+(as before, but)
+- title: nothing to pause
+- nothing to pause
++ title: No task is running, so there is nothing to pause
++ No task is running, so there is nothing to pause
+
+## voiceSaid.cannotResume
+(as before, but)
+- title: No task is running, so there is nothing to pause
+- No task is running, so there is nothing to pause
++ title: paused by the pause button: press Resume
++ paused by the pause button: press Resume
+
+## voiceSaid.stopIsPause
+(as before, but)
+- title: paused by the pause button: press Resume
+- paused by the pause button: press Resume
++ title: Paused. Say continue, or say exit to end the task
++ Paused. Say continue, or say exit to end the task
+
+## voiceSaid.wordPaused
+(as before, but)
+- title: Paused. Say continue, or say exit to end the task
+- Paused. Say continue, or say exit to end the task
++ title: Paused: you said stop or wait. Say continue, or press Resume
++ Paused: you said stop or wait. Say continue, or press Resume
+
+## voiceSaid.changeTaken
+(as before, but)
+- title: Paused: you said stop or wait. Say continue, or press Resume
+- Paused: you said stop or wait. Say continue, or press Resume
++ title: Change taken. E1
++ Change taken. E1
+
+## voiceSaid.heldNotCaught
+(as before, but)
+- title: Change taken. E1
+- Change taken. E1
++ title: Didn't catch that: paused. Say continue, or press Resume
++ Didn't catch that: paused. Say continue, or press Resume
+
+## voiceSaid.nextHeld
+(as before, but)
+- title: Didn't catch that: paused. Say continue, or press Resume
+- Didn't catch that: paused. Say continue, or press Resume
++ title: That task had just ended: the next one is paused. Say continue, or press Resume
++ That task had just ended: the next one is paused. Say continue, or press Resume
+
+## voiceSaid.which
+(as before, but)
+- title: That task had just ended: the next one is paused. Say continue, or press Resume
+- That task had just ended: the next one is paused. Say continue, or press Resume
++ title: Which one do you mean? Say its name, colour or where it is.
++ Which one do you mean? Say its name, colour or where it is.
+
+## voiceSaid.askedWhich
+(as before, but)
+- title: Which one do you mean? Say its name, colour or where it is.
+- Which one do you mean? Say its name, colour or where it is.
++ title: Asked which one you mean: paused. Say which, then say continue
++ Asked which one you mean: paused. Say which, then say continue
+
+## voiceSaid.readBack
+(as before, but)
+- title: Asked which one you mean: paused. Say which, then say continue
+- Asked which one you mean: paused. Say which, then say continue
++ title: I heard E1. Is that right?
++ I heard E1. Is that right?
+
+## voiceSaid.heardNumbers
+(as before, but)
+- title: I heard E1. Is that right?
+- I heard E1. Is that right?
++ title: Heard: E1
++ Heard: E1
+
+## voiceSaid.numbersDiffer
+(as before, but)
+- title: Heard: E1
+- Heard: E1
++ title: The numbers don't match. Nothing was sent. Repeat the full instruction.
++ The numbers don't match. Nothing was sent. Repeat the full instruction.
+
+## voiceSaid.notSent
+(as before, but)
+- title: The numbers don't match. Nothing was sent. Repeat the full instruction.
+- The numbers don't match. Nothing was sent. Repeat the full instruction.
++ title: Not sent: “E1”.
++ Not sent: “E1”.
+
+## voiceSaid.notSentPaused
+(as before, but)
+- title: Not sent: “E1”.
+- Not sent: “E1”.
++ title: Not sent: “E1”. Paused: say continue, or press Resume
++ Not sent: “E1”. Paused: say continue, or press Resume
+
+## voiceSaid.notCaught
+(as before, but)
+- title: Not sent: “E1”. Paused: say continue, or press Resume
+- Not sent: “E1”. Paused: say continue, or press Resume
++ title: Didn't catch that
++ Didn't catch that
+
+## voiceSaid.sayAgain
+(as before, but)
+- title: Didn't catch that
+- Didn't catch that
++ title: Didn't catch that request: say it again
++ Didn't catch that request: say it again
+
+## voiceSaid.sayAgainWords
+(as before, but)
+- title: Didn't catch that request: say it again
+- Didn't catch that request: say it again
++ title: Didn't catch that request: say it again: “E1”
++ Didn't catch that request: say it again: “E1”
+
+## voiceSaid.undelivered
+(as before, but)
+- title: Didn't catch that request: say it again: “E1”
+- Didn't catch that request: say it again: “E1”
++ title: Didn't catch that: paused. Repeat the instruction or press Resume.
++ Didn't catch that: paused. Repeat the instruction or press Resume.
+
+## voiceSaid.undeliveredWords
+(as before, but)
+- title: Didn't catch that: paused. Repeat the instruction or press Resume.
+- Didn't catch that: paused. Repeat the instruction or press Resume.
++ title: Didn't catch that: paused. Repeat the instruction or press Resume.: “E1”
++ Didn't catch that: paused. Repeat the instruction or press Resume.: “E1”
+
+## voiceSaid.keepsPlan
+(as before, but)
+- title: Didn't catch that: paused. Repeat the instruction or press Resume.: “E1”
+- Didn't catch that: paused. Repeat the instruction or press Resume.: “E1”
++ title: An instruction was not delivered. Repeat it or press Resume to keep the original plan.
++ An instruction was not delivered. Repeat it or press Resume to keep the original plan.
+
+## voiceSaid.tooQuiet
+(as before, but)
+- title: An instruction was not delivered. Repeat it or press Resume to keep the original plan.
+- An instruction was not delivered. Repeat it or press Resume to keep the original plan.
++ title: Too quiet to act on. Say it again, closer to the microphone
++ Too quiet to act on. Say it again, closer to the microphone
+
+## voiceSaid.quietPaused
+(as before, but)
+- title: Too quiet to act on. Say it again, closer to the microphone
+- Too quiet to act on. Say it again, closer to the microphone
++ title: Too quiet: paused. Say it again closer to the microphone, or press Resume
++ Too quiet: paused. Say it again closer to the microphone, or press Resume
+
+## voiceSaid.tooLong
+(as before, but)
+- title: Too quiet: paused. Say it again closer to the microphone, or press Resume
+- Too quiet: paused. Say it again closer to the microphone, or press Resume
++ title: That was too long to act on. Say it in shorter parts.
++ That was too long to act on. Say it in shorter parts.
+
+## voiceSaid.startMissed
+(as before, but)
+- title: That was too long to act on. Say it in shorter parts.
+- That was too long to act on. Say it in shorter parts.
++ title: The start of that was missed: say it again
++ The start of that was missed: say it again
+
+## voiceSaid.unfinished
+(as before, but)
+- title: The start of that was missed: say it again
+- The start of that was missed: say it again
++ title: I may not have heard all of that. Say it again
++ I may not have heard all of that. Say it again
+
+## voiceSaid.lost
+(as before, but)
+- title: I may not have heard all of that. Say it again
+- I may not have heard all of that. Say it again
++ title: not passed on: the task ended while you spoke. Say it again
++ not passed on: the task ended while you spoke. Say it again
+
+## voiceSaid.lostAtQuestion
+(as before, but)
+- title: not passed on: the task ended while you spoke. Say it again
+- not passed on: the task ended while you spoke. Say it again
++ title: Something you said was lost. Say it again, or use the buttons
++ Something you said was lost. Say it again, or use the buttons
+
+## voiceSaid.allAgain
+(as before, but)
+- title: Something you said was lost. Say it again, or use the buttons
+- Something you said was lost. Say it again, or use the buttons
++ title: What you said before that was lost: say all of it again
++ What you said before that was lost: say all of it again
+
+## voiceSaid.noReply
+(as before, but)
+- title: What you said before that was lost: say all of it again
+- What you said before that was lost: say all of it again
++ title: No reply came, so this did not run
++ No reply came, so this did not run
+
+## voiceSaid.notConfirmed
+(as before, but)
+- title: No reply came, so this did not run
+- No reply came, so this did not run
++ title: Qwen did not confirm receipt. Repeat after reconnecting.
++ Qwen did not confirm receipt. Repeat after reconnecting.
+
+## voiceSaid.disconnected
+(as before, but)
+- title: Qwen did not confirm receipt. Repeat after reconnecting.
+- Qwen did not confirm receipt. Repeat after reconnecting.
++ title: Qwen disconnected before confirming receipt. Repeat after reconnecting.
++ Qwen disconnected before confirming receipt. Repeat after reconnecting.
+
+## voiceSaid.linkLost
+(as before, but)
+- title: Qwen disconnected before confirming receipt. Repeat after reconnecting.
+- Qwen disconnected before confirming receipt. Repeat after reconnecting.
++ title: Speech recognized but connection lost. Nothing ran. Review or repeat the instruction.
++ Speech recognized but connection lost. Nothing ran. Review or repeat the instruction.
+
+## voiceSaid.timedOut
+(as before, but)
+- title: Speech recognized but connection lost. Nothing ran. Review or repeat the instruction.
+- Speech recognized but connection lost. Nothing ran. Review or repeat the instruction.
++ title: Speech recognized but intent timed out. Nothing ran. Review or repeat the instruction.
++ Speech recognized but intent timed out. Nothing ran. Review or repeat the instruction.
+
+## voiceSaid.goOn
+(as before, but)
+- title: Speech recognized but intent timed out. Nothing ran. Review or repeat the instruction.
+- Speech recognized but intent timed out. Nothing ran. Review or repeat the instruction.
++ title: Go on, I am waiting for the rest
++ Go on, I am waiting for the rest
+
+## voiceSaid.sayAll
+(as before, but)
+- title: Go on, I am waiting for the rest
+- Go on, I am waiting for the rest
++ title: Not started: I did not hear the rest. Say all of it again
++ Not started: I did not hear the rest. Say all of it again
+
+## voiceSaid.languageRefused
+(as before, but)
+- title: Not started: I did not hear the rest. Say all of it again
+- Not started: I did not hear the rest. Say all of it again
++ title: Cloud voice could not take My language: it guesses your language until you turn it on again
++ Cloud voice could not take My language: it guesses your language until you turn it on again
+
+## voiceSaid.yesOrNo
+(as before, but)
+- title: Cloud voice could not take My language: it guesses your language until you turn it on again
+- Cloud voice could not take My language: it guesses your language until you turn it on again
++ title: say yes or no: the question is still open
++ say yes or no: the question is still open
+
+## voiceSaid.yesOrNoClick
+(as before, but)
+- title: say yes or no: the question is still open
+- say yes or no: the question is still open
++ title: say yes or no, or click on the screen
++ say yes or no, or click on the screen
+
+## voiceSaid.noQuestion
+(as before, but)
+- title: say yes or no, or click on the screen
+- say yes or no, or click on the screen
++ title: no question is open
++ no question is open
+
+## voiceSaid.questionChanged
+(as before, but)
+- title: no question is open
+- no question is open
++ title: the question changed: answer the one on the screen
++ the question changed: answer the one on the screen
+
+## voiceSaid.answerOnScreen
+(as before, but)
+- title: the question changed: answer the one on the screen
+- the question changed: answer the one on the screen
++ title: answer it on the screen
++ answer it on the screen
+
+## voiceSaid.andPaused
+(as before, but)
+- title: answer it on the screen
+- answer it on the screen
++ title: E1 The task is paused.
++ E1 The task is paused.
+
+## voiceSaid.quoting
+(as before, but)
+- title: E1 The task is paused.
+- E1 The task is paused.
++ title: E1: “E1”
++ E1: “E1”
+
+## voice did not do it, in the bridge's words
+placeholder: Wait for the microphone or type
+aria-label: What to do
+title: Stop listening
+aria-label: Microphone
+data-chip: Stop listening · K2
+aria-label: Mode
+title: It clicks and types for you, with the app in front.
+data-chip: Act
+Act
+title: It clicks and types for you, without bringing the app to the front. Your mouse and keyboard pause it only during a step that takes them over.
+data-chip: Background
+Background
+title: It plans every step and shows them, but touches nothing.
+data-chip: Dry run
+Dry run
+title: It points at where to click, and you do the clicking.
+data-chip: Guide
+Guide
+title: History: Your finished tasks. Open one to see it or run it again.
+aria-label: History
+data-chip: History
+title: Settings: Models, voice, privacy and shortcuts.
+aria-label: Settings
+data-chip: Settings
+title: Cloud voice on
+Cloud voice on
+Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": new task (not done: queued: it starts when this task ends)
+title: Mute spoken replies
+aria-label: Mute spoken replies
+data-chip: Mute spoken replies
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
+data-chip: Collapse · K1
 
 ## mascot prompt
 aria-label: openSkydive: Listening

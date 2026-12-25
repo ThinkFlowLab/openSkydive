@@ -83,7 +83,8 @@ def _driver_without_quick_options(monkeypatch):
 
 # The fields of an event that a person reads, where the bridge writes the words itself. Tests make pauses with words of
 # their own, so test_messages.py looks at each of those.
-READ = {"failed": ("reason", "detail"), "helper_ended": ("reason",), "live_voice": ("reason",)}
+READ = {"failed": ("reason", "detail"), "helper_ended": ("reason",), "live_voice": ("reason",),
+        "voice_alert": ("text",), "voice_intent": ("note",)}
 # What the tests' stand-ins for a provider, a driver or a model say there: such words have no code.
 OTHERS = re.compile(r"helper crashed|TimeoutError|The window closed|model down|the model failed|driver exited|"
                     r"NameError: \S+|Model refused|broken|The driver went away|The other agent left\.|"
