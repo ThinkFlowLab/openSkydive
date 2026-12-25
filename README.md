@@ -331,10 +331,24 @@ Clone the repository with `git clone https://github.com/ThinkFlowLab/openSkydive
 
 - **macOS** — Run `scripts/start.sh`.
 - **Debian or Ubuntu (X11)** — Run `sudo apt install $(cat scripts/linux-packages.txt)`, then `scripts/start.sh`.
-- **Windows x64** — Install the Visual Studio C++ Build Tools and .NET Framework 4.8. In PowerShell, run
-  `.\scripts\build-exe.ps1 -Install` to build and install for the current user. [Windows build details](docs/install.md#windows)
+- **Windows x64** — Install the Visual Studio C++ Build Tools and .NET Framework 4.8. To run from the checkout,
+  open PowerShell in the repository root and run each command in order. Wait for `Done.` from the first command
+  before continuing.
 
-The first launch sets up the agent. Follow [Quick start](#quick-start). To check a Mac or Linux checkout, run
+  ```powershell
+  .\scripts\setup-agent.ps1
+  npm ci
+  npx tauri dev
+  ```
+
+  If the welcome window says **Agent runtime: not found** and shows `bridge\runtime\python.exe`, run
+  `.\scripts\setup-agent.ps1` again, then choose **Try again**. The script creates `bridge\.venv` and builds
+  the Windows driver. Run it again after a driver update.
+
+  To build and install the app for the current user instead, run `.\scripts\build-exe.ps1 -Install`.
+  [Windows build details](docs/install.md#windows)
+
+On first launch, follow [Quick start](#quick-start). To check a Mac or Linux checkout, run
 `cargo run --manifest-path src-tauri/Cargo.toml --quiet -- --doctor --json` from the repository root.
 On Windows, use the [installed app check](#check-your-setup).
 
