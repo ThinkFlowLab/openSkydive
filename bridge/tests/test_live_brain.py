@@ -4580,12 +4580,14 @@ def test_a_right_click_on_a_mac_checkbox_does_not_tick_it(monkeypatch):
     assert 'element(3).click(ClickOption(button="right"))' in code and "perform_action" not in code
 
 
-def test_a_mac_checkbox_is_pressed_also_when_the_newest_read_was_too_large_to_list(monkeypatch):
-    b = brain([[act(1, "look", app=1)], [act(2, "look", app=1)], [act(3, "click", app=1, title="Click", element=9)]])
+@pytest.mark.parametrize("newest, pressed", [([], True), (["Window 0\nTree: diff\n~9 button Save"], False),
+                                             (["Window 0\nTree: diff\n~9 [x] checkbox Verified"], True), (["Window 0\nTree: diff\n~8 button Save"], True)])
+def test_a_mac_checkbox_is_pressed_also_when_a_read_was_too_large_to_list(monkeypatch, newest, pressed):
+    reads = ["Window 0\nTree: full\n9 [ ] checkbox Verified", "Window 0\nTree: deferred (900 elements).", *newest]
+    b = brain([*([act(n, "look", app=1)] for n in range(len(reads))), [act(9, "click", app=1, title="Click", element=9)]])
     history = [SYSTEM, {"role": "user", "content": "Check the box"}]
-    ask(b, history)
     monkeypatch.setattr(live_brain.sys, "platform", "darwin")
-    history += result("c1", "Window 0\nTree: full\n9 [ ] checkbox Verified", png(524, 310))
-    ask(b, history)
-    code = ask(b, history + result("c2", "Window 0\nTree: deferred (900 elements).", png(524, 311))).calls[0]["args"]["code"]
-    assert 'element(9).perform_action("AXPress")' in code and "full=True" in code
+    for n, read in enumerate(reads):
+        history += result(ask(b, history).calls[0]["id"], read, png(524, 310 + n))
+    code = ask(b, history).calls[0]["args"]["code"]
+    assert ('element(9).perform_action("AXPress")' in code) is pressed and ("element(9).click()" in code) is not pressed

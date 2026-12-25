@@ -2462,9 +2462,9 @@ class LiveBrain:
             args = self._look_args(app, args)
         # Mac checkboxes require AXPress (TaskOutcome checks the requested state before dispatch).
         element = args.get("element")
+        rows = (re.search(rf"(?:^|\|)[+~\t ]*{element} (\[[ xX✓]\] checkbox )?", kept.get(app, ""), re.M) for kept in (self._newest, self._trees))
         mac_box = (sys.platform == "darwin" and call["name"] == "click" and not is_right(args) and type(element) is int
-                   and any(re.search(rf"(?:^|\|)[+~\t ]*{element} \[[ xX✓]\] checkbox ", kept.get(app, ""), re.M)
-                           for kept in (self._newest, self._trees)))
+                   and next((row[1] for row in rows if row), None) is not None)
         written = translate(call["name"], args, self._sizes.get(app), read=read,
                             window=self._windows.get(app, 0), mac_box=mac_box)
         if self._unlisted and call["name"] == "open":  # it is the look at a running app too: the whole tree
