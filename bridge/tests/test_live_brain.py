@@ -4623,7 +4623,11 @@ def test_a_right_click_on_a_mac_checkbox_does_not_tick_it(monkeypatch):
 
 
 @pytest.mark.parametrize("newest, pressed", [([], True), (["Window 0\nTree: diff\n~9 button Save"], False),
-                                             (["Window 0\nTree: diff\n~9 [x] checkbox Verified"], True), (["Window 0\nTree: diff\n~8 button Save"], True)])
+                                             (["Window 0\nTree: diff\n~9 [x] checkbox Verified"], True), (["Window 0\nTree: diff\n~8 button Save"], True),
+                                             (["Window 0\nTree: diff\n~5 text Total | 9 of 10 done\n~9 [x] checkbox Verified"], True),
+                                             (["Window 0\nTree: diff\n~5 text Total | 9 of 10 done\n~8 button Save | 9 [x] checkbox Verified"], True),
+                                             (["Window 0\nTree: diff\n~5 text Total | 9 [x] checkbox done\n~9 button Save"], False),
+                                             (["Window 0\nTree: diff\n~8 button Undo | 9 button Save"], False)])
 def test_a_mac_checkbox_is_pressed_also_when_a_read_was_too_large_to_list(monkeypatch, newest, pressed):
     reads = ["Window 0\nTree: full\n9 [ ] checkbox Verified", "Window 0\nTree: deferred (900 elements).", *newest]
     b = brain([*([act(n, "look", app=1)] for n in range(len(reads))), [act(9, "click", app=1, title="Click", element=9)]])
