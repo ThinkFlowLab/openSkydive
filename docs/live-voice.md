@@ -91,7 +91,7 @@ on Windows.
 ## Cloud voice: the two local speech models
 
 Cloud voice needs two small speech models on your computer, and without them it does not turn on. Click
-**Download** in **Settings → Voice**, or on the voice page of the setup window: the app fetches what is missing
+**Download** in **Settings → Voice**: the app fetches what is missing
 (about 135 MB) from the sherpa-onnx releases on GitHub, checks each file's SHA-256 and keeps it in
 `~/.cache/openskydive/voice`. Nothing is downloaded before you click. Both are open weights:
 
@@ -281,7 +281,7 @@ answers without a gap can still confuse playback.
    entered. **Streaming** (experimental) uses one Gemini Live session to hear you and to act. It may
    get steps wrong, or say that a step is done when it is not. Each step that sends a picture waits until the server has it
    and 1.2 seconds more: Gemini answers from the pictures it has taken in by then, and without the wait it saw the screen as
-   it was one step earlier. On Windows, setup offers it too. It is not available on Linux yet. It needs a Gemini API key, and shares one session with your voice only when the ear is **Gemini**.
+   it was one step earlier. It is not available on Linux yet. It needs a Gemini API key, and shares one session with your voice only when the ear is **Gemini**.
    [Agent architecture](architecture.md) compares the two.
    **Qwen Omni (realtime)**, under **Another realtime model**, needs the same key, region and workspace ID as the Qwen ear. A change applies
    from the next task, and turns Cloud voice off: turn it on again in the panel, or close and open the bar.

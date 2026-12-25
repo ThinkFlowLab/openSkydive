@@ -115,6 +115,8 @@ def area_possible(env, system: str | None = None) -> bool:
 class JiuwenAgent(RealAgent):
     """The default agent's port, model, configuration and authorize rail, around a loop assembled here."""
 
+    _asks_after_pause = True  # HoldRail
+
     def __init__(self, env, shared_wire: live_brain.MakeWire | None = None):
         """``shared_wire`` makes the brain's side of a live session that the voice shares (``gemini-live``)."""
         super().__init__(env)

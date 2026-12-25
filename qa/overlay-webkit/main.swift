@@ -276,7 +276,7 @@ return c.toDataURL('image/png');
         }
         try? await Task.sleep(nanoseconds: 100_000_000)
         after = await ask("return JSON.stringify([setup.size(), setup.buttons()]);")
-        inside = after.contains("\"Save and continue\"") && !after.contains("\"inside\":false")
+        inside = after.contains("\"Try again\"") && !after.contains("\"inside\":false")
     }
     // Without a page taller than its window, the wheel would prove nothing.
     let ok = before.contains("\"taller\":true") && inside
@@ -502,9 +502,8 @@ return c.toDataURL('image/png');
     await inView("8c-panel-failure-after-a-long-answer")
 
     // 9. Setup at its window's height on each system (src-tauri/src/app.rs, `show_welcome`), on pages taller than it.
-    await setupPage("9a-setup-windows-custom-server", platform: "windows", height: 680, open: "custom")
-    await setupPage("9b-setup-windows-download-failed", platform: "windows", height: 680, open: "downloadFailed")
-    await setupPage("9c-setup-mac-download-failed", platform: "mac", height: 590, open: "downloadFailed")
+    await setupPage("9a-setup-windows-refused-key", platform: "windows", height: 680, open: "refused")
+    await setupPage("9b-setup-mac-refused-key", platform: "mac", height: 680, open: "refused")
 
     print("timing log:")
     for line in (await js("return qa.log") as? [String]) ?? [] { print("    \(line)") }
