@@ -1,0 +1,575 @@
+What: on Linux, `Element.click(settle="reported")` is answered without reading the window after it, when the click was
+  sent as the control's own action (AT-SPI do_action) and the application has reported a change after it.
+  The driver ends every input with an observation of the window. On Linux that is a tree of all its controls, asked of the
+  application over AT-SPI: a median 931 ms after a click in GNOME Calculator and 253 ms after one on a web page, more
+  than everything else in the click together (15 and 12 clicks, driver commit below with patches 0002-0026).
+  A caller that gives this option says that it does not judge that observation. openSkydive's run_plan gives it for a
+  click with no check of its own that is followed by a click on another numbered element. It never looked at the answer
+  of such a click, and it reads the next element again just before it clicks it.
+  Patch 0013 has the option for Windows, where the picture is only taken sooner: there most of the time was a fixed wait.
+  Linux has no such wait; the time goes into the read itself.
+  The read did one more thing: it gave the application time to act (a GTK 4 button acts 250 ms after do_action has
+  returned, and drops a second click that comes before that). Patch 0032 waits for that by itself, after an action
+  only, for 350 ms at most. The driver's Linux side now tells whether a change was reported in that time
+  (`applicationAnswered` in its receipt, for the driver itself; it is not in what a caller is given). When none was, the window is
+  read as before: the application may be slow, and the read gives it the time it had. So is it after a click by the
+  mouse, which nothing waits for. Patch 0044 keeps a clock or a progress bar from being taken for the change.
+  A control on a web page keeps the read too. A page often shows one thing at once ("Pressed") and changes the next
+  button a moment later. Whether a control is on a page is told by its parents, up to its application: one of them has the
+  role of a whole page ("document web"), in every browser and in applications made of a web page. The toolkit does not
+  tell, a browser has the same one for its own buttons. The frame that Firefox has a page in counts too: a page can choose
+  another role for itself. When the parents are not all known, because the control is gone, the application does not
+  answer or 100 ms are over, the window is read; the click itself has been sent and does not fail for that.
+  What stays: a native application that shows one thing at once ("Working...") and changes the next control, or opens a dialog,
+  later. The read, being slow, often covered that by chance; without it the next step may see its element as it was.
+  So that a click is not sent to a control that was renamed while the click was being prepared: an action keeps the name
+  a read gave less than two seconds before, asks for the name once more just before it is sent, and is refused
+  (`stale_target`, nothing sent, no click by the mouse in its place) when that is another one. Before, the last look at
+  the name was 60 to 100 ms earlier, and with the read left out an application's change can fall into that time.
+  A click that failed, or whose result is not known, is still followed by the read: what the window shows then is part of
+  the error.
+Default behaviour changed: on Linux, an action on a control that was renamed since a read less than two seconds before
+  is refused, with the option or without. Otherwise no: without the option every input is followed by the same
+  observation as before.
+Not covered: the list of a drop-down on a page, which a browser can show outside the page (not tried); the same change before a click that goes by the mouse, also when that is because the application did not
+  answer the question for the name; a change of something else than the name; a name read more than two seconds before
+  the action, or followed by 64 others; the few milliseconds between that question and the action.
+Systems: Linux. Applied on all three; Windows and macOS run the code they ran before.
+Depends on: patch 0013 (`settle_reported_requested`), patch 0032 (the wait for the answer to an action) and patch 0044,
+  which makes that wait tell what it heard. Without 0044 nothing is told and the window is read after every click.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0026)
+Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
+Upstream: TODO
+Remove when: the pinned commit lets a caller leave out the observation after one input.
+Test: tests/unit_tests/test_click_reported_linux.py, tests/regression/test_linux_explicit_actions.py. The time saved needs a Linux desktop.
+
+diff --git a/computer_use_engine/interaction/write/progress.py b/computer_use_engine/interaction/write/progress.py
+index cf7adf6..cbfda1c 100644
+--- a/computer_use_engine/interaction/write/progress.py
++++ b/computer_use_engine/interaction/write/progress.py
+@@ -591,4 +591,6 @@ def classify_write_progress(outcome: AttemptOutcome, progress: ProgressView) ->
+     if step.observe_window_layout:
+         receipt["observeWindowLayout"] = True
++    if step.application_answered and intent.kind == "click":
++        receipt["applicationAnswered"] = True  # Internal, like observeWindowLayout.
+     if intent.kind == "launch":
+         if step.application is None:
+diff --git a/computer_use_engine/interaction/write/request/observation.py b/computer_use_engine/interaction/write/request/observation.py
+index 1cfc973..23c7f31 100644
+--- a/computer_use_engine/interaction/write/request/observation.py
++++ b/computer_use_engine/interaction/write/request/observation.py
+@@ -30,4 +30,5 @@ from computer_use.native.scopes import FixedWindowInvalidated, FixedWindowUnconf
+ from computer_use.pipeline import Contract, Effect
+ from computer_use.pipeline.core import Node
++from computer_use.session.capture_options import settle_reported_requested
+ from computer_use.session.interfaces import WindowIdentity
+ from computer_use.session.observation_data import observation_data
+@@ -229,4 +230,5 @@ class WriteWithObservation(Node[ExecuteAction, ObservedAction]):
+         observation_intent = receipt.pop("observationIntent", None)
+         observation_target = receipt.pop("observationTarget", None)
++        answered = receipt.pop("applicationAnswered", False)
+         dispatched_family_action = related is not None and window_family_only and (receipt["status"] == "dispatched")
+         closing_window = dispatched_family_action and observation_intent == "closeWindow"
+@@ -265,4 +267,5 @@ class WriteWithObservation(Node[ExecuteAction, ObservedAction]):
+             session_identity,
+             related,
++            answered,
+         )
+ 
+@@ -274,4 +277,5 @@ class WriteWithObservation(Node[ExecuteAction, ObservedAction]):
+         session_identity: tuple[int, str] | None,
+         related: RelatedRead | None = None,
++        answered: bool = False,
+     ) -> ObservedAction:
+         """Publish a bounded related read for a completed or uncertain write.
+@@ -294,4 +298,13 @@ class WriteWithObservation(Node[ExecuteAction, ObservedAction]):
+         strict_window = getattr(owner, "_strict_window", False)
+         related_owner = owner if strict_window else getattr(owner, "_app", owner)
++        if (
++            answered and settle_reported_requested() and request.intent.kind == "click"
++            and getattr(self.controller.port, "platform", None) == "linux"
++        ):
++            # Windows takes its picture early for such a click. Here the read is a tree of the whole window, asked of
++            # the application control by control, and its caller reads what it needs itself before it acts again. The
++            # read also gives the application time to act: only a click whose application has already reported a change
++            # goes without it. After any other one (no change reported, by the mouse, failed) the window is read.
++            return replace(outcome, observation_status="not_requested")
+         view = "tree"
+         if getattr(self.controller.port, "platform", None) == "windows" and request.intent.kind != "closeWindow":
+diff --git a/computer_use_engine/native/contracts.py b/computer_use_engine/native/contracts.py
+index 084aded..be173ec 100644
+--- a/computer_use_engine/native/contracts.py
++++ b/computer_use_engine/native/contracts.py
+@@ -704,4 +704,6 @@ class StepResult:
+     app_change_input_baseline: Mapping[str, str] | None = None
+     satisfied_intent: str | None = None
++    # The application reported a change after the input and is quiet again (Linux, a control's own action).
++    application_answered: bool = False
+     observe_window_layout: bool = False
+     observation_intent: Literal["openMenu", "closeWindow"] | None = None
+diff --git a/computer_use_engine/native/transport.py b/computer_use_engine/native/transport.py
+index 20972b5..49b4e05 100644
+--- a/computer_use_engine/native/transport.py
++++ b/computer_use_engine/native/transport.py
+@@ -259,4 +259,5 @@ def decode_step_result(value, *, platform=None):
+         value["errorCode"], value["retryReason"], value["context"], value.get("application"),
+         decode_click_receipt(value.get("click")), impact,
+-        value.get("appChangeInputBaseline"), value.get("satisfiedIntent"), value.get("observeWindowLayout", False),
++        value.get("appChangeInputBaseline"), value.get("satisfiedIntent"),
++        value.get("applicationAnswered", False), value.get("observeWindowLayout", False),
+         value.get("observationIntent"), local_activity_only,
+diff --git a/computer_use_engine/protocol/execution.py b/computer_use_engine/protocol/execution.py
+index acac9ac..e9799e0 100644
+--- a/computer_use_engine/protocol/execution.py
++++ b/computer_use_engine/protocol/execution.py
+@@ -822,4 +822,5 @@ _schemas = {
+             satisfiedIntent=enum("openMenu", "windowAlreadyFront").optional(),
+             observationIntent=enum("openMenu", "closeWindow").optional(),
++            applicationAnswered=boolean().optional(),
+             observeWindowLayout=boolean().optional(),
+             application=_application.optional(),
+diff --git a/os_adapter/linux/src/computer_use_linux/control/action/passes/check_dispatch_conditions.py b/os_adapter/linux/src/computer_use_linux/control/action/passes/check_dispatch_conditions.py
+index f35d3a6..10ee3ae 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/action/passes/check_dispatch_conditions.py
++++ b/os_adapter/linux/src/computer_use_linux/control/action/passes/check_dispatch_conditions.py
+@@ -10,5 +10,5 @@ from computer_use_linux.contracts.protocol import require
+ 
+ 
+-def check_dispatch_conditions(contract, selected, target, within, index, ctx, target_service):
++def check_dispatch_conditions(contract, selected, target, within, index, ctx, target_service, facts):
+     # The catalogue query can run callbacks. Check the original target
+     # again, then the current index immediately before its native call.
+@@ -27,4 +27,5 @@ def check_dispatch_conditions(contract, selected, target, within, index, ctx, ta
+             "input_unavailable",
+         )
++    facts.check_name(obj)
+     # Scope/description queries can run provider callbacks. The last native
+     # identity read must still name the selected action at this exact index.
+@@ -38,8 +39,8 @@ def check_dispatch_conditions(contract, selected, target, within, index, ctx, ta
+ 
+ CONTRACT = {
+-    "input": ("contract", "selected", "target", "within", "index", "ctx", "target_service"),
++    "input": ("contract", "selected", "target", "within", "index", "ctx", "target_service", "facts"),
+     "output": "original native stage result",
+     "effects": ("QUERY",),
+-    "borrows": ("contract", "selected", "target", "within", "index", "ctx", "target_service"),
++    "borrows": ("contract", "selected", "target", "within", "index", "ctx", "target_service", "facts"),
+     "writes": (),
+     "failure_boundary": "propagate original native failure; never fallback or retry",
+diff --git a/os_adapter/linux/src/computer_use_linux/control/action/pipeline.py b/os_adapter/linux/src/computer_use_linux/control/action/pipeline.py
+index 188ac69..b2e0c9e 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/action/pipeline.py
++++ b/os_adapter/linux/src/computer_use_linux/control/action/pipeline.py
+@@ -25,5 +25,5 @@ class NativeActionPipeline:
+         with measure("resolveActionTarget"):
+             contract, selected, target, within = resolve_native_target(operation, command)
+-        dispatch, error_code = "notDispatched", None
++        dispatch, error_code, answered = "notDispatched", None, None
+         detail = "Native action was not dispatched."
+         try:
+@@ -33,5 +33,5 @@ class NativeActionPipeline:
+             self.ax.listen()
+             with measure("checkActionBoundary"):
+-                obj = check_dispatch_conditions(contract, selected, target, within, index, ctx, self.target)
++                obj = check_dispatch_conditions(contract, selected, target, within, index, ctx, self.target, self.facts)
+             with measure("dispatchNativeAction"):
+                 mark_dispatch_in_flight(operation, ctx)
+@@ -40,5 +40,5 @@ class NativeActionPipeline:
+                 dispatch = "dispatched"
+                 detail = "Native action " + selected["name"] + " accepted; read to verify its effect."
+-                self.ax.wait_for_answer(obj, sent, ctx)
++                answered = self.ax.wait_for_answer(obj, sent, ctx)
+                 ctx.check()
+         except (Failure, self.ax.glib.Error) as error:
+@@ -54,4 +54,6 @@ class NativeActionPipeline:
+             self.ax.answers = None
+         receipt = build_dispatch_receipt(target, dispatch, detail, error_code)
++        if answered and error_code is None and self.ax.outside_web_page(obj, ctx):
++            receipt["applicationAnswered"] = True
+         if click_ledger is not None and dispatch == "notDispatched" and error_code in (
+             "input_unavailable", "unsupported_operation", "observation_incomplete",
+diff --git a/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py b/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
+index 79114cf..7f75995 100644
+--- a/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
++++ b/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
+@@ -30,4 +30,7 @@ ANSWER_LIMIT, ANSWER_QUIET = 0.35, 0.03
+ # change is still heard.
+ CHROMIUM, NUDGE_SECONDS = "Chromium", 0.01
++# The roles of a whole page: older WebKitGTK gives the second one. A page can choose another role for itself, but not for
++# the frame that Firefox has it in. And after how many seconds no further parent is asked for.
++WEB_PAGES, PARENTS_SECONDS = ("document web", "document frame", "internal frame"), 0.1
+ 
+ 
+@@ -475,4 +478,22 @@ class NativeAccessibility:
+         return (rect.x, rect.y, rect.width, rect.height) if rect.width > 0 and rect.height > 0 else None
+ 
++    def outside_web_page(self, obj, ctx):
++        """Whether obj surely is no part of a web page: its parents up to its application are known and none is one.
++
++        The toolkit does not tell. A browser has the same one for its own buttons and for the page.
++        """
++        until = min(time.monotonic() + PARENTS_SECONDS, ctx.deadline - 0.05)
++        try:
++            app = self.call(self.atspi.Accessible.get_application, obj)
++            while obj is not None and app is not None and time.monotonic() < until:
++                if self.native_key(obj) == self.native_key(app):
++                    return True
++                if self.call(self.atspi.Accessible.get_role_name, obj) in WEB_PAGES:
++                    return False
++                obj = self.call(self.atspi.Accessible.get_parent, obj)
++        except (Failure, self.glib.Error):
++            pass  # The control is gone, or time is up. The click was sent and is no failure for that.
++        return False
++
+     def _gtk4(self, obj):
+         """GTK4 answers SCREEN with x = y = 0 for every control and only WINDOW with real places."""
+diff --git a/os_adapter/linux/src/computer_use_linux/read/native_facts.py b/os_adapter/linux/src/computer_use_linux/read/native_facts.py
+index 67f2ca2..6bb2268 100644
+--- a/os_adapter/linux/src/computer_use_linux/read/native_facts.py
++++ b/os_adapter/linux/src/computer_use_linux/read/native_facts.py
+@@ -69,4 +69,6 @@ MAX_COUNT = 9007199254740991
+ STRING_LIMIT = 16384
+ WIRE_BUDGET = 2 * 1024 * 1024
++# Seconds, and how many: a name read so shortly before an action still has to be there when it is sent.
++NAME_SECONDS, NAMES_KEPT = 2.0, 64
+ _NO_RAW_RESULT = object()
+ 
+@@ -109,4 +111,5 @@ class NativeFacts:
+         self.ahead = None  # only while one window is collected
+         self.wordings = {}  # see ReadAhead.learn
++        self.names = {}  # key: (when, name) of the controls read last, since the last action
+ 
+     def check(self):
+@@ -115,4 +118,32 @@ class NativeFacts:
+             raise FieldUnavailable("timeout", "Native collection budget exhausted.")
+ 
++    def keep_name(self, obj, name):
++        key = self.ax.native_key(obj)
++        self.names.pop(key, None)
++        self.names[key] = time.monotonic(), name
++        if len(self.names) > NAMES_KEPT:
++            del self.names[next(iter(self.names))]
++
++    def check_name(self, obj):
++        """Refuse an action on a control that was renamed since it was read a moment ago.
++
++        The read that compares an element with what the caller knows of it comes before the action is prepared, which
++        takes a slow application long enough to turn "Next" into "Pay" in between. The code is not one that lets the
++        same click go on by the mouse.
++        """
++        names, self.names = self.names, {}
++        read, before = names.get(self.ax.native_key(obj), (0, None))
++        if time.monotonic() - read >= NAME_SECONDS:
++            return
++        self.ax.refresh(obj)
++        name = self.ax.call(self.ax.atspi.Accessible.get_name, obj)
++        if name != before:
++            raise Failure(
++                "The control was renamed just before the action: it was " + json.dumps(before, ensure_ascii=False)[:300]
++                + ", it is now " + json.dumps(name, ensure_ascii=False)[:300]
++                + ". Nothing was done for this action. Read the window again and decide from what it shows now.",
++                "stale_target",
++            )
++
+     def call(self, interface, method, obj, *args):
+         self.check()
+@@ -226,4 +257,6 @@ class NativeFacts:
+             if value is not None and name != "attributes" and not isinstance(value, str):
+                 raise FieldUnavailable("error", "Native string field returned a different type.", raw_result=value)
++            if name == "name":
++                self.keep_name(obj, value)
+             invalid_name = (
+                 True
+diff --git a/tests/regression/background/test_linux_click_continuation.py b/tests/regression/background/test_linux_click_continuation.py
+index 73f3ac7..f8aad40 100644
+--- a/tests/regression/background/test_linux_click_continuation.py
++++ b/tests/regression/background/test_linux_click_continuation.py
+@@ -43,5 +43,5 @@ def test_action_withdrawn_before_send_retains_pointer_fallback(linux, send_start
+         NS(pins=set()),
+         None,
+-        NS(action_catalogue=Mock(side_effect=[present, present if send_started else absent])),
++        NS(action_catalogue=Mock(side_effect=[present, present if send_started else absent]), check_name=Mock()),
+     )
+     action.target.read = Mock(return_value=("A", None, ["Action"], "push button", True))
+diff --git a/tests/regression/test_linux_explicit_actions.py b/tests/regression/test_linux_explicit_actions.py
+index fa0a936..86c2994 100644
+--- a/tests/regression/test_linux_explicit_actions.py
++++ b/tests/regression/test_linux_explicit_actions.py
+@@ -142,4 +142,5 @@ def scene(native_modules):
+     )
+     ax.live = lambda obj: native_modules.accessibility.NativeAccessibility.live(ax, obj)
++    ax.outside_web_page = lambda *args: native_modules.accessibility.NativeAccessibility.outside_web_page(ax, *args)
+     ax.begin = lambda request: setattr(ax, "ctx", request)
+     window = SimpleNamespace(key="window", accessible=root, transient=None, modal=False, mapped=True)
+@@ -415,2 +416,162 @@ def test_native_action_entry_keeps_unknown_effect_and_never_replays(scene, outco
+         operation.step(2, command, execute)
+     assert scene.sent == [(0, "activate")]
++
++
++@pytest.fixture
++def named(scene):
++    """The control has a name, which a read has just given to the caller."""
++    ax = scene.unit.facts.ax
++    scene.control_name, scene.name_questions = "Next", 0
++
++    def get_name(_):
++        scene.name_questions += 1
++        return scene.control_name
++
++    ax.atspi.Accessible.get_name = get_name
++    scene.unit.facts.until = float("inf")
++    element = next(iter(scene.unit.store.nodes.values())).obj
++    scene.read = lambda: scene.unit.facts.field(element, "name", {})
++    return scene
++
++
++def test_a_control_renamed_after_its_read_is_not_pressed(named):
++    operation, primitive = admitted(named)
++    assert named.read() == "Next"
++    named.control_name = "Pay 9.99"
++    receipt, _ = named.dispatch(operation, primitive)
++    assert not named.sent
++    assert receipt["dispatch"] == "notDispatched" and receipt["errorCode"] == "stale_target"
++    assert "Next" in receipt["detail"] and "Pay 9.99" in receipt["detail"]
++
++
++@pytest.mark.parametrize("ahead", (False, True))
++def test_a_click_on_a_renamed_control_does_not_go_on_by_the_mouse(named, native_modules, ahead):
++    from collections import deque
++
++    from computer_use_linux.control.click.passes.project_click_offers import project_click_offers
++    from computer_use_linux.control.click.pipeline import NativeClickPipeline
++    from computer_use_linux.read.native_read_ahead import ReadAhead
++
++    named.actions[0]["name"] = "click"
++    unit, facts = named.unit, named.unit.facts
++    target = {
++        "session": "session", "instance": "instance", "rootWindow": "root", "surface": "surface",
++        "node": next(iter(unit.store.nodes)), "capture": None,
++    }
++    operation = native_modules.operation.NativeOperation(
++        target, named.ctx.deadline, {"kind": "click", "parameters": {}}, writable=True, click_contract="v3",
++        action_intent_offers=True,
++    )
++    offers = project_click_offers(operation, unit.inspect(operation, target, (), named.ctx))
++    primitive = next(p for p in offers["primitives"] if p["action"]["name"] == "click")
++    if ahead:  # the name comes with the others of its window
++        facts.ahead = ReadAhead(facts.ax, ["name"])
++        facts.ahead.answers[("element", "Accessible", "get_name", ())] = deque(["Next"])
++    assert named.read() == "Next" and named.name_questions == (not ahead)
++    facts.ahead = None
++    named.control_name = "Pay 9.99"
++    command = {"kind": "native_action", "primitiveId": primitive["id"], "target": target, "foreground": False}
++    receipt = NativeClickPipeline(unit, None, None).run(operation, command, named.ctx)
++    assert not named.sent and receipt["errorCode"] == "stale_target" and receipt["retryReason"] is None
++    assert receipt["click"]["continuation"]["kind"] == "stop"
++
++
++def test_a_control_with_the_name_it_was_read_with_is_pressed(named):
++    operation, primitive = admitted(named)
++    named.read()
++    receipt, _ = named.dispatch(operation, primitive)
++    assert receipt["dispatch"] == "dispatched" and len(named.sent) == 1 and named.name_questions == 2
++
++
++@pytest.mark.parametrize("why", ("not_read", "read_long_ago", "read_before_the_last_action"))
++def test_only_a_read_just_before_the_action_counts(named, why):
++    """A button that is "Pause" once "Play" was pressed can be pressed again by who keeps hold of it."""
++    operation, primitive = admitted(named)
++    facts = named.unit.facts
++    if why != "not_read":
++        named.read()
++    if why == "read_long_ago":
++        facts.names = {key: (when - 2, name) for key, (when, name) in facts.names.items()}
++    if why == "read_before_the_last_action":
++        named.dispatch(operation, primitive)
++        operation, primitive = admitted(named)
++        named.sent.clear()
++    named.control_name = "Pause"
++    receipt, _ = named.dispatch(operation, primitive)
++    assert receipt["dispatch"] == "dispatched" and len(named.sent) == 1
++
++
++def test_the_names_of_a_whole_window_are_not_all_kept(named):
++    facts = named.unit.facts
++    for number in range(500):
++        facts.keep_name(SimpleNamespace(key=number), str(number))
++    assert len(facts.names) == 64 and facts.names[499][1] == "499"
++
++
++@pytest.fixture
++def inside(scene):
++    """Press the control, which the application answers, when it has these parents (from the inside out)."""
++    ax, element = scene.unit.facts.ax, next(iter(scene.unit.store.nodes.values())).obj
++    accessible = ax.atspi.Accessible
++    scene.app = SimpleNamespace(key="application")
++    accessible.get_application = lambda _: scene.app
++
++    def press(*roles, ends="application", fails=None):
++        chain = [element, *(SimpleNamespace(key=f"{role} {n}", role=role) for n, role in enumerate(roles))]
++        after = {id(a): b for a, b in zip(chain, [*chain[1:], {"application": scene.app, "round": chain[-1], "nowhere": None}[ends]])}
++        operation, primitive = admitted(scene)
++        before = accessible.get_parent, accessible.get_role_name
++
++        def answered(*_):
++            accessible.get_parent = lambda obj: after[id(obj)]
++            accessible.get_role_name = lambda obj: "push button" if obj is element else obj.role
++            if fails:
++                setattr(accessible, *fails)
++            return True
++
++        ax.wait_for_answer = answered
++        receipt, _ = scene.dispatch(operation, primitive)
++        accessible.get_parent, accessible.get_role_name = before
++        assert receipt["dispatch"] == "dispatched" and receipt["errorCode"] is None and len(scene.sent) == 1
++        return receipt.get("applicationAnswered", False)
++
++    return press
++
++
++@pytest.mark.parametrize("roles, told", [
++    (("panel", "frame"), True),
++    (("tool bar", "frame"), True),  # a browser's own button
++    (("document text", "panel", "frame"), True),  # a word processor
++    (("section", "document web", "panel", "frame"), False),
++    (("section", "document web", "internal frame", "section", "document web", "frame"), False),  # a page in a page
++    (("section", "document frame", "scroll pane", "frame"), False),
++    (("section", "application", "internal frame", "panel", "frame"), False),  # a page that calls itself an application
++])
++def test_a_control_on_a_web_page_is_read_after_though_the_application_answered(inside, roles, told):
++    """A page often shows one thing at once and changes the next button later."""
++    assert inside(*roles) is told
++
++
++def test_a_control_whose_parents_are_not_known_is_read_after(inside, scene):
++    assert inside("panel", ends="nowhere") is False
++
++
++def test_a_control_without_an_application_is_read_after(inside, scene):
++    scene.app = None
++    assert inside("panel", ends="nowhere") is False
++
++
++@pytest.mark.parametrize("question", ["get_application", "get_parent", "get_role_name"])
++@pytest.mark.parametrize("error", ["gone", "cancelled", "deadline_exceeded"])
++def test_a_question_that_fails_after_the_click_does_not_fail_the_click(inside, scene, native_modules, question, error):
++    ax = scene.unit.facts.ax
++
++    def fails(*_):
++        raise ax.glib.Error(error) if error == "gone" else native_modules.accessibility.Failure(error, error)
++
++    assert inside("panel", "frame", fails=(question, fails)) is False
++
++
++def test_parents_that_go_round_do_not_hold_the_click_up(inside, native_modules, monkeypatch):
++    monkeypatch.setattr(native_modules.accessibility, "PARENTS_SECONDS", 0.02)
++    assert inside("panel", "frame", ends="round") is False
+diff --git a/tests/unit_tests/test_click_reported_linux.py b/tests/unit_tests/test_click_reported_linux.py
+new file mode 100644
+index 0000000..448f6aa
+--- /dev/null
++++ b/tests/unit_tests/test_click_reported_linux.py
+@@ -0,0 +1,103 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++"""On Linux a click asked with settle="reported" leaves out only the read of the window after it."""
++
++from __future__ import annotations
++
++import asyncio
++from contextlib import nullcontext
++from dataclasses import replace
++from types import SimpleNamespace
++
++import pytest
++from computer_use.interaction.write.model import AttemptOutcome
++from computer_use.interaction.write.progress import WriteRunState, classify_write_progress
++from computer_use.interaction.write.request.model import ObservedAction
++from computer_use.interaction.write.request.observation import WriteWithObservation
++from computer_use.native.contracts import Intent, UnitCommand
++from computer_use.native.transport import decode_step_result
++from computer_use.protocol.execution import decode_execution_result
++from computer_use.session.capture_options import settle_reported_scope
++from fixtures.directed_click_offers import button_facts
++
++SENT = {"status": "dispatched", "detail": "sent"}
++
++
++def _observe(platform="linux", kind="click", reported=True, answered=True):
++    """The answer after an input, and whether the original read began (its first step is to ask for the session)."""
++    began = []
++
++    def session_usable(*_):
++        began.append(True)
++        return False  # the read ends here, saying that the session is gone
++
++    node = SimpleNamespace(
++        controller=SimpleNamespace(port=SimpleNamespace(platform=platform)), session_usable=session_usable)
++    owner = SimpleNamespace(_instance=SimpleNamespace(directory="directory", anchor=None))
++    request = SimpleNamespace(owner=owner, intent=SimpleNamespace(kind=kind))
++
++    async def run():
++        with settle_reported_scope() if reported else nullcontext():
++            return await WriteWithObservation.observe(node, request, ObservedAction(SENT), "progress", None, answered=answered)
++
++    return asyncio.run(run()), bool(began)
++
++
++def test_the_click_is_answered_without_a_read_and_keeps_its_receipt():
++    outcome, read = _observe()
++    assert not read
++    assert outcome.observation_status == "not_requested" and outcome.observation is None
++    assert outcome.receipt is SENT and outcome.observation_error is None
++
++
++@pytest.mark.parametrize("other", [
++    {"reported": False},  # the default click
++    {"kind": "key"}, {"kind": "type_text"},  # other input
++    {"platform": "windows"}, {"platform": "macos"},
++    {"answered": False},  # no change reported, by the mouse, or failed: the read gives the application time to act
++])
++def test_everything_else_is_still_read_after(other):
++    outcome, read = _observe(**other)
++    assert read and outcome.observation_status != "not_requested"
++
++
++@pytest.mark.parametrize("fields, kind, answered", [
++    ({"applicationAnswered": True}, "click", True), ({}, "click", False), ({"applicationAnswered": True}, "action", False),
++])
++def test_what_the_linux_side_heard_is_told_to_the_click(fields, kind, answered):
++    """The way of the native receipt: its schema, the step, and the decision that the click is complete."""
++    base = button_facts()
++    press = replace(base.primitives[0], unit="native_action", click=None)
++    facts = replace(base, platform="linux", primitives=(press,))
++    target = {"session": "s", "instance": "app", "rootWindow": "root", "surface": "win", "node": "button",
++              "capture": None}
++    step = decode_step_result(decode_execution_result("execute", dict(
++        target=target, dispatch="dispatched", detail="sent", preparation=[], confirmation="unavailable",
++        cleanup="complete", errorCode=None, retryReason=None, context=None, **fields)), platform="linux")
++    intent = Intent(kind, {})
++    resolved = SimpleNamespace(
++        target=SimpleNamespace(facts=facts), bound=SimpleNamespace(spec=SimpleNamespace(intent=intent)))
++    decision = classify_write_progress(
++        AttemptOutcome(resolved, UnitCommand(press, facts.binding, intent), step), WriteRunState().view())
++    assert decision.kind == "complete" and decision.receipt.get("applicationAnswered", False) is answered
++
++
++@pytest.mark.parametrize("answered", [True, False])
++def test_the_click_passes_it_on_and_the_caller_never_sees_it(answered):
++    receipt = dict(SENT, **({"applicationAnswered": True} if answered else {}))
++    seen = []
++
++    async def body(*_):
++        return receipt
++
++    async def observe(request, outcome, progress, session, related, heard):
++        seen.append((dict(outcome.receipt), heard))
++        return outcome
++
++    controller = SimpleNamespace(transport=SimpleNamespace(session_identity=None))
++    node = SimpleNamespace(controller=controller, body=SimpleNamespace(arun=body), observe=observe)
++    request = SimpleNamespace(
++        owner=SimpleNamespace(), intent=SimpleNamespace(kind="click", global_input=False),
++        target=SimpleNamespace(root_window="root", surface="win", instance="app"))
++    asyncio.run(WriteWithObservation.run_observed(node, request, None))
++    assert seen == [(SENT, answered)]
