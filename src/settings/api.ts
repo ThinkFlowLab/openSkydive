@@ -21,6 +21,8 @@ export type Language = "auto" | "en" | "zh-CN" | "ja" | "ko" | "es" | "fr" | "de
 /** Mirrors `Settings` in src-tauri/src/settings.rs. */
 export interface Settings {
   model: ModelRef;
+  /** The models the person connected. The core adds the one in use with each save. */
+  savedModels: ModelRef[];
   /** The Custom provider's server; `null` until one is entered. Kept while another provider is in use. */
   customAddress: string | null;
   /** Where the servers that need no key run, by provider id; one without an entry runs at its listed address. */

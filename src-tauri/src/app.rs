@@ -990,7 +990,7 @@ fn keep_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Setting
     }
     let before = core.store.load();
     settings.check_since(&before)?;
-    let settings = settings.with_voice_consent_since(&before);
+    let settings = settings.with_voice_consent_since(&before).with_model_listed(&before, |each| own_model_is_ready(each, &login_env::lookup, &SystemVault));
     crate::brain::check(&before, &settings, cfg!(target_os = "linux"), &key_lookup(&login_env::lookup, &SystemVault))?;
     core.store.save(&settings).map_err(|e| e.to_string())?;
     put_into_effect(&app, &core, &settings);
@@ -1727,6 +1727,11 @@ fn model_is_ready(settings: &Settings, shell: &dyn Fn(&str) -> Option<String>, v
         let lookup = key_lookup(shell, vault);
         return brain.needs().iter().all(|name| settings.variable(name, &lookup).is_some_and(|v| !v.is_empty()));
     }
+    own_model_is_ready(settings, shell, vault)
+}
+
+/// The same for the model the person set, whether or not a realtime model runs the tasks.
+fn own_model_is_ready(settings: &Settings, shell: &dyn Fn(&str) -> Option<String>, vault: &dyn KeyVault) -> bool {
     match required_variable(&settings.model.provider) {
         None => true,
         Some(ADDRESS_VARIABLE) => settings.address_env(shell).is_some(),
