@@ -6,7 +6,7 @@ export function resolveUiLocale(language?: UiLocale | null): UiLocale {
 }
 
 export interface OnboardingCopy {
-  stepLabel: (step: "start" | "connect" | "accessibility" | "screen" | "voice" | "ready") => string;
+  stepLabel: (step: "start" | "connect" | "accessibility" | "screen" | "ready") => string;
   stepProgress: (current: number, total: number, label: string) => string;
   back: string;
   notNow: string;
@@ -21,7 +21,6 @@ export interface OnboardingCopy {
   finishPermissions: string;
   openSystemSettings: string;
   resetAndAskAgain: string;
-  recommendedBadge: string;
   welcomeErrorTitle: string;
   accessibilityTitle: string;
   accessibilityBody: (helper: string) => string;
@@ -50,22 +49,10 @@ export interface OnboardingCopy {
   environmentKeys: string;
   goesTo: (name: string) => string;
   goesToAddress: string;
-  voiceTitle: string;
-  voiceLeadNoStream: string;
-  voiceLeadWithStream: string;
-  voiceOptionalNote: string;
-  dictationTitle: string;
-  typingTitle: string;
-  typingAbout: string;
-  dictationAboutMac: string;
-  dictationAboutOther: string;
-  cloudVoiceTitle: string;
-  cloudVoiceAbout: string;
-  streamingTitle: string;
-  streamingAbout: string;
   readyTitle: string;
+  firstTaskTitle: string;
+  firstTaskBody: (task: string) => string;
   almostSetTitle: string;
-  howItWorksTitle: string;
   missingNames: Record<"accessibility" | "screen" | "model", string>;
   missingJoiner: string;
   almostSetMac: (missing: string) => string;
@@ -79,6 +66,8 @@ export interface OnboardingCopy {
   askAllTip: string;
   askRiskyTip: string;
   askOffTip: string;
+  dictationNoteMac: string;
+  dictationNoteOther: string;
   linuxVoiceNote: string;
   otherVoiceNote: string;
   trayKeyNote: string;
@@ -147,11 +136,11 @@ export interface OnboardingCopy {
 }
 
 const EN: OnboardingCopy = {
-  stepLabel: (step) => ({ start: "Choose", connect: "Connect", accessibility: "Accessibility", screen: "Screen Recording", voice: "Voice", ready: "Ready" })[step],
+  stepLabel: (step) => ({ start: "Choose", connect: "Connect", accessibility: "Accessibility", screen: "Screen Recording", ready: "Ready" })[step],
   stepProgress: (current, total, label) => `Step ${current} of ${total} · ${label}`,
   back: "Back",
   notNow: "Not now",
-  start: "Start",
+  start: "Open the panel",
   close: "Close",
   continueBtn: "Continue",
   saveAndContinue: "Save and continue",
@@ -162,7 +151,6 @@ const EN: OnboardingCopy = {
   finishPermissions: "Finish permissions",
   openSystemSettings: "Open System Settings",
   resetAndAskAgain: "Reset and ask again",
-  recommendedBadge: "Recommended",
   welcomeErrorTitle: "Finish setting up",
   accessibilityTitle: "Let openSkydive use your apps",
   accessibilityBody: (helper) =>
@@ -193,22 +181,10 @@ const EN: OnboardingCopy = {
   environmentKeys: "Keys in your environment variables are found too.",
   goesTo: (name) => `Tasks and screen content go to ${name}.`,
   goesToAddress: "Tasks and screen content go to the server at this address.",
-  voiceTitle: "Choose how you talk",
-  voiceLeadNoStream: "You can change this later in Settings → Voice.",
-  voiceLeadWithStream: "Change it later in Settings → Voice, or Streaming in Settings → Models.",
-  voiceOptionalNote: "Live cloud voice is optional. Stick with the recommended option to start right away—extra keys and downloads only appear if you choose Cloud voice or Streaming.",
-  dictationTitle: "Dictation",
-  typingTitle: "Typing",
-  typingAbout: "This computer has no dictation. Free.",
-  dictationAboutMac: "Your speech becomes text on this Mac. Free.",
-  dictationAboutOther: "The system's speech recognition may send your audio to its maker. Free.",
-  cloudVoiceTitle: "Cloud voice (preview)",
-  cloudVoiceAbout: "Change a task while it runs. The provider bills you.",
-  streamingTitle: "Streaming (experimental)",
-  streamingAbout: "One Gemini session hears you and acts. May get steps wrong.",
   readyTitle: "You're set",
+  firstTaskTitle: "A first task to try",
+  firstTaskBody: (task) => `In the panel, pick “${task}”. Calculator should show 84.`,
   almostSetTitle: "Almost set",
-  howItWorksTitle: "How it works",
   missingNames: { accessibility: "Accessibility", screen: "Screen Recording", model: "a model" },
   missingJoiner: " and ",
   almostSetMac: (missing) => `The agent can't act until it has ${missing}. Go back to finish now, or open this window again from the menu bar: Permissions and key…`,
@@ -222,6 +198,8 @@ const EN: OnboardingCopy = {
   askAllTip: "Asks before every click or keystroke. Try Dry run or Guide to preview without clicking.",
   askRiskyTip: "Tries to ask before risky steps such as sending, deleting or paying (best effort). Try Dry run or Guide to preview without clicking.",
   askOffTip: "Risky-step confirmations are off in Settings → Privacy and safety. Try Dry run or Guide to preview without clicking.",
+  dictationNoteMac: "Click the microphone to talk: your speech becomes text on this Mac. Other voices are in Settings → Voice.",
+  dictationNoteOther: "Click the microphone to talk: the system's speech recognition may send your audio to its maker. Other voices are in Settings → Voice.",
   linuxVoiceNote: "Cloud voice and Streaming are not available on Linux yet.",
   otherVoiceNote: "If Gemini is your voice, it listens whenever you open the bar, unless you turn it off. Other cloud voices do once you leave them on.",
   trayKeyNote: "To change a key, open Setup and keys… from the tray icon.",
@@ -293,11 +271,11 @@ const EN: OnboardingCopy = {
 };
 
 const ZH: OnboardingCopy = {
-  stepLabel: (step) => ({ start: "选择", connect: "连接", accessibility: "辅助功能", screen: "录屏权限", voice: "语音方式", ready: "准备就绪" })[step],
+  stepLabel: (step) => ({ start: "选择", connect: "连接", accessibility: "辅助功能", screen: "录屏权限", ready: "准备就绪" })[step],
   stepProgress: (current, total, label) => `第 ${current}/${total} 步 · ${label}`,
   back: "返回上一步",
   notNow: "暂时跳过",
-  start: "开始使用",
+  start: "打开面板",
   close: "关闭",
   continueBtn: "继续",
   saveAndContinue: "保存并继续",
@@ -308,7 +286,6 @@ const ZH: OnboardingCopy = {
   finishPermissions: "完成授权",
   openSystemSettings: "打开系统设置",
   resetAndAskAgain: "重置并重新请求",
-  recommendedBadge: "推荐",
   welcomeErrorTitle: "完成初始化设置",
   accessibilityTitle: "允许 openSkydive 控制应用",
   accessibilityBody: (helper) =>
@@ -339,22 +316,10 @@ const ZH: OnboardingCopy = {
   environmentKeys: "也会查找环境变量中的密钥。",
   goesTo: (name) => `任务和屏幕内容会发送给 ${name}。`,
   goesToAddress: "任务和屏幕内容会发送到该地址的服务器。",
-  voiceTitle: "选择交互方式",
-  voiceLeadNoStream: "之后可在“设置 → 语音”中修改。",
-  voiceLeadWithStream: "之后可在“设置 → 语音”中修改，或在“设置 → 模型”中切换边听边执行模式。",
-  voiceOptionalNote: "实时云端语音是可选项。保持默认推荐即可直接开始——只有选择云端语音或 Streaming 时才需要额外密钥和下载。",
-  dictationTitle: "系统听写 / 打字",
-  typingTitle: "打字输入",
-  typingAbout: "当前电脑无系统听写，使用打字输入。免费。",
-  dictationAboutMac: "语音在本机 Mac 上转为文字，无需额外密钥。免费。",
-  dictationAboutOther: "系统语音识别可能会将语音发送给系统厂商。免费。",
-  cloudVoiceTitle: "云端实时语音（预览）",
-  cloudVoiceAbout: "任务执行中可直接说话改令。由对应服务商计费。",
-  streamingTitle: "端到端流式 Streaming（实验）",
-  streamingAbout: "由单个 Gemini Live 会话直接听指令并操作。可能误判步骤。",
   readyTitle: "准备就绪",
+  firstTaskTitle: "先试一个任务",
+  firstTaskBody: (task) => `在面板中选择“${task}”。计算器应显示 84。`,
   almostSetTitle: "还差一步即可运行",
-  howItWorksTitle: "快速上手指南",
   missingNames: { accessibility: "辅助功能权限", screen: "录屏权限", model: "任务模型" },
   missingJoiner: "、",
   almostSetMac: (missing) => `当前还缺少${missing}，补齐后才能执行真实桌面任务。你可以点下方按钮直接补齐，或稍后从菜单栏打开“权限与密钥…”（Permissions and key…）。`,
@@ -368,6 +333,8 @@ const ZH: OnboardingCopy = {
   askAllTip: "每次点击或按键前都会先询问。也可以先用 Dry run 或 Guide 预览步骤而不点击。",
   askRiskyTip: "发送、删除或付款等风险步骤前会尽量先询问（尽力检测）。也可先用 Dry run 或 Guide 安全预览。",
   askOffTip: "风险步骤确认已在 设置 → 隐私与安全 中关闭。建议先用 Dry run 或 Guide 预览步骤。",
+  dictationNoteMac: "点击麦克风即可说话：语音在本机 Mac 上转为文字。其他语音方式在“设置 → 语音”中。",
+  dictationNoteOther: "点击麦克风即可说话：系统语音识别可能会将语音发送给系统厂商。其他语音方式在“设置 → 语音”中。",
   linuxVoiceNote: "Linux 暂不支持云端实时语音与 Streaming。",
   otherVoiceNote: "如选用 Gemini 语音，打开面板时会自动收音（可手动关闭）；其他云端语音在保持开启时生效。",
   trayKeyNote: "如需更换密钥，可从系统托盘打开“设置与密钥…”（Setup and keys…）。",

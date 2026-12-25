@@ -8,21 +8,14 @@ import { onboardingCopy, resolveUiLocale, type OnboardingCopy, type UiLocale } f
 import type { ModelConnectionState, Settings } from "../settings/api";
 import { inUseNote, type TaskChoice } from "../settings/inUse";
 import { isReady, type ModelChoice } from "../settings/modelPicker";
-import { el, setShown, setText } from "../ui/dom";
+import { el } from "../ui/dom";
 import { connectPage, type ConnectApi } from "./connectPage";
 import type { ModelRoute } from "./providerList";
-import { CLOUD_SOURCES, reasonOf, VoiceChecklist, type CloudSource, type VoiceSetupApi, type VoiceSource } from "../ui/voiceChecklist";
+import { type VoiceSetupApi, type VoiceSource } from "../ui/voiceChecklist";
 
 export interface Permissions {
   accessibility: boolean;
   screen: boolean;
-}
-
-/** Streaming: one Gemini Live session hears the person and does the tasks. */
-export interface StreamingApi {
-  chosen(): Promise<boolean>;
-  /** Keeps the voice, and whether Streaming does the tasks, in one save. */
-  choose(source: VoiceSource, on: boolean): Promise<void>;
 }
 
 /** Safety and locale preferences shown in the welcome summary when known; omitted defaults match app defaults. */
@@ -43,12 +36,8 @@ export interface WelcomeApi extends ConnectApi {
   watchSettings(changed: () => void): void;
   /** The keys that open the bar, such as "Alt+Space". */
   openShortcut(): Promise<string>;
-  /** Sets cloud voice up, or null where it does not run. */
-  voice: VoiceSetupApi | null;
-  /** Offers Streaming on the voice page, or null where setup leaves it to Settings. */
-  streaming: StreamingApi | null;
-  /** The voice the person picked, or null: their keys decide it then. */
-  voicePicked(): Promise<VoiceSource | null>;
+  /** Reads the voice in use and keeps dictation, or null where cloud voice does not run. */
+  voice: Pick<VoiceSetupApi, "chosen" | "keepDictation"> | null;
   /** Optional explicit UI locale override (used by tests); defaults to `resolveUiLocale(choice.uiLanguage)`. */
   uiLocale?: UiLocale;
   /** Whether speech can be typed for the person without cloud voice. */
@@ -80,7 +69,7 @@ export const STALE_MS = 15000;
 const HELPER = "Jiuwen CUA";
 
 export type PermissionStep = "accessibility" | "screen";
-type Step = "start" | "connect" | PermissionStep | "voice" | "ready";
+type Step = "start" | "connect" | PermissionStep | "ready";
 
 function permissionCopy(step: PermissionStep, copy: OnboardingCopy): { title: string; body: string; name: string } {
   return step === "accessibility"
@@ -123,14 +112,13 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     ...(mac && modelReady && !isDemoModel(choice.model) ? [] : ["start" as const, "connect" as const]),
     ...(granted.accessibility ? [] : ["accessibility" as const]),
     ...(granted.screen ? [] : ["screen" as const]),
-    ...voiceStep(api),
     "ready",
   ];
   let index = 0;
   let revision = 0;
   let stopPolling: () => void = () => {};
 
-  /** The steps the choice so far leads through: Demo needs no key, no permission and no cloud voice. */
+  /** The steps the choice so far leads through: Demo needs no key and no permission. */
   const planned = (): Step[] => {
     const demo = isDemoModel(choice.model) && route === null;
     return demo ? steps.filter((step) => step === "start" || step === "ready") : steps;
@@ -267,7 +255,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
 
   function modelPage(): HTMLElement[] {
     const pageRevision = revision;
-    return connectPage(api, {
+    return connectPage(forTasksOnly(api), {
       route: route as ModelRoute,
       lookForAllKeys: !mac,
       inUse: choice,
@@ -309,11 +297,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
         actions(button(t.setUpModel, "primary", () => jumpTo(route === null ? "start" : "connect")), button(t.notNow, "", () => api.close(false)), ...back()),
       ];
     }
-    const missingKeys: ("accessibility" | "screen" | "model")[] = [
-      ...(granted.accessibility ? [] : ["accessibility" as const]),
-      ...(granted.screen ? [] : ["screen" as const]),
-      ...(modelReady ? [] : ["model" as const]),
-    ];
+    const missingKeys = missingParts(granted, modelReady);
     const missing = missingKeys.map((k) => t.missingNames[k]);
     const fixError = el("p", { class: "alert", role: "alert" });
     const fixButtons: HTMLButtonElement[] = [];
@@ -327,49 +311,21 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     }
     const endButtons: HTMLButtonElement[] =
       missingKeys.length === 0 ? [startButton, ...back()] : [...fixButtons, button(t.start, "", () => api.close(true)), ...back()];
-    if (!mac) {
-      return howItWorks(api, shortcut, choice, missing, endButtons, fixError, t, (nextChoice) => {
-        choice = { ...choice, ...nextChoice };
-      });
-    }
-    const macTips = macSafetyTips(shortcut, choice, t);
-    const inUse = inUseNow(api, !modelReady, () => macTips.node.isConnected, (nextChoice) => {
-      choice = { ...choice, ...nextChoice };
-      macTips.draw(nextChoice);
-    });
-    if (missing.length === 0) {
-      return [el("h1", {}, [t.readyTitle]), macTips.node, ...inUse, actions(...endButtons)];
-    }
+    const missingText = missing.join(t.missingJoiner);
     return [
-      el("h1", {}, [t.almostSetTitle]),
-      el("p", {}, [t.almostSetMac(missing.join(t.missingJoiner))]),
-      macTips.node,
-      ...inUse,
+      el("h1", {}, [missing.length === 0 ? t.readyTitle : t.almostSetTitle]),
+      ...(missing.length === 0 ? [firstTask(t)] : [el("p", {}, [mac ? t.almostSetMac(missingText) : t.almostSetOther(missingText)])]),
+      ...tipsAndInUse(api, shortcut, choice, !modelReady, t, (nextChoice) => void (choice = { ...choice, ...nextChoice })),
       fixError,
       actions(...endButtons),
     ];
   }
 
   const pages: Record<Step, () => HTMLElement[]> = {
-    accessibility: () => permissionPage("accessibility"),
-    screen: () => permissionPage("screen"),
     start: startPage,
     connect: modelPage,
-    voice: () => {
-      const pageRevision = revision;
-      const t = copy();
-      return voicePage(
-        api.voice as VoiceSetupApi,
-        () => api.voicePicked(),
-        api.streaming,
-        withoutCloud(api, t),
-        () => advanceFrom(pageRevision),
-        () => pageRevision === revision,
-        back(),
-        locale() === "zh-CN",
-        t,
-      );
-    },
+    accessibility: () => permissionPage("accessibility"),
+    screen: () => permissionPage("screen"),
     ready: readyPage,
   };
 
@@ -397,6 +353,12 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
   render();
 }
 
+/** What a real task still needs, in the order setup asks for it on a Mac's last page. */
+function missingParts(granted: Permissions, modelReady: boolean): ("accessibility" | "screen" | "model")[] {
+  const all = [["accessibility", granted.accessibility], ["screen", granted.screen], ["model", modelReady]] as const;
+  return all.filter(([, there]) => !there).map(([part]) => part);
+}
+
 /** Settings-aware pause/stop and confirmation guidance shared across macOS, Windows, and Linux. */
 function safetyLines(
   { pauseOnInput = true, confirmRisky = true, confirmAll = false }: SafetyChoice,
@@ -408,236 +370,73 @@ function safetyLines(
   return { pause, ask };
 }
 
-/** Mac quick-start tips that match the person's effective safety settings. */
-function macSafetyTips(shortcut: string, initial: SafetyChoice, t: OnboardingCopy): { node: HTMLElement; draw: (next: SafetyChoice) => void } {
-  const node = el("ul", { class: "how", "data-part": "mac-tips" });
-  const draw = (safety: SafetyChoice): void => {
-    const { pause, ask } = safetyLines(safety, t);
-    node.replaceChildren(
-      el("li", {}, [t.pressShortcutPrefix, el("kbd", {}, [shortcut]), t.pressShortcutSuffix(true)]),
-      el("li", {}, pause),
-      el("li", {}, [ask]),
-    );
-  };
-  draw(initial);
-  return { node, draw };
-}
-
-/** What runs the tasks and which voice is set as setup ends, read again when settings change; nothing while the model is `missing`. */
-function inUseNow(
-  api: WelcomeApi,
-  missing: boolean,
-  isConnected?: () => boolean,
-  onRead?: (next: ModelChoice & TaskChoice & SafetyChoice) => void,
-): HTMLElement[] {
-  if (missing) {
-    if (onRead !== undefined) {
-      api.watchSettings(() => (isConnected?.() ?? true) && void api.choice().then(onRead, () => {}));
-    }
-    return [];
+/** With no voice picked, a Gemini key given to the app, or used by a Google task model, makes Gemini listen with the bar.
+ * Setup connects a model for tasks only, so it keeps dictation first. */
+function forTasksOnly(api: WelcomeApi): ConnectApi {
+  async function keepDictation(): Promise<void> {
+    if (api.voice !== null && (await api.voice.chosen()) === "dictation") await api.voice.keepDictation();
   }
-  const { voice } = api;
-  const { node, draw } = inUseNote(voice === null ? null : () => voice.chosen(), api.dictation);
-  const read = (): void =>
-    void api.choice().then((next) => {
-      draw(next);
-      onRead?.(next);
-    }, () => {});
-  read();
-  api.watchSettings(() => node.isConnected && read());
-  return [node];
+  return {
+    ...api,
+    storeKey: async (variable, key) => {
+      if (variable === "GEMINI_API_KEY") await keepDictation();
+      await api.storeKey(variable, key);
+    },
+    saveModel: async (change) => {
+      if (change.model.provider === "google") await keepDictation();
+      await api.saveModel(change);
+    },
+  };
 }
 
-/** The last page on Windows and Linux: how to start, pause and stop the agent, and when it asks. */
-function howItWorks(
+/** What happens to what the person says; nothing for a voice that could not be read. */
+function voiceTip(source: VoiceSource | null, { dictation, platform }: WelcomeApi, t: OnboardingCopy): string[] {
+  if (source === null) return [];
+  if (source !== "dictation") return [t.otherVoiceNote];
+  if (!dictation) return [];
+  return [platform() === "mac" ? t.dictationNoteMac : t.dictationNoteOther];
+}
+
+function tips(api: WelcomeApi, shortcut: string, safety: SafetyChoice, source: VoiceSource | null, t: OnboardingCopy): HTMLElement[] {
+  const { pause, ask } = safetyLines(safety, t);
+  const lines: (string | HTMLElement)[][] = [
+    [t.pressShortcutPrefix, el("kbd", {}, [shortcut]), t.pressShortcutSuffix(api.voice !== null || api.dictation)],
+    voiceTip(source, api, t),
+    pause,
+    [ask],
+    api.voice === null ? [t.linuxVoiceNote] : [],
+    api.platform() === "mac" ? [] : [t.trayKeyNote],
+  ];
+  return lines.filter(([first]) => first !== undefined).map((line) => el("li", {}, line));
+}
+
+/** How to start, talk, pause and stop, then what runs the tasks and which voice is set. Read again when settings change. */
+function tipsAndInUse(
   api: WelcomeApi,
   shortcut: string,
   initial: SafetyChoice,
-  missing: string[],
-  buttons: HTMLElement[],
-  error: HTMLElement,
+  modelMissing: boolean,
   t: OnboardingCopy,
   onChoice: (next: ModelChoice & TaskChoice & SafetyChoice) => void,
 ): HTMLElement[] {
-  const talks = api.voice !== null || api.dictation;
-  const voice = api.voice === null ? t.linuxVoiceNote : t.otherVoiceNote;
-  const list = el("ul", { class: "how" });
-  const draw = (safety: SafetyChoice): void => {
-    const { pause, ask } = safetyLines(safety, t);
-    const lines: (string | HTMLElement)[][] = [
-      [t.pressShortcutPrefix, el("kbd", {}, [shortcut]), t.pressShortcutSuffix(talks)],
-      pause,
-      [ask],
-      [voice],
-      [t.trayKeyNote],
-    ];
-    list.replaceChildren(...lines.map((line) => el("li", {}, line)));
-  };
-  draw(initial);
-  const inUse = inUseNow(api, missing.length > 0, () => list.isConnected, (next) => {
-    onChoice(next);
-    draw(next);
-  });
-  const gap = t.almostSetOther(missing.join(t.missingJoiner));
-  return [
-    el("h1", {}, [missing.length === 0 ? t.howItWorksTitle : t.almostSetTitle]),
-    ...(missing.length === 0 ? [] : [el("p", {}, [gap])]),
-    list,
-    ...inUse,
-    error,
-    actions(...buttons),
-  ];
+  const { voice } = api;
+  const list = el("ul", { class: "how" }, tips(api, shortcut, initial, null, t));
+  const chosen = async (): Promise<VoiceSource> => (voice === null ? "dictation" : voice.chosen());
+  const inUse = inUseNote(chosen, api.dictation);
+  const read = (): void =>
+    void Promise.all([api.choice(), chosen().catch(() => null)]).then(([next, source]) => {
+      if (!modelMissing) inUse.draw(next);
+      onChoice(next);
+      list.replaceChildren(...tips(api, shortcut, next, source, t));
+    }, () => {});
+  read();
+  api.watchSettings(() => list.isConnected && read());
+  return modelMissing ? [list] : [list, inUse.node];
 }
 
-const voiceStep = (api: WelcomeApi): Step[] => (api.voice === null ? [] : ["voice"]);
-
-const VOICES: CloudSource[] = [CLOUD_SOURCES.gemini, CLOUD_SOURCES.openai, CLOUD_SOURCES.openrouter, CLOUD_SOURCES.qwen];
-
-function voiceOption(value: string, title: string, about: string, badge?: string): { box: HTMLInputElement; node: HTMLElement } {
-  const box = el("input", { type: "radio", name: "voice", value });
-  const parts: HTMLElement[] = [box, el("strong", {}, [title]), el("span", { class: "hint" }, [about])];
-  if (badge !== undefined) parts.push(el("span", { class: "recommended-badge" }, [badge]));
-  return { box, node: el("label", { class: "voice-option" }, parts) };
-}
-
-/** The choice that keeps cloud voice off: its name, and what happens to what the person says. */
-function withoutCloud(api: WelcomeApi, t: OnboardingCopy): [title: string, about: string] {
-  if (!api.dictation) return [t.typingTitle, t.typingAbout];
-  const about = api.platform() === "mac" ? t.dictationAboutMac : t.dictationAboutOther;
-  return [t.dictationTitle, about];
-}
-
-const speechGoes = ({ id, maker }: CloudSource): string =>
-  id === "gemini" ? "Gemini listens whenever you open the bar, and gets your speech." : `When you turn it on, your speech goes to ${maker}.`;
-
-/** The voice setup for a page that keeps nothing before Save and continue. A pasted key is stored at once, and changes no voice. */
-function keptOnSave(api: VoiceSetupApi): VoiceSetupApi {
-  const allowed = new Set<VoiceSource>();
-  return {
-    ...api,
-    choose: async (source) => void allowed.add(source),
-    async key(source) {
-      const key = await api.key(source);
-      return key.state === "found" && allowed.has(source) ? { ...key, state: "ready" } : key;
-    },
-    async storeKey(variable, key) {
-      // With no voice picked, the core takes Gemini once it has its key.
-      if (variable === "GEMINI_API_KEY" && (await api.chosen()) === "dictation") await api.keepDictation();
-      await api.storeKey(variable, key);
-    },
-  };
-}
-
-/** Dictation selected on the page wins over a voice that only a key had decided. */
-async function keepDictation(api: VoiceSetupApi, everPicked: () => Promise<VoiceSource | null>): Promise<void> {
-  if ((await everPicked()) === null && (await api.chosen()) !== "dictation") await api.choose("dictation");
-}
-
-/** How the person talks. Picking cloud voice keeps the choice and turns no microphone on here. */
-function voicePage(
-  api: VoiceSetupApi,
-  everPicked: () => Promise<VoiceSource | null>,
-  streaming: StreamingApi | null,
-  free: [title: string, about: string],
-  next: () => void,
-  isCurrent: () => boolean,
-  back: HTMLButtonElement[],
-  zh: boolean,
-  t: OnboardingCopy,
-): HTMLElement[] {
-  const dictation = voiceOption("dictation", free[0], free[1], t.recommendedBadge);
-  const cloud = voiceOption("cloud", t.cloudVoiceTitle, t.cloudVoiceAbout);
-  const stream = voiceOption("streaming", t.streamingTitle, t.streamingAbout);
-  const list = el("select", { "aria-label": "Voice provider" }, VOICES.map(({ id, label }) => el("option", { value: id }, [label])));
-  const goes = el("p", { class: "hint" });
-  const error = el("p", { class: "alert", role: "alert" });
-  let busy = false;
-  const save = button(t.saveAndContinue, "primary", () => void keep());
-  const skip = button(t.notNow, "", () => void leave());
-  const checklist = new VoiceChecklist(keptOnSave(api), () => void (save.disabled = busy || checklist.ready !== true), () => {}, zh);
-  const details = el("div", { class: "voice-details" }, [list, goes, checklist.node]);
-  const fields = el("fieldset", { class: "voice-fields" }, [
-    dictation.node,
-    cloud.node,
-    ...(streaming === null ? [] : [stream.node]),
-    details,
-  ]);
-  const setBusy = (on: boolean): void => {
-    busy = on;
-    fields.disabled = on;
-    save.disabled = on || checklist.ready !== true;
-    skip.disabled = on;
-    for (const b of back) b.disabled = on;
-  };
-  const picked = (): CloudSource =>
-    stream.box.checked ? CLOUD_SOURCES.gemini : (VOICES.find(({ id }) => id === list.value) as CloudSource);
-  function draw(): void {
-    const online = cloud.box.checked || stream.box.checked;
-    setShown(details, online);
-    setShown(list, cloud.box.checked);
-    setText(goes, stream.box.checked
-      ? zh ? "即使打字执行，Google 也会收到请求、窗口文字和截图。每次打开面板时还会收到语音。" : "For typed tasks too, Google gets your request, window text and screenshots. It gets your speech whenever you open the bar."
-      : zh ? (picked().id === "gemini" ? "每次打开面板时 Gemini 都会接收你的语音。" : `开启后，语音将发送给 ${picked().maker}。`) : speechGoes(picked()));
-    checklist.show(online ? picked() : null);
-  }
-  async function keep(): Promise<void> {
-    if (busy) return;
-    setBusy(true);
-    error.textContent = "";
-    try {
-      const source = dictation.box.checked ? "dictation" : (picked().id as VoiceSource);
-      await (streaming === null ? api.choose(source) : streaming.choose(source, stream.box.checked));
-      next();
-    } catch (failure) {
-      if (!isCurrent()) return;
-      setBusy(false);
-      error.textContent = failure instanceof Error ? failure.message : String(failure);
-    }
-  }
-  async function leave(): Promise<void> {
-    if (busy) return;
-    setBusy(true);
-    error.textContent = "";
-    try {
-      if (clicked === dictation.box) await keepDictation(api, everPicked);
-      next();
-    } catch (failure) {
-      if (!isCurrent()) return;
-      setBusy(false);
-      setText(error, reasonOf(failure));
-    }
-  }
-  let clicked: HTMLElement | null = null;
-  for (const node of [dictation.box, cloud.box, stream.box, list]) {
-    node.addEventListener("change", () => {
-      if (busy) return;
-      clicked = node;
-      save.disabled = busy;
-      draw();
-    });
-  }
-  dictation.box.checked = true;
-  draw();
-  void Promise.all([api.chosen(), streaming === null ? false : streaming.chosen()]).then(([kept, on]) => {
-    if (busy || !isCurrent() || clicked !== null || (kept === "dictation" && !on)) return;
-    (on ? stream : cloud).box.checked = true;
-    if (VOICES.some(({ id }) => id === kept)) list.value = kept;
-    else if (!on) {
-      // Settings-only providers must not be replaced just by reopening Setup.
-      cloud.box.checked = false;
-      save.disabled = true;
-      return;
-    }
-    draw();
-  }, () => {}); // Unread, the page starts on dictation, where the person can pick.
-  return [
-    el("h1", {}, [t.voiceTitle]),
-    el("p", {}, [streaming === null ? t.voiceLeadNoStream : t.voiceLeadWithStream]),
-    el("p", { class: "hint", "data-part": "voice-optional-note" }, [t.voiceOptionalNote]),
-    fields, error,
-    actions(save, skip, ...back),
-  ];
-}
+/** The panel offers the same task under its box until a task was done. */
+const firstTask = (t: OnboardingCopy): HTMLElement =>
+  el("div", { class: "first-task" }, [el("strong", {}, [t.firstTaskTitle]), el("span", {}, [t.firstTaskBody(t.starters[0])])]);
 
 /** What a permission page shows when its switch may be on for another build of the helper. */
 function staleOffer(api: WelcomeApi, step: PermissionStep, arrived: boolean, t: OnboardingCopy): HTMLElement[] {

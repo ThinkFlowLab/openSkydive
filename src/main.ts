@@ -15,7 +15,7 @@ import { TauriTransport } from "./transport/tauriTransport";
 import { Controller, type LiveTask, type VoiceKeeper } from "./ui/controller";
 import { createInkView } from "./ui/inkView";
 import { createMascotView } from "./ui/mascotView";
-import { createWelcomeView, type Permissions, type StreamingApi } from "./welcome/welcomeView";
+import { createWelcomeView, type WelcomeApi } from "./welcome/welcomeView";
 import type { KeyStatus } from "./settings/api";
 import { attachBarDrag } from "./ui/barDrag";
 import { keepBarSized, type Room } from "./ui/barRoom";
@@ -268,23 +268,13 @@ async function startSettings(): Promise<void> {
   view.voiceBusy((await tauriShell.invoke("voice_busy")) === true);
 }
 
-/** Setup offers Streaming on Windows. Linux cannot run it yet, and on a Mac it is picked in Settings. */
-const streamingSetup: StreamingApi = {
-  chosen: async () => ((await tauriShell.invoke("get_settings")) as Settings).taskModel === "gemini-live",
-  choose: async (voiceSource, on) => {
-    const settings = (await tauriShell.invoke("get_settings")) as Settings;
-    const taskModel = on ? "gemini-live" : settings.taskModel === "gemini-live" ? "configured" : settings.taskModel;
-    await wanted(tauriShell.invoke("save_settings", { settings: { ...settings, voiceSource, taskModel } }) as Promise<void>);
-  },
-};
-
 async function startWelcome(): Promise<void> {
   const platform = (await tauriShell.invoke("platform")) as Platform;
   await createWelcomeView(root, {
     platform: () => platform,
     permissions: async () => {
       try {
-        return (await tauriShell.invoke("permission_status")) as Permissions;
+        return (await tauriShell.invoke("permission_status")) as Awaited<ReturnType<WelcomeApi["permissions"]>>;
       } catch (error) {
         throw new Error(String(error));
       }
@@ -318,8 +308,6 @@ async function startWelcome(): Promise<void> {
     watchSettings: (changed) => void listenJson("settings-changed", changed),
     openShortcut: async () => ((await tauriShell.invoke("get_bindings")) as Record<string, string>)["toggle"] ?? "Alt+Space",
     voice: voiceSetupOn(platform),
-    voicePicked: async () => ((await tauriShell.invoke("get_settings")) as Settings).voiceSource,
-    streaming: platform === "windows" ? streamingSetup : null,
     recheckKeys: async () => void (await tauriShell.invoke("recheck_keys")),
     checkSetup: async (online) => {
       try {

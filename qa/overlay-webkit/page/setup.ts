@@ -2,16 +2,10 @@
 import "../../../src/styles/glass.css";
 import { PROVIDER_LIST } from "../../../src/core/providers";
 import { createWelcomeView, type WelcomeApi } from "../../../src/welcome/welcomeView";
-import { FakeVoiceSetup, settle } from "../../../tests/fakeVoiceSetup";
-
-const DOWNLOAD_FAILED =
-  "Couldn't download the models: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable to get local issuer certificate (_ssl.c:1028)>";
 
 const platform = new URLSearchParams(location.search).get("platform") === "mac" ? "mac" : "windows";
-const voice = new FakeVoiceSetup();
 const api: WelcomeApi = {
-  voice,
-  streaming: platform === "mac" ? null : { chosen: async () => false, choose: async () => {} },
+  voice: null,
   dictation: true,
   platform: () => platform,
   permissions: async () => ({ accessibility: true, screen: true }),
@@ -19,7 +13,6 @@ const api: WelcomeApi = {
   resetPermission: async () => {},
   choice: async () => ({ model: { provider: "openrouter", model: "" }, customAddress: null, taskModel: "configured", privateMode: false }),
   watchSettings: () => {},
-  voicePicked: async () => null,
   openShortcut: async () => "Alt+Space",
   recheckKeys: async () => {},
   keyStatus: async (provider) => {
@@ -46,21 +39,11 @@ const setup = {
     type(0, "https://my-server.example.com/v1");
     type(1, "my-model");
     pressNamed("Connect");
-    await settle();
-  },
-  /** The voice page after the speech models could not be downloaded. */
-  async downloadFailed(): Promise<void> {
-    pressNamed("Not now");
-    await settle();
-    press("input[value=cloud]");
-    await settle();
-    pressNamed("Download");
-    voice.fail(DOWNLOAD_FAILED);
-    await settle();
+    await new Promise((done) => setTimeout(done, 50));
   },
   /** The buttons that lead on from this page, and whether each is whole inside the window. */
   buttons: (): { label: string | null; inside: boolean }[] =>
-    [...document.querySelectorAll("button")].filter((button) => ["Connect", "Try again", "Save and continue", "Not now", "Back"].includes(button.textContent ?? "")).map((button) => {
+    [...document.querySelectorAll("button")].filter((button) => ["Try again", "Not now", "Back"].includes(button.textContent ?? "")).map((button) => {
       const { top, bottom } = button.getBoundingClientRect();
       return { label: button.textContent, inside: top >= 0 && bottom <= innerHeight };
     }),
