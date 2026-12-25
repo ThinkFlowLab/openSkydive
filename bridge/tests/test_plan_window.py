@@ -78,7 +78,8 @@ async def test_nothing_is_typed_when_a_dialog_opened_while_the_user_was_asked():
     desktop = Opens()
     outcome = await runner(desktop)(plan(types(window=0, risky=True)))
     assert desktop.risky == [True]
-    assert desktop.display == "0" and "not run: window 0 is not the app's current window, which is window 3" in outcome.text
+    assert desktop.display == "0"
+    assert "not run: window 0 is not the app's current window, which is window 3" in outcome.text
 
 
 async def test_a_step_after_one_that_opened_a_dialog_does_not_type_into_either_window():

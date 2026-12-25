@@ -29,8 +29,8 @@ _SHOWN = re.compile(r"(?:\btext\b|\bValue:)([^|\n]*)")
 _NUMBER = r"\d+(?:[.,]\d+)*"
 _OPEN = re.compile(rf"[a-zA-Z]?{_NUMBER}\s*[^\w\s.,=][^=\n]*?({_NUMBER})\s*")  # also after a C; no =
 _LINE = 'on-screen keys, typed all at once with app.type_text("...", window={window}): {keys} (read again to click one)'
-_UNFINISHED = ('\n\nWhat was typed last, "{typed}", has not been worked out: the window shows its last number, {number}, '
-               'as it was typed. That is not a result.')
+_UNFINISHED = ('\n\nWhat was typed last, "{typed}", has not been worked out: the window shows its last number, '
+               '{number}, as it was typed. That is not a result.')
 
 
 class ScreenKeys:

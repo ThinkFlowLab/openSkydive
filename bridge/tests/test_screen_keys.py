@@ -1,4 +1,4 @@
-"""A keypad reaches the model as one line that says it can be typed; its keys' numbers are there when they are needed."""
+"""A keypad reaches the model as one line that says it can be typed; its keys' numbers are there when needed."""
 
 import json
 
@@ -14,8 +14,8 @@ KEYS = ("\t\t9 button Memory clear | 15 button Memory recall\n"
         "\t\t14 button 0 | 36 button Equals")
 TAIL = '\n\t40 button Minimize | 41 button (reported disabled) Maximize | 42 button Close'
 CALC = HEAD + "\t8 dialog\n" + KEYS + TAIL
-LINE = ('\t\ton-screen keys, typed all at once with app.type_text("...", window=0): Memory clear, Memory recall, 7, 8, 9, '
-        "Divide, Percentage, 4, 5, 6, Subtract, 1, 2, 3, 0, Equals (read again to click one)")
+LINE = ('\t\ton-screen keys, typed all at once with app.type_text("...", window=0): Memory clear, Memory recall, 7, 8, '
+        "9, Divide, Percentage, 4, 5, 6, Subtract, 1, 2, 3, 0, Equals (read again to click one)")
 SHORT = HEAD + "\t8 dialog\n" + LINE + TAIL
 NOT_SHOWN = ("Action [dispatched]: win32calc / insert. Dispatched the characters, but the window may not have taken "
              "them. No text in the window changed. Read it before typing again.\n\n")
@@ -104,12 +104,13 @@ def test_text_that_is_no_window_is_left_alone():
     assert _show(ScreenKeys(), KEYS) == KEYS
 
 
-TYPED = ("Window 0: \"Calculator\", App: \"win32calc\"; computer.app('application:1a').read(window=0).\nTree: not requested\n\n"
-         "Action [dispatched]: #1 Window 0 / insert. The original window's input queue accepted the characters. Read the "
-         "window to verify their effect.")
+TYPED = ("Window 0: \"Calculator\", App: \"win32calc\"; computer.app('application:1a').read(window=0).\n"
+         "Tree: not requested\n\n"
+         "Action [dispatched]: #1 Window 0 / insert. The original window's input queue accepted the characters. "
+         "Read the window to verify their effect.")
 KEY = "\nAction [dispatched]: #2 Window 0 / key. The original window's input queue accepted the key messages."
-SAID = ('\n\nWhat was typed last, "99-42", has not been worked out: the window shows its last number, 42, as it was typed. '
-        "That is not a result.")
+SAID = ('\n\nWhat was typed last, "99-42", has not been worked out: the window shows its last number, 42, as it was '
+        "typed. That is not a result.")
 
 
 def _display(history, result):
