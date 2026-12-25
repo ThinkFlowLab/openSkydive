@@ -1,3 +1,4 @@
+import { LOCALES } from "../src/i18n";
 import { beforeEach, describe, expect, it } from "vitest";
 import { defaultBindings } from "../src/core/shortcuts";
 import type { BrainId, BrainStatus, Install, UpdateStatus } from "../src/settings/api";
@@ -2223,7 +2224,7 @@ it("defaults to English independently of speech, switches immediately and keeps 
   await open("appearance");
   const pick = () => root.querySelector<HTMLSelectElement>("nav select[name=uiLanguage]")!;
   expect(pick().value).toBe("en");
-  expect([...pick().options].map((option) => [option.value, option.textContent])).toEqual([["en", "English"], ["zh-CN", "简体中文"]]);
+  expect([...pick().options].map((option) => [option.value, option.textContent])).toEqual(LOCALES);
   expect(text()).toContain("Show mascot");
   pick().value = "zh-CN";
   pick().dispatchEvent(new Event("change"));

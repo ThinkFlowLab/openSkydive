@@ -47,7 +47,11 @@ export class FakeWelcomeApi implements WelcomeApi {
   checkSetup = async (_online: boolean): Promise<LocalModelStatus[]> => [{ name: "model_reply", status: "ok", text: "answered", fix: null }];
   /** Another window saves settings. */
   settingsChanged = (): void => {};
-  watchSettings = (changed: () => void): void => void (this.settingsChanged = changed);
+  private readonly watching: (() => void)[] = [];
+  watchSettings = (changed: () => void): void => {
+    this.watching.push(changed);
+    this.settingsChanged = () => this.watching.forEach((tell) => tell());
+  };
   choice = async (): Promise<ModelChoice & TaskChoice & Partial<Pick<Settings, "pauseOnInput" | "confirmRisky" | "confirmAll" | "language">>> => ({
     model: this.inUse,
     customAddress: this.customAddress,

@@ -245,16 +245,16 @@ Enter to run · Esc Esc to stop · Move mouse or type to pause
 + Edit and run again
 + plan the trip
 + Tuesday
-+ failed
++ Failed
 + Dry run · 22 steps
 + Edit and run again
 + open the notes
 + Feb 13, 2025
-+ stopped
++ Stopped
 + Guide · 0 steps · 1h 1m
 + Edit and run again
 
-## history, empty
+## history, unread
 (as before, but)
 - sort the invoices
 - Yesterday
@@ -263,14 +263,258 @@ Enter to run · Esc Esc to stop · Move mouse or type to pause
 - Edit and run again
 - plan the trip
 - Tuesday
-- failed
+- Failed
 - Dry run · 22 steps
 - Edit and run again
 - open the notes
 - Feb 13, 2025
-- stopped
+- Stopped
 - Guide · 0 steps · 1h 1m
 - Edit and run again
++ The history could not be read: E1
+
+## history, no words of its own
+(as before, but)
+- The history could not be read: E1
++ sort the invoices
++ Yesterday
++ Done
++ Act · 1 step · 1m 5s
++ Edit and run again
+
+## question out of sight
+Waiting for you
+Act
+title: Collapse: Puts the panel away. The same keys open it again.
+aria-label: Collapse
+K1
+placeholder: Change course: type and press Enter
+aria-label: What to do
+title: Dictation waits until the task ends
+aria-label: Microphone
+K2
+title: Gives the running task your change.
+Change
+Not listening while the task runs.
+title: export the report
+export the report
+0:00
+title: Stop: Ends the task at once. Its key works in any app.
+Stop
+step 2
+Show all 2 steps
+openSkydive
+send it?
+See the whole question to turn on send.
+Show the rest
+title: send
+send
+title: Skip
+Skip
+See the whole question to turn on send.
+
+## picture question out of sight
+(as before, but)
+- See the whole question to turn on send.
+- title: send
+- send
+- See the whole question to turn on send.
++ alt: The area the clicks are limited to
++ Scroll to see the whole question; Allow appears once you have.
++ Scroll to see the whole question; Allow appears once you have.
+
+## question, all steps
+(as before, but)
+- Show all 2 steps
+- alt: The area the clicks are limited to
+- Scroll to see the whole question; Allow appears once you have.
+- Show the rest
+- Scroll to see the whole question; Allow appears once you have.
++ step 1
++ Show less
++ title: send
++ send
+
+## one step more than the last
+(as before, but)
+- step 1
+- Show less
++ Show all 2 steps
+
+## paused where the mouse pauses nothing
+title: Paused
+Paused
+title: Resume: Goes on from where it paused.
+Resume
+title: Show steps: What was done so far, and a box to change the task.
+aria-label: Show steps
+title: Pause: Holds the task until you resume it.
+aria-label: Pause
+title: Stop: Ends the task at once. Its key works in any app.
+Stop
+
+## paused by hand
+(as before, but)
+- title: Paused
+- title: Pause: Holds the task until you resume it.
+- aria-label: Pause
++ title: Paused: you used the mouse or keyboard
+
+## nothing asked yet
+title: Thinking
+Thinking
+title: Not listening while this task runs. Show the steps to type a change.
+aria-label: Not listening
+title: Show steps: What was done so far, and a box to change the task.
+aria-label: Show steps
+title: Stop: Ends the task at once. Its key works in any app.
+Stop
+
+## not listening, no key
+placeholder: Type what to do
+aria-label: What to do
+title: Start listening
+aria-label: Microphone
+title: It clicks and types for you, with the app in front.
+Run
+aria-label: Mode
+title: It clicks and types for you, with the app in front.
+Act
+title: It clicks and types for you, without bringing the app to the front. Your mouse and keyboard pause it only during a step that takes them over.
+Background
+title: It plans every step and shows them, but touches nothing.
+Dry run
+title: It points at where to click, and you do the clicking.
+Guide
+title: History: Your finished tasks. Open one to see it or run it again.
+aria-label: History
+title: Settings: Models, voice, privacy and shortcuts.
+aria-label: Settings
+title: Collapse: Puts the panel away. The same keys open it again.
+aria-label: Collapse
+Not listening. Click the mic to talk.
+Try
+Open Calculator, calculate 12 × 7, and leave the result on screen
+List my open windows
+Summarize what is on my screen
+Note: cloud models may receive screen content when summarizing or acting.
+Enter to run · Esc Esc to stop · Move mouse or type to pause
+
+## change read by the agent
+Working
+Act
+title: Collapse: Puts the panel away. The same keys open it again.
+aria-label: Collapse
+K1
+placeholder: Change course: type and press Enter
+aria-label: What to do
+title: Dictation waits until the task ends
+aria-label: Microphone
+K2
+title: Gives the running task your change.
+Change
+Not listening while the task runs.
+The agent has your change.
+title: export the report
+export the report
+0:00
+title: Stop: Ends the task at once. Its key works in any app.
+Stop
+step 1
+step 2
+New instruction: as a pdf
+step 3
+
+## GPT-Live asks, task window
+placeholder: Type what to do, or click the mic to talk
+aria-label: What to do
+title: Talk. Speech goes to OpenAI
+aria-label: Microphone
+K2
+title: It clicks and types for you, with the app in front.
+Run
+aria-label: Mode
+title: It clicks and types for you, with the app in front.
+Act
+title: It clicks and types for you, without bringing the app to the front. Your mouse and keyboard pause it only during a step that takes them over.
+Background
+title: It plans every step and shows them, but touches nothing.
+Dry run
+title: It points at where to click, and you do the clicking.
+Guide
+title: History: Your finished tasks. Open one to see it or run it again.
+aria-label: History
+title: Settings: Models, voice, privacy and shortcuts.
+aria-label: Settings
+title: Collapse: Puts the panel away. The same keys open it again.
+aria-label: Collapse
+K1
+All microphone audio goes to OpenAI until you stop it, with pauses and short commands. So does up to 1 picture per second of the task's window.
+Agree and start
+Cancel
+
+## GPT-Live asks, whole screen
+(as before, but)
+- All microphone audio goes to OpenAI until you stop it, with pauses and short commands. So does up to 1 picture per second of the task's window.
++ All microphone audio goes to OpenAI until you stop it, with pauses and short commands. So does up to 1 picture per second of your whole screen while no task runs.
+
+## cloud voice, task window
+(as before, but)
+- placeholder: Type what to do, or click the mic to talk
+- title: Talk. Speech goes to OpenAI
+- All microphone audio goes to OpenAI until you stop it, with pauses and short commands. So does up to 1 picture per second of your whole screen while no task runs.
+- Agree and start
+- Cancel
++ Ready
++ title: Cloud voice on
++ Cloud voice on
++ title: Mute spoken replies
++ aria-label: Mute spoken replies
++ placeholder: Wait for the microphone or type
++ title: Stop listening
++ Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Pictures of the task's window go too.
++ Try
++ Open Calculator, calculate 12 × 7, and leave the result on screen
++ List my open windows
++ Summarize what is on my screen
++ Note: cloud models may receive screen content when summarizing or acting.
++ Enter to run · Esc Esc to stop · Move mouse or type to pause
+
+## cloud voice, whole screen
+(as before, but)
+- Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Pictures of the task's window go too.
++ Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Pictures of your whole screen while no task runs go too.
+
+## local voice on
+(as before, but)
+- Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Pictures of your whole screen while no task runs go too.
++ Cloud voice on: your microphone is on. The text of your speech goes to your chat server, $0.25 so far.
+
+## voice lost with the agent
+(as before, but)
+- Ready
+- title: Cloud voice on
+- Cloud voice on
+- title: Mute spoken replies
+- aria-label: Mute spoken replies
+- placeholder: Wait for the microphone or type
+- Cloud voice on: your microphone is on. The text of your speech goes to your chat server, $0.25 so far.
++ placeholder: Listening… say or type what to do
++ title: Keep listening: Listens again after each task, and runs what you say.
++ aria-label: Keep listening
++ Voice stopped with the agent. Turn Cloud voice on again.
++ Listening
+
+## history, empty
+(as before, but)
+- Voice stopped with the agent. Turn Cloud voice on again.
+- Try
+- Open Calculator, calculate 12 × 7, and leave the result on screen
+- List my open windows
+- Summarize what is on my screen
+- Note: cloud models may receive screen content when summarizing or acting.
+- Enter to run · Esc Esc to stop · Move mouse or type to pause
++ aria-label: History
 + No finished tasks yet.
 
 ## the recognizer missed a change
@@ -482,6 +726,7 @@ Stop
 + title: export the report
 + export the report
 + 0:00
++ data-dry: · dry run
 
 ## plan done, pill
 title: saved
@@ -534,6 +779,7 @@ aria-label: Dismiss
 + title: export the report
 + export the report
 + 0:00
++ data-dry: · dry run
 + step 1
 
 ## sharing one app, pill
@@ -1064,7 +1310,7 @@ Stopped
 title: Show Follow up: Lets you go on from the stopped task.
 aria-label: Show Follow up
 
-## follow up
+## a request that was changed
 title: export the report
 Following up on: export the report
 title: Starts fresh. The last task is not passed on.
@@ -1097,6 +1343,9 @@ K1
 Listening
 export the report
 Stopped
+
+## follow up
+(as before, but)
 
 ## failed, pill
 title: E1
@@ -1632,16 +1881,46 @@ Enter to run · Esc Esc to stop · Move mouse or type to pause
 - GPT-Live · Turning off cloud voice for Private mode. $0.25 reserved in your voice budget.
 + Cloud voice on
 + placeholder: Wait for the microphone or type
-+ Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": start_task "sort it"
++ Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": new task "sort it"
 
 ## voice did not do it
 (as before, but)
-- Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": start_task "sort it"
-+ Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": start_task (not done: N1)
+- Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": new task "sort it"
++ Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": new task (not done: N1)
+
+## voice did steer
+(as before, but)
+- Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": new task (not done: N1)
++ Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": change
+
+## voice did pause
+(as before, but)
+- Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": change
++ Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": pause
+
+## voice did resume
+(as before, but)
+- Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": pause
++ Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": resume
+
+## voice did stop
+(as before, but)
+- Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": resume
++ Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": stop
+
+## voice did answer
+(as before, but)
+- Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": stop
++ Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": answer (not done: N1)
+
+## voice did later_kind
+(as before, but)
+- Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": answer (not done: N1)
++ Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": later_kind
 
 ## voice cancelled the next
 (as before, but)
-- Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": start_task (not done: N1)
+- Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": later_kind
 + Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. next request cancelled
 
 ## a change that was lost
@@ -1849,6 +2128,9 @@ aria-label: openSkydive: Working
 
 ## mascot guiding
 aria-label: openSkydive: mark 1
+
+## mascot guiding, nothing named
+aria-label: openSkydive: Guiding
 
 ## mascot prompt
 aria-label: openSkydive: Listening

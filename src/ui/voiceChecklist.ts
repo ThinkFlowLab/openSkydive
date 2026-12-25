@@ -51,7 +51,7 @@ export interface VoiceSetupApi {
 
 export interface CloudSource {
   id: VoiceProvider;
-  /** The product's name, the same in every language. */
+  /** The product's name, the same in every language; `voiceName` has the one to show. */
   label: string;
   /** What leaves this computer when the person speaks. */
   sends: keyof UiText["cloudVoice"]["goes"];
@@ -68,6 +68,9 @@ export const CLOUD_SOURCES: Record<VoiceProvider, CloudSource> = {
   "gpt-live": { id: "gpt-live", label: "GPT-Live-1.2", sends: "speech", keyName: "OpenAI" },
   "asr-chat": { id: "asr-chat", label: "Local ASR + Chat", sends: "text", keyName: "" },
 };
+
+/** What the voice is called: the product, or for the person's own server what it does. */
+export const voiceName = ({ id, label }: CloudSource, locale: UiLocale): string => (id === "asr-chat" ? textIn(locale).cloudVoice.localVoice : label);
 
 /** Who receives what the person says. */
 export const makerOf = ({ id }: CloudSource, locale: UiLocale): string => textIn(locale).cloudVoice.sources[id].maker;

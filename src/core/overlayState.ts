@@ -1313,7 +1313,7 @@ function intentNote(event: Extract<AgentEvent, { type: "voice_intent" }>, locale
   const text = textIn(locale).cloudVoice;
   const heard = (outcome: string): string => (event.heard === "" ? outcome : fill(text.heard, { words: heardWords(event.heard), outcome }));
   if (event.intent === "cancel_next") return heard(text.cancelledNext);
-  const what =
-    event.intent === "answer" && event.done ? event.note || event.intent : event.text === "" ? event.intent : `${event.intent} "${inSentenceCase(event.text)}"`;
+  const intent = Object.hasOwn(text.intents, event.intent) ? text.intents[event.intent as keyof typeof text.intents] : event.intent;
+  const what = event.intent === "answer" && event.done ? event.note || intent : event.text === "" ? intent : `${intent} "${inSentenceCase(event.text)}"`;
   return heard(event.done ? what : fill(text.notDone, { outcome: what, reason: event.note }));
 }

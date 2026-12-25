@@ -1,10 +1,11 @@
+import { LOCALES, textIn } from "../src/i18n";
 import { initialState, reduce, type OverlayInput, type OverlayState, type Preferences } from "../src/core/overlayState";
 import type { VoiceProvider, VoiceSource } from "../src/core/protocol";
-import { NO_KEY_LABELS, type Platform } from "../src/core/shortcuts";
+import { defaultBindings, NO_KEY_LABELS } from "../src/core/shortcuts";
 import type { BrainId, BrainStatus, HistoryItem, LocalModelStatus, Settings } from "../src/settings/api";
 import { createSettingsView, type SettingsView } from "../src/settings/settingsView";
 import { createMascotView } from "../src/ui/mascotView";
-import { createView } from "../src/ui/view";
+import { createView, type Seeing } from "../src/ui/view";
 import type { VoiceInfo } from "../src/ui/voice";
 import { createWelcomeView } from "../src/welcome/welcomeView";
 import { FakeSettingsApi } from "./fakeSettingsApi";
@@ -17,7 +18,7 @@ export type Screen = (root: HTMLElement, tag: Tag) => Promise<void> | void;
 
 export const NOW = Date.parse("2026-03-20T12:00:00Z");
 const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
-const ATTRIBUTES = ["placeholder", "title", "aria-label", "alt"];
+const ATTRIBUTES = ["placeholder", "title", "aria-label", "alt", "data-dry"]; // the stylesheet writes data-dry
 
 /** What a person can see or hear of a page: each text, tooltip and accessible name, in order. Hidden parts are left out. */
 export function visible(root: Element): string[] {
@@ -47,21 +48,24 @@ const HISTORY: HistoryItem[] = [
   { atMs: NOW - 400 * 86_400_000, request: "open the notes", mode: "guide", outcome: "stopped", summary: "", steps: 0, durationMs: 3_700_000 },
 ] as HistoryItem[];
 
+const KEYS = { ...NO_KEY_LABELS, toggle: "K1", mic: "K2" };
+
 interface Bar {
   past?: HistoryItem[];
+  keys?: typeof KEYS;
   inputs?: OverlayInput[];
   start?: Preferences;
   /** What no event can set. */
   more?: Partial<OverlayState>;
   voice?: VoiceInfo;
-  platform?: Platform;
+  seeing?: Seeing;
+  readPast?: () => Promise<HistoryItem[]>;
   after?: (root: HTMLElement) => Promise<void> | void;
 }
 
-const KEYS = { ...NO_KEY_LABELS, toggle: "K1", mic: "K2" };
-const bar = ({ inputs = [], start = {}, more = {}, voice = { available: true }, past = HISTORY, after }: Bar): Screen => async (root, tag) => {
+const bar = ({ inputs = [], start = {}, more = {}, voice = { available: true }, past = HISTORY, readPast = async () => past, keys = KEYS, seeing, after }: Bar): Screen => async (root, tag) => {
   const state = inputs.reduce(reduce, initialState({ ...start, uiLocale: tag }));
-  createView(root, () => {}, () => KEYS, voice, async () => past, undefined, async () => {})({ ...state, ...more });
+  createView(root, () => {}, () => keys, voice, readPast, seeing, async () => {})({ ...state, ...more });
   await flush();
   await after?.(root);
   await flush();
@@ -89,6 +93,16 @@ const pictures = (provider: VoiceProvider): OverlayInput =>
 const steer: OverlayInput = { type: "ui/steer", text: "as a pdf" };
 const steered = (state: "taken" | "read" | "not_taken"): OverlayInput => ({ type: "steer", task: "t1", state });
 const FAILED_LINK = "Voice connection failed.";
+
+/** A page whose question is further down than can be seen. */
+const BELOW: Seeing = {
+  edges: (node) => (node.getAttribute("data-part") === "panel-body" ? { top: 0, bottom: 100 } : node.getAttribute("data-part") === "question" ? { top: 500, bottom: 600 } : { top: 0, bottom: 0 }),
+  later: (run) => run(),
+  now: () => 0,
+  after: () => {},
+};
+const picturesOf = (provider: VoiceProvider, task: boolean, idle: boolean): OverlayInput =>
+  ({ type: "ui/setPreferences", chosen: { defaultView: "pill", sharing: { kind: "all" }, voicePictures: { [provider]: { task, idle } } } });
 
 const pillAndPanel = (name: string, one: Bar): [string, Screen][] => [
   [`${name}, pill`, bar(one)],
@@ -118,6 +132,26 @@ const BAR: [string, Screen][] = [
     inputs: [open, { type: "ui/toggleDrawer", drawer: "history" }],
     after: (root) => root.querySelectorAll<HTMLElement>(".past-body").forEach((body) => (body.hidden = false)),
   })],
+  ["history, unread", bar({ inputs: [open, { type: "ui/toggleDrawer", drawer: "history" }], readPast: async () => { throw new Error("E1"); } })],
+  ["history, no words of its own", bar({
+    inputs: [open, { type: "ui/toggleDrawer", drawer: "history" }], past: [{ ...HISTORY[0]!, summary: "", durationMs: 65_000 }],
+    after: (root) => root.querySelectorAll<HTMLElement>(".past-body").forEach((body) => (body.hidden = false)),
+  })],
+  ["question out of sight", bar({ inputs: [...working, ask()], more: { view: "panel" }, seeing: BELOW })],
+  ["picture question out of sight", bar({ inputs: [...working, ask({ preview: PNG, allow: "" }), { type: "ui/pictureShown", id: "c1" }], seeing: BELOW })],
+  ["question, all steps", bar({ inputs: [...working, ask()], more: { view: "panel" }, after: (root) => root.querySelector<HTMLElement>("[data-part=steps-more]")?.click() })],
+  ["one step more than the last", bar({ inputs: [...working, ask()], more: { view: "panel", steps: [{ n: 1, title: "step 1", dry: false }, { n: 2, title: "step 2", dry: false }] } })],
+  ["paused where the mouse pauses nothing", bar({ start: { pauseOnInput: false }, inputs: [...working, paused("Paused")], more: { view: "pill" } })],
+  ["paused by hand", bar({ inputs: [...working, paused("Paused: you used the mouse or keyboard")], more: { view: "pill" } })],
+  ["nothing asked yet", bar({ inputs: sent, more: { request: "", view: "pill" } })],
+  ["not listening, no key", bar({ inputs: [open], more: { invited: false, micAtOpen: false }, keys: NO_KEY_LABELS })],
+  ["change read by the agent", bar({ inputs: [...working, steer, steered("taken"), steered("read"), step(3)], more: { view: "panel" } })],
+  ["GPT-Live asks, task window", bar({ inputs: [open, picturesOf("gpt-live", true, false)], more: { ...talk("gpt-live"), asksGptLive: true } })],
+  ["GPT-Live asks, whole screen", bar({ inputs: [open, picturesOf("gpt-live", false, true)], more: { ...talk("gpt-live"), asksGptLive: true } })],
+  ["cloud voice, task window", bar({ inputs: [open, picturesOf("qwen", true, false), ...cloud] })],
+  ["cloud voice, whole screen", bar({ inputs: [open, picturesOf("qwen", false, true), ...cloud] })],
+  ["local voice on", bar({ inputs: [open, link("asr-chat"), listening] })],
+  ["voice lost with the agent", bar({ inputs: [open, link("qwen", false, "Voice stopped with the agent. Turn Cloud voice on again.", false)] })],
   ["history, empty", bar({ inputs: [open, { type: "ui/toggleDrawer", drawer: "history" }], past: [] })],
   ["the recognizer missed a change", bar({ inputs: [...working, ...cloud, paused("Paused"), { type: "voice_alert", text: "没听清，任务已暂停，请再说一遍：“改成蓝色”" }], more: { view: "pill" } })],
   ["the recognizer missed a request", bar({ inputs: [...working, ...cloud, { type: "voice_alert", text: "没听清，请再说一遍：“改成蓝色”" }], more: { view: "pill" } })],
@@ -150,6 +184,7 @@ const BAR: [string, Screen][] = [
   ...pillAndPanel("stopped", { inputs: [...working, { type: "ui/stop" }] }),
   ["stopped with cloud voice", bar({ inputs: [...sent, ...cloud, { type: "ui/stop" }] })],
   ["stopped, folded", bar({ inputs: [...working, { type: "ui/stop" }, { type: "ui/settle" }] })],
+  ["a request that was changed", bar({ inputs: [...working, steer, steered("read"), { type: "ui/stop" }, { type: "ui/open", followUp: true }] })],
   ["follow up", bar({ inputs: [...working, { type: "ui/stop" }, { type: "ui/open", followUp: true }] })],
   ...pillAndPanel("failed", { inputs: [...working, failed("E1", "why")] }),
   ["failed on the model", bar({ inputs: [...sent, failed("HTTP 404")], more: { view: "panel" } })],
@@ -179,6 +214,9 @@ const BAR: [string, Screen][] = [
   ["GPT-Live in private mode", bar({ inputs: [open, link("gpt-live"), listening], more: { sharing: { kind: "app", app: "A1" } } })],
   ["voice did a thing", bar({ inputs: [open, ...cloud, { type: "voice_intent", intent: "start_task", text: "sort it", heard: "sort it", done: true, note: "" }] })],
   ["voice did not do it", bar({ inputs: [open, ...cloud, { type: "voice_intent", intent: "start_task", text: "", heard: "sort it", done: false, note: "N1" }] })],
+  ...(["steer", "pause", "resume", "stop", "answer", "later_kind"] as const).map((intent): [string, Screen] => [
+    `voice did ${intent}`, bar({ inputs: [open, ...cloud, { type: "voice_intent", intent, text: "", heard: "sort it", done: intent !== "answer", note: "N1" }] }),
+  ]),
   ["voice cancelled the next", bar({ inputs: [open, ...cloud, { type: "voice_intent", intent: "cancel_next", text: "", heard: "", done: true, note: "" }] })],
   ["a change that was lost", bar({
     inputs: [...working, ...cloud, paused("Paused by voice"), { type: "voice_alert", text: "Didn't catch that: paused. Repeat the instruction or press Resume.: “as a pdf”" },
@@ -196,10 +234,10 @@ const BAR: [string, Screen][] = [
     let state = initialState({ uiLocale: tag, defaultView: "panel" });
     for (const input of [...working, { type: "task_model", task: "t1", model: "maker/m1", brain: false }, done] as OverlayInput[]) show((state = reduce(state, input)));
   }],
-  ...([["idle", []], ["thinking", sent], ["working", [...sent]], ["guiding", [...sent, guide(1, 1)]]] as [string, OverlayInput[]][]).map(([name, inputs]): [string, Screen] => [
+  ...([["idle", []], ["thinking", sent], ["working", [...sent]], ["guiding", [...sent, guide(1, 1)]], ["guiding, nothing named", sent]] as [string, OverlayInput[]][]).map(([name, inputs]): [string, Screen] => [
     `mascot ${name}`, (root, tag) => {
       const state = inputs.reduce(reduce, initialState({ uiLocale: tag }));
-      createMascotView(root, { invoke: async () => undefined }, () => () => {})(name === "working" ? { ...state, phase: "working" } : state);
+      createMascotView(root, { invoke: async () => undefined }, () => () => {})(name === "working" ? { ...state, phase: "working" } : name.endsWith("named") ? { ...state, phase: "guiding" } : state);
     },
   ]),
   ["mascot prompt", (root, tag) => createMascotView(root, { invoke: async () => undefined }, () => () => {})(reduce(initialState({ uiLocale: tag }), open))],
@@ -207,6 +245,12 @@ const BAR: [string, Screen][] = [
 
 // ---- Settings -----------------------------------------------------------------------------------
 
+const readyVoice = (api: FakeSettingsApi): void => {
+  api.settings.voiceSource = "openai";
+  api.voiceSetup.source = "openai";
+  api.voiceSetup.keys["openai"] = { state: "ready", variables: ["OPENAI_API_KEY"], demo: false };
+  api.voiceSetup.missing = { missingBytes: 0, problem: null };
+};
 const PANE_IDS = ["models", "voice", "appearance", "shortcuts", "privacy", "notes", "history", "updates"];
 interface Page {
   pane: string;
@@ -224,23 +268,35 @@ const page = ({ pane, set, voice = true, onDevice = false, after }: Page): Scree
   await after?.(root, api, view);
   for (let i = 0; i < 4; i++) await flush();
   root.querySelectorAll("details").forEach((each) => (each.open = true));
+  // A language added later is no change to a screen in this one.
+  root.querySelectorAll("select[name=uiLanguage] option:not(:checked)").forEach((other) => other.remove());
 };
 const unset = (api: FakeSettingsApi): void => void (api.brains = {
   "qwen-omni": { available: false, missing: ["DASHSCOPE_API_KEY"], capUsd: 3 }, "gemini-live": { available: false, missing: ["GEMINI_API_KEY"], capUsd: 3 },
 });
 const row = (name: string, status: LocalModelStatus["status"], text: string): LocalModelStatus => ({ name, status, text, fix: null });
 
-/** Presses the button of the first of these names. */
+type Named = (text: ReturnType<typeof textIn>) => string;
+/** What a button is called in any language; as it is drawn, so also in the made-up one of hardcoded.test.ts. */
+const calls = (named: Named[], button: Element): boolean =>
+  LOCALES.some(([tag]) => named.some((name) => name(textIn(tag)) === button.textContent?.trim()));
+const pressNamed = (...named: Named[]) => (root: HTMLElement): void => [...root.querySelectorAll("button")].find((each) => calls(named, each))?.click();
 const checkOnline = (root: HTMLElement): void => {
   root.querySelectorAll<HTMLInputElement>("input[type=checkbox]").forEach((each) => (each.checked = true));
-  pressNamed("Check setup", "检查配置")(root);
+  pressNamed(CHECK)(root);
 };
-const pressNamed = (...names: string[]) => (root: HTMLElement): void =>
-  [...root.querySelectorAll("button")].find((each) => names.includes(each.textContent?.trim() ?? ""))?.click();
-const SAVE = ["Save", "保存", "Save and test", "保存并验证"];
+const CHECK: Named = (text) => text.settings.models.check;
+const SAVE: Named[] = [(text) => text.settings.save];
 const typeIn = (root: HTMLElement, selector: string, value: string): void => {
   const input = root.querySelector<HTMLInputElement>(selector);
   if (input !== null) input.value = value;
+};
+const saveQwen = (region: string) => (root: HTMLElement): void => {
+  const form = root.querySelector<HTMLElement>("[data-part=task-model-qwen-omni] fieldset")!;
+  typeIn(form, "input[type=password]", "k");
+  form.querySelector("select")!.value = region;
+  typeIn(form, "input[type=text]", "ws");
+  pressNamed((text) => text.settings.modes.qwenSetup.save)(form);
 };
 const custom = (address: string | null, model: string) => (api: FakeSettingsApi): void =>
   void Object.assign(api.settings, { model: { provider: "custom", model }, customAddress: address });
@@ -248,6 +304,21 @@ const custom = (address: string | null, model: string) => (api: FakeSettingsApi)
 const SETTINGS: [string, Screen][] = [
   ...PANE_IDS.flatMap((pane) => (["mac", "windows", "linux"] as const).map((os): [string, Screen] => [`${pane}, ${os}`, page({ pane, set: (api) => (api.os = os) })])),
   ["models, not set up", page({ pane: "models", set: (api) => { unset(api); api.keyFound = false; } })],
+  ["models, streaming, private mode", page({ pane: "models", set: (api) => Object.assign(api.settings, { taskModel: "gemini-live", privateMode: true, privateApp: "Mail" }) })],
+  ["models, streaming, Gemini voice", page({ pane: "models", set: (api) => Object.assign(api.settings, { taskModel: "gemini-live", voiceSource: "gemini" }) })],
+  ["models, streaming, another voice", page({ pane: "models", set: (api) => Object.assign(api.settings, { taskModel: "gemini-live", voiceSource: "openai" }) })],
+  ["models, picked", page({ pane: "models", after: (root) => root.querySelector<HTMLInputElement>("input[name=taskModel][value=gemini-live]")?.click() })],
+  ["models, Gemini key not kept", page({ pane: "models", set: (api) => { unset(api); api.storeKey = async () => { throw new Error("E1"); }; }, after: (root) => {
+    typeIn(root, "[data-part=task-model-key] input", "k");
+    pressNamed((text) => text.settings.modes.saveKey)(root);
+  } })],
+  ["models, Qwen saved", page({ pane: "models", set: unset, after: saveQwen("cn-beijing") })],
+  ["models, Qwen key not kept", page({ pane: "models", set: (api) => { unset(api); api.storeKey = async () => { throw new Error("E1"); }; }, after: saveQwen("cn-beijing") })],
+  ["models, Qwen key alone not kept", page({ pane: "models", set: (api) => { unset(api); api.storeKey = async () => { throw new Error("E1"); }; }, after: saveQwen("env") })],
+  ["models, Qwen in private mode meanwhile", page({ pane: "models", set: unset, after: (root, api) => { api.settings.privateMode = true; saveQwen("cn-beijing")(root); } })],
+  ["models, LM Studio", page({ pane: "models", set: (api) => (api.settings.model = { provider: "lmstudio", model: "m1" }) })],
+  ["models, address set", page({ pane: "models", set: (api) => { custom(null, "m1")(api); api.keyStatus = async () => ({ variable: "V1", found: false, source: null, addressFound: true }); } })],
+  ["models, example offered", page({ pane: "models", set: (api) => (api.settings.model = { provider: "openrouter", model: "" }) })],
   ["models, private mode", page({ pane: "models", set: (api) => Object.assign(api.settings, { privateMode: true, privateApp: "Mail" }) })],
   ["models, streaming", page({ pane: "models", set: (api) => (api.settings.taskModel = "gemini-live") })],
   ["models, Qwen", page({ pane: "models", set: (api) => Object.assign(api.settings, { taskModel: "qwen-omni", qwenWorkspace: { region: "cn-beijing", id: "ws" } }) })],
@@ -266,7 +337,7 @@ const SETTINGS: [string, Screen][] = [
   ["models, no key", page({ pane: "models", set: (api) => (api.keyFound = false), after: pressNamed(...SAVE) })],
   ["models, key not kept", page({ pane: "models", set: (api) => { api.keyFound = false; api.storeKey = async () => { throw new Error("E1"); }; }, after: (root) => { typeIn(root, "fieldset input[type=password]", "k"); pressNamed(...SAVE)(root); } })],
   ["models, keys unread", page({ pane: "models", set: (api) => (api.keyStatus = async () => { throw new Error("E1"); }), after: pressNamed(...SAVE) })],
-  ["models, Gemini key left empty", page({ pane: "models", set: unset, after: pressNamed("Save key", "保存密钥") })],
+  ["models, Gemini key left empty", page({ pane: "models", set: unset, after: pressNamed((text) => text.settings.modes.saveKey) })],
   ["models, busy", page({ pane: "models", set: (api) => (api.settings.taskModel = "qwen-omni"), after: (_, _api, view) => view.voiceBusy(true) })],
   ["models, Qwen voice", page({ pane: "models", set: (api) => (api.settings.voiceSource = "qwen") })],
   ["models, connection verified", page({ pane: "models", set: (api) => (api.setupRows = [row("model_reply", "ok", "fine")]), after: checkOnline })],
@@ -277,11 +348,11 @@ const SETTINGS: [string, Screen][] = [
   ["models, setup checked", page({
     pane: "models",
     set: (api) => (api.setupRows = [row("model_reply", "missing", "HTTP 401"), row("realtime", "missing", "HTTP 404"), row("model_key", "missing", "402"), row("model_reply", "missing", "timed out"), row("a", "ok", "fine"), row("b", "warn", "hm")]),
-    after: pressNamed("Check setup", "检查配置"),
+    after: pressNamed(CHECK),
   })],
   ["voice, cannot dictate", page({ pane: "voice", voice: false })],
   ...(["gemini", "openai", "openrouter", "qwen", "gpt-live", "asr-chat"] as const).flatMap((source): [string, Screen][] => [
-    [`voice, ${source}`, page({ pane: "voice", set: (api) => { api.settings.voiceSource = source; api.voiceSetup.source = source; api.voiceSetup.keys["asr-chat"] = { state: "found", variables: [], demo: false }; } })],
+    [`voice, ${source}`, page({ pane: "voice", set: (api) => { api.settings.voiceSource = source; api.voiceSetup.source = source; api.voiceSetup.keys["asr-chat"] = { state: "found", variables: [], demo: false }; api.voiceSetup.keys["gpt-live"] = { state: "found", variables: ["OPENAI_API_KEY"], demo: false }; } })],
     [`voice, ${source}, ready`, page({ pane: "voice", set: (api) => {
       Object.assign(api.settings, { voiceSource: source, voiceOn: true });
       api.voiceSetup.source = source;
@@ -294,6 +365,27 @@ const SETTINGS: [string, Screen][] = [
       api.voiceSetup.keys[source] = { state: "missing", variables: ["V1"], demo: false };
     } })],
   ]),
+  ["voice, picked but not set up", page({ pane: "voice", after: (root) => {
+    const list = root.querySelector<HTMLSelectElement>("select[name=voiceSource]")!;
+    list.value = "openai";
+    list.dispatchEvent(new Event("change"));
+  } })],
+  ["voice, not kept", page({ pane: "voice", set: (api) => { readyVoice(api); api.voiceKeeper.on = async () => { throw new Error("E1"); }; }, after: (root) => root.querySelector<HTMLInputElement>("input[name=voiceOn]")?.click() })],
+  ["voice, being tested", page({ pane: "voice", set: readyVoice, after: pressNamed((text) => text.settings.voice.test) })],
+  ["voice, tested", page({ pane: "voice", set: readyVoice, after: async (root, api) => { pressNamed((text) => text.settings.voice.test)(root); await flush(); api.voiceSetup.endCheck(); } })],
+  ...([["cn-beijing", ""], ["", "k"]] as const).map(([region, key]): [string, Screen] => [
+    `voice, Qwen without ${region === "" ? "a region" : "a key"}`, page({ pane: "voice", set: (api) => {
+      api.settings.voiceSource = "qwen";
+      api.voiceSetup.source = "qwen";
+      api.voiceSetup.keys["qwen"] = { state: "missing", variables: ["DASHSCOPE_API_KEY"], demo: false };
+    }, after: (root) => {
+      const item = root.querySelector<HTMLElement>("[data-part=voice-key]")!;
+      typeIn(item, "input[type=password]", key);
+      item.querySelector("select")!.value = region;
+      pressNamed((text) => text.voiceSetup.save)(item);
+    } }),
+  ]),
+  ["voice, own server found", page({ pane: "voice", set: (api) => { api.voiceSetup.source = "asr-chat"; api.voiceSetup.key = async () => ({ state: "found", variables: [], demo: false }); } })],
   ["voice, demo model", page({ pane: "voice", set: (api) => { api.settings.voiceSource = "openai"; api.voiceSetup.source = "openai"; api.voiceSetup.keys["openai"] = { state: "missing", variables: [], demo: true }; } })],
   ["voice, still checking", page({ pane: "voice", set: (api) => { api.settings.voiceSource = "openai"; api.voiceSetup.source = "openai"; api.voiceSetup.key = () => new Promise(() => {}); } })],
   ["voice, unknown", page({ pane: "voice", set: (api) => { api.settings.voiceSource = "openai"; api.voiceSetup.source = "openai"; api.voiceSetup.broken = true; } })],
@@ -304,21 +396,42 @@ const SETTINGS: [string, Screen][] = [
   ["privacy, private mode", page({ pane: "privacy", set: (api) => Object.assign(api.settings, { privateMode: true, privateApp: "Gone" }) })],
   ["privacy, no apps", page({ pane: "privacy", set: (api) => { api.settings.privateMode = true; api.appsError = new Error("E1"); } })],
   ["shortcuts, one changed", page({ pane: "shortcuts", set: (api) => (api.settings.shortcuts = { pause: "Cmd+J" }) })],
+  ["shortcuts, a key taken", page({ pane: "shortcuts", set: (api) => (api.bindings = async () => ({ ...defaultBindings("mac"), pause: "" })) })],
+  ["shortcuts, recording", page({ pane: "shortcuts", after: (root) => recorder(root, "pause").click() })],
+  ["shortcuts, key in use", page({ pane: "shortcuts", after: (root) => record(root, "pause", { key: "d", code: "KeyD", metaKey: true }) })],
+  ...(["mac", "windows"] as const).map((os): [string, Screen] => [
+    `shortcuts, bare key, ${os}`, page({ pane: "shortcuts", set: (api) => (api.os = os), after: (root) => record(root, "toggle", { key: "F9", code: "F9" }) }),
+  ]),
+  ...([true, false] as const).map((on): [string, Screen] => [
+    `appearance, login item stays ${on ? "on" : "off"}`, page({ pane: "appearance", set: (api) => { api.loginItem = on; api.loginItemKeeps = true; }, after: (root) => root.querySelector<HTMLElement>("[data-part=start-at-login] input")?.click() }),
+  ]),
+  ["a change refused on a page that is gone", page({ pane: "appearance", after: async (root, api, view) => {
+    api.rejectWith = "E1";
+    const refused = root.querySelector<HTMLInputElement>("input[type=checkbox]")!;
+    await view.show("history");
+    refused.click();
+  } })],
   ["notes, some", page({ pane: "notes", set: (api) => (api.notes = { neverSend: false, apps: [{ app: "Mail", notes: ["n1"] }] }) })],
   ["notes, unread", page({ pane: "notes", set: (api) => (api.unreadableNotes = "E1") })],
   ["history, some", page({ pane: "history", set: (api) => (api.entries = HISTORY), after: (root) => root.querySelectorAll(".when").forEach((when) => (when.textContent = "a time")) })], // in the computer's own time zone
   ["updates, found", page({ pane: "updates", set: (api) => (api.update = { ...api.update, available: { version: "9.9.9", url: "u" } }) })],
   ["updates, found, can install", page({ pane: "updates", set: (api) => (api.update = { ...api.update, canInstall: true, available: { version: "9.9.9", url: "u" } }) })],
   ["updates, not yet", page({ pane: "updates", set: (api) => (api.update = { ...api.update, lastCheck: "notYet" }) })],
-  ["updates, checking", page({ pane: "updates", set: (api) => (api.checkForUpdate = () => new Promise(() => {})), after: pressNamed("Check now", "立即检查") })],
+  ["updates, checking", page({ pane: "updates", set: (api) => (api.checkForUpdate = () => new Promise(() => {})), after: pressNamed((text) => text.settings.updates.checkNow) })],
   ["updates, failed", page({ pane: "updates", set: (api) => (api.update = { ...api.update, lastCheck: { failed: "E1" } }) })],
-  ...([{ state: "downloading", percent: 40 }, { state: "ready", why: "W1" }, { state: "installing" }, { state: "failed", why: "W2" }] as const).map((install): [string, Screen] => [
-    `updates, ${install.state}`, page({ pane: "updates", set: (api) => (api.update = { ...api.update, canInstall: true, available: { version: "9.9.9", url: "u" }, install }) }),
+  ...([{ state: "downloading", percent: 40 }, { state: "downloading", percent: null }, { state: "ready", why: "W1" }, { state: "installing" }, { state: "failed", why: "W2" }] as const).map((install): [string, Screen] => [
+    `updates, ${install.state}${"percent" in install && install.percent === null ? ", just begun" : ""}`, page({ pane: "updates", set: (api) => (api.update = { ...api.update, canInstall: true, available: { version: "9.9.9", url: "u" }, install }) }),
   ]),
   ["a change refused", page({ pane: "appearance", after: (root, api) => { api.rejectWith = "E1"; root.querySelector<HTMLInputElement>("input[type=checkbox]")?.click(); } })],
 ];
 
 // ---- setup --------------------------------------------------------------------------------------
+
+const recorder = (root: HTMLElement, action: string): HTMLElement => root.querySelector<HTMLElement>(`[data-action="${action}"]`)!;
+const record = (root: HTMLElement, action: string, keys: KeyboardEventInit): void => {
+  recorder(root, action).click();
+  recorder(root, action).dispatchEvent(new KeyboardEvent("keydown", { ...keys, bubbles: true }));
+};
 
 /** Runs what waits when told, so a page can be drawn as it is after a while. */
 class Waits {

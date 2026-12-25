@@ -14,7 +14,7 @@
     "continueBtn": "继续",
     "retryConnection": "{model} 连接验证失败，请检查模型和密钥后重新测试。",
     "uncheckedModel": "{model} 已保存，尚未验证连接。",
-    "tryDemoFirst": "先试 Demo",
+    "tryDemoFirst": "先试演示模式",
     "setUpModel": "去配置模型",
     "finishPermissions": "完成授权",
     "openSystemSettings": "打开系统设置",
@@ -50,7 +50,7 @@
       "about": "由你运行模型，可以在本机，也可以在你选择的服务器上。"
     },
     "demoCard": {
-      "name": "Demo",
+      "name": "演示模式",
       "about": "观看脚本演示：不调用模型、不联网、不会点击或打字。"
     },
     "connectCloudTitle": "连接云端模型",
@@ -87,9 +87,9 @@
       "model": "任务模型"
     },
     "missingJoiner": "、",
-    "almostSetMac": "当前还缺少{missing}，补齐后才能执行真实桌面任务。你可以点下方按钮直接补齐，或稍后从菜单栏打开“权限与密钥…”（Permissions and key…）。",
-    "almostSetOther": "当前还缺少{missing}，补齐后才能执行真实桌面任务。你可以点下方按钮直接补齐，或稍后从系统托盘打开“设置与密钥…”（Setup and keys…）。",
-    "demoReadyPrefix": "Demo 模式已开启：只会播放固定演示，不调用模型、不联网、不操作桌面。按 ",
+    "almostSetMac": "当前还缺少{missing}，补齐后才能执行真实桌面任务。你可以点下方按钮直接补齐，或稍后从菜单栏打开“权限与密钥…”。",
+    "almostSetOther": "当前还缺少{missing}，补齐后才能执行真实桌面任务。你可以点下方按钮直接补齐，或稍后从系统托盘打开“设置与密钥…”。",
+    "demoReadyPrefix": "演示模式已开启：只会播放固定演示，不调用模型、不联网、不操作桌面。按 ",
     "demoReadySuffix": " 唤出面板，输入任意内容即可体验。准备好密钥后在 设置 → 模型 切换真实模型。",
     "pressShortcutPrefix": "按 ",
     "pressShortcutSuffix": {
@@ -97,24 +97,23 @@
       "type": " 唤出面板，然后打字下达任务。"
     },
     "pauseTipOn": {
-      "before": "在 Act 模式下移动鼠标或打字会暂停任务（Background 模式仅在接管鼠键的步骤暂停）。连按两次 ",
+      "before": "在前台执行模式下移动鼠标或打字会暂停任务（后台执行模式仅在接管鼠键的步骤暂停）。连按两次 ",
       "after": " 随时停止。"
     },
     "pauseTipOff": {
       "before": "连按两次 ",
       "after": " 随时停止。触碰鼠键自动暂停已在 设置 → 隐私与安全 中关闭。"
     },
-    "askAllTip": "每次点击或按键前都会先询问。也可以先用 Dry run 或 Guide 预览步骤而不点击。",
-    "askRiskyTip": "发送、删除或付款等风险步骤前会尽量先询问（尽力检测）。也可先用 Dry run 或 Guide 安全预览。",
-    "askOffTip": "风险步骤确认已在 设置 → 隐私与安全 中关闭。建议先用 Dry run 或 Guide 预览步骤。",
+    "askAllTip": "每次点击或按键前都会先询问。也可以先用预演或引导预览步骤而不点击。",
+    "askRiskyTip": "发送、删除或付款等风险步骤前会尽量先询问（尽力检测）。也可先用预演或引导安全预览。",
+    "askOffTip": "风险步骤确认已在 设置 → 隐私与安全 中关闭。建议先用预演或引导预览步骤。",
     "dictationNoteMac": "点击麦克风即可说话：语音在本机 Mac 上转为文字。其他语音方式在“设置 → 语音”中。",
     "dictationNoteOther": "点击麦克风即可说话：系统语音识别可能会将语音发送给系统厂商。其他语音方式在“设置 → 语音”中。",
-    "linuxVoiceNote": "Linux 暂不支持云端实时语音与 Streaming。",
-    "otherVoiceNote": "如选用 Gemini 语音，打开面板时会自动收音（可手动关闭）；其他云端语音在保持开启时生效。",
-    "trayKeyNote": "如需更换密钥，可从系统托盘打开“设置与密钥…”（Setup and keys…）。",
-    "savedLocally": "已保存 {model}（本地配置检查通过，尚未联网测试）。将在下一个任务生效。",
+    "linuxVoiceNote": "Linux 暂不支持云端语音与 Streaming。",
+    "otherVoiceNote": "如选用 Gemini 语音，打开面板时会自动收音（可手动关闭）；其他云端语音保持开启时，打开面板也会自动收音。",
+    "trayKeyNote": "如需更换密钥，可从系统托盘打开“设置与密钥…”。",
+    "savedLocally": "已保存 {model}，将在下一个任务生效。",
     "savedNotInUse": "已保存 {model}，但当前未启用。{inUse} 如需使用该模型，请在“实时模型”中选择“{configuredName}”。",
-    "savedCheckPrompt": "已保存（尚未联网验证）。可点击“测试连接”确认密钥与模型 ID 可正常响应。",
     "activeTaskModelDiffers": "提示：当前任务实际由 {activeLabel} 执行，而非 {savedModel}。此处仅测试 {savedModel}；如需改用它执行任务，请到 设置 → 模型 切换任务模型。",
     "checking": "正在检查…",
     "connectionVerified": "连接已验证：任务模型正常响应。",
@@ -161,8 +160,8 @@
     ],
     "demoStarter": "播放 4 步导出演示",
     "screenPrivacyNote": "提示：使用云端模型执行或总结屏幕时，屏幕内容可能会发送给模型服务商。",
-    "demoSavedBanner": "Demo 模式 · 仅播放脚本演示，不会点击或打字。",
-    "demoForcedBanner": "Demo 模式（--demo）· 请去掉 --demo 或取消 OPENSKYDIVE_FAKE 后重启以使用真实模型。",
+    "demoSavedBanner": "演示模式 · 仅播放脚本演示，不会点击或打字。",
+    "demoForcedBanner": "演示模式（--demo）· 请去掉 --demo 或取消 OPENSKYDIVE_FAKE 后重启以使用真实模型。",
     "switchRealModel": "切换真实模型",
     "setupNeededModel": "尚未完成任务模型或 API 密钥配置，暂时无法运行真实任务。",
     "setupNeededPermissions": "尚缺少 macOS 权限：{names}。",
@@ -177,7 +176,10 @@
     "recoveryModelsHint": "请到 设置 → 模型 检查服务商、模型 ID、服务器地址或 API 密钥。",
     "recoveryVoiceHint": "请到 设置 → 语音 检查麦克风权限或语音配置。",
     "recoveryPermissionsHint": "请打开引导向导完成辅助功能和录屏权限授权。",
-    "recoveryPrivacyHint": "请到 设置 → 隐私与安全 选择允许操作的应用。"
+    "recoveryPrivacyHint": "请到 设置 → 隐私与安全 选择允许操作的应用。",
+    "stepOf": "第 {current}/{total} 步",
+    "addressSet": "已设置 {variable}",
+    "keyFrom": "{page}。"
   },
   "bar": {
     "status": {
@@ -287,84 +289,84 @@
         "run": "开始引导"
       }
     },
-    "modeRow": "Mode",
+    "modeRow": "模式",
     "box": "任务指令",
-    "microphone": "Microphone",
+    "microphone": "麦克风",
     "mic": {
       "on": "停止监听",
       "onNamed": "停止监听 ({name})",
       "off": "说出后续要求",
       "start": "开始监听",
       "listens": "正在监听",
-      "waits": "Dictation waits until the task ends",
-      "talk": "Talk. {goes}",
-      "beforeTask": "Voice is turned on before a task, not while one runs",
-      "notSetUp": "{voice} is not set up yet"
+      "waits": "任务结束后才能听写",
+      "talk": "开始说话。{goes}",
+      "beforeTask": "请在任务开始前开启语音，执行期间无法开启",
+      "notSetUp": "{voice} 尚未配置"
     },
     "said": {
-      "stopped": "Stopped",
-      "stoppedWithVoice": "Stopped. Cloud voice is off",
-      "guideFinished": "Guide finished",
-      "pickApp": "Pick the app to share",
-      "pickAppDetail": "Private mode is on. Choose the app in Settings → Privacy and safety.",
-      "settingsUnread": "Your settings could not be read",
-      "voiceLost": "Voice stopped with the agent. Turn Cloud voice on again.",
-      "voiceNotConnected": "Cloud voice could not connect, so it is off.",
-      "handsBusy": "Clicking in the area: press Esc to stop (moving the mouse also stops it)"
+      "stopped": "已停止",
+      "stoppedWithVoice": "已停止，云端语音已关闭",
+      "guideFinished": "引导已完成",
+      "pickApp": "请选择要共享的应用",
+      "pickAppDetail": "隐私模式已开启。请到 设置 → 隐私与安全 选择应用。",
+      "settingsUnread": "无法读取你的设置",
+      "voiceLost": "语音已随助手停止。请重新开启云端语音。",
+      "voiceNotConnected": "云端语音无法连接，已关闭。",
+      "handsBusy": "正在该区域内点击：按 Esc 停止（移动鼠标也会停止）"
     },
     "line": {
-      "thinking": "Thinking",
-      "thinkingOf": "Thinking: {request}",
-      "working": "Working",
-      "dryRun": "Dry run",
-      "paused": "Paused",
-      "undone": "Undone",
-      "sharing": "Sharing: {app}",
-      "pausedMayGoOn": "Paused. Say “continue” or press Resume",
-      "pausedByVoice": "Paused. Repeat your change, or Resume",
+      "thinking": "思考中",
+      "thinkingOf": "思考中：{request}",
+      "working": "执行中",
+      "dryRun": "预演",
+      "paused": "已暂停",
+      "undone": "已撤销",
+      "sharing": "共享应用：{app}",
+      "pausedMayGoOn": "已暂停。说“继续”或点击继续",
+      "pausedByVoice": "已暂停。请重说改动，或点击继续",
       "queued": "新指令正在排队，展开面板查看",
-      "waitsForDone": "Request waits for Done"
+      "waitsForDone": "新请求将在你点击完成后开始"
     },
     "guide": {
-      "next": "Next",
-      "last": "Done",
+      "next": "下一步",
+      "last": "完成",
       "help": "这一步已完成，继续。",
-      "of": "Guide · {n} of {total}",
-      "step": "Guide · step {n}"
+      "of": "引导 · 第 {n}/{total} 步",
+      "step": "引导 · 第 {n} 步"
     },
     "ask": {
       "skip": "跳过",
-      "allow": "Allow",
-      "openToReview": "Open the panel to review",
-      "pictureAlt": "The area the clicks are limited to",
-      "pictureMissing": "No picture of the area could be shown, so this cannot be allowed.",
+      "allow": "允许",
+      "openToReview": "展开面板查看",
+      "pictureAlt": "点击仅限于此区域",
+      "pictureMissing": "无法显示该区域的画面，因此不能允许此操作。",
       "from": "openSkydive",
-      "screenText": "Text in the area, as read from your window",
-      "target": "The assistant describes it as",
+      "screenText": "从你的窗口读取到的该区域文字",
+      "target": "助手的描述",
       "scroll": {
-        "up": "Scroll up to see the whole question; {allow} appears once you have.",
-        "down": "Scroll down to see the whole question; {allow} appears once you have.",
-        "any": "Scroll to see the whole question; {allow} appears once you have."
+        "up": "向上滚动查看完整问题，看完后会出现“{allow}”。",
+        "down": "向下滚动查看完整问题，看完后会出现“{allow}”。",
+        "any": "滚动查看完整问题，看完后会出现“{allow}”。"
       },
       "turnOn": {
-        "up": "Scroll up to turn on {allow}.",
-        "down": "Scroll to the end to turn on {allow}.",
-        "any": "See the whole question to turn on {allow}."
+        "up": "向上滚动后才能点击“{allow}”。",
+        "down": "滚动到末尾后才能点击“{allow}”。",
+        "any": "看完整个问题后才能点击“{allow}”。"
       },
-      "showRest": "Show the rest",
-      "showAll": "Show all",
-      "showLess": "Show less",
+      "showRest": "显示其余部分",
+      "showAll": "全部显示",
+      "showLess": "收起",
       "allSteps": {
-        "one": "Show all {count} steps",
-        "other": "Show all {count} steps"
+        "one": "显示全部 {count} 步",
+        "other": "显示全部 {count} 步"
       },
-      "earlyYes": "Not allowed yet: the whole question was not in view. Read it, then say yes again or press {allow}",
-      "earlyYesNoPicture": "Not allowed: the question's picture cannot be shown. Say no or press Skip"
+      "earlyYes": "尚未允许：问题还没有完整显示。请看完后再说一次“确认”，或点击“{allow}”",
+      "earlyYesNoPicture": "未允许：无法显示问题中的画面。请说“不要”或点击跳过"
     },
     "model": {
-      "gemini": "Streaming · Gemini Live",
-      "qwen": "Qwen Omni · realtime",
-      "realtime": "{model}: a realtime model decides each step"
+      "gemini": "边听边执行 · Gemini Live",
+      "qwen": "通义千问 Omni · 实时",
+      "realtime": "{model}：由实时模型决定每一步"
     },
     "placeholder": {
       "change": "输入新的指令，按回车修改任务",
@@ -393,15 +395,15 @@
       "running": "任务执行期间暂停监听。"
     },
     "change": {
-      "notTaken": "The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: stop the task, press Follow up and run them, or send them once it ends.",
-      "notTakenAgent": "The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: stop the task and run them, or send them once it ends.",
-      "ended": "The task ended before your change reached it. Press Enter to send it as a follow-up.",
-      "sending": "Sending your change…",
-      "takenPaused": "Got it. The agent reads this once it goes on.",
-      "taken": "Got it. The agent changes course before its next step.",
-      "read": "The agent has your change.",
-      "asStep": "New instruction: {request}",
-      "lost": "改令未送达，请核对输入框中的内容后再提交。"
+      "notTaken": "助手没有接受这次修改：它在执行中无法改变方向，或任务即将结束。你的文字已放回输入框：请停止任务，点击追问后执行，或等任务结束后再发送。",
+      "notTakenAgent": "助手没有接受这次修改：它在执行中无法改变方向，或任务即将结束。你的文字已放回输入框：请停止任务后执行，或等任务结束后再发送。",
+      "ended": "任务在收到修改前已结束。按回车可作为追问发送。",
+      "sending": "正在发送修改…",
+      "takenPaused": "已收到。助手继续执行后会读取。",
+      "taken": "已收到。助手会在下一步之前调整。",
+      "read": "助手已读取你的修改。",
+      "asStep": "新指令：{request}",
+      "lost": "修改未送达，请核对输入框中的内容后再提交。"
     },
     "following": {
       "on": "追问：{request}",
@@ -412,13 +414,13 @@
       "paused": "当前任务已暂停，等待执行：{request}",
       "next": "下一条：{request}",
       "replace": "停止当前任务并执行这条",
-      "cancel": "Cancel next request"
+      "cancel": "取消下一条请求"
     },
     "sound": {
       "mute": "关闭语音播报",
       "unmute": "开启语音播报"
     },
-    "unsaved": "Your choice was not saved: {reason}",
+    "unsaved": "你的选择未能保存：{reason}",
     "gptLiveAsks": {
       "none": "在你停止前，所有麦克风音频（包括停顿和简短指令）都会发送给 OpenAI。",
       "task": "在你停止前，所有麦克风音频（包括停顿和简短指令）都会发送给 OpenAI。还会发送任务窗口的画面，每秒最多一张。",
@@ -430,36 +432,49 @@
     "voiceNotSetUp": "{voice} 尚未配置。",
     "setUp": "前往设置",
     "mascot": {
-      "ready": "openSkydive: ready. Click to open.",
-      "now": "openSkydive: {line}",
-      "listening": "Listening",
-      "thinking": "Thinking",
-      "working": "Working",
-      "guiding": "Guiding"
+      "ready": "openSkydive：准备就绪，点击打开。",
+      "now": "openSkydive：{line}",
+      "listening": "正在听",
+      "thinking": "思考中",
+      "working": "执行中",
+      "guiding": "引导中"
     },
     "star": {
-      "ask": "Enjoying openSkydive?",
-      "open": "Star on GitHub",
-      "already": "Already starred",
-      "hide": "Hide"
-    }
+      "ask": "喜欢 openSkydive 吗？",
+      "open": "在 GitHub 上加星标",
+      "already": "已加星标",
+      "hide": "隐藏"
+    },
+    "tooltip": "{name}：{help}",
+    "changedWhile": "执行期间的修改：{request}",
+    "dryStep": "· 预演"
   },
   "history": {
     "title": "历史",
     "empty": "暂无已结束的任务。",
-    "unread": "The history could not be read: {reason}",
+    "unread": "无法读取历史：{reason}",
     "reuse": "编辑并重新执行",
     "yesterday": "昨天",
     "steps": {
       "one": "{count} 步",
       "other": "{count} 步"
+    },
+    "outcomes": {
+      "done": "已完成",
+      "failed": "失败",
+      "stopped": "已停止"
+    },
+    "duration": {
+      "seconds": "{seconds} 秒",
+      "minutes": "{minutes} 分 {seconds} 秒",
+      "hours": "{hours} 小时 {minutes} 分"
     }
   },
   "cloudVoice": {
     "on": "云端语音已开启",
     "starting": "正在启动语音…",
     "offline": "语音离线",
-    "gptLive": "OpenAI · live mic",
+    "gptLive": "OpenAI · 麦克风已开启",
     "connecting": "正在连接…",
     "reconnecting": "正在重新连接…",
     "unconnected": "麦克风已开启，{voice} 未连接。",
@@ -469,64 +484,74 @@
     "waitingFor": "等待 {voice} 回复…",
     "waiting": "等待回复…",
     "inFull": "云端语音：{words}",
-    "opening": "Starting cloud voice with {maker}.",
-    "waitsForQuiet": "It takes over once it is quiet. Until then dictation listens.",
-    "waitsForAccess": "Please wait for microphone access. Allow it in System Settings if prompted.",
-    "micOn": "Cloud voice on: your microphone is on.",
-    "review": "Review the text before pressing Run.",
-    "checkSetup": "Settings → Models → Check setup.",
-    "retry": "Mic on. Speak to retry.",
-    "billedSoFar": "{goes}, billed to your {keyName} key, {amount} so far.",
-    "soFar": "{goes}, {amount} so far.",
-    "gptLiveOff": "Turning off cloud voice for Private mode.",
-    "gptLiveAccess": "Waiting for microphone access.",
-    "gptLiveOn": "OpenAI receives all microphone audio.",
-    "gptLiveMicOn": "Microphone on. {note}",
-    "gptLiveConnecting": "Connecting to OpenAI…",
-    "gptLiveBudget": "{amount} reserved in your voice budget.",
+    "opening": "正在开启云端语音，由 {maker} 提供。",
+    "waitsForQuiet": "安静下来后切换到云端语音，在此之前由系统听写。",
+    "waitsForAccess": "请等待麦克风权限。如系统弹出提示，请在系统设置中允许。",
+    "micOn": "云端语音已开启：麦克风正在使用。",
+    "review": "点击执行前请核对文字。",
+    "checkSetup": "设置 → 模型 → 检查配置。",
+    "retry": "麦克风已开启，说话即可重试。",
+    "billedSoFar": "{goes}，由你的 {keyName} 密钥付费，目前 {amount}。",
+    "soFar": "{goes}，目前 {amount}。",
+    "gptLiveOff": "隐私模式下正在关闭云端语音。",
+    "gptLiveAccess": "正在等待麦克风权限。",
+    "gptLiveOn": "所有麦克风音频都会发送给 OpenAI。",
+    "gptLiveMicOn": "麦克风已开启。{note}",
+    "gptLiveConnecting": "正在连接 OpenAI…",
+    "gptLiveBudget": "已从语音预算中预留 {amount}。",
     "picturesToo": {
-      "task": "Pictures of the task's window go too.",
-      "idle": "Pictures of your whole screen while no task runs go too.",
-      "both": "Pictures of the task's window and your whole screen while no task runs go too."
+      "task": "任务窗口的画面也会发送。",
+      "idle": "没有任务时，整个屏幕的画面也会发送。",
+      "both": "任务窗口的画面，以及没有任务时整个屏幕的画面也会发送。"
     },
     "goes": {
-      "speech": "Speech goes to {maker}",
-      "text": "The text of your speech goes to {maker}"
+      "speech": "语音会发送给 {maker}",
+      "text": "语音转成的文字会发送给 {maker}"
     },
-    "heard": "Heard \"{words}\": {outcome}",
-    "cancelledNext": "next request cancelled",
-    "notDone": "{outcome} (not done: {reason})",
+    "heard": "听到“{words}”：{outcome}",
+    "cancelledNext": "已取消下一条请求",
+    "notDone": "{outcome}（未执行：{reason}）",
     "pictures": {
-      "task": "With each sentence you say while a task runs, one small picture of the task's window goes to {maker}.",
-      "idle": "With each sentence you say while no task runs, one picture of your whole screen goes to {maker}.",
-      "taskStream": "While a task runs, send {maker} up to 1 frame per second of the task’s window.",
-      "idleStream": "While no task runs, send {maker} up to 1 frame per second of your whole screen."
+      "task": "任务执行期间，你每说一句话，会向 {maker} 发送一张任务窗口的小图。",
+      "idle": "没有任务时，你每说一句话，会向 {maker} 发送一张整个屏幕的画面。",
+      "taskStream": "任务执行期间，每秒最多向 {maker} 发送一帧任务窗口的画面。",
+      "idleStream": "没有任务时，每秒最多向 {maker} 发送一帧整个屏幕的画面。"
     },
     "sources": {
       "gemini": {
         "maker": "Gemini",
-        "billing": "It listens whenever you open the bar, unless you turn it off or pick Dictation. Billed to your Gemini key. Speak over a reply to interrupt."
+        "billing": "每次打开面板时都会收听，除非你关闭它或选择系统听写。由你的 Gemini 密钥付费。回复时说话可打断。"
       },
       "openai": {
         "maker": "OpenAI",
-        "billing": "Left on, it listens whenever you open the bar. Billed to your OpenAI key. Speak over a reply to interrupt."
+        "billing": "保持开启时，每次打开面板都会收听。由你的 OpenAI 密钥付费。回复时说话可打断。"
       },
       "openrouter": {
-        "maker": "OpenRouter and OpenAI",
-        "billing": "Left on, it listens whenever you open the bar. Billed to your OpenRouter key. Speak over a reply to interrupt."
+        "maker": "OpenRouter 和 OpenAI",
+        "billing": "保持开启时，每次打开面板都会收听。由你的 OpenRouter 密钥付费。回复时说话可打断。"
       },
       "qwen": {
         "maker": "Qwen",
-        "billing": "Left on, it listens whenever you open the bar. Billed to your DashScope key. Speak over a reply to interrupt. Silent screen tasks are unavailable."
+        "billing": "保持开启时，每次打开面板都会收听。由你的 DashScope 密钥付费。回复时说话可打断。不支持无声的屏幕任务。"
       },
       "gpt-live": {
         "maker": "OpenAI",
-        "billing": "A conversation: it cannot control your desktop, and stops playback and pauses a running task when you speak. The panel asks before each session. Billed by time, up to 60 seconds per session: $0.05/min for audio or $0.07/min with video."
+        "billing": "仅用于对话：它不能操作你的电脑；你说话时会停止播放并暂停正在执行的任务。每次会话前面板都会询问。按时长计费，每次会话最长 60 秒：音频 $0.05/分钟，含视频 $0.07/分钟。"
       },
       "asr-chat": {
-        "maker": "your chat server",
-        "billing": "Your speech becomes text on this computer. It starts, changes and stops tasks, but does not answer questions, and steps are approved by clicking."
+        "maker": "你的对话服务器",
+        "billing": "语音在本机转成文字。它可以开始、修改和停止任务，但不回答问题；步骤需点击确认。"
       }
+    },
+    "sentence": "{words}。",
+    "localVoice": "本地识别 + 对话",
+    "intents": {
+      "start_task": "新任务",
+      "steer": "修改任务",
+      "pause": "暂停",
+      "resume": "继续",
+      "stop": "停止",
+      "answer": "回答"
     }
   },
   "voiceSetup": {
@@ -542,12 +567,12 @@
     "changeKey": "更换",
     "keyFound": "本机已检测到 {variables}，使用时由 {keyName} 账户付费。",
     "useKey": "使用此密钥",
-    "serverReady": "Your chat server is set up",
-    "serverMissing": "Set your chat server up with the OPENSKYDIVE_LIVE variables in docs/live-voice.md, then start openSkydive again.",
-    "serverFound": "Found your chat server's variables on this computer.",
-    "useServer": "Use this server",
+    "serverReady": "你的对话服务器已配置",
+    "serverMissing": "请按 docs/live-voice.md 设置以 OPENSKYDIVE_LIVE 开头的变量来配置对话服务器，然后重新启动 openSkydive。",
+    "serverFound": "已在本机找到对话服务器的变量。",
+    "useServer": "使用此服务器",
     "save": "保存",
-    "keyLabel": "{keyName} key",
+    "keyLabel": "{keyName} 密钥",
     "pasteKey": "粘贴 {keyName} 密钥",
     "needsKey": "请填写 {keyName} 密钥。密钥保存在系统钥匙串中，环境变量优先。",
     "needsKeyFrom": "请填写 {keyName} 密钥。申请地址为 {page}。密钥保存在系统钥匙串中，环境变量优先。",
@@ -557,45 +582,45 @@
     "needsModels": "需从 GitHub 下载 {size} MB 本地语音模型，以便离线识别停止指令。",
     "download": "下载",
     "workspace": {
-      "about": "Qwen tasks and voice share this workspace. The key is kept in the system keychain. A key set in your shell wins over it.",
-      "key": "DashScope key",
-      "pasteKey": "Paste your DashScope key",
-      "replaceKey": "Key found. Paste a new one to replace it",
-      "region": "Region",
-      "pickRegion": "Pick a region…",
-      "beijing": "China (Beijing)",
-      "singapore": "Singapore",
-      "id": "Workspace ID",
-      "fromEnvironment": "Use workspace from environment",
-      "keyGap": "Paste your DashScope key.",
-      "regionGap": "Pick a region."
+      "about": "通义千问的任务和语音共用此工作空间。密钥保存在系统钥匙串中，环境变量优先。",
+      "key": "DashScope 密钥",
+      "pasteKey": "粘贴你的 DashScope 密钥",
+      "replaceKey": "已找到密钥。如需更换，请粘贴新密钥",
+      "region": "地域",
+      "pickRegion": "选择地域…",
+      "beijing": "中国（北京）",
+      "singapore": "新加坡",
+      "id": "工作空间 ID",
+      "fromEnvironment": "使用环境变量中的工作空间",
+      "keyGap": "请粘贴你的 DashScope 密钥。",
+      "regionGap": "请选择地域。"
     }
   },
   "dictation": {
-    "unavailable": "Voice is not available here",
-    "name": "Mac dictation",
+    "unavailable": "此处无法使用语音",
+    "name": "Mac 听写",
     "onDevice": "说话时，文字会出现在输入框中。语音仅在这台 Mac 上转写。",
     "bySystem": "说话时，文字会出现在输入框中。系统听写可能将音频发送给系统提供商，例如 Windows 上的微软。",
-    "notStarted": "Dictation did not start. Turn the mic off and on to try again. You can type instead.",
-    "held": "Heard “{words}”. That is short for a task: press Run to run it, or say or type more.",
-    "cut": "Heard “{words}”. Cloud voice ended just before, so its start may be missing. Say it again, or press Run if it is all there.",
-    "erased": "Heard “{words}”. You erased words just before, so its start may be missing. Say it again, or press Run if it is all there.",
-    "deaf": "Heard “{words}”. Dictation did not listen just before, so its start may be missing. Say it again, or press Run if it is all there.",
-    "paused": "Heard “{words}”. You paused in it for a while: press Run if it is all there, or erase what is not.",
-    "doubt": "Heard “{words}”. The last words may be wrong: press Run if it is right, or change it.",
-    "stopped": "Heard “{words}”. Dictation stopped before it ran: press Run to run it.",
-    "waits": "Runs in a moment. To add to it, keep talking.",
-    "tryAgain": "{reason} Turn the mic off and on, or reopen the bar, to try again. You can type instead.",
-    "tryingAgain": "{reason} Not listening, trying again…",
-    "keepsStopping": "Dictation keeps stopping.",
+    "notStarted": "听写未能启动。请关闭再开启麦克风重试，也可以直接打字。",
+    "held": "听到“{words}”。作为任务太短：点击执行即可运行，或继续说话、打字补充。",
+    "cut": "听到“{words}”。云端语音刚刚结束，开头可能缺失。请再说一遍；如果内容完整，请点击执行。",
+    "erased": "听到“{words}”。你刚刚删除了文字，开头可能缺失。请再说一遍；如果内容完整，请点击执行。",
+    "deaf": "听到“{words}”。听写刚才没有在听，开头可能缺失。请再说一遍；如果内容完整，请点击执行。",
+    "paused": "听到“{words}”。你中途停顿了较长时间：如果内容完整，请点击执行，否则请删去多余的部分。",
+    "doubt": "听到“{words}”。最后几个字可能有误：如果正确，请点击执行，否则请修改。",
+    "stopped": "听到“{words}”。听写在执行前中断了：点击执行即可运行。",
+    "waits": "即将执行。如需补充，请继续说。",
+    "tryAgain": "{reason}请关闭再开启麦克风，或重新打开面板重试，也可以直接打字。",
+    "tryingAgain": "{reason}未在监听，正在重试…",
+    "keepsStopping": "听写反复中断。",
     "errors": {
-      "not-allowed": "Dictation may not use the microphone. On Windows, turn on “Let desktop apps access your microphone” in Settings → Privacy & security → Microphone, and allow the microphone if openSkydive asks for it.",
-      "service-not-allowed": "The speech service of this system refused dictation.",
-      "language-not-supported": "Dictation does not know this language. Pick another one under My language in Settings.",
-      "network": "Dictation could not reach its speech service. Check the internet connection.",
-      "audio-capture": "Dictation could not open a microphone. Check that one is connected. On Windows, turn on “Let desktop apps access your microphone” in Settings → Privacy & security → Microphone."
+      "not-allowed": "听写无法使用麦克风。在 Windows 上，请到 设置 → 隐私和安全性 → 麦克风 开启“允许桌面应用访问麦克风”，并在 openSkydive 询问时允许使用麦克风。",
+      "service-not-allowed": "此系统的语音服务拒绝了听写。",
+      "language-not-supported": "听写不支持此语言。请在设置的“我的语言”中选择其他语言。",
+      "network": "听写无法连接语音服务。请检查网络连接。",
+      "audio-capture": "听写无法打开麦克风。请检查是否已连接麦克风。在 Windows 上，请到 设置 → 隐私和安全性 → 麦克风 开启“允许桌面应用访问麦克风”。"
     },
-    "windowsUnavailable": "Windows dictation service unavailable. Type or choose Cloud Voice in Settings.",
+    "windowsUnavailable": "Windows 听写服务不可用。请直接打字，或在设置中选择云端语音。",
     "label": "系统听写"
   },
   "settings": {
@@ -603,8 +628,8 @@
     "uiLanguage": "界面语言",
     "save": "保存",
     "checking": "检查中…",
-    "unsaved": "Your choice was not saved: {reason}",
-    "unsavedChange": "Your last change was not saved: {reason}",
+    "unsaved": "你的选择未能保存：{reason}",
+    "unsavedChange": "你的上一次更改未能保存：{reason}",
     "panes": {
       "models": "模型",
       "voice": "语音",
@@ -652,10 +677,10 @@
       "demoOn": "演示模式已开启，保存模型后退出。",
       "useDemo": "使用演示模式",
       "aboutDemo": "演示模式只播放预设任务，无需密钥，不调用模型、不联网，也不会实际点击或输入。",
-      "localUnchecked": "Fast local model: not checked ({reason})",
+      "localUnchecked": "快速本地模型：未检查（{reason}）",
       "cloudModel": "云端模型",
       "yourModel": "自定义模型",
-      "notUsed": "(not used while {name} is on)"
+      "notUsed": "（{name} 开启期间不使用）"
     },
     "modes": {
       "title": "任务执行方式",
@@ -663,58 +688,58 @@
       "streaming": "边听边执行（Streaming）",
       "experimental": "实验功能",
       "qwen": "通义千问 Omni（实时）",
-      "other": "其他实时模型",
       "notOnLinux": "Linux 暂不支持。",
       "private": "隐私模式下停用实时模型，所有任务使用上方模型。",
-      "privatePicked": "隐私模式下停用实时模型，所有任务使用上方模型。",
+      "privatePicked": "隐私模式下停用实时模型，所有任务使用上方模型。关闭隐私模式后会恢复。",
       "qwenMissing": "请在下方配置阿里云百炼工作空间。",
-      "qwenReady": "阿里云百炼 会收到请求、窗口文字和截图，并按密钥计费。费用达到 {cap} 时停止操作，重启助手后恢复。",
-      "geminiMissing": "请前往 {page} 获取 Gemini API 密钥。",
-      "geminiReady": "Gemini Live 边听边执行，但可能操作出错。Google 会收到请求、窗口文字和截图，并按密钥计费。费用达到 {cap} 时停止操作，重启助手后恢复。",
-      "demo": "Demo is on, so a scripted task plays in any mode.",
-      "talkGemini": "Gemini listens when you open the bar, once it is set up under Voice. Typed tasks work too.",
-      "talkTyped": "Typed tasks work now. To talk to it, pick Gemini under Voice.",
-      "talkOther": "Your voice goes to {maker} and your tasks to Google. To use one session for both, pick Gemini under Voice.",
-      "geminiKey": "Gemini API key",
+      "qwenReady": "阿里云百炼会收到请求，以及它所操作应用的窗口文字和截图。由你的 DashScope 密钥付费。费用达到 {cap} 时停止操作，重启助手后恢复。",
+      "geminiMissing": "由单个 Gemini Live 会话听取指令并操作，可能操作出错。需要 Gemini API 密钥，请前往 {page} 获取。",
+      "geminiReady": "由单个 Gemini Live 会话听取指令并操作，可能操作出错。Google 会收到请求、窗口文字和截图。由你的 Gemini 密钥付费。费用达到 {cap} 时停止操作，重启助手后恢复。",
+      "demo": "演示模式已开启，任何模式下都会播放预设任务。",
+      "talkGemini": "在“语音”中配置后，打开面板时 Gemini 会开始收听。打字任务同样可用。",
+      "talkTyped": "现在可以打字执行任务。如需对话，请在“语音”中选择 Gemini。",
+      "talkOther": "你的语音会发送给 {maker}，任务会发送给 Google。如需两者共用一个会话，请在“语音”中选择 Gemini。",
+      "geminiKey": "Gemini API 密钥",
       "pasteGeminiKey": "粘贴 Gemini 密钥",
       "saveKey": "保存密钥",
       "noGeminiKey": "请粘贴 Gemini 密钥。",
-      "keyNotSaved": "Could not confirm that {variable} was saved. Check your system keychain and try again.",
-      "unchecked": "Streaming and Qwen Omni: not checked ({reason})",
-      "saved": "Saved. It applies from the next task. If Cloud voice was on, turn it on again in the panel, or open the bar again.",
+      "keyNotSaved": "无法确认 {variable} 已保存，请检查系统钥匙串后重试。",
+      "unchecked": "边听边执行和通义千问 Omni：未检查（{reason}）",
+      "saved": "已保存，从下个任务开始生效。如果之前开启了云端语音，请在面板中重新开启，或重新打开面板。",
       "qwenSetup": {
-        "title": "Qwen setup",
+        "title": "通义千问配置",
         "change": "修改通义千问配置",
         "locked": "请先停止任务或语音，再修改通义千问配置。",
         "advanced": "高级选项 · 环境变量",
         "variables": "DASHSCOPE_API_KEY 优先于已保存的密钥。未保存工作空间时使用 DASHSCOPE_REGION 和 DASHSCOPE_WORKSPACE_ID。",
-        "missing": "Missing {variables}.",
-        "save": "Save Qwen setup",
-        "unavailable": "Qwen setup is unavailable right now.",
-        "saved": "Qwen setup saved. Your task model and voice selections are unchanged.",
-        "keyNotSaved": "Could not confirm the DashScope key was saved. Check your system keychain and try again.",
-        "onlyWorkspaceSaved": "Workspace saved. Could not confirm the DashScope key was saved. Check your system keychain and try again."
-      }
+        "missing": "缺少 {variables}。",
+        "save": "保存通义千问配置",
+        "unavailable": "现在无法修改通义千问配置。",
+        "saved": "通义千问配置已保存。任务模型和语音选择保持不变。",
+        "keyNotSaved": "无法确认 DashScope 密钥已保存，请检查系统钥匙串后重试。",
+        "onlyWorkspaceSaved": "工作空间已保存。无法确认 DashScope 密钥已保存，请检查系统钥匙串后重试。"
+      },
+      "anotherModel": "其他实时模型"
     },
     "voice": {
       "talkThrough": "语音方式",
       "pictures": "画面共享",
       "busy": "请先在面板中停止语音或任务，再修改设置。",
-      "notInUse": "Not in use yet: finish the setup below.",
-      "listens": "Listen when the bar opens",
-      "listensHelp": "Starts the voice each time you open the bar. Turning the voice on or off in the panel changes this too.",
-      "listensUnready": "Finish the setup above first.",
-      "showTask": "Show the task's window",
-      "showScreen": "Show my screen when no task runs",
-      "test": "Test connection",
-      "aboutTest": "The test opens a connection and closes it. It sends no sound.",
-      "connecting": "Connecting…",
-      "connected": "Connected. The connection is closed again."
+      "notInUse": "尚未启用：请完成下方配置。",
+      "listens": "打开面板时开始收听",
+      "listensHelp": "每次打开面板时开启语音。在面板中开启或关闭语音也会更改此设置。",
+      "listensUnready": "请先完成上方配置。",
+      "showTask": "发送任务窗口的画面",
+      "showScreen": "没有任务时发送屏幕画面",
+      "test": "测试连接",
+      "aboutTest": "测试会建立连接并立即关闭，不发送声音。",
+      "connecting": "正在连接…",
+      "connected": "连接成功，并已重新关闭。"
     },
     "appearance": {
       "mascot": {
         "label": "显示吉祥物",
-        "help": "点击吉祥物打开面板，拖动可移动位置，右键可暂时隐藏。"
+        "help": "吉祥物会显示任务进展。点击可打开面板，拖动可移动位置，右键可隐藏到下次启动。关闭再开启此项可提前恢复显示。"
       },
       "place": {
         "label": "面板位置",
@@ -734,14 +759,14 @@
         "label": "打开面板时开启麦克风",
         "help": "关闭麦克风也会结束云端语音。你仍可输入文字。"
       },
-      "noVoice": "Voice is not available here.",
+      "noVoice": "此处无法使用语音。",
       "login": {
         "label": "登录时启动",
         "help": "登录后打开 openSkydive，不开启麦克风或启动任务。"
       },
-      "loginUnread": "Not available: {reason}",
-      "loginStillOn": "The system did not change Start at login. It is still on.",
-      "loginStillOff": "The system did not change Start at login. It is still off.",
+      "loginUnread": "不可用：{reason}",
+      "loginStillOn": "系统未更改“登录时启动”，目前仍为开启。",
+      "loginStillOff": "系统未更改“登录时启动”，目前仍为关闭。",
       "languageTitle": "语音与回复",
       "language": {
         "label": "我的语言",
@@ -759,11 +784,11 @@
         "help": "显示面板按钮对应的快捷键。"
       },
       "reset": "重置",
-      "notSet": "Not set (its key is taken)",
-      "usedBy": "{keys} is used by {actions}",
-      "press": "Press keys…",
-      "needsModifierMac": "The open shortcut needs Ctrl, ⌥, ⇧ or ⌘ with the key.",
-      "needsModifier": "The open shortcut needs Ctrl, Alt, Shift or Win with the key."
+      "notSet": "未设置（按键已被占用）",
+      "usedBy": "{keys} 已用于{actions}",
+      "press": "请按下按键…",
+      "needsModifierMac": "唤出快捷键需要包含 Ctrl、⌥、⇧ 或 ⌘。",
+      "needsModifier": "唤出快捷键需要包含 Ctrl、Alt、Shift 或 Win。"
     },
     "privacy": {
       "risky": {
@@ -776,7 +801,7 @@
       },
       "pause": {
         "label": "使用鼠标或键盘时暂停",
-        "help": "执行模式下，在助手操作前使用鼠标或键盘会暂停任务，可点击继续。后台模式仅在接管鼠标和键盘时暂停。"
+        "help": "前台执行模式下，在助手操作前使用鼠标或键盘会暂停任务，可点击继续。后台执行模式仅在接管鼠标和键盘时暂停。"
       },
       "byVoice": {
         "label": "允许语音确认",
@@ -784,7 +809,7 @@
       },
       "direct": {
         "label": "直接向控件发送输入（Windows）",
-        "help": "在支持的窗口中直接点击和输入，无需全局输入。应用仍可能切到前台，执行模式下的暂停设置仍有效。"
+        "help": "在支持的窗口中直接点击和输入，无需全局输入。应用仍可能切到前台，前台执行模式下的暂停设置仍有效。"
       },
       "private": {
         "label": "隐私模式",
@@ -809,7 +834,7 @@
       "add": "添加备注",
       "empty": "暂无备注。",
       "remove": "删除",
-      "removeNamed": "Remove \"{note}\" from {app}",
+      "removeNamed": "从 {app} 中删除“{note}”",
       "app": {
         "label": "应用",
         "help": "填写应用显示的名称，例如“邮件”。"
@@ -845,6 +870,17 @@
         "label": "检查更新",
         "help": "每天向 GitHub 查询一次最新版本。仅在你点击后安装。"
       }
+    },
+    "checkPrompt": "已保存（尚未联网验证）。勾选“同时测试连接”后点击“检查配置”，可确认密钥与模型 ID 正常。",
+    "realtime": {
+      "gemini-live": {
+        "name": "边听边执行",
+        "maker": "Google"
+      },
+      "qwen-omni": {
+        "name": "通义千问 Omni",
+        "maker": "阿里云百炼"
+      }
     }
   },
   "native": {
@@ -856,11 +892,19 @@
       "setup": "设置与密钥…",
       "quit": "退出 openSkydive",
       "update": "发现新版本 {version}",
-      "hideMascot": "Hide until next start"
+      "hideMascot": "隐藏到下次启动"
     },
     "windows": {
-      "settings": "openSkydive Settings",
-      "welcome": "Welcome to openSkydive"
+      "settings": "openSkydive 设置",
+      "welcome": "欢迎使用 openSkydive"
+    }
+  },
+  "providers": {
+    "customName": "自定义服务器",
+    "about": {
+      "ollama": "无需密钥。请先启动 Ollama 并加载模型。如果服务器在另一台电脑上，请使用 https://。",
+      "lmstudio": "无需密钥。请先启动 LM Studio 服务器并加载模型。如果服务器在另一台电脑上，请使用 https://。",
+      "custom": "任何兼容 OpenAI 的服务器。你设置的密钥会发送到此地址。如果服务器在另一台电脑上，请使用 https://。"
     }
   }
 }

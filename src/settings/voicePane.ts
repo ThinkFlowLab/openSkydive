@@ -2,7 +2,7 @@
 import type { VoiceEar, VoiceProvider } from "../core/protocol";
 import type { VoiceKeeper } from "../ui/controller";
 import { el, setShown, setText } from "../ui/dom";
-import { CLOUD_SOURCES, pictureHints, reasonOf, speechGoes, VoiceChecklist, type CloudSource, type VoiceSetupApi, type VoiceSource } from "../ui/voiceChecklist";
+import { CLOUD_SOURCES, pictureHints, reasonOf, speechGoes, VoiceChecklist, voiceName, type CloudSource, type VoiceSetupApi, type VoiceSource } from "../ui/voiceChecklist";
 import { fill, textIn, type UiLocale, type UiText } from "../i18n";
 import type { Settings } from "./api";
 
@@ -114,7 +114,7 @@ export class VoicePane {
     this.listens = new Tick("voiceOn", this.text.listens, () => this.keepListening());
     const dictation = textIn(deps.locale).dictation.label;
     this.list.replaceChildren(...SOURCES.map((id) =>
-      el("option", { value: id }, [id === "dictation" ? dictation : CLOUD_SOURCES[id].label])));
+      el("option", { value: id }, [id === "dictation" ? dictation : voiceName(CLOUD_SOURCES[id], deps.locale)])));
     this.checklist = new VoiceChecklist(deps.setup, () => this.redraw(), (source) => {
       this.saved = source;
       this.test.forget();
@@ -222,7 +222,7 @@ export class VoicePane {
     setShown(this.cloud, source !== null);
     if (source === null) return setText(this.goes, this.deps.dictation);
     const inUse = this.saved === source.id;
-    setText(this.goes, `${speechGoes(source, this.deps.locale)}. ${inUse ? textIn(this.deps.locale).cloudVoice.sources[source.id].billing : this.text.notInUse}`);
+    setText(this.goes, `${fill(textIn(this.deps.locale).cloudVoice.sentence, { words: speechGoes(source, this.deps.locale) })} ${inUse ? textIn(this.deps.locale).cloudVoice.sources[source.id].billing : this.text.notInUse}`);
     setShown(this.test.node, TESTED.includes(source.id));
     this.test.draw(inUse && this.checklist.keyReady);
     // GPT-Live asks before each session.

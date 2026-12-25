@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { alertText, elapsed, historyMeta, historyWhen, inSentenceCase } from "../src/core/format";
+import { alertText, elapsed, historyDate, historyMeta, historyWhen, inSentenceCase } from "../src/core/format";
 
 new Date(0).toLocaleString(); // The first call loads the locale's data: on a slow Windows runner that is longer than a test may take.
 
@@ -73,5 +73,19 @@ describe("historyWhen", () => {
     expect(at(9, 8)).toBe("Thursday");
     expect(at(9, 7)).toBe("Oct 7");
     expect(at(11, 31, 2025)).toBe("Dec 31, 2025");
+  });
+});
+
+describe("a date in the history", () => {
+  const at = new Date(2026, 9, 14, 15, 5);
+
+  it("is written as the interface's language does, in full and as a time today", () => {
+    expect(historyDate(at.getTime(), "zh-CN")).toBe(at.toLocaleString("zh-CN"));
+    expect(historyWhen(at.getTime(), at.getTime(), "zh-CN")).toBe(at.toLocaleTimeString("zh-CN", { hour: "numeric", minute: "2-digit" }));
+  });
+
+  it("follows the computer in English", () => {
+    expect(historyDate(at.getTime(), "en")).toBe(at.toLocaleString());
+    expect(historyWhen(at.getTime(), at.getTime(), "en")).toBe(at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
   });
 });

@@ -1,4 +1,4 @@
-import { historyMeta, inSentenceCase } from "../core/format";
+import { historyDate, historyMeta, outcomeText, shownRequest } from "../core/format";
 import { DEMO_MODEL, formatModelRef, isDemoModel, type ModelRef } from "../core/modelRef";
 import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, recordedKeys, usedBy, type Action, type Bindings, type Platform, type PressedKeys } from "../core/shortcuts";
 import { fill, LOCALES, resolveUiLocale, textIn, type UiLocale, type UiText } from "../i18n";
@@ -616,8 +616,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           actions: [demo],
           saved: ({ model }) => {
             saved.say(model, stored.now);
-            const copy = textIn(locale()).onboarding;
-            verifyHint.textContent = copy.savedCheckPrompt;
+            verifyHint.textContent = settingsText().checkPrompt;
             verifyHint.hidden = isDemoModel(model) || stored.now.privateMode;
             drafts.forget("models", picker, () => void render());
           },
@@ -735,10 +734,10 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         list.replaceChildren(
           ...entries.map((entry) =>
             el("li", { "data-outcome": entry.outcome }, [
-              el("span", { class: "request" }, [inSentenceCase(entry.request)]),
-              el("span", { class: "summary" }, [entry.summary || entry.outcome]),
+              el("span", { class: "request" }, [shownRequest(entry.request, displayed)]),
+              el("span", { class: "summary" }, [entry.summary || outcomeText(entry.outcome, displayed)]),
               el("span", { class: "meta" }, [historyMeta(entry.steps, entry.durationMs, displayed)]),
-              el("span", { class: "when" }, [new Date(entry.atMs).toLocaleString()]),
+              el("span", { class: "when" }, [historyDate(entry.atMs, displayed)]),
             ]),
           ),
         );

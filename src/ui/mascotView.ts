@@ -67,6 +67,7 @@ export function createMascotView(root: HTMLElement, shell: Invoker, schedule: Sc
     const pose = poseFor(state);
     const line = headline(state);
     root.dataset["pose"] = pose;
+    root.lang = state.uiLocale;
     if (pose !== shown) {
       shown = pose;
       // The crash plays once and Glide stays down; a fresh copy per failure plays it again.

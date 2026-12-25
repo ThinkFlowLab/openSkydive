@@ -163,7 +163,7 @@ export async function createTaskModes({ api, dictates, keyStored, settings, pick
   ]);
   const setup = el("div", { class: "voice-page" }, [change, fields, locked, advanced]);
   const qwen = modeRow("qwen-omni", text.qwen, [setup]);
-  const other = el("details", { class: "mode-other" }, [el("summary", { class: "hint" }, [text.other]), qwen.node]);
+  const other = el("details", { class: "mode-other" }, [el("summary", { class: "hint" }, [text.anotherModel]), qwen.node]);
   const saved = el("p", { class: "ok", role: "status", "data-part": "task-model-saved" });
   const note = el("p", { class: "hint", "data-part": "task-model-note" });
   setText(configured.hint, text.configured);

@@ -19,11 +19,12 @@ export const resolveUiLocale = (tag?: string | null): UiLocale => (typeof tag ==
 
 export const textIn = (locale: UiLocale): UiText => TEXT[locale];
 
-/** The text with each `{name}` replaced by its value. */
+/** The text with each `{name}` replaced by its value. One without a value is logged and stays: an error here would stop the bar halfway through a draw. */
 export const fill = (text: string, values: Readonly<Record<string, string | number>>): string =>
   text.replace(/\{(\w+)\}/g, (_, name: string) => {
-    if (!Object.hasOwn(values, name)) throw new Error(`No value for {${name}} in “${text}”`);
-    return String(values[name]);
+    if (Object.hasOwn(values, name)) return String(values[name]);
+    console.error(`openSkydive: no value for {${name}} in “${text}”`);
+    return `{${name}}`;
   });
 
 /** The form of `forms` for this many, by the language's own plural rules, with `{count}` filled in. A language adds the forms it needs. */

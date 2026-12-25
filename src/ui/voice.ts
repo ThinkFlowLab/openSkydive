@@ -475,14 +475,15 @@ export class WebSpeechSource implements SpeechSource, VoiceInfo {
   }
 
   get reason(): string | null {
-    return this.unavailable;
+    return this.unavailable === null ? null : this.text()[this.unavailable];
   }
 
-  private unavailable: string | null = null;
+  /** Which text says why; the words follow the interface's language. */
+  private unavailable: "windowsUnavailable" | null = null;
 
-  private disable(reason: string): void {
+  private disable(reason: "windowsUnavailable"): void {
     this.unavailable = reason;
-    this.stops(reason);
+    this.stops(this.text()[reason]);
   }
 
   /** Why listening last stopped on its own, or null since it listens again. */
@@ -543,7 +544,7 @@ export class WebSpeechSource implements SpeechSource, VoiceInfo {
     // WebView2 can expose the constructor without a working browser speech service.
     if (this.webView2 && error === "network") {
       this.recognition = null;
-      this.disable(this.text().windowsUnavailable);
+      this.disable("windowsUnavailable");
       return;
     }
     if (REFUSALS.includes(error)) this.giveUp(error);

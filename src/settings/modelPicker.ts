@@ -1,7 +1,7 @@
 // The provider, model and key fields that the welcome window and Settings both show.
 import type { ModelRef } from "../core/modelRef";
-import { PROVIDER_LIST, type ProviderInfo } from "../core/providers";
-import { fill, textIn, type OnboardingText, type UiLocale } from "../i18n";
+import { aboutProvider, PROVIDER_LIST, providerName, type ProviderInfo } from "../core/providers";
+import { fill, textIn, type OnboardingText, type UiLocale, type UiText } from "../i18n";
 import { el } from "../ui/dom";
 import type { KeyStatus, Settings } from "./api";
 
@@ -71,13 +71,13 @@ function row(label: string, control: HTMLElement, note: HTMLElement | null): HTM
 
 function keySourceParts(provider: ProviderInfo, copy: OnboardingText, openKeyPage?: () => void): (string | HTMLElement)[] {
   if (provider.keyPage === null) return [];
-  if (openKeyPage === undefined) return [`${copy.keyGetPrefix}${provider.keyPage}. `];
+  if (openKeyPage === undefined) return [copy.keyGetPrefix + fill(copy.keyFrom, { page: provider.keyPage })];
   const link = el("button", { type: "button", class: "inline-link", "data-part": "key-page-link" }, [provider.keyPage]);
   link.addEventListener("click", (event) => {
     event.preventDefault();
     openKeyPage();
   });
-  return [copy.keyGetPrefix, link, ". "];
+  return [copy.keyGetPrefix, link, fill(copy.keyFrom, { page: "" })];
 }
 
 function keyNoteParts(provider: ProviderInfo, status: KeyStatus, copy: OnboardingText, openKeyPage?: () => void): (string | HTMLElement)[] {
@@ -178,8 +178,9 @@ class ModelField {
 const hasAddressField = ({ address, keyVariable }: ProviderInfo): boolean => address === null || keyVariable === null;
 
 class ModelPicker {
+  private readonly text: UiText;
   private readonly copy: OnboardingText;
-  private readonly select = el("select", {}, PROVIDER_LIST.map((listed) => el("option", { value: listed.id }, [listed.name])));
+  private readonly select = el("select", {});
   private readonly address = el("input", { type: "text", spellcheck: "false", autocomplete: "off" });
   private readonly addressRow: HTMLLabelElement;
   private readonly model: ModelField;
@@ -197,7 +198,9 @@ class ModelPicker {
   private checking: Promise<KeyStatus | null> = Promise.resolve(null);
 
   constructor(private readonly api: ModelPickerApi, private readonly options: ModelPickerOptions) {
-    this.copy = textIn(options.locale ?? "en").onboarding;
+    this.text = textIn(options.locale ?? "en");
+    this.copy = this.text.onboarding;
+    this.select.replaceChildren(...PROVIDER_LIST.map((listed) => el("option", { value: listed.id }, [providerName(listed, this.text)])));
     this.addressRow = row(this.copy.addressLabel, this.address, null);
     this.model = new ModelField(this.copy);
     this.keyRow = row(this.copy.apiKeyLabel, this.key, this.note);
@@ -240,7 +243,7 @@ class ModelPicker {
     this.addressRow.hidden = !hasAddressField(picked);
     this.address.value = this.savedAddress(picked);
     this.keyRow.hidden = picked.keyVariable === null;
-    this.about.textContent = picked.about;
+    this.about.textContent = aboutProvider(picked, this.text);
     this.error.textContent = "";
     this.check();
   }
@@ -253,7 +256,7 @@ class ModelPicker {
 
   private addressPlaceholder(inShell: boolean): string {
     if (this.provider.address !== null) return this.provider.address;
-    return inShell ? "OPENSKYDIVE_API_BASE is set" : "https://your-server/v1";
+    return inShell ? fill(this.copy.addressSet, { variable: "OPENSKYDIVE_API_BASE" }) : "https://your-server/v1";
   }
 
   /** Takes what the boxes show as stored: text typed after it differs from `defaultValue`. A key is never put there. */
@@ -266,7 +269,7 @@ class ModelPicker {
     const asked = this.provider;
     this.note.textContent = "";
     this.key.disabled = false;
-    this.key.placeholder = asked.keyOptional ? this.copy.keyOptionalPlaceholder : fill(this.copy.keyPastePlaceholder, { providerName: asked.name });
+    this.key.placeholder = asked.keyOptional ? this.copy.keyOptionalPlaceholder : fill(this.copy.keyPastePlaceholder, { providerName: providerName(asked, this.text) });
     const checking = this.api.keyStatus(asked.id, this.server()).catch(() => null);
     this.checking = checking;
     void checking.then((status) => {
@@ -364,7 +367,7 @@ class ModelPicker {
     const pasted = this.key.value.trim();
     if (pasted === "") {
       if (status.found || this.provider.keyOptional) return;
-      throw new Refused(fill(this.copy.pasteProviderKey, { providerName: this.provider.name }), this.key);
+      throw new Refused(fill(this.copy.pasteProviderKey, { providerName: providerName(this.provider, this.text) }), this.key);
     }
     if (status.variable !== null) await this.storeKey(status.variable, pasted);
   }

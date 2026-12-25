@@ -4,7 +4,7 @@ import { el, setAttr, setShown, setText } from "./dom";
 import { HistoryDrawer, type ReadHistory } from "./historyDrawer";
 import { FirstUse } from "./firstUse";
 import { icon, type IconName } from "./icons";
-import { alertText, elapsed, heardWords, inSentenceCase } from "../core/format";
+import { alertText, elapsed, heardWords, inSentenceCase, shownRequest } from "../core/format";
 import {
   asksInPanel,
   awaitsInvite,
@@ -46,7 +46,7 @@ import { counted, fill, textIn, type OnboardingText, type UiLocale, type UiText 
 import { MODES, modeText } from "./modes";
 import { ownWords } from "./ownWords";
 import { picturesSeen, TalkLine } from "./talkLine";
-import { CLOUD_SOURCES, makerOf, speechGoes, type CloudSource } from "./voiceChecklist";
+import { CLOUD_SOURCES, makerOf, speechGoes, voiceName, type CloudSource } from "./voiceChecklist";
 import type { VoiceInfo } from "./voice";
 
 export type { Intent };
@@ -145,8 +145,8 @@ interface ButtonSpec {
   key?: keyof KeyLabels;
   /** The question it answers: the same words under another question are another button. */
   answers?: string;
-  /** What it does, said on hover. */
-  help?: string;
+  /** Its tooltip: what it is called and does. */
+  tooltip?: string;
   /** Greyed out: it keeps its place and does nothing. */
   off?: boolean;
   /** A microphone, and whether it is on. */
@@ -158,7 +158,7 @@ interface ButtonSpec {
 type ButtonName = keyof UiText["bar"]["buttons"];
 
 /** The buttons the bar has of its own, but for their words. The words on a question's buttons are the agent's. */
-const BUTTONS: Record<ButtonName, Omit<ButtonSpec, "label" | "help">> = {
+const BUTTONS: Record<ButtonName, Omit<ButtonSpec, "label" | "tooltip">> = {
   expand: { intent: { type: "open" }, icon: "expand", key: "toggle" },
   /** Without its key, which would only crowd the pill of a task that runs. */
   showSteps: { intent: { type: "open" }, icon: "expand" },
@@ -177,7 +177,11 @@ const BUTTONS: Record<ButtonName, Omit<ButtonSpec, "label" | "help">> = {
 };
 
 const barText = ({ uiLocale }: OverlayState): UiText["bar"] => textIn(uiLocale).bar;
-const own = (state: OverlayState, name: ButtonName): ButtonSpec => ({ ...barText(state).buttons[name], ...BUTTONS[name] });
+const tooltipOf = (state: OverlayState, name: string, help: string): string => fill(barText(state).tooltip, { name, help });
+function own(state: OverlayState, name: ButtonName): ButtonSpec {
+  const { label, help } = barText(state).buttons[name];
+  return { label, tooltip: tooltipOf(state, label, help), ...BUTTONS[name] };
+}
 
 interface FailureRecovery {
   button: ButtonSpec;
@@ -250,9 +254,9 @@ function setHint(button: HTMLElement, hint: string): void {
 }
 
 /** Names an icon button for a screen reader, and says on hover what it does. */
-function setHelp(button: HTMLElement, { label, help }: { label: string; help: string }): void {
+function setHelp(button: HTMLElement, { label, help }: { label: string; help: string }, tooltip: string): void {
   setAttr(button, "aria-label", label);
-  setAttr(button, "title", `${label}: ${help}`);
+  setAttr(button, "title", fill(tooltip, { name: label, help }));
 }
 
 const hintOf = (spec: ButtonSpec, labels: KeyLabels): string => (spec.key === undefined ? "" : labels[spec.key]);
@@ -275,7 +279,7 @@ function buttonFor(spec: ButtonSpec, emit: Emit, hint: string): HTMLButtonElemen
   if (spec.icon !== undefined) attrs["aria-label"] = spec.label;
   // The label of an answer can be a whole sentence: the button cuts it, and shows all of it on hover.
   if (spec.answers !== undefined) attrs["title"] = spec.label;
-  else if (spec.help !== undefined) attrs["title"] = `${spec.label}: ${spec.help}`;
+  else if (spec.tooltip !== undefined) attrs["title"] = spec.tooltip;
   const button = el("button", attrs, [spec.icon === undefined ? el("span", { class: "btn-label" }, [spec.label]) : icon(spec.icon)]);
   if (spec.icon !== undefined) button.classList.add("icon");
   setHint(button, hint);
@@ -440,6 +444,7 @@ class Preview {
       this.image = image;
       this.shown = key;
     }
+    if (this.image !== null) setAttr(this.image, "alt", alt);
     if (this.node.parentNode !== this.parent) this.parent.insertBefore(this.node, this.before());
   }
 }
@@ -708,12 +713,11 @@ function isLastGuide(state: OverlayState): boolean {
   return guideComplete(state) && state.guideIndex >= state.guides.length - 1;
 }
 
-const guideButton = (state: OverlayState): ButtonSpec => ({
-  label: isLastGuide(state) ? barText(state).guide.last : barText(state).guide.next,
-  intent: { type: "guideNext" },
-  primary: true,
-  help: barText(state).guide.help,
-});
+function guideButton(state: OverlayState): ButtonSpec {
+  const { guide } = barText(state);
+  const label = isLastGuide(state) ? guide.last : guide.next;
+  return { label, intent: { type: "guideNext" }, primary: true, tooltip: tooltipOf(state, label, guide.help) };
+}
 
 /** Allow works only when the question may be allowed now; one without a picture shows it greyed out until then. */
 function answerButtons(state: OverlayState): ButtonSpec[] {
@@ -752,7 +756,10 @@ export function taskModelLabel(state: Pick<OverlayState, "taskModel" | "uiLocale
 const cloudText = ({ uiLocale }: OverlayState): UiText["cloudVoice"] => textIn(uiLocale).cloudVoice;
 
 /** What voice could not pass on, first on the open panel's line; the pill has it as its title. */
-const lostWords = (state: OverlayState): string => state.voiceAlert && `${alertText(state.voiceAlert)}.`;
+function lostWords(state: OverlayState): string {
+  const words = alertText(state.voiceAlert);
+  return words === "" || /[.!?。！？]$/.test(words) ? words : fill(cloudText(state).sentence, { words });
+}
 
 /** The sentences there are, on one line. */
 const sentences = (...all: string[]): string => all.filter((each) => each !== "").join(" ");
@@ -799,7 +806,7 @@ export function cloudLine(state: OverlayState): string {
   const source = CLOUD_SOURCES[provider];
   const pictures = picturesToo(state, provider);
   if (failure !== undefined) return sentences(lostWords(state), offlineLine(state, failure), costLine(state, source), pictures);
-  if (!liveVoice.listening) return sentences(note || text.waitsForAccess, `${speechGoes(source, uiLocale)}.`, pictures);
+  if (!liveVoice.listening) return sentences(note || text.waitsForAccess, fill(text.sentence, { words: speechGoes(source, uiLocale) }), pictures);
   return sentences(lostWords(state), text.micOn, costLine(state, source), pictures, note);
 }
 
@@ -812,9 +819,10 @@ interface Badge {
   voice: string | null;
 }
 
-function doing(provider: VoiceProvider, now: VoiceState, text: UiText["cloudVoice"]): string {
+function doing(provider: VoiceProvider, now: VoiceState, { uiLocale }: OverlayState): string {
+  const text = textIn(uiLocale).cloudVoice;
   if (now !== "thinking") return text[now];
-  return provider === "asr-chat" ? text.waiting : fill(text.waitingFor, { voice: CLOUD_SOURCES[provider].label });
+  return provider === "asr-chat" ? text.waiting : fill(text.waitingFor, { voice: voiceName(CLOUD_SOURCES[provider], uiLocale) });
 }
 
 /** `short`: on the pill, the badge leaves the room to the step's title. In the panel it says what the words are about. */
@@ -827,9 +835,9 @@ function badgeOf(state: OverlayState, short: boolean): Badge {
   const link = voiceLink(liveVoice);
   if (!listening) return { text: text.starting, title: text.on, voice: null };
   if (provider === "gpt-live") return { text: text.gptLive, title: text.on, voice: null };
-  if (link !== "open") return { text: inFull(text[link]), title: fill(text.unconnected, { voice: CLOUD_SOURCES[provider].label }), voice: "connecting" };
+  if (link !== "open") return { text: inFull(text[link]), title: fill(text.unconnected, { voice: voiceName(CLOUD_SOURCES[provider], state.uiLocale) }), voice: "connecting" };
   if (activity === undefined) return { text: text.on, title: text.on, voice: null };
-  return { text: inFull(doing(provider, activity.state, text)), title: text.on, voice: activity.state };
+  return { text: inFull(doing(provider, activity.state, state)), title: text.on, voice: activity.state };
 }
 
 function updateBadge(badge: HTMLElement, state: OverlayState, short: boolean): void {
@@ -1375,6 +1383,7 @@ class Panel {
   private readonly recoveryHint: HTMLElement;
   private readonly resultButtons: ButtonRow;
   private shownTurns = -1;
+  private turnsLocale: UiLocale = "en";
   /** The height the bar had room for when it was last drawn (`barRoom.ts`). */
   private room = "";
   /** The question or failure last scrolled to. */
@@ -1707,11 +1716,11 @@ class Panel {
   }
 
   private updateHelp(state: OverlayState): void {
-    const { panel, microphone, modeRow, queue } = barText(state);
-    setHelp(this.historyButton, panel.history);
-    setHelp(this.settingsButton, panel.settings);
-    setHelp(this.collapse, panel.collapse);
-    setHelp(this.collapseRunning, panel.collapse);
+    const { panel, microphone, modeRow, queue, tooltip } = barText(state);
+    setHelp(this.historyButton, panel.history, tooltip);
+    setHelp(this.settingsButton, panel.settings, tooltip);
+    setHelp(this.collapse, panel.collapse, tooltip);
+    setHelp(this.collapseRunning, panel.collapse, tooltip);
     setAttr(this.mic, "aria-label", microphone);
     setAttr(this.modeRow, "aria-label", modeRow);
     setAttr(this.cancelNext, "aria-label", queue.cancel);
@@ -1768,7 +1777,7 @@ class Panel {
   /** Says which task the words in the box go on from, and offers one that does not. */
   private updateFollowing(state: OverlayState): void {
     const { following } = barText(state);
-    const last = firstLine(inSentenceCase(followedUp(state)));
+    const last = firstLine(shownRequest(followedUp(state), state.uiLocale));
     setText(this.following, fill(following.on, { request: last }));
     setAttr(this.following, "title", followedUp(state));
     setText(this.newTask, following.newTask);
@@ -1815,7 +1824,7 @@ class Panel {
   }
 
   private updateKeep(state: OverlayState): void {
-    setHelp(this.keep, barText(state).panel.keep);
+    setHelp(this.keep, barText(state).panel.keep, barText(state).tooltip);
     setAttr(this.keep, "aria-pressed", String(state.continuous));
     setShown(this.keep, this.voice.available && offersKeepListening(state));
   }
@@ -1852,7 +1861,7 @@ class Panel {
     const { mic } = barText(state);
     if (source === "dictation") return usable ? mic.start : this.voice.available ? mic.waits : this.voice.reason || textIn(state.uiLocale).dictation.unavailable;
     if (usable) return fill(mic.talk, { goes: speechGoes(CLOUD_SOURCES[source], state.uiLocale) });
-    return isRunning(state.phase) ? mic.beforeTask : fill(mic.notSetUp, { voice: CLOUD_SOURCES[source].label });
+    return isRunning(state.phase) ? mic.beforeTask : fill(mic.notSetUp, { voice: voiceName(CLOUD_SOURCES[source], state.uiLocale) });
   }
 
   private updateSteering(state: OverlayState): void {
@@ -1863,8 +1872,9 @@ class Panel {
 
   private updateTurns(state: OverlayState): void {
     setShown(this.turns, state.turns.length > 0);
-    if (state.turns.length !== this.shownTurns) {
+    if (state.turns.length !== this.shownTurns || state.uiLocale !== this.turnsLocale) {
       this.shownTurns = state.turns.length;
+      this.turnsLocale = state.uiLocale;
       this.turns.replaceChildren(
         ...state.turns.map((turn, i) => {
           const more = el("button", { type: "button", class: "turn-more", "data-part": "turn-more", "aria-expanded": "false" });
@@ -1876,7 +1886,7 @@ class Panel {
           });
           this.more[i] = more;
           return el("li", {}, [
-            el("span", { class: "turn-request", "data-part": "turn-request" }, [inSentenceCase(turn.request)]),
+            el("span", { class: "turn-request", "data-part": "turn-request" }, [shownRequest(turn.request, state.uiLocale)]),
             el("span", { class: "turn-summary" }, [ownWords(turn.summary, state.uiLocale)]),
           ]);
         }),
@@ -1976,7 +1986,7 @@ class Panel {
       const current = running && line.step === state.steps.length - 1 && state.phase === "working";
       setAttr(row, "data-state", current ? "current" : "done");
       setAttr(row, "aria-current", current ? "step" : null);
-      setAttr(row, "data-dry", line.dry ? "true" : null);
+      setAttr(row, "data-dry", line.dry ? barText(state).dryStep : null);
       setAttr(row, "data-kind", line.step === null ? "instruction" : null);
     });
     setShown(this.steps, lines.length > 0);
@@ -2178,6 +2188,7 @@ export function createView(
   };
 
   return (state) => {
+    setAttr(root, "lang", state.uiLocale);
     stars.update(state);
     firstUse.update(state);
     if (root.dataset["phase"] !== state.phase) root.dataset["phase"] = state.phase;
