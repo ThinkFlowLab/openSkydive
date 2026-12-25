@@ -8,6 +8,9 @@ named and no language is known.
 The line has no element numbers, so they are kept from the model only while typing is the way in: a reply to anything
 but typing that arrived, once the window's keypad was on one line, lists it in full. Only what the model reads
 changes: the bridge's checks and the gate read the driver's own text.
+
+A calculation typed without the key that works it out leaves its last number on the display, where a model takes it for
+the answer. While a keypad's window shows that number, the reply says so.
 """
 
 import json
@@ -19,7 +22,15 @@ from .plan_steps import TOOL as RUN_PLAN
 _WINDOW = re.compile(r"Window (\d+)[:,].*")
 _BUTTON = re.compile(r"\d+ button ([^|,(\"=][^|,(\"=]*|=)")  # a name only: a state or a value keeps the line whole
 _DIGITS = frozenset("0123456789")
+_APP = re.compile(r"\('(application:\w+)'\)")
+_ACTION = re.compile(r"^Action \[.*", re.M)
+_TYPED = re.compile(r"""\btype_text\(\s*(?:text\s*=\s*)?(["'])((?:(?!\1)[^\\\n])*)\1""")
+_SHOWN = re.compile(r"(?:\btext\b|\bValue:)([^|\n]*)")
+_NUMBER = r"\d+(?:[.,]\d+)*"
+_OPEN = re.compile(rf"[a-zA-Z]?{_NUMBER}\s*[^\w\s.,=][^=\n]*?({_NUMBER})\s*")  # also after a C; no =
 _LINE = 'on-screen keys, typed all at once with app.type_text("...", window={window}): {keys} (read again to click one)'
+_UNFINISHED = ('\n\nWhat was typed last, "{typed}", has not been worked out: the window shows its last number, {number}, '
+               'as it was typed. That is not a result.')
 
 
 class ScreenKeys:
@@ -27,10 +38,12 @@ class ScreenKeys:
 
     def __init__(self) -> None:
         self._on_one_line: set[str] = set()
+        self._unfinished: tuple[str, str] | None = None  # what was typed last on a keypad, and its last number
 
     def forget(self) -> None:
         """A new task begins: its first look at a keypad is one line again."""
         self._on_one_line.clear()
+        self._unfinished = None
 
     def show(self, parts: list[str], tool: str, arguments: object) -> list[str]:
         """The ``parts`` of a reply to ``tool``, each keypad on one line unless the model needs its numbers."""
@@ -38,7 +51,35 @@ class ScreenKeys:
         shown: set[str] = set()
         parts = [self._shorten(part, typed, shown) for part in parts]
         self._on_one_line |= shown
+        reply = "".join(parts)
+        if typed or _ACTION.search(reply):  # else a look, which leaves what was typed as it is
+            self._unfinished = self._left_open(tool, arguments, reply) if typed else None
+        if self._unfinished and self._shows(reply, self._unfinished[1]):
+            parts[-1] += _UNFINISHED.format(typed=self._unfinished[0], number=self._unfinished[1])
         return parts
+
+    def _left_open(self, tool: str, arguments: object, reply: str) -> tuple[str, str] | None:
+        """The end of what the call typed, when it went to a keypad and nothing worked it out."""
+        apps = {app for window in self._on_one_line for app in _APP.findall(window)}
+        if apps.isdisjoint(_APP.findall(reply)):
+            return None
+        text = _last_typed(tool, arguments, reply)
+        typed = re.split(r"[=\n]", text)[-1].strip() if text else ""
+        match = _OPEN.fullmatch(typed)
+        return (typed, match[1]) if match else None
+
+    def _shows(self, reply: str, number: str) -> bool:
+        """Whether a keypad's window, or what the code printed of it, has a text whose one number is ``number``."""
+        window = None
+        for line in reply.split("\n"):
+            header = _WINDOW.match(line)
+            if header:
+                window = header[0]
+            if (window is None or window in self._on_one_line) and any(
+                    [_plain(found) for found in re.findall(_NUMBER, text)] == [_plain(number)]
+                    for text in _SHOWN.findall(line)):
+                return True
+        return False
 
     def _shorten(self, text: str, typed: bool, shown: set[str]) -> str:
         out, window, number = [], None, ""
@@ -76,17 +117,44 @@ def _keypad(lines: list[str], depth: int, window: str) -> list[str] | None:
     return [*rest, "\t" * depth + _LINE.format(window=window, keys=", ".join(keys))]
 
 
-def _types(tool: str, arguments: object) -> bool:
-    """Whether the call typed text, as code or as a step of a plan."""
-    if tool != RUN_PLAN:
-        return "type_text" in str(arguments)
+def _plain(number: str) -> str:
+    return number.replace(",", "")
+
+
+def _last_typed(tool: str, arguments: object, reply: str) -> str | None:
+    """The text a call typed, when that was the last thing it did; None when it is not known."""
+    if tool == RUN_PLAN:
+        steps = _steps(arguments)
+        last = steps[-1] if steps and re.search(rf"^{len(steps)}\. ", reply, re.M) else None  # it came to the last step
+        return last.get("text") if isinstance(last, dict) and last.get("kind") == "type" else None
+    actions = _ACTION.findall(reply)
+    if not actions or "/ insert." not in actions[-1]:
+        return None
     if isinstance(arguments, str):
         try:
             arguments = json.loads(arguments)
         except ValueError:
-            return False
+            return None
+    code = arguments.get("code") if isinstance(arguments, dict) else None
+    calls = _TYPED.findall(code) if isinstance(code, str) else []
+    return calls[-1][1] if calls and len(calls) == code.count("type_text(") else None
+
+
+def _types(tool: str, arguments: object) -> bool:
+    """Whether the call typed text, as code or as a step of a plan."""
+    if tool != RUN_PLAN:
+        return "type_text" in str(arguments)
+    return any(isinstance(step, dict) and step.get("kind") == "type" for step in _steps(arguments))
+
+
+def _steps(arguments: object) -> list:
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments)
+        except ValueError:
+            return []
     steps = arguments.get("steps") if isinstance(arguments, dict) else None
-    return any(isinstance(step, dict) and step.get("kind") == "type" for step in steps or ())
+    return steps if isinstance(steps, list) else []
 
 
 def _depth(line: str) -> int:

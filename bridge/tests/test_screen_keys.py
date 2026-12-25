@@ -102,3 +102,98 @@ def test_a_double_zero_is_a_key():
 
 def test_text_that_is_no_window_is_left_alone():
     assert _show(ScreenKeys(), KEYS) == KEYS
+
+
+TYPED = ("Window 0: \"Calculator\", App: \"win32calc\"; computer.app('application:1a').read(window=0).\nTree: not requested\n\n"
+         "Action [dispatched]: #1 Window 0 / insert. The original window's input queue accepted the characters. Read the "
+         "window to verify their effect.")
+KEY = "\nAction [dispatched]: #2 Window 0 / key. The original window's input queue accepted the key messages."
+SAID = ('\n\nWhat was typed last, "99-42", has not been worked out: the window shows its last number, 42, as it was typed. '
+        "That is not a result.")
+
+
+def _display(history, result):
+    """The display as the driver read it, in a run that then reported 99 - 42 = 42."""
+    return (f'\t\t\t4 text (read-only) Running History, Value: "{history}"\n\t\t\t5 text Memory\n'
+            f'\t\t\t6 text (read-only, reports focus) Result, Value: "{result} "\n\t\t\t7 text {result}\n')
+
+
+def _calc(history, result):
+    return HEAD + "\t3 dialog\n" + _display(history, result) + "\t8 dialog\n" + KEYS + TAIL
+
+
+def _code(text, then=""):
+    return "computer_use", json.dumps({"code": f'app.type_text("{text}", window=0){then}'})
+
+
+def _after(call, reply, screen, look=READ):
+    keys = ScreenKeys()
+    _show(keys, CALC)
+    return _show(keys, reply, call), _show(keys, screen, look)
+
+
+def test_a_sum_that_was_not_worked_out_is_told_from_a_result():
+    typed, read = _after(_code("12*7=25+18=99-42"), TYPED, _calc("99 - ", "42"))
+    assert typed == TYPED  # nothing on the screen was read yet
+    assert read.endswith(SAID)
+
+
+@pytest.mark.parametrize("printed", [
+    "['\\t\\t\\t6 text (read-only, reports focus) Result, Value: \"42 \"']",
+    "~\t\t\t7 text 42",
+    "7 text Display is 42",
+])
+def test_what_the_code_printed_of_the_window_is_enough(printed):
+    assert _after(_code("99-42"), TYPED, printed)[1] == printed + SAID
+
+
+def test_a_clear_key_typed_first_changes_nothing():
+    assert '"C99-42", has not been worked out' in _after(_code("C99-42"), TYPED, _calc("99 - ", "42"))[1]
+
+
+def test_typing_and_reading_in_one_call_is_told_at_once():
+    reply = _calc("99 - ", "42") + "\n\n" + TYPED
+    assert _after(_code("99-42", "\\nprint(app.read())"), reply, "")[0].endswith(SAID)
+
+
+def test_a_plan_that_ends_with_typing_is_told_too():
+    call = "run_plan", {"steps": [{"kind": "type", "text": "12*7="}, {"kind": "type", "text": "99-42"}]}
+    ran = "1. first -> ok (run 9 ms)\n2. last -> ok (run 9 ms)\n\nThe app now:\n\n"
+    assert _after(call, ran + _calc("99 - ", "42"), "")[0].endswith(SAID)
+    stopped = "1. first -> ran, but the check failed\nSteps after 1 were not run.\n\nThe app now:\n\n"
+    assert "worked out" not in _after(call, stopped + _calc("99 - ", "42"), "")[0]
+
+
+def test_it_is_said_until_the_sum_is_worked_out():
+    keys = ScreenKeys()
+    _show(keys, CALC)
+    _show(keys, TYPED, _code("99-42"))
+    assert _show(keys, _calc("99 - ", "42")).endswith(SAID)
+    assert _show(keys, _calc("99 - ", "42")).endswith(SAID)
+    assert "worked out" not in _show(keys, TYPED + KEY, ("computer_use", {"code": 'app.press_key("Return", window=0)'}))
+    assert "worked out" not in _show(keys, _calc("0 + ", "42"))
+
+
+@pytest.mark.parametrize(("call", "reply", "screen"), [
+    (_code("12*7=25+18=99-42="), TYPED, _calc("", "57")),
+    (_code("99-42\\\\n"), TYPED, _calc("", "57")),
+    (_code("0+42="), TYPED, _calc("", "42")),                             # a result that is the last number
+    (_code("99-42", '\\napp.press_key("Return")'), TYPED + KEY, _calc("", "57")),
+    (_code("99-42"), TYPED, _calc("", "57")),                             # worked out as it is typed
+    (_code("99-42"), TYPED, _calc("99 - 42", "57")),
+    (_code("5550142"), TYPED, _calc("", "5550142")),                      # one number is no sum
+    (_code("99-42"), TYPED, "Window 1, App: \"notes\"; computer.app('application:2b').read(window=1).\n\t7 text 42"),
+    (_code("99-42"), TYPED.replace("application:1a", "application:2b"), "7 text 42"),  # typed into no keypad
+    (_code("99-42"), NOT_SHOWN + TYPED, _calc("", "42")),
+    (("computer_use", {"code": 'for s in ("12*7", "99-42"): app.type_text(s)'}), TYPED, _calc("99 - ", "42")),
+])
+def test_nothing_is_said_of_other_entries(call, reply, screen):
+    assert not any("worked out" in text for text in _after(call, reply, screen))
+
+
+def test_the_next_task_does_not_hear_of_it():
+    keys = ScreenKeys()
+    _show(keys, CALC)
+    _show(keys, TYPED, _code("99-42"))
+    keys.forget()
+    assert "worked out" not in _show(keys, _calc("99 - ", "42"))
