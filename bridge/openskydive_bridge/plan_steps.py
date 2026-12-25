@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from .app_selector import DESCRIPTION as APP_DESCRIPTION
 from .app_selector import MAX_CANDIDATES, Selector, candidates, selector
 from .element_labels import tree_labels
+from .gate import _ROLES
 from .tree_lines import elements_on
 
 TOOL = "run_plan"
@@ -63,6 +64,8 @@ STEP_SCHEMA = {
         "title": {"type": "string", "description": "A few words for the user, e.g. 'Press 7'."},
         "element": {"type": "integer", "description": "Element number from the app's tree, with `label`."},
         "label": {"type": "string", "description": "The words after that number in the tree."},
+        "window": {"type": "integer", "description": "type or key without `element`: the number of the window in the "
+                                                     "app's tree that has the focus, as in 'Window 0'."},
         "at": {
             "type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2,
             "description": "Instead of `element`: a point in the app's latest screenshot, in its pixels.",
@@ -141,7 +144,8 @@ predict (a page loads, a menu or dialog opens, a list scrolls).
   coming to block its window, or its current window changing, after a step whose `expect` is not
   `screen_change`. Nothing runs while the app's window is minimized, on another desktop space or
   blocked by one of its dialogs.
-- Typing or a key with no `element` goes to whatever has the focus: since the last step with a
+- Typing or a key with no `element` goes to whatever has the focus in `window`, the number of the app's
+  current window in the tree (`Window 0`): since the last step with a
   `tree_text` or `screen_change` check, no click, Return, Space, Escape or shortcut may have run with
   `expect` `none`. After a
   `screen_change` that opened a dialog, it is asked about.
@@ -230,6 +234,7 @@ class Step:
     pages: float = 1.0
     seconds: float = 0.0
     risky: bool = False
+    window: int | None = None  # where typing or a key with no element goes, as the tree numbers it
     corrected: str = ""  # what the report says when the step presses another key than the model wrote (_digit_key)
 
     def risk(self) -> str | None:
@@ -372,6 +377,37 @@ def _without_numbers(line: str) -> str:
     return line
 
 
+# Where the keyboard focus is, as the driver writes it among an element's states, in the parentheses right after its
+# role: "check box (on, reports focus) Lights". The same words in a name or a value are the app's.
+_FOCUS_MARK = "reports focus"
+_ROLE_STATES = re.compile(
+    rf"^(\s*(?:\[[ xX✓-]?\] )?(?:(?:{'|'.join(_ROLES)}|[^\s()]+) )?)\(([^()]*)\)", re.IGNORECASE)
+
+
+def without_focus(words: str) -> str:
+    """An element's words, or a part of them that begins at its role or states, without the driver's focus mark: a
+    click gives a control the focus, which says nothing about what it shows."""
+    states = _ROLE_STATES.match(words) if _FOCUS_MARK in words else None
+    if states is None:
+        return words
+    kept = ", ".join(state for state in states[2].split(", ") if state != _FOCUS_MARK)
+    if kept:
+        return f"{states[1]}({kept}){words[states.end():]}"
+    return (states[1].rstrip() + words[states.end():]).lstrip()
+
+
+def _tree_without_focus(tree: str) -> str:
+    return "\n".join(_line_without_focus(line) if _FOCUS_MARK in line else line for line in tree.splitlines())
+
+
+def _line_without_focus(line: str) -> str:
+    for element in reversed(elements_on(line)):
+        if element.at is not None:
+            start = element.at + len(f"{element.number} ")
+            line = line[:start] + without_focus(element.words) + line[start + len(element.words):]
+    return line
+
+
 # A control's value that is a number and nothing else. The driver writes the same one as ``Value: 84`` or as
 # ``Value: "84 "``; ASCII digits and spaces only, and the value must end where the number does.
 _NUMBER = r"[-−]?[0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?"
@@ -398,7 +434,10 @@ def count_shown(text: str, tree: str, entered: tuple[list[str], list[str]] | Non
     or a digit: "5" is not in "59". A number given as a control's value is the whole value, in either form
     the driver writes it; a number of four digits or more counts with its groups parted by commas or not, as apps
     write 1368 both ways, except where the text names a ``Value:``; where the comma is the decimal mark, 1,368 counts
-    as 1368 too. With ``entered`` (typed texts, runs of pressed keys), only outside what those put on screen."""
+    as 1368 too. The driver's focus mark counts only for a text that has it. With ``entered`` (typed texts, runs of
+    pressed keys), only outside what those put on screen."""
+    if _FOCUS_MARK not in text:
+        tree = _tree_without_focus(tree)
     text, words = visible(text), visible(words_of(tree))
     if re.search(r"\d{4}", _ungrouped(text)) and "Value:" not in text:
         text, words = _ungrouped(text), _ungrouped(words)
@@ -577,6 +616,11 @@ def is_toggle(tree: str, number: int | None) -> bool:
     return any(_TOGGLE.search(words.split(",", 1)[0]) for words in after)
 
 
+def has_toggle_role(words: str) -> bool:
+    """Whether an element's words begin with a toggle's role: "Switch" in a list's name does not make it one."""
+    return _TOGGLE.match(words) is not None
+
+
 # ---- the app's window ----------------------------------------------------------------------------
 #
 # What `computer.app(X).read(view="tree")` says about the app's windows, as the driver at 8f79c0b
@@ -699,6 +743,18 @@ def unusable(state: WindowState) -> str | None:
         return None
     return (f"is blocked by window {state.blocked_by} of the same app, a dialog or sheet that waits for an "
             "answer")
+
+
+def other_window(window: int, tree: str) -> str | None:
+    """Why input meant for this window is not sent, or None when it is the app's current window in the tree.
+
+    Nothing is guessed: with another window current, or none told, the input goes nowhere."""
+    target = window_state(tree).target
+    if target == str(window):
+        return None
+    if target is None:
+        return f"which window of the app is current cannot be told from its tree, so nothing goes to window {window}"
+    return f"window {window} is not the app's current window, which is window {target}; read the app again"
 
 
 def surprise(before: WindowState, after: WindowState) -> str | None:
@@ -835,6 +891,11 @@ def read_step(data: object, tree: str | None) -> Step:
         at = (_number({"x": at[0]}, "x"), _number({"y": at[1]}, "y"))
         if at[0] < 0 or at[1] < 0:
             raise InvalidStep("at must be a point inside the screenshot")
+    window = data.get("window")
+    if isinstance(window, str) and re.fullmatch(r"0|[1-9][0-9]{0,7}", window):
+        window = int(window)
+    if window is not None and (isinstance(window, bool) or not isinstance(window, int) or window < 0):
+        raise InvalidStep("window must be a whole number from the tree")
     risky = data.get("risky", False)
     if not isinstance(risky, bool):
         raise InvalidStep("risky must be true or false")
@@ -867,6 +928,11 @@ def read_step(data: object, tree: str | None) -> Step:
     seconds = _number(data, "seconds") or 0.0
     if kind == "wait" and (element is not None or not 0 < seconds <= MAX_WAIT):
         raise InvalidStep(f"wait takes no element and needs seconds in (0, {MAX_WAIT:g}]")
+    if window is not None:
+        if kind not in ("type", "key") or element is not None:
+            raise InvalidStep("window is for type or key without an element")
+        if tree is not None and (why := other_window(window, tree)) is not None:
+            raise InvalidStep(why)
     corrected = ""
     if element is not None:
         if tree is not None:
@@ -885,7 +951,7 @@ def read_step(data: object, tree: str | None) -> Step:
                           "showing its new state")
     if kind in ("type", "key") and tree is not None and is_secret_field(tree, element):
         risky = True  # the user's policy: a password is typed only after the user said yes (gate.py)
-    return Step(kind, title, expect, element, label, at, text, direction, pages, seconds, risky, corrected)
+    return Step(kind, title, expect, element, label, at, text, direction, pages, seconds, risky, window, corrected)
 
 
 def _expect(data: object) -> Expect:
@@ -915,8 +981,13 @@ def _check_element(element: int, label: str | None, tree: str | None) -> None:
                           "use the number written in front of it")
 
 
+def numbered(step: Step) -> bool:
+    """Whether the step names an element or a window by a number the driver gave it, which a reset ends."""
+    return step.element is not None or step.window is not None
+
+
 _DIGITS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
-_PRESS_DIGIT = re.compile(r"(?:(?:press|click|tap|enter)(?: the)?(?: (?:key|digit|number|button))? )?([0-9])", re.I)
+_PRESS_DIGIT = re.compile(r"(?:press|click|tap|enter)(?: the)?(?: (?:key|digit|number|button))? ([0-9])", re.I)
 
 
 def _digit(labels: list[str]) -> int | None:
@@ -931,7 +1002,8 @@ def _digit(labels: list[str]) -> int | None:
 def _digit_key(title: str, element: int, label: str | None, tree: str) -> tuple[int, str | None]:
     """The key a step titled "Press 1" presses, and its label. A model often takes the first row of a keypad's tree
     (7, 8, 9) for 1, 2, 3. The title is what the user is shown, so a step on another digit's key goes to the one
-    button with the title's digit; with none or several of them it is refused."""
+    button with the title's digit; with none or several of them it is refused. A title that is only a number changes
+    nothing: it may count the plan's steps."""
     wanted = _PRESS_DIGIT.fullmatch(title.strip())
     if wanted is None:
         return element, label
@@ -1092,6 +1164,7 @@ def step_code(app: Selector, step: Step, *, quick: bool = False) -> str | None:
 
     ``quick``: a click of an element with no picture after it (driver patch 0027; ``PlanRun._unseen`` says when)."""
     target = _place(app, step)
+    window = "" if step.window is None else f", window={step.window}"
     match step.kind:
         case "click":
             if quick and step.element is not None:
@@ -1101,9 +1174,9 @@ def step_code(app: Selector, step: Step, *, quick: bool = False) -> str | None:
             option = "ClickOption(count=2)"
             return f"{target}.click({option})" if step.element is not None else f"{target}.click({option}, {_at(step)})"
         case "type":
-            return f"{target}.type_text({json.dumps(step.text, ensure_ascii=False)})"
+            return f"{target}.type_text({json.dumps(step.text, ensure_ascii=False)}{window})"
         case "key":
-            return f"{target}.press_key({json.dumps(step.text, ensure_ascii=False)})"
+            return f"{target}.press_key({json.dumps(step.text, ensure_ascii=False)}{window})"
         case "scroll":
             where = "" if step.element is not None else f", {_at(step)}"
             return f"{target}.scroll({json.dumps(step.direction)}{where}, pages={step.pages:g})"

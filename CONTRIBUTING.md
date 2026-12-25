@@ -161,8 +161,8 @@ deleting, paying, buying, publishing.
    enters it), the variable that holds its key and the page where people get one. Use `null` for the key and its page
    when it runs locally. Set `suggestedModel` to one model whose maker documents image input and tool calls over the API
    the bridge uses, and say in the pull request whether you ran a desktop task with it. Leave it empty when the server
-   names its own models. `exampleModel` is grey text in an empty field. The bridge, the app's core and its windows
-   all read this file: the welcome window and Settings then offer the provider, and `redact.py` scrubs its key.
+   names its own models. The bridge, the app's core and its windows all read this file: the welcome window and Settings
+   then offer the provider, and `redact.py` scrubs its key.
 2. If it needs more than an OpenAI-compatible client, choose its client in `resolve` in
    `bridge/openskydive_bridge/model_config.py`.
 3. Add it to [docs/models.md](docs/models.md) and [docs/privacy.md](docs/privacy.md), and to the provider lists in the

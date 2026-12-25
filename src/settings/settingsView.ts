@@ -9,8 +9,9 @@ import type { View } from "../core/overlayState";
 import { modelCheckHint, classifyModelConnection, type Appearance, type HistoryItem, type Install, type Language, type Settings, type SettingsApi, type UpdateStatus } from "./api";
 import { Drafts, hasUnsaved } from "./drafts";
 import { realtimeInUse, taskModelInUse, tasksInUse } from "./inUse";
-import { createModelPicker, whileLocked } from "./modelPicker";
+import { changed, createModelPicker, whileLocked } from "./modelPicker";
 import { notesPane } from "./notesPane";
+import { savedModels } from "./savedModels";
 import { StoredSettings, type Change, type Draw } from "./storedSettings";
 import { configuredName, createTaskModes, type TaskModes } from "./taskModes";
 import { VoicePane } from "./voicePane";
@@ -211,7 +212,7 @@ function modelSection(follow: Saving["follow"], content: HTMLElement[]): HTMLEle
   let wasUsed: boolean | null = null;
   follow((now) => {
     const instead = realtimeInUse(now);
-    title.textContent = configuredName(now.model, resolveUiLocale(now.uiLanguage) === "zh-CN");
+    title.textContent = onboardingCopy(resolveUiLocale(now.uiLanguage)).addModel;
     why.textContent = instead === null ? "" : ` (not used while ${instead} is on)`;
     const used = instead === null;
     if (used !== wasUsed) node.open = used || isBusy(node);
@@ -219,6 +220,9 @@ function modelSection(follow: Saving["follow"], content: HTMLElement[]): HTMLEle
   });
   return node;
 }
+
+const fold = (title: string, open: boolean, content: HTMLElement[]): HTMLDetailsElement =>
+  el("details", { class: "model-form", ...(open ? { open: "" } : {}) }, [el("summary", {}, [el("h3", {}, [title])]), ...content]);
 
 /** What the last check says: that this is the latest version, that there is a newer one, or why it is not known. */
 function checkResult({ available, lastCheck }: UpdateStatus, zh: boolean): HTMLElement[] {
@@ -639,13 +643,13 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       const verifyHint = el("p", { class: "hint", "data-part": "saved-verify-hint", hidden: "" });
       const picker = createModelPicker(
         {
-          keyStatus: (provider) => api.keyStatus(provider),
-          storeKey: async (variable, key) => {
-            await api.storeKey(variable, key);
+          keyStatus: (provider, server) => api.keyStatus(provider, server),
+          storeKey: async (variable, key, server) => {
+            await api.storeKey(variable, key, server);
             await modes.refresh();
           },
           saveModel: async (change) => {
-            await stored.change(() => change);
+            await stored.change(({ model, customAddress, serverAddresses }) => changed({ model, customAddress, serverAddresses }, change));
             refusals.clear();
           },
           ...(api.openKeyPage === undefined ? {} : { openKeyPage: (provider) => api.openKeyPage!(provider) }),
@@ -676,9 +680,9 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         drafts.forget("models", picker, () => {});
         await show("models");
       });
+      const copy = onboardingCopy(resolveUiLocale(stored.now.uiLanguage));
       into.append(
-        setupCheck(),
-        modes.node,
+        savedModels({ follow, save, switched: render }),
         modelSection(follow, [
           demoOn,
           picker,
@@ -689,7 +693,11 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         saved.node,
         verifyHint,
       );
-      into.append(el("h3", {}, [zh ? "快速本地模型" : "Fast local model"]), localModelLine());
+      into.append(
+        fold(copy.liveModels, stored.now.taskModel !== "configured", [modes.node]),
+        fold(copy.clickHelper, false, [localModelLine()]),
+        fold(copy.checkWholeSetup, false, [setupCheck()]),
+      );
     },
     async voice(into) {
       into.append(voicePane.node);

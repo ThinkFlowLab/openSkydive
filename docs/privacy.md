@@ -10,7 +10,7 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
 - **To the model provider you pick:** your task, and the screenshots and accessibility text of the apps the
   agent works in. In [Private mode](private-mode.md), only steps that pass the check run. Those steps read
   screenshots and accessibility text from the one app you share. Code written to get past the check is not covered; see
-  [what Private mode does not guarantee](private-mode.md#what-private-mode-does-not-guarantee). With Ollama or LM Studio, model calls stay on your computer.
+  [what Private mode does not guarantee](private-mode.md#what-private-mode-does-not-guarantee). With Ollama or LM Studio, model calls stay on your computer, unless you enter another computer's address: they go there then.
   Outside Private mode, a task's first request also carries the names of the apps running then (each with its other
   names and its number of open windows, not their window titles), and, when the request names one app, that app's
   accessibility text, read before the model asks for it. When a step names an app that is not found, the names of the
@@ -34,14 +34,17 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   | OpenAI | `https://api.openai.com/v1` | `OPENAI_API_KEY` |
   | Google | `https://generativelanguage.googleapis.com/v1beta/openai/` | `GEMINI_API_KEY` |
   | DeepSeek | `https://api.deepseek.com` | `DEEPSEEK_API_KEY` |
-  | Ollama | `http://localhost:11434/v1` (your computer) | none |
-  | LM Studio | `http://localhost:1234/v1` (your computer) | none |
+  | Ollama | `http://localhost:11434/v1` (your computer), or the address you enter | none |
+  | LM Studio | `http://localhost:1234/v1` (your computer), or the address you enter | none |
   | Custom server | the address you enter | `OPENSKYDIVE_API_KEY`, optional |
 
   OpenRouter passes a request on to a company that runs the model you chose. For the default, `qwen/qwen4-35b-a3b`, openSkydive names
   the companies to try first (PrimeIntellect at its standard tier, Inworld, DeepInfra). `OPENSKYDIVE_HOSTS` names others, or `default` none.
-- **A custom server** receives the same model requests, and `OPENSKYDIVE_API_KEY` if it is set, at the address you enter.
-  The address is kept in `settings.json` on your computer.
+- **A custom server** receives the same model requests, and its key if you gave one, at the address you enter. A key
+  you save is kept in the keychain for that address and goes to no other. `OPENSKYDIVE_API_KEY` in your environment
+  goes only to the server in `OPENSKYDIVE_API_BASE`. Each address is kept with its model in `settings.json` on your
+  computer. A key saved by an earlier version stays with the server that was in use when this version first started.
+  If `settings.json` was deleted, the app cannot tell whose key it was: enter it again.
 - **The Qwen brain** is off by default. Only **Settings → Models → How tasks run → Another realtime model → Qwen Omni (realtime)** turns
   it on in the app, never another agent, a shortcut or something said; it cannot be picked without the DashScope
   variables below, and it is never used in Private mode, where your configured model runs, or in Demo. A change applies from the
@@ -61,7 +64,7 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   or Gemini when you turn Cloud voice on. On Automatic nothing is sent. A task another agent starts through MCP goes
   without it. The choice is kept in `settings.json`.
 - **Streaming: one Gemini Live session for the voice and the actions** (experimental) is off by default. Only
-  **Settings → Models → How tasks run → Streaming**, or **Streaming** on the voice page of setup on Windows, turns it on in the app, never another agent, a shortcut or something
+  **Settings → Models → How tasks run → Streaming** turns it on in the app, never another agent, a shortcut or something
   said. It cannot be picked without a Gemini API key or on Linux, and it is never used in Private mode or Demo. While it is picked,
   the app hands `GEMINI_API_KEY` from your environment, login shell or keychain to the bridge it starts, for typed tasks
   too and whichever voice you use. A key you paste there is kept in the system keychain. A bridge run on its own (QA) is
@@ -88,13 +91,15 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   under `dev.thinkflowlab.openskydive`. openSkydive can replace a saved key but never deletes one: remove it in the
   keychain itself.
 - **Setup on Windows and Linux** looks for every listed provider's key and shows the variable's name and where the key was
-  found, never the key. **Check again** reads those variables again, and the ones Qwen and a custom server need: from your
-  user and system environment variables in the Windows registry, or from your login shell on Linux. Nothing is sent.
+  found, never the key. On a Mac it looks only for the key of the provider you pick. **Check again** reads those variables again, and the ones Qwen and a custom server need: from your
+  user and system environment variables in the Windows registry, or from your login shell on Linux and macOS. Nothing is sent.
 - **A Cloud voice key** goes to its provider while Cloud voice is on and when you click **Test connection** or opt into connection tests in **Check setup** (with Streaming, the Gemini key also goes to Google for each task). With `OPENSKYDIVE_GEMINI_URL` set, the Gemini key goes to that address instead of Google in all these cases, but only when the app was started with that variable: one set only in your login shell's profile is not seen, and everything goes to Google. The app looks a provider's variables up in your
-  environment, login shell or keychain when **Settings → Voice** or the setup window's voice page shows that provider, when it
+  environment, login shell or keychain when **Settings → Voice** shows that provider, when it
   starts the bridge with that voice saved, and when the bar starts, opens or hears of changed settings with that voice picked. It looks up the Gemini key also when no voice is picked, at that start and as you open the bar. It hands them to the bridge after you click **Use this key** or **Save key**
-  in **Settings → Voice** (**Save** for Qwen), or **Save and continue** in setup, and a Gemini key you gave the app also when no voice is picked, except in Private mode. Your task model's key also works for the same company's voice.
+  in **Settings → Voice** (**Save** for Qwen), and a Gemini key you gave the app also when no voice is picked, except in Private mode. Your task model's key also works for the same company's voice.
   The bridge sees every variable the app itself was started with, whatever you pick.
+- **Connect** in setup saves the model and sends it “Reply with OK.” with its key when you click it. No audio, window text or
+  screenshot goes with it.
 - **Check setup** in **Settings → Models** looks up credentials locally. Only with **Include connection tests**
   checked can it send “Reply with OK.” to the configured task model or open and close a realtime session with
   the selected provider. It also checks the selected supported cloud voice with a session. Sessions include
@@ -144,7 +149,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 
 | File | What it has |
 | --- | --- |
-| `settings.json` | Your choices in Settings, the mode you last picked, where you left the Cloud voice switch and the picture boxes ticked for each provider, the custom server's address, the region and ID of your Qwen workspace and the name of the app Private mode shares, and whether setup was shown. No keys. |
+| `settings.json` | Your choices in Settings, the mode you last picked, where you left the Cloud voice switch and the picture boxes ticked for each provider, the models you connected, the addresses you entered for Ollama, LM Studio and a custom server, the region and ID of your Qwen workspace and the name of the app Private mode shares, and whether setup was shown. No keys. |
 | `settings-unreadable.json` | Only after `settings.json` could not be read in full: a copy of that file, or of the one you put in its place by hand, with the same access rights. A later copy takes its place. openSkydive never reads or deletes it. |
 | `bar-spot.json` | Where you dragged the bar to, and the display scaling of that screen. |
 | `mascot-spot.json` | Where you dragged the mascot to, and the display scaling of that screen. |
@@ -303,14 +308,13 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   next opening starts neither. While it is off, a click on the mic in the panel starts the voice picked in **Settings → Voice**, which is
   dictation or a cloud voice. Dictation then listens until the bar closes or a task starts. A running task goes on. openSkydive keeps which voice you picked. Turned on again, the switch starts nothing in an open bar.
 - **Gemini starts with the bar** when it is your voice, its key is there and both speech models are downloaded. It is your
-  voice if you picked it in **Settings → Voice** or in setup. If you never picked a voice, it is also yours once you gave
+  voice if you picked it in **Settings → Voice**. If you never picked a voice, it is also yours once you gave
   openSkydive a Gemini key: one saved in the app, or the one your Google task model or Streaming uses. A
   `GEMINI_API_KEY` that is only in your environment does not count until you click **Use this key**. From then on Google
   gets what you say while the bar is open, billed to your key, with the pictures you ticked for Gemini and none otherwise. Pick **Dictation** in **Settings → Voice** to stop this for good.
   A key given to the app changes nothing if a version from before this default saved your settings, or if setup saved
-  **Dictation**: pick Gemini in **Settings → Voice** once. A key you save on setup's voice page stays in the keychain after
-  **Not now**, and your voice stays as it was. If that was dictation, setup saves **Dictation** with a Gemini key. If you
-  never picked a voice and select **Dictation** on that page, **Not now** saves it too where a Gemini key had decided.
+  **Dictation**: pick Gemini in **Settings → Voice** once. Setup connects a model for tasks only: if your voice is
+  dictation when you connect Google there, setup saves **Dictation**.
 - **A voice you left on** (Gemini, GPT Realtime, OpenRouter, Qwen or Local ASR + Chat) starts when you open the bar, also after a restart of the app, with
   the pictures you ticked for it. It is on while you have not stopped it with the microphone since you turned it on.
   Stopping it that way also ends dictation, and keeps the voice off, also after a restart, until you turn it on, tick **Listen when

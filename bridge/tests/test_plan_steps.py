@@ -12,6 +12,7 @@ from openskydive_bridge.plan_steps import (
     MAX_STEPS,
     PROMPT_SECTION,
     InvalidStep,
+    count_shown,
     element_label,
     element_line,
     is_secret_field,
@@ -222,7 +223,7 @@ KEYS = ("1 window Calculator\n\t63 button One, Visual label: 64\n\t\t64 text One
         "\t\t76 text Seven\n\t9 button 7\n\t38 button Clear, Visual label: 39\n")
 
 
-@pytest.mark.parametrize("title, element, label", [("Press 1", 75, "Seven"), ("1", 9, "7"),
+@pytest.mark.parametrize("title, element, label", [("Press 1", 75, "Seven"), ("Tap 1", 9, "7"),
                                                    ("Press the digit 1", 75, "button Seven")])
 def test_a_step_titled_with_one_digit_presses_the_one_key_with_that_digit(title, element, label):
     read = read_step({**_press(element, label), "title": title}, KEYS)
@@ -278,6 +279,12 @@ def test_a_label_that_is_not_its_element_s_is_refused_whatever_the_title_says(la
                                                    ("Press 12", 63, "One"), ("Clear 1 entry", 75, "Seven")])
 def test_a_title_that_names_the_key_or_no_single_digit_is_let_through(title, element, label):
     assert read_step({**_press(element, label), "title": title}, KEYS).element == element
+
+
+def test_a_title_that_is_only_a_number_is_a_step_s_place_in_the_plan_and_changes_no_key():
+    # Steps titled "1", "2", "3" on a PIN pad whose element and label agree on another digit.
+    read = read_step({**_press(9, "7"), "title": "1"}, KEYS)
+    assert read.element == 9 and not read.corrected
 
 
 def test_an_icon_two_buttons_claim_is_refused():
@@ -694,3 +701,22 @@ def test_a_caption_cannot_receive_text_for_the_field_next_to_it():
     with pytest.raises(InvalidStep, match="text field.*2"):
         read_plan(plan(edit), tree)
     assert read_plan(plan(dict(edit, element=2)), tree).steps[0].element == 2
+
+
+FOCUSED = "Tree: full\n\t5 check box (on, replace-only, reports focus) Banana | 6 button (reports focus) OK\n"
+
+
+@pytest.mark.parametrize("text, tree, times", [
+    ("check box (on, replace-only) Banana", FOCUSED, 1),
+    ("button OK", FOCUSED, 1),
+    ("check box (off, replace-only) Banana", FOCUSED, 0),
+    ("(on, replace-only, reports focus) Banana", FOCUSED, 1),  # a check that asks for the focus still finds it
+    ("reports focus", FOCUSED, 2),
+    ("text field (text-input) Name", "\t5 text field (reports focus, text-input) Name\n", 1),
+    # What an app shows is compared as it is.
+    ("text Lamp (on)", "\t5 text Lamp (on, reports focus)\n", 0),
+    ("text Lamp left", "\t5 text Lamp (reports focus) left\n", 0),
+    ("text Note, Value: check box (on)", "\t5 text Note, Value: check box (on, reports focus)\n", 0),
+])
+def test_a_check_leaves_out_the_focus_mark_the_driver_writes_after_a_role(text, tree, times):
+    assert count_shown(text, tree) == times

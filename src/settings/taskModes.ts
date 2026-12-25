@@ -45,7 +45,7 @@ const spend = ({ capUsd }: BrainStatus): string => `Actions stop at $${capUsd.to
 function brainHint(id: BrainId, status: BrainStatus, settings: Settings, platform: Platform): string {
   if (resolveUiLocale(settings.uiLanguage) === "zh-CN") {
     if (id === "gemini-live" && platform === "linux") return "Linux 暂不支持。";
-    if (settings.privateMode) return "隐私模式下停用实时模型，所有任务使用下方模型。";
+    if (settings.privateMode) return "隐私模式下停用实时模型，所有任务使用上方模型。";
     const qwen = id === "qwen-omni";
     if (status.missing.length) return qwen ? "请在下方配置阿里云百炼工作空间。" : `请前往 ${GOOGLE.keyPage} 获取 Gemini API 密钥。`;
     const provider = qwen ? "阿里云百炼" : "Google";
@@ -55,7 +55,7 @@ function brainHint(id: BrainId, status: BrainStatus, settings: Settings, platfor
   if (id === "gemini-live" && platform === "linux") return "Not available on Linux yet.";
   if (settings.privateMode) {
     const back = settings.taskModel === id ? " It comes back when you turn Private mode off." : "";
-    return `Off in Private mode: your model below runs every task.${back}`;
+    return `Off in Private mode: the model above runs every task.${back}`;
   }
   if (id === "qwen-omni") {
     if (status.missing.length > 0) return "Set up your Alibaba Cloud Model Studio workspace below.";
@@ -176,7 +176,7 @@ export async function createTaskModes({ api, dictates, keyStored, settings, pick
   const other = el("details", { class: "mode-other" }, [el("summary", { class: "hint" }, [zh ? "其他实时模型" : "Another realtime model"]), qwen.node]);
   const saved = el("p", { class: "ok", role: "status", "data-part": "task-model-saved" });
   const note = el("p", { class: "hint", "data-part": "task-model-note" });
-  setText(configured.hint, zh ? "由下方模型逐步决策，更可靠。" : "The model you set below decides each step. More reliable.");
+  setText(configured.hint, zh ? "由你连接的模型逐步决策，更可靠。" : "The model you connected decides each step. More reliable.");
 
   let busy = false;
   let saving = false;
