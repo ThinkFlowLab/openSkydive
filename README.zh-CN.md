@@ -54,7 +54,7 @@ https://github.com/user-attachments/assets/86c48cc8-d33d-4a9b-8b21-6c6cd51c13e8
 
 Mac 版尚未经过 Apple 公证，Windows 安装包尚未签名。请保持系统安全保护开启。
 
-**已经安装过？** Apple 芯片 Mac 和 Windows x64 用户在 **Settings → Updates** 点击 **Install and restart** 即可更新。Linux 用户，或从 0.3.1 及更早版本升级时，请[手动更新](#update-by-hand)。
+**已经安装过？** Apple 芯片 Mac 和 Windows x64 用户在 **Settings → Updates** 点击 **Install and restart** 即可更新。Linux 用户，或从 0.3.1 及更早版本升级时，请[手动更新](#update-by-hand)。没有这个按钮？请看[更新说明](docs/install.md#updates)。
 
 <details>
 <summary>macOS 首次启动的截图步骤</summary>
@@ -103,6 +103,8 @@ macOS 拦截应用后，设置里的**仍要打开**按钮会显示大约一小�
 <summary><b>手动更新（Linux，或从 0.3.1 及更早版本升级）</b></summary>
 
 先结束正在运行的任务，从菜单退出 openSkydive。如果旧版是自行编译的，请先备份。再按上方表格安装最新版，覆盖旧版。保留现有设置和密钥。Mac 用户从 0.3.1 或更早版本升级后，需要为 Jiuwen CUA 重新授权。
+
+如果你在 2026 年 12 月 25 日签名版上传前下载过 Mac 版 0.3.2，请重新下载 DMG，覆盖安装，再重新授权。
 
 </details>
 

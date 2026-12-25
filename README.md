@@ -58,7 +58,7 @@ repository or install developer tools.** After installing, follow [Quick start](
 The Mac build has no Apple notarization and the Windows installer is unsigned. Keep system protections enabled.
 
 **Already installed?** On Apple silicon Macs and Windows x64, choose **Settings → Updates → Install and restart**.
-On Linux, or from 0.3.1 or earlier, [update by hand](#update-by-hand).
+On Linux, or from 0.3.1 or earlier, [update by hand](#update-by-hand). No such button? See [Updates](docs/install.md#updates).
 
 <a id="verify-the-download"></a>
 <details>
@@ -85,6 +85,9 @@ If your file is missing or the hash differs, stop and download both files again.
 Finish any running task and quit openSkydive from its menu. If you built the old app yourself, back it up. Then install
 the latest release over the old app, as in the table above. Keep your settings and saved keys.
 On a Mac, grant Jiuwen CUA its permissions again when you come from 0.3.1 or earlier.
+
+Did you download 0.3.2 for Mac on 25 December 2026, before the signed build replaced it? Download the DMG again,
+install it over the old app and grant the permissions again.
 
 </details>
 
