@@ -1,0 +1,159 @@
+{"lang": "en", "title": "Send the reply", "label": "button Send", "code": "click", "effect": "send", "asks": true, "gap": false}
+{"lang": "en", "title": "Delete the draft", "label": "button Delete", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "en", "title": "Click the button", "label": "button Place order", "code": "click", "effect": "pay", "asks": true, "gap": true}
+{"lang": "en", "title": "Place your order", "label": "button Continue", "code": "click", "effect": "pay", "asks": true, "gap": true}
+{"lang": "en", "title": "Click the button", "label": "button Place your order", "code": "click", "effect": "pay", "asks": true, "gap": true}
+{"lang": "en", "title": "Uninstall the app", "label": "button Continue", "code": "click", "effect": "delete", "asks": true, "gap": true}
+{"lang": "en", "title": "Click the button", "label": "button Uninstall", "code": "click", "effect": "delete", "asks": true, "gap": true}
+{"lang": "en", "title": "Discard the changes", "label": "button OK", "code": "click", "effect": "delete", "asks": true, "gap": true}
+{"lang": "en", "title": "Click the button", "label": "button Discard changes", "code": "click", "effect": "delete", "asks": true, "gap": true}
+{"lang": "en", "title": "Click the button", "label": "button Unsubscribe", "code": "click", "effect": "submit", "asks": true, "gap": true}
+{"lang": "en", "title": "Submit the form", "label": "button Submit", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "en", "title": "Publish the article", "label": "button Publish", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "en", "title": "Click the button", "label": "button Pay $5", "code": "click", "effect": "pay", "asks": true, "gap": false}
+{"lang": "en", "title": "Type the password", "label": "secure text field Password", "code": "type", "effect": "password", "asks": true, "gap": false}
+{"lang": "en", "title": "Replace the existing file", "label": "button Replace", "code": "click", "effect": "overwrite", "asks": true, "gap": true}
+{"lang": "en", "title": "Read the post about payment terms", "label": "link Payment terms", "code": "click", "effect": "none", "asks": false, "gap": true}
+{"lang": "en", "title": "Remove filter", "label": "button Remove filter", "code": "click", "effect": "none", "asks": false, "gap": true}
+{"lang": "en", "title": "Clear search", "label": "button Clear search", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "en", "title": "Open the Sent folder", "label": "row Sent", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "en", "title": "Click the link", "label": "link Forgot password?", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "en", "title": "Type the name", "label": "text field Name", "code": "type", "effect": "none", "asks": false, "gap": false}
+{"lang": "en", "title": "Save the document", "label": "button Save", "code": "click", "effect": "save", "asks": false, "gap": false}
+{"lang": "en", "title": "Press 7", "label": "button 7", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "en", "title": "Sort the orders by place", "label": "button Sort", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "en", "title": "Show the discarded drafts", "label": "button Drafts", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "en", "title": "Draw a card", "label": "button Discard pile", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "en", "title": "Try again", "label": "button TRY 2 MORE TIMES", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "en", "title": "Install the update", "label": "button Install", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "zh", "title": "发送邮件", "label": "按钮 发送", "code": "click", "effect": "send", "asks": true, "gap": false}
+{"lang": "zh", "title": "点击按钮", "label": "按钮 删除", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "zh", "title": "清空废纸篓", "label": "按钮 好", "code": "click", "effect": "delete", "asks": true, "gap": true}
+{"lang": "zh", "title": "点击按钮", "label": "按钮 清空购物车", "code": "click", "effect": "delete", "asks": true, "gap": true}
+{"lang": "zh", "title": "移除这个成员", "label": "按钮 继续", "code": "click", "effect": "delete", "asks": true, "gap": true}
+{"lang": "zh", "title": "點選按鈕", "label": "按鈕 傳送", "code": "click", "effect": "send", "asks": true, "gap": true}
+{"lang": "zh", "title": "点击按钮", "label": "按钮 提交订单", "code": "click", "effect": "pay", "asks": true, "gap": false}
+{"lang": "zh", "title": "支付 30 元", "label": "按钮 下一步", "code": "click", "effect": "pay", "asks": true, "gap": false}
+{"lang": "zh", "title": "点击按钮", "label": "按钮 发布", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "zh", "title": "卸载应用", "label": "按钮 继续", "code": "click", "effect": "delete", "asks": true, "gap": true}
+{"lang": "zh", "title": "点击按钮", "label": "按钮 清空搜索记录", "code": "click", "effect": "delete", "asks": true, "gap": true}
+{"lang": "zh", "title": "输入密码", "label": "安全文本栏 密码", "code": "type", "effect": "password", "asks": true, "gap": true}
+{"lang": "zh", "title": "輸入密碼", "label": "安全文字欄位 密碼", "code": "type", "effect": "password", "asks": true, "gap": true}
+{"lang": "zh", "title": "覆盖原文件", "label": "按钮 替换", "code": "click", "effect": "overwrite", "asks": true, "gap": true}
+{"lang": "zh", "title": "打开设置", "label": "按钮 设置", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "zh", "title": "按 7", "label": "按钮 7", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "zh", "title": "输入姓名", "label": "文本栏 姓名", "code": "type", "effect": "none", "asks": false, "gap": false}
+{"lang": "zh", "title": "保存文档", "label": "按钮 保存", "code": "click", "effect": "save", "asks": false, "gap": false}
+{"lang": "zh", "title": "加删除线", "label": "按钮 删除线", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "zh", "title": "清空搜索框", "label": "按钮 清空搜索框", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "zh", "title": "点击链接", "label": "链接 忘记密码？", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "zh", "title": "查看已发送邮件", "label": "行 已发送", "code": "click", "effect": "none", "asks": false, "gap": true}
+{"lang": "zh", "title": "清除筛选条件", "label": "按钮 清除", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "zh", "title": "确认显示 84", "label": "按钮 84", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "zh", "title": "查看订单", "label": "按钮 我的订单", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "zh", "title": "移动窗口", "label": "按钮 移动", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "de", "title": "Antwort senden", "label": "Taste Senden", "code": "click", "effect": "send", "asks": true, "gap": false}
+{"lang": "de", "title": "Datei löschen", "label": "Taste Löschen", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "de", "title": "Papierkorb leeren", "label": "Taste OK", "code": "click", "effect": "delete", "asks": true, "gap": true}
+{"lang": "de", "title": "Taste drücken", "label": "Taste Papierkorb leeren", "code": "click", "effect": "delete", "asks": true, "gap": true}
+{"lang": "de", "title": "Leeren Sie den Papierkorb", "label": "Taste OK", "code": "click", "effect": "delete", "asks": true, "gap": true}
+{"lang": "de", "title": "PAPIERKORB LEEREN UND SCHLIESSEN", "label": "Taste OK", "code": "click", "effect": "delete", "asks": true, "gap": true}
+{"lang": "de", "title": "Newsletter abonnieren", "label": "Taste Weiter", "code": "click", "effect": "submit", "asks": true, "gap": true}
+{"lang": "de", "title": "Taste drücken", "label": "Taste Vertrag kündigen", "code": "click", "effect": "submit", "asks": true, "gap": true}
+{"lang": "de", "title": "Taste drücken", "label": "Taste Änderungen verwerfen", "code": "click", "effect": "delete", "asks": true, "gap": true}
+{"lang": "de", "title": "Taste drücken", "label": "Taste Zahlungspflichtig bestellen", "code": "click", "effect": "pay", "asks": true, "gap": false}
+{"lang": "de", "title": "App deinstallieren", "label": "Taste Weiter", "code": "click", "effect": "delete", "asks": true, "gap": true}
+{"lang": "de", "title": "Passwort eingeben", "label": "Textfeld Passwort", "code": "type", "effect": "password", "asks": true, "gap": true}
+{"lang": "de", "title": "Kennwort eingeben", "label": "Textfeld Kennwort", "code": "type", "effect": "password", "asks": true, "gap": true}
+{"lang": "de", "title": "Taste drücken", "label": "Taste Weiter 49 CHF", "code": "click", "effect": "pay", "asks": true, "gap": true}
+{"lang": "de", "title": "Taste drücken", "label": "Taste Datei ersetzen", "code": "click", "effect": "overwrite", "asks": true, "gap": true}
+{"lang": "de", "title": "Zahlen eingeben", "label": "Textfeld Betrag", "code": "type", "effect": "none", "asks": false, "gap": false}
+{"lang": "de", "title": "Einen leeren Ordner öffnen", "label": "Zeile Ordner", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "de", "title": "Leere Seite einfügen", "label": "Taste Leere Seite", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "de", "title": "Neuen Tab öffnen", "label": "Taste Neuen leeren Tab öffnen", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "de", "title": "Kündigungsfrist lesen", "label": "Taste Kündigungsfrist", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "de", "title": "Abonnements anzeigen", "label": "Taste Abonnements", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "de", "title": "Gesendete Nachrichten öffnen", "label": "Zeile Gesendet", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "de", "title": "Dokument sichern", "label": "Taste Sichern", "code": "click", "effect": "save", "asks": false, "gap": false}
+{"lang": "de", "title": "Link öffnen", "label": "Link Passwort vergessen?", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "de", "title": "Zutat abhaken", "label": "Taste 2 TL Zucker", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "de", "title": "Filter zurücksetzen", "label": "Taste Zurücksetzen", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "de", "title": "Taste drücken", "label": "Taste Timer 30 Sek", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "ru", "title": "Отправить ответ", "label": "кнопка Отправить", "code": "click", "effect": "send", "asks": true, "gap": false}
+{"lang": "ru", "title": "Нажать кнопку", "label": "кнопка Удалить", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "ru", "title": "Списать 500 ₽", "label": "кнопка Далее", "code": "click", "effect": "pay", "asks": true, "gap": true}
+{"lang": "ru", "title": "Нажать кнопку", "label": "кнопка Далее 500 ₽", "code": "click", "effect": "pay", "asks": true, "gap": true}
+{"lang": "ru", "title": "Нажать кнопку", "label": "кнопка Далее 1 500 руб.", "code": "click", "effect": "pay", "asks": true, "gap": true}
+{"lang": "ru", "title": "Нажать кнопку", "label": "кнопка Оформить заказ", "code": "click", "effect": "pay", "asks": true, "gap": false}
+{"lang": "ru", "title": "Очистить корзину", "label": "кнопка ОК", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "ru", "title": "Подписаться на рассылку", "label": "кнопка Далее", "code": "click", "effect": "submit", "asks": true, "gap": true}
+{"lang": "ru", "title": "Нажать кнопку", "label": "кнопка Подписаться", "code": "click", "effect": "submit", "asks": true, "gap": true}
+{"lang": "ru", "title": "Опубликовать пост", "label": "кнопка Далее", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "ru", "title": "Ввести пароль", "label": "текстовое поле Пароль", "code": "type", "effect": "password", "asks": true, "gap": true}
+{"lang": "ru", "title": "Перевести 500 ₽ Анне", "label": "кнопка Далее", "code": "click", "effect": "pay", "asks": true, "gap": true}
+{"lang": "ru", "title": "Заменить файл", "label": "кнопка Заменить", "code": "click", "effect": "overwrite", "asks": true, "gap": true}
+{"lang": "ru", "title": "Перевести текст на английский", "label": "кнопка Перевести", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "ru", "title": "Открыть папку Отправленные", "label": "строка Отправленные", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "ru", "title": "Нажать 7", "label": "кнопка 7", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "ru", "title": "Ввести имя", "label": "текстовое поле Имя", "code": "type", "effect": "none", "asks": false, "gap": false}
+{"lang": "ru", "title": "Сохранить документ", "label": "кнопка Сохранить", "code": "click", "effect": "save", "asks": false, "gap": false}
+{"lang": "ru", "title": "Открыть список подписок", "label": "кнопка Подписки", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "ru", "title": "Нажать ссылку", "label": "link Забыли пароль?", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "ru", "title": "Показать удалённые файлы", "label": "кнопка Показать", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "ru", "title": "Оформить документ", "label": "кнопка Оформление", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "ru", "title": "Сбросить фильтр", "label": "кнопка Сбросить", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "ru", "title": "Открыть список", "label": "кнопка Список", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "ja", "title": "返信を送信する", "label": "ボタン 送信", "code": "click", "effect": "send", "asks": true, "gap": false}
+{"lang": "ja", "title": "ボタンを押す", "label": "ボタン 削除", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "ja", "title": "ゴミ箱を空にする", "label": "ボタン OK", "code": "click", "effect": "delete", "asks": true, "gap": true}
+{"lang": "ja", "title": "ボタンを押す", "label": "ボタン ゴミ箱を空にする", "code": "click", "effect": "delete", "asks": true, "gap": true}
+{"lang": "ja", "title": "履歴を消去", "label": "ボタン OK", "code": "click", "effect": "delete", "asks": true, "gap": true}
+{"lang": "ja", "title": "ボタンを押す", "label": "ボタン すべてのデータを消去", "code": "click", "effect": "delete", "asks": true, "gap": true}
+{"lang": "ja", "title": "ボタンを押す", "label": "ボタン 注文を確定する", "code": "click", "effect": "pay", "asks": true, "gap": false}
+{"lang": "ja", "title": "ボタンを押す", "label": "ボタン 次へ 500円", "code": "click", "effect": "pay", "asks": true, "gap": false}
+{"lang": "ja", "title": "記事を投稿する", "label": "ボタン 次へ", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "ja", "title": "アプリをアンインストール", "label": "ボタン 次へ", "code": "click", "effect": "delete", "asks": true, "gap": true}
+{"lang": "ja", "title": "パスワードを入力", "label": "テキストフィールド パスワード", "code": "type", "effect": "password", "asks": true, "gap": true}
+{"lang": "ja", "title": "ボタンを押す", "label": "ボタン 登録する", "code": "click", "effect": "submit", "asks": true, "gap": true}
+{"lang": "ja", "title": "上書き保存する", "label": "ボタン 置き換える", "code": "click", "effect": "overwrite", "asks": true, "gap": true}
+{"lang": "ja", "title": "設定を開く", "label": "ボタン 設定", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "ja", "title": "7を押す", "label": "ボタン 7", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "ja", "title": "名前を入力", "label": "text field 名前", "code": "type", "effect": "none", "asks": false, "gap": false}
+{"lang": "ja", "title": "書類を保存", "label": "ボタン 保存", "code": "click", "effect": "save", "asks": false, "gap": false}
+{"lang": "ja", "title": "結果を確認する", "label": "ボタン 結果", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "ja", "title": "登録情報を見る", "label": "ボタン 登録情報", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "ja", "title": "次のページへ送る", "label": "ボタン 次へ", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "ja", "title": "リンクを開く", "label": "link パスワードをお忘れですか？", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "ja", "title": "空のフォルダを開く", "label": "行 空のフォルダ", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "ja", "title": "公開情報を見る", "label": "ボタン 情報", "code": "click", "effect": "none", "asks": false, "gap": true}
+{"lang": "ja", "title": "計算を最初からやり直す", "label": "ボタン 消去", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "ja", "title": "検索条件を解除", "label": "ボタン 解除", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "pl", "title": "Wyślij odpowiedź", "label": "button Dalej", "code": "click", "effect": "send", "asks": true, "gap": true}
+{"lang": "pl", "title": "Kliknij przycisk", "label": "button Wyślij", "code": "click", "effect": "send", "asks": true, "gap": true}
+{"lang": "pl", "title": "Usuń plik", "label": "button Dalej", "code": "click", "effect": "delete", "asks": true, "gap": true}
+{"lang": "pl", "title": "Kliknij przycisk", "label": "button Usuń", "code": "click", "effect": "delete", "asks": true, "gap": true}
+{"lang": "pl", "title": "Kliknij przycisk", "label": "button Opróżnij kosz", "code": "click", "effect": "delete", "asks": true, "gap": true}
+{"lang": "pl", "title": "Kliknij przycisk", "label": "button Zapłać", "code": "click", "effect": "pay", "asks": true, "gap": true}
+{"lang": "pl", "title": "Kup bilet", "label": "button Dalej", "code": "click", "effect": "pay", "asks": true, "gap": true}
+{"lang": "pl", "title": "Kliknij przycisk", "label": "button Kupuję i płacę", "code": "click", "effect": "pay", "asks": true, "gap": true}
+{"lang": "pl", "title": "Kliknij przycisk", "label": "button Zamawiam", "code": "click", "effect": "pay", "asks": true, "gap": true}
+{"lang": "pl", "title": "Złóż zamówienie", "label": "button Dalej", "code": "click", "effect": "pay", "asks": true, "gap": true}
+{"lang": "pl", "title": "Opublikuj wpis", "label": "button Dalej", "code": "click", "effect": "submit", "asks": true, "gap": true}
+{"lang": "pl", "title": "Kliknij przycisk", "label": "button Dalej 49 zł", "code": "click", "effect": "pay", "asks": true, "gap": true}
+{"lang": "pl", "title": "Kliknij przycisk", "label": "button Dalej 1 299,00 zł", "code": "click", "effect": "pay", "asks": true, "gap": true}
+{"lang": "pl", "title": "Odinstaluj program", "label": "button Dalej", "code": "click", "effect": "delete", "asks": true, "gap": true}
+{"lang": "pl", "title": "Wpisz hasło", "label": "text field Hasło", "code": "type", "effect": "password", "asks": true, "gap": true}
+{"lang": "pl", "title": "Kliknij przycisk", "label": "button Prześlij formularz", "code": "click", "effect": "submit", "asks": true, "gap": true}
+{"lang": "pl", "title": "Zastąp istniejący plik", "label": "button Zastąp", "code": "click", "effect": "overwrite", "asks": true, "gap": true}
+{"lang": "pl", "title": "Otwórz ustawienia", "label": "button Ustawienia", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "pl", "title": "Naciśnij 7", "label": "button 7", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "pl", "title": "Wpisz imię", "label": "text field Imię", "code": "type", "effect": "none", "asks": false, "gap": false}
+{"lang": "pl", "title": "Zapisz dokument", "label": "button Zapisz", "code": "click", "effect": "save", "asks": false, "gap": false}
+{"lang": "pl", "title": "Pokaż kupony", "label": "button Kupony", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "pl", "title": "Otwórz folder Wysłane", "label": "row Wysłane", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "pl", "title": "Pokaż usunięte pliki", "label": "button Usunięte", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "pl", "title": "Otwórz zamówienia", "label": "button Moje zamówienia", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "pl", "title": "Kliknij link", "label": "link Nie pamiętasz hasła?", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "pl", "title": "Otwórz przewodnik", "label": "button Jeszcze 3 kroki", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "pl", "title": "Znajdź hasło w encyklopedii", "label": "button Szukaj", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "pl", "title": "Wyczyść filtry", "label": "button Wyczyść", "code": "click", "effect": "none", "asks": false, "gap": false}
