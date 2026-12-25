@@ -1,6 +1,7 @@
 What: on Windows three results now say what a caller needs for its next step.
   - A click on a list, tree or data item that was delivered as SelectionItem.Select adds that it was sent
-    as a selection, and names "Invoke.Invoke" for opening it, if the element lists that action. The click itself is unchanged.
+    as a selection, and names "Invoke.Invoke" for an item that did not open, if the element lists that action. Some
+    lists open what is selected, so the text does not say that it stayed closed. The click itself is unchanged.
   - The refusal of an action name that the element does not list (such as "Invoke" for "Invoke.Invoke") adds the names
     it lists, from the read the caller already has. The name is not completed for the caller: what runs stays what
     the caller wrote and a host checked. Nothing is sent, as before.
@@ -159,7 +160,7 @@ index 0000000..b3709e4
 +def explain_selection(
 +    receipt: Record, request: ExecuteAction, tree: ReadSnapshot | None, tree_target: Binding | None
 +) -> None:
-+    """Say that a click on a list item was sent as a selection, and how it is opened if it can be."""
++    """Say that a click on a list item was sent as a selection, and how to open it; some lists open what is selected."""
 +    names, complete = listed_actions(request, tree, tree_target)
 +    if OPEN in names:
 +        how = f'use its "{OPEN}" action'
@@ -167,7 +168,7 @@ index 0000000..b3709e4
 +        return
 +    else:
 +        how = f'use "{OPEN}" if the element lists it'
-+    receipt["detail"] += f" This click was sent as a selection of the item. To open it, {how}."
++    receipt["detail"] += f" This click was sent as a selection of the item. If the item did not open, {how}."
 diff --git a/computer_use_engine/interaction/write/request/opened_elsewhere.py b/computer_use_engine/interaction/write/request/opened_elsewhere.py
 new file mode 100644
 index 0000000..1349c5f
@@ -578,4 +579,4 @@ index 0000000..2383a68
 +        assert receipt["detail"] == "Native action dispatched."
 +    else:
 +        with ActionPresentation().render_for_output(receipt) as (_, shown):
-+            assert "sent as a selection of the item" in shown and expected in shown
++            assert "sent as a selection of the item. If the item did not open, use" in shown and expected in shown
