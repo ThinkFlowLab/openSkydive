@@ -987,7 +987,7 @@ def numbered(step: Step) -> bool:
 
 
 _DIGITS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
-_PRESS_DIGIT = re.compile(r"(?:press|click|tap|enter)(?: the)?(?: (?:key|digit|number|button))? ([0-9])", re.I)
+_PRESS_DIGIT = re.compile(r"(?:press|click|tap|enter)(?: the)?(?: (key|digit|number|button))? ([0-9])", re.I)
 
 
 def _digit(labels: list[str]) -> int | None:
@@ -1003,13 +1003,17 @@ def _digit_key(title: str, element: int, label: str | None, tree: str) -> tuple[
     """The key a step titled "Press 1" presses, and its label. A model often takes the first row of a keypad's tree
     (7, 8, 9) for 1, 2, 3. The title is what the user is shown, so a step on another digit's key goes to the one
     button with the title's digit; with none or several of them it is refused. A title that is only a number changes
-    nothing: it may count the plan's steps."""
+    nothing: it may count the plan's steps. "Enter digit 1" can mean the first digit of a code, so it is refused too."""
     wanted = _PRESS_DIGIT.fullmatch(title.strip())
     if wanted is None:
         return element, label
-    digit, shown = int(wanted[1]), tree_labels(tree)  # with the role a heading gives a key
+    digit, shown = int(wanted[2]), tree_labels(tree)  # with the role a heading gives a key
     if _digit(shown.get(element, [])) in (None, digit):
         return element, label
+    if (wanted[1] or "key").lower() != "key":
+        raise InvalidStep(f"the step is titled {title!r}, which can mean a place in a code, and its element is the key "
+                          f"{element_label(tree, element)!r}; title the step with the key it presses, such as "
+                          "'Press 7', and use the number written in front of that key in the tree")
     keys = [number for number, labels in shown.items() if _digit(labels) == digit]
     if len(keys) == 1:
         return keys[0], element_label(tree, keys[0])

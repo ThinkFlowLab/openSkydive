@@ -224,7 +224,7 @@ KEYS = ("1 window Calculator\n\t63 button One, Visual label: 64\n\t\t64 text One
 
 
 @pytest.mark.parametrize("title, element, label", [("Press 1", 75, "Seven"), ("Tap 1", 9, "7"),
-                                                   ("Press the digit 1", 75, "button Seven")])
+                                                   ("Press the key 1", 75, "button Seven")])
 def test_a_step_titled_with_one_digit_presses_the_one_key_with_that_digit(title, element, label):
     read = read_step({**_press(element, label), "title": title}, KEYS)
     assert read.element == 63 and read.label == "button One, Visual label: 64"
@@ -285,6 +285,15 @@ def test_a_title_that_is_only_a_number_is_a_step_s_place_in_the_plan_and_changes
     # Steps titled "1", "2", "3" on a PIN pad whose element and label agree on another digit.
     read = read_step({**_press(9, "7"), "title": "1"}, KEYS)
     assert read.element == 9 and not read.corrected
+
+
+@pytest.mark.parametrize("title", ["Enter digit 1", "Press the digit 1", "Press number 1", "Tap button 1"])
+def test_a_title_that_can_mean_the_first_digit_of_a_code_is_refused_and_changes_no_key(title):
+    # "Enter digit 1" of the code 7...: the element and label are right, and 1 is its place in the code.
+    with pytest.raises(InvalidStep, match="can mean a place in a code") as refused:
+        read_step({**_press(9, "7"), "title": title}, KEYS)
+    assert refusal_kind(str(refused.value)) == "digit"
+    assert read_step({**_press(63, "One"), "title": title}, KEYS).element == 63
 
 
 def test_an_icon_two_buttons_claim_is_refused():
