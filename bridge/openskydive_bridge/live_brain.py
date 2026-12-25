@@ -2485,6 +2485,9 @@ class LiveBrain:
         self._untitled |= {call_id for call_id in untold if self._names.get(call_id) == "apps"}
         self._kept_ids |= {call_id for call_id in untold if self._names.get(call_id) == "look"}
 
+    def looks_again(self) -> bool:
+        return self._handed is not None and self._handed in (self._reread, self._checking)
+
     def hands_over(self) -> bool:
         """Whether the result of the call handed out last goes to the model as the driver returns it, when it ends: not
         a call of the brain's own (its look may never be given, ``run_over``), nor an earlier action of a group (said as
