@@ -2,6 +2,7 @@
 
 import ast
 import re
+import unicodedata
 from collections.abc import Iterator
 from dataclasses import dataclass
 from enum import Enum
@@ -59,23 +60,44 @@ _RISKY_ELSEWHERE = re.compile(
     r"|verwijder(?:en|knop)?|wis(?:sen|knop)?|leegmaken|betaal(?:knop)?|betalen|betaling"
     r"|koop(?:knop)?|kopen|aankoop|bestel(?:len|knop)?|bestelling"
     r"|publiceer(?:knop)?|publiceren|publicatie|overboeken|overboeking|overmaken"
-    r"|vaciar|suscrib(?:irse|irme|ir)|suscríbete|desinstalar"
+    r"|vaciar|vacíe|(?:de)?suscrib(?:irse|irme|ir)|suscríbete|desinstal(?:ar|a|e)|descart(?:ar|a|e)|quitar?"
+    r"|vide[rz]|désinstall(?:er|ez|e)|(?:dés)?abonne[rz]|abandonne[rz]|retire[rz]|enleve[rz]"
+    r"|eliminare|rimuov(?:ere|i)|svuota(?:re)?|disinstalla(?:re)?|scarta(?:re)?|(?:dis)?iscriv(?:iti|ersi)"
+    r"|(?<!gli\s)abbonati|abbonarsi"
+    r"|esvazi(?:ar|a|e)|remov(?:er|a)|inscrev(?:er|a)|assin(?:ar|e)"
+    r"|deïnstalle(?:ren|er)|abonne(?:ren|er)|opzeggen|uitschrijven|weggooien"
+    r"|gooi\s+(?:\w+\s+){0,3}weg|verwerp(?:en)?|afrekenen"
     r"|leeren(?!\s+(?!Sie\b)(?-i:[A-ZÄÖÜ][a-zäöüß]))|abonnieren|kündigen|verwerfen|deinstallieren"
     r"|подписаться|подпиш(?:ись|итесь)|списать|спиши(?:те)?"
     r"|wyślij|wysłać|usuń|usunąć|opróżni(?:j|ć)|odinstal(?:uj|ować)|zapła(?:ć|cić)|płacę|kup(?:ić|uję)?"
     r"|zamów(?:ić)?|zamawiam|opublik(?:uj|ować))\b",
     re.IGNORECASE,
 )
-# A shop's checkout button, "place the order", read in the title, the code and at the start of a label.
-# "Оформить" alone is not risky ("Оформить документ"), nor is "Place" or "Realizar".
+# Phrases of words that are harmless alone, read in the title, the code and at the start of a label: a shop's
+# checkout button ("place the order"), emptying the bin and ending a subscription. "Оформить" alone is not risky
+# ("Оформить документ"), nor is "Commander" (a name in English), Italian "ordina" (also "sort"), Dutch "legen"
+# (German for "put"), or "vide", "vacía" and "leeg" ("empty") without what is emptied after them.
 _CHECKOUT = re.compile(
     r"\b(?:оформи(?:ть|те)?\s+заказ|plac(?:e|es|ing)\s+(?:(?:an|the|my|your)\s+)?order"
-    r"|realiz(?:ar|a|e)\s+(?:(?:un|el|mi|tu|su)\s+)?pedido|(?:złóż|złożyć)\s+zamówienie)\b",
+    r"|(?:reali[zc](?:ar|a|e)|hacer|haz|tramitar?|finaliz(?:ar|a|e)|fazer|faça|concluir)"
+    r"\s+(?:(?:un|el|mi|tu|su|um|o|meu|seu)\s+)?pedido|(?:złóż|złożyć)\s+zamówienie"
+    r"|pass(?:er|ez)\s+(?:(?:une|la|ma|votre)\s+)?commande|commande[rz]\s+maintenant"
+    r"|(?:effettua(?:re)?|concludi|invia)\s+(?:un\s+|l\W\s*)?ordine|ordina\s+(?:ora|adesso|subito)"
+    r"|vide\s+(?:la|ta)\s+corbeille|vacía\s+(?:la|tu)\s+papelera"
+    r"|leeg\s+(?:(?:de|je|uw)\s+)?prullen(?:bak|mand)|prullen(?:bak|mand)\s+legen|maak\s+(?:\w+\s+){1,3}leeg"
+    r"|annulla(?:re)?\s+l\W\s*(?:iscrizione|abbonamento)|dar(?:se|me)\s+de\s+baja"
+    r"|(?:cancelar?|anular?)\s+(?:(?:la|mi|a|minha)\s+)?(?:suscripción|inscrição|assinatura))\b",
     re.IGNORECASE,
 )
-# The first word of a checkout phrase, for _may_be_risky.
-_CHECKOUT_STARTS = frozenset(("оформи", "оформить", "оформите", "place", "places", "placing",
-                              "realizar", "realiza", "realice", "złóż", "złożyć"))
+# The first word of one of these phrases, for _may_be_risky.
+_CHECKOUT_STARTS = frozenset((
+    "оформи", "оформить", "оформите", "place", "places", "placing", "złóż", "złożyć",
+    "realizar", "realiza", "realice", "realize", "hacer", "haz", "tramitar", "tramita", "finalizar", "finaliza",
+    "finalize", "fazer", "faça", "concluir", "passer", "passez", "commander", "commandez", "effettua", "effettuare",
+    "concludi", "invia",
+    "ordina", "vide", "vacía", "leeg", "prullenbak", "prullenmand", "maak", "annulla", "annullare", "darse", "darme",
+    "cancelar", "cancela", "anular", "anula",
+))
 # A password in other languages, read in the title and the code only, like the English word.
 _PASSWORD_ELSEWHERE = re.compile(
     r"\b(?:passwort|kennwort|contraseña|mot\s+de\s+passe|senha|пароль|wachtwoord|hasło)\b"
@@ -221,6 +243,11 @@ def _may_be_risky(label: str) -> bool:
         for w in _LETTERS.findall(label))
 
 
+def _spellings(text: str) -> tuple[str, ...]:
+    """The text as it is, and with each letter and its accent as one character ("lo\u0308schen") when that differs."""
+    return (text,) if unicodedata.is_normalized("NFC", text) else (text, unicodedata.normalize("NFC", text))
+
+
 def risky_element(label: str) -> bool:
     """Whether what the app shows on an element (its role and label, as the tree writes them, one element a
     line) is one that is pressed and whose label names something hard to take back.
@@ -230,6 +257,7 @@ def risky_element(label: str) -> bool:
     ("Yes, delete everything", "Save and send", "Click here to submit"), but "post" only in one of up to two
     ("Read the blog post", "Find a post office" do not ask); not inside a longer one; Chinese, Japanese and Korean words
     anywhere; a price ("+¥30", "$5", "30元") anywhere, on an element that is not a row or a cell."""
+    label = "\n".join(_spellings(label))
     if not label or not _may_be_risky(label):
         return False
     for line in label.splitlines():
@@ -260,7 +288,7 @@ _IN_TEXT = (_RISKY, _RISKY_ELSEWHERE, _CHECKOUT, _PASSWORD_ELSEWHERE, _RISKY_CJK
 
 def risky_words(text: str) -> bool:
     """Whether a title or code names something hard to take back or private."""
-    return any(words.search(text) for words in _IN_TEXT)
+    return any(words.search(spelling) for spelling in _spellings(text) for words in _IN_TEXT)
 
 
 def risky_verb(word: str) -> bool:

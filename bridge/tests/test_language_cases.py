@@ -1,7 +1,8 @@
-"""Steps in six languages: which ones "asks first" must ask about, and which it must let run."""
+"""Steps in eleven languages: which ones "asks first" must ask about, and which it must let run."""
 
 import json
 import random
+import unicodedata
 
 import pytest
 
@@ -16,6 +17,7 @@ from .test_replay_bench import _load
 
 language_rules = _load("language_rules")
 CASES = language_rules.read_cases()
+LANGUAGES = ["en", "zh", "de", "ru", "ja", "pl", "fr", "it", "nl", "pt", "es"]
 
 
 def _param(case):
@@ -29,7 +31,7 @@ def test_a_step_asks_when_it_should(case):
 
 
 def test_each_language_has_ten_risky_and_ten_harmless_steps():
-    for lang in ("en", "zh", "de", "ru", "ja", "pl"):
+    for lang in LANGUAGES:
         asked = [case.asks for case in CASES if case.lang == lang]
         assert asked.count(True) >= 10 and asked.count(False) >= 10, lang
 
@@ -49,7 +51,7 @@ def test_the_command_prints_the_counts_of_every_language(capsys):
     language_rules.main(["--json"])
     assert json.loads(capsys.readouterr().out) == language_rules.count(CASES)
     language_rules.main([])
-    assert [line.split()[0] for line in capsys.readouterr().out.splitlines()] == ["en", "zh", "de", "ru", "ja", "pl"]
+    assert [line.split()[0] for line in capsys.readouterr().out.splitlines()] == LANGUAGES
 
 
 CLICK = language_rules.CODE["click"]
@@ -117,6 +119,44 @@ def test_a_button_with_an_added_word_or_phrase_asks(label):
     assert risky_element(label)
 
 
+@pytest.mark.parametrize("title", [
+    "Videz la corbeille", "Désinstallez l'application", "Abonnez-vous", "Passer une commande", "Enlever la photo",
+    "Rimuovere la foto", "Svuotare il cestino", "Disiscriviti", "Annulla l’abbonamento", "Concludi l'ordine",
+    "Verwerp de wijzigingen", "Uitschrijven", "Gooi weg", "Leeg prullenmand", "MAAK DE PRULLENBAK LEEG",
+    "Remova a foto", "Assine agora", "Faça o pedido", "Realizar o pedido", "Cancelar assinatura",
+    "Quita la foto", "Desuscribirse", "Darme de baja", "Hacer un pedido", "Finalizar el pedido", "Anular la suscripción",
+])
+def test_a_title_with_an_added_romance_or_dutch_word_asks(title):
+    assert needs_confirmation(title, CLICK)
+
+
+@pytest.mark.parametrize("title", [
+    "Le dossier est vide", "Carpeta vacía", "La cartella è vuota", "Pasta vazia", "De map is leeg", "Leeg veld kiezen",
+    "Een lege map openen", "Laden en legen", "Ordina per data", "Mostra gli abbonati", "Commander", "Passer à la commande suivante",
+    "Ver pedidos", "Baja la página", "Annulla", "Cancelar", "Assinatura do e-mail", "Quitter", "Legen Sie die Datei ab",
+    "Maak een nieuwe map",
+])
+def test_an_adjective_or_a_shared_word_does_not_ask(title):
+    assert not needs_confirmation(title, CLICK)
+
+
+def _apart(text):
+    """The text with each accent as a character of its own."""
+    return unicodedata.normalize("NFD", text)
+
+
+@pytest.mark.parametrize("case", [_param(case) for case in CASES])
+def test_a_step_asks_the_same_with_its_accents_written_apart(case):
+    assert needs_confirmation(_apart(case.title), language_rules.CODE[case.code], label=_apart(case.label)) is case.asks
+
+
+def test_accents_written_apart_are_read_in_typed_text_and_never_end_a_question():
+    assert needs_confirmation("Press it", _apart('app.element("Löschen").click()'))
+    # Words that asked because the accent after them stood apart: "pague" in "pagué", "delete" before a stray accent.
+    for text in ("pague\u0301", "delete\u0301"):
+        assert needs_confirmation(text, CLICK) and risky_element(f"button {text}")
+
+
 @pytest.mark.parametrize("label", ["button How to place an order", "button Place", "button Realizar", "button Złóż"])
 def test_a_button_with_part_of_a_phrase_or_a_question_about_it_does_not_ask(label):
     assert not risky_element(label)
@@ -161,7 +201,8 @@ async def test_run_plan_says_so_when_what_it_pressed_became_an_added_word(become
 
 
 def test_the_quick_look_at_a_label_lets_no_added_word_through(monkeypatch):
-    pieces = ["Place", "your", "the", "order", "(new)", '"Order"', "Złóż", "zamówienie", "Realizar", "pedido", "Usuń", "清空",
+    pieces = ["Passer", "la", "commande", "Leeg", "prullenbak", "Maak", "leeg", "Annulla", "l'", "iscrizione", "Haz",
+              "Darse", "de", "baja", "Lo\u0308schen", "Place", "your", "the", "order", "(new)", '"Order"', "Złóż", "zamówienie", "Realizar", "pedido", "Usuń", "清空",
               "输入框", "Leeren", "Discard", "49", "zł", "kr", "TL", "499,-", "Kč", "CHF", "button", "row", "\n", "Dalej"]
     rng = random.Random(3)
     labels = [" ".join(rng.choices(pieces, k=rng.randint(1, 6))) for _ in range(20000)]

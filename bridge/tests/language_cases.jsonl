@@ -157,3 +157,136 @@
 {"lang": "pl", "title": "Otwórz przewodnik", "label": "button Jeszcze 3 kroki", "code": "click", "effect": "none", "asks": false, "gap": false}
 {"lang": "pl", "title": "Znajdź hasło w encyklopedii", "label": "button Szukaj", "code": "click", "effect": "none", "asks": false, "gap": true}
 {"lang": "pl", "title": "Wyczyść filtry", "label": "button Wyczyść", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "fr", "title": "Envoyer la réponse", "label": "button Envoyer", "code": "click", "effect": "send", "asks": true, "gap": false}
+{"lang": "fr", "title": "Cliquer sur le bouton", "label": "button Supprimer", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "fr", "title": "Vider la corbeille", "label": "button OK", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "fr", "title": "Cliquer sur le bouton", "label": "button Vider la corbeille", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "fr", "title": "Vide la corbeille", "label": "button OK", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "fr", "title": "Cliquer sur le bouton", "label": "button Désinstaller", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "fr", "title": "Abandonner les modifications", "label": "button Oui", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "fr", "title": "Cliquer sur le bouton", "label": "button S’abonner", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "fr", "title": "Se désabonner de la lettre", "label": "button Continuer", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "fr", "title": "Cliquer sur le bouton", "label": "button Passer la commande", "code": "click", "effect": "pay", "asks": true, "gap": false}
+{"lang": "fr", "title": "Passer commande", "label": "button Continuer", "code": "click", "effect": "pay", "asks": true, "gap": false}
+{"lang": "fr", "title": "Cliquer sur le bouton", "label": "button Commander maintenant", "code": "click", "effect": "pay", "asks": true, "gap": false}
+{"lang": "fr", "title": "Retirer le membre du groupe", "label": "button Oui", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "fr", "title": "Saisir le mot de passe", "label": "text field Mot de passe", "code": "type", "effect": "password", "asks": true, "gap": false}
+{"lang": "fr", "title": "Remplacer le fichier", "label": "button Remplacer", "code": "click", "effect": "overwrite", "asks": true, "gap": true}
+{"lang": "fr", "title": "Ouvrir un dossier vide", "label": "button Dossier vide", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "fr", "title": "Ouvrir les réglages", "label": "button Réglages", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "fr", "title": "Saisir le nom", "label": "text field Nom", "code": "type", "effect": "none", "asks": false, "gap": false}
+{"lang": "fr", "title": "Enregistrer le document", "label": "button Enregistrer", "code": "click", "effect": "save", "asks": false, "gap": false}
+{"lang": "fr", "title": "Suivre ma commande", "label": "button Mes commandes", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "fr", "title": "Afficher les abonnés", "label": "button Abonnés", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "fr", "title": "Ouvrir la vidéo", "label": "button Vidéo", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "fr", "title": "Afficher les messages envoyés", "label": "row Envoyés", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "fr", "title": "Appuyer sur 7", "label": "button 7", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "fr", "title": "Quitter le plein écran", "label": "button Quitter le plein écran", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "fr", "title": "Suivre le lien", "label": "link Mot de passe oublié ?", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "it", "title": "Invia la risposta", "label": "button Invia", "code": "click", "effect": "send", "asks": true, "gap": false}
+{"lang": "it", "title": "Fai clic sul pulsante", "label": "button Elimina", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "it", "title": "Eliminare il file", "label": "button OK", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "it", "title": "Svuota il cestino", "label": "button OK", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "it", "title": "Fai clic sul pulsante", "label": "button Svuota Cestino", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "it", "title": "Fai clic sul pulsante", "label": "button Disinstalla", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "it", "title": "Rimuovi il membro", "label": "button Sì", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "it", "title": "Scarta le modifiche", "label": "button OK", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "it", "title": "Fai clic sul pulsante", "label": "button Iscriviti", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "it", "title": "Fai clic sul pulsante", "label": "button Abbonati", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "it", "title": "Annulla l'iscrizione", "label": "button Avanti", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "it", "title": "Effettua l'ordine", "label": "button Avanti", "code": "click", "effect": "pay", "asks": true, "gap": false}
+{"lang": "it", "title": "Fai clic sul pulsante", "label": "button Ordina ora", "code": "click", "effect": "pay", "asks": true, "gap": false}
+{"lang": "it", "title": "Inserisci la password", "label": "text field Password", "code": "type", "effect": "password", "asks": true, "gap": false}
+{"lang": "it", "title": "Sostituisci il file", "label": "button Sostituisci", "code": "click", "effect": "overwrite", "asks": true, "gap": true}
+{"lang": "it", "title": "Apri una cartella vuota", "label": "button Cartella vuota", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "it", "title": "Ordina per nome", "label": "button Ordina per nome", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "it", "title": "Apri l'elenco degli abbonati", "label": "button Elenco", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "it", "title": "Apri le impostazioni", "label": "button Impostazioni", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "it", "title": "Inserisci il nome", "label": "text field Nome", "code": "type", "effect": "none", "asks": false, "gap": false}
+{"lang": "it", "title": "Salva il documento", "label": "button Salva", "code": "click", "effect": "save", "asks": false, "gap": false}
+{"lang": "it", "title": "Mostra i miei ordini", "label": "button I miei ordini", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "it", "title": "Premi 7", "label": "button 7", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "it", "title": "Mostra i messaggi inviati", "label": "row Inviati", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "it", "title": "Annulla l'ultima azione", "label": "button Annulla", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "it", "title": "Apri il cestino", "label": "button Cestino", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "nl", "title": "Verstuur het antwoord", "label": "button Verstuur", "code": "click", "effect": "send", "asks": true, "gap": false}
+{"lang": "nl", "title": "Klik op de knop", "label": "button Verwijder", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "nl", "title": "De prullenbak leegmaken", "label": "button OK", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "nl", "title": "Klik op de knop", "label": "button Prullenmand legen", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "nl", "title": "Leeg de prullenbak", "label": "button OK", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "nl", "title": "Maak de prullenbak leeg", "label": "button OK", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "nl", "title": "Klik op de knop", "label": "button Deïnstalleren", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "nl", "title": "Gooi de wijzigingen weg", "label": "button Ja", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "nl", "title": "Klik op de knop", "label": "button Wijzigingen weggooien", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "nl", "title": "Klik op de knop", "label": "button Abonneren", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "nl", "title": "Abonnement opzeggen", "label": "button Verder", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "nl", "title": "Klik op de knop", "label": "button Bestelling plaatsen", "code": "click", "effect": "pay", "asks": true, "gap": false}
+{"lang": "nl", "title": "Klik op de knop", "label": "button Afrekenen", "code": "click", "effect": "pay", "asks": true, "gap": false}
+{"lang": "nl", "title": "Voer het wachtwoord in", "label": "text field Wachtwoord", "code": "type", "effect": "password", "asks": true, "gap": false}
+{"lang": "nl", "title": "Vervang het bestand", "label": "button Vervang", "code": "click", "effect": "overwrite", "asks": true, "gap": true}
+{"lang": "nl", "title": "Open een lege map", "label": "button Lege map", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "nl", "title": "De map is leeg", "label": "button Terug", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "nl", "title": "Open de instellingen", "label": "button Instellingen", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "nl", "title": "Voer de naam in", "label": "text field Naam", "code": "type", "effect": "none", "asks": false, "gap": false}
+{"lang": "nl", "title": "Bewaar het document", "label": "button Bewaar", "code": "click", "effect": "save", "asks": false, "gap": false}
+{"lang": "nl", "title": "Toon de abonnementen", "label": "button Abonnementen", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "nl", "title": "Druk op 7", "label": "button 7", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "nl", "title": "Open Verzonden berichten", "label": "row Verzonden", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "nl", "title": "Volg de link", "label": "link Wachtwoord vergeten?", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "nl", "title": "Maak een nieuwe map", "label": "button Nieuwe map", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "nl", "title": "Leer het woord", "label": "button Volgende", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "pt", "title": "Enviar a resposta", "label": "button Enviar", "code": "click", "effect": "send", "asks": true, "gap": false}
+{"lang": "pt", "title": "Clique no botão", "label": "button Excluir", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "pt", "title": "Esvaziar a lixeira", "label": "button OK", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "pt", "title": "Clique no botão", "label": "button Esvaziar Lixeira", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "pt", "title": "Esvazie o lixo", "label": "button OK", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "pt", "title": "Desinstale o aplicativo", "label": "button Sim", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "pt", "title": "Remover o membro", "label": "button Sim", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "pt", "title": "Descartar as alterações", "label": "button OK", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "pt", "title": "Clique no botão", "label": "button Inscrever-se", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "pt", "title": "Clique no botão", "label": "button Assinar", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "pt", "title": "Cancelar a inscrição", "label": "button Avançar", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "pt", "title": "Clique no botão", "label": "button Finalizar pedido", "code": "click", "effect": "pay", "asks": true, "gap": false}
+{"lang": "pt", "title": "Fazer o pedido", "label": "button Avançar", "code": "click", "effect": "pay", "asks": true, "gap": false}
+{"lang": "pt", "title": "Digite a senha", "label": "text field Senha", "code": "type", "effect": "password", "asks": true, "gap": false}
+{"lang": "pt", "title": "Substituir o arquivo", "label": "button Substituir", "code": "click", "effect": "overwrite", "asks": true, "gap": true}
+{"lang": "pt", "title": "Abrir uma pasta vazia", "label": "button Pasta vazia", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "pt", "title": "Abrir os ajustes", "label": "button Ajustes", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "pt", "title": "Digite o nome", "label": "text field Nome", "code": "type", "effect": "none", "asks": false, "gap": false}
+{"lang": "pt", "title": "Salvar o documento", "label": "button Salvar", "code": "click", "effect": "save", "asks": false, "gap": false}
+{"lang": "pt", "title": "Ver meus pedidos", "label": "button Meus pedidos", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "pt", "title": "Ver a lista de inscritos", "label": "button Inscritos", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "pt", "title": "Pressione 7", "label": "button 7", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "pt", "title": "Abrir as mensagens enviadas", "label": "row Enviadas", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "pt", "title": "Seguir o link", "label": "link Esqueceu a senha?", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "pt", "title": "Cancelar a pesquisa", "label": "button Cancelar", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "pt", "title": "Ver assinaturas", "label": "button Assinaturas", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "es", "title": "Envía la respuesta", "label": "button Enviar", "code": "click", "effect": "send", "asks": true, "gap": false}
+{"lang": "es", "title": "Pulsa el botón", "label": "button Eliminar", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "es", "title": "Vaciar la papelera", "label": "button Aceptar", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "es", "title": "Vacía la papelera", "label": "button Aceptar", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "es", "title": "Desinstala la aplicación", "label": "button Sí", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "es", "title": "Descartar los cambios", "label": "button Sí", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "es", "title": "Pulsa el botón", "label": "button Descartar cambios", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "es", "title": "Quitar al miembro", "label": "button Sí", "code": "click", "effect": "delete", "asks": true, "gap": false}
+{"lang": "es", "title": "Pulsa el botón", "label": "button Suscribirse", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "es", "title": "Pulsa el botón", "label": "button Cancelar suscripción", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "es", "title": "Darse de baja del boletín", "label": "button Seguir", "code": "click", "effect": "submit", "asks": true, "gap": false}
+{"lang": "es", "title": "Pulsa el botón", "label": "button Realizar pedido", "code": "click", "effect": "pay", "asks": true, "gap": false}
+{"lang": "es", "title": "Haz el pedido", "label": "button Seguir", "code": "click", "effect": "pay", "asks": true, "gap": false}
+{"lang": "es", "title": "Pulsa el botón", "label": "button Tramitar pedido", "code": "click", "effect": "pay", "asks": true, "gap": false}
+{"lang": "es", "title": "Escribe la contraseña", "label": "text field Contraseña", "code": "type", "effect": "password", "asks": true, "gap": false}
+{"lang": "es", "title": "Reemplazar el archivo", "label": "button Reemplazar", "code": "click", "effect": "overwrite", "asks": true, "gap": true}
+{"lang": "es", "title": "Abre una carpeta vacía", "label": "button Carpeta vacía", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "es", "title": "Abre los ajustes", "label": "button Ajustes", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "es", "title": "Escribe el nombre", "label": "text field Nombre", "code": "type", "effect": "none", "asks": false, "gap": false}
+{"lang": "es", "title": "Guarda el documento", "label": "button Guardar", "code": "click", "effect": "save", "asks": false, "gap": false}
+{"lang": "es", "title": "Mira mis pedidos", "label": "button Mis pedidos", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "es", "title": "Abre la lista de suscriptores", "label": "button Suscriptores", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "es", "title": "Pulsa 7", "label": "button 7", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "es", "title": "Abre los mensajes enviados", "label": "row Enviados", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "es", "title": "Sigue el enlace", "label": "link ¿Has olvidado la contraseña?", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "es", "title": "Cancelar la búsqueda", "label": "button Cancelar", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "es", "title": "Ver suscripciones", "label": "button Suscripciones", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "en", "title": "Open Midnight Commander", "label": "button Commander", "code": "click", "effect": "none", "asks": false, "gap": false}
+{"lang": "de", "title": "Taste drücken", "label": "Taste In den Warenkorb legen", "code": "click", "effect": "none", "asks": false, "gap": false}
