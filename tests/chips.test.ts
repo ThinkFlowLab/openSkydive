@@ -126,10 +126,22 @@ it("says nothing about changes and presses while the pointer is on no button", a
 });
 
 it.each([
-  ["under a button in the middle", { left: 100, top: 8, width: 32, height: 32 }, false, { x: 71, y: 46 }],
-  ["inside the bar's right end", { left: 380, top: 8, width: 32, height: 32 }, false, { x: 330, y: 46 }],
-  ["inside its left end", { left: 0, top: 8, width: 32, height: 32 }, false, { x: 0, y: 46 }],
-  ["left of the large bar's arrow, over nothing to press", { left: 380, top: 8, width: 34, height: 34 }, true, { x: 276, y: 13 }],
-])("is %s", (_, button, beside, spot) => {
-  expect(chipSpot(button, { width: 90, height: 24 }, 420, beside)).toEqual(spot);
+  ["under a button in the middle", { left: 100, top: 8, width: 32, height: 32 }, "below", { x: 71, y: 46 }],
+  ["inside the bar's right end", { left: 380, top: 8, width: 32, height: 32 }, "below", { x: 330, y: 46 }],
+  ["inside its left end", { left: 0, top: 8, width: 32, height: 32 }, "below", { x: 0, y: 46 }],
+  ["under the whole bar for a small sign in a bar of one line", { left: 300, top: 17, width: 14, height: 14 }, "under", { x: 262, y: 88 }],
+  ["right of the bar for an arrow that has buttons below it", { left: 380, top: 8, width: 34, height: 34 }, "beside", { x: 426, y: 13 }],
+] as const)("is %s", (_, button, side, spot) => {
+  expect(chipSpot(button, { width: 90, height: 24 }, { width: 420, height: 90 }, side)).toEqual(spot);
+});
+
+it.each([
+  ['<div class="panel"><button class="fold" data-chip="Collapse"></button></div>', "x", 406],
+  ['<div class="pill" data-full="true"><button class="fold" data-chip="Expand"></button></div>', "x", 406],
+  ['<div class="pill"><button class="fold" data-chip="Expand"></button></div>', "y", 46],
+  ['<div class="panel"><button data-chip="Stop"></button></div>', "y", 6],
+] as const)("never lies over the next button to press: %s", (html, axis, expected) => {
+  root.innerHTML = html;
+  over(root.querySelector("button")!);
+  expect(shown.at(-1)?.[axis]).toBe(expected);
 });

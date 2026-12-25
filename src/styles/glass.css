@@ -107,7 +107,6 @@ body {
   background: radial-gradient(circle, rgba(255, 255, 255, 0.5) 1.1px, transparent 1.6px) 0 0 / 4px 5px;
   cursor: grab;
 }
-.pill:not(:hover) .grip { opacity: 0; }
 
 .pill .btn.icon:not([aria-pressed="true"], .primary, .fold) { border-color: transparent; background: transparent; color: var(--meta); }
 .pill .btn.icon:not(:disabled, .primary, .fold):hover { background: rgba(255, 255, 255, 0.14); color: var(--text); }
@@ -217,7 +216,7 @@ body {
 /* Stop and Resume are filled shapes, as on any player. */
 .btn[data-at-once] .glyph { width: 13px; height: 13px; fill: currentColor; }
 .btn.icon.primary:not(.run) .glyph { fill: currentColor; }
-.pill .btn.icon:is([data-at-once], [data-pauses], [data-chip^="Retry"]) { color: #fff; background: rgba(255, 255, 255, 0.13); }
+.pill .btn.icon:is([data-at-once], [data-pauses], [data-retries]) { color: #fff; background: rgba(255, 255, 255, 0.13); }
 
 /* the panel: input on top, then the conversation, the steps and the answer */
 /* Never taller than the screen has room for: a question's picture and its buttons must not fall outside the window. */

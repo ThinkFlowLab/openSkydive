@@ -354,7 +354,6 @@
     "notListening": {
       "short": "Not listening",
       "why": "Not listening while this task runs. Show the steps to type a change.",
-      "micOff": "Not listening. The mic is off.",
       "typed": "Not listening while the box has text you typed.",
       "click": "Not listening. Click the mic to talk.",
       "clickOrPress": "Not listening. Click the mic or press {key} to talk.",

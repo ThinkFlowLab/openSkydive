@@ -764,9 +764,9 @@ describe("who is listening", () => {
     expect([pressed(), input().placeholder]).toEqual(["false", "Type what to do"]);
   });
 
-  it("says the mic is off, and turns it on with a click", () => {
+  it("shows the mic off without a line about it, and turns it on with a click", () => {
     show(state([...done, { type: "ui/open" }, { type: "ui/toggleMic" }]));
-    expect([pressed(), note().textContent]).toEqual(["false", "Not listening. The mic is off."]);
+    expect([pressed(), note().hidden]).toEqual(["false", true]);
     button("Microphone").click();
     expect(intents).toEqual([{ type: "toggleMic" }]);
   });

@@ -203,14 +203,12 @@ data-chip: Collapse · K1
 - aria-label: Mute spoken replies
 - data-chip: Mute spoken replies
 + placeholder: Type what to do, or click the mic to talk
-+ Not listening. The mic is off.
 
 ## cloud voice picked
 (as before, but)
 - aria-label: Run
 - data-chip: Run · Enter
 - title: It clicks and types for you, with the app in front.
-- Not listening. The mic is off.
 + title: Talk. Speech goes to Qwen
 + aria-label: Microphone
 + data-chip: Talk · K2
