@@ -59,7 +59,7 @@ on Windows.
    works either way.
 7. Click the microphone in the panel (Gemini, once set up, turns on by itself the next time you open the bar, with the boxes you ticked). Allow the microphone if asked, and wait until the bar says
    **Listening**: a second or two the first time, while the local models load. While a
-   model or the key is missing, the microphone is greyed out and **Set up in Settings** leads to what is missing.
+   model or the key is missing, there is no microphone and **Set up in Settings** leads to what is missing.
 8. Say a task, then talk while it works: change it, pause it ("停", "wait"), go on ("继续"), or stop it ("取消").
    A stop always pauses first; to end the task, say so again while it is paused, or use the panel's button. When
    the task asks before a step, answer the card aloud ("好", "批准粘贴", "可以", "跳过").
@@ -318,8 +318,8 @@ answers without a gap can still confuse playback.
    [Shortcuts](using.md#shortcuts).
 5. **Turn Cloud voice on.** Open the panel (⌥Space on macOS, Alt+Space on Windows, Ctrl+Shift+Space on Linux) before you start a task.
    Click the microphone, allow access to it the first time, and wait about a second while the local models load. The
-   button is orange while Cloud voice is on, and a click on it turns voice off. If a model or the key is missing, the
-   button is greyed out and **Set up in Settings** leads to what is missing.
+   button is orange while Cloud voice is on, and a click on it turns voice off. If a model or the key is missing, there
+   is no button and **Set up in Settings** leads to what is missing.
 6. **Talk.** Say a task: "打开计算器，算十二乘七". While it runs, talk over it:
    - "停一下" or "wait" pauses at once; "继续" or "go on" resumes.
    - "改成八乘七" or "make it 8 times 7" changes the task before its next step.

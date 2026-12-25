@@ -35,6 +35,8 @@ export interface Settings {
   /** The mode the person last picked in the overlay, which starts in it. */
   mode: OverlayMode;
   micOn: boolean;
+  /** Dictation listens again after each task of the person's. */
+  keepListening: boolean;
   confirmRisky: boolean;
   confirmAll: boolean;
   /** Pause before a click or keystroke when you have just used the mouse or keyboard. */

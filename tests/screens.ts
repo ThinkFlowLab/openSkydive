@@ -49,7 +49,7 @@ export function overruns(words: Edges[], box: Edges, { clientWidth, scrollWidth 
 export const farthest = (words: Edges[], box: Edges): number =>
   Math.round(Math.max(0, ...words.flatMap(({ left, right }) => [box.left - left, right - box.right])));
 
-const ATTRIBUTES = ["placeholder", "title", "aria-label", "alt", "data-dry"]; // the stylesheet writes data-dry
+const ATTRIBUTES = ["placeholder", "title", "aria-label", "data-chip", "alt", "data-dry"]; // the stylesheet writes data-dry
 
 /** What a person can see or hear of a page: each text, tooltip and accessible name, in order. Hidden parts are left out. */
 export function visible(root: Element): string[] {
@@ -146,6 +146,11 @@ const BAR: [string, Screen][] = [
   ["empty box, no voice here", bar({ inputs: [open], voice: { available: false, reason: null } })],
   ["empty box, not listening", bar({ inputs: [open], more: { invited: false, micAtOpen: false, focused: false } })],
   ["empty box, not listening, keyboard on it", bar({ inputs: [open], more: { invited: false, micAtOpen: false, focused: true } })],
+  ...(["act", "background", "dry", "guide"] as const).map((mode): [string, Screen] => [`words to run, ${mode}`, bar({ inputs: [open, { type: "ui/setMode", mode }, { type: "ui/typed", text: "sort it" }] })]),
+  ...([["", {}], [", not listening", { more: { invited: false } }], [", cloud voice", { inputs: [open, ...cloud, activity("listening")] }]] as [string, Bar][]).map(([name, more]): [string, Screen] => [`empty box after a first task${name}`, (root, tag) => {
+    localStorage.setItem("openskydive.taskDone", "true");
+    return bar({ inputs: [open], ...more })(root, tag);
+  }]),
   ["typed words", bar({ inputs: [open, { type: "ui/typed", text: "sort it" }] })],
   ["dictation by name", bar({ inputs: [open], voice: { available: true, name: "D1" } })],
   ["cloud voice hears words over typed ones", bar({ inputs: [open, ...cloud, { type: "ui/typed", text: "sort it" }, activity("hearing", "open the notes")] })],

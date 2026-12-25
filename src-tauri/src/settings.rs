@@ -180,6 +180,8 @@ pub struct Settings {
     #[serde(deserialize_with = "known_or_default")]
     pub mode: OverlayMode,
     pub mic_on: bool,
+    /// Dictation listens again after each task of the person's.
+    pub keep_listening: bool,
     pub confirm_risky: bool,
     /// Ask before every step that clicks or types, not only the ones that look risky.
     pub confirm_all: bool,
@@ -311,6 +313,7 @@ impl Default for Settings {
             show_mascot: true,
             mode: OverlayMode::default(),
             mic_on: true,
+            keep_listening: false,
             confirm_risky: true,
             confirm_all: false,
             pause_on_input: true,
@@ -905,6 +908,17 @@ mod tests {
         settings.shortcuts.insert("pause".into(), "Ctrl+Alt+K".into());
         store.save(&settings).unwrap();
         assert_eq!(store.load(), settings);
+    }
+
+    #[test]
+    fn keep_listening_is_saved_and_off_in_a_file_from_before_it() {
+        let (_dir, store) = store();
+        let on = Settings { keep_listening: true, ..Settings::default() };
+        store.save(&on).unwrap();
+        assert_eq!(store.load(), on);
+        assert_eq!(serde_json::to_value(&on).unwrap()["keepListening"], true);
+        fs::write(&store.path, r#"{"micOn":true}"#).unwrap();
+        assert!(!store.load().keep_listening && !Settings::default().keep_listening);
     }
 
     #[test]

@@ -79,7 +79,8 @@
     "ollamaPull": "To download the model, run this where Ollama runs, then try again: {command}",
     "readyTitle": "You're set",
     "firstTaskTitle": "A first task to try",
-    "firstTaskBody": "In the panel, pick “{task}”. Calculator should show 84.",
+    "firstTask": "Open Calculator, calculate 12 × 7, and leave the result on screen",
+    "firstTaskBody": "In the bar, type “{task}”. Calculator should show 84.",
     "almostSetTitle": "Almost set",
     "missingNames": {
       "accessibility": "Accessibility",
@@ -138,22 +139,13 @@
     "keySaveFailed": "Could not confirm that {variable} was saved. Check your system keychain and try again.",
     "keyCheckRetry": "Could not check the API key. Try again.",
     "starterLabel": "Try",
-    "starters": [
-      "Open Calculator, calculate 12 × 7, and leave the result on screen",
-      "List my open windows",
-      "Summarize what is on my screen"
-    ],
     "demoStarter": "Play the 4-step demo",
-    "screenPrivacyNote": "Note: cloud models may receive screen content when summarizing or acting.",
     "demoSavedBanner": "Demo mode · Plays a scripted walkthrough without clicking.",
     "demoForcedBanner": "Demo mode (--demo) · Restart without --demo or unset OPENSKYDIVE_FAKE to run a real model.",
     "switchRealModel": "Switch to real model",
     "setupNeededModel": "Missing a task model or API key for real tasks.",
     "setupNeededPermissions": "Missing macOS permission: {names}.",
     "setupNeededBoth": "Missing a task model and macOS permission ({permissions}).",
-    "quickTipsBase": "Enter to run · Esc Esc to stop",
-    "quickTipsActPause": "Move mouse or type to pause",
-    "quickTipsBgPause": "Input pauses during input steps",
     "openModels": "Open Models",
     "openVoice": "Open Voice",
     "openPermissions": "Open Permissions",
@@ -234,10 +226,6 @@
         "label": "Collapse",
         "help": "Puts the bar away. A task that runs stays on screen as the small bar."
       },
-      "keep": {
-        "label": "Keep listening",
-        "help": "Listens again after each task, and runs what you say."
-      },
       "change": {
         "label": "Change",
         "help": "Gives the running task your change."
@@ -271,13 +259,11 @@
     "microphone": "Microphone",
     "mic": {
       "on": "Stop listening",
+      "off": "Talk",
       "onNamed": "Stop listening ({name})",
       "start": "Start listening",
       "listens": "Listening",
-      "waits": "Dictation waits until the task ends",
-      "talk": "Talk. {goes}",
-      "beforeTask": "Voice is turned on before a task, not while one runs",
-      "notSetUp": "{voice} is not set up yet"
+      "talk": "Talk. {goes}"
     },
     "said": {
       "stopped": "Stopped",
@@ -307,8 +293,8 @@
       "next": "Next",
       "last": "Done",
       "help": "You did this one: go on.",
-      "of": "Guide · {n} of {total}",
-      "step": "Guide · step {n}"
+      "of": "{n} of {total}",
+      "step": "Step {n}"
     },
     "ask": {
       "skip": "Skip",
@@ -345,6 +331,11 @@
       "realtime": "{model}: a realtime model decides each step"
     },
     "placeholder": {
+      "first": {
+        "listening": "Listening… try “list my windows”",
+        "speak": "Speak or type, like “list my windows”",
+        "type": "Type a task, like “list my windows”"
+      },
       "change": "Change course: type and press Enter",
       "followUp": "Follow up",
       "followUpListening": "Listening… say or type a follow-up",
@@ -365,7 +356,6 @@
     "notListening": {
       "short": "Not listening",
       "why": "Not listening while this task runs. Show the steps to type a change.",
-      "micOff": "Not listening. The mic is off.",
       "typed": "Not listening while the box has text you typed.",
       "click": "Not listening. Click the mic to talk.",
       "clickOrPress": "Not listening. Click the mic or press {key} to talk.",
@@ -712,6 +702,10 @@
       "connecting": "Connecting…",
       "connected": "Connected. The connection is closed again."
     },
+    "keepListening": {
+      "label": "Keep listening",
+      "help": "Dictation listens again after each task, and runs what you say. It stops when you turn the microphone off or close the bar."
+    },
     "appearance": {
       "mascot": {
         "label": "Show mascot",
@@ -742,8 +736,8 @@
       "panel": "In the panel",
       "about": "These work while the panel is open and has the keyboard. Click a shortcut, then press the new keys.",
       "hints": {
-        "label": "Show shortcuts on buttons",
-        "help": "Each button in the overlay shows its key."
+        "label": "Show shortcuts when you point at a button",
+        "help": "The name of a button in the overlay comes with its key."
       },
       "reset": "Reset",
       "notSet": "Not set (its key is taken)",

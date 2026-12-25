@@ -57,6 +57,7 @@ const SCENARIO: readonly RegExp[] = [
 const SHOWN_ELSEWHERE: readonly string[] = [
   "native.", // the core's menus and titles: native_text.rs
   "dictation.", "bar.changedWhile", // languageSwitch.test.ts
+  "bar.buttons.pause", // Linux: view.test.ts
   "bar.goOn", // what Resume asks the agent: oneArrow.test.ts
   "cloudVoice.waitsForQuiet", // the controller says it: micHandover.test.ts
   "bar.ask.scroll.", "bar.ask.turnOn.", "bar.ask.showAll", // need a page with a layout: view.test.ts
@@ -69,7 +70,7 @@ const expected = (rest: string): boolean => [...AS_IT_IS, ...SCENARIO].some((kno
 /** Notes which texts the line shows, and gives what stands outside them. */
 function outsideMarks(line: string, shown: Set<string>): string {
   for (const [, id] of line.matchAll(/⟦(\d+):/g)) shown.add(drawn.keys.get(id!)!);
-  return line.replace(/⟦\d+:[^⟦⟧]*⟧/g, "\n").replace(/^(placeholder|title|aria-label|alt|data-dry): /, "");
+  return line.replace(/⟦\d+:[^⟦⟧]*⟧/g, "\n").replace(/^(placeholder|title|aria-label|data-chip|alt|data-dry): /, "");
 }
 
 beforeEach(() => {

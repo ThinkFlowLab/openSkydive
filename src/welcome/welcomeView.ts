@@ -387,9 +387,8 @@ function tipsAndInUse(
   return modelMissing ? [list] : [list, inUse.node];
 }
 
-/** The panel offers the same task under its box until a task was done. */
 const firstTask = (t: OnboardingText): HTMLElement =>
-  el("div", { class: "first-task" }, [el("strong", {}, [t.firstTaskTitle]), el("span", {}, [fill(t.firstTaskBody, { task: t.starters[0] as string })])]);
+  el("div", { class: "first-task" }, [el("strong", {}, [t.firstTaskTitle]), el("span", {}, [fill(t.firstTaskBody, { task: t.firstTask })])]);
 
 function button(label: string, kind: string, onClick: () => void): HTMLButtonElement {
   const node = el("button", { type: "button", class: kind ? `btn ${kind}` : "btn" }, [label]);
