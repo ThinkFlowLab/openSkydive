@@ -394,7 +394,7 @@ openSkydive
 aria-label: Step 4 of 4
 Step 4 of 4 · Ready
 Almost set
-The agent can't act until it has Accessibility and Screen Recording and a model. Go back to finish now, or open this window again from the menu bar: Permissions and key…
+The agent can't act until it has Accessibility, Screen Recording, and a model. Go back to finish now, or open this window again from the menu bar: Permissions and key…
 Press
 ⌥Space
 , then say or type what to do.
@@ -414,7 +414,7 @@ Back
 (as before, but)
 - aria-label: Step 4 of 4
 - Step 4 of 4 · Ready
-- The agent can't act until it has Accessibility and Screen Recording and a model. Go back to finish now, or open this window again from the menu bar: Permissions and key…
+- The agent can't act until it has Accessibility, Screen Recording, and a model. Go back to finish now, or open this window again from the menu bar: Permissions and key…
 - ⌥Space
 - Click the microphone to talk: your speech becomes text on this Mac. Other voices are in Settings → Voice.
 - Finish permissions

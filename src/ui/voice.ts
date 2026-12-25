@@ -680,7 +680,7 @@ export class NativeSpeechSource implements SpeechSource, VoiceInfo {
 }
 
 /** The listener for this platform: the app's own on macOS, the webview's elsewhere. */
-export async function speechSourceFor(platform: string, shell: VoiceShell | null, locale: Locale, text?: () => DictationText): Promise<SpeechSource & VoiceInfo> {
+export async function speechSourceFor(platform: string, shell: VoiceShell | null, locale: Locale, text: () => DictationText): Promise<SpeechSource & VoiceInfo> {
   if (platform === "windows" && shell !== null) return new WebSpeechSource(undefined, locale, true, text);
   if (platform !== "mac" || shell === null) return new WebSpeechSource(undefined, locale, false, text);
   try {

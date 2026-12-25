@@ -995,7 +995,7 @@ describe("getting started polish", () => {
     await click("Not now");
     await click("Not now");
     expect([title(), root.querySelector(".progress")?.textContent]).toEqual(["Almost set", "Step 4 of 4 · Ready"]);
-    expect(root.textContent).toContain("until it has Accessibility and Screen Recording and a model");
+    expect(root.textContent).toContain("until it has Accessibility, Screen Recording, and a model");
     expect(root.textContent).not.toContain("A first task to try");
     await click("Finish permissions");
     expect(title()).toBe(PERMISSIONS);

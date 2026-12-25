@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { counted, fill, LOCALES, resolveUiLocale, textIn, type UiLocale } from "../src/i18n";
+import { counted, fill, fillParts, listed, LOCALES, resolveUiLocale, textIn, type UiLocale } from "../src/i18n";
 
 /** Every text by its path, so two languages can be compared: "onboarding.starters.0". */
 function texts(node: unknown, path = ""): Record<string, string> {
@@ -55,6 +55,19 @@ const NAMES = [
 it.each(tags.filter((tag) => tag !== "en"))("has every text translated, but for names (%s)", (tag) => {
   const own = texts(textIn(tag));
   expect(Object.keys(english).filter((key) => own[key] === english[key] && !NAMES.includes(key))).toEqual([]);
+});
+
+describe("elements within a text", () => {
+  it("stand where the language puts them", () => {
+    const key = document.createElement("kbd");
+    expect(fillParts("Press {key} twice", { key })).toEqual(["Press ", key, " twice"]);
+    expect(fillParts("{key} 开始", { key })).toEqual([key, " 开始"]);
+  });
+});
+
+it("joins names as the language does", () => {
+  expect([listed(["A", "B"], "en"), listed(["A"], "en"), listed([], "en")]).toEqual(["A and B", "A", ""]);
+  expect(listed(["A", "B"], "zh-CN")).toBe("A和B");
 });
 
 describe("counting", () => {

@@ -3,7 +3,7 @@
 // Pages that are already done are left out.
 import { DEMO_MODEL, formatModelRef, isDemoModel } from "../core/modelRef";
 import { keysLabel, type Platform } from "../core/shortcuts";
-import { fill, resolveUiLocale, textIn, type OnboardingText, type UiLocale } from "../i18n";
+import { fill, fillParts, listed, resolveUiLocale, textIn, type OnboardingText, type UiLocale } from "../i18n";
 import type { ModelConnectionState, Settings } from "../settings/api";
 import { inUseNote, type TaskChoice } from "../settings/inUse";
 import { isReady, type ModelChoice } from "../settings/modelPicker";
@@ -237,7 +237,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     const pageRevision = revision;
     const t = copy();
     const startButton = button(t.start, "primary", () => api.close(true));
-    const howDemo = el("p", {}, [t.demoReadyPrefix, el("kbd", {}, [shortcut]), t.demoReadySuffix]);
+    const howDemo = el("p", {}, fillParts(t.demoReady, { key: el("kbd", {}, [shortcut]) }));
     if (isDemoModel(choice.model)) {
       return [el("h1", {}, [t.readyTitle]), howDemo, actions(startButton, ...back())];
     }
@@ -261,7 +261,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     }
     const endButtons: HTMLButtonElement[] =
       missingKeys.length === 0 ? [startButton, ...back()] : [...fixButtons, button(t.start, "", () => api.close(true)), ...back()];
-    const missingText = missing.join(t.missingJoiner);
+    const missingText = listed(missing, locale());
     return [
       el("h1", {}, [missing.length === 0 ? t.readyTitle : t.almostSetTitle]),
       ...(missing.length === 0 ? [firstTask(t)] : [el("p", {}, [fill(mac ? t.almostSetMac : t.almostSetOther, { missing: missingText })])]),
@@ -318,8 +318,7 @@ function safetyLines(
   { pauseOnInput = true, confirmRisky = true, confirmAll = false }: SafetyChoice,
   t: OnboardingText,
 ): { pause: (string | HTMLElement)[]; ask: string } {
-  const { before, after } = pauseOnInput ? t.pauseTipOn : t.pauseTipOff;
-  const pause: (string | HTMLElement)[] = [before, el("kbd", {}, ["Esc"]), after];
+  const pause = fillParts(pauseOnInput ? t.pauseTipOn : t.pauseTipOff, { key: el("kbd", {}, ["Esc"]) });
   const ask = confirmAll ? t.askAllTip : confirmRisky ? t.askRiskyTip : t.askOffTip;
   return { pause, ask };
 }
@@ -354,7 +353,7 @@ function voiceTip(source: VoiceSource | null, { dictation, platform }: WelcomeAp
 function tips(api: WelcomeApi, shortcut: string, safety: SafetyChoice, source: VoiceSource | null, t: OnboardingText): HTMLElement[] {
   const { pause, ask } = safetyLines(safety, t);
   const lines: (string | HTMLElement)[][] = [
-    [t.pressShortcutPrefix, el("kbd", {}, [shortcut]), api.voice !== null || api.dictation ? t.pressShortcutSuffix.speak : t.pressShortcutSuffix.type],
+    fillParts(api.voice !== null || api.dictation ? t.pressShortcut.speak : t.pressShortcut.type, { key: el("kbd", {}, [shortcut]) }),
     voiceTip(source, api, t),
     pause,
     [ask],

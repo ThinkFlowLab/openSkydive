@@ -41,7 +41,7 @@ let saved: ModelChoice[];
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const open = async (model: ModelRef = OPENROUTER, customAddress: string | null = null): Promise<void> => {
-  root.replaceChildren(createModelPicker(api, { inUse: { model, customAddress, serverAddresses: {} }, saveLabel: "Save", actions: [], saved: (choice) => void saved.push(choice) }));
+  root.replaceChildren(createModelPicker(api, { locale: "en", inUse: { model, customAddress, serverAddresses: {} }, saveLabel: "Save", actions: [], saved: (choice) => void saved.push(choice) }));
   await flush();
 };
 const row = (label: string): HTMLElement | null =>
@@ -223,7 +223,7 @@ describe("model picker", () => {
   it("keeps the other server's address, and sends none for a provider that has its own", async () => {
     api.found.add("OPENROUTER_API_KEY");
     const inUse = { model: OPENROUTER, customAddress: null, serverAddresses: { lmstudio: "http://studio/v1" } };
-    root.replaceChildren(createModelPicker(api, { inUse, saveLabel: "Save", actions: [], saved: () => {} }));
+    root.replaceChildren(createModelPicker(api, { locale: "en", inUse, saveLabel: "Save", actions: [], saved: () => {} }));
     await flush();
     expect(row("Address")).toBeNull();
     await save();

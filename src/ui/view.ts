@@ -42,7 +42,7 @@ import type { Intent } from "../core/intent";
 import { isPreviewDataUrl, type OverlayMode, type VoiceProvider, type VoiceState } from "../core/protocol";
 import { micIntent } from "../core/shortcutRouter";
 import { forInputMethod, NO_KEY_LABELS, type KeyLabels } from "../core/shortcuts";
-import { counted, fill, textIn, type OnboardingText, type UiLocale, type UiText } from "../i18n";
+import { counted, fill, listed, textIn, type OnboardingText, type UiLocale, type UiText } from "../i18n";
 import { MODES, modeText } from "./modes";
 import { ownWords } from "./ownWords";
 import { picturesSeen, TalkLine } from "./talkLine";
@@ -1603,10 +1603,10 @@ class Panel {
     const show = !demo && hasSetupGaps(gaps) && !isRunning(state.phase) && state.phase !== "confirm";
     setShown(this.setupBanner, show);
     if (!show) return;
-    const perms = [
+    const perms = listed([
       ...(gaps.accessibility ? [t.missingNames.accessibility] : []),
       ...(gaps.screen ? [t.missingNames.screen] : []),
-    ].join(t.missingJoiner);
+    ], state.uiLocale);
     const text = gaps.model && perms
       ? fill(t.setupNeededBoth, { permissions: perms })
       : gaps.model
