@@ -3,14 +3,16 @@
 The driver lists a keypad as some thirty numbered buttons, and a model that is given them clicks them one by one, which
 is slower than typing and presses wrong keys. Which buttons are a keypad is told by their shape alone: plain buttons
 side by side, among them all ten digits and no larger number, which a row of floors, seats or grades has. No app is
-named and no language is known.
+named and no language is known. The line lists only names of one character: any other button beside them ("Pay now")
+stays as the driver wrote it.
 
 The line has no element numbers, so they are kept from the model only while typing is the way in: a reply to anything
 but typing that arrived, once the window's keypad was on one line, lists it in full. Only what the model reads
 changes: the bridge's checks and the gate read the driver's own text.
 
 A calculation typed without the key that works it out leaves its last number on the display, where a model takes it for
-the answer. While a keypad's window shows that number, the reply says so.
+the answer. While a keypad's window shows that number, the reply says so. It does not say that the number is wrong: an
+app may work sums out as they are typed, and 6-3 is 3.
 """
 
 import json
@@ -29,8 +31,8 @@ _SHOWN = re.compile(r"(?:\btext\b|\bValue:)([^|\n]*)")
 _NUMBER = r"\d+(?:[.,]\d+)*"
 _OPEN = re.compile(rf"[a-zA-Z]?{_NUMBER}\s*[^\w\s.,=][^=\n]*?({_NUMBER})\s*")  # also after a C; no =
 _LINE = 'on-screen keys, typed all at once with app.type_text("...", window={window}): {keys} (read again to click one)'
-_UNFINISHED = ('\n\nWhat was typed last, "{typed}", has not been worked out: the window shows its last number, '
-               '{number}, as it was typed. That is not a result.')
+_UNFINISHED = ('\n\nNothing shows yet that "{typed}", typed last, was worked out: it did not end with = or Return, and '
+               'the {number} in the window is the last number typed.')
 
 
 class ScreenKeys:
@@ -103,16 +105,23 @@ class ScreenKeys:
 
 
 def _keypad(lines: list[str], depth: int, window: str) -> list[str] | None:
-    """Lines of one depth, side by side in the tree, with their plain buttons on one line; None without a keypad."""
-    rest, keys = [], []
+    """Lines of one depth, side by side in the tree, with their one-character buttons on one line; None without a
+    keypad."""
+    rest, names = [], []
     for line in lines:
         cells = [cell.strip() for cell in line.split("|")]  # the driver pads the cells of a grid, and leaves some empty
         found = [_BUTTON.fullmatch(cell) for cell in cells if cell]
-        if found and all(found):
-            keys += [match[1] for match in found]
-        else:
+        if not found or not all(found):
             rest.append(line)
-    if not _DIGITS <= set(keys) or any(len(key) > 1 and key.isdecimal() and int(key) for key in keys):
+            continue
+        names += [match[1] for match in found]
+        others = [match[0] for match in found if len(match[1]) > 1]
+        if len(others) == len(found):
+            rest.append(line)
+        elif others:
+            rest.append("\t" * depth + " | ".join(others))
+    keys = [name for name in names if len(name) == 1]
+    if not _DIGITS <= set(keys) or any(len(name) > 1 and name.isdecimal() and int(name) for name in names):
         return None
     return [*rest, "\t" * depth + _LINE.format(window=window, keys=", ".join(keys))]
 

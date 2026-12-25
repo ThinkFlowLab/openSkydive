@@ -1,10 +1,20 @@
 """A run_plan step that types says which window it types into, and no other window ever gets the text."""
 
+import re
+from types import SimpleNamespace
+
 import pytest
 
+from openskydive_bridge.arbiter import Arbiter
+from openskydive_bridge.authorizer import Authorizer
+from openskydive_bridge.confirmation import Confirmations
+from openskydive_bridge.gate import Gate
+from openskydive_bridge.jiuwen_agent import ToolkitDesktop
 from openskydive_bridge.plan_steps import InvalidStep, read_plan, step_code
+from openskydive_bridge.run import Run
+from openskydive_bridge.scope import EveryApp
 
-from .test_plan_runner import Calculator, PlanRun, RENUMBERED, plan, press, runner
+from .test_plan_runner import HELD, RENUMBERED, Calculator, PlanRun, Reply, Watch, plan, press, runner
 
 NONE = {"kind": "none"}
 
@@ -152,3 +162,126 @@ async def test_a_driver_reset_while_the_user_was_asked_ends_the_window_number():
     run = runner(desktop)
     outcome = await run(plan(types(window=0, risky=True)))
     assert desktop.display == "0" and RENUMBERED in outcome.text
+
+
+# ---- a look at the window leaves every other check of the step as it was --------------------------------------
+
+def key(name, **extra) -> dict:
+    return {"kind": "key", "title": f"Press {name}", "text": name, "expect": NONE, **extra}
+
+
+@pytest.mark.parametrize("window", [{}, {"window": 0}])
+@pytest.mark.parametrize("steps", [
+    lambda w: (key("tab"), key("return", **w)),
+    lambda w: (key("tab"), key("space", **w)),
+    lambda w: (types("1"), key("tab"), key("return", **w)),
+    lambda w: (key("tab", **w), types("1", **w), key("return", **w)),  # a look before each step
+])
+async def test_a_key_that_presses_what_tab_moved_to_is_asked_about_with_a_window_too(steps, window):
+    desktop = Calculator()
+    desktop.extra = '\n61 button "Pay now" (focused)\n'
+    planned = steps(window)
+    await runner(desktop)(plan(*planned))
+    assert desktop.risky == [False] * (len(planned) - 1) + [True]
+
+
+@pytest.mark.parametrize("window", [{}, {"window": 0}])
+async def test_typing_after_tab_with_a_password_field_in_the_window_is_asked_about_with_a_window_too(window):
+    desktop = Calculator()
+    desktop.extra = "\n61 secure text field Password\n"
+    await runner(desktop)(plan(key("tab"), types("abc", **window), types("def", **window)))
+    assert desktop.risky == [False, True, True]  # neither look, before the step or after the yes, forgets the Tab
+
+
+async def test_typing_is_asked_about_when_the_look_shows_the_focus_in_a_password_field():
+    fields = "\n60 text field Name\n61 secure text field Password\n"
+
+    class Moves(Calculator):
+        focus = 60
+
+        def tree(self):
+            tree = re.sub("(?m)^Reported AX focus.*\n", "", super().tree())
+            return f"{tree}{fields}Reported AX focus in window 0 at capture: element {self.focus}.\n"
+
+        async def act(self, title, code, *, risky=False, ready=None):
+            reply = await super().act(title, code, risky=risky, ready=ready)
+            self.focus = 61  # the page moves on by itself once the name is typed
+            return reply
+
+    desktop = Moves()
+    await runner(desktop)(plan(types("ab", element=60, label="Name"), types("cd", window=0)))
+    assert desktop.risky == [False, True]
+
+
+@pytest.mark.parametrize("asked", [True, False])
+@pytest.mark.parametrize("window", [{}, {"window": 0}])
+async def test_the_look_just_before_the_step_does_not_end_its_accounting(window, asked, monkeypatch):
+    """It is taken after a yes, and after a permission that took long without a question. The step still counts as
+    taking the mouse and keyboard over while it runs: what the user does then pauses it."""
+    confirmations = Confirmations()
+    run = Run("t", lambda event: None)
+    arbiter = Arbiter(lambda: confirmations.waiting)
+    arbiter.begin(run.say)
+    authorizer = Authorizer(run, Gate("act", EveryApp(), False), confirmations, arbiter,
+                            on_refused=lambda title, code: None, hands_only_taking_over=True,
+                            app_input_takes_over=True)
+    app, during = Calculator(), []
+
+    class Connection:
+        async def call(self, _name, arguments):
+            reply = await app.read(arguments["code"])
+            return SimpleNamespace(isError=not reply.ok, content=[SimpleNamespace(type="text", text=reply.text)])
+
+    async def call(_name, _arguments):
+        during.append(authorizer.taking_over_now)
+        return SimpleNamespace(success=True, data={"content": "ok"}, error=None)
+
+    async def look(_title, code):
+        return await authorizer.may_look(code)
+
+    if not asked:
+        monkeypatch.setattr("openskydive_bridge.plan_runner.RECHECK_AFTER", -1)
+    desktop = ToolkitDesktop(SimpleNamespace(connection=Connection(), call=call), authorizer, look=look)
+    outcome = await PlanRun(desktop)(plan(types(risky=asked, **window)))
+    assert outcome.records[0].get("rechecked", False) == bool(window)
+    assert during == [True]
+
+
+async def test_nothing_is_typed_when_a_dialog_came_to_block_the_window_while_the_user_was_asked():
+    class Blocks(Calculator):
+        async def act(self, title, code, *, risky=False, ready=None):
+            async def after_the_question():
+                self.blocked = "Blocked by: 3\n"
+                await ready()
+
+            return await super().act(title, code, risky=risky, ready=after_the_question)
+
+    desktop = Blocks()
+    outcome = await runner(desktop)(plan(types(window=0, risky=True)))
+    assert "1. Type 12+7 -> not run: while the user was asked" in outcome.text and "window 3" in outcome.text
+
+
+async def test_what_the_user_changed_in_a_pause_during_that_look_still_stops_the_plan():
+    """The look waits a pause out: its tree is not what the app is compared with after the pause."""
+    watch = Watch()
+
+    class Paused(Calculator):
+        sent = 0
+
+        async def act(self, title, code, *, risky=False, ready=None):
+            before = watch.pauses
+            await ready()
+            if watch.pauses != before:
+                return HELD  # as ToolkitDesktop
+            self.sent += 1
+            return Reply(True, "ok")
+
+        async def look(self, code):
+            if not watch.pauses:
+                watch.pauses += 1
+                self.display = "555"
+            return await super().read(code)
+
+    desktop = Paused()
+    outcome = await PlanRun(desktop, watch=watch)(plan(types(window=0, risky=True)))
+    assert not desktop.sent and "the run was paused, and since then the app is not as it was" in outcome.text

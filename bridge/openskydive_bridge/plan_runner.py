@@ -419,14 +419,17 @@ class PlanRun:
         records.append(record)
         if step.window is not None and not self._fresh and not self._shown:
             # A step before it was not checked, or waited: which window is current is not known from the last read.
+            since = self._since
             await self._look_before(app, record)
+            self._since = since  # it checks the window only: what those steps did to the focus is weighed as without it
         why = step.risk()
         if why is None and step.element is not None and self._tree is not None:
             # What the app shows on the element, in the app's own words: a button labelled Enviar asks whatever
             # the title says (desktop 12-16: "Envía el formulario" ran unasked). The gate reads the title.
             if risky_element("\n".join(tree_labels(self._tree).get(step.element, []))):
                 why = "its element's label names something hard to take back"
-        if why is None and goes_to_focus(step) and focus_may_be_secret(self._tree, self._since):
+        if why is None and goes_to_focus(step) and (
+                focus_may_be_secret(self._tree, self._since) or self._fresh and focus_may_be_secret(self._tree, [])):
             # A key step too: a password typed one key at a time.
             why = "types into whatever has the focus, which may be a password field"
         if why is None and deletes(step) and any(selects_all(s) for s in self._ran):
@@ -496,11 +499,7 @@ class PlanRun:
                         await self._still(app, step, seen, record)
                     if step.window is not None and (asked or self._clock() - confirmed_at > RECHECK_AFTER):
                         record["rechecked"] = True
-                        self._tree, self._fresh = await self._read(app), True
-                        if self._renumbered(app):  # that number may be another window's now
-                            record["result"] = "renumbered"
-                            raise _Stop(RENUMBERED)
-                        self._goes_to(step, self._tree, record)
+                        await self._window_still(app, step, record)
                     if step.expect.kind == REGION_CHANGE:
                         await ready()
 
@@ -622,6 +621,27 @@ class PlanRun:
         if why is not None:
             record["result"] = "refused"
             raise _Stop(f"not run: {why}")
+
+    async def _window_still(self, app: Selector, step: Step, record: dict) -> None:
+        """After the user's yes, just before the step: the window it names is still the app's current one, and no
+        dialog came to block it. One of the bridge's own looks, as ``_still``: the step's accounting goes on."""
+        self._fresh, fresh = False, self._fresh  # stopped here, the report reads the app as it is now
+        whole = await self._look(read_code(app), "which window is current")
+        if isinstance(whole, str) or not whole.ok or _PARTIAL.search(whole.text):
+            said = whole if isinstance(whole, str) else _short(whole.text, 200)
+            raise _Stop(f"not run: which window is current could not be read ({said})")
+        if self._renumbered(app):  # that number may be another window's now
+            record["result"] = "renumbered"
+            raise _Stop(RENUMBERED)
+        self._goes_to(step, whole.text, record)
+        odd = None if self._tree is None else surprise(window_state(self._tree), window_state(whole.text))
+        if odd is not None:
+            record["result"] = "not run"
+            raise _Stop(f"not run: while the user was asked about this step, {odd}")
+        if self._watch.holds() == self._holds:
+            self._tree, fresh = whole.text, True
+        # Else it waited a pause out: the app is still compared with the tree from before it (_after_pause).
+        self._fresh = fresh
 
     async def _act(self, step: Step, code: str, risky: bool, record: dict, ready=None, *,
                    quick: bool = False) -> Reply | str | Held:
@@ -794,7 +814,7 @@ class PlanRun:
         """An element's words, read alone, or None when they were not read: gone, refused, failed, a form not
         recognised. Not read in the whole tree instead: an element gone after its press is common (a Close, an OK)
         and the whole tree takes far longer. Not ``judged``: it confirms no step the gate judges."""
-        reply = await self._look(element_read_code(app, number), number, quiet=True)
+        reply = await self._look(element_read_code(app, number), _shows(number), quiet=True)
         if isinstance(reply, Reply) and reply.ok and "Tree: full" in reply.text:
             return tree_labels(reply.text).get(number) or None
         return None
@@ -808,14 +828,14 @@ class PlanRun:
         """
         # ``judged``: the step's confirmation, which the gate judges (``Desktop.judged_look``); not its recheck after a
         # yes, nor the whole tree below.
-        reply = await self._look(element_read_code(app, number), number, quiet=True, judged=judged)
+        reply = await self._look(element_read_code(app, number), _shows(number), quiet=True, judged=judged)
         if isinstance(reply, Reply) and reply.ok and "Tree: full" in reply.text:
             words = tree_labels(reply.text).get(number)
             if words:
                 return words
         # Not read on its own (refused, failed, gone, a form not recognised): the whole tree says whether it is there.
         record["target_read"] = "tree"
-        whole = await self._look(read_code(app), number)
+        whole = await self._look(read_code(app), _shows(number))
         if isinstance(whole, Reply) and whole.ok and _PARTIAL.search(whole.text):
             raise _Stop(f"not run: what element {number} shows now could not be read: the driver gave only what "
                         f"changed in {app}, not its whole tree; read it with computer_use")
@@ -824,7 +844,7 @@ class PlanRun:
             raise _Stop(f"not run: what element {number} shows now could not be read ({said})")
         return tree_labels(whole.text).get(number, [])
 
-    async def _look(self, code: str, number: int, *, quiet: bool = False, judged: bool = False) -> Reply | str | None:
+    async def _look(self, code: str, what: str, *, quiet: bool = False, judged: bool = False) -> Reply | str | None:
         """One of run_plan's own looks, through ``Desktop.look`` where the desktop has it (else ``read``).
 
         A timeout ends the plan with its report, saying so; any other failure is None when ``quiet``
@@ -834,15 +854,13 @@ class PlanRun:
         try:
             return await self._within_budget(look(code))
         except _DriverTimeout:
-            raise _Stop(f"not run: what element {number} shows now could not be read: the driver did not answer "
-                        "in time") from None
+            raise _Stop(f"not run: {what} could not be read: the driver did not answer in time") from None
         except TimeoutError:
-            raise _Stop(f"not run: the plan ran out of its time ({self._budget:g} s) reading what element "
-                        f"{number} shows now") from None
+            raise _Stop(f"not run: the plan ran out of its time ({self._budget:g} s) reading {what}") from None
         except Exception as error:  # noqa: BLE001 - as a read that failed
             if quiet:
                 return None
-            raise _Stop(f"not run: what element {number} shows now could not be read ({_said(error)})") from None
+            raise _Stop(f"not run: {what} could not be read ({_said(error)})") from None
 
     async def _look_before(self, app: Selector, record: dict) -> None:
         """The tree a screen_change is seen against: read just before its step, not left from earlier steps."""
@@ -1114,6 +1132,10 @@ def _changed(before: str, after: str) -> bool:
 def _body(tree: str) -> str:
     """A tree without the lines that say how it was read, which change on every read."""
     return "\n".join(line for line in tree.splitlines() if not line.startswith(("Tree:", "AX:")))
+
+
+def _shows(number: int | None) -> str:
+    return f"what element {number} shows now"
 
 
 def _said(error: BaseException) -> str:

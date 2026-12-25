@@ -14,8 +14,12 @@ KEYS = ("\t\t9 button Memory clear | 15 button Memory recall\n"
         "\t\t14 button 0 | 36 button Equals")
 TAIL = '\n\t40 button Minimize | 41 button (reported disabled) Maximize | 42 button Close'
 CALC = HEAD + "\t8 dialog\n" + KEYS + TAIL
-LINE = ('\t\ton-screen keys, typed all at once with app.type_text("...", window=0): Memory clear, Memory recall, 7, 8, '
-        "9, Divide, Percentage, 4, 5, 6, Subtract, 1, 2, 3, 0, Equals (read again to click one)")
+LINE = ("\t\t9 button Memory clear | 15 button Memory recall\n"
+        "\t\t28 button Divide | 34 button Percentage\n"
+        "\t\t30 button Subtract\n"
+        "\t\t36 button Equals\n"
+        '\t\ton-screen keys, typed all at once with app.type_text("...", window=0): 7, 8, 9, 4, 5, 6, 1, 2, 3, 0 '
+        "(read again to click one)")
 SHORT = HEAD + "\t8 dialog\n" + LINE + TAIL
 NOT_SHOWN = ("Action [dispatched]: win32calc / insert. Dispatched the characters, but the window may not have taken "
              "them. No text in the window changed. Read it before typing again.\n\n")
@@ -96,8 +100,10 @@ def test_other_buttons_are_left_alone(row):
     assert _show(ScreenKeys(), HEAD + row + TAIL) == HEAD + row + TAIL
 
 
-def test_a_double_zero_is_a_key():
-    assert "0, 00, 1" in _show(ScreenKeys(), HEAD + _row("0", "00", *range(1, 10)))
+def test_only_names_of_one_character_are_keys_and_the_other_buttons_stay_as_they_were():
+    shown = _show(ScreenKeys(), HEAD + _row(*range(10), "+", "=", "00", "Pay now", "Delete all"))
+    assert shown.startswith(HEAD + "\t13 button 00 | 14 button Pay now | 15 button Delete all\n\ton-screen keys")
+    assert "0, 1, 2, 3, 4, 5, 6, 7, 8, 9, +, = (read again" in shown
 
 
 def test_text_that_is_no_window_is_left_alone():
@@ -109,8 +115,8 @@ TYPED = ("Window 0: \"Calculator\", App: \"win32calc\"; computer.app('applicatio
          "Action [dispatched]: #1 Window 0 / insert. The original window's input queue accepted the characters. "
          "Read the window to verify their effect.")
 KEY = "\nAction [dispatched]: #2 Window 0 / key. The original window's input queue accepted the key messages."
-SAID = ('\n\nWhat was typed last, "99-42", has not been worked out: the window shows its last number, 42, as it was '
-        "typed. That is not a result.")
+SAID = ('\n\nNothing shows yet that "99-42", typed last, was worked out: it did not end with = or Return, and the 42 '
+        "in the window is the last number typed.")
 
 
 def _display(history, result):
@@ -149,7 +155,15 @@ def test_what_the_code_printed_of_the_window_is_enough(printed):
 
 
 def test_a_clear_key_typed_first_changes_nothing():
-    assert '"C99-42", has not been worked out' in _after(_code("C99-42"), TYPED, _calc("99 - ", "42"))[1]
+    assert '"C99-42", typed last, was worked out' in _after(_code("C99-42"), TYPED, _calc("99 - ", "42"))[1]
+
+
+@pytest.mark.parametrize(("typed", "result"), [("6-3", "3"), ("4/2", "2")])
+def test_a_result_that_is_the_last_number_is_not_called_wrong(typed, result):
+    """An app that works sums out as they are typed shows the same: nothing tells the two apart."""
+    said = _after(_code(typed), TYPED, _calc("", result))[1].split("\n\n")[-1]
+    assert said == (f'Nothing shows yet that "{typed}", typed last, was worked out: it did not end with = or Return, '
+                    f"and the {result} in the window is the last number typed.")
 
 
 def test_typing_and_reading_in_one_call_is_told_at_once():
@@ -162,7 +176,7 @@ def test_a_plan_that_ends_with_typing_is_told_too():
     ran = "1. first -> ok (run 9 ms)\n2. last -> ok (run 9 ms)\n\nThe app now:\n\n"
     assert _after(call, ran + _calc("99 - ", "42"), "")[0].endswith(SAID)
     stopped = "1. first -> ran, but the check failed\nSteps after 1 were not run.\n\nThe app now:\n\n"
-    assert "worked out" not in _after(call, stopped + _calc("99 - ", "42"), "")[0]
+    assert "typed last" not in _after(call, stopped + _calc("99 - ", "42"), "")[0]
 
 
 def test_it_is_said_until_the_sum_is_worked_out():
@@ -171,8 +185,8 @@ def test_it_is_said_until_the_sum_is_worked_out():
     _show(keys, TYPED, _code("99-42"))
     assert _show(keys, _calc("99 - ", "42")).endswith(SAID)
     assert _show(keys, _calc("99 - ", "42")).endswith(SAID)
-    assert "worked out" not in _show(keys, TYPED + KEY, ("computer_use", {"code": 'app.press_key("Return", window=0)'}))
-    assert "worked out" not in _show(keys, _calc("0 + ", "42"))
+    assert "typed last" not in _show(keys, TYPED + KEY, ("computer_use", {"code": 'app.press_key("Return", window=0)'}))
+    assert "typed last" not in _show(keys, _calc("0 + ", "42"))
 
 
 @pytest.mark.parametrize(("call", "reply", "screen"), [
@@ -189,7 +203,7 @@ def test_it_is_said_until_the_sum_is_worked_out():
     (("computer_use", {"code": 'for s in ("12*7", "99-42"): app.type_text(s)'}), TYPED, _calc("99 - ", "42")),
 ])
 def test_nothing_is_said_of_other_entries(call, reply, screen):
-    assert not any("worked out" in text for text in _after(call, reply, screen))
+    assert not any("typed last" in text for text in _after(call, reply, screen))
 
 
 def test_the_next_task_does_not_hear_of_it():
@@ -197,4 +211,4 @@ def test_the_next_task_does_not_hear_of_it():
     _show(keys, CALC)
     _show(keys, TYPED, _code("99-42"))
     keys.forget()
-    assert "worked out" not in _show(keys, _calc("99 - ", "42"))
+    assert "typed last" not in _show(keys, _calc("99 - ", "42"))
