@@ -923,6 +923,7 @@ async def test_a_form_that_went_away_as_asked_is_not_forgotten_by_a_read_of_the_
     (TICKED, {}, (LOOK, CONFIRM, SAID)), (NAMED, {"name": "Ann"}, (LOOK, CONFIRM, SAID)), (NAMED, {"name": "Ann"}, (LOOK, SAID)),
     (TICKED, {}, (LOOK, TICK, LEAVE)), (TICKED, {}, (LOOK, TICK, ESCAPE)), (TICKED, {}, (LOOK, TICK, LEAVE, SAID)),
     (TICKED, {"cancel": "(collapsed) Cancel"}, (LOOK, TICK, LEAVE)),
+    (TICKED, {"cancel": '(collapsed) 取消, Value: "", Actions: AXShowMenu'}, (LOOK, TICK, LEAVE)),
     (TICKED, {"kept": (" ", "Bob")}, (LOOK, TICK, CONFIRM, EDIT, LOOK)),
     (TICKED, {"kept": (" ", "Bob")}, (LOOK, TICK, CONFIRM, EDIT, LOOK, TICK, LEAVE)),
     (NAMED, {"kept": ("x", "Ann")}, (LOOK, CONFIRM, EDIT, LOOK, CONFIRM))])
@@ -952,7 +953,8 @@ def test_a_dialog_that_is_cancelled_does_not_touch_another_app():
 
 @pytest.mark.parametrize("labels, code, cancels", [
     ("button 取消", "app.element(9).click()", True), ("按钮 (default) Cancel", "app.element(9).click()", True),
-    ("button Cancel order", "app.element(9).click()", False), ("[x] checkbox 取消", "app.element(9).click()", False),
+    ('button (collapsed) Cancel, Value: "", Actions: AXShowMenu', "app.element(9).click()", True),
+    ("button Cancel order", "app.element(9).click()", False), ("button Cancel order, Value: 1", "app.element(9).click()", False), ("[x] checkbox 取消", "app.element(9).click()", False),
     ("", 'app.press_key("Esc")', True), ("", 'app.press_key("Return")', False), ("", 'app.type_text("button cancel")', False)])
 def test_only_a_step_that_cancels_counts_as_one(labels, code, cancels):
     check = TaskOutcome("勾选加急")
