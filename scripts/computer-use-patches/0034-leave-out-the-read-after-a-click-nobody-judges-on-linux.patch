@@ -17,8 +17,9 @@ What: on Linux, `Element.click(settle="reported")` is answered without reading t
   A control on a web page keeps the read too. A page often shows one thing at once ("Pressed") and changes the next
   button a moment later. Whether a control is on a page is told by its parents, up to its application: one of them has the
   role of a whole page ("document web"), in every browser and in applications made of a web page. The toolkit does not
-  tell, a browser has the same one for its own buttons. When the parents are not all known within 100 ms, or the
-  control is gone by then, the window is read.
+  tell, a browser has the same one for its own buttons. The frame that Firefox has a page in counts too: a page can choose
+  another role for itself. When the parents are not all known, because the control is gone, the application does not
+  answer or 100 ms are over, the window is read; the click itself has been sent and does not fail for that.
   What stays: a native application that shows one thing at once ("Working...") and changes the next control, or opens a dialog,
   later. The read, being slow, often covered that by chance; without it the next step may see its element as it was.
   So that a click is not sent to a control that was renamed while the click was being prepared: an action keeps the name
@@ -30,7 +31,7 @@ What: on Linux, `Element.click(settle="reported")` is answered without reading t
 Default behaviour changed: on Linux, an action on a control that was renamed since a read less than two seconds before
   is refused, with the option or without. Otherwise no: without the option every input is followed by the same
   observation as before.
-Not covered: the same change before a click that goes by the mouse, also when that is because the application did not
+Not covered: the list of a drop-down on a page, which a browser can show outside the page (not tried); the same change before a click that goes by the mouse, also when that is because the application did not
   answer the question for the name; a change of something else than the name; a name read more than two seconds before
   the action, or followed by 64 others; the few milliseconds between that question and the action.
 Systems: Linux. Applied on all three; Windows and macOS run the code they ran before.
@@ -188,17 +189,18 @@ index 188ac69..b2e0c9e 100644
          if click_ledger is not None and dispatch == "notDispatched" and error_code in (
              "input_unavailable", "unsupported_operation", "observation_incomplete",
 diff --git a/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py b/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
-index 79114cf..81e4096 100644
+index 79114cf..7f75995 100644
 --- a/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
 +++ b/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
-@@ -30,4 +30,6 @@ ANSWER_LIMIT, ANSWER_QUIET = 0.35, 0.03
+@@ -30,4 +30,7 @@ ANSWER_LIMIT, ANSWER_QUIET = 0.35, 0.03
  # change is still heard.
  CHROMIUM, NUDGE_SECONDS = "Chromium", 0.01
-+# The roles of a whole page; older WebKitGTK gives the second one. And the seconds that looking for one may take.
-+WEB_PAGES, PARENTS_SECONDS = ("document web", "document frame"), 0.1
++# The roles of a whole page: older WebKitGTK gives the second one. A page can choose another role for itself, but not for
++# the frame that Firefox has it in. And after how many seconds no further parent is asked for.
++WEB_PAGES, PARENTS_SECONDS = ("document web", "document frame", "internal frame"), 0.1
  
  
-@@ -475,4 +477,22 @@ class NativeAccessibility:
+@@ -475,4 +478,22 @@ class NativeAccessibility:
          return (rect.x, rect.y, rect.width, rect.height) if rect.width > 0 and rect.height > 0 else None
  
 +    def outside_web_page(self, obj, ctx):
@@ -215,8 +217,8 @@ index 79114cf..81e4096 100644
 +                if self.call(self.atspi.Accessible.get_role_name, obj) in WEB_PAGES:
 +                    return False
 +                obj = self.call(self.atspi.Accessible.get_parent, obj)
-+        except self.glib.Error:
-+            pass  # The control can be gone by now.
++        except (Failure, self.glib.Error):
++            pass  # The control is gone, or time is up. The click was sent and is no failure for that.
 +        return False
 +
      def _gtk4(self, obj):
@@ -290,7 +292,7 @@ index 73f3ac7..f8aad40 100644
      )
      action.target.read = Mock(return_value=("A", None, ["Action"], "push button", True))
 diff --git a/tests/regression/test_linux_explicit_actions.py b/tests/regression/test_linux_explicit_actions.py
-index fa0a936..6121215 100644
+index fa0a936..86c2994 100644
 --- a/tests/regression/test_linux_explicit_actions.py
 +++ b/tests/regression/test_linux_explicit_actions.py
 @@ -142,4 +142,5 @@ def scene(native_modules):
@@ -299,7 +301,7 @@ index fa0a936..6121215 100644
 +    ax.outside_web_page = lambda *args: native_modules.accessibility.NativeAccessibility.outside_web_page(ax, *args)
      ax.begin = lambda request: setattr(ax, "ctx", request)
      window = SimpleNamespace(key="window", accessible=root, transient=None, modal=False, mapped=True)
-@@ -415,2 +416,156 @@ def test_native_action_entry_keeps_unknown_effect_and_never_replays(scene, outco
+@@ -415,2 +416,162 @@ def test_native_action_entry_keeps_unknown_effect_and_never_replays(scene, outco
          operation.step(2, command, execute)
      assert scene.sent == [(0, "activate")]
 +
@@ -403,15 +405,17 @@ index fa0a936..6121215 100644
 +    scene.app = SimpleNamespace(key="application")
 +    accessible.get_application = lambda _: scene.app
 +
-+    def press(*roles, ends="application"):
++    def press(*roles, ends="application", fails=None):
 +        chain = [element, *(SimpleNamespace(key=f"{role} {n}", role=role) for n, role in enumerate(roles))]
-+        after = {id(a): b for a, b in zip(chain, [*chain[1:], scene.app if ends == "application" else None])}
++        after = {id(a): b for a, b in zip(chain, [*chain[1:], {"application": scene.app, "round": chain[-1], "nowhere": None}[ends]])}
 +        operation, primitive = admitted(scene)
 +        before = accessible.get_parent, accessible.get_role_name
 +
 +        def answered(*_):
 +            accessible.get_parent = lambda obj: after[id(obj)]
 +            accessible.get_role_name = lambda obj: "push button" if obj is element else obj.role
++            if fails:
++                setattr(accessible, *fails)
 +            return True
 +
 +        ax.wait_for_answer = answered
@@ -430,6 +434,7 @@ index fa0a936..6121215 100644
 +    (("section", "document web", "panel", "frame"), False),
 +    (("section", "document web", "internal frame", "section", "document web", "frame"), False),  # a page in a page
 +    (("section", "document frame", "scroll pane", "frame"), False),
++    (("section", "application", "internal frame", "panel", "frame"), False),  # a page that calls itself an application
 +])
 +def test_a_control_on_a_web_page_is_read_after_though_the_application_answered(inside, roles, told):
 +    """A page often shows one thing at once and changes the next button later."""
@@ -445,17 +450,20 @@ index fa0a936..6121215 100644
 +    assert inside("panel", ends="nowhere") is False
 +
 +
-+def test_an_application_that_does_not_name_a_parent_is_read_after(inside, scene):
-+    def gone(_):
-+        raise scene.unit.facts.ax.glib.Error("gone")
++@pytest.mark.parametrize("question", ["get_application", "get_parent", "get_role_name"])
++@pytest.mark.parametrize("error", ["gone", "cancelled", "deadline_exceeded"])
++def test_a_question_that_fails_after_the_click_does_not_fail_the_click(inside, scene, native_modules, question, error):
++    ax = scene.unit.facts.ax
 +
-+    scene.unit.facts.ax.atspi.Accessible.get_application = gone
-+    assert inside("panel", "frame") is False
++    def fails(*_):
++        raise ax.glib.Error(error) if error == "gone" else native_modules.accessibility.Failure(error, error)
++
++    assert inside("panel", "frame", fails=(question, fails)) is False
 +
 +
-+def test_parents_without_an_end_do_not_hold_the_click_up(inside, scene, native_modules, monkeypatch):
-+    monkeypatch.setattr(native_modules.accessibility, "PARENTS_SECONDS", 0)
-+    assert inside("panel", "frame") is False
++def test_parents_that_go_round_do_not_hold_the_click_up(inside, native_modules, monkeypatch):
++    monkeypatch.setattr(native_modules.accessibility, "PARENTS_SECONDS", 0.02)
++    assert inside("panel", "frame", ends="round") is False
 diff --git a/tests/unit_tests/test_click_reported_linux.py b/tests/unit_tests/test_click_reported_linux.py
 new file mode 100644
 index 0000000..448f6aa
