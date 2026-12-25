@@ -11,6 +11,7 @@
     {"said": "skip", "state": "card", "intent": {"kind": "answer", "answer": "deny", "evidence": "skip", "complete": true}},
     {"said": "stop the task", "state": "paused", "intent": {"kind": "stop", "evidence": "stop the task", "complete": true}},
     {"said": "停", "state": "running", "intent": {"kind": "pause", "evidence": "停", "complete": true}},
+    {"said": "听一下", "state": "running", "intent": {"kind": "pause", "evidence": "听一下", "complete": true}},
     {"said": "不做了", "state": "running", "intent": {"kind": "stop", "evidence": "不做了", "complete": true}},
     {"said": "好了，没问题了，你继续做吧", "state": "voice_paused", "intent": {"kind": "resume", "evidence": "好了，没问题了，你继续做吧", "complete": true}},
     {"said": "那个不要了", "state": "running, one queued", "intent": {"kind": "cancel_queued", "evidence": "那个不要了", "complete": true}},

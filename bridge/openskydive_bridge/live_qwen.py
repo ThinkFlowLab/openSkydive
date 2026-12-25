@@ -164,6 +164,7 @@ class TaskRules:
                 " naming it, set needs_which true."
                 " A new, different request that is not about this task (\"然后帮我打开备忘录\", \"after that, open"
                 " Notes\") is kind request: it waits and starts when this task ends. A change to this task is kind change."
+                " \"听一下\" alone is \"停一下\" misheard: kind pause."
                 if running else
                 " There is no active task. For an explicit new task call intent with kind request. Asking to do something"
                 " in an app (\"用计算器算一下十二乘以十二\", \"在计算器里输入...\") is one, also right after the last task."
