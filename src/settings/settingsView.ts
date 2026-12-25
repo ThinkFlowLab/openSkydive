@@ -1,6 +1,6 @@
 import { historyDate, historyMeta, outcomeText, shownRequest } from "../core/format";
 import { DEMO_MODEL, formatModelRef, isDemoModel, type ModelRef } from "../core/modelRef";
-import { wordsOf } from "../core/said";
+import { reasonOf, wordsOf } from "../core/said";
 import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, recordedKeys, usedBy, type Action, type Bindings, type Platform, type PressedKeys } from "../core/shortcuts";
 import { fill, listed, LOCALES, resolveUiLocale, textIn, type UiLocale, type UiText } from "../i18n";
 import { el } from "../ui/dom";
@@ -198,7 +198,8 @@ type UpdateCalls = Pick<SettingsApi, "checkForUpdate" | "installUpdate" | "cance
 
 /** The running version, what the last check and an install say, and the buttons that go with it. While a check is
  * `running`, `api.checkForUpdate` returns that one. Give `moved` each step of an install. */
-function updateLine(first: UpdateStatus, running: boolean, api: UpdateCalls, text: SettingsText): { line: HTMLElement; moved: (install: Install) => void } {
+function updateLine(first: UpdateStatus, running: boolean, api: UpdateCalls, locale: UiLocale): { line: HTMLElement; moved: (install: Install) => void } {
+  const text = textIn(locale).settings;
   let status = first;
   const line = el("div", { "data-part": "update" });
   const result = el("div", { role: "status" });
@@ -213,12 +214,12 @@ function updateLine(first: UpdateStatus, running: boolean, api: UpdateCalls, tex
   const install = press(updates.install, "btn primary", () => {
     if (status.available === null) return;
     if (status.install.state !== "ready") moved({ state: "downloading", percent: null });
-    api.installUpdate(status.available.version).catch((error: unknown) => moved({ state: "failed", why: messageOf(error) }));
+    api.installUpdate(status.available.version).catch((error: unknown) => moved({ state: "failed", why: reasonOf(error, locale) }));
   });
   const download = (kind: string): HTMLButtonElement =>
     press(updates.download, kind, () => {
       line.querySelector("[role=alert]")?.remove();
-      api.openUpdate().catch((error: unknown) => line.append(alert(messageOf(error))));
+      api.openUpdate().catch((error: unknown) => line.append(alert(reasonOf(error, locale))));
     });
   const buttons = (): HTMLButtonElement[] => {
     if (status.install.state === "downloading") return [cancel];
@@ -239,7 +240,7 @@ function updateLine(first: UpdateStatus, running: boolean, api: UpdateCalls, tex
     result.replaceChildren(el("p", { class: "hint" }, [text.checking]));
     void api
       .checkForUpdate()
-      .catch((error: unknown): UpdateStatus => ({ ...status, lastCheck: { failed: messageOf(error) } }))
+      .catch((error: unknown): UpdateStatus => ({ ...status, lastCheck: { failed: reasonOf(error, locale) } }))
       .then((found) => {
         status = found;
         show();
@@ -317,14 +318,13 @@ function shortcutRow(
   return el("div", { class: "field-row shortcut-row" }, parts);
 }
 
-const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
-
 interface PrivateModeDeps extends Saving {
   running: () => Promise<string[]>;
 }
 
 /** The Private mode switch and, while it is on, the app it shares. */
-function privateModeRows({ follow, save, running }: PrivateModeDeps, text: SettingsText["privacy"]): HTMLElement[] {
+function privateModeRows({ follow, save, running }: PrivateModeDeps, locale: UiLocale): HTMLElement[] {
+  const text = textIn(locale).settings.privacy;
   const input = el("input", { type: "checkbox" });
   const row = field(text.private, input);
   const shared = el("div", { "data-part": "shared-app" });
@@ -336,14 +336,15 @@ function privateModeRows({ follow, save, running }: PrivateModeDeps, text: Setti
   follow((stored) => {
     input.checked = stored.privateMode;
     if (!stored.privateMode) shared.replaceChildren();
-    else if (!shared.hasChildNodes()) drawShared = addSharedApp(shared, stored, running(), save, text);
+    else if (!shared.hasChildNodes()) drawShared = addSharedApp(shared, stored, running(), save, locale);
     drawShared(stored);
   });
   return [row, shared];
 }
 
 /** Adds the choice of the running app to share, with the app picked earlier on top when it is not running now. */
-function addSharedApp(into: HTMLElement, initial: Settings, running: Promise<string[]>, save: Saving["save"], text: SettingsText["privacy"]): Draw {
+function addSharedApp(into: HTMLElement, initial: Settings, running: Promise<string[]>, save: Saving["save"], locale: UiLocale): Draw {
+  const text = textIn(locale).settings.privacy;
   const select = el("select");
   const row = field(text.shared, select);
   let stored = initial;
@@ -360,7 +361,7 @@ function addSharedApp(into: HTMLElement, initial: Settings, running: Promise<str
       apps = found;
       draw(stored);
     },
-    (error: unknown) => row.after(alert(messageOf(error))),
+    (error: unknown) => row.after(alert(reasonOf(error, locale))),
   );
   select.addEventListener("change", () => {
     const privateApp = select.value === "" ? null : select.value;
@@ -397,7 +398,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       await stored.change(change);
       return true;
     } catch (error) {
-      refusals.say(messageOf(error), control);
+      refusals.say(reasonOf(error, locale()), control);
       return false;
     }
   };
@@ -490,7 +491,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           }),
         );
       } catch (error) {
-        if (revision === current) results.textContent = messageOf(error);
+        if (revision === current) results.textContent = reasonOf(error, locale());
       } finally {
         run.disabled = online.checked = false;
         online.disabled = localOnly;
@@ -512,7 +513,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         if (found.fix !== null) parts.push(el("p", { class: "hint" }, [wordsOf(found.fix, locale())]));
         line.replaceChildren(...parts);
       },
-      (error: unknown) => line.replaceChildren(el("p", { class: "warn" }, [fill(settingsText().models.localUnchecked, { reason: messageOf(error) })])),
+      (error: unknown) => line.replaceChildren(el("p", { class: "warn" }, [fill(settingsText().models.localUnchecked, { reason: reasonOf(error, locale()) })])),
     );
     return line;
   };
@@ -527,7 +528,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       try {
         on = await api.startAtLogin();
       } catch (error) {
-        row.replaceChildren(unavailableToggle(text.login.label, fill(text.loginUnread, { reason: messageOf(error) })));
+        row.replaceChildren(unavailableToggle(text.login.label, fill(text.loginUnread, { reason: reasonOf(error, locale()) })));
         return null;
       }
       const input = el("input", { type: "checkbox" });
@@ -541,7 +542,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           await api.setStartAtLogin(asked);
         } catch (error) {
           await redraw();
-          refusals.say(messageOf(error), row);
+          refusals.say(reasonOf(error, locale()), row);
           return;
         }
         // The system can accept a change and keep the item as it was, for example one it cannot remove.
@@ -705,12 +706,12 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         toggle(text.pause, "pauseOnInput"),
         toggle(text.byVoice, "voiceApprovals"),
         ...(api.platform() === "windows" ? [toggle(text.direct, "backgroundInput")] : []),
-        ...privateModeRows({ follow, save, running: () => api.runningApps() }, text),
+        ...privateModeRows({ follow, save, running: () => api.runningApps() }, displayed),
         toggle(text.history, "keepHistory"),
         toggle(text.mcp, "mcpEnabled"),
       );
     },
-    notes: (into) => notesPane(into, api, settingsText().notes),
+    notes: (into) => notesPane(into, api, displayed),
     async history(into) {
       const text = settingsText().history;
       const list = el("ul", { "data-part": "history", class: "history" });
@@ -737,7 +738,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     },
     async updates(into) {
       const text = settingsText();
-      const update = updateLine(await api.updateStatus(), checking !== null, updateCalls, text);
+      const update = updateLine(await api.updateStatus(), checking !== null, updateCalls, displayed);
       installMoved = update.moved;
       into.append(
         update.line,

@@ -2,6 +2,7 @@
 // Windows and Linux need no permission. There the model pages always show, and the last page says how the agent works.
 // Pages that are already done are left out.
 import { DEMO_MODEL, formatModelRef, isDemoModel } from "../core/modelRef";
+import { reasonOf } from "../core/said";
 import { keysLabel, type Platform } from "../core/shortcuts";
 import { fill, fillParts, listed, resolveUiLocale, textIn, type OnboardingText, type UiLocale } from "../i18n";
 import type { ModelConnectionState, Settings } from "../settings/api";
@@ -78,7 +79,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
       root.replaceChildren(
         el("main", { class: "welcome" }, [
           el("h1", {}, [t.welcomeErrorTitle]),
-          el("p", {}, [error instanceof Error ? error.message : String(error)]),
+          el("p", {}, [reasonOf(error, locale())]),
           actions(button(t.close, "primary", () => api.close())),
         ]),
       );
@@ -154,6 +155,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     const page = permissionsPage(api, {
       granted,
       copy: copy(),
+      locale: locale(),
       timer,
       buttons: [button(copy().notNow, "", next), ...back()],
       isCurrent: () => pageRevision === revision,
@@ -176,7 +178,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
       return pageRevision === revision;
     } catch (failure) {
       for (const b of locked) b.disabled = false;
-      error.textContent = failure instanceof Error ? failure.message : String(failure);
+      error.textContent = reasonOf(failure, locale());
       return false;
     }
   }

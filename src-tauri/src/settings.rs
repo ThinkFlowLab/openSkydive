@@ -1067,7 +1067,7 @@ mod tests {
         fn get(&self, variable: &str) -> Option<String> {
             self.0.lock().unwrap().get(variable).cloned()
         }
-        fn set(&self, variable: &str, key: &str) -> Result<(), String> {
+        fn set(&self, variable: &str, key: &str) -> Result<(), crate::said::Said> {
             self.0.lock().unwrap().insert(variable.into(), key.into());
             Ok(())
         }

@@ -990,22 +990,22 @@ fn unread_settings(app: AppHandle, core: tauri::State<'_, Core>) -> Option<Strin
 }
 
 #[tauri::command]
-fn save_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Settings) -> Result<(), String> {
+fn save_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Settings) -> Result<(), Said> {
     let settings = settings.from_window(&core.store.load());
     keep_settings(app, core, settings)
 }
 
 /// Saves the settings and puts what changed into effect.
-fn keep_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Settings) -> Result<(), String> {
+fn keep_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Settings) -> Result<(), Said> {
     let clashes = shortcuts::find_clashes(&shortcuts::resolve(Platform::current(), &settings.shortcuts));
     if let Some(clash) = clashes.first() {
-        return Err(format!("{} is used by {}", clash.keys, clash.actions.join(" and ")));
+        return Err(said!("settings.shortcuts.usedBy", keys = clash.keys.as_str(), actions = clash.actions.join(" and ")));
     }
     let before = core.store.load();
     settings.check_since(&before)?;
     let settings = settings.with_voice_consent_since(&before).with_unnamed_key_kept(&before).with_model_listed(&before, |each| own_model_is_ready(each, &login_env::lookup, &SystemVault));
     crate::brain::check(&before, &settings, cfg!(target_os = "linux"), &key_lookup(&login_env::lookup, &SystemVault))?;
-    core.store.save(&settings).map_err(|e| e.to_string())?;
+    core.store.save(&settings).map_err(|e| Said::from(e.to_string()))?;
     put_into_effect(&app, &core, &settings);
     Ok(())
 }
@@ -1180,14 +1180,14 @@ fn is_forced_demo() -> bool {
 }
 
 #[tauri::command]
-fn open_key_page(provider: String) -> Result<(), String> {
-    let url = crate::providers::key_page_url(&provider).ok_or_else(|| format!("No key page is listed for {provider}."))?;
-    update::open_link(&url).map_err(|e| format!("Could not open {url}: {e}"))
+fn open_key_page(provider: String) -> Result<(), Said> {
+    let url = crate::providers::key_page_url(&provider).ok_or_else(|| said!("core.open.noKeyPage", provider = provider))?;
+    update::open_link(&url).map_err(|e| said!("core.open.failed", url = url.as_str(), error = e.to_string()))
 }
 
 #[tauri::command]
-fn open_repository() -> Result<(), String> {
-    update::open_link(update::LINK_PREFIX).map_err(|e| format!("Could not open GitHub: {e}"))
+fn open_repository() -> Result<(), Said> {
+    update::open_link(update::LINK_PREFIX).map_err(|e| said!("core.open.gitHub", error = e.to_string()))
 }
 
 #[tauri::command]
@@ -1326,7 +1326,7 @@ async fn brain_status(app: AppHandle) -> BTreeMap<&'static str, crate::brain::St
 }
 
 #[tauri::command]
-fn store_key(app: AppHandle, core: tauri::State<'_, Core>, variable: String, key: String, server: Option<String>) -> Result<(), String> {
+fn store_key(app: AppHandle, core: tauri::State<'_, Core>, variable: String, key: String, server: Option<String>) -> Result<(), Said> {
     let settings = core.store.load();
     keys::store_key(&server_vault(&settings, server.as_deref()), &variable, &key)?;
     core.agent.restart();
@@ -1362,7 +1362,7 @@ async fn voice_on_open(app: AppHandle) -> Result<Option<VoiceSource>, String> {
 }
 
 /// Saves one change on top of the settings stored now.
-fn change_settings(app: AppHandle, core: tauri::State<'_, Core>, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
+fn change_settings(app: AppHandle, core: tauri::State<'_, Core>, change: impl FnOnce(&mut Settings)) -> Result<(), Said> {
     let mut settings = core.store.load();
     change(&mut settings);
     keep_settings(app, core, settings)
@@ -1370,7 +1370,7 @@ fn change_settings(app: AppHandle, core: tauri::State<'_, Core>, change: impl Fn
 
 /// Keeps the voice the person picked, and with it the consent to use its key.
 #[tauri::command]
-fn choose_voice(app: AppHandle, core: tauri::State<'_, Core>, source: VoiceSource) -> Result<(), String> {
+fn choose_voice(app: AppHandle, core: tauri::State<'_, Core>, source: VoiceSource) -> Result<(), Said> {
     change_settings(app, core, |settings| settings.voice_source = Some(source))
 }
 
@@ -1391,14 +1391,14 @@ fn may_check_model_setup_window(label: &str) -> bool {
 
 /// Only Settings may ask for full setup and voice network probes. A check never opens the microphone or reads a window.
 #[tauri::command]
-async fn check_setup(app: AppHandle, window: WebviewWindow, online: bool) -> Result<Vec<crate::doctor::Line>, String> {
+async fn check_setup(app: AppHandle, window: WebviewWindow, online: bool) -> Result<Vec<crate::doctor::Line>, Said> {
     let core = app.state::<Core>();
     let settings = core.store.load();
     if window.label() != SETTINGS || core.in_force.is_behind(&settings) {
-        return Err("Reopen Settings to check the current setup.".into());
+        return Err(said!("core.checks.reopenSettings"));
     }
     if online && !may_test_connections(&settings, demo_from_env(), core.voice_busy.load(Ordering::SeqCst)) {
-        return Err("Stop voice and tasks, and leave Demo and Private mode before testing connections.".into());
+        return Err(said!("core.checks.busy"));
     }
     let dir = bridge_dir(app.path().resource_dir().ok());
     tauri::async_runtime::spawn_blocking(move || {
@@ -1409,19 +1409,19 @@ async fn check_setup(app: AppHandle, window: WebviewWindow, online: bool) -> Res
         })
     })
     .await
-    .map_err(|_| "Setup check failed. Try again.".to_string())
+    .map_err(|_| said!("core.checks.failed"))
 }
 
 /// Welcome (and Settings) check scoped strictly to the saved configured task model: never contacts voice or realtime brain providers.
 #[tauri::command]
-async fn check_model_setup(app: AppHandle, window: WebviewWindow, online: bool) -> Result<Vec<crate::doctor::Line>, String> {
+async fn check_model_setup(app: AppHandle, window: WebviewWindow, online: bool) -> Result<Vec<crate::doctor::Line>, Said> {
     let core = app.state::<Core>();
     let settings = core.store.load();
     if !may_check_model_setup_window(window.label()) || core.in_force.is_behind(&settings) {
-        return Err("Reopen setup to check the saved model.".into());
+        return Err(said!("core.checks.reopenSetup"));
     }
     if online && !may_test_connections(&settings, demo_from_env(), core.voice_busy.load(Ordering::SeqCst)) {
-        return Err("Stop voice and tasks, and leave Demo and Private mode before testing connections.".into());
+        return Err(said!("core.checks.busy"));
     }
     let dir = bridge_dir(app.path().resource_dir().ok());
     tauri::async_runtime::spawn_blocking(move || {
@@ -1431,7 +1431,7 @@ async fn check_model_setup(app: AppHandle, window: WebviewWindow, online: bool) 
         })
     })
     .await
-    .map_err(|_| "Model check failed. Try again.".to_string())
+    .map_err(|_| said!("core.checks.modelFailed"))
 }
 
 fn model_setup_lines(dir: &std::path::Path, settings: &Settings, online: impl Fn() -> bool) -> Vec<crate::doctor::Line> {
@@ -1551,7 +1551,7 @@ async fn check_voice(app: AppHandle, source: VoiceSource) -> Result<(), String> 
 
 /// Keeps the workspace Qwen is reached in, for its voice and for tasks.
 #[tauri::command]
-fn save_qwen_workspace(app: AppHandle, core: tauri::State<'_, Core>, workspace: QwenWorkspace) -> Result<(), String> {
+fn save_qwen_workspace(app: AppHandle, core: tauri::State<'_, Core>, workspace: QwenWorkspace) -> Result<(), Said> {
     workspace.check()?;
     change_settings(app, core, |settings| settings.qwen_workspace = Some(workspace))
 }
@@ -1570,14 +1570,14 @@ fn voice_busy(core: tauri::State<'_, Core>) -> bool {
 
 /// Keeps where the person left cloud voice's switch, for the next time they open the bar: on with `source`, or off.
 #[tauri::command]
-fn keep_voice_on(app: AppHandle, core: tauri::State<'_, Core>, source: Option<VoiceSource>) -> Result<(), String> {
+fn keep_voice_on(app: AppHandle, core: tauri::State<'_, Core>, source: Option<VoiceSource>) -> Result<(), Said> {
     let settings = core.store.load().with_voice_on(source)?;
     keep_settings(app, core, settings)
 }
 
 /// Keeps the mode the person picked in the overlay, for the next start.
 #[tauri::command]
-fn keep_mode(app: AppHandle, core: tauri::State<'_, Core>, mode: OverlayMode) -> Result<(), String> {
+fn keep_mode(app: AppHandle, core: tauri::State<'_, Core>, mode: OverlayMode) -> Result<(), Said> {
     change_settings(app, core, |settings| settings.mode = mode)
 }
 
@@ -1588,7 +1588,7 @@ fn keep_voice_pictures(
     core: tauri::State<'_, Core>,
     source: VoiceSource,
     pictures: VoicePictures,
-) -> Result<(), String> {
+) -> Result<(), Said> {
     change_settings(app, core, |settings| {
         settings.voice_pictures.insert(source, pictures);
     })
@@ -1696,23 +1696,23 @@ fn set_start_at_login(app: AppHandle, on: bool) -> Result<(), String> {
 
 /// Async: listing starts the helper, which takes a moment.
 #[tauri::command]
-async fn list_running_apps(app: AppHandle) -> Result<Vec<String>, String> {
+async fn list_running_apps(app: AppHandle) -> Result<Vec<String>, Said> {
     running_apps::list(&bridge_dir(app.path().resource_dir().ok()))
 }
 
 /// Async: the check starts the helper, which takes a moment.
 #[tauri::command]
-async fn permission_status(app: AppHandle) -> Result<Permissions, String> {
+async fn permission_status(app: AppHandle) -> Result<Permissions, Said> {
     permissions::check(&bridge_dir(app.path().resource_dir().ok()))
 }
 
 #[tauri::command]
-async fn open_permission_guide(app: AppHandle) -> Result<(), String> {
+async fn open_permission_guide(app: AppHandle) -> Result<(), Said> {
     permissions::request(&bridge_dir(app.path().resource_dir().ok()))
 }
 
 #[tauri::command]
-async fn reset_permission(permission: permissions::Permission) -> Result<(), String> {
+async fn reset_permission(permission: permissions::Permission) -> Result<(), Said> {
     permissions::reset(permission)
 }
 
@@ -1836,7 +1836,7 @@ async fn setup_gaps(app: AppHandle) -> SetupGaps {
 
 /// Switches the saved model to Demo from the overlay panel so a person who skipped setup can try it safely.
 #[tauri::command]
-fn use_demo_model(app: AppHandle, core: tauri::State<'_, Core>) -> Result<(), String> {
+fn use_demo_model(app: AppHandle, core: tauri::State<'_, Core>) -> Result<(), Said> {
     change_settings(app, core, |settings| settings.model = crate::model_ref::ModelRef::demo())
 }
 
@@ -3111,7 +3111,7 @@ mod tests {
         fn get(&self, variable: &str) -> Option<String> {
             (variable == self.0).then(|| "test-key".into())
         }
-        fn set(&self, _: &str, _: &str) -> Result<(), String> {
+        fn set(&self, _: &str, _: &str) -> Result<(), Said> {
             Err("not in this test".into())
         }
     }

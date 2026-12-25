@@ -1,6 +1,6 @@
 // The setup page for macOS: both permissions in one list, checked while the page is open, and a reset for a stuck switch.
-import { fill, type OnboardingText } from "../i18n";
-import { reasonOf } from "../ui/voiceChecklist";
+import { fill, type OnboardingText, type UiLocale } from "../i18n";
+import { reasonOf } from "../core/said";
 import { el, setText } from "../ui/dom";
 
 export interface Permissions {
@@ -43,6 +43,7 @@ export const firstMissing = (granted: Permissions): Permission | null => {
 export interface PermissionsOptions {
   granted: Permissions;
   copy: OnboardingText;
+  locale: UiLocale;
   timer: Timer;
   /** Not now, and Back where there is a page before. */
   buttons: HTMLButtonElement[];
@@ -70,7 +71,7 @@ function permissionRow(each: Permission, granted: Permissions, copy: OnboardingT
 
 /** The page's nodes, and `stop`, which ends its checks. */
 export function permissionsPage(api: PermissionsApi, options: PermissionsOptions): { nodes: HTMLElement[]; stop: () => void } {
-  const { copy, timer } = options;
+  const { copy, locale, timer } = options;
   const list = el("ul", { class: "permissions" });
   const status = el("p", { class: "status", role: "status" });
   const stale = el("div", { class: "stale" });
@@ -82,7 +83,7 @@ export function permissionsPage(api: PermissionsApi, options: PermissionsOptions
   const guideAlert = el("p", { class: "alert", role: "alert" });
   const openGuide = (): void => {
     setText(guideAlert, "");
-    void api.openGuide().catch((failure: unknown) => setText(guideAlert, reasonOf(failure)));
+    void api.openGuide().catch((failure: unknown) => setText(guideAlert, reasonOf(failure, locale)));
   };
 
   function draw(granted: Permissions): void {
@@ -94,7 +95,7 @@ export function permissionsPage(api: PermissionsApi, options: PermissionsOptions
     if (missing === null) return void status.replaceChildren(el("span", { class: "ok" }, [copy.doneCheck]));
     status.replaceChildren(el("span", { class: "spinner" }), fill(copy.waitingFor, { name: copy.permissionRows[missing].name }));
     timer.after(STALE_MS, () => {
-      if (options.isCurrent() && waitingFor === missing) stale.replaceChildren(...staleOffer(api, missing, copy));
+      if (options.isCurrent() && waitingFor === missing) stale.replaceChildren(...staleOffer(api, missing, copy, locale));
     });
   }
 
@@ -109,7 +110,7 @@ export function permissionsPage(api: PermissionsApi, options: PermissionsOptions
         stop();
         timer.after(ADVANCE_MS, options.next);
       },
-      (failure: unknown) => setText(alert, reasonOf(failure)),
+      (failure: unknown) => setText(alert, reasonOf(failure, locale)),
     );
   });
   draw(options.granted);
@@ -130,7 +131,7 @@ export function permissionsPage(api: PermissionsApi, options: PermissionsOptions
 }
 
 /** What the page shows when a switch may be on for another build of the helper. */
-function staleOffer(api: PermissionsApi, permission: Permission, copy: OnboardingText): HTMLElement[] {
+function staleOffer(api: PermissionsApi, permission: Permission, copy: OnboardingText, locale: UiLocale): HTMLElement[] {
   const note = el("p", { class: "hint" }, [fill(copy.staleNote, { helper: HELPER })]);
   const error = el("p", { class: "alert", role: "alert" });
   const reset = el("button", { type: "button", class: "btn" }, [copy.resetAndAskAgain]);
@@ -143,7 +144,7 @@ function staleOffer(api: PermissionsApi, permission: Permission, copy: Onboardin
       note.textContent = fill(copy.resetDone, { helper: HELPER });
       await api.openGuide();
     } catch (failure) {
-      error.textContent = reasonOf(failure);
+      error.textContent = reasonOf(failure, locale);
     }
     reset.disabled = false;
   }

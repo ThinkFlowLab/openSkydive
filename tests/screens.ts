@@ -1,7 +1,7 @@
 import { fill, LOCALES, textIn } from "../src/i18n";
 import { initialState, isRunning, reduce, type OverlayInput, type OverlayState, type Phase, type Preferences } from "../src/core/overlayState";
 import type { VoiceProvider, VoiceSource } from "../src/core/protocol";
-import type { Said } from "../src/core/said";
+import { readable, type Said } from "../src/core/said";
 import { defaultBindings, NO_KEY_LABELS } from "../src/core/shortcuts";
 import type { BrainId, BrainStatus, HistoryItem, LocalModelStatus, Settings } from "../src/settings/api";
 import { createSettingsView, type SettingsView } from "../src/settings/settingsView";
@@ -71,6 +71,19 @@ export function visible(root: Element): string[] {
   visit(root);
   return said;
 }
+
+/** Values for the core's sentences, by the name of their place. */
+const VALUES: Record<string, Said> = {
+  helper: "Jiuwen CUA", item: asCore("native.menu.permissions"), pane: asCore("core.setup.pane.screen"), command: "ollama pull m1", guide: "docs/local-model.md",
+  model: "maker/m1", provider: "m1", id: "m1", path: "x/python3", variable: "OPENAI_API_KEY", variables: "OPENAI_API_KEY", error: "HTTP 401", problem: "HTTP 401",
+  script: "scripts/setup-agent.ps1", url: "https://a.test/v1",
+  reason: "HTTP 401", effect: "hm", message: asCore("core.setup.connection.ok"),
+};
+/** The core's sentence with a value in each of its places. */
+const sample = ([code, text]: [string, string]): Said => asCore(code, Object.fromEntries([...text.matchAll(/\{(\w+)\}/g)].map(([, name]) => [name!, VALUES[name!]!])));
+/** Each sentence the core has in these groups. */
+const everyOne = (...groups: string[]): Said[] => groups.flatMap(sentencesOf).map(sample);
+const refuses = (code: string) => (): Promise<never> => readable(Promise.reject(sample(sentencesOf(code)[0]!)));
 
 // ---- the bar ------------------------------------------------------------------------------------
 
@@ -325,16 +338,6 @@ const unset = (api: FakeSettingsApi): void => void (api.brains = {
 });
 const row = (name: string, status: LocalModelStatus["status"], text: Said): LocalModelStatus => ({ name, status, text, fix: null, tested: true });
 
-/** Values for the core's sentences, by the name of their place. */
-const VALUES: Record<string, Said> = {
-  helper: "Jiuwen CUA", item: asCore("native.menu.permissions"), pane: asCore("core.setup.pane.screen"), command: "ollama pull m1", guide: "docs/local-model.md",
-  model: "maker/m1", provider: "m1", id: "m1", path: "x/python3", variable: "OPENAI_API_KEY", variables: "OPENAI_API_KEY", error: "HTTP 401", problem: "HTTP 401",
-  reason: "HTTP 401", effect: "hm", message: asCore("core.setup.connection.ok"),
-};
-/** Each sentence the core has in these groups. */
-const everyOne = (...groups: string[]): Said[] =>
-  groups.flatMap(sentencesOf).map(([code, text]) => asCore(code, Object.fromEntries([...text.matchAll(/\{(\w+)\}/g)].map(([, name]) => [name!, VALUES[name!]!]))));
-
 type Named = (text: ReturnType<typeof textIn>) => string;
 /** What a button is called in any language; as it is drawn, so also in the made-up one of hardcoded.test.ts. */
 const calls = (named: Named[], button: Element): boolean =>
@@ -410,6 +413,11 @@ const SETTINGS: [string, Screen][] = [
     after: pressNamed(CHECK),
   })],
   ["models, every line of the setup check", page({ pane: "models", set: (api) => (api.setupRows = everyOne("core.setup", "core.microphone").map((said) => row("a", "warn", said))), after: pressNamed(CHECK) })],
+  ["models, every other sentence of the core", page({
+    pane: "models",
+    set: (api) => (api.setupRows = everyOne("core.checks", "core.permissions", "core.apps", "core.open", "core.keys").map((said) => row("a", "warn", said))),
+    after: pressNamed(CHECK),
+  })],
   ["models, a check with its fix", page({
     pane: "models",
     set: (api) => {
@@ -491,6 +499,7 @@ const SETTINGS: [string, Screen][] = [
   ...([{ state: "downloading", percent: 40 }, { state: "downloading", percent: null }, { state: "ready", why: "W1" }, { state: "installing" }, { state: "failed", why: "W2" }] as const).map((install): [string, Screen] => [
     `updates, ${install.state}${"percent" in install && install.percent === null ? ", just begun" : ""}`, page({ pane: "updates", set: (api) => (api.update = { ...api.update, canInstall: true, available: { version: "9.9.9", url: "u" }, install }) }),
   ]),
+  ["a change refused by the core", page({ pane: "privacy", set: (api) => (api.save = refuses("core.keys.empty")), after: (root) => root.querySelector<HTMLInputElement>("input[type=checkbox]")?.click() })],
   ["a change refused", page({ pane: "appearance", after: (root, api) => { api.rejectWith = "E1"; root.querySelector<HTMLInputElement>("input[type=checkbox]")?.click(); } })],
 ];
 
@@ -568,6 +577,7 @@ const WIZARD: [string, Screen][] = [
   ["permissions, both granted", wizard((api) => { api.keyFound = true; grantLater = api; }, async (_, waits) => { granted(grantLater); waits.tick(); })],
   ["permissions, still waiting", wizard((api) => (api.keyFound = true), async (_, waits) => waits.pass())],
   ["permissions, reset", wizard((api) => (api.keyFound = true), async (root, waits) => { waits.pass(); await go(".stale button")(root); })],
+  ["permissions, not set up", wizard((api) => (api.permissions = refuses("core.permissions.notSetUp")))],
   ["permissions unread", wizard((api) => (api.failCheck = true))],
   ["what runs the tasks", wizard(granted)],
   ["Demo refused", wizard((api) => { granted(api); api.failSave = true; }, go(DEMO))],

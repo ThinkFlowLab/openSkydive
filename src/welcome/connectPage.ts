@@ -1,12 +1,11 @@
 // The setup page that connects a model: one button saves what was entered and sends the model one short request.
 import { formatModelRef } from "../core/modelRef";
-import { englishOf, wordsOf } from "../core/said";
+import { englishOf, reasonOf, wordsOf } from "../core/said";
 import { fill, fillParts, type OnboardingText, type UiLocale } from "../i18n";
 import { classifyModelConnection, modelCheckHint, type LocalModelStatus, type ModelConnectionState } from "../settings/api";
 import { realtimeInUse, type TaskChoice } from "../settings/inUse";
 import { createModelPicker, type ModelChoice, type ModelPickerApi } from "../settings/modelPicker";
 import { el, setShown, setText } from "../ui/dom";
-import { reasonOf } from "../ui/voiceChecklist";
 import { providersFor, ProviderList, type ModelRoute, type ProviderListApi } from "./providerList";
 
 export interface ConnectApi extends ModelPickerApi, ProviderListApi {
@@ -134,7 +133,7 @@ export function connectPage(api: ConnectApi, options: ConnectOptions): HTMLEleme
     } catch (failure) {
       if (stale()) return;
       options.tested("not_tested");
-      result.refused(inUse, reasonOf(failure));
+      result.refused(inUse, reasonOf(failure, locale));
     } finally {
       if (mine === turn) connect.disabled = false;
     }

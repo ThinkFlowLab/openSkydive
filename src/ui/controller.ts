@@ -27,13 +27,13 @@ import {
   type Chosen,
   type VoicePictures,
 } from "../core/overlayState";
+import { reasonOf } from "../core/said";
 import { textIn } from "../i18n";
 import { OVERLAY_UI, agentMode, isVoiceEar, parseEvent, type AgentCommand, type AgentEvent, type Mode, type OverlayMode, type VoiceEar, type VoiceOffWhy, type VoiceProvider } from "../core/protocol";
 import type { AgentTransport } from "../transport/transport";
 import type { Intent, Pane, PanelIntent } from "../core/intent";
 import { routeShortcut } from "../core/shortcutRouter";
 import type { Hearing } from "./voice";
-import { reasonOf } from "./voiceChecklist";
 
 const TICK_MS = 1000;
 /** How long the bar shows how a task ended before it settles; a stopped task that cannot be followed up then goes away. */
@@ -591,7 +591,7 @@ export class Controller {
 
   private saved(done: Promise<void> | undefined): void {
     const say = (reason: string): void => this.apply({ type: "ui/unsaved", reason });
-    done?.then(() => say(""), (error: unknown) => say(reasonOf(error)));
+    done?.then(() => say(""), (error: unknown) => say(reasonOf(error, this.state.uiLocale)));
   }
 
   private closeVoice(why: VoiceOffWhy): void {
