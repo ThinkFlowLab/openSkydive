@@ -17,6 +17,7 @@ What: computer.list_apps(closed="Calculator") gives the running applications and
   back to the same window. An entry that tells a program what to run gives none, and so do two entries with different
   names. When no entry has the asked name ("Google 浏览器"), the applications with a window that are listed by file name or
   ID are looked up by that, for at most 1 s together. The row's own name stays what it was.
+  When a running application with a window already has the asked name, nothing is looked up: there is nothing to open.
   Beside the closed application come the other installed ones with a longer name that holds one of its names
   ("Calculator (Beta)" for "Calculator"), whether they run or not, so the host sees when the request means one of those
   and opens neither.
@@ -186,10 +187,10 @@ index 9190004..d4fe6c9 100644
          return await self._query({"kind": "applications", "windowTitle": title}, 30000)
 diff --git a/computer_use_engine/native/query/closed_apps.py b/computer_use_engine/native/query/closed_apps.py
 new file mode 100644
-index 0000000..1e23935
+index 0000000..70ca0a6
 --- /dev/null
 +++ b/computer_use_engine/native/query/closed_apps.py
-@@ -0,0 +1,119 @@
+@@ -0,0 +1,126 @@
 +# coding: utf-8
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
@@ -223,7 +224,7 @@ index 0000000..1e23935
 +    from computer_use.protocol.records import Record
 +
 +# A host reads this line to see whether list_apps takes closed=. Raise it when what closed= gives changes.
-+REVISION = 3
++REVISION = 4
 +
 +# The driver's lookups: by an exact name, ID or program, and by a part of the Start menu name.
 +EXACT, PART = "nativeWindowsApplicationLookup", "nativeWindowsApplicationNamePart"
@@ -278,6 +279,11 @@ index 0000000..1e23935
 +    return {**application, "aliases": [*application.get("aliases", ()), *own]}
 +
 +
++def _has_window(application: Record) -> bool:
++    summary = application.get("windowSummary")
++    return summary is not None and summary["count"] > 0
++
++
 +async def running_and_closed(native: NativeDirectory, directory: DirectoryFacts, name: str) -> list[Record]:
 +    """The directory's running applications, then the closed one of exactly this name, when there is just one, then
 +    the installed ones, closed or not, that have a longer name with one of its names in it.
@@ -287,6 +293,8 @@ index 0000000..1e23935
 +    running = [item for item in directory["applications"] if item["isRunning"]]
 +    if not is_name(name):
 +        return running
++    if any(_has_window(item) and is_called(item, name) for item in running):
++        return running  # it is open: there is nothing to look up, and the lookup would hold up the task's first read
 +    installed = [item for item in directory["applications"] if not item["isRunning"]]
 +    if directory["platform"] == "windows" and {EXACT, PART} <= set(native.port.connection.capabilities):
 +        session = directory["session"]
@@ -819,10 +827,10 @@ index f3c2d72..de5e570 100644
              InvokeOpen(markSending => OpenEntry(entry, markSending), sending);
 diff --git a/tests/unit_tests/test_closed_apps_by_name.py b/tests/unit_tests/test_closed_apps_by_name.py
 new file mode 100644
-index 0000000..e72602d
+index 0000000..d787a46
 --- /dev/null
 +++ b/tests/unit_tests/test_closed_apps_by_name.py
-@@ -0,0 +1,426 @@
+@@ -0,0 +1,442 @@
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +"""``list_apps(closed=name)``: the running applications, and the closed one of exactly that name."""
@@ -1022,6 +1030,22 @@ index 0000000..e72602d
 +    assert listed(directory, "Google 浏览器") == [
 +        ("chrome", True, ("Google Chrome",)), ("Files", True, ("files",)), ("hidden", True, ())]
 +    assert [name for name, _ in directory.asked] == ["Google 浏览器", "chrome"]  # not one that has its name
++
++
++@pytest.mark.parametrize("name", ["Chrome", "Google Chrome"])
++def test_an_app_with_a_window_of_that_name_ends_the_search(monkeypatch, name):
++    """Nothing is to be opened then, and the lookup took 0.8 s before the task's first read."""
++    monkeypatch.setattr(closed_apps, "running_programs", lambda: pytest.fail("the processes were read"))
++    rows = [window("Google Chrome", "Chrome.UserData.Default", aliases=["chrome"]), window("other")]
++    directory = Lookup("windows", rows, [CHROME])
++    assert listed(directory, name) == [("Google Chrome", True, ("chrome",)), ("other", True, ())]
++    assert directory.asked == []
++
++
++def test_an_app_of_that_name_without_a_window_does_not_end_the_search():
++    directory = Lookup("windows", [window("chrome", windowSummary={"count": 0, "titles": []})], [CHROME])
++    listed(directory, "Chrome")
++    assert directory.asked
 +
 +
 +def test_a_window_whose_name_came_too_late_is_looked_up_by_its_id():
