@@ -920,8 +920,8 @@ function setPreferences(state: OverlayState, { micOn = state.micAtOpen, ...chose
   // go off when the bridge says it is off, never before.
   const liveVoice = chosen.sharing.kind === "all" ? state.liveVoice : { ...state.liveVoice, listening: false, note: "" };
   const next = { ...(micOn === state.micAtOpen ? state : setMic(state, micOn)), ...chosen, liveVoice };
-  // On the small bar only Keep listening can have begun to listen by itself.
-  return state.keepListening && !next.keepListening && state.view === "pill" ? { ...next, invited: false } : next;
+  // In a new prompt the person asked for it; under a result Keep listening may have.
+  return state.keepListening && !next.keepListening && state.phase !== "prompt" ? { ...next, invited: false } : next;
 }
 
 function reduceKeptChoice(state: OverlayState, action: KeptChoice | AskAction): OverlayState {

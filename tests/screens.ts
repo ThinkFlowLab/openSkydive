@@ -214,6 +214,7 @@ const BAR: [string, Screen][] = [
   ["stopped, folded", bar({ inputs: [...working, { type: "ui/stop" }, { type: "ui/settle" }] })],
   ["a request that was changed", bar({ inputs: [...working, steer, steered("read"), { type: "ui/stop" }, { type: "ui/open", followUp: true }] })],
   ["follow up", bar({ inputs: [...working, { type: "ui/stop" }, { type: "ui/open", followUp: true }] })],
+  ["stopped, a plan run for real", bar({ inputs: [...sent, { type: "ui/stop" }], more: { mode: "dry" } })],
   ["stopped, opened", bar({ inputs: [...working, { type: "ui/stop" }, open] })],
   ["done, opened", bar({ inputs: [...working, done, open] })],
   ["done, new task", bar({ inputs: [...working, done, open, { type: "ui/newTask" }] })],

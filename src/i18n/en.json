@@ -196,7 +196,8 @@
       },
       "resume": {
         "label": "Resume",
-        "help": "Goes on from where it paused."
+        "help": "Goes on from where it was.",
+        "inMode": "Resume in {mode}"
       },
       "dismiss": {
         "label": "Dismiss",

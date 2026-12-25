@@ -196,7 +196,8 @@
       },
       "resume": {
         "label": "继续",
-        "help": "从暂停处继续。"
+        "help": "从停下的地方继续。",
+        "inMode": "以{mode}模式继续"
       },
       "dismiss": {
         "label": "关闭",
