@@ -7,7 +7,19 @@ export type UiLocale = keyof typeof languages;
 export type UiText = typeof en;
 export type OnboardingText = UiText["onboarding"];
 
-const TEXT: Record<UiLocale, UiText> = { en, "zh-CN": zhCN };
+/** A language's own texts; one it has not is left out. */
+type Partly<Text> = { [Key in keyof Text]?: Text[Key] extends Record<string, unknown> ? Partly<Text[Key]> : Text[Key] };
+
+const isGroup = (node: unknown): node is Record<string, unknown> => typeof node === "object" && node !== null && !Array.isArray(node);
+
+/** The language's texts, in English where it has none. */
+export function overEnglish<Text extends Record<string, unknown>>(english: Text, own: Partly<Text>): Text {
+  const texts: Record<string, unknown> = { ...english };
+  for (const [key, text] of Object.entries(own)) texts[key] = isGroup(text) && isGroup(english[key]) ? overEnglish(english[key], text) : text;
+  return texts as Text;
+}
+
+const TEXT: Record<UiLocale, UiText> = { en, "zh-CN": overEnglish<UiText>(en, zhCN) };
 
 const isLocale = (tag: string): tag is UiLocale => Object.hasOwn(languages, tag);
 
