@@ -31,11 +31,6 @@ export const alertText = (alert: string): string => {
   return alert.replace(/“[^”]*”/g, inSentenceCase);
 };
 
-/** The quiet detail beside the step title. */
-export function stepMeta(step: number, ms: number): string {
-  return `step ${step} · ${elapsed(ms)}`;
-}
-
 /** How long a task took, as shown in History: 12000 ms is "12s", 65000 ms is "1m 5s". */
 function duration(ms: number): string {
   const seconds = Math.floor(Math.max(0, ms) / 1000);

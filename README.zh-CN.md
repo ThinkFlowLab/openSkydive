@@ -132,10 +132,10 @@ macOS 拦截应用后，设置里的**仍要打开**按钮会显示大约一小�
    | 服务商 | 模型 ID | 密钥 |
    | --- | --- | --- |
    | OpenRouter（默认） | `qwen/qwen4-35b-a3b` | [OpenRouter API 密钥](https://openrouter.ai/keys) |
-   | OpenAI | 账号可调用的模型，例如 `gpt-4.1-mini` | [OpenAI API 密钥](https://platform.openai.com/api-keys) |
+   | OpenAI | `gpt-6.1-terra`，或[其他可用的模型](docs/models.md#openai-models) | [OpenAI API 密钥](https://platform.openai.com/api-keys) |
    | Ollama 或 LM Studio | 启动本地服务，填入已加载模型的完整 ID。模型需支持图像输入和工具调用。 | 无需密钥 |
 
-   例如，打开 [Ollama](https://ollama.com/download)，运行 `ollama pull qwen3.5:9b`（下载约 7 GB）。内存允许时，在 Ollama 中将上下文长度设为 64k。然后在 openSkydive 中选 **Ollama**，填入 `qwen3.5:9b`。[本地模型要求](docs/models.md#run-the-agent-on-a-local-model)
+   例如，打开 [Ollama](https://ollama.com/download)，运行 `ollama pull qwen3.5:9b`（下载约 7 GB）。内存允许时，在 Ollama 中将上下文长度设为 64k。然后在 openSkydive 中选 **Ollama**，模型会自动填为 `qwen3.5:9b`。[本地模型要求](docs/models.md#run-the-agent-on-a-local-model)
 
 3. **保存模型配置。** 使用云端模型时，在 **API key** 栏填写对应服务商的密钥。若已显示密钥可用，留空即可。点 **Save and continue** 或 **Save**。若询问交互方式，先选 **Dictation** 或 **Typing**，最后点 **Start**。测试前先[检查安装状态](#检查安装状态)。
 4. **核实任务结果。** 打开计算器，在面板选 **Act**，输入“把计算器清零，计算 12 乘以 7，把结果留在屏幕上”，点 **Run**。确认计算器窗口实际显示 **84**。执行期间尽量别动鼠标键盘，否则任务可能暂停。
@@ -510,7 +510,7 @@ scripts/test.sh          # 全部测试：TypeScript、Rust 和 Python
              Tsvirka, Zakhar and Singh, Shashank and Sirata, Aleh},
   title   = {{openSkydive}: An Open-Source Desktop Overlay for Computer-Use Agents},
   year    = {2026},
-  version = {0.3.1},
+  version = {0.3.2},
   url     = {https://github.com/ThinkFlowLab/openSkydive}
 }
 ```

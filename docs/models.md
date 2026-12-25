@@ -4,8 +4,9 @@
 
 Pick a provider in **Settings → Models**, enter a model ID, paste the key if it needs one and choose **Save**. The
 setup window offers the same providers. Choose a model that supports tool calls and, for screenshots, vision. The
-default is OpenRouter with `qwen/qwen4-35b-a3b`. For Ollama or LM Studio, enter a model you have loaded, such
-as `qwen3.5:9b` in Ollama; see [what we tested](#run-the-agent-on-a-local-model).
+default is OpenRouter with `qwen/qwen4-35b-a3b`. Most providers start with one suggested model filled in; type another
+ID to use a different one. A suggestion is a starting point, and [what we tested](#run-the-agent-on-a-local-model) on a
+local model is listed below. For LM Studio and Custom server, enter the ID your server uses.
 
 With **Streaming** picked under **How tasks run**, Gemini Live runs your tasks, except in Private mode, which uses the
 model you set here. The line under **How tasks run** names what your tasks and your voice are set to. Saving a model does
@@ -50,23 +51,33 @@ or unset it, or that provider's key goes there too. Ollama, LM Studio and Custom
 Cloud voice, Streaming, Qwen Omni and the local Qwen brain do not use the gateway: they go to their own addresses, with the same key
 where the provider is the same. For Gemini Live, `OPENSKYDIVE_GEMINI_URL` names another one ([live voice](live-voice.md)).
 
-| Provider | Key |
-| --- | --- |
-| OpenRouter (default) | `OPENROUTER_API_KEY` |
-| Anthropic | `ANTHROPIC_API_KEY` |
-| OpenAI | `OPENAI_API_KEY` |
-| Google | `GEMINI_API_KEY` |
-| DeepSeek (e.g. `deepseek-flash`) | `DEEPSEEK_API_KEY` |
-| Ollama, on this computer | none |
-| LM Studio, on this computer | none |
-| Custom server, any OpenAI-compatible address | `OPENSKYDIVE_API_KEY`, if it needs one |
-| Demo (`demo/scripted`), a scripted task | none; no model runs, nothing is sent over the network, and nothing is clicked |
+| Provider | Suggested model | Key |
+| --- | --- | --- |
+| OpenRouter (default) | `qwen/qwen4-35b-a3b` | `OPENROUTER_API_KEY` |
+| Anthropic | `claude-haiku-5-5` | `ANTHROPIC_API_KEY` |
+| OpenAI | `gpt-6.1-terra` | `OPENAI_API_KEY` |
+| Google | `gemini-4-hydrogen` | `GEMINI_API_KEY` |
+| DeepSeek | `deepseek-flash` | `DEEPSEEK_API_KEY` |
+| Ollama, on this computer | `qwen3.5:9b` | none |
+| LM Studio, on this computer | none | none |
+| Custom server, any OpenAI-compatible address | none | `OPENSKYDIVE_API_KEY`, if it needs one |
+| Demo (`demo/scripted`), a scripted task | none | none; no model runs, nothing is sent over the network, and nothing is clicked |
 
 Error text in the overlay, in History and in the bridge's log shows `[redacted]` in place of a key. The bridge
 replaces the value of each variable above (8 characters or longer), and anything shaped like a key: a value of 16
 or more characters, with a digit, after `Bearer`, after `sk-`, or after a name such as `key`, `apikey`, `api_key`,
 `x-api-key` or `access_token` followed by `=` or `:`. It also replaces the password in a
 `user:password@` URL. openJiuwen writes no log files of its own; its log lines go to the bridge's log.
+
+## OpenAI models
+
+openSkydive uses OpenAI's Chat Completions API. From GPT-5.4 on, that API calls tools only with reasoning off, so
+openSkydive turns reasoning off for these models. On 2026-12-24, `gpt-6.1-terra` and `gpt-6-luna` read pictures and
+called tools this way, and so did the older `gpt-4.1-mini`, which has no reasoning. A model that cannot turn reasoning
+off, such as GPT-6.1 Sol or GPT-6 Astra, does not work here yet.
+
+A gateway in front of OpenAI must accept `max_completion_tokens`. A **Custom server** is sent `max_tokens`: for OpenAI's
+own API, choose **OpenAI**.
 
 ## Run the agent on a local model
 
@@ -95,7 +106,7 @@ Download the model, in a second terminal:
 ollama pull qwen3.5:9b
 ```
 
-Then pick **Ollama** in **Settings → Models**, enter `qwen3.5:9b` and choose **Save**.
+Then pick **Ollama** in **Settings → Models** and choose **Save**; `qwen3.5:9b` is filled in.
 
 Limits of local models:
 

@@ -29,8 +29,9 @@ export class Aim {
   private aimedAt = Infinity;
   /** The press is the second of a double-click that began on another button: the only one Stop does not take. */
   private strays = false;
-  /** The Stop or Pause button held down now. */
+  /** The Stop or Pause button held down now, and where in the page the pointer pressed it. */
   private held: HTMLElement | null = null;
+  private heldAt = { x: 0, y: 0 };
 
   constructor(
     root: HTMLElement,
@@ -51,15 +52,21 @@ export class Aim {
     return since <= this.aimedAt;
   }
 
-  /** The button that left the page while it was held down: the browser sends no click for that press. Asked once. */
+  /** The button that left the page, or the pointer, while it was held down: the browser sends it no click. Asked once. */
   lost(): "stop" | "pause" | null {
-    if (this.held === null || this.held.isConnected) return null;
+    if (this.held === null || (this.held.isConnected && this.under(this.held))) return null;
     const lost = pauses(this.held) ? "pause" : "stop";
     this.held = null;
     return lost;
   }
 
-  private pressed({ button, detail, target }: MouseEvent): void {
+  private under(button: HTMLElement): boolean {
+    const { left, right, top, bottom } = button.getBoundingClientRect();
+    const { x, y } = this.heldAt;
+    return x >= left && x <= right && y >= top && y <= bottom;
+  }
+
+  private pressed({ button, detail, target, clientX, clientY }: MouseEvent): void {
     if (button !== 0) return;
     const now = this.now();
     const gap = now - this.downAt;
@@ -68,6 +75,7 @@ export class Aim {
     if (detail === 1 || gap > BURST_GAP_MS) this.burstAt = now;
     this.downAt = now;
     this.downOn = on;
+    this.heldAt = { x: clientX, y: clientY };
     this.held = (actsAtOnce(on) && !this.strays) || pauses(on) ? on : null;
   }
 
