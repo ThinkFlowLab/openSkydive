@@ -80,22 +80,6 @@ pub fn corner_origin(work_area: Area, size: f64) -> (f64, f64) {
     (work_area.x + work_area.w - inset, work_area.y + work_area.h - inset)
 }
 
-pub const POPOVER_GAP: f64 = 6.0;
-
-/// Where a popover goes for a tray icon: below it when the icon is in the top half, above it otherwise,
-/// centred on the icon but kept inside the work area.
-pub fn popover_origin(icon: Area, work_area: Area, width: f64, height: f64) -> (f64, f64) {
-    let centred = icon.x + icon.w / 2.0 - width / 2.0;
-    let x = centred.min(work_area.x + work_area.w - width).max(work_area.x);
-    let icon_at_top = icon.y + icon.h / 2.0 < work_area.y + work_area.h / 2.0;
-    let y = if icon_at_top {
-        (icon.y + icon.h + POPOVER_GAP).max(work_area.y)
-    } else {
-        icon.y - height - POPOVER_GAP
-    };
-    (x, y.max(work_area.y))
-}
-
 /// The most room the bar has on the given work area: its page lays out within it.
 pub fn bar_room(work_area: Area) -> (f64, f64) {
     (work_area.w, work_area.h - GAP_BELOW_MENU_BAR)
@@ -330,56 +314,6 @@ mod tests {
         assert_eq!(bar_origin(SCREEN, 2000.0).0, 0.0);
     }
 
-    const MAC_ICON: Area = Area {
-        x: 1200.0,
-        y: 0.0,
-        w: 24.0,
-        h: 24.0,
-        scale: 1.0,
-    };
-    const WINDOWS_ICON: Area = Area {
-        x: 1700.0,
-        y: 1050.0,
-        w: 24.0,
-        h: 30.0,
-        scale: 1.0,
-    };
-    const FULL_HD: Area = Area {
-        x: 0.0,
-        y: 0.0,
-        w: 1920.0,
-        h: 1040.0,
-        scale: 1.0,
-    };
-
-    #[test]
-    fn a_tall_popover_never_starts_above_the_monitor() {
-        let icon = Area { x: 16.0, y: 920.0, w: 20.0, h: 20.0, scale: 1.25 };
-        let work = Area { x: 0.0, y: 100.0, w: 1200.0, h: 820.0, scale: 1.25 };
-        assert_eq!(popover_origin(icon, work, 680.0, 820.0).1, work.y);
-    }
-
-    #[test]
-    fn a_popover_hangs_below_an_icon_at_the_top() {
-        assert_eq!(popover_origin(MAC_ICON, SCREEN, 400.0, 100.0), (1012.0, 30.0));
-    }
-
-    #[test]
-    fn a_popover_sits_above_an_icon_at_the_bottom() {
-        assert_eq!(popover_origin(WINDOWS_ICON, FULL_HD, 400.0, 100.0), (1512.0, 944.0));
-    }
-
-    #[test]
-    fn a_popover_stays_on_screen_at_the_right_edge() {
-        let corner = Area {
-            x: 1430.0,
-            y: 0.0,
-            w: 24.0,
-            h: 24.0,
-            scale: 1.0,
-        };
-        assert_eq!(popover_origin(corner, SCREEN, 400.0, 100.0).0, 1040.0);
-    }
 
     #[test]
     fn the_mascot_stays_hidden_when_off_or_where_it_would_be_a_black_box() {
@@ -431,30 +365,6 @@ mod tests {
     fn a_corner_square_keeps_its_gap_on_each_screen() {
         assert_eq!(corner_origin(SCREEN, 120.0), (1304.0, 764.0));
         assert_eq!(corner_origin(RIGHT_SCREEN, 120.0), (3224.0, 944.0));
-    }
-
-    #[test]
-    fn a_popover_stays_on_screen_when_the_menu_bar_has_slid_away() {
-        let slid_up = Area {
-            x: 700.0,
-            y: -49.0,
-            w: 24.0,
-            h: 24.0,
-            scale: 1.0,
-        };
-        assert_eq!(popover_origin(slid_up, SCREEN, 400.0, 100.0).1, SCREEN.y);
-    }
-
-    #[test]
-    fn a_popover_stays_on_screen_at_the_left_edge() {
-        let corner = Area {
-            x: 0.0,
-            y: 0.0,
-            w: 24.0,
-            h: 24.0,
-            scale: 1.0,
-        };
-        assert_eq!(popover_origin(corner, SCREEN, 400.0, 100.0).0, 0.0);
     }
 
     #[test]

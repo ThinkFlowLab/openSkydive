@@ -472,14 +472,14 @@ describe("a spoken yes to a question in the panel", () => {
 });
 
 describe("a question that comes back when the page is loaded again", () => {
-  const load = (defaultView: "pill" | "panel"): void => {
-    current = initialState({ defaultView });
-    handle({ type: "ui/pickUp", task: "t1", text: "Send the totals", at: 0, fromAgent: false, mode: "act" }, question);
+  const load = (): void => {
+    current = initialState();
+    handle({ type: "ui/pickUp", task: "t1", text: "Send the totals", at: 0, fromAgent: false, mode: "act" }, { type: "ui/open" }, question);
   };
 
   it("must be in view in the panel before it can be allowed", () => {
     block = { top: 800, height: 120 };
-    load("panel");
+    load();
     expect(allowKey()).toBeNull();
     pass(0);
     expect(body().scrollTop).toBe(620);

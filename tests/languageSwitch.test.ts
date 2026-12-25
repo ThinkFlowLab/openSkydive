@@ -43,8 +43,8 @@ describe("the bar that is open while the language changes", () => {
       localStorage.setItem("openskydive.starPrompt", "2");
       const root = page();
       const show = createView(root, () => {}, () => NO_KEY_LABELS, true, async () => [], undefined, async () => {});
-      let state: OverlayState = initialState({ uiLocale: locales[0]!, defaultView: "panel" });
-      for (const input of inputs) show((state = reduce(state, input)));
+      let state: OverlayState = initialState({ uiLocale: locales[0]! });
+      for (const input of inputs) show((state = { ...reduce(state, input), view: "panel" }));
       for (const uiLocale of locales) show({ ...state, uiLocale });
       await flush();
       expect(root.lang).toBe(locales.at(-1));

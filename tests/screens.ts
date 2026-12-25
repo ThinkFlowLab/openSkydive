@@ -108,7 +108,7 @@ const activity = (state: "listening" | "hearing" | "thinking" | "speaking", text
   ({ type: "voice_activity", state, text, resumes });
 const cloud: OverlayInput[] = [link("qwen"), listening];
 const pictures = (provider: VoiceProvider): OverlayInput =>
-  ({ type: "ui/setPreferences", chosen: { defaultView: "pill", sharing: { kind: "all" }, voicePictures: { [provider]: { task: true, idle: true } } } });
+  ({ type: "ui/setPreferences", chosen: { sharing: { kind: "all" }, voicePictures: { [provider]: { task: true, idle: true } } } });
 const steer: OverlayInput = { type: "ui/steer", text: "as a pdf" };
 const steered = (state: "taken" | "read" | "not_taken"): OverlayInput => ({ type: "steer", task: "t1", state });
 const FAILED_LINK = "Voice connection failed.";
@@ -121,7 +121,7 @@ const BELOW: Seeing = {
   after: () => {},
 };
 const picturesOf = (provider: VoiceProvider, task: boolean, idle: boolean): OverlayInput =>
-  ({ type: "ui/setPreferences", chosen: { defaultView: "pill", sharing: { kind: "all" }, voicePictures: { [provider]: { task, idle } } } });
+  ({ type: "ui/setPreferences", chosen: { sharing: { kind: "all" }, voicePictures: { [provider]: { task, idle } } } });
 
 const pillAndPanel = (name: string, one: Bar): [string, Screen][] => [
   [`${name}, pill`, bar(one)],
@@ -261,8 +261,8 @@ const BAR: [string, Screen][] = [
   ["star prompt", async (root, tag) => {
     localStorage.setItem("openskydive.starPrompt", "2");
     const show = createView(root, () => {}, () => KEYS, true, async () => HISTORY, undefined, async () => {});
-    let state = initialState({ uiLocale: tag, defaultView: "panel" });
-    for (const input of [...working, { type: "task_model", task: "t1", model: "maker/m1", brain: false }, done] as OverlayInput[]) show((state = reduce(state, input)));
+    let state = initialState({ uiLocale: tag });
+    for (const input of [...working, { type: "task_model", task: "t1", model: "maker/m1", brain: false }, done] as OverlayInput[]) show((state = { ...reduce(state, input), view: "panel" }));
   }],
   ...([["idle", []], ["thinking", sent], ["working", [...sent]], ["guiding", [...sent, guide(1, 1)]], ["guiding, nothing named", sent]] as [string, OverlayInput[]][]).map(([name, inputs]): [string, Screen] => [
     `mascot ${name}`, (root, tag) => {

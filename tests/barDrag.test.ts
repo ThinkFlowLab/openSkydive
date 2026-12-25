@@ -8,7 +8,6 @@ let empty: HTMLElement;
 let stop: HTMLButtonElement;
 let calls: Call[];
 let frames: (() => void)[];
-let movable: boolean;
 const nextFrame = (): void => frames.splice(0).forEach((run) => run());
 /** A pointer event; a move reports the main button held unless `buttons` says otherwise. */
 const pointer = (target: Element, type: string, screenX: number, screenY: number, buttons = type === "pointermove" ? 1 : 0): void => {
@@ -23,11 +22,9 @@ beforeEach(() => {
   stop = root.querySelector("button") as HTMLButtonElement;
   calls = [];
   frames = [];
-  movable = true;
   attachBarDrag(
     root,
     { invoke: async (command, args) => void calls.push([command, args]) },
-    () => movable,
     (run) => frames.push(run),
   );
 });
@@ -127,15 +124,6 @@ describe("dragging the bar", () => {
     window.removeEventListener("error", record);
     expect(errors).toEqual([]);
     expect(names()).toEqual(["begin_bar_drag", "drag_bar", "end_bar_drag"]);
-  });
-
-  it("does nothing in a style that cannot move", () => {
-    movable = false;
-    pointer(empty, "pointerdown", 100, 100);
-    pointer(root, "pointermove", 160, 100);
-    empty.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
-    nextFrame();
-    expect(calls).toEqual([]);
   });
 });
 

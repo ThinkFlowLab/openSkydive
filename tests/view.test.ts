@@ -674,7 +674,7 @@ describe("the model label", () => {
 
 describe("private mode", () => {
   const sharingMail: OverlayInput[] = [
-    { type: "ui/setPreferences", chosen: { defaultView: "pill", sharing: { kind: "app", app: "Mail" } } },
+    { type: "ui/setPreferences", chosen: { sharing: { kind: "app", app: "Mail" } } },
     ...started,
   ];
 
@@ -744,7 +744,7 @@ describe("who is listening", () => {
   const note = (): HTMLElement => root.querySelector<HTMLElement>("[data-part=voice-note]") as HTMLElement;
   const input = (): HTMLTextAreaElement => root.querySelector("textarea") as HTMLTextAreaElement;
   const pressed = (): string | null => button("Microphone").getAttribute("aria-pressed");
-  const inPanel = (inputs: OverlayInput[]): OverlayState => inputs.reduce(reduce, initialState({ defaultView: "panel" }));
+  const inPanel = (inputs: OverlayInput[]): OverlayState => ({ ...state(inputs), view: "panel" });
 
   beforeEach(() => {
     show = createView(root, (intent) => intents.push(intent), () => keyLabels(defaultBindings("mac"), "mac"), mac, noHistory);
@@ -3152,7 +3152,7 @@ describe("the microphone in the panel", () => {
     { type: "live_voice", voice_provider: provider, on: true, connected: true, spent_usd: 0, reason: "" }, { type: "voice_listening" },
   ];
   const pictures = (provider: VoiceProvider, task: boolean, idle: boolean): OverlayInput =>
-    ({ type: "ui/setPreferences", chosen: { defaultView: "pill", sharing: { kind: "all" }, voicePictures: { [provider]: { task, idle } } } });
+    ({ type: "ui/setPreferences", chosen: { sharing: { kind: "all" }, voicePictures: { [provider]: { task, idle } } } });
   const open: OverlayInput = { type: "ui/open" };
 
   it("shows a cloud failure ahead of listening and keeps Run available for review", () => {
@@ -3295,7 +3295,7 @@ describe("the microphone in the panel", () => {
   });
 
   it("is dictation's in Private mode, whatever cloud voice is picked", () => {
-    const mail: OverlayInput = { type: "ui/setPreferences", chosen: { defaultView: "pill", sharing: { kind: "app", app: "Mail" } } };
+    const mail: OverlayInput = { type: "ui/setPreferences", chosen: { sharing: { kind: "app", app: "Mail" } } };
     show(state([open, talk("qwen", false), mail]));
     expect([mic().disabled, part("talk-line").hidden]).toEqual([false, true]);
     mic().click();
@@ -3628,7 +3628,7 @@ describe("first-use onboarding in the panel", () => {
 
   it("routes failure recovery by error category and stage while keeping the raw error", () => {
     const opened = (inputs: OverlayInput[]): OverlayState =>
-      inputs.reduce(reduce, initialState({ defaultView: "panel" }));
+      ({ ...state(inputs), view: "panel" });
     // Raw Gemini 404 (#336) with empty detail before any step ran -> Open Models + raw error kept.
     const rawGemini404 = "Error code: 404 - {'error': {'code': 404, 'message': 'models/gemini-2.0-flash is not found for API version v1beta', 'status': 'NOT_FOUND'}}";
     show(opened([...started, { type: "failed", task: "t1", reason: rawGemini404, detail: "" }]));
@@ -3675,8 +3675,7 @@ describe("first-use onboarding in the panel", () => {
     expect(text("[data-part=screen-privacy-note]")).toContain("屏幕内容");
     expect(text("[data-part=setup-banner]")).toContain("任务模型");
     expect(text("[data-part=quick-tips]")).toContain("连按两次 Esc 停止");
-    const failed = [...started, { type: "failed" as const, task: "t1", reason: "Missing OPENROUTER_API_KEY", detail: "" }]
-      .reduce(reduce, initialState({ defaultView: "panel", uiLocale: "zh-CN" }));
+    const failed = { ...state([...started, { type: "failed", task: "t1", reason: "Missing OPENROUTER_API_KEY", detail: "" }]), view: "panel", uiLocale: "zh-CN" } as const;
     show(failed);
     expect(text("[data-part=status]")).toBe("失败");
     button("打开模型设置").click();

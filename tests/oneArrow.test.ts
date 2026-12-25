@@ -5,7 +5,6 @@ import { WholeBar } from "./wholeBar";
 
 const AREA = "data:image/png;base64,iVBORw0KGgo=";
 const GUIDE = { type: "guide", task: "t1", n: 1, total: 2, title: "Click", shape: "none", x: 0, y: 0, w: 0, h: 0, label: "" };
-const KEPT = { defaultView: "pill" } as const;
 let bar: WholeBar;
 beforeEach(() => {
   localStorage.clear();
@@ -270,9 +269,9 @@ describe("Resume after Stop", () => {
 
   it("held back by Private mode, goes on once an app is picked", () => {
     bar.run("Email the invoices");
-    bar.do({ type: "stop" }, { type: "setPreferences", chosen: { ...KEPT, sharing: { kind: "unpicked" } } }, { type: "resume" });
+    bar.do({ type: "stop" }, { type: "setPreferences", chosen: { sharing: { kind: "unpicked" } } }, { type: "resume" });
     expect([bar.state.phase, bar.state.request, bar.sent.at(-1)?.type]).toEqual(["failed", "Email the invoices", "stop"]);
-    bar.do({ type: "setPreferences", chosen: { ...KEPT, sharing: { kind: "app", app: "Mail" } } }, { type: "retry" });
+    bar.do({ type: "setPreferences", chosen: { sharing: { kind: "app", app: "Mail" } } }, { type: "retry" });
     expect(last()).toMatchObject({ text: expect.stringContaining("Go on from where you stopped") });
   });
 

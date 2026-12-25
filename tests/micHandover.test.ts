@@ -483,7 +483,7 @@ describe("a bar whose page is loaded again while a task runs", () => {
 });
 
 describe("the Settings switch for the microphone", () => {
-  const setting = (micOn: boolean): void => bar.handle({ type: "setPreferences", chosen: { defaultView: "pill", sharing: { kind: "all" }, micOn } });
+  const setting = (micOn: boolean): void => bar.handle({ type: "setPreferences", chosen: { sharing: { kind: "all" }, micOn } });
   const nothing = (): void => {
     vi.advanceTimersByTime(QUIET_WAIT_MS * 2);
     expect([switches().filter((what) => what === "on"), dictation.listening]).toEqual([[], false]);

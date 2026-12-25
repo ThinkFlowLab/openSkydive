@@ -14,26 +14,6 @@ use crate::language::{language_or_auto, Language};
 use crate::model_ref::ModelRef;
 use crate::providers::{self, ADDRESS_VARIABLE, SERVER_VARIABLE};
 
-/// Where the bar opens: the top of the screen, or under the tray icon.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum Appearance {
-    /// A file with the old mascot style reads as this.
-    #[default]
-    #[serde(alias = "mascot")]
-    Pill,
-    Popover,
-}
-
-/// Where a task goes once it is sent: the steady pill, or the full panel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum View {
-    #[default]
-    Pill,
-    Panel,
-}
-
 /// How the overlay runs a task. Background is Act that leaves the app where it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -195,11 +175,7 @@ pub struct Settings {
     /// Off (`Configured`) until the person picks a brain here; never in effect in Private mode (`brain`).
     #[serde(deserialize_with = "known_or_default")]
     pub task_model: TaskModel,
-    #[serde(deserialize_with = "known_or_default")]
-    pub appearance: Appearance,
     pub show_mascot: bool,
-    #[serde(deserialize_with = "known_or_default")]
-    pub default_view: View,
     /// The mode the person last picked in the overlay, which starts in it.
     #[serde(deserialize_with = "known_or_default")]
     pub mode: OverlayMode,
@@ -319,13 +295,6 @@ impl FileStore {
     }
 }
 
-/// What a change of settings does to the windows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LookChange {
-    pub moves_bar: bool,
-    pub mascot: bool,
-}
-
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -339,9 +308,7 @@ impl Default for Settings {
             server_addresses: BTreeMap::new(),
             qwen_workspace: None,
             task_model: TaskModel::default(),
-            appearance: Appearance::default(),
             show_mascot: true,
-            default_view: View::default(),
             mode: OverlayMode::default(),
             mic_on: true,
             confirm_risky: true,
@@ -499,12 +466,8 @@ impl Settings {
         Ok(Settings { voice_on: Some(source.is_some()), ..self })
     }
 
-    /// What changes on screen when going to `after`. Only what changed is touched.
-    pub fn look_change(&self, after: &Settings) -> LookChange {
-        LookChange {
-            moves_bar: self.appearance != after.appearance,
-            mascot: self.show_mascot != after.show_mascot,
-        }
+    pub fn switches_mascot(&self, after: &Settings) -> bool {
+        self.show_mascot != after.show_mascot
     }
 
     /// Whether an agent that was started with this shared app, or with none and so all of them, sees no more than these
@@ -866,13 +829,11 @@ mod tests {
     }
 
     #[test]
-    fn defaults_are_the_top_pill_with_the_mic_on_and_confirmations_on() {
+    fn defaults_have_the_mic_on_and_confirmations_on() {
         let settings = Settings::default();
-        assert_eq!(settings.appearance, Appearance::Pill);
         assert!(settings.mic_on && settings.confirm_risky && settings.keep_history);
         assert!(!settings.mcp_enabled && !settings.private_mode);
         assert!(!settings.confirm_all);
-        assert_eq!(settings.default_view, View::Pill);
         assert!(settings.pause_on_input);
     }
 
@@ -902,8 +863,8 @@ mod tests {
         store.save(&Settings::default()).unwrap();
         for (before, after) in [
             (
-                serde_json::json!({"appearance":"popover","workInBackground":true,"fromNewerVersion":1}),
-                serde_json::json!({"appearance":"popover","mode":"background","fromNewerVersion":1}),
+                serde_json::json!({"keepHistory":false,"workInBackground":true,"fromNewerVersion":1}),
+                serde_json::json!({"keepHistory":false,"mode":"background","fromNewerVersion":1}),
             ),
             (serde_json::json!({"keepHistory":false,"workInBackground":false}), serde_json::json!({"keepHistory":false})),
             (serde_json::json!({"mode":"dry","workInBackground":true}), serde_json::json!({"mode":"dry"})),
@@ -929,16 +890,6 @@ mod tests {
     }
 
     #[test]
-    fn the_panel_can_be_chosen_and_is_stored_in_lowercase() {
-        let settings = Settings {
-            default_view: View::Panel,
-            ..Settings::default()
-        };
-        let json = serde_json::to_value(&settings).unwrap();
-        assert_eq!(json["defaultView"], "panel");
-    }
-
-    #[test]
     fn a_missing_file_loads_defaults() {
         let (_dir, store) = store();
         assert_eq!(store.load(), Settings::default());
@@ -948,7 +899,6 @@ mod tests {
     fn what_is_saved_is_loaded_back() {
         let (_dir, store) = store();
         let mut settings = Settings {
-            appearance: Appearance::Popover,
             show_mascot: false,
             ..Settings::default()
         };
@@ -958,33 +908,30 @@ mod tests {
     }
 
     #[test]
-    fn a_file_with_the_mascot_style_keeps_its_other_settings_and_shows_the_bar_and_the_mascot() {
-        let (_dir, store) = store();
-        store.save(&Settings::default()).unwrap();
-        fs::write(&store.path, r#"{"appearance":"mascot","defaultView":"panel","privateMode":true}"#).unwrap();
-        let loaded = store.load();
-        assert_eq!((loaded.appearance, loaded.show_mascot), (Appearance::Pill, true));
-        assert_eq!((loaded.default_view, loaded.private_mode), (View::Panel, true));
-    }
-
-    #[test]
-    fn a_file_from_before_the_mascot_switch_shows_the_mascot() {
-        let (_dir, store) = store();
-        store.save(&Settings::default()).unwrap();
-        fs::write(&store.path, r#"{"appearance":"popover"}"#).unwrap();
-        let loaded = store.load();
-        assert_eq!((loaded.appearance, loaded.show_mascot), (Appearance::Popover, true));
-    }
-
-    #[test]
-    fn the_bar_and_the_mascot_change_apart_from_each_other() {
+    fn only_its_own_switch_shows_or_hides_the_mascot() {
         let before = Settings::default();
-        let moved = Settings { appearance: Appearance::Popover, ..before.clone() };
-        let alone = Settings { show_mascot: false, ..before.clone() };
-        assert_eq!(before.look_change(&before), LookChange { moves_bar: false, mascot: false });
-        assert_eq!(before.look_change(&moved), LookChange { moves_bar: true, mascot: false });
-        assert_eq!(before.look_change(&alone), LookChange { moves_bar: false, mascot: true });
-        assert_eq!(alone.look_change(&before), LookChange { moves_bar: false, mascot: true });
+        let hidden = Settings { show_mascot: false, ..before.clone() };
+        assert!(before.switches_mascot(&hidden) && hidden.switches_mascot(&before));
+        assert!(!before.switches_mascot(&Settings { mic_on: false, ..before.clone() }));
+    }
+
+    /// The bar has one place and one size to start a task in: a file that still names another is a whole file.
+    #[test]
+    fn a_file_with_a_place_or_a_view_for_the_bar_loads_whole_and_the_next_save_drops_both() {
+        let (_dir, store) = store();
+        for (appearance, view) in [("\"mascot\"", "\"panel\""), ("\"popover\"", "\"pill\""), ("\"island\"", "7"), ("null", "null")] {
+            let file = format!(r#"{{"appearance":{appearance},"defaultView":{view},"privateMode":true}}"#);
+            let Parsed::Whole(loaded) = parse(file.as_bytes()) else { panic!("{file} was read as damaged") };
+            let expected = Settings { private_mode: true, ..Settings::default() };
+            assert_eq!(loaded, expected);
+            assert!(loaded.show_mascot, "a file from before the mascot's switch shows it");
+            written(&store);
+            fs::write(&store.path, file).unwrap();
+            store.save(&store.load()).unwrap();
+            let kept = fs::read_to_string(&store.path).unwrap();
+            assert!(!kept.contains("appearance") && !kept.contains("defaultView"));
+            assert_eq!(store.load(), expected);
+        }
     }
 
     fn custom(address: Option<&str>) -> Settings {
@@ -1400,20 +1347,6 @@ mod tests {
             let loaded = restarted(&store).load();
             assert_on_the_private_side(&loaded, to);
             assert_eq!(loaded.model, guarded().model, "{to}");
-        }
-    }
-
-    #[test]
-    fn a_look_only_a_newer_version_knows_resets_nothing_else() {
-        let (_dir, store) = store();
-        let good = written(&store);
-        for (from, to) in [
-            (r#""appearance": "pill""#, r#""appearance": "island""#),
-            (r#""defaultView": "pill""#, r#""defaultView": "sidebar""#),
-        ] {
-            assert!(good.contains(from));
-            fs::write(&store.path, good.replace(from, to)).unwrap();
-            assert_eq!(store.load(), guarded(), "{to}");
         }
     }
 
@@ -1855,9 +1788,7 @@ mod tests {
         let expected = Settings {
             model: ModelRef::parse("ollama/qwen3-vl").unwrap(),
             custom_address: Some("http://127.0.0.1:9/v1".into()),
-            appearance: Appearance::Popover,
             show_mascot: false,
-            default_view: View::Panel,
             mic_on: false,
             confirm_risky: false,
             confirm_all: true,
@@ -1882,9 +1813,9 @@ mod tests {
     fn a_file_from_an_older_version_keeps_what_it_has_and_fills_the_rest() {
         let (_dir, store) = store();
         store.save(&Settings::default()).unwrap();
-        fs::write(&store.path, r#"{"appearance":"popover","someRemovedField":1}"#).unwrap();
+        fs::write(&store.path, r#"{"keepHistory":false,"someRemovedField":1}"#).unwrap();
         let loaded = store.load();
-        assert_eq!(loaded.appearance, Appearance::Popover);
+        assert!(!loaded.keep_history);
         assert_eq!(loaded.model, Settings::default().model);
     }
 

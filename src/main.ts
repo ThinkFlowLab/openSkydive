@@ -96,11 +96,6 @@ async function startBar(): Promise<void> {
   const settings = tauri ? await tauriShell.invoke("get_settings") as Settings : null;
   const demoForced = tauri && (await tauriShell.invoke("is_forced_demo")) === true;
   const transport = tauri && params.get("fake") !== "1" ? new TauriTransport(tauriShell) : new FakeTransport();
-  let appearance = settings?.appearance ?? "pill";
-  // The popover hangs from the tray icon; a bar at the top can be dragged.
-  const movable = (): boolean => appearance !== "popover";
-  const markMovable = (): void => void (document.documentElement.dataset["movable"] = String(movable()));
-  markMovable();
   const keys = await PanelKeys.load(await shortcutSource());
   const sync = tauri ? createShellSync(tauriShell) : () => {};
   let controller: Controller | null = null;
@@ -192,7 +187,6 @@ async function startBar(): Promise<void> {
     void listenJson<null>("voice-wanted", () => active.wantVoice());
     talk = new TalkReader(tauriVoiceSetup, settings as Settings, voiceSetupOn(platform) !== null, (picked) => active.setTalk(picked));
     listenJson<Settings>("settings-changed", (next) => {
-      appearance = next.appearance;
       uiLocale = uiLocaleOf(next);
       if (next.language !== language) {
         language = next.language;
@@ -202,7 +196,6 @@ async function startBar(): Promise<void> {
           redraw();
         });
       }
-      markMovable();
       active.handle({ type: "setPreferences", chosen: chosenIn(next) });
       talk.settings(next);
       void keys.reload().then(() => show(active.current));
@@ -235,7 +228,7 @@ async function startBar(): Promise<void> {
       const intent = routeShortcut(action, active.current);
       if (intent !== null) active.handle(intent);
     });
-    attachBarDrag(root, tauriShell, movable, (run) => requestAnimationFrame(run));
+    attachBarDrag(root, tauriShell, (run) => requestAnimationFrame(run));
     keepBarSized(root, {
       shell: tauriShell,
       page: window,

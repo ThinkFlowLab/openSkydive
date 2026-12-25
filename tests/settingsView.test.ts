@@ -1169,40 +1169,12 @@ describe("how tasks run", () => {
 });
 
 describe("appearance", () => {
-  it("opens the bar at the top of the screen, with the mascot beside it", async () => {
+  it("shows the mascot until it is turned off, and asks for no place or size of the bar, which has one", async () => {
     await open("appearance");
-    expect(byLabel<HTMLInputElement>("Show mascot").checked).toBe(true);
-    expect(byLabel<HTMLInputElement>("Top of screen").checked).toBe(true);
-    expect(byLabel<HTMLInputElement>("Under the menu bar icon").checked).toBe(false);
-  });
-
-  it("turns the mascot off and leaves the bar where it is", async () => {
-    await open("appearance");
+    expect([byLabel<HTMLInputElement>("Show mascot").checked, root.querySelectorAll("input[type=radio]").length]).toEqual([true, 0]);
     change(byLabel("Show mascot"), false);
     await flush();
-    expect(api.saved.at(-1)).toMatchObject({ showMascot: false, appearance: "pill" });
-  });
-
-  it("moves the bar and leaves the mascot on", async () => {
-    await open("appearance");
-    change(byLabel("Under the menu bar icon"), true);
-    await flush();
-    expect(api.saved.at(-1)).toMatchObject({ showMascot: true, appearance: "popover" });
-  });
-
-  it("says on Linux that the bar opens at the top either way", async () => {
-    api.os = "linux";
-    await open("appearance");
-    expect(text()).toContain("On Linux the bar opens at the top of the screen either way.");
-  });
-
-  it("shows the current step unless you choose all steps, and says when that applies", async () => {
-    await open("appearance");
-    expect(byLabel<HTMLInputElement>("Current step").checked).toBe(true);
-    expect(text()).toContain("Applies to the next task you send.");
-    change(byLabel("All steps"), true);
-    await flush();
-    expect(api.saved.at(-1)?.defaultView).toBe("panel");
+    expect(api.saved.at(-1)).toMatchObject({ showMascot: false });
   });
 
   it("leaves My language on Automatic until you pick one, and saves a pick at once", async () => {
@@ -1349,7 +1321,7 @@ describe("start at login", () => {
     expect(box().disabled).toBe(true);
     expect(box().checked).toBe(false);
     expect(text()).toContain("The system cannot find the path specified. (os error 3)");
-    expect(byLabel<HTMLInputElement>("Top of screen").checked).toBe(true);
+    expect(byLabel<HTMLInputElement>("Show mascot").checked).toBe(true);
     expect(byLabel<HTMLInputElement>("Microphone on when the bar opens").checked).toBe(true);
   });
 
@@ -1956,16 +1928,6 @@ describe("a change that is refused or still being saved", () => {
     expect(input.checked).toBe(!DEFAULTS[key]);
     expect(api.settings[key]).toBe(!DEFAULTS[key]);
     expect(root.querySelector("[role=alert]")).toBeNull();
-  });
-
-  it.each([["appearance", "popover"], ["defaultView", "panel"]] as const)("puts the %s choice back and says why under it", async (name, picked) => {
-    await open("appearance");
-    api.rejectWith = "disk full";
-    const input = root.querySelector<HTMLInputElement>(`input[name=${name}][value=${picked}]`) as HTMLInputElement;
-    change(input, true);
-    await flush();
-    expect(shownIn(name)).toBe(DEFAULTS[name]);
-    expect(beside(input)).toBe("disk full");
   });
 
   it("puts the shared app and the language back and says why under them", async () => {
