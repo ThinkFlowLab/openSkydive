@@ -323,3 +323,52 @@ def test_the_look_s_call_gives_its_code_before_its_title():
     often."""
     call, _ = exchange("app.read()", "Read Notes", "content")
     assert list(json.loads(call["arguments"])) == ["code", "title"]
+
+
+OLD_NUMBERS = "Element numbers from earlier in this conversation are no longer current"
+
+
+async def test_a_next_task_is_told_that_the_last_one_s_element_numbers_are_old_and_no_window_is_read_for_it(monkeypatch):
+    """(Windows 12-25) "Now add 5" after a sum: the model wrote a plan with the last task's numbers, though the driver had
+    begun a new session. The plan was refused, rightly. It is told now, with no window's text."""
+    monkeypatch.setattr("openskydive_bridge.real_agent.sys.platform", "win32")
+    asked, sent, toolkit = [], [], Toolkit()
+    agent = agent_with(toolkit, sent)
+    await run_asked(agent, "Fill the form in Google Chrome", asked)
+    agent.ledger.renew()  # the task's end reset the worker
+    looks = len(asked)
+    await run_asked(agent, "Now add 5", asked)
+    assert OLD_NUMBERS not in sent[0] and sent[1].count(OLD_NUMBERS) == 1
+    assert sent[1].endswith("Now add 5")  # the language rule stays right before the request
+    assert len(asked) == looks and "text field" not in sent[1]  # nothing more was read or sent
+    assert agent.ledger.stale('computer.app("Google Chrome").element(0).click()')  # and the check stays
+
+
+async def test_macos_keeps_its_request_as_it_was(monkeypatch):
+    monkeypatch.setattr("openskydive_bridge.real_agent.sys.platform", "darwin")
+    asked, sent = [], []
+    agent = agent_with(Toolkit(), sent)
+    await run_asked(agent, "Fill the form in Google Chrome", asked)
+    agent.ledger.renew()
+    await run_asked(agent, "Now add 5", asked)
+    assert OLD_NUMBERS not in sent[1]
+
+
+async def test_a_task_whose_window_was_just_read_is_not_told_that_numbers_are_old(monkeypatch):
+    monkeypatch.setattr("openskydive_bridge.real_agent.sys.platform", "win32")
+    asked, sent = [], []
+    agent = agent_with(Toolkit(), sent)
+    for _ in range(2):
+        await run_asked(agent, "Fill the form in Google Chrome", asked)
+        agent.ledger.renew()
+    assert agent.given and OLD_NUMBERS not in sent[1]
+
+
+async def test_another_conversation_is_not_told_of_numbers_it_never_had(monkeypatch):
+    monkeypatch.setattr("openskydive_bridge.real_agent.sys.platform", "win32")
+    asked, sent = [], []
+    agent = agent_with(Toolkit(), sent)
+    await run_asked(agent, "Fill the form in Google Chrome", asked)
+    agent.ledger.renew()
+    await agent.run(act("Now add 5"), "another", lambda kind, data: None, authorizing(asked, None, "Now add 5"))
+    assert OLD_NUMBERS not in sent[1]
