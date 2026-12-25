@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from openskydive_bridge import live_brain
-from openskydive_bridge.id_ledger import (PLANNED_BEFORE, READ_FOR_YOU, RENUMBERED_SAID, STALE_IDS, UNREAD_READ, WINDOW_FOR_KEYS,
+from openskydive_bridge.id_ledger import (OLD_REFERENCE, PLANNED_BEFORE, READ_FOR_YOU, RENUMBERED_SAID, STALE_IDS, UNREAD_READ, WINDOW_FOR_KEYS,
                                           IdLedger, apps_of,
                                           planning)
 from openskydive_bridge.real_agent import RealAgent
@@ -527,6 +527,35 @@ async def test_the_read_after_unread_input_says_on_windows_that_the_keys_need_th
     agent.ledger.plan()
     out = await toolkit.call("computer_use", {"title": "t", "code": KEY})
     assert (WINDOW_FOR_KEYS in out.data["content"]) is told and UNREAD_READ in out.data["content"]
+
+
+@pytest.mark.parametrize("platform, told", (("darwin", False), ("linux", False), ("win32", True)))
+@pytest.mark.parametrize("what", ("application", "window"))
+async def test_an_old_app_or_window_number_is_refused_with_what_to_write_and_nothing_is_read(monkeypatch, what, platform, told):
+    monkeypatch.setattr("openskydive_bridge.real_agent.sys.platform", platform)
+    error = f"ComputerUseError: {what} reference is unknown or belongs to an expired session\nEffect: none"
+    text, driver = await _refused(error)
+    assert error in text and (OLD_REFERENCE in text) is told and driver.looks == []
+
+
+async def _refused(error, success=False):
+    driver = LookingDriver()
+    agent, _, _ = await looking(driver)
+
+    async def refusing(name, inputs):
+        return SimpleNamespace(data={"content": error}, error=None if success else error, success=success)
+
+    toolkit = SimpleNamespace(call=refusing, connection=SimpleNamespace(call=driver.connection_call))
+    agent._refresh_apps(toolkit)
+    agent.ledger.plan()
+    out = await toolkit.call("computer_use", {"title": "t", "code": "x = 1"})
+    return out.data["content"], driver
+
+
+async def test_a_text_that_says_the_same_in_a_result_that_worked_gets_no_advice(monkeypatch):
+    monkeypatch.setattr("openskydive_bridge.real_agent.sys.platform", "win32")
+    error = "ComputerUseError: window reference is unknown or belongs to an expired session"
+    assert OLD_REFERENCE not in (await _refused(error, success=True))[0]
 
 
 async def test_an_input_whose_effect_is_not_none_gets_no_read():

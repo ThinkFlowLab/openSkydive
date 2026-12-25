@@ -31,10 +31,18 @@ RENUMBERED_SAID = ("Discard all element numbers from before the reset. If this r
                    "new full tree, use its numbers directly. Otherwise read it with app.read(full=True). "
                    "Plan only the remaining steps from the current state.")
 
-# Before a request whose conversation has element numbers of an ended driver session, and none of this one: a task's end resets
-# the driver, and the model wrote the next task's first plan with the last one's numbers (4 of 8 refused, 12-25).
-OLD_NUMBERS_NOTE = ("Element numbers from earlier in this conversation are no longer current: use none of them. If a step must "
-                    "name an element, read its window first with app.read(full=True).\n\n")
+# Before a request whose conversation has numbers of an ended driver session, and none of this one: a task's end resets the
+# driver, and the model wrote the next task's first plan with the last one's element numbers (4 of 8 refused, 12-25), or
+# began with its app or window number (3 of 8 tasks, 12-26).
+OLD_NUMBERS_NOTE = ("App, window and element numbers from before this message are no longer current, such as computer.app(3), "
+                    "window=2 or element(5): use none of them. Give an app by its name. If a step must name a window or an "
+                    "element, read the app first and use the numbers of that read.\n\n")
+# The driver's refusals of such a number (nothing was sent), and what follows them.
+OLD_REFERENCE_REFUSED = re.compile(r"^ComputerUseError: (?:application|window) reference is unknown or belongs to an expired "
+                                   r"session\b", re.M)
+OLD_REFERENCE = ("\n(That number is not one of the driver's current session. Give the app by its name, as "
+                 "app = computer.app(\"its name\"), and read it first: use only the window and element numbers of that read. "
+                 "The apps need not be listed for this.)")
 
 # After STALE_IDS when openSkydive read the window for the model (real_agent): nothing of the refused call was run.
 READ_FOR_YOU = ("\n(openSkydive made that read for you now, and ran nothing of the call. Only the numbers below are "
@@ -139,7 +147,8 @@ class IdLedger:
     _notice_due: bool = False
     _reread: bool = False  # a new read was due, for a refused call of this reply
     _superseded: bool = False  # and was begun: the reply's other calls were written before it
-    _outdated: bool = False  # the conversation was given numbers in a session that ended
+    _shown: bool = False  # the model was given a result in this session, which may hold app and window numbers
+    _outdated: bool = False  # and in one that ended
     _alias: dict = field(default_factory=dict)  # ("s", a name of an app) -> ("s", the name it is listed under)
 
     def know_apps(self, apps) -> None:
@@ -156,7 +165,7 @@ class IdLedger:
         """A new driver session: its worker reset, or its connection replaced or restarted. ``notice``: the next result
         says so; not for a worker that no task used (driver_warm.py)."""
         self.session += 1
-        self._outdated = self._outdated or bool(self._read)
+        self._outdated, self._shown = self._outdated or self._shown, False
         self._read, self._names = set(), {}  # app numbers are the session's too
         self._notice_due = self._notice_due or notice
 
@@ -187,8 +196,12 @@ class IdLedger:
         self._outdated = False
 
     def only_old_numbers(self) -> bool:
-        """Whether every element number the conversation has is of a driver session that ended."""
-        return self._outdated and not self._read
+        """Whether every number the conversation has, of an app, a window or an element, is of a driver session that ended."""
+        return self._outdated and not self._shown
+
+    def has_read(self) -> bool:
+        """Whether the model has an app's whole tree in this session."""
+        return bool(self._read)
 
     def superseded(self) -> bool:
         return self._superseded
@@ -224,6 +237,7 @@ class IdLedger:
     def given(self, code: str, text: str) -> None:
         """A result given to the model: a read that went through, of a whole tree (asked for, or as the session's first
         read gives it), makes that app's numbers this session's. An apps list names the session's app numbers."""
+        self._shown = self._shown or bool(text.strip())
         if text.lstrip()[:200].startswith(_FAILED):
             return
         if "list_apps" in code:
@@ -247,6 +261,7 @@ class IdLedger:
 
     def given_plan(self, app: object, text: str) -> None:
         """A run_plan's report given to the model: it ends with the app's whole tree, read after its last step."""
+        self._shown = self._shown or bool(text.strip())
         if not _TREE_WHOLE.search(text):
             return
         keys = plan_app(app)
