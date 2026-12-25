@@ -197,6 +197,24 @@ def from_env(env: Mapping[str, str]) -> ModelSettings:
     return replace(resolve(provider, model, env), max_tokens=_max_tokens(env))
 
 
+# gpt-<major>[.<minor>], then a name, a date or the end; a fine-tuned model has ft: before it and :<owner> after it.
+_GPT_VERSION = re.compile(r"^(?:ft:)?gpt-(\d+(?:\.\d+)?)(?:[-:]|$)")
+# From this version on, OpenAI's Chat Completions refuses tools unless reasoning is off (its migrate-to-responses guide,
+# read 2026-12-24). Some of these models cannot turn it off (GPT-6.1 Sol, GPT-6 Astra): they need the Responses API.
+_TOOLS_WITHOUT_REASONING_FROM = (5, 4)
+
+
+def for_provider(settings: ModelSettings, request: Mapping[str, object]) -> dict[str, object]:
+    """A Chat Completions request with the output limit named, and reasoning off, where the model's provider needs it."""
+    if settings.provider != "openai":
+        return dict(request)
+    asked = {("max_completion_tokens" if name == "max_tokens" else name): value for name, value in request.items()}
+    found = _GPT_VERSION.match(settings.model.strip().lower())
+    if found and tuple(int(part) for part in found[1].split(".")) >= _TOOLS_WITHOUT_REASONING_FROM:
+        asked["reasoning_effort"] = "none"
+    return asked
+
+
 REASONING_VARIABLE = "OPENSKYDIVE_REASONING"
 # OpenRouter's one reasoning setting for every model it serves (its "reasoning" request field).
 REASONING_EFFORTS = frozenset({"none", "minimal", "low", "medium", "high", "xhigh"})

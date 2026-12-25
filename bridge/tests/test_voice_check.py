@@ -14,6 +14,13 @@ SECRET = "account 1234 of someone@example.com"
 ENV = {"DASHSCOPE_API_KEY": "sk-test", "OPENAI_API_KEY": "sk-test", "DASHSCOPE_REGION": "cn-beijing", "DASHSCOPE_WORKSPACE_ID": "llm-abc1"}
 
 
+@pytest.fixture(autouse=True)
+def no_proxy_here(monkeypatch):
+    """Neither what is said nor the way to the local server depends on the proxy of the computer the tests run on."""
+    monkeypatch.setattr(voice_check, "getproxies", dict)
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+
+
 async def checked(provider, monkeypatch, answer=None, status=None, close=None):
     """What the check says of a server that answers the setup with ``answer``, the handshake with ``status`` or closes."""
     heard = []

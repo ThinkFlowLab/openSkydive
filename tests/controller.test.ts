@@ -5,7 +5,7 @@ import type { Intent } from "../src/core/intent";
 import { routeRemote } from "../src/core/remoteRouter";
 import { routeShortcut } from "../src/core/shortcutRouter";
 import type { AgentTransport, EventListener } from "../src/transport/transport";
-import { Controller, NOTICE_MS, PAUSE_KEY_MS, VOICE_ALERT_MS, VOICE_CONNECT_MS } from "../src/ui/controller";
+import { Controller, NOTICE_MS, PAUSE_KEY_MS, RESULT_MS, VOICE_ALERT_MS, VOICE_CONNECT_MAX_MS, VOICE_CONNECT_MS, VOICE_DRAFT_MS } from "../src/ui/controller";
 
 class RecordingTransport implements AgentTransport {
   sent: AgentCommand[] = [];
@@ -572,7 +572,7 @@ describe("Controller", () => {
     expect(transport.sent.at(-1)).toMatchObject({ type: "follow_up", task: "t3", previous_request: "Try the File menu" });
   });
 
-  it("stops the task, says so for a few seconds, then goes idle", () => {
+  it("stops the task, and keeps its Follow up until it is dismissed", () => {
     start();
     controller.handle({ type: "stop" });
     expect(transport.sent.at(-1)).toEqual({ type: "stop", task: "t1" });
@@ -582,14 +582,29 @@ describe("Controller", () => {
     expect(last().phase).toBe("stopped");
     now += 1_000;
     vi.advanceTimersByTime(1_000);
+    expect(last()).toMatchObject({ phase: "stopped", fresh: false });
+    controller.handle({ type: "dismiss" });
     expect(last().phase).toBe("idle");
+  });
+
+  it("starts a task of its own from a finished one's box once New task was pressed", () => {
+    start();
+    transport.deliver({ type: "done", task: "t1", summary: "Saved", steps: 1 });
+    controller.handle({ type: "open" });
+    controller.handle({ type: "newTask" });
+    controller.handle({ type: "submit", text: "What is the weather" });
+    expect(transport.sent.at(-1)).toMatchObject({ type: "start", task: "t2", text: "What is the weather" });
+    expect(transport.sent.at(-1)).not.toHaveProperty("previous_request");
   });
 
   it("shows a finished task fresh for a few seconds, then keeps its result", () => {
     start();
     transport.deliver({ type: "done", task: "t1", summary: "Sent the report", steps: 1 });
     expect(last()).toMatchObject({ phase: "done", fresh: true });
-    now += NOTICE_MS;
+    now += RESULT_MS - 1_000;
+    vi.advanceTimersByTime(1_000);
+    expect(last().fresh).toBe(true);
+    now += 1_000;
     vi.advanceTimersByTime(1_000);
     expect(last()).toMatchObject({ phase: "done", fresh: false, message: "Sent the report" });
   });
@@ -819,13 +834,13 @@ describe("settings that could not be read", () => {
     expect(last()).toMatchObject({ ...card, detail: "Broken meanwhile." });
   });
 
-  it("are told once the notice of a stopped task goes", async () => {
+  it("are told once the notice of a stopped task is dismissed", async () => {
     start();
     await settle();
     untold = ["Broken meanwhile."];
     controller.handle({ type: "stop" });
-    now += NOTICE_MS;
-    await vi.advanceTimersByTimeAsync(1_000);
+    controller.handle({ type: "dismiss" });
+    await settle();
     expect(last()).toMatchObject(card);
   });
 
@@ -1821,6 +1836,16 @@ describe("the voice that starts with the bar", () => {
     expect([takesDictation(last()), last().liveVoice.note]).toEqual([true, "Voice reached its hourly limit"]);
   });
 
+  it.each([["", "Open Calculator"], ["my own words", "my own words"]])("puts a request that got no reply in the box over %j as %j, and runs nothing", async (typed, box) => {
+    await opens();
+    online(true, true);
+    if (typed) controller.handle({ type: "typed", text: typed });
+    online(true, false); // the bridge closes the line that never answered
+    transport.deliver({ type: "voice_request", text: "Open Calculator", heard: "Open Calculator", submit: false });
+    expect(last().draft).toBe(box);
+    expect(transport.sent.filter(({ type }) => type === "start")).toEqual([]);
+  });
+
   it("gives up when it does not connect, says so, and dictation listens", async () => {
     await opens();
     online(true, false);
@@ -1835,6 +1860,103 @@ describe("the voice that starts with the bar", () => {
     controller.handle({ type: "close" });
     await opens();
     expect(turnedOn()).toHaveLength(2);
+  });
+
+  const FAILED = "Voice connection failed. DashScope did not answer in time.";
+
+  it("stays on while a slow network still connects, and takes the sentence said meanwhile", async () => {
+    await opens();
+    online(true, false);
+    vi.advanceTimersByTime(12_000);
+    expect(last().liveVoice.on).toBe(true);
+    online(true, true);
+    vi.advanceTimersByTime(VOICE_CONNECT_MAX_MS);
+    expect([last().liveVoice.on, last().liveVoice.connected]).toEqual([true, true]);
+    transport.deliver({ type: "voice_request", text: "Open Calculator", heard: "Open Calculator", submit: true });
+    expect(transport.sent.at(-1)).toMatchObject({ type: "start", text: "Open Calculator" });
+  });
+
+  it("gives up as soon as a slow connection fails", async () => {
+    await opens();
+    online(true, false);
+    vi.advanceTimersByTime(12_000);
+    online(true, false, FAILED);
+    vi.advanceTimersByTime(VOICE_DRAFT_MS);
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false, why: "not_connected" });
+    expect(takesDictation(last())).toBe(true);
+  });
+
+  it("keeps the sentence said while a slow connection failed", async () => {
+    await opens();
+    online(true, false);
+    vi.advanceTimersByTime(12_000);
+    online(true, false, FAILED);
+    transport.deliver({ type: "voice_request", text: "Open Calculator", heard: "Open Calculator", submit: false });
+    vi.advanceTimersByTime(VOICE_DRAFT_MS);
+    expect([last().draft, last().liveVoice.on]).toEqual(["Open Calculator", false]);
+  });
+
+  it("waits for the end of a sentence still being said when a slow connection fails", async () => {
+    await opens();
+    online(true, false);
+    vi.advanceTimersByTime(12_000);
+    transport.deliver({ type: "voice_activity", state: "hearing", text: "Open", resumes: false });
+    online(true, false, FAILED);
+    vi.advanceTimersByTime(VOICE_DRAFT_MS * 6);
+    expect(last().liveVoice.on).toBe(true);
+    transport.deliver({ type: "voice_activity", state: "thinking", text: "", resumes: false });
+    transport.deliver({ type: "voice_request", text: "Open Calculator", heard: "Open Calculator", submit: false });
+    vi.advanceTimersByTime(VOICE_DRAFT_MS);
+    expect([last().draft, last().liveVoice.on]).toEqual(["Open Calculator", false]);
+  });
+
+  it("waits for the end of a sentence begun before the limit when the connection failed early", async () => {
+    await opens();
+    online(true, false);
+    vi.advanceTimersByTime(9_000);
+    online(true, false, FAILED);
+    transport.deliver({ type: "voice_activity", state: "hearing", text: "Open", resumes: false });
+    vi.advanceTimersByTime(VOICE_DRAFT_MS * 6);
+    expect(last().liveVoice.on).toBe(true);
+    transport.deliver({ type: "voice_activity", state: "thinking", text: "", resumes: false });
+    transport.deliver({ type: "voice_request", text: "Open Calculator", heard: "Open Calculator", submit: false });
+    vi.advanceTimersByTime(VOICE_DRAFT_MS);
+    expect([last().draft, last().liveVoice.on]).toEqual(["Open Calculator", false]);
+  });
+
+  it("tells a failure from other notes", async () => {
+    await opens();
+    online(true, false);
+    transport.deliver({ type: "voice_intent", intent: "stop", text: "", heard: "stop", done: false, note: "no task is running" });
+    vi.advanceTimersByTime(12_000);
+    expect(last().liveVoice.on).toBe(true);
+  });
+
+  it("remembers an early failure when the microphone starts after it", async () => {
+    await opens();
+    online(true, false, FAILED);
+    transport.deliver({ type: "voice_listening" });
+    vi.advanceTimersByTime(VOICE_CONNECT_MS);
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false, why: "not_connected" });
+  });
+
+  it("gives the next connection its whole time after a slow one", async () => {
+    await opens();
+    online(true, false);
+    vi.advanceTimersByTime(12_000);
+    online(false, false);
+    online(true, false, FAILED);
+    vi.advanceTimersByTime(VOICE_DRAFT_MS);
+    expect(last().liveVoice.on).toBe(true);
+  });
+
+  it("gives up on a connection that neither opens nor fails", async () => {
+    await opens();
+    online(true, false);
+    vi.advanceTimersByTime(VOICE_CONNECT_MAX_MS - 1);
+    expect(last().liveVoice.on).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: false, why: "not_connected" });
   });
 
   it("gives the microphone back when a slow bridge answers only after it gave up", async () => {
@@ -1929,7 +2051,7 @@ describe("the voice that starts with the bar", () => {
     online(true, true);
     online(false, false);
     online(true, false);
-    vi.advanceTimersByTime(VOICE_CONNECT_MS);
+    vi.advanceTimersByTime(VOICE_CONNECT_MAX_MS);
     expect(takesDictation(last())).toBe(true);
   });
 

@@ -16,7 +16,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 from openskydive_bridge import driver_patches
 from openskydive_bridge.failure import reason_for
-from openskydive_bridge.model_config import ANTHROPIC_CLIENT, CUSTOM_BASE_VARIABLE, PROVIDER_VARIABLE, ConfigError, MissingKey, ModelSettings, from_env, on_this_computer
+from openskydive_bridge.model_config import ANTHROPIC_CLIENT, CUSTOM_BASE_VARIABLE, PROVIDER_VARIABLE, ConfigError, MissingKey, ModelSettings, from_env, for_provider, on_this_computer
 from openskydive_bridge.openjiuwen_shapes import AgentFailed
 from openskydive_bridge.real_agent import OPENJIUWEN_LOGS
 from openskydive_bridge.redact import Redactor, scrub_tree
@@ -194,7 +194,7 @@ def _request(settings: ModelSettings, env: Mapping[str, str]) -> Request:
         return Request(f"{base}/v1/messages", json.dumps(body).encode(), headers)
     if key is not None:
         headers["Authorization"] = f"Bearer {key}"
-    return Request(f"{base}/chat/completions", json.dumps(body).encode(), headers)
+    return Request(f"{base}/chat/completions", json.dumps(for_provider(settings, body)).encode(), headers)
 
 
 def _ping(settings: ModelSettings, env: Mapping[str, str], send: Sender) -> Ping:

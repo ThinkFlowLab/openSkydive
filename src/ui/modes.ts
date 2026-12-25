@@ -4,9 +4,9 @@ import type { KeyLabels } from "../core/shortcuts";
 export interface ModeInfo {
   mode: OverlayMode;
   label: string;
-  /** One line under the mode buttons. */
+  /** What the mode does, on its button and on Run. */
   hint: string;
-  /** What the hint has no room for, shown on hover. */
+  /** More on it, on its button alone. */
   more?: string;
   /** What the main button says. */
   run: string;

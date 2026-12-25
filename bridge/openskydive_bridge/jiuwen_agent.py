@@ -265,6 +265,9 @@ class JiuwenAgent(RealAgent):
     def _window_closed(self, text: str) -> bool:
         return live_brain.window_closed(text)
 
+    def _said_whose(self, data):
+        return {**data, "added": True} if self._brain is not None and self._brain.looks_again() else data
+
     def _record_local(self, tool: str, record: dict) -> None:
         self._run_log.mark(tool, **record)
 
@@ -288,7 +291,7 @@ class JiuwenAgent(RealAgent):
             brain.mark = lambda event, **fields: self._run_log.mark(event, **fields)  # this run's log, when it runs
             self._model_run_over = brain.run_over
         config = self._config()
-        toolkit = ComputerUseToolkit(config, on_event=lambda kind, data: self._on_event(kind, data))
+        toolkit = ComputerUseToolkit(config, on_event=lambda kind, data: self._on_event(kind, self._said_whose(data)))
         plain_call = toolkit.call  # run_plan's steps: its own reads already handle an app that restarted
         self._refresh_apps(toolkit, lambda event, **fields: self._run_log.mark(event, **fields))
         card = AgentCard(name=NAME, description=DESCRIPTION)

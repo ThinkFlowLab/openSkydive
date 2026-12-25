@@ -355,7 +355,7 @@ return c.toDataURL('image/png');
     // 2d. Jump straight to the bottom, skipping the picture: no Allow until it has been in view.
     _ = await js("qa.handle({ type: 'answer', allow: false }); return 0;")
     await settle(200)
-    _ = await js("document.documentElement.style.setProperty('--body-max', '160px'); return 0;")
+    _ = await js("document.documentElement.style.setProperty('--body-max', '120px'); return 0;") // too low for the whole question
     await ask(id: "c3", question: "'Allow clicks inside the outlined area of Ledger?\\nAt most 1 click, for 60 s.\\nOnly inside the outline.\\nNothing outside it.\\nIt stops after one click.'", lines: 8)
     await settle(800)
     await dwell()

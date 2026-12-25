@@ -12,9 +12,11 @@ from types import SimpleNamespace
 
 import pytest
 
+from openskydive_bridge.authorizer import NOT_RUN
+from openskydive_bridge.id_ledger import PLANNED_BEFORE, STALE_IDS
 from openskydive_bridge.jiuwen_agent import JiuwenAgent
 from openskydive_bridge.real_agent import RealAgent
-from openskydive_bridge.scope import EveryApp
+from openskydive_bridge.scope import EveryApp, OneApp
 
 from .driver_delivery import element_read, element_reply
 from .driver_fixtures import calculator
@@ -357,9 +359,8 @@ def test_which_elements_a_call_acts_on():
 
 
 @pytest.mark.parametrize("kind", KINDS)
-async def test_numbers_of_an_app_the_model_has_not_read_are_left_to_the_stale_check(kind, monkeypatch):
-    # No read of this app given to the model in this driver session: the call is refused at dispatch (STALE_IDS),
-    # so nothing is read for it here.
+async def test_numbers_of_an_app_the_model_has_not_read_are_refused_with_no_read_of_their_own(kind, monkeypatch):
+    # No read of this app was given to the model in this driver session.
     desk = Desk()
     agent, rail = agent_with_rail(kind, desk, monkeypatch)
     seen = {}
@@ -373,4 +374,121 @@ async def test_numbers_of_an_app_the_model_has_not_read_are_left_to_the_stale_ch
     overlay = Overlay(Scripted(run))
     await overlay.start()
     await overlay.until("done")
-    assert seen["note"] is None and desk.reads == []
+    assert seen["note"] == STALE_IDS and desk.reads == []
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_a_button_number_from_before_a_reset_is_refused_without_asking_the_person(kind, monkeypatch):
+    # User feedback of 12-24 (#558): the question was shown, answered, and the click then refused all the same.
+    desk = Desk("Pay ¥30")
+    desk.changed = True
+    agent, rail = agent_with_rail(kind, desk, monkeypatch)
+    seen = {}
+
+    async def run(on_event, authorize):
+        agent._authorize = authorize
+        authorize.saw(desk.tree())
+        agent.ledger.given(f"{APP}.read(full=True)", desk.tree())
+        agent.ledger.renew()
+        agent.ledger.plan()
+        seen["note"] = await through_rail(rail, "Click Pay", CLICK_EIGHT)
+        return "done"
+
+    overlay = Overlay(Scripted(run))
+    await overlay.start()
+    async with asyncio.timeout(3):
+        while not {"confirm", "done"} & {event.type for event in overlay.events}:
+            await asyncio.sleep(0.01)
+    assert "confirm" not in [event.type for event in overlay.events]
+    assert seen["note"].startswith(STALE_IDS)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_the_next_call_of_a_reply_already_refused_is_not_asked_about_either(kind, monkeypatch):
+    desk = Desk("Pay ¥30")
+    desk.changed = True
+    agent, rail = agent_with_rail(kind, desk, monkeypatch)
+    notes = []
+
+    async def run(on_event, authorize):
+        agent._authorize = authorize
+        agent.ledger.given(f"{APP}.read(full=True)", desk.tree())
+        agent.ledger.renew()
+        agent.ledger.plan()
+        monkeypatch.setattr(agent._refresher, "running", listed)
+        notes.append(await through_rail(rail, "Click Pay", CLICK_EIGHT))
+        notes.append(await through_rail(rail, "Delete the file", f'{APP}.press_key("delete")'))
+        return "done"
+
+    async def listed(app):
+        return True
+
+    overlay = Overlay(Scripted(run))
+    await overlay.start()
+    async with asyncio.timeout(3):
+        while not {"confirm", "done"} & {event.type for event in overlay.events}:
+            await asyncio.sleep(0.01)
+    assert overlay.of("confirm") == []
+    assert notes[0].startswith(STALE_IDS) and "Tree: full" in notes[0] and notes[1] == PLANNED_BEFORE
+
+
+@pytest.mark.parametrize("mode", ["dry", "guide"])
+async def test_where_nothing_is_clicked_an_outdated_number_gets_the_modes_own_note(mode, monkeypatch):
+    desk = Desk()
+    agent, rail = agent_with_rail("jiuwen", desk, monkeypatch)
+    seen = {}
+
+    async def run(on_event, authorize):
+        agent._authorize = authorize
+        seen["note"] = await through_rail(rail, "Click 8", CLICK_EIGHT)
+        return "done"
+
+    overlay = Overlay(Scripted(run))
+    await overlay.start(mode=mode)
+    await overlay.until("done")
+    assert seen["note"] == NOT_RUN[mode] and desk.reads == []
+
+
+async def test_in_private_mode_an_app_that_is_not_shared_keeps_its_own_note(monkeypatch):
+    desk = Desk()
+    agent, rail = agent_with_rail("jiuwen", desk, monkeypatch)
+    seen = {}
+
+    async def run(on_event, authorize):
+        agent._authorize = authorize
+        seen["note"] = await through_rail(rail, "Click 8", CLICK_EIGHT)
+        return "done"
+
+    overlay = Overlay(Scripted(run), scope=OneApp("Notes"))
+    await overlay.start()
+    await overlay.until("done")
+    assert not seen["note"].startswith(STALE_IDS) and desk.reads == []
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_an_outdated_call_that_comes_during_a_pause_waits_for_resume_and_then_shows_the_window(kind, monkeypatch):
+    desk = Desk()
+    agent, rail = agent_with_rail(kind, desk, monkeypatch)
+    seen = {}
+
+    async def listed(app):
+        return True
+
+    async def run(on_event, authorize):
+        agent._authorize = authorize
+        agent.ledger.given(f"{APP}.read(full=True)", desk.tree())
+        agent.ledger.renew()
+        agent.ledger.plan()
+        monkeypatch.setattr(agent._refresher, "running", listed)
+        await overlay.send("pause", task="t1")
+        seen["note"] = await through_rail(rail, "Click 8", CLICK_EIGHT)
+        return "done"
+
+    overlay = Overlay(Scripted(run))
+    await overlay.start()
+    await overlay.until("paused")
+    await asyncio.sleep(0.1)
+    assert seen == {} and desk.reads == []
+    await overlay.send("resume", task="t1")
+    await overlay.until("done")
+    assert seen["note"].startswith(STALE_IDS) and "Tree: full" in seen["note"]

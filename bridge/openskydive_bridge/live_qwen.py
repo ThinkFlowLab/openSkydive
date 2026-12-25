@@ -8,6 +8,7 @@ from collections import deque
 from dataclasses import dataclass, field
 
 from .live_port import ANSWER, DROPPED, INTENT, KINDS, PAUSE, RESUME, START_TASK, STEER, STOP, HeldCalls, LiveEvent, ServerError
+from .voice_proxy import proxy_for
 from .voice_refusal import closed_because, failed_reply, provider_error, why
 
 MODEL = "qwen3.8-omni-flash-realtime"
@@ -239,7 +240,8 @@ class QwenLive(TaskRules):
         key = self.env.get("DASHSCOPE_API_KEY", "").strip()
         if not key:
             raise ValueError("Missing DashScope credential")
-        ws = await websockets.connect(address(self.env), additional_headers={"Authorization": "Bearer " + key},
+        url = address(self.env)
+        ws = await websockets.connect(url, proxy=proxy_for(url), additional_headers={"Authorization": "Bearer " + key},
                                       open_timeout=15, max_size=4 << 20, write_limit=WRITE_LIMIT)
         sock = ws.transport.get_extra_info("socket")
         option = getattr(socket, "TCP_NOTSENT_LOWAT", None)  # Linux and macOS; elsewhere only a fuller backlog shows

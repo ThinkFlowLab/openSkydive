@@ -11,15 +11,18 @@ from collections.abc import Iterator
 from typing import NamedTuple
 
 from .element_labels import MAX_TEXT, result_text, without_element_reads
-from .gate import input_taken
+from .gate import input_taken, is_input
 from .plan_steps import caption_fields
 from .quoted_text import closed_quotes
 from .voice_numbers import han_digits, joined_signs
 
 _BOX = re.compile(r'\b(\d{1,8}) \[([ xX✓])\] checkbox ([^,|\n]{1,100})')
 _POPUP = re.compile(r'\bpop up button ([^,|\n]{1,100}), Value: ([^,|\n]{1,100})')
-_FIELD = re.compile(r'\btext field (?:\([^\n)]{1,100}\) )?([^,|\n]{1,80}), Value: ([^|\n]{0,500}?)'
+_FIELD = re.compile(r'\btext field (?:\([^\n)]{1,100}\) )?([^,|\n]{1,80})'
+                    r'(?:, Visual label: \d+)?(?:, Placeholder: [^,|\n]{1,100})?, Value: ([^|\n]{0,500}?)'
                     r'(?=, (?:Selected text|Actions):|$)', re.M)
+_CLOSED = re.compile(r'^Window \d+ has closed, so the whole app is read\.$', re.M)
+_CANCELS = re.compile(r'^(?:button|按钮)(?: \([^)\n]*\))? (?:取消|cancel)$|\.press_key\("esc(?:ape)?"', re.I | re.M)
 _EDIT = re.compile(r'替换|改为|改成|换成|填成|填为|修改|编辑|填写|填入|输入|写入|勾选|选中|取消选择|(?:方式|选项|下拉框)(?:切换到|设为)'
                    r'|\b(?:edit|replace|fill|type|check|uncheck)\b', re.I)
 _ACTIONS = {
@@ -74,6 +77,8 @@ _OP = {"加": "+", "减": "-", "乘以": "×", "乘": "×", "*": "×"}
 _BREAK = re.compile(r'[。；;！？!?\n]|(?<!\d)[,，]|[,，](?!\d)'
                     r'|(?:并且?|然后|后再?|再)(?=把|将|取消|勾选|选中|点击|保存|提交|发送)')
 _BOUNDARY = re.compile(_QUOTE.pattern + '|' + _BREAK.pattern)
+_FORMAT = r'(?:全小写|全大写|中间一个空格|不加引号(?:和换行)?)'
+_FORMAT_NOTE = re.compile(_QUOTE.pattern + rf'|(?<=[a-zA-Z])（{_FORMAT}(?:[，,]\s*{_FORMAT})*）(?=[，,。；;]|$)')
 _SET = re.compile(r'(?:把|将)?\s*([“"][^”"\n]{1,100}[”"](?:栏|字段|输入框)?|[^“”"\n]{1,100}?)'
                   r'(?:里?的(?:原有?|旧)?(?:内容|值|文字))?(?:全部)?\s*'
                   r'(替换为|改为|改成|换成|填写为|填成|填为|填入|填(?=\s)|切换到|设为)\s*'
@@ -144,6 +149,9 @@ def _clauses(request: str):
 def _form_goals(request: str) -> tuple[dict[str, str], dict[str, bool], set[str]]:
     """Collect named edits before looking at the screen, including controls that may be missing."""
     edits, checks, required = {}, {}, set()
+    # A comma in a formatting note would otherwise leave half the note in the expected value.
+    # Match only unquoted Latin text followed by explicit formatting instructions.
+    request = _FORMAT_NOTE.sub(lambda m: m[0] if m["closed"] is not None else "", request)
     for clause in _clauses(request):
         clause = re.sub(r'^(?:并且?|然后|再|先|接着)?(?:请)?(?:帮我)?(?:在表单[里中])?\s*', '', clause)
         if clause.startswith(('不要', '别', '勿', '禁止', '是否', '只读', '查看', '检查')):
@@ -177,7 +185,7 @@ def _named_in(instruction: str) -> set[str]:
 
 
 def _label(name: str) -> str:
-    return re.sub(r'(?:栏|字段|输入框)$', '', name)
+    return re.sub(r'\s*(?:栏|字段|输入框|文本框)$', '', name)
 
 
 def only_actions(change: str) -> bool:
@@ -239,6 +247,8 @@ class TaskOutcome:
         self.edits, self.checks, required = _form_goals(request)
         self.targets: dict[str, bool] = dict.fromkeys(required, False)
         self._owners: dict[str, str] = {}
+        self._settled: set[str] = set()
+        self._cancelled = False
         self.captions: dict[int, int] = {}
         self.boxes: dict[str, str] = {}
         self.actions: dict[str, set[str]] = {}
@@ -316,7 +326,7 @@ class TaskOutcome:
     def needs_readback(self) -> bool:
         return bool(self.targets or self.edits)
 
-    def saw(self, result, *, final: bool = False) -> None:
+    def saw(self, result, *, final: bool = False, added: bool = False) -> None:
         if not self.active:
             return
         text = result_text(result)
@@ -334,6 +344,12 @@ class TaskOutcome:
             return
         # Keep the first member window with its tree. Later windows still start separate parts.
         text = re.sub(r'(?m)^(Tree: (?:full|diff)\n)Window \d+:.*; window=\d+\n', r'\1', text)
+        closed = _CLOSED.search(text)
+        if closed and self._cancelled:
+            apps = "", *re.findall(r'App: "([^"\n]+)"', text[closed.end():])[:1]
+            self.targets.update((target, False) for target, owner in self._owners.items() if owner in apps and target not in self._settled)
+        elif closed:
+            self._settled = {target for target, met in self.targets.items() if met}
         refreshed = set()
         for part in re.split(r'(?m)(?=^(?:Window \d+[:,]|App: ))', text):
             if "Tree:" not in part:
@@ -344,7 +360,7 @@ class TaskOutcome:
                 if app not in refreshed:
                     refreshed.add(app)
                     for target, owner in self._owners.items():
-                        if owner == app:
+                        if owner == app and not added and not closed:
                             self.targets[target] = False
                 self.digits.clear()
                 self.equals.clear()
@@ -369,6 +385,7 @@ class TaskOutcome:
                     if label in values:
                         self._owners["edit:" + name] = app
                         self.targets["edit:" + name] = values[label] == expected
+                        self._settled -= {"edit:" + name} if values[label] != expected else set()
             if self.sum_display:
                 if app == self.shared_app and "Tree: full" in part:
                     self._owners["calculation"] = app
@@ -388,6 +405,7 @@ class TaskOutcome:
                 if want is not None:
                     self._owners["box:" + label] = app
                     self.targets["box:" + label] = (mark != " ") == want
+                    self._settled -= {"box:" + label} if (mark != " ") != want else set()
                     self.boxes[number] = label
 
     def _calculator(self, part: str) -> None:
@@ -538,6 +556,8 @@ class TaskOutcome:
 
     def refusal(self, code: str, labels: str, title: str = "") -> str | None:
         self.asking = []
+        if len(code) <= 16000 and is_input(code):
+            self._cancelled = _CANCELS.search(f"{labels}\n{code}") is not None
         if len(code) > 16000 or not (self.restricted or self.save_requested or self.boxes
                                      or self.digits or self.equals or self.operators or self.captions):
             return None

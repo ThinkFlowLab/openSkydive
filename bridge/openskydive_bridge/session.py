@@ -243,7 +243,8 @@ class Session:
         self._on_instant_timing = on_instant_timing
         self._instant_cache: CachedWindowBinding | None = None
         self._instant_tasks: set[str] = set()  # tasks handled locally by InstantAgent, not yet seen by the planner
-        self._voice_steers: list[tuple[str, str, asyncio.Future]] = []  # spoken changes handed to the app, not yet sent
+        self._voice_steers: list[tuple[str, str, asyncio.Future]] = []  # spoken changes that voice waits for
+        self._spoken_changes: list[tuple[str, str]] = []  # those handed to the app and not yet sent on, also after that wait
         self.live: LiveVoice | None = live_voice(self._voice_hands(), emit) if live_voice is not None else None
 
     def arrived(self, command: Command) -> None:
@@ -532,11 +533,14 @@ class Session:
         # The task is still running. An agent that takes instructions mid-run carries on with this one at
         # its next model call, in the same run (no "stopped", the step numbers go on). A question open now
         # was asked for the old instruction: it is withdrawn, answered no, never taken as a yes; a pause
-        # stays. An agent that cannot take one (classic, a driven task), or a run being stopped, goes on as
+        # stays, but for the one that typing the instruction made (``_go_on_after_typing``). An agent that cannot take one (classic, a driven task), or a run being stopped, goes on as
         # it was: the app says so, and nothing is started over. Words the app typed while the task ran
         # ("steer") are never a new run, also when the run has ended meanwhile.
         if self._running() and self._run.task == command.task:
-            self._voice_steer_sent(command, self._steer(command))
+            taken = self._steer(command)
+            typed = command.fields.get("steer") is True and not self._voice_steer_sent(command, taken)
+            if typed and taken:
+                self._go_on_after_typing()
             return
         if command.fields.get("steer") is True:
             self._emit(Event("steer", {"task": command.task, "state": "not_taken"}))
@@ -551,14 +555,25 @@ class Session:
             text = _with_recap(command, text)
         await self._ask(command, text)
 
-    def _voice_steer_sent(self, command: Command, taken: bool) -> None:
-        """The app sent a change on: if it is the one voice handed it, voice hears whether the agent took it."""
-        if command.fields.get("steer") is not True:
-            return
+    def _go_on_after_typing(self) -> None:
+        """Sending a typed change hands the desk back, as Resume does, when typing it is what paused the task. A pause
+        from the button or from voice stays."""
+        if self._arbiter.held_by_hands_alone:
+            self._resume_run()
+        elif self._arbiter.free and self._hands_off is not None:
+            self._hands_off.started()  # the Enter that sent it does not count
+
+    def _voice_steer_sent(self, command: Command, taken: bool) -> bool:
+        """The app sent a change on: if it is the one voice handed it, voice hears whether the agent took it. Whether it was."""
+        sent = (command.task, command.text.strip())
+        if sent not in self._spoken_changes:
+            return False
+        self._spoken_changes.remove(sent)
         for task, text, answer in self._voice_steers:
             if task == command.task and text == command.text.strip() and not answer.done():
                 answer.set_result(taken)
-                return
+                break
+        return True
 
     async def _drive_task(self, command: Command) -> None:
         """Start a task whose steps come from another agent, one step command at a time."""
@@ -615,6 +630,9 @@ class Session:
             self._authorize.paused(by_your_input=False)
 
     async def _resume(self, command: Command) -> None:
+        self._resume_run()
+
+    def _resume_run(self) -> None:
         if not self._arbiter.signal(resume_button(), running=self._running()):
             return
         if self.live is not None:
@@ -763,6 +781,7 @@ class Session:
                 return False
             waiting = (self._run.task, text.strip(), asyncio.get_running_loop().create_future())
             self._voice_steers.append(waiting)
+            self._spoken_changes.append(waiting[:2])
             self._emit(Event("voice_steer", {"task": waiting[0], "text": text}))
             try:
                 return await asyncio.wait_for(asyncio.shield(waiting[2]), VOICE_STEER_WAIT_S)
@@ -777,9 +796,7 @@ class Session:
             # Hands on the desk in Act mode: they hold it now. Not while a question is open (your hands answer it), and
             # not in Guide or Dry run, where your hands do the work.
             hands_on = self._hands_pause() and self._task_hands_off.user_active()
-            if hands_on and self._arbiter.signal(user_input(YOU_MOVED_WHILE_VOICE)):
-                if self._authorize is not None:
-                    self._authorize.paused(by_your_input=True)
+            if hands_on and self._pause_for_hands("hold_release"):
                 return False
             return self._arbiter.let_go_of_speaking()
 
@@ -944,7 +961,8 @@ class Session:
             await asyncio.sleep(self._watch_every)
             self._hands_off.observe()  # busy or not: input that follows on from a start is traced through
             if self._hands_count(run) and self._hands_off.user_active():
-                self._pause_for_hands()
+                source = self._hands_off.activity_source() if isinstance(self._hands_off, HandsOff) else "activity"
+                self._pause_for_hands(source)
 
     async def _watch_pointer(self, run: Run) -> None:
         """Pause when you keep moving the mouse, or (where your devices can be told from the agent's) press a key or
@@ -954,8 +972,10 @@ class Session:
             await asyncio.sleep(POINTER_EVERY)
             if not self._hands_count(run):
                 self._pointer_watch.look_away()
-            elif self._pointer_watch.waving() or self._pointer_watch.pressed():
-                self._pause_for_hands()
+            elif self._pointer_watch.waving():
+                self._pause_for_hands("pointer_motion")
+            elif self._pointer_watch.pressed():
+                self._pause_for_hands("key_or_button")
 
     def _hands_count(self, run: Run) -> bool:
         # Input while voice holds the task (the user speaking, or a spoken pause) turns that hold into your hands'
@@ -963,10 +983,15 @@ class Session:
         free = (self._arbiter.free or self._arbiter.holder in VOICE_HOLDS) and not self._confirmations.waiting and not run.ended
         return free and self._hands_pause()
 
-    def _pause_for_hands(self) -> None:
-        why = YOU_MOVED_WHILE_VOICE if self._arbiter.holder in VOICE_HOLDS else YOU_MOVED
-        if self._arbiter.signal(user_input(why)) and self._authorize is not None:
+    def _pause_for_hands(self, source: str) -> bool:
+        during_voice = self._arbiter.holder in VOICE_HOLDS
+        if not self._arbiter.signal(user_input(YOU_MOVED_WHILE_VOICE if during_voice else YOU_MOVED)):
+            return False
+        if self._authorize is not None:
             self._authorize.paused(by_your_input=True)
+        if self.live is not None and self.live.on:
+            self.live.input_paused(source, during_voice)
+        return True
 
     def _hands_pause(self) -> bool:
         """Whether your mouse and keyboard pause the task now: always in Act; in Background only while a step that
@@ -995,6 +1020,7 @@ class Session:
         run = Run(task, self._emit, self._keys_timeout, screen=self._screen, hands_timeout=self._hands_timeout,
                   desktop=self._desktop_bounds)
         self._task_hands_off = self._hands_off
+        self._spoken_changes.clear()
         self._arbiter.begin(run.say, on_resume=self._resumed, steer=getattr(agent, "steer", None),
                             on_change=getattr(agent, "hold_changed", lambda event, by: None))
         authorize = Authorizer(

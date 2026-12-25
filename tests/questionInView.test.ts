@@ -448,7 +448,7 @@ describe("a spoken yes to a question in the panel", () => {
     block = { top: 0, height: 120 };
     ask({ preview: "data:image/png;base64,iVBORw0KGgo=" });
     controller.handle({ type: "close" });
-    expect([...root.querySelectorAll("[data-part=pill] button")].map((each) => each.getAttribute("aria-label") ?? each.textContent)).toEqual(["Expand", "Skip"]);
+    expect([...root.querySelectorAll("[data-part=pill] button")].map((each) => each.getAttribute("aria-label") ?? each.textContent)).toEqual(["Expand", "Skip", "Stop"]);
     yes();
     expect([answers(), root.querySelector("[data-part=panel]") === null, current.voiceAlert]).toEqual([[], false, TOO_EARLY]);
     controller.handle({ type: "answer", allow: false });
@@ -534,7 +534,7 @@ describe("a question too long for the pill", () => {
     await nothing();
     expect(current.view).toBe("pill");
     expect(allowKey()).toBeNull();
-    expect(names()).toEqual(["Expand", "Skip"]);
+    expect(names()).toEqual(["Expand", "Skip", "Stop"]);
     handle({ type: "ui/open" }, { type: "ui/close" });
     await nothing();
     expect([current.view, allowKey()]).toEqual(["pill", null]);
@@ -564,7 +564,7 @@ describe("an answer button whose label is a whole sentence", () => {
     handle(...working, { ...question, allow: label } as OverlayInput);
     const allow = part("[data-part=pill] .btn.primary");
     expect([allow.textContent, allow.title]).toEqual([label, label]);
-    expect(part("[data-part=pill] .actions").lastElementChild?.textContent).toBe("Skip");
+    expect([...part("[data-part=pill] .actions").children].slice(1).map((each) => each.textContent)).toEqual(["Skip", "Stop"]);
   });
 });
 

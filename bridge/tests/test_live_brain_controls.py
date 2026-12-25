@@ -507,7 +507,7 @@ def test_an_answer_that_there_is_no_such_app_ends_the_task_at_once(answer, text)
     "ComputerUseError: [application]: launch failed\nEffect: none\n" + NO_VLC.format(names=OTHERS),
     "ComputerUseError: [application]: multiple running instances match vlc\nEffect: none" + restart.NAMES_NOTE.format(names=OTHERS)])
 def test_when_the_app_may_be_there_or_the_open_failed_otherwise_the_answer_is_sent_back(text):
-    assert _finish_after([text], "VLC could not be opened.") == [REFUSED_LAST, live_brain.OFF]
+    assert _finish_after([text], "VLC could not be opened.") == [REFUSED_LAST]
 
 
 @pytest.mark.parametrize("asked, listed, alike", [
@@ -556,7 +556,16 @@ def test_a_number_that_the_app_showed_before_the_open_that_found_nothing_is_take
 
 def test_another_action_refused_with_such_words_is_sent_back():
     call = act(2, "click", app=1, element=5, title="Open vlc")
-    assert _finish_after([NO_VLC.format(names=OTHERS)], "VLC could not be found.", last=call) == [REFUSED_LAST, live_brain.OFF]
+    assert _finish_after([NO_VLC.format(names=OTHERS)], "VLC could not be found.", last=call) == [REFUSED_LAST]
+
+
+def test_an_answer_that_the_result_is_wrong_is_still_sent_back_after_a_refused_action():
+    answers = ("The song is playing.", "The song is playing but it is the wrong one.")
+    b = gemini([[act(1, "click", app=1, element=5, title="Press Play")], *[[act(n, "finish", answer=answers[n > 2])] for n in range(2, 8)]])
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "Play the song"}]
+    history += result(ask(b, history).calls[0]["id"], "ComputerUseError: [action]: the element is disabled\nEffect: none")
+    assert ask(b, history).text == answers[1]
+    assert REFUSED_LAST in str(sent()) and live_brain.OFF in str(sent())
 
 
 FILES = "Window 0\nTree: full\n4 row Report\n5 row Notes\n6 tick box Keep"

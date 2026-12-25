@@ -228,3 +228,17 @@ def test_a_spoken_resume_forgives_the_touch_that_paused_but_not_the_next_one():
     assert not hands.user_active()
     desk.last_input = desk.now - 0.1  # a new touch after the spoken resume
     assert hands.user_active()
+
+
+def test_pause_diagnosis_distinguishes_recent_mac_events_without_discarding_unknown_activity():
+    desk = Desk()
+    ages = {"key": 8., "motion": 2., "scroll": 9., "left_button": 6., "other_button": 9.}
+    hands = HandsOff(desk.idle, desk.clock, presses=ages.get)
+    desk.last_input = desk.now - .1
+    assert hands.user_active()
+    assert hands.activity_source() == "activity"
+    for kind in ages:
+        ages[kind] = .1
+        assert hands.user_active()
+        assert hands.activity_source() == kind
+        ages[kind] = 8.

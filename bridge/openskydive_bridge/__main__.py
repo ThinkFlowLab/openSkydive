@@ -10,7 +10,7 @@ from . import instant
 from .agent_choice import BRAIN_VARIABLE
 from .agent_port import AgentPort
 from .area_stream import own_app_pid
-from .desk_input import desk_pointer, own_devices
+from .desk_input import desk_pointer, desk_presses, own_devices
 from .driver import Desktop, Driving
 from .fake_agent import DEMO_SCRIPT, DemoDesktop, FakeAgent
 from .foreground import app_shower, bar_in_front_reader, desktop_foreground
@@ -207,7 +207,7 @@ def _hands_off(args) -> HandsOff | None:
     """Pause when you use the mouse or keyboard; on unless the app says otherwise, off for the demo."""
     if args.fake or os.environ.get(PAUSE_VARIABLE, "1").strip() == "0":
         return None
-    return HandsOff(desktop_idle(), pointer=desk_pointer(), own=own_devices())
+    return HandsOff(desktop_idle(), pointer=desk_pointer(), own=own_devices(), presses=desk_presses())
 
 
 def _run_log_folder():

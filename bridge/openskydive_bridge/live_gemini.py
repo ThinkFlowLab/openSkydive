@@ -36,7 +36,8 @@ from typing import TYPE_CHECKING, Any, Callable, Mapping
 from .live_port import REPLACED, HeldCalls, LiveEvent, OnEvent, SetupRefused
 from .live_qwen import (AUDIO_SENT_BYTES_PER_S, NOT_SENT_LOW_BYTES, PROGRESS_NOTE, QUESTION_NOTE, WAITS_FOR_WORDS,
                         WRITE_LIMIT, TaskRules)
-from .model_config import gateway, on_this_computer
+from .model_config import gateway
+from .voice_proxy import proxy_for
 from .voice_refusal import TOO_MANY, why
 
 if TYPE_CHECKING:
@@ -158,10 +159,9 @@ async def _dial(env: Mapping[str, str], url: str, model: str) -> ClientConnectio
         import websockets  # the "live" extra; only cloud voice needs it
     except ImportError:
         raise RuntimeError("the live extra (websockets) is not installed") from None
-    direct = {"proxy": None} if on_this_computer(url) and int(websockets.__version__.split(".")[0]) >= 15 else {}
     try:
-        dialing = websockets.connect(url, additional_headers={"x-goog-api-key": key},
-                                     max_size=None, open_timeout=15, write_limit=WRITE_LIMIT, **direct)
+        dialing = websockets.connect(url, proxy=proxy_for(url), additional_headers={"x-goog-api-key": key},
+                                     max_size=None, open_timeout=15, write_limit=WRITE_LIMIT)
         for follows in ("process_redirect", "handle_redirect"):
             if hasattr(dialing, follows):
                 setattr(dialing, follows, _stay)

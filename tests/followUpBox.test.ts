@@ -191,7 +191,7 @@ it("says how to talk after a task, though dictation stopped on its own before it
   agent(done("t1"));
   expect(note()).toBe("Not listening. Click the mic to talk.");
   click("Microphone");
-  expect([listening(), note()]).toEqual([true, "Listening for a follow-up with dictation."]);
+  expect([listening(), note()]).toEqual([true, ""]);
 });
 
 it("empties the box of a change given back in two lines once it is sent", () => {

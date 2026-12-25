@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type OverlayState } from "../src/core/overlayState";
 import type { AgentCommand, AgentEvent } from "../src/core/protocol";
-import { Controller, QUIET_MS, QUIET_WAIT_MS, VOICE_CONNECT_MS } from "../src/ui/controller";
+import { Controller, QUIET_MS, QUIET_WAIT_MS, VOICE_CONNECT_MAX_MS, VOICE_CONNECT_MS } from "../src/ui/controller";
 import { cloudLine } from "../src/ui/view";
 import { VoiceLink, type SpeechSource } from "../src/ui/voice";
 
@@ -218,7 +218,7 @@ describe("Cloud voice that starts while dictation has the microphone", () => {
     vi.advanceTimersByTime(VOICE_CONNECT_MS * 3);
     expect(waits()).toEqual([["on"], true]);
     cloud(true, false);
-    vi.advanceTimersByTime(VOICE_CONNECT_MS);
+    vi.advanceTimersByTime(VOICE_CONNECT_MAX_MS);
     expect(switches()).toEqual(["on", "not_connected"]);
   });
 
@@ -387,11 +387,11 @@ describe("the first sentence dictation hears after Cloud voice ended", () => {
     expect(ran()).toEqual([WHOLE]);
   });
 
-  it("stays in the box after the 10 s limit", async () => {
+  it("stays in the box after the limit for connecting", async () => {
     await opens();
     cloud(true, false);
     deliver({ type: "voice_listening" });
-    vi.advanceTimersByTime(VOICE_CONNECT_MS);
+    vi.advanceTimersByTime(VOICE_CONNECT_MAX_MS);
     dictation.says(TAIL, true);
     expect([switches(), ran(), bar.current.draft]).toEqual([["on", "not_connected"], [], TAIL]);
   });
