@@ -2733,7 +2733,7 @@ def _finish_with_a_number(first, *shown, took=TYPED, answer="It is 987654.", wor
     *[(_typing("Total"), [SHORT_LIST + "\n" + left_out, *then]) for then in ([], [CHANGES], [TYPED]) for left_out in (
         "\t\tChildren: 40/5000 read, offset 200; partial; cursor below", "\t\tChildren: showing 40 of 5000 items; partial: children not fully read",
         "\t\tChildren: total 5000; partial: slow", "\t\tChildren: 40/5000 read, offset 4960; end of direct children",
-        "Window 0 tree partial: observation stopped at the time limit")],
+        "Window 0 tree partial: observation stopped at the time limit", "Captured tree partial: slow", "Application menu tree partial: slow")],
     (_typing("Total"), [SHORT_LIST, CHANGES + "\n+\t\tChildren: 40/5000 read; partial"])])
 def test_a_number_that_was_typed_or_that_no_whole_list_lacks_is_to_be_compared_with_the_picture_once(first, shown, words):
     assert _finish_with_a_number(first, *shown, words=words) == ("It is 987654.", 1, 0)
@@ -2744,6 +2744,7 @@ def test_a_number_that_was_typed_or_that_no_whole_list_lacks_is_to_be_compared_w
     (_typing("Total"), [SHORT_LIST + "\n\tChildren [elements 1–3]: 0/20 read; partial; each read()"]),
     (_typing("Total"), [SHORT_LIST.replace("full", "full (current UI only)")]), (_typing("Total"), [SHORT_LIST.replace("Total", "partial total")]),
     (_typing("Total"), [SHORT_LIST]), (_typing("Total"), [SHORT_LIST, CHANGES]), (_typing("987654"), [SHORT_LIST.replace("1234", "98765")]),
+    (_typing("Total"), [SHORT_LIST, "Action [dispatched]\nTree: unchanged"]), (_typing("Total"), [SHORT_LIST + "\nTree: unchanged"]),
     (_typing("987654"), [SHORT_LIST.replace("1234", "9876554")]), (_typing("987654"), [SHORT_LIST, CHANGES.replace("1235", "97654")])])
 def test_a_number_that_nobody_typed_or_that_lost_a_digit_is_not_taken(first, shown):
     assert _finish_with_a_number(first, *shown) == ("I do not know", 0, 3)

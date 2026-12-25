@@ -293,6 +293,12 @@ _NOT_THERE = (
     r"(?:没有?|没能|未能?|无法)(?:找到|安装|装|打开|启动)|没有(?:名为|叫)|(?:电脑|系统)[^，。！？\n]{0,4}没有|找不到|打不开|不存在)")
 _GOES_ON = r"(?:\b(?:and|but|so|then|now|first|until|before|и|но|а|сначала|теперь|поэтому)\b|但|所以|现在|然后|后来)"
 _NEAR = rf"(?:[ \"'“”‘’«»《》]{{1,3}}(?!{_GOES_ON})[a-zа-яё'’]{{1,20}})"
+_SO_NOT = re.compile(
+    r"[,，.。;；]?\s{0,3}(?:\bso (?:(?:I|we) (?:could not|couldn['’]t|cannot|can['’]t) (?!help\b|avoid\b)[a-z]+ (?:it|(?:the|your|this|that) [a-z]+)"
+    r"|the [a-z]+ (?:could not|couldn['’]t|cannot|can['’]t) be [a-z]+)"
+    r"|\bпоэтому (?:я )?не (?:смогл?а?|могу) [а-яё]+(?:ть|ти)(?: [а-яё]+)?|\bпоэтому (?:[а-яё]+ )?[а-яё]+(?:ть|ти) не удалось"
+    r"|所以我?们?(?:无法|没能|未能|不能)(?:(?![不了但改只而在正用已])[\u4e00-\u9fff]){2,6})(?=[.!。！]|\s{0,3}$)", re.I)
+_OPENS = re.compile(r"(?:(?:sorry|unfortunately|к сожалению|извините|很?抱歉|对不起|很?遗憾)[,，]?\s?)?(?:(?:I|we|there is|the|я|我|这台)\s?)?", re.I)
 _ASKS = re.compile(r"[?？]\s*$|^\W*(?:please|if|请|如果|пожалуйста|если)", re.I)
 _JOINS = re.compile(r"\b(?:but|however|но)\W{1,3}(?:\w{1,20}\W{1,3})?$|[但却]\w{0,3}\W{0,3}$", re.I)
 _BECAUSE = re.compile(r"\b(?:because|since|потому|так как)\b|因为|[:：]\s{0,3}$", re.I)
@@ -854,10 +860,13 @@ def says_not_there(answer: str, name: str) -> str | None:
     app = rf"(?<![a-zа-яё0-9])(?:{words}|app|application|program|приложени[ея]|программ[аы]?|应用|程序|软件)(?![a-zа-яё0-9])"
     gap = r"[ \"'“”‘’«»《》]{0,3}"
     says = rf"(?:{app}{_NEAR}{{0,3}}?{gap}{_NOT_THERE}|{_NOT_THERE}{_NEAR}{{0,2}}?{gap}{app})(?P<tail>[^.,;:!?。，；：！？\n]{{0,80}})"
+    whole, answer = answer, _SO_NOT.sub("", answer, count=1)
     for found in re.finditer(says, answer, re.I):
         rest = re.findall(r"[^.!?。！？\n]+[.!?。！？]*", answer[found.end():].lstrip(".!。！"))
         if not re.search(_GOES_ON, found["tail"], re.I) and all(_ASKS.search(part) for part in rest if part.strip()):
             before = answer[:found.start()]
+            if answer != whole and not _OPENS.fullmatch(before.lstrip()):
+                continue
             last = re.split(r"[.!?。！？\n]", before)[-1]
             return before[:len(before) - len(last)] if _BECAUSE.search(last) else _JOINS.sub("", before)
     return None
