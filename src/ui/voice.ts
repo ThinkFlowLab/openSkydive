@@ -34,9 +34,10 @@ export interface SpeechSource {
    * `ended` hears listening that stopped on its own, with why. A lasting stop leaves the source unavailable; after a
    * passing one it stays available, and the next `start` tries again. `onSound` hears that the microphone is open and
    * quiet (false), when sound that may be speech begins (true) and ends, before there are words for it, and that nothing
-   * is heard now (null). `resumed` hears that it listens again after a stop that it got over by itself.
+   * is heard now (null). `resumed` hears that it listens again after a stop that it got over by itself. `paused` hears that
+   * the recognizer begins anew: a sentence without a final result goes on in the texts that follow, which lack its words.
    */
-  start(onText: (text: string, final: boolean) => void, ended?: (reason: string) => void, onSound?: (on: boolean | null) => void, resumed?: () => void): void;
+  start(onText: (text: string, final: boolean) => void, ended?: (reason: string) => void, onSound?: (on: boolean | null) => void, resumed?: () => void, paused?: () => void): void;
   /** Whether it calls `onSound`. */
   readonly tellsSound?: boolean;
   stop(): void;
@@ -124,11 +125,26 @@ export const deafNote = (text: string): string =>
 const onlyWhile = <Said extends unknown[]>(live: () => boolean, then: (...said: Said) => void) =>
   (...said: Said): void => { if (live()) then(...said); };
 
+/** How long words wait for the rest of their sentence. */
+const KEEP_WORDS_MS = 10_000;
+
 /** What dictation last put in the box, and whether more of that sentence may come. */
 interface Sentence {
   text: string;
   open: boolean;
+  /** Its words from before the last pause, which the recognizer does not repeat. */
+  before: string;
+  /** What is heard next is the rest of it, and lacks its words. */
+  paused: boolean;
+  at: number;
 }
+
+const endsInCjk = new RegExp(`${CJK.source}$`, "u");
+const beginsWithCjk = new RegExp(`^${CJK.source}`, "u");
+
+/** Two pieces of one sentence: Chinese, Japanese and Korean pieces meet without a space. */
+const joined = (before: string, rest: string): string =>
+  [before, rest].filter((piece) => piece !== "").join(endsInCjk.test(before) && beginsWithCjk.test(rest) ? "" : " ");
 
 /**
  * Listens exactly while the bar takes dictation (`takesDictation`); a finished sentence runs, unless it is too short
@@ -187,6 +203,7 @@ export class VoiceLink {
         onlyWhile(live, (reason) => this.ended(reason)),
         onlyWhile(live, (on) => this.onSound(on)),
         onlyWhile(live, () => this.sink.resumed?.()),
+        onlyWhile(live, () => this.paused()),
       );
     } else this.source.stop();
   }
@@ -208,7 +225,7 @@ export class VoiceLink {
   }
 
   private ended(reason: string): void {
-    if (this.sentence !== null) this.sentence.open = false;
+    if (this.sentence !== null) this.sentence = { ...this.sentence, open: false, paused: false };
     this.lacksStart = deafNote;
     this.onSound(null);
     this.sink.ended?.(reason);
@@ -219,22 +236,40 @@ export class VoiceLink {
     this.sink.sound?.();
   }
 
+  private paused(): void {
+    if (this.sentence?.open) this.sentence.paused = true;
+  }
+
+  /** The words of this sentence that the recognizer does not repeat. */
+  private wordsBefore(): string {
+    const { sentence } = this;
+    if (sentence?.paused) return Date.now() - sentence.at <= KEEP_WORDS_MS ? sentence.text.trim() : "";
+    return sentence?.open ? sentence.before : "";
+  }
+
   private onText(text: string, final: boolean): void {
     this.note = null;
-    if (!final) return this.show(text, true);
-    const said = text.trim();
-    if (said === "") return;
+    const before = this.wordsBefore();
+    if (!final) return this.show(before === "" ? text : joined(before, text.trim()), before);
+    if (text.trim() === "") return;
+    const said = joined(before, text.trim());
     const { lacksStart } = this;
     this.lacksStart = null;
+    this.sentence = null;
     if (lacksStart === null && !tooShortToRun(said)) return this.sink.submit(said);
     this.note = lacksStart === null ? heldNote(said) : lacksStart(said);
-    this.show(said, false);
+    // The note on a short task asks for more; the others ask for the whole sentence again.
+    this.keep({ text: said, open: false, before: "", paused: lacksStart === null });
     this.sink.held?.(said);
   }
 
-  private show(text: string, open: boolean): void {
-    this.sentence = { text, open };
-    this.sink.heard(text);
+  private show(text: string, before: string): void {
+    this.keep({ text, open: true, before, paused: false });
+  }
+
+  private keep(sentence: Omit<Sentence, "at">): void {
+    this.sentence = { ...sentence, at: Date.now() };
+    this.sink.heard(sentence.text);
   }
 }
 
@@ -328,6 +363,7 @@ export class WebSpeechSource implements SpeechSource, VoiceInfo {
   private tell: {
     ended?: ((reason: string) => void) | undefined;
     resumed?: (() => void) | undefined;
+    paused?: (() => void) | undefined;
   } = {};
   private sounds: (on: boolean | null) => void = () => {};
   private readonly Recognition: RecognitionClass | undefined;
@@ -360,10 +396,10 @@ export class WebSpeechSource implements SpeechSource, VoiceInfo {
     return this.stoppedWhy;
   }
 
-  start(onText: (text: string, final: boolean) => void, ended?: (reason: string) => void, onSound: (on: boolean | null) => void = () => {}, resumed?: () => void): void {
+  start(onText: (text: string, final: boolean) => void, ended?: (reason: string) => void, onSound: (on: boolean | null) => void = () => {}, resumed?: () => void, paused?: () => void): void {
     if (this.Recognition === undefined || !this.available) return;
     this.stoppedWhy = null;
-    this.tell = { ended, resumed };
+    this.tell = { ended, resumed, paused };
     this.sounds = onSound;
     const runs = new WebRuns();
     const recognition = new this.Recognition();
@@ -421,7 +457,10 @@ export class WebSpeechSource implements SpeechSource, VoiceInfo {
 
   private runEnds(recognition: Recognition, runs: WebRuns): void {
     const failures = runs.ends();
-    if (failures === 0) return this.begin(recognition, runs);
+    if (failures === 0) {
+      this.tell.paused?.();
+      return this.begin(recognition, runs);
+    }
     const wait = WAITS_MS[failures - 1];
     if (wait === undefined) return this.giveUp(runs.error);
     this.retry = setTimeout(() => this.begin(recognition, runs), wait);
