@@ -40,6 +40,8 @@ export interface SpeechSource {
   start(onText: (text: string, final: boolean) => void, ended?: (reason: string) => void, onSound?: (on: boolean | null) => void, resumed?: () => void, paused?: () => void): void;
   /** Whether it calls `onSound`. */
   readonly tellsSound?: boolean;
+  /** Whether a short pause already gives a final result: the person may go on with the same sentence. */
+  readonly finishesEarly?: boolean;
   stop(): void;
   /** Checks again whether it works, after My language changed; a source that does not depend on it has none. */
   refresh?(): Promise<void>;
@@ -121,12 +123,28 @@ export const erasedNote = (text: string): string =>
 export const deafNote = (text: string): string =>
   `Heard \u201c${text}\u201d. Dictation did not listen just before, so its start may be missing. Say it again, or press Run if it is all there.`;
 
+/** For a request that the person made a long pause in: what they said before it may be something else. */
+export const pausedNote = (text: string): string =>
+  `Heard \u201c${text}\u201d. You paused in it for a while: press Run if it is all there, or erase what is not.`;
+
+/** For a request that was about to run when dictation stopped by itself. */
+export const stoppedNote = (text: string): string =>
+  `Heard \u201c${text}\u201d. Dictation stopped before it ran: press Run to run it.`;
+
+export const WAIT_NOTE = "Runs in a moment. To add to it, keep talking.";
+
 /** Passes on what comes while `live` holds: a stopped listener may still say something. */
 const onlyWhile = <Said extends unknown[]>(live: () => boolean, then: (...said: Said) => void) =>
   (...said: Said): void => { if (live()) then(...said); };
 
 /** How long words wait for the rest of their sentence. */
 const KEEP_WORDS_MS = 10_000;
+/** Words without a final result that waited longer may be of another sentence: joined to it, they do not run by themselves. */
+const SURE_WORDS_MS = 4000;
+/** The quiet after the last new word that ends a sentence, as on the Mac (`QUIET` in src-tauri/src/voice/mod.rs). */
+const END_MS = 1500;
+/** The longest wait after the last new word while something is heard that gives no words. */
+const NOISE_END_MS = 4000;
 
 /** What dictation last put in the box, and whether more of that sentence may come. */
 interface Sentence {
@@ -136,15 +154,30 @@ interface Sentence {
   before: string;
   /** What is heard next is the rest of it, and lacks its words. */
   paused: boolean;
+  /** When its last new word came. */
   at: number;
 }
 
-const endsInCjk = new RegExp(`${CJK.source}$`, "u");
-const beginsWithCjk = new RegExp(`^${CJK.source}`, "u");
+const UNSPACED = "[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}]";
+const endsUnspaced = new RegExp(`${UNSPACED}$`, "u");
+const beginsUnspaced = new RegExp(`^${UNSPACED}`, "u");
 
-/** Two pieces of one sentence: Chinese, Japanese and Korean pieces meet without a space. */
-const joined = (before: string, rest: string): string =>
-  [before, rest].filter((piece) => piece !== "").join(endsInCjk.test(before) && beginsWithCjk.test(rest) ? "" : " ");
+/** The words alone, whatever their case and punctuation. */
+const plain = (said: string): string => said.toLowerCase().replace(/[\p{P}\s]+/gu, " ").trim();
+
+function beginsWith(text: string, start: string): boolean {
+  const whole = plain(text);
+  const part = plain(start);
+  return `${whole} `.startsWith(`${part} `) || (endsUnspaced.test(part) && whole.startsWith(part));
+}
+
+/** Two pieces of one sentence. A person who begins again after a pause says the first piece in the second. */
+function joined(before: string, rest: string): string {
+  if (before === "" || beginsWith(rest, before)) return rest;
+  if (rest === "") return before;
+  const first = tooShortToRun(before) ? before : before.replace(/[.\u3002]+$/u, "");
+  return `${first}${endsUnspaced.test(first) && beginsUnspaced.test(rest) ? "" : " "}${rest}`;
+}
 
 /**
  * Listens exactly while the bar takes dictation (`takesDictation`); a finished sentence runs, unless it is too short
@@ -158,6 +191,8 @@ export class VoiceLink {
   /** The note for the next finished sentence when its start may be missing: that one never runs by itself. */
   private lacksStart: ((text: string) => string) | null = null;
   private hears: Hearing = "nothing";
+  /** Runs a finished sentence unless the person goes on with it. */
+  private runs: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
     private readonly source: SpeechSource,
@@ -191,7 +226,7 @@ export class VoiceLink {
     const session = wanted ? Symbol() : null;
     this.session = session;
     this.note = null;
-    this.sentence = null;
+    this.forget();
     this.lacksStart = state.midSentence ? cutNote : null;
     this.hears = this.hearsAtFirst(wanted);
     if (session !== null) {
@@ -211,11 +246,14 @@ export class VoiceLink {
   /** The person emptied the box of what dictation put there: the rest of that sentence is not taken either. */
   private dropErased(state: OverlayState): void {
     const { sentence } = this;
+    // The app cleared the box, as for a card of its own.
+    if (sentence !== null && state.heard === "") return this.forget();
     // Only an edit changes the draft and leaves `heard`.
     if (sentence === null || state.heard !== sentence.text || state.draft === sentence.text) return;
+    const goesOn = sentence.open && this.runs === undefined;
     this.note = null;
-    this.sentence = null;
-    if (!sentence.open) return;
+    this.forget();
+    if (!goesOn) return;
     this.relisten(state);
     this.lacksStart = erasedNote;
   }
@@ -225,14 +263,21 @@ export class VoiceLink {
   }
 
   private ended(reason: string): void {
-    if (this.sentence !== null) this.sentence = { ...this.sentence, open: false, paused: false };
+    const { sentence } = this;
+    const waited = this.runs !== undefined;
+    this.forget();
+    if (sentence !== null) this.sentence = { ...sentence, open: false, paused: false };
     this.lacksStart = deafNote;
     this.onSound(null);
     this.sink.ended?.(reason);
+    if (sentence === null || !waited) return;
+    this.note = stoppedNote(sentence.text);
+    this.sink.held?.(sentence.text);
   }
 
   private onSound(on: boolean | null): void {
     this.hears = on === null ? "nothing" : on ? "sound" : "quiet";
+    if (this.runs !== undefined) this.runInQuiet();
     this.sink.sound?.();
   }
 
@@ -248,27 +293,62 @@ export class VoiceLink {
   }
 
   private onText(text: string, final: boolean): void {
+    const rest = text.trim();
+    if (rest === "" && (final || this.runs !== undefined)) return;
     this.note = null;
     const before = this.wordsBefore();
-    if (!final) return this.show(before === "" ? text : joined(before, text.trim()), before);
-    if (text.trim() === "") return;
-    const said = joined(before, text.trim());
+    if (before !== "" && this.waitedLong()) this.lacksStart ??= pausedNote;
+    if (!final) return this.show(before === "" ? text : beginsWith(before, rest) ? before : joined(before, rest), before);
+    const said = joined(before, rest);
+    const at = this.sentence !== null && plain(this.sentence.text) === plain(said) ? this.sentence.at : Date.now();
     const { lacksStart } = this;
     this.lacksStart = null;
-    this.sentence = null;
-    if (lacksStart === null && !tooShortToRun(said)) return this.sink.submit(said);
+    this.forget();
+    if (lacksStart === null && !tooShortToRun(said)) return this.finish(said, at);
     this.note = lacksStart === null ? heldNote(said) : lacksStart(said);
     // The note on a short task asks for more; the others ask for the whole sentence again.
-    this.keep({ text: said, open: false, before: "", paused: lacksStart === null });
+    this.keep({ text: said, open: false, before: "", paused: lacksStart === null, at });
     this.sink.held?.(said);
   }
 
-  private show(text: string, before: string): void {
-    this.keep({ text, open: true, before, paused: false });
+  /** Words without a final result, from before a pause so long that they may be of another sentence. */
+  private waitedLong(): boolean {
+    const { sentence } = this;
+    return sentence !== null && sentence.open && sentence.paused && Date.now() - sentence.at > SURE_WORDS_MS;
   }
 
-  private keep(sentence: Omit<Sentence, "at">): void {
-    this.sentence = { ...sentence, at: Date.now() };
+  private finish(said: string, at: number): void {
+    if (this.source.finishesEarly !== true) return this.sink.submit(said);
+    this.note = WAIT_NOTE;
+    this.keep({ text: said, open: true, before: "", paused: true, at });
+    // Drawing the bar may have ended the session.
+    if (this.sentence !== null) this.runInQuiet();
+  }
+
+  private runInQuiet(): void {
+    clearTimeout(this.runs);
+    const { sentence } = this;
+    if (sentence === null) return;
+    const wait = sentence.at + (this.hears === "sound" ? NOISE_END_MS : END_MS) - Date.now();
+    if (wait > 0) return void (this.runs = setTimeout(() => this.runInQuiet(), wait));
+    this.note = null;
+    this.forget();
+    this.sink.submit(sentence.text);
+  }
+
+  private forget(): void {
+    clearTimeout(this.runs);
+    this.runs = undefined;
+    this.sentence = null;
+  }
+
+  private show(text: string, before: string): void {
+    this.forget();
+    this.keep({ text, open: true, before, paused: false, at: Date.now() });
+  }
+
+  private keep(sentence: Sentence): void {
+    this.sentence = sentence;
     this.sink.heard(sentence.text);
   }
 }
@@ -357,6 +437,7 @@ class WebRuns {
 /** The web view's own speech recognition, where the platform provides it. */
 export class WebSpeechSource implements SpeechSource, VoiceInfo {
   readonly tellsSound = true;
+  readonly finishesEarly = true;
   private recognition: Recognition | null = null;
   private stoppedWhy: string | null = null;
   private retry: ReturnType<typeof setTimeout> | undefined;
