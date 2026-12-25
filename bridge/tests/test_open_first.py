@@ -132,7 +132,7 @@ class Toolkit:
         return SimpleNamespace(isError=False, content=[SimpleNamespace(type="text", text=text)])
 
 
-def agent_with(toolkit, sent, env=ON, hints=None):
+def agent_with(toolkit, sent, env=ON, hints=None, kind=None):
     from openskydive_bridge.real_agent import RealAgent
 
     class Agent:
@@ -141,7 +141,7 @@ def agent_with(toolkit, sent, env=ON, hints=None):
             agent.given = agent.took_first_look()
             return {"output": "done"}
 
-    agent = RealAgent(env)
+    agent = (kind or RealAgent)(env)
     agent._refresh_apps(toolkit)
     agent._agent = Agent()
     agent._offers_look = True
@@ -179,6 +179,38 @@ async def test_open_and_work_the_brain_starts_with_the_app_open_and_read_and_is_
     assert json.loads(call["arguments"]) == {"title": "Open 计算器", "code": code}
     assert reply["content"] == toolkit.read + OPENED_NOTE.format(app="计算器")
     assert answer.startswith("done")  # (the fake toolkit has no worker for the reset note)
+
+
+@pytest.mark.parametrize("closed", [True, False], ids=["opened", "running"])
+async def test_the_model_s_first_view_of_a_keypad_says_to_type_on_it(closed):
+    """Through the agent's own rails: an opened Calculator given as thirty numbered buttons was pressed key by key, so
+    the time won by opening it first was lost again (12-25, Windows)."""
+    pytest.importorskip("openjiuwen")
+    from openskydive_bridge.jiuwen_agent import JiuwenAgent
+
+    from .test_screen_keys import CALC, READ, SHORT
+
+    listed = "'win32calc' 0 window(s), also 'Calculator'"
+    toolkit = Toolkit(read=CALC, running=RUNNING if closed else listed.replace(" 0 ", " 1 "), closed=listed if closed else "")
+    words, sent, given, rails = "Open Calculator and work out 12*7", [], [], {}
+    hints = Hints()
+    hints.remember(words, "Calculator", False)
+    agent = agent_with(toolkit, sent, hints=hints, kind=JiuwenAgent)
+
+    class Agent:
+        async def invoke(self, inputs):
+            context = SimpleNamespace(get_messages=lambda: [], set_messages=given.extend)
+            rails.update({type(rail).__name__: rail for rail in agent._rails(toolkit)})
+            await rails["FirstLookRail"].before_model_call(SimpleNamespace(context=context))
+            return {"output": "done"}
+
+    agent._agent = Agent()
+    await agent.run(act(words), "c", lambda kind, data: None, authorizing([], words=words))
+    seen = given[-1].content
+    assert seen.startswith(SHORT) and "button 7" not in seen
+    assert 'typed all at once with app.type_text("...", window=0) as the characters of a keyboard' in seen
+    assert "such as + - * / =" in seen
+    assert rails["HintRail"].screen_keys.show([CALC], *READ) == [CALC]  # "read again to click one" holds
 
 
 async def test_open_only_ends_without_the_brain():
