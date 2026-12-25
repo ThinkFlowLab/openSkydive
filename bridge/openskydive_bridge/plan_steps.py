@@ -578,18 +578,28 @@ def _hide_input(words: str, typed: list[str], runs: list[str]) -> str:
     return words
 
 
+def _joined(text: str) -> str:
+    """The text without any space, comma or point between two digits. Only to know typed input again: an app may group
+    a typed "1 368" or "1.368" its own way. It takes more for input than is, which only costs another look."""
+    return re.sub(r"(?<=\d)[\s,.](?=\d)", "", text)
+
+
 def check_is_input(text: str, steps, before: str | None, after: str) -> bool:
     """Whether a tree_text check could have found only what the steps entered themselves, so that it does not
     prove the task done: its text, with or without its first word (a role such as "text"), is part of a typed
-    text or of a run of pressed keys; or, with those entries (whole) blotted out of both trees, the text no
-    longer shows more often after the steps than before them."""
+    text or of a run of pressed keys, however either groups its digits; or, with those entries (whole) blotted
+    out of both trees, the text no longer shows more often after the steps than before them."""
     typed, runs = entered(steps)
-    sources = [_ungrouped(source) for source in (*typed, *runs)]
-    value = _ungrouped(visible(text)).strip().strip("\"'").strip()
-    parts = value.split(None, 1)
-    for candidate in {value, parts[1].strip("\"'") if len(parts) == 2 else ""}:
-        if candidate and any(candidate in source for source in sources):
-            return True
+    for form in (_ungrouped, _joined):
+        sources = [form(source) for source in (*typed, *runs)]
+        value = form(visible(text)).strip().strip("\"'").strip()
+        parts = value.split(None, 1)
+        for candidate in {value, parts[1].strip("\"'") if len(parts) == 2 else ""}:
+            if candidate and any(candidate in source for source in sources):
+                return True
+    number = re.fullmatch(r"\D*(\d{4,})", value)  # joined; the role may have more words ("text field 1368")
+    if number and any(number[1] in source for source in sources):
+        return True
     hidden_after = count_shown(text, after, (typed, runs))
     return hidden_after <= (0 if before is None else count_shown(text, before, (typed, runs)))
 
