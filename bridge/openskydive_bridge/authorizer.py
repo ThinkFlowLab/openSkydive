@@ -15,6 +15,8 @@ from uuid import uuid4
 
 from .arbiter import BUTTON_PRIORITY, Action, Arbiter, Signal, user_input
 from .confirmation import STEERED_NOTE, TAKE_OVER_ALLOW, Confirmations, allow_label, question_for, take_over_question
+from .gate import risky_words as _risky_words
+from .preamble import background_input
 from .foreground import Foreground, Shower
 from .gate import (
     Decision,
@@ -586,6 +588,13 @@ class Authorizer:
             self._user_app = self._front()
         if keys and not aimed_here and not self._aimed:
             return self._keys_not_run(self._front())
+        # In background mode the mouse is this mode's tool of trade: a plain step that takes it over
+        # runs unasked. Words hard to take back (send, delete, pay...) still ask, as do kept methods
+        # and anything the caller marked risky itself.
+        if (decision is Decision.CONFIRM and taking_over and background_input()
+                and not risky and command is None and not always_ask
+                and not _risky_words(title) and not _risky_words(code)):
+            decision = Decision.ALLOW
         asked = decision is Decision.CONFIRM
         if asked and self._labels.in_menu(code, numbers.exact):
             return MENU_CLOSES  # answering the card closes the menu: the item would be pressed on a menu gone
