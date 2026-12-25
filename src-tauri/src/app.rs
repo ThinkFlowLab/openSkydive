@@ -8,7 +8,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
-use tauri::menu::{Menu, MenuBuilder};
+use tauri::menu::{Menu, MenuBuilder, MenuItem, MenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize, RunEvent, WebviewUrl,
@@ -34,6 +34,7 @@ use crate::layout::{
 };
 use crate::login_env;
 use crate::login_item;
+use crate::native_text::{native_text, NativeText};
 use crate::notes::{self, AppNotes, NotesFile};
 use crate::one_copy::{self, Ask, Asks, Running, Start};
 use crate::permissions::{self, Permissions};
@@ -41,7 +42,7 @@ use crate::providers::{required_variable, ADDRESS_VARIABLE, PROVIDERS};
 use crate::remote::{self, BarInbox, RemoteAction, RemoteHub, Reply};
 use crate::ring::{self, Marks, Ring};
 use crate::running_apps;
-use crate::settings::{Appearance, FileStore, InForce, OverlayMode, QwenWorkspace, Settings, SettingsStore, VoicePictures, VoiceSource};
+use crate::settings::{Appearance, FileStore, InForce, OverlayMode, QwenWorkspace, Settings, SettingsStore, UiLanguage, VoicePictures, VoiceSource};
 use crate::shortcuts::{self, Platform};
 use crate::install::{self, Installer, Install};
 use crate::update::{self, CheckError, Curl, LastCheck, Os, Update, Version, Wake};
@@ -1018,7 +1019,7 @@ fn put_into_effect(app: &AppHandle, core: &Core, settings: &Settings) {
         set_remote(app, settings.mcp_enabled);
     }
     if before.ui_language != settings.ui_language {
-        refresh_tray(app);
+        refresh_native_text(app, settings.ui_language);
     }
     nudge_update_check(core, &before, settings);
     if before.shortcuts != settings.shortcuts {
@@ -1757,7 +1758,7 @@ fn show_welcome(app: &AppHandle) {
     }
     let url = WebviewUrl::App("index.html?view=welcome".into());
     let shown = WebviewWindowBuilder::new(app, WELCOME, url)
-        .title("Welcome to openSkydive")
+        .title(native_text_now(app).windows.welcome)
         .browser_accelerator_keys(RELOADS)
         .inner_size(520.0, 680.0)
         .resizable(false)
@@ -1852,7 +1853,7 @@ fn show_settings(app: &AppHandle, pane: &str) {
     }
     let url = WebviewUrl::App(format!("index.html?view=settings&pane={pane}").into());
     let _ = WebviewWindowBuilder::new(app, SETTINGS, url)
-        .title("openSkydive Settings")
+        .title(native_text_now(app).windows.settings)
         .browser_accelerator_keys(RELOADS)
         .inner_size(860.0, 620.0)
         .min_inner_size(720.0, 520.0)
@@ -1868,8 +1869,9 @@ fn glass_effect() -> tauri::utils::config::WindowEffectsConfig {
     EffectsBuilder::new().effect(Effect::HudWindow).state(EffectState::Active).build()
 }
 
-/// Built once and kept: on Linux the menu must outlive the call that opens it.
+/// Kept: on Linux the menu must outlive the call that opens it.
 struct MascotMenu {
+    hide: MenuItem<tauri::Wry>,
     menu: Menu<tauri::Wry>,
 }
 
@@ -1878,8 +1880,9 @@ fn hides_mascot(menu_choice: &str) -> bool {
 }
 
 fn build_mascot_menu(app: &AppHandle) -> tauri::Result<()> {
-    let menu = MenuBuilder::new(app).text(HIDE_MASCOT, "Hide until next start").build()?;
-    app.manage(MascotMenu { menu });
+    let hide = MenuItemBuilder::with_id(HIDE_MASCOT, native_text_now(app).menu.hide_mascot).build(app)?;
+    let menu = MenuBuilder::new(app).item(&hide).build()?;
+    app.manage(MascotMenu { hide, menu });
     // This hears every menu's choices, the tray's too.
     app.on_menu_event(|app, event| {
         if hides_mascot(event.id.as_ref()) {
@@ -2274,21 +2277,37 @@ const MENU_ICON: tauri::image::Image<'static> = tauri::include_image!("icons/32x
 
 const TRAY: &str = "main";
 
+/// The menus' and windows' words, in the interface's language now.
+fn native_text_now(app: &AppHandle) -> NativeText {
+    native_text(app.state::<Core>().store.load().ui_language)
+}
+
+/// Puts the menus and the open windows' titles in the language picked just now.
+fn refresh_native_text(app: &AppHandle, language: UiLanguage) {
+    refresh_tray(app);
+    let words = native_text(language);
+    let renamed = app.state::<MascotMenu>().hide.set_text(words.menu.hide_mascot);
+    let titles = [(SETTINGS, words.windows.settings), (WELCOME, words.windows.welcome)];
+    let titled = titles.iter().filter_map(|(label, title)| window(app, label).map(|open| open.set_title(title)));
+    for failed in std::iter::once(renamed).chain(titled).filter_map(Result::err) {
+        eprintln!("openSkydive: could not change a menu or title to the new language: {failed}");
+    }
+}
+
 fn tray_menu(app: &AppHandle, update: Option<&Update>) -> tauri::Result<Menu<tauri::Wry>> {
-    let zh = app.state::<Core>().store.load().ui_language == crate::settings::UiLanguage::SimplifiedChinese;
-    let setup = if cfg!(target_os = "macos") { "权限与密钥…" } else { "设置与密钥…" };
+    let words = native_text_now(app).menu;
     let menu = MenuBuilder::new(app).icon("about", "openSkydive", MENU_ICON);
     let menu = match update {
-        Some(update) => menu.text("update", if zh { format!("发现新版本 {}", update.version) } else { format!("Update available: {}", update.version) }),
+        Some(update) => menu.text("update", words.update(&update.version)),
         None => menu,
     };
     menu.separator()
-        .text("open", if zh { "打开 openSkydive" } else { "Open openSkydive" })
-        .text("history", if zh { "任务历史" } else { "History" })
-        .text("settings", if zh { "设置…" } else { "Settings…" })
-        .text("welcome", if zh { setup } else { permissions::SETUP_ITEM })
+        .text("open", &words.open)
+        .text("history", &words.history)
+        .text("settings", &words.settings)
+        .text("welcome", words.welcome())
         .separator()
-        .text("quit", if zh { "退出 openSkydive" } else { "Quit openSkydive" })
+        .text("quit", &words.quit)
         .build()
 }
 

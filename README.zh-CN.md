@@ -44,7 +44,7 @@ https://github.com/user-attachments/assets/86c48cc8-d33d-4a9b-8b21-6c6cd51c13e8
   <a href="https://github.com/ThinkFlowLab/openSkydive/releases/latest/download/openSkydive-Linux.deb"><img src="brand/download-linux.svg" width="260" alt="下载 openSkydive：Linux x64（.deb）"></a>
 </p>
 
-**安装并打开应用。** 可以先[校验安装包](#verify-the-download)。如果是升级，请先结束正在运行的任务，从菜单退出 openSkydive，再替换旧版。保留现有设置和密钥。如果旧版是自行编译的，请先备份。
+**安装并打开应用。** 可以先[校验安装包](#verify-the-download)。
 
 | 系统 | 安装与启动 |
 | --- | --- |
@@ -53,6 +53,8 @@ https://github.com/user-attachments/assets/86c48cc8-d33d-4a9b-8b21-6c6cd51c13e8
 | Linux x64，Debian 或 Ubuntu | 使用 X11 桌面，系统 Python 版本需为 3.11–3.14。运行 `sudo apt install ./openSkydive-Linux.deb`，然后用普通用户运行 `/usr/bin/openskydive`。[Linux 系统要求](docs/linux.md) |
 
 Mac 版尚未经过 Apple 公证，Windows 安装包尚未签名。请保持系统安全保护开启。
+
+**已经安装过？** Apple 芯片 Mac 和 Windows x64 用户在 **Settings → Updates** 点击 **Install and restart** 即可更新。Linux 用户，或从 0.3.1 及更早版本升级时，请[手动更新](#update-by-hand)。没有这个按钮？请看[更新说明](docs/install.md#updates)。
 
 <details>
 <summary>macOS 首次启动的截图步骤</summary>
@@ -96,10 +98,13 @@ macOS 拦截应用后，设置里的**仍要打开**按钮会显示大约一小�
 
 </details>
 
+<a id="update-by-hand"></a>
 <details>
-<summary><b>从 0.3.1 或更早版本升级</b></summary>
+<summary><b>手动更新（Linux，或从 0.3.1 及更早版本升级）</b></summary>
 
-请手动安装首个包含 `latest.json` 的正式版本或后续签名版。使用 Apple 芯片的 Mac 用户请将应用拖入“应用程序”，再为 Jiuwen CUA 重新授权。之后，Apple 芯片 Mac 和 Windows x64 用户可在 **Settings → Updates** 点击 **Install and restart** 安装新版本。也可以点 **Download** 手动安装，Linux 用户仍需手动安装。
+先结束正在运行的任务，从菜单退出 openSkydive。如果旧版是自行编译的，请先备份。再按上方表格安装最新版，覆盖旧版。保留现有设置和密钥。Mac 用户从 0.3.1 或更早版本升级后，需要为 Jiuwen CUA 重新授权。
+
+如果你在 2026 年 12 月 25 日签名版上传前下载过 Mac 版 0.3.2，请重新下载 DMG，覆盖安装，再重新授权。
 
 </details>
 
@@ -307,9 +312,27 @@ https://github.com/ThinkFlowLab/openSkydive/blob/main/README.zh-CN.md#下载
 
 - **macOS** 运行 `scripts/start.sh`。
 - **Debian 或 Ubuntu（X11）** 先运行 `sudo apt install $(cat scripts/linux-packages.txt)`，再运行 `scripts/start.sh`。
-- **Windows x64** 还需安装 Visual Studio C++ 生成工具和 .NET Framework 4.8。在 PowerShell 中运行 `.\scripts\build-exe.ps1 -Install`，即可构建并为当前用户安装。[Windows 构建说明](docs/install.md#windows)
+- **Windows x64** 还需安装 Visual Studio C++ 生成工具和 .NET Framework 4.8。要直接运行源码版，请在仓库根目录打开 PowerShell，逐条执行以下命令。等第一条命令输出 `Done.` 后再继续。
 
-首次启动会自动准备运行环境。然后按[快速开始](#快速开始)配置。Mac 和 Linux 可在仓库根目录运行 `cargo run --manifest-path src-tauri/Cargo.toml --quiet -- --doctor --json` 检查源码版。Windows 使用[安装版自检命令](#检查安装状态)。
+  ```powershell
+  .\scripts\setup-agent.ps1
+  npm ci
+  npx tauri dev
+  ```
+
+  如果欢迎窗口提示 **Agent runtime: not found**，并显示路径 `bridge\runtime\python.exe`，请重新运行 `.\scripts\setup-agent.ps1`，成功后点击 **Try again**。这个脚本会创建 `bridge\.venv` 并编译 Windows 驱动。驱动更新后也要重新运行该脚本。
+
+  如需构建安装包并为当前用户安装，请运行 `.\scripts\build-exe.ps1 -Install`。[Windows 构建说明](docs/install.md#windows)
+
+首次启动时，按[快速开始](#快速开始)配置。
+
+在 macOS、Linux 或 Windows 上，配置好智能体后，可在仓库根目录运行以下命令检查源码版。Windows 用户请先停止 `npx tauri dev`，以便 Cargo 在需要时重新构建可执行文件。
+
+```sh
+cargo run --manifest-path src-tauri/Cargo.toml --quiet -- --doctor --json
+```
+
+该命令检查本地运行环境，不会调用模型。安装版请参阅[检查安装状态](#检查安装状态)。
 
 ## 使用指南
 
@@ -357,11 +380,6 @@ OpenAI Skydive 的信息来自 OpenAI 的[使用条件说明](https://learn.chat
 - **[界面布局](docs/using.md#appearance)。** 操作条可以在屏幕顶部或菜单栏图标下方打开；吉祥物 Glide 默认待在角落里，可以关闭。
 - **本地历史记录。** 完成的任务列在你的电脑上，不含截图。面板里的 **History** 显示每个任务的完整内容，也可以把它的请求放回输入框里修改。
 - **[Windows 直接输入](docs/using.md#windows-direct-input-to-controls-preview)（预览）。** 智能体可以在被其他窗口挡住的受支持控件里点击和打字。
-
-## 即将推出
-
-- **支持 vLLM-Omni。** 用 [vLLM-Omni](https://github.com/vllm-project/vllm-omni) 部署全模态模型（一个模型处理语音、图像和文字），再让 openSkydive 连接它们。
-- **本地推理。** 在 openSkydive 内部运行的模型，不需要密钥、网络或单独的服务器。
 
 ## 工作原理
 

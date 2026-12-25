@@ -1,87 +1,12 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from "vitest";
-import { STALE_MS, type Permissions } from "../src/welcome/permissionsPage";
-import { createWelcomeView, type WelcomeApi } from "../src/welcome/welcomeView";
-import { DEMO_MODEL, type ModelRef } from "../src/core/modelRef";
+import { STALE_MS } from "../src/welcome/permissionsPage";
+import { createWelcomeView } from "../src/welcome/welcomeView";
+import { DEMO_MODEL } from "../src/core/modelRef";
 import { PROVIDER_LIST } from "../src/core/providers";
-import type { Platform } from "../src/core/shortcuts";
-import type { KeyStatus, LocalModelStatus, Settings } from "../src/settings/api";
-import type { TaskChoice } from "../src/settings/inUse";
+import type { LocalModelStatus } from "../src/settings/api";
+import { ALL, FakeWelcomeApi as FakeApi, NONE } from "./fakeWelcomeApi";
 import { FakeVoiceSetup } from "./fakeVoiceSetup";
-import type { ModelChange, ModelChoice } from "../src/settings/modelPicker";
-
-const NONE: Permissions = { accessibility: false, screen: false };
-const ALL: Permissions = { accessibility: true, screen: true };
-
-class FakeApi implements WelcomeApi {
-  voice: FakeVoiceSetup | null = null;
-  dictation = true;
-  /** The variables set in the environment, as the app knows them, and as they are set now. */
-  inEnvironment = new Set<string>();
-  setNow: string[] = [];
-  recheckKeys = async (): Promise<void> => void (this.inEnvironment = new Set(this.setNow));
-  granted: Permissions = { ...NONE };
-  inUse: ModelRef = { provider: "openrouter", model: "anthropic/claude-haiku-5.5" };
-  keyFound = false;
-  guides = 0;
-  stored: [string, string][] = [];
-  closed = false;
-  openedBar: boolean | undefined;
-  failCheck = false;
-  platform = (): Platform => "mac";
-  permissions = async (): Promise<Permissions> => {
-    if (this.failCheck) throw new Error("Couldn't check permissions: run scripts/start.sh once to set up the agent.");
-    return { ...this.granted };
-  };
-  openGuide = async (): Promise<void> => void this.guides++;
-  resets: string[] = [];
-  failReset = false;
-  resetPermission = async (permission: "accessibility" | "screen"): Promise<void> => {
-    if (this.failReset) throw new Error("tccutil: Failed to reset Accessibility approval status");
-    this.resets.push(permission);
-  };
-  customAddress: string | null = null;
-  taskModel: Settings["taskModel"] = "configured";
-  pauseOnInput = true;
-  confirmRisky = true;
-  confirmAll = false;
-  uiLanguage: "en" | "zh-CN" = "en";
-  checkSetup = async (_online: boolean): Promise<LocalModelStatus[]> => [{ name: "model_reply", status: "ok", text: "answered", fix: null }];
-  /** Another window saves settings. */
-  settingsChanged = (): void => {};
-  watchSettings = (changed: () => void): void => void (this.settingsChanged = changed);
-  choice = async (): Promise<ModelChoice & TaskChoice & Partial<Pick<Settings, "pauseOnInput" | "confirmRisky" | "confirmAll" | "language">>> => ({
-    model: this.inUse,
-    customAddress: this.customAddress,
-    serverAddresses: {},
-    taskModel: this.taskModel,
-    privateMode: false,
-    pauseOnInput: this.pauseOnInput,
-    confirmRisky: this.confirmRisky,
-    confirmAll: this.confirmAll,
-    uiLanguage: this.uiLanguage,
-  });
-  keyStatus = async (provider: string): Promise<KeyStatus> => {
-    const variable = PROVIDER_LIST.find((listed) => listed.id === provider)?.keyVariable ?? null;
-    const source = variable === null ? null : this.inEnvironment.has(variable) ? "environment" : this.keyFound ? "keychain" : null;
-    return { variable, found: variable === null || source !== null, source, addressFound: false };
-  };
-  storeKey = async (variable: string, key: string): Promise<void> => {
-    this.stored.push([variable, key]);
-    this.keyFound = true;
-  };
-  failSave = false;
-  saveModel = async ({ model, customAddress }: ModelChange): Promise<void> => {
-    if (this.failSave) throw new Error("The disk is full");
-    this.inUse = model;
-    if (customAddress !== undefined) this.customAddress = customAddress;
-  };
-  openShortcut = async (): Promise<string> => "Alt+Space";
-  close = (openBar?: boolean): void => {
-    this.closed = true;
-    this.openedBar = openBar;
-  };
-}
 
 /** A clock the test moves by hand. */
 class FakeTimer {
@@ -589,7 +514,7 @@ describe("welcome", () => {
     expect(inUse()).toBe(`Your tasks are set to run on openrouter/anthropic/claude-haiku-5.5.${said}`);
   });
 
-  it("follows what Settings changes while the last page is open, and reads nothing before it is", async () => {
+  it("follows what Settings changes while the last page is open, and before it is only asks once for the language", async () => {
     api.granted = ALL;
     api.keyFound = true;
     api.voice = new FakeVoiceSetup();
@@ -598,9 +523,10 @@ describe("welcome", () => {
     const choice = api.choice;
     api.choice = async () => ((reads += 1), choice());
     await start();
+    const atStart = reads;
     api.settingsChanged();
     await flush();
-    expect(reads).toBe(1);
+    expect(reads).toBe(atStart + 1);
     await click("Not now");
     expect(inUse()).toContain("anthropic/claude-haiku-5.5. Your voice is set to dictation.");
     api.taskModel = "gemini-live";
@@ -1069,7 +995,7 @@ describe("getting started polish", () => {
     await click("Not now");
     await click("Not now");
     expect([title(), root.querySelector(".progress")?.textContent]).toEqual(["Almost set", "Step 4 of 4 · Ready"]);
-    expect(root.textContent).toContain("until it has Accessibility and Screen Recording and a model");
+    expect(root.textContent).toContain("until it has Accessibility, Screen Recording, and a model");
     expect(root.textContent).not.toContain("A first task to try");
     await click("Finish permissions");
     expect(title()).toBe(PERMISSIONS);
@@ -1117,7 +1043,7 @@ describe("getting started polish", () => {
     await click("暂时跳过");
     expect(title()).toBe("还差一步即可运行");
     expect(button("去配置模型")).toBeDefined();
-    expect(button("先试 Demo")).toBeDefined();
+    expect(button("先试演示模式")).toBeDefined();
   });
 });
 

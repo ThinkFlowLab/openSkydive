@@ -1,0 +1,11 @@
+{
+  "paused": {
+    "byButton": "Paused",
+    "byVoice": "Paused by voice",
+    "speaking": "Holding…",
+    "byHands": "Paused: you used the mouse or keyboard",
+    "byHandsDuringVoice": "Paused: you used the mouse or keyboard while voice held the task. Say 继续 or press Resume",
+    "whileYouWork": "Waiting until you stop using the mouse and keyboard",
+    "clickedUnasked": "Paused: a step may have clicked {text} (text on the screen), which you were not asked about. Look at the app, then resume or stop."
+  }
+}

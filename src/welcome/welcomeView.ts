@@ -3,7 +3,7 @@
 // Pages that are already done are left out.
 import { DEMO_MODEL, formatModelRef, isDemoModel } from "../core/modelRef";
 import { keysLabel, type Platform } from "../core/shortcuts";
-import { onboardingCopy, resolveUiLocale, type OnboardingCopy, type UiLocale } from "../core/uiLocale";
+import { fill, fillParts, listed, resolveUiLocale, textIn, type OnboardingText, type UiLocale } from "../i18n";
 import type { ModelConnectionState, Settings } from "../settings/api";
 import { inUseNote, type TaskChoice } from "../settings/inUse";
 import { isReady, type ModelChoice } from "../settings/modelPicker";
@@ -45,12 +45,27 @@ export const browserTimer: Timer = {
 
 type Step = "start" | "connect" | "permissions" | "ready";
 
+/** Whether drawing this page again would lose what the person chose or typed, or the end of what runs. */
+function keepsPage(root: HTMLElement, step: Step): boolean {
+  const said = [...root.querySelectorAll("[role=alert]")].some(({ textContent }) => textContent !== "");
+  return step === "connect" || said || root.querySelector("button:disabled:not([hidden])") !== null;
+}
+
+/** A language changed in Settings is taken now, or with the next page where drawing this one again would lose something. */
+function followLanguage(api: WelcomeApi, root: HTMLElement, step: () => Step, take: (language: NonNullable<Settings["uiLanguage"]>) => void, render: () => void): void {
+  api.watchSettings(() => void api.choice().then(({ uiLanguage }) => {
+    if (uiLanguage === undefined) return;
+    take(uiLanguage);
+    if (resolveUiLocale(uiLanguage) !== root.lang && !keepsPage(root, step())) render();
+  }, () => {}));
+}
+
 export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, timer: Timer = browserTimer): Promise<void> {
   const platform = api.platform();
   const mac = platform === "mac";
   let choice: ModelChoice & TaskChoice & SafetyChoice = await api.choice();
   const locale = (): UiLocale => api.uiLocale ?? resolveUiLocale(choice.uiLanguage);
-  const copy = (): OnboardingCopy => onboardingCopy(locale());
+  const copy = (): OnboardingText => textIn(locale()).onboarding;
   let modelReady = isDemoModel(choice.model) || isReady(choice, await api.keyStatus(choice.model.provider));
   // Session only. Saving the same model again cannot turn a failed probe into a success.
   let connection: ModelConnectionState = "not_tested";
@@ -106,8 +121,6 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
 
   const goTo = (target: number | null): void => {
     if (target === null || target === index) return;
-    stopPolling();
-    stopPolling = () => {};
     index = target;
     render();
   };
@@ -128,9 +141,11 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     const t = copy();
     const plan = planned();
     const at = plan.indexOf(step);
-    return el("div", { class: "progress", "aria-label": `Step ${at + 1} of ${plan.length}` }, [
+    return el("div", { class: "progress", "aria-label": fill(t.stepOf, { current: at + 1, total: plan.length }) }, [
       el("span", { class: "dots" }, plan.map((_, i) => el("span", { class: i < at ? "step-mark done" : i === at ? "step-mark on" : "step-mark" }))),
-      t.stepProgress(at + 1, plan.length, step === "ready" && connection === "failed" ? t.almostSetTitle : t.stepLabel(step)),
+      fill(t.stepProgress, {
+        current: at + 1, total: plan.length, label: step === "ready" && connection === "failed" ? t.almostSetTitle : t.stepLabels[step],
+      }),
     ]);
   }
 
@@ -222,14 +237,14 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     const pageRevision = revision;
     const t = copy();
     const startButton = button(t.start, "primary", () => api.close(true));
-    const howDemo = el("p", {}, [t.demoReadyPrefix, el("kbd", {}, [shortcut]), t.demoReadySuffix]);
+    const howDemo = el("p", {}, fillParts(t.demoReady, { key: el("kbd", {}, [shortcut]) }));
     if (isDemoModel(choice.model)) {
       return [el("h1", {}, [t.readyTitle]), howDemo, actions(startButton, ...back())];
     }
     if (connection === "failed") {
       return [
         el("h1", {}, [t.almostSetTitle]),
-        el("p", { class: "alert", role: "alert" }, [t.retryConnection(formatModelRef(choice.model))]),
+        el("p", { class: "alert", role: "alert" }, [fill(t.retryConnection, { model: formatModelRef(choice.model) })]),
         actions(button(t.setUpModel, "primary", () => jumpTo(route === null ? "start" : "connect")), button(t.notNow, "", () => api.close(false)), ...back()),
       ];
     }
@@ -246,10 +261,10 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     }
     const endButtons: HTMLButtonElement[] =
       missingKeys.length === 0 ? [startButton, ...back()] : [...fixButtons, button(t.start, "", () => api.close(true)), ...back()];
-    const missingText = missing.join(t.missingJoiner);
+    const missingText = listed(missing, locale());
     return [
       el("h1", {}, [missing.length === 0 ? t.readyTitle : t.almostSetTitle]),
-      ...(missing.length === 0 ? [firstTask(t)] : [el("p", {}, [mac ? t.almostSetMac(missingText) : t.almostSetOther(missingText)])]),
+      ...(missing.length === 0 ? [firstTask(t)] : [el("p", {}, [fill(mac ? t.almostSetMac : t.almostSetOther, { missing: missingText })])]),
       ...tipsAndInUse(api, shortcut, choice, !modelReady, t, (nextChoice) => void (choice = { ...choice, ...nextChoice })),
       fixError,
       actions(...endButtons),
@@ -267,12 +282,17 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
   function connectionLine(): HTMLElement[] {
     if (!modelReady || isDemoModel(choice.model) || connection === "failed") return [];
     const model = formatModelRef(choice.model);
-    if (connection === "verified") return [el("p", { class: "ok" }, [copy().connectionVerifiedFor(model)])];
-    return [el("p", { class: "hint" }, [copy().uncheckedModel(model)])];
+    if (connection === "verified") return [el("p", { class: "ok" }, [fill(copy().connectionVerifiedFor, { model })])];
+    return [el("p", { class: "hint" }, [fill(copy().uncheckedModel, { model })])];
   }
 
+  followLanguage(api, root, () => steps[index] as Step, (uiLanguage) => void (choice = { ...choice, uiLanguage }), render);
+
   function render(): void {
+    stopPolling();
+    stopPolling = () => {};
     revision += 1;
+    root.lang = locale();
     const step = steps[index] ?? "ready";
     const brand = el("div", { class: "welcome-brand" }, [
       el("img", { src: "/brand/logo.svg", alt: "", width: "22", height: "22" }),
@@ -296,10 +316,9 @@ function missingParts(granted: Permissions, modelReady: boolean): ("accessibilit
 /** Settings-aware pause/stop and confirmation guidance shared across macOS, Windows, and Linux. */
 function safetyLines(
   { pauseOnInput = true, confirmRisky = true, confirmAll = false }: SafetyChoice,
-  t: OnboardingCopy,
+  t: OnboardingText,
 ): { pause: (string | HTMLElement)[]; ask: string } {
-  const [before, after] = pauseOnInput ? t.pauseTipOn : t.pauseTipOff;
-  const pause: (string | HTMLElement)[] = [before, el("kbd", {}, ["Esc"]), after];
+  const pause = fillParts(pauseOnInput ? t.pauseTipOn : t.pauseTipOff, { key: el("kbd", {}, ["Esc"]) });
   const ask = confirmAll ? t.askAllTip : confirmRisky ? t.askRiskyTip : t.askOffTip;
   return { pause, ask };
 }
@@ -324,17 +343,17 @@ function forTasksOnly(api: WelcomeApi): ConnectApi {
 }
 
 /** What happens to what the person says; nothing for a voice that could not be read. */
-function voiceTip(source: VoiceSource | null, { dictation, platform }: WelcomeApi, t: OnboardingCopy): string[] {
+function voiceTip(source: VoiceSource | null, { dictation, platform }: WelcomeApi, t: OnboardingText): string[] {
   if (source === null) return [];
   if (source !== "dictation") return [t.otherVoiceNote];
   if (!dictation) return [];
   return [platform() === "mac" ? t.dictationNoteMac : t.dictationNoteOther];
 }
 
-function tips(api: WelcomeApi, shortcut: string, safety: SafetyChoice, source: VoiceSource | null, t: OnboardingCopy): HTMLElement[] {
+function tips(api: WelcomeApi, shortcut: string, safety: SafetyChoice, source: VoiceSource | null, t: OnboardingText): HTMLElement[] {
   const { pause, ask } = safetyLines(safety, t);
   const lines: (string | HTMLElement)[][] = [
-    [t.pressShortcutPrefix, el("kbd", {}, [shortcut]), t.pressShortcutSuffix(api.voice !== null || api.dictation)],
+    fillParts(api.voice !== null || api.dictation ? t.pressShortcut.speak : t.pressShortcut.type, { key: el("kbd", {}, [shortcut]) }),
     voiceTip(source, api, t),
     pause,
     [ask],
@@ -350,7 +369,7 @@ function tipsAndInUse(
   shortcut: string,
   initial: SafetyChoice,
   modelMissing: boolean,
-  t: OnboardingCopy,
+  t: OnboardingText,
   onChoice: (next: ModelChoice & TaskChoice & SafetyChoice) => void,
 ): HTMLElement[] {
   const { voice } = api;
@@ -369,8 +388,8 @@ function tipsAndInUse(
 }
 
 /** The panel offers the same task under its box until a task was done. */
-const firstTask = (t: OnboardingCopy): HTMLElement =>
-  el("div", { class: "first-task" }, [el("strong", {}, [t.firstTaskTitle]), el("span", {}, [t.firstTaskBody(t.starters[0])])]);
+const firstTask = (t: OnboardingText): HTMLElement =>
+  el("div", { class: "first-task" }, [el("strong", {}, [t.firstTaskTitle]), el("span", {}, [fill(t.firstTaskBody, { task: t.starters[0] as string })])]);
 
 function button(label: string, kind: string, onClick: () => void): HTMLButtonElement {
   const node = el("button", { type: "button", class: kind ? `btn ${kind}` : "btn" }, [label]);
@@ -379,7 +398,7 @@ function button(label: string, kind: string, onClick: () => void): HTMLButtonEle
 }
 
 /** A choice on the first page: its name, and what it means. */
-function card([name, about]: readonly [string, string], onClick: () => void): HTMLButtonElement {
+function card({ name, about }: { name: string; about: string }, onClick: () => void): HTMLButtonElement {
   const node = el("button", { type: "button", class: "start-card" }, [el("strong", {}, [name]), el("span", {}, [about])]);
   node.addEventListener("click", onClick);
   return node;

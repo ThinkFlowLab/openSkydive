@@ -89,3 +89,65 @@ async def test_a_negated_sum_that_ends_as_a_question_starts_nothing():
 async def test_a_request_with_sums_starts_when_the_quote_writes_them_in_words():
     app = await said(SUMS, SUMS_IN_WORDS)
     assert [e.fields["text"] for e in app.of("voice_request")] == [SUMS]  # what runs is the transcript
+
+
+# The ear often quotes only part of a long sentence. The first two are from a live run (2026-12-25).
+LONG = "我现在想请你帮我一个小忙，麻烦你先打开这台电脑上自带的计算器，然后再里面帮我算一下 25 + 18 等于多少。算好以后把结留在计算器上面就可了。"
+PART = "麻烦你先打开这台电脑上自带的计算器，然后再里面帮我算一下25加18等于多少"
+
+
+@pytest.mark.parametrize("quote, transcript", [
+    (PART, LONG), (PART.replace("25加18", "25 + 18"), LONG.replace("25 + 18", "25 加 18")),
+    ("算二十五加十八", "你好，算 25+18。谢谢"), ("算2.5加1.8", "你好，算 2.5 + 1.8。谢谢"), ("算1,500加3", "算 1,500 + 3。谢谢"),
+    ("算25加18", "先打开计算器，算 25 + 18，再把 -5 写下来"), ("打开C++，算25加18", "你好。打开 C++ 算 25 + 18。谢谢"),
+    ("calculate 25加18", "Hello. Calculate 25 + 18. Thanks")])
+def test_part_of_a_request_may_write_its_plus_another_way(quote, transcript):
+    assert grounded(quote, transcript)
+
+
+@pytest.mark.parametrize("quote, transcript", [
+    # another number, or a part of one
+    ("算25加18", "你好，算 25 + 19。谢谢"), ("算25加18", "你好，算 25 + 180。谢谢"), ("25加18", "你好，算 125 + 18。谢谢"),
+    ("算18加25", "你好，算 25 + 18。谢谢"), ("算25加18加3", "你好，算 25 + 18。谢谢"),
+    ("算25加18", "你好，算 2.5 + 18。谢谢"), ("算25加18", "你好，算 25 + 1.8。谢谢"), ("算25加1", "你好，算 25 + 1.8。谢谢"),
+    ("5加18", "你好，算 2.5 + 18。谢谢"), ("算2.5加18", "你好，算 25 + 18。谢谢"),
+    # a sign that only one of them has
+    ("算25加18", "你好，算 25 + -18。谢谢"), ("算25加-18", "你好，算 25 + 18。谢谢"), ("算25加18", "你好，算 -25 + 18。谢谢"),
+    ("25加18", "你好，算负 25 + 18。谢谢"), ("算25加18", "你好，算 25 + 负 18。谢谢"),
+    # another operation
+    ("算25加18", "你好，算 25 - 18。谢谢"), ("算25加18", "你好，算 25 * 18。谢谢"), ("算25加18", "你好，算 25 18。谢谢"),
+    ("算25加18", "你好，算 25 = 18。谢谢"), ("算25加18", "你好，算 25 & 18。谢谢"),
+    # a no in the sentence: none of it is quoted in part
+    ("算25加18", "不要算 25 + 18。谢谢"), ("算 25 + 18", "不要算 25 加 18。谢谢"), ("25加18", "先别算 25 + 18。谢谢"),
+    ("不要算25加18", "你好，算 25 + 18。谢谢"),
+    # a plus that is not between two numbers is a word, a name or the start of a phone number
+    ("加18个人", "你好， + 18 个人。谢谢"), ("加18个人", "你好， +18 个人。谢谢"), ("群里加18个人", "你好，群里 + 18 个人。谢谢"),
+    ("打开C加加", "你好，打开 C++。谢谢"), ("打开C加加17", "你好，打开 C++17。谢谢"), ("打开 a加b.txt", "你好，打开 a+b.txt。谢谢"),
+    ("拨打加86138", "你好，拨打 +86 138。谢谢"), ("拨打 86138", "你好，拨打 +86 138。谢谢"),
+    ("算25加加18", "你好，算 25 ++ 18。谢谢"), ("算25加，18", "你好，算 25 + 18。谢谢"),
+    # one sum agrees, and a number, a sign or a bracket elsewhere does not
+    ("算25加18", "你好，算 25 + 18 + 3。谢谢"), ("算25加18", "你好，算 -(25 + 18)。谢谢"), ("算25加18*2", "你好，算 25 + 18 / 2。谢谢"),
+    ("算25加18*2", "你好，算 (25 + 18) * 2。谢谢"), ("算25加18乘以2", "你好，算 25 + 18 * 2。谢谢"),  # only the plus may differ
+    ("算三四万加2", "你好，算 340000 + 2。谢谢"), ("算25加18，500", "你好，算 25 + 18500。谢谢"), ("算25加18，500", "你好，算 25 + 18,500。谢谢"),
+    # another pause beside a number may be another number
+    ("算25加18，五", "你好，算 25 + 18.五。谢谢"), ("算25加18.五", "你好，算 25 + 18，五。谢谢"),
+    ("算25加18，000", "你好，算 25 + 18 000。谢谢"), ("算25加18 000", "你好，算 25 + 18，000。谢谢"),
+    ("算12 × 7，五", "你好，算 12 × 7.五。好"), ("算3加4，再算25加", "算 3 + 4，再算 25 加\n18。好"),
+    ("5加18", "算 2。5 + 18。谢谢"),  # as before, a number does not begin just after another one
+    # words left out or changed, which may be a no in any language
+    ("算25加18", "无需算 25 + 18。谢谢"), ("算25加18", "我没让你算 25 + 18。谢谢"), ("算25加18", "你好，算 25 + 18 就免了。谢谢"),
+    ("calculate 25加18", "Hello. Don't calculate 25 + 18. Thanks"),
+    ("calculate 25加18", "Never calculate 25 + 18. Thanks"),
+    (PART.replace("麻烦你先打开", "帮我先打开"), LONG), ("我先请你帮我一个小忙，" + PART, LONG)])
+def test_part_of_another_request_is_still_not_what_was_said(quote, transcript):
+    assert not grounded(quote, transcript)
+
+
+async def test_a_long_request_starts_when_the_ear_quotes_part_of_it():
+    app = await said(LONG, PART)
+    assert [e.fields["text"] for e in app.of("voice_request")] == [LONG]  # what runs is all that was said
+
+
+def test_a_very_long_transcript_is_not_searched_for_every_part():
+    clauses = ["算 9 + 9"] * 400
+    assert not grounded("算 9加9", "，".join(clauses)) and grounded("算 9加9", "，".join(clauses[:60]))

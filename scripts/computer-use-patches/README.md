@@ -98,6 +98,12 @@ Each patch's note says what it does in full. In short:
   a window.
 - `0041-keep-pasted-text-until-the-control-has-it-on-linux.patch`: on Linux, pasted text stays on the clipboard
   until the target control reports inserted text, for 1 s at most, so Chrome no longer pastes nothing.
+- `0042-read-a-windows-tree-with-fewer-questions-on-windows.patch`: on Windows a read no longer parses and writes
+  again a tree that it only passes on, asks for pattern properties only where the pattern is, takes window
+  handles together with the elements, and throws no exception for a field that an element does not have.
+- `0045-keep-a-click-in-the-window-in-front-from-becoming-a-drag-on-windows.patch`: on Windows a left click in the window
+  in front is pressed and released in one step. A file list could take the pause between the two for a drag, and a double
+  click then waited until the time limit. If it still becomes a drag, the click is reported as not confirmed.
 
 ## Adding a patch
 

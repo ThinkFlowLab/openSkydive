@@ -1,4 +1,5 @@
 // The one list of model providers. The bridge and the core read the same file.
+import type { UiText } from "../i18n";
 import listed from "../../bridge/openskydive_bridge/providers.json";
 
 export interface ProviderInfo {
@@ -14,8 +15,15 @@ export interface ProviderInfo {
   keyOptional: boolean;
   /** The one model filled in for the person, or empty when the server names its own. */
   suggestedModel: string;
-  /** What a person has to do besides choosing it, or empty. */
-  about: string;
 }
 
 export const PROVIDER_LIST: readonly ProviderInfo[] = listed;
+
+/** Its name; "Custom server" is no product and has one in each language. */
+export const providerName = ({ id, name }: ProviderInfo, text: UiText): string => (id === "custom" ? text.providers.customName : name);
+
+/** What a person has to do besides choosing it, or empty. */
+export function aboutProvider({ id }: ProviderInfo, text: UiText): string {
+  const { about } = text.providers;
+  return Object.hasOwn(about, id) ? about[id as keyof typeof about] : "";
+}
