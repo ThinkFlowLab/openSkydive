@@ -9,7 +9,8 @@ const MODEL = { provider: "openrouter", model: "anthropic/claude-haiku-5.5" };
 /** The app's commands as the windows call them, on this platform. */
 function app(platform: string, asked: string[], answer: (command: string, args: unknown) => unknown = () => undefined): void {
   mockIPC((command, args) => {
-    asked.push(command);
+    const readies = command === "send_command" && (args as { line: string }).line.includes('"get_ready"');
+    asked.push(readies ? "get_ready" : command);
     const own = answer(command, args);
     if (own !== undefined) return own;
     switch (command) {

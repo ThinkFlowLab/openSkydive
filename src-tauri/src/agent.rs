@@ -79,6 +79,13 @@ impl Agent {
 
     pub fn send(&self, line: &str) {
         let command = serde_json::from_str::<serde_json::Value>(line).unwrap_or_default();
+        if command["type"] == "get_ready" {
+            // Nobody asked for a task yet: no bridge is started or replaced for it, and no failure is shown.
+            if !self.stale.load(Ordering::SeqCst) {
+                self.tell_if_running(line);
+            }
+            return;
+        }
         let opening = turns_voice_on(&command);
         if !self.is_busy() && self.stale.swap(false, Ordering::SeqCst) {
             self.replace(opening);
@@ -479,6 +486,31 @@ mod tests {
             .as_str()
             .unwrap()
             .starts_with("Couldn't start the agent"));
+    }
+
+    const GET_READY: &str = r#"{"dir":"command","type":"get_ready"}"#;
+
+    #[test]
+    fn getting_ready_starts_no_bridge_and_says_nothing_when_none_can_start() {
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let missing =
+            || Invocation { program: "/no/such/python".into(), args: vec![], cwd: "/".into(), env: vec![] };
+        let agent = Agent::new(missing, Arc::new(move |line| tx.lock().unwrap().send(line).unwrap()));
+        agent.send(GET_READY);
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn getting_ready_reaches_a_running_bridge_but_not_one_about_to_be_replaced() {
+        let (agent, rx) = agent("while read line; do echo \"$line\"; done");
+        agent.send(START);
+        assert_eq!(rx.recv_timeout(WAIT).unwrap(), START);
+        agent.send(GET_READY);
+        assert_eq!(rx.recv_timeout(WAIT).unwrap(), GET_READY);
+        agent.stale.store(true, Ordering::SeqCst);
+        agent.send(GET_READY);
+        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
     }
 
     const DONE: &str = r#"{"dir":"event","type":"done","task":"t1","summary":"","steps":0}"#;

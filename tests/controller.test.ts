@@ -55,6 +55,27 @@ const start = (text = "Export this report"): void => {
 const REFUSED_LINE =
   '{"dir":"event","task":"r1","type":"stopped"}';
 
+describe("getting ready when the bar opens", () => {
+  let asked: number;
+  const readying = (): Controller =>
+    new Controller({ transport, render: () => {}, clock: () => now, newTaskId: () => "t1", openPane: () => {}, getReady: () => void asked++ });
+  beforeEach(() => void (asked = 0));
+
+  it("asks each time the person opens it", () => {
+    const bar = readying();
+    bar.handle({ type: "open" });
+    expect(asked).toBe(1);
+    bar.handle({ type: "close" });
+    bar.handle({ type: "open" });
+    expect(asked).toBe(2);
+  });
+
+  it("does not ask when another agent opens it", () => {
+    readying().handle({ type: "open", remote: true });
+    expect(asked).toBe(0);
+  });
+});
+
 describe("the pause key, when its first key paused the task by itself", () => {
   const paused: AgentEvent = { type: "paused", task: "t1", reason: "Paused: you used the mouse or keyboard", resumable: true };
   const press = (): void => {
