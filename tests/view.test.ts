@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { HANDS_BUSY, initialState, reduce, takesDictation, type OverlayInput, type OverlayState } from "../src/core/overlayState";
+import { initialState, reduce, takesDictation, type OverlayInput, type OverlayState } from "../src/core/overlayState";
 import { defaultBindings, keyLabels, NO_KEY_LABELS, type KeyLabels } from "../src/core/shortcuts";
 import { routeKey, routeShortcut } from "../src/core/shortcutRouter";
 import type { VoiceProvider, VoiceSource } from "../src/core/protocol";
@@ -2039,8 +2039,7 @@ describe("an area agreement", () => {
 
   it("shows the stop key on a pill with no buttons, which could not be clicked", () => {
     show(state([...started, { type: "step", task: "t1", n: 1, title: "Clicking", dry: false }, busy]));
-    expect(text("[data-part=pill] [data-part=title]")).toBe(HANDS_BUSY);
-    expect(HANDS_BUSY).toBe("Clicking in the area: press Esc to stop (moving the mouse also stops it)");
+    expect(text("[data-part=pill] [data-part=title]")).toBe("Clicking in the area: press Esc to stop (moving the mouse also stops it)");
     expect(root.querySelectorAll("[data-part=pill] button")).toHaveLength(0);
   });
 

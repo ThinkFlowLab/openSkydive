@@ -23,7 +23,7 @@ OVERLAY = (*PAGE, "tests/", "protocol/", "qa/overlay-webkit/",
            "qa/replay/duplex_controller.mjs")
 CORE = ("src-tauri/", "protocol/", "qa/replay/duplex_native.rs", "qa/replay/duplex_windows.rs",
         "bridge/openskydive_bridge/providers.json", "bridge/openskydive_bridge/languages.py",
-        "src/i18n/")
+        "bridge/openskydive_bridge/messages.json", "src/i18n/")
 BRIDGE_CODE = ("bridge/openskydive_bridge/", "bridge/native/", "bridge/pyproject.toml")
 BRIDGE = ("bridge/", "protocol/")
 SCREEN_STREAM = (*BRIDGE, "scripts/build-screen-stream.sh", "scripts/build-exe.ps1", "scripts/build-linux.sh",

@@ -6,15 +6,19 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::backend::{AgentBackend, Invocation, ProcessBackend};
+use crate::said::Said;
 use crate::settings::{InForce, Settings};
 use crate::tracker::TaskTracker;
 
 pub type Sink = Arc<dyn Fn(String) + Send + Sync>;
-const VOICE_LOST: &str = r#"{"dir":"event","type":"live_voice","on":false,"connected":false,"spent_usd":0.0,"reason":"Voice stopped with the agent. Turn Cloud voice on again."}"#;
 pub type ExitHook = Arc<dyn Fn() + Send + Sync>;
 
-/// Why a task ends that could see more than the bar says by now.
-const SEES_LESS: &str = "You changed what the agent may see, so this task was ended.";
+/// What the overlay hears when cloud voice goes away with the bridge.
+fn voice_lost() -> String {
+    let mut event = serde_json::json!({ "dir": "event", "type": "live_voice", "on": false, "connected": false, "spent_usd": 0.0 });
+    said!("bar.said.voiceLost").put(&mut event, "reason");
+    event.to_string()
+}
 
 struct Running {
     backend: ProcessBackend,
@@ -104,15 +108,15 @@ impl Agent {
         // Read under this lock: `close` ends whatever was started before it, and nothing is started after it.
         if self.closed.load(Ordering::SeqCst) {
             drop(running);
-            return self.fail("openSkydive is installing an update");
+            return self.fail(said!("core.task.updating"));
         }
         if let Err(error) = self.ensure_running(&mut running, &self.invocation) {
-            return self.fail(&format!("Couldn't start the agent: {error}"));
+            return self.fail(said!("core.task.notStarted", error = error.to_string()));
         }
         if let Some(started) = running.as_mut() {
             if let Err(error) = started.backend.send(line) {
                 drop(running);
-                self.fail(&format!("Couldn't reach the agent: {error}"));
+                self.fail(said!("core.task.notReached", error = error.to_string()));
             }
         }
     }
@@ -206,7 +210,7 @@ impl Agent {
             let line = serde_json::json!({ "dir": "command", "type": "private_mode", "on": settings.private_mode });
             self.tell_if_running(&line.to_string());
         }
-        let ended = self.sees_more_than(settings) && self.end_task(SEES_LESS);
+        let ended = self.sees_more_than(settings) && self.end_task(said!("core.task.seesLess"));
         if !ended && before.restarts_bridge(settings) {
             self.restart();
         }
@@ -221,7 +225,7 @@ impl Agent {
 
     /// Ends the task that runs, if there is one, and says why. The bridge is told to stop, so that a step under way lets
     /// go of the mouse and the keys, and is replaced before the next command.
-    fn end_task(&self, reason: &str) -> bool {
+    fn end_task(&self, reason: Said) -> bool {
         let Some((stop, failed)) = self.tracker.lock().unwrap().end(reason) else { return false };
         self.stale.store(true, Ordering::SeqCst);
         // First, so that another agent waiting for its step hears why, before the bridge says "stopped".
@@ -235,13 +239,13 @@ impl Agent {
         // Keep a pending click for the new process. Never re-arm a request revoked by close or Private.
         let lost = if opening { self.duplex.stop_device() } else { self.duplex.stop() };
         if lost {
-            (self.sink)(VOICE_LOST.to_owned());
+            (self.sink)(voice_lost());
         }
         self.stale.store(false, Ordering::SeqCst);
         *self.running.lock().unwrap() = None;
     }
 
-    fn fail(&self, reason: &str) {
+    fn fail(&self, reason: Said) {
         if let Some(event) = self.tracker.lock().unwrap().failure(reason) {
             (self.sink)(event);
         }
@@ -284,7 +288,7 @@ impl Agent {
                 return;
             }
             if duplex.stop() {
-                sink(VOICE_LOST.to_owned());
+                sink(voice_lost());
             }
             let failure = tracker.lock().unwrap().bridge_ended();
             if let Some(event) = failure {
@@ -486,6 +490,7 @@ mod tests {
             .as_str()
             .unwrap()
             .starts_with("Couldn't start the agent"));
+        assert_eq!(event["say"]["reason"]["code"], "core.task.notStarted");
     }
 
     const GET_READY: &str = r#"{"dir":"command","type":"get_ready"}"#;
@@ -594,6 +599,9 @@ mod tests {
         assert!(agent.close());
         let lost = rx.recv_timeout(WAIT).unwrap();
         assert!(lost.contains("Voice stopped with the agent"), "a click on the microphone still waits: {lost}");
+        let event: serde_json::Value = serde_json::from_str(&lost).unwrap();
+        assert_eq!((&event["on"], &event["connected"]), (&false.into(), &false.into()));
+        assert_eq!(event["say"]["reason"]["code"], "bar.said.voiceLost");
         assert!(agent.refuses_tasks());
         assert!(agent.running.lock().unwrap().is_none());
         agent.send(r#"{"dir":"command","type":"set_mode","mode":"act"}"#);
@@ -603,6 +611,7 @@ mod tests {
         let refused: serde_json::Value = serde_json::from_str(&rx.recv_timeout(WAIT).unwrap()).unwrap();
         assert_eq!((&refused["type"], &refused["task"]), (&"failed".into(), &"t1".into()));
         assert_eq!(refused["reason"], "openSkydive is installing an update");
+        assert_eq!(refused["say"]["reason"]["code"], "core.task.updating");
         agent.open();
         assert!(!agent.refuses_tasks());
         agent.send(START);
@@ -791,7 +800,7 @@ mod tests {
         assert!(!app.agent.is_busy());
         let said = [app.next(), app.next()].map(|line| serde_json::from_str::<serde_json::Value>(&line).unwrap());
         let of = |kind: &str| said.iter().find(|line| line["type"] == kind).unwrap();
-        assert_eq!((&of("failed")["task"], &of("failed")["reason"]), (&"t1".into(), &SEES_LESS.into()));
+        assert_eq!((&of("failed")["task"], &of("failed")["reason"]), (&"t1".into(), &"You changed what the agent may see, so this task was ended.".into()));
         assert_eq!(of("private_mode")["on"], true);
         // The bridge is told to stop, and its echo of that is about a task that is over: nobody hears it.
         let stop = r#"{"dir":"command","task":"t1","type":"stop"}"#;

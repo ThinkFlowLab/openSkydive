@@ -84,6 +84,8 @@ const VALUES: Record<string, Said> = {
 const sample = ([code, text]: [string, string]): Said => asCore(code, Object.fromEntries([...text.matchAll(/\{(\w+)\}/g)].map(([, name]) => [name!, VALUES[name!]!])));
 /** Each sentence the core has in these groups. */
 const everyOne = (...groups: string[]): Said[] => groups.flatMap(sentencesOf).map(sample);
+/** The field of an event with a sentence of the core, whose code goes beside it. */
+const saidIn = (field: string, said: Said): object => (typeof said === "string" ? { [field]: said } : { [field]: said.text, say: { [field]: said.say } });
 const refuses = (code: string) => (): Promise<never> => readable(Promise.reject(sample(sentencesOf(code)[0]!)));
 
 /** What the bar says about a settings file it could not read, by what became of the file. */
@@ -236,7 +238,12 @@ const BAR: [string, Screen][] = [
   ["cloud voice, task window", bar({ inputs: [open, picturesOf("qwen", true, false), ...cloud] })],
   ["cloud voice, whole screen", bar({ inputs: [open, picturesOf("qwen", false, true), ...cloud] })],
   ["local voice on", bar({ inputs: [open, link("asr-chat"), listening] })],
-  ["voice lost with the agent", bar({ inputs: [open, link("qwen", false, "Voice stopped with the agent. Turn Cloud voice on again.", false)] })],
+  ["voice lost with the agent", bar({ inputs: [open, { ...link("qwen", false, "", false), ...saidIn("reason", asCore("bar.said.voiceLost")) } as OverlayInput] })],
+  ...["seesLess", "callerLeft", "updating", "notStarted", "notReached"].flatMap((why) =>
+    pillAndPanel(`the core ended the task, ${why}`, { inputs: [...working, { ...failed(""), ...saidIn("reason", sample(sentencesOf(`core.task.${why}`)[0]!)) } as OverlayInput] })),
+  ["the bar stays unclickable", bar({ inputs: [...working, { type: "hands", task: "t1", state: "free", agreement: "a1", ...saidIn("notice", asCore("core.task.stuck", {
+    message: asCore("core.task.stuckBoth", { first: asCore("core.task.stuckClicks", { error: "HTTP 401" }), second: asCore("core.task.stuckEsc", { error: "HTTP 401" }) }),
+  })) } as OverlayInput] })],
   ["history, empty", bar({ inputs: [open, { type: "ui/toggleDrawer", drawer: "history" }], past: [] })],
   ["the recognizer missed a change", bar({ inputs: [...working, ...cloud, paused("Paused"), alert({ code: "voiceSaid.undeliveredWords", values: { words: "改成蓝色" } })], more: { view: "pill" } })],
   ["the recognizer missed a request", bar({ inputs: [...working, ...cloud, alert({ code: "voiceSaid.sayAgainWords", values: { words: "改成蓝色" } })], more: { view: "pill" } })],

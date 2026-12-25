@@ -1,14 +1,17 @@
 use std::{env, fs, path::Path};
 
-const ENGLISH: &str = "../src/i18n/en.json";
+/// The core's sentences are among the pages' texts; it also says some of the bridge's.
+const ENGLISH: [&str; 2] = ["../src/i18n/en.json", "../bridge/openskydive_bridge/messages.json"];
 
 fn main() {
     // include_image! embeds these at compile time without telling cargo to watch them.
     println!("cargo:rerun-if-changed=icons");
-    println!("cargo:rerun-if-changed={ENGLISH}");
-    let words = serde_json::from_str(&fs::read_to_string(ENGLISH).expect("the English texts")).expect("en.json is JSON");
     let mut arms = String::new();
-    sentences(&words, "", &mut arms);
+    for file in ENGLISH {
+        println!("cargo:rerun-if-changed={file}");
+        let words = serde_json::from_str(&fs::read_to_string(file).expect("the English texts")).expect("they are JSON");
+        sentences(&words, "", &mut arms);
+    }
     let out = Path::new(&env::var("OUT_DIR").expect("cargo sets OUT_DIR")).join("english.rs");
     fs::write(out, format!("macro_rules! english {{ {arms} }}")).expect("the English texts are written");
     tauri_build::build()

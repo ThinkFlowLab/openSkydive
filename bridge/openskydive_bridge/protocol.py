@@ -6,7 +6,7 @@ from types import MappingProxyType
 from typing import Any, Callable, Literal, Mapping
 
 from .app_notes import is_app_notes
-from .messages import says
+from .messages import heard, says
 from .redact import scrub_tree
 
 MODES = ("act", "dry", "guide")
@@ -101,6 +101,12 @@ class Command:
             return self.fields[name]
         except KeyError:
             raise AttributeError(name) from None
+
+    def said(self, name: str) -> str | None:
+        """The app's own words in this field, with their code; None without the field."""
+        says_which = self.fields.get("say")
+        text = self.fields.get(name)
+        return None if text is None else heard(text, says_which.get(name) if isinstance(says_which, dict) else None)
 
 
 @dataclass(frozen=True)

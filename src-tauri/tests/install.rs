@@ -82,10 +82,10 @@ fn it_downloads_then_installs() {
 }
 
 /// How the last state names itself, and which sentence it gives.
-fn why(app: &App) -> (&'static str, Option<&'static str>) {
+fn why(app: &App) -> (&'static str, Option<String>) {
     match app.shown.borrow().last() {
-        Some(Install::Ready { why }) => ("ready", why.code()),
-        Some(Install::Failed { why }) => ("failed", why.code()),
+        Some(Install::Ready { why }) => ("ready", why.code().map(String::from)),
+        Some(Install::Failed { why }) => ("failed", why.code().map(String::from)),
         other => panic!("gives no reason: {other:?}"),
     }
 }
@@ -96,7 +96,7 @@ fn a_running_task_keeps_the_download_for_the_next_click() {
     let kept = run(&busy, None);
     assert_eq!(kept, Some("v2"));
     assert_eq!(busy.shown.borrow()[..2], [DOWNLOADING, Install::Installing]);
-    assert_eq!(why(&busy), ("ready", Some("core.update.taskRuns")));
+    assert_eq!(why(&busy), ("ready", Some("core.update.taskRuns".into())));
     assert!(busy.did.borrow().is_empty());
 
     let idle = app(Err(Stop::Failed("not asked again".into())));
@@ -109,7 +109,7 @@ fn a_running_task_keeps_the_download_for_the_next_click() {
 fn another_agent_that_uses_the_app_stops_it_and_tasks_are_taken_again() {
     let app = App { others: Ok(true), ..app(Ok("v2")) };
     assert_eq!(run(&app, None), Some("v2"));
-    assert_eq!(why(&app), ("ready", Some("core.update.othersOpen")));
+    assert_eq!(why(&app), ("ready", Some("core.update.othersOpen".into())));
     assert_eq!(*app.did.borrow(), ["reopened"]);
 }
 
@@ -196,7 +196,7 @@ fn a_click_installs_the_release_it_was_shown_beside_and_no_other() {
     let newer = chosen(Some(release(true)), "v0.1.9", true).unwrap_err();
     assert!(newer.english().contains("v0.2.0 is out now"), "{newer}");
     for (found, here) in [(None, true), (Some(release(false)), true), (Some(release(true)), false)] {
-        assert_eq!(chosen(found, "v0.2.0", here).map_err(|why| why.code()), Err(Some("core.update.notHere")));
+        assert_eq!(chosen(found, "v0.2.0", here).map_err(|why| why.code().map(String::from)), Err(Some("core.update.notHere".into())));
     }
     assert!(!here(), "a test program is no installed app");
 }
@@ -277,7 +277,7 @@ fn a_list_without_this_program_is_a_failed_one() {
 fn a_second_copy_of_the_app_stops_it_before_the_download() {
     let second = App { copy: Ok(true), ..app(Ok("v2")) };
     assert_eq!(run(&second, None), None);
-    assert_eq!((second.shown.borrow().len(), why(&second)), (2, ("failed", Some("core.update.othersOpen"))));
+    assert_eq!((second.shown.borrow().len(), why(&second)), (2, ("failed", Some("core.update.othersOpen".into()))));
     let unknown = App { copy: Err("no list".into()), ..app(Ok("v2")) };
     run(&unknown, None);
     assert_eq!(unknown.shown.borrow().last(), Some(&Install::Failed { why: "no list".into() }));

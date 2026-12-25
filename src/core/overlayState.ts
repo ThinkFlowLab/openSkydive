@@ -202,13 +202,14 @@ export interface Talk {
 
 export const DICTATION: Talk = { source: "dictation", ready: true, startsWithBar: false };
 
-/** The texts of the state that the bridge may have written. */
+/** The texts of the state that the bridge or the core may have written. */
 const SAID_TEXTS = {
   message: (state: OverlayState): string => state.message,
   detail: (state: OverlayState): string => state.detail,
   alert: (state: OverlayState): string => state.voiceAlert,
   voiceNote: (state: OverlayState): string => state.liveVoice.note,
   voiceFailure: (state: OverlayState): string => state.liveVoice.failure ?? "",
+  handsNotice: (state: OverlayState): string => state.handsNotice,
 };
 export type SaidText = keyof typeof SAID_TEXTS;
 export const textOf = (state: OverlayState, name: SaidText): string => SAID_TEXTS[name](state);
@@ -263,7 +264,7 @@ export interface OverlayState {
   confirm: ConfirmRequest | null;
   /** The one line the pill shows for paused, done, failed and stopped. */
   message: string;
-  /** Which of the bridge's sentences a text of this state is, by that text's name, for as long as the text is the same. */
+  /** Which sentence a text of this state is, by that text's name, for as long as the text is the same. */
   said: Partial<Record<SaidText, { text: string; say: Say }>>;
   /** True for the first seconds after a task ends: the bar shows how it ended more strongly, then settles. */
   fresh: boolean;
@@ -554,6 +555,7 @@ const toIdle = (state: OverlayState): OverlayState => ({
   micAtOpen: state.micAtOpen,
   micTaken: state.micTaken,
   liveVoice: { ...state.liveVoice, listening: false },
+  said: state.said,
   voiceAlert: state.voiceAlert,
   earlyYes: state.earlyYes,
   voiceNext: state.voiceNext,
@@ -843,7 +845,7 @@ function open(state: OverlayState, followUp: boolean): OverlayState {
   const mic = { micOn: state.micOn || state.micTaken, micTaken: false };
   if (state.phase === "idle") {
     const { liveVoice } = state;
-    const note = liveVoice.note === VOICE_NOT_CONNECTED ? "" : liveVoice.note;
+    const note = sayOf(state, "voiceNote")?.code === NOT_CONNECTED ? "" : liveVoice.note;
     return { ...state, ...opened, ...mic, phase: "prompt", liveVoice: { ...liveVoice, note } };
   }
   // A stopped task is over: only Follow up keeps what the person said for the next request, until the prompt closes.
@@ -1041,7 +1043,7 @@ function reduceUi(state: OverlayState, action: Exclude<UiAction, MicAction | Gui
     case "ui/openingVoice":
       return openingVoice(state, action.provider, action.note);
     case "ui/voiceNotConnected":
-      return { ...state, liveVoice: { ...LIVE_VOICE_OFF, note: VOICE_NOT_CONNECTED } };
+      return notConnected(state);
     case "ui/setMode":
       return picksMode(state, action.mode);
     case "ui/agentSetsMode":
@@ -1225,9 +1227,6 @@ function reduceTaskEvent(
 
 const isUiAction = (input: OverlayInput): input is UiAction => input.type.startsWith("ui/");
 
-/** Text on the pill while the bar lets the agent's clicks through. */
-export const HANDS_BUSY = "Clicking in the area: press Esc to stop (moving the mouse also stops it)";
-
 /** Events of the task that end the agreement; the core puts the bar back before they come, and so does this. */
 const ENDS_HANDS: readonly AgentEvent["type"][] = ["confirm", "failed", "done", "stopped", "paused"];
 
@@ -1236,7 +1235,7 @@ const asking = (state: OverlayState): boolean =>
   state.phase === "confirm" || (state.phase === "paused" && state.resumeTo === "confirm");
 
 function reduceHands(state: OverlayState, event: Extract<AgentEvent, { type: "hands" }>): OverlayState {
-  const noticed = event.notice === undefined ? state : { ...state, handsNotice: event.notice };
+  const noticed = event.notice === undefined ? state : withSaid({ ...state, handsNotice: event.notice }, { ...event, notice: event.notice }, { handsNotice: "notice" });
   if (event.state === "free") return noticed.hands === event.agreement ? { ...noticed, hands: null } : noticed;
   // Never over a question: its buttons could not be clicked.
   if (event.task !== state.task || !isRunning(state.phase) || asking(state)) return noticed;
@@ -1339,14 +1338,20 @@ function closeStaleConfirm(before: ConfirmRequest | null, state: OverlayState): 
   return { ...state, confirm: null, view: shown.view, focused: shown.focused };
 }
 
-// What the app says when the agent goes away with voice on: VOICE_LOST in src-tauri/src/agent.rs, word for word.
-export const VOICE_LOST = "Voice stopped with the agent. Turn Cloud voice on again.";
-/** What the bar says when the voice that started with it did not connect. */
-export const VOICE_NOT_CONNECTED = "Cloud voice could not connect, so it is off.";
+/** The voice that started with the bar did not connect. */
+const NOT_CONNECTED = "bar.said.voiceNotConnected";
+/** The core says it when the agent goes away with voice on (agent.rs). */
+const LOST_WITH_AGENT = "bar.said.voiceLost";
+
+function notConnected(state: OverlayState): OverlayState {
+  const text = textIn("en").bar.said.voiceNotConnected;
+  return { ...state, liveVoice: { ...LIVE_VOICE_OFF, note: text }, said: { ...state.said, voiceNote: { text, say: { code: NOT_CONNECTED, values: {} } } } };
+}
 
 /** The bridge started after voice was lost says "off" without a reason: the loss stays readable. */
-function voiceNote(before: LiveVoice, event: Extract<AgentEvent, { type: "live_voice" }>): string {
-  return !event.on && !event.reason && [VOICE_LOST, VOICE_NOT_CONNECTED].includes(before.note) ? before.note : event.reason;
+function voiceNote(state: OverlayState, event: Extract<AgentEvent, { type: "live_voice" }>): string {
+  const lost = [NOT_CONNECTED, LOST_WITH_AGENT].includes(String(sayOf(state, "voiceNote")?.code));
+  return !event.on && !event.reason && lost ? state.liveVoice.note : event.reason;
 }
 
 /** What voice was doing stays while it is on; the next session starts without it. */
@@ -1371,7 +1376,7 @@ function reduceLiveVoice(state: OverlayState, event: Extract<AgentEvent, { type:
   const provider = event.voice_provider ?? opening ?? (on && state.liveVoice.on ? state.liveVoice.provider : undefined);
   const liveVoice = {
     ...(provider ? { provider } : {}), ...keptActivity(on, state.liveVoice), ...unconnected(event, state.liveVoice), on, listening: on && state.liveVoice.listening,
-    connected: on && event.connected, spentUsd: event.spent_usd, note: voiceNote(state.liveVoice, event),
+    connected: on && event.connected, spentUsd: event.spent_usd, note: voiceNote(state, event),
   };
   const next = { ...(on ? withMicTaken(state) : state), liveVoice, voiceNext: on ? state.voiceNext : null };
   return withSaid(next, event, { voiceNote: "reason", voiceFailure: "reason" });
