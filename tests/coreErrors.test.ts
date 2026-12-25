@@ -84,3 +84,15 @@ it("says in Chinese why the running apps are not listed", async () => {
   await settings("privacy", (api) => { api.settings.privateMode = true; api.runningApps = rejects("core.apps.unreadable"); });
   await vi.waitFor(() => expect(alerts()).toEqual(["无法读取运行中的应用列表。"]));
 });
+
+it("says why there is no dictation in the language the person switches to in Settings", async () => {
+  const api = new FakeSettingsApi();
+  const view = await createSettingsView(root, api, "appearance", false, asCore("core.dictation.off"));
+  expect(root.textContent).toContain("Dictation is off on this Mac.");
+  api.settings.uiLanguage = "zh-CN";
+  view.update(structuredClone(api.settings));
+  await vi.waitFor(() => expect(root.textContent).toContain("这台 Mac 的听写未开启。"));
+  expect(root.textContent).not.toContain("Dictation is off on this Mac.");
+  await view.show("voice");
+  expect(root.textContent).toContain("这台 Mac 的听写未开启。");
+});

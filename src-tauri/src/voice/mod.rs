@@ -23,6 +23,8 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::said::Said;
+
 /// Text heard so far in one sentence; `final` closes the sentence.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Heard {
@@ -55,24 +57,28 @@ pub enum StopKind {
 /// tells the bar whether to keep the mic (it tries again the next time listening is asked for) or grey it out.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Stopped {
-    pub reason: String,
+    pub reason: Said,
     pub kind: StopKind,
 }
 
 impl Stopped {
-    pub fn lasting(reason: impl Into<String>) -> Self {
+    pub fn lasting(reason: impl Into<Said>) -> Self {
         Self { reason: reason.into(), kind: StopKind::Lasting }
     }
 
     /// `what` went wrong this time; the reason adds how to try again.
-    pub fn passing(what: &str) -> Self {
-        let what = what.trim_end();
-        let what = if what.ends_with('.') { what.to_string() } else { format!("{what}.") };
-        Self {
-            reason: format!("{what} Turn the mic off and on, or reopen the bar, to try again. You can type instead."),
-            kind: StopKind::Passing,
-        }
+    pub fn passing(what: impl Into<Said>) -> Self {
+        let what = match what.into() {
+            Said::Theirs(words) => Said::Theirs(sentence(&words) + "."),
+            own => own,
+        };
+        Self { reason: said!("dictation.tryAgain", reason = what), kind: StopKind::Passing }
     }
+}
+
+/// The system's words without the full stop that some of its errors end with.
+fn sentence(words: &str) -> String {
+    words.trim().trim_end_matches('.').into()
 }
 
 pub type Events = Arc<dyn Fn(VoiceEvent) + Send + Sync>;
@@ -85,25 +91,23 @@ const LSR_DICTATION_OFF: isize = 201;
 /// told in the system's own words.
 pub fn stopped_reason(domain: &str, code: isize, description: &str) -> Stopped {
     if domain == LSR_DOMAIN && code == LSR_DICTATION_OFF {
-        return Stopped::lasting(
-            "Dictation is off on this Mac. Turn it on in System Settings → Keyboard → Dictation, then reopen openSkydive. You can type instead.",
-        );
+        return Stopped::lasting(said!("core.dictation.off"));
     }
-    Stopped::passing(&format!("Speech recognition stopped: {description}"))
+    Stopped::passing(said!("core.dictation.stopped", description = sentence(description)))
 }
 
 /// Whether voice works here, and if not, why.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Status {
     pub available: bool,
-    pub reason: Option<String>,
+    pub reason: Option<Said>,
 }
 
 impl Status {
     pub fn available() -> Self {
         Self { available: true, reason: None }
     }
-    pub fn unavailable(reason: impl Into<String>) -> Self {
+    pub fn unavailable(reason: impl Into<Said>) -> Self {
         Self { available: false, reason: Some(reason.into()) }
     }
 }
@@ -221,17 +225,17 @@ impl Voice {
         #[cfg(not(target_os = "macos"))]
         {
             let _ = locale;
-            Status::unavailable("This system has no built-in listener in openSkydive yet.")
+            Status::unavailable(said!("core.dictation.noListener"))
         }
     }
 
-    pub fn start(&self, locale: &str, events: Events) -> Result<(), String> {
+    pub fn start(&self, locale: &str, events: Events) -> Result<(), Said> {
         #[cfg(target_os = "macos")]
         return self.engine.start(locale, events);
         #[cfg(not(target_os = "macos"))]
         {
             let _ = (locale, events);
-            Err("This system has no built-in listener in openSkydive yet.".into())
+            Err(said!("core.dictation.noListener"))
         }
     }
 
@@ -247,7 +251,7 @@ pub fn voice_status(voice: tauri::State<'_, Voice>, locale: String) -> Status {
 }
 
 #[tauri::command]
-pub fn voice_start(app: AppHandle, locale: String) -> Result<(), String> {
+pub fn voice_start(app: AppHandle, locale: String) -> Result<(), Said> {
     let sender = app.clone();
     let events: Events = Arc::new(move |event| match event {
         VoiceEvent::Text(heard) => {
@@ -331,21 +335,22 @@ mod tests {
     fn dictation_off_lasts_and_says_where_to_turn_it_on() {
         let stopped = stopped_reason("kLSRErrorDomain", 201, "Siri and Dictation are disabled");
         assert_eq!(stopped.kind, StopKind::Lasting);
-        assert!(stopped.reason.contains("System Settings → Keyboard → Dictation"), "{}", stopped.reason);
+        assert_eq!(stopped.reason, said!("core.dictation.off"));
     }
 
     #[test]
     fn other_recognition_failures_pass_and_keep_the_system_words() {
         let stopped = stopped_reason("kLSRErrorDomain", 300, "No speech");
         assert_eq!(stopped.kind, StopKind::Passing);
-        assert!(stopped.reason.starts_with("Speech recognition stopped: No speech. Turn the mic off and on"), "{}", stopped.reason);
+        assert!(stopped.reason.english().starts_with("Speech recognition stopped: No speech. Turn the mic off and on"), "{}", stopped.reason);
         assert_eq!(stopped_reason("NSCocoaErrorDomain", 201, "x").kind, StopKind::Passing);
+        assert_eq!(stopped_reason("d", 1, "No speech. ").reason, stopped.reason, "with or without its full stop");
     }
 
     #[test]
     fn a_passing_stop_says_how_to_try_again_once() {
         assert_eq!(Stopped::passing("No microphone was found.").reason, Stopped::passing("No microphone was found").reason);
-        assert!(Stopped::passing("No microphone was found.").reason.contains("to try again"));
+        assert!(Stopped::passing("No microphone was found.").reason.english().contains("to try again"));
     }
 
     #[test]
@@ -354,6 +359,9 @@ mod tests {
         assert_eq!(json, serde_json::json!({ "reason": "Off.", "kind": "lasting" }));
         let json = serde_json::to_value(Stopped::passing("Gone")).unwrap();
         assert_eq!(json["kind"], "passing");
+        assert_eq!(json["reason"]["say"], serde_json::json!({ "code": "dictation.tryAgain", "values": { "reason": "Gone." } }));
+        let own = serde_json::to_value(Stopped::passing(said!("core.dictation.noMicrophone"))).unwrap();
+        assert_eq!(own["reason"]["say"]["values"]["reason"]["say"]["code"], "core.dictation.noMicrophone");
     }
 
     #[test]

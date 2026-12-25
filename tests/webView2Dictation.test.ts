@@ -67,7 +67,7 @@ const quiet = (): void => void vi.advanceTimersByTime(1500);
 beforeEach(() => {
   vi.useFakeTimers();
   [starts, startFails, soundAt, watching, submitted] = [0, false, null, 0, []];
-  source = new WebSpeechSource({ SpeechRecognition: Engine }, "en-US", true, () => TEXT, watch);
+  source = new WebSpeechSource({ SpeechRecognition: Engine }, "en-US", true, () => "en", watch);
   voice = new VoiceLink(source, { heard: () => {}, submit: (text) => void submitted.push(text) });
   voice.update(open);
 });
@@ -342,7 +342,7 @@ describe("a request in WebView2 with the microphone watched as in the app", () =
   ])("is %s", async (_, delay, until, runs) => {
     microphone(delay, until);
     voice.update(initialState());
-    source = new WebSpeechSource({ SpeechRecognition: Engine }, "en-US", true, () => TEXT, watchSound);
+    source = new WebSpeechSource({ SpeechRecognition: Engine }, "en-US", true, () => "en", watchSound);
     voice = new VoiceLink(source, { heard: () => {}, submit: (text) => void submitted.push(text) });
     voice.update(open);
     await vi.advanceTimersByTimeAsync(REFUSED_MS);

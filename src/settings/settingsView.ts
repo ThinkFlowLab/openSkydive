@@ -1,6 +1,6 @@
 import { historyDate, historyMeta, outcomeText, shownRequest } from "../core/format";
 import { DEMO_MODEL, formatModelRef, isDemoModel, type ModelRef } from "../core/modelRef";
-import { reasonOf, wordsOf } from "../core/said";
+import { reasonOf, wordsIfAny, wordsOf, type Said } from "../core/said";
 import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, recordedKeys, usedBy, type Action, type Bindings, type Platform, type PressedKeys } from "../core/shortcuts";
 import { fill, listed, LOCALES, resolveUiLocale, textIn, type UiLocale, type UiText } from "../i18n";
 import { el } from "../ui/dom";
@@ -170,27 +170,29 @@ const fold = (title: string, open: boolean, content: HTMLElement[]): HTMLDetails
   el("details", { class: "model-form", ...(open ? { open: "" } : {}) }, [el("summary", {}, [el("h3", {}, [title])]), ...content]);
 
 /** What the last check says: that this is the latest version, that there is a newer one, or why it is not known. */
-function checkResult({ available, lastCheck }: UpdateStatus, text: SettingsText["updates"]): HTMLElement[] {
+function checkResult({ available, lastCheck }: UpdateStatus, locale: UiLocale): HTMLElement[] {
+  const text = textIn(locale).settings.updates;
   const lines: HTMLElement[] = [];
-  if (typeof lastCheck === "object") lines.push(el("p", { class: "warn" }, [fill(text.failed, { reason: lastCheck.failed })]));
+  if (typeof lastCheck === "object") lines.push(el("p", { class: "warn" }, [fill(text.failed, { reason: wordsOf(lastCheck.failed, locale) })]));
   if (available !== null) lines.push(el("p", { class: "ok" }, [fill(text.available, { version: available.version })]));
   if (lines.length > 0) return lines;
   return [el("p", { class: "hint" }, [lastCheck === "notYet" ? text.notYet : text.latest])];
 }
 
 /** Where an install stands, in words; nothing when none was asked for. */
-function installResult(install: Install, text: SettingsText["updates"]): HTMLElement[] {
+function installResult(install: Install, locale: UiLocale): HTMLElement[] {
+  const text = textIn(locale).settings.updates;
   switch (install.state) {
     case "idle":
       return [];
     case "downloading":
       return [el("p", { class: "hint" }, [install.percent === null ? text.downloading : fill(text.downloadingPercent, { percent: install.percent })])];
     case "ready":
-      return [el("p", { class: "warn" }, [fill(text.ready, { why: install.why })])];
+      return [el("p", { class: "warn" }, [fill(text.ready, { why: wordsOf(install.why, locale) })])];
     case "installing":
       return [el("p", { class: "hint" }, [text.installing])];
     case "failed":
-      return [el("p", { class: "warn" }, [fill(text.notInstalled, { why: install.why })])];
+      return [el("p", { class: "warn" }, [fill(text.notInstalled, { why: wordsOf(install.why, locale) })])];
   }
 }
 
@@ -228,7 +230,7 @@ function updateLine(first: UpdateStatus, running: boolean, api: UpdateCalls, loc
     return status.canInstall ? [install, download("btn"), checkNow] : [download("btn primary"), checkNow];
   };
   const show = (): void => {
-    result.replaceChildren(...checkResult(status, updates), ...installResult(status.install, updates));
+    result.replaceChildren(...checkResult(status, locale), ...installResult(status.install, locale));
     line.replaceChildren(el("p", {}, [`openSkydive ${status.current}`]), result, el("div", { class: "actions" }, buttons()));
   };
   const moved = (now: Install): void => {
@@ -376,7 +378,7 @@ function addSharedApp(into: HTMLElement, initial: Settings, running: Promise<str
  * `voice` says whether speech recognition exists here; without it the mic switch is greyed out and the mic shortcut says why
  * (`voiceWhy`, when known). `onDevice`: speech becomes text on this computer only.
  */
-export async function createSettingsView(root: HTMLElement, api: SettingsApi, initial: string, voice: boolean, voiceWhy?: string | null, onDevice?: boolean): Promise<SettingsView> {
+export async function createSettingsView(root: HTMLElement, api: SettingsApi, initial: string, voice: boolean, voiceWhy: Said | null = null, onDevice?: boolean): Promise<SettingsView> {
   const stored = new StoredSettings(await api.load(), (next) => api.save(next));
   const follow = (draw: Draw): void => stored.follow(draw);
   const locale = (): UiLocale => resolveUiLocale(stored.now.uiLanguage);
@@ -438,7 +440,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     input.disabled = true;
     return field({ label, help: why }, input);
   };
-  const voiceUnavailable = (): string => voiceWhy ?? settingsText().appearance.noVoice;
+  const voiceUnavailable = (): string => wordsIfAny(voiceWhy, locale()) ?? settingsText().appearance.noVoice;
 
   const setupCheck = (): HTMLElement => {
     const text = settingsText().models;
@@ -560,7 +562,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
 
   // Cloud voice does not start with the bar on Linux (`voiceOnOpen` in main.ts).
   const makeVoicePane = () => new VoicePane({ locale: locale(), setup: api.voiceSetup, keeper: api.voiceKeeper, startsWithBar: api.platform() !== "linux",
-    dictation: dictationNote({ available: voice, reason: voiceWhy, onDevice }, textIn(locale()).dictation) });
+    dictation: dictationNote({ available: voice, reason: wordsIfAny(voiceWhy, locale()), onDevice }, textIn(locale()).dictation) });
 
   let voicePane = makeVoicePane();
   let displayed = locale();

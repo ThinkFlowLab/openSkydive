@@ -27,6 +27,8 @@ use objc2_speech::{
     SFSpeechRecognizerAuthorizationStatus,
 };
 
+use crate::said::Said;
+
 use super::frames::{self, Frame, FrameSink, Framer, FRAME, RATE};
 use super::{Events, Level, Status, Stopped, Utterance, VoiceEvent};
 
@@ -46,9 +48,9 @@ const QUICK_ERROR: Duration = Duration::from_secs(2);
 /// Failures to start in a row before listening gives up.
 const MAX_QUICK_ERRORS: u32 = 3;
 
-const DENIED_SPEECH: &str =
-    "Speech Recognition is off for openSkydive. Turn it on in System Settings → Privacy & Security → Speech Recognition, or type instead.";
-use super::DENIED_MIC;
+fn denied_speech() -> Said {
+    said!("core.dictation.noPermission")
+}
 
 pub struct MacVoice {
     active: Arc<Mutex<Option<Active>>>,
@@ -74,15 +76,15 @@ impl MacVoice {
         if speech == SFSpeechRecognizerAuthorizationStatus::Denied
             || speech == SFSpeechRecognizerAuthorizationStatus::Restricted
         {
-            return Status::unavailable(DENIED_SPEECH);
+            return Status::unavailable(denied_speech());
         }
         if wav_file().is_none() && mic_permission() == AVAudioApplicationRecordPermission::Denied {
-            return Status::unavailable(DENIED_MIC);
+            return Status::unavailable(said!("core.microphone.off"));
         }
         Status::available()
     }
 
-    pub fn start(&self, locale: &str, events: Events) -> Result<(), String> {
+    pub fn start(&self, locale: &str, events: Events) -> Result<(), Said> {
         self.stop();
         let (recognizer, on_device) = recognizer(locale)?;
         let turn = self.turn.fetch_add(1, Ordering::SeqCst) + 1;
@@ -107,7 +109,7 @@ impl MacVoice {
                 Ok(opened) => opened.close(),
                 // Every way opening fails (no microphone, an engine or recogniser busy, an unreadable recording)
                 // may pass, so the bar keeps the mic and tries again when asked.
-                Err(what) => events(VoiceEvent::Ended(Stopped::passing(&what))),
+                Err(what) => events(VoiceEvent::Ended(Stopped::passing(what))),
             }
         });
         Ok(())
@@ -132,20 +134,17 @@ fn wav_file() -> Option<PathBuf> {
 }
 
 /// The system recogniser for `locale`, and whether it runs on this Mac.
-fn recognizer(locale: &str) -> Result<(Retained<SFSpeechRecognizer>, bool), String> {
+fn recognizer(locale: &str) -> Result<(Retained<SFSpeechRecognizer>, bool), Said> {
     let id = NSString::from_str(locale);
     // SAFETY: plain object creation and property reads.
     unsafe {
         let locale_object = NSLocale::localeWithLocaleIdentifier(&id);
         let Some(recognizer) = SFSpeechRecognizer::initWithLocale(SFSpeechRecognizer::alloc(), &locale_object) else {
-            return Err(format!("macOS has no speech recognition for {locale}. Type instead."));
+            return Err(said!("core.dictation.noLanguage", locale = locale));
         };
         let on_device = recognizer.supportsOnDeviceRecognition();
         if !on_device && !SEND_AUDIO_TO_APPLE {
-            return Err(format!(
-                "Speech recognition for {locale} does not run on this Mac, and openSkydive does not send your voice to Apple. \
-                 Add the language under System Settings → Keyboard → Dictation, or type instead."
-            ));
+            return Err(said!("core.dictation.notOnThisMac", locale = locale));
         }
         Ok((recognizer, on_device))
     }
@@ -166,7 +165,7 @@ fn mic_permission() -> AVAudioApplicationRecordPermission {
 }
 
 /// Asks for Speech Recognition and, when it is used, the microphone. Shows the system prompts the first time.
-fn ask_permissions(microphone: bool) -> Result<(), &'static str> {
+fn ask_permissions(microphone: bool) -> Result<(), Said> {
     // SAFETY: the class methods take a block called once, on any thread; it only sends on a channel.
     unsafe {
         if SFSpeechRecognizer::authorizationStatus() == SFSpeechRecognizerAuthorizationStatus::NotDetermined {
@@ -178,7 +177,7 @@ fn ask_permissions(microphone: bool) -> Result<(), &'static str> {
             let _ = rx.recv_timeout(ASK_TIMEOUT);
         }
         if SFSpeechRecognizer::authorizationStatus() != SFSpeechRecognizerAuthorizationStatus::Authorized {
-            return Err(DENIED_SPEECH);
+            return Err(denied_speech());
         }
         if microphone {
             ask_mic()?;
@@ -187,7 +186,7 @@ fn ask_permissions(microphone: bool) -> Result<(), &'static str> {
     Ok(())
 }
 
-fn ask_mic() -> Result<(), &'static str> {
+fn ask_mic() -> Result<(), Said> {
     // SAFETY: the permission block only sends a boolean to the waiting worker.
     unsafe {
         if mic_permission() == AVAudioApplicationRecordPermission::Undetermined {
@@ -199,7 +198,7 @@ fn ask_mic() -> Result<(), &'static str> {
             let _ = rx.recv_timeout(ASK_TIMEOUT);
         }
         if mic_permission() != AVAudioApplicationRecordPermission::Granted {
-            return Err(DENIED_MIC);
+            return Err(said!("core.microphone.off"));
         }
     }
     Ok(())
@@ -220,10 +219,10 @@ impl Active {
         on_device: bool,
         file: Option<PathBuf>,
         events: Events,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, Said> {
         // SAFETY: property read.
         if !unsafe { recognizer.isAvailable() } {
-            return Err("Speech recognition is not available right now.".into());
+            return Err(said!("core.dictation.notNow"));
         }
         let session = Session::new(recognizer, on_device, events)?;
         session.begin();
@@ -259,7 +258,7 @@ impl Active {
 }
 
 /// Starts the default microphone and hands its audio, as frames, to `sink`.
-fn open_microphone(sink: FrameSink) -> Result<Retained<AVAudioEngine>, String> {
+fn open_microphone(sink: FrameSink) -> Result<Retained<AVAudioEngine>, Said> {
     // SAFETY: a new engine; the tap block reads only the buffer it is given, for the frames it says it has.
     unsafe {
         let engine = AVAudioEngine::new();
@@ -268,14 +267,14 @@ fn open_microphone(sink: FrameSink) -> Result<Retained<AVAudioEngine>, String> {
     }
 }
 
-fn install_input(engine: &AVAudioEngine, sink: FrameSink) -> Result<(), String> {
+fn install_input(engine: &AVAudioEngine, sink: FrameSink) -> Result<(), Said> {
     // SAFETY: the engine owns its tap and its buffers are read only inside the callback.
     unsafe {
         let input = engine.inputNode();
         let format = input.outputFormatForBus(0);
         let rate = format.sampleRate();
         if rate <= 0.0 || format.channelCount() == 0 {
-            return Err("No microphone was found.".into());
+            return Err(said!("core.dictation.noMicrophone"));
         }
         let framer = Mutex::new(Framer::new(rate));
         let tap = RcBlock::new(move |buffer: NonNull<AVAudioPCMBuffer>, _when: NonNull<AVAudioTime>| {
@@ -296,10 +295,7 @@ fn install_input(engine: &AVAudioEngine, sink: FrameSink) -> Result<(), String> 
         engine.prepare();
         if let Err(error) = engine.startAndReturnError() {
             input.removeTapOnBus(0);
-            return Err(format!(
-                "The microphone did not start: {}.",
-                error.localizedDescription()
-            ));
+            return Err(said!("core.dictation.micNotStarted", error = super::sentence(&error.localizedDescription().to_string())));
         }
         Ok(())
     }
@@ -344,7 +340,7 @@ unsafe impl Send for Session {}
 unsafe impl Sync for Session {}
 
 impl Session {
-    fn new(recognizer: Retained<SFSpeechRecognizer>, on_device: bool, events: Events) -> Result<Arc<Self>, String> {
+    fn new(recognizer: Retained<SFSpeechRecognizer>, on_device: bool, events: Events) -> Result<Arc<Self>, Said> {
         // SAFETY: a standard 16 kHz mono float format.
         let format = unsafe {
             AVAudioFormat::initWithCommonFormat_sampleRate_channels_interleaved(
@@ -355,7 +351,7 @@ impl Session {
                 false,
             )
         }
-        .ok_or("Could not set up audio for speech recognition.")?;
+        .ok_or_else(|| said!("core.dictation.noAudio"))?;
         Ok(Arc::new(Self {
             recognizer,
             on_device,
@@ -521,7 +517,7 @@ fn duplex(
     if stopped.load(Ordering::Acquire) {
         return Ok(());
     }
-    ask_mic()?;
+    ask_mic().map_err(|denied| denied.to_string())?;
     if stopped.load(Ordering::Acquire) {
         return Ok(());
     }

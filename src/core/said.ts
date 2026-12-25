@@ -17,6 +17,9 @@ export function wordsOf(said: Said, locale: UiLocale): string {
   return fill(found, Object.fromEntries(Object.entries(values).map(([name, value]) => [name, wordsOf(value, locale)])));
 }
 
+/** The same for a reason that there may be none of. */
+export const wordsIfAny = (said: Said | null, locale: UiLocale): string | null => (said === null ? null : wordsOf(said, locale));
+
 const isSaid = (told: unknown): told is Said => {
   const { text, say } = Object(told) as { text?: unknown; say?: { code?: unknown; values?: unknown } | null };
   return typeof told === "string" || (typeof text === "string" && typeof say?.code === "string" && typeof say.values === "object" && say.values !== null);

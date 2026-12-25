@@ -154,7 +154,7 @@ export interface UpdateStatus {
   /** The newer release the last check found, and the download for this system. */
   available: { version: string; url: string } | null;
   /** How the last check ended. A failed one says why, as a person can read it. */
-  lastCheck: "notYet" | "done" | { failed: string };
+  lastCheck: "notYet" | "done" | { failed: Said };
   /** Whether this copy of the app can install that release itself. */
   canInstall: boolean;
   install: Install;
@@ -164,7 +164,7 @@ export interface UpdateStatus {
 export type Install =
   | { state: "idle" | "installing" }
   | { state: "downloading"; percent: number | null }
-  | { state: "ready" | "failed"; why: string };
+  | { state: "ready" | "failed"; why: Said };
 
 /** Mirrors `AppNotes` in src-tauri/src/notes.rs. */
 export interface AppNotes {

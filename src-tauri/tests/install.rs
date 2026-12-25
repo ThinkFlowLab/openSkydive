@@ -11,16 +11,17 @@ use openskydive_lib::install::*;
 use openskydive_lib::programs::{another_in, stays};
 #[cfg(any(windows, target_os = "macos"))]
 use openskydive_lib::programs::runs_from;
+use openskydive_lib::said::Said;
 use openskydive_lib::update::{Os, Update};
 
 /// Plays the app: each step answers as told, and every state shown is kept.
 struct App {
     download: RefCell<Option<Result<&'static str, Stop>>>,
     idle: bool,
-    copy: Result<bool, String>,
-    others: Result<bool, String>,
+    copy: Result<bool, Said>,
+    others: Result<bool, Said>,
     cancelled: bool,
-    install: Result<(), String>,
+    install: Result<(), Said>,
     shown: RefCell<Vec<Install>>,
     did: RefCell<Vec<String>>,
 }
@@ -43,7 +44,7 @@ impl Host for App {
     fn show(&self, state: Install) {
         self.shown.borrow_mut().push(state);
     }
-    fn copy_open(&self) -> Result<bool, String> {
+    fn copy_open(&self) -> Result<bool, Said> {
         self.copy.clone()
     }
     fn download(&self) -> Result<&'static str, Stop> {
@@ -58,10 +59,10 @@ impl Host for App {
         }
         !self.cancelled
     }
-    fn others_open(&self) -> Result<bool, String> {
+    fn others_open(&self) -> Result<bool, Said> {
         self.others.clone()
     }
-    fn install(&self, package: &&'static str) -> Result<(), String> {
+    fn install(&self, package: &&'static str) -> Result<(), Said> {
         self.did.borrow_mut().push(format!("installed {package}"));
         self.install.clone()
     }
@@ -80,12 +81,22 @@ fn it_downloads_then_installs() {
     assert_eq!(*app.did.borrow(), ["installed v2"]);
 }
 
+/// How the last state names itself, and which sentence it gives.
+fn why(app: &App) -> (&'static str, Option<&'static str>) {
+    match app.shown.borrow().last() {
+        Some(Install::Ready { why }) => ("ready", why.code()),
+        Some(Install::Failed { why }) => ("failed", why.code()),
+        other => panic!("gives no reason: {other:?}"),
+    }
+}
+
 #[test]
 fn a_running_task_keeps_the_download_for_the_next_click() {
     let busy = App { idle: false, ..app(Ok("v2")) };
     let kept = run(&busy, None);
     assert_eq!(kept, Some("v2"));
-    assert_eq!(*busy.shown.borrow(), [DOWNLOADING, Install::Installing, Install::Ready { why: TASK_RUNS }]);
+    assert_eq!(busy.shown.borrow()[..2], [DOWNLOADING, Install::Installing]);
+    assert_eq!(why(&busy), ("ready", Some("core.update.taskRuns")));
     assert!(busy.did.borrow().is_empty());
 
     let idle = app(Err(Stop::Failed("not asked again".into())));
@@ -98,7 +109,7 @@ fn a_running_task_keeps_the_download_for_the_next_click() {
 fn another_agent_that_uses_the_app_stops_it_and_tasks_are_taken_again() {
     let app = App { others: Ok(true), ..app(Ok("v2")) };
     assert_eq!(run(&app, None), Some("v2"));
-    assert_eq!(app.shown.borrow().last(), Some(&Install::Ready { why: OTHERS_OPEN }));
+    assert_eq!(why(&app), ("ready", Some("core.update.othersOpen")));
     assert_eq!(*app.did.borrow(), ["reopened"]);
 }
 
@@ -183,9 +194,9 @@ fn a_click_installs_the_release_it_was_shown_beside_and_no_other() {
     let release = |signed| Update { version: "v0.2.0".into(), url: "https://x".into(), signed };
     assert_eq!(chosen(Some(release(true)), "v0.2.0", true), Ok(release(true)));
     let newer = chosen(Some(release(true)), "v0.1.9", true).unwrap_err();
-    assert!(newer.contains("v0.2.0 is out now"), "{newer}");
+    assert!(newer.english().contains("v0.2.0 is out now"), "{newer}");
     for (found, here) in [(None, true), (Some(release(false)), true), (Some(release(true)), false)] {
-        assert_eq!(chosen(found, "v0.2.0", here), Err("No update can be installed here.".into()));
+        assert_eq!(chosen(found, "v0.2.0", here).map_err(|why| why.code()), Err(Some("core.update.notHere")));
     }
     assert!(!here(), "a test program is no installed app");
 }
@@ -227,7 +238,7 @@ fn the_page_reads_each_state_as_it_is_written() {
     assert_eq!(json(Install::Idle), serde_json::json!({ "state": "idle" }));
     let half = Install::Downloading { percent: Some(50) };
     assert_eq!(json(half), serde_json::json!({ "state": "downloading", "percent": 50 }));
-    assert_eq!(json(Install::Ready { why: "w" }), serde_json::json!({ "state": "ready", "why": "w" }));
+    assert_eq!(json(Install::Ready { why: "w".into() }), serde_json::json!({ "state": "ready", "why": "w" }));
     assert_eq!(json(Install::Failed { why: "w".into() }), serde_json::json!({ "state": "failed", "why": "w" }));
 }
 
@@ -238,7 +249,7 @@ fn only_one_install_runs_at_a_time() {
     assert!(!installer.begin());
     installer.set(Install::Installing);
     assert!(!installer.begin());
-    for over in [Install::Idle, Install::Ready { why: "w" }, Install::Failed { why: "w".into() }] {
+    for over in [Install::Idle, Install::Ready { why: "w".into() }, Install::Failed { why: "w".into() }] {
         installer.set(over);
         assert!(installer.begin());
     }
@@ -266,7 +277,7 @@ fn a_list_without_this_program_is_a_failed_one() {
 fn a_second_copy_of_the_app_stops_it_before_the_download() {
     let second = App { copy: Ok(true), ..app(Ok("v2")) };
     assert_eq!(run(&second, None), None);
-    assert_eq!(*second.shown.borrow(), [DOWNLOADING, Install::Failed { why: OTHERS_OPEN.into() }]);
+    assert_eq!((second.shown.borrow().len(), why(&second)), (2, ("failed", Some("core.update.othersOpen"))));
     let unknown = App { copy: Err("no list".into()), ..app(Ok("v2")) };
     run(&unknown, None);
     assert_eq!(unknown.shown.borrow().last(), Some(&Install::Failed { why: "no list".into() }));
@@ -351,7 +362,7 @@ fn fetched(signature: &str, listed: &str, file: &'static str, missing: usize, st
 
 fn refused(signature: &str, listed: &str, file: &'static str, missing: usize) -> String {
     match fetched(signature, listed, file, missing, &Arc::default()) {
-        Err(Stop::Failed(why)) => why,
+        Err(Stop::Failed(why)) => why.to_string(),
         other => panic!("not refused: {other:?}"),
     }
 }
