@@ -1,0 +1,611 @@
+What: on Windows an icon on the desktop opens, whatever is in front of it. Both ways failed on a user's computer in two
+ tasks ("open This PC"), and nothing opened:
+ - "Invoke.Invoke" failed with E_FAIL after 78 ms. Windows' own Invoke for an item of a native list view is not a
+   background action: it fails when another window covers the item (measured below), and UIAutomationCore.dll, which
+   provides it, imports WindowFromPoint and SendInput. That it is a double click with the real mouse is inferred from this.
+   For an item in the Shell's icon view (a SysListView32 inside SHELLDLL_DefView, as the desktop is) the driver now
+   selects that item only, checks that exactly one item is selected, that it is this one and that the view has a focused
+   selected item, and posts Enter to the view. If the check fails or a modifier key is held, it opens nothing and
+   says so. Every other Invoke is unchanged. The receipt says that a window can take a moment and to read first.
+ - A double click at the icon's position ended after 672 ms with "directed input was not acknowledged; do not replay".
+   While a native list view handles DOWN it waits for UP. The driver sent DOWN and waited for its answer before it sent
+   UP, so each waited for the other until the 500 ms were over. Patch 0039 removed one reason (the mark in the key table)
+   and 0045 sends UP at once, but only after DOWN has returned. A left click or double click in a native list view now
+   puts DOWN and UP into its queue together, in front or behind. The receipt says that the queue accepted them.
+ Measured with the Shell's real icon view on a Win32 desktop that is never shown, covered by another window: before,
+ the same two errors and nothing opened; after, both open the right item exactly once, the double click in 111 ms.
+What stays: a drag, a held button, the other mouse buttons and other controls. No time limit changed. Nothing is
+ sent twice.
+Known limits: a queue that accepted the messages does not prove what the list did with them. Two posts are two calls: in
+ the window in front a move of the real mouse could still come between them; a drag that starts so is cancelled and
+ reported as not confirmed, as in 0045. The desktop itself was not clicked for this measurement.
+Default behaviour changed: yes, see What.
+Systems: Windows only (C#); applied on macOS too, where nothing builds it.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0048)
+Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (the Linux driver commit; its older Windows driver lacks these files).
+Upstream: TODO
+Remove when: the pinned commit opens a covered desktop icon with Invoke.Invoke and with a double click.
+Test: tests/regression/test_windows_icon_view_open.py (Windows; both ways, with the driver's code), and
+ tests/native/windows/DirectedInputTests.cs and ShellWindowTests.cs for which clicks and views do this.
+
+diff --git a/docs/windows-directed-input.md b/docs/windows-directed-input.md
+index a0768f9..2017e73 100644
+--- a/docs/windows-directed-input.md
++++ b/docs/windows-directed-input.md
+@@ -123,6 +123,10 @@ stateDiagram-v2
+ 
+ 原生列表视图（`SysListView32`，例如桌面图标）的左键单击和双击不借用按键高位。它在按下的处理过程中读取该位，若仍为按下就一直等到松开才返回，而松开要等按下得到确认后才发送，两边会互相等到超时。拖动仍借用。
+ 
++不借用高位时，列表仍可能在按下的处理过程中一直等待松开，或先读到真实光标的移动而当成拖动。因此这类列表的左键单击和双击不再逐条发送并等待确认，而是把按下和松开连续投递到它的队列，前台和后台相同。投递成功不证明列表已处理，回执说明结果未核实。拖动不变。
++
++Shell 图标视图（`SHELLDLL_DefView` 内的 `SysListView32`，例如桌面）中项目的 `Invoke.Invoke` 不使用系统代理。该代理用真实鼠标双击，会移动用户的光标，项目被其他窗口遮挡时以 `E_FAIL` 失败。驱动改为只选中该项目，核对它是唯一选中且有焦点的项目，再向该视图投递 Enter。核对不通过或按着修饰键时不发送。
++
+ 目标窗口在前台时，左键单击和双击的按下与松开由发送进程在同一条命令内连续完成，中间不等调用方的下一条命令。前台窗口还会收到系统按真实光标位置生成的移动消息，而真实光标停在用户原来放的地方。若目标线程在按下与松开之间读到它，文件列表（例如“打开”对话框）会把这次点击当成从该项开始的拖动，进入 OLE 拖放循环，忽略随后的松开，并一直等待真实鼠标，期间不回答 UI Automation 查询。连续完成把这个间隔缩到最短，但不能完全排除。因此松开前后都检查捕获。若已进入拖放循环，且用户没有按着鼠标键，就向该循环发送 Esc 取消，不放下文件，并以 `execution_unknown` 报告点击未确认，不重放。短暂的拖动也可能在松开前自行结束，若两次检查之间按下时取得的捕获丢失，同样报告为未确认。这些检查只看捕获，发现不了首次检查前就已结束、或末次检查后才取得捕获的拖动。拖动、后台窗口、右键和中键仍分两条命令。
+ 
+ 鼠标消息及同步键表使用逻辑按钮。[异步按键查询](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getasynckeystate)使用物理按钮。定向路线在每次读取左右键的物理高位时按 `SM_SWAPBUTTON` 换算，保持同步键表、消息类型和坐标原样。SDK 不修改系统设置。中键和键盘按键无须换算。
+diff --git a/os_adapter/windows/Sources/Contracts/NativeObjectState.cs b/os_adapter/windows/Sources/Contracts/NativeObjectState.cs
+index 03dc853..65720f4 100644
+--- a/os_adapter/windows/Sources/Contracts/NativeObjectState.cs
++++ b/os_adapter/windows/Sources/Contracts/NativeObjectState.cs
+@@ -9,7 +9,7 @@ namespace ComputerUse.Windows
+     internal sealed class NativeObjectState
+     {
+         internal object Native;
+-        internal string Role, Label, Framework;
++        internal string Role, Label, Framework, Receipt;
+         internal string ActionUnavailable;
+         internal bool NoMenuSurface;
+         internal string TextValue;
+diff --git a/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs b/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
+index 914d75e..32cac9a 100644
+--- a/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
++++ b/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
+@@ -181,7 +181,9 @@ namespace ComputerUse.Windows
+             // A queued edge has no synchronous capture-transfer boundary.
+             // Reserve it only for a single client surface, never switch modes
+             // between DOWN and UP, and keep captured entry intact.
+-            QueuedButtons = frameHit.HasValue || command.ContainsKey("queuedButtons") && Wire.Bool(command, "queuedButtons") &&
++            together = !key && !wheel && activation == null &&
++                PointerDelivery.PostTogether(down, held, frameHit.HasValue, localEntry, NativeListView());
++            QueuedButtons = together || frameHit.HasValue || command.ContainsKey("queuedButtons") && Wire.Bool(command, "queuedButtons") &&
+                 down == 0x201 && !localEntry && original.Handle == root.Handle &&
+                 Native.GetForegroundWindow() != root.Handle && Native.GetWindow(original.Handle, 5) == IntPtr.Zero;
+         }
+@@ -442,6 +444,30 @@ namespace ComputerUse.Windows
+             Responsive(window, (int)(until - NativeDragSession.Uptime));
+         }
+ 
++        // Both edges of a click, back to back. The list retrieves UP while it
++        // handles DOWN. Acceptance by the queue does not prove either was read.
++        void PostClick(Window window, IntPtr parameter, int timeout)
++        {
++            double until = NativeDragSession.Uptime + Math.Min(timeout, QueueTurnMs);
++            if (!PostMessage(window.Handle, down, new IntPtr(value), parameter))
++                throw RejectedButton(false, "the original window queue did not accept the button message");
++            // A rejected UP is left to the ordinary release command.
++            if (!PostMessage(window.Handle, up, IntPtr.Zero, parameter)) return;
++            closed = releasedWithPress = true;
++            pressed = false;
++            // A sent message overtakes posted ones, so one reply can come
++            // from before DOWN. A list that is still busy keeps both edges.
++            for (int turn = 0; turn < 2; turn++)
++            {
++                if (!Responsive(window, (int)(until - NativeDragSession.Uptime))) return;
++                Thread.Sleep(1);
++            }
++            Native.GUI gui;
++            if (!TryQueue(out gui) || !StartedDrag(gui.Capture)) return;
++            CancelStartedDrag(gui.Capture);
++            ReleaseFailure = new Failure("execution_unknown", DragDetail);
++        }
++
+         Failure RejectedButton(bool release, string detail, bool notified = false)
+         {
+             // Only an explicit rejection can undo the tentative send flags.
+@@ -508,7 +534,8 @@ namespace ComputerUse.Windows
+             if (TakenOver) throw new InputTakenOver();
+             timeout = command.Remaining(NativeDragSession.Uptime, timeout);
+             if (sending != null) sending();
+-            if (queueEdge) QueueButton(window, message == up, parameter, timeout);
++            if (together && message == down) PostClick(window, parameter, timeout);
++            else if (queueEdge) QueueButton(window, message == up, parameter, timeout);
+             else
+             {
+                 if (held && message == 0x200 && pressed && capture != null && capture.Handle == window.Handle)
+@@ -641,6 +668,15 @@ namespace ComputerUse.Windows
+         }
+         internal bool Borrowed { get { return state != null && state.Applied; } }
+ 
++        bool NativeListView()
++        {
++            try
++            {
++                return NativeCharacterWin32.ClassEvidence(original.Handle, new Request(CancellationToken.None, 125)).ListView;
++            }
++            catch (Failure) { return false; } // No positive evidence for changing the route.
++        }
++
+         bool SelectionOwnsPress()
+         {
+             if (key || value != 1) return false;
+@@ -940,6 +976,7 @@ namespace ComputerUse.Windows
+                 unacknowledged = !end;
+             });
+             pendingMouseUp = unacknowledged = false;
++            if (Released) return;
+             if (first && PointerDelivery.ReleaseWithPress(down, held, queueBacked: QueuedButtons, prepared: localEntry || Borrowed,
+                                                           foreground: front && Native.GetForegroundWindow() == root.Handle))
+             {
+@@ -968,6 +1005,7 @@ namespace ComputerUse.Windows
+         internal bool Released { get { return closed && releasedWithPress; } }
+         internal Failure ReleaseFailure { get; private set; }
+         bool releasedWithPress;
++        readonly bool together;
+ 
+         // The window in front also gets moves at the position of the real
+         // pointer, which stays where the person left it. If the thread reads
+diff --git a/os_adapter/windows/Sources/Control/NativeExecutionUia.cs b/os_adapter/windows/Sources/Control/NativeExecutionUia.cs
+index 81cc289..5b0becb 100644
+--- a/os_adapter/windows/Sources/Control/NativeExecutionUia.cs
++++ b/os_adapter/windows/Sources/Control/NativeExecutionUia.cs
+@@ -604,6 +604,8 @@ namespace ComputerUse.Windows
+             switch (action)
+             {
+             case "Invoke.Invoke":
++                var open = NativeIconViewItem.Open(state, element, r);
++                if (open != null) return WithRepaint(open);
+                 return WithRepaint(() => ((UIA.IUIAutomationInvokePattern)pattern).Invoke());
+             case "Toggle.Toggle":
+                 return WithRepaint(() => ((UIA.IUIAutomationTogglePattern)pattern).Toggle());
+diff --git a/os_adapter/windows/Sources/Control/NativeIconViewItem.cs b/os_adapter/windows/Sources/Control/NativeIconViewItem.cs
+new file mode 100644
+index 0000000..f687b6c
+--- /dev/null
++++ b/os_adapter/windows/Sources/Control/NativeIconViewItem.cs
+@@ -0,0 +1,84 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.Runtime.InteropServices;
++using UIA = NativeUIA;
++
++namespace ComputerUse.Windows
++{
++    // Windows' own Invoke for an item of a native list view fails with E_FAIL
++    // when another window covers the item; it seems to be a double click with
++    // the real mouse. The Shell's icon view opens its focused item on Enter,
++    // in its own queue, whatever is in front of it.
++    internal static class NativeIconViewItem
++    {
++        const int SelectedCount = 0x1032, NextItem = 0x100c; // LVM_GETSELECTEDCOUNT, LVM_GETNEXTITEM
++        const int FocusedSelected = 3;                       // LVNI_FOCUSED | LVNI_SELECTED
++        const int Selected = 2;                              // STATE_SYSTEM_SELECTED
++        const int TakeFocusAndSelection = 3;                 // SELFLAG_TAKEFOCUS | SELFLAG_TAKESELECTION
++        internal const string Receipt =
++            "The Shell was asked to open the original item (Enter in its icon view). " +
++            "A window can take a moment to appear: read the windows again before repeating it.";
++
++        [DllImport("user32.dll", EntryPoint = "PostMessageW", SetLastError = true)]
++        static extern bool PostMessage(IntPtr window, uint message, IntPtr key, IntPtr data);
++        [DllImport("user32.dll")]
++        static extern uint MapVirtualKeyW(uint key, uint mode);
++
++        // Null leaves the item to its own Invoke: not an item of that view.
++        internal static Action Open(NativeObjectState state, UiaElement element, Request r)
++        {
++            if (state.Role != "ControlType.ListItem") return null;
++            var list = List(element, r);
++            if (list == IntPtr.Zero || !NativeShellWindows.IconView(Native.Class(list),
++                                                                    Native.Class(Native.GetAncestor(list, 1)))) return null;
++            var item = UiaClient.Call(() => element.Native.GetCurrentPattern(
++                (int)UIA.UIA_PatternIds.UIA_LegacyIAccessiblePatternId)) as UIA.IUIAutomationLegacyIAccessiblePattern;
++            if (item == null) return null;
++            NativeInputAccess.RequireWindow(list);
++            r.Check();
++            state.Receipt = Receipt;
++            return () => {
++                if (DirectedQueueState.ForegroundModifiers)
++                    throw new DirectedNotSent("input_unavailable", "a modifier key is held; nothing was opened");
++                item.Select(TakeFocusAndSelection);
++                // Enter opens everything selected. Send it only for this item.
++                if (Ask(list, SelectedCount, IntPtr.Zero, IntPtr.Zero, r) != 1 ||
++                    Ask(list, NextItem, new IntPtr(-1), new IntPtr(FocusedSelected), r) < 0 ||
++                    (item.CurrentState & Selected) == 0)
++                    throw new DirectedNotSent("input_unavailable",
++                                              "the original item is not the only one selected; nothing was opened");
++                int data = 1 | (int)MapVirtualKeyW(13, 0) << 16;
++                if (!PostMessage(list, 0x100, new IntPtr(13), new IntPtr(data)))
++                    throw new DirectedNotSent("input_unavailable", "the icon view did not accept the key (Win32 " +
++                                              Marshal.GetLastWin32Error() + "); nothing was opened");
++                PostMessage(list, 0x101, new IntPtr(13), new IntPtr(data | unchecked((int)0xc0000000)));
++            };
++        }
++
++        // An item in a group is one level further down.
++        static IntPtr List(UiaElement element, Request r)
++        {
++            var parent = element;
++            for (int level = 0; level < 2; level++)
++            {
++                parent = UiaClient.Parent(parent);
++                r.Check();
++                if (parent == null) return IntPtr.Zero;
++                int handle = parent.Current.NativeWindowHandle;
++                if (handle != 0) return new IntPtr(handle);
++            }
++            return IntPtr.Zero;
++        }
++
++        static int Ask(IntPtr list, int message, IntPtr value, IntPtr data, Request r)
++        {
++            r.Check();
++            UIntPtr reply;
++            int timeout = (int)Math.Max(1, Math.Min(500, r.Deadline - Wire.Now));
++            if (Native.SendMessageTimeoutRaw(list, (uint)message, value, data, 1 | 2 | 32, (uint)timeout, out reply) == IntPtr.Zero)
++                throw new DirectedNotSent("input_unavailable", "the icon view did not answer; nothing was opened");
++            return unchecked((int)reply.ToUInt64());
++        }
++    }
++}
+diff --git a/os_adapter/windows/Sources/Control/Object/Pipeline.cs b/os_adapter/windows/Sources/Control/Object/Pipeline.cs
+index dc09dc5..7b1745d 100644
+--- a/os_adapter/windows/Sources/Control/Object/Pipeline.cs
++++ b/os_adapter/windows/Sources/Control/Object/Pipeline.cs
+@@ -68,7 +68,7 @@ namespace ComputerUse.Windows
+                     operation.Click.Completed();
+                 result["detail"] = plan.Contract.Action == "Window.Close"
+                     ? "A close request was sent to the original window. Check for a save prompt."
+-                    : "Native object operation returned.";
++                    : state.Receipt ?? "Native object operation returned.";
+                 if (unit == "native_value_replace")
+                     ObserveObjectEffectPass.Run(plan, state, r, result, provider);
+                 r.Check();
+diff --git a/os_adapter/windows/Sources/Control/VirtualInput/PointerDelivery.cs b/os_adapter/windows/Sources/Control/VirtualInput/PointerDelivery.cs
+index dffd6ac..3adfcde 100644
+--- a/os_adapter/windows/Sources/Control/VirtualInput/PointerDelivery.cs
++++ b/os_adapter/windows/Sources/Control/VirtualInput/PointerDelivery.cs
+@@ -78,6 +78,15 @@ namespace ComputerUse.Windows
+             return (button == 0x201 || button == 0x203) && !held && !queueBacked && !prepared && foreground;
+         }
+ 
++        // A native list view keeps DOWN until it retrieves UP from its own
++        // queue, and takes a MOVE it finds there first for a drag. A DOWN
++        // that is sent and awaited can therefore only time out. Put both
++        // edges into the queue in one step, in front or behind.
++        internal static bool PostTogether(uint button, bool held, bool frame, bool prepared, bool listView)
++        {
++            return (button == 0x201 || button == 0x203) && !held && !frame && !prepared && listView;
++        }
++
+         // UP has already been sent. The click may have closed its window, so
+         // the caller must not check that window before it collects the result.
+         internal bool Released;
+diff --git a/os_adapter/windows/Sources/Windowing/NativeShellWindows.cs b/os_adapter/windows/Sources/Windowing/NativeShellWindows.cs
+index ec39fa0..e19d74d 100644
+--- a/os_adapter/windows/Sources/Windowing/NativeShellWindows.cs
++++ b/os_adapter/windows/Sources/Windowing/NativeShellWindows.cs
+@@ -35,6 +35,13 @@ namespace ComputerUse.Windows
+             return shell != 0 && pid == shell && empty && !Folder(name) ? "background" : null;
+         }
+ 
++        // The Shell's icon view, such as the desktop: a native list view that
++        // opens its focused, selected item on Enter. Classes, never names.
++        internal static bool IconView(string list, string host)
++        {
++            return list == "SysListView32" && host == "SHELLDLL_DefView";
++        }
++
+         // A folder window can belong to another process than the desktop.
+         internal static bool Folder(string name)
+         {
+diff --git a/tests/native/windows/DirectedInputTests.cs b/tests/native/windows/DirectedInputTests.cs
+index c710aac..522363c 100644
+--- a/tests/native/windows/DirectedInputTests.cs
++++ b/tests/native/windows/DirectedInputTests.cs
+@@ -77,6 +77,15 @@ namespace ComputerUse.Windows
+                   !PointerDelivery.ReleaseWithPress(0x201, false, false, false, false) &&
+                   !PointerDelivery.ReleaseWithPress(0x204, false, false, false, true),
+                   "a drag, a prepared queue, a window behind or another button lost its separate UP");
++            foreach (uint button in new uint[] { 0x201, 0x203 })
++                Check(PointerDelivery.PostTogether(button, false, false, false, true),
++                      "a native list view got DOWN alone and waited inside it for UP");
++            Check(!PointerDelivery.PostTogether(0x201, true, false, false, true) &&
++                  !PointerDelivery.PostTogether(0x201, false, true, false, true) &&
++                  !PointerDelivery.PostTogether(0x201, false, false, true, true) &&
++                  !PointerDelivery.PostTogether(0x201, false, false, false, false) &&
++                  !PointerDelivery.PostTogether(0x204, false, false, false, true),
++                  "a drag, a frame, a prepared queue, another control or another button changed its route");
+             var point = new Point();
+             point.After = message => {
+                 point.Delivery.Released = message != 0x202;
+diff --git a/tests/native/windows/ShellWindowTests.cs b/tests/native/windows/ShellWindowTests.cs
+index 94175e1..9741c9f 100644
+--- a/tests/native/windows/ShellWindowTests.cs
++++ b/tests/native/windows/ShellWindowTests.cs
+@@ -28,6 +28,10 @@ namespace ComputerUse.Windows
+             Role(null, "#32770", 7, false, false);
+             Role(null, "Progman", 8, true, false);
+             Role(null, "Notepad", 8, false, true);
++            Require(NativeShellWindows.IconView("SysListView32", "SHELLDLL_DefView") &&
++                    !NativeShellWindows.IconView("SysListView32", "#32770") &&
++                    !NativeShellWindows.IconView("DirectUIHWND", "SHELLDLL_DefView"),
++                    "only a native list view inside the Shell's view opens its item on Enter");
+             Require(NativeShellWindows.Role("Progman", 0, 0, true, false) == null, "no Shell runs");
+ 
+             Expect(NativeFolderReopen.Open, 0);
+diff --git a/tests/regression/test_windows_icon_view_open.py b/tests/regression/test_windows_icon_view_open.py
+new file mode 100644
+index 0000000..65bb86e
+--- /dev/null
++++ b/tests/regression/test_windows_icon_view_open.py
+@@ -0,0 +1,48 @@
++# coding: utf-8
++"""Opening a desktop icon that another window covers, in the Shell's own icon view on a desktop nobody sees."""
++
++import subprocess
++import sys
++from pathlib import Path
++
++import pytest
++
++ROOT = Path(__file__).resolve().parents[2]
++NATIVE = ROOT / "os_adapter/windows"
++pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="needs the Windows Shell and the Framework compiler")
++
++
++@pytest.fixture(scope="module")
++def fixture(tmp_path_factory):
++    folder = tmp_path_factory.mktemp("icon-view")
++    framework = Path("C:/Windows/Microsoft.NET/Framework64/v4.0.30319")
++    compiler = framework / "csc.exe"
++    if not compiler.is_file():
++        pytest.skip("needs the .NET Framework 4.8 compiler")
++
++    def run(*command):
++        done = subprocess.run([str(part) for part in command], cwd=NATIVE, capture_output=True, timeout=120)
++        assert done.returncode == 0, (done.stdout + done.stderr).decode(errors="replace")
++
++    run(compiler, "/nologo", "/platform:x64", f"/out:{folder / 'import-uia.exe'}", NATIVE / "Build/ImportUia.cs")
++    run(folder / "import-uia.exe", folder)
++    references = ["System", "System.Core", "System.Web.Extensions", "System.Drawing", "System.Windows.Forms"]
++    references += [f"WPF/{name}" for name in ("WindowsBase", "UIAutomationClient", "UIAutomationTypes",
++                                               "UIAutomationProvider", "UIAutomationClientsideProviders")]
++    program = folder / "icon-view.exe"
++    arguments = ["/nologo", "/platform:x64", "/main:ComputerUse.Windows.IconViewFixture", f"/out:{program}",
++                 *(f"/reference:{framework / name}.dll" for name in references),
++                 f"/reference:{folder / 'Interop.NativeUIA.dll'}",
++                 *sorted((NATIVE / "Sources").rglob("*.cs")), ROOT / "tests/regression/windows_fixtures/icon_view.cs"]
++    (folder / "fixture.rsp").write_text("".join(f'"{argument}"\n' for argument in arguments), encoding="utf-8-sig")
++    run(compiler, f"@{folder / 'fixture.rsp'}")
++    return program
++
++
++@pytest.mark.parametrize("operation", ["invoke", "double"])
++def test_a_covered_icon_opens_once(fixture, tmp_path, operation):
++    """Before: Invoke.Invoke failed with E_FAIL, and DOWN of the double click was not acknowledged in 500 ms."""
++    result = tmp_path / "result.txt"
++    subprocess.run([str(fixture), operation, str(result)], check=True, timeout=60)
++    text = result.read_text(encoding="utf-8")
++    assert text.startswith("opened 1 item 1\nreturned"), text
+diff --git a/tests/regression/windows_fixtures/icon_view.cs b/tests/regression/windows_fixtures/icon_view.cs
+new file mode 100644
+index 0000000..51af51b
+--- /dev/null
++++ b/tests/regression/windows_fixtures/icon_view.cs
+@@ -0,0 +1,216 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++// The Shell's real icon view, as on the desktop, in a window of this process on a Win32 desktop of its
++// own that is never shown. Its request to open an item is counted and answered here, so nothing opens.
++// The driver's own code acts on the second icon while another window covers it.
++
++using System;
++using System.Collections.Generic;
++using System.ComponentModel;
++using System.Diagnostics;
++using System.Runtime.InteropServices;
++using System.Runtime.Serialization;
++using System.Text;
++using System.Threading;
++using System.Windows.Forms;
++
++namespace ComputerUse.Windows
++{
++    internal static class IconViewFixture
++    {
++        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
++        struct StartInfo
++        {
++            public int Size; public string A, Desktop, Title; public int X, Y, W, H, CX, CY, Fill, Flags;
++            public short Show, Extra; public IntPtr B, In, Out, Err;
++        }
++        [StructLayout(LayoutKind.Sequential)] struct Started { public IntPtr Process, Thread; public int Pid, Tid; }
++        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
++        static extern IntPtr CreateDesktopW(string name, IntPtr a, IntPtr b, int flags, uint access, IntPtr security);
++        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
++        static extern bool CreateProcessW(string app, StringBuilder line, IntPtr a, IntPtr b, bool inherit, uint flags,
++                                          IntPtr env, string folder, ref StartInfo info, out Started process);
++        [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr handle, uint ms);
++        [DllImport("kernel32.dll")] static extern bool TerminateProcess(IntPtr handle, uint code);
++        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
++        static extern IntPtr FindWindowExW(IntPtr parent, IntPtr after, string cls, string title);
++        [DllImport("user32.dll")] static extern IntPtr SendMessageW(IntPtr window, uint message, IntPtr value, IntPtr data);
++        [DllImport("shell32.dll")] static extern int SHGetDesktopFolder(out IFolder folder);
++
++        [StructLayout(LayoutKind.Sequential)] public struct Area { public int L, T, R, B; }
++        [StructLayout(LayoutKind.Sequential)] public struct Settings { public uint Mode, Flags; }
++
++        [ComImport, Guid("000214E6-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
++        public interface IFolder
++        {
++            void A(); void B(); void C(); void D(); void E();
++            [PreserveSig] int CreateViewObject(IntPtr owner, ref Guid id, out IView view);
++        }
++        [ComImport, Guid("000214E3-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
++        public interface IView
++        {
++            [PreserveSig] int GetWindow(out IntPtr h); [PreserveSig] int Help(bool on); [PreserveSig] int Key(IntPtr m);
++            [PreserveSig] int Modeless(bool on); [PreserveSig] int Activate(uint state); [PreserveSig] int Refresh();
++            [PreserveSig] int CreateViewWindow(IntPtr previous, ref Settings settings, IBrowser browser, ref Area area,
++                                               out IntPtr h);
++        }
++        [ComImport, Guid("000214E2-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
++        public interface IBrowser
++        {
++            [PreserveSig] int GetWindow(out IntPtr h); [PreserveSig] int Help(bool on);
++            [PreserveSig] int InsertMenus(IntPtr m, IntPtr w); [PreserveSig] int SetMenu(IntPtr m, IntPtr o, IntPtr a);
++            [PreserveSig] int RemoveMenus(IntPtr m); [PreserveSig] int Status(IntPtr s); [PreserveSig] int Modeless(bool on);
++            [PreserveSig] int Key(IntPtr m, ushort id); [PreserveSig] int Browse(IntPtr item, uint flags);
++            [PreserveSig] int Stream(uint mode, out IntPtr s); [PreserveSig] int GetControl(uint id, out IntPtr h);
++            [PreserveSig] int SendControl(uint id, uint m, IntPtr w, IntPtr l, IntPtr r);
++            [PreserveSig] int GetActive(out IntPtr v); [PreserveSig] int OnActive(IntPtr v);
++            [PreserveSig] int Tools(IntPtr b, uint n, uint f);
++        }
++        [ComImport, Guid("000214F1-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
++        public interface ICommands
++        {
++            [PreserveSig] int OnDefaultCommand(IntPtr view); [PreserveSig] int OnChange(IntPtr view, uint change);
++            [PreserveSig] int Include(IntPtr view, IntPtr item);
++        }
++
++        [ComVisible(true), ClassInterface(ClassInterfaceType.None)]
++        public sealed class Browser : IBrowser, ICommands
++        {
++            const int No = unchecked((int)0x80004001);
++            internal IntPtr Window;
++            internal IntPtr List;
++            internal int Opened, Item = -1;
++            public int GetWindow(out IntPtr h) { h = Window; return 0; }
++            public int Help(bool on) { return No; }
++            public int InsertMenus(IntPtr m, IntPtr w) { return No; }
++            public int SetMenu(IntPtr m, IntPtr o, IntPtr a) { return No; }
++            public int RemoveMenus(IntPtr m) { return No; }
++            public int Status(IntPtr s) { return No; }
++            public int Modeless(bool on) { return No; }
++            public int Key(IntPtr m, ushort id) { return No; }
++            public int Browse(IntPtr item, uint flags) { return No; }
++            public int Stream(uint mode, out IntPtr s) { s = IntPtr.Zero; return No; }
++            public int GetControl(uint id, out IntPtr h) { h = IntPtr.Zero; return No; }
++            public int SendControl(uint id, uint m, IntPtr w, IntPtr l, IntPtr r) { return No; }
++            public int GetActive(out IntPtr v) { v = IntPtr.Zero; return No; }
++            public int OnActive(IntPtr v) { return No; }
++            public int Tools(IntPtr b, uint n, uint f) { return No; }
++            // S_OK: this browser has dealt with it. The view then opens nothing.
++            public int OnDefaultCommand(IntPtr view)
++            {
++                Opened++;
++                Item = (int)SendMessageW(List, 0x100c, new IntPtr(-1), new IntPtr(2)); // LVM_GETNEXTITEM, LVNI_SELECTED
++                return 0;
++            }
++            public int OnChange(IntPtr view, uint change) { return No; }
++            public int Include(IntPtr view, IntPtr item) { return 0; }
++        }
++
++        static readonly Browser browser = new Browser();
++        static IView view;
++        static string output;
++
++        static void Show(string operation)
++        {
++            var host = new Form { Left = 100, Top = 100, Width = 900, Height = 600, StartPosition = FormStartPosition.Manual };
++            var cover = new Form { Left = 0, Top = 0, Width = 1400, Height = 1000, StartPosition = FormStartPosition.Manual,
++                                   TopMost = true };
++            host.Shown += (sender, e) => {
++                IFolder folder;
++                var id = typeof(IView).GUID;
++                Marshal.ThrowExceptionForHR(SHGetDesktopFolder(out folder));
++                Marshal.ThrowExceptionForHR(folder.CreateViewObject(host.Handle, ref id, out view));
++                browser.Window = host.Handle;
++                var settings = new Settings { Mode = 1, Flags = 0x20 }; // icons, FWF_DESKTOP
++                var area = new Area { R = 880, B = 560 };
++                IntPtr window;
++                Marshal.ThrowExceptionForHR(view.CreateViewWindow(IntPtr.Zero, ref settings, browser, ref area, out window));
++                view.Activate(1); // SVUIA_ACTIVATE_NOFOCUS: also makes the view visible
++                var list = FindWindowExW(window, IntPtr.Zero, "SysListView32", null);
++                browser.List = list;
++                cover.Show();
++                var root = host.Handle;
++                var worker = new Thread(() => {
++                    string result;
++                    try { result = Act(operation, root, list); }
++                    catch (Exception error)
++                    {
++                        while (error.InnerException != null) error = error.InnerException;
++                        result = error.GetType().Name + ": " + error.Message;
++                    }
++                    Thread.Sleep(300);
++                    System.IO.File.WriteAllText(output, "opened " + browser.Opened + " item " + browser.Item + "\n" + result, new UTF8Encoding(false));
++                    Environment.Exit(0);
++                }) { IsBackground = true };
++                worker.SetApartmentState(ApartmentState.MTA);
++                worker.Start();
++            };
++            Application.Run(host);
++        }
++
++        static string Act(string operation, IntPtr root, IntPtr list)
++        {
++            UiaElement item = null;
++            for (int i = 0; i < 40 && item == null; i++)
++            {
++                Thread.Sleep(50);
++                item = UiaClient.FirstChild(UiaElement.FromHandle(list));
++                if (item != null) item = UiaClient.NextSibling(item);
++            }
++            if (operation == "invoke")
++            {
++                var objects = (NativeUiaObjects)FormatterServices.GetUninitializedObject(typeof(NativeUiaObjects));
++                var node = (NativeNodeRecord)FormatterServices.GetUninitializedObject(typeof(NativeNodeRecord));
++                node.Element = item;
++                var state = new NativeObjectState { Native = node, Role = "ControlType.ListItem" };
++                objects.Prepare(state, "native_action", "Invoke.Invoke", null, new Request(CancellationToken.None, 5000))();
++                return "returned";
++            }
++            var box = item.Native.CurrentBoundingRectangle;
++            var watch = Stopwatch.StartNew();
++            foreach (uint press in new uint[] { 0x201, 0x203 })
++            {
++                string id = Guid.NewGuid().ToString("N");
++                var pair = new DirectedPair(Wire.Obj(
++                    "op", "reserve", "id", id, "root", DirectedInputClient.Identity(Bind(root)),
++                    "source", DirectedInputClient.Identity(Bind(list)), "kind", "click",
++                    "expires", NativeDragSession.Uptime + 3000, "press", (int)press,
++                    "x", (box.left + box.right) / 2, "y", (box.top + box.bottom) / 2));
++                var limit = new DirectedDeadline(NativeDragSession.Uptime + 2000, () => true);
++                try
++                {
++                    pair.Execute(Wire.Obj("op", "press", "id", id), 500, current => { }, limit);
++                    if (!pair.Ended) pair.Execute(Wire.Obj("op", "up", "id", id), 500, current => { }, limit);
++                }
++                finally { if (!pair.Ended) pair.Cancel(false); }
++            }
++            return "returned in " + watch.ElapsedMilliseconds + " ms";
++        }
++
++        static Window Bind(IntPtr handle)
++        {
++            uint pid;
++            Native.GetWindowThreadProcessId(handle, out pid);
++            using (var process = Process.GetCurrentProcess())
++                return new Window { Handle = handle, Pid = pid, Started = process.StartTime.ToUniversalTime().Ticks, Generation = Native.Generation(handle) };
++        }
++
++        [STAThread]
++        static int Main(string[] args)
++        {
++            output = args[1];
++            if (args.Length == 3) { Native.Initialize(false, true); Show(args[0]); return 0; }
++            string name = "computer-use-icon-view-" + Process.GetCurrentProcess().Id;
++            if (CreateDesktopW(name, IntPtr.Zero, IntPtr.Zero, 0, 0x10000000, IntPtr.Zero) == IntPtr.Zero)
++                throw new Win32Exception();
++            var info = new StartInfo { Desktop = "WinSta0\\" + name };
++            info.Size = Marshal.SizeOf(typeof(StartInfo));
++            Started child;
++            var line = new StringBuilder("\"" + typeof(IconViewFixture).Assembly.Location + "\" " + args[0] + " \"" + output + "\" child");
++            if (!CreateProcessW(null, line, IntPtr.Zero, IntPtr.Zero, false, 0x08000000, IntPtr.Zero, null, ref info, out child))
++                throw new Win32Exception();
++            if (WaitForSingleObject(child.Process, 20000) == 0) return 0;
++            TerminateProcess(child.Process, 1);
++            return 1;
++        }
++    }
++}

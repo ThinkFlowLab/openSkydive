@@ -125,6 +125,10 @@ Each patch's note says what it does in full. In short:
 - `0048-select-the-old-text-of-an-address-bar-before-replacing-it-on-windows.patch`: on Windows, replacing the text of an
   editor that shares its window with other controls, such as Chrome's address bar, selects the old text through the
   editor and checks it. If the old text is known to be unselected, nothing is typed and the action fails.
+- `0051-open-a-desktop-icon-that-another-window-covers-on-windows.patch`: on Windows a desktop icon opens while a window
+  covers it. Its `Invoke.Invoke` selects that icon only and posts Enter instead of using Windows' own Invoke, which fails
+  when the icon is covered. A left click or double click in a native list view puts DOWN and UP into its queue together,
+  because the list waits for UP before it answers DOWN.
 
 ## Adding a patch
 
