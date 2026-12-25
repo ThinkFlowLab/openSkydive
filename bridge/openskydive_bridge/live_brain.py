@@ -2129,7 +2129,7 @@ class LiveBrain:
                    (CHECK, self._check and not self._objected))
         for why, applies in reasons:
             if applies and why not in self._objected:
-                self._objected.append(why)
+                self._objected += [why, OFF] if why is REFUSED_LAST and ADMITS.search(said) else [why]
                 return why
         unseen = self._not_shown(answer) if self._objected.count(UNSEEN) < UNSEEN_MOST else None
         if unseen is None and NOT_IN_LIST in self._objected:
@@ -2629,6 +2629,9 @@ class LiveBrain:
         untold = self._own - self._own_given
         self._untitled |= {call_id for call_id in untold if self._names.get(call_id) == "apps"}
         self._kept_ids |= {call_id for call_id in untold if self._names.get(call_id) == "look"}
+
+    def looks_again(self) -> bool:
+        return self._handed is not None and self._handed in (self._reread, self._checking)
 
     def hands_over(self) -> bool:
         """Whether the result of the call handed out last goes to the model as the driver returns it, when it ends: not

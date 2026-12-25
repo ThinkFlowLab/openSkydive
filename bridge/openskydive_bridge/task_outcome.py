@@ -11,7 +11,7 @@ from collections.abc import Iterator
 from typing import NamedTuple
 
 from .element_labels import MAX_TEXT, result_text, without_element_reads
-from .gate import input_taken
+from .gate import input_taken, is_input
 from .plan_steps import caption_fields
 from .quoted_text import closed_quotes
 from .voice_numbers import han_digits, joined_signs
@@ -21,6 +21,8 @@ _POPUP = re.compile(r'\bpop up button ([^,|\n]{1,100}), Value: ([^,|\n]{1,100})'
 _FIELD = re.compile(r'\btext field (?:\([^\n)]{1,100}\) )?([^,|\n]{1,80})'
                     r'(?:, Visual label: \d+)?(?:, Placeholder: [^,|\n]{1,100})?, Value: ([^|\n]{0,500}?)'
                     r'(?=, (?:Selected text|Actions):|$)', re.M)
+_CLOSED = re.compile(r'^Window \d+ has closed, so the whole app is read\.$', re.M)
+_CANCELS = re.compile(r'^(?:button|按钮)(?: \([^)\n]*\))? (?:取消|cancel)$|\.press_key\("esc(?:ape)?"', re.I | re.M)
 _EDIT = re.compile(r'替换|改为|改成|换成|填成|填为|修改|编辑|填写|填入|输入|写入|勾选|选中|取消选择|(?:方式|选项|下拉框)(?:切换到|设为)'
                    r'|\b(?:edit|replace|fill|type|check|uncheck)\b', re.I)
 _ACTIONS = {
@@ -245,6 +247,8 @@ class TaskOutcome:
         self.edits, self.checks, required = _form_goals(request)
         self.targets: dict[str, bool] = dict.fromkeys(required, False)
         self._owners: dict[str, str] = {}
+        self._settled: set[str] = set()
+        self._cancelled = False
         self.captions: dict[int, int] = {}
         self.boxes: dict[str, str] = {}
         self.actions: dict[str, set[str]] = {}
@@ -322,7 +326,7 @@ class TaskOutcome:
     def needs_readback(self) -> bool:
         return bool(self.targets or self.edits)
 
-    def saw(self, result, *, final: bool = False) -> None:
+    def saw(self, result, *, final: bool = False, added: bool = False) -> None:
         if not self.active:
             return
         text = result_text(result)
@@ -340,6 +344,12 @@ class TaskOutcome:
             return
         # Keep the first member window with its tree. Later windows still start separate parts.
         text = re.sub(r'(?m)^(Tree: (?:full|diff)\n)Window \d+:.*; window=\d+\n', r'\1', text)
+        closed = _CLOSED.search(text)
+        if closed and self._cancelled:
+            apps = "", *re.findall(r'App: "([^"\n]+)"', text[closed.end():])[:1]
+            self.targets.update((target, False) for target, owner in self._owners.items() if owner in apps and target not in self._settled)
+        elif closed:
+            self._settled = {target for target, met in self.targets.items() if met}
         refreshed = set()
         for part in re.split(r'(?m)(?=^(?:Window \d+[:,]|App: ))', text):
             if "Tree:" not in part:
@@ -350,7 +360,7 @@ class TaskOutcome:
                 if app not in refreshed:
                     refreshed.add(app)
                     for target, owner in self._owners.items():
-                        if owner == app:
+                        if owner == app and not added and not closed:
                             self.targets[target] = False
                 self.digits.clear()
                 self.equals.clear()
@@ -375,6 +385,7 @@ class TaskOutcome:
                     if label in values:
                         self._owners["edit:" + name] = app
                         self.targets["edit:" + name] = values[label] == expected
+                        self._settled -= {"edit:" + name} if values[label] != expected else set()
             if self.sum_display:
                 if app == self.shared_app and "Tree: full" in part:
                     self._owners["calculation"] = app
@@ -394,6 +405,7 @@ class TaskOutcome:
                 if want is not None:
                     self._owners["box:" + label] = app
                     self.targets["box:" + label] = (mark != " ") == want
+                    self._settled -= {"box:" + label} if (mark != " ") != want else set()
                     self.boxes[number] = label
 
     def _calculator(self, part: str) -> None:
@@ -544,6 +556,8 @@ class TaskOutcome:
 
     def refusal(self, code: str, labels: str, title: str = "") -> str | None:
         self.asking = []
+        if len(code) <= 16000 and is_input(code):
+            self._cancelled = _CANCELS.search(f"{labels}\n{code}") is not None
         if len(code) > 16000 or not (self.restricted or self.save_requested or self.boxes
                                      or self.digits or self.equals or self.operators or self.captions):
             return None

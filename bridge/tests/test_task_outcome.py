@@ -1,8 +1,13 @@
 """Replay observed accessibility states without using a desktop."""
 import asyncio
+import re
+import sys
 import time
+from types import SimpleNamespace
 
 import pytest
+from openskydive_bridge import live_brain
+from openskydive_bridge.task_outcome import TaskOutcome
 
 from openskydive_bridge import task_outcome
 
@@ -808,3 +813,159 @@ async def test_format_words_inside_quotes_are_literal():
     tree = FORM + '2 text field Content, Value: {}\n3 [x] checkbox Verified'
     assert (await replay(words, tree.format('hello（全小写），world')))[0] == "done"
     assert (await replay(words, tree.format('hello，world')))[0] == "failed"
+
+
+FORMS = {"plain": 'Window {n}: "Form", App: "Notes"\nTree: full\n{rows}',
+         "scoped": 'Window {n}, App: "Notes" (window scope).\nWindow 0: "List" (outside read scope); window=0\nTree: full\n{rows}',
+         "whole": 'App: "Notes".\nTree: full\nWindow {n}: "Form" (current); window={n}\n{rows}'}
+FORM_ROWS = "3 [{box}] checkbox Verified | 7 button {ok} | 9 button {cancel}\n8 text field Name, Value: {name}, Actions: AXConfirm"
+LIST_WINDOW = 'App: "Notes".\nTree: full\nWindow 0: "List" (current); window=0\n30 text Two rows | 31 button Edit'
+SAVED = 'Window 2: "Form", App: "Notes"\nTree: {}\n50 text Saved'
+
+
+PLATFORM = sys.platform
+
+
+class DriverError(Exception):
+    pass
+
+
+class Desk:
+    def __init__(self, shown="whole", kept=("x", "Bob"), box=" ", name="Bob", ok="OK", cancel="取消", stays=False):
+        self.shown, self.kept, self.box, self.name, self.ok, self.cancel, self.stays = shown, kept, box, name, ok, cancel, stays
+        self.window, self.saved, self.next = 2, False, 3
+
+    def close(self):
+        self.saved = self.stays
+        self.window = self.window if self.stays else None
+
+    def read(self, view="both", window=None, full=False):
+        if window not in (None, 0, self.window):
+            raise DriverError("ComputerUseError: the fixed Window identity no longer exists: it was closed.\nEffect: none")
+        if self.saved:
+            self.said.append(SAVED.format("full" if full else "diff"))
+        elif window == 0 or self.window is None:
+            self.said.append(LIST_WINDOW)
+        else:
+            rows = FORM_ROWS.format(box=self.box, name=self.name, ok=self.ok, cancel=self.cancel)
+            self.said.append(FORMS[self.shown].format(n=self.window, rows=rows))
+
+    def element(self, number):
+        def do(*_):
+            self.said.append(f"Action [dispatched]: #1 Window 2 / Element {number} / click.")
+            if number == 3:
+                self.box = "x"
+            elif number == 31:
+                self.window, self.next, (self.box, self.name) = self.next, self.next + 1, self.kept
+            else:
+                self.close()
+
+        def type_text(text, replace=False):
+            self.said.append("Action [dispatched]: #1 Window 2 / Element 8 / typeText.")
+            self.name = text if replace else self.name + text
+
+        return SimpleNamespace(click=do, perform_action=do, type_text=type_text, read=lambda *_, **__: None)
+
+    def press_key(self, key, **_):
+        self.said.append("Action [dispatched]: #1 Window 2 / pressKey.")
+        self.close()
+
+    def answer(self, name, inputs):
+        self.said = []
+        computer = SimpleNamespace(app=lambda number: self, list_apps=lambda: "Applications (1):\n[app=1 'Notes' (running) · 1 window 'Form']")
+        try:
+            exec(inputs["code"], {"computer": computer, "ComputerUseError": DriverError, "print": self.said.append})
+        except DriverError as error:
+            self.said.append(str(error))
+        return "\n".join(self.said)
+
+
+async def streamed(monkeypatch, request, desk, *replies):
+    monkeypatch.setattr(sys, "platform", PLATFORM)
+    pytest.importorskip("openjiuwen")
+    pytest.importorskip("computer_use_agent")
+    from openskydive_bridge.jiuwen_agent import JiuwenAgent
+
+    from .jiuwen_stand_ins import Connection
+    from .test_live_brain import ENV, FakeWire, act
+
+    monkeypatch.setattr(time, "sleep", lambda seconds: None)
+    says = [live_brain.Reply(text=reply, input_tokens=10) if isinstance(reply, str) else
+            [act(f"{n}_{k}", name, app=1, **more) for k, (name, more) in enumerate(reply if isinstance(reply, list) else [reply])]
+            for n, reply in enumerate(replies)]
+    left = [*says, *([act(90 + n, "finish", answer="已完成")] for n in range(5))]
+    monkeypatch.setattr(live_brain, "wires", lambda env, shared: lambda: FakeWire(left))
+    agent = JiuwenAgent({**ENV, "OPENSKYDIVE_RUN_LOGS": "off", "OPENSKYDIVE_LOCATE": "off"})
+    agent._agent = agent._build()
+    monkeypatch.setattr(sys, "platform", "darwin")
+    agent._agent.toolkit.connection = connection = Connection(desk.answer)
+    overlay = Overlay(agent)
+    try:
+        await overlay.send("start", task="t", text=request, mode="act")
+        await asyncio.wait_for(overlay.session._worker, 10)
+    finally:
+        await overlay.session.close()
+        await agent.close()
+    assert len(left) < 5
+    return overlay.events[-1].type, [inputs["code"] for _, inputs in connection.calls]
+
+
+LOOK, TICK = ("look", {}), ("click", {"element": 3, "title": "勾选 Verified"})
+CONFIRM, EDIT = ("click", {"element": 7, "title": "点击 OK"}), ("click", {"element": 31, "title": "点击 Edit"})
+LEAVE, ESCAPE = ("click", {"element": 9, "title": "关闭表单"}), ("key", {"key": "Escape", "title": "关闭表单"})
+MORE = ("type", {"element": 8, "text": "zz", "title": "填写"})
+TICKED, NAMED, SAID = "勾选“Verified”，点击“OK”", "把“Name”改为“Bob”，点击“OK”", "已完成。"
+
+
+@pytest.mark.parametrize("shown", FORMS)
+@pytest.mark.parametrize("request_text, desk, does", [
+    (TICKED, {}, (LOOK, TICK, CONFIRM)), (TICKED, {}, (LOOK, TICK, CONFIRM, SAID)),
+    (NAMED, {}, (LOOK, CONFIRM)), (NAMED, {}, (LOOK, CONFIRM, SAID)),
+    (TICKED, {"stays": True}, (LOOK, TICK, CONFIRM)), (TICKED, {"stays": True}, (LOOK, TICK, CONFIRM, SAID)),
+    (TICKED, {"ok": "取消订单"}, (LOOK, TICK, CONFIRM)),
+    (TICKED, {}, (LOOK, TICK, CONFIRM, EDIT, LOOK, LEAVE)), (TICKED, {}, (LOOK, TICK, CONFIRM, EDIT, LOOK, ESCAPE, SAID))])
+async def test_a_form_that_went_away_as_asked_is_not_forgotten_by_a_read_of_the_bridges_own(monkeypatch, shown, request_text, desk, does):
+    assert (await streamed(monkeypatch, request_text, Desk(shown, **desk), *does))[0] == "done"
+
+
+@pytest.mark.parametrize("shown", FORMS)
+@pytest.mark.parametrize("request_text, desk, does", [
+    (TICKED, {}, (LOOK, CONFIRM, SAID)), (NAMED, {"name": "Ann"}, (LOOK, CONFIRM, SAID)), (NAMED, {"name": "Ann"}, (LOOK, SAID)),
+    (TICKED, {}, (LOOK, TICK, LEAVE)), (TICKED, {}, (LOOK, TICK, ESCAPE)), (TICKED, {}, (LOOK, TICK, LEAVE, SAID)),
+    (TICKED, {"cancel": "(collapsed) Cancel"}, (LOOK, TICK, LEAVE)),
+    (TICKED, {"kept": (" ", "Bob")}, (LOOK, TICK, CONFIRM, EDIT, LOOK)),
+    (TICKED, {"kept": (" ", "Bob")}, (LOOK, TICK, CONFIRM, EDIT, LOOK, TICK, LEAVE)),
+    (NAMED, {"kept": ("x", "Ann")}, (LOOK, CONFIRM, EDIT, LOOK, CONFIRM))])
+async def test_a_form_that_is_not_as_asked_or_was_cancelled_does_not_pass(monkeypatch, shown, request_text, desk, does):
+    assert (await streamed(monkeypatch, request_text, Desk(shown, **desk), *does))[0] == "failed"
+
+
+@pytest.mark.parametrize("does", [(LOOK, TICK, CONFIRM, LOOK), (LOOK, TICK, ("click", {"element": 9, "title": "关闭"}), LOOK)])
+async def test_a_look_of_the_models_own_counts_as_before(monkeypatch, does):
+    ended, codes = await streamed(monkeypatch, TICKED, Desk(cancel="放弃"), *does)
+    assert ended == "failed" and re.search(r"full=True\)$", codes[-1])
+
+
+async def test_text_typed_as_the_form_closed_is_judged_by_what_a_look_shows(monkeypatch):
+    assert (await streamed(monkeypatch, NAMED, Desk(), LOOK, [MORE, CONFIRM], LOOK))[0] == "failed"
+
+
+def test_a_dialog_that_is_cancelled_does_not_touch_another_app():
+    form = 'Window 0, App: "Form".\nTree: full\n9 [x] checkbox 加急'
+    check = TaskOutcome("勾选加急")
+    for app, met in (("Mail", True), ("Form", False)):
+        check.saw(form)
+        check.refusal("app.element(4).click()", "button 取消", "关闭")
+        check.saw(f'{live_brain.HAS_CLOSED.format(window=2)}\nApp: "{app}".\nTree: full\nWindow 0: "List"; window=0\n1 text Menu')
+        assert (check.failure() is None) is met
+
+
+@pytest.mark.parametrize("labels, code, cancels", [
+    ("button 取消", "app.element(9).click()", True), ("按钮 (default) Cancel", "app.element(9).click()", True),
+    ("button Cancel order", "app.element(9).click()", False), ("[x] checkbox 取消", "app.element(9).click()", False),
+    ("", 'app.press_key("Esc")', True), ("", 'app.press_key("Return")', False), ("", 'app.type_text("button cancel")', False)])
+def test_only_a_step_that_cancels_counts_as_one(labels, code, cancels):
+    check = TaskOutcome("勾选加急")
+    check.refusal(code, labels)
+    check.refusal("app.read()", "button 取消")
+    assert check._cancelled is cancels
