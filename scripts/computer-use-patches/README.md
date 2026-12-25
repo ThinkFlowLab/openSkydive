@@ -91,8 +91,7 @@ Each patch's note says what it does in full. In short:
   until the target control reports inserted text, for 1 s at most, so Chrome no longer pastes nothing.
 - `0042-read-a-windows-tree-with-fewer-questions-on-windows.patch`: on Windows a read no longer parses and writes
   again a tree that it only passes on, asks for pattern properties only where the pattern is, takes window
-  handles together with the elements, and throws no exception for a field that an element does not have. The
-  first read of a running app reads its window once, not twice.
+  handles together with the elements, and throws no exception for a field that an element does not have.
 
 ## Adding a patch
 
