@@ -610,7 +610,7 @@
       "network": "Dictation could not reach its speech service. Check the internet connection.",
       "audio-capture": "Dictation could not open a microphone. Check that one is connected. On Windows, turn on “Let desktop apps access your microphone” in Settings → Privacy & security → Microphone."
     },
-    "windowsUnavailable": "Windows dictation service unavailable. Type or choose Cloud Voice in Settings.",
+    "connecting": "Not listening yet: connecting to the speech service…",
     "label": "Dictation"
   },
   "settings": {

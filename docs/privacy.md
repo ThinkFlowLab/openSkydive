@@ -303,7 +303,9 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 
 - **Voice** on macOS is turned into text by the system speech recogniser on your Mac only. If your language
   cannot be recognised on the Mac, voice is off and nothing is sent. On Windows it uses the webview's speech
-  recognition, which may send your audio to Microsoft; type instead to keep it local. On Linux, voice works
+  recognition, which may send your audio to Microsoft; type instead to keep it local. While that service is
+  not connected, openSkydive also measures how loud the microphone is, on this computer, to know if you spoke too early.
+  On Linux, voice works
   only where WebKitGTK has speech recognition.
 
 ## Cloud voice

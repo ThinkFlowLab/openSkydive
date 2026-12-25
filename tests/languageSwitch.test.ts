@@ -187,14 +187,13 @@ describe("dictation", () => {
     }
   });
 
-  it("says in the new language why Windows has no dictation", () => {
-    let locale: UiLocale = "en";
+  it.each(LOCALES)("says in the interface's language that Windows is not connected yet (%s)", (locale) => {
     const source = new WebSpeechSource({ SpeechRecognition: Recognition }, "en-US", true, () => textIn(locale).dictation);
     source.start(() => {});
     Recognition.last.onerror!({ error: "network" });
-    expect(source.reason).toBe(textIn("en").dictation.windowsUnavailable);
-    locale = "zh-CN";
-    expect(source.reason).toBe(textIn("zh-CN").dictation.windowsUnavailable);
+    Recognition.last.onend!();
+    expect(source.stopped).toBe(textIn(locale).dictation.connecting);
+    source.stop();
   });
 
   it.each(LOCALES)("says why a short sentence did not run in the interface's language (%s)", (locale) => {
