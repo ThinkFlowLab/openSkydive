@@ -125,6 +125,9 @@ Each patch's note says what it does in full. In short:
 - `0048-select-the-old-text-of-an-address-bar-before-replacing-it-on-windows.patch`: on Windows, replacing the text of an
   editor that shares its window with other controls, such as Chrome's address bar, selects the old text through the
   editor and checks it. If the old text is known to be unselected, nothing is typed and the action fails.
+- `0049-list-the-shells-own-windows-without-ui-automation-on-windows.patch`: on Windows, listing the apps finds the windows
+  that EnumWindows leaves out (Start menu, notifications) with FindWindowEx, not with UI Automation's window list, which
+  took more than a second on some computers, at every listing.
 
 ## Adding a patch
 
