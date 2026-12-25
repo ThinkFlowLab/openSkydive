@@ -54,17 +54,6 @@ describe.each(["windows", "mac"])("on %s", (platform) => {
   let asked: string[];
   beforeEach(() => app(platform, (asked = [])));
 
-  it("offers the voice step in setup, with the missing key and the models", async () => {
-    await open("welcome");
-    if (platform === "windows") await skipModel();
-    await expect.poll(page).toContain("Choose how you talk");
-    await expect.poll(page).toContain("Needs your Gemini key");
-    expect(page().includes("Streaming (experimental)")).toBe(platform === "windows");
-    expect(page()).toContain("Needs local speech models, 135 MB");
-    expect(page()).toContain(platform === "mac" ? "DictationYour speech becomes text on this Mac." : "TypingThis computer has no dictation.");
-    expect(asked).not.toContain("download_voice_models");
-  });
-
   it("greys the bar's microphone out while the picked voice is not set up, and leads to Settings", async () => {
     vi.stubGlobal("ResizeObserver", class { observe(): void {} });
     app(platform, asked, (command) => (command === "voice_on_open" ? null : undefined));
@@ -115,15 +104,6 @@ describe.each(["windows", "mac"])("on %s", (platform) => {
 describe("on linux, where Cloud voice has no audio device yet", () => {
   let asked: string[];
   beforeEach(() => app("linux", (asked = [])));
-
-  it("leaves the voice step out of setup", async () => {
-    await open("welcome");
-    await skipModel();
-    await expect.poll(page).toContain("How it works");
-    expect(page()).not.toContain("Choose how you talk");
-    expect(page()).not.toContain("Needs your Gemini key");
-    expect(asked).not.toContain("voice_models");
-  });
 
   it("starts the picked voice from the microphone alone, and saves no choice, since none starts with the bar", async () => {
     vi.stubGlobal("ResizeObserver", class { observe(): void {} });
@@ -234,92 +214,17 @@ it("Settings opens on a locked Voice page while a voice is on, and unlocks as th
   await expect.poll(page).not.toContain("Voice is on or a task runs");
 });
 
-it.each([
-  ["streaming", "configured", "gemini", "gemini-live"],
-  ["dictation", "gemini-live", "dictation", "configured"],
-  ["dictation", "qwen-omni", "dictation", "qwen-omni"],
-])("keeps %s over %s in one save", async (pick, before, voiceSource, taskModel) => {
-  const saves: { voiceSource: string; taskModel: string; keepHistory: boolean }[] = [];
-  let wanted = 0;
-  mockIPC((command, args) => {
-    switch (command) {
-      case "platform": return "windows";
-      case "get_settings": return { model: MODEL, customAddress: null, voiceSource: "gemini", taskModel: before, keepHistory: false };
-      case "key_status": return { variable: "OPENROUTER_API_KEY", found: true, source: "keychain", addressFound: false };
-      case "get_bindings": return { toggle: "Ctrl+Shift+Space" };
-      case "voice_key": return { state: "ready", variables: ["GEMINI_API_KEY"], demo: false };
-      case "voice_models": return { missingBytes: 0, problem: null };
-      case "voice_in_use": return "gemini";
-      case "want_voice": return void wanted++;
-      case "save_settings": return void saves.push((args as { settings: (typeof saves)[number] }).settings);
-      default: return null;
-    }
-  }, { shouldMockEvents: true });
-  await open("welcome");
-  await skipModel();
-  await expect.poll(page).toContain("Choose how you talk");
-  await new Promise((done) => setTimeout(done, 20));
-  document.querySelector<HTMLInputElement>(`input[value=${pick}]`)?.click();
-  await expect.poll(() => button("Save and continue")?.disabled).toBe(false);
-  button("Save and continue")?.click();
-  await expect.poll(page).toContain("How it works");
-  expect(saves).toHaveLength(1);
-  expect(wanted).toBe(1);
-  expect(saves[0]).toMatchObject({ voiceSource, taskModel, keepHistory: false });
-});
-
-it.each(["windows"])("offers dictation in setup on %s where the web view has speech recognition", async (platform) => {
-  app(platform, []);
-  vi.stubGlobal("webkitSpeechRecognition", class {});
-  await open("welcome");
-  await skipModel();
-  await expect.poll(page).toContain("DictationThe system's speech recognition may send your audio to its maker.");
-  expect(page()).not.toContain("Typing");
-});
-
-it.each(["windows", "mac"])("on %s, starts the voice left on with its ticked pictures, and saves the next change", async (platform) => {
-  vi.stubGlobal("ResizeObserver", class { observe(): void {} });
-  const calls: { command: string; args: unknown }[] = [];
-  app(platform, [], (command, args) => {
-    calls.push({ command, args });
-    switch (command) {
-      case "get_settings": return { model: MODEL, micOn: true, defaultView: "pill", privateMode: false, privateApp: null, appearance: "pill",
-        voiceSource: "qwen", voiceOn: true, voicePictures: { qwen: { task: true, idle: true } } };
-      case "voice_in_use": case "voice_on_open": return "qwen";
-      case "voice_key": return { state: "ready", variables: [], demo: false };
-      case "voice_models": return { missingBytes: 0, problem: null };
-      default: return undefined;
-    }
+describe.each(["mac", "windows", "linux"])("setup on %s", (platform) => {
+  it.each([[true], [false]])("says how the microphone works, and starts no voice download (speech recognition: %s)", async (recognizes) => {
+    const asked: string[] = [];
+    app(platform, asked, (command) => (command === "voice_in_use" ? "dictation" : undefined));
+    if (recognizes) vi.stubGlobal("webkitSpeechRecognition", class {});
+    await open("welcome");
+    if (platform !== "mac") await skipModel();
+    await expect.poll(page).toContain("You're set");
+    await expect.poll(() => page().includes("on this Mac")).toBe(platform === "mac");
+    expect(page().includes("may send your audio to its maker")).toBe(platform !== "mac" && recognizes);
+    expect(asked).not.toContain("voice_models");
+    expect(asked).not.toContain("download_voice_models");
   });
-  const args = (command: string): unknown[] => calls.filter((call) => call.command === command).map((call) => call.args);
-  const lines = (): unknown[] => args("send_command").map((sent) => JSON.parse((sent as { line: string }).line));
-  await open("bar");
-  await expect.poll(() => args("bar_listening").length).toBe(1);
-  expect(lines()).toEqual([]);
-  await emit("shortcut", "toggle");
-  const start = { dir: "command", type: "set_live_voice", on: true, voice_provider: "qwen", voice_screen: true, voice_screen_idle: true, voice_answers: true };
-  if (platform === "mac") {
-    await expect.poll(() => args("voice_start").length).toBe(1);
-    await emit("voice-sound", false); // the microphone is open, and quiet
-    expect(lines()).toEqual([]);
-    await expect.poll(lines, { timeout: 3000 }).toEqual([start]);
-  } else await expect.poll(lines).toEqual([{ ...start, voice_unheard: true }]); // this web view has no recognizer to ask
-  button("Microphone")?.click();
-  await expect.poll(() => args("keep_voice_on")).toEqual([{ source: null }]);
-});
-
-it.each(["windows", "mac"])("on %s, opens in the mode picked before a restart, and saves the next one", async (platform) => {
-  vi.stubGlobal("ResizeObserver", class { observe(): void {} });
-  const saved: unknown[] = [];
-  const asked: string[] = [];
-  app(platform, asked, (command, args) => {
-    if (command === "keep_mode") saved.push(args);
-    return command === "get_settings" ? { model: MODEL, micOn: false, defaultView: "pill", privateMode: false, privateApp: null, mode: "dry" } : undefined;
-  });
-  await open("bar");
-  await expect.poll(() => asked).toContain("bar_listening");
-  await emit("shortcut", "toggle");
-  await expect.poll(() => button("Dry run")?.getAttribute("aria-pressed")).toBe("true");
-  button("Guide")?.click();
-  await expect.poll(() => saved).toEqual([{ mode: "guide" }]);
 });

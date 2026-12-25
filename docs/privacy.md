@@ -89,9 +89,9 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   found, never the key. On a Mac it looks only for the key of the provider you pick. **Check again** reads those variables again, and the ones Qwen and a custom server need: from your
   user and system environment variables in the Windows registry, or from your login shell on Linux and macOS. Nothing is sent.
 - **A Cloud voice key** goes to its provider while Cloud voice is on and when you click **Test connection** or opt into connection tests in **Check setup** (with Streaming, the Gemini key also goes to Google for each task). With `OPENSKYDIVE_GEMINI_URL` set, the Gemini key goes to that address instead of Google in all these cases, but only when the app was started with that variable: one set only in your login shell's profile is not seen, and everything goes to Google. The app looks a provider's variables up in your
-  environment, login shell or keychain when **Settings → Voice** or the setup window's voice page shows that provider, when it
+  environment, login shell or keychain when **Settings → Voice** shows that provider, when it
   starts the bridge with that voice saved, and when the bar starts, opens or hears of changed settings with that voice picked. It looks up the Gemini key also when no voice is picked, at that start and as you open the bar. It hands them to the bridge after you click **Use this key** or **Save key**
-  in **Settings → Voice** (**Save** for Qwen), or **Save and continue** in setup, and a Gemini key you gave the app also when no voice is picked, except in Private mode. Your task model's key also works for the same company's voice.
+  in **Settings → Voice** (**Save** for Qwen), and a Gemini key you gave the app also when no voice is picked, except in Private mode. Your task model's key also works for the same company's voice.
   The bridge sees every variable the app itself was started with, whatever you pick.
 - **Connect** in setup saves the model and sends it “Reply with OK.” with its key when you click it. No audio, window text or
   screenshot goes with it.
@@ -302,14 +302,13 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   next opening starts neither. While it is off, a click on the mic in the panel starts the voice picked in **Settings → Voice**, which is
   dictation or a cloud voice. Dictation then listens until the bar closes or a task starts. A running task goes on. openSkydive keeps which voice you picked. Turned on again, the switch starts nothing in an open bar.
 - **Gemini starts with the bar** when it is your voice, its key is there and both speech models are downloaded. It is your
-  voice if you picked it in **Settings → Voice** or in setup. If you never picked a voice, it is also yours once you gave
+  voice if you picked it in **Settings → Voice**. If you never picked a voice, it is also yours once you gave
   openSkydive a Gemini key: one saved in the app, or the one your Google task model or Streaming uses. A
   `GEMINI_API_KEY` that is only in your environment does not count until you click **Use this key**. From then on Google
   gets what you say while the bar is open, billed to your key, with the pictures you ticked for Gemini and none otherwise. Pick **Dictation** in **Settings → Voice** to stop this for good.
   A key given to the app changes nothing if a version from before this default saved your settings, or if setup saved
-  **Dictation**: pick Gemini in **Settings → Voice** once. A key you save on setup's voice page stays in the keychain after
-  **Not now**, and your voice stays as it was. If that was dictation, setup saves **Dictation** with a Gemini key. If you
-  never picked a voice and select **Dictation** on that page, **Not now** saves it too where a Gemini key had decided.
+  **Dictation**: pick Gemini in **Settings → Voice** once. Setup connects a model for tasks only: if your voice is
+  dictation when you connect Google there, setup saves **Dictation**.
 - **A voice you left on** (Gemini, GPT Realtime, OpenRouter, Qwen or Local ASR + Chat) starts when you open the bar, also after a restart of the app, with
   the pictures you ticked for it. It is on while you have not stopped it with the microphone since you turned it on.
   Stopping it that way also ends dictation, and keeps the voice off, also after a restart, until you turn it on, tick **Listen when
