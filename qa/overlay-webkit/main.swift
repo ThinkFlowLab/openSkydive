@@ -502,9 +502,9 @@ return c.toDataURL('image/png');
     await inView("8c-panel-failure-after-a-long-answer")
 
     // 9. Setup at its window's height on each system (src-tauri/src/app.rs, `show_welcome`), on pages taller than it.
-    await setupPage("9a-setup-windows-custom-server", platform: "windows", height: 680, open: "custom")
+    await setupPage("9a-setup-windows-refused-key", platform: "windows", height: 680, open: "refused")
     await setupPage("9b-setup-windows-download-failed", platform: "windows", height: 680, open: "downloadFailed")
-    await setupPage("9c-setup-mac-download-failed", platform: "mac", height: 590, open: "downloadFailed")
+    await setupPage("9c-setup-mac-download-failed", platform: "mac", height: 680, open: "downloadFailed")
 
     print("timing log:")
     for line in (await js("return qa.log") as? [String]) ?? [] { print("    \(line)") }

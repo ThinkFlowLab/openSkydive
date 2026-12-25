@@ -35,9 +35,19 @@ const api: WelcomeApi = {
 const press = (selector: string): void => (document.querySelector(selector) as HTMLElement).click();
 const pressNamed = (name: string): void => ([...document.querySelectorAll("button")].find(({ textContent }) => textContent === name) as HTMLElement).click();
 
+const type = (at: number, text: string): void => void ((document.querySelectorAll(".model-picker input[type=text]")[at] as HTMLInputElement).value = text);
+const pressCard = (at: number): void => (document.querySelectorAll(".start-card")[at] as HTMLElement).click();
+
 const setup = {
-  /** The model page on Windows with a server of the person's own picked. */
-  custom: (): void => press("input[value=custom]"),
+  /** The page that connects a server of the person's own, after the server refused the key. */
+  async refused(): Promise<void> {
+    pressCard(1);
+    press("input[value=custom]");
+    type(0, "https://my-server.example.com/v1");
+    type(1, "my-model");
+    pressNamed("Connect");
+    await settle();
+  },
   /** The voice page after the speech models could not be downloaded. */
   async downloadFailed(): Promise<void> {
     pressNamed("Not now");
@@ -50,7 +60,7 @@ const setup = {
   },
   /** The buttons that lead on from this page, and whether each is whole inside the window. */
   buttons: (): { label: string | null; inside: boolean }[] =>
-    [...document.querySelectorAll("button")].filter((button) => ["Connect", "Save and continue", "Use Demo", "Not now", "Back"].includes(button.textContent ?? "")).map((button) => {
+    [...document.querySelectorAll("button")].filter((button) => ["Connect", "Try again", "Save and continue", "Not now", "Back"].includes(button.textContent ?? "")).map((button) => {
       const { top, bottom } = button.getBoundingClientRect();
       return { label: button.textContent, inside: top >= 0 && bottom <= innerHeight };
     }),

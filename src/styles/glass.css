@@ -192,7 +192,7 @@ body {
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
   flex: none;
 }
-.btn:focus-visible, .segment:focus-visible, .starter-chip:focus-visible, .nav-item:focus-visible, .inline-link:focus-visible {
+.btn:focus-visible, .segment:focus-visible, .starter-chip:focus-visible, .nav-item:focus-visible, .inline-link:focus-visible, .start-card:focus-visible, .provider-chip:has(:focus-visible) {
   outline: 2px solid var(--blue);
   outline-offset: 2px;
 }
@@ -679,15 +679,18 @@ body {
 }
 .inline-link:hover { color: #1451b8; }
 
-/* ---- the providers with the keys found, in setup on Windows and Linux ------- */
-.provider-list { font-size: 13px; }
-.provider-row { display: flex; align-items: center; gap: 8px; padding: 6px 4px; border-bottom: 1px solid #e3e5ea; cursor: pointer; border-radius: 6px; }
-.provider-row:hover { background: rgba(31, 111, 235, 0.04); }
-.provider-row input { margin: 0; }
-.provider-row .hint { margin-left: auto; }
-.provider-row .hint.ok { color: #1a7f37; }
-.provider-list summary { padding: 6px 0; cursor: pointer; }
-.provider-list .btn { margin: 6px 0; }
+/* ---- the first page and the providers of one route, in setup ------------------ */
+.start-card { display: grid; gap: 3px; width: 100%; margin-top: 8px; padding: 13px 14px; font: inherit; font-size: 13px; line-height: 1.45; text-align: left; color: #3d4250; background: #fff; border: 1px solid #cfd3da; border-radius: 10px; cursor: pointer; }
+.start-card strong { font-size: 14px; color: #1c1e24; }
+.start-card:hover:not(:disabled) { border-color: #1f6feb; }
+.start-card:disabled { opacity: 0.5; }
+.provider-chips { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.provider-chip { position: relative; display: grid; align-content: center; min-height: 40px; padding: 4px 10px; font-size: 13px; background: #fff; border: 1px solid #cfd3da; border-radius: 8px; cursor: pointer; }
+.provider-chip:hover { border-color: #9ba3b2; }
+.provider-chip:has(:checked) { border-color: #1f6feb; box-shadow: inset 0 0 0 1px #1f6feb; }
+.provider-chip input { position: absolute; opacity: 0; }
+.provider-chip .hint { font-size: 11px; color: #1a7f37; }
+.provider-chip .hint:empty { display: none; }
 .model-picker input:disabled { background: #eceef2; }
 .welcome .how { margin: 6px 0; padding-left: 18px; font-size: 13px; line-height: 1.5; color: #3d4250; }
 .welcome .how li { margin: 8px 0; }
@@ -703,9 +706,9 @@ body {
 .welcome p { font-size: 13px; line-height: 1.5; margin: 6px 0; color: #3d4250; }
 .welcome .progress { display: flex; align-items: center; gap: 10px; font-size: 12px; color: #6b7080; }
 .welcome .dots { display: inline-flex; gap: 4px; }
-.welcome .dot { width: 16px; height: 3px; border-radius: 2px; background: #d5d8de; }
-.welcome .dot.past { background: rgba(31, 111, 235, 0.45); }
-.welcome .dot.on { background: #1f6feb; }
+.welcome .step-mark { width: 16px; height: 3px; border-radius: 2px; background: #d5d8de; }
+.welcome .step-mark.done { background: rgba(31, 111, 235, 0.45); }
+.welcome .step-mark.on { background: #1f6feb; }
 .welcome .actions { display: flex; gap: 10px; margin: 14px 0 4px; }
 .welcome .btn { color: #1c1e24; background: #fff; border-color: #cfd3da; }
 .welcome .btn:hover:not(:disabled) { background: #f3f5f8; border-color: #b7bec9; }
@@ -713,6 +716,8 @@ body {
 .welcome .btn.primary:hover:not(:disabled) { background: #1a60d1; }
 .welcome .btn:disabled { opacity: 0.5; }
 .welcome .alert { color: #b42318; }
+.welcome p.ok { color: #1a7f37; }
+.welcome p.warn { color: #9a6700; }
 .welcome .status { display: flex; align-items: center; gap: 8px; color: #6b7080; }
 .welcome .spinner { width: 10px; height: 10px; border-radius: 50%; border: 2px solid #cfd3da; border-top-color: #1f6feb; animation: spin 0.9s linear infinite; }
 .welcome kbd { font: inherit; font-weight: 600; padding: 1px 6px; border: 1px solid #cfd3da; border-bottom-width: 2px; border-radius: 5px; background: #fff; }

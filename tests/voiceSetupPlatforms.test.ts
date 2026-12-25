@@ -40,7 +40,7 @@ const button = (name: string): HTMLButtonElement | undefined =>
 const page = (): string => document.body.textContent ?? "";
 /** Windows and Linux always show the model page first. */
 async function skipModel(): Promise<void> {
-  await expect.poll(page).toContain("Choose your model");
+  await expect.poll(page).toContain("What should run your tasks?");
   button("Not now")?.click();
 }
 
