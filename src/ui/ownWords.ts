@@ -1,5 +1,5 @@
 import { GUIDE_FINISHED, HANDS_BUSY, PICK_APP, PICK_APP_DETAIL, sayOf, SETTINGS_UNREAD, STOPPED, STOPPED_WITH_VOICE, textOf, VOICE_LOST, VOICE_NOT_CONNECTED, type OverlayState, type SaidText } from "../core/overlayState";
-import { bridgeWords } from "../core/bridgeWords";
+import { bridgeWords, wordsOf } from "../core/bridgeWords";
 import { textIn, type UiLocale, type UiText } from "../i18n";
 
 /** The words the bar itself puts in its state, where code compares them and an agent may read them. */
@@ -25,6 +25,8 @@ export const saidWords = (state: OverlayState, name: SaidText): string => bridge
 
 /** What the state's message says, as shown. */
 export const messageWords = (state: OverlayState): string => saidWords(state, "message");
+
+export const questionOf = ({ confirm, uiLocale }: OverlayState): string => (confirm === null ? "" : wordsOf(confirm, "question", uiLocale));
 
 /** `words` as shown: the bar's own in the interface's language, and anyone else's as they came. */
 export function ownWords(words: string, locale: UiLocale): string {

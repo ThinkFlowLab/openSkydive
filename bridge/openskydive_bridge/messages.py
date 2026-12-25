@@ -20,7 +20,7 @@ class Message(str):
         sentence = _SENTENCES
         for part in code.split("."):
             sentence = sentence[part]
-        return cls._made(re.sub(r"\{(\w+)\}", lambda name: str(values[name[1]]), sentence), code, values)
+        return cls._made(re.sub(r"\{(\w+)\}", lambda name: _fitted(values[name[1]], name), sentence), code, values)
 
     @classmethod
     def _made(cls, text: str, code: str, values: Mapping[str, str | int]) -> "Message":
@@ -40,6 +40,15 @@ class Message(str):
         """Its code and values, as a page gets them."""
         values = {name: value.say if isinstance(value, Message) else value for name, value in self.values.items()}
         return {"code": self.code, "values": values}
+
+
+def _fitted(value: str | int, place: re.Match[str]) -> str:
+    """A sentence in another goes on in lower case after a word, and leaves its full stop to a question mark. The pages do
+    the same (bridgeWords.ts)."""
+    if not isinstance(value, Message):
+        return str(value)
+    text = value.rstrip(".") if place.string[place.end():place.end() + 1] == "?" else str(value)
+    return text[:1].lower() + text[1:] if re.search(r"[^\W\d_] $", place.string[:place.start()]) else text
 
 
 def says(fields: Mapping[str, object]) -> dict[str, dict[str, object]]:

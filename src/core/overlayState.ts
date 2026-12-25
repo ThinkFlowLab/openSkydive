@@ -128,6 +128,8 @@ export interface ConfirmRequest {
   /** The bridge's own words. */
   question: string;
   allow: string;
+  /** Which of the bridge's sentences `question` and `allow` are. */
+  say?: AgentEvent["say"] | undefined;
   /** A picture of what is asked about, shown under the question. Never stored anywhere else. */
   preview: string | null;
   picture: Picture;
@@ -146,9 +148,10 @@ export interface ConfirmRequest {
 }
 
 /** What a spoken yes gets that came too early: what to do, naming the question's own allow button. */
-export function unseenYes({ allow, picture }: ConfirmRequest, locale: UiLocale): string {
+export function unseenYes(confirm: ConfirmRequest, locale: UiLocale): string {
   const { ask } = textIn(locale).bar;
-  return picture === "missing" ? ask.earlyYesNoPicture : fill(ask.earlyYes, { allow: allow || ask.allow });
+  const allow = wordsOf(confirm, "allow", locale);
+  return confirm.picture === "missing" ? ask.earlyYesNoPicture : fill(ask.earlyYes, { allow: allow || ask.allow });
 }
 
 /** Only an unambiguous, local request may replace a paused task on an explicit click. */
@@ -1125,6 +1128,7 @@ function confirmOf(event: Extract<AgentEvent, { type: "confirm" }>): ConfirmRequ
     id: event.id,
     question: event.question,
     allow: event.allow,
+    say: event.say,
     preview,
     picture,
     screenText: isScreenText(event.screen_text) ? [...event.screen_text] : [],

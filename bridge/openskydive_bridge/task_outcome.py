@@ -8,6 +8,7 @@ import re
 import sys
 from collections import Counter
 from collections.abc import Iterator
+from functools import reduce
 from typing import NamedTuple
 
 from .element_labels import MAX_TEXT, result_text, without_element_reads
@@ -537,11 +538,14 @@ class TaskOutcome:
             return None
         if "overwrite" in self.asking:
             place = path or self.shared_app or ""
-            return f"覆盖已有内容 {place}".strip() if self.chinese else f"Overwrite existing content {place}".strip()
+            asked = Message("ask.overwriteAt", place=place) if place else Message("ask.overwrite")
+            return asked.worded(f"覆盖已有内容 {place}".strip()) if self.chinese else asked
         if all(re.search(_ACTIONS[action], title, re.I) for action in self.asking):
             return title
-        actions = "和".join(_NAMES[a] for a in self.asking) if self.chinese else " and ".join(self.asking).capitalize()
-        return f"{actions} （{title}）" if self.chinese else f"{actions} ({title})"
+        actions = reduce(lambda first, second: Message("ask.both", first=first, second=second),
+                         (Message(f"allow.{action}") for action in self.asking))
+        asked = Message("ask.named", action=actions, step=title)
+        return asked.worded(f"{'和'.join(_NAMES[a] for a in self.asking)} （{title}）") if self.chinese else asked
 
     def refusal(self, code: str, labels: str, title: str = "") -> str | None:
         self.asking = []

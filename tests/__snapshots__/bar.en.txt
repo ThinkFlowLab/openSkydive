@@ -4088,5 +4088,748 @@ title: Collapse: Puts the bar away. A task that runs stays on screen as the smal
 aria-label: Collapse
 data-chip: Collapse · K1
 
+## ask.question, panel
+Waiting for you
+Act
+placeholder: Change course: type and press Enter
+aria-label: What to do
+Not listening while the task runs.
+title: export the report
+export the report
+0:00
+title: Stop: Ends the task at once. Its key works in any app.
+aria-label: Stop
+data-chip: Stop
+step 2
+Show all 2 steps
+openSkydive
+E1?
+title: send
+send
+title: Skip
+Skip
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
+data-chip: Collapse · K1
+
+## ask.goOn, panel
+(as before, but)
+- E1?
++ Continue?
+
+## ask.takeOver, panel
+(as before, but)
+- Continue?
++ Take over your mouse and keyboard to E1?
+
+## ask.takeOverPlain, panel
+(as before, but)
+- Take over your mouse and keyboard to E1?
++ Take over your mouse and keyboard?
+
+## ask.keysGoTo, panel
+(as before, but)
+- Take over your mouse and keyboard?
++ E1 The keys go to E1, the app in front now.
+
+## ask.run, panel
+(as before, but)
+- E1 The keys go to E1, the app in front now.
++ Run in E1: E1
+
+## ask.runThen, panel
+(as before, but)
+- Run in E1: E1
++ E1; then in E1: E1
+
+## ask.then, panel
+(as before, but)
+- E1; then in E1: E1
++ E1, then E1
+
+## ask.also, panel
+(as before, but)
+- E1, then E1
++ E1, E1
+
+## ask.hidden, panel
+(as before, but)
+- E1, E1
++ text that cannot be shown before it runs
+
+## ask.someApp, panel
+(as before, but)
+- text that cannot be shown before it runs
++ an app that may run it as a command
+
+## ask.press, panel
+(as before, but)
+- an app that may run it as a command
++ Press E1 in E1
+
+## ask.pressPaste, panel
+(as before, but)
+- Press E1 in E1
++ Press E1 in E1 and paste text that is not shown here
+
+## ask.andClick, panel
+(as before, but)
+- Press E1 in E1 and paste text that is not shown here
++ E1, and what a click or a drop runs there, which is not shown here
+
+## ask.codeDecides, panel
+(as before, but)
+- E1, and what a click or a drop runs there, which is not shown here
++ E1 (the code decides whether and how often it runs)
+
+## ask.codeDecidesWhich, panel
+(as before, but)
+- E1 (the code decides whether and how often it runs)
++ E1 (the code decides which of these run, how often and in what order)
+
+## ask.lineByLine, panel
+(as before, but)
+- E1 (the code decides which of these run, how often and in what order)
++ E1 (some programs run each line at once, and that cannot be stopped midway)
+
+## ask.inApp, panel
+(as before, but)
+- E1 (some programs run each line at once, and that cannot be stopped midway)
++ E1 (in E1, which can run commands; what would run is not shown here)
+
+## ask.inSomeApp, panel
+(as before, but)
+- E1 (in E1, which can run commands; what would run is not shown here)
++ E1 (in an app that may run it as a command; what would run is not shown here)
+
+## ask.stepRuns, panel
+(as before, but)
+- E1 (in an app that may run it as a command; what would run is not shown here)
++ E1 — E1
+
+## ask.overwrite, panel
+(as before, but)
+- E1 — E1
++ Overwrite existing content
+
+## ask.overwriteAt, panel
+(as before, but)
+- Overwrite existing content
++ Overwrite existing content E1
+
+## ask.named, panel
+(as before, but)
+- Overwrite existing content E1
++ E1 (E1)
+
+## ask.both, panel
+(as before, but)
+- E1 (E1)
++ E1 and E1
+
+## ask.clickSame, panel
+(as before, but)
+- E1 and E1
++ Click E1 in E1 at (E1, E1), where the picture shows E1, up to E1 times within E1 s. This is the local model's best candidate (it gives one even when the target is not there). It clicks only this control, in this place, and stops when it changes or you use the mouse or keyboard
+
+## ask.shownText, panel
+(as before, but)
+- Click E1 in E1 at (E1, E1), where the picture shows E1, up to E1 times within E1 s. This is the local model's best candidate (it gives one even when the target is not there). It clicks only this control, in this place, and stops when it changes or you use the mouse or keyboard
++ the text E1
+
+## ask.shownNone, panel
+(as before, but)
+- the text E1
++ no text
+
+## ask.area, panel
+(as before, but)
+- no text
++ Click in E1, again and again, E1 wherever one shows inside the area E1 (outlined in the picture); up to E1 clicks within E1 s.E1 It stops when the window around the area changes, something comes over the area, new words show in it, another app comes to the front, or you use the mouse or keyboard. E1 E1 E1
+
+## ask.thisWindow, panel
+(as before, but)
+- Click in E1, again and again, E1 wherever one shows inside the area E1 (outlined in the picture); up to E1 clicks within E1 s.E1 It stops when the window around the area changes, something comes over the area, new words show in it, another app comes to the front, or you use the mouse or keyboard. E1 E1 E1
++ this window
+
+## ask.block, panel
+(as before, but)
+- this window
++ a block of about E1xE1 px of colour E1
+
+## ask.textLine, panel
+(as before, but)
+- a block of about E1xE1 px of colour E1
++ There is text in the area (1 line that is more than numbers, shown below with the window's text); it is not clicked.
+
+## ask.textLines, panel
+(as before, but)
+- There is text in the area (1 line that is more than numbers, shown below with the window's text); it is not clicked.
++ There is text in the area (E1 lines that are more than numbers, shown below with the window's text); it is not clicked.
+
+## ask.noText, panel
+(as before, but)
+- There is text in the area (E1 lines that are more than numbers, shown below with the window's text); it is not clicked.
++ There is no text in the area.
+
+## ask.aim, panel
+(as before, but)
+- There is no text in the area.
++ Every click lands inside this area. Whether it is the thing you mean is as well as the colour, size and lack of text can tell: something else that looks the same in the area may be clicked, and a small pop-up inside it may not be noticed.
+
+## ask.gap, panel
+(as before, but)
+- Every click lands inside this area. Whether it is the thing you mean is as well as the colour, size and lack of text can tell: something else that looks the same in the area may be clicked, and a small pop-up inside it may not be noticed.
++ From the picture it looks at to the click there is about half a second in which what happens in the area is not seen.
+
+## ask.stop, panel
+(as before, but)
+- From the picture it looks at to the click there is about half a second in which what happens in the area is not seen.
++ To stop: press Esc, or move the mouse.
+
+## ask.place, panel
+(as before, but)
+- To stop: press Esc, or move the mouse.
++ x E1 to E1, y E1 to E1 of the window's E1xE1 px picture: E1 of the window, about E1 of it
+
+## where.topLeft, panel
+(as before, but)
+- x E1 to E1, y E1 to E1 of the window's E1xE1 px picture: E1 of the window, about E1 of it
++ the top left
+
+## where.topMiddle, panel
+(as before, but)
+- the top left
++ the top middle
+
+## where.topRight, panel
+(as before, but)
+- the top middle
++ the top right
+
+## where.middleLeft, panel
+(as before, but)
+- the top right
++ the middle left
+
+## where.middle, panel
+(as before, but)
+- the middle left
++ the middle
+
+## where.middleRight, panel
+(as before, but)
+- the middle
++ the middle right
+
+## where.bottomLeft, panel
+(as before, but)
+- the middle right
++ the bottom left
+
+## where.bottomMiddle, panel
+(as before, but)
+- the bottom left
++ the bottom middle
+
+## where.bottomRight, panel
+(as before, but)
+- the bottom middle
++ the bottom right
+
+## ask.question, pill
+title: E1?
+E1?
+title: send
+send
+title: Skip
+Skip
+title: Stop: Ends the task at once. Its key works in any app.
+aria-label: Stop
+data-chip: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
+data-chip: Expand · K1
+
+## ask.goOn, pill
+(as before, but)
+- title: E1?
+- E1?
++ title: Continue?
++ Continue?
+
+## ask.takeOver, pill
+(as before, but)
+- title: Continue?
+- Continue?
++ title: Take over your mouse and keyboard to E1?
++ Take over your mouse and keyboard to E1?
+
+## ask.takeOverPlain, pill
+(as before, but)
+- title: Take over your mouse and keyboard to E1?
+- Take over your mouse and keyboard to E1?
++ title: Take over your mouse and keyboard?
++ Take over your mouse and keyboard?
+
+## ask.keysGoTo, pill
+(as before, but)
+- title: Take over your mouse and keyboard?
+- Take over your mouse and keyboard?
++ title: E1 The keys go to E1, the app in front now.
++ E1 The keys go to E1, the app in front now.
+
+## ask.run, pill
+(as before, but)
+- title: E1 The keys go to E1, the app in front now.
+- E1 The keys go to E1, the app in front now.
++ title: Run in E1: E1
++ Run in E1: E1
+
+## ask.runThen, pill
+(as before, but)
+- title: Run in E1: E1
+- Run in E1: E1
++ title: E1; then in E1: E1
++ E1; then in E1: E1
+
+## ask.then, pill
+(as before, but)
+- title: E1; then in E1: E1
+- E1; then in E1: E1
++ title: E1, then E1
++ E1, then E1
+
+## ask.also, pill
+(as before, but)
+- title: E1, then E1
+- E1, then E1
++ title: E1, E1
++ E1, E1
+
+## ask.hidden, pill
+(as before, but)
+- title: E1, E1
+- E1, E1
++ title: text that cannot be shown before it runs
++ text that cannot be shown before it runs
+
+## ask.someApp, pill
+(as before, but)
+- title: text that cannot be shown before it runs
+- text that cannot be shown before it runs
++ title: an app that may run it as a command
++ an app that may run it as a command
+
+## ask.press, pill
+(as before, but)
+- title: an app that may run it as a command
+- an app that may run it as a command
++ title: Press E1 in E1
++ Press E1 in E1
+
+## ask.pressPaste, pill
+(as before, but)
+- title: Press E1 in E1
+- Press E1 in E1
++ title: Press E1 in E1 and paste text that is not shown here
++ Press E1 in E1 and paste text that is not shown here
+
+## ask.andClick, pill
+(as before, but)
+- title: Press E1 in E1 and paste text that is not shown here
+- Press E1 in E1 and paste text that is not shown here
++ title: E1, and what a click or a drop runs there, which is not shown here
++ E1, and what a click or a drop runs there, which is not shown here
+
+## ask.codeDecides, pill
+(as before, but)
+- title: E1, and what a click or a drop runs there, which is not shown here
+- E1, and what a click or a drop runs there, which is not shown here
++ title: E1 (the code decides whether and how often it runs)
++ E1 (the code decides whether and how often it runs)
+
+## ask.codeDecidesWhich, pill
+(as before, but)
+- title: E1 (the code decides whether and how often it runs)
+- E1 (the code decides whether and how often it runs)
++ title: E1 (the code decides which of these run, how often and in what order)
++ E1 (the code decides which of these run, how often and in what order)
+
+## ask.lineByLine, pill
+(as before, but)
+- title: E1 (the code decides which of these run, how often and in what order)
+- E1 (the code decides which of these run, how often and in what order)
++ title: E1 (some programs run each line at once, and that cannot be stopped midway)
++ E1 (some programs run each line at once, and that cannot be stopped midway)
+
+## ask.inApp, pill
+(as before, but)
+- title: E1 (some programs run each line at once, and that cannot be stopped midway)
+- E1 (some programs run each line at once, and that cannot be stopped midway)
++ title: E1 (in E1, which can run commands; what would run is not shown here)
++ E1 (in E1, which can run commands; what would run is not shown here)
+
+## ask.inSomeApp, pill
+(as before, but)
+- title: E1 (in E1, which can run commands; what would run is not shown here)
+- E1 (in E1, which can run commands; what would run is not shown here)
++ title: E1 (in an app that may run it as a command; what would run is not shown here)
++ E1 (in an app that may run it as a command; what would run is not shown here)
+
+## ask.stepRuns, pill
+(as before, but)
+- title: E1 (in an app that may run it as a command; what would run is not shown here)
+- E1 (in an app that may run it as a command; what would run is not shown here)
++ title: E1 — E1
++ E1 — E1
+
+## ask.overwrite, pill
+(as before, but)
+- title: E1 — E1
+- E1 — E1
++ title: Overwrite existing content
++ Overwrite existing content
+
+## ask.overwriteAt, pill
+(as before, but)
+- title: Overwrite existing content
+- Overwrite existing content
++ title: Overwrite existing content E1
++ Overwrite existing content E1
+
+## ask.named, pill
+(as before, but)
+- title: Overwrite existing content E1
+- Overwrite existing content E1
++ title: E1 (E1)
++ E1 (E1)
+
+## ask.both, pill
+(as before, but)
+- title: E1 (E1)
+- E1 (E1)
++ title: E1 and E1
++ E1 and E1
+
+## ask.clickSame, pill
+(as before, but)
+- title: E1 and E1
+- E1 and E1
++ title: Click E1 in E1 at (E1, E1), where the picture shows E1, up to E1 times within E1 s. This is the local model's best candidate (it gives one even when the target is not there). It clicks only this control, in this place, and stops when it changes or you use the mouse or keyboard
++ Click E1 in E1 at (E1, E1), where the picture shows E1, up to E1 times within E1 s. This is the local model's best candidate (it gives one even when the target is not there). It clicks only this control, in this place, and stops when it changes or you use the mouse or keyboard
+
+## ask.shownText, pill
+(as before, but)
+- title: Click E1 in E1 at (E1, E1), where the picture shows E1, up to E1 times within E1 s. This is the local model's best candidate (it gives one even when the target is not there). It clicks only this control, in this place, and stops when it changes or you use the mouse or keyboard
+- Click E1 in E1 at (E1, E1), where the picture shows E1, up to E1 times within E1 s. This is the local model's best candidate (it gives one even when the target is not there). It clicks only this control, in this place, and stops when it changes or you use the mouse or keyboard
++ title: the text E1
++ the text E1
+
+## ask.shownNone, pill
+(as before, but)
+- title: the text E1
+- the text E1
++ title: no text
++ no text
+
+## ask.area, pill
+(as before, but)
+- title: no text
+- no text
++ title: Click in E1, again and again, E1 wherever one shows inside the area E1 (outlined in the picture); up to E1 clicks within E1 s.E1 It stops when the window around the area changes, something comes over the area, new words show in it, another app comes to the front, or you use the mouse or keyboard. E1 E1 E1
++ Click in E1, again and again, E1 wherever one shows inside the area E1 (outlined in the picture); up to E1 clicks within E1 s.E1 It stops when the window around the area changes, something comes over the area, new words show in it, another app comes to the front, or you use the mouse or keyboard. E1 E1 E1
+
+## ask.thisWindow, pill
+(as before, but)
+- title: Click in E1, again and again, E1 wherever one shows inside the area E1 (outlined in the picture); up to E1 clicks within E1 s.E1 It stops when the window around the area changes, something comes over the area, new words show in it, another app comes to the front, or you use the mouse or keyboard. E1 E1 E1
+- Click in E1, again and again, E1 wherever one shows inside the area E1 (outlined in the picture); up to E1 clicks within E1 s.E1 It stops when the window around the area changes, something comes over the area, new words show in it, another app comes to the front, or you use the mouse or keyboard. E1 E1 E1
++ title: this window
++ this window
+
+## ask.block, pill
+(as before, but)
+- title: this window
+- this window
++ title: a block of about E1xE1 px of colour E1
++ a block of about E1xE1 px of colour E1
+
+## ask.textLine, pill
+(as before, but)
+- title: a block of about E1xE1 px of colour E1
+- a block of about E1xE1 px of colour E1
++ title:  There is text in the area (1 line that is more than numbers, shown below with the window's text); it is not clicked.
++ There is text in the area (1 line that is more than numbers, shown below with the window's text); it is not clicked.
+
+## ask.textLines, pill
+(as before, but)
+- title:  There is text in the area (1 line that is more than numbers, shown below with the window's text); it is not clicked.
+- There is text in the area (1 line that is more than numbers, shown below with the window's text); it is not clicked.
++ title:  There is text in the area (E1 lines that are more than numbers, shown below with the window's text); it is not clicked.
++ There is text in the area (E1 lines that are more than numbers, shown below with the window's text); it is not clicked.
+
+## ask.noText, pill
+(as before, but)
+- title:  There is text in the area (E1 lines that are more than numbers, shown below with the window's text); it is not clicked.
+- There is text in the area (E1 lines that are more than numbers, shown below with the window's text); it is not clicked.
++ title:  There is no text in the area.
++ There is no text in the area.
+
+## ask.aim, pill
+(as before, but)
+- title:  There is no text in the area.
+- There is no text in the area.
++ title: Every click lands inside this area. Whether it is the thing you mean is as well as the colour, size and lack of text can tell: something else that looks the same in the area may be clicked, and a small pop-up inside it may not be noticed.
++ Every click lands inside this area. Whether it is the thing you mean is as well as the colour, size and lack of text can tell: something else that looks the same in the area may be clicked, and a small pop-up inside it may not be noticed.
+
+## ask.gap, pill
+(as before, but)
+- title: Every click lands inside this area. Whether it is the thing you mean is as well as the colour, size and lack of text can tell: something else that looks the same in the area may be clicked, and a small pop-up inside it may not be noticed.
+- Every click lands inside this area. Whether it is the thing you mean is as well as the colour, size and lack of text can tell: something else that looks the same in the area may be clicked, and a small pop-up inside it may not be noticed.
++ title: From the picture it looks at to the click there is about half a second in which what happens in the area is not seen.
++ From the picture it looks at to the click there is about half a second in which what happens in the area is not seen.
+
+## ask.stop, pill
+(as before, but)
+- title: From the picture it looks at to the click there is about half a second in which what happens in the area is not seen.
+- From the picture it looks at to the click there is about half a second in which what happens in the area is not seen.
++ title: To stop: press Esc, or move the mouse.
++ To stop: press Esc, or move the mouse.
+
+## ask.place, pill
+(as before, but)
+- title: To stop: press Esc, or move the mouse.
+- To stop: press Esc, or move the mouse.
++ title: x E1 to E1, y E1 to E1 of the window's E1xE1 px picture: E1 of the window, about E1 of it
++ x E1 to E1, y E1 to E1 of the window's E1xE1 px picture: E1 of the window, about E1 of it
+
+## where.topLeft, pill
+(as before, but)
+- title: x E1 to E1, y E1 to E1 of the window's E1xE1 px picture: E1 of the window, about E1 of it
+- x E1 to E1, y E1 to E1 of the window's E1xE1 px picture: E1 of the window, about E1 of it
++ title: the top left
++ the top left
+
+## where.topMiddle, pill
+(as before, but)
+- title: the top left
+- the top left
++ title: the top middle
++ the top middle
+
+## where.topRight, pill
+(as before, but)
+- title: the top middle
+- the top middle
++ title: the top right
++ the top right
+
+## where.middleLeft, pill
+(as before, but)
+- title: the top right
+- the top right
++ title: the middle left
++ the middle left
+
+## where.middle, pill
+(as before, but)
+- title: the middle left
+- the middle left
++ title: the middle
++ the middle
+
+## where.middleRight, pill
+(as before, but)
+- title: the middle
+- the middle
++ title: the middle right
++ the middle right
+
+## where.bottomLeft, pill
+(as before, but)
+- title: the middle right
+- the middle right
++ title: the bottom left
++ the bottom left
+
+## where.bottomMiddle, pill
+(as before, but)
+- title: the bottom left
+- the bottom left
++ title: the bottom middle
++ the bottom middle
+
+## where.bottomRight, pill
+(as before, but)
+- title: the bottom middle
+- the bottom middle
++ title: the bottom right
++ the bottom right
+
+## allow.allow
+(as before, but)
+- title: the bottom right
+- the bottom right
+- title: send
+- send
++ title: send it?
++ send it?
++ title: Allow
++ Allow
+
+## allow.takeOver
+(as before, but)
+- title: Allow
+- Allow
++ title: Take over
++ Take over
+
+## allow.run
+(as before, but)
+- title: Take over
+- Take over
++ title: Run
++ Run
+
+## allow.press
+(as before, but)
+- title: Run
+- Run
++ title: Press
++ Press
+
+## allow.click
+(as before, but)
+- title: Press
+- Press
++ title: Click
++ Click
+
+## allow.overwrite
+(as before, but)
+- title: Click
+- Click
++ title: Overwrite
++ Overwrite
+
+## allow.save
+(as before, but)
+- title: Overwrite
+- Overwrite
++ title: Save
++ Save
+
+## allow.send
+(as before, but)
+- title: Save
+- Save
++ title: Send
++ Send
+
+## allow.delete
+(as before, but)
+- title: Send
+- Send
++ title: Delete
++ Delete
+
+## allow.pay
+(as before, but)
+- title: Delete
+- Delete
++ title: Pay
++ Pay
+
+## allow.submit
+(as before, but)
+- title: Pay
+- Pay
++ title: Submit
++ Submit
+
+## allow.purchase
+(as before, but)
+- title: Submit
+- Submit
++ title: Purchase
++ Purchase
+
+## allow.buy
+(as before, but)
+- title: Purchase
+- Purchase
++ title: Buy
++ Buy
+
+## allow.enter
+(as before, but)
+- title: Buy
+- Buy
++ title: Enter
++ Enter
+
+## allow.type
+(as before, but)
+- title: Enter
+- Enter
++ title: Type
++ Type
+
+## allow.empty
+(as before, but)
+- title: Type
+- Type
++ title: Empty
++ Empty
+
+## allow.remove
+(as before, but)
+- title: Empty
+- Empty
++ title: Remove
++ Remove
+
+## allow.post
+(as before, but)
+- title: Remove
+- Remove
++ title: Post
++ Post
+
+## allow.publish
+(as before, but)
+- title: Post
+- Post
++ title: Publish
++ Publish
+
+## allow.transfer
+(as before, but)
+- title: Publish
+- Publish
++ title: Transfer
++ Transfer
+
+## allow.confirm
+(as before, but)
+- title: Transfer
+- Transfer
++ title: Confirm
++ Confirm
+
+## question about an area
+(as before, but)
+- title: send it?
+- send it?
+- title: Confirm
+- Confirm
++ title: Needs your OK
++ Needs your OK
++ title: Review: Shows the whole question. You can allow it there.
++ Review
+
+## question about a command
+(as before, but)
+
 ## mascot prompt
 aria-label: openSkydive: Listening

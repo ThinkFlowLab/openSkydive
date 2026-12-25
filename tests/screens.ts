@@ -156,6 +156,15 @@ const FAILED_LINK = "Voice connection failed.";
 const told = (group: keyof typeof messages): [string, Say][] =>
   Object.entries(messages[group]).map(([key, text]) => [`${group}.${key}`, { code: `${group}.${key}`, values: Object.fromEntries([...text.matchAll(/\{(\w+)\}/g)].map(([, name]) => [name, "E1"])) }]);
 
+const one = (code: string, values: Say["values"] = {}): Say => ({ code, values });
+/** The two longest questions, as the bridge puts them together. */
+const AREA = one("ask.takeOver", { step: one("ask.area", {
+  app: "Mail", block: one("ask.block", { width: 32, height: 32, colour: "E1" }), most: 20, seconds: 30, text: one("ask.textLines", { count: 2 }),
+  place: one("ask.place", { left: 1, right: 2, top: 3, bottom: 4, width: 5, height: 6, where: one("where.middle"), share: "9%" }),
+  aim: one("ask.aim"), gap: one("ask.gap"), stop: one("ask.stop"),
+}) });
+const COMMAND = one("ask.keysGoTo", { app: "Mail", question: one("ask.takeOver", { step: one("ask.stepRuns", { step: "step 1", question: one("ask.codeDecides", { step: one("ask.run", { where: one("ask.someApp"), what: "E1" }) }) }) }) });
+
 /** A page whose question is further down than can be seen. */
 const BELOW: Seeing = {
   edges: (node) => (node.getAttribute("data-part") === "panel-body" ? { top: 0, bottom: 100 } : node.getAttribute("data-part") === "question" ? { top: 500, bottom: 600 } : { top: 0, bottom: 0 }),
@@ -331,6 +340,11 @@ const BAR: [string, Screen][] = [
   ...told("voiceLink").map(([code, reason]): [string, Screen] => [code, bar({ inputs: [open, ...cloud, { ...link("qwen", false, "R1"), say: { reason } } as OverlayInput] })]),
   ...told("voiceSaid").map(([code, say]): [string, Screen] => [code, bar({ inputs: [...working, ...cloud, alert(say)], more: { view: "pill" } })]),
   ["voice did not do it, in the bridge's words", bar({ inputs: [open, ...cloud, { type: "voice_intent", intent: "start_task", text: "", heard: "sort it", done: false, note: "N1", say: { note: { code: "voiceSaid.queued", values: {} } } }] })],
+  ...(["panel", "pill"] as const).flatMap((view) => [...told("ask"), ...told("where")].map(([code, question]): [string, Screen] =>
+    [`${code}, ${view}`, bar({ inputs: [...working, ask({ say: { question } })], more: { view } })])),
+  ...told("allow").map(([code, allow]): [string, Screen] => [code, bar({ inputs: [...working, ask({ say: { allow } })], more: { view: "pill" } })]),
+  ["question about an area", bar({ inputs: [...working, ask({ preview: PNG, screen_text: ["row"], target: "the row", say: { question: AREA, allow: { code: "allow.takeOver", values: {} } } }), { type: "ui/pictureShown", id: "c1" }] })],
+  ["question about a command", bar({ inputs: [...working, ask({ whole: true, say: { question: COMMAND, allow: { code: "allow.takeOver", values: {} } } })] })],
   ["mascot prompt", (root, tag) => createMascotView(root, { invoke: async () => undefined }, () => () => {})(reduce(initialState({ uiLocale: tag }), open))],
 ];
 

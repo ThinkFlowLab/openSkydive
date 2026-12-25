@@ -78,6 +78,7 @@ from .authorizer import MORE_TEXT, PREVIEW_LIMIT, Agreement, fit_screen_text, fi
 from .frame_source import FrameSource, Opener, Refused, WindowChanged, close_source, missing, open_source
 from .color_block import Block, Why, agreed, changed, find, matches, only
 from .desk_input import AreaInput
+from .messages import Message
 from .locate import MIN_REGION, locate_with
 from .locate_model import Backend
 from .pixels import Unreadable, decode
@@ -111,7 +112,7 @@ ABSENT_SECONDS = 3.0
 # s after the yes in which input is the answer's own, in both modes (watch_click uses this one): input chained to
 # the yes counts as the answer's only up to here, not up to the bridge's 2 s (hands_off.GRACE).
 GRACE = 0.5
-TO_STOP = "To stop: press Esc, or move the mouse."
+TO_STOP = Message("ask.stop")
 # The frame source (frame_source): s for a newer frame before the window is read from the driver instead (a still
 # screen); s at most for a frame in which the block last clicked has changed (frames from before the click's effect
 # are passed over, up to this); s for the source's first frame; s between the background driver reads (title, text).
@@ -176,11 +177,8 @@ def worst_stop_after(click_takes: float, read_takes: float) -> float:
     return click_takes + read_takes
 
 
-HALF_SECOND = ("From the picture it looks at to the click there is about half a second in which what happens in the "
-               "area is not seen.")
-TRUE_TO_YOU = ("Every click lands inside this area. Whether it is the thing you mean is as well as the colour, size "
-               "and lack of text can tell: something else that looks the same in the area may be clicked, and a "
-               "small pop-up inside it may not be noticed.")
+HALF_SECOND = Message("ask.gap")
+TRUE_TO_YOU = Message("ask.aim")
 
 
 @dataclass
@@ -373,10 +371,10 @@ def placed(area: tuple[int, int, int, int], content: tuple[int, int]) -> str:
     cx, cy = (area[0] + area[2]) / 2 / width, (area[1] + area[3]) / 2 / height
     across = "left" if cx < 1 / 3 else "right" if cx > 2 / 3 else "middle"
     down = "top" if cy < 1 / 3 else "bottom" if cy > 2 / 3 else "middle"
-    where = "the middle" if across == down == "middle" else f"the {down} {across}".replace("middle middle", "middle")
+    where = Message("where.middle" if across == down == "middle" else f"where.{down}{across.capitalize()}")
     share = (area[2] - area[0]) * (area[3] - area[1]) / (width * height)
-    return (f"x {area[0]} to {area[2]}, y {area[1]} to {area[3]} of the window's {width}x{height} px picture: "
-            f"{where} of the window, about {share:.0%} of it")
+    return Message("ask.place", left=area[0], right=area[2], top=area[1], bottom=area[3], width=width, height=height,
+                   where=where, share=f"{share:.0%}")
 
 
 # A cycle's words that are codes the bridge chose (never screen text); every other value it keeps is a number.
@@ -539,23 +537,19 @@ class AreaClicker:
         "this window". Never the reference a tool was given (a bare number such as 0), and never the window's title:
         that is window text, which the page controls and which only ``screen_text`` carries."""
         name = app_of(looked.frame.caption)
-        return fit_screen_text([name], self._scrub)[0] if name else "this window"
+        return fit_screen_text([name], self._scrub)[0] if name else Message("ask.thisWindow")
 
     def _question(self, area, looked: Look, block: Block, words: list[str], any_text: bool, most,
                   seconds) -> str:
         """The bridge's own words only. The area's lines that are more than numbers are counted in a warning, not
         quoted: the window's text goes in ``screen_text`` alone, which the overlay shows and remote clients never
         get (the question itself reaches them). What the assistant wrote is shown apart too."""
-        return (f"Click in {self._named(looked)}, again and again, {block.describe()} wherever one shows inside the "
-                f"area "
-                f"{placed(area, looked.content)} (outlined in the picture); up to {most} clicks within {seconds:g} s."
-                + (f" There is text in the area ({len(words)} line{'s' if len(words) != 1 else ''} that "
-                   f"{'are' if len(words) != 1 else 'is'} more than numbers, shown below with the window's text); "
-                   "it is not clicked." if words
-                   else "" if any_text else " There is no text in the area.")
-                + f" It stops when the window around the area changes, something comes over the area, new words "
-                f"show in it, another app comes to the front, or you use the mouse or keyboard. {TRUE_TO_YOU} "
-                f"{HALF_SECOND} {TO_STOP}")
+        if words:
+            text = Message("ask.textLine") if len(words) == 1 else Message("ask.textLines", count=len(words))
+        else:
+            text = "" if any_text else Message("ask.noText")
+        return Message("ask.area", app=self._named(looked), block=block.describe(), place=placed(area, looked.content),
+                       most=most, seconds=f"{seconds:g}", text=text, aim=TRUE_TO_YOU, gap=HALF_SECOND, stop=TO_STOP)
 
     async def _loop(self, app, target, area, asked: Look, block: Block, words, agreement, seconds, most, click_code,
                     record, watch: AreaInput) -> Done:
