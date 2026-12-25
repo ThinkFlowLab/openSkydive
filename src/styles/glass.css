@@ -433,6 +433,9 @@ body {
 .fold .glyph { width: 21px; height: 21px; stroke-width: 1.7; }
 .pill:has(.fold) .title { cursor: pointer; }
 
+/* What the button under the pointer is called, and its key. */
+.tip { position: absolute; z-index: 9; padding: 4px 9px; border-radius: 8px; background: #f4f9ff; color: #15293f; font-size: 12px; font-weight: 600; line-height: 16px; white-space: pre; pointer-events: none; box-shadow: 0 3px 12px rgba(0, 0, 0, 0.35); }
+
 /* The box, the microphones and Run: these stay on the box's first line however long the text gets. */
 .ask-row { display: flex; align-items: flex-start; gap: 8px; }
 .ask-row .btn { height: 34px; margin-top: 3px; }

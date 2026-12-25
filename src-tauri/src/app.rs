@@ -30,7 +30,7 @@ use crate::key_hold::{self, KeyLine};
 use crate::keys::{self, key_variable, KeyVault, ServerVault, SystemVault};
 use crate::layout::{
     area_of, bar_origin, bar_room, clamp_size, dragged, first_stop, mascot_area, mascot_origin, mascot_shows,
-    moved_to, spot_of, spot_origin, Area, Drag, MascotAway, Placement, Spot, ToldRoom,
+    chip_placement, moved_to, spot_of, spot_origin, Area, Chip, Drag, MascotAway, Placement, Spot, ToldRoom,
 };
 use crate::login_env;
 use crate::login_item;
@@ -50,6 +50,7 @@ use crate::voice_setup;
 
 const BAR: &str = "bar";
 const INK: &str = "ink";
+const CHIP: &str = "chip";
 const SETTINGS: &str = "settings";
 const MASCOT: &str = "mascot";
 const HIDE_MASCOT: &str = "hide-mascot";
@@ -453,10 +454,35 @@ fn place_bar(app: AppHandle, width: f64, height: f64) -> Option<(f64, f64)> {
     Some(room)
 }
 
+/// Names the button under the pointer in a small window beside the bar, whose own window ends at its edge.
+#[tauri::command]
+fn show_chip(app: AppHandle, chip: Chip) -> Result<(), String> {
+    let (Some(bar), Some(window)) = (window(&app, BAR), app.get_window(CHIP)) else { return Ok(()) };
+    let core = app.state::<Core>();
+    let placed = *core.placed.lock().unwrap();
+    let area = bar_area(&bar, *core.spot.lock().unwrap());
+    let (Some((at, _)), Some(area)) = (placed, area) else { return Ok(()) };
+    let (x, y, w, h) = chip_placement(at, &chip, area);
+    app.emit_to(CHIP, "chip", chip.text).map_err(|e| e.to_string())?;
+    window.set_size(LogicalSize::new(w, h)).map_err(|e| e.to_string())?;
+    window.set_position(desktop_position(area, x, y)).map_err(|e| e.to_string())?;
+    show_click_through(&window).map_err(|e| e.to_string())?;
+    opaque_layer(&window);
+    Ok(())
+}
+
+#[tauri::command]
+fn hide_chip(app: AppHandle) {
+    if let Some(chip) = app.get_window(CHIP) {
+        let _ = chip.hide();
+    }
+}
+
 fn move_bar(bar: &WebviewWindow, core: &Core, next: Placement, area: Area) {
     let mut last = core.placed.lock().unwrap();
     let Some(moved) = moved_to(*last, next, area) else { return };
     *last = Some(moved);
+    hide_chip(bar.app_handle().clone()); // it names a button that is elsewhere now
     let (x, y, w, h) = next;
     if std::env::var_os("OPENSKYDIVE_TRACE_LAYOUT").is_some() {
         eprintln!("openSkydive layout: place_bar {w}x{h} at {x},{y}");
@@ -665,6 +691,7 @@ fn hide_bar(app: AppHandle) {
     if let Some(bar) = window(&app, BAR) {
         let _ = bar.hide();
     }
+    hide_chip(app);
 }
 
 #[tauri::command]
@@ -1895,6 +1922,7 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
     let bar = bar.resizable(true);
     let bar = bar.build()?;
     round_corners(&bar);
+    follow_pointer(&bar);
     let told = app.clone();
     bar.on_window_event(move |event| {
         use tauri::WindowEvent::{Moved, ScaleFactorChanged};
@@ -1902,8 +1930,8 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
             tell_room(&told);
         }
     });
-    let ink = WebviewWindowBuilder::new(app, INK, WebviewUrl::App("index.html?view=ink".into()))
-        .title("openSkydive ink")
+    // Windows that only show something: they never take a click or the keyboard.
+    let passive = |label: &str, page: &str| WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
         .transparent(true)
         .decorations(false)
         .always_on_top(true)
@@ -1913,10 +1941,13 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
         .focused(false)
         .focusable(false)
         .visible_on_all_workspaces(true)
-        // Kept out of screen captures, so the agent never sees the overlay in its screenshots.
-        .content_protected(hidden_from_capture())
         .visible(false)
-        .build()?;
+        // Kept out of screen captures, so the agent never sees the overlay in its screenshots.
+        .content_protected(hidden_from_capture());
+    let ink = passive(INK, "index.html?view=ink").title("openSkydive ink").build()?;
+    // On Linux the bar's buttons have the system's tooltips.
+    #[cfg(not(target_os = "linux"))]
+    above_the_dock(&passive(CHIP, "index.html?view=chip").title("openSkydive names").build()?.as_ref().window());
     WebviewWindowBuilder::new(app, MASCOT, WebviewUrl::App("index.html?view=mascot".into()))
         .title("openSkydive mascot")
         .transparent(true)
@@ -1963,6 +1994,29 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
     }
     Ok(())
 }
+
+/// Tells the bar's page where the pointer is: the small bar never has the keyboard.
+#[cfg(target_os = "macos")]
+fn follow_pointer(bar: &WebviewWindow) {
+    let app = bar.app_handle().clone();
+    let asked = bar.with_webview(move |webview| {
+        let view = webview.inner().cast::<objc2::runtime::AnyObject>();
+        if view.is_null() {
+            return;
+        }
+        let tell = move |at: Option<(f64, f64)>| {
+            let _ = app.emit_to(BAR, "bar-pointer", at);
+        };
+        // SAFETY: the window's live web view, and Tauri runs this on the main thread.
+        unsafe { crate::pointer::follow(view, Box::new(tell)) };
+    });
+    if let Err(error) = asked {
+        eprintln!("openSkydive: the bar cannot follow the pointer: {error}");
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn follow_pointer(_bar: &WebviewWindow) {}
 
 /// Shows the four edge strips in the ring's colour, or hides them. A strip is a plain window with no web view.
 fn show_ring(app: &AppHandle, next: Ring) {
@@ -2745,6 +2799,8 @@ pub fn run() {
             remote_declined,
             remote_mode_answered,
             place_bar,
+            show_chip,
+            hide_chip,
             begin_bar_drag,
             drag_bar,
             end_bar_drag,

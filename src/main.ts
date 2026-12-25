@@ -20,6 +20,7 @@ import { changed } from "./settings/modelPicker";
 import { createWelcomeView, type WelcomeApi } from "./welcome/welcomeView";
 import type { KeyStatus } from "./settings/api";
 import { attachBarDrag } from "./ui/barDrag";
+import { attachChips, createChipView, nameButtons, pageChip } from "./ui/chips";
 import { keepBarSized, type Room } from "./ui/barRoom";
 import { loadMicOff, saveMicOff } from "./ui/micOff";
 import { createShellSync } from "./ui/shellSync";
@@ -211,6 +212,7 @@ async function startBar(): Promise<void> {
   window.addEventListener("blur", () => keys.forget());
 
   if (tauri) {
+    nameButtons(root, platform, tauriShell, (told) => void listenJson<[number, number] | null>("bar-pointer", told));
     // Other agents' requests wait in the app until this listens (a bar never shown may not have run yet, on Linux).
     void Promise.all([
       listenJson<RemoteRequest>("remote", (request) => {
@@ -237,6 +239,7 @@ async function startBar(): Promise<void> {
       redraw,
     });
   } else {
+    attachChips(root, pageChip(root));
     window.addEventListener("keydown", (event) => {
       if (event.altKey && event.code === "Space") {
         event.preventDefault();
@@ -250,6 +253,10 @@ async function startBar(): Promise<void> {
 function startInk(): void {
   const show = createInkView(root);
   listenJson<OverlayState>("overlay-state", show);
+}
+
+function startChip(): void {
+  listenJson<string>("chip", createChipView(document.body));
 }
 
 function startMascot(): void {
@@ -326,6 +333,7 @@ async function startWelcome(): Promise<void> {
 const views: Record<string, () => void | Promise<void>> = {
   bar: startBar,
   ink: startInk,
+  chip: startChip,
   mascot: startMascot,
   settings: startSettings,
   welcome: startWelcome,
