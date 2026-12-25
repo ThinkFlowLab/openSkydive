@@ -6,14 +6,23 @@ function sentenceOf(code: string, locale: UiLocale): string | null {
   return typeof found === "string" ? found : null;
 }
 
+/** What stands at `{name}` of a sentence, between `before` and `after`. A sentence in another goes on in lower case after a
+ * word, and leaves its full stop to a question mark (`_fitted` in messages.py). */
+function shownAt(value: string | number | Say, before: string, after: string, locale: UiLocale): string | number | null {
+  if (typeof value !== "object") return value;
+  const words = bridgeWords(value, locale);
+  if (words === null) return null;
+  const text = /^[?\uff1f]/.test(after) ? words.replace(/[.\u3002]$/, "") : words;
+  return /\p{L} $/u.test(before) ? text.charAt(0).toLowerCase() + text.slice(1) : text;
+}
+
 /** The bridge's sentence in the interface's language; null when this page does not know it or a value is missing. */
 export function bridgeWords({ code, values }: Say, locale: UiLocale): string | null {
   const sentence = sentenceOf(code, locale);
   if (sentence === null) return null;
   const shown: Record<string, string | number> = {};
-  for (const [, name] of sentence.matchAll(/\{(\w+)\}/g)) {
-    const value = Object.hasOwn(values, name!) ? values[name!]! : null;
-    const words = value !== null && typeof value === "object" ? bridgeWords(value, locale) : value;
+  for (const { 0: place, 1: name, index } of sentence.matchAll(/\{(\w+)\}/g)) {
+    const words = Object.hasOwn(values, name!) ? shownAt(values[name!]!, sentence.slice(0, index), sentence.slice(index + place.length), locale) : null;
     if (words === null) return null;
     shown[name!] = words;
   }

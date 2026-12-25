@@ -12,7 +12,7 @@ from typing import Any, Callable, Mapping
 from uuid import uuid4
 
 from .arbiter import BUTTON_PRIORITY, Action, Arbiter, Signal, user_input
-from .confirmation import STEERED_NOTE, TAKE_OVER_ALLOW, Confirmations, allow_label, question_for, take_over_question
+from .confirmation import STEERED_NOTE, TAKE_OVER_ALLOW, Confirmations, allow_label, instruction, question_for, take_over_question
 from .foreground import Foreground, Shower
 from .messages import Message
 from .gate import (
@@ -700,12 +700,12 @@ class Authorizer:
         """The question's words: the command itself, not the model's title for it. What the step was to be asked about
         anyway (an overwrite, repeated clicking and its picture) stays in it, and so does the title of a step that sends
         other input too: a deletion next to the command, say."""
-        title = title.rstrip(".!?… ")
+        step = instruction(title)
         if command.question is None:
-            return f"{title} {command.note}".strip()
-        if shown is None and not command.more and not (self.outcome and self.outcome.asking):
+            return command.about(step)
+        if not step or shown is None and not command.more and not (self.outcome and self.outcome.asking):
             return command.question
-        return f"{title} — {command.question}" if title else command.question
+        return Message("ask.stepRuns", step=step, question=command.question)
 
     def code_ran(self, code: str, whole: bool) -> None:
         """This code ended in the driver's worker; ``whole``: it ran to its end, with no failure and no cut."""

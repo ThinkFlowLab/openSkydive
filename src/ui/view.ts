@@ -47,7 +47,7 @@ import { forInputMethod, NO_KEY_LABELS, type KeyLabels } from "../core/shortcuts
 import { counted, fill, listed, textIn, type OnboardingText, type UiLocale, type UiText } from "../i18n";
 import { MODES, modeText } from "./modes";
 import { wordsOf } from "../core/bridgeWords";
-import { bridgeTextOf, messageWords, ownWords, saidWords } from "./ownWords";
+import { bridgeTextOf, messageWords, ownWords, questionOf, saidWords } from "./ownWords";
 import { picturesSeen, TalkLine } from "./talkLine";
 import { CLOUD_SOURCES, makerOf, speechGoes, voiceName, type CloudSource } from "./voiceChecklist";
 import type { VoiceInfo } from "./voice";
@@ -726,7 +726,7 @@ function answerButtons(state: OverlayState): ButtonSpec[] {
   const skip: ButtonSpec = { label: barText(state).ask.skip, intent: { type: "answer", allow: false }, key: "skip", answers: confirm.id };
   const off = !canAllow(state);
   if (off && confirm.picture !== "none") return [skip];
-  return [{ label: confirm.allow, intent: { type: "answer", allow: true }, primary: true, key: "allow", answers: confirm.id, off }, skip];
+  return [{ label: wordsOf(confirm, "allow", state.uiLocale), intent: { type: "answer", allow: true }, primary: true, key: "allow", answers: confirm.id, off }, skip];
 }
 
 // ---- task model ----------------------------------------------------------------------------------
@@ -936,8 +936,6 @@ function pillLine(state: OverlayState): PillLine {
   if (guideFinished(state) && state.voiceNext !== null) return { ...line, meta: barText(state).line.waitsForDone };
   return line;
 }
-
-const questionOf = ({ confirm }: OverlayState): string => (confirm === null ? "" : confirm.question);
 
 function phaseLine(state: OverlayState): PillLine {
   switch (state.phase) {
@@ -2081,7 +2079,7 @@ class Panel {
     let text = "";
     let buttons: ButtonSpec[] = [];
     if (state.phase === "confirm") {
-      text = state.confirm?.question ?? "";
+      text = questionOf(state);
       buttons = answerButtons(state);
     } else if (state.phase === "paused") {
       text = pausedLine(state);
@@ -2135,7 +2133,7 @@ class Panel {
     const { ask } = barText(state);
     // A question without a picture has its allow button there, greyed out; one with a picture draws it only once seen.
     const hint = confirm.picture === "none" ? ask.turnOn : ask.scroll;
-    const words = fill(hint[delta < 0 ? "up" : delta > 0 ? "down" : "any"], { allow: confirm.allow || ask.allow });
+    const words = fill(hint[delta < 0 ? "up" : delta > 0 ? "down" : "any"], { allow: wordsOf(confirm, "allow", state.uiLocale) || ask.allow });
     setText(this.scrollHintText, words);
     setText(this.scrollHintSaid, words);
     if (this.scrollHint.parentNode !== this.askFoot) {

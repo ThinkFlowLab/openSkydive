@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
+from openskydive_bridge import messages
 from openskydive_bridge.messages import Message
 from openskydive_bridge.protocol import Event
 
@@ -90,6 +91,27 @@ OTHERS = re.compile(r"helper crashed|TimeoutError|The window closed|model down|t
                     r"NameError: \S+|Model refused|broken|The driver went away|The other agent left\.|"
                     r"Couldn't find Export in Ledger|No model|Connection lost|No credit left\.|Your Gemini key reached its quota\.")
 
+# Fields with words of the model, a person or another agent, and of the bridge: one that says what a sentence of the bridge
+# says must be that sentence.
+MIXED = {"confirm": ("question", "allow"), "guide": ("title", "label"), "done": ("summary",)}
+
+
+def _sentences(node: str | list | dict) -> list[str]:
+    if isinstance(node, str):
+        return [node]
+    return [text for each in (node.values() if isinstance(node, dict) else node) for text in _sentences(each)]
+
+
+def _forms(texts: list[str]) -> re.Pattern[str]:
+    return re.compile("|".join(r"(?s:.+)".join(map(re.escape, re.split(r"\{\w+\}", text))) for text in texts))
+
+
+QUESTIONS = _forms([text for text in _sentences([*messages._SENTENCES["ask"].values(), *messages._SENTENCES["allow"].values()])
+                    if text[0].isalpha()])
+# A model may say "Done" or name a step as the bridge does: only a longer sentence is surely the bridge's.
+OWN = {"confirm": QUESTIONS, **dict.fromkeys(("guide", "done"), _forms(
+    [text for text in _sentences(messages._SENTENCES) if len(re.sub(r"\{\w+\}", "", text)) > 20]))}
+
 
 @pytest.fixture(autouse=True)
 def _own_sentences_have_codes(monkeypatch):
@@ -104,6 +126,9 @@ def _own_sentences_have_codes(monkeypatch):
         texts = [(name, fields.get(name)) for name in READ.get(kind, ())]
         bare.extend(f"{kind}.{name}: {text}" for name, text in texts
                     if text and not isinstance(text, Message) and not OTHERS.fullmatch(text))
+        mixed = [(name, fields.get(name)) for name in MIXED.get(kind, ())]
+        bare.extend(f"{kind}.{name}: {text}" for name, text in mixed
+                    if text and not isinstance(text, Message) and OWN[kind].fullmatch(text.rstrip("?")))
 
     monkeypatch.setattr(Event, "__init__", note)
     yield
