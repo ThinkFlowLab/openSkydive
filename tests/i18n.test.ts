@@ -23,6 +23,14 @@ describe("every language", () => {
     expect(taken(texts(textIn(tag)))).toEqual(taken(english));
   });
 
+  it.each(tags)("names the menu item that opens setup as the menu does (%s)", (tag) => {
+    const { native, onboarding } = textIn(tag);
+    const bare = (name: string): string => name.replace("…", "");
+    expect(onboarding.almostSetMac).toContain(bare(native.menu.permissions));
+    expect(onboarding.almostSetOther).toContain(bare(native.menu.setup));
+    expect(onboarding.trayKeyNote).toContain(bare(native.menu.setup));
+  });
+
   it("has its own words", () => {
     expect([textIn("en").onboarding.back, textIn("zh-CN").onboarding.back]).toEqual(["Back", "返回上一步"]);
   });

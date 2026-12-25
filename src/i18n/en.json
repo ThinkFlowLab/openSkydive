@@ -846,5 +846,21 @@
         "help": "Asks GitHub once a day for the latest release. Nothing is installed until you click."
       }
     }
+  },
+  "native": {
+    "menu": {
+      "open": "Open openSkydive",
+      "history": "History",
+      "settings": "Settings…",
+      "permissions": "Permissions and key…",
+      "setup": "Setup and keys…",
+      "quit": "Quit openSkydive",
+      "update": "Update available: {version}",
+      "hideMascot": "Hide until next start"
+    },
+    "windows": {
+      "settings": "openSkydive Settings",
+      "welcome": "Welcome to openSkydive"
+    }
   }
 }

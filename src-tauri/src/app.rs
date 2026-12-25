@@ -34,6 +34,7 @@ use crate::layout::{
 };
 use crate::login_env;
 use crate::login_item;
+use crate::native_text::{native_text, NativeText};
 use crate::notes::{self, AppNotes, NotesFile};
 use crate::one_copy::{self, Ask, Asks, Running, Start};
 use crate::permissions::{self, Permissions};
@@ -1757,7 +1758,7 @@ fn show_welcome(app: &AppHandle) {
     }
     let url = WebviewUrl::App("index.html?view=welcome".into());
     let shown = WebviewWindowBuilder::new(app, WELCOME, url)
-        .title("Welcome to openSkydive")
+        .title(native_text_now(app).windows.welcome)
         .browser_accelerator_keys(RELOADS)
         .inner_size(520.0, 680.0)
         .resizable(false)
@@ -1852,7 +1853,7 @@ fn show_settings(app: &AppHandle, pane: &str) {
     }
     let url = WebviewUrl::App(format!("index.html?view=settings&pane={pane}").into());
     let _ = WebviewWindowBuilder::new(app, SETTINGS, url)
-        .title("openSkydive Settings")
+        .title(native_text_now(app).windows.settings)
         .browser_accelerator_keys(RELOADS)
         .inner_size(860.0, 620.0)
         .min_inner_size(720.0, 520.0)
@@ -1878,7 +1879,7 @@ fn hides_mascot(menu_choice: &str) -> bool {
 }
 
 fn build_mascot_menu(app: &AppHandle) -> tauri::Result<()> {
-    let menu = MenuBuilder::new(app).text(HIDE_MASCOT, "Hide until next start").build()?;
+    let menu = MenuBuilder::new(app).text(HIDE_MASCOT, native_text_now(app).menu.hide_mascot).build()?;
     app.manage(MascotMenu { menu });
     // This hears every menu's choices, the tray's too.
     app.on_menu_event(|app, event| {
@@ -2274,21 +2275,25 @@ const MENU_ICON: tauri::image::Image<'static> = tauri::include_image!("icons/32x
 
 const TRAY: &str = "main";
 
+/// The menus' and windows' words, in the interface's language now.
+fn native_text_now(app: &AppHandle) -> NativeText {
+    native_text(app.state::<Core>().store.load().ui_language)
+}
+
 fn tray_menu(app: &AppHandle, update: Option<&Update>) -> tauri::Result<Menu<tauri::Wry>> {
-    let zh = app.state::<Core>().store.load().ui_language == crate::settings::UiLanguage::SimplifiedChinese;
-    let setup = if cfg!(target_os = "macos") { "权限与密钥…" } else { "设置与密钥…" };
+    let words = native_text_now(app).menu;
     let menu = MenuBuilder::new(app).icon("about", "openSkydive", MENU_ICON);
     let menu = match update {
-        Some(update) => menu.text("update", if zh { format!("发现新版本 {}", update.version) } else { format!("Update available: {}", update.version) }),
+        Some(update) => menu.text("update", words.update(&update.version)),
         None => menu,
     };
     menu.separator()
-        .text("open", if zh { "打开 openSkydive" } else { "Open openSkydive" })
-        .text("history", if zh { "任务历史" } else { "History" })
-        .text("settings", if zh { "设置…" } else { "Settings…" })
-        .text("welcome", if zh { setup } else { permissions::SETUP_ITEM })
+        .text("open", &words.open)
+        .text("history", &words.history)
+        .text("settings", &words.settings)
+        .text("welcome", words.welcome())
         .separator()
-        .text("quit", if zh { "退出 openSkydive" } else { "Quit openSkydive" })
+        .text("quit", &words.quit)
         .build()
 }
 
