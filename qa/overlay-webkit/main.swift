@@ -433,7 +433,8 @@ return c.toDataURL('image/png');
     qa.handle({ type: 'stop' }); qa.handle({ type: 'dismiss' }); document.documentElement.style.setProperty('--bar-max', '700px');
     qa.toggle(); qa.handle({ type: 'submit', text: 'send the totals' });
     qa.line({ type: 'live_voice', on: true, connected: true, spent_usd: 0, reason: '', voice_provider: 'gemini' }); qa.line({ type: 'voice_listening' });
-    qa.line({ type: 'paused', task: qa.state().task, reason: 'Holding…', resumable: true }); return 0;
+    qa.line({ type: 'paused', task: qa.state().task, reason: 'Holding…', resumable: true,
+      say: { reason: { code: 'paused.speaking', values: {} } } }); return 0;
     """)
     func words(_ said: String) -> [String] { said.split(separator: " ").map { $0 + " " } }
     let sentences: [(String, [String])] = [

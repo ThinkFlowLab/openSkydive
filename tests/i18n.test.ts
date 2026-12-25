@@ -13,7 +13,9 @@ function texts(node: unknown, path = ""): Record<string, string> {
 const placeholders = (text: string): string => [...new Set(text.match(/\{\w+\}/g) ?? [])].sort().join();
 const tags = LOCALES.map(([tag]) => tag);
 /** What the language's own file has: `textIn` fills its gaps with English. */
-const own = (tag: UiLocale): Record<string, string> => texts(JSON.parse(readFileSync(resolve("src/i18n", `${tag}.json`), "utf8")));
+const fileOf = (path: string): Record<string, unknown> => JSON.parse(readFileSync(resolve(path), "utf8"));
+const own = (tag: UiLocale): Record<string, string> =>
+  texts({ ...fileOf(`src/i18n/${tag}.json`), ...(tag === "en" ? { bridge: fileOf("bridge/openskydive_bridge/messages.json") } : {}) });
 const english = own("en");
 const isPlural = (key: string): boolean => key.replace(/\.\w+$/, ".other") in english && /\.(zero|one|two|few|many|other)$/.test(key);
 /** The texts a language needs: English's, with the plural forms of its own rules. */
@@ -34,6 +36,7 @@ const TO_SAY: Record<string, RegExp> = {
   "bar.line.pausedMayGoOn": /\bcontinue\b|继续/,
   "bar.ask.earlyYes": /\byes\b|确认/,
   "bar.ask.earlyYesNoPicture": /\bno\b|不要/,
+  "bridge.paused.byHandsDuringVoice": /\bcontinue\b|继续/,
   "settings.privacy.byVoice.help": /(\byes\b|确认).*(\bno\b|不要)/,
 };
 
@@ -48,6 +51,10 @@ describe("every language", () => {
     const same = (key: string): boolean => tag !== "en" && has[key] === english[key] && !NAMES.includes(key);
     const gaps = needed(tag).filter((key) => !(key in has) || same(key));
     expect(gaps).toEqual((untranslated as Partial<Record<UiLocale, string[]>>)[tag] ?? []);
+  });
+
+  it("is one of the list, where untranslated.json admits its gaps", () => {
+    expect(Object.keys(untranslated).filter((tag) => !tags.includes(tag as UiLocale))).toEqual([]);
   });
 
   it.each(tags)("has no text that is empty, unknown or takes other values than English (%s)", (tag) => {
