@@ -14,7 +14,7 @@ TEMPLATE = (ROOT / ".github" / "pull_request_template.md").read_text(encoding="u
 TITLE = "[Fix] Grey out the mic and say so when voice is not available"
 HEADINGS = re.findall(r"(?m)^## (.+)$", TEMPLATE)
 ANSWER = "It does one thing."
-READ_LINE = "- [x] I read every line of the diff, including lines an AI tool wrote. AI tools used: none"
+AI_LINE = "- AI tools used: none"
 TESTS_LINE = "- [ ] `scripts/test.sh` passes on my machine."
 HOW = "## How I checked it"
 
@@ -23,7 +23,6 @@ def filled() -> str:
     """The repository's own template with every section answered, as a careful author leaves it."""
     text = re.sub(r"(?s)<!--.*?-->", "", TEMPLATE)
     text = re.sub(r"(?m)^(## .+)$", rf"\1\n\n{ANSWER}", text)
-    text = text.replace("- [ ] I read", "- [x] I read")
     return re.sub(r"(?m)(AI tools used:)\s*$", r"\1 none", text)
 
 
@@ -59,7 +58,7 @@ class Checked(unittest.TestCase):
 class AFilledTemplate(Checked):
     def test_passes_with_the_tests_box_left_open(self):
         self.assertIn(TESTS_LINE, filled())
-        self.assertIn(READ_LINE, filled())
+        self.assertIn(AI_LINE, filled())
         self.passes(TITLE, filled())
 
     def test_passes_with_windows_line_endings(self):
@@ -82,7 +81,7 @@ class TheTitle(Checked):
 
     def test_the_pull_request_s_own_words_are_never_printed(self):
         body = filled() + "\n## ::error::in a heading\n\n::error::in a section\n"
-        result = self.check("::error::in the title", body.replace(READ_LINE, "::error::in the checklist"))
+        result = self.check("::error::in the title", body.replace(AI_LINE, "::error::in the checklist"))
         self.assertEqual(result.returncode, 1)
         self.assertNotIn("::error::", result.stdout + result.stderr)
 
@@ -91,11 +90,11 @@ class TheSections(Checked):
     def test_a_heading_that_was_removed_is_named(self):
         self.one_problem(TITLE, filled().replace(f"## Not in this PR\n\n{ANSWER}", ""), '"Not in this PR" is missing')
 
-    def test_the_untouched_template_names_every_section_and_the_checklist(self):
+    def test_the_untouched_template_names_every_section_and_the_ai_tools_line(self):
         found = self.problems(TITLE, TEMPLATE)
         for heading in HEADINGS:
             self.assertTrue(any(f'"{heading}" is not filled in' in line for line in found), (heading, found))
-        self.assertEqual(len(found), len(HEADINGS) + 2, found)
+        self.assertEqual(len(found), len(HEADINGS) + 1, found)
 
     def test_a_section_left_with_only_the_template_s_own_bullets_is_not_filled_in(self):
         self.one_problem(TITLE, filled().replace(f"{HOW}\n\n{ANSWER}", HOW), '"How I checked it" is not filled in')
@@ -139,51 +138,35 @@ class TheSections(Checked):
         self.one_problem(TITLE, body, f'"{last}" is not filled in')
 
     def test_the_checklist_moved_under_another_heading_is_not_its_answer(self):
-        body = with_how("").replace(TESTS_LINE, "").replace(READ_LINE, "") + f"\n{HOW}\n\n{TESTS_LINE}\n{READ_LINE}\n"
+        body = with_how("").replace(TESTS_LINE, "").replace(AI_LINE, "") + f"\n{HOW}\n\n{TESTS_LINE}\n{AI_LINE}\n"
         self.one_problem(TITLE, body, '"How I checked it" is not filled in')
 
     def test_no_description_at_all_is_reported_and_does_not_crash(self):
         for body in (None, ""):
             found = self.problems(TITLE, body)
-            self.assertEqual(len(found), len(HEADINGS) + 2, found)
+            self.assertEqual(len(found), len(HEADINGS) + 1, found)
             self.assertIn("is missing", found[0])
 
 
-class TheChecklist(Checked):
-    def test_the_ai_tools_part_cut_from_the_line_is_asked_for(self):
-        self.one_problem(TITLE, filled().replace(READ_LINE, "- [x] I read every line of the diff."), "AI tools used:")
+class TheAiToolsLine(Checked):
+    def test_a_deleted_line_is_asked_for(self):
+        self.one_problem(TITLE, filled().replace(AI_LINE, ""), "AI tools used:")
 
-    def test_ai_tools_answered_only_by_the_template_s_comment_is_asked_for(self):
+    def test_an_answer_only_in_the_template_s_comment_is_asked_for(self):
         body = filled().replace("used: none", "used: <!-- none, or which and for what -->")
         self.one_problem(TITLE, body, "AI tools used:")
 
-    def test_ai_tools_is_answered_on_its_own_line(self):
+    def test_the_answer_is_on_the_same_line(self):
         self.one_problem(TITLE, filled().replace("used: none", "used:\n\nSome other words."), "AI tools used:")
 
-    def test_the_read_line_must_be_ticked(self):
-        self.one_problem(TITLE, filled().replace("- [x] I read", "- [ ] I read"), 'tick "I read every line of the diff"')
+    def test_no_box_has_to_be_ticked(self):
+        self.assertNotIn("[x]", filled())
+        self.passes(TITLE, filled())
 
-    def test_another_ticked_box_is_not_the_read_line(self):
-        body = filled().replace("- [x] I read", "- [ ] I read").replace("- [ ] `scripts", "- [x] `scripts")
-        self.one_problem(TITLE, body, 'tick "I read every line of the diff"')
-
-    def test_every_list_marker_github_draws_as_a_box_is_a_tick(self):
-        for box in ("- [X]", "* [x]", "+ [x]", "  - [x]", "-  [x]", "1. [x]", "1) [x]", "- [x] "):
-            self.passes(TITLE, filled().replace("- [x] I read", f"{box} I read"))
-
-    def test_both_lines_deleted_are_two_problems(self):
-        found = self.problems(TITLE, filled().replace(READ_LINE, "").replace(TESTS_LINE, ""))
-        self.assertEqual(len(found), 2, found)
-        self.assertIn("I read every line of the diff", found[0])
-        self.assertIn("AI tools used:", found[1])
-
-    def test_the_read_line_written_without_a_list_marker_or_a_space_is_not_a_tick(self):
-        for line in (READ_LINE[6:], READ_LINE[2:], READ_LINE.replace("] I", "]I")):
-            self.one_problem(TITLE, filled().replace(READ_LINE, line), 'tick "I read every line of the diff"')
-
-    def test_a_read_line_inside_a_comment_is_not_a_tick(self):
-        self.one_problem(TITLE, filled().replace(READ_LINE, f"<!--\n{READ_LINE}\n-->\nAI tools used: none"),
-                         'tick "I read every line of the diff"')
+    def test_a_description_with_the_line_inside_a_box_passes(self):
+        for mark in (" ", "x"):
+            line = f"- [{mark}] I read every line of the diff. AI tools used: none"
+            self.passes(TITLE, filled().replace(AI_LINE, line))
 
 
 class TheReport(Checked):
