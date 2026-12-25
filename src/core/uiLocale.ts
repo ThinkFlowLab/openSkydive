@@ -108,6 +108,9 @@ export interface OnboardingCopy {
   modelIdHint: string;
   apiKeyLabel: string;
   keySetNote: (variable: string) => string;
+  /** For a custom server: the shell's key is for the one the shell names. */
+  serverKeySetNote: string;
+  serverKeyStore: string;
   keyEnvNote: (variable: string) => string;
   keyKeychainNote: string;
   keyGetPrefix: string;
@@ -256,6 +259,8 @@ const EN: OnboardingCopy = {
   keyEnvNote: (variable) => `${variable} is set on this computer and wins over a saved key. To use another key, change it there, then choose Check again.`,
   keyKeychainNote: "Saved in the system keychain. To replace it, paste a new key.",
   keyGetPrefix: "Get one at ",
+  serverKeySetNote: "A key for this server is set. To replace it, paste a new key. A key in your shell counts only for the server in OPENSKYDIVE_API_BASE.",
+  serverKeyStore: "Stored in the system keychain for this server. A key in your shell counts only for the server in OPENSKYDIVE_API_BASE.",
   keyStoreKeychain: (variable) => `Stored in the system keychain as ${variable}. A variable set in your shell wins.`,
   keyStoreKeychainShort: "It will be saved in the system keychain.",
   keyCheckError: "Could not check the API key.",
@@ -404,6 +409,8 @@ const ZH: OnboardingCopy = {
   keyEnvNote: (variable) => `已从系统环境变量读取 ${variable}（优先级高于已保存密钥）。如需更换，请修改环境变量后点“重新检查”。`,
   keyKeychainNote: "已保存在系统钥匙串中。如需更换，直接粘贴新密钥即可。",
   keyGetPrefix: "前往申请：",
+  serverKeySetNote: "已有此服务器的密钥。如需更换，直接粘贴新密钥即可。终端中的密钥仅用于 OPENSKYDIVE_API_BASE 指定的服务器。",
+  serverKeyStore: "将安全存入系统钥匙串，仅用于此服务器。终端中的密钥仅用于 OPENSKYDIVE_API_BASE 指定的服务器。",
   keyStoreKeychain: (variable) => `将安全存入系统钥匙串（${variable}），环境变量优先级更高。`,
   keyStoreKeychainShort: "将安全保存在系统钥匙串中。",
   keyCheckError: "无法检查 API 密钥状态。",

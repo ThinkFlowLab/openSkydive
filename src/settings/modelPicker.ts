@@ -81,6 +81,7 @@ function keySourceParts(provider: ProviderInfo, copy: OnboardingCopy, openKeyPag
 }
 
 function keyNoteParts(provider: ProviderInfo, status: KeyStatus, copy: OnboardingCopy, openKeyPage?: () => void): (string | HTMLElement)[] {
+  if (provider.address === null) return [status.found ? copy.serverKeySetNote : copy.serverKeyStore];
   if (status.found) return [copy.keySetNote(status.variable ?? "")];
   return [
     ...keySourceParts(provider, copy, openKeyPage),

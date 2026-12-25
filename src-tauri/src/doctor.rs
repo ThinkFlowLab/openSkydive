@@ -9,7 +9,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::backend::Invocation;
-use crate::keys::{self, key_variable, KeySource, KeyVault};
+use crate::keys::{key_variable, KeySource, ServerVault};
 use crate::login_env;
 use crate::mcp_mode::after_flag;
 use crate::model_ref::ModelRef;
@@ -243,7 +243,7 @@ fn key_line(provider: &str, key: Option<(&str, Option<KeySource>)>) -> Line {
             line("model_key", Status::Ok, format!("Model key: {variable} found in the keychain"), None)
         }
         Some((variable, None)) if required_variable(provider) != Some(variable) => {
-            line("model_key", Status::Ok, format!("Model key: {variable} not set, and {provider} works without one"), None)
+            line("model_key", Status::Ok, format!("Model key: {variable} not set for this server, and {provider} works without one"), None)
         }
         Some((variable, None)) => line(
             "model_key",
@@ -462,22 +462,21 @@ pub(crate) fn inspect(
     bridge_dir: &Path,
     model: &ModelRef,
     address: Option<(String, String)>,
-    vault: &dyn KeyVault,
+    vault: &ServerVault,
     asked: Options,
     background: bool,
 ) -> Vec<Line> {
     let variable = key_variable(&model.provider);
-    let found = variable.and_then(|name| keys::locate_key(name, &login_env::lookup, vault));
+    let found = variable.and_then(|name| vault.locate(name));
     let facts = Facts {
         desktop: desktop(bridge_dir),
         model: model.clone(),
-        key: variable.map(|name| (name, found.as_ref().map(|(_, source)| *source))),
+        key: variable.map(|name| (name, found.map(|(_, source)| source))),
         probe: probe(
             bridge_dir,
             model,
             variable
-                .map(String::from)
-                .zip(found.map(|(value, _)| value))
+                .and_then(|name| vault.given(name))
                 .into_iter()
                 .chain(address)
                 .collect(),
@@ -494,7 +493,7 @@ pub fn check(
     bridge_dir: &Path,
     model: &ModelRef,
     address: Option<(String, String)>,
-    vault: &dyn KeyVault,
+    vault: &ServerVault,
     asked: Options,
     background: bool,
 ) -> i32 {

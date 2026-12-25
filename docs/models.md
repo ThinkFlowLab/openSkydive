@@ -27,7 +27,8 @@ Choose **Use workspace from environment** to keep both values and add only a key
 | --- | --- |
 | ![The Connect page of setup: a provider, the suggested model and a key](../assets/appearance/setup-model.png) | ![Settings lists the model in use and two others, each with Use and Remove, above the same fields](../assets/appearance/settings-models.png) |
 
-**Save** stores a pasted key in the system keychain. A matching environment variable takes priority.
+**Save** stores a pasted key in the system keychain. A matching environment variable takes priority; for a
+custom server, only when it is the one in `OPENSKYDIVE_API_BASE`.
 
 **Ollama** and **LM Studio** start with their address on this computer. To use one that runs on another computer, change
 **Address**. An empty box means the address on this computer again.
@@ -37,7 +38,8 @@ entered, the app uses `OPENSKYDIVE_API_BASE` from your shell. The address is kep
 An address with a user name, a password, `?` or `#` is refused. Do not put a key in its path. Use `https://` for a
 server on another computer: over `http://`, others on the network can read the key and the screenshots.
 Each model keeps its server's address, shown under its name in the list, and each address has its own saved key. **Use**
-switches to both. `OPENSKYDIVE_API_KEY` in your environment is used for every custom server.
+switches to both. `OPENSKYDIVE_API_KEY` in your environment is used only for the server in `OPENSKYDIVE_API_BASE`, written
+exactly the same: `/v1` and `/v1/` count as different. For any other server, save its key in the app.
 
 ![Setup with Other server chosen: address, model and an optional key](../assets/appearance/setup-custom.png)
 

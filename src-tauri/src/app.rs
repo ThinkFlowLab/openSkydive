@@ -176,6 +176,9 @@ fn invocation_for(settings: &Settings, dir: &std::path::Path, env_fake: bool, wi
         .extend(background_input_env(windows, background_input(settings, env_fake)));
     invocation.env.push(crate::brain::choice_env(settings));
     invocation.env.push(("PYTHONUNBUFFERED".into(), "1".into()));
+    // Over what the bridge would inherit from the app, whatever runs the tasks. `bridge_invocation` adds the key that is
+    // for the server in use after it, and the later value counts.
+    invocation.env.push((keys::SERVER_KEY.into(), String::new()));
     invocation
 }
 
@@ -196,9 +199,7 @@ fn bridge_invocation(app: &AppHandle) -> Invocation {
         && !invocation.args.iter().any(|arg| arg == "--fake")
         && task_key != Some("OPENAI_API_KEY");
     for name in task_key.into_iter().chain(preview.then_some("OPENAI_API_KEY")) {
-        if let Some(value) = keys::find_key(name, &login_env::lookup, &server_vault(&settings, None)) {
-            invocation.env.push((name.into(), value));
-        }
+        invocation.env.extend(server_vault(&settings, None).given(name));
     }
     invocation.env.push(("OPENSKYDIVE_BAR".into(), "1".into()));
     invocation.env.extend(settings.address_env(&login_env::lookup));
@@ -1263,7 +1264,8 @@ fn clear_history(core: tauri::State<'_, Core>) -> Result<(), String> {
 #[tauri::command]
 async fn key_status(app: AppHandle, provider: String, server: Option<String>) -> KeyStatus {
     let settings = app.state::<Core>().store.load();
-    key_status_of(&provider, &login_env::lookup, &server_vault(&settings, server.as_deref()))
+    let vault = server_vault(&settings, server.as_deref());
+    key_status_of(&provider, &|name| vault.from_shell(name), &vault)
 }
 
 /// Names only, never a value.
@@ -3062,6 +3064,24 @@ mod tests {
 
     fn address_in_shell(name: &str) -> Option<String> {
         (name == ADDRESS_VARIABLE).then(|| "http://from-shell/v1".into())
+    }
+
+    #[test]
+    fn no_bridge_inherits_a_custom_servers_key_from_the_app() {
+        let custom = r#"{"model":{"provider":"custom","model":"m"},"customAddress":"https://my-server/v1"}"#;
+        let streaming = r#"{"model":{"provider":"custom","model":"m"},"customAddress":"https://my-server/v1","taskModel":"gemini-live"}"#;
+        for json in ["{}", custom, streaming] {
+            let settings: Settings = serde_json::from_str(json).unwrap();
+            let mut invocation = invocation_for(&settings, std::path::Path::new("/bridge"), false, false);
+            let value = |invocation: &Invocation| {
+                let command = invocation.command();
+                let found = command.get_envs().find(|(name, _)| *name == "OPENSKYDIVE_API_KEY");
+                found.and_then(|(_, value)| value).map(|value| value.to_string_lossy().into_owned())
+            };
+            assert_eq!(value(&invocation).as_deref(), Some(""), "{json}");
+            invocation.env.push(("OPENSKYDIVE_API_KEY".into(), "for-this-server".into()));
+            assert_eq!(value(&invocation).as_deref(), Some("for-this-server"));
+        }
     }
 
     #[test]
