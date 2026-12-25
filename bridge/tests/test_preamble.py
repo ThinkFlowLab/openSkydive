@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 
 from openskydive_bridge.id_ledger import WINDOW_FOR_KEYS
@@ -149,3 +151,10 @@ def test_on_windows_the_model_is_told_to_name_the_window_its_keys_go_to(monkeypa
 def test_on_windows_the_model_is_told_which_number_of_a_button_to_act_on(monkeypatch, platform, told):
     monkeypatch.setattr("openskydive_bridge.preamble.sys.platform", platform)
     assert all((TEXT_INSIDE in mode_preamble(mode)) is told for mode in ("act", "dry", "guide"))
+
+
+@pytest.mark.parametrize("platform", ("win32", "darwin", "linux"))
+def test_on_windows_the_model_is_told_how_a_double_click_is_written(monkeypatch, platform):
+    """(Windows 12-26) app.click(p, options=ClickOption(count=2)) is refused by Python: the place goes in at=."""
+    monkeypatch.setattr("openskydive_bridge.preamble.sys", SimpleNamespace(platform=platform))
+    assert ("app.click(ClickOption(count=2), at=p, window=1)" in mode_preamble("act")) is (platform == "win32")

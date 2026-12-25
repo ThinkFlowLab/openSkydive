@@ -63,6 +63,12 @@ WINDOW_FOR_KEYS = ("Give app.press_key, app.type_text and app.paste the window n
 # The same for a run_plan step that gave no window number.
 WINDOW_FOR_STEP = ("nothing was sent: the driver does not know which window this step's keys go to. In run_plan give the "
                    "step `window`, that window's number in the tree, or the `element` and `label` that take them")
+# The first argument of the driver's App.click is the options, not the place: the model wrote app.click(p, options=...) twice
+# in a row (12-26). Told up front, and again after Python's error for such a call, which ran nothing.
+CLICK_PLACE = ("Name the place of a click with at=: app.click(at=p, window=1), and for a double click "
+               "app.click(ClickOption(count=2), at=p, window=1).")
+CLICK_PLACE_MISSING = re.compile(r"^TypeError: App\.click\(\) (?:got multiple values for argument 'options'|missing 1 required "
+                                 r"keyword-only argument: 'at'|takes from \d+ to \d+ positional arguments)", re.M)
 # To the other calls of a reply one of whose calls openSkydive began a new read after.
 PLANNED_BEFORE = ("Not run: a call before this one in your reply failed, and openSkydive read the window again after it. "
                   "Write the remaining steps from what that call returned; read the window first if it shows none.")
