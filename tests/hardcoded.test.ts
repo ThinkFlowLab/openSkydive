@@ -23,8 +23,12 @@ vi.mock("../src/i18n", async (original) => {
     const id = /^⟦(\d+):/.exec(words)?.[1];
     return words.replace(/\{(\w+)\}/g, (all, name: string) => (Object.hasOwn(values, name) ? `⟧${values[name]}⟦${id}:` : all));
   };
+  const fillParts: typeof real.fillParts = (words, parts) => {
+    const id = /^⟦(\d+):/.exec(words)?.[1];
+    return real.fillParts(words.replace(/\{(\w+)\}/g, `⟧{$1}⟦${id}:`), parts);
+  };
   const counted: typeof real.counted = (forms, count, locale) => fill(forms[new Intl.PluralRules(locale).select(count)] ?? forms.other, { count });
-  return { ...real, textIn: () => text, fill, counted };
+  return { ...real, textIn: () => text, fill, fillParts, counted };
 });
 
 /** What is right to show as it is, in any language. */
@@ -33,7 +37,7 @@ const AS_IT_IS: readonly RegExp[] = [
   /^(GPT-Live|Google, DeepSeek, LM Studio,|openSkydive 0\.1\.0)$/,
   /^(English|简体中文|中文（简体）|日本語|한국어|Español|Français|Deutsch)$/, // each language by its own name
   /^(⌥|Alt\+|Cmd\+|Win\+|Ctrl\+|Shift\+)?(Space|Backspace|Enter|Esc|[A-Z0-9,])$/, // keys
-  /^(Tuesday|Feb 13, 2025|a time|and)$/, // dates and lists, which the platform writes
+  /^(Tuesday|Feb 13, 2025|a time|,? ?and)$/, // dates and lists, which the platform writes
   /^([A-Z]+(_[A-Z]+)+|DashScope|Jiuwen CUA|⌘[A-Z])$/, // variables, the helper, Mac keys
   /^(https:\/\/your-server\/v1|openrouter\.ai\/keys\.|qwen3\.5:9b|qwen\/qwen4-35b-a3b|ollama pull m1)$/, // to be typed as it is
 ];

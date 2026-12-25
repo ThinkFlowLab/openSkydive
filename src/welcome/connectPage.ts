@@ -1,6 +1,6 @@
 // The setup page that connects a model: one button saves what was entered and sends the model one short request.
 import { formatModelRef } from "../core/modelRef";
-import { fill, type OnboardingText, type UiLocale } from "../i18n";
+import { fill, fillParts, type OnboardingText, type UiLocale } from "../i18n";
 import { classifyModelConnection, modelCheckHint, type LocalModelStatus, type ModelConnectionState } from "../settings/api";
 import { realtimeInUse, type TaskChoice } from "../settings/inUse";
 import { createModelPicker, type ModelChoice, type ModelPickerApi } from "../settings/modelPicker";
@@ -63,7 +63,7 @@ function resultBox({ copy, locale }: ConnectOptions) {
       const wrong = found.filter((line) => line.status !== "ok");
       say(kind, fill(text, { model: formatModelRef(model) }), [
         ...wrong.map((line) => el("p", { class: "warn" }, [line.text + modelCheckHint(line, locale)])),
-        ...(model.provider === "ollama" && wrong.some(isUnknownModel) ? [el("p", {}, [copy.ollamaPull, el("code", {}, [`ollama pull ${model.model}`])])] : []),
+        ...(model.provider === "ollama" && wrong.some(isUnknownModel) ? [el("p", {}, fillParts(copy.ollamaPull, { command: el("code", {}, [`ollama pull ${model.model}`]) }))] : []),
       ]);
     },
     refused: ({ model }: TaskChoice, reason: string): void =>

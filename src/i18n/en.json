@@ -76,7 +76,7 @@
     "liveModels": "Live models (experimental)",
     "clickHelper": "Click helper on this computer (fast local model)",
     "checkWholeSetup": "Check the whole setup",
-    "ollamaPull": "To download the model, run this where Ollama runs, then try again: ",
+    "ollamaPull": "To download the model, run this where Ollama runs, then try again: {command}",
     "readyTitle": "You're set",
     "firstTaskTitle": "A first task to try",
     "firstTaskBody": "In the panel, pick “{task}”. Calculator should show 84.",
@@ -86,24 +86,10 @@
       "screen": "Screen Recording",
       "model": "a model"
     },
-    "missingJoiner": " and ",
     "almostSetMac": "The agent can't act until it has {missing}. Go back to finish now, or open this window again from the menu bar: Permissions and key…",
     "almostSetOther": "The agent can't act until it has {missing}. Go back, or open this window again from the tray icon: Setup and keys…",
-    "demoReadyPrefix": "Demo is on: it plays a scripted task. No model runs, nothing is sent over the network, and nothing is clicked or typed. Press ",
-    "demoReadySuffix": ", then say or type anything to play it. Pick a real model in Settings → Models when you have a key.",
-    "pressShortcutPrefix": "Press ",
-    "pressShortcutSuffix": {
-      "speak": ", then say or type what to do.",
-      "type": ", then type what to do."
-    },
-    "pauseTipOn": {
-      "before": "In Act mode, moving your mouse or typing pauses it (in Background mode, only during steps that take over input). Press ",
-      "after": " twice to stop it."
-    },
-    "pauseTipOff": {
-      "before": "Press ",
-      "after": " twice to stop it. Pause on mouse or keyboard is off in Settings → Privacy and safety."
-    },
+    "pauseTipOn": "In Act mode, moving your mouse or typing pauses it (in Background mode, only during steps that take over input). Press {key} twice to stop it.",
+    "pauseTipOff": "Press {key} twice to stop it. Pause on mouse or keyboard is off in Settings → Privacy and safety.",
     "askAllTip": "Asks before every click or keystroke. Try Dry run or Guide to preview without clicking.",
     "askRiskyTip": "Tries to ask before risky steps such as sending, deleting or paying (best effort). Try Dry run or Guide to preview without clicking.",
     "askOffTip": "Risky-step confirmations are off in Settings → Privacy and safety. Try Dry run or Guide to preview without clicking.",
@@ -137,7 +123,6 @@
     "keySetNote": "{variable} is set. To replace it, paste a new key. A variable set in your shell wins.",
     "keyEnvNote": "{variable} is set on this computer and wins over a saved key. To use another key, change it there, then choose Check again.",
     "keyKeychainNote": "Saved in the system keychain. To replace it, paste a new key.",
-    "keyGetPrefix": "Get one at ",
     "serverKeySetNote": "A key for this server is set. To replace it, paste a new key. A key in your shell counts only for the server in OPENSKYDIVE_API_BASE.",
     "serverKeyStore": "Stored in the system keychain for this server. A key in your shell counts only for the server in OPENSKYDIVE_API_BASE.",
     "keyStoreKeychain": "Stored in the system keychain as {variable}. A variable set in your shell wins.",
@@ -179,7 +164,12 @@
     "recoveryPrivacyHint": "Pick the app to share in Settings → Privacy and safety.",
     "stepOf": "Step {current} of {total}",
     "addressSet": "{variable} is set",
-    "keyFrom": "{page}. "
+    "demoReady": "Demo is on: it plays a scripted task. No model runs, nothing is sent over the network, and nothing is clicked or typed. Press {key}, then say or type anything to play it. Pick a real model in Settings → Models when you have a key.",
+    "pressShortcut": {
+      "speak": "Press {key}, then say or type what to do.",
+      "type": "Press {key}, then type what to do."
+    },
+    "keyGet": "Get one at {page}."
   },
   "bar": {
     "status": {

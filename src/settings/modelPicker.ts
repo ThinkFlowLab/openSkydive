@@ -1,7 +1,7 @@
 // The provider, model and key fields that the welcome window and Settings both show.
 import type { ModelRef } from "../core/modelRef";
 import { aboutProvider, PROVIDER_LIST, providerName, type ProviderInfo } from "../core/providers";
-import { fill, textIn, type OnboardingText, type UiLocale, type UiText } from "../i18n";
+import { fill, fillParts, textIn, type OnboardingText, type UiLocale, type UiText } from "../i18n";
 import { el } from "../ui/dom";
 import type { KeyStatus, Settings } from "./api";
 
@@ -55,7 +55,7 @@ export interface ModelPickerOptions {
   /** Told each reason the form shows for a refused save, which nobody sees once the form is gone. */
   refused?: (reason: string) => void;
   /** UI language for labels, notes and validation errors; defaults to English. */
-  locale?: UiLocale;
+  locale: UiLocale;
 }
 
 /** Why a save stopped, and the field to fix it in. */
@@ -71,13 +71,13 @@ function row(label: string, control: HTMLElement, note: HTMLElement | null): HTM
 
 function keySourceParts(provider: ProviderInfo, copy: OnboardingText, openKeyPage?: () => void): (string | HTMLElement)[] {
   if (provider.keyPage === null) return [];
-  if (openKeyPage === undefined) return [copy.keyGetPrefix + fill(copy.keyFrom, { page: provider.keyPage })];
+  if (openKeyPage === undefined) return [`${fill(copy.keyGet, { page: provider.keyPage })} `];
   const link = el("button", { type: "button", class: "inline-link", "data-part": "key-page-link" }, [provider.keyPage]);
   link.addEventListener("click", (event) => {
     event.preventDefault();
     openKeyPage();
   });
-  return [copy.keyGetPrefix, link, fill(copy.keyFrom, { page: "" })];
+  return [...fillParts(copy.keyGet, { page: link }), " "];
 }
 
 function keyNoteParts(provider: ProviderInfo, status: KeyStatus, copy: OnboardingText, openKeyPage?: () => void): (string | HTMLElement)[] {
@@ -198,7 +198,7 @@ class ModelPicker {
   private checking: Promise<KeyStatus | null> = Promise.resolve(null);
 
   constructor(private readonly api: ModelPickerApi, private readonly options: ModelPickerOptions) {
-    this.text = textIn(options.locale ?? "en");
+    this.text = textIn(options.locale);
     this.copy = this.text.onboarding;
     this.select.replaceChildren(...PROVIDER_LIST.map((listed) => el("option", { value: listed.id }, [providerName(listed, this.text)])));
     this.addressRow = row(this.copy.addressLabel, this.address, null);

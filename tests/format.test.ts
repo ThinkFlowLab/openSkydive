@@ -58,16 +58,16 @@ describe("historyMeta", () => {
     [4, undefined, "4 steps"],
     [1, null, "1 step"],
   ])("shows %i steps and %s ms as %s", (steps, durationMs, text) => {
-    expect(historyMeta(steps, durationMs)).toBe(text);
+    expect(historyMeta(steps, durationMs, "en")).toBe(text);
   });
 });
 
 describe("historyWhen", () => {
   const now = new Date(2026, 9, 14, 0, 30).getTime();
-  const at = (month: number, day: number, year = 2026): string => historyWhen(new Date(year, month, day, 23, 5).getTime(), now);
+  const at = (month: number, day: number, year = 2026): string => historyWhen(new Date(year, month, day, 23, 5).getTime(), now, "en");
 
   it("shows the time today, then the day, then the date", () => {
-    expect(historyWhen(new Date(2026, 9, 14, 0, 5).getTime(), now)).toMatch(/05/);
+    expect(historyWhen(new Date(2026, 9, 14, 0, 5).getTime(), now, "en")).toMatch(/05/);
     expect(at(9, 13)).toBe("Yesterday");
     expect(at(9, 12)).toBe("Monday");
     expect(at(9, 8)).toBe("Thursday");

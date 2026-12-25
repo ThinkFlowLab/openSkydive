@@ -76,7 +76,7 @@
     "liveModels": "实时模型（实验）",
     "clickHelper": "本机点击助手（快速本地模型）",
     "checkWholeSetup": "检查全部配置",
-    "ollamaPull": "如需下载模型，请在运行 Ollama 的电脑上执行以下命令，然后重试：",
+    "ollamaPull": "如需下载模型，请在运行 Ollama 的电脑上执行以下命令，然后重试：{command}",
     "readyTitle": "准备就绪",
     "firstTaskTitle": "先试一个任务",
     "firstTaskBody": "在面板中选择“{task}”。计算器应显示 84。",
@@ -86,24 +86,10 @@
       "screen": "录屏权限",
       "model": "任务模型"
     },
-    "missingJoiner": "、",
     "almostSetMac": "当前还缺少{missing}，补齐后才能执行真实桌面任务。你可以点下方按钮直接补齐，或稍后从菜单栏打开“权限与密钥…”。",
     "almostSetOther": "当前还缺少{missing}，补齐后才能执行真实桌面任务。你可以点下方按钮直接补齐，或稍后从系统托盘打开“设置与密钥…”。",
-    "demoReadyPrefix": "演示模式已开启：只会播放固定演示，不调用模型、不联网、不操作桌面。按 ",
-    "demoReadySuffix": " 唤出面板，输入任意内容即可体验。准备好密钥后在 设置 → 模型 切换真实模型。",
-    "pressShortcutPrefix": "按 ",
-    "pressShortcutSuffix": {
-      "speak": " 唤出面板，然后说话或打字下达任务。",
-      "type": " 唤出面板，然后打字下达任务。"
-    },
-    "pauseTipOn": {
-      "before": "在前台执行模式下移动鼠标或打字会暂停任务（后台执行模式仅在接管鼠键的步骤暂停）。连按两次 ",
-      "after": " 随时停止。"
-    },
-    "pauseTipOff": {
-      "before": "连按两次 ",
-      "after": " 随时停止。触碰鼠键自动暂停已在 设置 → 隐私与安全 中关闭。"
-    },
+    "pauseTipOn": "在前台执行模式下移动鼠标或打字会暂停任务（后台执行模式仅在接管鼠键的步骤暂停）。连按两次 {key} 随时停止。",
+    "pauseTipOff": "连按两次 {key} 随时停止。触碰鼠键自动暂停已在 设置 → 隐私与安全 中关闭。",
     "askAllTip": "每次点击或按键前都会先询问。也可以先用预演或引导预览步骤而不点击。",
     "askRiskyTip": "发送、删除或付款等风险步骤前会尽量先询问（尽力检测）。也可先用预演或引导安全预览。",
     "askOffTip": "风险步骤确认已在 设置 → 隐私与安全 中关闭。建议先用预演或引导预览步骤。",
@@ -137,7 +123,6 @@
     "keySetNote": "已检测到 {variable}。如需更换，直接粘贴新密钥即可（终端环境变量优先级更高）。",
     "keyEnvNote": "已从系统环境变量读取 {variable}（优先级高于已保存密钥）。如需更换，请修改环境变量后点“重新检查”。",
     "keyKeychainNote": "已保存在系统钥匙串中。如需更换，直接粘贴新密钥即可。",
-    "keyGetPrefix": "前往申请：",
     "serverKeySetNote": "已有此服务器的密钥。如需更换，直接粘贴新密钥即可。终端中的密钥仅用于 OPENSKYDIVE_API_BASE 指定的服务器。",
     "serverKeyStore": "将安全存入系统钥匙串，仅用于此服务器。终端中的密钥仅用于 OPENSKYDIVE_API_BASE 指定的服务器。",
     "keyStoreKeychain": "将安全存入系统钥匙串（{variable}），环境变量优先级更高。",
@@ -179,7 +164,12 @@
     "recoveryPrivacyHint": "请到 设置 → 隐私与安全 选择允许操作的应用。",
     "stepOf": "第 {current}/{total} 步",
     "addressSet": "已设置 {variable}",
-    "keyFrom": "{page}。"
+    "demoReady": "演示模式已开启：只会播放固定演示，不调用模型、不联网、不操作桌面。按 {key} 唤出面板，输入任意内容即可体验。准备好密钥后在 设置 → 模型 切换真实模型。",
+    "pressShortcut": {
+      "speak": "按 {key} 唤出面板，然后说话或打字下达任务。",
+      "type": "按 {key} 唤出面板，然后打字下达任务。"
+    },
+    "keyGet": "前往申请：{page}。"
   },
   "bar": {
     "status": {

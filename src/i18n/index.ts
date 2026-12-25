@@ -1,18 +1,18 @@
 // The interface's text. en.json names every text; locales.json lists the languages, and the core reads that list too.
 import en from "./en.json";
-import listed from "./locales.json";
+import languages from "./locales.json";
 import zhCN from "./zh-CN.json";
 
-export type UiLocale = keyof typeof listed;
+export type UiLocale = keyof typeof languages;
 export type UiText = typeof en;
 export type OnboardingText = UiText["onboarding"];
 
 const TEXT: Record<UiLocale, UiText> = { en, "zh-CN": zhCN };
 
-const isLocale = (tag: string): tag is UiLocale => Object.hasOwn(listed, tag);
+const isLocale = (tag: string): tag is UiLocale => Object.hasOwn(languages, tag);
 
 /** Each language's tag and its own name for itself, in the order the picker shows them. */
-export const LOCALES = Object.entries(listed).filter((entry): entry is [UiLocale, string] => isLocale(entry[0]));
+export const LOCALES = Object.entries(languages).filter((entry): entry is [UiLocale, string] => isLocale(entry[0]));
 
 /** Opening an older profile always starts in English, whatever the OS or speech language. */
 export const resolveUiLocale = (tag?: string | null): UiLocale => (typeof tag === "string" && isLocale(tag) ? tag : "en");
@@ -26,6 +26,13 @@ export const fill = (text: string, values: Readonly<Record<string, string | numb
     console.error(`openSkydive: no value for {${name}} in “${text}”`);
     return `{${name}}`;
   });
+
+/** The text around the elements that stand for its `{name}`s, each where the language wants it. */
+export const fillParts = (text: string, parts: Readonly<Record<string, HTMLElement>>): (string | HTMLElement)[] =>
+  text.split(/\{(\w+)\}/).map((part, i) => (i % 2 === 0 ? part : (parts[part] ?? `{${part}}`))).filter((part) => part !== "");
+
+/** "A, B and C", as the language joins them. */
+export const listed = (names: readonly string[], locale: UiLocale): string => new Intl.ListFormat(locale).format(names);
 
 /** The form of `forms` for this many, by the language's own plural rules, with `{count}` filled in. A language adds the forms it needs. */
 export const counted = (forms: Readonly<Record<string, string>> & { other: string }, count: number, locale: UiLocale): string =>

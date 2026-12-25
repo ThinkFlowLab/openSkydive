@@ -1,7 +1,7 @@
 import { historyDate, historyMeta, outcomeText, shownRequest } from "../core/format";
 import { DEMO_MODEL, formatModelRef, isDemoModel, type ModelRef } from "../core/modelRef";
 import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, recordedKeys, usedBy, type Action, type Bindings, type Platform, type PressedKeys } from "../core/shortcuts";
-import { fill, LOCALES, resolveUiLocale, textIn, type UiLocale, type UiText } from "../i18n";
+import { fill, listed, LOCALES, resolveUiLocale, textIn, type UiLocale, type UiText } from "../i18n";
 import { el } from "../ui/dom";
 import { repositoryLink } from "../ui/starPrompt";
 import { dictationNote } from "../ui/voice";
@@ -280,7 +280,7 @@ function refusal(action: Action, pressed: PressedKeys, bindings: Bindings, platf
   }
   const clash = findClashes({ ...bindings, [action]: keys })[0];
   if (clash === undefined) return usedElsewhere(action, pressed, bindings, platform, text);
-  const actions = new Intl.ListFormat(locale).format(clash.actions.map((each) => text.actions[each]));
+  const actions = listed(clash.actions.map((each) => text.actions[each]), locale);
   return fill(text.shortcuts.usedBy, { keys: keysLabel(clash.keys, platform), actions });
 }
 
