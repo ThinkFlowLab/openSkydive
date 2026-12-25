@@ -33,7 +33,8 @@ _OPEN = re.compile(rf"[a-zA-Z]?{_NUMBER}\s*[^\w\s.,=][^=\n]*?({_NUMBER})\s*")  #
 # A plan's line for a step: it ran, it did not run, or (neither group) that is not sure.
 _STEP = re.compile(r"^(\d+)\. .*? -> (?:(ok\b|ran, (?:and|but the check failed|but its check)\b)"
                    r"|((?i:not run\b)|shown to )|)", re.M)
-_LINE = 'on-screen keys, typed all at once with app.type_text("...", window={window}): {keys} (read again to click one)'
+_LINE = ('on-screen keys, typed all at once with app.type_text("...", window={window}) as the characters of a keyboard, '
+         'such as + - * / =, not as these button names: {keys} (read again to click one)')
 _UNFINISHED = ('\n\nNothing shows yet that "{typed}", typed last, was worked out: it did not end with = or Return, and '
                'the {number} in the window is the last number typed.')
 
