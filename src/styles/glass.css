@@ -216,7 +216,7 @@ body {
 /* Stop and Resume are filled shapes, as on any player. */
 .btn[data-at-once] .glyph { width: 13px; height: 13px; fill: currentColor; }
 .btn.icon.primary:not(.run) .glyph { fill: currentColor; }
-.pill .btn.icon:is([data-at-once], [data-pauses], [data-retries]) { color: #fff; background: rgba(255, 255, 255, 0.13); }
+.pill .btn.icon:is([data-at-once], [data-pauses], [data-intent="retry"]) { color: #fff; background: rgba(255, 255, 255, 0.13); }
 
 /* the panel: input on top, then the conversation, the steps and the answer */
 /* Never taller than the screen has room for: a question's picture and its buttons must not fall outside the window. */

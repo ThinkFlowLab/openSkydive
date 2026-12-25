@@ -252,7 +252,7 @@ function markButton(button: HTMLButtonElement, spec: ButtonSpec): void {
     setAttr(button, "aria-pressed", String(spec.listens));
   }
   setAttr(button, "data-at-once", spec.atOnce === true ? "true" : null);
-  setAttr(button, "data-retries", type === "retry" ? "true" : null);
+  button.dataset["intent"] = type;
   setAttr(button, "data-pauses", type === "pause" && !button.disabled ? "true" : null);
   setAttr(button, "data-aside", spec.listens !== undefined || type === "stop" || type === "dismiss" || spec.icon === "expand" ? "true" : null);
   button.classList.toggle("fold", spec.icon === "expand");

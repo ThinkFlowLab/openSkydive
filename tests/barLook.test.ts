@@ -162,5 +162,5 @@ it("marks Retry in any language, for its circle on the small bar", () => {
   bar = new WholeBar({ uiLocale: "zh-CN" });
   bar.run();
   bar.fail();
-  expect([...bar.root.querySelectorAll("[data-retries]")].map((each) => each.getAttribute("aria-label"))).toEqual(["重试"]);
+  expect([...bar.root.querySelectorAll('[data-intent="retry"]')].map((each) => each.getAttribute("aria-label"))).toEqual(["重试"]);
 });
