@@ -157,3 +157,10 @@ it("stops what Keep listening began when that is turned off, and nothing else", 
   set(false);
   expect(takesDictation(bar.state)).toBe(true);
 });
+
+it("marks Retry in any language, for its circle on the small bar", () => {
+  bar = new WholeBar({ uiLocale: "zh-CN" });
+  bar.run();
+  bar.fail();
+  expect([...bar.root.querySelectorAll("[data-retries]")].map((each) => each.getAttribute("aria-label"))).toEqual(["重试"]);
+});
