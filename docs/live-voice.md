@@ -553,7 +553,8 @@ desktop agent still uses its own model and sharing settings.
   step, never ends a pause that was there before it, and never completes a request that waits for its rest. If you
   press Resume before the ear has answered, only a pause or a stop pauses the task again. While the app
   asks which one you mean over a running task, the question goes on, the task is paused, and the next sentence that is
-  no hum answers it. With nothing running or waiting, the sound stays on this machine. Longer speech cuts the answer at
+  no hum answers it. The same goes for a sound this short while a number read back waits: nothing is sent, and the question
+  stays with its buttons. With nothing running or waiting, the sound stays on this machine. Longer speech cuts the answer at
   once, and the ear decides what it was.
 - **The app's own voice coming back is not you.** With laptop speakers the app can hear itself (a Windows test,
   2026-12-22: echo heard as "好。" joined a vague request and started it). Speech that begins while the app plays the

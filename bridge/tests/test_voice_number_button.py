@@ -584,6 +584,65 @@ async def test_a_few_or_faint_words_with_no_call_are_no_loss_in_your_hands_pause
     await app.session.close()
 
 
+@pytest.mark.parametrize("words, lost", [("mm hmm", False), ("嗯嗯", False), ("yes", False), ("no, 1900", True), (CHANGE, True)])
+@pytest.mark.parametrize("ui", [["voice_number"], []])
+async def test_a_hum_that_the_model_cannot_place_is_no_loss_in_a_pause_by_voice(ui, words, lost):
+    app = App(Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW), backend=Responds)
+    await app.voice_on(ui=ui)
+    await app.start()
+    await says(app, "stop", "stop", ear("pause", "stop"))
+    await says(app, words, "", ear("unclear", words))
+    await says(app, "continue", "continue", ear("resume", "continue"))
+    assert holder(app) == ("voice" if lost else None)
+    await app.session.close()
+
+
+@pytest.mark.parametrize("kind", ["change", "request"])
+@pytest.mark.parametrize("words", ["嗯嗯", "halt", "mm hmm"])
+async def test_a_short_sound_taken_for_a_change_sends_nothing_and_keeps_the_question(words, kind):
+    app, agent = await asked()
+    await says(app, words, "", ear(kind, words), seconds=0.4)
+    assert agent.steered == [] and app.live._queued == [] and holder(app) == "voice" and waits(app)
+    await press(app, True)
+    assert len(agent.steered) == 1 and agent.steered[0].endswith(PAY)
+    await app.session.close()
+
+
+async def test_with_nothing_running_a_short_sound_starts_nothing_either():
+    app = await asked_with_nothing_running()
+    await says(app, "嗯嗯", "", ear("request", "嗯嗯"), seconds=0.4)
+    assert requests(app) == [] and waits(app)
+    await app.session.close()
+
+
+async def test_a_short_yes_no_or_number_still_answers_and_a_longer_change_still_goes():
+    for words, sent, still_open in (("yes", [PAY], False), ("no", [], False), ("1900", [f"{PAY}, 1900"], False), ("rot, bitte", ["rot, bitte"], False)):
+        app, agent = await asked()
+        await says(app, words, "", ear("change", words), seconds=0.6 if " " in words else 0.4)
+        assert [said.endswith(want) for said, want in zip(agent.steered, sent, strict=True)] == [True] * len(sent)
+        assert is_open(app) == still_open
+        await app.session.close()
+
+
+async def test_a_no_the_model_takes_for_a_change_is_not_sent_however_long_it_took():
+    app, agent = await asked()
+    await says(app, "no, thanks", "", ear("change", "no, thanks"), seconds=1.0)
+    assert agent.steered == [] and not is_open(app) and alert(app).startswith(NOT_SENT)
+    await app.session.close()
+
+
+@pytest.mark.parametrize("words, kind", [("open notes", "request"), ("never mind", "cancel_queued")])
+async def test_a_hum_from_before_the_question_is_over_once_the_person_moves_on(words, kind):
+    app, _ = await asked()
+    await app.send("resume", task="t1")
+    await says(app, "mm hmm", "", ear("unclear", "mm hmm"))  # in a task that runs, it pauses
+    await asks(app)
+    await says(app, words, "", ear(kind, words))
+    await says(app, "continue", "continue", ear("resume", "continue"))
+    assert holder(app) is None
+    await app.session.close()
+
+
 async def test_the_bar_names_the_newest_of_two_lost_changes():
     app, _ = await with_a_lost_change()
     await says(app, "no, 1900", "", ear("unclear", "no, 1900"))
