@@ -3,14 +3,15 @@
 # Models
 
 Pick a provider in **Settings → Models**, enter a model ID, paste the key if it needs one and choose **Save**. The
-setup window offers the same providers. Choose a model that supports tool calls and, for screenshots, vision. The
-default is OpenRouter with `qwen/qwen4-35b-a3b`. Most providers start with one suggested model filled in; type another
-ID to use a different one. A suggestion is a starting point, and [what we tested](#run-the-agent-on-a-local-model) on a
+setup window offers the same providers, and its **Connect** also tests the model. Every model you save stays in the list at
+the top of the page: **Use** switches to it, **Remove** takes it off the list. The list keeps the last 20. Choose a model that supports tool calls and, for screenshots, vision. The
+default is OpenRouter with `qwen/qwen4-35b-a3b`. Most providers start with one suggested model; choose **Another model** to
+type any other ID. A suggestion is a starting point, and [what we tested](#run-the-agent-on-a-local-model) on a
 local model is listed below. For LM Studio and Custom server, enter the ID your server uses.
 
-With **Streaming** picked under **How tasks run**, Gemini Live runs your tasks, except in Private mode, which uses the
+With **Streaming** picked under **Live models (experimental) → How tasks run**, Gemini Live runs your tasks, except in Private mode, which uses the
 model you set here. The line under **How tasks run** names what your tasks and your voice are set to. Saving a model does
-not turn Streaming off: pick your model there. While Streaming or Qwen Omni runs your tasks, the fields for your model
+not turn Streaming off: choose **Use** beside your model. While Streaming or Qwen Omni runs your tasks, the fields for your model
 are folded away; click their title to open them. [Agent architecture](architecture.md) compares the two.
 
 For **Qwen Omni**, expand **Another realtime model** under **How tasks run**. Enter your DashScope key,
@@ -24,19 +25,19 @@ Choose **Use workspace from environment** to keep both values and add only a key
 
 | Setup | Settings → Models |
 | --- | --- |
-| ![Setup asks for a provider, a model and a key](../assets/appearance/setup-model.png) | ![Settings has the same three fields, and says that the Anthropic key is set](../assets/appearance/settings-models.png) |
+| ![The Connect page of setup: a provider, the suggested model and a key](../assets/appearance/setup-model.png) | ![Settings lists the model in use and two others, each with Use and Remove, above the same fields](../assets/appearance/settings-models.png) |
 
 **Save** stores a pasted key in the system keychain. A matching environment variable takes priority.
 
 **Ollama** and **LM Studio** start with their address on this computer. To use one that runs on another computer, change
 **Address**. An empty box means the address on this computer again.
 
-For **Custom server**, enter the address up to the version, such as `http://localhost:8000/v1`. With no address
+For **Custom server** (**Other provider** or **Other server** in setup), enter the address up to the version, such as `http://localhost:8000/v1`. With no address
 entered, the app uses `OPENSKYDIVE_API_BASE` from your shell. The address is kept in the settings file as plain text.
 An address with a user name, a password, `?` or `#` is refused. Do not put a key in its path. Use `https://` for a
 server on another computer: over `http://`, others on the network can read the key and the screenshots.
 
-![Setup with Custom server chosen: provider, address, model and an optional key](../assets/appearance/setup-custom.png)
+![Setup with Other server chosen: address, model and an optional key](../assets/appearance/setup-custom.png)
 
 For a standalone Python bridge, set `OPENSKYDIVE_PROVIDER` and `OPENSKYDIVE_MODEL`.
 
