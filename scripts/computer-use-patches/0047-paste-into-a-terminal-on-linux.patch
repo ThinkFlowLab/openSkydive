@@ -6,8 +6,8 @@ before the clipboard changes, a paste into a terminal is refused
   paste early, and a carriage return is Enter);
 - when the text has a line break and the host did not say that the person agreed to exactly this text. The host gives
   the text it showed with the one call it asked about, as request metadata `computer-use-agreed-paste` (the client
-  takes it from an `_agreed_paste` argument and never sends that to the server). It holds for that call only, is
-  compared character by character and is never logged;
+  takes it from an `_agreed_paste` argument and never sends that to the server). It holds for one paste in
+  that call, is compared character by character and is never logged;
 - when the role of the control cannot be read.
 A control that is a terminal but does not say so still gets Ctrl+V, as before.
 Default behaviour changed: on Linux only. A paste into a terminal of one line arrives; of several lines it is refused
@@ -54,17 +54,18 @@ index e6cd05d..7783ae0 100644
          if pause is not None:
 diff --git a/computer_use_engine/session/agreed_paste.py b/computer_use_engine/session/agreed_paste.py
 new file mode 100644
-index 0000000..d751c67
+index 0000000..2bb0530
 --- /dev/null
 +++ b/computer_use_engine/session/agreed_paste.py
-@@ -0,0 +1,49 @@
+@@ -0,0 +1,57 @@
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +"""The text with line breaks that the person agreed to have pasted into a terminal in this call.
 +
 +A terminal runs what is before a line break. The host that asks the person gives the exact text it showed with the one
 +call it asked about; the Linux driver pastes a text with a line break into a terminal only when it is that text. Without
-+the host's word nothing is agreed to. The text is never logged.
++the host's word nothing is agreed to. One yes is for one paste: the first in the call that has this text takes it,
++and a second one, from a name or a generator an earlier call left behind, is refused. The text is never logged.
 +"""
 +
 +from __future__ import annotations
@@ -80,6 +81,7 @@ index 0000000..d751c67
 +CALL_TEXT: ContextVar[str | None] = ContextVar("computer_use_agreed_paste", default=None)
 +
 +_agreed: str | None = None  # in the worker: of the call under way
++_taken_by: Any = None  # the one paste (its intent) that the agreement went to; kept, so that no other can be it
 +
 +
 +def text_of(metadata: Mapping[str, Any] | None) -> str | None:
@@ -95,8 +97,8 @@ index 0000000..d751c67
 +
 +
 +def run_started(text: object) -> None:
-+    global _agreed
-+    _agreed = text if isinstance(text, str) else None
++    global _agreed, _taken_by
++    _agreed, _taken_by = text if isinstance(text, str) else None, None
 +
 +
 +def run_ended() -> None:
@@ -104,9 +106,15 @@ index 0000000..d751c67
 +
 +
 +def intent_fields(platform: str, intent: Any) -> dict[str, bool]:
-+    """What a paste of exactly the agreed text tells the Linux driver."""
++    """What the one paste of exactly the agreed text tells the Linux driver. It is asked again for the same paste, to
++    compare it, and answers the same."""
++    global _taken_by
 +    text = intent.parameters.get("text") if platform == "linux" and intent.kind == "paste" else None
-+    return {"agreed": True} if text is not None and "\n" in text and text == _agreed else {}
++    if text is None or "\n" not in text or text != _agreed:
++        return {}
++    if _taken_by is None:
++        _taken_by = intent
++    return {"agreed": True} if _taken_by is intent else {}
 diff --git a/interface_adapter/mcp/runtime.py b/interface_adapter/mcp/runtime.py
 index df8f3e1..da383b5 100644
 --- a/interface_adapter/mcp/runtime.py
@@ -259,10 +267,10 @@ index 156bf45..efbe7c4 100644
                  text = operation.intent["parameters"]["text"]
 diff --git a/tests/regression/test_linux_paste_into_a_terminal.py b/tests/regression/test_linux_paste_into_a_terminal.py
 new file mode 100644
-index 0000000..495cdea
+index 0000000..ffac1fa
 --- /dev/null
 +++ b/tests/regression/test_linux_paste_into_a_terminal.py
-@@ -0,0 +1,204 @@
+@@ -0,0 +1,235 @@
 +# coding: utf-8
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
@@ -398,19 +406,50 @@ index 0000000..495cdea
 +
 +# ---- how the text the person agreed to gets to the paste ------------------------------------------------------------
 +
++def intent(kind, text):
++    return SimpleNamespace(kind=kind, parameters={"text": text})
++
++
 +def fields(platform, kind, text):
-+    return agreed_paste.intent_fields(platform, SimpleNamespace(kind=kind, parameters={"text": text}))
++    return agreed_paste.intent_fields(platform, intent(kind, text))
 +
 +
 +def test_only_a_paste_of_exactly_the_agreed_text_on_linux_is_agreed():
 +    agreed_paste.run_started("a\nb")
-+    assert fields("linux", "paste", "a\nb") == {"agreed": True}
-+    assert fields("linux", "paste", "a\nb") == {"agreed": True}  # the same intent is built again to compare it
 +    assert fields("linux", "paste", "a\nb\n") == {} and fields("linux", "paste", "a\nc") == {}
 +    assert fields("linux", "type", "a\nb") == {}
 +    assert fields("windows", "paste", "a\nb") == {} and fields("macos", "paste", "a\nb") == {}
++    assert fields("linux", "paste", "a\nb") == {"agreed": True}
 +    agreed_paste.run_started(None)
 +    assert fields("linux", "paste", "a\nb") == {}
++
++
++def test_one_yes_is_for_one_paste():
++    agreed_paste.run_started("a\nb")
++    first, second = intent("paste", "a\nb"), intent("paste", "a\nb")
++    assert agreed_paste.intent_fields("linux", first) == {"agreed": True}
++    assert agreed_paste.intent_fields("linux", second) == {}
++    assert agreed_paste.intent_fields("linux", first) == {"agreed": True}  # the same paste, built again to compare it
++    agreed_paste.run_started("a\nb")
++    assert agreed_paste.intent_fields("linux", second) == {"agreed": True}
++
++
++def test_pastes_an_earlier_call_left_behind_get_no_agreement_of_their_own():
++    from computer_use_mcp.runtime import Runtime
++
++    seen = []
++
++    async def run():
++        runtime = Runtime(lambda _event: None)
++        runtime.task_namespace.update(paste=lambda: seen.append(fields("linux", "paste", "a\nb")))
++        try:
++            await runtime.execute({"code": "left = (paste() for _ in range(3))", "executionId": 1})
++            await runtime.execute({"code": "paste()\nlist(left)", "executionId": 2, "agreedPaste": "a\nb"})
++        finally:
++            await runtime.close()
++
++    asyncio.run(run())
++    assert seen == [{"agreed": True}, {}, {}, {}]
 +
 +
 +def test_a_request_gives_only_text_and_the_server_passes_it_on():

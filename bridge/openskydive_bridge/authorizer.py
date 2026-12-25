@@ -39,7 +39,7 @@ from .task_outcome import TaskOutcome, app_blocker
 from .textedit_save import TextEditSave
 from .redact import Redactor
 from .run import Run
-from .runs_commands import SOME_APP, UNREAD, CommandInput, Found, Reader, _straight
+from .runs_commands import SOME_APP, TYPES, UNREAD, CommandInput, Found, Reader, _shown, _straight
 
 YOU_MOVED = Message("paused.byHands")
 
@@ -663,9 +663,12 @@ class Authorizer:
         return self._agreed_paste[1]
 
     def _shown_paste(self, code: str, reading: Reading, command: Found) -> str | None:
-        """The step's one paste, if the question showed exactly that text and the app, and the step does it once."""
+        """The step's one paste, if the question showed exactly that text and the app, and the step does it once and
+        types nothing that the question could not show (which may be the same paste again)."""
         pastes = [site for site in reading.sites if site.method == "paste"]
         if len(pastes) != 1 or pastes[0] not in command.sites or not _straight(code):
+            return None
+        if any(site.method in TYPES and _shown(site) is None for site in reading.sites):
             return None
         text = pastes[0].text
         if text is None or "\n" not in text or self.scrub(text) != text:

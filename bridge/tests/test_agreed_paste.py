@@ -57,9 +57,18 @@ async def test_one_line_is_asked_about_as_before(text):
     paste("export K=sk-ant-api03-" + "a" * 40 + "\nls"),  # the question hides the key
     paste(LINES, app="Text Editor"),  # no question at all
     paste("ls"),  # needs no word from the bridge
+    f"{paste(LINES)}\ncomputer.app('Terminal').press_key('ctrl+shift+v')",  # more, which the question cannot show
 ])
 async def test_text_the_person_was_not_shown_as_it_is_is_not_agreed_to(code):
     steps = Steps("text area shell", apps=LINUX)
+    await steps.step("Paste", code)
+    assert steps.authorize.agreed_paste(code) is None
+
+
+async def test_a_paste_kept_from_an_earlier_step_does_not_count():
+    steps = Steps("text area shell", apps=LINUX)
+    await steps.step("Keep", "p = computer.app('Terminal').paste")
+    code = f"{paste(LINES)}\np({LINES!r})"
     await steps.step("Paste", code)
     assert steps.authorize.agreed_paste(code) is None
 
