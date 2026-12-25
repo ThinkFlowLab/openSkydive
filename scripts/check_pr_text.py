@@ -10,11 +10,10 @@ TITLE = re.compile(r"\[(Fix|Feat|Docs|CI|Chore)\] \S.*")
 COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 # ponytail: a "## " line inside a pasted code block ends its section early; skip fenced blocks if that misfires.
 HEADING = re.compile(r"^## +(.+?)[ \t]*$", re.MULTILINE)
-# Every list marker that GitHub draws as a checkbox: "- [x]", "* [x]", "+ [x]", "1. [x]", indented or not.
-BOX = re.compile(r"^[ \t]*(?:[-*+]|\d+[.)])[ \t]+\[([ xX])\][ \t]+(.*)$", re.MULTILINE)
-READ_DIFF = "I read every line of the diff"
-# How the template's two checklist lines start: under any heading, those boxes are not a section's answer.
-CHECKLIST = (READ_DIFF, "`scripts/test.sh` passes")
+# The lines that close a description, after any list marker GitHub draws: under any heading, they are not its answer.
+# Descriptions already open on GitHub have "AI tools used:" at the end of an "I read every line of the diff" box.
+CLOSING = re.compile(r"(?:[-*+]|\d+[.)])[ \t]+"
+                     r"(?:\[[ xX]\][ \t]+(?:`scripts/test\.sh` passes|I read every line of the diff)|AI tools used:)")
 AI_TOOLS = re.compile(r"AI tools used:[ \t]*\S")
 
 
@@ -32,16 +31,11 @@ def sections(markdown: str) -> dict[str, str]:
     return found
 
 
-def in_checklist(line: str) -> bool:
-    box = BOX.match(line)
-    return box is not None and box.group(2).startswith(CHECKLIST)
-
-
 def own_lines(written: str, untouched: str) -> list[str]:
-    """The lines an author added under a heading: not the template's lines there, and not its checklist."""
+    """The lines an author added under a heading: not the template's lines there, and not its closing lines."""
     given = {line.strip() for line in untouched.splitlines()}
     return [line for line in map(str.strip, written.splitlines())
-            if line and line not in given and not in_checklist(line)]
+            if line and line not in given and not CLOSING.match(line)]
 
 
 def title_problems(title: str) -> list[str]:
@@ -60,18 +54,14 @@ def section_problems(body: str, template: str) -> list[str]:
     return missing + unfilled
 
 
-def checklist_problems(body: str) -> list[str]:
-    plain = COMMENT.sub("", body)
-    found: list[str] = []
-    if not any(READ_DIFF in text and mark != " " for mark, text in BOX.findall(plain)):
-        found.append('Checklist: tick "I read every line of the diff".')
-    if not AI_TOOLS.search(plain):
-        found.append('Checklist: after "AI tools used:" write "none", or the tool and what it did.')
-    return found
+def ai_tools_problems(body: str) -> list[str]:
+    if AI_TOOLS.search(COMMENT.sub("", body)):
+        return []
+    return ['After "AI tools used:" write "none", or the tool and what it did.']
 
 
 def problems(title: str, body: str, template: str) -> list[str]:
-    return title_problems(title) + section_problems(body, template) + checklist_problems(body)
+    return title_problems(title) + section_problems(body, template) + ai_tools_problems(body)
 
 
 def main(argv: list[str]) -> int:

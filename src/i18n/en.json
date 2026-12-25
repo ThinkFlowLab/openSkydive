@@ -1,0 +1,900 @@
+{
+  "onboarding": {
+    "stepLabels": {
+      "start": "Choose",
+      "connect": "Connect",
+      "permissions": "Permissions",
+      "ready": "Ready"
+    },
+    "stepProgress": "Step {current} of {total} · {label}",
+    "back": "Back",
+    "notNow": "Not now",
+    "start": "Open the panel",
+    "close": "Close",
+    "continueBtn": "Continue",
+    "retryConnection": "{model} failed the connection check. Review the model and key, then test again.",
+    "uncheckedModel": "{model} saved. Connection not tested.",
+    "tryDemoFirst": "Try Demo first",
+    "setUpModel": "Set up model",
+    "finishPermissions": "Finish permissions",
+    "openSystemSettings": "Open System Settings",
+    "resetAndAskAgain": "Reset and ask again",
+    "welcomeErrorTitle": "Finish setting up",
+    "permissionsTitle": "Let openSkydive see and click",
+    "permissionsLead": "In System Settings, turn on {helper} in both lists. It is the helper openSkydive works through.",
+    "permissionRows": {
+      "accessibility": {
+        "name": "Accessibility",
+        "why": "Click and type for you"
+      },
+      "screen": {
+        "name": "Screen Recording",
+        "why": "See the app it works in"
+      }
+    },
+    "permissionOn": "On",
+    "permissionNext": "Next",
+    "staleNote": "Already on? That switch may belong to another copy of {helper}. Reset it, then turn it on again.",
+    "resetDone": "Reset. Drag {helper} from the guide into the list, then turn it on.",
+    "waitingFor": "Waiting for {name}…",
+    "doneCheck": "✓ Done",
+    "dragHint": "Not in the list? Drag the app tile from the guide into it.",
+    "startTitle": "What should run your tasks?",
+    "startLead": "openSkydive uses an AI model to read your screen and decide each step. You can change it at any time in Settings → Models.",
+    "cloudCard": {
+      "name": "Cloud model",
+      "about": "A provider runs the model. You connect with an API key."
+    },
+    "ownCard": {
+      "name": "Your own model",
+      "about": "You run the model, on this computer or on a server you choose."
+    },
+    "demoCard": {
+      "name": "Demo",
+      "about": "Watch a scripted task. No model runs, nothing is sent over the network, and nothing is clicked or typed."
+    },
+    "connectCloudTitle": "Connect a cloud model",
+    "connectCloudLead": "Choose a provider.",
+    "connectOwnTitle": "Connect your own model",
+    "connectOwnLead": "Choose what serves it.",
+    "connect": "Connect",
+    "tryAgain": "Try again",
+    "connectNote": "Connect saves this and sends the model one short request. A provider may charge for it. No audio or screenshot is sent.",
+    "savedTesting": "{model} saved. Testing the connection…",
+    "otherProvider": "Other provider",
+    "otherServer": "Other server",
+    "keyFound": "Key found",
+    "checkAgain": "Check again",
+    "environmentKeys": "Keys in your environment variables are found too.",
+    "goesTo": "Tasks and screen content go to {name}.",
+    "goesToAddress": "Tasks and screen content go to the server at this address.",
+    "modelInUse": "In use",
+    "otherModels": "Your other models",
+    "useModel": "Use",
+    "removeModel": "Remove",
+    "addModel": "Add a model or change a key",
+    "liveModels": "Live models (experimental)",
+    "clickHelper": "Click helper on this computer (fast local model)",
+    "checkWholeSetup": "Check the whole setup",
+    "ollamaPull": "To download the model, run this where Ollama runs, then try again: {command}",
+    "readyTitle": "You're set",
+    "firstTaskTitle": "A first task to try",
+    "firstTaskBody": "In the panel, pick “{task}”. Calculator should show 84.",
+    "almostSetTitle": "Almost set",
+    "missingNames": {
+      "accessibility": "Accessibility",
+      "screen": "Screen Recording",
+      "model": "a model"
+    },
+    "almostSetMac": "The agent can't act until it has {missing}. Go back to finish now, or open this window again from the menu bar: Permissions and key…",
+    "almostSetOther": "The agent can't act until it has {missing}. Go back, or open this window again from the tray icon: Setup and keys…",
+    "pauseTipOn": "In Act mode, moving your mouse or typing pauses it (in Background mode, only during steps that take over input). Press {key} twice to stop it.",
+    "pauseTipOff": "Press {key} twice to stop it. Pause on mouse or keyboard is off in Settings → Privacy and safety.",
+    "askAllTip": "Asks before every click or keystroke. Try Dry run or Guide to preview without clicking.",
+    "askRiskyTip": "Tries to ask before risky steps such as sending, deleting or paying (best effort). Try Dry run or Guide to preview without clicking.",
+    "askOffTip": "Risky-step confirmations are off in Settings → Privacy and safety. Try Dry run or Guide to preview without clicking.",
+    "dictationNoteMac": "Click the microphone to talk: your speech becomes text on this Mac. Other voices are in Settings → Voice.",
+    "dictationNoteOther": "Click the microphone to talk: the system's speech recognition may send your audio to its maker. Other voices are in Settings → Voice.",
+    "linuxVoiceNote": "Cloud voice and Streaming are not available on Linux yet.",
+    "otherVoiceNote": "If Gemini is your voice, it listens whenever you open the bar, unless you turn it off. Other cloud voices do once you leave them on.",
+    "trayKeyNote": "To change a key, open Setup and keys… from the tray icon.",
+    "savedLocally": "Saved {model}. It applies from the next task.",
+    "savedNotInUse": "Saved {model}. It is not in use yet. {inUse} To use the saved model, pick “{configuredName}” under Live models.",
+    "activeTaskModelDiffers": "Note: tasks currently run on {activeLabel}, not {savedModel}. This test checks only {savedModel}; change the task model in Settings → Models to use it.",
+    "checking": "Checking…",
+    "connectionVerified": "Connection verified. Your task model replied.",
+    "connectionFailed": "Connection check failed. Edit your fields above and try again.",
+    "connectionNotTested": "Connection not tested. Fix any missing model or runtime item below and try again.",
+    "connectionVerifiedFor": "Connection verified. {model} replied.",
+    "connectionFailedFor": "Connection check failed for {model}. Edit your fields above and try again.",
+    "connectionNotTestedFor": "Connection not tested for {model}. Fix any missing item below and try again.",
+    "localCheckOk": "OK",
+    "localCheckActionNeeded": "Action needed",
+    "localCheckWarn": "Check",
+    "providerLabel": "Provider",
+    "addressLabel": "Address",
+    "modelChoiceLabel": "Model",
+    "suggestedBadge": "Suggested",
+    "anotherModel": "Another model",
+    "modelLabel": "Model ID",
+    "modelIdPlaceholder": "Type any model ID",
+    "modelIdHint": "Use the provider's exact ID. The model needs to read images and call tools.",
+    "apiKeyLabel": "API key",
+    "keySetNote": "{variable} is set. To replace it, paste a new key. A variable set in your shell wins.",
+    "keyEnvNote": "{variable} is set on this computer and wins over a saved key. To use another key, change it there, then choose Check again.",
+    "keyKeychainNote": "Saved in the system keychain. To replace it, paste a new key.",
+    "serverKeySetNote": "A key for this server is set. To replace it, paste a new key. A key in your shell counts only for the server in OPENSKYDIVE_API_BASE.",
+    "serverKeyStore": "Stored in the system keychain for this server. A key in your shell counts only for the server in OPENSKYDIVE_API_BASE.",
+    "keyStoreKeychain": "Stored in the system keychain as {variable}. A variable set in your shell wins.",
+    "keyStoreKeychainShort": "It will be saved in the system keychain.",
+    "keyCheckError": "Could not check the API key.",
+    "keyOptionalPlaceholder": "Only if your server needs one",
+    "keyPastePlaceholder": "Paste your {providerName} key",
+    "keyUsingEnv": "Using {variable}",
+    "enterModelId": "Enter a model ID.",
+    "enterServerAddress": "Enter the server address.",
+    "invalidServerAddress": "Enter an address that starts with http:// or https://, with no key in it.",
+    "pasteProviderKey": "Paste your {providerName} key.",
+    "keySaveFailed": "Could not confirm that {variable} was saved. Check your system keychain and try again.",
+    "keyCheckRetry": "Could not check the API key. Try again.",
+    "starterLabel": "Try",
+    "starters": [
+      "Open Calculator, calculate 12 × 7, and leave the result on screen",
+      "List my open windows",
+      "Summarize what is on my screen"
+    ],
+    "demoStarter": "Play the 4-step demo",
+    "screenPrivacyNote": "Note: cloud models may receive screen content when summarizing or acting.",
+    "demoSavedBanner": "Demo mode · Plays a scripted walkthrough without clicking.",
+    "demoForcedBanner": "Demo mode (--demo) · Restart without --demo or unset OPENSKYDIVE_FAKE to run a real model.",
+    "switchRealModel": "Switch to real model",
+    "setupNeededModel": "Missing a task model or API key for real tasks.",
+    "setupNeededPermissions": "Missing macOS permission: {names}.",
+    "setupNeededBoth": "Missing a task model and macOS permission ({permissions}).",
+    "quickTipsBase": "Enter to run · Esc Esc to stop",
+    "quickTipsActPause": "Move mouse or type to pause",
+    "quickTipsBgPause": "Input pauses during input steps",
+    "openModels": "Open Models",
+    "openVoice": "Open Voice",
+    "openPermissions": "Open Permissions",
+    "openPrivacy": "Open Privacy",
+    "recoveryModelsHint": "Check your provider, model ID, server address, or API key in Settings → Models.",
+    "recoveryVoiceHint": "Check your microphone access or voice setup in Settings → Voice.",
+    "recoveryPermissionsHint": "Grant Accessibility and Screen Recording in the setup wizard.",
+    "recoveryPrivacyHint": "Pick the app to share in Settings → Privacy and safety.",
+    "stepOf": "Step {current} of {total}",
+    "addressSet": "{variable} is set",
+    "demoReady": "Demo is on: it plays a scripted task. No model runs, nothing is sent over the network, and nothing is clicked or typed. Press {key}, then say or type anything to play it. Pick a real model in Settings → Models when you have a key.",
+    "pressShortcut": {
+      "speak": "Press {key}, then say or type what to do.",
+      "type": "Press {key}, then type what to do."
+    },
+    "keyGet": "Get one at {page}."
+  },
+  "bar": {
+    "status": {
+      "prompt": "Ready",
+      "thinking": "Thinking",
+      "working": "Working",
+      "guiding": "Guide",
+      "paused": "Paused",
+      "confirm": "Waiting for you",
+      "undone": "Undone",
+      "done": "Done",
+      "failed": "Failed",
+      "stopped": "Stopped"
+    },
+    "buttons": {
+      "expand": {
+        "label": "Expand",
+        "help": "Shows the result, and takes what you ask next."
+      },
+      "showSteps": {
+        "label": "Show steps",
+        "help": "What was done so far, and a box to change the task."
+      },
+      "unfold": {
+        "label": "Show Follow up",
+        "help": "Lets you go on from the stopped task."
+      },
+      "pause": {
+        "label": "Pause",
+        "help": "Holds the task until you resume it."
+      },
+      "paused": {
+        "label": "Pause",
+        "help": "Holds the task until you resume it."
+      },
+      "stop": {
+        "label": "Stop",
+        "help": "Ends the task at once. Its key works in any app."
+      },
+      "resume": {
+        "label": "Resume",
+        "help": "Goes on from where it paused."
+      },
+      "dismiss": {
+        "label": "Dismiss",
+        "help": "Closes this. A finished task stays in History."
+      },
+      "retry": {
+        "label": "Retry",
+        "help": "Runs the same request again."
+      },
+      "runForReal": {
+        "label": "Run it for real",
+        "help": "Does the same request in Act mode."
+      },
+      "followUp": {
+        "label": "Follow up",
+        "help": "Ask for more. It remembers this task."
+      },
+      "followUpStopped": {
+        "label": "Follow up",
+        "help": "Go on from the stopped task."
+      }
+    },
+    "panel": {
+      "history": {
+        "label": "History",
+        "help": "Your finished tasks. Open one to see it or run it again."
+      },
+      "settings": {
+        "label": "Settings",
+        "help": "Models, voice, privacy and shortcuts."
+      },
+      "collapse": {
+        "label": "Collapse",
+        "help": "Puts the panel away. The same keys open it again."
+      },
+      "keep": {
+        "label": "Keep listening",
+        "help": "Listens again after each task, and runs what you say."
+      },
+      "change": {
+        "label": "Change",
+        "help": "Gives the running task your change."
+      }
+    },
+    "modes": {
+      "act": {
+        "label": "Act",
+        "hint": "It clicks and types for you, with the app in front.",
+        "run": "Run"
+      },
+      "background": {
+        "label": "Background",
+        "hint": "It clicks and types for you, without bringing the app to the front.",
+        "more": "Your mouse and keyboard pause it only during a step that takes them over.",
+        "run": "Run"
+      },
+      "dry": {
+        "label": "Dry run",
+        "hint": "It plans every step and shows them, but touches nothing.",
+        "run": "Plan"
+      },
+      "guide": {
+        "label": "Guide",
+        "hint": "It points at where to click, and you do the clicking.",
+        "run": "Guide me"
+      }
+    },
+    "modeRow": "Mode",
+    "box": "What to do",
+    "microphone": "Microphone",
+    "mic": {
+      "on": "Stop listening",
+      "onNamed": "Stop listening ({name})",
+      "off": "Say what’s next",
+      "start": "Start listening",
+      "listens": "Listening",
+      "waits": "Dictation waits until the task ends",
+      "talk": "Talk. {goes}",
+      "beforeTask": "Voice is turned on before a task, not while one runs",
+      "notSetUp": "{voice} is not set up yet"
+    },
+    "said": {
+      "stopped": "Stopped",
+      "stoppedWithVoice": "Stopped. Cloud voice is off",
+      "guideFinished": "Guide finished",
+      "pickApp": "Pick the app to share",
+      "pickAppDetail": "Private mode is on. Choose the app in Settings → Privacy and safety.",
+      "settingsUnread": "Your settings could not be read",
+      "voiceLost": "Voice stopped with the agent. Turn Cloud voice on again.",
+      "voiceNotConnected": "Cloud voice could not connect, so it is off.",
+      "handsBusy": "Clicking in the area: press Esc to stop (moving the mouse also stops it)"
+    },
+    "line": {
+      "thinking": "Thinking",
+      "thinkingOf": "Thinking: {request}",
+      "working": "Working",
+      "dryRun": "Dry run",
+      "paused": "Paused",
+      "undone": "Undone",
+      "sharing": "Sharing: {app}",
+      "pausedMayGoOn": "Paused. Say “continue” or press Resume",
+      "pausedByVoice": "Paused. Repeat your change, or Resume",
+      "queued": "Request queued. Open the panel for options.",
+      "waitsForDone": "Request waits for Done"
+    },
+    "guide": {
+      "next": "Next",
+      "last": "Done",
+      "help": "You did this one: go on.",
+      "of": "Guide · {n} of {total}",
+      "step": "Guide · step {n}"
+    },
+    "ask": {
+      "skip": "Skip",
+      "allow": "Allow",
+      "openToReview": "Open the panel to review",
+      "pictureAlt": "The area the clicks are limited to",
+      "pictureMissing": "No picture of the area could be shown, so this cannot be allowed.",
+      "from": "openSkydive",
+      "screenText": "Text in the area, as read from your window",
+      "target": "The assistant describes it as",
+      "scroll": {
+        "up": "Scroll up to see the whole question; {allow} appears once you have.",
+        "down": "Scroll down to see the whole question; {allow} appears once you have.",
+        "any": "Scroll to see the whole question; {allow} appears once you have."
+      },
+      "turnOn": {
+        "up": "Scroll up to turn on {allow}.",
+        "down": "Scroll to the end to turn on {allow}.",
+        "any": "See the whole question to turn on {allow}."
+      },
+      "showRest": "Show the rest",
+      "showAll": "Show all",
+      "showLess": "Show less",
+      "allSteps": {
+        "one": "Show all {count} steps",
+        "other": "Show all {count} steps"
+      },
+      "earlyYes": "Not allowed yet: the whole question was not in view. Read it, then say yes again or press {allow}",
+      "earlyYesNoPicture": "Not allowed: the question's picture cannot be shown. Say no or press Skip"
+    },
+    "model": {
+      "gemini": "Streaming · Gemini Live",
+      "qwen": "Qwen Omni · realtime",
+      "realtime": "{model}: a realtime model decides each step"
+    },
+    "placeholder": {
+      "change": "Change course: type and press Enter",
+      "working": "Working…",
+      "followUp": "Follow up",
+      "followUpListening": "Listening… say or type a follow-up",
+      "cloud": "Type what to do, or click the mic to talk",
+      "noVoice": "Type what to do (voice is not available here)",
+      "micOff": "Type what to do (mic is off, click the mic to turn it on)",
+      "listening": "Listening… say or type what to do",
+      "typing": "Type what to do",
+      "waitsForGptLive": "Wait for GPT-Live to connect or type",
+      "waitsForMic": "Wait for the microphone or type",
+      "gptLive": "Talk to GPT-Live. Type to control the desktop.",
+      "gptLiveConnecting": "Wait for GPT-Live to connect",
+      "speak": "Speak or type. Speaking interrupts.",
+      "speakMuted": "Speak or type. Replies are muted."
+    },
+    "notListening": {
+      "short": "Not listening",
+      "why": "Not listening while this task runs. Show the steps to type a change.",
+      "micOff": "Not listening. The mic is off.",
+      "typed": "Not listening while the box has text you typed.",
+      "click": "Not listening. Click the mic to talk.",
+      "clickOrPress": "Not listening. Click the mic or press {key} to talk.",
+      "running": "Not listening while the task runs."
+    },
+    "change": {
+      "notTaken": "The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: stop the task, press Follow up and run them, or send them once it ends.",
+      "notTakenAgent": "The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: stop the task and run them, or send them once it ends.",
+      "ended": "The task ended before your change reached it. Press Enter to send it as a follow-up.",
+      "sending": "Sending your change…",
+      "takenPaused": "Got it. The agent reads this once it goes on.",
+      "taken": "Got it. The agent changes course before its next step.",
+      "read": "The agent has your change.",
+      "asStep": "New instruction: {request}",
+      "lost": "Change not delivered. Review the draft before sending."
+    },
+    "following": {
+      "on": "Following up on: {request}",
+      "newTask": "New task",
+      "newTaskHelp": "Starts fresh. The last task is not passed on."
+    },
+    "queue": {
+      "paused": "Paused. Queued: {request}",
+      "next": "Next: {request}",
+      "replace": "Stop current task and run this",
+      "cancel": "Cancel next request"
+    },
+    "sound": {
+      "mute": "Mute spoken replies",
+      "unmute": "Turn spoken replies on"
+    },
+    "unsaved": "Your choice was not saved: {reason}",
+    "gptLiveAsks": {
+      "none": "All microphone audio goes to OpenAI until you stop it, with pauses and short commands.",
+      "task": "All microphone audio goes to OpenAI until you stop it, with pauses and short commands. So does up to 1 picture per second of the task's window.",
+      "idle": "All microphone audio goes to OpenAI until you stop it, with pauses and short commands. So does up to 1 picture per second of your whole screen while no task runs.",
+      "both": "All microphone audio goes to OpenAI until you stop it, with pauses and short commands. So does up to 1 picture per second of the task's window and your whole screen while no task runs."
+    },
+    "gptLiveAgree": "Agree and start",
+    "cancel": "Cancel",
+    "voiceNotSetUp": "{voice} is not set up yet.",
+    "setUp": "Set up in Settings",
+    "mascot": {
+      "ready": "openSkydive: ready. Click to open.",
+      "now": "openSkydive: {line}",
+      "listening": "Listening",
+      "thinking": "Thinking",
+      "working": "Working",
+      "guiding": "Guiding"
+    },
+    "star": {
+      "ask": "Enjoying openSkydive?",
+      "open": "Star on GitHub",
+      "already": "Already starred",
+      "hide": "Hide"
+    },
+    "tooltip": "{name}: {help}",
+    "changedWhile": "Changed while it ran: {request}",
+    "dryStep": "· dry run"
+  },
+  "history": {
+    "title": "History",
+    "empty": "No finished tasks yet.",
+    "unread": "The history could not be read: {reason}",
+    "reuse": "Edit and run again",
+    "yesterday": "Yesterday",
+    "steps": {
+      "one": "{count} step",
+      "other": "{count} steps"
+    },
+    "outcomes": {
+      "done": "Done",
+      "failed": "Failed",
+      "stopped": "Stopped"
+    },
+    "duration": {
+      "seconds": "{seconds}s",
+      "minutes": "{minutes}m {seconds}s",
+      "hours": "{hours}h {minutes}m"
+    }
+  },
+  "cloudVoice": {
+    "on": "Cloud voice on",
+    "starting": "Starting voice…",
+    "offline": "Voice offline",
+    "gptLive": "OpenAI · live mic",
+    "connecting": "Connecting…",
+    "reconnecting": "Reconnecting…",
+    "unconnected": "Your microphone is on. {voice} is not connected.",
+    "listening": "Listening",
+    "hearing": "Hearing you",
+    "speaking": "Speaking",
+    "waitingFor": "Waiting for {voice}…",
+    "waiting": "Waiting for a reply…",
+    "inFull": "Cloud voice: {words}",
+    "opening": "Starting cloud voice with {maker}.",
+    "waitsForQuiet": "It takes over once it is quiet. Until then dictation listens.",
+    "waitsForAccess": "Please wait for microphone access. Allow it in System Settings if prompted.",
+    "micOn": "Cloud voice on: your microphone is on.",
+    "review": "Review the text before pressing Run.",
+    "checkSetup": "Settings → Models → Check setup.",
+    "retry": "Mic on. Speak to retry.",
+    "billedSoFar": "{goes}, billed to your {keyName} key, {amount} so far.",
+    "soFar": "{goes}, {amount} so far.",
+    "gptLiveOff": "Turning off cloud voice for Private mode.",
+    "gptLiveAccess": "Waiting for microphone access.",
+    "gptLiveOn": "OpenAI receives all microphone audio.",
+    "gptLiveMicOn": "Microphone on. {note}",
+    "gptLiveConnecting": "Connecting to OpenAI…",
+    "gptLiveBudget": "{amount} reserved in your voice budget.",
+    "picturesToo": {
+      "task": "Pictures of the task's window go too.",
+      "idle": "Pictures of your whole screen while no task runs go too.",
+      "both": "Pictures of the task's window and your whole screen while no task runs go too."
+    },
+    "goes": {
+      "speech": "Speech goes to {maker}",
+      "text": "The text of your speech goes to {maker}"
+    },
+    "heard": "Heard \"{words}\": {outcome}",
+    "cancelledNext": "next request cancelled",
+    "notDone": "{outcome} (not done: {reason})",
+    "pictures": {
+      "task": "With each sentence you say while a task runs, one small picture of the task's window goes to {maker}.",
+      "idle": "With each sentence you say while no task runs, one picture of your whole screen goes to {maker}.",
+      "taskStream": "While a task runs, send {maker} up to 1 frame per second of the task’s window.",
+      "idleStream": "While no task runs, send {maker} up to 1 frame per second of your whole screen."
+    },
+    "sources": {
+      "gemini": {
+        "maker": "Gemini",
+        "billing": "It listens whenever you open the bar, unless you turn it off or pick Dictation. Billed to your Gemini key. Speak over a reply to interrupt."
+      },
+      "openai": {
+        "maker": "OpenAI",
+        "billing": "Left on, it listens whenever you open the bar. Billed to your OpenAI key. Speak over a reply to interrupt."
+      },
+      "openrouter": {
+        "maker": "OpenRouter and OpenAI",
+        "billing": "Left on, it listens whenever you open the bar. Billed to your OpenRouter key. Speak over a reply to interrupt."
+      },
+      "qwen": {
+        "maker": "Qwen",
+        "billing": "Left on, it listens whenever you open the bar. Billed to your DashScope key. Speak over a reply to interrupt. Silent screen tasks are unavailable."
+      },
+      "gpt-live": {
+        "maker": "OpenAI",
+        "billing": "A conversation: it cannot control your desktop, and stops playback and pauses a running task when you speak. The panel asks before each session. Billed by time, up to 60 seconds per session: $0.05/min for audio or $0.07/min with video."
+      },
+      "asr-chat": {
+        "maker": "your chat server",
+        "billing": "Your speech becomes text on this computer. It starts, changes and stops tasks, but does not answer questions, and steps are approved by clicking."
+      }
+    },
+    "sentence": "{words}.",
+    "localVoice": "Local ASR + Chat",
+    "intents": {
+      "start_task": "new task",
+      "steer": "change",
+      "pause": "pause",
+      "resume": "resume",
+      "stop": "stop",
+      "answer": "answer"
+    }
+  },
+  "voiceSetup": {
+    "checking": "Checking what cloud voice needs",
+    "left": {
+      "one": "Cloud voice is off. {count} thing left to set up",
+      "other": "Cloud voice is off. {count} things left to set up"
+    },
+    "unknown": "Couldn't check all that cloud voice needs",
+    "ready": "Cloud voice is ready",
+    "demo": "Cloud voice does not work with the Demo model. Pick another in Settings → Models.",
+    "keyAdded": "{keyName} key added",
+    "changeKey": "Change",
+    "keyFound": "Found {variables} on this computer. Your {keyName} account is billed for its use.",
+    "useKey": "Use this key",
+    "serverReady": "Your chat server is set up",
+    "serverMissing": "Set your chat server up with the OPENSKYDIVE_LIVE variables in docs/live-voice.md, then start openSkydive again.",
+    "serverFound": "Found your chat server's variables on this computer.",
+    "useServer": "Use this server",
+    "save": "Save",
+    "keyLabel": "{keyName} key",
+    "pasteKey": "Paste your {keyName} key",
+    "needsKey": "Needs your {keyName} key. It is kept in the system keychain. A key set in your shell wins over it.",
+    "needsKeyFrom": "Needs your {keyName} key. Get one at {page}. It is kept in the system keychain. A key set in your shell wins over it.",
+    "saveKey": "Save key",
+    "downloading": "Downloading the speech models: {percent}%",
+    "modelsHere": "Speech models are on this computer",
+    "needsModels": "Needs local speech models, {size} MB from GitHub. They hear “stop” without the cloud.",
+    "download": "Download",
+    "workspace": {
+      "about": "Qwen tasks and voice share this workspace. The key is kept in the system keychain. A key set in your shell wins over it.",
+      "key": "DashScope key",
+      "pasteKey": "Paste your DashScope key",
+      "replaceKey": "Key found. Paste a new one to replace it",
+      "region": "Region",
+      "pickRegion": "Pick a region…",
+      "beijing": "China (Beijing)",
+      "singapore": "Singapore",
+      "id": "Workspace ID",
+      "fromEnvironment": "Use workspace from environment",
+      "keyGap": "Paste your DashScope key.",
+      "regionGap": "Pick a region."
+    }
+  },
+  "dictation": {
+    "unavailable": "Voice is not available here",
+    "name": "Mac dictation",
+    "onDevice": "Your words appear in the box as you speak. They are turned into text on this Mac.",
+    "bySystem": "Your words appear in the box as you speak. The system's speech recognition may send your audio to its maker, such as Microsoft on Windows.",
+    "notStarted": "Dictation did not start. Turn the mic off and on to try again. You can type instead.",
+    "held": "Heard “{words}”. That is short for a task: press Run to run it, or say or type more.",
+    "cut": "Heard “{words}”. Cloud voice ended just before, so its start may be missing. Say it again, or press Run if it is all there.",
+    "erased": "Heard “{words}”. You erased words just before, so its start may be missing. Say it again, or press Run if it is all there.",
+    "deaf": "Heard “{words}”. Dictation did not listen just before, so its start may be missing. Say it again, or press Run if it is all there.",
+    "paused": "Heard “{words}”. You paused in it for a while: press Run if it is all there, or erase what is not.",
+    "doubt": "Heard “{words}”. The last words may be wrong: press Run if it is right, or change it.",
+    "stopped": "Heard “{words}”. Dictation stopped before it ran: press Run to run it.",
+    "waits": "Runs in a moment. To add to it, keep talking.",
+    "tryAgain": "{reason} Turn the mic off and on, or reopen the bar, to try again. You can type instead.",
+    "tryingAgain": "{reason} Not listening, trying again…",
+    "keepsStopping": "Dictation keeps stopping.",
+    "errors": {
+      "not-allowed": "Dictation may not use the microphone. On Windows, turn on “Let desktop apps access your microphone” in Settings → Privacy & security → Microphone, and allow the microphone if openSkydive asks for it.",
+      "service-not-allowed": "The speech service of this system refused dictation.",
+      "language-not-supported": "Dictation does not know this language. Pick another one under My language in Settings.",
+      "network": "Dictation could not reach its speech service. Check the internet connection.",
+      "audio-capture": "Dictation could not open a microphone. Check that one is connected. On Windows, turn on “Let desktop apps access your microphone” in Settings → Privacy & security → Microphone."
+    },
+    "windowsUnavailable": "Windows dictation service unavailable. Type or choose Cloud Voice in Settings.",
+    "label": "Dictation"
+  },
+  "settings": {
+    "title": "Settings",
+    "uiLanguage": "Interface language",
+    "save": "Save",
+    "checking": "Checking…",
+    "unsaved": "Your choice was not saved: {reason}",
+    "unsavedChange": "Your last change was not saved: {reason}",
+    "panes": {
+      "models": "Models",
+      "voice": "Voice",
+      "appearance": "Appearance",
+      "shortcuts": "Shortcuts",
+      "privacy": "Privacy and safety",
+      "notes": "Notes for one app",
+      "history": "History",
+      "updates": "Updates"
+    },
+    "actions": {
+      "toggle": "Open or close",
+      "pause": "Pause or resume",
+      "mic": "Microphone",
+      "modeAct": "Act mode",
+      "modeDry": "Dry run mode",
+      "modeGuide": "Guide mode",
+      "modeBackground": "Background mode",
+      "allow": "Allow a confirmation",
+      "skip": "Skip a confirmation",
+      "rerun": "Run again",
+      "history": "History",
+      "settings": "Settings"
+    },
+    "inUse": {
+      "configured": "Your tasks are set to run on {model}.",
+      "realtime": "Your tasks are set to run on {name}: {maker} gets your request, window text and screenshots.",
+      "dictation": "Your voice is set to dictation.",
+      "cloudOff": "Cloud voice is off in Private mode.",
+      "cloud": "Your voice is set to {voice}.",
+      "both": "{tasks} {voice}"
+    },
+    "modelHints": {
+      "quota": "Check your balance and usage limits.",
+      "key": "Check the provider and API key.",
+      "notFound": "Check the model ID, endpoint and model access.",
+      "network": "Check the network and endpoint, then retry."
+    },
+    "models": {
+      "check": "Check setup",
+      "online": {
+        "label": "Include connection tests (may incur charges)",
+        "help": "Checks saved settings locally by default. Connection tests may send a fixed prompt or open a session. No audio or screenshots."
+      },
+      "demoOn": "Demo is on. Save a model to turn it off.",
+      "useDemo": "Use Demo",
+      "aboutDemo": "Demo plays a scripted task so you can see openSkydive work with no key. No model runs, nothing is sent over the network, and nothing is clicked or typed.",
+      "localUnchecked": "Fast local model: not checked ({reason})",
+      "cloudModel": "Cloud model",
+      "yourModel": "Your model",
+      "notUsed": "(not used while {name} is on)"
+    },
+    "modes": {
+      "title": "How tasks run",
+      "configured": "The model you connected decides each step. More reliable.",
+      "streaming": "Streaming",
+      "experimental": "Experimental",
+      "qwen": "Qwen Omni (realtime)",
+      "notOnLinux": "Not available on Linux yet.",
+      "private": "Off in Private mode: the model above runs every task.",
+      "privatePicked": "Off in Private mode: the model above runs every task. It comes back when you turn Private mode off.",
+      "qwenMissing": "Set up your Alibaba Cloud Model Studio workspace below.",
+      "qwenReady": "Alibaba Cloud Model Studio gets your request, window text and screenshots of the apps it works in. Billed to your DashScope key. Actions stop at {cap} until the agent restarts.",
+      "geminiMissing": "One Gemini Live session hears you and acts. It may get steps wrong. Needs a Gemini API key. Get one at {page}.",
+      "geminiReady": "One Gemini Live session hears you and acts. It may get steps wrong. Google gets your request, window text and screenshots. Billed to your Gemini key. Actions stop at {cap} until the agent restarts.",
+      "demo": "Demo is on, so a scripted task plays in any mode.",
+      "talkGemini": "Gemini listens when you open the bar, once it is set up under Voice. Typed tasks work too.",
+      "talkTyped": "Typed tasks work now. To talk to it, pick Gemini under Voice.",
+      "talkOther": "Your voice goes to {maker} and your tasks to Google. To use one session for both, pick Gemini under Voice.",
+      "geminiKey": "Gemini API key",
+      "pasteGeminiKey": "Paste your Gemini key",
+      "saveKey": "Save key",
+      "noGeminiKey": "Paste your Gemini key.",
+      "keyNotSaved": "Could not confirm that {variable} was saved. Check your system keychain and try again.",
+      "unchecked": "Streaming and Qwen Omni: not checked ({reason})",
+      "saved": "Saved. It applies from the next task. If Cloud voice was on, turn it on again in the panel, or open the bar again.",
+      "qwenSetup": {
+        "title": "Qwen setup",
+        "change": "Change Qwen setup",
+        "locked": "Stop the task or voice to change Qwen setup.",
+        "advanced": "Advanced · Environment variables",
+        "variables": "DASHSCOPE_API_KEY overrides a saved key. DASHSCOPE_REGION and DASHSCOPE_WORKSPACE_ID apply when no workspace is saved.",
+        "missing": "Missing {variables}.",
+        "save": "Save Qwen setup",
+        "unavailable": "Qwen setup is unavailable right now.",
+        "saved": "Qwen setup saved. Your task model and voice selections are unchanged.",
+        "keyNotSaved": "Could not confirm the DashScope key was saved. Check your system keychain and try again.",
+        "onlyWorkspaceSaved": "Workspace saved. Could not confirm the DashScope key was saved. Check your system keychain and try again."
+      },
+      "anotherModel": "Another realtime model"
+    },
+    "voice": {
+      "talkThrough": "Talk through",
+      "pictures": "Pictures",
+      "busy": "Voice is on or a task runs. Stop it in the panel to change this page.",
+      "notInUse": "Not in use yet: finish the setup below.",
+      "listens": "Listen when the bar opens",
+      "listensHelp": "Starts the voice each time you open the bar. Turning the voice on or off in the panel changes this too.",
+      "listensUnready": "Finish the setup above first.",
+      "showTask": "Show the task's window",
+      "showScreen": "Show my screen when no task runs",
+      "test": "Test connection",
+      "aboutTest": "The test opens a connection and closes it. It sends no sound.",
+      "connecting": "Connecting…",
+      "connected": "Connected. The connection is closed again."
+    },
+    "appearance": {
+      "mascot": {
+        "label": "Show mascot",
+        "help": "Glide shows how the task is going. Click it to open the bar, drag it anywhere, or right-click it to hide it until the next start. Turn this off and on to bring it back sooner."
+      },
+      "place": {
+        "label": "Bar position",
+        "help": "Where the bar opens."
+      },
+      "placeOnLinux": "On Linux the bar opens at the top of the screen either way.",
+      "top": "Top of screen",
+      "menuBar": "Under the menu bar icon",
+      "tray": "By the tray icon",
+      "view": {
+        "label": "While a task runs",
+        "help": "Applies to the next task you send. The open shortcut switches a running task to all steps."
+      },
+      "currentStep": "Current step",
+      "allSteps": "All steps",
+      "mic": {
+        "label": "Microphone on when the bar opens",
+        "help": "Turning it off also ends Cloud voice. You can always type instead."
+      },
+      "noVoice": "Voice is not available here.",
+      "login": {
+        "label": "Start at login",
+        "help": "Opens openSkydive when you sign in. The microphone stays off and no task starts."
+      },
+      "loginUnread": "Not available: {reason}",
+      "loginStillOn": "The system did not change Start at login. It is still on.",
+      "loginStillOff": "The system did not change Start at login. It is still off.",
+      "languageTitle": "Language",
+      "language": {
+        "label": "My language",
+        "help": "The language you speak and type in. Speech recognition listens for it, and the agent writes its steps and answers in it. Automatic guesses from what you say and type. Cloud voice takes a change the next time you turn it on."
+      },
+      "automatic": "Automatic"
+    },
+    "shortcuts": {
+      "anywhere": "Anywhere",
+      "stop": "Stop: Esc Esc (press Esc twice within a second) while a task runs. This one is fixed.",
+      "panel": "In the panel",
+      "about": "These work while the panel is open and has the keyboard. Click a shortcut, then press the new keys.",
+      "hints": {
+        "label": "Show shortcuts on buttons",
+        "help": "Each button in the overlay shows its key."
+      },
+      "reset": "Reset",
+      "notSet": "Not set (its key is taken)",
+      "usedBy": "{keys} is used by {actions}",
+      "press": "Press keys…",
+      "needsModifierMac": "The open shortcut needs Ctrl, ⌥, ⇧ or ⌘ with the key.",
+      "needsModifier": "The open shortcut needs Ctrl, Alt, Shift or Win with the key."
+    },
+    "privacy": {
+      "risky": {
+        "label": "Ask before sending, deleting or paying",
+        "help": "The agent asks before steps that look like these. This is best effort: it goes by how the agent names each step."
+      },
+      "all": {
+        "label": "Ask before every click or keystroke",
+        "help": "The sure way: the agent asks before each step that changes anything."
+      },
+      "pause": {
+        "label": "Pause when I use the mouse or keyboard",
+        "help": "Act mode only: if you touch the mouse or keyboard just before the agent clicks or types, it pauses. Resume carries on. In Background mode they pause it only during a step that takes over the mouse and keyboard."
+      },
+      "byVoice": {
+        "label": "Approve confirmations by voice",
+        "help": "With cloud voice on, say “yes” or “确认” to approve a step, or “no” or “不要” to decline. “Okay” and “好的” leave the question open. Voice can mishear you and cannot identify speakers. Turn off to answer only by clicking. Applies the next time you turn cloud voice on."
+      },
+      "direct": {
+        "label": "Send input directly to controls (Windows)",
+        "help": "Click and type in supported windows without using global input. Apps may still come forward. Your pause setting above still applies in Act mode."
+      },
+      "private": {
+        "label": "Private mode",
+        "help": "The agent sees and acts in only the app you pick. Nothing is written to History. Turning this on, or picking another app, ends a task that runs."
+      },
+      "shared": {
+        "label": "Shared app",
+        "help": "Running apps are listed. Steps that reach another app or the whole screen are refused."
+      },
+      "pickApp": "Pick an app…",
+      "history": {
+        "label": "Keep history",
+        "help": "What you asked and how it ended. No screenshots."
+      },
+      "mcp": {
+        "label": "Let other agents use openSkydive (MCP)",
+        "help": "Lets tools like Claude Code start tasks here."
+      }
+    },
+    "notes": {
+      "about": "Short notes the agent follows in one app, such as Mail: Sign emails with 'Best, Sam'. A note goes to the model provider only with a request for that app: one that names the app, or one you send while you are in it. Up to 10 apps, 5 notes each, 200 characters a note. The check before risky steps never reads notes.",
+      "add": "Add note",
+      "empty": "No notes yet.",
+      "remove": "Remove",
+      "removeNamed": "Remove \"{note}\" from {app}",
+      "app": {
+        "label": "App",
+        "help": "As its name appears, for example Mail."
+      },
+      "note": {
+        "label": "Note",
+        "help": "One short instruction, up to 200 characters."
+      },
+      "never": {
+        "label": "Never send notes",
+        "help": "Your notes stay here, and none goes with any request."
+      }
+    },
+    "history": {
+      "empty": "No tasks yet.",
+      "clear": "Clear history"
+    },
+    "updates": {
+      "failed": "Could not check: {reason}",
+      "available": "Update available: {version}",
+      "notYet": "Not checked yet",
+      "latest": "Up to date",
+      "downloading": "Downloading…",
+      "downloadingPercent": "Downloading… {percent}%",
+      "ready": "Downloaded. {why}",
+      "installing": "Installing. openSkydive closes and opens again.",
+      "notInstalled": "Could not install: {why}",
+      "checkNow": "Check now",
+      "cancel": "Cancel",
+      "install": "Install and restart",
+      "download": "Download",
+      "daily": {
+        "label": "Check for updates",
+        "help": "Asks GitHub once a day for the latest release. Nothing is installed until you click."
+      }
+    },
+    "checkPrompt": "Saved (connection not tested). Run a live connection test to verify your key and model ID.",
+    "realtime": {
+      "gemini-live": {
+        "name": "Streaming",
+        "maker": "Google"
+      },
+      "qwen-omni": {
+        "name": "Qwen Omni",
+        "maker": "Alibaba Cloud Model Studio"
+      }
+    }
+  },
+  "native": {
+    "menu": {
+      "open": "Open openSkydive",
+      "history": "History",
+      "settings": "Settings…",
+      "permissions": "Permissions and key…",
+      "setup": "Setup and keys…",
+      "quit": "Quit openSkydive",
+      "update": "Update available: {version}",
+      "hideMascot": "Hide until next start"
+    },
+    "windows": {
+      "settings": "openSkydive Settings",
+      "welcome": "Welcome to openSkydive"
+    }
+  },
+  "providers": {
+    "customName": "Custom server",
+    "about": {
+      "ollama": "No key needed. Start Ollama and load the model first. Use https:// for a server on another computer.",
+      "lmstudio": "No key needed. Start the LM Studio server and load the model first. Use https:// for a server on another computer.",
+      "custom": "Any OpenAI-compatible server. A key you set is sent to this address. Use https:// for a server on another computer."
+    }
+  }
+}

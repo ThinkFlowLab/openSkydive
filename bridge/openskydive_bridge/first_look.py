@@ -2,11 +2,10 @@
 
 In the recorded demo runs (qa/demo/cassettes) the model's first call was a read of the task's app in 5 of 5, and in
 7 of 7 Haiku runs on the bench. When the user's request names exactly one running app with a window (by its whole name
-or the start of it, as ``choose_app`` says; Latin letters and digits around a name do not count), the bridge makes that
-read for it. An app the request
-does not name is never read, so nothing leaves the computer that the model would not have asked for; openSkydive
-itself is never read. Otherwise, or when the read is refused (Private mode, a pause) or fails, the model reads as
-before.
+or a part of it, as ``choose_app`` says; Latin letters and digits around a name do not count), the bridge makes that
+read for it. An app the request does not name is never read, so nothing leaves the computer that the model would not
+have asked for; openSkydive itself is never read. Otherwise, or when the read is refused (Private mode, a pause) or
+fails, the model reads as before.
 
 The look goes through the model's own path (``RealAgent._take_first_look``): checked as a computer_use call (code_check,
 then the run's Authorizer), run through the toolkit, so the overlay shows it as a step, the run's limits, pause and stop
@@ -49,12 +48,13 @@ _SENTENCE_START = re.compile(r"(?:^|[.!?。！？:：]\s*|\n\s*(?:[-*•]\s+)?)[
 _GOES_ON = re.compile(r"\s+(?:[a-z0-9]|I\b)")  # "Signal me when …", "Things I need …", "Pages 3-5 …": a word
 
 
-def _names(request: str, name: str) -> bool:
+def _names(request: str, name: str, any_case: bool = False) -> bool:
     """Whether the request has the name as it is written (case too: "notes" is a word, "Notes" the app), with no
     Latin letter or digit right next to it. A Latin name that starts a sentence counts only when the sentence does not
     go on with a lower-case word: "Numbers in column B look wrong" is about numbers, "Numbers: add a row" names the
-    app."""
-    for found in re.finditer(rf"(?<![A-Za-z0-9]){re.escape(name)}(?![A-Za-z0-9])", request):
+    app. ``any_case`` is for a name the ear says is an app to use (open_first.py): the case then tells nothing."""
+    for found in re.finditer(rf"(?<![A-Za-z0-9]){re.escape(name)}(?![A-Za-z0-9])", request,
+                             re.IGNORECASE if any_case else 0):
         latin = name[:1].isascii() and name[:1].isalpha()
         if latin and _SENTENCE_START.search(request[:found.start()]) and _GOES_ON.match(request, found.end()):
             continue
@@ -62,22 +62,71 @@ def _names(request: str, name: str) -> bool:
     return False
 
 
+_WORD_AFTER = re.compile(r"[^\S\n]+[A-Za-z0-9]")
+_CAPITAL_BEFORE = re.compile(r"(?<![A-Za-z0-9])[A-Za-z0-9]*[A-Z][A-Za-z0-9]*[^\S\n]+$")
+_POSSESSIVE_BEFORE = re.compile(r"['’]s[^\S\n]+$")
+
+
+def _names_alone(request: str, end: str) -> bool:
+    """Whether the request has this end of an app's name (``_ends``) as a name of its own: with no Latin word or
+    number right after it, no hyphen joining it to one, no possessive right before it, nor a word with a capital
+    unless that one starts the sentence ("Open Edge"). "Edge of Tomorrow" and "Galaxy's Edge" are other names, and the
+    window of an app the request did not mean must not be read and sent to the model. "Open Edge and search" is left
+    to the model too: which words go on with a name cannot be told without a list of them."""
+    for found in re.finditer(rf"(?<![A-Za-z0-9-]){re.escape(end)}(?![A-Za-z0-9-])", request):
+        if _WORD_AFTER.match(request, found.end()) or _POSSESSIVE_BEFORE.search(request[:found.start()]):
+            continue
+        before = _CAPITAL_BEFORE.search(request[:found.start()])
+        if before is None or _SENTENCE_START.search(request[:before.start()]):
+            return True
+    return False
+
+
+_WORD = re.compile(r"[A-Za-z0-9]+|[^\sA-Za-z0-9]+")
+
+
 def _starts(name: str) -> list[str]:
     """The name's starts that end at a word's end, shortest first: "Safari浏览器" gives "Safari"; "Google Chrome for
     Testing" gives "Google", "Google Chrome", "Google Chrome for". A run of Latin letters and digits is one word, and so
     is a run of other letters (Chinese has no spaces). "Find" for Find My at a sentence's start is a word (``_names``)."""
-    ends = [found.end() for found in re.finditer(r"[A-Za-z0-9]+|[^\sA-Za-z0-9]+", name)]
+    ends = [found.end() for found in _WORD.finditer(name)]
     return [name[:end].rstrip() for end in ends[:-1]]
 
 
+def _ends(name: str, others: tuple[str, ...]) -> list[str]:
+    """The ends of one of an app's names (``others``: all its names) that start at a word's start and that the app's
+    program is called by too: "Edge" for "Microsoft Edge" with "msedge" beside it, "Word" for "Microsoft Word" with
+    "WINWORD". The end alone is not enough: many names end in a plain word ("Telegram Desktop"). So a program's name
+    (one run of letters and digits: not "Microsoft.Media.Player") must end with it, and have none of the words before
+    it ("FindMy" is the whole name again). Nor is an end in lower case one: Linux lists programs ("gnome-photos"), and
+    "photos" is a word."""
+    words = list(_WORD.finditer(name))
+    programs = [each.casefold() for each in others if each.isalnum()]
+    ends = []
+    for at in range(1, len(words)):
+        end = name[words[at].start():]
+        last = "".join(each for each in end.casefold() if each.isalnum())
+        before = [word.group().casefold() for word in words[:at]]
+        if last and end[0].isalnum() and not end[0].islower() and any(
+                program.endswith(last) and not any(word in program for word in before) for program in programs):
+            ends.append(end)
+    return ends
+
+
 def choose_app(apps: list[tuple], request: str) -> str | None:
-    """The one running app with a window that the request names, as the listing names it, or None (none, or several).
+    """The one running app with a window that the request names, as the listing names it, or None (none, or several)."""
+    named = named_apps(apps, request)
+    return named[0] if len(named) == 1 else None
+
+
+def named_apps(apps: list[tuple], request: str) -> list[str]:
+    """The running apps with a window that the request names, as the listing names them.
 
     ``apps`` are (name, open windows[, other names]). A request names an app by any of its names, as the name is
     written: by the whole name, or by a start of it that ends at a word's end ("Safari" for "Safari浏览器", "Google
-    Chrome" for "Google Chrome for Testing"). An app named whole comes before one named by a start; among apps named
-    whole, the one with the longest name ("Google Chrome for Testing" over "Google Chrome"); among apps named by a
-    start, only one may be.
+    Chrome" for "Google Chrome for Testing"), or by an end its program is called by too, said on its own ("Edge" for
+    "Microsoft Edge", ``_ends`` and ``_names_alone``). An app named whole comes before one named by a part; among apps named whole, the one with the longest
+    name ("Google Chrome for Testing" over "Google Chrome").
     """
     windowed = {}
     for name, windows, *rest in apps:
@@ -90,10 +139,16 @@ def choose_app(apps: list[tuple], request: str) -> str | None:
     whole = [name for name, said in whole.items()
              if not any(other != name and said != longer and _within(longer, said) for other, longer in whole.items())]
     if whole:
-        return whole[0] if len(whole) == 1 else None
-    started = [name for name, names in windowed.items()
-               if any(_names(request, start) for each in names for start in _starts(each))]
-    return started[0] if len(started) == 1 else None
+        return whole
+    starts = {name for name, names in windowed.items()
+              if any(_names(request, start) for each in names for start in _starts(each))}
+    ends = {name: said for name, names in windowed.items()
+            if (said := [end for each in names for end in _ends(each, names) if _names(request, end)])}
+    named = [name for name in windowed if name in starts or name in ends]
+    # An end inside another name still makes it two apps ("Copy from Edge into Word"), but is never the one app read.
+    if len(named) == 1 and named[0] not in starts and not any(_names_alone(request, end) for end in ends[named[0]]):
+        return []
+    return named
 
 
 def look_code(app: str) -> str:
@@ -106,5 +161,6 @@ def exchange(code: str, title: str, content: str) -> tuple[dict, dict]:
     # Its own id each time: a follow-up keeps the conversation's history, and providers refuse an id given twice.
     # Nine letters or digits: the strictest providers' rule for tool call ids.
     look_id = uuid.uuid4().hex[:9]
-    call = {"id": look_id, "name": "computer_use", "arguments": json.dumps({"title": title, "code": code})}
+    # The code first: the model writes its next call like this one, and with the title first it sent plans here more often.
+    call = {"id": look_id, "name": "computer_use", "arguments": json.dumps({"code": code, "title": title})}
     return call, {"tool_call_id": look_id, "content": content}

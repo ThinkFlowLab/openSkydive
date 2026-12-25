@@ -1382,8 +1382,8 @@ describe("what voice heard and did, as a note", () => {
   };
 
   it.each([
-    [{ text: "OPEN MY NOTES", heard: "OPEN MY NOTES" }, 'Heard "Open my notes": steer "Open my notes"'],
-    [{ text: "Open it", heard: "", done: false, note: "busy" }, 'steer "Open it" (not done: busy)'],
+    [{ text: "OPEN MY NOTES", heard: "OPEN MY NOTES" }, 'Heard "Open my notes": change "Open my notes"'],
+    [{ text: "Open it", heard: "", done: false, note: "busy" }, 'change "Open it" (not done: busy)'],
     [{ intent: "resume" }, "resume"],
     [{ intent: "answer", note: "allowed" }, "allowed"],
     [{ intent: "answer" }, "answer"],

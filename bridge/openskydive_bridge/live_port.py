@@ -48,7 +48,8 @@ INTENT_TOOL: dict = {
         "(drop the request waiting to start), question (asks you something), chat, ack (a backchannel such as "
         "\"嗯\", \"ok\"), unclear. evidence: the user's own words this rests on, quoted exactly as said; for answer, resume, stop and cancel_queued, "
         "the whole sentence. complete: "
-        "false when the user stopped mid-sentence. needs_which: true when it does not name the thing it acts on, "
+        "false when the user stopped mid-sentence, or before the words the request cannot do without (\"add up\" "
+        "with no numbers, \"发给\" with no name). needs_which: true when it does not name the thing it acts on, "
         "only points at it (\"click it\", \"open it\", \"press that button\", \"点那个\")."),
     "parameters": {"type": "object", "properties": {
         "kind": {"type": "string", "enum": list(KINDS)},
@@ -56,7 +57,7 @@ INTENT_TOOL: dict = {
         "evidence": {"type": "string"},
         "complete": {"type": "boolean"},
         "needs_which": {"type": "boolean"},
-    }, "required": ["kind", "evidence"]},
+    }, "required": ["kind", "evidence", "complete"]},
 }
 
 # An intent as the tool before it (step 2: the same handling): None for one that asks for nothing.

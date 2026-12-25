@@ -23,7 +23,7 @@ def test_the_tool_matches_the_fixture():
     assert tuple(FIXTURE["kinds"]) == KINDS
     props = INTENT_TOOL["parameters"]["properties"]
     assert props["kind"]["enum"] == list(KINDS)
-    assert set(INTENT_TOOL["parameters"]["required"]) == {"kind", "evidence"}
+    assert set(INTENT_TOOL["parameters"]["required"]) == {"kind", "evidence", "complete"}
     for example in FIXTURE["examples"]:
         assert example["intent"]["kind"] in KINDS
         assert example["intent"]["evidence"] in example["said"]

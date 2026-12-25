@@ -6,9 +6,7 @@
     "keyVariable": "OPENROUTER_API_KEY",
     "keyPage": "openrouter.ai/keys",
     "keyOptional": false,
-    "suggestedModel": "qwen/qwen4-35b-a3b",
-    "exampleModel": "qwen/qwen4-35b-a3b",
-    "about": ""
+    "suggestedModel": "qwen/qwen4-35b-a3b"
   },
   {
     "id": "anthropic",
@@ -17,9 +15,7 @@
     "keyVariable": "ANTHROPIC_API_KEY",
     "keyPage": "console.anthropic.com",
     "keyOptional": false,
-    "suggestedModel": "claude-haiku-5-5",
-    "exampleModel": "claude-haiku-5-5",
-    "about": ""
+    "suggestedModel": "claude-haiku-5-5"
   },
   {
     "id": "openai",
@@ -28,9 +24,7 @@
     "keyVariable": "OPENAI_API_KEY",
     "keyPage": "platform.openai.com/api-keys",
     "keyOptional": false,
-    "suggestedModel": "gpt-6.1-terra",
-    "exampleModel": "gpt-6.1-terra",
-    "about": ""
+    "suggestedModel": "gpt-6.1-terra"
   },
   {
     "id": "google",
@@ -39,9 +33,7 @@
     "keyVariable": "GEMINI_API_KEY",
     "keyPage": "aistudio.google.com/apikey",
     "keyOptional": false,
-    "suggestedModel": "gemini-4-hydrogen",
-    "exampleModel": "gemini-4-hydrogen",
-    "about": ""
+    "suggestedModel": "gemini-4-hydrogen"
   },
   {
     "id": "deepseek",
@@ -50,9 +42,7 @@
     "keyVariable": "DEEPSEEK_API_KEY",
     "keyPage": "platform.deepseek.com/api_keys",
     "keyOptional": false,
-    "suggestedModel": "deepseek-flash",
-    "exampleModel": "deepseek-flash",
-    "about": ""
+    "suggestedModel": "deepseek-flash"
   },
   {
     "id": "ollama",
@@ -61,9 +51,7 @@
     "keyVariable": null,
     "keyPage": null,
     "keyOptional": false,
-    "suggestedModel": "qwen3.5:9b",
-    "exampleModel": "qwen3.5:9b",
-    "about": "No key needed. Start Ollama and load the model first."
+    "suggestedModel": "qwen3.5:9b"
   },
   {
     "id": "lmstudio",
@@ -72,9 +60,7 @@
     "keyVariable": null,
     "keyPage": null,
     "keyOptional": false,
-    "suggestedModel": "",
-    "exampleModel": "YOUR_MODEL_ID",
-    "about": "No key needed. Start the LM Studio server and load the model first."
+    "suggestedModel": ""
   },
   {
     "id": "custom",
@@ -83,8 +69,6 @@
     "keyVariable": "OPENSKYDIVE_API_KEY",
     "keyPage": null,
     "keyOptional": true,
-    "suggestedModel": "",
-    "exampleModel": "YOUR_MODEL_ID",
-    "about": "Any OpenAI-compatible server. A key you set is sent to this address. Use https:// for a server on another computer."
+    "suggestedModel": ""
   }
 ]

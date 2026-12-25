@@ -65,6 +65,9 @@ after a typed command that you allowed, in the same place, nor for the later cli
 when one step both does something that may open a developer tool's terminal pane, such as a shortcut or a click on a
 button, and then types.
 
+On Linux, several lines are pasted into a terminal only when the question showed all of them and you allowed it. Some
+terminal programs run each line as soon as it arrives, and openSkydive cannot stop that midway; the question says so.
+
 On Windows and Linux, File Explorer, search boxes and launchers ask only about what is typed or pasted into them, so
 renaming a file by typing asks too. Not covered: Spotlight, a terminal inside a web page or a remote desktop,
 an app that runs code typed into its own window without a terminal (such as IDLE, RStudio or a database tool), and

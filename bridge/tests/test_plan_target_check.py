@@ -12,6 +12,7 @@ import re
 
 import pytest
 
+from openskydive_bridge.messages import says
 from openskydive_bridge.plan_runner import RENUMBERED, Outcome, PlanRun, Reply
 
 from .driver_delivery import element_reply
@@ -732,6 +733,7 @@ async def test_a_press_that_may_have_landed_on_something_risky_pauses_the_task_w
     [paused] = [e for e in events if e.type == "paused"]
     assert paused.fields["resumable"] is True
     assert "Pay +¥30" in paused.fields["reason"] and "not asked" in paused.fields["reason"]
+    assert says(paused.fields)["reason"] == {"code": "paused.clickedUnasked", "values": {"text": "'button Pay +¥30'"}}
     assert arbiter.signal(resume_button()) and arbiter.free
 
     stand_in = JiuwenAgent({})

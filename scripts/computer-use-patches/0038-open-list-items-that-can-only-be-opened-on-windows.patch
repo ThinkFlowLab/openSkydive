@@ -1,0 +1,419 @@
+What: on Windows an ordinary click opens a list item that can only be opened, such as a row in Settings.
+ Those rows are XAML list items that offer Invoke and no selection (UWP and WinUI). Settings is a UWP window. The driver clicked them with
+ mouse button messages. The window answers these and does nothing with them, and the receipt said that it "processed"
+ them, so the model clicked the same row again. In XAML such an item raises the same event for Invoke as for one left
+ click, so the click now sends Invoke. A click on a picture's pixel does the same when the live element at that pixel is
+ the row or a plain part of it, and not another button, link or window on top.
+ When a UWP window still gets mouse button messages, the receipt says that such a window usually ignores them.
+What stays: every other list item. File Explorer, classic, web and WPF items keep their click, because there Invoke can
+ be the double click. A XAML item that can be selected is still selected. A forced, double or right click still sends
+ messages. The control and its action are checked again right before the action, and no click uses the global mouse
+ that did not before.
+Default behaviour changed: yes, see What.
+Systems: Windows only (C#); applied on macOS too, where nothing builds it.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
+Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (the Linux driver commit; its older Windows driver lacks these files).
+Upstream: TODO
+Remove when: the pinned commit opens these rows with an ordinary click.
+Test: `tests/native/windows/IntentTests.cs` and `DirectedInputTests.cs` (in this patch).
+
+diff --git a/docs/windows-directed-input.md b/docs/windows-directed-input.md
+index 92d39be..e578d7e 100644
+--- a/docs/windows-directed-input.md
++++ b/docs/windows-directed-input.md
+@@ -203,6 +203,8 @@ stateDiagram-v2
+ 
+ 普通截图点单击会在实际接收窗口内查找覆盖原点的按钮。无须应用或框架名称匹配。同级控件和祖先均支持这一命中、按钮只有一个明确主动作时，驱动才提供 [Invoke](../os_adapter/windows/Sources/Control/Click/NativeCapturedPointClick.cs)。调用前再次核对同一控件与当前命中。查不到或存在歧义时保留坐标路线，右键、双击和强制指针也保留原手势。
+ 
++列表项只有一种例外：XAML 列表项（`FrameworkId` 为 `XAML`）只公开 Invoke、没有选择、展开或切换时，Invoke 与单击触发同一事件，普通单击直接使用它。其他框架的 Invoke 可能是双击（例如文件资源管理器），保留原路线。截图点还要求桌面命中能沿原始视图走到该行，途中没有别的可操作控件。UWP 的 CoreWindow 会应答鼠标消息但通常不处理，回执会写明。
++
+ [元素命中](../os_adapter/windows/Sources/Control/NativeWindowElementHit.cs)在桌面点落入遮挡窗口时，沿保留的 UIA 身份回到当前接收窗口。选中标签页可以在自动化树中包含正文，标签头矩形只表示标题区域。此时按原目标、同级控件和其余祖先确定候选点。编辑框内部不独立接收输入的布局面板可承载正文，仍须排除其独立子控件。滚轮单独判断滚动区域。同一窗口内明确命中其他独立控件时，优先寻找原元素内部的其他位置。仅有矩形重叠、桌面光标位于其他窗口、缺少可选的 UIA 命中信息时，只要原控件、接收窗口和实时客户区位置仍相符，就向原位置派发。控件命中与事件路由由原应用处理。
+ 
+ 在部分非前台 WPF 窗口，先取得局部捕获，分别从关联线程和目标线程验证捕获拥有者，再从同一接收窗口的相邻像素发一次无按键移动，最后在请求点按下或滚动。这个移动会改变悬停，回执用 `localMouseEntry` 记录准备。控件由应用命中，SDK 不调用 WPF 控件的事件分发函数。[SetCapture 文档](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setcapture) 的保证范围是当前线程的窗口，关联队列下的跨线程行为只在通过实测和本次双向检查时使用。[WPF 的鼠标输入处理](https://github.com/dotnet/wpf/blob/v8.0.34/src/Microsoft.DotNet.Wpf/src/PresentationCore/System/Windows/InterOp/HwndMouseInputProvider.cs#L1170-L1254) 可帮助理解捕获与坐标的影响，不代表所有目标使用同一版本。
+diff --git a/os_adapter/windows/Sources/Contracts/NativeObjectState.cs b/os_adapter/windows/Sources/Contracts/NativeObjectState.cs
+index a28692c..03dc853 100644
+--- a/os_adapter/windows/Sources/Contracts/NativeObjectState.cs
++++ b/os_adapter/windows/Sources/Contracts/NativeObjectState.cs
+@@ -9,7 +9,7 @@ namespace ComputerUse.Windows
+     internal sealed class NativeObjectState
+     {
+         internal object Native;
+-        internal string Role, Label;
++        internal string Role, Label, Framework;
+         internal string ActionUnavailable;
+         internal bool NoMenuSurface;
+         internal string TextValue;
+diff --git a/os_adapter/windows/Sources/Control/Click/NativeCapturedPointClick.cs b/os_adapter/windows/Sources/Control/Click/NativeCapturedPointClick.cs
+index 54c7755..d1db7d4 100644
+--- a/os_adapter/windows/Sources/Control/Click/NativeCapturedPointClick.cs
++++ b/os_adapter/windows/Sources/Control/Click/NativeCapturedPointClick.cs
+@@ -12,9 +12,10 @@ namespace ComputerUse.Windows
+ 
+     internal sealed class NativeCapturedAction
+     {
++        internal const string ItemRoute = "windows.uia.capturedItemInvoke";
+         internal const string EmptyEditor = "IAccessible.accDoDefaultAction";
+         internal readonly string Name;
+-        internal readonly bool MenuItem;
++        internal readonly bool MenuItem, Row;
+         internal readonly Action Invoke;
+         internal readonly Action<Action<string>> Prepare;
+         internal readonly Action<NativeWriteOperation, Request, Dictionary<string, object>> DispatchMenu;
+@@ -25,10 +26,12 @@ namespace ComputerUse.Windows
+             DispatchMenu = menu;
+         }
+ 
+-        internal NativeCapturedAction(string name, Action invoke, Action<Action<string>> prepare = null, bool menuItem = false)
++        internal NativeCapturedAction(string name, Action invoke, Action<Action<string>> prepare = null, bool menuItem = false,
++                                      bool row = false)
+         {
+             Name = name;
+             MenuItem = menuItem;
++            Row = row;
+             Invoke = invoke;
+             Prepare = prepare;
+         }
+@@ -53,7 +56,8 @@ namespace ComputerUse.Windows
+             if (action == null || element && action.Name != NativeCapturedAction.EmptyEditor) return null;
+             if (action.DispatchMenu != null && !op.DirectedInput) return null;
+             var route = action.DispatchMenu != null ? "windows.menu.capturedItem" :
+-                action.MenuItem ? "windows.uia.capturedMenuItem" : action.Name == NativeCapturedAction.EmptyEditor
++                action.MenuItem ? "windows.uia.capturedMenuItem" :
++                action.Row ? NativeCapturedAction.ItemRoute : action.Name == NativeCapturedAction.EmptyEditor
+                 ? "windows.msaa.emptyEditorClick" : action.Name == NativeClickAction.LegacyDefault
+                 ? "windows.uia.capturedCheckBoxDefault" : "windows.uia.capturedButtonInvoke";
+             var contract = new NativeInputContract {
+@@ -77,7 +81,8 @@ namespace ComputerUse.Windows
+             // Recheck the original control and its action at this pixel.
+             NativeWindowPoint.RefreshPoint(contract, r, contract.Action == "Invoke.Invoke");
+             var click = receiver.DefaultClick(r);
+-            if (click == null || click.Name != contract.Action)
++            if (click == null || click.Name != contract.Action ||
++                click.Row != (contract.Click.RouteFamily == NativeCapturedAction.ItemRoute))
+                 throw new Failure("input_unavailable", "the original control lost its verified click action");
+             if (click.DispatchMenu != null)
+             {
+diff --git a/os_adapter/windows/Sources/Control/Click/NativeClickAction.cs b/os_adapter/windows/Sources/Control/Click/NativeClickAction.cs
+index 1e15fca..9ff9bdc 100644
+--- a/os_adapter/windows/Sources/Control/Click/NativeClickAction.cs
++++ b/os_adapter/windows/Sources/Control/Click/NativeClickAction.cs
+@@ -18,6 +18,20 @@ namespace ComputerUse.Windows
+             return !state.Actions.Any(action => action == "Toggle.Toggle" || action == "SelectionItem.Select" ||
+                 action == "ExpandCollapse.Expand" && state.Role != "ControlType.SplitButton");
+         }
++        // A list item that no other activation pattern describes. A list of
++        // patterns that could not be read in full cannot tell.
++        internal static bool OnlyInvokes(NativeObjectState state)
++        {
++            return state.ActionsComplete && state.Role == "ControlType.ListItem" && state.Actions.Contains("Invoke.Invoke") && UnambiguousInvoke(state);
++        }
++        // A XAML list that reports clicks instead of selecting publishes only
++        // Invoke on its items, and Invoke raises the same event as one left
++        // click. Elsewhere Invoke can be the item's double click (File
++        // Explorer), so every other framework keeps its ordinary click.
++        internal static bool InvokedByClick(NativeObjectState state)
++        {
++            return state.Framework == "XAML" && OnlyInvokes(state);
++        }
+         internal static bool DefaultSelection(NativeObjectState state)
+         {
+             return new[] { "ControlType.DataItem", "ControlType.TreeItem", "ControlType.ListItem",
+@@ -55,7 +69,7 @@ namespace ComputerUse.Windows
+                 action == LegacyDefault || action == OpenSubmenu)) return action;
+             if (action == LegacyDefault && (state.Role == "ControlType.CheckBox" ||
+                 state.Role == "ControlType.Button" && UnambiguousInvoke(state))) return action;
+-            if (DefaultToggle(state) || DefaultSelection(state)) return action;
++            if (DefaultToggle(state) || DefaultSelection(state) || InvokedByClick(state)) return action;
+             if (action == "Invoke.Invoke" && UnambiguousInvoke(state) &&
+                 new[] { "ControlType.Button", "ControlType.Hyperlink", "ControlType.SplitButton",
+                         "ControlType.ComboBox", "ControlType.MenuItem" }.Contains(state.Role)) return action;
+@@ -77,7 +91,8 @@ namespace ComputerUse.Windows
+             return DefaultToggle(state) ? "Toggle.Toggle" : null;
+         }
+         // An ordinary left click on a row selects it. Invoke can instead open
+-        // the item, even when it is the only pattern the provider publishes.
++        // the item, even when it is the only pattern the provider publishes,
++        // unless InvokedByClick() knows that they are the same.
+         // A submenu can expose both an accessibility method and a directed
+         // owner command. Order is a preference, not a final-check condition.
+         internal static bool MenuOpen(NativeObjectState state)
+@@ -117,7 +132,8 @@ namespace ComputerUse.Windows
+                 case "ControlType.DataItem":
+                 case "ControlType.TreeItem":
+                 case "ControlType.ListItem":
+-                    actions = new[] { "SelectionItem.Select", "Toggle.Toggle" };
++                    actions = InvokedByClick(state) ? new[] { "Invoke.Invoke" }
++                        : new[] { "SelectionItem.Select", "Toggle.Toggle" };
+                     break;
+                 case "ControlType.TabItem":
+                 case "ControlType.RadioButton":
+diff --git a/os_adapter/windows/Sources/Control/Click/NativeWindowMessageClick.cs b/os_adapter/windows/Sources/Control/Click/NativeWindowMessageClick.cs
+index cbc8ddf..bc281d0 100644
+--- a/os_adapter/windows/Sources/Control/Click/NativeWindowMessageClick.cs
++++ b/os_adapter/windows/Sources/Control/Click/NativeWindowMessageClick.cs
+@@ -53,7 +53,11 @@ namespace ComputerUse.Windows
+                     op.Click.Returned(1, 1, r);
+                 }
+                 op.Click.Completed();
+-                receipt["detail"] = transport == Mechanism
++                receipt["detail"] = PointerDelivery.IgnoresMessages(receiver)
++                    ? "The original window acknowledged the mouse button messages, but this kind of window (UWP) usually " +
++                      "ignores them. Read the window again before relying on the click. If nothing changed, use an action " +
++                      "that the control itself offers instead of repeating it."
++                    : transport == Mechanism
+                     ? "The original window processed the requested mouse button messages."
+                     : "The original window's queue accepted the button messages. Application outcome unverified.";
+             }
+diff --git a/os_adapter/windows/Sources/Control/NativeExecutionUia.cs b/os_adapter/windows/Sources/Control/NativeExecutionUia.cs
+index b53ddf1..81cc289 100644
+--- a/os_adapter/windows/Sources/Control/NativeExecutionUia.cs
++++ b/os_adapter/windows/Sources/Control/NativeExecutionUia.cs
+@@ -439,6 +439,9 @@ namespace ComputerUse.Windows
+                     () => new HashSet<int>(element.GetSupportedPatterns().Select(p => p.Id)), ActivationPatterns,
+                     id => UiaClient.Call(() => element.Native.GetCurrentPattern(id)) != null, r, LegacyPatternId);
+                 state.Actions = NativeUiaActions.Names(patterns);
++                if (click && NativeClickAction.OnlyInvokes(state))
++                    state.Framework = NativeObjectValueObservation.Property(
++                        () => NativeUiaBoundary.Property(element, AutomationElement.FrameworkIdProperty, r), r) as string;
+                 if ((state.Role == null || state.Role == "ControlType.MenuItem") &&
+                     NativeMenuBarHit.UsesDesktopKeys(window.Native.Handle, element, r))
+                 {
+diff --git a/os_adapter/windows/Sources/Control/NativeWindowElementHit.cs b/os_adapter/windows/Sources/Control/NativeWindowElementHit.cs
+index a2bdc58..5d6cbf7 100644
+--- a/os_adapter/windows/Sources/Control/NativeWindowElementHit.cs
++++ b/os_adapter/windows/Sources/Control/NativeWindowElementHit.cs
+@@ -110,7 +110,35 @@ namespace ComputerUse.Windows
+                 }
+             }
+ 
+-            static NativeCapturedAction InvokeButton(UiaElement button)
++            // A row's box also contains its own buttons and anything drawn
++            // over it. Unlike a button, only claim a pixel whose live hit
++            // reaches the row without meeting another operable control.
++            static bool RowOwnsPoint(string identity, NativePointerPoint point, Request r)
++            {
++                try { return RowReached(identity, point, r); }
++                // What covers the row can close during the walk. The row is
++                // then unproven, and the click keeps its message route.
++                catch (COMException) { r.Check(); return false; }
++                catch (ElementNotAvailableException) { r.Check(); return false; }
++                catch (InvalidOperationException) { r.Check(); return false; }
++            }
++
++            static bool RowReached(string identity, NativePointerPoint point, Request r)
++            {
++                var hit = UiaElement.FromPoint(point);
++                for (int depth = 0; hit != null && depth < 32; depth++)
++                {
++                    r.Check();
++                    if (NativeReadStore.Runtime(hit) == identity) return true;
++                    if (CompetingControl(hit.Snapshot(UiaClient.Cache(new[] {
++                            AutomationElement.ControlTypeProperty.Id, AutomationElement.IsKeyboardFocusableProperty.Id
++                        }.Concat(hitActionProperties).Distinct())))) return false;
++                    hit = UiaClient.Parent(hit);
++                }
++                return false;
++            }
++
++            static NativeCapturedAction InvokeButton(UiaElement button, bool row = false)
+             {
+                 object raw;
+                 var patterns = button.GetSupportedPatterns().Select(p => p.Id);
+@@ -118,7 +146,7 @@ namespace ComputerUse.Windows
+                     id == ExpandCollapsePattern.Pattern.Id) || !button.TryGetCurrentPattern(InvokePattern.Pattern, out raw))
+                     return null;
+                 var invoke = (UIA.IUIAutomationInvokePattern)raw;
+-                return new NativeCapturedAction("Invoke.Invoke", () => { invoke.Invoke(); Native.NoteVisualInput(); });
++                return new NativeCapturedAction("Invoke.Invoke", () => { invoke.Invoke(); Native.NoteVisualInput(); }, row: row);
+             }
+ 
+             // WindowFromPoint sees the foreground occluder. Query the popup
+@@ -187,7 +215,18 @@ namespace ComputerUse.Windows
+                     NativeAccessibleReference.RequestDocument(receiver, host, r, r.Deadline);
+                 var condition = UiaClient.Call(() => UiaClient.Current.CreatePropertyCondition(
+                     AutomationElement.ControlTypeProperty.Id, ControlType.Button.Id));
+-                if (embedded)
++                if (!embedded)
++                {
++                    // One click on a XAML list item that only publishes
++                    // Invoke is that Invoke: NativeClickAction.InvokedByClick.
++                    var item = UiaClient.Call(() => UiaClient.Current.CreatePropertyCondition(
++                        AutomationElement.ControlTypeProperty.Id, ControlType.ListItem.Id));
++                    var xaml = UiaClient.Call(() => UiaClient.Current.CreatePropertyCondition(
++                        AutomationElement.FrameworkIdProperty.Id, "XAML"));
++                    var row = UiaClient.Call(() => UiaClient.Current.CreateAndCondition(item, xaml));
++                    condition = UiaClient.Call(() => UiaClient.Current.CreateOrCondition(condition, row));
++                }
++                else
+                 {
+                     var edit = UiaClient.Call(() => UiaClient.Current.CreatePropertyCondition(
+                         AutomationElement.ControlTypeProperty.Id, ControlType.Edit.Id));
+@@ -208,16 +247,17 @@ namespace ComputerUse.Windows
+                 var elements = UiaClient.Call(() => host.Native.FindAllBuildCache(subtree, condition, cache));
+                 r.Check();
+                 UiaElement control = null, groupCandidate = null;
+-                bool multipleGroups = false;
++                bool multipleGroups = false, rowHit = false;
+                 foreach (var candidate in UiaClient.Elements(elements))
+                 {
+                     r.Check();
+                     if (!Covers(candidate, location)) continue;
+-                    // A text-bearing group can wrap an independent button or
+-                    // edit. Only consider it if no such control was hit.
+-                    if (embedded && candidate.Native.CurrentControlType == ControlType.Group.Id)
++                    // A text-bearing group or a row can wrap an independent
++                    // button or edit. Only consider it if none was hit.
++                    int role = candidate.Native.CurrentControlType;
++                    if (role == (embedded ? ControlType.Group.Id : ControlType.ListItem.Id))
+                     {
+-                        if (candidate.Native.CurrentIsKeyboardFocusable == 0) continue;
++                        if (embedded && candidate.Native.CurrentIsKeyboardFocusable == 0) continue;
+                         if (groupCandidate != null) multipleGroups = true;
+                         groupCandidate = candidate;
+                         continue;
+@@ -225,7 +265,11 @@ namespace ComputerUse.Windows
+                     if (control != null) return null;
+                     control = candidate;
+                 }
+-                if (control == null && !multipleGroups) control = groupCandidate;
++                if (control == null && !multipleGroups)
++                {
++                    control = groupCandidate;
++                    rowHit = control != null && !embedded;
++                }
+                 if (control == null || control.Native.CurrentIsEnabled == 0) return null;
+                 var handle = source.windows.NativeHandle(control, r);
+                 if (!CommandSource(handle)) return null;
+@@ -244,8 +288,9 @@ namespace ComputerUse.Windows
+                 bool self = handle == receiver.Handle && !String.IsNullOrEmpty(identity) && identity == document &&
+                     UiaClient.Call(() => UiaClient.Current.CompareElements(host.Native, control.Native)) != 0;
+                 if (!self && !LocalElementHit(control, identity, branch, location, r)) return null;
+-                var action = control.Native.CurrentControlType == ControlType.Button.Id
+-                    ? InvokeButton(control) : embedded && handle != receiver.Handle &&
++                if (rowHit && !RowOwnsPoint(identity, location, r)) return null;
++                var action = rowHit || control.Native.CurrentControlType == ControlType.Button.Id
++                    ? InvokeButton(control, rowHit) : embedded && handle != receiver.Handle &&
+                         NativeWindowDocument.EditorRole(control) ? EmptyEditor(control, handle, r) : null;
+                 if (action == null) return null;
+                 r.Check();
+diff --git a/os_adapter/windows/Sources/Control/NativeWindowPointWin32.cs b/os_adapter/windows/Sources/Control/NativeWindowPointWin32.cs
+index 7924e98..380c127 100644
+--- a/os_adapter/windows/Sources/Control/NativeWindowPointWin32.cs
++++ b/os_adapter/windows/Sources/Control/NativeWindowPointWin32.cs
+@@ -165,6 +165,7 @@ namespace ComputerUse.Windows
+                 location = point;
+                 root = window;
+                 receiver = hit;
++                delivery.SystemInput = Native.Class(hit.Handle) == PointerDelivery.SystemInputClass;
+                 if (changed)
+                 {
+                     // A fresh hit must earn its own action. No UIA identity
+diff --git a/os_adapter/windows/Sources/Control/VirtualInput/PointerDelivery.cs b/os_adapter/windows/Sources/Control/VirtualInput/PointerDelivery.cs
+index 0450303..7410105 100644
+--- a/os_adapter/windows/Sources/Control/VirtualInput/PointerDelivery.cs
++++ b/os_adapter/windows/Sources/Control/VirtualInput/PointerDelivery.cs
+@@ -50,6 +50,16 @@ namespace ComputerUse.Windows
+         internal bool QueuedButtons;
+         internal bool QueuedFrame;
+ 
++        // A UWP content window takes its pointer input from the system, not
++        // from button messages, but still acknowledges them.
++        internal const string SystemInputClass = "Windows.UI.Core.CoreWindow";
++        internal bool SystemInput;
++        internal static bool IgnoresMessages(object receiver)
++        {
++            var source = receiver as INativePointerDelivery;
++            return source != null && source.Delivery.SystemInput;
++        }
++
+         // Some single-surface windows defer the button transition until
+         // their queue pumps. Sending directly can leave capture held even
+         // after both procedures return. The receiver still validates the
+diff --git a/tests/native/windows/DirectedInputTests.cs b/tests/native/windows/DirectedInputTests.cs
+index 4cd033e..a702c48 100644
+--- a/tests/native/windows/DirectedInputTests.cs
++++ b/tests/native/windows/DirectedInputTests.cs
+@@ -159,6 +159,19 @@ namespace ComputerUse.Windows
+                   "a refused event changed the accepted count or paired with a synthetic release");
+         }
+ 
++        static void SystemInputReceipt(bool system)
++        {
++            var point = new Point();
++            point.Delivery.SystemInput = system;
++            var op = Op(point, "click", Wire.Obj());
++            var result = Wire.Obj();
++            op.Click.StartAttempt();
++            NativeWindowMessageClick.Execute(op, new NativeInputContract { WindowPoint = point },
++                new Request(CancellationToken.None, 1000), result);
++            Check(((string)result["detail"]).Contains("ignores them") == system && op.Dispatched,
++                  "an acknowledged message to a UWP window was reported as a processed click");
++        }
++
+         static void MessagePointReceipts()
+         {
+             var receipt = new PointerDelivery();
+@@ -282,6 +295,8 @@ namespace ComputerUse.Windows
+             foreach (bool wheel in new[] { false, true })
+                 foreach (bool element in new[] { false, true }) PointReceiver(wheel, element);
+             MessagePointReceipts();
++            SystemInputReceipt(true);
++            SystemInputReceipt(false);
+             QueuedClickReceipt();
+             QueuedDragReceipts();
+             var local = new Failure("input_unavailable", "queue changed during reservation");
+diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
+index 69cd943..bcedbfd 100644
+--- a/tests/native/windows/IntentTests.cs
++++ b/tests/native/windows/IntentTests.cs
+@@ -312,7 +312,7 @@ namespace ComputerUse.Windows
+             internal bool Complete = true;
+             internal bool Collapsed = true;
+             internal bool Expanded;
+-            internal string Role = "ControlType.ComboBox";
++            internal string Role = "ControlType.ComboBox", Framework;
+             internal string[] Actions = { "ExpandCollapse.Expand", "Invoke.Invoke" };
+             internal int Inputs, Probes, Returns;
+             internal bool ReplaceOnReturn;
+@@ -334,7 +334,8 @@ namespace ComputerUse.Windows
+             public NativeObjectState ReadClick(Dictionary<string, object> target, string[] within, Request r)
+             {
+                 if (ClickUnavailable != null) throw ClickUnavailable;
+-                var state = new NativeObjectState { Role = Role, Enabled = Enabled, ActionsComplete = Complete, Actions = Actions };
++                var state = new NativeObjectState { Role = Role, Enabled = Enabled, ActionsComplete = Complete, Actions = Actions,
++                                                    Framework = Framework };
+                 state.NoMenuSurface = NoMenuSurface;
+                 if (NativeMenu) state.DispatchMenu = (op, request, result) => Inputs++;
+                 return state;
+@@ -451,9 +452,9 @@ namespace ComputerUse.Windows
+         }
+ 
+         static void CheckPrimaryClick(string role, string[] actions, string expected, string equivalence,
+-                                      bool obstructed = false, string alternate = null)
++                                      bool obstructed = false, string alternate = null, string framework = null)
+         {
+-            var control = new Popup { Role = role, Actions = actions };
++            var control = new Popup { Role = role, Actions = actions, Framework = framework };
+             var target = Wire.Obj("node", "original", "surface", "window", "capture", null);
+             var op = new NativeWriteOperation(target, Wire.Obj("kind", "click", "parameters", Wire.Obj()), true, true, actionIntentOffers: true);
+             var pointer = obstructed ? new NativePointer(new PointerProbe { Obstructed = true }) : null;
+@@ -1624,6 +1625,19 @@ namespace ComputerUse.Windows
+             IndependentClickActions("ControlType.CheckBox", "Toggle.Toggle", null);
+             IndependentClickActions("ControlType.Button", "Invoke.Invoke", false);
+             CheckPrimaryClick("ControlType.ListItem", new[] { "Invoke.Invoke" }, null, null);
++            foreach (string other in new[] { "DirectUI", "Win32", "Chrome", "WPF" })
++                CheckPrimaryClick("ControlType.ListItem", new[] { "Invoke.Invoke" }, null, null, framework: other);
++            CheckPrimaryClick("ControlType.ListItem", new[] { "Invoke.Invoke" }, "Invoke.Invoke", "elementClick", framework: "XAML");
++            CheckPrimaryClick("ControlType.ListItem", new[] { "Invoke.Invoke", "SelectionItem.Select" },
++                              "SelectionItem.Select", "elementClick", framework: "XAML");
++            CheckPrimaryClick("ControlType.ListItem", new[] { "Invoke.Invoke", "ExpandCollapse.Expand" }, null, null,
++                              framework: "XAML");
++            CheckPrimaryClick("ControlType.Text", new[] { "Invoke.Invoke" }, "Invoke.Invoke", "fallbackOnly", framework: "XAML");
++            var row = new NativeObjectState { Role = "ControlType.ListItem", Framework = "XAML", ActionsComplete = true,
++                                              Actions = new[] { "Invoke.Invoke" } };
++            Require(NativeClickAction.InvokedByClick(row), "a XAML item that only invokes must open on a click");
++            row.ActionsComplete = false;
++            Require(!NativeClickAction.InvokedByClick(row), "an unread selection pattern must not be taken for a missing one");
+             CheckPrimaryClick("ControlType.Button", new[] { "Invoke.Invoke", "Toggle.Toggle" }, null, null);
+             CheckPrimaryClick("ControlType.Button", new[] { "Invoke.Invoke", "Toggle.Toggle" }, null, null, true);
+             CheckPrimaryClick("ControlType.Button", new[] { "Invoke.Invoke" }, "Invoke.Invoke", "elementClick", true);

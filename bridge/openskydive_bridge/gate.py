@@ -617,6 +617,9 @@ def presses_keys(code: str) -> bool:
     return bool(_PRESS_KEY.search(code))
 
 
+_ESCAPED = re.compile(r"(?<!\\)(?:\\\\)*\\[nrt]")
+
+
 def needs_confirmation(title: str, code: str, takes_over: bool = False, label: str = "", kept: bool = False) -> bool:
     """Whether the user should be asked before this call runs.
 
@@ -630,7 +633,9 @@ def needs_confirmation(title: str, code: str, takes_over: bool = False, label: s
     """
     if not _sends(code, kept):
         return False
-    return takes_over or takes_over_input(code) or risky_words(title) or risky_words(code) or risky_element(label)
+    written = _ESCAPED.sub(" ", code)
+    return (takes_over or takes_over_input(code) or risky_words(title) or risky_words(code) or risky_words(written)
+            or risky_element(label))
 
 
 class Gate:

@@ -10,6 +10,8 @@ from openskydive_bridge import live_brain
 from openskydive_bridge.element_labels import ElementLabels
 from openskydive_bridge.task_outcome import TaskOutcome
 
+from openskydive_bridge import task_outcome
+
 from .test_session import Overlay, Scripted
 
 FORM = 'Window 0, App: "Form".\nTree: full\n'
@@ -790,6 +792,14 @@ def test_direct_typing_cannot_fall_back_to_the_caption_after_a_plan_refusal():
     assert not task.refusal(wrong, "")
 
 
+@pytest.mark.parametrize("call", ['type_text("Ada")', 'paste("Ada\\nByron")'])
+def test_text_is_not_put_into_a_fields_caption(call):
+    rules = task_outcome.TaskOutcome("Write the name in the form")
+    rules.captions = {5: 6}
+    assert "element 5 is a caption" in rules.refusal(f"app = computer.app(1)\napp.element(5).{call}", "")
+    assert rules.refusal(f"app = computer.app(1)\napp.element(6).{call}", "") is None
+
+
 @pytest.mark.parametrize("value,mark,expected", [("hello world", "x", "done"), ("hello World", "x", "failed"),
                                                 ("hello world", " ", "failed"), ("hello", "x", "failed")])
 async def test_mac_text_field_with_visual_label_and_format_instruction(value, mark, expected):
@@ -982,13 +992,14 @@ def test_what_is_later_shown_as_wrong_is_no_longer_kept(request_text, good, bad)
     assert check.failure() is not None
 
 
-def test_a_dialog_that_is_cancelled_does_not_touch_another_app():
+@pytest.mark.parametrize("said", [live_brain.HAS_CLOSED, live_brain.NOT_ITS_WINDOW])
+def test_a_dialog_that_is_cancelled_does_not_touch_another_app(said):
     form = 'Window 0, App: "Form".\nTree: full\n9 [x] checkbox 加急'
     check = TaskOutcome("勾选加急")
-    for app, met in (("Mail", True), ("Form", False)):
+    for app, button, met in (("Mail", "取消", True), ("Form", "取消", False), ("Form", "好", True)):
         check.saw(form)
-        check.refusal("app.element(4).click()", "button 取消", "关闭")
-        check.saw(f'{live_brain.HAS_CLOSED.format(window=2)}\nApp: "{app}".\nTree: full\nWindow 0: "List"; window=0\n1 text Menu')
+        check.refusal("app.element(4).click()", f"button {button}", "关闭")
+        check.saw(f'{said.format(window=2)}\nApp: "{app}".\nTree: full\nWindow 0: "List"; window=0\n1 text Menu')
         assert (check.failure() is None) is met
 
 
@@ -1002,3 +1013,42 @@ def test_only_a_step_that_cancels_counts_as_one(labels, code, cancels):
     check.refusal(code, labels)
     check.refusal("app.read()", "button 取消")
     assert check._cancelled is cancels
+
+
+@pytest.mark.parametrize("box", ["9 [ ] checkbox 加急", "9 [x] checkbox 加急"])
+def test_a_right_click_on_a_named_box_is_not_taken_for_ticking_it(monkeypatch, box):
+    monkeypatch.setattr("sys.platform", "darwin")
+    check = TaskOutcome("勾选加急")
+    check.saw(f'Window 0, App: "Form".\nTree: full\n{box}')
+    click = live_brain.translate("click", {"app": 1, "element": 9, "title": "右键点击加急", "right": True}, None)["code"]
+    assert 'button="right"' in click and check.refusal(click, "") is None
+    for option in ("", "ClickOption(count=2)", 'ClickOption(button="left")', 'ClickOption(count=2, button="right")', "option"):
+        assert check.refusal(f"app.element(9).click({option})", "")
+
+
+KEYS_SHOWN = ("Window 0, App: \"Calc\"; computer.app('application:1a').read(window=0).\nTree: full\n0 window Calculator\n\t2 dialog\n"
+          + "\n".join(f"\t\t{number} button {name}" for number, name in enumerate((*"0123456789", "Add", "Equals"), 10)))
+
+
+class Keypad(Desk):
+    def __init__(self):
+        super().__init__()
+        self.pressed = []
+
+    def read(self, view="both", window=None, full=False):
+        self.said.append(KEYS_SHOWN)
+
+    def element(self, number):
+        def click(*_):
+            self.pressed.append(number)
+            self.said.append(f"Action [dispatched]: #1 Window 0 / Element {number} / click.")
+
+        return SimpleNamespace(click=click)
+
+
+@pytest.mark.parametrize("looks", [0, 1])
+async def test_the_live_model_can_press_a_keypads_keys_by_name(monkeypatch, looks):
+    desk = Keypad()
+    press = ("press", {"names": ["1", "Add", "2", "Equals"], "title": "Add them"})
+    await streamed(monkeypatch, "Add 1 and 2 in Calc", desk, *[LOOK] * looks, press)
+    assert desk.pressed == [11, 20, 12, 21]

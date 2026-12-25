@@ -399,6 +399,7 @@ def to_compare(text: str) -> str:
 # close to both numbers it may be a range, a date or a phone number, and after a space alone it is a sign.
 _OPERATIONS = tuple((re.compile(rf"(?<=[0-9])(?:{ways})(?=[0-9])"), f" {word} ") for ways, word in (
     (r"\s*加\s*", "plus"), (r"\s*除以\s*", "divided by"), (r"\s*(?:减去?|−)\s*|\s+-\s+", "minus")))
+_PLUS = _OPERATIONS[0]
 _SUM = re.compile(r"[0-9]\s*(?:times|plus|divided by|minus)\s*[0-9]")
 
 
@@ -418,6 +419,13 @@ def sums_to_compare(text: str) -> str:
     for ways, word in _OPERATIONS:
         text = ways.sub(word, text)
     return text
+
+
+def plus_to_compare(text: str) -> str:
+    """``to_compare`` with 加 between two numbers written as its "+" is: "25加18" and "25 + 18". No other 加 ("加18个人")
+    and no other sign changes."""
+    ways, word = _PLUS
+    return ways.sub(word, to_compare(text))
 
 
 def signs_kept(text: str) -> str:

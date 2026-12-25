@@ -1,4 +1,4 @@
-import type { UiLocale } from "../core/uiLocale";
+import { textIn, type UiLocale } from "../i18n";
 import type { OverlayState, View } from "../core/overlayState";
 import type { ModelRef } from "../core/modelRef";
 import type { OverlayMode } from "../core/protocol";
@@ -18,11 +18,18 @@ export type TaskModel = "configured" | BrainId;
 /** "My language": the language the person speaks and types in, as a tag; "auto" lets each model guess (src-tauri/src/language.rs). */
 export type Language = "auto" | "en" | "zh-CN" | "ja" | "ko" | "es" | "fr" | "de";
 
+/** A custom server's model has its address, and none for the one in the shell's variable. */
+export type SavedModel = ModelRef & { address?: string };
+
 /** Mirrors `Settings` in src-tauri/src/settings.rs. */
 export interface Settings {
   model: ModelRef;
+  /** The models the person connected. The core adds the one in use with each save. */
+  savedModels: SavedModel[];
   /** The Custom provider's server; `null` until one is entered. Kept while another provider is in use. */
   customAddress: string | null;
+  /** Where the servers that need no key run, by provider id; one without an entry runs at its listed address. */
+  serverAddresses: Record<string, string>;
   /** The Model Studio workspace Qwen is reached in; null while the shell's variables decide. */
   qwenWorkspace: QwenWorkspace | null;
   /** Off ("configured") until picked here; the core refuses a realtime model in Private mode and without its key. */
@@ -107,20 +114,20 @@ export interface LocalModelStatus {
 }
 
 /** Add a next step only to the relevant failed check. Retain the provider diagnostic. */
-export function modelCheckHint({ name, text, status, fix }: LocalModelStatus, locale: UiLocale): string {
-  const detail = fix && !text.includes(fix) ? " — " + fix : "";
+export function modelCheckHint({ name, text: found, status, fix }: LocalModelStatus, locale: UiLocale): string {
+  const detail = fix && !found.includes(fix) ? " — " + fix : "";
   if (status !== "missing" || (name !== "model_reply" && name !== "realtime" && name !== "model_key")) return detail;
-  const zh = locale === "zh-CN";
-  const reason = text + detail;
+  const text = textIn(locale).settings.modelHints;
+  const reason = found + detail;
   let hint = "";
   if (/\b402\b|insufficient[_ ]quota|balance|billing|credits|余额|额度/i.test(reason))
-    hint = zh ? "请检查账户余额和用量限额。" : "Check your balance and usage limits.";
+    hint = text.quota;
   else if (/\b401\b|invalid[_ ]api[_ ]key|model key was refused|unauthorized/i.test(reason) || name === "model_key")
-    hint = zh ? "请检查服务商和 API 密钥。" : "Check the provider and API key.";
+    hint = text.key;
   else if (/\b404\b|model.+not found|model_not_found|model isn't available/i.test(reason))
-    hint = zh ? "请检查模型 ID、服务地址和模型访问权限。" : "Check the model ID, endpoint and model access.";
+    hint = text.notFound;
   else if (/timed? ?out|connection refused|network|dns|超时/i.test(reason))
-    hint = zh ? "请检查网络和服务地址后重试。" : "Check the network and endpoint, then retry.";
+    hint = text.network;
   return hint ? detail + " — " + hint : detail;
 }
 
@@ -181,14 +188,15 @@ export interface SettingsApi extends NotesApi {
   platform(): Platform;
   history(): Promise<HistoryItem[]>;
   clearHistory(): Promise<void>;
-  keyStatus(provider: string): Promise<KeyStatus>;
+  /** `server` is a custom server's address, whose key is kept by it: empty for the shell's, and the one in use without it. */
+  keyStatus(provider: string, server?: string): Promise<KeyStatus>;
   brainStatus(): Promise<Record<BrainId, BrainStatus>>;
   /** The voice in use: the one the person picked, or the one their keys decide. */
   voiceInUse(): Promise<VoiceSource>;
   voiceSetup: VoiceSetupApi;
   voiceKeeper: VoiceKeeper;
   /** Keeps the key in the system keychain. It is never written to a file. */
-  storeKey(variable: string, key: string): Promise<void>;
+  storeKey(variable: string, key: string, server?: string): Promise<void>;
   updateStatus(): Promise<UpdateStatus>;
   /** Asks GitHub now, also with the daily check off. Resolves once it has answered or failed to. */
   checkForUpdate(): Promise<UpdateStatus>;

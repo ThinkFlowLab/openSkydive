@@ -61,6 +61,11 @@ jobs:
       - run: npm ci
       - run: npx tsc --noEmit
       - run: npx vitest run
+      # A result that is right only in CI's own time zone or language fails here: New Zealand is a day ahead of UTC at noon.
+      - run: npx vitest run
+        env:
+          TZ: Pacific/Auckland
+          LC_ALL: de_DE.UTF-8
 
   overlay-macos:
     needs: changes
@@ -76,7 +81,8 @@ jobs:
       - run: npm ci
       - run: npx tsc --noEmit
       - run: npx vitest run
-      # The bar in Apple's WebKit, in a page never on screen: no model, no input, no window (qa/overlay-webkit).
+      # The bar, and every screen in every language, in Apple's WebKit, in a page never on screen: no model, no input, no
+      # window (qa/overlay-webkit).
       - run: qa/overlay-webkit/run.sh "$RUNNER_TEMP/overlay-webkit" --no-window
 
   overlay-windows:

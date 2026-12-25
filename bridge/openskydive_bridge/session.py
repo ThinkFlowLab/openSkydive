@@ -23,6 +23,7 @@ from .driver import NO_TASK, Driver, Driving
 from .foreground import Foreground, Shower
 from .gate import Gate
 from .languages import language as picked_language
+from .messages import Message
 from .preamble import with_preamble
 from .hands import READY_TIMEOUT as HANDS_TIMEOUT
 from .keys import READY_TIMEOUT
@@ -51,7 +52,7 @@ WATCH_EVERY = 0.25  # how often to look for your mouse and keyboard while the ag
 APP_INPUT_TAKES_OVER = sys.platform.startswith("linux")
 DEFAULT_MODE = "act"
 RECAP = 'Earlier in this task you were asked: "{request}". It ended with: "{summary}". Carry on from there.'
-PAUSED_BY_USER = "Paused"
+PAUSED_BY_USER = Message("paused.byButton")
 DRIVING_OFF = "This bridge cannot be driven by another agent"
 NO_LIVE_VOICE = "Cloud voice needs a configured provider outside Demo mode."
 RUNNING_REFUSAL = "Cloud voice is turned on before a task, not while one runs"
@@ -62,7 +63,7 @@ RUNNING_REFUSAL = "Cloud voice is turned on before a task, not while one runs"
 ANSWERING_EARS = ("qwen", "gemini", "openai", "openrouter")
 EARS = (*ANSWERING_EARS, "asr-chat")
 # The pause your hands made while voice held the task (you spoke, or said 停): yours, so voice cannot let it go.
-YOU_MOVED_WHILE_VOICE = "Paused: you used the mouse or keyboard while voice held the task. Say 继续 or press Resume"
+YOU_MOVED_WHILE_VOICE = Message("paused.byHandsDuringVoice")
 VOICE_STEER_WAIT_S = 3.0  # how long a spoken change waits for the app to send it on
 VOICE_ANSWER_WAIT_S = 2.0  # how long a spoken answer waits for the overlay to answer the question with it
 
@@ -224,6 +225,7 @@ class Session:
             "voice_device_reopens": self._device_reopens,
             "voice_device_failed": self._device_failed,
             "voice_queue_cancel": self._voice_queue_cancel,
+            "get_ready": self._get_ready,
             "voice_queue_wait": self._voice_queue_wait,
             "voice_sound": self._voice_sound,
             "private_mode": self._private_mode,
@@ -864,17 +866,26 @@ class Session:
             warm=self._warm_driver,
         )
 
+    async def _get_ready(self, command: Command) -> None:
+        ready = getattr(self._agent, "get_ready", None)
+        self._prepare_driver((lambda: ready(self._may_prepare)) if callable(ready) else None)
+
     def _warm_driver(self) -> bool:
-        """The user starts to speak: get the driver ready, with no task going and every app shared. A failure is left
-        to the task, which connects at its own first call; it never ends the voice."""
-        warm = getattr(self._agent, "warm_driver", None)
-        if self._running() or self._arbiter.paused or not self._every_app_shown() or not callable(warm):
+        return self._prepare_driver(getattr(self._agent, "warm_driver", None))
+
+    def _prepare_driver(self, prepare: Callable[[], bool] | None) -> bool:
+        """The user opens the bar or starts to speak: get the driver ready, with no task going and every app shared. A
+        failure is left to the task, which connects at its own first call; it never ends the voice."""
+        if self._running() or not self._may_prepare() or not callable(prepare):
             return False
         try:
-            return warm() is True
+            return prepare() is True
         except Exception as error:  # noqa: BLE001
             log.info("Getting the driver ready failed: %s", type(error).__name__)
             return False
+
+    def _may_prepare(self) -> bool:
+        return not self._arbiter.paused and self._every_app_shown()
 
     def _open_question(self) -> tuple[str, str] | None:
         """The question on screen now, as (id, words), for voice to answer: only with the user's switch for it, for the

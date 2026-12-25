@@ -251,3 +251,17 @@ def test_your_own_server_keeps_its_own_address():
     env = {"OPENSKYDIVE_PROVIDER": "custom", "OPENSKYDIVE_API_BASE": "http://localhost:1/v1",
            "OPENSKYDIVE_GATEWAY_URL": "https://gateway.example/v1"}
     assert from_env(env).api_base == "http://localhost:1/v1"
+
+
+@pytest.mark.parametrize("provider", ["ollama", "lmstudio"])
+def test_a_server_without_a_key_is_reached_at_the_address_the_app_gives(provider):
+    listed = resolve(provider, "m", {"OPENSKYDIVE_API_BASE": "http://for-custom/v1"})
+    moved = resolve(provider, "m", {"OPENSKYDIVE_SERVER_URL": " https://gpu.example.com/v1 "})
+    assert listed.api_base.startswith("http://localhost:")
+    assert (moved.api_base, moved.api_key_env) == ("https://gpu.example.com/v1", None)
+
+
+def test_the_servers_address_moves_no_provider_that_takes_a_key():
+    env = {"OPENSKYDIVE_SERVER_URL": "https://gpu.example.com/v1", "OPENAI_API_KEY": "k", "OPENSKYDIVE_API_BASE": "http://custom/v1"}
+    assert resolve("openai", "m", env).api_base == "https://api.openai.com/v1"
+    assert resolve("custom", "m", env).api_base == "http://custom/v1"

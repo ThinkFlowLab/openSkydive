@@ -2,11 +2,12 @@
 
 from typing import Any, Mapping
 
+from .messages import Message
 from .protocol import Event
 
 MAX_TITLE = 160  # the pill cuts a title to its width itself; the panel shows it whole
 PLAIN_TITLE = "Working"
-USER_ACTIVE = "Waiting until you stop using the mouse and keyboard"
+USER_ACTIVE = Message("paused.whileYouWork")
 MAY_HAVE_CHANGED = "something may have changed; check the app"
 UNKNOWN_TOTAL = 0
 NO_SHAPE = "none"

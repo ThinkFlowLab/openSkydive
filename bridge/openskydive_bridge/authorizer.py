@@ -1,7 +1,5 @@
 """Answers the agent's question before each tool call: may this run?"""
 
-YOU_MOVED = "Paused: you used the mouse or keyboard"
-
 import ast
 import asyncio
 import concurrent.futures
@@ -16,6 +14,7 @@ from uuid import uuid4
 from .arbiter import BUTTON_PRIORITY, Action, Arbiter, Signal, user_input
 from .confirmation import STEERED_NOTE, TAKE_OVER_ALLOW, Confirmations, allow_label, question_for, take_over_question
 from .foreground import Foreground, Shower
+from .messages import Message
 from .gate import (
     Decision,
     Gate,
@@ -34,13 +33,16 @@ from .gate import (
 from .code_apps import Reading
 from .element_labels import ElementLabels, result_text
 from .element_numbers import element_numbers
+from .id_ledger import apps_of
 from .hands_off import OWN_SLACK, HandsOff, may_drag
 from .kept_names import KeptNames, StoredStep
 from .task_outcome import TaskOutcome, app_blocker
 from .textedit_save import TextEditSave
 from .redact import Redactor
 from .run import Run
-from .runs_commands import UNREAD, CommandInput, Found, Reader
+from .runs_commands import SOME_APP, TYPES, UNREAD, CommandInput, Found, Reader, _shown, _straight
+
+YOU_MOVED = Message("paused.byHands")
 
 # Background mode: how long after a takeover step your mouse and keyboard still pause the task. While the step runs,
 # HandsOff counts all input as the agent's own (up to OWN_SLACK past its end), so input of yours during the step is
@@ -121,6 +123,9 @@ NOT_RUN = {
 # would then be pressed on a menu gone (v8.1 test 12-21: Notes' "删除", asked about twice, the note left).
 MENU_CLOSES = ("Not run: this is an item of a context menu, and a context menu closes when the user answers the "
                "ask-first card. Use the menu bar or a keyboard shortcut for this step.")
+MENU_MAY_CLOSE = MENU_CLOSES + " If the menu is closed already, press Escape first."
+_RIGHT_CLICK = re.compile(r"ClickOption\(\s*(?:button\s*=\s*)?[\"']right[\"']")
+_AT_A_POINT = re.compile(r"\.click\([^\n]*\bat\s*=")
 WRITE_THE_NUMBER = ("Not run: this call does not say which elements it acts on (their numbers come from the screen's text "
                     "or from an earlier call), and the app shows buttons the user must be asked about. Write each "
                     "element's number in this call, as in app.element(12).click().")
@@ -454,6 +459,7 @@ class Authorizer:
         # agent's first look (first_look.py) names the app from them. Set by the session; "" when there are none.
         self.asked_for = ""
         self.app_request = self.app_blocker = ""
+        self._menu_in: set = set()
         self._labels = ElementLabels()  # what the trees this run read show on each element
         # The names earlier steps left that may send input: the driver's worker's own, once the agent gives it.
         self._kept = KeptNames()
@@ -474,6 +480,7 @@ class Authorizer:
         self._shown: str | None = None  # the app last brought forward, its name with case ignored
         self._commands = (CommandInput(runs_commands, self.scrub, self._labels.words)
                           if runs_commands is not None else None)
+        self._agreed_paste: tuple[str, str, tuple[int, int]] | None = None  # see ``agreed_paste``
 
     async def __call__(
         self,
@@ -536,6 +543,7 @@ class Authorizer:
                 case Decision.REFUSE:
                     return NOT_RUN[self._gate.mode]
             return None
+        self._agreed_paste = None
         if self.outcome and (why := self._refused(self.outcome, title, code)):
             return why
         if self.outcome and (question := self.outcome.question(title, self.save.sure_path if self.save else "")):
@@ -587,6 +595,8 @@ class Authorizer:
         if keys and not aimed_here and not self._aimed:
             return self._keys_not_run(self._front())
         asked = decision is Decision.CONFIRM
+        if asked and _AT_A_POINT.search(code) and not _RIGHT_CLICK.search(code) and self._menu_in & apps_of(code):
+            return MENU_MAY_CLOSE
         if asked and self._labels.in_menu(code, numbers.exact):
             return MENU_CLOSES  # answering the card closes the menu: the item would be pressed on a menu gone
         # A pause while the question is open invalidates the action, even if a
@@ -632,10 +642,14 @@ class Authorizer:
         self._step = code if taking_over or continuing else None
         self._step_repeats = agreed
         self._drags |= drags_held(code) if taking_over else set()
+        if is_input(code):
+            self._menu_in = apps_of(code) if _RIGHT_CLICK.search(code) else set()
         self._kept.allow(StoredStep(code, self._labels.of(code), self.outcome))
         self._on_allowed(title, code)
         if reading is not None:
             self._commands.allowed(reading, command, self._moment)
+        if asked and command is not None and (text := self._shown_paste(code, reading, command)) is not None:
+            self._agreed_paste = code, text, self._moment
         self._listing = _lists_apps(code)
         if repeat is not None:
             if always_ask:
@@ -648,6 +662,27 @@ class Authorizer:
     def _moment(self) -> tuple[int, int]:
         """The same until the run is held or gets a new instruction."""
         return self.holds, self._confirmations.withdrawals
+
+    def agreed_paste(self, code: str) -> str | None:
+        """The text of several lines that this step pastes into an app that runs commands, when the person saw all of
+        it and said yes. The driver pastes several lines into a terminal only with this word (patch 0047). It decides
+        nothing about what is asked, and ends with the next step, a pause, a stop or a new instruction."""
+        if self._agreed_paste is None or self._agreed_paste[0] != code or self._agreed_paste[2] != self._moment:
+            return None
+        return self._agreed_paste[1]
+
+    def _shown_paste(self, code: str, reading: Reading, command: Found) -> str | None:
+        """The step's one paste, if the question showed exactly that text and the app, and the step does it once and
+        types nothing that the question could not show (which may be the same paste again)."""
+        pastes = [site for site in reading.sites if site.method == "paste"]
+        if len(pastes) != 1 or pastes[0] not in command.sites or not _straight(code, waits=True):
+            return None
+        if any(site.method in TYPES and _shown(site) is None for site in reading.sites):
+            return None
+        text = pastes[0].text
+        if text is None or "\n" not in text or self.scrub(text) != text:
+            return None
+        return text if command.question and SOME_APP not in command.question else None
 
     def _app_name(self, number: int) -> str | None:
         listed = self._listed.get(number)
@@ -894,8 +929,7 @@ class Authorizer:
         """A run_plan step's press may have landed on an element that changed after its check, to something hard to
         take back (``shows``, screen text), and the user was not asked about it: the run pauses, as on Pause, with
         that as the reason, and goes on only when they resume. The app stays in front, so they can see what it did."""
-        reason = (f"Paused: a step may have clicked {shows!r} (text on the screen), which you were not asked about. "
-                  "Look at the app, then resume or stop.")
+        reason = Message("paused.clickedUnasked", text=repr(shows))
         if self._arbiter.signal(Signal("run_plan", Action.PAUSE, BUTTON_PRIORITY, reason)):
             self._shown = None  # as paused(): going on shows the app again. Their app is not brought back over it
 

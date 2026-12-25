@@ -1,0 +1,274 @@
+What: on Linux, a reply of the driver holds each read record that repeats once, in `readMetadata`, and every other
+  place names it by number. Nearly every control of a window carries the same few records: this field is unsupported,
+  this relation is empty, these fields were asked for. The reader of the reply already understands the form on every
+  system (`readMetadata`, `metadataRead`); the Linux driver did not use it. A record that holds something of its own (a
+  cursor, a failure, a raw answer) stays where it is, and what a caller gets is the same.
+  Measured: the reply for a web page of 163 controls 2.16 MB to 1.10 MB. What passes outside the driver's own work in
+  one click there, mean of 36 clicks: 134 ms to 105.
+Default behaviour changed: no. The reply is shorter.
+Systems: Linux only (os_adapter/linux); applied on all three.
+Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
+Upstream: TODO
+Remove when: the pinned commit writes repeated read records once on Linux upstream.
+Test: tests/regression/test_linux_read_records.py (fails on the pinned commit, passes with the patch).
+
+diff --git a/os_adapter/linux/src/computer_use_linux/read/native_observation.py b/os_adapter/linux/src/computer_use_linux/read/native_observation.py
+index 50d092a..2563871 100644
+--- a/os_adapter/linux/src/computer_use_linux/read/native_observation.py
++++ b/os_adapter/linux/src/computer_use_linux/read/native_observation.py
+@@ -5,6 +5,7 @@
+ 
+ from __future__ import annotations
+ 
++from collections.abc import Callable
+ from typing import Any
+ 
+ from computer_use_linux.contracts.native_observation import details, reference, struct, value
+@@ -13,6 +14,34 @@ SOURCE = "linux.atspi"
+ _MISSING = object()
+ 
+ 
++class _ReadRecords:
++    """Write each distinct read record once and name it by number elsewhere.
++
++    Almost every control repeats a few records that say a field is unsupported
++    or a relation is empty. Only a record made of plain scalars is shared; one
++    that holds a native payload or a cursor stays where it is.
++    """
++
++    def __init__(self) -> None:
++        self.entries: list[dict[str, Any]] = []
++        self._numbers: dict[tuple[Any, ...], int] = {}
++
++    def share(self, kind: str, facts: dict[str, Any], build: Callable[[], dict[str, Any]]) -> dict[str, Any]:
++        key: list[Any] = [kind]
++        for name, item in facts.items():
++            # The type is part of the key: True, 1 and 1.0 are equal in Python.
++            # pylint: disable-next=unidiomatic-typecheck
++            if type(item) not in (str, int, bool):
++                return build()
++            key += (name, type(item), item)
++        facts_key = tuple(key)
++        number = self._numbers.get(facts_key)
++        if number is None:
++            number = self._numbers[facts_key] = len(self.entries)
++            self.entries.append(build())
++        return {"metadataRead": number}
++
++
+ def _field_value(name: str, item: Any) -> dict[str, Any]:
+     if name == "Accessible.stateSet" and isinstance(item, list):
+         return dict(
+@@ -66,7 +95,7 @@ def _status_value(status: dict[str, Any]) -> dict[str, Any]:
+     )
+ 
+ 
+-def _fields(node: dict[str, Any], requested: tuple[str, ...]) -> list[dict[str, Any]]:
++def _fields(node: dict[str, Any], requested: tuple[str, ...], reads: _ReadRecords) -> list[dict[str, Any]]:
+     values, statuses = node["values"], node["fieldStatus"]
+     fields = []
+     for name in requested:
+@@ -75,12 +104,14 @@ def _fields(node: dict[str, Any], requested: tuple[str, ...]) -> list[dict[str,
+         result = {"key": [SOURCE, name], "value": None if item is _MISSING else _field_value(name, item)}
+         if status is not None:
+             result["state"] = status["state"] if item is _MISSING else "value"
+-            result["read"] = {"complete": False, "issues": [_issue(status)]}
++            result["read"] = reads.share(
++                "field", status, lambda status=status: {"complete": False, "issues": [_issue(status)]}
++            )
+         fields.append(result)
+     return fields
+ 
+ 
+-def _actions(catalogue: dict[str, Any]) -> dict[str, Any]:
++def _actions(catalogue: dict[str, Any], reads: _ReadRecords) -> dict[str, Any]:
+     qualifiers = {key: catalogue[key] for key in ("state", "total", "detail") if key in catalogue}
+     complete = catalogue["state"] == "complete"
+     items = []
+@@ -89,19 +120,16 @@ def _actions(catalogue: dict[str, Any]) -> dict[str, Any]:
+             [key, _status_value(item) if key == "descriptionStatus" else value(item)] for key, item in action.items()
+         ]
+         items.append(dict(nativeType="toolkit.action", data=dict(fields=fields)))
+-    read = dict(complete=complete, details=details(**qualifiers))
+-    if not complete:
++    if complete:
++        read = reads.share("actions", qualifiers, lambda: dict(complete=True, details=details(**qualifiers)))
++    else:
+         status = catalogue.get("failure", {key: catalogue[key] for key in ("state", "detail") if key in catalogue})
+-        read["issues"] = [_issue(status)]
++        read = dict(complete=False, details=details(**qualifiers), issues=[_issue(status)])
+     return dict(key=["toolkit", "actions"], value=dict(nativeType="toolkit.actions", data=dict(items=items)), read=read)
+ 
+ 
+-def _relation(edge: dict[str, Any]) -> dict[str, Any]:
+-    state, targets = edge["state"], edge["targets"]
+-    has_payload = bool(targets) or state in ("complete", "partial")
+-    qualifiers = {
+-        key: edge[key] for key in ("certainty", "state", "offset", "total", "cursor", "detail") if key in edge
+-    }
++def _relation_read(edge: dict[str, Any], qualifiers: dict[str, Any]) -> dict[str, Any]:
++    state = edge["state"]
+     complete = state in ("complete", "absent")
+     read = dict(complete=complete, details=details(relation=True, **qualifiers))
+     if not complete:
+@@ -117,6 +145,19 @@ def _relation(edge: dict[str, Any]) -> dict[str, Any]:
+         read["issues"] = [_issue(edge["failure"])]
+     if edge.get("failures"):
+         read.setdefault("issues", []).extend(_issue(status) for status in edge["failures"])
++    return read
++
++
++def _relation(edge: dict[str, Any], reads: _ReadRecords) -> dict[str, Any]:
++    state, targets = edge["state"], edge["targets"]
++    has_payload = bool(targets) or state in ("complete", "partial")
++    qualifiers = {
++        key: edge[key] for key in ("certainty", "state", "offset", "total", "cursor", "detail") if key in edge
++    }
++    if "cursor" in edge or "failure" in edge or edge.get("failures"):
++        read = _relation_read(edge, qualifiers)
++    else:
++        read = reads.share("relation", qualifiers, lambda: _relation_read(edge, qualifiers))
+     return dict(
+         key=[SOURCE, edge["property"]],
+         value=dict(nativeType="AtspiAccessible[]", data=dict(items=[reference(ref) for ref in targets]))
+@@ -144,7 +185,8 @@ def encode_observation(result: dict[str, Any]) -> dict[str, Any]:
+     edges = result.get("relations", [result["relation"]] if "relation" in result else [])
+     roots = result.get("roots", [result["relation"]["source"]] if "relation" in result else [])
+     nodes: dict[str, dict[str, Any]] = {}
+-    requested_details: dict[tuple[str, ...], list[list[Any]]] = {}
++    reads = _ReadRecords()
++    requested_details: dict[tuple[str, ...], dict[str, Any]] = {}
+ 
+     def declare(ref: str) -> dict[str, Any]:
+         node = nodes.get(ref)
+@@ -155,26 +197,28 @@ def encode_observation(result: dict[str, Any]) -> dict[str, Any]:
+         return node
+ 
+     def read_details(requested: tuple[str, ...]) -> dict[str, Any]:
+-        # The encoded qualifiers are immutable until this graph is written.
+-        # Keep their wire representation as a list, even though the lookup
+-        # uses an immutable copy of the validated field inventory.
+-        qualifiers = requested_details.get(requested)
+-        if qualifiers is None:
+-            qualifiers = requested_details[requested] = details(requested_fields=list(requested))
+-        return {"api": "libatspi", "details": qualifiers}
++        shared = requested_details.get(requested)
++        if shared is None:
++            facts = {str(place): name for place, name in enumerate(requested)}
++            shared = requested_details[requested] = reads.share(
++                "fields",
++                facts,
++                lambda: {"api": "libatspi", "details": details(requested_fields=list(requested))},
++            )
++        return shared
+ 
+     for row in rows:
+         node = declare(row["node"])
+         requested = tuple(row["requestedFields"])
+-        node["properties"] = _fields(row, requested)
+-        node["properties"].append(_actions(row["actions"]))
++        node["properties"] = _fields(row, requested, reads)
++        node["properties"].append(_actions(row["actions"], reads))
+         node["read"] = read_details(requested)
+     for edge in edges:
+         node = declare(edge["source"])
+         if node["properties"] is None:
+             node["properties"] = []
+             node["read"] = read_details(())
+-        node["properties"].append(_relation(edge))
++        node["properties"].append(_relation(edge, reads))
+         for ref in edge["targets"]:
+             declare(ref)
+     for ref in (*roots, *result.get("unread", [])):
+@@ -184,6 +228,7 @@ def encode_observation(result: dict[str, Any]) -> dict[str, Any]:
+     requested = result.get("requestedRelations", [result["relation"]["property"]] if "relation" in result else [])
+     return dict(
+         kind="observation",
++        readMetadata=reads.entries,
+         session=result["session"],
+         platform="linux",
+         roots=roots,
+diff --git a/tests/regression/test_linux_read_records.py b/tests/regression/test_linux_read_records.py
+new file mode 100644
+index 0000000..7aae39b
+--- /dev/null
++++ b/tests/regression/test_linux_read_records.py
+@@ -0,0 +1,77 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++"""A reply holds each repeated read record once, and still says the same about every field."""
++
++import importlib
++import sys
++from pathlib import Path
++from unittest.mock import patch
++
++import pytest
++
++
++@pytest.fixture(scope="module")
++def encode():
++    source = Path(__file__).resolve().parents[2] / "os_adapter/linux/src"
++    with patch.object(sys, "path", [str(source), *sys.path]):
++        return importlib.import_module("computer_use_linux.read.native_observation").encode_observation
++
++
++def control(name, statuses=None, actions=None):
++    return dict(node=name, requestedFields=["name", "Value.currentValue"], values={"name": name},
++                fieldStatus=statuses or {"Value.currentValue": {"state": "unsupported"}},
++                actions=actions or {"state": "complete", "items": [], "total": 0})
++
++
++def relation(name, **facts):
++    return dict(dict(source=name, property="children", targets=[], certainty="confirmed", state="complete", total=0),
++                **facts)
++
++
++def graph(encode, nodes, relations=()):
++    return encode(dict(nodes=nodes, relations=list(relations), roots=[nodes[0]["node"]], session="s", surface="w",
++                       observed={"id": "o", "startedAt": 1, "completedAt": 2}, requestedRelations=["children"]))
++
++
++def field(reply, node, name):
++    return next(p for n in reply["nodes"] if n["id"] == node for p in n["properties"] if p["key"][1] == name)
++
++
++def test_repeated_records_are_written_once(encode):
++    names = [f"n{i}" for i in range(50)]
++    reply = graph(encode, [control(n) for n in names], [relation(n) for n in names])
++    pool = reply["readMetadata"]
++    assert len(pool) == 4  # the unsupported field, the actions, the requested fields and the empty relation
++    for name in names:
++        unsupported = field(reply, name, "Value.currentValue")
++        assert unsupported["value"] is None and unsupported["state"] == "unsupported"
++        assert pool[unsupported["read"]["metadataRead"]]["issues"][0]["reason"] == "unsupported"
++        assert pool[field(reply, name, "children")["read"]["metadataRead"]]["complete"] is True
++
++
++def test_records_that_differ_stay_apart(encode):
++    reply = graph(encode, [control("a"), control("b", {"Value.currentValue": {"state": "error", "detail": "late"}}),
++                           control("c", {"Value.currentValue": {"state": "error", "detail": "other"}})],
++                  [relation("a", total=1), relation("b", total=True)])
++    pool = reply["readMetadata"]
++    reads = [pool[field(reply, n, "Value.currentValue")["read"]["metadataRead"]]["issues"][0] for n in "abc"]
++    assert [(r["reason"], r.get("detail")) for r in reads] == [("unsupported", None), ("error", "late"),
++                                                               ("error", "other")]
++    # 1 and True are equal in Python and different on the wire.
++    assert field(reply, "a", "children")["read"] != field(reply, "b", "children")["read"]
++
++
++@pytest.mark.parametrize("facts", [
++    dict(state="partial", cursor="next"), dict(failure={"state": "error", "rawResult": None}),
++    dict(state="partial", failures=[{"state": "error"}]),
++])
++def test_a_record_with_something_of_its_own_stays_where_it_is(encode, facts):
++    reply = graph(encode, [control("a")], [relation("a", **facts)])
++    assert "metadataRead" not in field(reply, "a", "children")["read"]
++
++
++def test_a_rejected_answer_stays_with_its_field(encode):
++    raw = {"nativeType": "gint", "data": 7}
++    reply = graph(encode, [control("a", {"Value.currentValue": {"state": "error", "rawResult": raw}})])
++    read = field(reply, "a", "Value.currentValue")["read"]
++    assert dict(read["issues"][0]["nativeStatus"]["data"]["fields"])["rawResult"] == raw

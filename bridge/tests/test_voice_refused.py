@@ -4,17 +4,20 @@ import json
 import logging
 
 import pytest
+import websockets
+from websockets.datastructures import Headers
+from websockets.http11 import Response
 
-from openskydive_bridge import live_gemini, one_session, voice_refusal
+from openskydive_bridge import live_gemini, live_qwen, one_session, voice_refusal
 from openskydive_bridge.live_gemini import GeminiLive
 from openskydive_bridge.live_openai_realtime import OpenAIRealtime, Reply
 from openskydive_bridge.live_openrouter import OpenRouterRealtime, Words
-from openskydive_bridge.live_port import LiveEvent
+from openskydive_bridge.live_port import LiveEvent, SetupRefused
 from openskydive_bridge.live_qwen import QwenLive
 from openskydive_bridge.live_voice import NOT_CAUGHT, UNREPORTED_REPLY_USD, Ledger
 from openskydive_bridge.voice_refusal import failed_reply
 
-from .test_live_voice import SLOW, App, Steerable, ear
+from .test_live_voice import SLOW, App, FakeBackend, Steerable, ear
 
 ACCOUNT, KEY = "org-SeCrEt123", "sk-test-0123456789abcdef"  # what a provider's message may name
 
@@ -371,4 +374,59 @@ async def test_a_refused_which_one_leaves_the_reason_on_the_bar(provider, task, 
     assert app.backend.ws.n == 2 and app.live._vague is not None  # the next sentence can still say which
     assert [e.fields["text"] for e in app.of("voice_alert")] == [app.of("live_voice")[-1].fields["reason"]]
     assert "限制了请求次数" in app.of("voice_alert")[-1].fields["text"]
+    await app.session.close()
+
+
+SAID = f"Access denied, please make sure your account {ACCOUNT} is in good standing. {KEY}"
+
+
+@pytest.mark.parametrize(("status", "answer", "kind", "told"), [
+    (None, {"code": "Arrearage", "message": SAID}, "no_credit", "unpaid balance"),
+    (403, {"code": "Arrearage", "message": SAID}, "no_credit", "unpaid balance"),
+    (None, {"type": "error", "error": {"code": "InvalidApiKey", "message": SAID}}, "bad_key", "refused the key"),
+    (None, {"code": "Workspace.AccessDenied", "message": SAID}, "no_access", "workspace ID"),
+    (429, {"message": SAID}, "too_many_requests", "limiting your requests"),
+])
+async def test_a_connection_that_is_refused_is_told_and_logged_by_its_kind(status, answer, kind, told, monkeypatch, caplog):
+    async def serve(socket):
+        async for _ in socket:
+            await socket.send(json.dumps(answer))
+
+    refuse = None if status is None else lambda *_: Response(status, "No", Headers(), json.dumps(answer).encode())
+    async with websockets.serve(serve, "127.0.0.1", 0, process_request=refuse) as server:
+        url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+        monkeypatch.setattr(live_qwen, "address", lambda env: url)
+        app = App(backend=lambda: QwenLive({"DASHSCOPE_API_KEY": KEY, "DASHSCOPE_REGION": "cn-beijing"}))
+        app.live.providers = {"qwen": app.live._factory}
+        with caplog.at_level(logging.INFO, "openskydive_bridge"):
+            await app.voice_on(voice_provider="qwen")
+            await app.live._connect()
+        assert told in app.of("live_voice")[-1].fields["reason"]
+        await app.session.close()
+    assert kind in [fields["error"] for event, fields in app.marks if event == "live_connect_failed"]
+    assert f"could not connect: {kind}" in caplog.text
+    seen = caplog.text + repr(app.events) + repr(app.marks)
+    assert KEY not in seen and ACCOUNT not in seen
+
+
+async def test_a_refusal_with_no_type_in_a_conversation_ends_the_connection_for_its_reason():
+    with pytest.raises(voice_refusal.Refused, match="^no_credit$"):
+        await MADE["qwen"]().receive({"code": "Arrearage", "message": SAID})
+
+
+async def test_a_refused_key_is_not_tried_again_without_the_language():
+    class BadKey(FakeBackend):
+        language = None
+
+        async def open(self, instructions, tools, on_event):
+            closed = websockets.exceptions.ConnectionClosedError(
+                websockets.frames.Close(1007, "API key not valid. Please pass a valid API key."), None)
+            raise SetupRefused("ConnectionClosedError") from closed
+
+    app = App(backend=BadKey)
+    app.live.providers = {"gemini": app.live._factory}
+    await app.voice_on(voice_provider="gemini", language="ja")
+    await app.live._connect()
+    assert app.live.language is not None and len(app.backends) == 1
+    assert "refused the key" in app.of("live_voice")[-1].fields["reason"]
     await app.session.close()

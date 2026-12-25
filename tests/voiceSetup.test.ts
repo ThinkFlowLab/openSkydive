@@ -13,7 +13,7 @@ describe("the checklist", () => {
   let changes: number;
   beforeEach(async () => {
     changes = 0;
-    list = new VoiceChecklist(api, () => void changes++, () => {});
+    list = new VoiceChecklist(api, () => void changes++, () => {}, "en");
     document.body.append(list.node);
     list.show(CLOUD_SOURCES.gemini);
     await settle();
@@ -139,7 +139,7 @@ describe("the checklist", () => {
     api.progress(1, 2);
     api.finish();
     await settle();
-    list = new VoiceChecklist(api, () => {}, () => {});
+    list = new VoiceChecklist(api, () => {}, () => {}, "en");
     document.body.replaceChildren(list.node);
     list.show(CLOUD_SOURCES.openrouter);
     await settle();

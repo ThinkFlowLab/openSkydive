@@ -2,15 +2,22 @@
 OPENSKYDIVE_OPEN_FIRST=0: the ear names the app, the bridge finds it among the closed apps the driver lists, opens and
 reads it through the model's own checks, and tells the model truthfully that it did."""
 
+import asyncio
 import json
+import re
 from types import SimpleNamespace
 
-from openskydive_bridge import live_port
+import pytest
+
+from openskydive_bridge import code_loop, live_port
 from openskydive_bridge.first_look import look_code
-from openskydive_bridge.open_first import (CLOSED_MARK, ONLY_OPEN, OPEN_APP, OPENED_NOTE, SWITCH, Hints, choose_open,
-                                           enabled, only_answer, split_listing, with_open_fields)
+from openskydive_bridge.open_first import (CLOSED_MARK, ONLY_OPEN, OPEN_APP, OPENED_NOTE, SWITCH, UNFINISHED_NOTE, Hints,
+                                           choose_open, enabled, only_answer, open_or_why, running_named, split_listing,
+                                           with_open_fields)
 from openskydive_bridge.preamble import with_preamble
 from openskydive_bridge.restart import with_apps
+
+from .test_id_ledger import tool_output  # noqa: F401 - the toolkit's failure shape, where openJiuwen is missing
 
 ON = {}  # on by default
 OFF = {SWITCH: "0"}
@@ -95,7 +102,7 @@ def test_the_app_the_ear_names_is_opened_only_when_closed_named_in_the_words_and
     running = [("Notes", 1, ()), ("Terminal", 1, ())]
     _, closed = split_listing(f"x\n{CLOSED_MARK}\n{CLOSED}")
     assert choose_open("计算器", "打开计算器，算 12*7", running, closed) == "计算器"
-    assert choose_open("Calculator", "open calculator", running, closed) is None  # the words must name it as written
+    assert choose_open("Calculator", "open calculator", running, closed) == "计算器"  # nor the words': the ear writes them
     assert choose_open("Calculator", "Calculatorを開いて", running, closed) == "计算器"  # by another of its names
     assert choose_open("calculator", "open Calculator", running, closed) == "计算器"  # the ear's case does not matter
     assert choose_open("科学计算器", "打开科学计算器", running, closed) == "科学计算器"  # the longer name it says
@@ -125,7 +132,7 @@ class Toolkit:
         return SimpleNamespace(isError=False, content=[SimpleNamespace(type="text", text=text)])
 
 
-def agent_with(toolkit, sent, env=ON, hints=None):
+def agent_with(toolkit, sent, env=ON, hints=None, kind=None):
     from openskydive_bridge.real_agent import RealAgent
 
     class Agent:
@@ -134,7 +141,7 @@ def agent_with(toolkit, sent, env=ON, hints=None):
             agent.given = agent.took_first_look()
             return {"output": "done"}
 
-    agent = RealAgent(env)
+    agent = (kind or RealAgent)(env)
     agent._refresh_apps(toolkit)
     agent._agent = Agent()
     agent._offers_look = True
@@ -274,7 +281,7 @@ def test_the_listing_code_prints_today_s_lines_then_the_closed_apps_not_running_
     computer = SimpleNamespace(list_apps=lambda: every)
     exec(OPENING_LIST, {"computer": computer})
     today = capsys.readouterr().out
-    exec(with_closed(OPENING_LIST), {"computer": computer})
+    exec(with_closed(OPENING_LIST, platform="darwin"), {"computer": computer})
     shown, closed = split_listing(capsys.readouterr().out)
     assert shown == today.rstrip("\n")
     assert closed == [("计算器", 0, ("Calculator",)), ("Maps", 0, ())]
@@ -355,7 +362,7 @@ def test_no_closed_app_is_listed_while_a_window_app_runs_without_identity(capsys
                                identifier=identifier, aliases=())
 
     def closed_of(every):
-        exec(with_closed(OPENING_LIST), {"computer": SimpleNamespace(list_apps=lambda: every)})
+        exec(with_closed(OPENING_LIST, platform="darwin"), {"computer": SimpleNamespace(list_apps=lambda: every)})
         return split_listing(capsys.readouterr().out)[1]
 
     installed = [app("Calculator", False, "org.gnome.Calculator.desktop"), app("Maps", False, "org.gnome.Maps.desktop")]
@@ -450,7 +457,8 @@ def test_private_mode_s_gate_refuses_the_closed_app_listing_and_an_open_outside_
     from openskydive_bridge.scope import OneApp
 
     gate = Gate("act", OneApp("Notes"))
-    assert isinstance(gate.check("", with_closed(OPENING_LIST)), OutOfScope)
+    for platform in ("darwin", "linux", "win32"):
+        assert isinstance(gate.check("", with_closed(OPENING_LIST, "计算器", platform)), OutOfScope)
     assert isinstance(gate.check("Open 计算器", look_code("计算器")), OutOfScope)
 
 
@@ -489,6 +497,53 @@ async def test_with_the_default_on_an_open_goes_through_the_gate_and_any_refusal
         assert toolkit.calls == [] and sent  # the brain gets the task, as today
 
 
+async def test_a_stop_or_a_pause_that_comes_while_the_apps_are_listed_opens_nothing():
+    """The hold comes after the run was let list the apps and before the open. With the real Authorizer and Arbiter:
+    a stop ends the run there (the session signals it, then cancels the run), a pause waits, and the open runs only
+    once the pause is over."""
+    import asyncio
+
+    from openskydive_bridge.arbiter import Arbiter, pause_button, resume_button, stop
+    from openskydive_bridge.authorizer import Authorizer
+    from openskydive_bridge.confirmation import Confirmations
+    from openskydive_bridge.gate import Gate
+    from openskydive_bridge.run import Run
+    from openskydive_bridge.scope import EveryApp
+
+    for hold in (stop(), pause_button("Paused")):
+        toolkit, sent, hints, listing, go_on = Toolkit(), [], Hints(), asyncio.Event(), asyncio.Event()
+        lists = toolkit.connection_call
+
+        async def slow(name, inputs):
+            listing.set()
+            await go_on.wait()
+            return await lists(name, inputs)
+
+        toolkit.connection = SimpleNamespace(call=slow)
+        hints.remember("打开计算器，算 12*7", "计算器", False)
+        agent = agent_with(toolkit, sent, env={}, hints=hints)
+        run, confirmations = Run("t1", lambda event: None), Confirmations()
+        arbiter = Arbiter(lambda: confirmations.waiting)
+        arbiter.begin(run.say)
+        authorize = Authorizer(run, Gate("act", EveryApp()), confirmations, arbiter,
+                               on_refused=lambda title, code: None, acts_on_apps=True)
+        authorize.asked_for = "打开计算器，算 12*7"
+        task = asyncio.ensure_future(agent.run(act("打开计算器，算 12*7"), "c", lambda kind, data: None, authorize))
+        await asyncio.wait_for(listing.wait(), 5)
+        arbiter.signal(hold)
+        go_on.set()
+        if hold.action is stop().action:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            assert task.cancelled() and toolkit.calls == [] and sent == []
+            continue
+        await asyncio.sleep(0.1)
+        assert toolkit.calls == [] and sent == [] and not task.done()  # paused: nothing opened, nothing asked
+        arbiter.signal(resume_button())
+        await asyncio.wait_for(task, 5)
+        assert [each["code"] for each in toolkit.calls] == [look_code("计算器")] and sent
+
+
 async def test_with_the_default_on_today_s_path_runs_when_the_ear_names_no_app_two_apps_or_a_running_one():
     for ear, words in ((None, "打开计算器"), ("Chrome", "打开Chrome"), ("Notes", "In Notes, add a line")):
         toolkit, sent, asked, hints = Toolkit(read="Tree: full\n0 text area"), [], [], Hints()
@@ -502,14 +557,495 @@ async def test_with_the_default_on_today_s_path_runs_when_the_ear_names_no_app_t
             assert asked == [("Read Notes", look_code("Notes"))]
 
 
-def test_the_ear_is_offered_the_fields_only_where_an_open_can_happen():
+def test_the_ear_is_offered_the_fields_only_where_an_open_can_happen(monkeypatch):
     from openskydive_bridge.open_first import offered
 
     assert offered({}, "darwin") and not offered({SWITCH: "0"}, "darwin")
-    assert not offered({}, "linux") and not offered({}, "win32")  # their drivers do not list closed apps this needs
+    for platform in ("linux", "win32"):  # their drivers tell a closed app from a running one only with patch 0011
+        assert not offered({}, platform)
+        with monkeypatch.context() as patched:
+            patched.setattr("openskydive_bridge.driver_patches.offers_closed_apps", lambda: True)
+            assert offered({}, platform) and not offered({SWITCH: "0"}, platform)
+            assert not offered({"OPENSKYDIVE_AGENT": "classic"}, platform)
+            assert not offered({"OPENSKYDIVE_BRAIN": "qwen-omni"}, platform)
     assert not offered({"OPENSKYDIVE_AGENT": "classic"}, "darwin")  # the classic agent never opens
     assert not offered({"OPENSKYDIVE_BRAIN": "qwen-omni"}, "darwin")  # nor the Qwen brain
     # Nor the experimental brains: Gemini Live, whose one session is ear and brain, and the local brain.
     assert not offered({"OPENSKYDIVE_BRAIN": "gemini-live"}, "darwin")
     assert not offered({"OPENSKYDIVE_BRAIN": "qwen4-local"}, "darwin")
     assert not offered({"OPENSKYDIVE_AGENT": "nonsense"}, "darwin")  # a choice the bridge refuses
+
+
+# Linux and Windows (driver patch 0011): the driver is asked for the one app the ear named.
+
+
+class NamedDriver:
+    """computer.list_apps(closed=name) as the patched driver answers: the running apps, the closed one of exactly
+    that name, and after it the installed ones with a longer name that holds it."""
+
+    def __init__(self, installed):
+        self.installed, self.asked = installed, []
+
+    def list_apps(self, *, closed=None):
+        self.asked.append(closed)
+        running = [SimpleNamespace(display_name="gnome-terminal", is_running=True, visible_window_count=1,
+                                   identifier=None, aliases=("Terminal",))]  # Linux gives a running app no identity
+        rows = {name: SimpleNamespace(display_name=name, is_running=False, visible_window_count=0, identifier=None,
+                                      aliases=others) for name, others in self.installed.items()}
+        called = [name for name, others in self.installed.items() if closed in (name, *others)]
+        longer = [name for name, others in self.installed.items()
+                  if called and name not in called and any(closed in n for n in (name, *others))]
+        return running + [rows[name] for name in called + longer]
+
+
+def _named_listing(capsys, platform, ear, installed):
+    from openskydive_bridge.open_first import with_closed
+    from openskydive_bridge.restart import OPENING_LIST
+
+    driver = NamedDriver(installed)
+    exec(with_closed(OPENING_LIST, ear, platform), {"computer": driver})
+    shown, closed = split_listing(capsys.readouterr().out)
+    assert driver.asked == [ear]  # one call, for that name only
+    assert shown == "'gnome-terminal' 1 window(s), also 'Terminal'"  # the model is given the running ones only
+    return [("gnome-terminal", 1, ("Terminal",))], closed
+
+
+@pytest.mark.parametrize("platform", ["linux", "win32"])
+def test_elsewhere_the_named_closed_app_is_listed_and_chosen(capsys, platform):
+    running, closed = _named_listing(capsys, platform, "计算器", {"计算器": ("Calculator",), "记事本": ()})
+    assert closed == [("计算器", 0, ("Calculator",))]
+    assert choose_open("计算器", "打开计算器，算 12*7", running, closed) == "计算器"
+    assert choose_open("计算器", "算 12*7", running, closed) is None  # the request's words must name it too
+
+
+@pytest.mark.parametrize("platform", ["linux", "win32"])
+def test_elsewhere_the_words_that_name_an_app_of_a_longer_name_do_not_open_the_shorter_one(capsys, platform):
+    installed = {"Calculator": ("计算器",), "Science": ("科学计算器",)}
+    running, closed = _named_listing(capsys, platform, "计算器", installed)
+    assert closed == [("Calculator", 0, ("计算器",)), ("Science", 0, ("科学计算器",))]
+    assert open_or_why("计算器", "打开科学计算器", running, closed) == (None, "longer_name")
+    assert choose_open("计算器", "打开计算器", running, closed) == "Calculator"
+
+
+@pytest.mark.parametrize("platform", ["linux", "win32"])
+@pytest.mark.parametrize("ear", ["计时本", "记事", "it's \"x\"\\n')\ncomputer.app('Mail').read()"])
+def test_a_misheard_or_unknown_name_lists_and_opens_nothing(capsys, platform, ear):
+    running, closed = _named_listing(capsys, platform, ear, {"记事本": ("Notepad",)})
+    assert closed == [] and choose_open(ear, f"打开{ear}", running, closed) is None
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux", "win32"])
+async def test_the_ear_s_name_reaches_the_listing(monkeypatch, platform):
+    from openskydive_bridge.open_first import with_closed
+    from openskydive_bridge.restart import OPENING_LIST, Refresher
+
+    codes = []
+
+    class Run:
+        async def may_look(self, code):
+            codes.append(code)
+            return None
+
+    async def driver(name, inputs):
+        codes.append(inputs["code"])
+        return SimpleNamespace(isError=False, content=[SimpleNamespace(
+            type="text", text=f"'Files' 1 window(s)\n{CLOSED_MARK}\n'记事本' 0 window(s)")])
+
+    monkeypatch.setattr("sys.platform", platform)
+    refresher = Refresher(None, driver, Run)
+    assert await refresher.opening(closed="记事本") == "'Files' 1 window(s)"
+    assert codes == [with_closed(OPENING_LIST, "记事本", platform)] * 2  # what was judged is what was run
+    assert ("closed='记事本'" in codes[0]) == (platform != "darwin")
+    assert refresher.closed_apps == [("记事本", 0, ())]
+
+
+class FailingLookup:
+    """A driver whose list_apps fails when a closed app is asked for (an unexpected reply to the Windows lookup)."""
+
+    def __init__(self, plain_fails=False):
+        self.codes, self.plain_fails = [], plain_fails
+
+    async def __call__(self, name, inputs):
+        self.codes.append(inputs["code"])
+        failed = CLOSED_MARK in inputs["code"] or self.plain_fails
+        text = "ValueError: Native discovery changed the requested session or application" if failed else RUNNING
+        return SimpleNamespace(isError=failed, content=[SimpleNamespace(type="text", text=text)])
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux", "win32"])
+async def test_a_failed_lookup_of_the_closed_app_does_not_cost_the_task_its_app_list(monkeypatch, platform):
+    from openskydive_bridge.open_first import with_closed
+    from openskydive_bridge.restart import OPENING_LIST, Refresher
+
+    judged = []
+
+    class Run:
+        async def may_look(self, code):
+            judged.append(code)
+            return None
+
+    monkeypatch.setattr("sys.platform", platform)
+    driver = FailingLookup()
+    refresher = Refresher(None, driver, Run)
+    assert await refresher.opening(closed="记事本") == RUNNING
+    assert refresher.closed_apps == []  # nothing to open
+    assert judged == driver.codes == [with_closed(OPENING_LIST, "记事本", platform), OPENING_LIST]
+
+
+async def test_the_plain_listing_after_a_failed_lookup_is_made_once_and_only_if_the_run_still_lets_it():
+    from openskydive_bridge.restart import Refresher
+
+    driver, refused = FailingLookup(plain_fails=True), []
+    let = SimpleNamespace(may_look=lambda code: _answer(None))
+    assert await Refresher(None, driver, lambda: let).opening(closed="记事本") is None
+    assert len(driver.codes) == 2
+
+    async def stopped_after_one(code):
+        refused.append(code)
+        return None if len(refused) == 1 else "Not run"
+
+    driver = FailingLookup()
+    run = SimpleNamespace(may_look=stopped_after_one)
+    assert await Refresher(None, driver, lambda: run).opening(closed="记事本") is None
+    assert len(refused) == 2 and len(driver.codes) == 1
+
+
+async def test_both_listings_count_toward_the_limit_without_what_is_between_them():
+    from openskydive_bridge.restart import Refresher
+
+    now = [0.0]
+    driver = FailingLookup()
+
+    async def slow(name, inputs):
+        now[0] += 2.0
+        return await driver(name, inputs)
+
+    async def paused(code):
+        now[0] += 10.0
+        return None
+
+    run = SimpleNamespace(may_look=paused)
+    refresher = Refresher(None, slow, lambda: run, clock=lambda: now[0])
+    assert await refresher.opening(closed="记事本") == RUNNING
+    assert refresher.listing_driver_s == 4.0 and refresher.listing_ms == 24000.0
+
+
+class ToolkitWithoutLookup(Toolkit):
+    """The lookup of the closed app fails; the plain listing works."""
+
+    async def connection_call(self, name, inputs):
+        result = await super().connection_call(name, inputs)
+        return SimpleNamespace(isError=CLOSED_MARK in inputs["code"], content=result.content)
+
+
+async def test_after_a_failed_lookup_the_ear_s_name_alone_reads_no_running_app(monkeypatch):
+    """Whether the words name a closed app of a longer name (Outlook Express) is not known then."""
+    monkeypatch.setattr("sys.platform", "win32")
+    words = "open outlook express and read it"
+    for kind in (Toolkit, ToolkitWithoutLookup):
+        toolkit, sent, asked, hints = kind(running="'Outlook' 1 window(s)", closed="'Outlook Express' 0 window(s)"), [], [], Hints()
+        hints.remember(words, "Outlook", False)
+        agent = agent_with(toolkit, sent, env={}, hints=hints)
+        await agent.run(act(words), "c", lambda kind, data: None, authorizing(asked, words=words))
+        assert toolkit.calls == [] and asked == []
+        assert "'Outlook' 1 window(s)" in sent[0]  # the model still has the list
+
+
+@pytest.mark.parametrize("words, ear, running, closed", [
+    ("Open Outlook Express and read it", "Outlook Express", "Outlook", "Outlook Express"),
+    ("打开科学计算器，算 12*7", "科学计算器", "计算器", "科学计算器")])
+async def test_after_a_failed_lookup_no_running_app_of_a_shorter_name_is_read(monkeypatch, words, ear, running, closed):
+    monkeypatch.setattr("sys.platform", "win32")
+    toolkit = ToolkitWithoutLookup(running=f"'{running}' 1 window(s)", closed=f"'{closed}' 0 window(s)")
+    sent, asked, hints = [], [], Hints()
+    hints.remember(words, ear, False)
+    agent = agent_with(toolkit, sent, env={}, hints=hints)
+    await agent.run(act(words), "c", lambda kind, data: None, authorizing(asked, words=words))
+    assert toolkit.calls == [] and asked == [] and f"'{running}' 1 window(s)" in sent[0]
+
+
+async def test_no_look_is_sent_when_the_listing_took_the_whole_limit(monkeypatch):
+    monkeypatch.setattr(code_loop, "PREPARE_LIMIT", 0.0)
+    toolkit, sent, asked = Toolkit(), [], []
+    agent = agent_with(toolkit, sent, env={})
+    await agent.run(act("In Notes, add a line"), "c", lambda kind, data: None, authorizing(asked, words="In Notes, add a line"))
+    assert sent and toolkit.calls == [] and asked == [] and agent.given is None
+
+
+async def _answer(value):
+    return value
+
+
+@pytest.mark.parametrize("words", ["不要打开计算器", "别打开计算器，直接告诉我 12*7", "Do not open 计算器"])
+async def test_an_app_the_ear_leaves_out_is_not_opened_though_the_words_have_its_name(monkeypatch, words):
+    """What the words ask for is the ear's to say (OPEN_APP's description); an empty open_app opens nothing."""
+    monkeypatch.setattr("sys.platform", "win32")
+    toolkit, sent, asked, hints = Toolkit(), [], [], Hints()
+    hints.remember(words, "", False)
+    agent = agent_with(toolkit, sent, env={}, hints=hints)
+    await agent.run(act(words), "c", lambda kind, data: None, authorizing(asked, words=words))
+    assert sent and asked == [] and toolkit.calls == []
+    assert not any(CLOSED_MARK in code for code in toolkit.listed)  # nor is it looked up
+
+
+async def test_a_running_app_listed_by_its_program_is_read_by_its_start_menu_name_never_opened():
+    """Windows lists the classic Calculator as win32calc; patch 0011 puts its launch entry's name beside it."""
+    toolkit, asked, hints = Toolkit(running="'win32calc' 1 window(s), also '计算器'", closed=""), [], Hints()
+    hints.remember("打开计算器，算 12*7", "计算器", True)
+    agent = agent_with(toolkit, [], hints=hints)
+    await agent.run(act("打开计算器，算 12*7"), "c", lambda kind, data: None,
+                    authorizing(asked, words="打开计算器，算 12*7"))
+    assert asked == [("Read win32calc", look_code("win32calc"))] and agent.given is not None
+
+
+# The run log says why no app was chosen: counts and fixed words, never a name or the user's words.
+
+
+async def _first_look_mark(words, ear=None, *, acts=True, **driver):
+    toolkit, marks, hints = Toolkit(**driver), [], Hints()
+    if ear:
+        hints.remember(words, ear, False)
+    agent = agent_with(toolkit, [], hints=hints)
+    agent._mark = lambda event, **fields: marks.append((event, fields))
+    await agent.run(act(words), "c", lambda kind, data: None, authorizing([], acts=acts, words=words))
+    (mark,) = [fields for event, fields in marks if event == "first_look"]
+    assert isinstance(mark.pop("list_ms"), float)
+    return mark
+
+
+@pytest.mark.parametrize("words, ear, driver, said", [
+    ("算 12*7", None, {}, {"why": "none_named", "named": 0, "hint": "none", "closed": 0}),
+    ("打开记时本", "记时本", {}, {"why": "none_named", "named": 0, "hint": "given", "open": "unknown"}),
+    ("算 12*7", "计算器", {}, {"why": "none_named", "named": 0, "hint": "given", "open": "not_in_words"}),
+    ("Copy from Notes into Mail", None, {"running": "'Notes' 1 window(s)\n'Mail' 1 window(s)"},
+     {"why": "several_named", "named": 2, "windowed": 2, "hint": "none"}),
+    ("In Notes, add a line", None, {"running": "'Notes' 0 window(s)"}, {"why": "no_window", "windowed": 0}),
+    ("In Notes, add a line", None, {"running": ""}, {"why": "not_listed", "windowed": 0}),
+])
+async def test_the_log_says_why_no_app_was_chosen(words, ear, driver, said):
+    mark = await _first_look_mark(words, ear, **driver)
+    assert mark["ok"] is None and mark["request"] is True
+    assert {key: mark.get(key) for key in said} == said
+    names = ("Notes", "Mail", "计算", "记时本", "12*7")
+    assert not any(name in str(mark) for name in names)
+
+
+async def test_the_log_says_a_hint_was_left_out_where_the_run_opens_nothing():
+    mark = await _first_look_mark("打开计算器", "计算器", acts=False)
+    assert mark["hint"] == "not_used" and mark["why"] == "none_named"
+
+
+async def test_the_log_of_a_look_that_was_made_has_the_same_counts():
+    mark = await _first_look_mark("打开计算器", "计算器")
+    assert mark["ok"] is True and mark["opened"] is True and mark["hint"] == "given" and mark["open"] == "chosen"
+    assert "why" not in mark and mark["ms"] >= 0
+    mark = await _first_look_mark("In Notes, add a line", "Notes")
+    assert mark["ok"] is True and mark["named"] == 1 and mark["open"] == "running" and "opened" not in mark
+
+
+def test_an_open_that_is_not_made_has_its_reason():
+    running, closed = [("Notes", 1, ())], [("计算器", 0, ()), ("科学计算器", 0, ()), ("openSkydive", 0, ())]
+    for said, request, why in (("Notes", "open Notes", "running"), ("微信", "打开微信", "unknown"),
+                               ("计算器", "算一下", "not_in_words"), ("计算器", "打开科学计算器", "longer_name"),
+                               ("openSkydive", "open openSkydive", "own_app"), ("计算器", "打开计算器", "chosen")):
+        assert open_or_why(said, request, running, closed)[1] == why
+
+
+def test_the_words_may_have_the_name_in_another_case_only_for_the_one_app_the_ear_names():
+    """The ear wrote "打开 calculator" for "Calculator" 4 times of 4 (Linux, 12-23)."""
+    closed = [("Calculator", 0, ()), ("Notes", 0, ())]
+    assert open_or_why("Calculator", "打开 calculator 算一下 12 乘以 7。", [], closed) == ("Calculator", "chosen")
+    # The ear names no app to open: "notes" is a word, closed or running.
+    assert open_or_why("", "把 notes 发给他", [], closed) == (None, "unknown")
+    assert running_named("", "把 notes 发给他", [("Notes", 1, ())], []) is None
+    # Two apps whose names differ in case only: the name does not say which.
+    twins = [("Notes", 0, ()), ("notes", 0, ())]
+    assert open_or_why("notes", "open notes", [], twins) == (None, "unknown")
+    assert running_named("notes", "open notes", [("Notes", 1, ())], twins[1:]) is None
+    # The name is the start of another app's, which is the one the words name, in any case.
+    chrome, testing = ("Google Chrome", 0, ()), ("Google Chrome for Testing", 0, ())
+    words = "open google chrome for testing"
+    assert open_or_why("Google Chrome", words, [], [chrome, testing]) == (None, "longer_name")
+    assert running_named("Google Chrome", words, [("Google Chrome", 1, ())], [testing]) is None
+    assert open_or_why("Google Chrome", "open google chrome", [], [chrome, testing]) == ("Google Chrome", "chosen")
+    # A name inside a longer word, or one the words do not have, is still none.
+    assert open_or_why("Notes", "open keynotes", [], closed) == (None, "not_in_words")
+    assert open_or_why("Notes", "open the calculator", [], closed) == (None, "not_in_words")
+
+
+def test_a_running_app_the_ear_names_is_read_when_it_has_a_window():
+    running = [("gnome-calculator", 1, ("Calculator",)), ("Mail", 0, ()), ("openSkydive", 1, ())]
+    assert running_named("Calculator", "用 calculator 算 12*7", running, []) == "gnome-calculator"
+    assert running_named("Calculator", "算 12*7", running, []) is None  # the words do not name it
+    assert running_named("Mail", "open mail", running, []) is None  # no window to read
+    assert running_named("openSkydive", "open openskydive", running, []) is None  # never itself
+
+
+async def test_a_running_app_named_in_another_case_is_read_only_when_the_ear_names_it():
+    driver = {"running": "'Calculator' 1 window(s)\n'Notes' 1 window(s)", "closed": ""}
+    for ear, words, read in (("Calculator", "打开 calculator 算 12*7", "Calculator"), (None, "把 notes 发给他", None),
+                             ("Calculator", "把 Notes 里的数用 calculator 算一下", "Notes")):  # as written comes first
+        toolkit, asked, hints = Toolkit(**driver), [], Hints()
+        if ear:
+            hints.remember(words, ear, True)
+        sent = []
+        agent = agent_with(toolkit, sent, hints=hints)
+        await agent.run(act(words), "c", lambda kind, data: None, authorizing(asked, words=words))
+        assert asked == ([(f"Read {read}", look_code(read))] if read else []) and sent  # read, not opened
+
+
+# The limit on getting ready (code_loop.PREPARE_LIMIT): the driver's work before the brain's first call, the listing
+# and the open with its read. What the user takes (a pause, a question) is not counted.
+
+
+class HangingToolkit(Toolkit):
+    """A driver whose open is sent and never answers; its worker's reset waits for ``reset_done``."""
+
+    def __init__(self, hangs=1, **options):
+        super().__init__(**options)
+        self.hangs, self.opening, self.resetting = hangs, asyncio.Event(), asyncio.Event()
+        self.reset_done, self.resets = asyncio.Event(), 0
+        self.reset_done.set()
+
+    async def call(self, name, inputs):
+        self.calls.append(inputs)
+        if len(self.calls) <= self.hangs:
+            self.opening.set()
+            await asyncio.Event().wait()
+        return SimpleNamespace(success=True, data={"content": self.read}, error=None)
+
+    async def connection_call(self, name, inputs):
+        if "code" in inputs:
+            return await super().connection_call(name, inputs)
+        self.resets += 1
+        self.resetting.set()
+        await self.reset_done.wait()
+        return SimpleNamespace(isError=False, content=[])
+
+
+def _real_run(words):
+    """The real Authorizer and Arbiter of a run in Act mode."""
+    from openskydive_bridge.arbiter import Arbiter
+    from openskydive_bridge.authorizer import Authorizer
+    from openskydive_bridge.confirmation import Confirmations
+    from openskydive_bridge.gate import Gate
+    from openskydive_bridge.run import Run
+    from openskydive_bridge.scope import EveryApp
+
+    run, confirmations = Run("t1", lambda event: None), Confirmations()
+    arbiter = Arbiter(lambda: confirmations.waiting)
+    arbiter.begin(run.say)
+    authorize = Authorizer(run, Gate("act", EveryApp()), confirmations, arbiter,
+                           on_refused=lambda title, code: None, acts_on_apps=True)
+    authorize.asked_for = words
+    return arbiter, authorize
+
+
+def _spoken(toolkit, sent, words, only=False):
+    hints, marks = Hints(), []
+    hints.remember(words, "计算器", only)
+    agent = agent_with(toolkit, sent, env={}, hints=hints)
+    agent._mark = lambda event, **fields: marks.append((event, fields))
+    return agent, marks
+
+
+@pytest.mark.parametrize("words, only", [("打开计算器，算 12*7", False), ("打开计算器", True)])
+async def test_an_open_past_the_limit_is_cut_and_the_brain_is_told_the_app_may_still_be_opening(
+        monkeypatch, words, only):
+    monkeypatch.setattr(code_loop, "PREPARE_LIMIT", 0.1)
+    toolkit, sent = HangingToolkit(), []
+    agent, marks = _spoken(toolkit, sent, words, only)
+    await asyncio.wait_for(agent.run(act(words), "c", lambda kind, data: None, authorizing([], words=words)), 3)
+    assert len(sent) == 1 and len(toolkit.calls) == 1 and toolkit.resets == 1  # opened once, by nobody again
+    content = agent.given[1]["content"]
+    assert UNFINISHED_NOTE.format(app="计算器") in content and OPENED_NOTE.format(app="计算器") not in content
+    assert "15 s" not in content  # not the limit of the model's own calls
+    (mark,) = [fields for event, fields in marks if event == "first_look"]
+    assert mark["cut"] is True and mark["ok"] is False
+
+
+async def test_the_listing_counts_toward_the_limit_and_a_pause_does_not(monkeypatch):
+    from openskydive_bridge.arbiter import pause_button, resume_button
+
+    monkeypatch.setattr(code_loop, "PREPARE_LIMIT", 0.6)
+    words = "打开计算器，算 12*7"
+    toolkit, sent = HangingToolkit(), []
+    lists = toolkit.connection_call
+
+    async def slow(name, inputs):
+        await asyncio.sleep(0.4 if "code" in inputs else 0)
+        return await lists(name, inputs)
+
+    toolkit.connection = SimpleNamespace(call=slow)
+    agent, _ = _spoken(toolkit, sent, words)
+    await asyncio.wait_for(agent.run(act(words), "c", lambda kind, data: None, authorizing([], words=words)), 5)
+    seconds = float(re.search(r"Stopped after ([\d.]+) s", agent.given[1]["content"])[1])
+    assert seconds <= 0.21  # what the listing left
+
+    toolkit, sent = HangingToolkit(hangs=0), []
+    agent, _ = _spoken(toolkit, sent, words)
+    arbiter, authorize = _real_run(words)
+    arbiter.signal(pause_button("Paused"))
+    task = asyncio.ensure_future(agent.run(act(words), "c", lambda kind, data: None, authorize))
+    await asyncio.sleep(0.8)  # longer than the limit
+    assert toolkit.calls == [] and not task.done()
+    arbiter.signal(resume_button())
+    await asyncio.wait_for(task, 5)
+    assert len(toolkit.calls) == 1 and OPENED_NOTE.format(app="计算器") in agent.given[1]["content"]
+
+
+async def test_a_stop_after_the_limit_ends_the_run_with_no_second_open_and_no_brain(monkeypatch):
+    """The limit is reached and the driver's worker is being reset when the user stops."""
+    from openskydive_bridge.arbiter import stop
+
+    monkeypatch.setattr(code_loop, "PREPARE_LIMIT", 0.1)
+    words = "打开计算器，算 12*7"
+    toolkit, sent = HangingToolkit(), []
+    toolkit.reset_done.clear()
+    agent, _ = _spoken(toolkit, sent, words)
+    arbiter, authorize = _real_run(words)
+    task = asyncio.ensure_future(agent.run(act(words), "c", lambda kind, data: None, authorize))
+    await asyncio.wait_for(toolkit.resetting.wait(), 3)
+    arbiter.signal(stop())
+    task.cancel()
+    await asyncio.sleep(0.05)
+    toolkit.reset_done.set()
+    await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), 5)
+    assert task.cancelled() and sent == [] and len(toolkit.calls) == 1
+
+
+async def test_a_stop_while_the_app_is_being_opened_cuts_the_open_and_asks_no_brain():
+    from openskydive_bridge.arbiter import stop
+
+    words = "打开计算器，算 12*7"
+    toolkit, sent = HangingToolkit(), []
+    agent, _ = _spoken(toolkit, sent, words)
+    arbiter, authorize = _real_run(words)
+    task = asyncio.ensure_future(agent.run(act(words), "c", lambda kind, data: None, authorize))
+    await asyncio.wait_for(toolkit.opening.wait(), 3)
+    arbiter.signal(stop())
+    task.cancel()
+    await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), 5)
+    assert task.cancelled() and sent == [] and len(toolkit.calls) == 1 and toolkit.resets == 1
+
+
+async def test_element_numbers_from_before_the_limit_are_refused_after_it(monkeypatch):
+    """The cut resets the driver's worker, which numbers the elements anew: a number the model has from an earlier
+    turn must not reach the driver, which would press another button."""
+    from openskydive_bridge.id_ledger import STALE_IDS
+
+    monkeypatch.setattr(code_loop, "PREPARE_LIMIT", 0.1)
+    words, sent = "打开计算器，算 12*7", []
+    toolkit = HangingToolkit(hangs=0)
+    agent, _ = _spoken(toolkit, sent, words)
+    click = "app = computer.app('计算器')\napp.element(0).click()"
+    # An earlier turn's read gave the model the number, which works in that driver session.
+    await toolkit.call("computer_use", {"title": "Read", "code": look_code("计算器")})
+    agent.ledger.plan()
+    assert (await toolkit.call("computer_use", {"title": "AC", "code": click})).success
+    sent_before, session = len(toolkit.calls), agent.session
+    toolkit.hangs = sent_before + 1
+    await asyncio.wait_for(agent.run(act(words), "c", lambda kind, data: None, authorizing([], words=words)), 3)
+    assert agent.session == session + 1 and len(toolkit.calls) == sent_before + 1
+    out = await toolkit.call("computer_use", {"title": "AC", "code": click})
+    assert out.error == STALE_IDS and len(toolkit.calls) == sent_before + 1  # refused here, not sent

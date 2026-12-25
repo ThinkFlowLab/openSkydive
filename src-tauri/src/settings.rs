@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::brain::Brain;
 use crate::language::{language_or_auto, Language};
 use crate::model_ref::ModelRef;
-use crate::providers::{self, ADDRESS_VARIABLE};
+use crate::providers::{self, ADDRESS_VARIABLE, SERVER_VARIABLE};
 
 /// Where the bar opens: the top of the screen, or under the tray icon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -152,13 +152,43 @@ pub enum UiLanguage {
     English,
 }
 
+/// A model the person connected. A custom server's model has its address, and none for the one in the shell's variable.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedModel {
+    #[serde(flatten)]
+    pub model: ModelRef,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+}
+
+impl SavedModel {
+    fn in_use(settings: &Settings) -> Self {
+        let custom = providers::required_variable(&settings.model.provider) == Some(ADDRESS_VARIABLE);
+        Self { model: settings.model.clone(), address: settings.custom_address.clone().filter(|_| custom) }
+    }
+}
+
+const UNNAMED_ENTRY: &str = "unnamedEntryAddress";
+
+/// The oldest saved model goes when one more is connected.
+const MAX_SAVED_MODELS: usize = 20;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     pub ui_language: UiLanguage,
     pub model: ModelRef,
+    /// The models the person connected, the newest last, to switch between; Demo is never one (`with_model_listed`).
+    #[serde(deserialize_with = "known_models")]
+    pub saved_models: Vec<SavedModel>,
     /// The Custom provider's server; none until one is entered. Kept while another provider is in use.
     pub custom_address: Option<String>,
+    /// The custom server that the keychain entry without an address was saved for, empty where nothing says it
+    /// (`FileStore::note_unnamed_entry`). Without it, the entry is used for no server.
+    pub unnamed_entry_address: Option<String>,
+    /// Where the servers that need no key run, by provider id; a provider without an entry uses its listed address.
+    #[serde(deserialize_with = "known_addresses")]
+    pub server_addresses: BTreeMap<String, String>,
     /// The workspace Qwen is reached in; none until one is entered, and then the shell's variables decide.
     #[serde(deserialize_with = "known_or_default")]
     pub qwen_workspace: Option<QwenWorkspace>,
@@ -223,6 +253,24 @@ where
     Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
+/// Like `known_or_default`, entry by entry: one that cannot be read is left out, and the others stay.
+fn known_models<'de, D>(deserializer: D) -> Result<Vec<SavedModel>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let read: Vec<serde_json::Value> = known_or_default(deserializer)?;
+    Ok(read.into_iter().filter_map(|model| serde_json::from_value(model).ok()).collect())
+}
+
+/// Like `known_models`, for the addresses.
+fn known_addresses<'de, D>(deserializer: D) -> Result<BTreeMap<String, String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let read: BTreeMap<String, serde_json::Value> = known_or_default(deserializer)?;
+    Ok(read.into_iter().filter_map(|(id, address)| Some((id, address.as_str()?.to_string()))).collect())
+}
+
 /// A voice only a newer version knows was still picked by the person: it reads as dictation, never as no pick.
 fn picked_voice<'de, D>(deserializer: D) -> Result<Option<VoiceSource>, D::Error>
 where
@@ -285,7 +333,10 @@ impl Default for Settings {
                 provider: "openrouter".into(),
                 model: "qwen/qwen4-35b-a3b".into(),
             },
+            saved_models: Vec::new(),
             custom_address: None,
+            unnamed_entry_address: None,
+            server_addresses: BTreeMap::new(),
             qwen_workspace: None,
             task_model: TaskModel::default(),
             appearance: Appearance::default(),
@@ -339,14 +390,16 @@ impl Settings {
         self.private_mode.then(|| self.private_app.as_deref().unwrap_or(""))
     }
 
-    /// The address the bridge is given for a provider that has none of its own: the one entered in Settings, or else
-    /// the shell's variable.
+    /// The address the bridge is given. A custom server has the one entered in Settings, or else the shell's variable.
+    /// A server that needs no key has the one entered here. Without one the variable is given empty, for the listed
+    /// address: the bridge would otherwise take what the app was started with.
     pub fn address_env(&self, shell: &dyn Fn(&str) -> Option<String>) -> Option<(String, String)> {
-        if providers::required_variable(&self.model.provider) != Some(ADDRESS_VARIABLE) {
-            return None;
-        }
-        let address = self.custom_address.clone().or_else(|| shell(ADDRESS_VARIABLE))?;
-        Some((ADDRESS_VARIABLE.into(), address))
+        let (variable, address) = match providers::required_variable(&self.model.provider) {
+            Some(ADDRESS_VARIABLE) => (ADDRESS_VARIABLE, self.custom_address.clone().or_else(|| shell(ADDRESS_VARIABLE))?),
+            None => (SERVER_VARIABLE, self.server_addresses.get(&self.model.provider).cloned().unwrap_or_default()),
+            Some(_) => return None,
+        };
+        Some((variable.into(), address))
     }
 
     /// A variable's value: from the saved Qwen workspace for the two that name it, or else what `lookup` finds.
@@ -381,6 +434,42 @@ impl Settings {
             voice_pictures: before.voice_pictures.clone(),
             ..self
         }
+    }
+
+    /// These settings with the model in use among the saved ones, and the one used before it where the file is from before
+    /// the list. Only a model that is `ready` is added: the suggestion of a new installation was never connected.
+    pub fn with_model_listed(mut self, before: &Settings, ready: impl Fn(&Settings) -> bool) -> Self {
+        let now = self.clone();
+        let replaced = before.saved_models.is_empty() && SavedModel::in_use(before) != SavedModel::in_use(&now);
+        for each in [replaced.then_some(before), Some(&now)].into_iter().flatten() {
+            let entry = SavedModel::in_use(each);
+            if !each.model.is_demo() && !self.saved_models.contains(&entry) && ready(each) {
+                self.saved_models.push(entry);
+            }
+        }
+        let extra = self.saved_models.len().saturating_sub(MAX_SAVED_MODELS);
+        self.saved_models.drain(..extra);
+        self
+    }
+
+    /// These settings with the owner of the keychain entry without an address as it was. Where none was noted before the
+    /// address changes, it is nobody's.
+    pub fn with_unnamed_key_kept(self, before: &Settings) -> Self {
+        let moved = self.custom_address != before.custom_address;
+        let unnamed_entry_address = before.unnamed_entry_address.clone().or_else(|| moved.then(String::new));
+        Self { unnamed_entry_address, ..self }
+    }
+
+    /// Where a custom server is: at `given`, or the one in use when none is given. Empty text stands for the address in the
+    /// shell's variable, and is the answer when there is none.
+    pub fn server_address(&self, given: Option<&str>, shell: &dyn Fn(&str) -> Option<String>) -> String {
+        let entered = given.or(self.custom_address.as_deref()).filter(|address| !address.is_empty());
+        entered.map(String::from).or_else(|| shell(ADDRESS_VARIABLE)).unwrap_or_default()
+    }
+
+    /// Whether the keychain entry without an address was saved for this server.
+    pub fn has_unnamed_entry(&self, address: &str) -> bool {
+        !address.is_empty() && self.unnamed_entry_address.as_deref() == Some(address)
     }
 
     /// These settings without the voice choices that end with a change from `before`: Private mode forgets the pictures
@@ -427,7 +516,7 @@ impl Settings {
     /// Whether going to `after` needs a new bridge, which reads these settings only when it starts. A bridge running
     /// a task is replaced once the task ends, so a change applies from the next task.
     pub fn restarts_bridge(&self, after: &Settings) -> bool {
-        let reached = |now: &Settings| (now.model.clone(), now.custom_address.clone(), now.qwen_workspace.clone());
+        let reached = |now: &Settings| (now.model.clone(), now.custom_address.clone(), now.server_addresses.clone(), now.qwen_workspace.clone());
         reached(self) != reached(after)
             || (self.brain(), self.voice_source) != (after.brain(), after.voice_source)
             || self.confirm_risky != after.confirm_risky
@@ -663,6 +752,25 @@ impl FileStore {
         }
         if let Err(error) = self.write(&fields) {
             eprintln!("openSkydive: could not take the old background switch out of the settings: {error}");
+        }
+    }
+
+    /// Notes once which custom server the keychain entry without an address was saved for: the one in use as this version
+    /// first starts, before a save or an edit by hand can change it. Without a file nothing says it. A file that cannot be
+    /// read is left as it is.
+    pub fn note_unnamed_entry(&self, shell: &dyn Fn(&str) -> Option<String>) {
+        let Ok(read) = self.fields() else { return };
+        let mut fields = read.unwrap_or_default();
+        if fields.get(UNNAMED_ENTRY).is_some_and(serde_json::Value::is_string) {
+            return;
+        }
+        let entered = fields.get("customAddress").and_then(serde_json::Value::as_str).map(String::from);
+        let custom = fields.get("model").is_some_and(|model| model["provider"] == "custom");
+        // Asked once: an address that the shell names only later says nothing of the key's server.
+        let owner = entered.or_else(|| custom.then(|| shell(ADDRESS_VARIABLE)).flatten()).unwrap_or_default();
+        fields.insert(UNNAMED_ENTRY.into(), owner.into());
+        if let Err(error) = self.write(&fields) {
+            eprintln!("openSkydive: could not note which server the saved key is for: {error}");
         }
     }
 
@@ -910,6 +1018,243 @@ mod tests {
         assert_eq!(given(&custom(None), &|_| None), None);
         let openrouter = Settings { model: Settings::default().model, ..custom(Some("https://entered/v1")) };
         assert_eq!(given(&openrouter, &shell), None);
+    }
+
+    #[test]
+    fn a_server_without_a_key_is_reached_where_the_person_says_and_never_where_the_shell_says() {
+        let (_dir, store) = store();
+        let shell = |_: &str| Some("http://from-shell/v1".to_string());
+        let ollama = |address: Option<&str>| Settings {
+            model: ModelRef::parse("ollama/qwen3.5:9b").unwrap(),
+            server_addresses: address.map(|a| ("ollama".to_string(), a.to_string())).into_iter().collect(),
+            ..custom(Some("https://custom/v1"))
+        };
+        let moved = ollama(Some("http://gpu:11434/v1"));
+        assert_eq!(moved.address_env(&shell), Some(("OPENSKYDIVE_SERVER_URL".into(), "http://gpu:11434/v1".into())));
+        let listed = Some(("OPENSKYDIVE_SERVER_URL".into(), String::new()));
+        assert_eq!(ollama(None).address_env(&shell), listed);
+        let studio = Settings { model: ModelRef::parse("lmstudio/m").unwrap(), ..moved.clone() };
+        assert_eq!(studio.address_env(&shell), listed);
+        assert_eq!(Settings { model: Settings::default().model, ..moved.clone() }.address_env(&shell), None);
+        assert!(ollama(None).restarts_bridge(&moved));
+        store.save(&moved).unwrap();
+        assert_eq!(store.load(), moved);
+        fs::write(&store.path, r#"{"serverAddresses":{"ollama":"http://gpu/v1","lmstudio":7}}"#).unwrap();
+        assert_eq!(store.load().server_addresses, [("ollama".to_string(), "http://gpu/v1".to_string())].into());
+        fs::write(&store.path, r#"{"model":{"provider":"ollama","model":"m"},"serverAddresses":7,"micOn":false}"#).unwrap();
+        assert_eq!((store.load().server_addresses.len(), store.load().model.provider.as_str(), store.load().mic_on), (0, "ollama", false));
+    }
+
+    #[test]
+    fn each_connected_model_stays_in_the_list_and_demo_and_an_unused_suggestion_do_not() {
+        let model = |text: &str| ModelRef::parse(text).unwrap();
+        let using = |text: &str, saved: &[&str]| Settings {
+            model: model(text),
+            saved_models: saved.iter().map(|each| SavedModel { model: model(each), address: None }).collect(),
+            ..Settings::default()
+        };
+        let listed = |after: Settings, before: &Settings| -> Vec<String> {
+            after.with_model_listed(before, |_| true).saved_models.iter().map(|each| each.model.to_string()).collect()
+        };
+        let with_key_for = |ready: &'static str, after: Settings, before: Settings| -> Vec<String> {
+            let listed = after.with_model_listed(&before, |each| each.model.provider == ready);
+            listed.saved_models.iter().map(|each| each.model.to_string()).collect()
+        };
+        let suggestion = Settings::default().model.to_string();
+        assert_eq!(with_key_for("ollama", using("ollama/a", &[]), Settings::default()), ["ollama/a"], "a suggestion that was never connected");
+        assert_eq!(with_key_for("ollama", Settings::default(), Settings::default()), [""; 0], "a save before any model was connected");
+        assert_eq!(with_key_for("openrouter", using("openrouter/b", &[]), Settings::default()), [suggestion, "openrouter/b".into()], "the suggestion in real use");
+        assert_eq!(listed(using("ollama/a", &[]), &using("openai/old", &[])), ["openai/old", "ollama/a"]);
+        assert_eq!(listed(using("ollama/a", &["ollama/a", "openai/b"]), &using("openai/b", &["ollama/a", "openai/b"])), ["ollama/a", "openai/b"]);
+        assert_eq!(listed(using("ollama/a", &["ollama/a"]), &using("ollama/a", &["ollama/a", "openai/b"])), ["ollama/a"], "a removed one stays away");
+        assert_eq!(listed(using("ollama/a", &["ollama/a"]), &using("openai/b", &["ollama/a"])), ["ollama/a"], "only a file from before the list");
+        let demo = Settings { model: ModelRef::demo(), ..using("ollama/a", &["ollama/a"]) };
+        assert_eq!(listed(demo.clone(), &using("ollama/a", &["ollama/a"])), ["ollama/a"]);
+        assert_eq!(listed(using("ollama/a", &[]), &Settings { saved_models: Vec::new(), ..demo }), ["ollama/a"]);
+        let many: Vec<String> = (0..20).map(|n| format!("ollama/m{n}")).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        let kept = listed(using("ollama/new", &many), &using("ollama/m1", &many));
+        assert_eq!((kept.len(), kept[0].as_str(), kept[19].as_str()), (20, "ollama/m1", "ollama/new"));
+    }
+
+    #[test]
+    fn a_custom_model_is_saved_with_its_server() {
+        let (_dir, store) = store();
+        let a = custom(Some("https://server-a/v1")).with_model_listed(&Settings::default(), |_| true);
+        let b = Settings { custom_address: Some("https://server-b/v1".into()), ..a.clone() }.with_model_listed(&a, |_| true);
+        let shell = Settings { custom_address: None, ..b.clone() }.with_model_listed(&b, |_| true);
+        let ollama = Settings { model: ModelRef::parse("ollama/m").unwrap(), ..shell.clone() };
+        let all = Settings { custom_address: b.custom_address.clone(), ..ollama }.with_model_listed(&shell, |_| true);
+        let addresses: Vec<_> = all.saved_models.iter().map(|each| each.address.as_deref()).collect();
+        let suggested = Settings::default().model;
+        assert_eq!(all.saved_models[0].model, suggested);
+        assert_eq!(addresses[1..], [Some("https://server-a/v1"), Some("https://server-b/v1"), None, None]);
+        store.save(&all).unwrap();
+        assert_eq!(store.load(), all);
+        let saved = serde_json::to_value(&all).unwrap()["savedModels"].clone();
+        assert_eq!(saved[1], serde_json::json!({"provider": "custom", "model": "my-model", "address": "https://server-a/v1"}));
+        assert_eq!(saved[4], serde_json::json!({"provider": "ollama", "model": "m"}));
+    }
+
+    use crate::keys::{KeyVault, ServerVault};
+
+    /// A keychain in memory.
+    #[derive(Default)]
+    struct Vault(Mutex<BTreeMap<String, String>>);
+
+    impl KeyVault for Vault {
+        fn get(&self, variable: &str) -> Option<String> {
+            self.0.lock().unwrap().get(variable).cloned()
+        }
+        fn set(&self, variable: &str, key: &str) -> Result<(), String> {
+            self.0.lock().unwrap().insert(variable.into(), key.into());
+            Ok(())
+        }
+    }
+
+    const KEY: &str = "OPENSKYDIVE_API_KEY";
+    const A: &str = "https://server-a/v1";
+    const B: &str = "https://server-b/v1";
+
+    fn at<'a>(settings: &'a Settings, vault: &'a Vault, shell: &'a (dyn Fn(&str) -> Option<String> + Sync), address: Option<&'a str>) -> ServerVault<'a> {
+        ServerVault { vault, settings, shell, address }
+    }
+
+    fn moved(before: &Settings, address: Option<&str>) -> Settings {
+        Settings { custom_address: address.map(String::from), ..before.clone() }.with_unnamed_key_kept(before)
+    }
+
+    #[test]
+    fn each_custom_server_gets_its_own_key_alone() {
+        let vault = Vault::default();
+        let key = |settings: &Settings, address| at(settings, &vault, &|_| None, address).get(KEY);
+        let set = |settings: &Settings, name: &str, value: &str| at(settings, &vault, &|_| None, None).set(name, value);
+        // From before each server had its own: one key, for the server noted at the first start.
+        vault.set(KEY, "old-key").unwrap();
+        assert_eq!(key(&custom(Some(A)), None), None, "nobody's until it is noted");
+        assert_eq!(key(&moved(&moved(&custom(Some(A)), Some(B)), Some(A)), None), None);
+        let a = Settings { unnamed_entry_address: Some(A.into()), ..custom(Some(A)) };
+        assert_eq!(key(&a, None).as_deref(), Some("old-key"));
+        assert_eq!(key(&a, Some(B)), None, "before server-b is saved");
+        let b = moved(&a, Some(B));
+        assert_eq!(key(&b, None), None);
+        set(&b, KEY, "key-b").unwrap();
+        assert_eq!(key(&b, None).as_deref(), Some("key-b"));
+        let back = moved(&moved(&b, Some("https://server-c/v1")), Some(A));
+        assert_eq!(key(&back, None).as_deref(), Some("old-key"));
+        set(&back, KEY, "new-key").unwrap();
+        assert_eq!((key(&back, None).as_deref(), key(&b, None).as_deref()), (Some("new-key"), Some("key-b")));
+        // Other keys are not kept by address.
+        set(&back, "OPENAI_API_KEY", "openai").unwrap();
+        assert_eq!(vault.get("OPENAI_API_KEY").as_deref(), Some("openai"));
+        assert_eq!(at(&b, &vault, &|_| None, None).get("OPENAI_API_KEY").as_deref(), Some("openai"));
+    }
+
+    #[test]
+    fn a_key_for_the_shells_server_stays_there_when_the_variable_changes() {
+        let vault = Vault::default();
+        let (in_a, in_b) = (|name: &str| (name == ADDRESS_VARIABLE).then(|| A.to_string()), |name: &str| (name == ADDRESS_VARIABLE).then(|| B.to_string()));
+        let shells = custom(None);
+        at(&shells, &vault, &in_a, None).set(KEY, "key-a").unwrap();
+        assert_eq!(at(&shells, &vault, &in_a, Some("")).get(KEY).as_deref(), Some("key-a"));
+        assert_eq!(at(&shells, &vault, &in_b, None).get(KEY), None);
+        // The same server, entered in the form.
+        assert_eq!(at(&custom(Some(A)), &vault, &in_b, None).get(KEY).as_deref(), Some("key-a"));
+        assert!(at(&shells, &vault, &|_| None, None).set(KEY, "no-server").is_err());
+    }
+
+    #[test]
+    fn a_key_in_the_shell_goes_only_to_the_server_the_shell_names() {
+        let vault = Vault::default();
+        let shell = |name: &str| match name {
+            ADDRESS_VARIABLE => Some(A.to_string()),
+            KEY => Some("shell-key".to_string()),
+            _ => Some("other".to_string()),
+        };
+        let without_address = |name: &str| (name == KEY).then(|| "shell-key".to_string());
+        let given = |settings: &Settings, shell: &(dyn Fn(&str) -> Option<String> + Sync)| at(settings, &vault, shell, None).given(KEY).unwrap();
+        let pair = |key: &str| (KEY.to_string(), key.to_string());
+        assert_eq!(given(&custom(None), &shell), pair("shell-key"));
+        assert_eq!(given(&custom(Some(A)), &shell), pair("shell-key"), "the same server, entered in the form");
+        assert_eq!(given(&custom(Some(B)), &shell), pair(""), "empty, over what the bridge would inherit");
+        assert_eq!(given(&custom(Some(A)), &without_address), pair(""));
+        at(&custom(Some(B)), &vault, &shell, None).set(KEY, "key-b").unwrap();
+        assert_eq!(given(&custom(Some(B)), &shell), pair("key-b"));
+        // Other keys come from the shell as before, and are not given when there is none.
+        assert_eq!(at(&custom(Some(B)), &vault, &shell, None).given("OPENAI_API_KEY").unwrap().1, "other");
+        assert_eq!(at(&custom(Some(B)), &vault, &|_| None, None).given("OPENAI_API_KEY"), None);
+    }
+
+    #[test]
+    fn the_old_keychain_entry_belongs_to_the_server_in_use_at_the_first_start_and_to_no_other() {
+        let (_dir, store) = store();
+        let in_shell = |name: &str| (name == ADDRESS_VARIABLE).then(|| A.to_string());
+        let vault = Vault::default();
+        vault.set(KEY, "old-key").unwrap();
+        let after_start = |file: Option<&str>, shell: &dyn Fn(&str) -> Option<String>| {
+            store.save(&Settings::default()).unwrap();
+            match file {
+                Some(text) => fs::write(&store.path, text).unwrap(),
+                None => fs::remove_file(&store.path).unwrap(),
+            }
+            let fresh = FileStore::new(store.path.clone());
+            fresh.note_unnamed_entry(shell);
+            fresh
+        };
+        let key = |settings: &Settings, shell: &(dyn Fn(&str) -> Option<String> + Sync)| at(settings, &vault, shell, None).get(KEY);
+        let entered = after_start(Some(r#"{"model":{"provider":"custom","model":"m"},"customAddress":"https://server-a/v1","later":1}"#), &|_| None);
+        assert_eq!(key(&entered.load(), &|_| None).as_deref(), Some("old-key"));
+        // An edit by hand, before any save, and another start.
+        let text = fs::read_to_string(&entered.path).unwrap();
+        assert!(text.contains("later"), "the rest of the file stays");
+        fs::write(&entered.path, text.replace("\"customAddress\": \"https://server-a/v1\"", "\"customAddress\": \"https://server-b/v1\"")).unwrap();
+        entered.note_unnamed_entry(&|_| None);
+        let edited = entered.load();
+        assert_eq!((edited.custom_address.as_deref(), key(&edited, &|_| None)), (Some(B), None));
+        // The shell's server.
+        let shells = after_start(Some(r#"{"model":{"provider":"custom","model":"m"}}"#), &in_shell).load();
+        assert_eq!(key(&shells, &in_shell).as_deref(), Some("old-key"));
+        // Where the shell named no server at the first start, no server gets the key: not one it names later, and not
+        // one written into the file by hand.
+        let silent = after_start(Some(r#"{"model":{"provider":"custom","model":"m"}}"#), &|_| None);
+        silent.note_unnamed_entry(&in_shell);
+        assert_eq!(key(&silent.load(), &in_shell), None);
+        let mut file: serde_json::Value = serde_json::from_slice(&fs::read(&silent.path).unwrap()).unwrap();
+        file["customAddress"] = B.into();
+        fs::write(&silent.path, file.to_string()).unwrap();
+        silent.note_unnamed_entry(&|_| None);
+        assert_eq!(key(&silent.load(), &|_| None), None);
+        // Settings that were reset, or never named a custom server, do not say whose it is.
+        for file in [None, Some(r#"{"model":{"provider":"openai","model":"m"}}"#)] {
+            let unknown = after_start(file, &in_shell).load();
+            assert_eq!(key(&unknown, &in_shell), None);
+            assert_eq!(key(&moved(&unknown, Some(A)), &in_shell), None);
+        }
+        fs::write(&store.path, "{ not json").unwrap();
+        FileStore::new(store.path.clone()).note_unnamed_entry(&|_| None);
+        assert_eq!(fs::read_to_string(&store.path).unwrap(), "{ not json");
+    }
+
+    #[test]
+    fn the_first_save_after_an_upgrade_lists_the_old_server_of_the_same_model() {
+        let after = moved(&custom(Some(A)), Some(B)).with_model_listed(&custom(Some(A)), |_| true);
+        let addresses: Vec<_> = after.saved_models.iter().map(|each| each.address.as_deref()).collect();
+        assert_eq!(addresses, [Some(A), Some(B)]);
+    }
+
+    #[test]
+    fn a_settings_file_from_before_the_saved_models_loads_as_it_was() {
+        let (_dir, store) = store();
+        store.save(&Settings::default()).unwrap();
+        fs::write(&store.path, r#"{"model":{"provider":"openai","model":"m"},"keepHistory":false}"#).unwrap();
+        let old = store.load();
+        assert_eq!((old.model.to_string(), old.saved_models.len(), old.keep_history), ("openai/m".into(), 0, false));
+        let next = old.clone().with_model_listed(&old, |_| true);
+        store.save(&next).unwrap();
+        assert_eq!(store.load(), next);
+        fs::write(&store.path, r#"{"savedModels":[{"provider":"openai","model":"m"},{"provider":7},"x"]}"#).unwrap();
+        assert_eq!(store.load().saved_models, [SavedModel { model: old.model.clone(), address: None }]);
+        assert!(!old.restarts_bridge(&next), "a longer list needs no new bridge");
     }
 
     #[test]
@@ -1686,6 +2031,17 @@ mod tests {
         assert_eq!(serde_json::to_value(&settings).unwrap()["uiLanguage"], "zh-CN");
         let future: Settings = serde_json::from_str(r#"{"uiLanguage":"fr","privateMode":true}"#).unwrap();
         assert_eq!((future.ui_language, future.private_mode), (UiLanguage::English, true));
+    }
+
+    #[test]
+    fn every_interface_language_the_picker_lists_is_kept() {
+        let listed: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(include_str!("../../src/i18n/locales.json")).unwrap();
+        assert!(listed.contains_key("en"));
+        for tag in listed.keys() {
+            let settings: Settings = serde_json::from_value(serde_json::json!({ "uiLanguage": tag })).unwrap();
+            assert_eq!(serde_json::to_value(&settings).unwrap()["uiLanguage"], tag.as_str());
+        }
     }
 
     #[test]

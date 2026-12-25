@@ -21,7 +21,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from openskydive_bridge import authorizer
+from openskydive_bridge import authorizer, live_brain
 from openskydive_bridge.app_bindings import Bindings
 from openskydive_bridge.confirmation import STEERED_NOTE
 from openskydive_bridge.element_check import ElementCheck
@@ -279,6 +279,13 @@ FILE, SHELL = 'computer.app("Finder").point((5, 5), window=0)', 'computer.app("T
 async def test_pasted_text_is_asked_about_and_shown():
     for code in ('computer.app("Terminal").paste("rm x\\n")', 'computer.app("Terminal").element(7).paste("rm x\\n")'):
         assert await asked(code, confirm=False) == ['Run in Terminal: "rm x⏎"?']
+
+
+async def test_text_that_may_be_pasted_is_asked_about_and_shown(monkeypatch):
+    monkeypatch.setattr(live_brain.sys, "platform", "linux")
+    code = live_brain.translate("type", {"app": 1, "title": "Go on", "text": "rm тест", "enter": True}, None)["code"]
+    asks = await asked(code.replace("computer.app(1)", 'computer.app("Terminal")'), confirm=False)
+    assert len(asks) == 1 and asks[0].startswith('Run in Terminal: "rm тест"') and "\u23ce" in asks[0]
 
 
 @pytest.mark.parametrize("keys", ["cmd+v", "Ctrl+Shift+V", "shift+Insert"])
@@ -687,6 +694,52 @@ def test_code_that_may_go_two_ways_is_straight_only_when_it_just_reads(tried, wh
 
     where = where.replace("SAY", "print('Window 2 has closed, so the whole app is read.')")
     assert not _straight(where.format(tried)) and _straight(where.format("app.read()"))
+
+
+@pytest.mark.parametrize("read", [False, True])
+@pytest.mark.parametrize("more, shown", [({"enter": True}, "ls⏎rm -rf x⏎"), ({"element": 7}, "ls⏎rm -rf x")])
+async def test_the_lines_the_live_model_pastes_into_a_terminal_are_the_ones_agreed_to(monkeypatch, read, more, shown):
+    from openskydive_bridge.live_brain import translate
+
+    monkeypatch.setattr("openskydive_bridge.live_brain.sys.platform", "linux")
+    steps = in_terminal(apps=Apps(commands=names(["Terminal"]), others=names(["Notes"]), front_name="Notes"))
+    await steps.step("List the apps", "print(computer.list_apps())")
+    steps.authorize.step_ended("tool_result", {"result": 'app=1 "Terminal" (running) · 1 window "~"'})
+    code = translate("type", {"app": 1, "title": "Go", "text": "ls\nrm -rf x", **more}, None, read=read, window=2)["code"]
+    assert "raise ComputerUseError" in code
+    assert isinstance(await steps.step("Go", code), Call)
+    assert len(steps.questions) == 1 and steps.questions[0].startswith(f'Run in Terminal: "{shown}" (some programs')
+    assert steps.authorize.agreed_paste(code) == "ls\nrm -rf x"
+
+
+@pytest.mark.parametrize("line", ["import time as app", "import time, os", "from time import sleep", "if True:\n    import time"])
+def test_only_the_plain_import_of_a_wait_is_straight(line):
+    from openskydive_bridge.runs_commands import _straight
+
+    assert _straight("import time\ntime.sleep(1)", waits=True) and not _straight("import time") and not _straight(line, waits=True)
+
+
+async def test_the_enter_after_text_that_the_live_model_typed_is_asked_about_too(monkeypatch):
+    from openskydive_bridge.live_brain import translate
+
+    monkeypatch.setattr("openskydive_bridge.live_brain.sys.platform", "linux")
+    steps = in_terminal()
+    for name, args in (("type", {"text": "ls"}), ("key", {"key": "Return"})):
+        code = translate(name, {"app": 1, "title": "Go", **args}, None)["code"].replace("computer.app(1)", 'computer.app("Terminal")')
+        assert isinstance(await steps.step("Go", code), Call)
+    assert steps.questions[0] == 'Run in Terminal: "ls"?' and len(steps.questions) == 2
+
+
+@pytest.mark.parametrize("line", [
+    "if not went.detail.endswith('x'):\n    app.type_text('rm')", "if not went.detail.endswith('x'):\n    raise ComputerUseError(dict(a=go()))",
+    "if not went.detail.endswith(go()):\n    raise ComputerUseError(dict(a=1))", "if not go().detail.endswith('x'):\n    raise ComputerUseError(dict(a=1))",
+    "if not went.detail.endswith('x'):\n    raise ComputerUseError(dict(a=1))\nelse:\n    go()", "if went:\n    raise ComputerUseError(dict(a=1))",
+    "if not went.detail.endswith('x'):\n    raise ComputerUseError(dict(a=1)) from go()", "if not went.detail.endswith('x'):\n    raise go(dict(a=1))",
+    "if not went.detail.endswith('x'):\n    go()\n    raise ComputerUseError(dict(a=1))"])
+def test_a_line_that_may_do_more_than_stop_is_not_straight(line):
+    from openskydive_bridge.runs_commands import _straight
+
+    assert _straight("if not went.detail.endswith('x'):\n    raise ComputerUseError(dict(a=1))") and not _straight(line)
 
 
 @pytest.mark.parametrize("handled", ["print(gone)", "if 'busy' in str(gone):\n        raise\n    print(gone)", "raise"])

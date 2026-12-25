@@ -1,0 +1,437 @@
+## permissions
+openSkydive
+aria-label: Step 1 of 2
+Step 1 of 2 · Permissions
+Let openSkydive see and click
+In System Settings, turn on Jiuwen CUA in both lists. It is the helper openSkydive works through.
+Accessibility
+Click and type for you
+Open System Settings
+Screen Recording
+See the app it works in
+Next
+Waiting for Accessibility…
+Not in the list? Drag the app tile from the guide into it.
+Not now
+
+## permissions, one granted
+(as before, but)
+- Next
+- Waiting for Accessibility…
++ On
++ Waiting for Screen Recording…
+
+## permissions, both granted
+(as before, but)
+- Open System Settings
+- Waiting for Screen Recording…
++ On
++ ✓ Done
+
+## permissions, still waiting
+(as before, but)
+- On
+- On
+- ✓ Done
++ Open System Settings
++ Next
++ Waiting for Accessibility…
++ Already on? That switch may belong to another copy of Jiuwen CUA. Reset it, then turn it on again.
++ Reset and ask again
+
+## permissions, reset
+(as before, but)
+- Already on? That switch may belong to another copy of Jiuwen CUA. Reset it, then turn it on again.
++ Reset. Drag Jiuwen CUA from the guide into the list, then turn it on.
+
+## permissions unread
+Finish setting up
+Couldn't check permissions: run scripts/start.sh once to set up the agent.
+Close
+
+## what runs the tasks
+openSkydive
+aria-label: Step 1 of 3
+Step 1 of 3 · Choose
+What should run your tasks?
+openSkydive uses an AI model to read your screen and decide each step. You can change it at any time in Settings → Models.
+Cloud model
+A provider runs the model. You connect with an API key.
+Your own model
+You run the model, on this computer or on a server you choose.
+Demo
+Watch a scripted task. No model runs, nothing is sent over the network, and nothing is clicked or typed.
+Not now
+
+## Demo refused
+(as before, but)
++ The disk is full
+
+## a cloud model, mac
+openSkydive
+aria-label: Step 2 of 3
+Step 2 of 3 · Connect
+Connect a cloud model
+Choose a provider.
+aria-label: Provider
+OpenRouter
+Anthropic
+OpenAI
+Google
+DeepSeek
+Other provider
+Keys in your environment variables are found too.
+Check again
+Tasks and screen content go to OpenRouter.
+aria-label: Model
+Model
+qwen/qwen4-35b-a3b
+Suggested
+Another model
+Model ID
+placeholder: Type any model ID
+Use the provider's exact ID. The model needs to read images and call tools.
+API key
+placeholder: Paste your OpenRouter key
+Get one at openrouter.ai/keys.
+It will be saved in the system keychain.
+Connect
+Not now
+Back
+Connect saves this and sends the model one short request. A provider may charge for it. No audio or screenshot is sent.
+
+## a cloud model, windows, a key found
+(as before, but)
++ Key found
+
+## a cloud model, its key in the environment
+(as before, but)
+- placeholder: Paste your OpenRouter key
+- Get one at openrouter.ai/keys.
+- It will be saved in the system keychain.
++ placeholder: Using OPENROUTER_API_KEY
++ OPENROUTER_API_KEY is set on this computer and wins over a saved key. To use another key, change it there, then choose Check again.
+
+## a cloud model, looking again
+(as before, but)
+- Key found
+- Check again
+- placeholder: Using OPENROUTER_API_KEY
+- OPENROUTER_API_KEY is set on this computer and wins over a saved key. To use another key, change it there, then choose Check again.
++ Checking…
++ placeholder: Paste your OpenRouter key
++ Get one at openrouter.ai/keys.
++ It will be saved in the system keychain.
+
+## a cloud model, no key given
+(as before, but)
+- Checking…
++ Check again
++ Paste your OpenRouter key.
+
+## another provider
+(as before, but)
+- Tasks and screen content go to OpenRouter.
+- aria-label: Model
+- Model
+- qwen/qwen4-35b-a3b
+- Suggested
+- Another model
+- placeholder: Paste your OpenRouter key
+- Get one at openrouter.ai/keys.
+- Paste your OpenRouter key.
++ Tasks and screen content go to the server at this address.
++ Address
++ placeholder: https://your-server/v1
++ placeholder: Only if your server needs one
++ Any OpenAI-compatible server. A key you set is sent to this address. Use https:// for a server on another computer.
+
+## your own model
+openSkydive
+aria-label: Step 2 of 3
+Step 2 of 3 · Connect
+Connect your own model
+Choose what serves it.
+aria-label: Provider
+Ollama
+LM Studio
+Other server
+Tasks and screen content go to the server at this address.
+Address
+placeholder: http://localhost:11434/v1
+aria-label: Model
+Model
+qwen3.5:9b
+Suggested
+Another model
+Model ID
+placeholder: Type any model ID
+Use the provider's exact ID. The model needs to read images and call tools.
+No key needed. Start Ollama and load the model first. Use https:// for a server on another computer.
+Connect
+Not now
+Back
+Connect saves this and sends the model one short request. A provider may charge for it. No audio or screenshot is sent.
+
+## your own server
+(as before, but)
+- placeholder: http://localhost:11434/v1
+- aria-label: Model
+- Model
+- qwen3.5:9b
+- Suggested
+- Another model
+- No key needed. Start Ollama and load the model first. Use https:// for a server on another computer.
++ Keys in your environment variables are found too.
++ Check again
++ placeholder: https://your-server/v1
++ API key
++ placeholder: Only if your server needs one
++ It will be saved in the system keychain.
++ Any OpenAI-compatible server. A key you set is sent to this address. Use https:// for a server on another computer.
+
+## your own server, its key kept
+(as before, but)
+- It will be saved in the system keychain.
++ Key found
++ Saved in the system keychain. To replace it, paste a new key.
+
+## LM Studio
+(as before, but)
+- Key found
+- Keys in your environment variables are found too.
+- Check again
+- placeholder: https://your-server/v1
+- API key
+- placeholder: Only if your server needs one
+- Saved in the system keychain. To replace it, paste a new key.
+- Any OpenAI-compatible server. A key you set is sent to this address. Use https:// for a server on another computer.
++ placeholder: http://localhost:1234/v1
++ No key needed. Start the LM Studio server and load the model first. Use https:// for a server on another computer.
+
+## testing the connection
+(as before, but)
+- placeholder: http://localhost:1234/v1
+- No key needed. Start the LM Studio server and load the model first. Use https:// for a server on another computer.
++ placeholder: http://localhost:11434/v1
++ aria-label: Model
++ Model
++ qwen3.5:9b
++ Suggested
++ Another model
++ No key needed. Start Ollama and load the model first. Use https:// for a server on another computer.
++ ollama/m1 saved. Testing the connection…
+
+## connected
+(as before, but)
+- ollama/m1 saved. Testing the connection…
+- Connect
+- Not now
++ Connection verified. ollama/m1 replied.
++ Continue
+
+## not connected
+(as before, but)
+- Connection verified. ollama/m1 replied.
+- Continue
++ Connection check failed for ollama/m1. Edit your fields above and try again.
++ R1
++ Try again
++ Not now
+
+## not connected, no such model
+(as before, but)
+- R1
++ 404 — Check the model ID, endpoint and model access.
++ To download the model, run this where Ollama runs, then try again:
++ ollama pull m1
+
+## not tested
+(as before, but)
+- Connection check failed for ollama/m1. Edit your fields above and try again.
+- 404 — Check the model ID, endpoint and model access.
+- To download the model, run this where Ollama runs, then try again:
+- ollama pull m1
++ Connection not tested for ollama/m1. Fix any missing item below and try again.
++ R1
+
+## the test failed
+(as before, but)
+- Connection not tested for ollama/m1. Fix any missing item below and try again.
+- R1
+- Try again
++ ollama/m1 saved. Connection not tested.
++ E1
++ Connect
+
+## connected, another model runs
+(as before, but)
+- ollama/m1 saved. Connection not tested.
+- E1
+- Connect
+- Not now
++ Connection verified. ollama/m1 replied.
++ Note: tasks currently run on Streaming, not ollama/m1. This test checks only ollama/m1; change the task model in Settings → Models to use it.
++ Continue
+
+## ready, mac
+openSkydive
+aria-label: Step 1 of 1
+Step 1 of 1 · Ready
+You're set
+openrouter/anthropic/claude-haiku-5.5 saved. Connection not tested.
+A first task to try
+In the panel, pick “Open Calculator, calculate 12 × 7, and leave the result on screen”. Calculator should show 84.
+Press
+⌥Space
+, then say or type what to do.
+Click the microphone to talk: your speech becomes text on this Mac. Other voices are in Settings → Voice.
+In Act mode, moving your mouse or typing pauses it (in Background mode, only during steps that take over input). Press
+Esc
+twice to stop it.
+Tries to ask before risky steps such as sending, deleting or paying (best effort). Try Dry run or Guide to preview without clicking.
+Your tasks are set to run on openrouter/anthropic/claude-haiku-5.5. Your voice is set to dictation.
+Open the panel
+
+## ready, mac, cloud voice
+(as before, but)
+- Click the microphone to talk: your speech becomes text on this Mac. Other voices are in Settings → Voice.
+- Your tasks are set to run on openrouter/anthropic/claude-haiku-5.5. Your voice is set to dictation.
++ If Gemini is your voice, it listens whenever you open the bar, unless you turn it off. Other cloud voices do once you leave them on.
++ Your tasks are set to run on openrouter/anthropic/claude-haiku-5.5. Your voice is set to Gemini.
+
+## ready, mac, no voice
+(as before, but)
+- , then say or type what to do.
+- If Gemini is your voice, it listens whenever you open the bar, unless you turn it off. Other cloud voices do once you leave them on.
+- Your tasks are set to run on openrouter/anthropic/claude-haiku-5.5. Your voice is set to Gemini.
++ , then type what to do.
++ Cloud voice and Streaming are not available on Linux yet.
++ Your tasks are set to run on openrouter/anthropic/claude-haiku-5.5.
+
+## ready, windows
+(as before, but)
+- aria-label: Step 1 of 1
+- Step 1 of 1 · Ready
+- ⌥Space
+- , then type what to do.
+- Cloud voice and Streaming are not available on Linux yet.
+- Your tasks are set to run on openrouter/anthropic/claude-haiku-5.5.
++ aria-label: Step 3 of 3
++ Step 3 of 3 · Ready
++ Alt+Space
++ , then say or type what to do.
++ Click the microphone to talk: the system's speech recognition may send your audio to its maker. Other voices are in Settings → Voice.
++ To change a key, open Setup and keys… from the tray icon.
++ Your tasks are set to run on openrouter/anthropic/claude-haiku-5.5. Your voice is set to dictation.
++ Back
+
+## ready, linux, asks before each
+(as before, but)
+- , then say or type what to do.
+- Click the microphone to talk: the system's speech recognition may send your audio to its maker. Other voices are in Settings → Voice.
+- Tries to ask before risky steps such as sending, deleting or paying (best effort). Try Dry run or Guide to preview without clicking.
+- Your tasks are set to run on openrouter/anthropic/claude-haiku-5.5. Your voice is set to dictation.
++ , then type what to do.
++ Asks before every click or keystroke. Try Dry run or Guide to preview without clicking.
++ Cloud voice and Streaming are not available on Linux yet.
++ Your tasks are set to run on openrouter/anthropic/claude-haiku-5.5.
+
+## ready, nothing asks
+openSkydive
+aria-label: Step 1 of 1
+Step 1 of 1 · Ready
+You're set
+openrouter/anthropic/claude-haiku-5.5 saved. Connection not tested.
+A first task to try
+In the panel, pick “Open Calculator, calculate 12 × 7, and leave the result on screen”. Calculator should show 84.
+Press
+⌥Space
+, then say or type what to do.
+Click the microphone to talk: your speech becomes text on this Mac. Other voices are in Settings → Voice.
+Press
+Esc
+twice to stop it. Pause on mouse or keyboard is off in Settings → Privacy and safety.
+Risky-step confirmations are off in Settings → Privacy and safety. Try Dry run or Guide to preview without clicking.
+Cloud voice and Streaming are not available on Linux yet.
+Your tasks are set to run on openrouter/anthropic/claude-haiku-5.5. Your voice is set to dictation.
+Open the panel
+
+## ready, connected
+openSkydive
+aria-label: Step 3 of 3
+Step 3 of 3 · Ready
+You're set
+Connection verified. ollama/m1 replied.
+A first task to try
+In the panel, pick “Open Calculator, calculate 12 × 7, and leave the result on screen”. Calculator should show 84.
+Press
+Alt+Space
+, then say or type what to do.
+Click the microphone to talk: the system's speech recognition may send your audio to its maker. Other voices are in Settings → Voice.
+In Act mode, moving your mouse or typing pauses it (in Background mode, only during steps that take over input). Press
+Esc
+twice to stop it.
+Tries to ask before risky steps such as sending, deleting or paying (best effort). Try Dry run or Guide to preview without clicking.
+Cloud voice and Streaming are not available on Linux yet.
+To change a key, open Setup and keys… from the tray icon.
+Your tasks are set to run on ollama/m1. Your voice is set to dictation.
+Open the panel
+Back
+
+## ready, not connected
+openSkydive
+aria-label: Step 3 of 3
+Step 3 of 3 · Almost set
+Almost set
+ollama/m1 failed the connection check. Review the model and key, then test again.
+Set up model
+Not now
+Back
+
+## ready, nothing set up
+openSkydive
+aria-label: Step 4 of 4
+Step 4 of 4 · Ready
+Almost set
+The agent can't act until it has Accessibility, Screen Recording, and a model. Go back to finish now, or open this window again from the menu bar: Permissions and key…
+Press
+⌥Space
+, then say or type what to do.
+Click the microphone to talk: your speech becomes text on this Mac. Other voices are in Settings → Voice.
+In Act mode, moving your mouse or typing pauses it (in Background mode, only during steps that take over input). Press
+Esc
+twice to stop it.
+Tries to ask before risky steps such as sending, deleting or paying (best effort). Try Dry run or Guide to preview without clicking.
+Cloud voice and Streaming are not available on Linux yet.
+Finish permissions
+Set up model
+Try Demo first
+Open the panel
+Back
+
+## ready, linux, nothing set up
+(as before, but)
+- aria-label: Step 4 of 4
+- Step 4 of 4 · Ready
+- The agent can't act until it has Accessibility, Screen Recording, and a model. Go back to finish now, or open this window again from the menu bar: Permissions and key…
+- ⌥Space
+- Click the microphone to talk: your speech becomes text on this Mac. Other voices are in Settings → Voice.
+- Finish permissions
++ aria-label: Step 3 of 3
++ Step 3 of 3 · Ready
++ The agent can't act until it has a model. Go back, or open this window again from the tray icon: Setup and keys…
++ Alt+Space
++ Click the microphone to talk: the system's speech recognition may send your audio to its maker. Other voices are in Settings → Voice.
++ To change a key, open Setup and keys… from the tray icon.
+
+## ready, Demo
+openSkydive
+aria-label: Step 2 of 2
+Step 2 of 2 · Ready
+You're set
+Demo is on: it plays a scripted task. No model runs, nothing is sent over the network, and nothing is clicked or typed. Press
+⌥Space
+, then say or type anything to play it. Pick a real model in Settings → Models when you have a key.
+Open the panel
+Back
