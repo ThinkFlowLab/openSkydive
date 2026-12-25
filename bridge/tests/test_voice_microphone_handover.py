@@ -171,11 +171,42 @@ async def test_a_noise_that_comes_on_and_stays_is_no_end_of_a_word():
 @pytest.mark.parametrize("sound, asks", [
     (noise(-28, 20), False),  # a key
     (noise(-28, 20) + noise(-47, 40), False),  # with its echo in the room, or in the noise suppression
-    (noise(-28, 40), True), (noise(-28, 60), True), (noise(-28, 200), True),
+    (noise(-28, 30), True), (noise(-28, 40), True), (noise(-28, 60), True), (noise(-28, 200), True),
 ])
 async def test_a_click_is_told_by_how_long_it_lasts_wherever_the_blocks_begin(offset, sound, asks):
     room = noise(-60, 1000)
     assert await asked_again(room[:32 * (100 + offset)], sound, room) is asks
+
+
+@pytest.mark.parametrize("ms, asks", [(20, False), (25, True)])
+async def test_as_the_microphone_opens_even_the_very_last_of_a_word_counts(ms, asks):
+    """Later on, 25 ms is a click."""
+    room = noise(-60, 1000)
+    assert await asked_again(noise(-28, ms), room) is asks
+    assert not await asked_again(room[:32 * 100], noise(-28, ms), room)
+
+
+async def test_the_soft_start_of_a_sentence_is_no_end_of_a_word_before_it():
+    app = App(spotter=FakeSpotter(WHOLE), detector_factory=DeafToTails)
+    await app.voice_on()
+    await hears(app, *[QUIET] * 22)
+    app.live._detector._blocks = 15  # it takes the first 0.1 s of the sentence for no speech
+    await hears(app, *[TONE] * 5, *SENTENCE)
+    assert alerts(app) == []
+    await hears(app, *[QUIET] * 20, *SENTENCE)  # nor before the next one
+    assert alerts(app) == []
+    await app.session.close()
+
+
+async def test_the_end_of_a_word_is_forgotten_once_the_microphone_is_turned_off():
+    app = App(spotter=FakeSpotter(WHOLE), detector_factory=DeafToTails)
+    await app.voice_on()
+    await hears(app, *[TONE] * 8, *[QUIET] * 10)
+    await app.send("set_live_voice", on=False)
+    await app.voice_on()
+    await hears(app, *[QUIET] * 40, *SENTENCE)
+    assert alerts(app) == []
+    await app.session.close()
 
 
 async def test_the_end_of_a_word_said_softly_is_no_quiet_either():
