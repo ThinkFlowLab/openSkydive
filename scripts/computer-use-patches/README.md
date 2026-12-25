@@ -80,6 +80,9 @@ Each patch's note says what it does in full. In short:
   only be opened (a row in Settings) opens it. Such a window ignores mouse button messages, and the receipt says so.
 - `0039-double-click-in-a-list-view-behind-another-window-on-windows.patch`: on Windows a click or double click in a
   native list view, such as a desktop icon, no longer waits for itself while another window is in front.
+- `0041-read-a-windows-tree-with-fewer-questions-on-windows.patch`: on Windows a read no longer parses and writes
+  again a tree that it only passes on, asks for pattern properties only where the pattern is, and takes window
+  handles together with the elements. An app that is started and observed is read once, not twice.
 
 ## Adding a patch
 

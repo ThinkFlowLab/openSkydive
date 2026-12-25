@@ -1,0 +1,1237 @@
+What: reading a window's elements on Windows takes less time, with the same result.
+ 1. The worker's reply holding a tree was parsed and written again by the process that only passes it on. Now that
+ process checks that the reply has the expected form and passes the tree on as it is. Any other reply is parsed as
+ before. The drawn pointer, the one thing here that looks inside a tree, reads it beside the reply.
+ 2. The size of a reply is counted for the 8 MB limit without writing the whole reply out first. Close to the limit it
+ is written out and measured as before.
+ 3. Properties of a control pattern (a value, a range, a toggle state) are asked for only where the element has that
+ pattern. UI Automation answers "not supported" for the others, one process visit each. A value is returned only when
+ the element says in that same visit that it is not a password field.
+ 4. An element's window handle comes with the element, not from another visit for each element and parent. Input still
+ asks the element itself before it acts.
+ 5. Starting an app and observing it read the whole window twice: once to select the window, and again for the view,
+ because on Windows the first tree is always dropped. Now selecting the window reads no tree.
+ Measured on a Windows computer for 1 to 4, one whole read, median of 10 before and after, versions in turn: Calculator 248 and
+ 203 ms, Notepad 133 and 121 ms, a WPF window with 125 elements 1140 and 935 ms, a web page with 519 elements 2865 and
+ 2566 ms.
+What stays: the text a read gives, compared on these four windows. The checks before input are not changed.
+Default behaviour changed: no, the same result with less work.
+Systems: Windows only (C#, and in the shared Python a step that only the Windows driver takes).
+Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (the Linux driver commit; nothing here runs on Linux, and
+ its code for selecting a window is different).
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
+Upstream: TODO
+Remove when: the pinned commit passes a tree on without parsing it and reads handles and patterns with the element.
+
+diff --git a/computer_use_engine/interaction/query/instances/scope.py b/computer_use_engine/interaction/query/instances/scope.py
+index f2c6ae3..f3eaeb3 100644
+--- a/computer_use_engine/interaction/query/instances/scope.py
++++ b/computer_use_engine/interaction/query/instances/scope.py
+@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
+ from computer_use.diagnostics import local_failure
+ from computer_use.errors import ComputerUseError
+ from computer_use.interaction.query.instances.membership import ancestor, interaction_contains, retained_window_node
+-from computer_use.interaction.read.model import WindowSelectionRequired
++from computer_use.interaction.read.model import AppScope, WindowSelectionRequired
+ from computer_use.interaction.records import instance_state
+ from computer_use.native.contracts import Binding, Knowledge
+ from computer_use.native.lifecycle import NativeClaimDeadline
+@@ -379,6 +379,11 @@ async def resolve(controller, ui, view, *, lookup_installed=False, allow_startup
+ 
+ async def observe_application(controller, ui, selector, view, *, source_applications=None, allow_launch=True):
+     """Collect and adopt the current application scope, retaining any startup receipt."""
++    # The window views import this module.
++    from computer_use.interaction.read.views.source import observation_source
++
++    source = observation_source(controller.transport.platform)
++    scope_only = {"scope_only": True} if source.rereads_selected_window else {}
+     state = controller.state(ui)
+ 
+     def remember(scope):
+@@ -392,7 +397,7 @@ async def observe_application(controller, ui, selector, view, *, source_applicat
+         read = controller.reader.read
+         observed = await read(
+             selector, view=view, overview=False, on_scope=remember, source_applications=source_applications,
+-            allow_launch=allow_launch,
++            allow_launch=allow_launch, **scope_only,
+         )
+     except WindowSelectionRequired as choices:
+         state.running = RunningApplication(choices.application, choices.display_name, choices.directory["session"])
+@@ -403,7 +408,7 @@ async def observe_application(controller, ui, selector, view, *, source_applicat
+     adopt(controller, ui, observed.directory, observed.selection)
+     # pylint: disable-next=protected-access
+     ui._instance.anchor = display_selection(controller, ui._instance, observed.directory)
+-    return observed.directory, observed
++    return observed.directory, observed.launch if isinstance(observed, AppScope) else observed
+ 
+ 
+ def allowed(ui):
+diff --git a/computer_use_engine/interaction/read/app.py b/computer_use_engine/interaction/read/app.py
+index b38d81d..a96daa4 100644
+--- a/computer_use_engine/interaction/read/app.py
++++ b/computer_use_engine/interaction/read/app.py
+@@ -215,6 +215,7 @@ class NativeAppReader:
+         scope_managed: bool = False,
+         include_menus: bool = True,
+         source_applications: DirectoryFacts | None = None,
++        scope_only: bool = False,
+     ) -> AppObservation | MenuAppObservation:
+         """Read an application through request, acquisition and delivery pipelines.
+ 
+@@ -235,6 +236,7 @@ class NativeAppReader:
+                 retain numbered components without an inner scope recollection or duplicate projection.
+             include_menus: Collect the optional application menu summary after window content.
+             source_applications: Catalogue that selected the installation before the startup branch.
++            scope_only: Select the working window without collecting its content.
+         """
+         from computer_use.interaction.read.app_read.model import ReadRequest
+         from computer_use.interaction.read.pipeline import ApplicationObservationPipeline
+@@ -256,6 +258,7 @@ class NativeAppReader:
+             scope_managed,
+             include_menus,
+             source_applications,
++            scope_only,
+         )
+         return await ApplicationObservationPipeline(self).arun(request)
+ 
+diff --git a/computer_use_engine/interaction/read/app_read/model.py b/computer_use_engine/interaction/read/app_read/model.py
+index 339cfb9..307445e 100644
+--- a/computer_use_engine/interaction/read/app_read/model.py
++++ b/computer_use_engine/interaction/read/app_read/model.py
+@@ -28,6 +28,7 @@ PURE, QUERY, RESOURCE = {Effect.PURE}, {Effect.QUERY}, {Effect.RESOURCE}
+ class ReadComponentKind(Enum):
+     WINDOW = "window"
+     MENU = "menu"
++    SCOPE = "scope"
+     IMAGE_UNAVAILABLE = "image_unavailable"
+ 
+ 
+@@ -55,6 +56,7 @@ class ReadRequest:
+         scope_managed: The enclosing interface owns member collection and final presentation.
+         include_menus: Whether this acquisition includes the optional application-menu summary.
+         source_applications: Catalogue that selected the installation before the startup branch.
++        scope_only: Select the working window without collecting its content.
+     """
+ 
+     selector: str | RunningApplication | WorkingWindow
+@@ -73,6 +75,7 @@ class ReadRequest:
+     scope_managed: bool = False
+     include_menus: bool = True
+     source_applications: DirectoryFacts | None = None
++    scope_only: bool = False
+ 
+     @property
+     def directory_profile(self) -> SurfaceReadProfile:
+diff --git a/computer_use_engine/interaction/read/model.py b/computer_use_engine/interaction/read/model.py
+index a1fd28f..fe2e598 100644
+--- a/computer_use_engine/interaction/read/model.py
++++ b/computer_use_engine/interaction/read/model.py
+@@ -107,6 +107,21 @@ class MenuAppObservation:
+         return self.document.text
+ 
+ 
++@dataclass(frozen=True)
++class AppScope:
++    """Working window of an application whose content the caller reads itself.
++
++    Attributes:
++        selection: Fixed working-instance/root-window selection.
++        directory: Observed application/window catalogue that selected it.
++        launch: Original startup receipt, when this call started the application.
++    """
++
++    selection: WorkingWindow
++    directory: DirectoryFacts
++    launch: Mapping[str, Any] | None = None
++
++
+ class WindowSelectionRequired(ComputerUseError):
+     """Preserve the catalogue and any fixed root when a view needs a choice."""
+ 
+diff --git a/computer_use_engine/interaction/read/passes/select_read_components.py b/computer_use_engine/interaction/read/passes/select_read_components.py
+index 8d7217f..a42c5aa 100644
+--- a/computer_use_engine/interaction/read/passes/select_read_components.py
++++ b/computer_use_engine/interaction/read/passes/select_read_components.py
+@@ -19,6 +19,8 @@ def execute(value: ApplicationSelection, control: Control) -> ReadComponentKind:
+     """Choose menu observation when requested or when the application has no working window."""
+     if value.request.menu_path is not None:
+         return ReadComponentKind.MENU
++    if value.selection is not None and value.request.scope_only:
++        return ReadComponentKind.SCOPE
+     if value.selection is not None:
+         return ReadComponentKind.WINDOW
+     return ReadComponentKind.IMAGE_UNAVAILABLE if value.request.view == "image" else ReadComponentKind.MENU
+diff --git a/computer_use_engine/interaction/read/pipeline.py b/computer_use_engine/interaction/read/pipeline.py
+index 600e769..96a08df 100644
+--- a/computer_use_engine/interaction/read/pipeline.py
++++ b/computer_use_engine/interaction/read/pipeline.py
+@@ -26,12 +26,13 @@ from computer_use.interaction.read.app_read.model import (
+ from computer_use.interaction.read.app_read.pipeline import AppReadPreparationPipeline
+ from computer_use.interaction.read.delivery.pipeline import AppDeliveryPipeline
+ from computer_use.interaction.read.limits import DEFAULT_MENU_MAX_NODES
++from computer_use.interaction.read.model import PURE, AppScope
+ from computer_use.interaction.read.numbering.observation.pipeline import NumberedPresentationPipeline
+ from computer_use.interaction.read.passes.parse_read_request import stage as parse_read_request
+ from computer_use.interaction.read.passes.plan_read_components import stage as plan_read_components
+ from computer_use.interaction.read.passes.reject_windowless_image import stage as reject_windowless_image
+ from computer_use.interaction.read.passes.select_read_components import stage as select_read_components
+-from computer_use.pipeline import Contract, Pipeline, Scope, Select, Sequence
++from computer_use.pipeline import Contract, Pass, Pipeline, Scope, Select, Sequence
+ from computer_use.pipeline.core import Node
+ from computer_use.session.operations import OperationDeadlineExceeded, current_operation_budget
+ 
+@@ -169,6 +170,10 @@ class _ReadCallBody(Node["ReadCall", "AppObservation | MenuAppObservation"]):
+             branches={
+                 ReadComponentKind.MENU: MenuReadBranch(),
+                 ReadComponentKind.IMAGE_UNAVAILABLE: reject_windowless_image(),
++                ReadComponentKind.SCOPE: Pass.define(
++                    name="selected_scope", function=_selected_scope,
++                    contract=Contract(ApplicationSelection, AppScope, PURE),
++                )(),
+                 ReadComponentKind.WINDOW: Sequence(
+                     name="WindowReadPipeline",
+                     steps=[plan_read_components(), WindowObservationPipeline(services)],
+@@ -185,6 +190,11 @@ class _ReadCallBody(Node["ReadCall", "AppObservation | MenuAppObservation"]):
+         raise TypeError("App reads require arun()")
+ 
+ 
++def _selected_scope(value: ApplicationSelection, control: Control) -> AppScope:
++    """Return the selected window as it stands; its content is the caller's to read."""
++    return AppScope(value.selection, value.directory, value.launch)
++
++
+ class ApplicationObservationPipeline(Node["ReadRequest", "AppObservation | MenuAppObservation"]):
+     """Run an application read under one call deadline.
+ 
+diff --git a/computer_use_engine/interaction/read/views/source.py b/computer_use_engine/interaction/read/views/source.py
+index 3bf54bf..d30fa53 100644
+--- a/computer_use_engine/interaction/read/views/source.py
++++ b/computer_use_engine/interaction/read/views/source.py
+@@ -11,6 +11,7 @@ class WindowSource:
+     foreground_read_warning = None
+     selected_member = None
+     replaceable_tree_roots = False
++    rereads_selected_window = False
+ 
+     @staticmethod
+     def claim_layout_recovery(controller, changes, original, member, baseline, directory):
+diff --git a/computer_use_engine/interaction/read/views/windows_content.py b/computer_use_engine/interaction/read/views/windows_content.py
+index 39a0055..6499475 100644
+--- a/computer_use_engine/interaction/read/views/windows_content.py
++++ b/computer_use_engine/interaction/read/views/windows_content.py
+@@ -112,6 +112,8 @@ async def visible_desktop_image(controller, directory, ui):
+ class WindowsWindowSource(WindowSource):
+     desktop_image = staticmethod(visible_desktop_image)
+     replaceable_tree_roots = True
++    # read_app_root below is always False: a tree read while selecting is dropped.
++    rereads_selected_window = True
+ 
+     @staticmethod
+     def read_app_root(plan, directory, item, anchor, view):
+diff --git a/os_adapter/windows/Sources/Contracts/NativeHeldResult.cs b/os_adapter/windows/Sources/Contracts/NativeHeldResult.cs
+new file mode 100644
+index 0000000..775b125
+--- /dev/null
++++ b/os_adapter/windows/Sources/Contracts/NativeHeldResult.cs
+@@ -0,0 +1,206 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.Collections.Generic;
++
++namespace ComputerUse.Windows
++{
++    // The text of a worker's result that this process only passes on. A window's
++    // tree is by far the longest reply, and nothing here reads it: parsing it and
++    // writing it again took as long as a third of the read itself. The worker's
++    // own envelope around it (identity, checkpoints, errors) is always parsed.
++    internal sealed class NativeHeldResult
++    {
++        const string Slot = "{\"result\":null";
++        internal readonly string Json;
++
++        NativeHeldResult(string json)
++        {
++            Json = json;
++        }
++
++        internal Dictionary<string, object> Parse()
++        {
++            return Wire.Object(Wire.Serializer().DeserializeObject(Json));
++        }
++
++        // Null when the reply is anything but one well-formed object with a
++        // result object and no error or retirement. The caller then parses the
++        // whole line as before, so a broken reply fails where it always did.
++        internal static Dictionary<string, object> Take(string line)
++        {
++            int start, end;
++            if (!new Scan(line).Result(out start, out end))
++                return null;
++            var response = Wire.Object(Wire.Serializer().DeserializeObject(
++                line.Substring(0, start) + "null" + line.Substring(end)));
++            if (response.ContainsKey("error") || response.ContainsKey("workerRetirement"))
++                return null;
++            response["result"] = new NativeHeldResult(line.Substring(start, end - start));
++            return response;
++        }
++
++        // The same line that serializing the parsed result would give.
++        internal string Reply(Dictionary<string, object> response)
++        {
++            var envelope = new Dictionary<string, object>(response);
++            envelope["result"] = null;
++            string shell = Wire.Json(envelope);
++            if (shell.StartsWith(Slot, StringComparison.Ordinal) && shell.Length + Json.Length <= Wire.MaxJsonLength)
++                return "{\"result\":" + Json + shell.Substring(Slot.Length);
++            envelope["result"] = Parse();
++            return Wire.Json(envelope);
++        }
++
++        // A strict reader of JSON that keeps only where the result is. It says no
++        // to what it does not know, never yes.
++        sealed class Scan
++        {
++            readonly string text;
++            int at;
++
++            internal Scan(string text)
++            {
++                this.text = text;
++            }
++
++            internal bool Result(out int start, out int end)
++            {
++                start = end = -1;
++                if (!Take('{') || Next() == '}')
++                    return false;
++                do
++                {
++                    int key = at;
++                    if (!String())
++                        return false;
++                    bool result = at - key == 8 && string.CompareOrdinal(text, key, "\"result\"", 0, 8) == 0;
++                    if (!Take(':') || result && (start >= 0 || Next() != '{'))
++                        return false;
++                    int from = at;
++                    if (!Value(1))
++                        return false;
++                    if (result)
++                    {
++                        start = from;
++                        end = at;
++                    }
++                }
++                while (Take(','));
++                return Take('}') && at == text.Length && start >= 0;
++            }
++
++            char Next()
++            {
++                return at < text.Length ? text[at] : '\0';
++            }
++
++            bool Take(char wanted)
++            {
++                if (at >= text.Length || text[at] != wanted)
++                    return false;
++                at++;
++                return true;
++            }
++
++            bool Word(string word)
++            {
++                if (string.CompareOrdinal(text, at, word, 0, word.Length) != 0)
++                    return false;
++                at += word.Length;
++                return true;
++            }
++
++            bool Value(int depth)
++            {
++                // Deeper than the parser allows: let the parser say so.
++                if (depth >= Wire.JsonRecursionLimit)
++                    return false;
++                switch (Next())
++                {
++                case '{':
++                    at++;
++                    if (Take('}'))
++                        return true;
++                    do
++                    {
++                        if (!String() || !Take(':') || !Value(depth + 1))
++                            return false;
++                    }
++                    while (Take(','));
++                    return Take('}');
++                case '[':
++                    at++;
++                    if (Take(']'))
++                        return true;
++                    do
++                    {
++                        if (!Value(depth + 1))
++                            return false;
++                    }
++                    while (Take(','));
++                    return Take(']');
++                case '"':
++                    return String();
++                case 't':
++                    return Word("true");
++                case 'f':
++                    return Word("false");
++                case 'n':
++                    return Word("null");
++                default:
++                    return Number();
++                }
++            }
++
++            bool Digits()
++            {
++                int from = at;
++                while (at < text.Length && text[at] >= '0' && text[at] <= '9')
++                    at++;
++                return at > from;
++            }
++
++            bool Number()
++            {
++                Take('-');
++                if (!Take('0') && !Digits() || Take('.') && !Digits())
++                    return false;
++                if (!Take('e') && !Take('E'))
++                    return true;
++                if (!Take('+'))
++                    Take('-');
++                return Digits();
++            }
++
++            bool String()
++            {
++                if (!Take('"'))
++                    return false;
++                while (at < text.Length)
++                {
++                    char c = text[at++];
++                    if (c == '"')
++                        return true;
++                    if (c < ' ')
++                        return false;
++                    if (c != '\\')
++                        continue;
++                    char escape = Next();
++                    at++;
++                    if (escape == 'u')
++                    {
++                        for (int i = 0; i < 4; i++, at++)
++                            if (!Uri.IsHexDigit(Next()))
++                                return false;
++                    }
++                    // An escaped slash can open the serializer's date form,
++                    // which the parser changes. Ours never writes one.
++                    else if (escape == '\0' || "\"\\bfnrt".IndexOf(escape) < 0)
++                        return false;
++                }
++                return false;
++            }
++        }
++    }
++}
+diff --git a/os_adapter/windows/Sources/Objects/NativeStore.cs b/os_adapter/windows/Sources/Objects/NativeStore.cs
+index b0e432d..7a9d9b1 100644
+--- a/os_adapter/windows/Sources/Objects/NativeStore.cs
++++ b/os_adapter/windows/Sources/Objects/NativeStore.cs
+@@ -830,7 +830,7 @@ namespace ComputerUse.Windows
+         internal NativeNodeRecord KeepObservedParent(NativeNodeRecord source, Request r)
+         {
+             r.Check();
+-            var parent = UiaClient.Parent(source.Element);
++            var parent = UiaClient.ParentWithHandle(source.Element);
+             // KeepRelated has just observed identity and window provenance.
+             // Consume that query result directly, without another identity
+             // roundtrip for every sibling sharing this parent.
+@@ -851,7 +851,7 @@ namespace ComputerUse.Windows
+             NativeObservationScope ownership;
+             try
+             {
+-                var handle = new IntPtr(element.Current.NativeWindowHandle);
++                var handle = new IntPtr(element.ObservedWindowHandle());
+                 r.Check();
+                 ownership = handle == IntPtr.Zero ? NativeObservationScope.DeferredRelation
+                             : Native.Inside(source.Window.Native.Handle, handle)
+diff --git a/os_adapter/windows/Sources/Objects/NativeUiaClient.cs b/os_adapter/windows/Sources/Objects/NativeUiaClient.cs
+index 998c953..235dad3 100644
+--- a/os_adapter/windows/Sources/Objects/NativeUiaClient.cs
++++ b/os_adapter/windows/Sources/Objects/NativeUiaClient.cs
+@@ -142,6 +142,16 @@ namespace ComputerUse.Windows
+             return Wrap(Call(() => Current.RawViewWalker.GetParentElement(e.Native)));
+         }
+ 
++        // The parent and its window handle in one provider visit.
++        internal static UiaElement ParentWithHandle(UiaElement e)
++        {
++            var cache = Cache(new[] { AutomationElement.NativeWindowHandleProperty.Id });
++            var parent = Wrap(Call(() => Current.RawViewWalker.GetParentElementBuildCache(e.Native, cache)));
++            if (parent != null)
++                parent.HandleObserved = true;
++            return parent;
++        }
++
+         internal static UiaElement FirstChild(UiaElement e)
+         {
+             return Wrap(Call(() => Current.RawViewWalker.GetFirstChildElement(e.Native)));
+@@ -328,6 +338,30 @@ namespace ComputerUse.Windows
+                                    field, onUnavailable);
+         }
+ 
++        // Set only by the visit that returned this object with its handle.
++        internal bool HandleObserved;
++
++        // The handle that came with this object, when it was read together with
++        // it in this same visit. Anything unclear is asked again, live.
++        internal int ObservedWindowHandle()
++        {
++            if (HandleObserved)
++            {
++                try
++                {
++                    var value = GetCachedPropertyValue(AutomationElement.NativeWindowHandleProperty);
++                    if (value is int)
++                        return (int)value;
++                }
++                catch (Exception error)
++                {
++                    if (!(error is COMException) && !(error is InvalidOperationException))
++                        throw;
++                }
++            }
++            return Current.NativeWindowHandle;
++        }
++
+         internal UiaElement Snapshot(UIA.IUIAutomationCacheRequest cache)
+         {
+             return UiaClient.Wrap(UiaClient.Call(() => Native.BuildUpdatedCache(cache)));
+diff --git a/os_adapter/windows/Sources/Preview/AgentPointer.cs b/os_adapter/windows/Sources/Preview/AgentPointer.cs
+index 7cef4e3..1a7a069 100644
+--- a/os_adapter/windows/Sources/Preview/AgentPointer.cs
++++ b/os_adapter/windows/Sources/Preview/AgentPointer.cs
+@@ -8,6 +8,7 @@ using System.Drawing.Drawing2D;
+ using System.Drawing.Imaging;
+ using System.Linq;
+ using System.Threading;
++using System.Threading.Tasks;
+ using System.Windows.Forms;
+ 
+ namespace ComputerUse.Windows
+@@ -36,6 +37,7 @@ namespace ComputerUse.Windows
+         int pulseCount = 1, captureDepth;
+         double beganAt, endedAt, pulseAt;
+         bool active, dragging, selectionAimed;
++        Task reading = Task.FromResult(0);
+         volatile bool stopping;
+         volatile DesktopDecorationWindow overlay;
+         internal AgentPointer()
+@@ -98,84 +100,45 @@ namespace ComputerUse.Windows
+             }
+         }
+ 
+-        internal void Observe(string method, Dictionary<string, object> parameters, object raw)
++        // Rectangles of a tree that this process passed on unread. They are only
++        // needed once an input begins, so the reader does not wait for them.
++        void ObserveLater(NativeHeldResult held)
+         {
+-            if (!enabled || stopping)
+-                return;
+-            var result = Wire.Object(raw);
+-            if (method == "inspect" && Equals(result["kind"], "observation"))
++            var known = new Dictionary<string, Window>(windows);
++            reading = Task.Run(() =>
+             {
+-                var details = Wire.Array(Wire.Object(result["read"])["details"]).Select(Wire.Array);
+-                var scope = details.FirstOrDefault(item => Equals(item[0], "surface"));
+-                Window window;
+-                string surface = scope == null ? null : Wire.Object(scope[1])["data"] as string;
+-                if (surface == null || !windows.TryGetValue(surface, out window))
+-                    return;
+-                Rectangle frame;
+                 try
+                 {
+-                    frame = Native.Bounds(window.Handle);
++                    var result = held.Parse();
++                    if (Equals(result["kind"], "observation"))
++                        ObserveNodes(result, known);
+                 }
+                 catch
+                 {
+-                    return;
+                 }
++            });
++        }
+ 
+-                var propertyPool = result.ContainsKey("propertyPool") ? Wire.Array(result["propertyPool"]) : null;
+-                foreach (object value in Wire.Array(result["nodes"]))
+-                {
+-                    var row = Wire.Object(value);
+-                    if (!Equals(row["kind"], "element") || row["properties"] == null)
+-                        continue;
+-                    var properties = Wire.Array(row["properties"]).Select(
+-                        property => NativeObservationGraph.PropertyRecord(property, propertyPool)).ToArray();
+-                    Func<string, object> field = name =>
+-                    {
+-                        var property = properties.FirstOrDefault(p => Equals(Wire.Array(p["key"])[0], "windows.uia") && Equals(Wire.Array(p["key"])[1], name));
+-                        return property == null || property["value"] == null ? null : Wire.Object(property["value"])["data"];
+-                    };
+-                    PointF? point = null;
+-                    object rectangle = field("BoundingRectangle"), offscreen = field("IsOffscreen");
+-                    string id = (string)row["id"];
+-                    // Narrow matching/preparation reads omit geometry. Their
+-                    // omission is not a new observation of an unknown rectangle.
+-                    if (!properties.Any(p => Equals(Wire.Array(p["key"])[1], "BoundingRectangle")) && !Equals(offscreen, true))
+-                    {
+-                        if (nodes.ContainsKey(id))
+-                            continue;
+-                    }
+-
+-                    if (!Equals(offscreen, true) && rectangle != null)
+-                    {
+-                        var rect = Wire.Array(Wire.Object(rectangle)["fields"]).Select(Wire.Array).ToDictionary(item => (string)item[0], item => Wire.Object(item[1])["data"]);
+-                        double x = Convert.ToDouble(rect["x"]), y = Convert.ToDouble(rect["y"]), w = Convert.ToDouble(rect["width"]), h = Convert.ToDouble(rect["height"]);
+-                        if (new[]
+-                        {
+-                            x,
+-                            y,
+-                            w,
+-                            h
+-                        }.All(v => !Double.IsNaN(v) && !Double.IsInfinity(v)) && w > 0 && h > 0)
+-                        {
+-                            double left = Math.Max(frame.Left, x), top = Math.Max(frame.Top, y), right = Math.Min(frame.Right, x + w), bottom = Math.Min(frame.Bottom, y + h);
+-                            if (right > left && bottom > top)
+-                                point = new PointF((float)((left + right) / 2 - frame.X), (float)((top + bottom) / 2 - frame.Y));
+-                        }
+-                    }
+-
+-                    if (!nodes.ContainsKey(id))
+-                        nodeOrder.Enqueue(id);
+-                    nodes[id] = new Location
+-                    {
+-                        Window = window,
+-                        Offset = point
+-                    };
+-                    while (nodes.Count > 8192)
+-                        nodes.Remove(nodeOrder.Dequeue());
+-                }
++        // ``nodes`` has one user at a time: the last tree is in before the next use.
++        void Settle()
++        {
++            reading.Wait();
++        }
+ 
+-                ObserveWindow(window);
++        internal void Observe(string method, Dictionary<string, object> parameters, object raw)
++        {
++            if (!enabled || stopping)
++                return;
++            Settle();
++            var held = raw as NativeHeldResult;
++            if (held != null)
++            {
++                ObserveLater(held);
++                return;
+             }
++            var result = Wire.Object(raw);
++            if (method == "inspect" && Equals(result["kind"], "observation"))
++                ObserveNodes(result, windows);
+             else if (method == "capture" && Equals(result["kind"], "capture"))
+                 ObserveWindow(Selected(Wire.Object(result["binding"])));
+             else if (method == "inspect" && Equals(result["kind"], "inputContext") && active && original != null && original["node"] == null && !selectionAimed)
+@@ -213,6 +176,80 @@ namespace ComputerUse.Windows
+             }
+         }
+ 
++        void ObserveNodes(Dictionary<string, object> result, Dictionary<string, Window> known)
++        {
++            var details = Wire.Array(Wire.Object(result["read"])["details"]).Select(Wire.Array);
++            var scope = details.FirstOrDefault(item => Equals(item[0], "surface"));
++            Window window;
++            string surface = scope == null ? null : Wire.Object(scope[1])["data"] as string;
++            if (surface == null || !known.TryGetValue(surface, out window))
++                return;
++            Rectangle frame;
++            try
++            {
++                frame = Native.Bounds(window.Handle);
++            }
++            catch
++            {
++                return;
++            }
++
++            var propertyPool = result.ContainsKey("propertyPool") ? Wire.Array(result["propertyPool"]) : null;
++            foreach (object value in Wire.Array(result["nodes"]))
++            {
++                var row = Wire.Object(value);
++                if (!Equals(row["kind"], "element") || row["properties"] == null)
++                    continue;
++                var properties = Wire.Array(row["properties"]).Select(
++                    property => NativeObservationGraph.PropertyRecord(property, propertyPool)).ToArray();
++                Func<string, object> field = name =>
++                {
++                    var property = properties.FirstOrDefault(p => Equals(Wire.Array(p["key"])[0], "windows.uia") && Equals(Wire.Array(p["key"])[1], name));
++                    return property == null || property["value"] == null ? null : Wire.Object(property["value"])["data"];
++                };
++                PointF? point = null;
++                object rectangle = field("BoundingRectangle"), offscreen = field("IsOffscreen");
++                string id = (string)row["id"];
++                // Narrow matching/preparation reads omit geometry. Their
++                // omission is not a new observation of an unknown rectangle.
++                if (!properties.Any(p => Equals(Wire.Array(p["key"])[1], "BoundingRectangle")) && !Equals(offscreen, true))
++                {
++                    if (nodes.ContainsKey(id))
++                        continue;
++                }
++
++                if (!Equals(offscreen, true) && rectangle != null)
++                {
++                    var rect = Wire.Array(Wire.Object(rectangle)["fields"]).Select(Wire.Array).ToDictionary(item => (string)item[0], item => Wire.Object(item[1])["data"]);
++                    double x = Convert.ToDouble(rect["x"]), y = Convert.ToDouble(rect["y"]), w = Convert.ToDouble(rect["width"]), h = Convert.ToDouble(rect["height"]);
++                    if (new[]
++                    {
++                        x,
++                        y,
++                        w,
++                        h
++                    }.All(v => !Double.IsNaN(v) && !Double.IsInfinity(v)) && w > 0 && h > 0)
++                    {
++                        double left = Math.Max(frame.Left, x), top = Math.Max(frame.Top, y), right = Math.Min(frame.Right, x + w), bottom = Math.Min(frame.Bottom, y + h);
++                        if (right > left && bottom > top)
++                            point = new PointF((float)((left + right) / 2 - frame.X), (float)((top + bottom) / 2 - frame.Y));
++                    }
++                }
++
++                if (!nodes.ContainsKey(id))
++                    nodeOrder.Enqueue(id);
++                nodes[id] = new Location
++                {
++                    Window = window,
++                    Offset = point
++                };
++                while (nodes.Count > 8192)
++                    nodes.Remove(nodeOrder.Dequeue());
++            }
++
++            ObserveWindow(window);
++        }
++
+         void ObserveWindow(Window window)
+         {
+             if (window == null)
+@@ -291,6 +328,7 @@ namespace ComputerUse.Windows
+                 lastNotice = 0;
+             }
+ 
++            Settle();
+             if (binding["capture"] != null)
+                 return; // The pointer unit provides the actual mapped physical position.
+             if (binding["node"] != null)
+diff --git a/os_adapter/windows/Sources/Read/NativeRead.cs b/os_adapter/windows/Sources/Read/NativeRead.cs
+index 786aaf2..93eada6 100644
+--- a/os_adapter/windows/Sources/Read/NativeRead.cs
++++ b/os_adapter/windows/Sources/Read/NativeRead.cs
+@@ -409,6 +409,8 @@ namespace ComputerUse.Windows
+             if (name == "Value.Value")
+             {
+                 object password = Get(e, AutomationElement.IsPasswordProperty);
++                if (password is bool && !(bool)password && cache != null)
++                    password = cache.PasswordBeside(e, ValuePattern.ValueProperty);
+                 if (!(password is bool) || (bool)password)
+                     throw new NativeFieldUnavailable("unsupported",
+                                                      "protected or unknown-protection text is not captured");
+@@ -432,7 +434,14 @@ namespace ComputerUse.Windows
+             int id;
+             object value;
+             if (NativeReadSchema.Properties.TryGetValue(name, out property))
++            {
+                 value = name == "NativeWindowHandle" ? Get(e, property.Id) : Get(e, property);
++                // Read apart from the password state: ask once more after it.
++                if (name == "Value.Value" && cache != null && !cache.ReadTogether(e) &&
++                    cache.PasswordBeside(e, property) as bool? != false)
++                    throw new NativeFieldUnavailable("unsupported",
++                                                     "protected or unknown-protection text is not captured");
++            }
+             else if (NativeReadSchema.ReadingProperties.TryGetValue(name, out id))
+                 value = Get(e, id);
+             else
+@@ -1222,7 +1231,8 @@ namespace ComputerUse.Windows
+             var nodes = new List<object>();
+             var edges = new List<object>();
+             var notes = observationNotes;
+-            int edgeBudget = 8000, wireBytes = 0;
++            int edgeBudget = 8000;
++            var wire = new NativeWireMeter(8 * 1024 * 1024);
+             Action<NodeRead, string[]> readEdges = (row, names) =>
+             {
+                 foreach (string property in names)
+@@ -1255,7 +1265,7 @@ namespace ComputerUse.Windows
+                     var children = Wire.Array(edge["targets"]).Cast<string>().ToArray();
+                     edgeBudget -= children.Length;
+                     edges.Add(edge);
+-                    wireBytes += Encoding.UTF8.GetByteCount(Wire.Json(edge));
++                    wire.Add(edge);
+                     foreach (string child in children)
+                     {
+                         bool expand = row.Depth < depthLimit &&
+@@ -1281,7 +1291,7 @@ namespace ComputerUse.Windows
+             var primaryText = textFields.Where(f => f == "Text.DocumentRange" || f == "Text.Source").ToArray();
+             Action<NodeRead, string[], bool> enrich = (row, names, relations) =>
+             {
+-                int before = Encoding.UTF8.GetByteCount(Wire.Json(row.Result));
++                long? before = wire.Before(row.Result);
+                 double saved = until;
+                 until = Math.Min(saved, Wire.Now + 350);
+                 try
+@@ -1321,11 +1331,11 @@ namespace ComputerUse.Windows
+                     until = saved;
+                 }
+ 
+-                wireBytes += Encoding.UTF8.GetByteCount(Wire.Json(row.Result)) - before;
++                wire.Changed(row.Result, before);
+             };
+             while (pending.Count > 0 && nodes.Count < maximum || deferred.Count > 0)
+             {
+-                if (wireBytes >= 8 * 1024 * 1024 || Wire.Now >= until)
++                if (wire.Full || Wire.Now >= until)
+                     break;
+                 if (pending.Count == 0 || nodes.Count >= maximum)
+                 {
+@@ -1406,7 +1416,7 @@ namespace ComputerUse.Windows
+                 rowRead.Result = Wire.Obj("node", node.Id, "requestedFields", fields, "values", values, "fieldStatus",
+                                           statuses, "actions", Actions(node.Element));
+                 nodes.Add(rowRead.Result);
+-                wireBytes += Encoding.UTF8.GetByteCount(Wire.Json(rowRead.Result));
++                wire.Add(rowRead.Result);
+                 readEdges(rowRead, ordinaryRelations);
+                 if (textFields.Length != 0 || textRelations.Length != 0)
+                     deferred.Add(rowRead);
+@@ -1417,7 +1427,7 @@ namespace ComputerUse.Windows
+                     "observation_unavailable",
+                     "the shared preparation and collection budget expired before a root snapshot could be collected",
+                     "read the same restored target again; no content input was replayed");
+-            if (wireBytes >= 8 * 1024 * 1024 || Wire.Now >= until)
++            if (wire.Full || Wire.Now >= until)
+             {
+                 string state = Wire.Now >= until ? "timeout" : "partial";
+                 string detail =
+diff --git a/os_adapter/windows/Sources/Read/NativeReadCache.cs b/os_adapter/windows/Sources/Read/NativeReadCache.cs
+index e51df59..28590a7 100644
+--- a/os_adapter/windows/Sources/Read/NativeReadCache.cs
++++ b/os_adapter/windows/Sources/Read/NativeReadCache.cs
+@@ -14,6 +14,12 @@ namespace ComputerUse.Windows
+     {
+         readonly UIA.IUIAutomationCacheRequest elementCache;
+         readonly HashSet<int> cachedProperties;
++        // Requested fields that only mean something on an element with their
++        // pattern, by property ID. RequirePattern refuses the others before
++        // any value is asked for, so reading them for every element is waste.
++        readonly Dictionary<int, int> patternProperties;
++        readonly Dictionary<string, UiaElement> patternSnapshots = new Dictionary<string, UiaElement>();
++        readonly HashSet<string> uncachedPatterns = new HashSet<string>();
+         readonly Action check;
+         readonly Action<string> note;
+         readonly Action<string, int, Exception> failedCachedRead;
+@@ -53,7 +59,9 @@ namespace ComputerUse.Windows
+                     UiaClient.Call(() => UiaClient.Current.CompareElements(first.Native, second.Native)) != 0,
+                 note);
+             cachedProperties = RequestedProperties(fields);
+-            elementCache = UiaClient.Cache(cachedProperties.Concat(UiaClient.Patterns.Select(p => p.Available)));
++            patternProperties = PatternProperties(fields);
++            elementCache = UiaClient.Cache(cachedProperties.Where(id => !patternProperties.ContainsKey(id))
++                                               .Concat(UiaClient.Patterns.Select(p => p.Available)));
+         }
+ 
+         internal static HashSet<int> RequestedProperties(IEnumerable<string> fields)
+@@ -77,6 +85,53 @@ namespace ComputerUse.Windows
+             return requested;
+         }
+ 
++        internal static Dictionary<int, int> PatternProperties(IEnumerable<string> fields)
++        {
++            var result = new Dictionary<int, int>();
++            foreach (string name in fields)
++            {
++                AutomationPattern pattern;
++                AutomationProperty property;
++                if (NativeReadSchema.RequiredPatterns.TryGetValue(name, out pattern) &&
++                    (NativeReadSchema.Properties.TryGetValue(name, out property) ||
++                     NativeReadSchema.TableRelations.TryGetValue(name, out property)))
++                    result[property.Id] = pattern.Id;
++            }
++            return result;
++        }
++
++        // One more batched read, only for an element that has such a pattern
++        // and only for the fields of the patterns it has. Null: not batched.
++        UiaElement PatternSnapshot(UiaElement element, int property)
++        {
++            string id = Key(element);
++            if (uncached.Contains(id) || uncachedPatterns.Contains(id))
++                return null;
++            var supported = new HashSet<int>(Patterns(element).Select(p => p.Id));
++            if (!supported.Contains(patternProperties[property]))
++                return null;
++            UiaElement result;
++            if (patternSnapshots.TryGetValue(id, out result))
++                return result;
++            try
++            {
++                check();
++                result = element.Snapshot(UiaClient.Cache(
++                    patternProperties.Where(p => supported.Contains(p.Value)).Select(p => p.Key)
++                        .Concat(new[] { AutomationElement.IsPasswordProperty.Id })));
++                check();
++            }
++            catch (Exception error)
++            {
++                check();
++                uncachedPatterns.Add(id);
++                note("UIA pattern property cache unavailable; bounded individual property reads used: " + error.Message);
++                return null;
++            }
++            patternSnapshots[id] = result;
++            return result;
++        }
++
+         internal UiaElement Snapshot(UiaElement element)
+         {
+             check();
+@@ -109,13 +164,14 @@ namespace ComputerUse.Windows
+ 
+         internal object Get(UiaElement element, int property)
+         {
+-            var snapshot = Snapshot(element);
++            var snapshot = patternProperties.ContainsKey(property) ? PatternSnapshot(element, property)
++                                                                   : Snapshot(element);
+             check();
+             object value;
+             // Cached relation values retain their actual native objects. The
+             // collector still applies the same identity and scope handling;
+             // caching a property never grants an object input authority.
+-            if (uncached.Contains(Key(element)) || !cachedProperties.Contains(property))
++            if (snapshot == null || uncached.Contains(Key(element)) || !cachedProperties.Contains(property))
+                 value = element.GetCurrentPropertyValue(property, true, UnavailableArrayMember);
+             else
+             {
+@@ -137,6 +193,27 @@ namespace ComputerUse.Windows
+             return value;
+         }
+ 
++        // Whether the element is a password field, from the same read as the
++        // pattern property; with no such read, asked now. The element's first
++        // read is older: a field can turn into a password field in between.
++        internal object PasswordBeside(UiaElement element, AutomationProperty property)
++        {
++            var snapshot = patternProperties.ContainsKey(property.Id) ? PatternSnapshot(element, property.Id) : null;
++            check();
++            int password = AutomationElement.IsPasswordProperty.Id;
++            object value = snapshot == null
++                               ? element.GetCurrentPropertyValue(password, true, UnavailableArrayMember)
++                               : snapshot.GetCachedPropertyValue(password, true, UnavailableArrayMember);
++            check();
++            return value;
++        }
++
++        // Whether the element's pattern properties came in one read.
++        internal bool ReadTogether(UiaElement element)
++        {
++            return patternSnapshots.ContainsKey(Key(element));
++        }
++
+         internal UiaClient.Pattern[] Patterns(UiaElement element)
+         {
+             check();
+@@ -196,6 +273,8 @@ namespace ComputerUse.Windows
+                 // its position must not prevent later cached objects arriving.
+                 if (child != null)
+                 {
++                    // This request always asks for the handle as well.
++                    child.HandleObserved = true;
+                     string id = Key(child);
+                     if (!snapshots.ContainsKey(id))
+                         snapshots[id] = child;
+diff --git a/os_adapter/windows/Sources/Read/NativeWireMeter.cs b/os_adapter/windows/Sources/Read/NativeWireMeter.cs
+new file mode 100644
+index 0000000..d786f4c
+--- /dev/null
++++ b/os_adapter/windows/Sources/Read/NativeWireMeter.cs
+@@ -0,0 +1,113 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.Collections;
++using System.Collections.Generic;
++using System.Linq;
++using System.Text;
++
++namespace ComputerUse.Windows
++{
++    // Whether what a walk has collected reached its byte limit. The answer is the
++    // one that serializing every item gives. An ordinary window is far below the
++    // limit, so a cheap size that is never too small answers for it; from the
++    // moment that no longer does, every item is measured exactly.
++    internal sealed class NativeWireMeter
++    {
++        const int Unknown = -1, MaxDepth = 64;
++        readonly int limit;
++        readonly List<object> items = new List<object>();
++        long bytes;
++        bool exact;
++
++        internal NativeWireMeter(int limit)
++        {
++            this.limit = limit;
++        }
++
++        internal bool Full { get { return exact && bytes >= limit; } }
++
++        internal void Add(object item)
++        {
++            items.Add(item);
++            if (exact)
++                bytes += Size(item);
++            else
++                Allow(item);
++        }
++
++        // Around a change to an item that was already added.
++        internal long? Before(object item)
++        {
++            return exact ? Size(item) : (long?)null;
++        }
++
++        internal void Changed(object item, long? before)
++        {
++            if (!exact)
++                Allow(item); // Its earlier size stays in the sum: still never too small.
++            else if (before.HasValue)
++                bytes += Size(item) - before.Value;
++            else
++                Measure(); // Exact measuring began while the item was changing.
++        }
++
++        void Allow(object item)
++        {
++            long bound = Bound(item, 0);
++            bytes += bound;
++            if (bound != Unknown && bytes < limit)
++                return;
++            exact = true;
++            Measure();
++        }
++
++        void Measure()
++        {
++            bytes = items.Sum(item => Size(item));
++        }
++
++        static long Size(object value)
++        {
++            return Encoding.UTF8.GetByteCount(Wire.Json(value));
++        }
++
++        internal static long Bound(object value, int depth)
++        {
++            if (value == null || value is bool)
++                return 5;
++            var text = value as string;
++            if (text != null)
++                return 6L * text.Length + 2; // At worst every character is \u0000.
++            if (value is int || value is long || value is double || value is uint || value is short ||
++                value is ushort || value is byte || value is ulong || value is float || value is decimal)
++                return 40;
++            if (depth >= MaxDepth)
++                return Unknown;
++            long total = 2;
++            var fields = value as Dictionary<string, object>;
++            if (fields != null)
++            {
++                foreach (var field in fields)
++                {
++                    long part = Bound(field.Value, depth + 1);
++                    if (part == Unknown)
++                        return Unknown;
++                    total += 6L * field.Key.Length + 4 + part;
++                }
++                return total;
++            }
++            var list = value as IList;
++            if (list == null)
++                return Unknown;
++            foreach (object entry in list)
++            {
++                long part = Bound(entry, depth + 1);
++                if (part == Unknown)
++                    return Unknown;
++                total += part + 1;
++            }
++            return total;
++        }
++    }
++}
+diff --git a/os_adapter/windows/Sources/Runtime/Driver.cs b/os_adapter/windows/Sources/Runtime/Driver.cs
+index 5947e3b..7763370 100644
+--- a/os_adapter/windows/Sources/Runtime/Driver.cs
++++ b/os_adapter/windows/Sources/Runtime/Driver.cs
+@@ -93,7 +93,9 @@ namespace ComputerUse.Windows
+                 observation = result as NativeObservationGraph.Publication;
+             if (observation != null)
+                 response["result"] = observation.Graph;
+-            string line = observation == null ? Wire.Json(response) : observation.Reply(response);
++            var held = result as NativeHeldResult;
++            string line = held != null ? held.Reply(response)
++                          : observation == null ? Wire.Json(response) : observation.Reply(response);
+ 
+             lock (gate)
+             {
+diff --git a/os_adapter/windows/Sources/Runtime/NativeIsolatedRuntime.cs b/os_adapter/windows/Sources/Runtime/NativeIsolatedRuntime.cs
+index 84c321d..d5a0bbd 100644
+--- a/os_adapter/windows/Sources/Runtime/NativeIsolatedRuntime.cs
++++ b/os_adapter/windows/Sources/Runtime/NativeIsolatedRuntime.cs
+@@ -245,7 +245,7 @@ namespace ComputerUse.Windows
+             captures.Retain(capture);
+         }
+ 
+-        Dictionary<string, object> Receive(Request request, double limit)
++        Dictionary<string, object> Receive(Request request, double limit, bool hold = false)
+         {
+             while (true)
+             {
+@@ -256,7 +256,10 @@ namespace ComputerUse.Windows
+                 string line = child.Poll(20);
+                 if (line != null)
+                 {
+-                    var value = Wire.Object(Wire.Serializer().DeserializeObject(line));
++                    var value = hold ? NativeHeldResult.Take(line) : null;
++                    if (value != null)
++                        return value;
++                    value = Wire.Object(Wire.Serializer().DeserializeObject(line));
+                     if (value.ContainsKey("visualPointer"))
+                     {
+                         try
+@@ -562,6 +565,11 @@ namespace ComputerUse.Windows
+             child.Send(Wire.Obj("version", 6, "session", session, "id", id, "method", method, "params", parameters,
+                                 "timeoutMs", Math.Max(1, Math.Min(120000, (int)(request.Deadline - Wire.Now)))));
+             Dictionary<string, object> response;
++            // The one reply that is long, and that only the caller reads.
++            object asked, kind = null;
++            bool hold = method == "inspect" && !writeRequest && parameters.TryGetValue("query", out asked) &&
++                        asked is Dictionary<string, object> &&
++                        ((Dictionary<string, object>)asked).TryGetValue("kind", out kind) && Equals(kind, "nodes");
+             int cleanupGraceMs = 750;
+             try
+             {
+@@ -570,7 +578,7 @@ namespace ComputerUse.Windows
+                 try
+                 {
+                     response = Receive(request, writeRequest ? request.Deadline
+-                                                             : Math.Min(request.Deadline, Wire.Now + Request.IsolatedReadMs));
++                                                             : Math.Min(request.Deadline, Wire.Now + Request.IsolatedReadMs), hold);
+                 }
+                 catch (Failure interrupted)
+                 {
+diff --git a/tests/regression/test_main_read_transport_compat.py b/tests/regression/test_main_read_transport_compat.py
+index efbcab1..a0bd09d 100644
+--- a/tests/regression/test_main_read_transport_compat.py
++++ b/tests/regression/test_main_read_transport_compat.py
+@@ -2093,7 +2093,10 @@ def test_startup_adoption_requests_native_read_without_changing_observation_scop
+     monkeypatch.setattr(NativeAppReader, "read", read)
+     monkeypatch.setattr(instance_scope, "adopt", adopt)
+     monkeypatch.setattr(instance_scope, "display_selection", lambda *_: selected)
+-    controller = SimpleNamespace(state=lambda _: state, reader=NativeAppReader(SimpleNamespace(platform="macos")))
++    controller = SimpleNamespace(
++        state=lambda _: state, reader=NativeAppReader(SimpleNamespace(platform="macos")),
++        transport=SimpleNamespace(platform="macos"),
++    )
+     owner = SimpleNamespace(_instance=SimpleNamespace())
+     assert asyncio.run(instance_scope.observe_application(controller, owner, "Editor", "tree")) == (directory, result)
+     selector, options = captured[0]
+diff --git a/tests/regression/test_windows_start_reads_once.py b/tests/regression/test_windows_start_reads_once.py
+new file mode 100644
+index 0000000..39b7053
+--- /dev/null
++++ b/tests/regression/test_windows_start_reads_once.py
+@@ -0,0 +1,73 @@
++"""On Windows the window views read a started window themselves, so selecting it collects no content."""
++
++import asyncio
++from types import SimpleNamespace
++from unittest.mock import AsyncMock
++
++import pytest
++from computer_use.interaction.query.instances import scope as instance_scope
++from computer_use.interaction.read.app import NativeAppReader
++from computer_use.interaction.read.model import AppScope
++from computer_use.interaction.write.pipeline import WritePipeline
++from computer_use.native.contracts import Binding
++from regression.test_compat_d34_read_contracts import directory, window
++from regression.test_compat_observation_budget_delivery import Port
++
++
++pytestmark = pytest.mark.usefixtures("native_read")
++
++
++def test_selecting_a_started_window_returns_it_with_the_receipt_and_reads_no_content(monkeypatch):
++    port = Port(SimpleNamespace(now=100.0), expired_at="none")
++    port.connect = AsyncMock(return_value=Binding("session", None, None, None))
++    reader = NativeAppReader(port)
++    installed = {
++        "id": "installed", "displayName": "Fixture", "isRunning": False,
++        "identifier": "fixture.app", "path": "C:\\Fixture.exe",
++    }
++    running = {"id": "application", "displayName": "Fixture", "isRunning": True}
++    started = directory(window("one"))
++    reader.directory.collect = AsyncMock(
++        return_value={"session": "session", "applications": [installed], "stopReasons": []}
++    )
++    reader._startup_directory = AsyncMock(return_value=(running, started))
++    launch = {"application": running, "dispatch": "dispatched", "detail": "The selected application started."}
++    monkeypatch.setattr(WritePipeline, "run_in_call", AsyncMock(return_value=launch))
++    remembered = []
++
++    # Any native collection of the window's content would fail: this port answers none.
++    selected = asyncio.run(
++        reader.read("Fixture", view="tree", overview=False, scope_only=True, on_scope=remembered.append)
++    )
++
++    assert isinstance(selected, AppScope)
++    assert selected.selection.root.root_window == "one"
++    assert remembered[-1] == selected.selection
++    assert selected.directory is started
++    assert selected.launch["detail"] == "The selected application started."
++
++
++@pytest.mark.parametrize("platform,once", [("windows", True), ("macos", False), ("linux", False)])
++def test_only_windows_leaves_the_content_to_the_window_views(monkeypatch, platform, once):
++    asked = {}
++    selection, facts, receipt = object(), {"session": "s"}, {"detail": "The selected application started."}
++
++    async def read(_selector, **options):
++        asked.update(options)
++        return AppScope(selection, facts, receipt)
++
++    adopted = []
++    monkeypatch.setattr(instance_scope, "adopt", lambda _controller, _ui, *values: adopted.append(values))
++    monkeypatch.setattr(instance_scope, "display_selection", lambda *_: selection)
++    controller = SimpleNamespace(
++        state=lambda _: SimpleNamespace(), reader=SimpleNamespace(read=read),
++        transport=SimpleNamespace(platform=platform),
++    )
++    ui = SimpleNamespace(_instance=SimpleNamespace())
++
++    observed = asyncio.run(instance_scope.observe_application(controller, ui, "Fixture", "tree"))
++
++    assert asked.get("scope_only", False) is once
++    assert adopted == [(facts, selection)]
++    assert observed == (facts, receipt)
++    assert ui._instance.anchor is selection
