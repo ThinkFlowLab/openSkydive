@@ -1,0 +1,497 @@
+What: On Linux a paste into a terminal did nothing: the driver always sends Ctrl+V, and a terminal takes that as a key of
+the program in it. A control whose role is "terminal" now gets the terminal's own shortcut, Ctrl+Shift+V; every other
+control still gets Ctrl+V. A terminal can run each line of a pasted text at once, so before anything is pressed and
+before the clipboard changes, a paste into a terminal is refused
+- when the text has a control character other than a line break and a tab (an escape character could end a bracketed
+  paste early, and a carriage return is Enter);
+- when the text has a line break and the host did not say that the person agreed to exactly this text. The host gives
+  the text it showed with the one call it asked about, as request metadata `computer-use-agreed-paste` (the client
+  takes it from an `_agreed_paste` argument and never sends that to the server). It holds for that call only, is
+  compared character by character and is never logged;
+- when the role of the control cannot be read.
+A control that is a terminal but does not say so still gets Ctrl+V, as before.
+Default behaviour changed: on Linux only. A paste into a terminal of one line arrives; of several lines it is refused
+unless the host gave the agreed text; so are control characters.
+Systems: Linux. The client, server and worker only pass the text on; other systems ignore it.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
+Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
+Upstream: TODO
+Remove when: the pinned commits paste into terminals and refuse lines that nobody agreed to.
+Test: tests/regression/test_linux_paste_into_a_terminal.py (fails without the patch, passes with it).
+
+diff --git a/computer_use_agent/connection.py b/computer_use_agent/connection.py
+index 9313b2c..726ef39 100644
+--- a/computer_use_agent/connection.py
++++ b/computer_use_agent/connection.py
+@@ -209,6 +209,12 @@ class McpConnection:
+             mark = arguments.pop("_baseline")
+             if name == "computer_use" and mark in ("model", "judged"):
+                 meta["computer-use-baseline"] = mark
++        # So does the text the person agreed to have pasted into a terminal (computer_use.session.agreed_paste).
++        if isinstance(arguments, dict) and "_agreed_paste" in arguments:
++            arguments = dict(arguments)
++            agreed = arguments.pop("_agreed_paste")
++            if name == "computer_use" and isinstance(agreed, str):
++                meta["computer-use-agreed-paste"] = agreed
+         metadata = {"meta": meta} if meta else {}
+         self._active = asyncio.create_task(self.session.call_tool(name, arguments=arguments, **metadata))
+         try:
+diff --git a/computer_use_agent/toolkit.py b/computer_use_agent/toolkit.py
+index e6cd05d..7783ae0 100644
+--- a/computer_use_agent/toolkit.py
++++ b/computer_use_agent/toolkit.py
+@@ -254,8 +254,9 @@ class ComputerUseToolkit:
+                 },
+             )
+             return output
+-        # A host's baseline mark is for the connection only (computer_use.session.element_baseline).
+-        shown = {key: value for key, value in inputs.items() if key != "_baseline"} if isinstance(inputs, dict) else inputs
++        # A host's marks are for the connection only (computer_use.session.element_baseline and agreed_paste).
++        hidden = ("_baseline", "_agreed_paste")
++        shown = {key: value for key, value in inputs.items() if key not in hidden} if isinstance(inputs, dict) else inputs
+         self.emit("tool_call", {"name": name, "arguments": shown})
+         pause = self._pause if name == "computer_use" else None
+         if pause is not None:
+diff --git a/computer_use_engine/session/agreed_paste.py b/computer_use_engine/session/agreed_paste.py
+new file mode 100644
+index 0000000..d751c67
+--- /dev/null
++++ b/computer_use_engine/session/agreed_paste.py
+@@ -0,0 +1,49 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++"""The text with line breaks that the person agreed to have pasted into a terminal in this call.
++
++A terminal runs what is before a line break. The host that asks the person gives the exact text it showed with the one
++call it asked about; the Linux driver pastes a text with a line break into a terminal only when it is that text. Without
++the host's word nothing is agreed to. The text is never logged.
++"""
++
++from __future__ import annotations
++
++from contextvars import ContextVar
++from typing import Any, Mapping
++
++REVISION = 1
++META_KEY = "computer-use-agreed-paste"  # the request metadata a host gives the text with
++ARGUMENT = "_agreed_paste"  # how a host gives it to the client, which sends it as metadata, never as an argument
++
++# In the MCP server: the text of the call being sent to the worker.
++CALL_TEXT: ContextVar[str | None] = ContextVar("computer_use_agreed_paste", default=None)
++
++_agreed: str | None = None  # in the worker: of the call under way
++
++
++def text_of(metadata: Mapping[str, Any] | None) -> str | None:
++    """The agreed text in a request's metadata."""
++    text = (metadata or {}).get(META_KEY)
++    return text if isinstance(text, str) else None
++
++
++def message_fields() -> dict[str, str]:
++    """What the server adds to the message that sends a call to the worker."""
++    text = CALL_TEXT.get()
++    return {} if text is None else {"agreedPaste": text}
++
++
++def run_started(text: object) -> None:
++    global _agreed
++    _agreed = text if isinstance(text, str) else None
++
++
++def run_ended() -> None:
++    run_started(None)
++
++
++def intent_fields(platform: str, intent: Any) -> dict[str, bool]:
++    """What a paste of exactly the agreed text tells the Linux driver."""
++    text = intent.parameters.get("text") if platform == "linux" and intent.kind == "paste" else None
++    return {"agreed": True} if text is not None and "\n" in text and text == _agreed else {}
+diff --git a/interface_adapter/mcp/runtime.py b/interface_adapter/mcp/runtime.py
+index df8f3e1..da383b5 100644
+--- a/interface_adapter/mcp/runtime.py
++++ b/interface_adapter/mcp/runtime.py
+@@ -990,9 +990,10 @@ class Runtime:
+                 acknowledged.add(id(delivery))
+         for state in run["deliveredObservations"]:
+             observation_delivered(state)
+-        from computer_use.session import element_baseline
++        from computer_use.session import agreed_paste, element_baseline
+ 
+         element_baseline.run_delivered(error is None and not run["cancellation"].cancelled.is_set())
++        agreed_paste.run_ended()
+         # Host-only failure metadata retains exact pending pixels for delivery feedback.
+         # pylint: disable-next=protected-access
+         pending_point = error._pending_point_image if isinstance(error, ComputerUseError) else None
+@@ -1223,9 +1224,10 @@ class Runtime:
+         run["cancellation"].track_executor(self.executor)
+         scope = application_activity_scope.set(message.get("activityScope"))
+         token = _runs.set(run)
+-        from computer_use.session import element_baseline  # what this call's reads may set (openSkydive patch 0009)
++        from computer_use.session import agreed_paste, element_baseline  # what this call's reads may set (openSkydive patch 0009)
+ 
+         element_baseline.run_started(message.get("baseline"))
++        agreed_paste.run_started(message.get("agreedPaste"))
+         try:
+             try:
+                 if run["cancellation"].cancelled.is_set():
+diff --git a/interface_adapter/mcp/server.py b/interface_adapter/mcp/server.py
+index 4de73e4..0cd5b79 100644
+--- a/interface_adapter/mcp/server.py
++++ b/interface_adapter/mcp/server.py
+@@ -16,7 +16,7 @@ from computer_use.diagnostics import SDK_VERSION
+ from computer_use.native.preview import latest_preview_sink
+ from computer_use.protocol.primitives import trim
+ from computer_use.protocol.schema import obj, string
+-from computer_use.session import element_baseline
++from computer_use.session import agreed_paste, element_baseline
+ 
+ from mcp import types
+ from mcp.server.lowlevel import Server
+@@ -149,6 +149,7 @@ class ComputerUseServer:
+                 raise ValueError("code must not be blank")
+             session = self._execution_session(context)
+             element_baseline.CALL_MARK.set(element_baseline.mark_of(metadata))
++            agreed_paste.CALL_TEXT.set(agreed_paste.text_of(metadata))
+             progress_token = metadata.get("progressToken")
+             progress = 0
+ 
+diff --git a/interface_adapter/mcp/session.py b/interface_adapter/mcp/session.py
+index c59f1b0..84b3ad3 100644
+--- a/interface_adapter/mcp/session.py
++++ b/interface_adapter/mcp/session.py
+@@ -14,7 +14,7 @@ from collections import deque
+ from computer_use.native import driver_exec
+ from computer_use.native.helper_broker import BROKER_ENV, HelperBroker
+ from computer_use.native.preview import is_preview_event
+-from computer_use.session import element_baseline
++from computer_use.session import agreed_paste, element_baseline
+ from computer_use.session.operations import env_milliseconds
+ 
+ from .diagnostics import Journal
+@@ -454,6 +454,7 @@ class ExecutionSession:
+                         executionId=id_,
+                         **({"activityScope": activity_scope} if activity_scope is not None else {}),
+                         **element_baseline.message_fields(),
++                        **agreed_paste.message_fields(),
+                     ),
+                 )
+                 await self._writer.drain()
+diff --git a/os_adapter/linux/src/computer_use_linux/control/native_paste.py b/os_adapter/linux/src/computer_use_linux/control/native_paste.py
+index 156bf45..efbe7c4 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/native_paste.py
++++ b/os_adapter/linux/src/computer_use_linux/control/native_paste.py
+@@ -9,6 +9,7 @@ never substitutes text insertion or retries the paste.
+ """
+ 
+ from copy import deepcopy
++from unicodedata import category
+ 
+ from computer_use_linux.contracts.input_authority import require_global_input
+ from computer_use_linux.contracts.protocol import Failure, fields, require, string
+@@ -20,7 +21,9 @@ from computer_use_linux.control.native_sequence_receiver import NativeSequenceRe
+ def paste_intent(value):
+     fields(value, ("kind", "parameters"))
+     require(value["kind"] == "paste", "Invalid paste intent.")
+-    text = string(fields(value["parameters"], ("text",))["text"], empty=True)
++    parameters = fields(value["parameters"], ("text",), ("agreed",))
++    require(parameters.get("agreed", True) is True, "Invalid paste intent.")
++    text = string(parameters["text"], empty=True)
+     require(
+         len(text.encode("utf-8")) <= 65536,
+         "X11 clipboard paste supports at most 64 KiB per operation.",
+@@ -30,6 +33,23 @@ def paste_intent(value):
+     return deepcopy(value)
+ 
+ 
++def terminal_text(parameters):
++    """Refuse what would not arrive in a terminal as it is, and lines the person did not agree to."""
++    text = parameters["text"]
++    require(
++        all(char in "\n\t" or category(char) != "Cc" for char in text),
++        "Nothing was pasted: a terminal acts on control characters. Only line breaks (\\n) and tabs can be pasted.",
++        "input_unavailable",
++    )
++    require(
++        "\n" not in text or parameters.get("agreed") is True,
++        "Nothing was pasted: a terminal may run each line at once, and the person has not agreed to exactly this text. "
++        "Paste it in a step of its own, with the whole text written in the code, or paste one line without a line "
++        "break.",
++        "input_unavailable",
++    )
++
++
+ class InsertionWatch:
+     """Whether the target reported the insertion of pasted text. Reads nothing from the target."""
+ 
+@@ -80,6 +100,11 @@ class NativePaste(NativeKeyboard):
+         for name in ("ctrl", "v"):
+             self.desktop.keycode(name)
+ 
++    def terminal(self, *receivers):
++        """Whether the keys go to a terminal, where Ctrl+V is not paste and a line break runs a command."""
++        roles = [self.target.call("Accessible", "get_role_name", obj) for obj in receivers if obj is not None]
++        return "terminal" in roles
++
+     @staticmethod
+     def supported(receiver, target):
+         return receiver["editable"] and NativeKeyboard.supported(receiver, target)
+@@ -143,6 +168,11 @@ class NativePaste(NativeKeyboard):
+                 sequence = NativeSequenceReceiver(
+                     self.b, receiver["window"], ctx, recipients=self.recipients, obj=receiver["obj"]
+                 )
++                shortcut = "ctrl+v"
++                if self.terminal(receiver["obj"], sequence.obj):
++                    terminal_text(operation.intent["parameters"])
++                    shortcut = "ctrl+shift+v"
++                    self.desktop.keycode("shift")
+                 clipboard = self.b.get_clipboard()
+                 consumer = self.desktop.clipboard_consumer(receiver["selected"])
+ 
+@@ -157,7 +187,7 @@ class NativePaste(NativeKeyboard):
+                         nonlocal dispatch
+                         operation.dispatched, dispatch = True, "unknown"
+ 
+-                    self.desktop.press_key("ctrl+v", ctx, validate=guard, before_dispatch=barrier)
++                    self.desktop.press_key(shortcut, ctx, validate=guard, before_dispatch=barrier)
+                     dispatch, detail = "dispatched", "Paste shortcut sent; read to verify its effect."
+ 
+                 text = operation.intent["parameters"]["text"]
+diff --git a/tests/regression/test_linux_paste_into_a_terminal.py b/tests/regression/test_linux_paste_into_a_terminal.py
+new file mode 100644
+index 0000000..495cdea
+--- /dev/null
++++ b/tests/regression/test_linux_paste_into_a_terminal.py
+@@ -0,0 +1,204 @@
++# coding: utf-8
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++"""Pasting into a terminal: its own shortcut, no control characters, and several lines only when the person agreed to
++exactly that text (openSkydive patch 0047). Nothing is pressed and the clipboard is not touched when it is refused."""
++
++import asyncio
++import importlib
++import sys
++import threading
++import time
++from pathlib import Path
++from types import SimpleNamespace
++from unittest.mock import Mock, patch
++
++import pytest
++from computer_use.session import agreed_paste
++
++
++@pytest.fixture(autouse=True)
++def nothing_agreed():
++    agreed_paste.run_ended()
++    yield
++    agreed_paste.run_ended()
++
++
++@pytest.fixture
++def linux():
++    source = Path(__file__).resolve().parents[2] / "os_adapter/linux/src"
++    with patch.object(sys, "path", [str(source), *sys.path]):
++        yield lambda name: importlib.import_module("computer_use_linux." + name)
++
++
++def paste(linux, monkeypatch, text, *, role="terminal", focused="box", focused_role=None, **parameters):
++    """Paste into a control: the result, the keys pressed and the texts put on the clipboard."""
++    module, protocol = linux("control.native_paste"), linux("contracts.protocol")
++    roles = {"box": role, "inner": focused_role}
++
++    def get_role_name(obj):
++        if roles[obj] is None:
++            raise protocol.Failure("The control is gone.", "input_unavailable")
++        return roles[obj]
++
++    receiver = {"ready": True, "editable": True, "obj": "box", "selected": "window", "window": "window"}
++    unit = object.__new__(module.NativePaste)
++    unit.ax = SimpleNamespace(begin=Mock(), native_key=lambda obj: obj, text_inserted=None)
++    unit.target = SimpleNamespace(call=lambda interface, name, obj: get_role_name(obj))
++    unit.guard, unit.preflight = lambda *_: receiver, Mock()
++    unit.continuous_guard, unit.recipients = lambda *_: receiver, None
++    unit.desktop = SimpleNamespace(
++        can_input=True,
++        keys=set(),
++        buttons=set(),
++        require_idle_input=Mock(),
++        keycode=Mock(),
++        clipboard_consumer=lambda _: lambda _: True,
++    )
++    pressed, held = [], []
++    unit.desktop.press_key = lambda key, ctx, *, validate, before_dispatch: (
++        validate(),
++        before_dispatch(),
++        pressed.append(key),
++    )
++    monkeypatch.setattr(module, "NativeSequenceReceiver", lambda *_, **__: SimpleNamespace(obj=focused))
++    monkeypatch.setattr(module, "require_global_input", Mock())
++
++    def clipboard_paste(text, ctx, send, consumer, landed):
++        held.append(text)
++        send(lambda: None)
++        return {"prepared": True, "transferred": True, "landed": True, "cleanup": "complete", "error": None}
++
++    unit.b = SimpleNamespace(get_clipboard=lambda: SimpleNamespace(paste=clipboard_paste))
++    contract = {"unit": "clipboard_paste", "supported": True, "target": {"node": "box"}}
++    intent = module.paste_intent({"kind": "paste", "parameters": {"text": text, **parameters}})
++    operation = SimpleNamespace(contracts={"id": contract}, intent=intent, dispatched=False)
++    command = {"primitiveId": "id", "kind": "clipboard_paste", "target": {"node": "box"}, "foreground": False}
++    result = unit.execute(operation, command, protocol.Request(time.monotonic() + 5, threading.Event()))
++    return result, pressed, held
++
++
++def test_one_line_goes_into_a_terminal_with_its_own_shortcut(linux, monkeypatch):
++    result, pressed, held = paste(linux, monkeypatch, "echo\t'测试'")
++    assert result["errorCode"] is None
++    assert pressed == ["ctrl+shift+v"] and held == ["echo\t'测试'"]
++
++
++def test_agreed_lines_go_into_a_terminal_as_they_are(linux, monkeypatch):
++    result, pressed, held = paste(linux, monkeypatch, "echo 1\necho 2\n", agreed=True)
++    assert result["errorCode"] is None
++    assert pressed == ["ctrl+shift+v"] and held == ["echo 1\necho 2\n"]
++
++
++def test_other_controls_keep_ctrl_v_and_any_text(linux, monkeypatch):
++    for role in ("text", "entry", "document web"):
++        result, pressed, held = paste(linux, monkeypatch, "a\r\nb\x1b", role=role)
++        assert result["errorCode"] is None
++        assert pressed == ["ctrl+v"] and held == ["a\r\nb\x1b"]
++
++
++@pytest.mark.parametrize("text", ["ls\n", "echo 1\necho 2"])
++def test_lines_nobody_agreed_to_are_refused_before_any_key(linux, monkeypatch, text):
++    result, pressed, held = paste(linux, monkeypatch, text)
++    assert result["errorCode"] == "input_unavailable" and result["dispatch"] == "notDispatched"
++    assert "has not agreed" in result["detail"]
++    assert pressed == [] and held == []
++
++
++@pytest.mark.parametrize("char", ["\x1b[201~", "\x1b", "\r", "\r\n", "\x03", "\x04", "\x08", "\x7f", "\x85", "\x9b"])
++def test_control_characters_are_refused_even_when_agreed(linux, monkeypatch, char):
++    result, pressed, held = paste(linux, monkeypatch, f"echo 1{char}\necho 2", agreed=True)
++    assert result["errorCode"] == "input_unavailable" and result["dispatch"] == "notDispatched"
++    assert "control characters" in result["detail"]
++    assert pressed == [] and held == []
++
++
++def test_the_control_that_really_has_the_keys_counts_too(linux, monkeypatch):
++    result, pressed, held = paste(linux, monkeypatch, "a\nb", role="panel", focused="inner", focused_role="terminal")
++    assert result["errorCode"] == "input_unavailable" and pressed == [] and held == []
++
++
++def test_a_control_whose_role_cannot_be_read_gets_nothing(linux, monkeypatch):
++    result, pressed, held = paste(linux, monkeypatch, "a", role=None)
++    assert result["errorCode"] == "input_unavailable" and result["dispatch"] == "notDispatched"
++    assert pressed == [] and held == []
++
++
++@pytest.mark.parametrize("agreed", [False, 1, "yes", None])
++def test_only_true_is_agreement(linux, agreed):
++    intent = {"kind": "paste", "parameters": {"text": "a\nb", "agreed": agreed}}
++    with pytest.raises(linux("contracts.protocol").Failure):
++        linux("control.native_paste").paste_intent(intent)
++
++
++# ---- how the text the person agreed to gets to the paste ------------------------------------------------------------
++
++def fields(platform, kind, text):
++    return agreed_paste.intent_fields(platform, SimpleNamespace(kind=kind, parameters={"text": text}))
++
++
++def test_only_a_paste_of_exactly_the_agreed_text_on_linux_is_agreed():
++    agreed_paste.run_started("a\nb")
++    assert fields("linux", "paste", "a\nb") == {"agreed": True}
++    assert fields("linux", "paste", "a\nb") == {"agreed": True}  # the same intent is built again to compare it
++    assert fields("linux", "paste", "a\nb\n") == {} and fields("linux", "paste", "a\nc") == {}
++    assert fields("linux", "type", "a\nb") == {}
++    assert fields("windows", "paste", "a\nb") == {} and fields("macos", "paste", "a\nb") == {}
++    agreed_paste.run_started(None)
++    assert fields("linux", "paste", "a\nb") == {}
++
++
++def test_a_request_gives_only_text_and_the_server_passes_it_on():
++    assert agreed_paste.text_of({agreed_paste.META_KEY: "a\nb"}) == "a\nb"
++    assert agreed_paste.text_of({agreed_paste.META_KEY: ["a"]}) is None
++    assert agreed_paste.text_of({}) is None and agreed_paste.text_of(None) is None
++    token = agreed_paste.CALL_TEXT.set("a\nb")
++    try:
++        assert agreed_paste.message_fields() == {"agreedPaste": "a\nb"}
++    finally:
++        agreed_paste.CALL_TEXT.reset(token)
++    assert agreed_paste.message_fields() == {}
++
++
++@pytest.mark.parametrize("code", ["look()", "look()\nraise ValueError('later')"])
++def test_the_agreement_is_for_one_run_only(code):
++    from computer_use_mcp.runtime import Runtime
++
++    seen = []
++
++    async def run():
++        runtime = Runtime(lambda _event: None)
++        runtime.task_namespace.update(look=lambda: seen.append(fields("linux", "paste", "a\nb")))
++        try:
++            await runtime.execute({"code": code, "executionId": 1, "agreedPaste": "a\nb"})
++            after = fields("linux", "paste", "a\nb")
++            await runtime.execute({"code": code, "executionId": 2})
++            return after
++        finally:
++            await runtime.close()
++
++    assert asyncio.run(run()) == {}
++    assert seen == [{"agreed": True}, {}]
++
++
++def test_the_client_sends_the_text_as_request_metadata_and_never_as_an_argument():
++    from computer_use_agent.connection import McpConnection
++
++    sent = []
++
++    class Session:
++        async def call_tool(self, name, arguments=None, **options):
++            sent.append((name, arguments, options))
++            return SimpleNamespace(isError=False)
++
++    connection = object.__new__(McpConnection)
++    connection.session, connection._active, connection._needs_reset = Session(), None, False
++    call = {"title": "t", "code": "x"}
++    asyncio.run(connection._invoke("computer_use", {**call, "_agreed_paste": "a\nb"}))
++    asyncio.run(connection._invoke("computer_use", {**call, "_agreed_paste": 1}))
++    asyncio.run(connection._invoke("other", {**call, "_agreed_paste": "a\nb"}))
++    assert sent == [
++        ("computer_use", call, {"meta": {"computer-use-agreed-paste": "a\nb"}}),
++        ("computer_use", call, {}),
++        ("other", call, {}),
++    ]
+diff --git a/tests/regression/test_linux_paste_until_taken.py b/tests/regression/test_linux_paste_until_taken.py
+index 92e5081..34b487f 100644
+--- a/tests/regression/test_linux_paste_until_taken.py
++++ b/tests/regression/test_linux_paste_until_taken.py
+@@ -328,6 +328,7 @@ def test_the_paste_listens_for_the_report_of_its_target(linux, monkeypatch, repo
+     unit.ax = SimpleNamespace(begin=Mock(), native_key=lambda obj: obj, text_inserted=None)
+     unit.guard, unit.preflight = lambda *_: receiver, Mock()
+     unit.continuous_guard, unit.recipients = lambda *_: receiver, None
++    unit.terminal = lambda *_: False
+     unit.desktop = SimpleNamespace(
+         can_input=True, keys=set(), buttons=set(), require_idle_input=Mock(), clipboard_consumer=lambda _: lambda _: True
+     )
+diff --git a/computer_use_engine/native/transport.py b/computer_use_engine/native/transport.py
+index c1a2362..360d14f 100644
+--- a/computer_use_engine/native/transport.py
++++ b/computer_use_engine/native/transport.py
+@@ -50,4 +50,5 @@ from computer_use.protocol.captures import capture_metadata
+ from computer_use.protocol.primitives import utf16_length
+ from computer_use.protocol.records import relation_end, relation_slots
++from computer_use.session import agreed_paste
+ from computer_use.session.capture_options import settle_reported_requested, settle_requested
+ from computer_use.session.capture_options import visual_text_requested
+@@ -322,4 +323,5 @@ class ConnectionPort:
+     def _intent_payload(self, intent, target=None):
+         value = dict(kind=intent.kind, parameters=dict(intent.parameters))
++        value["parameters"].update(agreed_paste.intent_fields(self.platform, intent))
+         if self.platform == "macos" or isinstance(target, GlobalTarget):
+             value["globalInput"] = intent.global_input

@@ -92,6 +92,9 @@ Each patch's note says what it does in full. In short:
 - `0045-keep-a-click-in-the-window-in-front-from-becoming-a-drag-on-windows.patch`: on Windows a left click in the window
   in front is pressed and released in one step. A file list could take the pause between the two for a drag, and a double
   click then waited until the time limit. If it still becomes a drag, the click is reported as not confirmed.
+- `0047-paste-into-a-terminal-on-linux.patch`: on Linux, pasting into a terminal works (Ctrl+Shift+V instead of Ctrl+V).
+  Control characters are refused there, and so are several lines unless the host passes on that the person agreed to
+  exactly that text.
 
 ## Adding a patch
 
