@@ -134,6 +134,9 @@ Each patch's note says what it does in full. In short:
   covers it. Its `Invoke.Invoke` selects that icon only and posts Enter instead of using Windows' own Invoke, which fails
   when the icon is covered. A left click or double click in a native list view puts DOWN and UP into its queue together,
   because the list waits for UP before it answers DOWN.
+- `0052-take-window-pictures-from-the-compositor-on-windows.patch`: on Windows 10 a picture of a window no longer fails in the
+  compositor first because of the window's invisible borders. It shows the visible window only, and points on it map to the
+  pixels they show. A window that changes size is still refused. The desktop goes straight to PrintWindow.
 
 ## Adding a patch
 
