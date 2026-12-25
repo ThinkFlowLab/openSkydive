@@ -303,6 +303,8 @@ class CommandInput:
                 groups.append((place, []))
             groups[-1][1].append(_shown(site))
         shown = "; then in ".join(f"{place}: {self._command(parts, straight)}" for place, parts in groups)
+        if any(site.method == "paste" and len((site.text or "").splitlines()) > 1 for site in typed):
+            more += " (some programs run each line at once, and that cannot be stopped midway)"
         return Found(f"Run in {shown}{more}", note, sites)
 
     def _command(self, parts: list[str | None], straight: bool) -> str:

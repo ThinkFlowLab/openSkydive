@@ -39,7 +39,7 @@ from .task_outcome import TaskOutcome, app_blocker
 from .textedit_save import TextEditSave
 from .redact import Redactor
 from .run import Run
-from .runs_commands import UNREAD, CommandInput, Found, Reader
+from .runs_commands import SOME_APP, UNREAD, CommandInput, Found, Reader, _straight
 
 YOU_MOVED = Message("paused.byHands")
 
@@ -475,6 +475,7 @@ class Authorizer:
         self._shown: str | None = None  # the app last brought forward, its name with case ignored
         self._commands = (CommandInput(runs_commands, self.scrub, self._labels.words)
                           if runs_commands is not None else None)
+        self._agreed_paste: tuple[str, str, tuple[int, int]] | None = None  # see ``agreed_paste``
 
     async def __call__(
         self,
@@ -537,6 +538,7 @@ class Authorizer:
                 case Decision.REFUSE:
                     return NOT_RUN[self._gate.mode]
             return None
+        self._agreed_paste = None
         if self.outcome and (why := self._refused(self.outcome, title, code)):
             return why
         if self.outcome and (question := self.outcome.question(title, self.save.sure_path if self.save else "")):
@@ -637,6 +639,8 @@ class Authorizer:
         self._on_allowed(title, code)
         if reading is not None:
             self._commands.allowed(reading, command, self._moment)
+        if asked and command is not None and (text := self._shown_paste(code, reading, command)) is not None:
+            self._agreed_paste = code, text, self._moment
         self._listing = _lists_apps(code)
         if repeat is not None:
             if always_ask:
@@ -649,6 +653,24 @@ class Authorizer:
     def _moment(self) -> tuple[int, int]:
         """The same until the run is held or gets a new instruction."""
         return self.holds, self._confirmations.withdrawals
+
+    def agreed_paste(self, code: str) -> str | None:
+        """The text of several lines that this step pastes into an app that runs commands, when the person saw all of
+        it and said yes. The driver pastes several lines into a terminal only with this word (patch 0047). It decides
+        nothing about what is asked, and ends with the next step, a pause, a stop or a new instruction."""
+        if self._agreed_paste is None or self._agreed_paste[0] != code or self._agreed_paste[2] != self._moment:
+            return None
+        return self._agreed_paste[1]
+
+    def _shown_paste(self, code: str, reading: Reading, command: Found) -> str | None:
+        """The step's one paste, if the question showed exactly that text and the app, and the step does it once."""
+        pastes = [site for site in reading.sites if site.method == "paste"]
+        if len(pastes) != 1 or pastes[0] not in command.sites or not _straight(code):
+            return None
+        text = pastes[0].text
+        if text is None or "\n" not in text or self.scrub(text) != text:
+            return None
+        return text if command.question and SOME_APP not in command.question else None
 
     def _app_name(self, number: int) -> str | None:
         listed = self._listed.get(number)
