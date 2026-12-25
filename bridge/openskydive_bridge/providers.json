@@ -7,7 +7,6 @@
     "keyPage": "openrouter.ai/keys",
     "keyOptional": false,
     "suggestedModel": "qwen/qwen4-35b-a3b",
-    "exampleModel": "qwen/qwen4-35b-a3b",
     "about": ""
   },
   {
@@ -18,7 +17,6 @@
     "keyPage": "console.anthropic.com",
     "keyOptional": false,
     "suggestedModel": "claude-haiku-5-5",
-    "exampleModel": "claude-haiku-5-5",
     "about": ""
   },
   {
@@ -29,7 +27,6 @@
     "keyPage": "platform.openai.com/api-keys",
     "keyOptional": false,
     "suggestedModel": "gpt-6.1-terra",
-    "exampleModel": "gpt-6.1-terra",
     "about": ""
   },
   {
@@ -40,7 +37,6 @@
     "keyPage": "aistudio.google.com/apikey",
     "keyOptional": false,
     "suggestedModel": "gemini-4-hydrogen",
-    "exampleModel": "gemini-4-hydrogen",
     "about": ""
   },
   {
@@ -51,7 +47,6 @@
     "keyPage": "platform.deepseek.com/api_keys",
     "keyOptional": false,
     "suggestedModel": "deepseek-flash",
-    "exampleModel": "deepseek-flash",
     "about": ""
   },
   {
@@ -62,7 +57,6 @@
     "keyPage": null,
     "keyOptional": false,
     "suggestedModel": "qwen3.5:9b",
-    "exampleModel": "qwen3.5:9b",
     "about": "No key needed. Start Ollama and load the model first."
   },
   {
@@ -73,7 +67,6 @@
     "keyPage": null,
     "keyOptional": false,
     "suggestedModel": "",
-    "exampleModel": "YOUR_MODEL_ID",
     "about": "No key needed. Start the LM Studio server and load the model first."
   },
   {
@@ -84,7 +77,6 @@
     "keyPage": null,
     "keyOptional": true,
     "suggestedModel": "",
-    "exampleModel": "YOUR_MODEL_ID",
     "about": "Any OpenAI-compatible server. A key you set is sent to this address. Use https:// for a server on another computer."
   }
 ]

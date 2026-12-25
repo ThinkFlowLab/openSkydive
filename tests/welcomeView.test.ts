@@ -135,6 +135,7 @@ const button = (label: string): HTMLButtonElement => {
   if (found === undefined) throw new Error(`no button ${label} in: ${root.textContent}`);
   return found;
 };
+const modelRow = (): HTMLElement => [...root.querySelectorAll("label")].find((l) => l.querySelector(".label")?.textContent === "Model ID")!;
 const click = async (label: string): Promise<void> => {
   button(label).click();
   await flush();
@@ -278,7 +279,7 @@ describe("welcome", () => {
     await start();
     root.querySelector("select")!.value = "openai";
     root.querySelector("select")!.dispatchEvent(new Event("change"));
-    const model = [...root.querySelectorAll("label")].find((label) => label.textContent === "Model")!;
+    const model = modelRow();
     model.querySelector("input")!.value = "some-model";
     root.querySelector<HTMLInputElement>("input[type=password]")!.value = "  sk-test  ";
     await click("Save and continue");
@@ -520,7 +521,7 @@ describe.each(["windows", "linux"] as const)("setup on %s", (platform) => {
     await start();
     const model = root.querySelector<HTMLInputElement>("input[type=text]:not([hidden])")!;
     expect(state("openrouter")).toBe("No key");
-    const typed = [...root.querySelectorAll("label")].find((label) => label.textContent === "Model")!.querySelector("input")!;
+    const typed = modelRow().querySelector("input")!;
     typed.value = "typed/model";
     api.setNow = ["OPENROUTER_API_KEY"];
     await click("Check again");
@@ -1130,7 +1131,7 @@ describe("getting started polish", () => {
     await start();
     (root.querySelector("input[name=provider][value=ollama]") as HTMLInputElement).click();
     await flush();
-    const modelInput = [...root.querySelectorAll("label")].find((l) => l.textContent === "Model")!.querySelector("input")!;
+    const modelInput = modelRow().querySelector("input")!;
     modelInput.value = "bad-model";
     await click("Save and test");
     // Runs local check only by default and clearly names the saved model being tested.
@@ -1180,7 +1181,7 @@ describe("getting started polish", () => {
     await start();
     (root.querySelector("input[name=provider][value=ollama]") as HTMLInputElement).click();
     await flush();
-    const modelInput = [...root.querySelectorAll("label")].find((l) => l.textContent === "Model")!.querySelector("input")!;
+    const modelInput = modelRow().querySelector("input")!;
     modelInput.value = "qwen3.5:9b";
     await click("Save and test");
     const note = root.querySelector<HTMLElement>("[data-part=active-task-model-note]")!;
@@ -1218,7 +1219,7 @@ describe("getting started polish", () => {
     await start();
     (root.querySelector("input[name=provider][value=ollama]") as HTMLInputElement).click();
     await flush();
-    const modelInput = [...root.querySelectorAll("label")].find((l) => l.textContent === "Model")!.querySelector("input")!;
+    const modelInput = modelRow().querySelector("input")!;
     modelInput.value = "qwen3.5:9b";
     await click("Save and test");
     const box = root.querySelector<HTMLElement>("[data-part=model-verify]")!;
@@ -1282,7 +1283,7 @@ it("Windows zh-CN keeps a failed connection visible through Continue and Skip un
   await start();
   root.querySelector<HTMLInputElement>("input[value=ollama]")!.click();
   await flush();
-  root.querySelector<HTMLInputElement>("input[placeholder='qwen3.5:9b']")!.value = "bad-model";
+  root.querySelector<HTMLInputElement>("input[placeholder='填写任意模型 ID']")!.value = "bad-model";
   await click("保存并验证");
   await click("测试连接");
   expect(root.textContent).toContain("请检查模型 ID");

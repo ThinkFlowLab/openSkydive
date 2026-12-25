@@ -88,9 +88,13 @@ export interface OnboardingCopy {
   // ModelPicker labels & validation
   providerLabel: string;
   addressLabel: string;
+  modelChoiceLabel: string;
+  suggestedBadge: string;
+  anotherModel: string;
   modelLabel: string;
+  modelIdPlaceholder: string;
+  modelIdHint: string;
   apiKeyLabel: string;
-  tryExample: string;
   keySetNote: (variable: string) => string;
   keyEnvNote: (variable: string) => string;
   keyKeychainNote: string;
@@ -216,9 +220,13 @@ const EN: OnboardingCopy = {
   localCheckWarn: "Check",
   providerLabel: "Provider",
   addressLabel: "Address",
-  modelLabel: "Model",
+  modelChoiceLabel: "Model",
+  suggestedBadge: "Suggested",
+  anotherModel: "Another model",
+  modelLabel: "Model ID",
+  modelIdPlaceholder: "Type any model ID",
+  modelIdHint: "Use the provider's exact ID. The model needs to read images and call tools.",
   apiKeyLabel: "API key",
-  tryExample: "Try example:",
   keySetNote: (variable) => `${variable} is set. To replace it, paste a new key. A variable set in your shell wins.`,
   keyEnvNote: (variable) => `${variable} is set on this computer and wins over a saved key. To use another key, change it there, then choose Check again.`,
   keyKeychainNote: "Saved in the system keychain. To replace it, paste a new key.",
@@ -347,9 +355,13 @@ const ZH: OnboardingCopy = {
   localCheckWarn: "提示",
   providerLabel: "服务商",
   addressLabel: "服务器地址",
+  modelChoiceLabel: "模型",
+  suggestedBadge: "建议",
+  anotherModel: "其他模型",
   modelLabel: "模型 ID",
+  modelIdPlaceholder: "填写任意模型 ID",
+  modelIdHint: "请填写服务商给出的准确 ID。模型需要能读取图片并调用工具。",
   apiKeyLabel: "API 密钥",
-  tryExample: "填入示例：",
   keySetNote: (variable) => `已检测到 ${variable}。如需更换，直接粘贴新密钥即可（终端环境变量优先级更高）。`,
   keyEnvNote: (variable) => `已从系统环境变量读取 ${variable}（优先级高于已保存密钥）。如需更换请修改环境变量后点 Check again。`,
   keyKeychainNote: "已保存在系统钥匙串中。如需更换，直接粘贴新密钥即可。",

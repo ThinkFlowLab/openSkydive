@@ -55,9 +55,6 @@ function row(label: string, control: HTMLElement, note: HTMLElement | null): HTM
   return el("label", { class: "field-row" }, [el("span", { class: "label" }, [label]), control, ...(note === null ? [] : [note])]);
 }
 
-/** Whether `exampleModel` is a concrete model ID rather than a placeholder like YOUR_MODEL_ID. */
-const hasConcreteExample = (example: string): boolean => example !== "" && example !== "YOUR_MODEL_ID";
-
 function keySourceParts(provider: ProviderInfo, copy: OnboardingCopy, openKeyPage?: () => void): (string | HTMLElement)[] {
   if (provider.keyPage === null) return [];
   if (openKeyPage === undefined) return [`${copy.keyGetPrefix}${provider.keyPage}. `];
@@ -103,14 +100,71 @@ function providerFor(id: string): ProviderInfo {
   return found === undefined ? (PROVIDER_LIST[0] as ProviderInfo) : found;
 }
 
+/** The suggested model or another one, as a choice over the box that has the ID to save. */
+class ModelField {
+  private readonly suggested = el("input", { type: "radio", name: "model-choice", value: "suggested" });
+  private readonly another = el("input", { type: "radio", name: "model-choice", value: "another" });
+  private readonly name = el("code");
+  private readonly choice: HTMLElement;
+  private readonly typedRow: HTMLLabelElement;
+  private typed = "";
+  private suggestion = "";
+  readonly input = el("input", { type: "text", spellcheck: "false", autocomplete: "off" });
+  readonly nodes: HTMLElement[];
+
+  constructor(copy: OnboardingCopy) {
+    this.choice = el("div", { class: "field-row", "data-part": "model-choice", role: "radiogroup", "aria-label": copy.modelChoiceLabel }, [
+      el("span", { class: "label" }, [copy.modelChoiceLabel]),
+      el("div", { class: "model-choice" }, [
+        el("label", {}, [this.suggested, this.name, el("span", { class: "recommended-badge" }, [copy.suggestedBadge])]),
+        el("label", {}, [this.another, copy.anotherModel]),
+      ]),
+    ]);
+    this.input.placeholder = copy.modelIdPlaceholder;
+    this.typedRow = row(copy.modelLabel, this.input, el("span", { class: "hint" }, [copy.modelIdHint]));
+    this.nodes = [this.choice, this.typedRow];
+    this.suggested.addEventListener("change", () => {
+      this.typed = this.input.value;
+      this.input.value = this.suggestion;
+      this.fold(true);
+    });
+    this.another.addEventListener("change", () => {
+      this.input.value = this.typed;
+      this.fold(false);
+      this.input.focus();
+    });
+    // Text put back into the box by code (drafts.ts) says so with "change".
+    this.input.addEventListener("change", () => this.follow());
+  }
+
+  show(suggestion: string, value: string): void {
+    this.suggestion = suggestion;
+    this.typed = "";
+    this.name.textContent = suggestion;
+    this.choice.hidden = suggestion === "";
+    this.input.value = value;
+    this.follow();
+  }
+
+  private follow(): void {
+    const suggested = this.suggestion !== "" && this.input.value === this.suggestion;
+    this.suggested.checked = suggested;
+    this.another.checked = !suggested;
+    this.fold(suggested);
+  }
+
+  /** A class, since drafts.ts reads a `hidden` box as one without unsaved text. */
+  private fold(on: boolean): void {
+    this.typedRow.classList.toggle("folded", on);
+  }
+}
+
 class ModelPicker {
   private readonly copy: OnboardingCopy;
   private readonly select = el("select", {}, PROVIDER_LIST.map((listed) => el("option", { value: listed.id }, [listed.name])));
   private readonly address = el("input", { type: "text", spellcheck: "false", autocomplete: "off" });
   private readonly addressRow: HTMLLabelElement;
-  private readonly model = el("input", { type: "text", spellcheck: "false", autocomplete: "off" });
-  private readonly exampleChip = el("button", { type: "button", class: "chip-link", "data-part": "example-model" });
-  private readonly exampleRow: HTMLElement;
+  private readonly model: ModelField;
   private readonly key = el("input", { type: "password", spellcheck: "false", autocomplete: "off" });
   private readonly note = el("span", { class: "hint" });
   private readonly keyRow: HTMLLabelElement;
@@ -128,10 +182,7 @@ class ModelPicker {
   constructor(private readonly api: ModelPickerApi, private readonly options: ModelPickerOptions) {
     this.copy = onboardingCopy(options.locale ?? "en");
     this.addressRow = row(this.copy.addressLabel, this.address, null);
-    this.exampleRow = el("div", { class: "example-row", "data-part": "example-row" }, [
-      el("span", { class: "hint" }, [this.copy.tryExample]),
-      this.exampleChip,
-    ]);
+    this.model = new ModelField(this.copy);
     this.keyRow = row(this.copy.apiKeyLabel, this.key, this.note);
     this.saveButton = el("button", { type: "submit", class: "btn primary" }, [options.saveLabel]);
     this.secondaryButton = options.secondarySave === undefined
@@ -140,8 +191,7 @@ class ModelPicker {
     this.fields = el("fieldset", {}, [
       options.chooser === undefined ? row(this.copy.providerLabel, this.select, null) : options.chooser.node,
       this.addressRow,
-      row(this.copy.modelLabel, this.model, null),
-      this.exampleRow,
+      ...this.model.nodes,
       this.keyRow,
       this.about,
       this.error,
@@ -164,8 +214,6 @@ class ModelPicker {
     this.select.addEventListener("change", () => pick(this.select.value));
     options.chooser?.onPick(pick);
     options.chooser?.onRecheck(() => this.check());
-    this.model.addEventListener("input", () => this.updateExample());
-    this.exampleChip.addEventListener("click", () => this.useExample());
     this.secondaryButton?.addEventListener("click", () => {
       if (!this.fields.disabled && options.secondarySave !== undefined) {
         void this.submit(options.secondarySave.saved, this.secondaryButton!);
@@ -181,39 +229,18 @@ class ModelPicker {
     const picked = this.provider;
     this.select.value = picked.id;
     this.options.chooser?.set(picked.id);
-    this.model.placeholder = picked.exampleModel;
-    this.model.value = this.inUse.model.provider === picked.id ? this.inUse.model.model : picked.suggestedModel;
+    this.model.show(picked.suggestedModel, this.inUse.model.provider === picked.id ? this.inUse.model.model : picked.suggestedModel);
     this.key.value = "";
     this.addressRow.hidden = picked.address !== null;
     this.keyRow.hidden = picked.keyVariable === null;
     this.about.textContent = picked.about;
     this.error.textContent = "";
-    this.updateExample();
     this.check();
-  }
-
-  private updateExample(): void {
-    const example = this.provider.exampleModel;
-    const shown = this.model.value.trim() === "" && hasConcreteExample(example);
-    this.exampleRow.hidden = !shown;
-    if (shown) {
-      this.exampleChip.textContent = example;
-      this.exampleChip.setAttribute("aria-label", `Use example model ${example}`);
-    }
-  }
-
-  private useExample(): void {
-    const example = this.provider.exampleModel;
-    if (!hasConcreteExample(example)) return;
-    this.model.value = example;
-    this.model.dispatchEvent(new Event("input", { bubbles: true }));
-    if (!this.keyRow.hidden && !this.key.disabled && this.key.value.trim() === "") this.key.focus();
-    else this.model.focus();
   }
 
   /** Takes what the boxes show as stored: text typed after it differs from `defaultValue`. A key is never put there. */
   private settle(): void {
-    for (const box of [this.address, this.model]) box.defaultValue = box.value;
+    for (const box of [this.address, this.model.input]) box.defaultValue = box.value;
   }
 
   /** Checks the picked provider's key. A late answer for a provider picked earlier is not shown. */
@@ -277,8 +304,8 @@ class ModelPicker {
   private async save(): Promise<ModelChoice> {
     const status = await this.checkedStatus();
     const address = this.provider.address === null ? { customAddress: this.enteredAddress(status) } : {};
-    const model = { provider: this.provider.id, model: this.model.value.trim() };
-    if (model.model === "") throw new Refused(this.copy.enterModelId, this.model);
+    const model = { provider: this.provider.id, model: this.model.input.value.trim() };
+    if (model.model === "") throw new Refused(this.copy.enterModelId, this.model.input);
     await this.saveKey(status);
     await this.api.saveModel({ model, ...address });
     return { ...this.inUse, model, ...address };
