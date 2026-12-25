@@ -1904,7 +1904,7 @@ class Panel {
   private updateDrawers(state: OverlayState): void {
     setAttr(this.historyButton, "aria-expanded", String(state.drawer === "history"));
     this.historyButton.disabled = state.phase === "confirm";
-    this.historyDrawer.update(state.drawer === "history", isRunning(state.phase), state.uiLocale === "zh-CN");
+    this.historyDrawer.update(state.drawer === "history", isRunning(state.phase), state.uiLocale === "zh-CN", state.uiLocale === "ru");
   }
 
   /** Stays in sight whichever drawer is open: where speech goes. The microphone's button stops it. */

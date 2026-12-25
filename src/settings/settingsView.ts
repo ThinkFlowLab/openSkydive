@@ -186,7 +186,7 @@ function savedLine(model: ModelRef, now: Settings): string {
   if (name !== formatModelRef(now.model)) return "";
   const copy = onboardingCopy(resolveUiLocale(now.uiLanguage));
   if (taskModelInUse(now) === "configured") return copy.savedLocally(name);
-  return copy.savedNotInUse(name, tasksInUse(now), configuredName(model, resolveUiLocale(now.uiLanguage) === "zh-CN"));
+  return copy.savedNotInUse(name, tasksInUse(now), configuredName(model, resolveUiLocale(now.uiLanguage) === "zh-CN", resolveUiLocale(now.uiLanguage) === "ru"));
 }
 
 interface SavedNote {
@@ -222,7 +222,7 @@ function modelSection(follow: Saving["follow"], content: HTMLElement[]): HTMLEle
   let wasUsed: boolean | null = null;
   follow((now) => {
     const instead = realtimeInUse(now);
-    title.textContent = configuredName(now.model, resolveUiLocale(now.uiLanguage) === "zh-CN");
+    title.textContent = configuredName(now.model, resolveUiLocale(now.uiLanguage) === "zh-CN", resolveUiLocale(now.uiLanguage) === "ru");
     why.textContent = instead === null ? "" : ` (not used while ${instead} is on)`;
     const used = instead === null;
     if (used !== wasUsed) node.open = used || isBusy(node);

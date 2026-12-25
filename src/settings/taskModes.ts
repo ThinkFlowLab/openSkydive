@@ -34,10 +34,10 @@ type Brains = Record<BrainId, BrainStatus>;
 const NOT_CHECKED: BrainStatus = { available: false, missing: [], capUsd: 0 };
 
 /** "Cloud model", or "Your model" where it may run on this computer. */
-export function configuredName({ provider }: ModelRef, zh = false): string {
+export function configuredName({ provider }: ModelRef, zh = false, ru = false): string {
   const address = PROVIDER_LIST.find(({ id }) => id === provider)?.address;
-  if (address === null || address?.startsWith("http://localhost")) return zh ? "自定义模型" : "Your model";
-  return zh ? "云端模型" : "Cloud model";
+  if (address === null || address?.startsWith("http://localhost")) return zh ? "自定义模型" : ru ? "Ваша модель" : "Your model";
+  return zh ? "云端模型" : ru ? "Облачная модель" : "Cloud model";
 }
 
 const spend = ({ capUsd }: BrainStatus): string => `Actions stop at $${capUsd.toFixed(2)} until the agent restarts.`;
@@ -51,6 +51,15 @@ function brainHint(id: BrainId, status: BrainStatus, settings: Settings, platfor
     const provider = qwen ? "阿里云百炼" : "Google";
     const intro = qwen ? "" : "Gemini Live 边听边执行，但可能操作出错。";
     return `${intro}${provider} 会收到请求、窗口文字和截图，并按密钥计费。费用达到 $${status.capUsd.toFixed(2)} 时停止操作，重启助手后恢复。`;
+  }
+  if (resolveUiLocale(settings.uiLanguage) === "ru") {
+    if (id === "gemini-live" && platform === "linux") return "В Linux пока недоступно.";
+    if (settings.privateMode) return "В приватном режиме realtime-модели выключены: все задачи выполняет модель ниже.";
+    const qwen = id === "qwen-omni";
+    if (status.missing.length) return qwen ? "Настройте рабочее пространство Alibaba Cloud Model Studio ниже." : `Получите ключ Gemini API на ${GOOGLE.keyPage}.`;
+    const provider = qwen ? "Alibaba Cloud Model Studio" : "Google";
+    const intro = qwen ? "" : "Одна сессия Gemini Live слушает вас и действует. Может ошибиться в шагах. ";
+    return `${intro}${provider} получает запрос, текст окон и скриншоты. Расход по вашему ключу. Действия остановятся на $${status.capUsd.toFixed(2)} до перезапуска агента.`;
   }
   if (id === "gemini-live" && platform === "linux") return "Not available on Linux yet.";
   if (settings.privateMode) {
@@ -105,15 +114,15 @@ function modeRow(value: TaskModel, label: string, extras: HTMLElement[]): Row {
 }
 
 /** The Gemini key, asked for where it is missing: the model form below would also change the configured model. */
-function geminiKeyField(zh: boolean, store: (key: string) => Promise<void>): HTMLFormElement {
-  const key = el("input", { type: "password", spellcheck: "false", autocomplete: "off", placeholder: zh ? "粘贴 Gemini 密钥" : "Paste your Gemini key", "aria-label": "Gemini API key" });
-  const button = el("button", { type: "submit", class: "btn" }, [zh ? "保存密钥" : "Save key"]);
+function geminiKeyField(zh: boolean, store: (key: string) => Promise<void>, ru = false): HTMLFormElement {
+  const key = el("input", { type: "password", spellcheck: "false", autocomplete: "off", placeholder: zh ? "粘贴 Gemini 密钥" : ru ? "Вставьте ключ Gemini" : "Paste your Gemini key", "aria-label": "Gemini API key" });
+  const button = el("button", { type: "submit", class: "btn" }, [zh ? "保存密钥" : ru ? "Сохранить ключ" : "Save key"]);
   const error = el("p", { class: "alert", role: "alert" });
   const form = el("form", { class: "mode-key", "data-part": "task-model-key", "data-draft": "gemini-key" }, [key, button, error]);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const pasted = key.value.trim();
-    setText(error, pasted === "" ? zh ? "请粘贴 Gemini 密钥。" : "Paste your Gemini key." : "");
+    setText(error, pasted === "" ? zh ? "请粘贴 Gemini 密钥。" : ru ? "Вставьте ключ Gemini." : "Paste your Gemini key." : "");
     if (pasted === "") return key.focus();
     button.disabled = true;
     try {
@@ -141,6 +150,7 @@ function showKeyField(field: HTMLFormElement, shown: boolean): void {
 export async function createTaskModes({ api, dictates, keyStored, settings, pick }: TaskModesDeps): Promise<TaskModes> {
   const platform = api.platform();
   const zh = resolveUiLocale(settings().uiLanguage) === "zh-CN";
+  const ru = resolveUiLocale(settings().uiLanguage) === "ru";
   const inUse = inUseNote(readVoice(api), dictates);
   const unchecked = el("p", { class: "alert", role: "alert" });
   let brains: Brains = { "qwen-omni": NOT_CHECKED, "gemini-live": NOT_CHECKED };
@@ -150,7 +160,7 @@ export async function createTaskModes({ api, dictates, keyStored, settings, pick
       brains = await api.brainStatus();
       setText(unchecked, "");
     } catch (error) {
-      setText(unchecked, `Streaming and Qwen Omni: not checked (${error instanceof Error ? error.message : String(error)})`);
+      setText(unchecked, ru ? `Streaming и Qwen Omni: не проверены (${error instanceof Error ? error.message : String(error)})` : `Streaming and Qwen Omni: not checked (${error instanceof Error ? error.message : String(error)})`);
     }
     sync();
   };
@@ -158,25 +168,25 @@ export async function createTaskModes({ api, dictates, keyStored, settings, pick
   const keyField = geminiKeyField(zh, async (key) => {
     await api.storeKey(GEMINI_KEY, key);
     await keyStored();
-  });
+  }, ru);
   const configured = modeRow("configured", "", []);
-  const streaming = modeRow("gemini-live", zh ? "边听边执行（Streaming）" : "Streaming", [keyField]);
-  streaming.name.after(el("span", { class: "mode-tag" }, [zh ? "实验功能" : "Experimental"]));
+  const streaming = modeRow("gemini-live", zh ? "边听边执行（Streaming）" : ru ? "Потоковая передача (Streaming)" : "Streaming", [keyField]);
+  streaming.name.after(el("span", { class: "mode-tag" }, [zh ? "实验功能" : ru ? "Эксперимент" : "Experimental"]));
   const fields = el("fieldset", { "aria-label": "Qwen setup" });
-  const change = el("button", { type: "button", class: "btn link" }, [zh ? "修改通义千问配置" : "Change Qwen setup"]);
-  const locked = el("span", { class: "hint", hidden: "" }, [zh ? "请先停止任务或语音，再修改通义千问配置。" : "Stop the task or voice to change Qwen setup."]);
+  const change = el("button", { type: "button", class: "btn link" }, [zh ? "修改通义千问配置" : ru ? "Изменить настройку Qwen" : "Change Qwen setup"]);
+  const locked = el("span", { class: "hint", hidden: "" }, [zh ? "请先停止任务或语音，再修改通义千问配置。" : ru ? "Остановите задачу или голос, чтобы менять настройку Qwen." : "Stop the task or voice to change Qwen setup."]);
   const missing = el("span");
   const advanced = el("details", { class: "hint" }, [
-    el("summary", {}, [zh ? "高级选项 · 环境变量" : "Advanced · Environment variables"]),
-    zh ? "DASHSCOPE_API_KEY 优先于已保存的密钥。未保存工作空间时使用 DASHSCOPE_REGION 和 DASHSCOPE_WORKSPACE_ID。" : "DASHSCOPE_API_KEY overrides a saved key. DASHSCOPE_REGION and DASHSCOPE_WORKSPACE_ID apply when no workspace is saved. ",
+    el("summary", {}, [zh ? "高级选项 · 环境变量" : ru ? "Дополнительно · Переменные окружения" : "Advanced · Environment variables"]),
+    zh ? "DASHSCOPE_API_KEY 优先于已保存的密钥。未保存工作空间时使用 DASHSCOPE_REGION 和 DASHSCOPE_WORKSPACE_ID。" : ru ? "DASHSCOPE_API_KEY важнее сохранённого ключа. DASHSCOPE_REGION и DASHSCOPE_WORKSPACE_ID применяются, когда рабочее пространство не сохранено. " : "DASHSCOPE_API_KEY overrides a saved key. DASHSCOPE_REGION and DASHSCOPE_WORKSPACE_ID apply when no workspace is saved. ",
     missing,
   ]);
   const setup = el("div", { class: "voice-page" }, [change, fields, locked, advanced]);
-  const qwen = modeRow("qwen-omni", zh ? "通义千问 Omni（实时）" : "Qwen Omni (realtime)", [setup]);
-  const other = el("details", { class: "mode-other" }, [el("summary", { class: "hint" }, [zh ? "其他实时模型" : "Another realtime model"]), qwen.node]);
+  const qwen = modeRow("qwen-omni", zh ? "通义千问 Omni（实时）" : ru ? "Qwen Omni (реальное время)" : "Qwen Omni (realtime)", [setup]);
+  const other = el("details", { class: "mode-other" }, [el("summary", { class: "hint" }, [zh ? "其他实时模型" : ru ? "Другая realtime-модель" : "Another realtime model"]), qwen.node]);
   const saved = el("p", { class: "ok", role: "status", "data-part": "task-model-saved" });
   const note = el("p", { class: "hint", "data-part": "task-model-note" });
-  setText(configured.hint, zh ? "由下方模型逐步决策，更可靠。" : "The model you set below decides each step. More reliable.");
+  setText(configured.hint, zh ? "由下方模型逐步决策，更可靠。" : ru ? "Модель ниже решает на каждом шаге. Надёжнее." : "The model you set below decides each step. More reliable.");
 
   let busy = false;
   let saving = false;
@@ -230,7 +240,7 @@ export async function createTaskModes({ api, dictates, keyStored, settings, pick
     inUse.draw(now);
     const running = taskModelInUse(now);
     for (const { value, input } of [configured, streaming, qwen]) input.checked = value === running;
-    setText(configured.name, configuredName(now.model, zh));
+    setText(configured.name, configuredName(now.model, zh, ru));
     syncBrain("gemini-live", streaming, now);
     syncBrain("qwen-omni", qwen, now);
     const status = brains["qwen-omni"];
@@ -256,7 +266,7 @@ export async function createTaskModes({ api, dictates, keyStored, settings, pick
   }
 
   await refresh();
-  const group = el("div", { role: "radiogroup", "aria-label": zh ? "任务执行方式" : "How tasks run" }, [configured.node, streaming.node, other]);
-  const node = el("section", {}, [el("h3", {}, [zh ? "任务执行方式" : "How tasks run"]), inUse.node, group, unchecked, saved, note]);
+  const group = el("div", { role: "radiogroup", "aria-label": zh ? "任务执行方式" : ru ? "Как выполняются задачи" : "How tasks run" }, [configured.node, streaming.node, other]);
+  const node = el("section", {}, [el("h3", {}, [zh ? "任务执行方式" : ru ? "Как выполняются задачи" : "How tasks run"]), inUse.node, group, unchecked, saved, note]);
   return { node, sync, refresh, busy(on) { busy = on; lock(); } };
 }

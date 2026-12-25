@@ -1013,6 +1013,7 @@ fn put_into_effect(app: &AppHandle, core: &Core, settings: &Settings) {
     }
     if before.ui_language != settings.ui_language {
         refresh_tray(app);
+        let _ = build_mascot_menu(app);
     }
     nudge_update_check(core, &before, settings);
     if before.shortcuts != settings.shortcuts {
@@ -1865,7 +1866,10 @@ fn hides_mascot(menu_choice: &str) -> bool {
 }
 
 fn build_mascot_menu(app: &AppHandle) -> tauri::Result<()> {
-    let menu = MenuBuilder::new(app).text(HIDE_MASCOT, "Hide until next start").build()?;
+    let ru = app.state::<Core>().store.load().ui_language == crate::settings::UiLanguage::Russian;
+    let zh = app.state::<Core>().store.load().ui_language == crate::settings::UiLanguage::SimplifiedChinese;
+    let hide = if zh { "隐藏到下次启动" } else if ru { "Спрятать до следующего запуска" } else { "Hide until next start" };
+    let menu = MenuBuilder::new(app).text(HIDE_MASCOT, hide).build()?;
     app.manage(MascotMenu { menu });
     // This hears every menu's choices, the tray's too.
     app.on_menu_event(|app, event| {
