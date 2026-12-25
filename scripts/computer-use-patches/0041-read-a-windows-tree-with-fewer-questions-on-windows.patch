@@ -15,10 +15,14 @@ What: reading a window's elements on Windows takes less time, with the same resu
  same report is now returned. Text fields read one right after the other share the password and identity check that
  stands between them; every read still has one before and one after it. Finding the next element to read text from no
  longer goes through all waiting elements.
+ 6. A field that an element does not have was reported by throwing an exception, thousands of times on a web page. The
+ same report is now returned. Text fields read one right after the other share the password and identity check that
+ stands between them; every read still has one before and one after it. Finding the next element to read text from no
+ longer goes through all waiting elements.
  Measured on a Windows computer for 1 to 4, one whole read, median of 10 before and after, versions in turn: Calculator 248 and
  203 ms, Notepad 133 and 121 ms, a WPF window with 125 elements 1140 and 935 ms, a web page with 519 elements 2865 and
- 2566 ms. For all of it, on another Windows computer in Chrome, median of 9: a page with 485 elements 1774 and 1594 ms,
- three times that page (cut at the 8 MB limit in both) 2006 and 1721 ms, a form with password fields 1867 and 1654 ms.
+ 2566 ms. For all of it, on another Windows computer in Chrome, median of 9: a page with 485 elements 1882 and 1610 ms,
+ three times that page (cut at the 8 MB limit in both) 2035 and 1711 ms, a form with password fields 1970 and 1751 ms.
  Calls into the browser for the first page: 5288 and 4117.
 What stays: every element, field and status a read gives, compared one by one on the three pages in Chrome. The checks
  before input are not changed.
@@ -1065,7 +1069,7 @@ index 786aaf2..fe93774 100644
                  string state = Wire.Now >= until ? "timeout" : "partial";
                  string detail =
 diff --git a/os_adapter/windows/Sources/Read/NativeReadCache.cs b/os_adapter/windows/Sources/Read/NativeReadCache.cs
-index e51df59..3b596d8 100644
+index e51df59..c72610f 100644
 --- a/os_adapter/windows/Sources/Read/NativeReadCache.cs
 +++ b/os_adapter/windows/Sources/Read/NativeReadCache.cs
 @@ -14,6 +14,12 @@ namespace ComputerUse.Windows
@@ -1173,7 +1177,17 @@ index e51df59..3b596d8 100644
                  value = element.GetCurrentPropertyValue(property, true, UnavailableArrayMember);
              else
              {
-@@ -131,12 +197,30 @@ namespace ComputerUse.Windows
+@@ -124,6 +190,9 @@ namespace ComputerUse.Windows
+                     () => element.GetCurrentPropertyValue(property, true, UnavailableArrayMember),
+                     error =>
+                     {
++                        // This value is read later than the password state beside it: ask that again too.
++                        if (patternSnapshots.Remove(Key(element)))
++                            uncachedPatterns.Add(Key(element));
+                         if (failedCachedRead != null)
+                             failedCachedRead(Key(element), property, error);
+                     },
+@@ -131,12 +200,30 @@ namespace ComputerUse.Windows
              }
  
              check();
@@ -1207,7 +1221,7 @@ index e51df59..3b596d8 100644
          internal UiaClient.Pattern[] Patterns(UiaElement element)
          {
              check();
-@@ -196,6 +280,8 @@ namespace ComputerUse.Windows
+@@ -196,6 +283,8 @@ namespace ComputerUse.Windows
                  // its position must not prevent later cached objects arriving.
                  if (child != null)
                  {
@@ -1217,10 +1231,10 @@ index e51df59..3b596d8 100644
                      if (!snapshots.ContainsKey(id))
                          snapshots[id] = child;
 diff --git a/os_adapter/windows/Sources/Read/NativeReadText.cs b/os_adapter/windows/Sources/Read/NativeReadText.cs
-index 5124062..f209cca 100644
+index 5124062..8a3dfb3 100644
 --- a/os_adapter/windows/Sources/Read/NativeReadText.cs
 +++ b/os_adapter/windows/Sources/Read/NativeReadText.cs
-@@ -90,16 +90,31 @@ namespace ComputerUse.Windows
+@@ -90,16 +90,32 @@ namespace ComputerUse.Windows
              return ReferenceEquals(value, TextPattern.MixedAttributeValue) ? "mixed" : value;
          }
  
@@ -1230,11 +1244,12 @@ index 5124062..f209cca 100644
          internal object Field(string field, int limit)
          {
 -            CheckIdentity();
-+            if (verified)
++            bool passedOn = verified;
++            verified = false;
++            if (passedOn)
 +                check();
 +            else
 +                CheckIdentity();
-+            verified = false;
              var result = ReadField(field, limit);
              CheckIdentity();
 +            verified = true;
