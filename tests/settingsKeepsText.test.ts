@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from "vitest";
-import { defaultBindings } from "../src/core/shortcuts";
+import { defaultBindings, NO_KEY_TROUBLE } from "../src/core/shortcuts";
 import type { HistoryItem, KeyStatus, Settings, SettingsApi } from "../src/settings/api";
 import { FakeVoiceSetup } from "./fakeVoiceSetup";
 import { createSettingsView, type SettingsView } from "../src/settings/settingsView";
@@ -32,6 +32,7 @@ const api: SettingsApi = {
     settings = structuredClone(next);
   },
   bindings: async () => defaultBindings("mac"),
+  keyTrouble: async () => NO_KEY_TROUBLE,
   platform: () => "mac",
   history: async () => entries,
   clearHistory: async () => {},

@@ -4,7 +4,7 @@ import { routeRemote, type RemoteRequest } from "./core/remoteRouter";
 import { routeShortcut } from "./core/shortcutRouter";
 import type { OverlayMode, VoiceProvider } from "./core/protocol";
 import { readable, type Said } from "./core/said";
-import type { Platform } from "./core/shortcuts";
+import { NO_KEY_TROUBLE, type KeyTrouble, type Platform } from "./core/shortcuts";
 import { createSettingsView } from "./settings/settingsView";
 import type { HistoryItem, LocalModelStatus, Settings } from "./settings/api";
 import { openKeyPage, openRepository, tauriSettingsApi } from "./settings/tauriSettingsApi";
@@ -206,6 +206,11 @@ async function startBar(): Promise<void> {
     });
     void active.tellUnreadSettings();
     refreshSetupGaps();
+    const hearTrouble = (trouble: KeyTrouble | null): void => {
+      keys.trouble = trouble ?? NO_KEY_TROUBLE;
+      active.setKeyTrouble(keys.trouble);
+    };
+    void listenJson<KeyTrouble>("key-trouble", hearTrouble).then(async () => hearTrouble((await tauriShell.invoke("key_trouble")) as KeyTrouble | null));
   }
   // Panel keys reach this window only while it has the keyboard; the global ones come as "shortcut" events.
   window.addEventListener("keydown", (event) => keys.press(event, active));
@@ -298,7 +303,10 @@ async function startWelcome(): Promise<void> {
     },
     openKeyPage,
     watchSettings: (changed) => void listenJson("settings-changed", changed),
-    openShortcut: async () => ((await tauriShell.invoke("get_bindings")) as Record<string, string>)["toggle"] ?? "Alt+Space",
+    openShortcut: async () => {
+      const trouble = (await tauriShell.invoke("key_trouble")) as KeyTrouble | null;
+      return trouble?.open?.instead ?? ((await tauriShell.invoke("get_bindings")) as Record<string, string>)["toggle"] ?? "Alt+Space";
+    },
     voice: voiceSetupOn(platform),
     recheckKeys: async () => void (await tauriShell.invoke("recheck_keys")),
     checkSetup: (online) => readable(tauriShell.invoke("check_model_setup", { online }) as Promise<LocalModelStatus[]>),

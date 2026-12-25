@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { readable } from "../core/said";
-import type { Platform } from "../core/shortcuts";
+import type { KeyTrouble, Platform } from "../core/shortcuts";
 import { listenJson } from "../transport/tauriShell";
 import { settingsVoiceKeeper, tauriVoiceSetup } from "../transport/tauriVoiceSetup";
 import type { AppNotes, BrainId, BrainStatus, HistoryItem, Install, KeyStatus, LocalModelStatus, Settings, SettingsApi, UpdateStatus } from "./api";
@@ -18,6 +18,7 @@ export function tauriSettingsApi(platform: Platform): SettingsApi {
     load: () => invoke<Settings>("get_settings"),
     save: (settings) => readable(invoke<void>("save_settings", { settings })),
     bindings: () => invoke<Record<string, string>>("get_bindings"),
+    keyTrouble: () => invoke<KeyTrouble>("key_trouble"),
     platform: () => platform,
     history: () => invoke<HistoryItem[]>("list_history"),
     clearHistory: () => readable(invoke<void>("clear_history")),

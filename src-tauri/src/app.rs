@@ -44,7 +44,7 @@ use crate::remote::{self, BarInbox, RemoteAction, RemoteHub, Reply};
 use crate::ring::{self, Marks, Ring};
 use crate::running_apps;
 use crate::settings::{FileStore, InForce, OverlayMode, QwenWorkspace, Settings, SettingsStore, UiLanguage, VoicePictures, VoiceSource};
-use crate::shortcuts::{self, Platform};
+use crate::shortcuts::{self, KeyTrouble, Platform};
 use crate::install::{self, Installer, Install};
 use crate::update::{self, CheckError, Curl, LastCheck, Os, Update, Version, Wake};
 use crate::voice_setup;
@@ -83,6 +83,7 @@ struct Core {
     esc: Mutex<EscEsc>,
     /// Shortcut id to action name.
     bound: Mutex<HashMap<u32, String>>,
+    key_trouble: Mutex<KeyTrouble>,
     /// Present while other agents may connect (Settings → Privacy and safety).
     remote: Mutex<Option<RemoteHub>>,
     /// The client whose run_task or begin is waiting for the overlay to start it.
@@ -870,12 +871,33 @@ fn register_escape(app: &AppHandle) {
     let Ok(shortcut) = ESCAPE.parse::<Shortcut>() else {
         return;
     };
-    let _ = app.global_shortcut().register(shortcut);
+    let registry = app.global_shortcut();
+    let refused = !registry.is_registered(shortcut)
+        && registry.register(shortcut).inspect_err(|error| eprintln!("openSkydive: could not bind {ESCAPE}: {error}")).is_err();
     app.state::<Core>()
         .bound
         .lock()
         .unwrap()
         .insert(shortcut.id(), "escape".into());
+    note_key_trouble(app, |trouble| trouble.stop = refused);
+}
+
+/// Tells the pages when what the system refuses changes.
+fn note_key_trouble(app: &AppHandle, change: impl FnOnce(&mut KeyTrouble)) {
+    let core = app.state::<Core>();
+    let mut trouble = core.key_trouble.lock().unwrap();
+    let before = trouble.clone();
+    change(&mut trouble);
+    let now = trouble.clone();
+    drop(trouble);
+    if now != before {
+        let _ = app.emit("key-trouble", now);
+    }
+}
+
+#[tauri::command]
+fn key_trouble(core: tauri::State<'_, Core>) -> KeyTrouble {
+    core.key_trouble.lock().unwrap().clone()
 }
 
 #[tauri::command]
@@ -2518,16 +2540,21 @@ fn bind_shortcuts(app: &AppHandle, settings: &Settings) {
     bound.clear();
     let resolved = shortcuts::resolve(Platform::current(), &settings.shortcuts);
     let second = shortcuts::second_open_key(Platform::current(), &resolved);
-    let second = second.map(|keys| ("toggle".to_string(), keys.to_string()));
-    for (action, keys) in shortcuts::global_bindings(&resolved).into_iter().chain(second) {
+    let both = second.map(|keys| ("toggle".to_string(), keys.to_string()));
+    let mut refused = vec![];
+    for (action, keys) in shortcuts::global_bindings(&resolved).into_iter().chain(both) {
         match keys.parse::<Shortcut>() {
             Ok(shortcut) if registry.register(shortcut).is_ok() => {
                 bound.insert(shortcut.id(), action);
             }
-            _ => eprintln!("openSkydive: could not bind {keys} for {action}"),
+            _ => {
+                eprintln!("openSkydive: could not bind {keys} for {action}");
+                refused.push(keys);
+            }
         }
     }
     drop(bound);
+    note_key_trouble(app, |trouble| trouble.open = shortcuts::open_key_lost(&resolved, second, &refused));
     if esc_wanted(&core) {
         register_escape(app);
     }
@@ -2755,6 +2782,7 @@ pub fn run() {
                 focus: Mutex::new(system_focus()),
                 esc: Mutex::new(EscEsc::new()),
                 bound: Mutex::new(HashMap::new()),
+                key_trouble: Mutex::default(),
                 remote: Mutex::new(None),
                 pending_remote: remote::Waiting::default(),
                 pending_mode: remote::Waiting::default(),
@@ -2840,6 +2868,7 @@ pub fn run() {
             keep_mode,
             save_settings,
             get_bindings,
+            key_trouble,
             platform,
             record_history,
             list_history,

@@ -1,7 +1,7 @@
 import type { Intent } from "../core/intent";
 import type { OverlayState } from "../core/overlayState";
 import { routeKey } from "../core/shortcutRouter";
-import { ACTIONS, defaultBindings, forInputMethod, keyLabels, keysOf, NO_KEY_LABELS, sameKeys, type Bindings, type ComposingKey, type KeyLabels, type KeyPress, type Platform } from "../core/shortcuts";
+import { ACTIONS, defaultBindings, forInputMethod, keyLabels, keysLabel, keysOf, NO_KEY_LABELS, NO_KEY_TROUBLE, sameKeys, type Bindings, type ComposingKey, type KeyLabels, type KeyPress, type KeyTrouble, type Platform } from "../core/shortcuts";
 import type { Settings } from "../settings/api";
 import type { Invoker } from "./shellSync";
 
@@ -57,6 +57,9 @@ export class PanelKeys {
   /** The modifier keys held down, each by its code, with the latest unasked pause when it went down. */
   private readonly held = new Map<string, { key: string; pause: object | null }>();
 
+  /** What the system refused, as last heard. */
+  trouble: KeyTrouble = NO_KEY_TROUBLE;
+
   private constructor(
     private readonly source: ShortcutSource,
     private bindings: Bindings,
@@ -77,6 +80,9 @@ export class PanelKeys {
     if (!this.showHints) return NO_KEY_LABELS;
     const { platform } = this.source;
     const labels = keyLabels(this.bindings, platform);
+    const { open, stop } = this.trouble;
+    if (open !== null) labels.toggle = open.instead === null ? "" : keysLabel(open.instead, platform);
+    if (stop) labels.stop = "";
     if (!at.inWindow) return { ...NO_KEY_LABELS, toggle: labels.toggle, stop: labels.stop };
     if (!(at.on instanceof HTMLTextAreaElement)) labels.run = "";
     if (platform === "windows") for (const action of ACTIONS) if (boxKeeps(this.bindings[action], at.on)) labels[action] = "";

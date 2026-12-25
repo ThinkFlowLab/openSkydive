@@ -2,7 +2,7 @@ import type { AskPart, Chosen, Drawer } from "./overlayState";
 import type { Mode, OverlayMode, VoiceProvider } from "./protocol";
 
 /** The Settings panes the overlay opens. */
-export type Pane = "models" | "voice" | "privacy";
+export type Pane = "models" | "voice" | "shortcuts" | "privacy";
 
 /** What the panel, or a finished task's pill, offers. */
 export type PanelIntent =

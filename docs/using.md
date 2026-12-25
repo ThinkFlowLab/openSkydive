@@ -120,6 +120,10 @@ off by default and leaves your confirmation settings unchanged.
 
 On Windows, Ctrl+Shift+Space opens the panel too, until you set your own key. Use it if another app has taken Alt+Space.
 
+If another app has the key that opens the bar, the panel and Settings → Shortcuts say so, and name the other key that works,
+if there is one. If another app has Esc, the bar says *Esc Esc is off* while a task runs: use **Stop**. openSkydive asks
+the system for the open key as it starts and when you change it, and for Esc as a task starts.
+
 The bar's buttons are icons with no keys printed on them. Point at one to see its name, and its key if pressing it does
 something now: while another app has the keyboard, only the keys that work anywhere show. Click in the panel to give it
 the keyboard. On Windows, Ctrl+Y in the box does again what you undid, and Ctrl+Backspace there erases a word, so in the

@@ -19,6 +19,15 @@ export type Bindings = Record<Action, string>;
 /** What a button can show a key for: every action, plus the fixed Esc Esc that stops a task and the box's Enter. */
 export type KeyLabels = Record<Action | "stop" | "run", string>;
 
+/** What the system did not give the app, usually because another app has it: `KeyTrouble` in src-tauri/src/shortcuts.rs. */
+export interface KeyTrouble {
+  /** The key named for opening the bar, and the other one that does open it. */
+  open: { keys: string; instead: string | null } | null;
+  /** Esc, which stops a task when pressed twice. */
+  stop: boolean;
+}
+export const NO_KEY_TROUBLE: KeyTrouble = { open: null, stop: false };
+
 export interface Clash {
   keys: string;
   actions: Action[];
