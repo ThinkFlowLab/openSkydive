@@ -4,27 +4,28 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from .messages import Message
+
 NO_CREDIT, TOO_MANY = "no_credit", "too_many_requests"  # also what the run log says
 REFUSALS = frozenset({NO_CREDIT, TOO_MANY})
-_WAIT = "is limiting your requests. Wait a minute, then say it again."
 _WHY = {
-    ("openai", NO_CREDIT): "Your OpenAI account has no credit left or reached its spending limit. Check Billing on platform.openai.com.",
-    ("openai", TOO_MANY): f"OpenAI {_WAIT}",
-    ("openrouter", NO_CREDIT): "Your OpenRouter account has no credit left. Add some at openrouter.ai/settings/credits.",
-    ("openrouter", TOO_MANY): f"OpenRouter {_WAIT}",
-    ("qwen", NO_CREDIT): "Your Alibaba Cloud account has an unpaid balance. Pay it under Expenses and Costs, then wait a few minutes.",
-    ("qwen", TOO_MANY): f"Alibaba Cloud {_WAIT}",
-    ("gemini", TOO_MANY): "Your Gemini key reached its quota. Wait a minute, or check its quota and billing in Google AI Studio.",
+    ("openai", NO_CREDIT): Message("voiceLink.openaiNoCredit"),
+    ("openai", TOO_MANY): Message("voiceLink.openaiLimited"),
+    ("openrouter", NO_CREDIT): Message("voiceLink.openrouterNoCredit"),
+    ("openrouter", TOO_MANY): Message("voiceLink.openrouterLimited"),
+    ("qwen", NO_CREDIT): Message("voiceLink.qwenNoCredit"),
+    ("qwen", TOO_MANY): Message("voiceLink.qwenLimited"),
+    ("gemini", TOO_MANY): Message("voiceLink.geminiLimited"),
 }
 _WAIT_ZH = "暂时限制了请求次数。请等一分钟再说一遍。"
 _CHINESE = {
-    _WHY["openai", NO_CREDIT]: "你的 OpenAI 账户没有余额了，或已达到消费上限。请在 platform.openai.com 查看 Billing。",
-    _WHY["openai", TOO_MANY]: f"OpenAI {_WAIT_ZH}",
-    _WHY["openrouter", NO_CREDIT]: "你的 OpenRouter 账户没有余额了。请在 openrouter.ai/settings/credits 充值。",
-    _WHY["openrouter", TOO_MANY]: f"OpenRouter {_WAIT_ZH}",
-    _WHY["qwen", NO_CREDIT]: "你的阿里云账户已欠费。请在“费用与成本”中付清，等几分钟再试。",
-    _WHY["qwen", TOO_MANY]: f"阿里云{_WAIT_ZH}",
-    _WHY["gemini", TOO_MANY]: "你的 Gemini 密钥已达到配额。请等一分钟，或在 Google AI Studio 查看配额和账单。",
+    "voiceLink.openaiNoCredit": "你的 OpenAI 账户没有余额了，或已达到消费上限。请在 platform.openai.com 查看 Billing。",
+    "voiceLink.openaiLimited": f"OpenAI {_WAIT_ZH}",
+    "voiceLink.openrouterNoCredit": "你的 OpenRouter 账户没有余额了。请在 openrouter.ai/settings/credits 充值。",
+    "voiceLink.openrouterLimited": f"OpenRouter {_WAIT_ZH}",
+    "voiceLink.qwenNoCredit": "你的阿里云账户已欠费。请在“费用与成本”中付清，等几分钟再试。",
+    "voiceLink.qwenLimited": f"阿里云{_WAIT_ZH}",
+    "voiceLink.geminiLimited": "你的 Gemini 密钥已达到配额。请等一分钟，或在 Google AI Studio 查看配额和账单。",
 }
 _LIMITED = dict.fromkeys(("rate_limit_exceeded", "slow_down"), TOO_MANY)
 # Read 2026-12-23: developers.openai.com/api/docs/guides/error-codes, openrouter.ai/docs/api/reference/errors-and-debugging,
@@ -78,7 +79,7 @@ def closed_because(error: Exception) -> str:
 
 def in_chinese(reason: str) -> str:
     """The same reason for a person who speaks Chinese; any other text as it is."""
-    return _CHINESE.get(reason, reason)
+    return reason.worded(_CHINESE[reason.code]) if isinstance(reason, Message) and reason.code in _CHINESE else reason
 
 
 def why(provider: str, kind: str) -> str:

@@ -3376,5 +3376,264 @@ title: Collapse: Puts the bar away. A task that runs stays on screen as the smal
 aria-label: Collapse
 data-chip: Collapse · K1
 
+## voiceOff.private
+(as before, but)
+- Failed
+- title: export the report
+- ↳ export the report
+- title: Starts fresh. The last task is not passed on.
+- New task
+- placeholder: Follow up
+- title: Start listening
+- data-chip: Talk · K2
+- Not listening. Click the mic or press K1 to talk.
+- title: export the report
+- export the report
+- 0:00
+- E1
+- nothing changed
+- title: Retry: Runs the same request again.
+- aria-label: Retry
+- data-chip: Retry
++ placeholder: Listening… try “list my windows”
++ title: Stop listening
++ data-chip: Stop listening · K2
++ Cloud voice is off in Private mode
++ Listening
+
+## voiceOff.taskRuns
+(as before, but)
+- Cloud voice is off in Private mode
++ Cloud voice is turned on before a task, not while one runs
+
+## voiceOff.notSetUp
+(as before, but)
+- Cloud voice is turned on before a task, not while one runs
++ Cloud voice needs a configured provider outside Demo mode.
+
+## voiceOff.notSetUpFor
+(as before, but)
+- Cloud voice needs a configured provider outside Demo mode.
++ Cloud voice is not configured for E1
+
+## voiceOff.switchFirst
+(as before, but)
+- Cloud voice is not configured for E1
++ Turn off cloud voice before switching providers
+
+## voiceOff.noSpeechModel
+(as before, but)
+- Turn off cloud voice before switching providers
++ Cloud voice needs the Silero speech model on this computer (docs/live-voice.md)
+
+## voiceOff.noCommandModel
+(as before, but)
+- Cloud voice needs the Silero speech model on this computer (docs/live-voice.md)
++ Cloud voice needs the local command model on this computer (docs/live-voice.md)
+
+## voiceOff.capped
+(as before, but)
+- Cloud voice needs the local command model on this computer (docs/live-voice.md)
++ Cloud voice turned off: it reached $E1 in the last hour
+
+## voiceOff.inputStopped
+(as before, but)
+- Cloud voice turned off: it reached $E1 in the last hour
++ Voice input stopped. Try again.
+
+## voiceOff.noMicrophone
+(as before, but)
+- Voice input stopped. Try again.
++ Cloud voice stopped. Allow Microphone in System Settings → Privacy & Security, check audio devices, then turn Cloud voice on again.
+
+## voiceOff.noMicrophoneWindows
+(as before, but)
+- Cloud voice stopped. Allow Microphone in System Settings → Privacy & Security, check audio devices, then turn Cloud voice on again.
++ Cloud voice stopped. Turn on "Let desktop apps access your microphone" in Settings → Privacy & security → Microphone, check audio devices, then turn Cloud voice on again.
+
+## voiceOff.deviceFailed
+(as before, but)
+- Cloud voice stopped. Turn on "Let desktop apps access your microphone" in Settings → Privacy & security → Microphone, check audio devices, then turn Cloud voice on again.
++ Cloud voice stopped: E1. Check audio devices, then turn Cloud voice on again.
+
+## voiceOff.gptLiveAsks
+(as before, but)
+- Cloud voice stopped: E1. Check audio devices, then turn Cloud voice on again.
++ GPT-Live needs your permission to stream the microphone continuously.
+
+## voiceOff.gptLiveKey
+(as before, but)
+- GPT-Live needs your permission to stream the microphone continuously.
++ GPT-Live needs OPENAI_API_KEY outside Demo mode.
+
+## voiceOff.gptLiveExtra
+(as before, but)
+- GPT-Live needs OPENAI_API_KEY outside Demo mode.
++ For the GPT-Live preview, start with scripts/start.sh --gpt-live (bridge[gpt-live]).
+
+## voiceOff.gptLiveOnly
+(as before, but)
+- For the GPT-Live preview, start with scripts/start.sh --gpt-live (bridge[gpt-live]).
++ Continuous microphone streaming requires an explicit GPT-Live selection.
+
+## voiceOff.gptLiveOver
+(as before, but)
+- Continuous microphone streaming requires an explicit GPT-Live selection.
++ GPT-Live preview ended. Turn it on again to continue.
+
+## voiceOff.gptLiveClosed
+(as before, but)
+- GPT-Live preview ended. Turn it on again to continue.
++ GPT-Live connection ended.
+
+## voiceOff.gptLiveRefused
+(as before, but)
+- GPT-Live connection ended.
++ OpenAI Live session refused (HTTP E1)
+
+## voiceOff.gptLiveUnreached
+(as before, but)
+- OpenAI Live session refused (HTTP E1)
++ Could not connect to GPT-Live.
+
+## voiceLink.failed
+(as before, but)
+- placeholder: Listening… try “list my windows”
+- Could not connect to GPT-Live.
+- Listening
++ placeholder: Type, or speak to try the voice again
++ title: Voice connection failed. E1
++ Voice offline
++ Voice connection failed. E1 Settings → Models → Check setup. Mic on. Speak to retry. Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
++ title: Mute spoken replies
++ aria-label: Mute spoken replies
++ data-chip: Mute spoken replies
+
+## voiceLink.checkSettings
+(as before, but)
+- placeholder: Type, or speak to try the voice again
+- title: Voice connection failed. E1
+- Voice offline
+- Voice connection failed. E1 Settings → Models → Check setup. Mic on. Speak to retry. Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
++ placeholder: Wait for the microphone or type
++ title: Your microphone is on. Qwen is not connected.
++ Reconnecting…
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Check your voice settings.
+
+## voiceLink.badKey
+(as before, but)
+- Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Check your voice settings.
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far. E1 refused the key. Paste a new one, or check that it may use this voice.
+
+## voiceLink.noAccess
+(as before, but)
+- Speech goes to Qwen, billed to your DashScope key, $0.25 so far. E1 refused the key. Paste a new one, or check that it may use this voice.
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far. E1 refused access. Check the workspace ID, and that your key may use this voice.
+
+## voiceLink.noCredit
+(as before, but)
+- Speech goes to Qwen, billed to your DashScope key, $0.25 so far. E1 refused access. Check the workspace ID, and that your key may use this voice.
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Your E1 account has no credit left.
+
+## voiceLink.limited
+(as before, but)
+- Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Your E1 account has no credit left.
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far. E1 is limiting your requests. Wait a minute and try again.
+
+## voiceLink.refused
+(as before, but)
+- Speech goes to Qwen, billed to your DashScope key, $0.25 so far. E1 is limiting your requests. Wait a minute and try again.
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far. E1 refused the connection.
+
+## voiceLink.refusedCode
+(as before, but)
+- Speech goes to Qwen, billed to your DashScope key, $0.25 so far. E1 refused the connection.
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far. E1 refused the connection (E1).
+
+## voiceLink.late
+(as before, but)
+- Speech goes to Qwen, billed to your DashScope key, $0.25 so far. E1 refused the connection (E1).
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far. E1 did not answer in time. Check the network and try again.
+
+## voiceLink.lateProxy
+(as before, but)
+- Speech goes to Qwen, billed to your DashScope key, $0.25 so far. E1 did not answer in time. Check the network and try again.
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far. E1 did not answer in time. Check the proxy this computer uses and the network, and try again.
+
+## voiceLink.unreached
+(as before, but)
+- Speech goes to Qwen, billed to your DashScope key, $0.25 so far. E1 did not answer in time. Check the proxy this computer uses and the network, and try again.
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Could not reach E1. Check the network.
+
+## voiceLink.unreachedProxy
+(as before, but)
+- Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Could not reach E1. Check the network.
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Could not reach E1. Check the proxy this computer uses and the network.
+
+## voiceLink.unreachedRegion
+(as before, but)
+- Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Could not reach E1. Check the proxy this computer uses and the network.
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Could not reach E1. Check the network, the region and the workspace ID.
+
+## voiceLink.unreachedRegionProxy
+(as before, but)
+- Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Could not reach E1. Check the network, the region and the workspace ID.
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Could not reach E1. Check the proxy this computer uses, the network, the region and the workspace ID.
+
+## voiceLink.openaiNoCredit
+(as before, but)
+- Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Could not reach E1. Check the proxy this computer uses, the network, the region and the workspace ID.
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Your OpenAI account has no credit left or reached its spending limit. Check Billing on platform.openai.com.
+
+## voiceLink.openrouterNoCredit
+(as before, but)
+- Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Your OpenAI account has no credit left or reached its spending limit. Check Billing on platform.openai.com.
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Your OpenRouter account has no credit left. Add some at openrouter.ai/settings/credits.
+
+## voiceLink.qwenNoCredit
+(as before, but)
+- Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Your OpenRouter account has no credit left. Add some at openrouter.ai/settings/credits.
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Your Alibaba Cloud account has an unpaid balance. Pay it under Expenses and Costs, then wait a few minutes.
+
+## voiceLink.openaiLimited
+(as before, but)
+- Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Your Alibaba Cloud account has an unpaid balance. Pay it under Expenses and Costs, then wait a few minutes.
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far. OpenAI is limiting your requests. Wait a minute, then say it again.
+
+## voiceLink.openrouterLimited
+(as before, but)
+- Speech goes to Qwen, billed to your DashScope key, $0.25 so far. OpenAI is limiting your requests. Wait a minute, then say it again.
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far. OpenRouter is limiting your requests. Wait a minute, then say it again.
+
+## voiceLink.qwenLimited
+(as before, but)
+- Speech goes to Qwen, billed to your DashScope key, $0.25 so far. OpenRouter is limiting your requests. Wait a minute, then say it again.
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Alibaba Cloud is limiting your requests. Wait a minute, then say it again.
+
+## voiceLink.geminiLimited
+(as before, but)
+- Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Alibaba Cloud is limiting your requests. Wait a minute, then say it again.
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Your Gemini key reached its quota. Wait a minute, or check its quota and billing in Google AI Studio.
+
+## voiceLink.chatServer
+(as before, but)
+- Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Your Gemini key reached its quota. Wait a minute, or check its quota and billing in Google AI Studio.
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Your chat server gave no usable answer (E1)
+
+## voiceLink.slow
+(as before, but)
+- Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Your chat server gave no usable answer (E1)
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Slow network: your words are still on their way.
+
+## voiceLink.connecting
+(as before, but)
+- Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Slow network: your words are still on their way.
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Connecting to GPT-Live…
+
+## voiceLink.restLost
+(as before, but)
+- Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Connecting to GPT-Live…
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Paused: the rest of your request did not reach the task.
+
 ## mascot prompt
 aria-label: openSkydive: Listening

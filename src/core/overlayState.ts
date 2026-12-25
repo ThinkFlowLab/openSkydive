@@ -201,6 +201,8 @@ const SAID_TEXTS = {
   message: (state: OverlayState): string => state.message,
   detail: (state: OverlayState): string => state.detail,
   alert: (state: OverlayState): string => state.voiceAlert,
+  voiceNote: (state: OverlayState): string => state.liveVoice.note,
+  voiceFailure: (state: OverlayState): string => state.liveVoice.failure ?? "",
 };
 export type SaidText = keyof typeof SAID_TEXTS;
 export const textOf = (state: OverlayState, name: SaidText): string => SAID_TEXTS[name](state);
@@ -1347,9 +1349,10 @@ function voiceNote(before: LiveVoice, event: Extract<AgentEvent, { type: "live_v
 const keptActivity = (on: boolean, { activity }: LiveVoice): Pick<LiveVoice, "activity"> => (on && activity ? { activity } : {});
 
 /** What is known of a connection that is not open. */
-function unconnected({ on, connected, reason }: Extract<AgentEvent, { type: "live_voice" }>, before: LiveVoice): Pick<LiveVoice, "dropped" | "failure"> {
+function unconnected({ on, connected, reason, say }: Extract<AgentEvent, { type: "live_voice" }>, before: LiveVoice): Pick<LiveVoice, "dropped" | "failure"> {
   if (!on || connected) return {};
-  const failure = reason.startsWith("Voice connection failed.") ? reason : before.failure;
+  const failed = say?.["reason"] === undefined ? reason.startsWith("Voice connection failed.") : say["reason"].code === "voiceLink.failed"; // an old bridge sends no code
+  const failure = failed ? reason : before.failure;
   return { ...(before.connected || before.dropped ? { dropped: true } : {}), ...(failure === undefined ? {} : { failure }) };
 }
 
@@ -1366,7 +1369,8 @@ function reduceLiveVoice(state: OverlayState, event: Extract<AgentEvent, { type:
     ...(provider ? { provider } : {}), ...keptActivity(on, state.liveVoice), ...unconnected(event, state.liveVoice), on, listening: on && state.liveVoice.listening,
     connected: on && event.connected, spentUsd: event.spent_usd, note: voiceNote(state.liveVoice, event),
   };
-  return { ...(on ? withMicTaken(state) : state), liveVoice, voiceNext: on ? state.voiceNext : null };
+  const next = { ...(on ? withMicTaken(state) : state), liveVoice, voiceNext: on ? state.voiceNext : null };
+  return withSaid(next, event, { voiceNote: "reason", voiceFailure: "reason" });
 }
 
 /** What was heard and done, as the bar shows it: the user's words, then what voice did with them. */

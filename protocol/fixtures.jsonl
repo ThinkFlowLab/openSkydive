@@ -48,7 +48,7 @@
 {"dir":"command","type":"set_live_voice","on":true,"voice_provider":"gemini","voice_sound":false}
 {"dir":"event","type":"live_voice","on":true,"connected":false,"spent_usd":0.0,"reason":""}
 {"dir":"event","type":"voice_intent","intent":"start_task","text":"Open the calculator","heard":"open the calculator","done":true,"note":""}
-{"dir":"event","type":"live_voice","on":true,"connected":false,"spent_usd":0.0,"voice_provider":"qwen","reason":"Voice connection failed. Could not reach DashScope. Check the network, the region and the workspace ID."}
+{"dir":"event","type":"live_voice","on":true,"connected":false,"spent_usd":0.0,"voice_provider":"qwen","reason":"Voice connection failed. Could not reach DashScope. Check the network, the region and the workspace ID.","say":{"reason":{"code":"voiceLink.failed","values":{"why":{"code":"voiceLink.unreachedRegion","values":{"provider":"DashScope"}}}}}}
 {"dir":"event","type":"voice_request","text":"open the calculator","heard":"open the calculator","submit":false}
 {"dir":"event","type":"voice_request","text":"open the calculator","heard":"open the calculator","submit":true}
 {"dir":"event","type":"voice_intent","intent":"start_task","text":"After the last task (\"open the calculator\"): add 3 and 5","heard":"add 3 and 5","done":true,"note":""}

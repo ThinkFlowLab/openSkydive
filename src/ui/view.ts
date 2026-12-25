@@ -773,9 +773,10 @@ function picturesToo(state: OverlayState, provider: VoiceProvider): string {
 }
 
 /** Why voice is offline, what was heard and done since, and what to do. */
-function offlineLine(state: OverlayState, failure: string): string {
-  const { phase, draft, liveVoice: { note, listening } } = state;
+function offlineLine(state: OverlayState): string {
+  const { phase, draft, liveVoice: { listening } } = state;
   const text = cloudText(state);
+  const [failure, note] = [saidWords(state, "voiceFailure"), saidWords(state, "voiceNote")];
   return sentences(failure, note === failure ? "" : note, takesRequest(phase) && draft ? text.review : "", text.checkSetup, listening ? text.retry : "");
 }
 
@@ -785,7 +786,7 @@ function gptLiveLine(state: OverlayState): string {
   const status = sharing.kind !== "all" ? text.gptLiveOff
     : !liveVoice.listening ? text.gptLiveAccess
     : liveVoice.connected ? text.gptLiveOn
-    : fill(text.gptLiveMicOn, { note: liveVoice.note || text.gptLiveConnecting });
+    : fill(text.gptLiveMicOn, { note: saidWords(state, "voiceNote") || text.gptLiveConnecting });
   const budget = liveVoice.spentUsd > 0 ? fill(text.gptLiveBudget, { amount: `$${liveVoice.spentUsd.toFixed(2)}` }) : "";
   return `GPT-Live · ${sentences(status, budget, picturesToo(state, "gpt-live"))}`;
 }
@@ -801,14 +802,14 @@ function costLine(state: OverlayState, source: CloudSource): string {
 export function cloudLine(state: OverlayState): string {
   const { liveVoice, uiLocale } = state;
   const text = cloudText(state);
-  const note = ownWords(liveVoice.note, uiLocale);
+  const note = saidWords(state, "voiceNote");
   if (liveVoice.opening) return sentences(fill(text.opening, { maker: makerOf(CLOUD_SOURCES[liveVoice.opening], uiLocale) }), note);
   if (!liveVoice.on) return sentences(lostWords(state), note);
   if (liveVoice.provider === "gpt-live") return gptLiveLine(state);
   const { provider = "gemini", failure } = liveVoice;
   const source = CLOUD_SOURCES[provider];
   const pictures = picturesToo(state, provider);
-  if (failure !== undefined) return sentences(lostWords(state), offlineLine(state, failure), costLine(state, source), pictures);
+  if (failure !== undefined) return sentences(lostWords(state), offlineLine(state), costLine(state, source), pictures);
   if (!liveVoice.listening) return sentences(note || text.waitsForAccess, fill(text.sentence, { words: speechGoes(source, uiLocale) }), pictures);
   return sentences(lostWords(state), costLine(state, source), pictures, note);
 }
@@ -832,7 +833,7 @@ function badgeOf(state: OverlayState): Badge {
   const { liveVoice } = state;
   const text = cloudText(state);
   const { provider = "gemini", activity, failure, listening } = liveVoice;
-  if (failure !== undefined) return { text: text.offline, title: failure, voice: "offline" };
+  if (failure !== undefined) return { text: text.offline, title: saidWords(state, "voiceFailure"), voice: "offline" };
   const link = voiceLink(liveVoice);
   if (!listening) return { text: text.starting, title: text.on, voice: null };
   if (provider === "gpt-live") return { text: text.gptLive, title: text.on, voice: null };
