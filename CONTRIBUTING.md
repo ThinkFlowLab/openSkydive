@@ -200,8 +200,8 @@ macOS asks for the microphone and speech recognition with the text in `src-tauri
 language of the system, or the one picked for openSkydive in System Settings. English is in `src-tauri/Info.plist`. Add the folder for
 your language to `src-tauri/tauri.macos.conf.json`; `cargo test --lib` names one that is missing.
 
-Still in English: the bridge's setup checks (doctor, Test connection), why the microphone or speaker of cloud voice
-stopped, and what the core tells other agents (`remote.rs`), as `--doctor` and MCP stay in English. Pages are laid out from left to right only.
+Still in English: the bridge's setup checks (doctor, Test connection), and what the core tells other agents
+(`remote.rs`), as `--doctor` and MCP stay in English. Pages are laid out from left to right only.
 
 Add a new text to every language file. One you cannot translate goes into `src/i18n/untranslated.json`, under the language:
 people see it in English until someone does, and `tests/i18n.test.ts` fails on a gap that is not listed there. A word that

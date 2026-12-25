@@ -5,18 +5,25 @@ use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use super::frames::{Frame, FrameSink};
+use crate::said::Said;
 use base64::{engine::general_purpose::STANDARD, Engine};
 
 pub(crate) type SendLine = Arc<dyn Fn(&str) + Send + Sync>;
 /// The line that tells the bridge the microphone or speaker stopped: the device's own reason, and whether it was
 /// the microphone permission (only then does the panel point to System Settings).
-fn failed(reason: &str) -> String {
-    let reason: String = reason.chars().take(300).collect();
-    let mut line = serde_json::json!({"dir": "command", "type": "voice_device_failed", "reason": reason});
-    if reason == super::DENIED_MIC {
+fn failed(reason: &Said) -> String {
+    let mut line = serde_json::json!({"dir": "command", "type": "voice_device_failed"});
+    reason.put(&mut line, "reason");
+    // The bridge takes no longer one.
+    line["reason"] = reason.english().chars().take(300).collect::<String>().into();
+    if is_denied(reason) {
         line["denied"] = true.into();
     }
     line.to_string()
+}
+
+fn is_denied(reason: &Said) -> bool {
+    reason.code().is_some() && reason.code() == super::denied_mic().code()
 }
 
 /// The line that tells the bridge that nobody listens until the device is open again: what is said now is lost.
@@ -233,11 +240,11 @@ impl Duplex {
     }
 }
 
-type Device = fn(FrameSink, Output, &AtomicU64, &AtomicBool, &AtomicBool) -> Result<(), String>;
+type Device = fn(FrameSink, Output, &AtomicU64, &AtomicBool, &AtomicBool) -> Result<(), Said>;
 
 #[cfg(any(test, not(any(target_os = "macos", windows))))]
-fn unavailable(_: FrameSink, _: Output, _: &AtomicU64, _: &AtomicBool, _: &AtomicBool) -> Result<(), String> {
-    Err("Audio unavailable".into())
+fn unavailable(_: FrameSink, _: Output, _: &AtomicU64, _: &AtomicBool, _: &AtomicBool) -> Result<(), Said> {
+    Err(said!("core.device.none"))
 }
 
 /// How often the device may still be opened again: all its tries after its first sound and whenever it ran for long.
@@ -253,19 +260,19 @@ fn tries_after(left: Option<u32>, worked: bool, ran: Duration) -> u32 {
 /// Runs the device until voice stops, and opens it again when it stops by itself (`tries_after`). One with no permission,
 /// or that fell behind, is not opened again. The error is the last opening's.
 fn keep_open(
-    mut run: impl FnMut() -> Result<(), String>,
+    mut run: impl FnMut() -> Result<(), Said>,
     heard: &AtomicBool,
     stopped: &AtomicBool,
     overflow: &AtomicBool,
     lost: impl Fn(),
-) -> Result<(), String> {
+) -> Result<(), Said> {
     let mut left = None;
     while !stopped.load(Ordering::Acquire) {
         let opened = Instant::now();
         let Err(reason) = run() else { return Ok(()) };
         let worked = heard.swap(false, Ordering::AcqRel);
         let tries = tries_after(left, worked, opened.elapsed());
-        if tries == 0 || reason == super::DENIED_MIC || overflow.load(Ordering::Acquire) {
+        if tries == 0 || is_denied(&reason) || overflow.load(Ordering::Acquire) {
             return Err(reason);
         }
         left = Some(tries - 1);
@@ -355,12 +362,15 @@ mod tests {
 
     #[test]
     fn only_the_microphone_permission_is_reported_as_denied() {
-        let denied: serde_json::Value = serde_json::from_str(&failed(super::super::DENIED_MIC)).unwrap();
+        let denied: serde_json::Value = serde_json::from_str(&failed(&super::super::denied_mic())).unwrap();
         assert_eq!(denied["denied"], true);
         let engine: serde_json::Value =
-            serde_json::from_str(&failed("Echo cancellation could not start. error -10875")).unwrap();
+            serde_json::from_str(&failed(&said!("core.device.echoNotStarted", why = "error -10875"))).unwrap();
+        assert_eq!(engine["say"]["reason"]["code"], "core.device.echoNotStarted");
+        let english: serde_json::Value = serde_json::from_str(&failed(&super::super::denied_mic().english().into())).unwrap();
+        assert!(english.get("denied").is_none(), "the words alone decide nothing");
         assert!(engine.get("denied").is_none() && engine["reason"].as_str().unwrap().contains("-10875"));
-        assert_eq!(failed(&"x".repeat(400)).matches('x').count(), 300);
+        assert_eq!(failed(&"x".repeat(400).into()).matches('x').count(), 300);
     }
 
     const VOICE_ON: &str = r#"{"dir":"event","type":"live_voice","on":true}"#;
@@ -381,7 +391,7 @@ mod tests {
 
     /// Openings of a device that gives `frames` each time and then stops with `reason`; how `keep_open` ended, how often
     /// it opened the device and how often the bridge was told of lost sound.
-    fn openings(frames: fn(u32) -> bool, ends: fn(u32) -> Result<(), String>) -> (Result<(), String>, u32, u32) {
+    fn openings(frames: fn(u32) -> bool, ends: fn(u32) -> Result<(), Said>) -> (Result<(), Said>, u32, u32) {
         let (heard, stopped, overflow) = (AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false));
         let (opened, told) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
         let run = || {
@@ -397,14 +407,14 @@ mod tests {
 
     #[test]
     fn a_device_that_stops_by_itself_is_opened_again() {
-        let ends = |n| if n < 4 { Err(UNPLUGGED.to_string()) } else { Ok(()) };
+        let ends = |n| if n < 4 { Err(UNPLUGGED.into()) } else { Ok(()) };
         // The new device is not ready at the second and third opening: the sound was lost once.
         assert_eq!(openings(|n| n == 1 || n == 4, ends), (Ok(()), 4, 1));
     }
 
     #[test]
     fn a_device_that_keeps_stopping_ends_voice_with_its_reason() {
-        let stops = |_| Err(UNPLUGGED.to_string());
+        let stops = |_| Err(UNPLUGGED.into());
         assert_eq!(
             openings(|n| n == 1, stops),
             (Err(UNPLUGGED.into()), 1 + REOPEN_TRIES, 1)
@@ -431,16 +441,16 @@ mod tests {
             openings(|_| false, |_| Err(UNPLUGGED.into())),
             (Err(UNPLUGGED.into()), 1, 0)
         );
-        let denied = || Err(super::super::DENIED_MIC.to_string());
+        let denied = || Err(super::super::denied_mic());
         assert_eq!(
-            openings(|_| true, move |_| Err(super::super::DENIED_MIC.into())),
+            openings(|_| true, move |_| Err(super::super::denied_mic())),
             (denied(), 1, 0)
         );
     }
 
     #[test]
     fn voice_turned_off_or_too_slow_never_opens_the_device_again() {
-        for (off, slow, ended) in [(true, false, Ok(())), (false, true, Err(UNPLUGGED.to_string()))] {
+        for (off, slow, ended) in [(true, false, Ok(())), (false, true, Err(UNPLUGGED.into()))] {
             let (heard, stopped, overflow) = (AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false));
             let opened = std::cell::Cell::new(0);
             let run = || {
@@ -448,7 +458,7 @@ mod tests {
                 for (flag, on) in [(&heard, true), (&stopped, off), (&overflow, slow)] {
                     flag.store(on, Ordering::Release);
                 }
-                Err(UNPLUGGED.to_string())
+                Err(UNPLUGGED.into())
             };
             assert_eq!(
                 (keep_open(run, &heard, &stopped, &overflow, || ()), opened.get()),
@@ -466,7 +476,7 @@ mod tests {
             _: &AtomicU64,
             stopped: &AtomicBool,
             _: &AtomicBool,
-        ) -> Result<(), String> {
+        ) -> Result<(), Said> {
             let level = 0.25 * (1 + OPENED.fetch_add(1, Ordering::AcqRel)) as f32;
             sink(&Frame {
                 samples: vec![level; 320],

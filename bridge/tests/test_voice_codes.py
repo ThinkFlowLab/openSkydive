@@ -8,6 +8,7 @@ from openskydive_bridge import protocol, voice_check, voice_refusal
 from openskydive_bridge.live_port import ServerError
 from openskydive_bridge.messages import Message, says
 from openskydive_bridge.redact import Redactor
+from openskydive_bridge.protocol import parse_command
 from openskydive_bridge.session import device_failure
 
 from .test_live_voice import App
@@ -59,3 +60,12 @@ async def test_another_provider_waits_until_voice_is_off():
     assert app.live.select_provider(app.live.provider) == ""
     assert app.live.select_provider("openai").code == "voiceOff.switchFirst"
     await app.session.close()
+
+
+def test_a_device_that_stopped_says_why_in_the_apps_sentence_with_its_code():
+    stopped = {"dir": "command", "type": "voice_device_failed", "reason": "The speaker did not start:\nno device was found.",
+               "say": {"reason": {"code": "core.device.notFound", "values": {"what": {"text": "The speaker did not start", "say": {"code": "core.device.speakerStart", "values": {}}}}}}}
+    command = parse_command(json.dumps(stopped))
+    said = device_failure(command.said("reason"), None)
+    assert said == "Cloud voice stopped: The speaker did not start: no device was found. Check audio devices, then turn Cloud voice on again."
+    assert says({"reason": said})["reason"]["values"] == {"why": stopped["say"]["reason"]}

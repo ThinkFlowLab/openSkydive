@@ -78,7 +78,7 @@ const VALUES: Record<string, Said> = {
   helper: "Jiuwen CUA", item: asCore("native.menu.permissions"), pane: asCore("core.setup.pane.screen"), command: "ollama pull m1", guide: "docs/local-model.md",
   model: "maker/m1", provider: "m1", id: "m1", path: "x/python3", variable: "OPENAI_API_KEY", variables: "OPENAI_API_KEY", error: "HTTP 401", problem: "HTTP 401",
   most: "5", length: "240", app: "Notes", script: "scripts/setup-agent.ps1", url: "https://a.test/v1", line: "12", column: "7",
-  place: asCore("core.unread.place", { line: "12", column: "7" }), copy: "settings-unreadable.json", reason: "HTTP 401", locale: "de-DE", description: "HTTP 401", status: "404", detail: "HTTP 401", tag: "x/y", version: "9.9.9", address: "x/y", effect: "hm", message: asCore("core.setup.connection.ok"),
+  place: asCore("core.unread.place", { line: "12", column: "7" }), copy: "settings-unreadable.json", reason: "HTTP 401", locale: "de-DE", what: asCore("core.device.speakerStart"), why: asCore("core.dictation.noMicrophone"), code: "0x80040154", description: "HTTP 401", status: "404", detail: "HTTP 401", tag: "x/y", version: "9.9.9", address: "x/y", effect: "hm", message: asCore("core.setup.connection.ok"),
 };
 /** The core's sentence with a value in each of its places. */
 const sample = ([code, text]: [string, string]): Said => asCore(code, Object.fromEntries([...text.matchAll(/\{(\w+)\}/g)].map(([, name]) => [name!, VALUES[name!]!])));
@@ -244,6 +244,10 @@ const BAR: [string, Screen][] = [
   ["the bar stays unclickable", bar({ inputs: [...working, { type: "hands", task: "t1", state: "free", agreement: "a1", ...saidIn("notice", asCore("core.task.stuck", {
     message: asCore("core.task.stuckBoth", { first: asCore("core.task.stuckClicks", { error: "HTTP 401" }), second: asCore("core.task.stuckEsc", { error: "HTTP 401" }) }),
   })) } as OverlayInput] })],
+  ...["echoNotStarted", "failed", "stopped"].map((how): [string, Screen] => {
+    const why = sample(sentencesOf(`core.device.${how}`)[0]!) as Exclude<Said, string>;
+    return [`the audio device stopped voice, ${how}`, bar({ inputs: [open, { ...link("qwen", false, `Cloud voice stopped: ${why.text}`, false), say: { reason: { code: "voiceOff.deviceFailed", values: { why: why.say } } } } as OverlayInput] })];
+  }),
   ["history, empty", bar({ inputs: [open, { type: "ui/toggleDrawer", drawer: "history" }], past: [] })],
   ["the recognizer missed a change", bar({ inputs: [...working, ...cloud, paused("Paused"), alert({ code: "voiceSaid.undeliveredWords", values: { words: "改成蓝色" } })], more: { view: "pill" } })],
   ["the recognizer missed a request", bar({ inputs: [...working, ...cloud, alert({ code: "voiceSaid.sayAgainWords", values: { words: "改成蓝色" } })], more: { view: "pill" } })],
@@ -467,7 +471,7 @@ const SETTINGS: [string, Screen][] = [
   ["models, every line of the setup check", page({ pane: "models", set: (api) => (api.setupRows = everyOne("core.setup", "core.microphone").map((said) => row("a", "warn", said))), after: pressNamed(CHECK) })],
   ["models, every other sentence of the core", page({
     pane: "models",
-    set: (api) => (api.setupRows = everyOne("core.checks", "core.permissions", "core.apps", "core.open", "core.keys", "core.notes", "core.settings", "core.dictation", "core.voice", "core.update").map((said) => row("a", "warn", said))),
+    set: (api) => (api.setupRows = everyOne("core.checks", "core.permissions", "core.apps", "core.open", "core.keys", "core.notes", "core.settings", "core.dictation", "core.voice", "core.update", "core.device").map((said) => row("a", "warn", said))),
     after: pressNamed(CHECK),
   })],
   ["models, a check with its fix", page({

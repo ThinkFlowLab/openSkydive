@@ -940,7 +940,7 @@ title: Expand: Opens the bar: the steps, the result, and a box for what you ask 
 aria-label: Expand
 data-chip: Expand · K1
 
-## history, empty
+## the audio device stopped voice, echoNotStarted
 placeholder: Listening… try “list my windows”
 aria-label: What to do
 title: Stop listening
@@ -965,12 +965,27 @@ data-chip: History
 title: Settings: Models, voice, privacy and shortcuts.
 aria-label: Settings
 data-chip: Settings
+Cloud voice stopped: Echo cancellation could not start. No microphone was found. Check audio devices, then turn Cloud voice on again.
 Listening
-aria-label: History
-No finished tasks yet.
 title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
 aria-label: Collapse
 data-chip: Collapse · K1
+
+## the audio device stopped voice, failed
+(as before, but)
+- Cloud voice stopped: Echo cancellation could not start. No microphone was found. Check audio devices, then turn Cloud voice on again.
++ Cloud voice stopped: The speaker did not start: HTTP 401 (0x80040154). Check audio devices, then turn Cloud voice on again.
+
+## the audio device stopped voice, stopped
+(as before, but)
+- Cloud voice stopped: The speaker did not start: HTTP 401 (0x80040154). Check audio devices, then turn Cloud voice on again.
++ Cloud voice stopped: The audio device stopped (it may have been unplugged or taken by another app). Check audio devices, then turn Cloud voice on again.
+
+## history, empty
+(as before, but)
+- Cloud voice stopped: The audio device stopped (it may have been unplugged or taken by another app). Check audio devices, then turn Cloud voice on again.
++ aria-label: History
++ No finished tasks yet.
 
 ## the recognizer missed a change
 title: Cloud voice on
