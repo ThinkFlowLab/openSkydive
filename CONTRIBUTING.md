@@ -67,8 +67,9 @@ pass or be skipped before a pull request can merge:
 `linux-remote-start` also exercises [takeover, typing interruption, payment consent and Esc Esc](qa/live/README.md#linux-safety-checks)
 in isolated Xvfb sessions. These checks use scripted replies.
 
-`overlay-macos` also runs `qa/overlay-webkit/run.sh`: the bar's picture questions in Apple's WebKit, in a page
-that is never on screen (no model, no input). Run it yourself on a Mac when you change `src/ui/view.ts`.
+`overlay-macos` also runs `qa/overlay-webkit/run.sh`: the bar's picture questions, and every screen in every interface
+language, in Apple's WebKit, in a page that is never on screen (no model, no input). It fails when words are cut off or a
+button leaves its window. Run it yourself on a Mac when you change a page, its styles or its text.
 
 `driver-patches` also checks that the patches in `scripts/computer-use-patches` apply to the pinned computer-use
 commit, on Ubuntu and Windows (see that folder's README.md).
@@ -82,6 +83,14 @@ pull request is merged, the checks on a pull request from a fork start after a m
 
 `scripts/test-live.sh` runs the real agent and model in Dry run. It needs `OPENROUTER_API_KEY`, the macOS
 permissions and a few cents of credit. It is optional; say in the pull request whether you ran it.
+
+Two scripts do small real tasks on a Mac. They use the mouse and paid model calls, so CI does not run them
+([how to run them](qa/live/README.md)). Run them before a release, and when a change touches what they cover:
+
+- `qa/live/run.py`: how the agent sees, clicks and types. It runs the classic agent; `--agents jiuwen` runs the default one.
+- `qa/live/e2e.py`: a task typed into the real app, and pausing and resuming it, with the default agent.
+
+Neither covers Stop or the questions the agent asks. Try those by hand.
 
 ## Record clips and change the logo
 
@@ -154,6 +163,35 @@ deleting, paying, buying, publishing.
 
 [#41](https://github.com/ThinkFlowLab/openSkydive/pull/41) added Russian this way. Say on
 [#83](https://github.com/ThinkFlowLab/openSkydive/issues/83) which language you are taking.
+
+### Add an interface language
+
+The interface's words are in `src/i18n`: one JSON file per language, with the same keys. `en.json` is the original.
+
+1. Copy `src/i18n/en.json` to `src/i18n/<tag>.json`, add the bridge's sentences
+   (`bridge/openskydive_bridge/messages.json`) under `bridge`, and translate the values. Keep each `{placeholder}`; it may move within
+   its text. Where English has `one` and `other` forms, add the forms your language needs (`few`, `many`).
+   The app's own checks of a spoken answer know English and Chinese only: where a text tells people to say “yes”, “no” or
+   “continue”, keep that word as it is.
+2. Add the tag and the language's own name to `src/i18n/locales.json`, and the file to `TEXT` in `src/i18n/index.ts`.
+3. Add the language to `UiLanguage` in `src-tauri/src/settings.rs` and to `native_text` in `src-tauri/src/native_text.rs`,
+   for the menus and window titles.
+4. Run `npx vitest run tests/i18n.test.ts` and `cargo test --lib` in `src-tauri`: they name each text or plural
+   form that is missing or still English. `SCREENS_TO=<a folder> npx vitest run tests/screens.test.ts` then writes what every
+   screen says in your language to that folder, to read through. On a Mac, `qa/overlay-webkit/run.sh dist/screens --no-window --gallery`
+   also shows whether all of it fits, and saves a picture of every screen.
+
+The bridge writes its sentences in English, in `bridge/openskydive_bridge/messages.json`, and sends each with its code
+(`Message` in `messages.py`). The pages show the translation under `bridge` in the language's file, and code compares the code,
+never the sentence. So far the reasons for a pause are there. The bridge's other words (voice alerts, failures, confirmation
+questions, the Demo's steps), the core's (setup checks, and its errors about dictation, voice setup, updates, settings, keys and
+notes) and the macOS permission prompts (`src-tauri/Info.plist`) are still in English or in the language spoken. Pages are laid out from left to right only.
+
+Add a new text to every language file. One you cannot translate goes into `src/i18n/untranslated.json`, under the language:
+people see it in English until someone does, and `tests/i18n.test.ts` fails on a gap that is not listed there. A word that
+is the same in your language as in English, such as “Pause” in German, goes there too. When you
+change what an English text says, translate it again, or delete the old translations and list the text. `tests/hardcoded.test.ts` fails when a screen in
+`tests/screens.ts` shows one that is not from the files, or when no screen there shows a text of the files.
 
 ### Add a model provider
 

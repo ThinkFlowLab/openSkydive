@@ -1,5 +1,6 @@
+import { textIn } from "../src/i18n";
 import { alertText } from "../src/core/format";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { initialState, reduce, takesDictation, type OverlayInput, type OverlayState, type Chosen } from "../src/core/overlayState";
 import type { AgentCommand, AgentEvent } from "../src/core/protocol";
 import { Controller } from "../src/ui/controller";
@@ -690,18 +691,37 @@ describe("speechSourceFor", () => {
     const { speechSourceFor, NativeSpeechSource } = await import("../src/ui/voice");
     const shell = new FakeShell();
     shell.status = { available: false, reason: "Speech recognition for xx does not run on this Mac." };
-    const source = await speechSourceFor("mac", shell, "xx");
+    const source = await speechSourceFor("mac", shell, "xx", () => textIn("en").dictation);
     expect(source).toBeInstanceOf(NativeSpeechSource);
     expect(source.available).toBe(false);
     expect(source.reason).toBe("Speech recognition for xx does not run on this Mac.");
     expect(shell.calls).toEqual([["voice_status", { locale: "xx" }]]);
   });
 
+  it("says that dictation is off when macOS does not answer", async () => {
+    const { speechSourceFor } = await import("../src/ui/voice");
+    const silent: VoiceShell = { invoke: async () => { throw new Error("no answer"); }, listen: () => () => {} };
+    const source = await speechSourceFor("mac", silent, "en-US", () => textIn("en").dictation);
+    expect([source.available, source.reason]).toEqual([false, "Error: no answer"]);
+  });
+
+  it.each([["windows", false], ["linux", true]])("offers dictation again after a network error, but not in WebView2 (%s)", async (platform, offers) => {
+    const { speechSourceFor } = await import("../src/ui/voice");
+    let made: { onerror?: (event: { error: string }) => void } = {};
+    vi.stubGlobal("window", { webkitSpeechRecognition: class { onerror?: (event: { error: string }) => void; constructor() { made = this; } start(): void {} stop(): void {} } });
+    const source = await speechSourceFor(platform, new FakeShell(), "en-US", () => textIn("en").dictation);
+    source.start(() => {}, () => {});
+    made.onerror?.({ error: "network" });
+    source.stop();
+    vi.unstubAllGlobals();
+    expect(source.available).toBe(offers);
+  });
+
   it("keeps the webview's recognition on Windows and Linux", async () => {
     const { speechSourceFor, WebSpeechSource } = await import("../src/ui/voice");
     const shell = new FakeShell();
-    expect(await speechSourceFor("windows", shell, "en-US")).toBeInstanceOf(WebSpeechSource);
-    expect(await speechSourceFor("linux", shell, "en-US")).toBeInstanceOf(WebSpeechSource);
+    expect(await speechSourceFor("windows", shell, "en-US", () => textIn("en").dictation)).toBeInstanceOf(WebSpeechSource);
+    expect(await speechSourceFor("linux", shell, "en-US", () => textIn("en").dictation)).toBeInstanceOf(WebSpeechSource);
     expect(shell.calls).toEqual([]);
   });
 });

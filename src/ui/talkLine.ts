@@ -3,25 +3,14 @@
 import type { Intent } from "../core/intent";
 import { isRunning, picturesOf, talksThrough, voiceActive, type OverlayState } from "../core/overlayState";
 import type { VoiceProvider } from "../core/protocol";
+import { fill, textIn } from "../i18n";
 import { el, setShown, setText } from "./dom";
-import { CLOUD_SOURCES } from "./voiceChecklist";
+import { CLOUD_SOURCES, voiceName } from "./voiceChecklist";
 
-/** What the pictures ticked for a voice show, in words; "" when none is. */
-export function picturesSeen(state: OverlayState, provider: VoiceProvider): string {
+/** Which pictures are ticked for a voice, as the texts about them are named. */
+export function picturesSeen(state: OverlayState, provider: VoiceProvider): "none" | "task" | "idle" | "both" {
   const { task, idle } = picturesOf(state, provider);
-  return [task && "the task's window", idle && "your whole screen while no task runs"].filter(Boolean).join(" and ");
-}
-
-function gptLiveAsks(state: OverlayState): string {
-  const seen = picturesSeen(state, "gpt-live");
-  if (state.uiLocale === "zh-CN") {
-    const { task, idle } = picturesOf(state, "gpt-live");
-    const screens = [task && "任务窗口", idle && "无任务时的整个屏幕"].filter(Boolean).join("和");
-    return "在你停止前，所有麦克风音频（包括停顿和简短指令）都会发送给 OpenAI。" +
-      (screens ? `还会发送${screens}的画面，每秒最多一张。` : "");
-  }
-  const pictures = seen === "" ? "" : ` So does up to 1 picture per second of ${seen}.`;
-  return `All microphone audio goes to OpenAI until you stop it, with pauses and short commands.${pictures}`;
+  return task ? (idle ? "both" : "task") : idle ? "idle" : "none";
 }
 
 function agreedGptLive(state: OverlayState): Intent {
@@ -32,13 +21,13 @@ function agreedGptLive(state: OverlayState): Intent {
 /** The picked cloud voice that lacks something, by its name; "" when none does or a task runs. */
 function unsetVoice(state: OverlayState): string {
   const { source, ready } = talksThrough(state);
-  return ready || source === "dictation" || isRunning(state.phase) || voiceActive(state) ? "" : CLOUD_SOURCES[source].label;
+  return ready || source === "dictation" || isRunning(state.phase) || voiceActive(state) ? "" : voiceName(CLOUD_SOURCES[source], state.uiLocale);
 }
 
 export class TalkLine {
   private readonly text = el("p", { class: "cloud-note", role: "status" });
   private readonly go = el("button", { type: "button", class: "btn cloud-off", "data-part": "talk-button" });
-  private readonly cancel = el("button", { type: "button", class: "btn cloud-off", "data-part": "talk-cancel" }, ["Cancel"]);
+  private readonly cancel = el("button", { type: "button", class: "btn cloud-off", "data-part": "talk-cancel" });
   readonly node = el("div", { class: "cloud-status", "data-part": "talk-line" }, [this.text, this.go, this.cancel]);
   private clicked: Intent = { type: "openPane", pane: "voice" };
 
@@ -48,13 +37,13 @@ export class TalkLine {
   }
 
   update(state: OverlayState): void {
-    const zh = state.uiLocale === "zh-CN";
+    const { bar } = textIn(state.uiLocale);
     const asks = state.asksGptLive;
-    setText(this.cancel, zh ? "取消" : "Cancel");
+    setText(this.cancel, bar.cancel);
     const unset = unsetVoice(state);
     this.clicked = asks ? agreedGptLive(state) : { type: "openPane", pane: "voice" };
-    setText(this.text, asks ? gptLiveAsks(state) : unset && (zh ? `${unset} 尚未配置。` : `${unset} is not set up yet.`));
-    setText(this.go, asks ? (zh ? "同意并开始" : "Agree and start") : (zh ? "前往设置" : "Set up in Settings"));
+    setText(this.text, asks ? bar.gptLiveAsks[picturesSeen(state, "gpt-live")] : unset && fill(bar.voiceNotSetUp, { voice: unset }));
+    setText(this.go, asks ? bar.gptLiveAgree : bar.setUp);
     setShown(this.cancel, asks);
     setShown(this.node, asks || unset !== "");
   }

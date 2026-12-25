@@ -92,6 +92,9 @@ Each patch's note says what it does in full. In short:
   a window.
 - `0041-keep-pasted-text-until-the-control-has-it-on-linux.patch`: on Linux, pasted text stays on the clipboard
   until the target control reports inserted text, for 1 s at most, so Chrome no longer pastes nothing.
+- `0045-keep-a-click-in-the-window-in-front-from-becoming-a-drag-on-windows.patch`: on Windows a left click in the window
+  in front is pressed and released in one step. A file list could take the pause between the two for a drag, and a double
+  click then waited until the time limit. If it still becomes a drag, the click is reported as not confirmed.
 
 ## Adding a patch
 

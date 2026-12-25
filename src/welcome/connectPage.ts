@@ -1,6 +1,6 @@
 // The setup page that connects a model: one button saves what was entered and sends the model one short request.
 import { formatModelRef } from "../core/modelRef";
-import type { OnboardingCopy, UiLocale } from "../core/uiLocale";
+import { fill, fillParts, type OnboardingText, type UiLocale } from "../i18n";
 import { classifyModelConnection, modelCheckHint, type LocalModelStatus, type ModelConnectionState } from "../settings/api";
 import { realtimeInUse, type TaskChoice } from "../settings/inUse";
 import { createModelPicker, type ModelChoice, type ModelPickerApi } from "../settings/modelPicker";
@@ -19,7 +19,7 @@ export interface ConnectOptions {
   lookForAllKeys: boolean;
   inUse: ModelChoice & TaskChoice;
   locale: UiLocale;
-  copy: OnboardingCopy;
+  copy: OnboardingText;
   /** Buttons beside Connect: Not now and Back. */
   skip: HTMLButtonElement;
   back: HTMLButtonElement[];
@@ -43,7 +43,7 @@ function resultBox({ copy, locale }: ConnectOptions) {
     setText(status, text);
     rows.replaceChildren(...lines);
   };
-  const verdicts: Record<ModelConnectionState, [kind: string, text: (model: string) => string]> = {
+  const verdicts: Record<ModelConnectionState, [kind: string, text: string]> = {
     verified: ["ok", copy.connectionVerifiedFor],
     failed: ["warn", copy.connectionFailedFor],
     not_tested: ["warn", copy.connectionNotTestedFor],
@@ -54,24 +54,24 @@ function resultBox({ copy, locale }: ConnectOptions) {
       const model = formatModelRef(inUse.model);
       const other = realtimeInUse(inUse);
       setShown(otherRuns, other !== null);
-      if (other !== null) setText(otherRuns, copy.activeTaskModelDiffers(other, model));
+      if (other !== null) setText(otherRuns, fill(copy.activeTaskModelDiffers, { activeLabel: other, savedModel: model }));
       setShown(node, true);
-      say("hint", copy.savedTesting(model), []);
+      say("hint", fill(copy.savedTesting, { model }), []);
     },
     answered({ model }: TaskChoice, verdict: ModelConnectionState, found: LocalModelStatus[]): void {
       const [kind, text] = verdicts[verdict];
       const wrong = found.filter((line) => line.status !== "ok");
-      say(kind, text(formatModelRef(model)), [
+      say(kind, fill(text, { model: formatModelRef(model) }), [
         ...wrong.map((line) => el("p", { class: "warn" }, [line.text + modelCheckHint(line, locale)])),
-        ...(model.provider === "ollama" && wrong.some(isUnknownModel) ? [el("p", {}, [copy.ollamaPull, el("code", {}, [`ollama pull ${model.model}`])])] : []),
+        ...(model.provider === "ollama" && wrong.some(isUnknownModel) ? [el("p", {}, fillParts(copy.ollamaPull, { command: el("code", {}, [`ollama pull ${model.model}`]) }))] : []),
       ]);
     },
     refused: ({ model }: TaskChoice, reason: string): void =>
-      say("warn", copy.uncheckedModel(formatModelRef(model)), [el("p", { class: "warn" }, [reason])]),
+      say("warn", fill(copy.uncheckedModel, { model: formatModelRef(model) }), [el("p", { class: "warn" }, [reason])]),
   };
 }
 
-const headings = (copy: OnboardingCopy): Record<ModelRoute, [title: string, lead: string]> => ({
+const headings = (copy: OnboardingText): Record<ModelRoute, [title: string, lead: string]> => ({
   cloud: [copy.connectCloudTitle, copy.connectCloudLead],
   own: [copy.connectOwnTitle, copy.connectOwnLead],
 });
