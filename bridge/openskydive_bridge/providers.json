@@ -57,7 +57,7 @@
     "keyPage": null,
     "keyOptional": false,
     "suggestedModel": "qwen3.5:9b",
-    "about": "No key needed. Start Ollama and load the model first."
+    "about": "No key needed. Start Ollama and load the model first. Use https:// for a server on another computer."
   },
   {
     "id": "lmstudio",
@@ -67,7 +67,7 @@
     "keyPage": null,
     "keyOptional": false,
     "suggestedModel": "",
-    "about": "No key needed. Start the LM Studio server and load the model first."
+    "about": "No key needed. Start the LM Studio server and load the model first. Use https:// for a server on another computer."
   },
   {
     "id": "custom",

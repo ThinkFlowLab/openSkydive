@@ -23,6 +23,8 @@ export interface Settings {
   model: ModelRef;
   /** The Custom provider's server; `null` until one is entered. Kept while another provider is in use. */
   customAddress: string | null;
+  /** Where the servers that need no key run, by provider id; one without an entry runs at its listed address. */
+  serverAddresses: Record<string, string>;
   /** The Model Studio workspace Qwen is reached in; null while the shell's variables decide. */
   qwenWorkspace: QwenWorkspace | null;
   /** Off ("configured") until picked here; the core refuses a realtime model in Private mode and without its key. */

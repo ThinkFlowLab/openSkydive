@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::brain::Brain;
 use crate::language::{language_or_auto, Language};
 use crate::model_ref::ModelRef;
-use crate::providers::{self, ADDRESS_VARIABLE};
+use crate::providers::{self, ADDRESS_VARIABLE, SERVER_VARIABLE};
 
 /// Where the bar opens: the top of the screen, or under the tray icon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -159,6 +159,9 @@ pub struct Settings {
     pub model: ModelRef,
     /// The Custom provider's server; none until one is entered. Kept while another provider is in use.
     pub custom_address: Option<String>,
+    /// Where the servers that need no key run, by provider id; a provider without an entry uses its listed address.
+    #[serde(deserialize_with = "known_addresses")]
+    pub server_addresses: BTreeMap<String, String>,
     /// The workspace Qwen is reached in; none until one is entered, and then the shell's variables decide.
     #[serde(deserialize_with = "known_or_default")]
     pub qwen_workspace: Option<QwenWorkspace>,
@@ -221,6 +224,15 @@ where
 {
     let value = serde_json::Value::deserialize(deserializer)?;
     Ok(serde_json::from_value(value).unwrap_or_default())
+}
+
+/// Like `known_or_default`, entry by entry: one that cannot be read is left out, and the others stay.
+fn known_addresses<'de, D>(deserializer: D) -> Result<BTreeMap<String, String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let read: BTreeMap<String, serde_json::Value> = known_or_default(deserializer)?;
+    Ok(read.into_iter().filter_map(|(id, address)| Some((id, address.as_str()?.to_string()))).collect())
 }
 
 /// A voice only a newer version knows was still picked by the person: it reads as dictation, never as no pick.
@@ -286,6 +298,7 @@ impl Default for Settings {
                 model: "qwen/qwen4-35b-a3b".into(),
             },
             custom_address: None,
+            server_addresses: BTreeMap::new(),
             qwen_workspace: None,
             task_model: TaskModel::default(),
             appearance: Appearance::default(),
@@ -339,14 +352,16 @@ impl Settings {
         self.private_mode.then(|| self.private_app.as_deref().unwrap_or(""))
     }
 
-    /// The address the bridge is given for a provider that has none of its own: the one entered in Settings, or else
-    /// the shell's variable.
+    /// The address the bridge is given. A custom server has the one entered in Settings, or else the shell's variable.
+    /// A server that needs no key has the one entered here. Without one the variable is given empty, for the listed
+    /// address: the bridge would otherwise take what the app was started with.
     pub fn address_env(&self, shell: &dyn Fn(&str) -> Option<String>) -> Option<(String, String)> {
-        if providers::required_variable(&self.model.provider) != Some(ADDRESS_VARIABLE) {
-            return None;
-        }
-        let address = self.custom_address.clone().or_else(|| shell(ADDRESS_VARIABLE))?;
-        Some((ADDRESS_VARIABLE.into(), address))
+        let (variable, address) = match providers::required_variable(&self.model.provider) {
+            Some(ADDRESS_VARIABLE) => (ADDRESS_VARIABLE, self.custom_address.clone().or_else(|| shell(ADDRESS_VARIABLE))?),
+            None => (SERVER_VARIABLE, self.server_addresses.get(&self.model.provider).cloned().unwrap_or_default()),
+            Some(_) => return None,
+        };
+        Some((variable.into(), address))
     }
 
     /// A variable's value: from the saved Qwen workspace for the two that name it, or else what `lookup` finds.
@@ -427,7 +442,7 @@ impl Settings {
     /// Whether going to `after` needs a new bridge, which reads these settings only when it starts. A bridge running
     /// a task is replaced once the task ends, so a change applies from the next task.
     pub fn restarts_bridge(&self, after: &Settings) -> bool {
-        let reached = |now: &Settings| (now.model.clone(), now.custom_address.clone(), now.qwen_workspace.clone());
+        let reached = |now: &Settings| (now.model.clone(), now.custom_address.clone(), now.server_addresses.clone(), now.qwen_workspace.clone());
         reached(self) != reached(after)
             || (self.brain(), self.voice_source) != (after.brain(), after.voice_source)
             || self.confirm_risky != after.confirm_risky
@@ -910,6 +925,32 @@ mod tests {
         assert_eq!(given(&custom(None), &|_| None), None);
         let openrouter = Settings { model: Settings::default().model, ..custom(Some("https://entered/v1")) };
         assert_eq!(given(&openrouter, &shell), None);
+    }
+
+    #[test]
+    fn a_server_without_a_key_is_reached_where_the_person_says_and_never_where_the_shell_says() {
+        let (_dir, store) = store();
+        let shell = |_: &str| Some("http://from-shell/v1".to_string());
+        let ollama = |address: Option<&str>| Settings {
+            model: ModelRef::parse("ollama/qwen3.5:9b").unwrap(),
+            server_addresses: address.map(|a| ("ollama".to_string(), a.to_string())).into_iter().collect(),
+            ..custom(Some("https://custom/v1"))
+        };
+        let moved = ollama(Some("http://gpu:11434/v1"));
+        assert_eq!(moved.address_env(&shell), Some(("OPENSKYDIVE_SERVER_URL".into(), "http://gpu:11434/v1".into())));
+        let listed = Some(("OPENSKYDIVE_SERVER_URL".into(), String::new()));
+        assert_eq!(ollama(None).address_env(&shell), listed);
+        let studio = Settings { model: ModelRef::parse("lmstudio/m").unwrap(), ..moved.clone() };
+        assert_eq!(studio.address_env(&shell), listed);
+        assert_eq!(Settings { model: Settings::default().model, ..moved.clone() }.address_env(&shell), None);
+        assert!(ollama(None).restarts_bridge(&moved));
+        store.save(&moved).unwrap();
+        assert_eq!(store.load(), moved);
+        fs::write(&store.path, r#"{"model":{"provider":"ollama","model":"m"},"serverAddresses":7,"micOn":false}"#).unwrap();
+        fs::write(&store.path, r#"{"serverAddresses":{"ollama":"http://gpu/v1","lmstudio":7}}"#).unwrap();
+        assert_eq!(store.load().server_addresses, [("ollama".to_string(), "http://gpu/v1".to_string())].into());
+        fs::write(&store.path, r#"{"model":{"provider":"ollama","model":"m"},"serverAddresses":7,"micOn":false}"#).unwrap();
+        assert_eq!((store.load().server_addresses.len(), store.load().model.provider.as_str(), store.load().mic_on), (0, "ollama", false));
     }
 
     #[test]

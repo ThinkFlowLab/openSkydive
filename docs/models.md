@@ -28,6 +28,9 @@ Choose **Use workspace from environment** to keep both values and add only a key
 
 **Save** stores a pasted key in the system keychain. A matching environment variable takes priority.
 
+**Ollama** and **LM Studio** start with their address on this computer. To use one that runs on another computer, change
+**Address**. An empty box means the address on this computer again.
+
 For **Custom server**, enter the address up to the version, such as `http://localhost:8000/v1`. With no address
 entered, the app uses `OPENSKYDIVE_API_BASE` from your shell. The address is kept in the settings file as plain text.
 An address with a user name, a password, `?` or `#` is refused. Do not put a key in its path. Use `https://` for a
