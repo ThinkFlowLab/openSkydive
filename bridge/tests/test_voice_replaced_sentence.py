@@ -45,12 +45,13 @@ async def listening(server, running=False):
 
 
 async def sentence(app, server, words):
-    """Said to its end, and the server has it."""
+    """Said to its end, and its transcript came, as when a person speaks."""
     heard = len(server.last.turns) if server.sessions else 0
     await app.live.speech_start()
     await app.live.audio(speech(words))
     await app.live.speech_end()
     await until(lambda: server.sessions and len(server.last.turns) > heard)
+    await until(lambda: not server.transcribe(words) or not app.live._backend.pending or app.live._backend.pending[-1].heard)
 
 
 async def said_quickly(server, *said, running=False, paused=False):
