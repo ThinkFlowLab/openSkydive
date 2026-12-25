@@ -536,6 +536,7 @@ async def test_an_old_app_or_window_number_is_refused_with_what_to_write_and_not
     error = f"ComputerUseError: {what} reference is unknown or belongs to an expired session\nEffect: none"
     text, driver = await _refused(error)
     assert error in text and (OLD_REFERENCE in text) is told and driver.looks == []
+    assert "opens an app that is not running" in OLD_REFERENCE  # the person may have quit it since
 
 
 async def _refused(error, success=False):

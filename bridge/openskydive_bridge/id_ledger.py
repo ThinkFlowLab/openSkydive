@@ -42,7 +42,7 @@ OLD_REFERENCE_REFUSED = re.compile(r"^ComputerUseError: (?:application|window) r
                                    r"session\b", re.M)
 OLD_REFERENCE = ("\n(That number is not one of the driver's current session. Give the app by its name, as "
                  "app = computer.app(\"its name\"), and read it first: use only the window and element numbers of that read. "
-                 "The apps need not be listed for this.)")
+                 "A read by name opens an app that is not running: if it may have been quit, list the apps first.)")
 
 # After STALE_IDS when openSkydive read the window for the model (real_agent): nothing of the refused call was run.
 READ_FOR_YOU = ("\n(openSkydive made that read for you now, and ran nothing of the call. Only the numbers below are "
@@ -65,8 +65,8 @@ WINDOW_FOR_STEP = ("nothing was sent: the driver does not know which window this
                    "step `window`, that window's number in the tree, or the `element` and `label` that take them")
 # The first argument of the driver's App.click is the options, not the place: the model wrote app.click(p, options=...) twice
 # in a row (12-26). Told up front, and again after Python's error for such a call, which ran nothing.
-CLICK_PLACE = ("Name the place of a click with at=: app.click(at=p, window=1), and for a double click "
-               "app.click(ClickOption(count=2), at=p, window=1).")
+CLICK_PLACE = ("Name the place of a click with at=, as app.click(at=p), and for a double click "
+               "app.click(ClickOption(count=2), at=p).")
 CLICK_PLACE_MISSING = re.compile(r"^TypeError: App\.click\(\) (?:got multiple values for argument 'options'|missing 1 required "
                                  r"keyword-only argument: 'at'|takes from \d+ to \d+ positional arguments)", re.M)
 # To the other calls of a reply one of whose calls openSkydive began a new read after.

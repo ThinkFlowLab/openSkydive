@@ -147,7 +147,7 @@ def mode_preamble(mode: str, language: str | None = None, *, user_language: str 
         text = _PREAMBLES[mode]
     code = _CODE if sys.platform == "darwin" else _CODE + _NO_LIST_WINDOWS
     if sys.platform == "win32":
-        code += f" {WINDOW_FOR_KEYS} {CLICK_PLACE} {TEXT_INSIDE}"
+        code += f" {WINDOW_FOR_KEYS} {TEXT_INSIDE}" + (f" {CLICK_PLACE}" if mode == "act" else "")
     text = text.removesuffix(_LANGUAGE) + code + _LANGUAGE
     if user_language is not None:
         return text.removesuffix(_LANGUAGE) + _USER_LANGUAGE.format(language=user_language)

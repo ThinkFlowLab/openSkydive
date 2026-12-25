@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from openskydive_bridge.id_ledger import WINDOW_FOR_KEYS
+from openskydive_bridge.id_ledger import CLICK_PLACE, WINDOW_FOR_KEYS
 from openskydive_bridge.preamble import TEXT_INSIDE, mode_preamble, with_preamble
 
 
@@ -157,4 +157,7 @@ def test_on_windows_the_model_is_told_which_number_of_a_button_to_act_on(monkeyp
 def test_on_windows_the_model_is_told_how_a_double_click_is_written(monkeypatch, platform):
     """(Windows 12-26) app.click(p, options=ClickOption(count=2)) is refused by Python: the place goes in at=."""
     monkeypatch.setattr("openskydive_bridge.preamble.sys", SimpleNamespace(platform=platform))
-    assert ("app.click(ClickOption(count=2), at=p, window=1)" in mode_preamble("act")) is (platform == "win32")
+    assert ("app.click(ClickOption(count=2), at=p)" in mode_preamble("act")) is (platform == "win32")
+    assert CLICK_PLACE.count("window") == 0  # the point has its window: a number copied from here may be another's
+    # Guide wants the spot as computer.point((x, y)) with its numbers, to circle it; a dry run clicks nothing.
+    assert all(CLICK_PLACE not in mode_preamble(mode) for mode in ("dry", "guide"))
