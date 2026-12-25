@@ -43,6 +43,13 @@ def _rms(block: bytes) -> float:
     return math.sqrt(sum(s * s for s in samples) / len(samples))
 
 
+def louder_than_the_room(blocks: list[float], margin_db: float = 9.0, min_db: float = -60.0) -> list[bool]:
+    """Which of these blocks have a sound in them, looking back at all of them (loudness by ``_rms``): the quietest
+    tenth is the room, as in ``FloorDetector``, which knows only what came before. The end of a quiet word is quieter."""
+    room = max(32768.0 * 10 ** (min_db / 20), sorted(blocks)[len(blocks) // 10])
+    return [block > room * 10 ** (margin_db / 20) for block in blocks]
+
+
 class _Blocks:
     """Cuts audio into 20 ms blocks, asks ``_voiced`` of each, and turns runs of answers into edges."""
 
@@ -56,7 +63,8 @@ class _Blocks:
         self._loud_run = 0
         self._quiet_run = 0
         self.speaking = False
-        self._preroll: deque[bytes] = deque(maxlen=max(onset_blocks, round(preroll_ms / BLOCK_MS)))
+        self.preroll_blocks = max(onset_blocks, round(preroll_ms / BLOCK_MS))
+        self._preroll: deque[bytes] = deque(maxlen=self.preroll_blocks)
 
     def _voiced(self, block: bytes) -> bool:
         raise NotImplementedError

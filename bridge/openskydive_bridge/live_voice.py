@@ -98,7 +98,7 @@ from .local_words import Spotter
 from .protocol import Event
 from .redact import Redactor
 from .request_language import LATIN, language_of
-from .speech_detect import BLOCK_BYTES, BLOCK_MS, FloorDetector, _rms
+from .speech_detect import BLOCK_BYTES, BLOCK_MS, FloorDetector, _rms, louder_than_the_room
 from . import voice_decide as vd
 from .voice_numbers import (Conflict, corrects_number, find_quote_conflict, find_request_conflict, heard_once, in_digits, is_yes,
                             needs_checking, read_back)
@@ -195,6 +195,8 @@ SPEAKING = "speaking"  # a start while the user says something more: it is held 
 # From dictation's microphone to this one nobody listens. A gap longer than this can hide whole words.
 HANDOVER_GAP_S = 0.5
 PAUSE_OVER_S = 1.8  # longer than a pause inside a sentence (``QUIET_MS`` in the overlay's controller.ts)
+PAUSE_BLOCKS = round(PAUSE_OVER_S * 1000 / BLOCK_MS)
+TAIL_BLOCKS = 25  # 0.5 s: the end of a word that this microphone opened in. The detector hears a longer one as speech
 CUT_CHAIN_S = 10.0  # talk in the room makes nothing the rest of a cut sentence for longer than this
 STEER_NOT_TAKEN = "not taken: repeat the instruction or press Resume"
 # A change or request said mid-task that was not delivered: the task stays paused, never goes on with the old plan
@@ -688,6 +690,7 @@ class LiveVoice:
         self._last_cut: _Turn | None = None  # the last sentence whose start may be missing: its rest is no request
         self._ready_at = clock()  # when the app was told to open the microphone
         self._quiet_blocks = 0  # heard since the microphone opened (``_hears_starts``)
+        self._first_blocks: list[float] | None = None  # how loud, while they may matter (``_tail_of_a_word``)
         self._incomplete: set[int] = set()  # sentences the ear said were cut off mid-request (``complete`` false)
         self._rest_on_start: tuple[str, str, float] | None = None  # (a request on its way, its whole words, when)
         self._rest_task: asyncio.Task | None = None  # that steer, once the task began
@@ -794,6 +797,7 @@ class LiveVoice:
         self._load_detector()
         self.on = True
         self.unheard = unheard
+        self._first_blocks = []
         self._no_device_since = None
         self._activity = None
         self._on_epoch += 1
@@ -908,7 +912,7 @@ class LiveVoice:
         await self._restart_detector()
         if self._last_cut is not None:
             self._last_cut.local_words = ""  # its words after the gap may follow lost ones ("no, do not"): no repeat of it
-        self.unheard = True
+        self.unheard, self._first_blocks = True, []
 
     async def _pump(self) -> None:
         try:
@@ -1467,7 +1471,7 @@ class LiveVoice:
             elif edge.kind == "cancel":
                 await self.speech_cancel()
             else:
-                self.unheard = False
+                self.unheard, self._first_blocks = False, None
                 self._quiet_blocks += self._detector.end_blocks  # the quiet that ended it
                 await self.speech_end()
 
@@ -1511,13 +1515,28 @@ class LiveVoice:
     def _count_quiet(self, pcm: bytes) -> None:
         if not self._detector.speaking:
             self._quiet_blocks += len(pcm) // BLOCK_BYTES
+            if self._first_blocks is not None:
+                self._first_blocks.extend(_rms(pcm[at:at + BLOCK_BYTES]) for at in range(0, len(pcm) - BLOCK_BYTES + 1, BLOCK_BYTES))
+                if len(self._first_blocks) > TAIL_BLOCKS + PAUSE_BLOCKS:
+                    self._first_blocks = None  # any pause after such a word is over
 
     def _hears_starts(self) -> bool:
         """Whether this microphone has heard as much quiet as ends a sentence, so that what begins now is heard whole.
         With nobody to hear before it, a pause inside a sentence (``PAUSE_OVER_S``) must be over too. The newest quiet
         blocks may be the onset of a sentence: only those before them count."""
-        quiet = round(PAUSE_OVER_S * 1000 / BLOCK_MS) if self.unheard else self._detector.end_blocks
-        return self._quiet_blocks >= quiet + self._detector.onset_blocks - 1
+        quiet = PAUSE_BLOCKS if self.unheard else self._detector.end_blocks
+        return self._quiet_blocks >= quiet + self._detector.onset_blocks - 1 and not self._tail_of_a_word()
+
+    def _tail_of_a_word(self) -> bool:
+        """Whether there was a sound as this microphone opened, no longer ago than a pause inside a sentence. The detector
+        takes the last 0.2 s of "do not" for no speech, so loudness alone decides, against the room's own. What the
+        detector hands over with a start (its preroll) is no such sound."""
+        if not self._first_blocks:
+            return False
+        loud = louder_than_the_room(self._first_blocks)
+        paused = max(0, len(loud) - PAUSE_BLOCKS - self._detector.onset_blocks + 1)
+        before = loud[paused:min(TAIL_BLOCKS, len(loud) - self._detector.preroll_blocks)]
+        return any(a and b for a, b in zip(before, before[1:]))  # two in a row: one is a click
 
     def _begins_unheard(self) -> bool:
         heard = self._hears_starts()

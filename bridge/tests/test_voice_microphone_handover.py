@@ -101,6 +101,76 @@ async def test_with_no_quiet_heard_before_it_the_bridge_waits_for_more_than_a_pa
     await app.session.close()
 
 
+class DeafToTails(SpeechDetector):
+    """As the Silero model at a handover: what sounds in the first 0.4 s is the end of a word, and no speech to it."""
+
+    def _voiced(self, block):
+        return super()._voiced(block) and self._blocks >= 20
+
+
+TONE, SOFT, FAN = b"\x00\x10" * 320, b"\x80\x00" * 320, b"\x00\x01" * 320  # -18, -48 and -42 dBFS
+
+
+@pytest.mark.parametrize("room", [QUIET, FAN])
+@pytest.mark.parametrize("tail, pause, runs", [
+    (8, 35, False), (8, 50, False), (8, 75, False), (8, 91, True),  # "do not", then 0.7, 1, 1.5 and more than 1.8 s
+    (2, 50, False), (1, 50, True),  # one block is a click
+    (0, 30, True),
+])
+async def test_the_end_of_a_word_as_the_microphone_opens_is_no_quiet(tail, pause, runs, room):
+    app = App(spotter=FakeSpotter(TAIL), detector_factory=DeafToTails)
+    await app.voice_on()
+    await hears(app, *[TONE] * tail, *[room] * pause, *[LOUD] * 60, *[room] * SPEECH_ENDS)
+    await answered(app, TAIL)
+    assert requests(app) == ([TAIL] if runs else [])
+    assert alerts(app) == ([] if runs else [START_MISSED_EN])
+    if not runs:  # it asks once: said again, it runs
+        await hears(app, *[LOUD] * 60, *[room] * SPEECH_ENDS)
+        await answered(app, TAIL)
+        assert requests(app) == [TAIL]
+    await app.session.close()
+
+
+async def test_the_end_of_a_word_said_softly_is_no_quiet_either():
+    app = App(spotter=FakeSpotter(TAIL), detector_factory=DeafToTails)
+    await app.voice_on()
+    await hears(app, *[SOFT] * 8, *[QUIET] * 50, *SENTENCE)
+    assert alerts(app) == [START_MISSED_EN]
+    await app.session.close()
+
+
+@pytest.mark.parametrize("quiet", [30, 100, 500])
+async def test_a_sound_later_on_is_no_end_of_a_word_that_it_opened_in(quiet):
+    app = App(spotter=FakeSpotter(WHOLE), detector_factory=DeafToTails)
+    await app.voice_on()
+    await hears(app, *[QUIET] * quiet)
+    app.live._detector._blocks = 0  # it takes a key pressed now for no speech
+    await hears(app, *[TONE] * 6, *[QUIET] * 40, *SENTENCE)
+    assert alerts(app) == []
+    await app.session.close()
+
+
+async def test_nor_is_it_quiet_when_the_device_opens_again():
+    app = App(spotter=FakeSpotter(TAIL), detector_factory=DeafToTails)
+    await app.voice_on()
+    await hears(app, *[QUIET] * 40, *SENTENCE)
+    await app.send("voice_device_reopens")
+    says(app, "open the last one")
+    await hears(app, *[TONE] * 10, *[QUIET] * 82, *SENTENCE)
+    assert alerts(app) == [START_MISSED_EN]
+    await app.session.close()
+
+
+async def test_a_sound_between_two_sentences_refuses_nothing():
+    app = App(spotter=FakeSpotter(WHOLE), detector_factory=DeafToTails)
+    await app.voice_on()
+    await hears(app, *[QUIET] * 40, *SENTENCE)
+    app.live._detector._blocks = 0  # deaf again: it takes the next sound for no speech
+    await hears(app, *[TONE] * 8, *[QUIET] * 40, *SENTENCE)
+    assert alerts(app) == []
+    await app.session.close()
+
+
 async def test_turned_on_with_no_word_of_it_a_moment_of_quiet_is_enough():
     app = App(spotter=FakeSpotter(WHOLE), detector_factory=SpeechDetector)
     app.live.turn_on()
