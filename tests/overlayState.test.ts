@@ -1177,7 +1177,9 @@ describe("the request cloud voice queued", () => {
     expect(on.voiceNext).toBeNull();
     const queued = reduce(on, { type: "voice_queue", text: "open notes", count: 2 });
     expect(queued.voiceNext).toEqual({ text: "open notes", count: 2 });
-    expect(reduce(queued, { type: "voice_queue", text: "", count: 0 }).voiceNext).toBeNull();
+    for (const none of [{ text: "", count: 0 }, { text: "", count: 1 }, { text: "open notes", count: 0 }]) {
+      expect(reduce(queued, { type: "voice_queue", ...none }).voiceNext).toBeNull();
+    }
     expect(reduce(queued, { type: "live_voice", on: false, connected: false, spent_usd: 0, reason: "off" }).voiceNext).toBeNull();
   });
 

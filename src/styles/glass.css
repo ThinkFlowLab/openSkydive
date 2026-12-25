@@ -235,7 +235,7 @@ body {
 /* While a task runs: what it does, then the box to change it. A question gets the whole width, for its picture. */
 .panel[data-running] { width: min(480px, var(--bar-max, 480px)); }
 [data-phase="confirm"] .panel[data-running] { width: min(680px, var(--bar-max, 680px)); }
-.panel[data-running] > :is(.voice-note, .cloud-status, .cloud-next) { order: 1; }
+.panel[data-running] > :is(.voice-note, .cloud-status, .number, .cloud-next) { order: 1; }
 .panel[data-running] > .ask-row { order: 2; margin: 6px 0 0 -8px; padding: 4px 0 0 8px; border-top: 1px solid rgba(255, 255, 255, 0.1); }
 .panel[data-running] :is(.mics:not(:has([data-on="cloud"])), [data-part="voice-note"]) { display: none; }
 .panel[data-running] .field { font-size: 15px; }
@@ -771,6 +771,10 @@ body {
 .panel[data-running] > .cloud-status { padding-top: 8px; }
 .cloud-off { height: 26px; padding: 0 10px; font-size: 12px; }
 .cloud-note { flex: 1; min-width: 0; margin: 0; font-size: 13px; color: var(--meta); }
+.number { display: flex; flex-direction: column; gap: 6px; padding: 4px 10px 6px; }
+.number > p { margin: 0; overflow-wrap: anywhere; }
+.number-question { max-height: 160px; overflow-y: auto; font-weight: 600; }
+.number-note { font-size: 13px; color: var(--meta); }
 .cloud-next { display: flex; align-items: center; gap: 6px; padding: 0 0 4px 10px; }
 .cloud-next-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .cloud-next-cancel { flex: none; border: 0; background: none; color: inherit; cursor: pointer; font-size: 14px; line-height: 1; }

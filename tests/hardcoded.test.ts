@@ -50,7 +50,7 @@ const SCENARIO: readonly RegExp[] = [
   /^((OpenAI|OpenRouter|Ollama|LM Studio) · )?(m\d|qwen\/qwen4-35b-a3b)( \((https:\/\/a\.test\/v1|OPENSKYDIVE_API_BASE)\))?$/, // the models the person connected
   /^(https?:\/\/(localhost:\d+|a\.test)\/v1|nowhere)$/, // their servers
   /^(settings-unreadable\.json|Permission denied \(os error 13\)|HTTP 40[14]|de-DE|0x80040154|fine|hm|refused|skipped|timed out|microphone|not trusted|the runtime did not answer|The disk is full|Voice connection failed\.|Couldn't check permissions: .*|Fast local model: on .*)$/,
-  /^('?E1'?|改成蓝色)$/, // what stands in a sentence of the bridge
+  /^('?E1'?|改成蓝色|1500|129312, 1231|“open the report from last week .*”|“حوّل ألفًا وخمسمئة إلى آنا”)$/, // what stands in a sentence of the bridge
 ];
 /** What no screen here shows, and why. */
 const SHOWN_ELSEWHERE: readonly string[] = [

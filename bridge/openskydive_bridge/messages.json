@@ -148,6 +148,7 @@
     "which": "Which one do you mean? Say its name, colour or where it is.",
     "askedWhich": "Asked which one you mean: paused. Say which, then say continue",
     "readBack": "I heard {numbers}. Is that right?",
+    "numberWaits": "Nothing was sent. Press a button, or say the number again",
     "heardNumbers": "Heard: {numbers}",
     "numbersDiffer": "The numbers don't match. Nothing was sent. Repeat the full instruction.",
     "notSent": "Not sent: “{words}”.",

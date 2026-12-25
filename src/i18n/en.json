@@ -376,6 +376,10 @@
       "newTask": "New task",
       "newTaskHelp": "Starts fresh. The last task is not passed on."
     },
+    "number": {
+      "yes": "Yes, that is right",
+      "no": "No, that is wrong"
+    },
     "queue": {
       "paused": "Paused. Queued: {request}",
       "next": "Next: {request}",

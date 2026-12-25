@@ -93,6 +93,12 @@
 {"dir":"command","type":"get_ready"}
 {"dir":"command","type":"voice_queue_wait","on":true}
 {"dir":"command","type":"voice_queue_wait","on":false}
+{"dir":"command","type":"set_live_voice","on":true,"voice_provider":"gemini","voice_answers":true,"ui":["voice_number"]}
+{"dir":"event","type":"voice_number","id":"n3","question":"I heard 1500. Is that right?","note":"","say":{"question":{"code":"voiceSaid.readBack","values":{"numbers":"1500"}}}}
+{"dir":"event","type":"voice_number","id":"n3","question":"I heard 1500. Is that right?","note":"Nothing was sent. Press a button, or say the number again","say":{"question":{"code":"voiceSaid.readBack","values":{"numbers":"1500"}},"note":{"code":"voiceSaid.numberWaits","values":{}}}}
+{"dir":"event","type":"voice_number","id":"","question":"","note":""}
+{"dir":"command","type":"voice_number_answer","id":"n3","yes":true}
+{"dir":"command","type":"voice_number_answer","id":"n3","yes":false}
 {"dir":"command","type":"set_live_voice","on":true,"voice_provider":"openai","voice_screen":true,"voice_screen_idle":true,"voice_answers":true}
 {"dir":"event","type":"live_voice","on":true,"connected":true,"spent_usd":0.0031,"reason":"","voice_provider":"openai"}
 {"dir":"event","type":"voice_alert","text":"Didn't catch that request: say it again","say":{"text":{"code":"voiceSaid.sayAgain","values":{}}}}

@@ -227,6 +227,7 @@ class Session:
             "get_ready": self._get_ready,
             "voice_queue_wait": self._voice_queue_wait,
             "voice_sound": self._voice_sound,
+            "voice_number_answer": self._voice_number_answer,
             "private_mode": self._private_mode,
         }
         # The overlay's switches for pictures to cloud voice (set_live_voice), off until it turns voice on with them.
@@ -673,6 +674,12 @@ class Session:
         if self.live is not None:
             self.live.wait_for_guide(command.on)
 
+    async def _voice_number_answer(self, command: Command) -> None:
+        if self._hands_off is not None:
+            self._hands_off.started()
+        if self.live is not None:
+            self.live.answer_number(command.id, command.yes)
+
     async def _voice_sound(self, command: Command) -> None:
         if self.live is not None:
             self.live.set_sound(command.on)
@@ -746,6 +753,7 @@ class Session:
         self._voice_answers = self.live.provider in ANSWERING_EARS and command.fields.get("voice_answers") is True
         self.live.answers = self._voice_answers
         self.live.set_sound(command.fields.get("voice_sound") is not False)
+        self.live.shows_number = "voice_number" in command.fields.get("ui", ())
         # "My language" in Settings: each ear's speech recognition is told it, where its API takes a hint.
         self.live.language = picked_language(command.fields.get("language"))
         self.live.turn_on(unheard=command.fields.get("voice_unheard") is True)

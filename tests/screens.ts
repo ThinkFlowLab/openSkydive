@@ -150,6 +150,11 @@ const cloud: OverlayInput[] = [link("qwen"), listening];
 const pictures = (provider: VoiceProvider): OverlayInput =>
   ({ type: "ui/setPreferences", chosen: { sharing: { kind: "all" }, voicePictures: { [provider]: { task: true, idle: true } } } });
 const alert = (say: Say): OverlayInput => ({ type: "voice_alert", text: "R1", say: { text: say } });
+const SENTENCE = "open the report from last week and copy the total of every month into the table that I sent to Anna";
+const readBack = (numbers: string, waits = false): OverlayInput => ({
+  type: "voice_number", id: "n1", question: "R1", note: waits ? "N1" : "",
+  say: { question: { code: "voiceSaid.readBack", values: { numbers } }, ...(waits ? { note: { code: "voiceSaid.numberWaits", values: {} } } : {}) },
+});
 const steer: OverlayInput = { type: "ui/steer", text: "as a pdf" };
 const steered = (state: "taken" | "read" | "not_taken"): OverlayInput => ({ type: "steer", task: "t1", state });
 const FAILED_LINK = "Voice connection failed.";
@@ -327,6 +332,12 @@ const BAR: [string, Screen][] = [
   })],
   ...pillAndPanel("request waiting", { inputs: [...working, ...cloud, { type: "voice_queue", text: "next one", count: 3 }] }),
   ...pillAndPanel("request waiting, paused", { inputs: [...working, ...cloud, paused("Paused"), { type: "voice_queue", text: "next one", count: 1 }] }),
+  ...pillAndPanel("number read back", { inputs: [...working, ...cloud, paused("Paused by voice"), readBack("1500")] }),
+  ...pillAndPanel("number read back, no answer yet", { inputs: [...working, ...cloud, paused("Paused by voice"), readBack("129312, 1231", true)] }),
+  ["number read back, no task", bar({ inputs: [open, ...cloud, readBack("1500", true)] })],
+  ["number read back after a task, in many words", bar({ inputs: [...working, done, ...cloud, readBack(`“${SENTENCE}”`, true)], more: { view: "pill" } })],
+  ...pillAndPanel("number read back, from right to left", { inputs: [...working, ...cloud, paused("Paused by voice"), readBack("“حوّل ألفًا وخمسمئة إلى آنا”")] }),
+  ["number read back under a question", bar({ inputs: [...working, ...cloud, readBack("1500"), ask()], more: { view: "panel" } })],
   ["paused by voice", bar({ inputs: [...working, ...cloud, paused("Paused by voice"), activity("listening")], more: { view: "pill" } })],
   ["paused by voice, may go on", bar({ inputs: [...working, ...cloud, paused("Paused by voice"), activity("listening", "", true)], more: { view: "pill" } })],
   ...(["held", "cut", "erased", "deaf", "paused", "doubt", "stopped", "waits"] as const).map((why): [string, Screen] => [`dictation, ${why}`, (root, tag) =>
