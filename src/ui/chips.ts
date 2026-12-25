@@ -24,14 +24,21 @@ type Placed = Pick<Chip, "text" | "x" | "y">;
 
 /** `CHIP_MARGIN` in src-tauri/src/layout.rs. */
 const CHIP_MARGIN = 14;
-const BELOW = 6;
-const BESIDE = 14;
+const GAP = 6;
 
-/** Below the button and within the bar's width, or to its left where what is below could be pressed next. */
-export function chipSpot(button: Box, chip: Size, barWidth: number, beside: boolean): { x: number; y: number } {
-  if (beside) return { x: button.left - chip.width - BESIDE, y: button.top + (button.height - chip.height) / 2 };
+/** `beside`: right of the bar, since what is below could be pressed next. `under`: below a bar of one line, not in it. */
+type Side = "below" | "under" | "beside";
+
+export function chipSpot(button: Box, chip: Size, bar: Size, side: Side): { x: number; y: number } {
+  if (side === "beside") return { x: bar.width + GAP, y: button.top + (button.height - chip.height) / 2 };
   const centred = button.left + (button.width - chip.width) / 2;
-  return { x: Math.max(0, Math.min(centred, barWidth - chip.width)), y: button.top + button.height + BELOW };
+  const below = button.top + button.height + GAP;
+  return { x: Math.max(0, Math.min(centred, bar.width - chip.width)), y: side === "under" ? Math.max(below, bar.height - 2) : below };
+}
+
+function sideOf(button: HTMLElement): Side {
+  if (button.matches(".panel > .fold, .pill[data-full] .fold")) return "beside";
+  return button.closest(".pill:not([data-full])") === null ? "below" : "under";
 }
 
 /** Finds the chip for the pointer's place on the bar. */
@@ -91,7 +98,7 @@ class Chips {
     const bar = this.root.getBoundingClientRect();
     const { left, top, width, height } = button.getBoundingClientRect();
     const size = this.page.measure(text);
-    const at = chipSpot({ left: left - bar.left, top: top - bar.top, width, height }, size, bar.width, button.matches(".panel > .fold"));
+    const at = chipSpot({ left: left - bar.left, top: top - bar.top, width, height }, size, bar, sideOf(button));
     this.page.show({ text, ...size, ...at });
   }
 }
