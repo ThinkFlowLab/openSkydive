@@ -18,7 +18,7 @@ app may work sums out as they are typed, and 6-3 is 3.
 import json
 import re
 
-from .plan_runner import TEXT_NOT_SHOWN
+from .plan_runner import APP_NOW, TEXT_NOT_SHOWN
 from .plan_steps import TOOL as RUN_PLAN
 
 _WINDOW = re.compile(r"Window (\d+)[:,].*")
@@ -30,6 +30,9 @@ _TYPED = re.compile(r"""\btype_text\(\s*(?:text\s*=\s*)?(["'])((?:(?!\1)[^\\\n])
 _SHOWN = re.compile(r"(?:\btext\b|\bValue:)([^|\n]*)")
 _NUMBER = r"\d+(?:[.,]\d+)*"
 _OPEN = re.compile(rf"[a-zA-Z]?{_NUMBER}\s*[^\w\s.,=][^=\n]*?({_NUMBER})\s*")  # also after a C; no =
+# A plan's line for a step: it ran, it did not run, or (neither group) that is not sure.
+_STEP = re.compile(r"^(\d+)\. .*? -> (?:(ok\b|ran, (?:and|but the check failed|but its check)\b)"
+                   r"|((?i:not run\b)|shown to )|)", re.M)
 _LINE = 'on-screen keys, typed all at once with app.type_text("...", window={window}): {keys} (read again to click one)'
 _UNFINISHED = ('\n\nNothing shows yet that "{typed}", typed last, was worked out: it did not end with = or Return, and '
                'the {number} in the window is the last number typed.')
@@ -54,19 +57,22 @@ class ScreenKeys:
         parts = [self._shorten(part, typed, shown) for part in parts]
         self._on_one_line |= shown
         reply = "".join(parts)
-        if typed or _ACTION.search(reply):  # else a look, which leaves what was typed as it is
-            self._unfinished = self._left_open(tool, arguments, reply) if typed else None
+        if tool == RUN_PLAN:
+            acted, text = _typed_by_plan(arguments, reply)
+        else:
+            acted, text = typed or _ACTION.search(reply), _typed_by_code(arguments, reply) if typed else None
+        if acted:  # else a look, or steps that did not run, which leave what was typed as it is
+            self._unfinished = self._left_open(text, reply) if text else None
         if self._unfinished and self._shows(reply, self._unfinished[1]):
             parts[-1] += _UNFINISHED.format(typed=self._unfinished[0], number=self._unfinished[1])
         return parts
 
-    def _left_open(self, tool: str, arguments: object, reply: str) -> tuple[str, str] | None:
-        """The end of what the call typed, when it went to a keypad and nothing worked it out."""
+    def _left_open(self, text: str, reply: str) -> tuple[str, str] | None:
+        """The end of what a call typed last, when it went to a keypad and nothing worked it out."""
         apps = {app for window in self._on_one_line for app in _APP.findall(window)}
         if apps.isdisjoint(_APP.findall(reply)):
             return None
-        text = _last_typed(tool, arguments, reply)
-        typed = re.split(r"[=\n]", text)[-1].strip() if text else ""
+        typed = re.split(r"[=\r\n]", text)[-1].strip()
         match = _OPEN.fullmatch(typed)
         return (typed, match[1]) if match else None
 
@@ -130,12 +136,20 @@ def _plain(number: str) -> str:
     return number.replace(",", "")
 
 
-def _last_typed(tool: str, arguments: object, reply: str) -> str | None:
-    """The text a call typed, when that was the last thing it did; None when it is not known."""
-    if tool == RUN_PLAN:
-        steps = _steps(arguments)
-        last = steps[-1] if steps and re.search(rf"^{len(steps)}\. ", reply, re.M) else None  # it came to the last step
-        return last.get("text") if isinstance(last, dict) and last.get("kind") == "type" else None
+def _typed_by_plan(arguments: object, reply: str) -> tuple[bool, str | None]:
+    """Whether a plan did anything, and the text it typed when that was the last thing it did. Only a step whose line
+    says that it ran counts; None when a later one may have run too."""
+    steps, acted, text = _steps(arguments), False, None
+    for number, ran, kept_back in _STEP.findall(reply.split(APP_NOW)[0]):
+        step = steps[int(number) - 1] if 0 < int(number) <= len(steps) else None
+        if kept_back or not isinstance(step, dict) or step.get("kind") == "wait":
+            continue
+        acted, text = True, step.get("text") if ran and step.get("kind") == "type" else None
+    return acted, text if isinstance(text, str) else None
+
+
+def _typed_by_code(arguments: object, reply: str) -> str | None:
+    """The text the code typed, when that was the last thing it did; None when it is not known."""
     actions = _ACTION.findall(reply)
     if not actions or "/ insert." not in actions[-1]:
         return None

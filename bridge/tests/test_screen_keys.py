@@ -179,6 +179,68 @@ def test_a_plan_that_ends_with_typing_is_told_too():
     assert "typed last" not in _after(call, stopped + _calc("99 - ", "42"), "")[0]
 
 
+def _step(kind, text=None, **extra):
+    return {"kind": kind, "title": kind, "expect": {"kind": "none"}, **({"text": text} if text else {}), **extra}
+
+
+def _plan(*steps):
+    return "run_plan", {"app": "Calculator", "steps": list(steps)}
+
+
+OK = "ok: nothing to check (run 1 ms, check 0 ms)"
+NO = "Not run: the user chose Skip. Do something else, or finish."
+
+
+def _ran(steps, *results, screen):
+    """A plan's reply: a line for each step it came to, and the app now."""
+    lines = [f"{n}. {step['title']} -> {result}" for n, (step, result) in enumerate(zip(steps, results), 1)]
+    return "\n".join(lines) + f"\n\nThe app now:\n\n{screen}"
+
+
+@pytest.mark.parametrize("typed_by", ["code", "plan"])
+@pytest.mark.parametrize("works_it_out", [_step("key", "return"), _step("click", element=36, label="Equals")])
+def test_a_later_plan_that_works_the_sum_out_ends_it(typed_by, works_it_out):
+    keys = ScreenKeys()
+    _show(keys, CALC)
+    types = _step("type", "6-3")
+    call, reply = (_code("6-3"), TYPED) if typed_by == "code" else (
+        _plan(types), _ran([types], OK, screen=_calc("6 - ", "3")))
+    _show(keys, reply, call)
+    assert "typed last" in _show(keys, _calc("6 - ", "3"))
+    assert "typed last" not in _show(keys, _ran([works_it_out], OK, screen=_calc("", "3")), _plan(works_it_out))
+    assert "typed last" not in _show(keys, _calc("", "3"))
+
+
+@pytest.mark.parametrize("end", ["\r", "\r\n", "\n", "="])
+def test_every_way_to_end_a_sum_in_a_plans_text_counts(end):
+    steps = [_step("type", f"6-3{end}")]
+    assert "typed last" not in _after(_plan(*steps), _ran(steps, OK, screen=_calc("", "3")), "")[0]
+
+
+@pytest.mark.parametrize("result", [
+    NO, "not run: window 0 is not the app's current window, which is window 3", "shown to the user, not run",
+    "failed: the driver did not answer in time; this step may or may not have run",
+    "ran, but no text in the window changed: it may not have taken effect. Read the app before trying it again.",
+])
+def test_text_a_plan_did_not_surely_type_is_not_called_typed(result):
+    steps = [_step("key", "escape"), _step("type", "99-42")]
+    assert "typed last" not in _after(_plan(*steps), _ran(steps, OK, result, screen=_calc("", "42")), "")[0]
+
+
+def test_what_was_typed_before_a_step_that_did_not_run_was_typed_last():
+    steps = [_step("type", "99-42"), _step("wait", seconds=1), _step("click", element=36, label="Equals")]
+    assert _after(_plan(*steps), _ran(steps, OK, OK, NO, screen=_calc("99 - ", "42")), "")[0].endswith(SAID)
+    late = "failed: the driver did not answer in time; this step may or may not have run"
+    assert "typed last" not in _after(_plan(*steps), _ran(steps, OK, OK, late, screen=_calc("", "42")), "")[0]
+
+
+def test_a_plan_that_did_nothing_leaves_what_was_typed_before_it():
+    keys, steps = ScreenKeys(), [_step("type", "=")]
+    _show(keys, CALC)
+    _show(keys, TYPED, _code("99-42"))
+    assert _show(keys, _ran(steps, NO, screen=_calc("99 - ", "42")), _plan(*steps)).endswith(SAID)
+
+
 def test_it_is_said_until_the_sum_is_worked_out():
     keys = ScreenKeys()
     _show(keys, CALC)

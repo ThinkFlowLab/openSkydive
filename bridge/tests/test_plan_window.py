@@ -285,3 +285,58 @@ async def test_what_the_user_changed_in_a_pause_during_that_look_still_stops_the
     desktop = Paused()
     outcome = await PlanRun(desktop, watch=watch)(plan(types(window=0, risky=True)))
     assert not desktop.sent and "the run was paused, and since then the app is not as it was" in outcome.text
+
+
+# ---- the look at the window after the user's yes ---------------------------------------------------------------
+
+class Asked(Calculator):
+    """``meanwhile`` happens while the user is asked; ``sent`` is what still went to the app after the yes."""
+
+    def __init__(self, meanwhile):
+        super().__init__()
+        self.meanwhile, self.answer, self.sent = meanwhile, None, []
+
+    async def act(self, title, code, *, risky=False, ready=None):
+        async def after_the_question():
+            self.meanwhile(self)
+            await ready()
+
+        reply = await super().act(title, code, risky=risky, ready=after_the_question if ready else None)
+        self.sent.append(code)
+        return reply
+
+    async def read(self, code):
+        reply = await super().read(code)
+        return self.answer(reply) if self.answer else reply
+
+
+@pytest.mark.parametrize("answer", [
+    lambda reply: Reply(False, "ComputerUseError: boom"),
+    lambda reply: "Not run: Private mode shares only \"Notes\".",
+    lambda reply: Reply(True, reply.text.replace("Tree: full", "Tree: diff")),
+    lambda reply: Reply(True, reply.text.replace("Tree: full", "Tree: unchanged")),
+], ids=["failed", "refused", "diff", "unchanged"])
+async def test_nothing_is_typed_when_the_window_cannot_be_read_whole_after_the_yes(answer):
+    desktop = Asked(lambda it: setattr(it, "answer", answer))
+    outcome = await runner(desktop)(plan(types(window=0, risky=True)))
+    assert desktop.risky == [True] and not desktop.sent
+    assert "1. Type 12+7 -> not run: which window is current could not be read" in outcome.text
+
+
+async def test_a_step_stopped_by_that_look_reports_the_app_as_it_is_now():
+    def dialog(it):
+        it.head, it.display = DIALOG, "555"
+
+    desktop = Asked(dialog)
+    outcome = await runner(desktop)(plan(types(window=0, risky=True)))
+    assert not desktop.sent and "not run" in outcome.text
+    assert "555" in outcome.text.split("The app now:")[1]
+
+
+async def test_the_steps_after_that_look_are_judged_by_what_it_showed():
+    def password(it):
+        it.extra = "\n61 secure text field Password\n"
+
+    desktop = Asked(password)
+    await runner(desktop)(plan(types("ab", window=0, risky=True), key("tab"), types("cd")))
+    assert desktop.risky == [True, False, True]  # the password field came while the user was asked
