@@ -966,6 +966,7 @@ step 2
 ## guiding, pill
 title: mark 1
 mark 1
+title: Guide · 1 of 2
 Guide · 1 of 2
 title: Next: You did this one: go on.
 Next
@@ -973,31 +974,32 @@ title: Stop: Ends the task at once. Its key works in any app.
 Stop
 
 ## guiding, panel
-(as before, but)
-- title: mark 1
-- mark 1
-- Guide · 1 of 2
-+ Guide
-+ Act
-+ title: Collapse: Puts the panel away. The same keys open it again.
-+ aria-label: Collapse
-+ K1
-+ placeholder: Change course: type and press Enter
-+ aria-label: What to do
-+ title: Dictation waits until the task ends
-+ aria-label: Microphone
-+ K2
-+ title: Gives the running task your change.
-+ Change
-+ Not listening while the task runs.
-+ title: export the report
-+ export the report
-+ 0:00
-+ mark 1 · Guide · 1 of 2
+Guide
+Act
+title: Collapse: Puts the panel away. The same keys open it again.
+aria-label: Collapse
+K1
+placeholder: Change course: type and press Enter
+aria-label: What to do
+title: Dictation waits until the task ends
+aria-label: Microphone
+K2
+title: Gives the running task your change.
+Change
+Not listening while the task runs.
+title: export the report
+export the report
+0:00
+title: Stop: Ends the task at once. Its key works in any app.
+Stop
+mark 1 · Guide · 1 of 2
+title: Next: You did this one: go on.
+Next
 
 ## last guide, pill
 title: mark 1
 mark 1
+title: Guide · step 1
 Guide · step 1
 title: Done: You did this one: go on.
 Done
@@ -1005,33 +1007,34 @@ title: Stop: Ends the task at once. Its key works in any app.
 Stop
 
 ## last guide, panel
-(as before, but)
-- title: mark 1
-- mark 1
-- Guide · step 1
-+ Guide
-+ Act
-+ title: Collapse: Puts the panel away. The same keys open it again.
-+ aria-label: Collapse
-+ K1
-+ placeholder: Working…
-+ aria-label: What to do
-+ title: Dictation waits until the task ends
-+ aria-label: Microphone
-+ K2
-+ title: It clicks and types for you, with the app in front.
-+ Run
-+ Not listening while the task runs.
-+ title: export the report
-+ export the report
-+ 0:00
-+ mark 1 · Guide · step 1
+Guide
+Act
+title: Collapse: Puts the panel away. The same keys open it again.
+aria-label: Collapse
+K1
+placeholder: Working…
+aria-label: What to do
+title: Dictation waits until the task ends
+aria-label: Microphone
+K2
+title: It clicks and types for you, with the app in front.
+Run
+Not listening while the task runs.
+title: export the report
+export the report
+0:00
+title: Stop: Ends the task at once. Its key works in any app.
+Stop
+mark 1 · Guide · step 1
+title: Done: You did this one: go on.
+Done
 
 ## guide with a request waiting
 title: Cloud voice on
 Cloud voice on
 title: mark 1
 mark 1
+title: Request waits for Done
 Request waits for Done
 title: Done: You did this one: go on.
 Done
@@ -1112,6 +1115,7 @@ Stop
 ## undone, pill
 title: put back
 put back
+title: Undone
 Undone
 title: Show steps: What was done so far, and a box to change the task.
 aria-label: Show steps
@@ -1119,27 +1123,27 @@ title: Stop: Ends the task at once. Its key works in any app.
 Stop
 
 ## undone, panel
-(as before, but)
-- title: put back
-- title: Show steps: What was done so far, and a box to change the task.
-- aria-label: Show steps
-+ Act
-+ title: Collapse: Puts the panel away. The same keys open it again.
-+ aria-label: Collapse
-+ K1
-+ placeholder: Change course: type and press Enter
-+ aria-label: What to do
-+ title: Dictation waits until the task ends
-+ aria-label: Microphone
-+ K2
-+ title: Gives the running task your change.
-+ Change
-+ Not listening while the task runs.
-+ title: export the report
-+ export the report
-+ 0:00
-+ step 1
-+ step 2
+Undone
+Act
+title: Collapse: Puts the panel away. The same keys open it again.
+aria-label: Collapse
+K1
+placeholder: Change course: type and press Enter
+aria-label: What to do
+title: Dictation waits until the task ends
+aria-label: Microphone
+K2
+title: Gives the running task your change.
+Change
+Not listening while the task runs.
+title: export the report
+export the report
+0:00
+title: Stop: Ends the task at once. Its key works in any app.
+Stop
+step 1
+step 2
+put back
 
 ## question, pill
 title: send it?
@@ -1230,6 +1234,7 @@ title: Cloud voice on
 Cloud voice on
 title: Open the panel to review
 Open the panel to review
+title: Not allowed yet: the whole question was not in view. Read it, then say yes again or press send
 Not allowed yet: the whole question was not in view. Read it, then say yes again or press send
 title: Expand: Shows the result, and takes what you ask next.
 aria-label: Expand
@@ -1241,7 +1246,9 @@ Stop
 
 ## a yes to a missing picture
 (as before, but)
+- title: Not allowed yet: the whole question was not in view. Read it, then say yes again or press send
 - Not allowed yet: the whole question was not in view. Read it, then say yes again or press send
++ title: Not allowed: the question's picture cannot be shown. Say no or press Skip
 + Not allowed: the question's picture cannot be shown. Say no or press Skip
 
 ## clicks go through
@@ -1395,6 +1402,7 @@ Stopped
 ## failed, pill
 title: E1
 E1
+title: why
 why
 title: Retry: Runs the same request again.
 Retry
@@ -1409,6 +1417,7 @@ aria-label: Dismiss
 ## failed, panel
 (as before, but)
 - title: E1
+- title: why
 - title: Follow up: Ask for more. It remembers this task.
 - Follow up
 - title: Say what’s next
@@ -2041,6 +2050,7 @@ title: Cloud voice on
 Cloud voice on
 title: Paused
 Paused
+title: Request queued. Open the panel for options.
 Request queued. Open the panel for options.
 title: Resume: Goes on from where it paused.
 Resume
@@ -2052,6 +2062,7 @@ Stop
 ## request waiting, paused, panel
 (as before, but)
 - title: Paused
+- title: Request queued. Open the panel for options.
 - Request queued. Open the panel for options.
 - title: Show steps: What was done so far, and a box to change the task.
 - aria-label: Show steps

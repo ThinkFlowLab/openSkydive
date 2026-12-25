@@ -470,6 +470,13 @@ describe("guide", () => {
   });
 });
 
+it("says the whole note beside the title on hover, where the pill has to cut it", () => {
+  show({ ...state([...started, { type: "live_voice", on: true, connected: true, spent_usd: 0, reason: "" }, { type: "paused", task: "t1", reason: "Paused", resumable: true }, { type: "voice_queue", text: "next one", count: 1 }]), view: "pill" });
+  const note = root.querySelector<HTMLElement>("[data-part=meta]");
+  expect(note?.textContent).toBe("Request queued. Open the panel for options.");
+  expect(note?.title).toBe(note?.textContent);
+});
+
 describe("guide steps from a live agent, whose count is not known", () => {
   const live = (n: number, title: string): OverlayInput => ({
     type: "guide", task: "t1", n, total: 0, title, shape: "none", x: 0, y: 0, w: 0, h: 0, label: title,

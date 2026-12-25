@@ -81,6 +81,9 @@ body {
 .pill[data-full] .actions [data-aside]:first-of-type, .pill[data-full] .actions :not([data-aside]) + [data-aside] { margin-left: auto; }
 /* A question longer than this opens the panel. */
 .pill[data-full] .title { min-width: 200px; max-height: 160px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Beside a long note the title keeps room for a word such as "Paused", and the buttons stay whole. The note is whole on hover. */
+.pill:not([data-size="chip"], [data-full]) .title { min-width: 5.5em; }
+.pill .meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pill[data-full] .meta {
   order: 1;
   flex: 1 1 100%;
@@ -279,7 +282,7 @@ body {
 .panel > .now-head > .request { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .request { flex: 1; min-width: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .elapsed { font-size: 12px; color: var(--meta); font-variant-numeric: tabular-nums; }
-.model-tag { max-width: 14em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-tag { max-width: 18em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .steps {
   list-style: none;

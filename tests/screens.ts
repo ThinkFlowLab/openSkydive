@@ -17,7 +17,8 @@ import { FakeWelcomeApi } from "./fakeWelcomeApi";
 export type Tag = NonNullable<Settings["uiLanguage"]>;
 export type Screen = (root: HTMLElement, tag: Tag) => Promise<void> | void;
 
-export const NOW = Date.parse("2026-03-20T12:00:00Z");
+/** Noon where the computer is, so that the days of the history are the same in every time zone. */
+export const NOW = new Date(2026, 2, 20, 12).getTime();
 const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 const ATTRIBUTES = ["placeholder", "title", "aria-label", "alt", "data-dry"]; // the stylesheet writes data-dry
 

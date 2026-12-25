@@ -1,4 +1,4 @@
-# Overlay in WebKit: when a picture question offers Allow
+# The pages in WebKit: when a picture question offers Allow, and whether every language fits
 
 Checks, in Apple's WebKit (the engine Tauri uses on macOS), that a picture question's Allow button appears
 only once the picture, the question and the screen-text block have each been inside the panel body's visible
@@ -36,8 +36,15 @@ until Allow comes, with the same checks; 6a-6h words being said on the pill in E
 mixed: the newest show whole after each update; 7a-7d questions and a failure on a 700 px pill, and 8a-8c in the panel
 after a long answer: the whole text and every button are in view, and Cmd+Enter allows the question only after half a
 second there; 9a-9c setup pages taller than their window (`page/setup.ts`): after wheel events sent to the page inside
-the driver's own process, the buttons that lead on are whole inside the window. Steps 0a to 5b also fail if the scroll
+the driver's own process, the buttons that lead on are whole inside the window; 10 every screen of `tests/screens.ts`
+(`page/screens.ts`), see below. Steps 0a to 5b also fail if the scroll
 hint is shown together with Allow.
+
+Step 10 draws each screen of the bar, Settings and setup at its window's width, in each language of
+`src/i18n/locales.json` and in `long`: English with every vowel doubled, about 40 % longer, as many languages are. It fails
+when words are cut off with no tooltip that has them, when only a sliver of them is left, when they run over what is beside
+them, or when a button is outside the window. It judges only what can be measured. For the rest it saves pictures of a few
+screens in each language to `shots/`, for a person to look at. No picture is ever compared: fonts differ between systems.
 
 An offscreen page is hidden (`document.visibilityState` is `hidden`, as for a minimised or covered window or one
 on another Space), and a hidden page sees nothing: the view counts no part as seen and does not look on its
@@ -48,7 +55,8 @@ does, so the layout rules can be checked offscreen. A hidden WebKit page also ru
 callbacks (`counts.raf` stays 0) while scroll events and `ResizeObserver` still arrive; the view's look after
 the picture is drawn falls back to a timer (`LOOK_AGAIN_MS`) when no frame comes, so the fits steps (1b, 3e,
 3g) are judged directly. `takeSnapshot` of a hidden page returns the page as first painted (background only),
-so the PNGs in `shots/` show no panel; the printed rectangles are the evidence of what was in view.
+so the PNGs of steps 0a to 5b show no panel; the printed rectangles are the evidence of what was in view. The pictures of
+step 10 are printed to PDF first, which does show the page.
 
 Known limits of what the view can tell: only a hidden page and the panel's own scroll area count. A page that
 is visible but drawn at opacity 0, or a window partly off the screen or partly covered by another window, is

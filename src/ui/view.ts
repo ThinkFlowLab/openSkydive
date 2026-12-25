@@ -1134,6 +1134,7 @@ class Pill {
     setAttr(this.title, "title", line.hover || line.title);
     this.tag.update(line.tag);
     this.meta.update(line.meta);
+    setAttr(this.meta.node, "title", line.meta || null);
     this.buttons.update(this.withMic(state, line.buttons), { ...NO_KEY_LABELS, toggle: labels.toggle, stop: labels.stop });
     this.buttons.look();
     this.showNewest(line.title === quoted(saying));
