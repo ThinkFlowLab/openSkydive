@@ -8,7 +8,8 @@ from collections import deque
 from dataclasses import dataclass, field
 
 from .live_port import ANSWER, DROPPED, INTENT, KINDS, PAUSE, RESUME, START_TASK, STEER, STOP, HeldCalls, LiveEvent, ServerError
-from .voice_refusal import closed_because, failed_reply, provider_error, why
+from .voice_proxy import proxy_for
+from .voice_refusal import closed_because, error_in, failed_reply, provider_error, why
 
 MODEL = "qwen3.8-omni-flash-realtime"
 # Before a sentence, when the running task moved on: what this computer knows of its progress. The step titles are the
@@ -239,7 +240,8 @@ class QwenLive(TaskRules):
         key = self.env.get("DASHSCOPE_API_KEY", "").strip()
         if not key:
             raise ValueError("Missing DashScope credential")
-        ws = await websockets.connect(address(self.env), additional_headers={"Authorization": "Bearer " + key},
+        url = address(self.env)
+        ws = await websockets.connect(url, proxy=proxy_for(url), additional_headers={"Authorization": "Bearer " + key},
                                       open_timeout=15, max_size=4 << 20, write_limit=WRITE_LIMIT)
         sock = ws.transport.get_extra_info("socket")
         option = getattr(socket, "TCP_NOTSENT_LOWAT", None)  # Linux and macOS; elsewhere only a fuller backlog shows
@@ -307,9 +309,10 @@ class QwenLive(TaskRules):
             await self.emit(LiveEvent("progress", text="no_speech"))
 
     async def receive(self, event):
+        error = error_in(event)
+        if error is not None:
+            raise provider_error(self.name, error)
         kind = event["type"]
-        if kind == "error":
-            raise provider_error(self.name, event.get("error"))
         if kind == "conversation.item.input_audio_transcription.delta":
             if self.emit:  # the model is still taking in speech: LiveVoice keeps waiting for the reply
                 await self.emit(LiveEvent("progress", text="hearing"))

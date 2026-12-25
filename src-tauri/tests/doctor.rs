@@ -129,7 +129,7 @@ fn a_custom_server_without_a_key_is_healthy() {
     let key = Some(("OPENSKYDIVE_API_KEY", None));
     let (text, healthy) = report(&lines(&Facts { model, key, ..facts() }), false);
     assert!(healthy, "{text}");
-    assert!(text.contains("ok       Model key: OPENSKYDIVE_API_KEY not set, and custom works without one"), "{text}");
+    assert!(text.contains("ok       Model key: OPENSKYDIVE_API_KEY not set for this server, and custom works without one"), "{text}");
 }
 
 #[test]
@@ -334,6 +334,8 @@ fn a_missing_runtime_points_a_checkout_at_start_sh_and_an_installed_app_at_a_rei
         ..facts()
     };
     assert!(fixes(&checkout)[0].contains("scripts/start.sh"));
+    let windows = Facts { desktop: Desktop::Windows, ..checkout };
+    assert!(fixes(&windows)[0].contains("scripts/setup-agent.ps1"));
 }
 
 #[test]

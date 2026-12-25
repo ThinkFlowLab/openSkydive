@@ -10,16 +10,24 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
 - **To the model provider you pick:** your task, and the screenshots and accessibility text of the apps the
   agent works in. In [Private mode](private-mode.md), only steps that pass the check run. Those steps read
   screenshots and accessibility text from the one app you share. Code written to get past the check is not covered; see
-  [what Private mode does not guarantee](private-mode.md#what-private-mode-does-not-guarantee). With Ollama or LM Studio, model calls stay on your computer.
+  [what Private mode does not guarantee](private-mode.md#what-private-mode-does-not-guarantee). With Ollama or LM Studio, model calls stay on your computer, unless you enter another computer's address: they go there then.
   Outside Private mode, a task's first request also carries the names of the apps running then (each with its other
   names and its number of open windows, not their window titles), and, when the request names one app, that app's
-  accessibility text, read before the model asks for it. With Cloud voice, a closed app a spoken request
-  names may be opened for that read (`OPENSKYDIVE_OPEN_FIRST=0` turns this off).
+  accessibility text, read before the model asks for it. When a step names an app that is not found, the names of the
+  running and installed apps go to the model with the error, so that it can use the right one. On Windows openSkydive reads
+  the installed apps' names from the Start menu's list of apps, at that error only: names, not paths, at most about
+  6000 characters, and it writes that list to no file (only `OPENSKYDIVE_BRAIN_TRACE`, a debugging switch described below, can put it in one). A name
+  the model then uses in a step or an answer goes where every step and answer goes: the driver's log, the history, and
+  the voice that reads the answer out. In Private mode none of these names are read or sent. When a step is refused because its window was not read, or its element
+  numbers are old, openSkydive reads that window again and its accessibility text goes to the model with the error. With Cloud voice, a closed app a spoken request
+  names may be opened for that first read (`OPENSKYDIVE_OPEN_FIRST=0` turns this off).
   To tell which apps are closed, openSkydive reads the names and program paths of the processes that run on your
   computer: on Windows when a closed app was named, on Linux each time it lists the apps, in every task and also with
   `OPENSKYDIVE_OPEN_FIRST=0`. On Linux it also reads their environment, and keeps only the variable that names the menu
   entry a process was started from. The paths and that variable are not sent or logged.
-  Only the provider you select gets these requests, at the address below, with the key from the variable named beside it:
+  Only the provider you select gets these requests, at the address below, with the key from the variable named beside it.
+  When the app is started with `OPENSKYDIVE_GATEWAY_URL` set (your shell profile alone does not count,
+  [models](models.md)), a provider with a key is reached at that address instead:
 
   | Provider | Address | Key |
   | --- | --- | --- |
@@ -28,14 +36,17 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   | OpenAI | `https://api.openai.com/v1` | `OPENAI_API_KEY` |
   | Google | `https://generativelanguage.googleapis.com/v1beta/openai/` | `GEMINI_API_KEY` |
   | DeepSeek | `https://api.deepseek.com` | `DEEPSEEK_API_KEY` |
-  | Ollama | `http://localhost:11434/v1` (your computer) | none |
-  | LM Studio | `http://localhost:1234/v1` (your computer) | none |
+  | Ollama | `http://localhost:11434/v1` (your computer), or the address you enter | none |
+  | LM Studio | `http://localhost:1234/v1` (your computer), or the address you enter | none |
   | Custom server | the address you enter | `OPENSKYDIVE_API_KEY`, optional |
 
   OpenRouter passes a request on to a company that runs the model you chose. For the default, `qwen/qwen4-35b-a3b`, openSkydive names
   the companies to try first (PrimeIntellect at its standard tier, Inworld, DeepInfra). `OPENSKYDIVE_HOSTS` names others, or `default` none.
-- **A custom server** receives the same model requests, and `OPENSKYDIVE_API_KEY` if it is set, at the address you enter.
-  The address is kept in `settings.json` on your computer.
+- **A custom server** receives the same model requests, and its key if you gave one, at the address you enter. A key
+  you save is kept in the keychain for that address and goes to no other. `OPENSKYDIVE_API_KEY` in your environment
+  goes only to the server in `OPENSKYDIVE_API_BASE`. Each address is kept with its model in `settings.json` on your
+  computer. A key saved by an earlier version stays with the server that was in use when this version first started.
+  If `settings.json` was deleted, the app cannot tell whose key it was: enter it again.
 - **The Qwen brain** is off by default. Only **Settings → Models → How tasks run → Another realtime model → Qwen Omni (realtime)** turns
   it on in the app, never another agent, a shortcut or something said; it cannot be picked without the DashScope
   variables below, and it is never used in Private mode, where your configured model runs, or in Demo. A change applies from the
@@ -55,7 +66,7 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   or Gemini when you turn Cloud voice on. On Automatic nothing is sent. A task another agent starts through MCP goes
   without it. The choice is kept in `settings.json`.
 - **Streaming: one Gemini Live session for the voice and the actions** (experimental) is off by default. Only
-  **Settings → Models → How tasks run → Streaming**, or **Streaming** on the voice page of setup on Windows, turns it on in the app, never another agent, a shortcut or something
+  **Settings → Models → How tasks run → Streaming** turns it on in the app, never another agent, a shortcut or something
   said. It cannot be picked without a Gemini API key or on Linux, and it is never used in Private mode or Demo. While it is picked,
   the app hands `GEMINI_API_KEY` from your environment, login shell or keychain to the bridge it starts, for typed tasks
   too and whichever voice you use. A key you paste there is kept in the system keychain. A bridge run on its own (QA) is
@@ -73,31 +84,38 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
 - **A long window with Streaming, the Qwen brain or local Qwen4**: an element list over 12,000 characters goes in parts.
   The model gets the first part, and any later part when it asks for it, each with a new screenshot of the window. So text
   far down a long window can reach the same provider too.
-- **Your keys** stay in the system keychain (or your environment) and go only to the provider they belong to. The
+- **Your keys** stay in the system keychain (or your environment) and go only to the provider they belong to, or to the
+  gateway the app was started with (`OPENSKYDIVE_GATEWAY_URL`, [models](models.md)). When it was started with
+  `OPENSKYDIVE_GEMINI_URL` ([live voice](live-voice.md)), the Gemini key and all that Cloud voice with Gemini, its
+  **Test connection**, a connection test in **Check setup** and Streaming send go to that address instead. A Google model picked for tasks does not use it: its
+  requests go to Google, or to `OPENSKYDIVE_GATEWAY_URL`. The
   keychain is Keychain on macOS, Credential Manager on Windows and Secret Service on Linux, and the entries are
   under `dev.thinkflowlab.openskydive`. openSkydive can replace a saved key but never deletes one: remove it in the
   keychain itself.
 - **Setup on Windows and Linux** looks for every listed provider's key and shows the variable's name and where the key was
-  found, never the key. **Check again** reads those variables again, and the ones Qwen and a custom server need: from your
-  user and system environment variables in the Windows registry, or from your login shell on Linux. Nothing is sent.
-- **A Cloud voice key** goes to its provider while Cloud voice is on and when you click **Test connection** or opt into connection tests in **Check setup** (with Streaming, the Gemini key also goes to Google for each task). The app looks a provider's variables up in your
-  environment, login shell or keychain when **Settings → Voice** or the setup window's voice page shows that provider, when it
+  found, never the key. On a Mac it looks only for the key of the provider you pick. **Check again** reads those variables again, and the ones Qwen and a custom server need: from your
+  user and system environment variables in the Windows registry, or from your login shell on Linux and macOS. Nothing is sent.
+- **A Cloud voice key** goes to its provider while Cloud voice is on and when you click **Test connection** or opt into connection tests in **Check setup** (with Streaming, the Gemini key also goes to Google for each task). With `OPENSKYDIVE_GEMINI_URL` set, the Gemini key goes to that address instead of Google in all these cases, but only when the app was started with that variable: one set only in your login shell's profile is not seen, and everything goes to Google. The app looks a provider's variables up in your
+  environment, login shell or keychain when **Settings → Voice** shows that provider, when it
   starts the bridge with that voice saved, and when the bar starts, opens or hears of changed settings with that voice picked. It looks up the Gemini key also when no voice is picked, at that start and as you open the bar. It hands them to the bridge after you click **Use this key** or **Save key**
-  in **Settings → Voice** (**Save** for Qwen), or **Save and continue** in setup, and a Gemini key you gave the app also when no voice is picked, except in Private mode. Your task model's key also works for the same company's voice.
+  in **Settings → Voice** (**Save** for Qwen), and a Gemini key you gave the app also when no voice is picked, except in Private mode. Your task model's key also works for the same company's voice.
   The bridge sees every variable the app itself was started with, whatever you pick.
+- **Connect** in setup saves the model and sends it “Reply with OK.” with its key when you click it. No audio, window text or
+  screenshot goes with it.
 - **Check setup** in **Settings → Models** looks up credentials locally. Only with **Include connection tests**
   checked can it send “Reply with OK.” to the configured task model or open and close a realtime session with
   the selected provider. It also checks the selected supported cloud voice with a session. Sessions include
   setup instructions. No microphone audio, screenshots or user requests are sent. Providers may charge for
-  these checks. Connection tests are disabled in Private mode and Demo.
+  these checks. They use the addresses in `OPENSKYDIVE_GATEWAY_URL` and `OPENSKYDIVE_GEMINI_URL` where those are set.
+  Connection tests are disabled in Private mode and Demo.
 - **Test connection** in **Settings → Voice** connects to the provider of the voice in use, with its key, when you click it
   and sends the standing instructions Cloud voice begins with, and no sound, picture or task, and then
   closes the connection. It does not run in Private mode.
 - **The speech models for Cloud voice** are downloaded from `github.com` (which redirects to GitHub's file servers) when
   you click **Download**, and at no other time. The request has no key and nothing about you or your tasks. The files are
   kept in `~/.cache/openskydive/voice`, with an empty `download.lock` that keeps two downloads apart.
-- **The setup check** (`--doctor`) sends nothing to a model unless you add `--ping`. It then sends the selected provider
-  one short fixed request with your key ([setup check](setup-check.md)).
+- **The setup check** (`--doctor`) sends nothing to a model unless you add `--ping`. It then sends the selected provider,
+  or the gateway you set, one short fixed request with your key ([setup check](setup-check.md)).
 - **Notes for one app** stay on your computer, in `app-notes.json`. An app's notes go to the model provider with a
   request that names the app or, on macOS, when that app was in front as you last opened the bar. In Private mode the shared app's notes go
   with every request, and no other notes are sent. **Settings → Notes for one app → Never send notes**
@@ -133,7 +151,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 
 | File | What it has |
 | --- | --- |
-| `settings.json` | Your choices in Settings, the mode you last picked, where you left the Cloud voice switch and the picture boxes ticked for each provider, the custom server's address, the region and ID of your Qwen workspace and the name of the app Private mode shares, and whether setup was shown. No keys. |
+| `settings.json` | Your choices in Settings, the mode you last picked, where you left the Cloud voice switch and the picture boxes ticked for each provider, the models you connected, the addresses you entered for Ollama, LM Studio and a custom server, the region and ID of your Qwen workspace and the name of the app Private mode shares, and whether setup was shown. No keys. |
 | `settings-unreadable.json` | Only after `settings.json` could not be read in full: a copy of that file, or of the one you put in its place by hand, with the same access rights. A later copy takes its place. openSkydive never reads or deletes it. |
 | `bar-spot.json` | Where you dragged the bar to, and the display scaling of that screen. |
 | `mascot-spot.json` | Where you dragged the mascot to, and the display scaling of that screen. |
@@ -168,15 +186,21 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   keyboard was used, which mouse buttons are down and how far the wheel has turned, to tell your input from the agent's.
   It does not listen to your keys and cannot learn here which key it was. It keeps only the last answer, in memory; it is
   not logged and not sent. The same setting turns it off.
+- **When your keyboard and mouse were used (macOS):** each time a task starts or goes on, also one started aloud or by
+  another agent, openSkydive asks macOS how long ago the left mouse button and the keyboard were last used, to tell whether a
+  click of yours did it. After such a click it asks the same of keys, mouse buttons and the wheel, for up to 8 seconds, so
+  that only the movement of the mouse is left out of the pause. It cannot learn here which key it was. It keeps none of the
+  answers, and logs and sends none. The same setting turns it off.
 - **Run logs** of the agent stay on your computer: one JSONL file per task, kept 7 days (at most 2000), in the `runs` folder of
-  openSkydive's application data (`~/Library/Application Support/dev.thinkflowlab.openskydive/runs` on macOS). They hold timings, step kinds, what paused or resumed the task (your mouse or keyboard, a button, your voice), the model's id, token counts and generation ids, not your task, window titles, trees or code; typed
+  openSkydive's application data (`~/Library/Application Support/dev.thinkflowlab.openskydive/runs` on macOS). They hold timings, step kinds, what paused or resumed the task (your mouse or keyboard, a button, your voice), the kind of a failed step's error (one of a few fixed words, not its text), the model's id, token counts, generation ids and how many installed apps were found, but not the names of those apps, your task, window titles, trees or code; typed
   text only by its length. `OPENSKYDIVE_RUN_LOGS=off` turns them off, and a folder name there moves them.
 - **The driver's own log** is a second log, kept apart from the run logs, and it also stays on your computer. The
   computer-use driver writes one JSONL file per session to `.computer-use/logs` in your user folder
   (`~/.computer-use/logs`; on Windows `%USERPROFILE%\.computer-use\logs`). It holds the code of every step. On Windows, with
   Cloud voice on, it also gets a "Get ready" entry with its time when you start to speak and no task runs, even if no task follows; that entry holds nothing you said. Text
   the agent types is part of that code and is kept in plain text, a password or a private message included. It
-  also holds the titles and text the agent read from your windows. It holds no pictures. Private mode does not
+  also holds the titles and text the agent read from your windows, and the names of the apps it listed (on macOS and
+  Linux the installed ones too). It holds no pictures. Private mode does not
   turn it off, and openSkydive has no setting for it. On macOS and Linux other users of the computer cannot read
   the files: the driver creates the folder with mode `0700` and each file with mode `0600`. On Windows they have
   the access rights of your user folder. The driver never deletes these files and sets no limit on their number
@@ -192,7 +216,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   stays after you remove openSkydive: delete the folder, and on macOS remove Jiuwen CUA from both permission lists.
 - **The screen stream's helper** on macOS is copied from the app to `~/Library/Application Support/openSkydive/` the first
   time it is needed. It is a program and has none of your data.
-- **The local models** are files you download yourself. `~/.cache/openskydive/locate` has links to the files of the
+- **The local models** are files you download yourself. `~/.cache/openskydive/locate` has links (or verified copies when Windows cannot link across drives) to the files of the
   [local model](local-model.md) and the result of checking them, and `~/.cache/openskydive/voice` has the speech models
   for Cloud voice. Neither has any of your data.
 - **The webview** that draws the windows keeps its own cache. On macOS it is in a folder named after the app in
@@ -285,21 +309,21 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   next opening starts neither. While it is off, a click on the mic in the panel starts the voice picked in **Settings → Voice**, which is
   dictation or a cloud voice. Dictation then listens until the bar closes or a task starts. A running task goes on. openSkydive keeps which voice you picked. Turned on again, the switch starts nothing in an open bar.
 - **Gemini starts with the bar** when it is your voice, its key is there and both speech models are downloaded. It is your
-  voice if you picked it in **Settings → Voice** or in setup. If you never picked a voice, it is also yours once you gave
+  voice if you picked it in **Settings → Voice**. If you never picked a voice, it is also yours once you gave
   openSkydive a Gemini key: one saved in the app, or the one your Google task model or Streaming uses. A
   `GEMINI_API_KEY` that is only in your environment does not count until you click **Use this key**. From then on Google
   gets what you say while the bar is open, billed to your key, with the pictures you ticked for Gemini and none otherwise. Pick **Dictation** in **Settings → Voice** to stop this for good.
   A key given to the app changes nothing if a version from before this default saved your settings, or if setup saved
-  **Dictation**: pick Gemini in **Settings → Voice** once. A key you save on setup's voice page stays in the keychain after
-  **Not now**, and your voice stays as it was. If that was dictation, setup saves **Dictation** with a Gemini key. If you
-  never picked a voice and select **Dictation** on that page, **Not now** saves it too where a Gemini key had decided.
+  **Dictation**: pick Gemini in **Settings → Voice** once. Setup connects a model for tasks only: if your voice is
+  dictation when you connect Google there, setup saves **Dictation**.
 - **A voice you left on** (Gemini, GPT Realtime, OpenRouter, Qwen or Local ASR + Chat) starts when you open the bar, also after a restart of the app, with
   the pictures you ticked for it. It is on while you have not stopped it with the microphone since you turned it on.
   Stopping it that way also ends dictation, and keeps the voice off, also after a restart, until you turn it on, tick **Listen when
   the bar opens** or pick another voice. Private mode forgets
   that a voice was left on and which pictures were ticked. No voice starts with the bar in Demo, in Private mode, on
   Linux, or with **Settings → Appearance → Microphone on when the bar opens** off (or the mic turned off in the panel); dictation is used where it can be.
-  Dictation listens while the voice starts, and takes over when the voice has not connected within 10 seconds of opening. It also
+  Dictation listens while the voice starts, and takes over when the voice has not connected within 10 seconds of
+  opening, or 32 seconds while it is still connecting. It also
   takes over when the voice ends by itself, but never on its own after a finished task: open the panel or click the mic.
 - **GPT-Live-1.2 preview** (macOS, `scripts/start.sh --gpt-live`). The bridge uses `OPENAI_API_KEY` to open a
   session at `https://api.openai.com/v1/live/sessions`. WebRTC negotiation includes local network candidates.
@@ -327,6 +351,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   A desktop task still uses its own configured model and sharing rules.
   - *Where:* Qwen sends speech to the selected Alibaba Cloud workspace at
     `{workspace}.{region}.maas.aliyuncs.com` over WebSocket with `DASHSCOPE_API_KEY` in the Authorization header.
+    Where a proxy is set on the computer, Cloud voice connects through it. The proxy sees that address, not the speech.
     Set `DASHSCOPE_WORKSPACE_ID` and `DASHSCOPE_REGION` (`cn-beijing` or `ap-southeast-1`) in the launch environment.
     The model is `qwen3.8-omni-flash-realtime`. DashScope transcribes speech and receives tool results.
     If you speak over a Qwen reply, the bridge asks DashScope to cancel that reply as soon as speech is

@@ -12,10 +12,12 @@ from dataclasses import asdict, dataclass
 from types import ModuleType
 from typing import Callable, Mapping
 from urllib.error import HTTPError
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener, urlopen
 
+from openskydive_bridge import driver_patches
 from openskydive_bridge.failure import reason_for
-from openskydive_bridge.model_config import ANTHROPIC_CLIENT, CUSTOM_BASE_VARIABLE, PROVIDER_VARIABLE, ConfigError, MissingKey, ModelSettings, from_env
+from openskydive_bridge.model_config import ANTHROPIC_CLIENT, CUSTOM_BASE_VARIABLE, PROVIDER_VARIABLE, ConfigError, MissingKey, ModelSettings, from_env, for_provider, on_this_computer
+from openskydive_bridge.openjiuwen_shapes import AgentFailed
 from openskydive_bridge.real_agent import OPENJIUWEN_LOGS
 from openskydive_bridge.redact import Redactor, scrub_tree
 
@@ -103,7 +105,14 @@ def runtime_problem(load: Importer) -> str | None:
     _check_gemini_base(load, failures)
     if failures:
         return _describe(failures)
-    reason = load("computer_use.paths").installed_backend_unavailable_reason()
+    if (python := driver_patches.driver_python()) is not None:
+        try:
+            driver_patches.require()
+        except AgentFailed as error:
+            return str(error)
+        reason = driver_patches.helper_problem(python)
+    else:
+        reason = load("computer_use.paths").installed_backend_unavailable_reason()
     return f"The agent's native helper is not usable: {reason}" if reason else None
 
 
@@ -178,17 +187,19 @@ def _request(settings: ModelSettings, env: Mapping[str, str]) -> Request:
             "max_tokens": PING_MAX_TOKENS}
     base = settings.api_base.rstrip("/")
     if settings.client_provider == ANTHROPIC_CLIENT:
+        base = base.removesuffix("/v1/messages" if base.endswith("/v1/messages") else "/v1")
         headers["anthropic-version"] = ANTHROPIC_VERSION
         if key is not None:
             headers["x-api-key"] = key
         return Request(f"{base}/v1/messages", json.dumps(body).encode(), headers)
     if key is not None:
         headers["Authorization"] = f"Bearer {key}"
-    return Request(f"{base}/chat/completions", json.dumps(body).encode(), headers)
+    return Request(f"{base}/chat/completions", json.dumps(for_provider(settings, body)).encode(), headers)
 
 
 def _ping(settings: ModelSettings, env: Mapping[str, str], send: Sender) -> Ping:
     request = _request(settings, env)
+    request.through_gateway = settings.through_gateway
     try:
         answer = send(request, PING_TIMEOUT)
     except OSError as error:
@@ -239,9 +250,21 @@ def probe(ping: bool, env: Mapping[str, str], load: Importer, send: Sender) -> P
     return Probe(runtime=runtime, model=None, ping=_ping(settings, env, send) if ping else None, local_model=found)
 
 
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *_):
+        return None
+
+
+def _open(request: Request, timeout: float):
+    if not getattr(request, "through_gateway", False):
+        return urlopen(request, timeout=timeout)
+    direct = [ProxyHandler({})] if on_this_computer(request.full_url) else []
+    return build_opener(_NoRedirect(), *direct).open(request, timeout=timeout)
+
+
 def send_request(request: Request, timeout: float) -> bytes:
     try:
-        with urlopen(request, timeout=timeout) as response:
+        with _open(request, timeout) as response:
             body: bytes = response.read()
             return body
     except HTTPError as error:

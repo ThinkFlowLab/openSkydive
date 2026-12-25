@@ -31,11 +31,6 @@ export const alertText = (alert: string): string => {
   return alert.replace(/“[^”]*”/g, inSentenceCase);
 };
 
-/** The quiet detail beside the step title. */
-export function stepMeta(step: number, ms: number): string {
-  return `step ${step} · ${elapsed(ms)}`;
-}
-
 /** How long a task took, as shown in History: 12000 ms is "12s", 65000 ms is "1m 5s". */
 function duration(ms: number): string {
   const seconds = Math.floor(Math.max(0, ms) / 1000);
@@ -48,15 +43,15 @@ const DAY_MS = 86_400_000;
 const dayStart = (ms: number): number => Date.parse(new Date(ms).toDateString());
 
 /** When a task ended, as short as it can be said: the time today, then the day, then the date. */
-export function historyWhen(atMs: number, now: number): string {
+export function historyWhen(atMs: number, now: number, zh = false): string {
   const at = new Date(atMs);
   // Rounded: a day with a clock change is 23 or 25 hours long.
   const days = Math.round((dayStart(now) - dayStart(atMs)) / DAY_MS);
   if (days <= 0) return at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  if (days === 1) return "Yesterday";
-  if (days < 7) return at.toLocaleDateString("en-US", { weekday: "long" });
+  if (days === 1) return zh ? "昨天" : "Yesterday";
+  if (days < 7) return at.toLocaleDateString(zh ? "zh-CN" : "en-US", { weekday: "long" });
   const year = at.getFullYear() === new Date(now).getFullYear() ? {} : { year: "numeric" as const };
-  return at.toLocaleDateString("en-US", { month: "short", day: "numeric", ...year });
+  return at.toLocaleDateString(zh ? "zh-CN" : "en-US", { month: "short", day: "numeric", ...year });
 }
 
 /** The quiet detail under a History entry. Entries written before durations were kept have none to show. */

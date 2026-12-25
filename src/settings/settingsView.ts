@@ -9,8 +9,9 @@ import type { View } from "../core/overlayState";
 import { modelCheckHint, classifyModelConnection, type Appearance, type HistoryItem, type Install, type Language, type Settings, type SettingsApi, type UpdateStatus } from "./api";
 import { Drafts, hasUnsaved } from "./drafts";
 import { realtimeInUse, taskModelInUse, tasksInUse } from "./inUse";
-import { createModelPicker, whileLocked } from "./modelPicker";
+import { changed, createModelPicker, whileLocked } from "./modelPicker";
 import { notesPane } from "./notesPane";
+import { savedModels } from "./savedModels";
 import { StoredSettings, type Change, type Draw } from "./storedSettings";
 import { configuredName, createTaskModes, type TaskModes } from "./taskModes";
 import { VoicePane } from "./voicePane";
@@ -40,6 +41,12 @@ const ZH_PANES: Record<Pane, string> = {
   privacy: "隐私与安全", notes: "应用备注", history: "任务历史", updates: "更新",
 };
 const LABELS = Object.fromEntries(PANES) as Record<Pane, string>;
+
+const ZH_ACTIONS: Record<Action, string> = {
+  toggle: "打开或关闭面板", pause: "暂停或继续", mic: "麦克风", modeAct: "前台执行", modeDry: "预演",
+  modeGuide: "引导", modeBackground: "后台执行", allow: "允许操作", skip: "跳过操作", rerun: "重新执行",
+  history: "任务历史", settings: "设置",
+};
 
 const ACTION_LABELS: Record<Action, string> = {
   toggle: "Open or close",
@@ -167,9 +174,9 @@ function segments<K extends "appearance" | "defaultView">(name: K, label: string
 function savedLine(model: ModelRef, now: Settings): string {
   const name = formatModelRef(model);
   if (name !== formatModelRef(now.model)) return "";
-  const copy = onboardingCopy(resolveUiLocale(now.language));
+  const copy = onboardingCopy(resolveUiLocale(now.uiLanguage));
   if (taskModelInUse(now) === "configured") return copy.savedLocally(name);
-  return copy.savedNotInUse(name, tasksInUse(now), configuredName(model, resolveUiLocale(now.language) === "zh-CN"));
+  return copy.savedNotInUse(name, tasksInUse(now), configuredName(model, resolveUiLocale(now.uiLanguage) === "zh-CN"));
 }
 
 interface SavedNote {
@@ -205,7 +212,7 @@ function modelSection(follow: Saving["follow"], content: HTMLElement[]): HTMLEle
   let wasUsed: boolean | null = null;
   follow((now) => {
     const instead = realtimeInUse(now);
-    title.textContent = configuredName(now.model, resolveUiLocale(now.language) === "zh-CN");
+    title.textContent = onboardingCopy(resolveUiLocale(now.uiLanguage)).addModel;
     why.textContent = instead === null ? "" : ` (not used while ${instead} is on)`;
     const used = instead === null;
     if (used !== wasUsed) node.open = used || isBusy(node);
@@ -214,28 +221,31 @@ function modelSection(follow: Saving["follow"], content: HTMLElement[]): HTMLEle
   return node;
 }
 
+const fold = (title: string, open: boolean, content: HTMLElement[]): HTMLDetailsElement =>
+  el("details", { class: "model-form", ...(open ? { open: "" } : {}) }, [el("summary", {}, [el("h3", {}, [title])]), ...content]);
+
 /** What the last check says: that this is the latest version, that there is a newer one, or why it is not known. */
-function checkResult({ available, lastCheck }: UpdateStatus): HTMLElement[] {
+function checkResult({ available, lastCheck }: UpdateStatus, zh: boolean): HTMLElement[] {
   const lines: HTMLElement[] = [];
-  if (typeof lastCheck === "object") lines.push(el("p", { class: "warn" }, [`Could not check: ${lastCheck.failed}`]));
-  if (available !== null) lines.push(el("p", { class: "ok" }, [`Update available: ${available.version}`]));
+  if (typeof lastCheck === "object") lines.push(el("p", { class: "warn" }, [zh ? `检查失败：${lastCheck.failed}` : `Could not check: ${lastCheck.failed}`]));
+  if (available !== null) lines.push(el("p", { class: "ok" }, [zh ? `有新版本 ${available.version}` : `Update available: ${available.version}`]));
   if (lines.length > 0) return lines;
-  return [el("p", { class: "hint" }, [lastCheck === "notYet" ? "Not checked yet" : "Up to date"])];
+  return [el("p", { class: "hint" }, [lastCheck === "notYet" ? (zh ? "尚未检查" : "Not checked yet") : (zh ? "已是最新版本" : "Up to date")])];
 }
 
 /** Where an install stands, in words; nothing when none was asked for. */
-function installResult(install: Install): HTMLElement[] {
+function installResult(install: Install, zh: boolean): HTMLElement[] {
   switch (install.state) {
     case "idle":
       return [];
     case "downloading":
-      return [el("p", { class: "hint" }, [install.percent === null ? "Downloading…" : `Downloading… ${install.percent}%`])];
+      return [el("p", { class: "hint" }, [(zh ? "下载中…" : "Downloading…") + (install.percent === null ? "" : ` ${install.percent}%`)])];
     case "ready":
-      return [el("p", { class: "warn" }, [`Downloaded. ${install.why}`])];
+      return [el("p", { class: "warn" }, [zh ? `已下载。${install.why}` : `Downloaded. ${install.why}`])];
     case "installing":
-      return [el("p", { class: "hint" }, ["Installing. openSkydive closes and opens again."])];
+      return [el("p", { class: "hint" }, [zh ? "正在安装，openSkydive 将自动重启。" : "Installing. openSkydive closes and opens again."])];
     case "failed":
-      return [el("p", { class: "warn" }, [`Could not install: ${install.why}`])];
+      return [el("p", { class: "warn" }, [zh ? `安装失败：${install.why}` : `Could not install: ${install.why}`])];
   }
 }
 
@@ -243,7 +253,7 @@ type UpdateCalls = Pick<SettingsApi, "checkForUpdate" | "installUpdate" | "cance
 
 /** The running version, what the last check and an install say, and the buttons that go with it. While a check is
  * `running`, `api.checkForUpdate` returns that one. Give `moved` each step of an install. */
-function updateLine(first: UpdateStatus, running: boolean, api: UpdateCalls): { line: HTMLElement; moved: (install: Install) => void } {
+function updateLine(first: UpdateStatus, running: boolean, api: UpdateCalls, zh: boolean): { line: HTMLElement; moved: (install: Install) => void } {
   let status = first;
   const line = el("div", { "data-part": "update" });
   const result = el("div", { role: "status" });
@@ -252,15 +262,15 @@ function updateLine(first: UpdateStatus, running: boolean, api: UpdateCalls): { 
     button.addEventListener("click", pressed);
     return button;
   };
-  const checkNow = press("Check now", "btn", () => askNow());
-  const cancel = press("Cancel", "btn", () => void api.cancelInstall());
-  const install = press("Install and restart", "btn primary", () => {
+  const checkNow = press(zh ? "立即检查" : "Check now", "btn", () => askNow());
+  const cancel = press(zh ? "取消" : "Cancel", "btn", () => void api.cancelInstall());
+  const install = press(zh ? "安装并重启" : "Install and restart", "btn primary", () => {
     if (status.available === null) return;
     if (status.install.state !== "ready") moved({ state: "downloading", percent: null });
     api.installUpdate(status.available.version).catch((error: unknown) => moved({ state: "failed", why: messageOf(error) }));
   });
   const download = (kind: string): HTMLButtonElement =>
-    press("Download", kind, () => {
+    press(zh ? "下载" : "Download", kind, () => {
       line.querySelector("[role=alert]")?.remove();
       api.openUpdate().catch((error: unknown) => line.append(alert(messageOf(error))));
     });
@@ -271,7 +281,7 @@ function updateLine(first: UpdateStatus, running: boolean, api: UpdateCalls): { 
     return status.canInstall ? [install, download("btn"), checkNow] : [download("btn primary"), checkNow];
   };
   const show = (): void => {
-    result.replaceChildren(...checkResult(status), ...installResult(status.install));
+    result.replaceChildren(...checkResult(status, zh), ...installResult(status.install, zh));
     line.replaceChildren(el("p", {}, [`openSkydive ${status.current}`]), result, el("div", { class: "actions" }, buttons()));
   };
   const moved = (now: Install): void => {
@@ -280,7 +290,7 @@ function updateLine(first: UpdateStatus, running: boolean, api: UpdateCalls): { 
   };
   const askNow = (): void => {
     checkNow.disabled = true;
-    result.replaceChildren(el("p", { class: "hint" }, ["Checking…"]));
+    result.replaceChildren(el("p", { class: "hint" }, [zh ? "检查中…" : "Checking…"]));
     void api
       .checkForUpdate()
       .catch((error: unknown): UpdateStatus => ({ ...status, lastCheck: { failed: messageOf(error) } }))
@@ -307,7 +317,10 @@ function usedElsewhere(action: Action, pressed: PressedKeys, bindings: Bindings,
 /** Why these keys cannot be bound to the action, or `null` when they can. */
 function refusal(action: Action, pressed: PressedKeys, bindings: Bindings, platform: Platform): string | null {
   const keys = recordedKeys(action, pressed, platform);
-  if (isGlobal(action) && !keys.includes("+")) return `The open shortcut needs Ctrl, ⌥, ⇧ or ⌘ with the key.`;
+  if (isGlobal(action) && !keys.includes("+")) {
+    const modifiers = platform === "mac" ? "Ctrl, ⌥, ⇧ or ⌘" : "Ctrl, Alt, Shift or Win";
+    return `The open shortcut needs ${modifiers} with the key.`;
+  }
   const clash = findClashes({ ...bindings, [action]: keys })[0];
   if (clash === undefined) return usedElsewhere(action, pressed, bindings, platform);
   return `${keysLabel(clash.keys, platform)} is used by ${clash.actions.map((a) => ACTION_LABELS[a]).join(" and ")}`;
@@ -330,7 +343,7 @@ function keyRecorder(action: Action, shown: string, pressed: (keys: PressedKeys)
   });
   button.addEventListener("blur", () => recording && showKeys(shown, false));
   button.addEventListener("keydown", (event) => {
-    const keys = recording ? keysOf(event) : null;
+    const keys = recording && !event.isComposing && event.keyCode !== 229 ? keysOf(event) : null;
     if (keys === null) return;
     showKeys(shown, false);
     if (isLeaving(keys.place)) return;
@@ -348,10 +361,11 @@ function shortcutRow(
   note: string | null,
   record: (action: Action, keys: PressedKeys) => void,
   reset: (action: Action) => void,
+  zh: boolean,
 ): HTMLElement {
-  const parts: HTMLElement[] = [el("span", { class: "label" }, [ACTION_LABELS[action]]), keyRecorder(action, shown, (keys) => record(action, keys))];
+  const parts: HTMLElement[] = [el("span", { class: "label" }, [(zh ? ZH_ACTIONS : ACTION_LABELS)[action]]), keyRecorder(action, shown, (keys) => record(action, keys))];
   if (changed) {
-    const button = el("button", { type: "button", class: "btn link" }, ["Reset"]);
+    const button = el("button", { type: "button", class: "btn link" }, [zh ? "重置" : "Reset"]);
     button.addEventListener("click", () => reset(action));
     parts.push(button);
   }
@@ -387,7 +401,7 @@ function privateModeRows({ follow, save, running }: PrivateModeDeps, zh: boolean
 /** Adds the choice of the running app to share, with the app picked earlier on top when it is not running now. */
 function addSharedApp(into: HTMLElement, initial: Settings, running: Promise<string[]>, save: Saving["save"]): Draw {
   const select = el("select");
-  const zh = resolveUiLocale(initial.language) === "zh-CN";
+  const zh = resolveUiLocale(initial.uiLanguage) === "zh-CN";
   const row = field(zh ? "共享应用" : "Shared app", select, zh ? "仅列出运行中的应用，拒绝访问其他应用或整个屏幕。" : "Running apps are listed. Steps that reach another app or the whole screen are refused.");
   let stored = initial;
   let apps: string[] = [];
@@ -421,7 +435,7 @@ function addSharedApp(into: HTMLElement, initial: Settings, running: Promise<str
 export async function createSettingsView(root: HTMLElement, api: SettingsApi, initial: string, voice: boolean, voiceWhy?: string | null, onDevice?: boolean): Promise<SettingsView> {
   const stored = new StoredSettings(await api.load(), (next) => api.save(next));
   const follow = (draw: Draw): void => stored.follow(draw);
-  const chinese = (): boolean => resolveUiLocale(stored.now.language) === "zh-CN";
+  const chinese = (): boolean => resolveUiLocale(stored.now.uiLanguage) === "zh-CN";
   let pane: Pane = isPane(initial) ? initial : "models";
   const body = el("section", { class: "pane" });
   const nav = el("nav", { "aria-label": chinese() ? "设置" : "Settings" });
@@ -497,7 +511,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       const current = revision;
       const testedOnline = online.checked;
       run.disabled = online.disabled = true;
-      const copy = onboardingCopy(resolveUiLocale(stored.now.language));
+      const copy = onboardingCopy(resolveUiLocale(stored.now.uiLanguage));
       results.textContent = copy.checking;
       try {
         const rows = await api.checkSetup(testedOnline);
@@ -523,7 +537,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           ...rows.map((row) => {
             const { name, status, text } = row;
             const label = status === "ok" ? copy.localCheckOk : status === "missing" ? copy.localCheckActionNeeded : copy.localCheckWarn;
-            const hint = modelCheckHint(row, resolveUiLocale(stored.now.language));
+            const hint = modelCheckHint(row, resolveUiLocale(stored.now.uiLanguage));
             return el("p", { class: status === "ok" ? "ok" : "warn", ...(name === undefined ? {} : { "data-row": name }) }, [
               label + " · " + text + hint,
             ]);
@@ -560,7 +574,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
 
   /** The Start at login switch. The system's login item is its only state, so it asks the system each time it is drawn. */
   const startAtLoginRow = async (): Promise<HTMLElement> => {
-    const label = "Start at login";
+    const label = chinese() ? "登录时启动" : "Start at login";
     const row = el("div", { "data-part": "start-at-login" });
     /** Draws what the system says and returns it, or null when the system cannot be read. */
     const fill = async (): Promise<boolean | null> => {
@@ -591,7 +605,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           refusals.say(`The system did not change Start at login. It is still ${now ? "on" : "off"}.`, row);
         }
       });
-      row.replaceChildren(field(label, input, "Opens openSkydive when you sign in. The microphone stays off and no task starts."));
+      row.replaceChildren(field(label, input, chinese() ? "登录后打开 openSkydive，不开启麦克风或启动任务。" : "Opens openSkydive when you sign in. The microphone stays off and no task starts."));
       return on;
     };
     await fill();
@@ -599,11 +613,13 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   };
 
   // Cloud voice does not start with the bar on Linux (`voiceOnOpen` in main.ts).
-  const voicePane = new VoicePane({ zh: chinese(), setup: api.voiceSetup, keeper: api.voiceKeeper, startsWithBar: api.platform() !== "linux",
+  const makeVoicePane = () => new VoicePane({ zh: chinese(), setup: api.voiceSetup, keeper: api.voiceKeeper, startsWithBar: api.platform() !== "linux",
     dictation: chinese() && voice
       ? "说话时，文字会出现在输入框中。" + (onDevice ? "语音仅在这台 Mac 上转写。" : "系统听写可能将音频发送给系统提供商，例如 Windows 上的微软。")
       : dictationNote({ available: voice, reason: voiceWhy, onDevice }) });
 
+  let voicePane = makeVoicePane();
+  let displayed = resolveUiLocale(stored.now.uiLanguage);
   const panes: Record<Pane, (into: HTMLElement) => Promise<void>> = {
     async models(into) {
       const zh = chinese();
@@ -627,13 +643,13 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       const verifyHint = el("p", { class: "hint", "data-part": "saved-verify-hint", hidden: "" });
       const picker = createModelPicker(
         {
-          keyStatus: (provider) => api.keyStatus(provider),
-          storeKey: async (variable, key) => {
-            await api.storeKey(variable, key);
+          keyStatus: (provider, server) => api.keyStatus(provider, server),
+          storeKey: async (variable, key, server) => {
+            await api.storeKey(variable, key, server);
             await modes.refresh();
           },
           saveModel: async (change) => {
-            await stored.change(() => change);
+            await stored.change(({ model, customAddress, serverAddresses }) => changed({ model, customAddress, serverAddresses }, change));
             refusals.clear();
           },
           ...(api.openKeyPage === undefined ? {} : { openKeyPage: (provider) => api.openKeyPage!(provider) }),
@@ -641,11 +657,11 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         {
           inUse: stored.now,
           saveLabel: zh ? "保存" : "Save",
-          locale: resolveUiLocale(stored.now.language),
+          locale: resolveUiLocale(stored.now.uiLanguage),
           actions: [demo],
           saved: ({ model }) => {
             saved.say(model, stored.now);
-            const copy = onboardingCopy(resolveUiLocale(stored.now.language));
+            const copy = onboardingCopy(resolveUiLocale(stored.now.uiLanguage));
             verifyHint.textContent = copy.savedCheckPrompt;
             verifyHint.hidden = isDemoModel(model) || stored.now.privateMode;
             drafts.forget("models", picker, () => void render());
@@ -664,9 +680,9 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         drafts.forget("models", picker, () => {});
         await show("models");
       });
+      const copy = onboardingCopy(resolveUiLocale(stored.now.uiLanguage));
       into.append(
-        setupCheck(),
-        modes.node,
+        savedModels({ follow, save, switched: render }),
         modelSection(follow, [
           demoOn,
           picker,
@@ -677,7 +693,11 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         saved.node,
         verifyHint,
       );
-      into.append(el("h3", {}, [zh ? "快速本地模型" : "Fast local model"]), localModelLine());
+      into.append(
+        fold(copy.liveModels, stored.now.taskModel !== "configured", [modes.node]),
+        fold(copy.clickHelper, false, [localModelLine()]),
+        fold(copy.checkWholeSetup, false, [setupCheck()]),
+      );
     },
     async voice(into) {
       into.append(voicePane.node);
@@ -685,34 +705,36 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       voicePane.open();
     },
     async appearance(into) {
+      const zh = chinese();
       into.append(
-        toggle("Show mascot", "showMascot", "Glide shows how the task is going. Click it to open the bar, drag it anywhere, or right-click it to hide it until the next start. Turn this off and on to bring it back sooner."),
-        segments("appearance", "Bar position", barPlaces(api.platform()), { follow, save },
-          api.platform() === "linux" ? "On Linux the bar opens at the top of the screen either way." : "Where the bar opens."),
-        segments("defaultView", "While a task runs", VIEWS, { follow, save },
-          "Applies to the next task you send. The open shortcut switches a running task to all steps."),
+        toggle(zh ? "显示吉祥物" : "Show mascot", "showMascot", zh ? "点击吉祥物打开面板，拖动可移动位置，右键可暂时隐藏。" : "Glide shows how the task is going. Click it to open the bar, drag it anywhere, or right-click it to hide it until the next start. Turn this off and on to bring it back sooner."),
+        segments("appearance", zh ? "面板位置" : "Bar position", zh ? [["pill", "屏幕顶部"], ["popover", api.platform() === "mac" ? "菜单栏图标下方" : "托盘图标旁"]] : barPlaces(api.platform()), { follow, save },
+          zh ? (api.platform() === "linux" ? "Linux 上面板始终显示在屏幕顶部。" : "选择面板打开的位置。") : api.platform() === "linux" ? "On Linux the bar opens at the top of the screen either way." : "Where the bar opens."),
+        segments("defaultView", zh ? "任务执行时" : "While a task runs", zh ? [["pill", "当前步骤"], ["panel", "全部步骤"]] : VIEWS, { follow, save },
+          zh ? "从下个任务开始生效。执行中使用唤出快捷键可查看全部步骤。" : "Applies to the next task you send. The open shortcut switches a running task to all steps."),
       );
-      const micLabel = "Microphone on when the bar opens";
-      into.append(voice ? toggle(micLabel, "micOn", "Turning it off also ends Cloud voice. You can always type instead.") : unavailableToggle(micLabel, voiceUnavailable));
+      const micLabel = zh ? "打开面板时开启麦克风" : "Microphone on when the bar opens";
+      into.append(voice ? toggle(micLabel, "micOn", zh ? "关闭麦克风也会结束云端语音。你仍可输入文字。" : "Turning it off also ends Cloud voice. You can always type instead.") : unavailableToggle(micLabel, voiceUnavailable));
       into.append(await startAtLoginRow());
       const language = el("select", { name: "language" });
-      language.replaceChildren(...LANGUAGES.map(([value, label]) => el("option", { value }, [label])));
+      language.replaceChildren(...LANGUAGES.map(([value, label]) => el("option", { value }, [zh && value === "auto" ? "自动" : label])));
       follow((now) => (language.value = now.language));
       language.addEventListener("change", () => {
         const picked = language.value as Language;
         void save(() => ({ language: picked }), language);
       });
       into.append(
-        el("h3", {}, ["Language"]),
+        el("h3", {}, [zh ? "语音与回复" : "Language"]),
         field(
-          "My language",
+          zh ? "我的语言" : "My language",
           language,
-          "The language you speak and type in. Speech recognition listens for it, and the agent writes its steps and answers in it. " +
+          zh ? "用于语音识别和任务回复。自动模式会根据输入判断语言。云端语音将在下次开启时生效。" : "The language you speak and type in. Speech recognition listens for it, and the agent writes its steps and answers in it. " +
             "Automatic guesses from what you say and type. Cloud voice takes a change the next time you turn it on.",
         ),
       );
     },
     async shortcuts(into) {
+      const zh = chinese();
       const bindings = (await api.bindings()) as Bindings;
       const platform = api.platform();
       const recorderOf = (action: Action): HTMLElement => into.querySelector(`[data-action="${action}"]`) as HTMLElement;
@@ -733,16 +755,16 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           action in stored.now.shortcuts,
           action === "mic" && !voice ? voiceUnavailable : null,
           record,
-          reset,
+          reset, zh,
         );
       into.append(
-        el("h3", {}, ["Anywhere"]),
+        el("h3", {}, [zh ? "全局快捷键" : "Anywhere"]),
         ...ACTIONS.filter(isGlobal).map(row),
-        el("p", { class: "hint" }, ["Stop: Esc Esc (press Esc twice within a second) while a task runs. This one is fixed."]),
-        el("h3", {}, ["In the panel"]),
+        el("p", { class: "hint" }, [zh ? "执行任务时，在一秒内连按两次 Esc 停止任务。此快捷键不可更改。" : "Stop: Esc Esc (press Esc twice within a second) while a task runs. This one is fixed."]),
+        el("h3", {}, [zh ? "面板快捷键" : "In the panel"]),
         ...ACTIONS.filter((action) => !isGlobal(action)).map(row),
-        el("p", { class: "hint" }, ["These work while the panel is open and has the keyboard. Click a shortcut, then press the new keys."]),
-        toggle("Show shortcuts on buttons", "showShortcutHints", "Each button in the overlay shows its key."),
+        el("p", { class: "hint" }, [zh ? "面板获得焦点时生效。点击快捷键后，按下新的组合键。" : "These work while the panel is open and has the keyboard. Click a shortcut, then press the new keys."]),
+        toggle(zh ? "在按钮上显示快捷键" : "Show shortcuts on buttons", "showShortcutHints", zh ? "显示面板按钮对应的快捷键。" : "Each button in the overlay shows its key."),
       );
     },
     async privacy(into) {
@@ -786,7 +808,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         toggle(zh ? "允许其他智能体使用 openSkydive（MCP）" : "Let other agents use openSkydive (MCP)", "mcpEnabled", zh ? "允许 Claude Code 等工具在此发起任务。" : "Lets tools like Claude Code start tasks here."),
       );
     },
-    notes: (into) => notesPane(into, api),
+    notes: (into) => notesPane(into, api, chinese()),
     async history(into) {
       const zh = chinese();
       const list = el("ul", { "data-part": "history", class: "history" });
@@ -812,11 +834,12 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       into.append(list, clear);
     },
     async updates(into) {
-      const update = updateLine(await api.updateStatus(), checking !== null, updateCalls);
+      const zh = chinese();
+      const update = updateLine(await api.updateStatus(), checking !== null, updateCalls, zh);
       installMoved = update.moved;
       into.append(
         update.line,
-        toggle("Check for updates", "checkUpdates", "Asks GitHub once a day for the latest release. Nothing is installed until you click."),
+        toggle(zh ? "检查更新" : "Check for updates", "checkUpdates", zh ? "每天向 GitHub 查询一次最新版本。仅在你点击后安装。" : "Asks GitHub once a day for the latest release. Nothing is installed until you click."),
         repositoryLink(() => api.openRepository()),
       );
     },
@@ -827,8 +850,37 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     el("span", {}, ["openSkydive"]),
   ]);
 
+  const uiLanguage = el("select", { name: "uiLanguage" }, [
+    el("option", { value: "en" }, ["English"]),
+    el("option", { value: "zh-CN" }, ["简体中文"]),
+  ]);
+  uiLanguage.addEventListener("change", async () => {
+    const picked = uiLanguage.value === "zh-CN" ? "zh-CN" : "en";
+    uiLanguage.disabled = true;
+    try {
+      if (await save(() => ({ uiLanguage: picked }), uiLanguage)) await refreshLanguage();
+    } finally {
+      uiLanguage.value = resolveUiLocale(stored.now.uiLanguage);
+      uiLanguage.disabled = false;
+    }
+  });
+
+  const refreshLanguage = async (): Promise<void> => {
+    const next = resolveUiLocale(stored.now.uiLanguage);
+    if (next === displayed) return;
+    displayed = next;
+    voicePane = makeVoicePane();
+    voicePane.busy(busy);
+    await render();
+  };
+
+  let revision = 0;
   const render = async (): Promise<void> => {
+    const current = ++revision;
     const labels = chinese() ? ZH_PANES : LABELS;
+    root.lang = displayed;
+    nav.setAttribute("aria-label", chinese() ? "设置" : "Settings");
+    uiLanguage.value = displayed;
     nav.replaceChildren(
       brand,
       ...PANES.map(([id]) => {
@@ -837,13 +889,14 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         item.addEventListener("click", () => void show(id));
         return item;
       }),
+      el("label", { class: "ui-language" }, [chinese() ? "界面语言" : "Interface language", uiLanguage]),
     );
     const drawn = pane;
     const content = el("div", { class: "pane-body" });
     const shown = stored.startPage();
     await refusals.whileLoading(async () => {
       await panes[drawn](content);
-      if (drawn !== pane) return; // another page was asked for meanwhile
+      if (current !== revision) return; // another page was asked for meanwhile
       drafts.show(drawn, [el("h1", {}, [labels[drawn]]), content]);
       shown();
     });
@@ -857,6 +910,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   await render();
   const update = (next: Settings): void => {
     stored.update(next);
+    if (resolveUiLocale(next.uiLanguage) !== displayed) return void refreshLanguage();
     if (pane === "models") void activeModes?.refresh();
   };
 

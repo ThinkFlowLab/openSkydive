@@ -42,6 +42,7 @@ import math
 import os
 import re
 import struct
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import PurePath
@@ -58,6 +59,7 @@ from .gate import needs_confirmation
 from .model_config import MODEL_VARIABLE
 from .openjiuwen_shapes import AgentFailed
 from .voice_numbers import in_digits
+from .voice_proxy import proxy_for
 
 _LOG = logging.getLogger(__name__)
 
@@ -590,8 +592,8 @@ def _read(window: int = 0) -> str:
     return f"app.read(view=\"both\", window={window})"
 
 
-def _after(window: int = 0) -> str:
-    return f"import time\ntime.sleep({SETTLE})\n" + _read(window)
+def _after(window: int = 0, *, full: bool = False) -> str:
+    return f"import time\ntime.sleep({SETTLE})\n" + (_look(window) if full else _read(window))
 
 
 def _between(window: int = 0) -> str:
@@ -625,7 +627,8 @@ def in_language(args: dict, chinese: bool) -> dict:
     return args
 
 
-def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = True, window: int = 0) -> dict:
+def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = True, window: int = 0,
+              *, mac_box: bool = False) -> dict:
     """An action as the agent's ``computer_use`` arguments: one app by reference, the model's title, aimed at an
     element or at pixels of ``size`` (that app's latest picture), and a read of the window to end with (not for an
     action of a group that another follows: the group's last one reads)."""
@@ -650,7 +653,9 @@ def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = 
     has_element = isinstance(element, int) and not isinstance(element, bool)
     if name == "click":
         option = "ClickOption(count=2), " if args.get("double") is True else ""
-        if has_element:
+        if has_element and mac_box:
+            act = f'app.element({element}).perform_action("AXPress")'
+        elif has_element:
             act = f"app.element({element}).click({option.rstrip(', ')})"
         elif args.get("at") is not None:
             x, y = _pixel(args.get("at"), size)
@@ -678,13 +683,14 @@ def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = 
         act = f"app.scroll({_quote(direction)}{where}, pages={pages:g})"
     else:
         raise Refused(f"Not run: there is no tool named {name}.")
-    return {"title": title, "code": head + act + ("\n" + _after(window) if read else "")}
+    after = _after(window, full=mac_box)
+    return {"title": title, "code": head + act + ("\n" + after if read else "")}
 
 
 # The bridge refuses code that clicks the same target, or presses the same key, twice with no read between
 # (code_loop.clicks_repeatedly): "9", "9" on a calculator, two clicks at one point, Space twice. Such a repeat starts the
 # next call, and the call before it ends with a read (_reads_between).
-_ELEMENT_CLICK = re.compile(r"^app\.element\((\d+)\)\.click\(")
+_ELEMENT_CLICK = re.compile(r"^app\.element\((\d+)\)\.(?:click|perform_action)\(")
 _KEY = re.compile(r"^app\.press_key\(\"([^\"]*)\"\)")
 
 
@@ -860,7 +866,7 @@ class QwenWire:
         key = (self._env.get(KEY_VARIABLE) or "").strip()
         if not key:
             raise ValueError("Missing DashScope credential")
-        self.ws = await websockets.connect(self._url, additional_headers={"Authorization": "Bearer " + key},
+        self.ws = await websockets.connect(self._url, proxy=proxy_for(self._url), additional_headers={"Authorization": "Bearer " + key},
                                            open_timeout=15, max_size=16 << 20)
         await self._send("session.update", session={
             "modalities": ["text"], "instructions": instructions, "turn_detection": None,
@@ -1023,6 +1029,15 @@ def _as_titled(args: dict, tree: str) -> dict:
 
 
 def _titled_element(title: str, given: object, tree: str) -> str | None:
+    if given is None and (box := re.fullmatch(
+            r"(?:勾选|选中|取消勾选|点击|(?:un)?check (?:the )?)\s*(.+?)\s*(?:复选框|checkbox)?", title, re.I)):
+        # The Mac driver lists a checkbox beside other controls on the same line. Only replace a point
+        # for an exact, unique label, never a neighbouring button or the model's explicit element.
+        name = _said(box[1])
+        matches = _pressable(tree, name)
+        if name and len(matches) == 1 and re.search(
+                rf"(?:^|\|)[+~\t ]*{matches[0]} (?:\[[^\]]*\] )?(?:tick box|check ?box) ", tree, re.I | re.M):
+            return matches[0]
     if (operator := _operator(title, tree)) is not None:
         return operator
     if (named := _named_control(title, tree)) is not None:
@@ -1229,6 +1244,8 @@ class LiveBrain:
         self._parts: dict[int, object] = {}  # app -> the part of its latest whole tree that was read last
         self._sequence: dict[int, tuple] = {}  # app -> its latest group's actions (as written), not pictured yet
         self._outcomes: dict[tuple, set[str]] = {}  # a group's actions -> hashes of the pictures they gave
+        # A look alone must not re-enable the same missed point on an unchanged window.
+        self._missed_points: dict[int, dict[tuple, int]] = {}
         self._banned: set[tuple] = set()  # groups that gave the same picture twice, until the next look
         self._told: set[tuple] = set()  # such groups the model was told about once
         self.handed = 0  # actions handed out without a model call (a group's later actions, the start's reads)
@@ -1291,9 +1308,15 @@ class LiveBrain:
         if whole and size and app is not None:
             self._sizes[app] = size
             seen = hashlib.sha256(b64.encode()).hexdigest()
+            if seen != self._looks.get(app):
+                self._missed_points.pop(app, None)
             self._note_missed(app, seen)
             sequence = self._sequence.pop(app, None)
             again = sequence is not None and seen in self._outcomes.get(sequence, set())
+            if sequence is not None and len(sequence) == 1 and app in self._clicked and self._looks.get(app) == seen:
+                misses = self._missed_points.setdefault(app, {})
+                key = self._windows.get(app, 0), sequence[0]
+                misses[key] = misses.get(key, 0) + 1
             if sequence is not None:
                 self._outcomes.setdefault(sequence, set()).add(seen)
             if again:
@@ -1550,7 +1573,8 @@ class LiveBrain:
 
     def _forget_tries(self) -> None:
         """What an earlier task tried, and what came of it, says nothing about this one."""
-        for kept in (self._banned, self._told, self._outcomes, self._sequence, self._failed, self._objected, self._no_such):
+        for kept in (self._missed_points, self._banned, self._told, self._outcomes, self._sequence,
+                     self._failed, self._objected, self._no_such):
             kept.clear()
         self._missed, self._again = False, None
 
@@ -1841,9 +1865,19 @@ class LiveBrain:
         args = call["args"]
         if call["name"] == "click":
             args = self._click_args(app, args)
+            if app in self._missed_points and args.get("at") is not None and args.get("element") is None:
+                # Allow one retry after the automatic look, but never a fourth identical miss.
+                if self._missed_points[app].get((self._windows.get(app, 0), _action_key(call)), 0) >= 3:
+                    raise Refused(NO_EFFECT)
         elif call["name"] == "look":
             args = self._look_args(app, args)
-        written = translate(call["name"], args, self._sizes.get(app), read=read, window=self._windows.get(app, 0))
+        # Mac checkboxes require AXPress (TaskOutcome checks the requested state before dispatch).
+        element = args.get("element")
+        mac_box = (sys.platform == "darwin" and call["name"] == "click" and type(element) is int
+                   and any(re.search(rf"(?:^|\|)[+~\t ]*{element} \[[ xX✓]\] checkbox ", tree, re.M)
+                           for tree in self._lists(app)[:2]))
+        written = translate(call["name"], args, self._sizes.get(app), read=read,
+                            window=self._windows.get(app, 0), mac_box=mac_box)
         if self._unlisted and call["name"] == "open":  # it is the look at a running app too: the whole tree
             written["code"] = translate("look", call["args"], None)["code"]
         return in_language(written, self._chinese)

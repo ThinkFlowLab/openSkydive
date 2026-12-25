@@ -28,6 +28,7 @@ from typing import Any, Callable, Mapping
 
 from . import code_check
 from .foreground import (
+    instant_window, is_cloaked,
     Foreground,
     MacForeground,
     OWN_BUNDLE_ID,
@@ -1034,11 +1035,16 @@ def _win_target_reader() -> TargetReader | None:
             if hwnd:
                 name = show._program(hwnd)
                 if name and name.casefold() != OWN_PROGRAM:
+                    if not instant_window(user32, hwnd, is_cloaked):
+                        return None
                     return Target(app=_canonical(name), window=int(hwnd), title=_window_title(hwnd))
                 if name and name.casefold() == OWN_PROGRAM:
                     for win, title, prog in show._listed():
-                        if prog and prog.casefold() != OWN_PROGRAM:
-                            return Target(app=_canonical(prog), window=int(win), title=(title.strip() or None))
+                        if prog.casefold() == OWN_PROGRAM or not instant_window(user32, win, is_cloaked):
+                            continue
+                        if not prog:
+                            return None
+                        return Target(app=_canonical(prog), window=int(win), title=(title.strip() or None))
             return None
         except (OSError, AttributeError, ValueError, TypeError):
             return None

@@ -23,13 +23,10 @@ body {
 
 /* The material. In the app the window behind it is native: vibrancy on macOS, src-tauri/src/glass.rs on Windows; the tint keeps text legible on white. */
 .glass {
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0.04) 46%, rgba(255, 255, 255, 0.09)),
-    rgba(18, 20, 30, 0.4);
+  background: rgba(20, 22, 29, 0.74);
   -webkit-backdrop-filter: blur(36px) saturate(190%) brightness(0.72);
   backdrop-filter: blur(36px) saturate(190%) brightness(0.72);
-  /* One even hairline all round; the gradient above lights the top. */
-  border: 1px solid rgba(255, 255, 255, 0.3);
+  border: 1px solid rgba(255, 255, 255, 0.16);
   color: var(--text);
   box-sizing: border-box;
 }
@@ -55,27 +52,33 @@ body {
   transform: translateX(-50%);
 }
 
-/* Fixed widths: the window only ever changes height, so it never jumps sideways. */
+/* Three widths, each around the same centre: no step of a task changes it, only what the bar has to say does. */
 .pill {
+  --width: 550px;
   box-sizing: border-box;
-  width: min(750px, var(--bar-max, 750px));
+  width: min(var(--width), var(--bar-max, 550px));
   border-radius: var(--radius);
   min-height: 48px;
   animation: drop 220ms ease-out;
 }
 
+.pill[data-size="short"] { --width: 400px; }
+/* As wide as its word and the shortcut, which a person may set to a long one. */
+.pill[data-size="chip"] { width: max-content; min-width: 200px; max-width: var(--bar-max, 550px); }
+
 .pill-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   height: 46px;
   padding: 0 8px 0 12px;
 }
 
 /* A question or a failure shows in full: its title takes the lines it needs, and a notice or a detail has its own
    lines under it. The buttons stay where they are on one line. */
-.pill[data-full] .pill-row { flex-wrap: wrap; row-gap: 4px; height: auto; min-height: 32px; padding-block: 7px; }
-.pill[data-full] .actions { align-self: flex-start; margin-left: auto; }
+.pill[data-full] .pill-row { flex-wrap: wrap; row-gap: 8px; height: auto; min-height: 32px; padding-block: 11px 8px; }
+.pill[data-full] .actions { order: 2; flex: 1 1 100%; box-sizing: border-box; padding-left: 14px; }
+.pill[data-full] .actions [data-aside]:first-of-type, .pill[data-full] .actions :not([data-aside]) + [data-aside] { margin-left: auto; }
 /* A question longer than this opens the panel. */
 .pill[data-full] .title { min-width: 200px; max-height: 160px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .pill[data-full] .meta {
@@ -97,7 +100,15 @@ body {
   background: radial-gradient(circle, rgba(255, 255, 255, 0.5) 1.1px, transparent 1.6px) 0 0 / 4px 5px;
   cursor: grab;
 }
+.pill:not(:hover) .grip { opacity: 0; }
 [data-movable="false"] .grip { display: none; }
+
+.pill .btn.icon:not([aria-pressed="true"]) { border-color: transparent; background: transparent; color: var(--meta); }
+.pill .btn.icon:not(:disabled):hover { background: rgba(255, 255, 255, 0.14); color: var(--text); }
+
+/* A task runs and voice does not listen. */
+.deaf { display: inline-flex; flex: none; color: var(--meta); }
+.deaf .glyph { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
 
 .dot {
   width: 9px;
@@ -115,14 +126,11 @@ body {
 
 /* How a task ended, in colour only. Done is green for the first seconds and then settles; a failure stays red until it
    is dismissed or retried; stopped stays neutral. */
-.pill, .result { transition: background-color 400ms ease, box-shadow 400ms ease; }
-.pill[data-outcome="done"][data-fresh="true"],
+.result { transition: background-color 400ms ease, box-shadow 400ms ease; }
 .result[data-outcome="done"][data-fresh="true"] {
   background-color: rgba(52, 168, 96, 0.55);
   box-shadow: inset 0 0 0 1px var(--green);
 }
-.pill[data-outcome="done"][data-fresh="true"] .title { font-weight: 650; font-size: 15px; }
-.pill[data-outcome="failed"],
 .result[data-outcome="failed"] {
   background-color: rgba(196, 64, 56, 0.45);
   box-shadow: inset 0 0 0 1px var(--red);
@@ -184,7 +192,7 @@ body {
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
   flex: none;
 }
-.btn:focus-visible, .segment:focus-visible, .starter-chip:focus-visible, .nav-item:focus-visible, .inline-link:focus-visible, .chip-link:focus-visible {
+.btn:focus-visible, .segment:focus-visible, .starter-chip:focus-visible, .nav-item:focus-visible, .inline-link:focus-visible, .start-card:focus-visible, .provider-chip:has(:focus-visible) {
   outline: 2px solid var(--blue);
   outline-offset: 2px;
 }
@@ -199,20 +207,11 @@ body {
 .btn.icon { width: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
 .btn .glyph { width: 12px; height: 12px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 
-/* a button's shortcut, drawn as a small key cap after its label */
-.key-hint {
-  font: inherit;
-  font-size: 11px;
-  font-weight: 500;
-  margin-left: 6px;
-  padding: 0 5px;
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  border-radius: 5px;
-  color: var(--meta);
-}
-.btn.primary .key-hint { color: rgba(17, 24, 39, 0.62); border-color: rgba(17, 24, 39, 0.22); }
-.btn.icon:has(.key-hint), .panel-head .btn.icon:has(.key-hint) { width: auto; padding: 0 8px; }
-.segment .key-hint { font-size: 10px; margin-left: 4px; padding: 0 4px; }
+/* a button's shortcut, in quiet words after its label */
+.key-hint { font: inherit; font-size: 11px; font-weight: 500; margin-left: 6px; color: var(--meta); }
+.btn.primary .key-hint { color: rgba(17, 24, 39, 0.66); }
+.btn.icon:has(.key-hint) { width: auto; padding: 0 8px; }
+.segment .key-hint { margin-left: 5px; }
 
 /* the panel: input on top, then the conversation, the steps and the answer */
 /* Never taller than the screen has room for: a question's picture and its buttons must not fall outside the window. */
@@ -225,29 +224,35 @@ body {
   box-sizing: border-box;
   width: min(680px, var(--bar-max, 680px));
   border-radius: var(--radius);
-  padding: 8px;
+  padding: 8px 8px 6px;
   animation: drop 220ms ease-out;
 }
+/* While a task runs: what it does, then the box to change it. A question gets the whole width, for its picture. */
+.panel[data-running] { width: min(480px, var(--bar-max, 480px)); }
+[data-phase="confirm"] .panel[data-running] { width: min(680px, var(--bar-max, 680px)); }
+.panel[data-running] > :is(.voice-note, .cloud-status, .cloud-next) { order: 1; }
+.panel[data-running] > .ask-row { order: 2; margin: 6px -8px 0; padding: 4px 8px 0; border-top: 1px solid rgba(255, 255, 255, 0.1); }
+.panel[data-running] :is(.mics:not(:has([data-on="cloud"])), .keep, [data-part="voice-note"]) { display: none; }
+.panel[data-running] .field { font-size: 15px; }
+.panel[data-running] .ask-foot { margin-bottom: 0; border-radius: 0; background: none; padding-block: 8px 4px; }
 .panel > * { flex: none; }
 .gap { flex: 1; }
 [hidden] { display: none !important; }
 /* Every row shares two edges: text and marks start 10 px in, buttons end flush with the panel's padding. */
-.panel-head { display: flex; align-items: center; gap: 10px; padding: 4px 0 8px 10px; }
+.panel-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-height: 26px; padding: 0 0 4px 10px; }
 .panel-head .status { font-size: 13px; font-weight: 600; color: var(--meta); letter-spacing: 0.02em; }
-.panel-head .btn.icon { width: 26px; height: 26px; }
-.panel-head .btn:not(.icon) { height: 26px; padding: 0 9px; font-size: 12px; color: var(--meta); background: transparent; border-color: transparent; }
-.panel-head .btn[aria-expanded="true"],
-.panel-head .btn:not(.icon):hover { background: rgba(255, 255, 255, 0.14); color: var(--text); }
+.panel-head .btn.icon { height: 26px; }
+.panel-head .btn.icon:not(:has(.key-hint)) { width: 26px; }
+.panel-head .btn:has(.key-hint) { color: var(--meta); border-color: transparent; background: transparent; }
 .field:disabled { opacity: 0.55; }
 
 .panel-body {
   /* Set from the room the bar has on its screen, so a long answer gets most of it. */
   max-height: var(--body-max, 560px);
   overflow-y: auto;
-  margin-top: 8px;
 }
 .panel > .panel-body { flex: 0 1 auto; min-height: 0; }
-.panel-body:has(> :not([hidden])) { border-top: 1px solid rgba(255, 255, 255, 0.14); }
+.panel-body:has(> :not([hidden])) { margin-top: 6px; border-top: 1px solid rgba(255, 255, 255, 0.1); }
 
 .turns { list-style: none; margin: 0; padding: 8px 0 0 10px; }
 .turns li { display: flex; flex-direction: column; gap: 2px; padding: 6px 2px; font-size: 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
@@ -362,7 +367,7 @@ body {
 .ask-foot:not(:has(.btn)) { display: none; }
 /* A greyed out Allow keeps its label readable over any desktop. */
 .ask-foot .btn.primary:disabled { opacity: 1; background: rgba(255, 255, 255, 0.08); color: rgba(255, 255, 255, 0.8); }
-.ask-foot .btn.primary:disabled .key-hint { color: inherit; border-color: rgba(255, 255, 255, 0.22); }
+.ask-foot .btn.primary:disabled .key-hint { color: inherit; }
 /* Text on the left, "Show the rest" at the right end: never where Allow, the first answer button, appears below. */
 .scroll-hint { align-self: stretch; display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--amber); }
 .scroll-hint-text { flex: 1; min-width: 0; }
@@ -378,7 +383,8 @@ body {
 .field {
   display: block;
   box-sizing: border-box;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   min-height: 40px;
   /* On a low screen a long text gives up lines to the task under it. */
   max-height: min(208px, calc(var(--bar-height, 100vh) - 300px));
@@ -396,26 +402,33 @@ body {
 /* The question needs the room more than words typed meanwhile. */
 [data-phase="confirm"] .field { max-height: 64px; }
 
-/* Always one line, spaced the same on every system: "Ctrl+1" just fits, and a longer key of the person's own is cut
-   short in its cap. No button moves to a second line. */
-.tools { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
-.tools-end { display: flex; align-items: center; gap: 8px; margin-left: auto; flex: none; }
-/* Wide enough for each of its words, so no button beside it moves when the mode changes. */
-.run { width: 78px; padding: 0; }
+/* What the box goes on from: one line, its button at the end. */
+.following { display: flex; align-items: center; gap: 8px; padding-left: 10px; margin-bottom: 4px; font-size: 13px; color: var(--meta); }
+.following-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.following .btn { height: 26px; padding: 0 10px; font-size: 12px; }
 
-.mic[aria-pressed="true"] { color: var(--red); border-color: rgba(255, 143, 134, 0.6); }
+/* The box, the microphones and Run: these stay on the box's first line however long the text gets. */
+.ask-row { display: flex; align-items: flex-start; gap: 8px; }
+.ask-row .btn { height: 34px; margin-top: 3px; }
+.mics { display: inline-flex; flex: none; border-radius: 17px; background: rgba(255, 255, 255, 0.08); }
+.mics .btn { margin-top: 0; border-color: transparent; background: transparent; }
+.mics:hover .btn:not(:disabled):hover { background: rgba(255, 255, 255, 0.12); }
+.ask-row .mics { margin-top: 3px; }
+.keep { color: var(--meta); }
+.keep[aria-pressed="true"] { color: var(--green); background: rgba(139, 230, 168, 0.16); }
+
+/* Always one line: "Ctrl+1" fits, and a longer key of the person's own is cut short. No button moves to a second line. */
+.tools { display: flex; align-items: center; gap: 2px; margin: 6px -8px 0; padding: 6px 8px 0; border-top: 1px solid rgba(255, 255, 255, 0.1); }
+.tools > .btn { height: 28px; color: var(--meta); border-color: transparent; background: transparent; }
+.tools > .btn[aria-expanded="true"], .tools > .btn:not(:disabled):hover { background: rgba(255, 255, 255, 0.14); color: var(--text); }
+/* Wide enough for each of its words, so no button beside it moves when the mode changes. */
+.run { width: 84px; padding: 0; }
+
+.mic[aria-pressed="true"], .mic[aria-pressed="true"] .key-hint { color: var(--red); }
 .mic[aria-pressed="false"] { color: var(--meta); }
 
-/* One line whatever the mode, so choosing one moves nothing. */
-.mode-hint { margin: 0; padding: 7px 10px 4px; font-size: 13px; line-height: 18px; color: var(--meta); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.voice-note { margin: 0; padding: 0 10px; font-size: 13px; color: var(--meta); }
-.modes {
-  display: flex;
-  min-width: 0;
-  background: rgba(0, 0, 0, 0.16);
-  border-radius: 14px;
-  padding: 3px;
-}
+.voice-note { margin: 0; padding: 6px 10px 2px; font-size: 13px; color: var(--meta); }
+.modes { display: flex; min-width: 0; gap: 2px; }
 .segment {
   display: inline-flex;
   align-items: center;
@@ -426,9 +439,9 @@ body {
   color: var(--meta);
   background: transparent;
   border: 0;
-  height: 26px;
-  padding: 0 6px;
-  border-radius: 11px;
+  height: 28px;
+  padding: 0 7px;
+  border-radius: 14px;
   white-space: nowrap;
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease;
@@ -437,7 +450,7 @@ body {
 .segment:disabled { cursor: default; }
 .segment .key-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .segment:disabled:not([aria-pressed="true"]) { opacity: 0.45; }
-.segment[aria-pressed="true"] { background: rgba(255, 255, 255, 0.2); color: var(--text); }
+.segment[aria-pressed="true"] { background: rgba(255, 255, 255, 0.17); color: var(--text); }
 
 /* Starter prompts and quick tips shown on a fresh empty prompt */
 .starters { padding: 8px 10px 4px; margin-top: 4px; border-top: 1px solid rgba(255, 255, 255, 0.1); display: flex; flex-direction: column; gap: 6px; }
@@ -621,6 +634,12 @@ body {
 .model-form { margin: 16px 0; }
 .model-form summary { cursor: pointer; }
 .model-form h3 { display: inline; }
+.model-form { padding: 10px 0; border-top: 1px solid #e3e5ea; }
+.saved-model { display: flex; align-items: center; gap: 8px; margin: 6px 0; padding: 9px 12px; font-size: 13px; background: #fff; border: 1px solid #cfd3da; border-radius: 9px; }
+.saved-model .btn { flex: none; margin: 0; }
+.saved-model.on { border-color: #1f6feb; }
+.saved-model > div { flex: 1; display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.saved-model strong { font-weight: 600; }
 .alert { color: #b42318; font-weight: 500; scroll-margin: 16px; }
 .ok { color: #1a7f37; }
 .warn { color: #9a6700; }
@@ -651,22 +670,10 @@ body {
 .model-picker .field-row[hidden] { display: none; }
 .model-picker select, .model-picker input { font: inherit; padding: 6px 9px; border: 1px solid #cfd3da; border-radius: 7px; background: #fff; color: #1c1e24; min-width: 0; }
 .model-picker p:empty { display: none; }
-.example-row { display: grid; grid-template-columns: 90px minmax(0, 1fr); align-items: center; gap: 4px 14px; padding: 4px 0 8px; border-bottom: 1px solid #e3e5ea; }
-.example-row[hidden] { display: none; }
-.example-row .hint { justify-self: start; }
-.example-row .chip-link { grid-column: 2; justify-self: start; }
-.chip-link {
-  font: inherit;
-  font-size: 12px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: #1f6feb;
-  background: rgba(31, 111, 235, 0.08);
-  border: 1px solid rgba(31, 111, 235, 0.25);
-  border-radius: 999px;
-  padding: 2px 10px;
-  cursor: pointer;
-}
-.chip-link:hover { background: rgba(31, 111, 235, 0.16); border-color: rgba(31, 111, 235, 0.45); }
+.model-picker .field-row.folded { display: none; }
+.model-choice { display: grid; gap: 6px; }
+.model-choice label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.model-choice input { margin: 0; }
 .inline-link {
   font: inherit;
   padding: 0;
@@ -678,15 +685,18 @@ body {
 }
 .inline-link:hover { color: #1451b8; }
 
-/* ---- the providers with the keys found, in setup on Windows and Linux ------- */
-.provider-list { font-size: 13px; }
-.provider-row { display: flex; align-items: center; gap: 8px; padding: 6px 4px; border-bottom: 1px solid #e3e5ea; cursor: pointer; border-radius: 6px; }
-.provider-row:hover { background: rgba(31, 111, 235, 0.04); }
-.provider-row input { margin: 0; }
-.provider-row .hint { margin-left: auto; }
-.provider-row .hint.ok { color: #1a7f37; }
-.provider-list summary { padding: 6px 0; cursor: pointer; }
-.provider-list .btn { margin: 6px 0; }
+/* ---- the first page and the providers of one route, in setup ------------------ */
+.start-card { display: grid; gap: 3px; width: 100%; margin-top: 8px; padding: 13px 14px; font: inherit; font-size: 13px; line-height: 1.45; text-align: left; color: #3d4250; background: #fff; border: 1px solid #cfd3da; border-radius: 10px; cursor: pointer; }
+.start-card strong { font-size: 14px; color: #1c1e24; }
+.start-card:hover:not(:disabled) { border-color: #1f6feb; }
+.start-card:disabled { opacity: 0.5; }
+.provider-chips { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.provider-chip { position: relative; display: grid; align-content: center; min-height: 40px; padding: 4px 10px; font-size: 13px; background: #fff; border: 1px solid #cfd3da; border-radius: 8px; cursor: pointer; }
+.provider-chip:hover { border-color: #9ba3b2; }
+.provider-chip:has(:checked) { border-color: #1f6feb; box-shadow: inset 0 0 0 1px #1f6feb; }
+.provider-chip input { position: absolute; opacity: 0; }
+.provider-chip .hint { font-size: 11px; color: #1a7f37; }
+.provider-chip .hint:empty { display: none; }
 .model-picker input:disabled { background: #eceef2; }
 .welcome .how { margin: 6px 0; padding-left: 18px; font-size: 13px; line-height: 1.5; color: #3d4250; }
 .welcome .how li { margin: 8px 0; }
@@ -702,9 +712,9 @@ body {
 .welcome p { font-size: 13px; line-height: 1.5; margin: 6px 0; color: #3d4250; }
 .welcome .progress { display: flex; align-items: center; gap: 10px; font-size: 12px; color: #6b7080; }
 .welcome .dots { display: inline-flex; gap: 4px; }
-.welcome .dot { width: 16px; height: 3px; border-radius: 2px; background: #d5d8de; }
-.welcome .dot.past { background: rgba(31, 111, 235, 0.45); }
-.welcome .dot.on { background: #1f6feb; }
+.welcome .step-mark { width: 16px; height: 3px; border-radius: 2px; background: #d5d8de; }
+.welcome .step-mark.done { background: rgba(31, 111, 235, 0.45); }
+.welcome .step-mark.on { background: #1f6feb; }
 .welcome .actions { display: flex; gap: 10px; margin: 14px 0 4px; }
 .welcome .btn { color: #1c1e24; background: #fff; border-color: #cfd3da; }
 .welcome .btn:hover:not(:disabled) { background: #f3f5f8; border-color: #b7bec9; }
@@ -712,6 +722,14 @@ body {
 .welcome .btn.primary:hover:not(:disabled) { background: #1a60d1; }
 .welcome .btn:disabled { opacity: 0.5; }
 .welcome .alert { color: #b42318; }
+.welcome p.ok { color: #1a7f37; }
+.welcome p.warn { color: #9a6700; }
+.welcome .permissions { list-style: none; margin: 10px 0 4px; padding: 0; display: grid; gap: 8px; }
+.welcome .permissions li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 54px; padding: 8px 14px; font-size: 13px; background: #fff; border: 1px solid #cfd3da; border-radius: 10px; }
+.welcome .permissions li > div { display: grid; gap: 2px; color: #3d4250; }
+.welcome .permissions strong { color: #1c1e24; }
+.welcome .first-task { display: grid; gap: 3px; margin: 8px 0; padding: 12px 14px; font-size: 13px; line-height: 1.45; color: #3d4250; background: #fff; border: 1px solid #cfd3da; border-radius: 10px; }
+.welcome .first-task strong { color: #1c1e24; }
 .welcome .status { display: flex; align-items: center; gap: 8px; color: #6b7080; }
 .welcome .spinner { width: 10px; height: 10px; border-radius: 50%; border: 2px solid #cfd3da; border-top-color: #1f6feb; animation: spin 0.9s linear infinite; }
 .welcome kbd { font: inherit; font-weight: 600; padding: 1px 6px; border: 1px solid #cfd3da; border-bottom-width: 2px; border-radius: 5px; background: #fff; }
@@ -720,11 +738,13 @@ body {
 /* The speaker button by the status: amber while Cloud voice is muted. */
 .sound[data-muted="true"] { color: #1d1f24; background: var(--amber); }
 .sound[data-muted="true"] .glyph:first-child, .sound[data-muted="false"] .glyph:last-child { display: none; }
-.mic .glyph:last-child, .mic[aria-pressed="true"] .glyph:first-child { display: none; }
-.mic[aria-pressed="true"] .glyph:last-child { display: block; }
+/* The panel's microphone has both icons, a pill's only the one it needs. */
+.mic .glyph:nth-of-type(2), .mic[aria-pressed="true"] .glyph:nth-of-type(1):not(:only-of-type) { display: none; }
+.mic[aria-pressed="true"] .glyph:nth-of-type(2) { display: block; }
 /* Cloud voice: loud on purpose while speech and the screen leave the machine. */
-.mic[data-on="cloud"] { background: #c2410c; border-color: #fb923c; color: #fff; }
-.cloud-status { display: flex; align-items: center; gap: 8px; padding: 0 0 4px 10px; }
+.mic[data-on="cloud"], .mic[data-on="cloud"] .key-hint { color: #fff; }
+.mic[data-on="cloud"] { background: #c2410c; border-color: #fb923c; }
+.cloud-status { display: flex; align-items: center; gap: 8px; padding: 6px 0 4px 10px; }
 .cloud-off { height: 26px; padding: 0 10px; font-size: 12px; }
 .cloud-note { flex: 1; min-width: 0; margin: 0; font-size: 13px; color: var(--meta); }
 .cloud-next { display: flex; align-items: center; gap: 6px; padding: 0 0 4px 10px; }
@@ -741,16 +761,7 @@ body {
 .voice-item input { flex: 1 1 160px; min-width: 0; font: inherit; padding: 5px 9px; border: 1px solid rgba(255, 255, 255, 0.24); border-radius: 9px; background: rgba(0, 0, 0, 0.2); color: inherit; }
 .voice-item .btn { height: 28px; padding: 0 12px; font-size: 12px; }
 .voice-error { flex-basis: 100%; }
-.welcome .voice-fields { border: 0; margin: 0; padding: 0; min-width: 0; }
-.welcome .recommended-note {
-  padding: 8px 11px;
-  border-radius: 8px;
-  background: rgba(31, 111, 235, 0.08);
-  border: 1px solid rgba(31, 111, 235, 0.22);
-  color: #1c1e24;
-}
-.welcome .voice-title-row { display: inline-flex; align-items: center; gap: 6px; }
-.welcome .recommended-badge {
+.recommended-badge {
   font-size: 11px;
   font-weight: 600;
   padding: 1px 7px;
@@ -768,15 +779,7 @@ body {
 .welcome .verify-box[hidden] { display: none; }
 .welcome .verify-rows p { margin: 4px 0; font-size: 12.5px; }
 .welcome .actions { flex-wrap: wrap; }
-.welcome .voice-option { display: grid; grid-template-columns: auto 1fr auto; gap: 2px 10px; padding: 10px 12px; margin-top: 8px; font-size: 13px; background: #fff; border: 1px solid #cfd3da; border-radius: 8px; cursor: pointer; align-items: center; }
-.welcome .voice-option:hover { border-color: #9ba3b2; }
-.welcome .voice-option:has(:checked) { border-color: #1f6feb; }
-.welcome .voice-option .hint { grid-column: 2 / -1; }
-.welcome .voice-option .recommended-badge { grid-row: 1; grid-column: 3; justify-self: end; }
-.welcome .voice-details { display: flex; flex-direction: column; gap: 6px; margin: 10px 0 0; font-size: 13px; }
-.welcome .voice-details[hidden] { display: none; }
-.welcome .voice-details select, .welcome .voice-item input { font: inherit; padding: 6px 9px; color: #1c1e24; background: #fff; border: 1px solid #cfd3da; border-radius: 7px; }
-.welcome .voice-error { margin: 0; color: #b42318; }
+
 
 .past { list-style: none; padding: 6px 0 0; }
 .past li:has(> .past-body:not([hidden])) { border-radius: 11px; background: rgba(255, 255, 255, 0.1); }
@@ -813,4 +816,21 @@ body {
 .cloud-note[data-on="true"] { color: var(--meta); font-size: 12px; }
 .cloud-badge { flex: none; font-size: 12px; font-weight: 700; color: #fff; background: #c2410c; border-radius: 999px; padding: 2px 8px; }
 .cloud-badge[data-voice="hearing"] { background: #15803d; }
-.cloud-badge[data-voice="off"] { background: rgba(255, 255, 255, 0.14); font-weight: 500; }
+.cloud-badge[data-voice="connecting"] { background: #475569; }
+/* Three bars that move: the microphone picks up speech. */
+.cloud-badge[data-sound]::before {
+  content: "";
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 5px;
+  vertical-align: -1px;
+  background: linear-gradient(#fff, #fff) 0 50%, linear-gradient(#fff, #fff) 50% 50%, linear-gradient(#fff, #fff) 100% 50%;
+  background-repeat: no-repeat;
+  background-size: 2px 40%, 2px 100%, 2px 60%;
+  animation: sound 700ms ease-in-out infinite alternate;
+}
+@keyframes sound { to { background-size: 2px 100%, 2px 40%, 2px 90%; } }
+
+.settings .ui-language { display: grid; gap: 6px; margin: 16px 10px 0; font-size: 12px; color: #505663; }
+.settings .ui-language select { width: 100%; padding: 6px 8px; font: inherit; font-size: 13px; color: #1c1e24; background: white; border: 1px solid #cbd0db; border-radius: 7px; }

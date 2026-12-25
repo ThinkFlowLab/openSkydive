@@ -1,5 +1,6 @@
 import pytest
 
+from openskydive_bridge.id_ledger import WINDOW_FOR_KEYS
 from openskydive_bridge.preamble import mode_preamble, with_preamble
 
 
@@ -85,3 +86,28 @@ def test_mac_act_batches_predictable_steps_and_keeps_checks(monkeypatch):
         assert "run_plan" not in mode_preamble(mode)
     monkeypatch.setattr(sys, "platform", "linux")
     assert "run_plan" not in mode_preamble("act")
+
+
+@pytest.mark.parametrize("mode", ["act", "dry", "guide"])
+def test_the_model_is_told_what_its_code_may_import(mode):
+    """(error retries 12-23) The driver's guide says to import SDK types from computer_use when needed, and code_check
+    refuses that; its worker has no ``time`` unless the code imports it. Both cost a failed call each time."""
+    from openskydive_bridge.code_check import ALLOWED_MODULES
+
+    text = mode_preamble(mode)
+    assert "Import nothing from computer_use" in text and "import time before time.sleep" in text
+    assert all(module in text for module in ALLOWED_MODULES if "." not in module)
+
+
+@pytest.mark.parametrize("platform, told", (("darwin", False), ("linux", True), ("win32", True)))
+def test_the_model_is_told_where_list_windows_does_not_work(monkeypatch, platform, told):
+    monkeypatch.setattr("openskydive_bridge.preamble.sys.platform", platform)
+    assert ("computer.list_windows does not work on this system" in mode_preamble("act")) is told
+
+
+@pytest.mark.parametrize("platform, told", (("darwin", False), ("linux", False), ("win32", True)))
+def test_on_windows_the_model_is_told_to_name_the_window_its_keys_go_to(monkeypatch, platform, told):
+    # A read without window= leaves the driver on Windows with no input window (54 of 54 reads, 12-23), and the keys
+    # after it were refused.
+    monkeypatch.setattr("openskydive_bridge.preamble.sys.platform", platform)
+    assert all((WINDOW_FOR_KEYS in mode_preamble(mode)) is told for mode in ("act", "dry", "guide"))

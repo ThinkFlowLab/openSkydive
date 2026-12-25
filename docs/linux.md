@@ -21,6 +21,15 @@ window to request. Keys go to the Secret Service keyring (GNOME Keyring or KWall
 That part runs on the system Python, `/usr/bin/python3`. Set `COMPUTER_USE_PYTHON` to use another one. The agent's
 authors test on Debian 13 and report that listing apps can time out on Debian 12.
 
+The bridge starts the driver with its own Python. Where the driver is installed in another Python, set
+`OPENSKYDIVE_DRIVER_PYTHON` to that program: the bridge checks the patches of the driver installed there, and starts it
+with the same options. Keep that driver on the patches of this version: an older one may refuse a newer call. The
+variable works the same on macOS and Windows, except that on Windows openSkydive may take such a driver's own console for
+a terminal you have open, and ask before more steps. It counts only when the app itself, or a bridge
+you run on its own, is started with it: the app does not look it up in your shell profile. `scripts/setup-agent.sh` does not
+change that Python. The bridge's own Python still needs computer-use too: the agent's part of it and the list of running
+apps run there, and on macOS so does the permission check. The check of patch 0009 is used only when both have that patch.
+
 What differs on Linux:
 
 - In Background mode, openSkydive asks before every step that clicks or types. The Linux driver may bring the app to the

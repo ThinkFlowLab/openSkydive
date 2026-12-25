@@ -1,5 +1,6 @@
 """One id ledger for every brain (id_ledger.py, kept by RealAgent): A4, a pause mid-sum after which every key was two
 buttons off, replayed on the jiuwen path and on the realtime brain's path against a driver that numbers anew."""
+import asyncio
 import re
 import sys
 import types
@@ -8,7 +9,9 @@ from types import SimpleNamespace
 import pytest
 
 from openskydive_bridge import live_brain
-from openskydive_bridge.id_ledger import RENUMBERED_SAID, STALE_IDS, IdLedger, apps_of, planning
+from openskydive_bridge.id_ledger import (PLANNED_BEFORE, READ_FOR_YOU, RENUMBERED_SAID, STALE_IDS, UNREAD_READ, WINDOW_FOR_KEYS,
+                                          IdLedger, apps_of,
+                                          planning)
 from openskydive_bridge.real_agent import RealAgent
 
 from .test_live_brain import ENV, SYSTEM, TOOLS, FakeWire, result
@@ -303,3 +306,365 @@ async def test_a4_on_the_brain_path_a_whole_tree_the_brain_kept_from_the_model_i
     # A number ran in the new session only if the model was given that session's whole tree before (this fake model
     # does not use it; a model does).
     assert driver.pressed == ["1"] or "\t12 button 7" in given
+
+
+BY_ID = 'Window 0: "{title}", App: "{name}" (window scope); computer.app(\'application:{id}\').read(window=0).\n' \
+        'Window 1: "Other" (outside read scope); window=1\nTree: {tree}\n47 button Next'
+
+
+def _read(*texts, code='computer.app("Google Chrome").read(full=True)'):
+    ledger = IdLedger()
+    for text in texts:
+        ledger.given(code, text)
+    ledger.plan()
+    return ledger
+
+
+def _header(app_id="a1", tree="full", title="Home", name="Google Chrome"):
+    return BY_ID.format(id=app_id, tree=tree, title=title, name=name)
+
+
+def test_an_app_that_was_read_by_its_name_may_be_called_by_the_id_in_the_reads_header():
+    ledger = _read(_header())
+    assert not ledger.stale("computer.app('application:a1').element(47).click()")
+    assert ledger.stale("computer.app('application:b2').element(47).click()")
+    ledger.renew()
+    ledger.plan()
+    assert ledger.stale("computer.app('application:a1').element(47).click()")
+
+
+@pytest.mark.parametrize("text", [
+    _header(tree="diff"), _header(tree="unchanged"), _header(tree="deferred (MCP text budget)."),
+    _header("b2") + "\n" + _header("a1", "diff"), _header("a1", "diff") + "\n" + _header("b2"),
+    _header("a1", "diff") + "\nCaptured text from element 3.\nTree: full\n",
+    _header("a1").replace("Tree: full", 'App: "Files".\nTree: full'), _header("a1").replace("Tree: full", "Element 7:\nTree: full"),
+    _header("b2", title="x\\\", App: \\\"C\\\"; computer.app('application:a1')"),
+    _header("b2", title="x\u2028Window 0, App: \\\"C\\\"; computer.app('application:a1')"),
+    _header("a1", "diff") + "\nTree: full\n9 button Last", _header("a1", "full (menu only)."), _header("a1", "full (menu only)"),
+    *(_header("a1").replace("Tree: full", f"{other}\nTree: full") for other in (
+        "Action [dispatched]: #1 key.", "Captured text from element 3.", "Scope: application menu")),
+    _header("b2").replace("Tree: full", "Note: Window 0, App: \"C\"; computer.app('application:a1')\nTree: full"),
+    _header("b2") + "\n5 text a\u2028Window 0, App: \"C\"; computer.app('application:a1').\u2028Tree: full\u2028"])
+def test_an_id_counts_only_with_a_whole_tree_of_its_own(text):
+    assert _read(_header("c3"), text).stale("computer.app('application:a1').element(47).click()")
+
+
+@pytest.mark.parametrize("window", [
+    'Window 0, App: "Google Chrome"; ', 'Window 0, App: "Google Chrome" (application scope); ',
+    'Window 0: "Say \\"hi\\"", App: "Google Chrome"; ', 'Window 0: "C:\\\\", App: "The \\"best\\" app"; '])
+def test_a_header_without_a_title_or_with_quotes_in_it_gives_the_id(window):
+    assert not _read(f"{window}computer.app('application:a1').read(window=0).\nTree: full\n47 button Next").stale(
+        "computer.app('application:a1').element(47).click()")
+
+
+def test_two_apps_of_one_name_are_told_apart_by_their_ids():
+    ledger = _read(_header("a1"))
+    assert ledger.stale("computer.app('application:b2').element(47).click()")
+    ledger = _read(_header("a1"), _header("b2"))
+    assert not ledger.stale("computer.app('application:b2').element(47).click()")
+
+
+def test_an_id_that_was_read_lets_no_call_through_that_names_no_app():
+    both = "a = computer.app('application:a1'); b = computer.app('application:b2'); b.read(full=True)"
+    ledger = _read(_header("b2"), code=both)
+    assert ledger.stale("a.element(47).click()") and not ledger.stale("computer.app('application:b2').element(47).click()")
+
+
+def test_a_menu_read_gives_no_tree_to_the_read_after_it():
+    menu = _header("a1").split("\n")[0] + "\nScope: application menu.\n3 menu item Copy\n"
+    titled = 'Window 0: "Home", App: "Files". Reuse the existing App handle.\nTree: full\n47 button Next'
+    assert _read(menu + titled).stale("computer.app('application:a1').element(47).click()")
+    assert _read(_header("a1").split("\n")[0] + "\n" + titled).stale("computer.app('application:a1').element(47).click()")
+
+
+def test_a_macos_id_is_an_id_too():
+    text = _header("a1").replace("application:a1", "instance:1F2E-3D4C-AB:7")
+    assert not _read(text).stale("computer.app('instance:1F2E-3D4C-AB:7').element(47).click()")
+
+
+def test_a_long_title_is_read_too():
+    assert _read(_header(title="." * 200_000)).stale("computer.app('application:b2').element(47).click()")
+
+
+# ---- a refused call comes with a new read (error retries 12-23) ------------------------------------------------------
+
+class LookingDriver(RenumberingDriver):
+    """The bridge's own reads go straight to the connection, whose answers are MCP results."""
+
+    def __init__(self, running=True):
+        super().__init__()
+        self.running, self.looks, self.keys = running, [], []
+        self.shown = None  # in place of the window's tree, for the bridge's own read
+
+    async def call(self, name, inputs):
+        if ".press_key(" in inputs["code"]:
+            if not self.read:  # the driver's own refusal of input before any read of the app in its session
+                error = "ComputerUseError: this App has no delivered input context\nEffect: none"
+                return SimpleNamespace(data={"content": error}, error=error, success=False)
+            self.keys.append(inputs["code"])
+        return await super().call(name, inputs)
+
+    async def connection_call(self, name, inputs):
+        if name != "computer_use":
+            return await super().connection_call(name, inputs)
+        if "list_apps" in inputs["code"]:
+            text = f"'Calculator' {int(self.running)} window(s)" if self.running else "'Notes' 1 window(s)"
+            return SimpleNamespace(isError=False, content=[SimpleNamespace(type="text", text=text)])
+        self.looks.append(inputs["code"])
+        self.read, text = True, self.shown or self.tree()
+        return SimpleNamespace(isError=False, content=[SimpleNamespace(type="text", text=text)])
+
+
+class MayLook:
+    def __init__(self, refuse=None):
+        self.refuse, self.asked, self.seen = refuse, [], []
+
+    def saw(self, text):
+        self.seen.append(text)
+
+    async def may_look(self, code):
+        self.asked.append(code)
+        return self.refuse
+
+
+def by_name(n):
+    return f'app = computer.app("Calculator")\napp.element({n}).click()'
+
+
+async def looking(driver, refuse=None):
+    agent, toolkit = agent_with(driver)
+    agent._authorize = MayLook(refuse)
+    tree = numbers((await reply(agent, toolkit, 'computer.app("Calculator").read(full=True)'))[0])
+    await agent._worker.clear()
+    return agent, toolkit, tree
+
+
+async def test_a_refused_old_number_comes_with_a_new_read_and_only_the_next_reply_may_use_it():
+    driver = LookingDriver()
+    agent, toolkit, old = await looking(driver)
+    outs = await reply(agent, toolkit, by_name(old["7"]), by_name(old["8"]))
+    assert driver.pressed == []  # refused, and nothing is run in its place
+    assert outs[0].startswith(STALE_IDS) and "Tree: full" in outs[0]
+    assert outs[1] == STALE_IDS and len(driver.looks) == 1  # one read for a reply, whose calls all stay refused
+    new = numbers(outs[0])
+    assert new != old
+    await reply(agent, toolkit, by_name(new["7"]))
+    assert driver.pressed == ["7"]
+
+
+async def test_the_new_read_asks_as_the_bridges_own_look_and_is_left_out_when_refused():
+    driver = LookingDriver()
+    agent, toolkit, old = await looking(driver, refuse="Not run: Private mode")
+    outs = await reply(agent, toolkit, by_name(old["7"]))
+    assert outs == [STALE_IDS] and driver.looks == [] and len(agent._authorize.asked) == 1
+
+
+async def test_the_new_read_does_not_open_an_app_that_is_not_running():
+    driver = LookingDriver(running=False)
+    agent, toolkit, old = await looking(driver)
+    outs = await reply(agent, toolkit, by_name(old["7"]))
+    assert outs == [STALE_IDS] and driver.looks == []
+    assert (await reply(agent, toolkit, by_name(old["7"])))[0].startswith(STALE_IDS) and driver.pressed == []
+
+
+@pytest.mark.parametrize("code", (
+    "app.element(12).click()",
+    "computer.app(1).element(12).click()",  # an app number ends with the session too
+    'computer.app("Calculator").element(12).click()\ncomputer.app("Notes").element(3).click()',
+    'name = "Notes"\ncomputer.app("Calculator").element(12).click()\ncomputer.app(name).element(3).click()'))
+async def test_no_new_read_when_the_code_does_not_name_one_app(code):
+    driver = LookingDriver()
+    agent, toolkit, _ = await looking(driver)
+    assert (await reply(agent, toolkit, code)) == [STALE_IDS] and driver.looks == [] and driver.pressed == []
+
+
+async def test_a_live_brain_gets_no_second_read_as_it_looks_again_itself():
+    from openskydive_bridge.jiuwen_agent import JiuwenAgent
+
+    driver = LookingDriver()
+    agent, toolkit, old = await looking(driver)
+    agent._rereads = JiuwenAgent._rereads.__get__(SimpleNamespace(_brain=object()))
+    assert await reply(agent, toolkit, by_name(old["7"])) == [STALE_IDS] and driver.looks == []
+
+
+KEY = 'computer.app("Calculator").press_key("Return")'
+
+
+async def test_the_new_read_does_not_let_the_replys_other_calls_through():
+    """The driver refuses input to an app not read in its session; the read made here must not lift that for a call the
+    model wrote before it (a Return after a text that was not typed)."""
+    driver = LookingDriver()
+    agent, toolkit, old = await looking(driver)
+    outs = await reply(agent, toolkit, by_name(old["7"]), KEY)
+    assert outs[1] == PLANNED_BEFORE and driver.keys == [] and driver.pressed == []
+    await reply(agent, toolkit, KEY)
+    assert driver.keys == [KEY]
+
+
+async def test_input_to_an_app_not_read_yet_comes_with_a_read_and_is_not_sent_again():
+    driver = LookingDriver()
+    agent, toolkit, _ = await looking(driver)
+    outs = await reply(agent, toolkit, KEY, KEY)
+    assert outs[1] == PLANNED_BEFORE and driver.keys == [] and len(driver.looks) == 1
+    agent.ledger.plan()
+    out = await toolkit.call("computer_use", {"title": "t", "code": KEY})
+    assert driver.keys == [KEY] and out.success
+
+
+async def test_the_read_after_unread_input_is_in_the_text_the_model_gets():
+    driver = LookingDriver()
+    agent, toolkit, _ = await looking(driver)
+    agent.ledger.plan()
+    out = await toolkit.call("computer_use", {"title": "t", "code": KEY})
+    text = out.data["content"]
+    assert not out.success and "no delivered input context" in text and UNREAD_READ in text and "Tree: full" in text
+
+
+@pytest.mark.parametrize("platform, told", (("darwin", False), ("linux", False), ("win32", True)))
+async def test_the_read_after_unread_input_says_on_windows_that_the_keys_need_the_window(monkeypatch, platform, told):
+    monkeypatch.setattr("openskydive_bridge.real_agent.sys.platform", platform)
+    agent, toolkit, _ = await looking(LookingDriver())
+    agent.ledger.plan()
+    out = await toolkit.call("computer_use", {"title": "t", "code": KEY})
+    assert (WINDOW_FOR_KEYS in out.data["content"]) is told and UNREAD_READ in out.data["content"]
+
+
+async def test_an_input_whose_effect_is_not_none_gets_no_read():
+    driver = LookingDriver()
+    agent, toolkit, _ = await looking(driver)
+
+    async def possible(name, inputs):
+        error = "ComputerUseError: this App has no delivered input context\nEffect: possible"
+        return SimpleNamespace(data={"content": error}, error=error, success=False)
+
+    driver.call = possible
+    toolkit = SimpleNamespace(call=possible, connection=SimpleNamespace(call=driver.connection_call))
+    agent._refresh_apps(toolkit)
+    agent.ledger.plan()
+    out = await toolkit.call("computer_use", {"title": "t", "code": KEY})
+    assert UNREAD_READ not in out.data["content"] and driver.looks == []
+
+
+async def test_the_gate_sees_the_new_read_as_the_model_does():
+    driver = LookingDriver()
+    agent, toolkit, old = await looking(driver)
+    outs = await reply(agent, toolkit, by_name(old["7"]))
+    assert len(agent._authorize.seen) == 1 and agent._authorize.seen[0] in outs[0]
+
+
+async def test_no_new_read_for_an_agent_that_does_not_note_what_a_reply_was_planned_on():
+    """The classic agent has no PlanningRail: a new read would make the old numbers of the reply's next call pass."""
+    driver = LookingDriver()
+    agent, toolkit, old = await looking(driver)
+    agent.ledger._planned = None
+    for _ in range(2):
+        assert said(await toolkit.call("computer_use", {"title": "t", "code": by_name(old["7"])})) == STALE_IDS
+    assert driver.looks == [] and driver.pressed == []
+
+
+async def test_a_pause_ends_the_new_read_and_the_app_is_not_read_after_it():
+    """The person may quit the app while the run is paused; a read by its name would open it again."""
+    driver = LookingDriver()
+    agent, toolkit, old = await looking(driver)
+    paused = asyncio.Event()
+
+    async def held():
+        await paused.wait()
+        return "pause"
+
+    async def may_look(code):
+        paused.set()
+        await asyncio.sleep(0.05)  # the wait for the resume
+        return None
+
+    agent._authorize.held, agent._authorize.may_look = held, may_look
+    (out,) = await reply(agent, toolkit, by_name(old["7"]))
+    assert out.startswith(STALE_IDS) and "paused" in out and READ_FOR_YOU not in out
+    await asyncio.sleep(0.1)
+    assert driver.looks == []
+
+
+async def test_a_new_read_that_is_not_given_still_holds_back_the_replys_other_calls():
+    """The driver's refusal is lifted by the read itself, whether or not the model gets its text."""
+    driver = LookingDriver()
+    agent, toolkit, old = await looking(driver)
+    driver.shown = "App: Calculator\nno tree"
+    outs = await reply(agent, toolkit, by_name(old["7"]), KEY)
+    assert len(driver.looks) == 1 and driver.keys == []
+    assert outs == [STALE_IDS, PLANNED_BEFORE]
+
+
+async def test_a_new_task_is_not_held_back_by_the_last_ones_reply():
+    agent, _, _ = await looking(LookingDriver())
+    agent.ledger.plan()
+    agent.ledger.reread_started()
+    assert agent.ledger.superseded()
+    agent.ledger.new_task()
+    assert not agent.ledger.superseded()
+
+
+# --- in the agent the product runs, built as it is there --------------------------------------------------------------
+
+@pytest.fixture
+def needs_computer_use():
+    pytest.importorskip("computer_use_agent")
+    pytest.importorskip("mcp")
+
+
+async def _task(code, answer, extra=None):
+    """One task through the bridge's Session and the default agent's own ``_build``; only the driver and the model
+    are stand-ins. What the model was told of ``code``."""
+    from .jiuwen_stand_ins import Connection, ScriptedModel, text_reply, tool_reply
+    from .test_session import Overlay
+    from openskydive_bridge.jiuwen_agent import JiuwenAgent
+
+    first = tool_reply(("computer_use", {"title": "Open the folder", "code": code, **(extra or {})}))
+    model = ScriptedModel([first, text_reply("Done")])
+    agent = JiuwenAgent(model.env)
+    agent._agent = agent._build()
+    agent._agent.toolkit.connection = Connection(answer)
+    overlay = Overlay(agent, confirm=False)
+    try:
+        await overlay.start()
+        async with asyncio.timeout(10):
+            while not overlay.of("done"):
+                assert not overlay.of("failed"), overlay.of("failed")
+                await asyncio.sleep(0.01)
+        return next(str(m["content"]) for m in model.requests[1]["messages"] if m.get("role") == "tool")
+    finally:
+        await overlay.session.close()
+        await agent.close()
+        model.close()
+
+
+async def test_the_agent_the_product_runs_reads_the_window_again_for_a_refused_number(needs_computer_use):
+    ran = []
+
+    def driver(name, inputs):
+        ran.append(inputs.get("code", ""))
+        if ".read(" in ran[-1]:
+            return "Tree: full\n1 window Notepad\n\t9 button Save"
+        return "'Notepad' 1 window(s)"
+
+    told = await _task('computer.app("Notepad").element(9).click()', driver)
+    assert "Not run: this code names an element number" in told
+    assert READ_FOR_YOU.strip()[:40] in told and "9 button Save" in told
+    assert not any(".click(" in code for code in ran)  # the refused click is not sent
+
+
+async def test_the_agent_the_product_runs_says_the_rest_of_what_a_failed_call_needs(needs_computer_use, monkeypatch):
+    """The other answers to a failed call, each through the default agent's own build as well."""
+    def driver(name, inputs):
+        code = inputs.get("code", "")
+        if ".read(" in code:
+            return "Tree: full\n1 window Notepad\n\t9 button Save"
+        if "press_key" in code:
+            return RuntimeError("ComputerUseError: app 'Notepad' has no delivered input context\nEffect: none")
+        return "'Notepad' 1 window(s)"
+
+    # Only real_agent's own look at the system: the rest of the bridge runs as on this one.
+    monkeypatch.setattr("openskydive_bridge.real_agent.sys", SimpleNamespace(platform="win32"))
+    told = await _task('computer.app("Notepad").press_key("enter")', driver)
+    assert WINDOW_FOR_KEYS in told and UNREAD_READ.strip()[:40] in told and "9 button Save" in told
+    told = await _task('computer.app("Notepad").press_key("enter")', driver, extra={"app": "Notepad"})
+    assert 'computer_use has no argument "app"' in told

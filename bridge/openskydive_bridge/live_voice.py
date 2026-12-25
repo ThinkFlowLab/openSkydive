@@ -117,6 +117,7 @@ REPLY_TIMEOUT_S = 8.0  # a held turn with no reply by then lets the hands go, an
 # here: on a slow line a 15 s sentence reached DashScope 2-8 s late (2026-12-21), and every reply then came within 1 s.
 # Until that word, the turn waits while the sentence is still on its way, but never longer than this in all.
 REPLY_CAP_S = 30.0
+RESUME_WORDS = ("继续", "继续执行", "继续当前任务", "继续刚才的任务", "继续执行任务", "请继续", "恢复执行")
 # How long after the estimated end of the app's own audio speech may still be its echo, if it says the app's own words
 # (``voice_decide.echoes``): the estimate is from when the audio arrived, with 0.16 s for jitter, and the speakers'
 # buffer (Windows keeps 40 ms queued), a Bluetooth link (0.1-0.3 s, not measured here) and the speech detector's
@@ -137,6 +138,7 @@ VOICE_CANNOT_RESUME = "paused by the pause button: press Resume"
 # A new request said while a task runs waits (``_queued``) and starts when that task ends by itself (user's decision,
 # 2026-12-21); a failure or the cancel button drops it, and so does the ear's ``cancel_queued``.
 QUEUED = "queued: it starts when this task ends"
+DUPLICATE_PAUSED = ("任务已暂停，重复指令未再次排队。请点击“继续”。", "Paused. Duplicate not queued. Press Resume.")
 NOT_STARTED = "not started: the task before it did not finish"
 # A request said before the sentence the user is still saying (a long one split by a breath): it starts when that
 # sentence ends, unless that sentence pauses or stops (v8.1, 2026-12-21).
@@ -182,6 +184,8 @@ LANGUAGE_REFUSED = "Cloud voice could not take My language: it guesses your lang
 SAY_AGAIN_ZH = "没听清，请再说一遍"  # words with no call and nothing said back, no task running (Windows test, 12-22)
 SAY_AGAIN = "Didn't catch that request: say it again"  # a request or change with no words heard (``voice_alert``)
 # A sentence that may have begun before the microphone was open (``_Turn.cut_in``): it never runs without its start.
+NO_REPLY_ZH = "没有收到回复，指令未执行"  # its words are in the box, to be checked and sent
+NO_REPLY_EN = "No reply came, so this did not run"
 START_MISSED_ZH = "没听到开头，请再说一遍"
 START_MISSED_EN = "The start of that was missed: say it again"
 # A sentence begun this soon after the one whose request started the running task is its rest (a breath split it):
@@ -391,11 +395,15 @@ class _Turn:
     held: bool = False
     local_words: str = ""  # final spotter result for checking numbers, approvals and a cloud resume
     connect_failed: bool = False
+    no_reply: bool = False  # the model had it and never answered (``_let_go_without_reply``)
     partial: str = ""  # the words so far, from this machine's recognizer: shown while they are said
     faint: bool = False  # all microphone frames were below the task threshold
     clear_frames: int | None = None  # counted on the microphone path only
     speech_s: float = 0.0  # from its first voiced sound to its last, by the detector
     loudest: float = 0.0  # the RMS of its loudest microphone frame: logged in dBFS
+    disconnected: bool = False  # no more replies can arrive on this connection
+    delivery_note: str = ""  # reason shown through the usual draft or pause path
+    retry_resume: str = ""  # a committed resume that received no decision, never an instruction to execute
     unfinished_before: bool = False  # speech started over an unresolved turn of this paused task
     spotting: bool = False  # the spotter has this sentence (until it is finished)
     local: bool = False  # the spotter hears it first: the model gets nothing until it is handed over
@@ -431,6 +439,7 @@ class _Turn:
     asking: bool = False  # the model was asked to say an answer or a question back, in a reply of its own (``respond``)
     unsaid: bool = False  # that reply is owed, and no sound of it has come
     asked: bool = False  # it was too vague (``needs_which``): a running task stays held
+    duplicate_paused: bool = False  # a retry already running or queued, not an undelivered change
     handed: bool = False  # it is on its way to the running task as a change, or arrived
     one_hearing: bool = False  # its words are this machine's recognizer's alone: no cloud transcript came
     checking: bool = False  # a long number in it was heard once: it was read back, and waits for a yes (``_confirm``)
@@ -459,6 +468,17 @@ class _Turn:
         return vd.hold(words) and (not self.nothing_to_hold or vd.only_hold(words))
 
     @property
+    def told_why(self) -> bool:
+        """The user was told why no reply comes."""
+        return self.failed or self.connect_failed
+
+    @property
+    def came_to_something(self) -> bool:
+        """The model answered it, or it was dealt with or kept on this machine."""
+        return bool(self.reply_bytes or self.called or self.handled or self.joined or self.intents
+                    or self.withheld)
+
+    @property
     def kept_here(self) -> bool:
         """None of it goes to the model: this machine could not hear it, or may have missed its start."""
         return self.withheld or self.cut_in
@@ -485,11 +505,22 @@ class Ledger:
         if self._path is None:
             return self._mine
         try:
-            text = self._path.read_text(encoding="utf-8") if self._path.exists() else ""
-            return self._parse(text) + self._mine
-        except (OSError, ValueError, KeyError, TypeError):
-            log.warning("Cloud voice spend ledger unreadable: counted as the cap reached")
-            self._write([(self._wall(), self._mono(), self.BROKEN_USD)], append=False)
+            if not self._path.exists():
+                return self._mine
+            with open(self._path, "r+", encoding="utf-8") as file:
+                _lock(file)
+                file.seek(0)
+                try:
+                    return self._parse(file.read()) + self._mine
+                except (ValueError, KeyError, TypeError):
+                    # Only replace malformed data while still holding the same lock.
+                    at, mono = self._wall(), self._mono()
+                    file.seek(0)
+                    file.write(json.dumps({"at": at, "mono": mono, "usd": self.BROKEN_USD}) + "\n")
+                    file.truncate()
+                    return [(at, mono, self.BROKEN_USD)]
+        except OSError:
+            log.warning("Cloud voice spend ledger unavailable: counted as the cap reached")
             return [(self._wall(), self._mono(), self.BROKEN_USD)]
 
     @staticmethod
@@ -505,16 +536,15 @@ class Ledger:
     def _recent(self) -> list[tuple[float, float, float]]:
         return [e for e in self._entries() if self._age(e[0], e[1]) <= 3600]
 
-    def _write(self, entries: list[tuple[float, float, float]], *, append: bool) -> bool:
+    def _append(self, entry: tuple[float, float, float]) -> bool:
         if self._path is None:
             return False
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             with open(self._path, "a", encoding="utf-8") as file:  # never "w": that empties it before the lock
                 _lock(file)
-                if not append:
-                    file.truncate(0)  # under the lock: another bridge's lines are not lost between open and lock
-                file.write("".join(json.dumps({"at": at, "mono": mono, "usd": usd}) + "\n" for at, mono, usd in entries))
+                at, mono, usd = entry
+                file.write(json.dumps({"at": at, "mono": mono, "usd": usd}) + "\n")
             return True
         except OSError as error:
             log.info("Cloud voice spend ledger not written: %s", type(error).__name__)
@@ -540,7 +570,7 @@ class Ledger:
         if self._path is None:
             self._mine[:] = [*self._recent(), entry]
             return
-        if not self._write([entry], append=True):
+        if not self._append(entry):
             self._mine[:] = [*(e for e in self._mine if self._age(e[0], e[1]) <= 3600), entry]
             return
         if len(self._entries()) > 200:  # old lines go now and then
@@ -580,7 +610,12 @@ class Ledger:
 def _lock(file) -> None:
     try:
         import fcntl
-    except ImportError:  # Windows: lines are short appends, which do not interleave
+    except ImportError:
+        import msvcrt
+
+        # Lock the same byte even on an empty file or an append handle parked at EOF.
+        file.seek(0)
+        msvcrt.locking(file.fileno(), msvcrt.LK_LOCK, 1)
         return
     fcntl.flock(file.fileno(), fcntl.LOCK_EX)  # let go when the file closes
 
@@ -850,7 +885,7 @@ class LiveVoice:
         self._mark("live_input_behind", turn=turn.n if turn is not None else 0, connected=self._backend is not None)
         self._say_state(SLOW_NETWORK)
         if self._backend is not None:
-            self._dropping = asyncio.create_task(self._close())
+            self._dropping = asyncio.create_task(self._close_and_say(SLOW_NETWORK))
 
     def lost_microphone(self) -> None:
         """The device stopped by itself and is opened again: nobody listens from here to its next frame. A GPT-Live
@@ -1396,6 +1431,10 @@ class LiveVoice:
         self._behind_start = False
         self._behind_guide = False
 
+    def input_paused(self, source: str, during_voice: bool) -> None:
+        """Record the detector that paused the task, without key values or coordinates."""
+        self._mark("live_input_pause", source=source, during_voice=during_voice)
+
     def resumed_by_button(self) -> None:
         """Resume was pressed: the user goes on with the plan as it is, whatever was lost before."""
         self._settle_all()
@@ -1669,6 +1708,8 @@ class LiveVoice:
         except Exception as error:  # noqa: BLE001 - a dead socket is said, never raised into the audio path
             log.warning("Cloud voice connection failed: %s", type(error).__name__)
             self._mark("live_send_failed", error=type(error).__name__)
+            if self.provider == "qwen" and self._turn is not None:
+                self._turn.disconnected = True
             await self._close()
             self._say_state()
             return False
@@ -1861,6 +1902,36 @@ class LiveVoice:
             self._waiting.cancel()
         self._waiting = asyncio.create_task(self._let_go_without_reply(turn))
 
+    def _got_nothing(self, turn: _Turn) -> bool:
+        """Whether nothing came of the user's sentence, and they were not told why."""
+        return not (turn.told_why or turn.came_to_something or turn.faint or self._echo(turn))
+
+    def _unanswered_words(self, turns: "list[_Turn]") -> str:
+        """The words of the sentences nothing came of, each once, without a hum."""
+        said = dict.fromkeys(self._words_of(turn) for turn in turns if self._got_nothing(turn))
+        lost = [words for words in said if vd.syllables(words) > 1]
+        return ("，" if _SYLLABLE.search("".join(lost)) else ", ").join(lost)
+
+    def _owed_with(self, turn: _Turn) -> "list[_Turn]":
+        """The sentences still waiting for a reply, with this one, which may have had no connection to wait on."""
+        return list(self._pending) or [turn]
+
+    def _tell_no_reply(self, turn: _Turn, owed: "list[_Turn]") -> None:
+        """What was said since the model fell silent is told with its words, which go in the app's box for the user to
+        check and send. A task still running is paused instead (``_say_kept``)."""
+        if self._hands.running() and turn.task_epoch == self._task_epoch:
+            return
+        lost = self._unanswered_words(owed)
+        if not lost:
+            return
+        # A change to a task that is over makes no sense in one request with what was said after it.
+        words = self._unanswered_words([t for t in owed if t.task_epoch == turn.task_epoch])
+        turn.failed = True  # told here, not once more as a sentence with no call
+        note = turn.delivery_note or (NO_REPLY_ZH if _SYLLABLE.search(lost) else NO_REPLY_EN)
+        self._alert(f"{note}: \u201c{lost}\u201d")
+        if words and not (self._must_wait() or self._request_waits()):
+            self._request(words, words, submit=False)
+
     async def _decide(self, turn: _Turn, words: str, source: str, may_resume: bool = True) -> str | None:
         """The one place a control intent is decided and done (the contract above): from the user's words, once a
         sentence, the first time words for it come; a later source finds it already in ``turn.done``. Returns what
@@ -1918,7 +1989,7 @@ class LiveVoice:
             start = loop.time()
             wait_s = getattr(self._backend, "reply_wait_s", self._reply_timeout_s)
             cap = start + max(REPLY_CAP_S, wait_s)
-            while not turn.failed:
+            while not (turn.failed or turn.disconnected):
                 now = loop.time()
                 start = max(start, turn.speaking)
                 if not turn.committed:
@@ -1927,14 +1998,22 @@ class LiveVoice:
                         turn.progress = now
                     if getattr(self._backend, "reports_committed", False):
                         self._watch_send(turn, max(backlog, now - start))
-                until = min(max(start, turn.committed or turn.progress) + wait_s, cap)
+                # Slow Qwen upload or a transcript waiting for intent. Both share the original hard cap.
+                slow_stage = not turn.committed or bool(turn.heard)
+                grace = min(wait_s, 8.0) if self.provider == "qwen" and slow_stage else 0
+                until = min(max(start, turn.committed or turn.progress) + wait_s + grace, cap)
                 if now >= until:
                     break
                 await asyncio.sleep(min(until - now, 0.5))
         # A local resume refused while this reply was pending must not leave the queue stuck forever.
         if self._turn is turn or (self._turn is None and turn in self._pending):
             self._mark("live_no_reply", turn=turn.n, **_lengths(turn))
+            if self.provider == "qwen" and turn.task_epoch == self._task_epoch:
+                self._mark("live_qwen_interrupted", turn=turn.n, committed=bool(turn.committed), disconnected=turn.disconnected)
+                self._qwen_missing_reply(turn)
             turn.keep_hold = True  # no reply is a failure, not a decision: it never sets the hands going again
+            turn.no_reply = self._got_nothing(turn)
+            owed = self._owed_with(turn)
             turn.question = ""  # the partial transcript cannot answer the open card on timeout
             if turn in self._pending:
                 # A reply that never came would leave the queue one off for good: every later reply taken as the
@@ -1943,8 +2022,34 @@ class LiveVoice:
                 self._say_state()
             if turn.task_epoch == self._task_epoch and self._hands.running() and not turn.done:
                 self._no_reply_came(turn)
+            self._tell_no_reply(turn, owed)
             if self._turn is turn:
-                await self._turn_done(hold_note=UNDELIVERED_EN)
+                await self._turn_done(hold_note=turn.why or UNDELIVERED_EN)
+
+    def _qwen_missing_reply(self, turn: _Turn) -> None:
+        """Classify the loss. The existing no-reply and pause paths own all transcript recovery."""
+        if turn.question or self._hands.asking() or not self._got_nothing(turn):
+            return
+        heard = " ".join(turn.heard).strip()
+        if not turn.committed:
+            if not self._unanswered_words(self._owed_with(turn)):
+                chinese = _SYLLABLE.search(turn.local_words or " ".join(self._lines))
+                en = "Qwen disconnected before confirming receipt." if turn.disconnected else "Qwen did not confirm receipt."
+                turn.why = ("Qwen 未确认收到语音，未执行。重连后请重说。" if chinese else en + " Repeat after reconnecting.")
+                self._alert(turn.why)
+                turn.loss_told = True
+            return
+        if not heard:
+            return
+        words = heard.rstrip("。.!！")
+        if (turn.paused_at_start and words in RESUME_WORDS and not turn.cut_off and not turn.cut_in
+                and not turn.unfinished_before and self._voice_can_resume()
+                and (not turn.local_words or vd.whole(turn.local_words, heard))):
+            turn.retry_resume = words
+        zh = "连接中断" if turn.disconnected else "指令解析超时"
+        en = "connection lost" if turn.disconnected else "intent timed out"
+        turn.delivery_note = (f"已识别，但{zh}，未执行。请核对或重说。" if _SYLLABLE.search(heard)
+                              else f"Speech recognized but {en}. Nothing ran. Review or repeat the instruction.")
 
     def _send_backlog_s(self) -> float:
         """Seconds of speech written to the connection here and not yet sent on: 0 when the backend cannot tell."""
@@ -2026,9 +2131,14 @@ class LiveVoice:
         return self._hands.paused() or self._hands.paused_by_hands()
 
     # --- the connection ----------------------------------------------------------------------------------
+    def _needs_no_try(self) -> bool:
+        """Connected, off, or the try that this sentence waited for failed: it is given back now, not after another."""
+        failed = self._turn is not None and self._turn.connect_failed
+        return self._backend is not None or not self.on or failed
+
     async def _connect(self) -> None:
         async with self._lock:
-            if self._backend is not None or not self.on:
+            if self._needs_no_try():
                 return
             backend = None
             epoch = self._on_epoch
@@ -2049,23 +2159,25 @@ class LiveVoice:
                         await self._quietly_close(backend)
                     raise
                 except Exception as error:  # noqa: BLE001 - a failed connection is said, never raised
-                    log.warning("Cloud voice could not connect: %s", type(error).__name__)
-                    self._mark("live_connect_failed", error=type(error).__name__, language_hint=hinted)
+                    from . import voice_check
+
+                    known = self.provider in voice_check.NAMES
+                    kind = (voice_check.kind(self.provider, error) if known else "") or type(error).__name__
+                    log.warning("Cloud voice could not connect: %s", kind)
+                    self._mark("live_connect_failed", error=kind, language_hint=hinted)
                     if backend is not None:
                         await self._quietly_close(backend)
                     if not self.on or self._on_epoch != epoch:
                         return
-                    if hinted and isinstance(error, SetupRefused):
+                    if hinted and isinstance(error, SetupRefused) and kind != voice_check.BAD_KEY:
                         # A provider that refuses the language hint (an unknown code closes the connection, or the
                         # setup is answered with an error) gets one more try without it. A timeout or a lost network
                         # is not about the language, which stays for the next connection.
                         refused = True
                         continue
-                    from . import voice_check
-
                     if self._turn is not None:
                         self._turn.connect_failed = True
-                    detail = voice_check.why(self.provider, error) if self.provider in voice_check.NAMES else "Check your voice settings."
+                    detail = voice_check.why(self.provider, error) if known else "Check your voice settings."
                     self._say_state("Voice connection failed. " + detail)
                     return
             if refused:
@@ -2134,6 +2246,12 @@ class LiveVoice:
             self._idle.cancel()
         self._idle = None
 
+    async def _close_and_say(self, reason: str = "") -> None:
+        epoch = self._on_epoch
+        await self._close()
+        if epoch == self._on_epoch:  # else turning it off said so, with its own reason
+            self._say_state(reason)
+
     async def _keep_connected(self, epoch: int) -> None:
         """Voice on with a ``keep_open`` provider: its connection stays open, idle or not. One that drops after
         ``STEADY_S`` is reopened at once, one that fails or drops sooner after a growing wait (up to
@@ -2150,7 +2268,7 @@ class LiveVoice:
                 renew = self._renew_after_s(backend)
                 if renew is not None and loop.time() - opened >= renew and idle:
                     self._mark("live_renew", after_s=round(loop.time() - opened))
-                    await self._close()
+                    await self._close_and_say()
                     delay = 0.0
                     continue
                 every = getattr(backend, "keep_alive_s", None)
@@ -2335,8 +2453,14 @@ class LiveVoice:
                 await self._usage(event)
             case "going_away" | "closed":
                 self._mark("live_" + event.kind, reason=event.reason[:120])
+                lost = self._turn if self.provider == "qwen" else None
+                if lost is not None:
+                    lost.disconnected = True  # even a silent close makes a reply impossible
                 await self._close()
-                self._say_closed(event.text)
+                if lost is not None and lost.committed and lost.heard and not lost.called:
+                    self._say_state(event.text)  # _qwen_missing_reply reports this turn, with its transcript
+                else:
+                    self._say_closed(event.text)
 
     def _say_closed(self, why: str) -> None:
         why = self._in_their_words(self._turn, why)
@@ -2372,6 +2496,16 @@ class LiveVoice:
         the user asked for something more ("好的，改成发给李四" as a yes and a change), and then nothing goes on."""
         turn = self._pending[0] if self._pending else None
         first = turn is None or not turn.called
+        # A mislabelled standalone resume must wait for turn_done and pass the very same
+        # transcript, echo, pause-owner, task-epoch and missed-instruction checks as a normal resume.
+        if (turn is not None and first and turn.paused_at_start and event.name == INTENT
+                and event.args.get("kind") == "request" and not event.args.get("needs_which")
+                and event.args.get("complete") is not False and not self._hands.asking()):
+            heard = " ".join(turn.heard).strip()
+            evidence = str(event.args.get("evidence") or "")
+            if (heard.rstrip("。.!！") in RESUME_WORDS
+                    and vd.whole(evidence, heard)):
+                event = replace(event, args={**event.args, "kind": RESUME})
         if turn is not None and first and self._lets_go_on(event) and not turn.confirmed:
             turn.go_on, turn.called, turn.intent = event, True, dict(event.args)
             return
@@ -2602,6 +2736,13 @@ class LiveVoice:
                 turn.loss_told = True
             elif name in TAKES_TEXT and turn.faint:
                 done, note = False, self._too_quiet(turn, heard)
+            elif carried and said.strip().rstrip("。.!！") == self._hands.last_request().strip().rstrip("。.!！"):
+                # Only a turn already in flight at Done. A fresh request, even with identical words, still runs.
+                done, submit = False, False
+                note = "上一条任务已完成，未重复执行。如需重做，请再说一次。" if _SYLLABLE.search(said) else (
+                    "That task just finished. Say it again to repeat it.")
+                self._alert(note)
+                turn.loss_told = True
             elif name in TAKES_TEXT and heard and (
                     differ := self._numbers_differ(turn, heard, model_text, quoted=ear is not None)) is not None:
                 done, note, submit = False, NUMBERS_ZH if _SYLLABLE.search(heard) else NUMBERS_EN, False
@@ -2613,6 +2754,8 @@ class LiveVoice:
             else:
                 turn.handed = name == STEER
                 done, note, submit = await self._apply(name, model_text, heard, words, said)
+                if note in DUPLICATE_PAUSED:
+                    turn.duplicate_paused = True
                 turn.handed = done
                 if name == STEER and done and all(turn.n > lost.n for lost in self._unsettled):
                     self._goes_on(corrects)
@@ -2645,6 +2788,11 @@ class LiveVoice:
                 self._undelivered(turn, turn)
         if name == START_TASK and done and note == QUEUED:
             self._queued.append(words)
+            paused = self._hands.running() and (self._paused_by_user() or self._hands.paused_by_other())
+            self._mark("live_request_queued", turn=turn.n, paused=paused, count=len(self._queued))
+            if paused and turn.paused_at_start:
+                self._alert("当前任务已暂停。新指令正在排队，请展开面板选择。" if _SYLLABLE.search(words)
+                            else "Paused. New request queued. Open the panel to choose.")
             self._behind_start = self._behind_start or not self._hands.running()
             self._say_queue()
         elif name == START_TASK and done and note == WAITS_FOR_NEXT:
@@ -2666,6 +2814,8 @@ class LiveVoice:
 
     @staticmethod
     def _why_asked(turn: _Turn, note: str, said: str) -> str:
+        if note in DUPLICATE_PAUSED:
+            return "duplicate_paused"
         return "read_back" if turn.checking else why_not(note, said)
 
     def _goes_on(self, asked: tuple[int, int, str, str, bool] | None) -> None:
@@ -3044,10 +3194,15 @@ class LiveVoice:
             await h.stop()
             await self._did(turn, STOP, True, heard, "", kind=kind)
             await self._answer(event, "done")
-        elif action == vd.RESUME and (self._unsettled or turn.unfinished_before):
+        elif action == vd.RESUME and (turn.unfinished_before or any(
+                not lost.retry_resume or lost.retry_resume != heard.strip().rstrip("。.!！")
+                or lost.task_epoch != turn.task_epoch or lost.n >= turn.n for lost in self._unsettled)):
             # A change that did not get through, or an earlier sentence still undecided: "继续" alone does not go on
             # with the old plan (#287, #289). Say the change again, or press Resume.
             note = UNDELIVERED_ZH if _SYLLABLE.search(heard) else UNDELIVERED_EN
+            if self.provider == "qwen" and self._unsettled:
+                note = ("上一条指令未送达。请重说该指令，或点击继续沿用原计划。" if _SYLLABLE.search(heard) else
+                        "An instruction was not delivered. Repeat it or press Resume to keep the original plan.")
             self._alert(note)
             await self._did(turn, RESUME, False, heard, note, kind=kind)
             await self._answer(event, f"not done: {note}")
@@ -3134,6 +3289,13 @@ class LiveVoice:
                 note = "相同指令正在启动，未重复排队" if _SYLLABLE.search(words) else "Same request already starting, not queued again"
                 self._alert(note)
                 return False, note, False
+            if h.running() and (self._paused_by_user() or h.paused_by_other()):
+                # A retry during a pause must not cause a second execution once the task finishes.
+                key = words.strip().rstrip("。.!！")
+                if key and any(key == t.strip().rstrip("。.!！") for t in (self._began_words, *self._queued)):
+                    note = DUPLICATE_PAUSED[0 if _SYLLABLE.search(words) else 1]
+                    self._alert(note)
+                    return False, note, False
             if self._must_wait():  # a new request while a task runs (or one is starting): it waits
                 return True, QUEUED, False
             return True, "", True  # the transcript runs as typed, whatever words the model put in its call
@@ -3166,7 +3328,7 @@ class LiveVoice:
         await self._decide(turn, " ".join(turn.heard), source="transcript")
         heard = " ".join(turn.heard).strip()
         kind = None if turn.intent is None else turn.intent.get("kind")
-        if (not turn.done and heard and PAUSE not in turn.intents and not vd.hold(heard)
+        if (not turn.delivery_note and not turn.done and heard and PAUSE not in turn.intents and not vd.hold(heard)
                 and (kind in ("unclear", "chat") if turn.intent is not None else not turn.intents)):
             await self._join(turn, heard)  # the rest of a request still in flight, whatever the ear made of it alone
         if heard and self._went_unanswered(turn):
@@ -3191,7 +3353,7 @@ class LiveVoice:
             self._tell_in_a_pause(turn, heard)
         elif turn.held and not ({PAUSE, STOP} & set(turn.intents)):
             if turn.keep_hold and not turn.done and self._hands.pause():  # it may have been "停", misheard; or vague
-                self._say_held(turn, CLARIFY_HELD if turn.asked else hold_note)
+                self._say_kept(turn, hold_note)
             elif (not self._handled(turn) or self._owed_pause is not None) and self._hands.pause():
                 owed = self._owed_pause if self._handled(turn) else None
                 self._undelivered(owed or turn, turn)
@@ -3234,6 +3396,14 @@ class LiveVoice:
             self._alert(HELD_START_ZH if _SYLLABLE.search(" ".join(turn.heard) or turn.local_words) else HELD_NOT_CAUGHT)
         else:
             self._hands.release_soft_hold()
+
+    def _say_kept(self, turn: "_Turn", hold_note: str) -> None:
+        if turn.asked:
+            self._say_held(turn, CLARIFY_HELD)
+        elif turn.no_reply and self._words_of(turn):
+            self._undelivered(turn, turn)
+        else:
+            self._say_held(turn, hold_note)
 
     def _say_held(self, turn: "_Turn", note: str) -> None:
         """Says on the bar why the speaking hold just became a pause."""
@@ -3452,16 +3622,22 @@ class LiveVoice:
         """Whether it asked for something that was not taken, or the ear made no call for it. The app's own echo loses
         nothing, and a refused "continue" may simply be said again. In your hands' pause faint speech or a few
         words with no call ("hmm", or a "continue" that got no reply) are no loss: they paused nothing."""
-        if turn.asked or self._echo(turn):
+        if turn.asked or turn.duplicate_paused or self._echo(turn):
             return False
         if turn.intents:
             return any(i in TAKES_TEXT and i not in turn.done for i in turn.intents)
+        if turn.delivery_note:  # even a short committed change ("改成汇编") can be lost
+            return True
         slight = turn.faint or 0 < vd.syllables(" ".join(turn.heard) or turn.local_words) <= vd.HOLD_MAX_SYLLABLES
         return not self._handled(turn) and not (slight and self._hands.paused_by_hands())
 
     def _remember_lost(self, turn: "_Turn") -> None:
         """The task is paused already: nothing pauses it again, and the bar says what was lost, once."""
-        self._block_continue(turn)
+        if turn.delivery_note and not turn.loss_told and not turn.retry_resume:
+            self._undelivered(turn, turn)
+            return
+        if not any(lost is turn for lost in self._unsettled):
+            self._block_continue(turn)
         if not turn.loss_told:
             self._tell_lost(turn, turn)
 
@@ -3479,8 +3655,12 @@ class LiveVoice:
         """The task was paused because ``said`` delivered nothing: the panel and the bar say so, with its words."""
         self._block_lost(said)
         note = self._tell_lost(said, ended)
-        self._emit(Event("voice_intent", {"intent": PAUSE, "text": "", "heard": " ".join(said.heard).strip(), "done": True,
+        self._emit(Event("voice_intent", {"intent": PAUSE, "text": "", "heard": self._told_words(said), "done": True,
                                           "note": note}))
+
+    def _told_words(self, said: "_Turn") -> str:
+        """The words a notice quotes: the model's transcript, or this machine's when the model never answered."""
+        return self._words_of(said) if said.no_reply else " ".join(said.heard).strip()
 
     def _settle_all(self) -> None:
         """Nothing the user said waits to be said again: a spoken "continue" goes on."""
@@ -3525,10 +3705,10 @@ class LiveVoice:
             self._mark("live_kept_held", turn=ended.n, undelivered=True)
             self._alert(note)
             return note
-        heard = " ".join(said.heard).strip()
+        heard = self._told_words(said)
         words = heard or said.local_words
         zh, en = (QUIET_PAUSED_ZH, QUIET_PAUSED_EN) if said.faint else (UNDELIVERED_ZH, UNDELIVERED_EN)
-        note = zh if _SYLLABLE.search(words) or not words else en
+        note = said.delivery_note or (zh if _SYLLABLE.search(words) or not words else en)
         self._mark("live_kept_held", turn=ended.n, undelivered=True)
         self._alert(f"{note}: \u201c{heard}\u201d" if heard else note)
         return note

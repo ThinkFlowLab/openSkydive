@@ -158,7 +158,8 @@ them; nothing else changes.
   path, size and modification time) in `~/.cache/openskydive/locate/verified.json`, so later loads
   skip it until a file changes.
 - Then it links exactly those files into `~/.cache/openskydive/locate/staged/<revision>/` and
-  loads from there, so no other file next to them is read.
+  loads from there, so no other file next to them is read. If Windows cannot create a symlink and the files
+  are on another drive, the staged folder holds verified copies instead. Allow up to 4.5 GB extra disk space.
 
 Files that fail the check are not loaded, and `locate` answers "not available". The reason goes only to the bridge's log,
 because it can name this computer's folders.
@@ -179,7 +180,7 @@ It must print `63c798ba4fe73c9a92c4d15fa58ca9739774d83bfcd7911d5d2c58310fbd9146`
 
 Restart openSkydive first: the agent looks for the model when it is built, which happens when the app opens.
 
-Settings → Models says, under "Fast local model", whether `locate` and `watch_and_click` are on and, if not,
+Settings → Models says, under "Click helper on this computer (fast local model)", whether `locate` and `watch_and_click` are on and, if not,
 why not. `openskydive --doctor` prints the same line (`local_model`; see [Check your setup](setup-check.md)).
 Both run the checks below without loading the model, and both take a few seconds (Settings keeps the answer
 for a minute). "On" means the tools are offered: the model loads at its first use.

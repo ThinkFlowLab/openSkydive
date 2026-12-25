@@ -43,4 +43,4 @@ jobs:
           xvfb-run -a python -m pytest -q -rs tests/test_doctor.py tests/test_jiuwen_agent.py tests/test_jiuwen_plan_cancel.py tests/test_jiuwen_rails.py tests/test_jiuwen_locate.py \
             tests/test_gemini_signatures.py tests/test_background_input.py tests/test_live_brain_controls.py \
             tests/test_app_bindings.py tests/test_call_target_check.py tests/test_element_baseline_marks.py \
-            tests/test_plan_quick_clicks.py
+            tests/test_gateway.py tests/test_driver_patches.py tests/test_plan_quick_clicks.py

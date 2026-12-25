@@ -18,11 +18,18 @@ export type TaskModel = "configured" | BrainId;
 /** "My language": the language the person speaks and types in, as a tag; "auto" lets each model guess (src-tauri/src/language.rs). */
 export type Language = "auto" | "en" | "zh-CN" | "ja" | "ko" | "es" | "fr" | "de";
 
+/** A custom server's model has its address, and none for the one in the shell's variable. */
+export type SavedModel = ModelRef & { address?: string };
+
 /** Mirrors `Settings` in src-tauri/src/settings.rs. */
 export interface Settings {
   model: ModelRef;
+  /** The models the person connected. The core adds the one in use with each save. */
+  savedModels: SavedModel[];
   /** The Custom provider's server; `null` until one is entered. Kept while another provider is in use. */
   customAddress: string | null;
+  /** Where the servers that need no key run, by provider id; one without an entry runs at its listed address. */
+  serverAddresses: Record<string, string>;
   /** The Model Studio workspace Qwen is reached in; null while the shell's variables decide. */
   qwenWorkspace: QwenWorkspace | null;
   /** Off ("configured") until picked here; the core refuses a realtime model in Private mode and without its key. */
@@ -48,6 +55,8 @@ export interface Settings {
   voicePictures: OverlayState["voicePictures"];
   /** Sent with each request and with cloud voice turned on; local speech recognition listens for it. */
   language: Language;
+  /** UI copy only. Older profiles default to English. */
+  uiLanguage?: UiLocale;
   /** Windows only. Send input directly to supported app controls. */
   backgroundInput: boolean;
   /** The agent sees and acts only in `privateApp`, and nothing is written to History. */
@@ -179,14 +188,15 @@ export interface SettingsApi extends NotesApi {
   platform(): Platform;
   history(): Promise<HistoryItem[]>;
   clearHistory(): Promise<void>;
-  keyStatus(provider: string): Promise<KeyStatus>;
+  /** `server` is a custom server's address, whose key is kept by it: empty for the shell's, and the one in use without it. */
+  keyStatus(provider: string, server?: string): Promise<KeyStatus>;
   brainStatus(): Promise<Record<BrainId, BrainStatus>>;
   /** The voice in use: the one the person picked, or the one their keys decide. */
   voiceInUse(): Promise<VoiceSource>;
   voiceSetup: VoiceSetupApi;
   voiceKeeper: VoiceKeeper;
   /** Keeps the key in the system keychain. It is never written to a file. */
-  storeKey(variable: string, key: string): Promise<void>;
+  storeKey(variable: string, key: string, server?: string): Promise<void>;
   updateStatus(): Promise<UpdateStatus>;
   /** Asks GitHub now, also with the daily check off. Resolves once it has answered or failed to. */
   checkForUpdate(): Promise<UpdateStatus>;

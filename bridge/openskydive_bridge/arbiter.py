@@ -109,6 +109,7 @@ class Arbiter:
         self._free.set()
         self._held = asyncio.Event()  # set while something fully holds the run (not the soft hold of speaking)
         self._hold: Signal | None = None
+        self._over: Signal | None = None  # a pause you spoke that the hold in force stands for too
         self._stopped = False
         self._say: Callable[..., None] = lambda kind, **fields: None
         self._on_resume: Callable[[], None] = lambda: None
@@ -138,6 +139,16 @@ class Arbiter:
     def holder(self) -> str | None:
         """The source of the hold in force, or None."""
         return None if self._hold is None else self._hold.source
+
+    @property
+    def held_by_hands_alone(self) -> bool:
+        """Whether your hands made the hold in force, and you asked for none aloud."""
+        return self.holder == "user_input" and self._over is None
+
+    @property
+    def stopped(self) -> bool:
+        """Whether a stop ended the run."""
+        return self._stopped
 
     @property
     def free(self) -> bool:
@@ -171,14 +182,16 @@ class Arbiter:
                         gives_way = signal.source != VOICE_SOFT
                     else:
                         gives_way = self._hold.source == VOICE and signal.source not in VOICE_HOLDS
+                    self._note_spoken(signal)
                     if not gives_way:
                         return False
+                    self._over = self._hold
                     self._hold = signal
                     self._held.set()  # a soft hold becoming a full pause: the call under way is cut now
                     self.epoch += 1
                     self._pausing(signal)
                     return True
-                self._hold = signal
+                self._hold, self._over = signal, None
                 self._free.clear()
                 if signal.source != VOICE_SOFT:  # soft: no next step, but the call under way goes on (see above)
                     self._held.set()
@@ -202,6 +215,11 @@ class Arbiter:
                 self._held.clear()
                 return True
         return False
+
+    def _note_spoken(self, signal: Signal) -> None:
+        """Your hands' hold stays when you ask for one aloud as well, and stands for both."""
+        if self.holder == "user_input" and signal.source == VOICE:
+            self._over = signal
 
     def _pausing(self, signal: Signal) -> None:
         self._on_change("paused", signal.source)

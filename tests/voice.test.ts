@@ -1,6 +1,6 @@
 import { alertText } from "../src/core/format";
 import { describe, expect, it } from "vitest";
-import { initialState, reduce, type OverlayInput, type OverlayState } from "../src/core/overlayState";
+import { initialState, reduce, takesDictation, type OverlayInput, type OverlayState, type Chosen } from "../src/core/overlayState";
 import type { AgentCommand, AgentEvent } from "../src/core/protocol";
 import { Controller } from "../src/ui/controller";
 import { NativeSpeechSource, speechLocale, tooShortToRun, VoiceLink, type SpeechSource, type VoiceShell } from "../src/ui/voice";
@@ -68,6 +68,21 @@ describe("VoiceLink", () => {
     expect(source.listening).toBe(false);
     voice.update(prompt);
     expect(source.listening).toBe(true);
+  });
+
+  it("does not keep retrying a missing WebView2 speech service", async () => {
+    const { WebSpeechSource } = await import("../src/ui/voice");
+    class Missing {
+      onerror?: (e: { error: string }) => void;
+      onend?: () => void;
+      start() { this.onerror?.({ error: "network" }); this.onend?.(); }
+      stop() {}
+    }
+    const source = new WebSpeechSource({ webkitSpeechRecognition: Missing }, "en-US", true);
+    const reasons: string[] = [];
+    source.start(() => {}, (why) => reasons.push(why));
+    expect(source.available).toBe(false);
+    expect(reasons).toEqual(["Windows dictation service unavailable. Type or choose Cloud Voice in Settings."]);
   });
 
   it("stops local dictation before GPT-Live acknowledges the request and ignores late transcripts", () => {
@@ -173,10 +188,132 @@ describe("VoiceLink", () => {
     voice.update(next);
     source.say("open the calculator", true);
     expect(submitted).toEqual(["open the calculator"]);
+    expect(next.view).toBe("pill");
     expect(state([...start, { type: "ui/micStopped" }, { type: "ui/micBack" }, ended.done]).invited).toBe(false);
-    expect(state([...start, ended.failed]).continuous).toBe(false);
-    expect(state([...start, { type: "ui/close" }, ended.done]).invited).toBe(false);
-    expect(state([...start, ended.failed]).invited).toBe(false);
+  });
+
+  const keep: OverlayInput[] = [{ type: "ui/open" }, { type: "ui/toggleContinuous" }];
+  const task = (n: number): OverlayInput => ({ type: "ui/submit", task: `t${n}`, text: "export this", at: 0 });
+  const listens = (inputs: OverlayInput[]): boolean => {
+    const { source, voice } = link();
+    voice.update(state(inputs));
+    return source.listening;
+  };
+
+  it.each<[string, OverlayInput[]]>([
+    ["a task that failed", [...keep, task(1), ended.failed]],
+    ["a task the person typed", [...keep, { type: "ui/typed", text: "export this" }, task(1), ended.done]],
+    ["the panel was closed over the result", [...keep, task(1), ended.done, { type: "ui/open" }, { type: "ui/close" }]],
+    ["a stop and a task after it", [...keep, task(1), { type: "ui/stop" }, { type: "ui/open" }, task(1), ended.done]],
+  ])("keeps listening after %s, once told to", (_, inputs) => {
+    expect(listens(inputs)).toBe(true);
+    expect(state(inputs).view).toBe("pill");
+  });
+
+  it.each<[string, OverlayInput[]]>([
+    ["it is turned off", [...keep, { type: "ui/toggleContinuous" }, task(1), ended.done]],
+    ["the mic is turned off", [...keep, { type: "ui/toggleMic" }, task(1), ended.done]],
+    ["the bar is closed", [...keep, task(1), ended.done, { type: "ui/dismiss" }]],
+    ["another agent's task ends", [...keep, { type: "ui/submit", task: "t1", text: "export", at: 0, fromAgent: true }, ended.done]],
+    ["a task runs", [...keep, task(1)]],
+  ])("does not listen when %s", (_, inputs) => expect(listens(inputs)).toBe(false));
+
+  describe("Keep listening", () => {
+    const on = state(keep);
+    const chosen = { sharing: { kind: "all" }, defaultView: "pill" } as unknown as Chosen;
+    const kept = (from: OverlayState, action: OverlayInput): boolean => reduce(from, action).continuous;
+
+    it("stays on when other settings change, and goes off with the microphone's switch", () => {
+      expect(kept(on, { type: "ui/setPreferences", chosen })).toBe(true);
+      expect(reduce({ ...on, micTaken: true }, { type: "ui/setPreferences", chosen: { ...chosen, micOn: false } })).toMatchObject({ continuous: false, micTaken: false });
+      const muted = state([{ type: "ui/open" }, { type: "ui/setPreferences", chosen: { ...chosen, micOn: false } }]);
+      expect(reduce(muted, { type: "ui/setPreferences", chosen: { ...chosen, micOn: true } })).toMatchObject({ micOn: true, continuous: false, invited: false });
+    });
+
+    it("stays on when the same voice is read again, and goes off with another", () => {
+      const talk = { source: "dictation", ready: true, startsWithBar: false } as const;
+      expect(kept(on, { type: "ui/talk", talk })).toBe(true);
+      expect(kept(on, { type: "ui/talk", talk: { ...talk, source: "qwen" } })).toBe(false);
+      expect(kept(state([{ type: "ui/open" }]), { type: "ui/talk", talk })).toBe(false);
+    });
+
+    it("can be turned on only in a panel where dictation listens, and off wherever it shows", () => {
+      const open = state([{ type: "ui/open" }]);
+      expect(kept(open, { type: "ui/toggleContinuous" })).toBe(true);
+      const qwen = { source: "qwen", ready: true, startsWithBar: true } as const;
+      for (const not of [{ view: "pill" }, { micAtOpen: false }, { micOn: false }, { talk: qwen }] as Partial<OverlayState>[]) {
+        expect(kept({ ...open, ...not }, { type: "ui/toggleContinuous" })).toBe(false);
+      }
+      expect(kept({ ...on, view: "pill", micOn: false }, { type: "ui/toggleContinuous" })).toBe(false);
+      const runs = state([...keep, task(1)]);
+      expect(kept(runs, { type: "ui/toggleContinuous" })).toBe(true);
+    });
+  });
+
+  it("does not begin to listen when the panel is collapsed over what nobody asked it to listen to", () => {
+    const theirs = state([...keep, { type: "ui/submit", task: "t1", text: "export", at: 0, fromAgent: true }, ended.done]);
+    const unread = state([...keep, { type: "ui/close" }, { type: "ui/open" }, { type: "ui/settingsUnread", detail: "Broken" }]);
+    const unpicked = [{ type: "ui/open" }, { type: "ui/submit", task: "t1", text: "export", at: 0 }, { type: "ui/open" }].reduce(
+      (from, input) => reduce(from, input as OverlayInput), { ...state(keep), sharing: { kind: "unpicked" } } as OverlayState);
+    for (const over of [{ ...theirs, view: "panel" }, unread, unpicked] as OverlayState[]) {
+      expect(over.continuous).toBe(true);
+      expect(takesDictation(reduce({ ...over, view: "panel", focused: true }, { type: "ui/close" }))).toBe(false);
+    }
+  });
+
+  it("goes off with the microphone when a past request is put back", () => {
+    const over = { ...state([...keep, task(1), ended.done]), micTaken: true };
+    expect(reduce(over, { type: "ui/reuse", text: "export that" })).toMatchObject({ micOn: false, continuous: false, micTaken: false });
+  });
+
+  it("leaves no half a sentence unseen when the microphone goes off on the pill, and keeps it in the panel's box", () => {
+    const half = reduce(reduce(state([...running, ended.done]), { type: "ui/listen" }), { type: "heard", task: "", text: "now em", final: false });
+    const off = reduce({ ...half, micTaken: true, midSentence: true, continuous: true }, { type: "ui/toggleMic" });
+    expect(off).toMatchObject({ micOn: false, draft: "", micTaken: false, midSentence: false, continuous: false });
+    expect(reduce({ ...half, view: "panel" }, { type: "ui/toggleMic" })).toMatchObject({ micOn: false, draft: "now em" });
+  });
+
+  it("drops Keep listening when leaving Private mode brings another voice back", () => {
+    const talk = { source: "qwen", ready: true, startsWithBar: true } as const;
+    const chosen = { sharing: { kind: "all" }, defaultView: "pill" } as unknown as Chosen;
+    const mail = { ...state([{ type: "ui/open" }]), talk, sharing: { kind: "app", app: "Mail" } } as OverlayState;
+    const on = reduce(mail, { type: "ui/toggleContinuous" });
+    expect([on.continuous, reduce(on, { type: "ui/setPreferences", chosen }).continuous]).toEqual([true, false]);
+  });
+
+  it("keeps words in the box that are not half a sentence of dictation when it is put away", () => {
+    const over = state([...running, ended.done, { type: "ui/open" }]);
+    const put = (more: Partial<OverlayState>): string => reduce({ ...over, ...more }, { type: "ui/close" }).draft;
+    expect(put({ draft: "from Cloud voice", heard: "" })).toBe("from Cloud voice");
+    expect(put({ draft: "typed over", heard: "typed over", typed: true })).toBe("typed over");
+    expect(put({ draft: "half a sen", heard: "half a sen" })).toBe("");
+  });
+
+  it("takes the whole first sentence said after its microphone was pressed", () => {
+    const cut = { ...state([...running, ended.done]), midSentence: true, micOn: false, micTaken: true };
+    expect(reduce(cut, { type: "ui/listen" })).toMatchObject({ midSentence: false, micOn: true, micTaken: false });
+  });
+
+  it("listens from a finished task's pill, and stops there too", () => {
+    const over = state([...running, ended.done]);
+    const listening = reduce(over, { type: "ui/listen" });
+    const { source, voice, submitted } = link();
+    voice.update(listening);
+    expect([source.listening, listening.view]).toEqual([true, "pill"]);
+    source.say("now email it", true);
+    expect(submitted).toEqual(["now email it"]);
+    const half = reduce({ ...listening, continuous: true }, { type: "heard", task: "", text: "now em", final: false });
+    const off = reduce(half, { type: "ui/listen" });
+    expect(off).toMatchObject({ invited: false, continuous: false, micOn: false, draft: "", heard: "" });
+    expect(takesDictation(reduce(off, { type: "ui/open" }))).toBe(false);
+    expect(takesDictation(reduce(off, { type: "ui/listen" }))).toBe(true);
+    const runs = state(running);
+    expect(reduce(runs, { type: "ui/listen" })).toBe(runs);
+  });
+
+  it("opens the panel on words that wait to be run, without taking the keyboard", () => {
+    const listening = reduce(state([...running, ended.done]), { type: "ui/listen" });
+    expect(reduce(listening, { type: "ui/heldWords" })).toMatchObject({ view: "panel", focused: false, invited: true });
   });
 
   it("distinguishes captured but unapplied words from missing audio", () => {
@@ -381,6 +518,9 @@ describe("WebSpeechSource", () => {
     results.push({ isFinal: false, 0: { transcript: "next" } });
     (instance as unknown as { onresult: (e: unknown) => void }).onresult({ resultIndex: 2, results });
     expect(seen.at(-1)).toEqual(["next", false]);
+    source.stop();
+    (instance as unknown as { onresult: (e: unknown) => void }).onresult({ resultIndex: 0, results });
+    expect(seen).toEqual([["export this", true], ["next", false]]);
   });
 });
 
@@ -564,4 +704,41 @@ describe("speechSourceFor", () => {
     expect(await speechSourceFor("linux", shell, "en-US")).toBeInstanceOf(WebSpeechSource);
     expect(shell.calls).toEqual([]);
   });
+});
+
+it("offers an unapplied spoken edit for review without resuming or replacing typed words", () => {
+  const paused = state([
+    { type: "live_voice", on: true, connected: true, spent_usd: 0, reason: "" },
+    { type: "ui/open" }, { type: "ui/submit", task: "t1", text: "写一段程序", at: 0 },
+    { type: "paused", task: "t1", reason: "Holding…", resumable: true },
+  ]);
+  const lost = { type: "voice_intent", intent: "pause", done: true, heard: "改成汇编", text: "", note: "没听清，任务已暂停，请再说一遍" } as const;
+  const notified = reduce(paused, { type: "voice_alert", text: `${lost.note}: “${lost.heard}”` });
+  expect(reduce(paused, lost).draft).toBe("");
+  expect(reduce(notified, lost)).toMatchObject({ phase: "paused", draft: "改成汇编", typed: true });
+  expect(reduce({ ...notified, draft: "改成 Java", typed: true }, lost).draft).toBe("改成 Java");
+  expect(reduce(paused, { ...lost, note: "" }).draft).toBe("");
+  expect(reduce({ ...notified, phase: "done" }, lost).draft).toBe("");
+  expect(reduce({ ...notified, fromAgent: true }, lost).draft).toBe("");
+  expect(reduce({ ...notified, steering: { text: "pending", state: "sending", after: null } }, lost).draft).toBe("");
+  expect(reduce(notified, { ...lost, heard: "别的指令" }).draft).toBe("");
+});
+
+it.each([
+  "已识别，但连接中断，未执行。请核对或重说。",
+  "已识别，但指令解析超时，未执行。请核对或重说。",
+  "Speech recognized but connection lost. Nothing ran. Review or repeat the instruction.",
+  "Speech recognized but intent timed out. Nothing ran. Review or repeat the instruction.",
+])("uses the existing pause draft once for Qwen recovery (%s)", (note) => {
+  const paused = state([
+    { type: "live_voice", voice_provider: "qwen", on: true, connected: false, spent_usd: 0, reason: "" },
+    { type: "ui/open" }, { type: "ui/submit", task: "t1", text: "写一段程序", at: 0 },
+    { type: "paused", task: "t1", reason: "Holding…", resumable: true },
+    { type: "voice_alert", text: `${note}: “改成汇编”` },
+  ]);
+  const lost = { type: "voice_intent", intent: "pause", done: true, heard: "改成汇编", text: "", note } as const;
+  expect(reduce(reduce(paused, lost), lost)).toMatchObject({ phase: "paused", draft: "改成汇编", typed: true });
+  expect(reduce({ ...paused, draft: "已有文字", typed: true }, lost).draft).toBe("已有文字");
+  expect(reduce(paused, { ...lost, heard: "另一条指令" }).draft).toBe("");
+  expect(reduce({ ...paused, phase: "done" }, lost).draft).toBe("");
 });

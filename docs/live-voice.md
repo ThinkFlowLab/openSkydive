@@ -91,7 +91,7 @@ on Windows.
 ## Cloud voice: the two local speech models
 
 Cloud voice needs two small speech models on your computer, and without them it does not turn on. Click
-**Download** in **Settings → Voice**, or on the voice page of the setup window: the app fetches what is missing
+**Download** in **Settings → Voice**: the app fetches what is missing
 (about 135 MB) from the sherpa-onnx releases on GitHub, checks each file's SHA-256 and keeps it in
 `~/.cache/openskydive/voice`. Nothing is downloaded before you click. Both are open weights:
 
@@ -294,8 +294,10 @@ answers without a gap can still confuse playback.
 3. **Choose the desktop task model** in **Settings → Models**, as in the [quick start](../README.md#run-your-first-desktop-task).
    It is separate from the ear: the ear hears you, and the desktop task model does the work. Under
    **How tasks run**, **Cloud model** (the default; **Your model** for a local or custom server) uses the model you
-   entered. **Streaming** (experimental) uses one Gemini Live session to hear you and to act: it is faster, but it may
-   get steps wrong, or say that a step is done when it is not. On Windows, setup offers it too. It is not available on Linux yet. It needs a Gemini API key, and shares one session with your voice only when the ear is **Gemini**.
+   entered. **Streaming** (experimental) uses one Gemini Live session to hear you and to act. It may
+   get steps wrong, or say that a step is done when it is not. Each step that sends a picture waits until the server has it
+   and 1.2 seconds more: Gemini answers from the pictures it has taken in by then, and without the wait it saw the screen as
+   it was one step earlier. It is not available on Linux yet. It needs a Gemini API key, and shares one session with your voice only when the ear is **Gemini**.
    [Agent architecture](architecture.md) compares the two.
    **Qwen Omni (realtime)**, under **Another realtime model**, needs the same key, region and workspace ID as the Qwen ear. A change applies
    from the next task, and turns Cloud voice off: turn it on again in the panel, or close and open the bar.
@@ -320,8 +322,11 @@ answers without a gap can still confuse playback.
      question into view. For a question longer than the panel, each such yes shows the next part. Then say yes again,
      or press the button.
      Turn this off in **Settings → Privacy and safety → Approve confirmations by voice**.
-   The bar says what voice does: **Listening**, **Hearing you** (green, with your words as they are heard), **Heard you**
-   or **Speaking**. While voice has the task paused, it says whether "continue" works or the change must be repeated.
+   The bar says what voice does: **Listening**, **Hearing you** (green, with your words as they are heard), **Waiting
+   for** the provider or **Speaking**. While Gemini, GPT Realtime, OpenRouter or Qwen is not connected, it says
+   **Connecting…** or **Reconnecting…** (grey) instead, also while you speak, and **Voice offline** after a try that
+   failed. Moving bars show that the microphone picks up your voice. While voice has the task paused, it says whether
+   "continue" works or the change must be repeated.
    Stopping the task also turns Cloud voice off, and the bar says so.
 7. **If a change did not get through**, the task stays paused, and the bar says **没听清，任务已暂停，请再说一遍**
    (in English: *Didn't catch that: paused. Repeat the instruction or press Resume.*). Saying "继续" or "continue"
@@ -368,7 +373,8 @@ desktop agent still uses its own model and sharing settings.
 - The ear's key in the bridge's environment (see the table above): `GEMINI_API_KEY` for Gemini. Without it the switch says cloud voice is not set up.
   The key is read only when a connection opens, goes only into the request header, and is scrubbed from
   everything the bridge sends or logs.
-- The `live` extra: `pip install -e "bridge[live]"` (`websockets`, `httpx`).
+- The `live` extra: `pip install -e "bridge[live]"` (`websockets`, `httpx`, and `python-socks` for a SOCKS proxy). Gemini, Qwen and
+  OpenAI Realtime connect through the proxy set on the computer, SOCKS first, then HTTPS.
 - Local ASR + Chat (`voice_provider` `asr-chat`, opt-in): requires `OPENSKYDIVE_LIVE_BACKEND=asr-chat`,
   `OPENSKYDIVE_LIVE_CHAT_API_BASE` (`https://` for remote servers, or `http://` for loopback hosts like Ollama/vLLM),
   `OPENSKYDIVE_LIVE_CHAT_API_KEY` (required for remote servers; scrubbed from logs), and optionally
@@ -426,6 +432,14 @@ desktop agent still uses its own model and sharing settings.
   but a word can still be wrong. Gemini and Qwen made none of these mistakes, with or without a language.
 - `OPENSKYDIVE_LIVE_MODEL` picks the model; the default is `gemini-4-live`, and the only one with known prices: another
   model is refused, since its spend could not be held to the cap.
+- `OPENSKYDIVE_GEMINI_URL` names another server that speaks the Gemini Live protocol, such as a gateway of yours:
+  `wss://`, or `ws://` on this computer. It is given the key. Unset, Google's own server is used.
+  The app does not look this variable up in your login shell, as it does the key: it counts only when the app itself (or a
+  bridge you run on its own) is started with it. **Test connection** and the connection tests in **Check setup** use it too, but do not say which server answered.
+- `OPENSKYDIVE_LIVE_REOPEN_AT` (20000 to 100000, default 100000; a value that is no number is the default) counts only when
+  the app is started with it, too. It is the context in tokens past which a streaming task goes
+  on in a new conversation, from a record of its steps, with earlier results only in short. Each reply is billed for the whole
+  conversation, but each new one adds a note and the record: a value too low for the windows of a task costs more, not less.
 - Required in the app, for short commands on this machine: the `local-words` extra (`sherpa-onnx`, `numpy`) and the X-ASR
   160 ms Chinese and English streaming model (open weights, Apache-2.0) in
   `~/.cache/openskydive/voice/sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-int8-2026-06-05/`, or a

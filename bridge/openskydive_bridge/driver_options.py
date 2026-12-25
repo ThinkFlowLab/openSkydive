@@ -19,11 +19,17 @@ import sys
 from pathlib import Path
 from typing import Mapping
 
+from . import driver_patches
+from .openjiuwen_shapes import AgentFailed
+
 _LOG = logging.getLogger(__name__)
 
 UNPATCHED = ("The computer-use driver installed here does not have openSkydive's patches "
              "(scripts/computer-use-patches), so watch_and_click clicks without its quick options, more slowly. "
              "Run the setup again (scripts\\setup-agent.ps1 on Windows).")
+UNPATCHED_ELSEWHERE = ("The computer-use driver in the Python that OPENSKYDIVE_DRIVER_PYTHON names does not have all of "
+                       "openSkydive's patches (scripts/computer-use-patches), so some clicks wait longer than they need to. "
+                       "openSkydive's setup does not change that Python: install a driver with the patches there.")
 
 
 PLAN_QUICK_CLICKS = "OPENSKYDIVE_PLAN_QUICK_CLICKS"
@@ -64,36 +70,41 @@ def _takes(tree: ast.Module, cls: str, method: str, name: str) -> bool:
     return False
 
 
-def _all_taken(source: Path | None, *options: tuple[str, str, str]) -> bool:
+def _all_taken(source: Path | str | None, *options: tuple[str, str, str]) -> bool:
     """Whether the driver source at ``source`` has every (class, method, option)."""
     if source is None:
         return False
     try:
-        tree = ast.parse(source.read_text(encoding="utf-8"))
+        tree = ast.parse(source if isinstance(source, str) else source.read_text(encoding="utf-8"))
     except (OSError, SyntaxError, ValueError, UnicodeDecodeError):
         return False
     return all(_takes(tree, *option) for option in options)
 
 
-def takes_options(source: Path | None) -> bool:
+def takes_options(source: Path | str | None) -> bool:
     """Whether the driver source at ``source`` has both options of patch 0002."""
     return _all_taken(source, ("Computer", "click", "observe"), ("App", "read", "settle"))
 
 
-def takes_element_click(source: Path | None) -> bool:
+def takes_element_click(source: Path | str | None) -> bool:
     """Whether the driver source at ``source`` takes ``Element.click(settle=)`` (patch 0013)."""
     return _all_taken(source, ("Element", "click", "settle"))
+
+
+def _installed() -> Path | str | None:
+    elsewhere = driver_patches.driver_source()
+    return _source() if elsewhere is None else elsewhere
 
 
 @functools.cache
 def supported() -> bool:
     """Whether the installed driver takes ``click(observe=)`` and ``read(settle=)``; logged once when it does not."""
     try:
-        found = takes_options(_source())
-    except (ImportError, ValueError):
+        found = takes_options(_installed())
+    except (ImportError, ValueError, AgentFailed):
         found = False
     if not found:
-        _LOG.warning(UNPATCHED)
+        _LOG.warning(UNPATCHED if driver_patches.driver_python() is None else UNPATCHED_ELSEWHERE)
     return found
 
 
@@ -101,9 +112,9 @@ def supported() -> bool:
 def element_click_supported() -> bool:
     """Whether the installed driver has patch 0013; logged once when it does not (asked only on Windows)."""
     try:
-        found = takes_element_click(_source())
-    except (ImportError, ValueError):
+        found = takes_element_click(_installed())
+    except (ImportError, ValueError, AgentFailed):
         found = False
     if not found:
-        _LOG.warning(UNPATCHED_ELEMENT)
+        _LOG.warning(UNPATCHED_ELEMENT if driver_patches.driver_python() is None else UNPATCHED_ELSEWHERE)
     return found

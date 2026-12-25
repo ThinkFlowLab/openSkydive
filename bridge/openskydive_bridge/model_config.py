@@ -3,11 +3,13 @@
 Keys are never read here: settings name the variable that holds the key.
 """
 
+import ipaddress
 import json
 import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Mapping, TypedDict
+from urllib.parse import urlsplit
 
 DEFAULT_PROVIDER = "openrouter"
 DEFAULT_MODEL = "qwen/qwen4-35b-a3b"
@@ -15,6 +17,9 @@ PROVIDER_VARIABLE = "OPENSKYDIVE_PROVIDER"
 MODEL_VARIABLE = "OPENSKYDIVE_MODEL"
 CUSTOM_BASE_VARIABLE = "OPENSKYDIVE_API_BASE"
 CUSTOM_KEY_VARIABLE = "OPENSKYDIVE_API_KEY"
+# Another address for a provider that needs no key (Ollama, LM Studio): the app sets it from Settings.
+SERVER_VARIABLE = "OPENSKYDIVE_SERVER_URL"
+GATEWAY_VARIABLE = "OPENSKYDIVE_GATEWAY_URL"
 MAX_TOKENS_VARIABLE = "OPENSKYDIVE_MAX_TOKENS"
 # Each call's output limit. Unset, OpenRouter reserves the model's maximum against the balance,
 # so a small balance fails every call; one step of computer use needs far less.
@@ -28,6 +33,7 @@ OPENROUTER_PROFILE = "openrouter"
 # The model makers whose models openJiuwen marks there (its OPENROUTER_EXPLICIT_PROMPT_CACHING_PROVIDERS). Other
 # models get no profile: openJiuwen would only log a warning on every call that it adds no marks for them.
 _OPENROUTER_CACHED_MAKERS = frozenset({"anthropic", "qwen"})
+_DIALECTS = {"openrouter": OPENROUTER_PROFILE, "deepseek": "deepseek"}
 # Provider google is reached through gemini_client.GeminiOpenAIClient, openJiuwen's OpenAI client that sends each
 # tool call's thought signature back: Gemini 3 and 4 refuse the next call without it (issue 240).
 GEMINI_CLIENT = "GeminiOpenAI"
@@ -95,6 +101,8 @@ class ModelSettings:
     client_provider: str = CLIENT_PROVIDER
     max_tokens: int = MAX_OUTPUT_TOKENS
     endpoint_profile: str | None = None
+    through_gateway: bool = field(default=False, compare=False)
+    marks_caching: bool = field(default=True, compare=False)
     # The provider chosen (a key of _PROVIDERS, or CUSTOM), for what only it understands (reasoning_request); not
     # read from the address, which a relay may change. Not part of what two settings are compared by.
     provider: str = field(default="", compare=False)
@@ -116,6 +124,34 @@ def _is_set(env: Mapping[str, str], variable: str) -> bool:
     return bool((env.get(variable) or "").strip())
 
 
+def _loopback(host: str) -> bool:
+    if host.rstrip(".").lower() == "localhost":
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return (getattr(address, "ipv4_mapped", None) or address).is_loopback
+
+
+def gateway(env: Mapping[str, str], variable: str = GATEWAY_VARIABLE,
+            schemes: tuple[str, str] = ("https", "http")) -> str | None:
+    address = (env.get(variable) or "").strip()
+    if not address:
+        return None
+    secure, plain = schemes
+    try:
+        parts = urlsplit(address)
+        host, _ = parts.hostname, parts.port
+    except ValueError:
+        host = None
+    if (not host or parts.username is not None or parts.password is not None or "?" in address or "#" in address
+            or not (parts.scheme == secure or parts.scheme == plain and _loopback(host))):
+        raise ConfigError(f"{variable} must be a {secure}:// address, or {plain}:// on this computer, without a "
+                          "user name, a query (?) or a fragment (#). A port must be a number from 0 to 65535.")
+    return address
+
+
 def _custom(model: str, env: Mapping[str, str]) -> ModelSettings:
     if not _is_set(env, CUSTOM_BASE_VARIABLE):
         raise MissingKey(CUSTOM_BASE_VARIABLE,
@@ -135,15 +171,28 @@ def _resolve(provider: str, model: str, env: Mapping[str, str]) -> ModelSettings
     if name not in _PROVIDERS:
         raise UnknownProvider(provider)
     api_base, key_env = _PROVIDERS[name]
-    if key_env is not None and not _is_set(env, key_env):
+    if key_env is None:
+        given = env[SERVER_VARIABLE].strip() if _is_set(env, SERVER_VARIABLE) else api_base
+        return ModelSettings(api_base=given, api_key_env=None, model=model)
+    address = gateway(env)
+    if not _is_set(env, key_env):
         raise MissingKey(key_env, f"Set {key_env} to use the {name} provider.")
+    settings = ModelSettings(api_base=api_base, api_key_env=key_env, model=model)
     if name == "anthropic":
-        return ModelSettings(api_base=api_base, api_key_env=key_env, model=model, client_provider=ANTHROPIC_CLIENT)
-    if name == "google":
-        return ModelSettings(api_base=api_base, api_key_env=key_env, model=model, client_provider=GEMINI_CLIENT)
-    if name == "openrouter" and _openrouter_caches(model):
-        return ModelSettings(api_base=api_base, api_key_env=key_env, model=model, endpoint_profile=OPENROUTER_PROFILE)
-    return ModelSettings(api_base=api_base, api_key_env=key_env, model=model)
+        settings = replace(settings, client_provider=ANTHROPIC_CLIENT)
+    elif name == "google":
+        settings = replace(settings, client_provider=GEMINI_CLIENT)
+    elif name == "openrouter" and _openrouter_caches(model):
+        settings = replace(settings, endpoint_profile=OPENROUTER_PROFILE)
+    if address is None:
+        return settings
+    return replace(settings, api_base=address, through_gateway=True,
+                   endpoint_profile=settings.endpoint_profile or _DIALECTS.get(name),
+                   marks_caching=settings.endpoint_profile is not None)
+
+
+def on_this_computer(address: str) -> bool:
+    return _loopback(urlsplit(address).hostname or "")
 
 
 def from_env(env: Mapping[str, str]) -> ModelSettings:
@@ -151,6 +200,24 @@ def from_env(env: Mapping[str, str]) -> ModelSettings:
     provider = (env.get(PROVIDER_VARIABLE) or "").strip() or DEFAULT_PROVIDER
     model = (env.get(MODEL_VARIABLE) or "").strip() or DEFAULT_MODEL
     return replace(resolve(provider, model, env), max_tokens=_max_tokens(env))
+
+
+# gpt-<major>[.<minor>], then a name, a date or the end; a fine-tuned model has ft: before it and :<owner> after it.
+_GPT_VERSION = re.compile(r"^(?:ft:)?gpt-(\d+(?:\.\d+)?)(?:[-:]|$)")
+# From this version on, OpenAI's Chat Completions refuses tools unless reasoning is off (its migrate-to-responses guide,
+# read 2026-12-24). Some of these models cannot turn it off (GPT-6.1 Sol, GPT-6 Astra): they need the Responses API.
+_TOOLS_WITHOUT_REASONING_FROM = (5, 4)
+
+
+def for_provider(settings: ModelSettings, request: Mapping[str, object]) -> dict[str, object]:
+    """A Chat Completions request with the output limit named, and reasoning off, where the model's provider needs it."""
+    if settings.provider != "openai":
+        return dict(request)
+    asked = {("max_completion_tokens" if name == "max_tokens" else name): value for name, value in request.items()}
+    found = _GPT_VERSION.match(settings.model.strip().lower())
+    if found and tuple(int(part) for part in found[1].split(".")) >= _TOOLS_WITHOUT_REASONING_FROM:
+        asked["reasoning_effort"] = "none"
+    return asked
 
 
 REASONING_VARIABLE = "OPENSKYDIVE_REASONING"

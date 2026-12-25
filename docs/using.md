@@ -25,8 +25,9 @@ The screen's edge glows blue while the agent works, and amber when it needs you.
 If you touch the mouse or keyboard while the agent works in Act mode, it pauses within a moment (in Background
 mode only during a step that took over the mouse and keyboard, and not with *Pause when I use the mouse or keyboard* off). The bar says so, and
 **Resume** (or ⌘P in the panel) continues (⌘P still means Pause within a second of such a pause, and while a key of it is held since before); with Cloud voice on, so does saying "继续" (it goes on at once, and
-touching the desk again pauses it again). What you pressed to start the task or to resume doesn't count, and neither do
-the agent's own clicks. While the agent is in the middle of one of its own steps, your input is hard to tell apart from
+touching the desk again pauses it again). What you pressed to start the task or to resume doesn't count, nor do
+the agent's own clicks. On macOS, the mouse may also move on from your click for up to 5 seconds: once your hand stops, or
+you press a key or a button, input counts again. While the agent is in the middle of one of its own steps, your input is hard to tell apart from
 its clicks and keys. Two things pause it in the middle of the step too:
 
 - Keep moving the mouse, to and fro, for about half a second. A knock or one short move does not count, and it does not
@@ -36,7 +37,7 @@ its clicks and keys. Two things pause it in the middle of the step too:
   or an on-screen keyboard, may not count. On Windows, macOS and Wayland keys, clicks and the wheel do not count here.
 
 If you keep going, it pauses once that step ends in any case; to stop it at once, press **Esc Esc**. For this openSkydive
-looks at where the pointer is and, on X11, at when your keyboard was last used, never at which key, and writes neither down.
+looks at where the pointer is and, on X11 and macOS, at when your keyboard and mouse buttons were last used, never at which key, and writes neither down.
 Turn it off in Settings → Privacy and safety.
 
 ### Notes for one app
@@ -76,14 +77,18 @@ the target and the content yourself.
 
 Type in the panel while it works ("not 30, make it 20") and press Enter: the agent
 reads it before its next step. Clicking and typing in the panel is using the mouse and keyboard, so the agent
-usually pauses meanwhile: press Resume once you have sent it. A question open then is withdrawn and asked again
+usually pauses meanwhile, and goes on once it has your change. If you paused it with **Pause** or by voice, it stays
+paused until you resume it. A question open then is withdrawn and asked again
 only if still needed, and so is a guide's pointers. Words the agent did not get to before it finished come back
 to the box. Retry, a follow-up and the history keep the changes it read. Retry and Run again on a follow-up go on with
 its conversation, so "now delete it" still knows what "it" is. The classic agent cannot do this and
 says so: stop it, press **Follow up** and send the change.
 
 After you stop a task, opening the bar starts a new one that knows nothing of it. To go on from the stopped task,
-press **Follow up** while the bar says **Stopped**.
+press **Follow up** while the bar says **Stopped**. It says so until you dismiss it or open the bar.
+
+After a task is done or failed, what you type or say next goes on from it: the box says *Following up on* and names it.
+Press **New task** there to start one that knows nothing of it.
 
 ## Windows direct input to controls (preview)
 
@@ -109,7 +114,7 @@ off by default and leaves your confirmation settings unchanged.
 
 On Windows, Ctrl+Shift+Space opens the panel too, until you set your own key. Use it if another app has taken Alt+Space.
 
-Each button in the overlay shows its shortcut. The pill shows only the open key and Esc Esc, because the other keys
+Each button in the overlay shows its shortcut, and says what it does when you hover over it. The pill shows only the open key and Esc Esc, because the other keys
 work only while the panel has the keyboard.
 
 A click does nothing on a button that came or moved under the pointer in the last half second, so a click on its way to
@@ -120,7 +125,11 @@ place, greyed out, and **Resume** is at the left of the other buttons.
 In the panel, a question or a failure scrolls into view by itself. The button that allows a question, and its key,
 work once the whole question has been in view for half a second. A question too long for the pill opens the panel.
 
-While the agent thinks or works without Cloud voice, the pill says **Not listening**. Expand it to type a change.
+While the agent thinks or works without Cloud voice, a crossed-out microphone on the pill says that nothing listens.
+The arrow beside it opens the steps, with a box to type a change.
+
+The bar shows **Pause** where your mouse does not already pause the task: in Background, Dry run and Guide, in Act with
+*Pause when I use the mouse or keyboard* off, in the demo, and always on Linux. ⌘P / Ctrl+P pauses in every mode.
 
 A panel shortcut goes by the letter, digit or mark on the key. On a layout without Latin letters, and for a shortcut with
 ⌥ or Alt, it goes by where a US keyboard has that letter. A shortcut you changed in an earlier version stays on the key you
@@ -142,11 +151,13 @@ Settings → Appearance has three choices, each independent of the others:
   up to 3 seconds; the bar's own buttons cannot be clicked meanwhile. **Esc Esc** still stops the task, unless that step
   presses keys itself.
 - **While a task runs**: what the bar shows, from the next task you send:
-  - **Current step** (default), the pill: one steady line that never changes width. A question or a failure takes
-    as many lines as it needs, with its buttons on the first.
+  - **Current step** (default), the pill: one line that keeps its width while the task works or is paused. A question or a
+    failure is wider and takes as many lines as it needs, with its buttons under it. A few seconds after a task is
+    done or stopped, the pill folds to a small **Done** or **Stopped**; its arrow shows the rest.
   - **All steps**, the panel: every step with a tick, the full answer, earlier turns, and a box to follow up. When the
-    task ends, open the panel or click the mic to say the follow-up. A line under the box says whether dictation is
-    listening. Empty the box while it listens to drop what you said. The next sentence then waits in the box for **Run**.
+    task ends, click the mic, there or on the pill, to say the follow-up. **Keep listening**, the arrows beside the mic, does that
+    after each task of yours, until you turn it or the mic off; while the bar is closed nothing listens. The box says *Listening…* while dictation
+    listens, and a line under it why it does not. Empty the box while it listens to drop what you said. The next sentence then waits in the box for **Run**.
 
 <table>
   <tr>
@@ -154,7 +165,7 @@ Settings → Appearance has three choices, each independent of the others:
     <th width="50%">Panel</th>
   </tr>
   <tr>
-    <td valign="top"><img src="../assets/appearance/pill.png" width="100%" alt="The pill during a task: the current step, Choosing PDF, with the step count, time, an expand button, Pause and Stop."></td>
+    <td valign="top"><img src="../assets/appearance/pill.png" width="100%" alt="The pill during a task: the current step, Choosing PDF, a crossed-out microphone, an arrow that shows the steps, and Stop."></td>
     <td valign="top"><img src="../assets/appearance/panel.png" width="100%" alt="The panel after the task: four ticked steps, the answer Saved Q3-revenue.pdf to Desktop, and a box to follow up."></td>
   </tr>
 </table>

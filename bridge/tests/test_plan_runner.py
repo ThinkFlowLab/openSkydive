@@ -10,7 +10,7 @@ import time
 from openskydive_bridge.plan_runner import HELD, RENUMBERED, Outcome, PlanRun, PlanState, Reply
 
 from .driver_delivery import Delivery, element_read, element_reply
-from .driver_fixtures import CALC_KEYS, CALCULATOR_TYPING, CHROME_FORM, LRM, calculator, shown, split
+from .driver_fixtures import CALC_KEYS, CALCULATOR_TYPING, CHROME_FORM, LRM, calculator, new_session, shown, split
 
 # Calculator as the driver at 8f79c0b wrote it on a real desktop (tests/fixtures/driver-8f79c0b), with its
 # display set; its window listed, and a TextEdit window minimized (its listing, below), from the same desktop.
@@ -542,6 +542,59 @@ async def test_after_a_pause_that_reset_the_driver_no_step_with_an_element_numbe
     assert f"2. Press 8 -> {RENUMBERED}" in outcome.text and "Steps after 2 were not run." not in outcome.text
     assert outcome.records[-1]["result"] == "renumbered"
     assert "The app now:" in outcome.text and "Tree: full" in outcome.text  # the new numbers, to plan again from
+
+
+def reset_while_paused(desktop, watch, also=lambda tree: tree, current=False):
+    """A pause after the check of step 1; the reads after it are a new driver session's, changed by ``also``."""
+    tree, read = desktop.tree, desktop.read
+
+    async def then_paused(code):
+        reply = await read(code)
+        if acts(desktop) == 1 and desktop.display == "7" and not watch.pauses:
+            watch.pauses, watch.current = 1, current
+            desktop.tree = lambda: also(new_session(tree(), 100))
+            desktop.delivery = Delivery()  # the new session has shown nothing yet
+        return reply
+
+    desktop.read = then_paused
+
+
+async def test_a_pause_that_only_renumbered_the_elements_is_not_said_to_have_changed_the_app():
+    desktop, watch = Calculator(), Watch()
+    reset_while_paused(desktop, watch)
+    outcome = await runner(desktop, watch=watch)(plan(press(9, "7", "7"), press(10, "8", "78")))
+    assert acts(desktop) == 1 and not outcome.complete
+    assert f"2. Press 8 -> {RENUMBERED}" in outcome.text and "not as it was" not in outcome.text
+    assert outcome.records[-1] == {**outcome.records[-1], "held": True, "result": "renumbered", "changed_lines": 0}
+
+
+@pytest.mark.parametrize("steps", ["no number left", "numbers of this session"])
+async def test_new_numbers_alone_still_hand_the_plan_back(steps):
+    desktop, watch = Calculator(), Watch()
+    reset_while_paused(desktop, watch, current=steps == "numbers of this session")
+    rest = ({"kind": "key", "title": "Enter 8", "text": "8", "expect": {"kind": "none"}} if steps == "no number left"
+            else press(10, "8", "78"))
+    outcome = await runner(desktop, watch=watch)(plan(press(9, "7", "7"), rest))
+    assert acts(desktop) == 1 and not outcome.complete
+    assert ("since then the driver's worker was reset, so its elements may have new numbers; no other difference was "
+            "found") in outcome.text
+    assert "not as it was" not in outcome.text
+    assert outcome.records[-1] == {**outcome.records[-1], "result": "changed while paused", "changed_lines": 0}
+
+
+@pytest.mark.parametrize("also, lines", [
+    (lambda tree: tree.replace(f"text {LRM}7", f"text {LRM}5"), 1),  # another value
+    (lambda tree: tree.replace("\t130 minimize button\n", ""), 1),  # an element less
+    (lambda tree: tree + "134 checkbox Rush\n", 1),
+    (lambda tree: tree.replace("capture: element 131", "capture: element 104"), 1),  # the focus moved
+])
+async def test_a_change_beside_the_new_numbers_is_said_and_counted(also, lines):
+    desktop, watch = Calculator(), Watch()
+    reset_while_paused(desktop, watch, also)
+    outcome = await runner(desktop, watch=watch)(plan(press(9, "7", "7"), press(10, "8", "78")))
+    assert acts(desktop) == 1
+    assert "2. Press 8 -> not run: the run was paused, and since then the app is not as it was" in outcome.text
+    assert outcome.records[-1] == {**outcome.records[-1], "result": "changed while paused", "changed_lines": lines}
 
 
 async def test_a_plan_written_on_numbers_of_an_earlier_driver_session_runs_nothing():
@@ -1476,3 +1529,279 @@ def test_repeated_failed_checks_request_a_single_step_until_recovered():
     assert "one step" in result.text
     state.ran(Outcome("ok", complete=True))
     assert not state.invalid
+
+
+@pytest.mark.parametrize("platform", ["win32", "linux"])
+async def test_a_key_refused_for_want_of_an_input_window_says_on_windows_how_to_name_where_it_goes(monkeypatch, platform):
+    """Windows, 12-23: two plans stopped at a key step this way. The step gave no window number, and a read does not
+    give the driver the window there; the key is not sent again."""
+    monkeypatch.setattr("sys.platform", platform)
+    desktop = Calculator()
+    sent = []
+
+    async def refuses(title, code, *, risky=False, ready=None):
+        sent.append(code)
+        return Reply(False, "ComputerUseError: this App has no delivered input context\nEffect: none")
+
+    desktop.act = refuses
+    key = {"kind": "key", "title": "Press Tab", "text": "tab", "expect": {"kind": "none"}}
+    outcome = await runner(desktop)(plan(key))
+    assert len(sent) == 1 and "failed: ComputerUseError: this App has no delivered input context" in outcome.text
+    assert ("give the step `window`" in outcome.text) is (platform == "win32")
+
+
+class Boxes(Form):
+    """The form with one checkbox that a click flips, in the words each driver uses for its state."""
+
+    def __init__(self, states: dict[bool, str], on: bool):
+        super().__init__()
+        self.states, self.on, self.clicks = states, on, 0
+
+    async def act(self, title: str, code: str, *, risky: bool = False, ready=None):
+        if ".element(90).click()" in code:
+            self.on, self.clicks = not self.on, self.clicks + 1
+        return await super().act(title, code, risky=risky, ready=ready)
+
+    def tree(self) -> str:
+        return super().tree().rstrip("\n") + f"\n\t90 {self.states[self.on]}\n"
+
+
+MAC_BOX = {True: "[x] checkbox Banana", False: "[ ] checkbox Banana"}
+LINUX_BOX = {True: "toggle button (on, focusable) Banana, Secondary Actions: uncheck",
+             False: "toggle button (off, focusable) Banana, Secondary Actions: check"}
+
+
+@pytest.mark.parametrize("states, label, on, text", [
+    (MAC_BOX, "checkbox Banana", True, "[x] checkbox Banana"),
+    (MAC_BOX, "checkbox Banana", False, "[ ] checkbox Banana"),
+    (LINUX_BOX, "toggle button Banana", True, "toggle button (on, focusable) Banana"),
+    (LINUX_BOX, "toggle button Banana", True, "on"),
+])
+async def test_a_switch_already_as_the_step_wants_it_is_not_clicked(states, label, on, text):
+    """A click flips a switch: on one that is already on, it turns it off, and the check only says so afterwards."""
+    desktop = Boxes(states, on)
+    click = {**form_click(90, label), "expect": {"kind": "tree_text", "text": text}}
+    outcome = await runner(desktop)(form_plan(click) | {"done": True, "summary": "Banana is set."})
+    assert desktop.clicks == 0 and desktop.on is on
+    assert not outcome.complete and not outcome.finished
+    assert "not run: element 90 already shows" in outcome.text
+    assert outcome.records[-1]["result"] == "not run" and outcome.records[-1]["check"] == "already_set"
+
+
+@pytest.mark.parametrize("states, label, text", [
+    (MAC_BOX, "checkbox Banana", "[x] checkbox Banana"),
+    (LINUX_BOX, "toggle button Banana", "on"),
+])
+async def test_a_switch_that_is_not_yet_as_the_step_wants_it_is_clicked_once(states, label, text):
+    desktop = Boxes(states, on=False)
+    click = {**form_click(90, label), "expect": {"kind": "tree_text", "text": text}}
+    outcome = await runner(desktop)(form_plan(click))
+    assert desktop.clicks == 1 and desktop.on and outcome.complete, outcome.text
+
+
+async def test_a_check_that_names_the_switch_and_not_its_state_still_clicks():
+    """The name is there before and after: it says nothing about the state, so the click is not held back for it."""
+    desktop = Boxes(MAC_BOX, on=False)
+    click = {**form_click(90, "checkbox Banana"), "expect": {"kind": "tree_text", "text": "Banana"}}
+    await runner(desktop)(form_plan(click))
+    assert desktop.clicks == 1
+
+
+@pytest.mark.parametrize("box, text", [
+    ("[ ] checkbox Turn on lights", "on"),
+    ("toggle button (off, focusable) On", "On"),
+    ("toggle button (off, focusable) Airplane mode on", "on"),
+    ("switch (off) 开", "开"),
+    ("switch (off) 开机启动", "开"),
+    ("toggle button (on, focusable) Off", "off"),
+    ("toggle button (off, focusable) Lights, Description: on", "on"),
+    ("toggle button (off, focusable) Lights, Help: Lights on", "Lights on"),
+    ("toggle button (off, focusable) Lights, Secondary Actions: check", "check"),
+    ("checkbox Banana [ ]", "[ ]"),  # a state written where it is not known to be one
+    # A Mac in Chinese: the role's name is not one of the known ones, and "collapsed" is not the box's state.
+    ('[ ] 复选框 (collapsed) Banana, Minimum: 0, Maximum: 0, Actions: "AXShowMenu"', "Banana"),
+    ('[ ] 复选框 (collapsed) Banana, Minimum: 0, Maximum: 0, Actions: "AXShowMenu"', "复选框 (collapsed) Banana"),
+    ('[ ] 复选框 (collapsed) 灯光 开, Minimum: 0, Maximum: 0, Actions: "AXShowMenu"', "开"),
+    # The browser's first reads can lack the state.
+    ('复选框 (collapsed) Banana, Value: "", Actions: "AXShowMenu"', '复选框 (collapsed) Banana, Value: ""'),
+    ('复选框 (collapsed) Banana, Value: "", Actions: "AXShowMenu"', "[x] 复选框 (collapsed) Banana"),
+    ("check box Banana, Value: <unavailable>", "check box (on) Banana"),
+    # No state, and parentheses inside the name.
+    ("复选框 Lights (on) left", "on"),
+    ("check box Lights (on) left", "on"),
+    ("toggle button Lights (on, dimmed) left", "on"),
+    ("toggle button (off, focusable) Banana", "focusable"),
+    ("[ ] checkbox Lights (on)", "on"),
+    ("checkbox Lights (on)", "on"),
+    ("switch 任务, Value: 未完成", "完成"),  # a longer value is another one
+    ("switch Backup, Value: not done", "done"),
+    ("switch Backup, Value: not done", "Value: not"),
+    ("checkbox Agree, Value: Agree", "Agree"),
+    # A state written as off outweighs a value, which may be another thing.
+    ("check box (off, focusable) Agree, Value: on", "on"),
+    ("check box (mixed) Agree, Value: on", "on"),
+    ("switch (off) Default, Value: on", "on"),
+    ("switch (off), Value: on", "on"),  # it has no name
+    ("toggle switch (off, focusable) Wi-Fi, Value: on", "on"),  # a role that is not one of the known ones
+    ("Switch (off) Wi-Fi, Value: on", "on"),
+    ("toggle button (on) Play, Description: on hold", "toggle button (on) Play, Description: on"),
+    ("[ ] checkbox Agree, Value: on", "on"),
+    ("[ ] checkbox Rename [13 text field Name, Value: on, Help: x]", "on"),  # the value of a control inside it
+    ("checkbox Rename [13 text field Name, Value: on, Help: x]", "on"),
+    # Not switches: only their names have the word, and a click opens their list.
+    ("pop up button Switch account, Value: Work", "Work"),
+    ("combo box Radio station, Value: Jazz", "Jazz"),
+    ("弹出式按钮 切换模型, Value: Fast", "Fast"),
+    # The step waits for a description that is not there yet.
+    ("toggle button (off, focusable) Play, Description: paused",
+     "toggle button (off, focusable) Play, Description: playing"),
+])
+async def test_only_a_state_the_driver_writes_holds_a_click_back(box, text):
+    """The control's name, its help and what can be done with it may hold the word: none of them is its state."""
+    desktop = Boxes({True: box, False: box}, on=False)
+    click = {**form_click(90, box), "expect": {"kind": "tree_text", "text": text}}
+    outcome = await runner(desktop, timeouts={"tree_text": 0})(form_plan(click))
+    assert desktop.clicks == 1, outcome.text
+
+
+@pytest.mark.parametrize("box, text", [
+    ("toggle button (on) Banana, Secondary Actions: uncheck", "toggle button (on) Banana, Secondary Actions: uncheck"),
+    ("switch Banana, Value: on, Help: Lights", "on"),
+    ("switch Banana, Value: on, Help: Lights", "switch Banana, Value: on"),
+    ('switch Banana, Value: "on"', "on"),
+    ('[x] 复选框 (collapsed) Banana, Minimum: 0, Maximum: 0, Actions: "AXShowMenu"', "[x] 复选框 (collapsed) Banana"),
+    ("toggle button (focusable, on) Banana", "on"),
+    ("check box (on, collapsed) Banana", "on"),  # Windows
+    ("复选框 (on) Banana", "复选框 (on) Banana"),  # Windows in Chinese
+    ("radio button (on) Banana", "on"),
+    ("开关按钮 Banana, Value: on", "on"),
+    ("toggle button (on) Play, Description: playing", "toggle button (on) Play, Description: playing"),
+])
+async def test_a_state_with_attributes_around_it_still_holds_the_click_back(box, text):
+    desktop = Boxes({True: box, False: box}, on=True)
+    click = {**form_click(90, box), "expect": {"kind": "tree_text", "text": text}}
+    await runner(desktop)(form_plan(click))
+    assert desktop.clicks == 0
+
+
+class FocusBoxes(Boxes):
+    """The checkbox, which a click also gives the focus: the driver then writes "reports focus" among its states."""
+
+    def __init__(self, states: dict[bool, str], on: bool, focused: bool, flips: bool = True):
+        super().__init__(states, on)
+        self.box_focused, self.flips = focused, flips
+
+    async def act(self, title: str, code: str, *, risky: bool = False, ready=None):
+        was = self.on
+        reply = await super().act(title, code, risky=risky, ready=ready)
+        if self.on is not was:
+            self.box_focused = True
+            self.on = self.on if self.flips else was
+        return reply
+
+    def tree(self) -> str:
+        plain, focused = (words[self.on] for words in self.states)
+        return Form.tree(self).rstrip("\n") + f"\n\t90 {focused if self.box_focused else plain}\n"
+
+
+def both(plain: str, focused: str) -> tuple[dict[bool, str], dict[bool, str]]:
+    """A checkbox's words without and with the focus, on and off; "ON" stands for its state, "BOX" for macOS's."""
+    return tuple({on: words.replace("ON", "on" if on else "off").replace("BOX", "[x]" if on else "[ ]")
+                  for on in (True, False)} for words in (plain, focused))
+
+
+FOCUS_BOXES = {
+    "windows": both("check box (ON, replace-only) Banana", "check box (ON, replace-only, reports focus) Banana"),
+    "windows switch": both("switch (ON, replace-only) Banana", "switch (ON, replace-only, reports focus) Banana"),
+    "linux": both("check box (ON) Banana, Secondary Actions: check",
+                  "check box (ON, reports focus) Banana, Secondary Actions: check"),
+    "mac": both("BOX 复选框 (collapsed) Banana", "BOX 复选框 (collapsed, reports focus) Banana"),
+    "mac, no other state": both("BOX checkbox Banana", "BOX checkbox (reports focus) Banana"),
+}
+
+
+def box_step(words: str, text: str) -> dict:
+    return {**form_click(90, words), "expect": {"kind": "tree_text", "text": text}}
+
+
+@pytest.mark.parametrize("on", [True, False])
+@pytest.mark.parametrize("focused, waits_focused", [(True, False), (False, True), (True, True)])
+@pytest.mark.parametrize("states", FOCUS_BOXES.values(), ids=FOCUS_BOXES.keys())
+async def test_a_switch_already_as_wanted_is_not_clicked_wherever_the_focus_is(states, focused, waits_focused, on):
+    """Windows, Linux and Mac, 12-24: a switch just clicked has the focus, and a step that waited for its words
+    without it clicked it again, the other way."""
+    desktop = FocusBoxes(states, on, focused)
+    text = states[waits_focused][on].split(", Secondary")[0]
+    outcome = await runner(desktop)(form_plan(box_step(states[focused][on], text)))
+    assert desktop.clicks == 0 and desktop.on is on, outcome.text
+    assert outcome.records[-1]["check"] == "already_set" and not outcome.complete
+
+
+@pytest.mark.parametrize("on", [True, False])
+@pytest.mark.parametrize("focused", [True, False])
+@pytest.mark.parametrize("states", FOCUS_BOXES.values(), ids=FOCUS_BOXES.keys())
+async def test_a_click_that_sets_a_switch_and_gives_it_the_focus_passes_its_check(states, focused, on):
+    desktop = FocusBoxes(states, not on, focused)
+    text = states[False][on].split(", Secondary")[0]
+    outcome = await runner(desktop)(form_plan(box_step(states[focused][not on], text)))
+    assert desktop.clicks == 1 and desktop.on is on and outcome.complete, outcome.text
+
+
+@pytest.mark.parametrize("states", FOCUS_BOXES.values(), ids=FOCUS_BOXES.keys())
+async def test_a_click_that_only_gives_a_switch_the_focus_fails_its_check(states):
+    desktop = FocusBoxes(states, on=False, focused=False, flips=False)
+    text = states[False][True].split(", Secondary")[0]
+    outcome = await runner(desktop, timeouts={"tree_text": 0})(form_plan(box_step(states[False][False], text)))
+    assert desktop.clicks == 1 and not outcome.complete, outcome.text
+
+
+@pytest.mark.parametrize("by_user", [True, False])
+async def test_a_switch_the_user_sets_while_they_are_asked_is_not_flipped_back(by_user):
+    states = FOCUS_BOXES["windows"]
+
+    class Asked(FocusBoxes):
+        async def act(self, title: str, code: str, *, risky: bool = False, ready=None):
+            self.on = self.box_focused = by_user  # with the question open
+            await ready()
+            return await super().act(title, code, risky=risky)
+
+    desktop = Asked(states, on=False, focused=False)
+    outcome = await runner(desktop)(form_plan({**box_step(states[False][False], states[False][True]), "risky": True}))
+    assert desktop.on and desktop.clicks == (0 if by_user else 1), outcome.text
+    assert outcome.records[-1].get("check") == "already_set" if by_user else outcome.complete
+
+
+async def test_a_switch_that_only_lost_the_focus_does_not_prove_another_click():
+    """A click elsewhere takes the focus away: the switch's words without it are new in the tree, its state is not."""
+    states = FOCUS_BOXES["windows"]
+
+    class Elsewhere(FocusBoxes):
+        async def act(self, title: str, code: str, *, risky: bool = False, ready=None):
+            self.box_focused = False
+            return await super().act(title, code, risky=risky, ready=ready)
+
+    step = {**form_click(14, "文本栏 Name"), "expect": {"kind": "tree_text", "text": states[False][True]}}
+    outcome = await runner(Elsewhere(states, on=True, focused=True), timeouts={"tree_text": 0})(form_plan(step))
+    assert outcome.records[-1]["result"] == "check failed" and not outcome.complete, outcome.text
+
+
+@pytest.mark.parametrize("text", ["Banana", "check box", "reports focus"])
+async def test_a_focused_switch_is_clicked_when_the_step_names_no_state(text):
+    states = FOCUS_BOXES["windows"]
+    desktop = FocusBoxes(states, on=True, focused=True)
+    await runner(desktop, timeouts={"tree_text": 0})(form_plan(box_step(states[True][True], text)))
+    assert desktop.clicks == 1
+
+
+@pytest.mark.parametrize("box, text", [
+    # The words are the control's own name there, not the driver's mark.
+    ("check box (on) Lamp (reports focus) left", "check box (on) Lamp left"),
+    ("[x] checkbox Lamp (dimmed, reports focus)", "[x] checkbox Lamp (dimmed)"),
+    # Another state differs, not only the focus.
+    ("check box (on, disabled, reports focus) Banana", "check box (on) Banana"),
+    ("check box (mixed, reports focus) Banana", "check box (on) Banana"),
+])
+async def test_only_the_drivers_focus_mark_is_left_out_of_a_switchs_state(box, text):
+    desktop = Boxes({True: box, False: box}, on=False)
+    outcome = await runner(desktop, timeouts={"tree_text": 0})(form_plan(box_step(box, text)))
+    assert desktop.clicks == 1, outcome.text

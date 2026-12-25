@@ -125,8 +125,8 @@ def missing(system: str | None = None) -> str:
         elif not os.access(screen_stream.helper_path(system), os.X_OK):
             checkout = (Path(screen_stream.__file__).resolve().parents[1] / "native").is_dir()
             if checkout:
-                return ("the screen stream helper is not built: run scripts/build-screen-stream.sh, then restart "
-                        "openSkydive")
+                script = "build-screen-stream-win.ps1" if system == "win32" else "build-screen-stream.sh"
+                return f"the screen stream helper is not built: run scripts/{script}, then restart openSkydive"
             return "the screen stream helper is missing from this installation: reinstall openSkydive"
     except Exception as error:  # noqa: BLE001 - only the words depend on it
         return f"the screen stream could not be checked ({type(error).__name__})"

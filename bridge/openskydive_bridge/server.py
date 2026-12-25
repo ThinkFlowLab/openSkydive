@@ -1,5 +1,6 @@
 """The bridge's loop: one command per line in, until the input ends."""
 
+import asyncio
 import logging
 import os
 import subprocess
@@ -7,6 +8,7 @@ import sys
 import threading
 from typing import Awaitable, Callable, Protocol
 
+from . import driver_patches
 from .protocol import Command, parse_command
 
 log = logging.getLogger(__name__)
@@ -23,6 +25,8 @@ ORPHAN_SECONDS = 6
 
 
 class CommandHandler(Protocol):
+    def arrived(self, command: Command) -> None: ...
+
     async def handle(self, command: Command) -> None: ...
 
     async def close(self) -> None: ...
@@ -33,24 +37,44 @@ async def serve(
     session: CommandHandler,
     on_input_end: Callable[[], None] = lambda: None,
 ) -> None:
-    """Hand each command line to the session; an empty read is the end of input.
+    """Hand each command line to the session, one after the other; an empty read is the end of input.
+
+    Lines are read while a command is still at work, and the session is told of each as it is read (``arrived``): a stop
+    or a pause halts the task then, not once the command before it is done (cloud voice took 5 s to close on a silent
+    line, and the task went on typing meanwhile).
 
     The input ends when the app goes away, even when it was ended by force. ``on_input_end`` is called then, before
     the session is closed: a task can fail to let go (on Windows, one ended while it asked for a confirmation went
     on and its close never returned), and the bridge must not outlive the app.
     """
+    commands: asyncio.Queue[Command | None] = asyncio.Queue()  # None: no more come
+
+    async def read() -> None:
+        try:
+            while line := await read_line():
+                command = parse_command(line)
+                if command is None:
+                    if line.strip():
+                        log.warning("Ignored a line that is not a command (%d characters)", len(line))
+                    continue
+                try:
+                    session.arrived(command)
+                except Exception as error:  # noqa: BLE001 - it is still handled in its turn
+                    log.error("Command %s failed as it arrived: %s", command.type, type(error).__name__)
+                commands.put_nowait(command)
+        finally:
+            commands.put_nowait(None)
+
+    reading = asyncio.create_task(read())
     try:
-        while line := await read_line():
-            command = parse_command(line)
-            if command is None:
-                if line.strip():
-                    log.warning("Ignored a line that is not a command (%d characters)", len(line))
-                continue
+        while (command := await commands.get()) is not None:
             try:
                 await session.handle(command)
             except Exception as error:  # noqa: BLE001 - one bad command must not end the bridge
                 log.error("Command %s failed: %s", command.type, type(error).__name__)
+        await reading  # a read that failed says so here
     finally:
+        reading.cancel()
         on_input_end()
         await session.close()
 
@@ -66,8 +90,8 @@ done
 
 
 def _own_programs(parent: int) -> list[str]:
-    """The id and the start of each program ``parent`` started, and of what runs below them on this Python: the driver's
-    workers. Anything else below them may be an app the driver opened for the user, which stays."""
+    """The id and the start of each program ``parent`` started, and of what runs below them on this Python or the
+    driver's: the driver's workers. Anything else below them may be an app the driver opened for the user, which stays."""
     english = {**os.environ, "LC_ALL": "C"}  # five words for the start, whatever the user's language
     table = subprocess.run(["ps", "-axo", "pid=,ppid=,lstart=,args="], capture_output=True, encoding="utf-8", errors="replace",
                            timeout=1, env=english)
@@ -76,7 +100,8 @@ def _own_programs(parent: int) -> list[str]:
     parents = {str(parent)}
     while parents:
         below = [row for row in rows if len(row) == 8 and row[1] in parents]
-        own = [row for row in below if row[1] == str(parent) or row[7].startswith(f"{sys.prefix}{os.sep}")]
+        own = [row for row in below if row[1] == str(parent) or row[7].startswith(f"{sys.prefix}{os.sep}")
+               or driver_patches.runs_the_driver(row[7])]
         found += [word for row in own for word in (row[0], " ".join(row[2:7]))]
         parents = {row[0] for row in own}
     return found

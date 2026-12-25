@@ -3,6 +3,7 @@
 Nothing here can run without the computer-use library, so it is kept to wiring.
 """
 
+import asyncio
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Mapping
 
@@ -10,6 +11,15 @@ from . import driver_patches
 from .driver_options import background_input
 from .openjiuwen_shapes import AgentFailed
 from .real_agent import GATED_TOOL, NOT_INSTALLED, RESET_TOOL
+
+
+def _library():
+    try:
+        from computer_use_agent import AgentConfig
+        from computer_use_agent.connection import McpConnection
+    except ModuleNotFoundError as error:
+        raise AgentFailed(NOT_INSTALLED) from error
+    return AgentConfig, McpConnection
 
 
 class ComputerUseDesktop:
@@ -24,6 +34,7 @@ class ComputerUseDesktop:
 
     @asynccontextmanager
     async def turn(self) -> AsyncIterator[None]:
+        await self._driver_checked()
         async with self._connected().activity_turn() as turn:
             self._turn = turn
             try:
@@ -32,6 +43,7 @@ class ComputerUseDesktop:
                 self._turn = None
 
     async def call(self, title: str, code: str) -> Mapping[str, Any]:
+        await self._driver_checked()
         connection = self._connected()
         calling = connection.call(GATED_TOOL, {"title": title, "code": code})
         result = await (self._turn.run(calling) if self._turn is not None else calling)
@@ -39,6 +51,8 @@ class ComputerUseDesktop:
 
     async def reset(self) -> Any:
         """Kill the worker running the code of a call that was cancelled (code_loop.py): the driver is not told."""
+        if self._connection is None and driver_patches.driver_python() is not None:
+            return None
         return await self._connected().call(RESET_TOOL, {})
 
     async def close(self) -> None:
@@ -46,14 +60,17 @@ class ComputerUseDesktop:
         if connection is not None:
             await connection.close()
 
+    async def _driver_checked(self) -> None:
+        if self._connection is None and driver_patches.driver_python() is not None:
+            _library()
+            await asyncio.to_thread(driver_patches.require)
+
     def _connected(self):
         if self._connection is None:
-            try:
-                from computer_use_agent import AgentConfig
-                from computer_use_agent.connection import McpConnection
-            except ModuleNotFoundError as error:
-                raise AgentFailed(NOT_INSTALLED) from error
+            from .jiuwen_agent import with_driver_env
+
+            agent_config, mcp_connection = _library()
             driver_patches.require()
-            config = AgentConfig(allow_global_input=not background_input())
-            self._connection = McpConnection(config.mcp_config())
+            config = driver_patches.with_driver_python(agent_config(allow_global_input=not background_input()))
+            self._connection = mcp_connection(with_driver_env(config, driver_patches.NO_SAVED_METHODS_ENV).mcp_config())
         return self._connection

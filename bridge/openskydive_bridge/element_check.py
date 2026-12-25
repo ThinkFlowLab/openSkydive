@@ -18,7 +18,7 @@ is given back.
 
 Covered: an element by number whose app this can name (app_bindings): ``computer.app(<literal>)`` in the call, or a
 name bound to one in it or in an earlier call of the same driver session, in any form Python parses. Not covered,
-counted by shape and left to ``unresolved_note`` (today: to the gate, as before): an app or number this cannot name
+counted by shape and left to the gate (``Authorizer``, WRITE_THE_NUMBER): an app or number this cannot name
 (a variable, a computed value, a binding a branch, loop, failed call or new session made unknown). Not counted: an
 element by name (``.element("Beta")``, looked up when it runs) and coordinates.
 """
@@ -29,6 +29,7 @@ import time
 from typing import Any, Awaitable, Callable
 
 from .element_labels import same_element, tree_labels
+from .id_ledger import STALE_IDS
 from .code_loop import INPUT_CALL_LIMIT
 from .plan_runner import Reply
 from .app_bindings import Element, resolve
@@ -58,13 +59,6 @@ def aimed(code: str, names: dict | None = None) -> tuple[list[Target], dict[str,
     return resolved.elements, resolved.unresolved
 
 
-# What a call on an element by number whose app or number cannot be named gets. The single place this is decided:
-# None leaves the call to the gate as on main (it is logged by its shape, ElementCheck.unchecked). Awaiting a
-# decision: ask the person, or hand back to the model without sending the call.
-def unresolved_note(shapes: dict[str, int]) -> str | None:
-    return None
-
-
 def element_code(target: Target) -> str:
     """A read of this element alone, as the call names it (its other keywords included)."""
     options = "".join(f", {key}={value!r}" for key, value in target.options)
@@ -72,6 +66,14 @@ def element_code(target: Target) -> str:
 
 
 Look = Callable[[str], Awaitable["Reply | str"]]
+
+
+async def _only_stale(_code: str) -> str:
+    return STALE_IDS
+
+
+async def not_held() -> None:
+    pass
 
 
 class ElementCheck:
@@ -82,17 +84,19 @@ class ElementCheck:
     in the trees seen so far (``Authorizer.labels_of``). ``saw_element`` / ``saw``: where a read of one element and a
     read of the whole tree go (the gate's labels). ``given_back``: what a yes held, given back when its call is not
     sent (``Authorizer.before_dispatch(cancelled=True)``). ``mark``: the run log, if any. ``stale``: whether the
-    call's numbers are from an earlier driver session (id_ledger), refused at dispatch and not read here. ``names``:
-    the names earlier calls of this driver session left (app_bindings.Bindings)."""
+    call was planned before a driver reset or a new read (id_ledger); it is refused before the question, with
+    ``stale_note``, once nothing holds the run (``admitted``). ``names``: the names earlier calls of this driver session left (app_bindings.Bindings)."""
 
     def __init__(self, look: Look, known: Callable[[int], list[str]], *, saw_element: Callable[[Any], None],
                  saw: Callable[[Any], None], given_back: Callable[[], Any],
                  mark: Callable[..., None] = lambda event, **fields: None, clock: Callable[[], float] = time.monotonic,
                  stale: Callable[[str], bool] = lambda code: False, names: Callable[[], dict] = dict,
-                 judged_look: Look | None = None):
+                 judged_look: Look | None = None, stale_note: Callable[[str], Awaitable[str]] = _only_stale,
+                 admitted: Callable[[], Awaitable[None]] = not_held):
         self._look, self._known, self._saw_element, self._saw = look, known, saw_element, saw
         self._judged_look = judged_look or look
         self.given_back, self._mark, self.clock, self.stale, self.names = given_back, mark, clock, stale, names
+        self.stale_note, self.admitted = stale_note, admitted
 
     async def before(self, aims: list[Target]) -> tuple[str | None, dict[Target, list[str]]]:
         """The note the model is told in the call's place, or None and what each element shows now."""

@@ -3,13 +3,15 @@
 # Models
 
 Pick a provider in **Settings → Models**, enter a model ID, paste the key if it needs one and choose **Save**. The
-setup window offers the same providers. Choose a model that supports tool calls and, for screenshots, vision. The
-default is OpenRouter with `qwen/qwen4-35b-a3b`. For Ollama or LM Studio, enter a model you have loaded, such
-as `qwen3.5:9b` in Ollama; see [what we tested](#run-the-agent-on-a-local-model).
+setup window offers the same providers, and its **Connect** also tests the model. Every model you save stays in the list at
+the top of the page: **Use** switches to it, **Remove** takes it off the list. The list keeps the last 20. Choose a model that supports tool calls and, for screenshots, vision. The
+default is OpenRouter with `qwen/qwen4-35b-a3b`. Most providers start with one suggested model; choose **Another model** to
+type any other ID. A suggestion is a starting point, and [what we tested](#run-the-agent-on-a-local-model) on a
+local model is listed below. For LM Studio and Custom server, enter the ID your server uses.
 
-With **Streaming** picked under **How tasks run**, Gemini Live runs your tasks, except in Private mode, which uses the
+With **Streaming** picked under **Live models (experimental) → How tasks run**, Gemini Live runs your tasks, except in Private mode, which uses the
 model you set here. The line under **How tasks run** names what your tasks and your voice are set to. Saving a model does
-not turn Streaming off: pick your model there. While Streaming or Qwen Omni runs your tasks, the fields for your model
+not turn Streaming off: choose **Use** beside your model. While Streaming or Qwen Omni runs your tasks, the fields for your model
 are folded away; click their title to open them. [Agent architecture](architecture.md) compares the two.
 
 For **Qwen Omni**, expand **Another realtime model** under **How tasks run**. Enter your DashScope key,
@@ -23,36 +25,67 @@ Choose **Use workspace from environment** to keep both values and add only a key
 
 | Setup | Settings → Models |
 | --- | --- |
-| ![Setup asks for a provider, a model and a key](../assets/appearance/setup-model.png) | ![Settings has the same three fields, and says that the Anthropic key is set](../assets/appearance/settings-models.png) |
+| ![The Connect page of setup: a provider, the suggested model and a key](../assets/appearance/setup-model.png) | ![Settings lists the model in use and two others, each with Use and Remove, above the same fields](../assets/appearance/settings-models.png) |
 
-**Save** stores a pasted key in the system keychain. A matching environment variable takes priority.
+**Save** stores a pasted key in the system keychain. A matching environment variable takes priority; for a
+custom server, only when it is the one in `OPENSKYDIVE_API_BASE`.
 
-For **Custom server**, enter the address up to the version, such as `http://localhost:8000/v1`. With no address
+**Ollama** and **LM Studio** start with their address on this computer. To use one that runs on another computer, change
+**Address**. An empty box means the address on this computer again.
+
+For **Custom server** (**Other provider** or **Other server** in setup), enter the address up to the version, such as `http://localhost:8000/v1`. With no address
 entered, the app uses `OPENSKYDIVE_API_BASE` from your shell. The address is kept in the settings file as plain text.
 An address with a user name, a password, `?` or `#` is refused. Do not put a key in its path. Use `https://` for a
 server on another computer: over `http://`, others on the network can read the key and the screenshots.
+Each model keeps its server's address, shown under its name in the list, and each address has its own saved key. **Use**
+switches to both. `OPENSKYDIVE_API_KEY` in your environment is used only for the server in `OPENSKYDIVE_API_BASE`, written
+exactly the same: `/v1` and `/v1/` count as different. For any other server, save its key in the app.
 
-![Setup with Custom server chosen: provider, address, model and an optional key](../assets/appearance/setup-custom.png)
+![Setup with Other server chosen: address, model and an optional key](../assets/appearance/setup-custom.png)
 
 For a standalone Python bridge, set `OPENSKYDIVE_PROVIDER` and `OPENSKYDIVE_MODEL`.
 
-| Provider | Key |
-| --- | --- |
-| OpenRouter (default) | `OPENROUTER_API_KEY` |
-| Anthropic | `ANTHROPIC_API_KEY` |
-| OpenAI | `OPENAI_API_KEY` |
-| Google | `GEMINI_API_KEY` |
-| DeepSeek (e.g. `deepseek-flash`) | `DEEPSEEK_API_KEY` |
-| Ollama, on this computer | none |
-| LM Studio, on this computer | none |
-| Custom server, any OpenAI-compatible address | `OPENSKYDIVE_API_KEY`, if it needs one |
-| Demo (`demo/scripted`), a scripted task | none; no model runs, nothing is sent over the network, and nothing is clicked |
+To reach the chosen provider through a gateway of yours, set `OPENSKYDIVE_GATEWAY_URL` where the bridge starts. The
+provider's requests, its key included, then go to that address instead of the provider's own. It must be `https://`, or
+`http://` on this computer. End it as the provider's own address does: `/api/v1` for OpenRouter, `/v1` for OpenAI,
+`/v1beta/openai` for Google, and nothing after the server's name for Anthropic and DeepSeek.
+
+**The app does not look this variable up in your login shell, as it does the key.** It counts only when the app itself (or
+a bridge you run on its own) is started with it. Set in your shell profile alone, with the app opened from the Dock or a
+menu, it does nothing: the key and the requests go straight to the provider.
+
+The address serves whichever provider with a key is chosen: when you choose another, change it
+or unset it, or that provider's key goes there too. Ollama, LM Studio and Custom server keep their own address.
+Cloud voice, Streaming, Qwen Omni and the local Qwen brain do not use the gateway: they go to their own addresses, with the same key
+where the provider is the same. For Gemini Live, `OPENSKYDIVE_GEMINI_URL` names another one ([live voice](live-voice.md)).
+
+| Provider | Suggested model | Key |
+| --- | --- | --- |
+| OpenRouter (default) | `qwen/qwen4-35b-a3b` | `OPENROUTER_API_KEY` |
+| Anthropic | `claude-haiku-5-5` | `ANTHROPIC_API_KEY` |
+| OpenAI | `gpt-6.1-terra` | `OPENAI_API_KEY` |
+| Google | `gemini-4-hydrogen` | `GEMINI_API_KEY` |
+| DeepSeek | `deepseek-flash` | `DEEPSEEK_API_KEY` |
+| Ollama, on this computer | `qwen3.5:9b` | none |
+| LM Studio, on this computer | none | none |
+| Custom server, any OpenAI-compatible address | none | `OPENSKYDIVE_API_KEY`, if it needs one |
+| Demo (`demo/scripted`), a scripted task | none | none; no model runs, nothing is sent over the network, and nothing is clicked |
 
 Error text in the overlay, in History and in the bridge's log shows `[redacted]` in place of a key. The bridge
 replaces the value of each variable above (8 characters or longer), and anything shaped like a key: a value of 16
 or more characters, with a digit, after `Bearer`, after `sk-`, or after a name such as `key`, `apikey`, `api_key`,
 `x-api-key` or `access_token` followed by `=` or `:`. It also replaces the password in a
 `user:password@` URL. openJiuwen writes no log files of its own; its log lines go to the bridge's log.
+
+## OpenAI models
+
+openSkydive uses OpenAI's Chat Completions API. From GPT-5.4 on, that API calls tools only with reasoning off, so
+openSkydive turns reasoning off for these models. On 2026-12-24, `gpt-6.1-terra` and `gpt-6-luna` read pictures and
+called tools this way, and so did the older `gpt-4.1-mini`, which has no reasoning. A model that cannot turn reasoning
+off, such as GPT-6.1 Sol or GPT-6 Astra, does not work here yet.
+
+A gateway in front of OpenAI must accept `max_completion_tokens`. A **Custom server** is sent `max_tokens`: for OpenAI's
+own API, choose **OpenAI**.
 
 ## Run the agent on a local model
 
@@ -81,7 +114,7 @@ Download the model, in a second terminal:
 ollama pull qwen3.5:9b
 ```
 
-Then pick **Ollama** in **Settings → Models**, enter `qwen3.5:9b` and choose **Save**.
+Then pick **Ollama** in **Settings → Models** and choose **Save**; `qwen3.5:9b` is filled in.
 
 Limits of local models:
 

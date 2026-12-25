@@ -12,10 +12,8 @@ export interface ProviderInfo {
   keyPage: string | null;
   /** True when it can work without its key. */
   keyOptional: boolean;
-  /** A model we tested with it, filled in for the person, or empty. */
+  /** The one model filled in for the person, or empty when the server names its own. */
   suggestedModel: string;
-  /** Shown in an empty model field. */
-  exampleModel: string;
   /** What a person has to do besides choosing it, or empty. */
   about: string;
 }

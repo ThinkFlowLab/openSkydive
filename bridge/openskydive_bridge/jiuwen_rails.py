@@ -1,15 +1,18 @@
 """The jiuwen agent's own rails. They need openJiuwen and computer-use, so import this module only once they load."""
 
 import logging
+from itertools import accumulate
 
-from computer_use_agent.history import (compact_observations, compact_screenshots, remember_observations, trim_screenshots,
-                                        trim_tool_text)
+from computer_use_agent.history import (_HISTORY, _digest, compact_observations, compact_screenshots,
+                                        remember_observations, trim_screenshots, trim_tool_text)
 from computer_use_agent.rails import ComputerUseRail
 from openjiuwen.core.single_agent.rail.base import AgentRail
 
+from .error_kind import error_kind
 from .failure import is_context_full
 from .plan_runner import APP_NOW
 from .plan_steps import TOOL as RUN_PLAN
+from .screen_keys import ScreenKeys
 
 _LOG = logging.getLogger(__name__)
 
@@ -36,15 +39,21 @@ class HintRail(AgentRail):
     def __init__(self, toolkit):
         super().__init__()
         self._hints = ComputerUseRail(toolkit)
+        self._screen_keys = ScreenKeys()
         self._turn_begins = False
         self.compacted_turns = 0
 
     async def before_invoke(self, ctx):
         self._turn_begins = True
+        self._screen_keys.forget()
         await self._hints.before_invoke(ctx)
 
     async def after_tool_call(self, ctx):
         await self._hints.after_tool_call(ctx)
+        message = getattr(ctx.inputs, "tool_msg", None)
+        if message is not None and isinstance(message.content, str):
+            arguments = getattr(ctx.inputs, "tool_args", None)
+            _rewrite(message, lambda parts: self._screen_keys.show(parts, ctx.inputs.tool_name, arguments))
 
     async def before_model_call(self, ctx):
         if not self._turn_begins or ctx.context is None:
@@ -71,6 +80,25 @@ class HintRail(AgentRail):
             _LOG.info("The model refused the conversation as too long: asking again with a shorter one")
             ctx.context.set_messages(messages)
             ctx.request_retry()  # each retry follows a cut, so they end once nothing is left to cut
+
+
+def _rewrite(message, change) -> None:
+    """Changes a tool reply, given to ``change`` in parts. What computer-use remembers of it, where its trees begin and
+    end, moves along, so that later compactions still find them."""
+    history = message.metadata.get(_HISTORY)
+    trees = history["observations"] if history else []
+    cuts = [0, *(cut for start, end, _ in trees for cut in (start, end)), len(message.content)]
+    parts = change([message.content[a:b] for a, b in zip(cuts, cuts[1:])])
+    content = "".join(parts)
+    if content == message.content:
+        return
+    message.content = content
+    if history:
+        ends = [0, *accumulate(map(len, parts))]
+        # A digest stands for the tree as the model has it: one with its keys on one line has no numbers to refer to.
+        moved = [(ends[2 * i + 1], ends[2 * i + 2], digest and _digest(parts[2 * i + 1]))
+                 for i, (_, _, digest) in enumerate(trees)]
+        message.metadata = {**message.metadata, _HISTORY: {"digest": _digest(content), "observations": moved}}
 
 
 def _shortened(messages: list) -> list | None:
@@ -120,7 +148,7 @@ class PlanningRail(AgentRail):
 
 
 class TimingRail(AgentRail):
-    """Each model call and tool call of a run, timed into the run log; names and times only, no content.
+    """Each model call and tool call of a run, timed into the run log; names, times and the kind of an error only, no content.
 
     It runs after the other rails (lowest priority) so that a model call's time is the call's own,
     not the compaction before it.
@@ -155,8 +183,9 @@ class TimingRail(AgentRail):
     async def after_tool_call(self, ctx):
         log = self._log()
         name = getattr(ctx.inputs, "tool_name", "") or ""
+        kind = error_kind(getattr(ctx.inputs, "tool_result", None))  # a fixed word, never the error's text
         log.mark("tool_call", name=name, ms=log.ms_since(self._tool_started),
-                 skipped=bool(ctx.extra.get("_skip_tool")))
+                 skipped=bool(ctx.extra.get("_skip_tool")), **({"error": kind} if kind else {}))
 
 
 def _usage(reply) -> dict:

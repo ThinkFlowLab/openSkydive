@@ -3,6 +3,7 @@ import {
   alertIn,
   canAllow,
   canRunForReal,
+  replaceableVoiceRequest,
   clicks,
   guideFinished,
   initialState,
@@ -16,7 +17,6 @@ import {
   type Talk,
   takesSteering,
   taskMode,
-  voiceOffline,
   type OverlayInput,
   type OverlayState,
   type Phase,
@@ -33,17 +33,28 @@ import type { Hearing } from "./voice";
 import { reasonOf } from "./voiceChecklist";
 
 const TICK_MS = 1000;
-/** How long the bar shows how a task ended before it settles; a stopped task's notice then goes away. */
+/** How long the bar shows how a task ended before it settles; a stopped task that cannot be followed up then goes away. */
 export const NOTICE_MS = 4000;
+/** The same for a finished task: its result is there to read. */
+export const RESULT_MS = 8000;
 /** How long the pill shows what voice could not pass on. */
 export const VOICE_ALERT_MS = 4000;
 /** How long a voice that started with the bar may take to connect before dictation gets the microphone back. */
 export const VOICE_CONNECT_MS = 10_000;
+/** The same while the bridge is still connecting: longer than its own limits, 15 s to connect and 15 s to set up. */
+export const VOICE_CONNECT_MAX_MS = 32_000;
+/** The bridge tells of a failure first and gives the sentence it was for right after: voice goes off once that is here. */
+export const VOICE_DRAFT_MS = 500;
 /** How long dictation must hear quiet before Cloud voice takes its microphone: longer than a pause inside a sentence. */
 export const QUIET_MS = 1800;
 /** How long Cloud voice waits for that in a room that is never quiet. It then takes no sentence that may be under way. */
 export const QUIET_WAIT_MS = 10_000;
 const WAITS_FOR_QUIET = "It takes over once it is quiet. Until then dictation listens.";
+
+type LiveVoiceEvent = Extract<AgentEvent, { type: "live_voice" }>;
+
+/** A bridge that still connects gives no reason. */
+const failedToConnect = ({ connected, reason }: LiveVoiceEvent): boolean => !connected && reason !== "";
 
 type VoiceStart = Extract<AgentCommand, { type: "set_live_voice"; on: true }>;
 
@@ -115,6 +126,11 @@ function recap(state: OverlayState): { previous_request: string; previous_summar
 
 const soundField = (state: OverlayState): { voice_sound?: false } => (state.voiceSound ? {} : { voice_sound: false });
 
+/** What the bar alone does, with an action of the same name. */
+type PlainIntent = Extract<PanelIntent, { type: "newTask" | "listen" | "heldWords" | "unfold" }>;
+const PLAIN: readonly string[] = ["newTask", "listen", "heldWords", "unfold"] satisfies PlainIntent["type"][];
+const isPlain = (intent: PanelIntent): intent is PlainIntent => PLAIN.includes(intent.type);
+
 /** Joins the three parts: intents and agent events go into the reducer; the result is drawn. */
 export class Controller {
   private state: OverlayState;
@@ -127,6 +143,9 @@ export class Controller {
   private barVoice: "connecting" | "connected" | null = null;
   /** Runs from that start until the voice connects. */
   private connectTimer: ReturnType<typeof setTimeout> | null = null;
+  /** `VOICE_CONNECT_MS` is over and the bridge still connects: its first word of a failure ends the wait. */
+  private connectOverdue = false;
+  private connectFailed = false;
   /** The voice asked for, from then until the bridge says it is on; `sent` once the bridge was told, and how. */
   private voiceStart: { command: VoiceStart; provider: VoiceProvider; sent: false | "quiet" | "unheard" } | null = null;
   private quietTimer: ReturnType<typeof setTimeout> | undefined;
@@ -248,6 +267,16 @@ export class Controller {
         return this.toggleMic();
       case "toggleLiveVoice":
         return this.switchVoice(intent);
+      case "replacePaused": {
+        const { task, voiceNext } = this.state;
+        if (!replaceableVoiceRequest(this.state) || task !== intent.task || voiceNext?.text !== intent.text) return;
+        // Explicit replacement only. Stop clears the queue and the old context. Use normal submission
+        // so the new request gets a fresh task ID, current sharing policy and all confirmation checks.
+        this.deps.transport.send({ type: "voice_queue_cancel" });
+        this.stop();
+        this.apply({ type: "ui/open" });
+        return this.submit(intent.text, false);
+      }
       case "cancelVoiceQueue":
         return this.deps.transport.send({ type: "voice_queue_cancel" });
       case "setMode":
@@ -280,6 +309,7 @@ export class Controller {
   }
 
   private handlePanel(intent: PanelIntent): void {
+    if (isPlain(intent)) return this.apply({ type: `ui/${intent.type}` });
     switch (intent.type) {
       case "typed":
         return this.apply({ type: "ui/typed", text: intent.text });
@@ -445,7 +475,8 @@ export class Controller {
    * What the bridge says of the voice. A slow bridge may still answer for an earlier opening ("on", then "off") before
    * the last one, so only the switch ends `barVoice`.
    */
-  private followVoice({ on, connected, loading }: Extract<AgentEvent, { type: "live_voice" }>): void {
+  private followVoice(event: LiveVoiceEvent): void {
+    const { on, connected, loading } = event;
     // Loading the speech models is no part of connecting: the limit begins once voice is on.
     if (loading) return this.stopConnectTimer();
     if (on) {
@@ -454,6 +485,7 @@ export class Controller {
     }
     // A cold bridge says "off" before it takes the request up: the voice is still opening then.
     if (this.state.liveVoice.opening) return;
+    this.connectFailed = failedToConnect(event);
     if (on && !connected) return this.limitConnecting();
     this.stopConnectTimer();
     if (this.barVoice !== null) this.barVoice = on ? "connected" : "connecting";
@@ -467,8 +499,26 @@ export class Controller {
   }
 
   private limitConnecting(): void {
-    if (this.barVoice !== "connecting" || this.connectTimer !== null || this.voiceStart?.sent === false) return;
-    this.connectTimer = setTimeout(() => this.giveUpVoice(), VOICE_CONNECT_MS);
+    if (this.barVoice !== "connecting" || this.voiceStart?.sent === false) return;
+    if (this.connectOverdue && this.connectFailed) return this.giveUpSoon();
+    this.connectTimer ??= setTimeout(() => this.connectLate(), VOICE_CONNECT_MS);
+  }
+
+  private connectLate(): void {
+    if (this.connectFailed || !this.state.liveVoice.on) return this.giveUpUnlessSpeaking();
+    this.connectOverdue = true;
+    this.connectTimer = setTimeout(() => this.giveUpVoice(), VOICE_CONNECT_MAX_MS - VOICE_CONNECT_MS);
+  }
+
+  private giveUpSoon(): void {
+    this.stopConnectTimer();
+    this.connectTimer = setTimeout(() => this.giveUpUnlessSpeaking(), VOICE_DRAFT_MS);
+  }
+
+  /** Voice that goes off drops the sentence being said. */
+  private giveUpUnlessSpeaking(): void {
+    if (this.state.liveVoice.activity?.state === "hearing") return this.giveUpSoon();
+    this.giveUpVoice();
   }
 
   private voiceEnded(): void {
@@ -482,6 +532,7 @@ export class Controller {
   private stopConnectTimer(): void {
     if (this.connectTimer !== null) clearTimeout(this.connectTimer);
     this.connectTimer = null;
+    this.connectOverdue = false;
   }
 
   private giveUpVoice(): void {
@@ -656,7 +707,7 @@ export class Controller {
   private takeSpoken(words: string, submit: boolean): void {
     this.apply({ type: "ui/open" });
     if (submit) this.submit(words, false);
-    else if (!this.state.typed || !voiceOffline(this.state.liveVoice)) this.apply({ type: "ui/draft", text: words });
+    else if (!this.state.typed || this.state.liveVoice.connected) this.apply({ type: "ui/draft", text: words });
   }
 
   /** The bridge is done with a guide while the person still goes through its pointers. */
@@ -790,7 +841,7 @@ export class Controller {
   private tick(): void {
     const now = this.deps.clock();
     if (isRunning(this.state.phase)) this.apply({ type: "ui/tick", at: now });
-    else if (this.state.fresh && this.endedAt !== null && now - this.endedAt >= NOTICE_MS) this.apply({ type: "ui/settle" });
+    else if (this.state.fresh && this.endedAt !== null && now - this.endedAt >= (this.state.phase === "done" ? RESULT_MS : NOTICE_MS)) this.apply({ type: "ui/settle" });
   }
 
   private sendForTask(command: (task: string) => AgentCommand): void {

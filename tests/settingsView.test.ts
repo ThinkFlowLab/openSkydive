@@ -10,7 +10,9 @@ import { FakeVoiceSetup } from "./fakeVoiceSetup";
 
 const DEFAULTS: Settings = {
   model: { provider: "openrouter", model: "qwen/qwen4-35b-a3b" },
+  savedModels: [],
   customAddress: null,
+  serverAddresses: {},
   qwenWorkspace: null,
   taskModel: "configured",
   appearance: "pill",
@@ -620,6 +622,121 @@ describe("models", () => {
     expect(api.saved.at(-1)?.model).toEqual(DEFAULTS.model);
   });
 
+  describe("the saved models", () => {
+    const OLLAMA = { provider: "ollama", model: "qwen3.5:9b" };
+    const CLAUDE = { provider: "anthropic", model: "claude-haiku-5-5" };
+    const names = (): (string | null)[] => [...root.querySelectorAll(".saved-model strong")].map((each) => each.textContent);
+    const press = async (label: string): Promise<void> => {
+      root.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click();
+      await flush();
+    };
+    beforeEach(() => void (api.settings = { ...api.settings, savedModels: [DEFAULTS.model, OLLAMA, CLAUDE] }));
+
+    it("shows the one in use first, and switches to another with one click", async () => {
+      await open("models");
+      expect(names()).toEqual(["OpenRouter · qwen/qwen4-35b-a3b", "Ollama · qwen3.5:9b", "Anthropic · claude-haiku-5-5"]);
+      await press("Use Ollama · qwen3.5:9b");
+      expect(api.saved.at(-1)).toMatchObject({ model: OLLAMA, taskModel: "configured" });
+      expect(names()[0]).toBe("Ollama · qwen3.5:9b");
+      expect(byLabel<HTMLSelectElement>("Provider").value).toBe("ollama");
+    });
+
+    it("tells two providers' models with one ID apart, and names a provider this version does not know", async () => {
+      api.settings.savedModels = [{ provider: "openai", model: DEFAULTS.model.model }, { provider: "gone", model: "m" }];
+      await open("models");
+      expect(names()).toEqual(["OpenRouter · qwen/qwen4-35b-a3b", "OpenAI · qwen/qwen4-35b-a3b", "gone · m"]);
+      expect(text()).toContain("Your other models");
+      await press("Remove OpenAI · qwen/qwen4-35b-a3b");
+      await press("Remove gone · m");
+      expect(names()).toEqual(["OpenRouter · qwen/qwen4-35b-a3b"]);
+      expect(text()).not.toContain("Your other models");
+    });
+
+    it("unfolds the live models only while one runs the tasks", async () => {
+      const live = (): boolean => root.querySelector("[data-part=task-model-gemini-live]")!.closest("details")!.open;
+      await open("models");
+      for (const part of ["local-model", "setup-check"]) expect(root.querySelector(`[data-part=${part}]`)!.closest("details")!.open).toBe(false);
+      expect(live()).toBe(false);
+      api.settings.taskModel = "gemini-live";
+      await open("models");
+      expect(live()).toBe(true);
+    });
+
+    it("removes one, and never the one in use", async () => {
+      await open("models");
+      expect(root.querySelector('button[aria-label^="Remove OpenRouter"]')).toBeNull();
+      await press("Remove Ollama · qwen3.5:9b");
+      expect(api.saved.at(-1)?.savedModels).toEqual([DEFAULTS.model, CLAUDE]);
+      expect(names()).toEqual(["OpenRouter · qwen/qwen4-35b-a3b", "Anthropic · claude-haiku-5-5"]);
+    });
+
+    it("says what Streaming does while it runs the tasks, and offers the model that waits", async () => {
+      api.settings.taskModel = "gemini-live";
+      await open("models");
+      expect(names()[0]).toContain("Streaming: Google gets your request, window text and screenshots.");
+      expect(names()[1]).toBe("OpenRouter · qwen/qwen4-35b-a3b");
+      await press("Use OpenRouter · qwen/qwen4-35b-a3b");
+      expect(api.saved.at(-1)?.taskModel).toBe("configured");
+      expect(names()[0]).toBe("OpenRouter · qwen/qwen4-35b-a3b");
+    });
+
+    it("goes back to a custom model on its own server, and shows which server each one is on", async () => {
+      const custom = (model: string, address?: string) => ({ provider: "custom", model, ...(address === undefined ? {} : { address }) });
+      api.settings = {
+        ...api.settings,
+        model: { provider: "custom", model: "model-b" },
+        customAddress: "https://server-b/v1",
+        savedModels: [custom("model-a", "https://server-a/v1"), custom("model-b", "https://server-a/v1"), custom("model-b", "https://server-b/v1"), custom("model-c")],
+      };
+      await open("models");
+      const servers = (): (string | null)[] => [...root.querySelectorAll(".saved-model .hint")].map((each) => each.textContent);
+      expect(servers()).toEqual(["https://server-b/v1", "https://server-a/v1", "https://server-a/v1", "OPENSKYDIVE_API_BASE"]);
+      await press("Use Custom server · model-a (https://server-a/v1)");
+      expect(api.saved.at(-1)).toMatchObject({ model: { provider: "custom", model: "model-a" }, customAddress: "https://server-a/v1" });
+      expect(names()[0]).toBe("Custom server · model-a");
+      await press("Use Custom server · model-c (OPENSKYDIVE_API_BASE)");
+      expect(api.saved.at(-1)).toMatchObject({ model: { provider: "custom", model: "model-c" }, customAddress: null });
+      await press("Remove Custom server · model-b (https://server-a/v1)");
+      expect(api.saved.at(-1)?.savedModels).toEqual([custom("model-a", "https://server-a/v1"), custom("model-b", "https://server-b/v1"), custom("model-c")]);
+    });
+
+    it("leaves the custom server's address alone for a listed provider", async () => {
+      api.settings.customAddress = "https://server-a/v1";
+      await open("models");
+      await press("Use Ollama · qwen3.5:9b");
+      expect(api.saved.at(-1)).toMatchObject({ model: OLLAMA, customAddress: "https://server-a/v1" });
+      expect(names()).toEqual(["Ollama · qwen3.5:9b", "OpenRouter · qwen/qwen4-35b-a3b", "Anthropic · claude-haiku-5-5"]);
+    });
+
+    it("leaves a live model that waits in Private mode as it was", async () => {
+      api.settings = { ...api.settings, taskModel: "gemini-live", privateMode: true };
+      await open("models");
+      await press("Use Ollama · qwen3.5:9b");
+      expect(api.saved.at(-1)).toMatchObject({ model: OLLAMA, taskModel: "gemini-live" });
+    });
+
+    it("goes from Demo to the picked model, also where Streaming was on before Demo", async () => {
+      api.settings = { ...api.settings, taskModel: "gemini-live", model: { provider: "demo", model: "scripted" } };
+      await open("models");
+      await press("Use Ollama · qwen3.5:9b");
+      expect(api.saved.at(-1)).toMatchObject({ model: OLLAMA, taskModel: "configured" });
+    });
+
+    it("says why a switch was refused, and keeps the model", async () => {
+      await open("models");
+      api.rejectWith = "The disk is full";
+      await press("Use Ollama · qwen3.5:9b");
+      expect(text()).toContain("The disk is full");
+      expect(names()[0]).toBe("OpenRouter · qwen/qwen4-35b-a3b");
+    });
+
+    it("shows Demo", async () => {
+      api.settings = { ...api.settings, savedModels: [], model: { provider: "demo", model: "scripted" } };
+      await open("models");
+      expect(names()).toEqual(["Demo"]);
+    });
+  });
+
   it("clears Saved once the person changes a field again", async () => {
     await open("models");
     button("Save").click();
@@ -765,17 +882,17 @@ describe("how tasks run", () => {
     api.brains = { ...(api.brains as Record<BrainId, BrainStatus>), [id]: { available: false, missing, capUsd: 3 } };
   };
 
-  it("starts on the cloud model, above the model form, and says what Streaming sends and may spend", async () => {
+  it("starts on the cloud model, below the model form, and says what Streaming sends and may spend", async () => {
     await open("models");
     expect(picked()).toEqual(["configured"]);
     expect(row("configured").textContent).toContain("Cloud model");
-    expect(hint("configured")).toContain("More reliable, slower.");
+    expect(hint("configured")).toContain("More reliable.");
     expect(row("gemini-live").textContent).toContain("Experimental");
-    expect(hint("gemini-live")).toContain("Faster, but it may get steps wrong.");
+    expect(hint("gemini-live")).toContain("It may get steps wrong.");
     expect(hint("gemini-live")).toContain("Google gets your request, window text and screenshots.");
     expect(hint("gemini-live")).toContain("$3.00");
     const form = root.querySelector(".model-picker") as HTMLElement;
-    expect(row("gemini-live").compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(row("gemini-live").compareDocumentPosition(form) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
   });
 
   it("switches between all three, one at a time, and saves each pick", async () => {
@@ -977,7 +1094,7 @@ describe("how tasks run", () => {
     api.rejectWith = "Streaming is off in Private mode.";
     await open("models");
     await pick("gemini-live");
-    expect(root.querySelector(".pane-body > [role=alert]")?.textContent).toBe("Streaming is off in Private mode.");
+    expect(root.querySelector(".pane-body [role=alert]:not(:empty)")?.textContent).toBe("Streaming is off in Private mode.");
     expect(picked()).toEqual(["configured"]);
     expect(text()).not.toContain("It applies from the next task.");
   });
@@ -1023,7 +1140,7 @@ describe("how tasks run", () => {
     await saveLocal();
     expect(api.saved.at(-1)?.taskModel).toBe(brain);
     expect(inUse()).toContain(runs);
-    expect(savedModel()).toBe(`Saved ollama/qwen3.5:9b. It is not in use yet. ${runs} To use the saved model, pick “Your model” above.`);
+    expect(savedModel()).toBe(`Saved ollama/qwen3.5:9b. It is not in use yet. ${runs} To use the saved model, pick “Your model” under Live models.`);
     await pick("configured");
     expect(inUse()).toContain("Your tasks are set to run on ollama/qwen3.5:9b.");
     expect(savedModel()).toBe("Saved ollama/qwen3.5:9b. It applies from the next task.");
@@ -1154,13 +1271,13 @@ describe("how tasks run", () => {
 
   it.each([["gemini-live", "Streaming"], ["qwen-omni", "Qwen Omni"]] as const)("folds the model form away while %s runs the tasks, and says why", async (brain, name) => {
     await open("models");
-    expect([modelForm().open, formTitle()]).toEqual([true, "Cloud model"]);
+    expect([modelForm().open, formTitle()]).toEqual([true, "Add a model or change a key"]);
     await pick(brain);
-    expect([modelForm().open, formTitle()]).toEqual([false, `Cloud model (not used while ${name} is on)`]);
+    expect([modelForm().open, formTitle()]).toEqual([false, `Add a model or change a key (not used while ${name} is on)`]);
     expect(modelForm().contains(byLabel("Provider"))).toBe(true);
     expect(radio("configured").disabled).toBe(false);
     await pick("configured");
-    expect([modelForm().open, formTitle()]).toEqual([true, "Cloud model"]);
+    expect([modelForm().open, formTitle()]).toEqual([true, "Add a model or change a key"]);
   });
 
   it("opens the page with the form folded away when Streaming was picked before", async () => {
@@ -1175,7 +1292,7 @@ describe("how tasks run", () => {
   ])("keeps the form open %s, where Streaming does not run", async (_where, now) => {
     api.settings = { ...api.settings, taskModel: "gemini-live", ...now };
     await open("models");
-    expect([modelForm().open, formTitle()]).toEqual([true, "Cloud model"]);
+    expect([modelForm().open, formTitle()]).toEqual([true, "Add a model or change a key"]);
   });
 
   it("leaves the form as the person put it when another setting changes or the model is saved", async () => {
@@ -1186,7 +1303,7 @@ describe("how tasks run", () => {
     await flush();
     expect(modelForm().open).toBe(true);
     await saveLocal();
-    expect([modelForm().open, formTitle()]).toEqual([true, "Your model (not used while Streaming is on)"]);
+    expect([modelForm().open, formTitle()]).toEqual([true, "Add a model or change a key (not used while Streaming is on)"]);
   });
 
   it.each([["as suggested", null], ["typed", "claude-haiku-5-5"]])("keeps the form open, with the cursor on Save, when saving a model %s turns Demo off", async (_how, typed) => {
@@ -1195,7 +1312,7 @@ describe("how tasks run", () => {
     if (typed !== null) change(byLabel("Model"), typed);
     button("Save").click();
     await flush();
-    expect([modelForm().open, formTitle()]).toEqual([true, "Cloud model (not used while Streaming is on)"]);
+    expect([modelForm().open, formTitle()]).toEqual([true, "Add a model or change a key (not used while Streaming is on)"]);
     expect(document.activeElement).toBe(button("Save"));
   });
 
@@ -2264,7 +2381,7 @@ describe("a change that is refused or still being saved", () => {
 
 it("shows Chinese Windows settings, optional billing and voice controls without translating model IDs", async () => {
   api.os = "windows";
-  api.settings.language = "zh-CN";
+  api.settings.uiLanguage = "zh-CN";
   await open("models");
   expect(text()).toContain("任务执行方式");
   expect(text()).toContain("可能产生费用");
@@ -2280,4 +2397,46 @@ it("shows Chinese Windows settings, optional billing and voice controls without 
   expect(text()).toContain("直接向控件发送输入");
   await view.show("history");
   expect(text()).toContain("暂无任务");
+});
+
+it("defaults to English independently of speech, switches immediately and keeps the choice", async () => {
+  api.settings.language = "zh-CN";
+  await open("appearance");
+  const pick = () => root.querySelector<HTMLSelectElement>("nav select[name=uiLanguage]")!;
+  expect(pick().value).toBe("en");
+  expect(text()).toContain("Show mascot");
+  pick().value = "zh-CN";
+  pick().dispatchEvent(new Event("change"));
+  await flush();
+  expect(api.saved.at(-1)).toMatchObject({ uiLanguage: "zh-CN", language: "zh-CN" });
+  expect(text()).toContain("显示吉祥物");
+  await open("voice");
+  expect(byLabel<HTMLSelectElement>("语音方式")).toBeTruthy();
+  pick().value = "en";
+  pick().dispatchEvent(new Event("change"));
+  await flush();
+  expect(api.saved.at(-1)).toMatchObject({ uiLanguage: "en", language: "zh-CN" });
+  expect(root.querySelector("h1")?.textContent).toBe("Voice");
+});
+
+it("keeps English when saving the interface language fails", async () => {
+  await open("appearance");
+  api.rejectWith = "Could not save";
+  const pick = root.querySelector<HTMLSelectElement>("nav select[name=uiLanguage]")!;
+  pick.value = "zh-CN";
+  pick.dispatchEvent(new Event("change"));
+  await flush();
+  expect(pick.value).toBe("en");
+  expect(text()).toContain("Could not save");
+});
+
+it("preserves typed notes across interface language changes from the shell", async () => {
+  await open("notes");
+  byLabel<HTMLInputElement>("Note").value = "Keep this draft";
+  view.update({ ...api.settings, uiLanguage: "zh-CN" });
+  await flush();
+  expect(byLabel<HTMLInputElement>("备注").value).toBe("Keep this draft");
+  view.update({ ...api.settings, uiLanguage: "en" });
+  await flush();
+  expect(byLabel<HTMLInputElement>("Note").value).toBe("Keep this draft");
 });

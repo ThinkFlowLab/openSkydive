@@ -782,3 +782,19 @@ def test_direct_typing_cannot_fall_back_to_the_caption_after_a_plan_refusal():
     assert not task.refusal('computer.app("Form").element(1).read()\n' + correct, "")
     task.saw(FORM + '1 text field (text-input) 城市, Value: ""')
     assert not task.refusal(wrong, "")
+
+
+@pytest.mark.parametrize("value,mark,expected", [("hello world", "x", "done"), ("hello World", "x", "failed"),
+                                                ("hello world", " ", "failed"), ("hello", "x", "failed")])
+async def test_mac_text_field_with_visual_label_and_format_instruction(value, mark, expected):
+    words = "把 Content 文本框设为 hello world（全小写，中间一个空格，不加引号和换行），勾选 Verified，然后点击一次 Save 按钮。"
+    tree = (FORM + "2 text field (text-input, reports focus) Content, Visual label: 1, Placeholder: Content, "
+            f'Value: {value}, Actions: "AXConfirm"\n3 [{mark}] checkbox Verified | 4 button Save')
+    assert (await replay(words, tree))[0] == expected
+
+
+async def test_format_words_inside_quotes_are_literal():
+    words = '把 Content 文本框设为“hello（全小写），world”，勾选 Verified。'
+    tree = FORM + '2 text field Content, Value: {}\n3 [x] checkbox Verified'
+    assert (await replay(words, tree.format('hello（全小写），world')))[0] == "done"
+    assert (await replay(words, tree.format('hello，world')))[0] == "failed"

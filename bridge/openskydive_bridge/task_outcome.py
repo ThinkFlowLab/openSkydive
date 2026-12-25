@@ -18,7 +18,8 @@ from .voice_numbers import han_digits, joined_signs
 
 _BOX = re.compile(r'\b(\d{1,8}) \[([ xX✓])\] checkbox ([^,|\n]{1,100})')
 _POPUP = re.compile(r'\bpop up button ([^,|\n]{1,100}), Value: ([^,|\n]{1,100})')
-_FIELD = re.compile(r'\btext field (?:\([^\n)]{1,100}\) )?([^,|\n]{1,80}), Value: ([^|\n]{0,500}?)'
+_FIELD = re.compile(r'\btext field (?:\([^\n)]{1,100}\) )?([^,|\n]{1,80})'
+                    r'(?:, Visual label: \d+)?(?:, Placeholder: [^,|\n]{1,100})?, Value: ([^|\n]{0,500}?)'
                     r'(?=, (?:Selected text|Actions):|$)', re.M)
 _EDIT = re.compile(r'替换|改为|改成|换成|填成|填为|修改|编辑|填写|填入|输入|写入|勾选|选中|取消选择|(?:方式|选项|下拉框)(?:切换到|设为)'
                    r'|\b(?:edit|replace|fill|type|check|uncheck)\b', re.I)
@@ -74,6 +75,8 @@ _OP = {"加": "+", "减": "-", "乘以": "×", "乘": "×", "*": "×"}
 _BREAK = re.compile(r'[。；;！？!?\n]|(?<!\d)[,，]|[,，](?!\d)'
                     r'|(?:并且?|然后|后再?|再)(?=把|将|取消|勾选|选中|点击|保存|提交|发送)')
 _BOUNDARY = re.compile(_QUOTE.pattern + '|' + _BREAK.pattern)
+_FORMAT = r'(?:全小写|全大写|中间一个空格|不加引号(?:和换行)?)'
+_FORMAT_NOTE = re.compile(_QUOTE.pattern + rf'|(?<=[a-zA-Z])（{_FORMAT}(?:[，,]\s*{_FORMAT})*）(?=[，,。；;]|$)')
 _SET = re.compile(r'(?:把|将)?\s*([“"][^”"\n]{1,100}[”"](?:栏|字段|输入框)?|[^“”"\n]{1,100}?)'
                   r'(?:里?的(?:原有?|旧)?(?:内容|值|文字))?(?:全部)?\s*'
                   r'(替换为|改为|改成|换成|填写为|填成|填为|填入|填(?=\s)|切换到|设为)\s*'
@@ -144,6 +147,9 @@ def _clauses(request: str):
 def _form_goals(request: str) -> tuple[dict[str, str], dict[str, bool], set[str]]:
     """Collect named edits before looking at the screen, including controls that may be missing."""
     edits, checks, required = {}, {}, set()
+    # A comma in a formatting note would otherwise leave half the note in the expected value.
+    # Match only unquoted Latin text followed by explicit formatting instructions.
+    request = _FORMAT_NOTE.sub(lambda m: m[0] if m["closed"] is not None else "", request)
     for clause in _clauses(request):
         clause = re.sub(r'^(?:并且?|然后|再|先|接着)?(?:请)?(?:帮我)?(?:在表单[里中])?\s*', '', clause)
         if clause.startswith(('不要', '别', '勿', '禁止', '是否', '只读', '查看', '检查')):
@@ -177,12 +183,45 @@ def _named_in(instruction: str) -> set[str]:
 
 
 def _label(name: str) -> str:
-    return re.sub(r'(?:栏|字段|输入框)$', '', name)
+    return re.sub(r'\s*(?:栏|字段|输入框|文本框)$', '', name)
 
 
 def only_actions(change: str) -> bool:
     """Whether the words do no more than allow or forbid actions, so that no value asked for before can be meant."""
     return all(not clause or _ACTION_ONLY.fullmatch(clause) for clause in _clauses(change))
+
+
+def app_blocker(request: str, result) -> str:
+    """Only explicit contrary evidence from a single app's full tree. Never retry a send."""
+    chat = re.search(r"微信|wechat|weixin", request, re.I)
+    project = re.search(r"(?<![a-z])idea\b|intellij", request, re.I) and re.search(
+        r"(?:新建|创建)[^，。\n]{0,20}项目|(?:new|create) [^\n]{0,24}project", request, re.I)
+    if not (chat or project):
+        return ""
+    text = result_text(result)
+    if len(text) > MAX_TEXT or "Tree: full" not in text:
+        return ""
+    tree = without_element_reads(text)
+    headers = re.findall(r'(?m)^(?:Window \d+[:,] )?App: "([^"\n]+)"', tree)
+    if len(headers) != 1 or tree.count("Tree:") != 1:
+        return ""
+    app = headers[0].lower()
+    if chat and app in ("wechat", "微信", "weixin"):
+        # A successful send can clear the composer. Only a draft should still be there.
+        draft = re.search(r"草稿|不要发送|先别发|仅输入|draft|do not send", request, re.I)
+        if draft and re.search(r"输入|写入|填写|撰写|type|write|compose", request, re.I):
+            boxes = re.findall(r"(?im)^\s*\d+ (?:textbox|edit|编辑|文本输入区) (?:\([^\n)]*\) )?"
+                               r"(?:Message|消息|输入消息), Value:([^\n]*)", tree)
+            if len(boxes) == 1 and boxes[0].strip() in ("", '""'):
+                return "微信消息框仍为空，请检查联系人和草稿。" if "微信" in request else "The WeChat message box is empty. Check the recipient and draft."
+        elif re.search(r"发送|发.{0,80}消息|\bsend\b", request, re.I) and re.search(
+                r"(?im)^\s*\d+ (?:alert|警告) (?:发送失败|Message not sent|Send failed)\b", tree):
+            return "微信提示发送失败，请先核对会话。" if "微信" in request else "WeChat reported a failed send. Check the conversation."
+    if project and app.startswith("intellij idea"):
+        if re.search(r"(?i)No (?:SDK|JDK) selected|未选择 ?(?:SDK|JDK)", tree) and re.search(
+                r"(?im)^\s*\d+ (?:button|按钮) (?:\((?:reported )?disabled\) (?:Create|创建)|(?:Create|创建), (?:disabled|不可用))", tree):
+            return "项目尚未创建，请先选择 SDK。" if "项目" in request else "Select an SDK before creating the project."
+    return ""
 
 
 class TaskOutcome:

@@ -6,6 +6,7 @@ wiring: every decision lives in a module that is tested without it.
 
 import asyncio
 import contextvars
+import json
 import logging
 import sys
 import time
@@ -16,18 +17,21 @@ from .agent_port import Authorize, OnEvent
 from .code_check import KNOWN, check
 from .code_loop import Cut, Worker, begin_run, limited, reset_when_held
 from .app_bindings import Bindings
-from .element_check import LOOK_TITLE, RECHECK_AFTER, ElementCheck, aimed, unresolved_note
+from .element_check import LOOK_TITLE, RECHECK_AFTER, ElementCheck, aimed, not_held
 from .driver_options import background_input
-from .id_ledger import RENUMBERED_SAID, STALE_IDS, IdLedger, plan_app
+from .id_ledger import (PLANNED_BEFORE, READ_FOR_YOU, RENUMBERED_SAID, STALE_IDS, UNREAD, UNREAD_READ, WINDOW_FOR_KEYS,
+                        IdLedger, one_app, plan_app, shows_window)
 from .model_config import (
     ANTHROPIC_CLIENT,
     DROP_OUTDATED_THINKING,
     THINKING_BINDING_BETA,
     ModelSettings,
     checks_thinking_history,
+    for_provider,
     reasoning_request,
     routing_request,
     from_env,
+    on_this_computer,
 )
 from . import driver_patches
 from .driver_warm import CONNECT_ONLY, CONNECT_TITLE, Warmth
@@ -45,6 +49,7 @@ NOT_INSTALLED = "The computer-use agent is not installed"
 OPENJIUWEN_LOGS = {"output": [], "interface_output": [], "performance_output": []}
 NO_RUN = "Not run: no task is running."
 UNREADABLE = "Not run: the arguments were not one JSON object with a code string. Send the call again."
+ARGUMENTS = frozenset(("title", "code"))  # what the driver's computer_use takes; it refuses a call with any other
 CHECK_FAILED = "Not run: openSkydive could not check this step. Write it another way, or finish."
 # The argument that marks a computer_use call for the driver (patch 0009), which sends it as request metadata, never to
 # the server: "model", whose result the model gets, and "judged", the bridge's read of an element the gate judges next.
@@ -82,6 +87,8 @@ class RealAgent:
     # The texts of the id ledger (id_ledger.py), which every brain's calls go through here.
     STALE_IDS = STALE_IDS
     RENUMBERED_SAID = RENUMBERED_SAID
+    # Whether the model is asked again only once a pause is over: what a call cut by a pause may then say of it.
+    _asks_after_pause = False
 
     def __init__(self, env: Mapping[str, str]):
         self._env = env
@@ -240,6 +247,7 @@ class RealAgent:
         if left <= 0:
             self._mark("first_look", ok=None, why="no_time", request=True, **seen)
             return None
+        self.ledger.new_task()
         code, title = look_code(app), f"{'Open' if opening else 'Read'} {app}"
         started = time.monotonic()
         call = await screen({"title": title, "code": code}, self._look_authorize(), self._offers_watch,
@@ -352,8 +360,10 @@ class RealAgent:
 
         config = AgentConfig(pause_on_user_input=False, routing=RoutingConfig(enabled=False),
                              allow_global_input=not background_input(self._env))
+        config = driver_patches.with_driver_python(config, self._env)
         return with_driver_env(with_prestart(config, self._env),
-                               driver_patches.ELEMENT_BASELINE_ENV if self._marks() else {})
+                               {**driver_patches.NO_SAVED_METHODS_ENV,
+                                **(driver_patches.ELEMENT_BASELINE_ENV if self._marks() else {})})
 
     def _marks(self) -> bool:
         """Whether the driver keeps, for each element number, what the model last saw of it (patch 0009): the bridge
@@ -445,12 +455,14 @@ class RealAgent:
         judged = (lambda code: self._bridge_look(code, judged=True)) if self._marks() else None
         return ElementCheck(self._bridge_look, known, saw_element=saw_element, saw=saw,
                             given_back=lambda: before_dispatch(cancelled=True), mark=self._mark,
-                            stale=self.ledger.stale, names=lambda: self._bindings.names(self.session),
-                            judged_look=judged)
+                            stale=self._outdated, names=lambda: self._bindings.names(self.session),
+                            judged_look=judged, stale_note=self._outdated_note,
+                            admitted=getattr(authorize, "admitted", not_held))
 
-    async def _bridge_look(self, code: str, *, judged: bool = False):
+    async def _bridge_look(self, code: str, *, judged: bool = False, given: bool = False):
         """A read of the bridge's own on the driver connection, not a step: asked only of ``_may_look``. ``judged``:
-        the read of an element the gate judges next, which the driver may then compare that element with (0009). Known
+        the read of an element the gate judges next, which the driver may then compare that element with (0009).
+        ``given``: a read the model is given, so the driver may compare with it as with the model's own. Known
         gap: the call cut here at ``LOOK_TIMEOUT`` is cancelled in the driver, whose cancelled runs set nothing, and the
         connection resets the driver's worker before its next call; but a read the driver finished just before the
         cancel arrived still becomes that baseline, though the gate went on without it."""
@@ -460,7 +472,8 @@ class RealAgent:
         if note is not None:
             return note
         self._driver_renewed()  # this read may be what has the connection reset the worker: counted before it
-        arguments = {"title": LOOK_TITLE, "code": code, **({BASELINE: "judged"} if judged else {})}
+        arguments = {"title": LOOK_TITLE, "code": code, **({BASELINE: "judged"} if judged else {}),
+                     **({BASELINE: "model"} if given and self._marks() else {})}
         result = await asyncio.wait_for(self._toolkit.connection.call(GATED_TOOL, arguments), LOOK_TIMEOUT)
         text = "\n".join(getattr(block, "text", "") for block in getattr(result, "content", None) or []
                          if getattr(block, "type", "") == "text")
@@ -518,7 +531,12 @@ class RealAgent:
             # call (a read in this same code included): run_plan's steps are checked by the plan (plan_runner).
             from openjiuwen.core.foundation.tool.schema import ToolOutput
 
-            return ToolOutput(success=False, data={"content": STALE_IDS}, error=STALE_IDS)
+            said = await self._outdated_note(code)
+            return ToolOutput(success=False, data={"content": said}, error=said)
+        if not plan_step and not _FOR_THE_BRIDGE.get() and self.ledger.superseded():
+            from openjiuwen.core.foundation.tool.schema import ToolOutput
+
+            return ToolOutput(success=False, data={"content": PLANNED_BEFORE}, error=PLANNED_BEFORE)
         session = self.session
         check_step = getattr(self._authorize, "before_dispatch", None)
         preparing = None if plan_step else _PREPARING.get()
@@ -528,7 +546,8 @@ class RealAgent:
                                     code if isinstance(code, str) else "", getattr(self._authorize, "held", None),
                                     offers_watch=self._offers_watch, plan_step=plan_step,
                                     worker=self._worker, before_dispatch=check_step,
-                                    prepare=None if preparing is None else preparing.left)
+                                    prepare=None if preparing is None else preparing.left,
+                                    after_pause=self._asks_after_pause)
             if preparing is not None and isinstance(outcome, Cut):
                 preparing.cut = outcome.timed_out
         finally:
@@ -553,11 +572,67 @@ class RealAgent:
                 self._given(code, _content(outcome))  # not a read the model does not get: its numbers are not its
             if told:
                 note = RENUMBERED_SAID if note is None else f"{note} {RENUMBERED_SAID}"
+            if (not plan_step and session == self.session and isinstance(code, str) and not _FOR_THE_BRIDGE.get()
+                    and getattr(outcome, "success", True) is False and UNREAD.search(_content(outcome))):
+                where = f"\n{WINDOW_FOR_KEYS}" if sys.platform == "win32" else ""
+                outcome.data["content"] += where + await self._read_again(code, UNREAD_READ)
             return _with_note(outcome, note)
         from openjiuwen.core.foundation.tool.schema import ToolOutput
 
         note = f"{outcome.note} {RENUMBERED_SAID}" if told else outcome.note
         return ToolOutput(success=False, data={"content": note}, error=note)
+
+    def _rereads(self) -> bool:
+        """Whether a call refused for its numbers is answered with a new read (a live brain looks again itself)."""
+        return True
+
+    def _outdated(self, code: str) -> bool:
+        """Whether a call of the model's would be refused at dispatch, whatever the person says to it."""
+        return self.ledger.stale(code) or self.ledger.superseded()
+
+    async def _outdated_note(self, code: str) -> str:
+        """What the model is told of such a call; for numbers of an earlier session, with the window as it is now."""
+        if not self.ledger.stale(code):
+            return PLANNED_BEFORE
+        return STALE_IDS + await self._read_again(code, READ_FOR_YOU)
+
+    async def _read_again(self, code: str, said: str) -> str:
+        """After a call refused for its numbers (``STALE_IDS``) or for a window not read yet (``UNREAD``): ``said`` and
+        the window, read once for the model, which otherwise spends its next call on just that; "" when there is none
+        to give. It only reads: nothing of the refused call is run, and the reply's other calls are refused, as they
+        were planned before this read. A read by name opens an app that is not running, so only one that is running
+        with a window is read, and a pause, in which the person may quit it, ends this as it does a call."""
+        from .plan_runner import Reply
+
+        app = one_app(code) if self._rereads() else None
+        if app is None or getattr(self._authorize, "may_look", None) is None or not self.ledger.reread():
+            return ""
+        look = f"computer.app({json.dumps(app, ensure_ascii=False)}).read(view=\"tree\", full=True)"
+
+        async def read():
+            if not await self._refresher.running(app):
+                return None
+            self.ledger.reread_started()
+            return await self._bridge_look(look, given=True)
+
+        self._driver_renewed()
+        session = self.session
+        try:
+            reply = await limited(read, look, getattr(self._authorize, "held", None), worker=self._worker,
+                                  after_pause=self._asks_after_pause)
+        except Exception as error:  # noqa: BLE001 - the refusal stands without it, as before
+            _LOG.info("Reading the window again failed: %s", type(error).__name__)
+            return ""
+        if isinstance(reply, Cut):
+            return f"\n{reply.note}"  # the names of the model's code are gone, or the run was paused
+        if not isinstance(reply, Reply) or not reply.ok or session != self.session or not shows_window(reply.text):
+            return ""
+        saw = getattr(self._authorize, "saw", None)
+        if saw is not None:
+            saw(reply.text)  # the gate judges the model's next numbers by what the model saw
+        self._given(look, reply.text)
+        self.ledger.notice()  # said by ``said``: told once more after the next call, the model would read again
+        return said + reply.text
 
     def _given(self, code: str, text: str) -> None:
         """A result that the model is given at its next call."""
@@ -589,6 +664,8 @@ class RealAgent:
         headers, thinking = None, {}
         # Only when set: the other providers' config stays as it was, whatever fields this openJiuwen accepts.
         profile = {"endpoint_profile": settings.endpoint_profile} if settings.endpoint_profile else {}
+        if not settings.marks_caching:
+            profile["openrouter_enable_explicit_prompt_caching"] = False
         if settings.client_provider == ANTHROPIC_CLIENT and checks_thinking_history(settings.model):
             headers, thinking = {"anthropic-beta": THINKING_BINDING_BETA}, {"thinking": DROP_OUTDATED_THINKING}
         model = Model(
@@ -600,9 +677,37 @@ class RealAgent:
                                             **reasoning_request(settings, self._env),
                                             **routing_request(settings, self._env)),
         )
+        if settings.provider == "openai":
+            _ask_as_openai_takes(model._client, settings)
+        if settings.through_gateway:
+            _keep_to_the_gateway(model._client, on_this_computer(settings.api_base))
         install_stream_retry(model)
         self._screenshots.install(model)
         return model
+
+
+def _ask_as_openai_takes(client, settings: ModelSettings) -> None:
+    """Only the request changes: openJiuwen reads the config's max_tokens to refuse a reply cut off at the limit."""
+    build = client._build_request_params
+    client._build_request_params = lambda **asked: for_provider(settings, build(**asked))
+
+
+def _keep_to_the_gateway(client, here: bool) -> None:
+    names = ("_build_async_anthropic_client", "_build_async_openai_client")
+    name = next((name for name in names if hasattr(client, name)), None)
+    if name is None:
+        raise AgentFailed("The installed openJiuwen makes its model connection in a way openSkydive does not know, so "
+                          "the key could leave your gateway. Unset OPENSKYDIVE_GATEWAY_URL, or run the setup again.")
+    build = getattr(client, name)
+
+    def built(*args, **kwargs):
+        made = build(*args, **kwargs)
+        made._client.follow_redirects = False
+        if here:
+            made._client._mounts.clear()
+        return made
+
+    setattr(client, name, built)
 
 
 def _close_failed(closing: asyncio.Future) -> None:
@@ -662,6 +767,26 @@ def _with_note(output: Any, note: str | None) -> Any:
     return output
 
 
+def unknown_arguments(names: list[str]) -> str:
+    """What the model is told of arguments computer_use does not have: the driver names only the wrong one, which a
+    model took for a broken tool."""
+    said = ", ".join(json.dumps(name[:40], ensure_ascii=False) for name in names[:3])
+    return (f"Not run: computer_use has no argument {said}. It takes only \"code\" (a string) and, if you like, "
+            "\"title\" (one short string). Nothing ran and the tool works: send the call again with those.")
+
+
+async def _refuse_outdated(call: Call, authorize: Authorize, element_check: ElementCheck | None) -> str | None:
+    """The note for a call planned before a driver reset or a new read. A yes could not make it run, so the person is
+    not asked. Dispatch checks again, for a reset after the yes."""
+    if element_check is None or not element_check.stale(call.code):
+        return None
+    await element_check.admitted()  # paused: the window is read, and the model told, once the person resumes
+    if await authorize(call.title, call.code, probe=True) is not None:
+        return None
+    element_check.unchecked({}, "stale_session")
+    return await element_check.stale_note(call.code)
+
+
 async def screen(arguments: object, authorize: Authorize, offers_watch: bool = False, offers_plan: bool = False,
                  element_check: ElementCheck | None = None) -> Call | str:
     """The call to run, as it was checked, or the note the model is told in its place.
@@ -675,26 +800,25 @@ async def screen(arguments: object, authorize: Authorize, offers_watch: bool = F
         call = read_call(arguments)
         if call is None:
             return UNREADABLE
+        unknown = [name for name in call.arguments if name not in ARGUMENTS and name != BASELINE]
+        if unknown:
+            return unknown_arguments(unknown)
         note = check(call.code, offers_watch, KNOWN, offers_plan)
         if note is not None:
             return note
         seen, asked_at = {}, 0.0
-        aims, missed = aimed(call.code, element_check.names()) if element_check is not None else ([], {})
-        if aims and element_check.stale(call.code):
-            # Numbers from an earlier driver session are refused at dispatch (STALE_IDS), not read here.
-            element_check.unchecked({}, "stale_session")
-            aims = []
+        names = element_check.names() if element_check is not None else {}
+        if (note := await _refuse_outdated(call, authorize, element_check)) is not None:
+            return note
+        aims, missed = aimed(call.code, names) if element_check is not None else ([], {})
         if missed:
             element_check.unchecked(missed)  # by shape and count only: never the code's or the app's text
-            note = unresolved_note(missed)
-            if note is not None:
-                return note
         if aims and await authorize(call.title, call.code, probe=True) is None:
             note, seen = await element_check.before(aims)
             if note is not None:
                 return note
             asked_at = element_check.clock()
-        note = await authorize(call.title, call.code)
+        note = await authorize(call.title, call.code, **({"names": names} if names else {}))
         granted = note is None
         if granted and seen and element_check.clock() - asked_at > RECHECK_AFTER:
             note = await element_check.after(seen)
