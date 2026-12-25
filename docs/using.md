@@ -55,6 +55,15 @@ catches most risky steps and misses some. For a hard guarantee, turn on Settings
 every click or keystroke*. With it on, every step that changes anything waits for you. On macOS, a save, submit or send
 that an edit request does not name asks as well, also with *Ask before sending, deleting or paying* off.
 
+With the default model on OpenRouter, there is one more look. Before a step presses a button that those words let
+through, the model is asked whether that button spends, sends or deletes something, and if it says so, you are asked.
+You are also asked when it does not answer within 1.5 seconds, when the button was not in the window as last read, or
+when the step does not make plain which button it presses. This adds about half a second to most of those presses, and
+it is not a guarantee: in our tests on made-up windows it missed about 12% of the risky buttons that the words miss
+(about 5% of those that spend money). It goes by the window as last read, so what was typed since may be missing, and it
+does not cover every way to press something; for the rest, the words above decide alone. It is off with *Ask before
+sending, deleting or paying* off.
+
 Input to an app that runs what it is given as a command does not depend on those words, and has no switch. openSkydive
 asks before each step that types, pastes, drops something or presses a button there: in terminals (an editor counts
 while its terminal pane is open), Script Editor and Automator on macOS, and the Run dialog and PowerShell ISE on

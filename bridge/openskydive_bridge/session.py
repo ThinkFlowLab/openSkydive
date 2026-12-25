@@ -1054,6 +1054,8 @@ class Session:
             acts_on_apps=self._mode == "act",
             bar=self._bar,
             runs_commands=self._runs_commands,
+            asks_first=(self._mode == "act" and self._confirm and not self._confirm_all
+                        and not isinstance(agent, (InstantAgent, Driver))),
         )
         if self._task_hands_off is not None:
             self._task_hands_off.started()

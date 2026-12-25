@@ -36,6 +36,7 @@ from .confirmation import STEERED_NOTE
 from .openjiuwen_shapes import AgentFailed
 from .plan_runner import HELD, Held, PlanState, Reply
 from .plan_steps import PROMPT_SECTION, is_element_read
+from .press_check import Judge, judge_for
 from .real_agent import BASELINE, NOT_INSTALLED, RealAgent, _authorize_rail, send_openjiuwen_logs_to_root
 from .run_log import RunLog, folder
 from .steering import Steering
@@ -66,7 +67,7 @@ Check the context of ambiguous matches. For omitted content, follow the driver's
 # a fallback here. Only an authorize that is not the Authorizer may lack them, and then gets the fallback given
 # with the part: between runs it is real_agent's ``_refuse``, and tests use stand-in functions that carry some.
 AUTHORIZER_PARTS = ("revoke", "revoke_all", "user_moved", "hands_busy", "hands_free", "holds", "saw", "saw_element",
-                    "may_look", "admitted", "before_dispatch", "pressed_unasked")
+                    "may_look", "admitted", "before_dispatch", "pressed_unasked", "judge_presses")
 
 
 POINTER = "COMPUTER_USE_POINTER"  # the driver's switch for its agent cursor (SHOW-02), read once when it starts
@@ -124,6 +125,7 @@ class JiuwenAgent(RealAgent):
         self._plans = PlanState()
         self._log_folder = folder(env)
         self._run_log = RunLog.off()
+        self._press_judge: Judge | None = None  # asks this agent's model about one press (press_check.py)
         self._steering = Steering()
         self._model_run_over: Callable[[], None] = lambda: None  # the model's side of a run's end
         self.pictures = LatestPicture()  # the newest picture its model was given: what cloud voice may be shown
@@ -187,6 +189,8 @@ class JiuwenAgent(RealAgent):
             # A plan that ended the last task is not this one's: its state is reset before the first look is asked
             # about, as it is again when the turn starts (jiuwen_tools.PlanRail.before_invoke).
             self._plans.halted = self._plans.finished = None
+            if self._press_judge is not None and (judged := getattr(authorize, "judge_presses", None)) is not None:
+                judged(self._press_judge, lambda event, **fields: self._run_log.mark(event, **fields))
             answer = await super().run(query, conversation_id, on_event, authorize)
             # Instructions that came after the last model call: the next turn of the same run.
             self._following = True
@@ -280,6 +284,7 @@ class JiuwenAgent(RealAgent):
         except ModuleNotFoundError as error:
             raise AgentFailed(NOT_INSTALLED) from error
         driver_patches.require()
+        self._press_judge = judge_for(settings, self._env)
         model = live_brain.model(self._env, self._shared_wire) if settings is None else self._model(settings)
         brain = getattr(getattr(model, "_client", None), "brain", None)
         self._brain = brain if isinstance(brain, live_brain.LiveBrain) else None
