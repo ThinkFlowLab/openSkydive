@@ -2178,23 +2178,25 @@ class LiveVoice:
                         await self._quietly_close(backend)
                     raise
                 except Exception as error:  # noqa: BLE001 - a failed connection is said, never raised
-                    log.warning("Cloud voice could not connect: %s", type(error).__name__)
-                    self._mark("live_connect_failed", error=type(error).__name__, language_hint=hinted)
+                    from . import voice_check
+
+                    known = self.provider in voice_check.NAMES
+                    kind = (voice_check.kind(self.provider, error) if known else "") or type(error).__name__
+                    log.warning("Cloud voice could not connect: %s", kind)
+                    self._mark("live_connect_failed", error=kind, language_hint=hinted)
                     if backend is not None:
                         await self._quietly_close(backend)
                     if not self.on or self._on_epoch != epoch:
                         return
-                    if hinted and isinstance(error, SetupRefused):
+                    if hinted and isinstance(error, SetupRefused) and kind != voice_check.BAD_KEY:
                         # A provider that refuses the language hint (an unknown code closes the connection, or the
                         # setup is answered with an error) gets one more try without it. A timeout or a lost network
                         # is not about the language, which stays for the next connection.
                         refused = True
                         continue
-                    from . import voice_check
-
                     if self._turn is not None:
                         self._turn.connect_failed = True
-                    detail = voice_check.why(self.provider, error) if self.provider in voice_check.NAMES else "Check your voice settings."
+                    detail = voice_check.why(self.provider, error) if known else "Check your voice settings."
                     self._say_state("Voice connection failed. " + detail)
                     return
             if refused:

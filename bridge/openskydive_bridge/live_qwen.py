@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 
 from .live_port import ANSWER, DROPPED, INTENT, KINDS, PAUSE, RESUME, START_TASK, STEER, STOP, HeldCalls, LiveEvent, ServerError
 from .voice_proxy import proxy_for
-from .voice_refusal import closed_because, failed_reply, provider_error, why
+from .voice_refusal import closed_because, error_in, failed_reply, provider_error, why
 
 MODEL = "qwen3.8-omni-flash-realtime"
 # Before a sentence, when the running task moved on: what this computer knows of its progress. The step titles are the
@@ -309,9 +309,10 @@ class QwenLive(TaskRules):
             await self.emit(LiveEvent("progress", text="no_speech"))
 
     async def receive(self, event):
+        error = error_in(event)
+        if error is not None:
+            raise provider_error(self.name, error)
         kind = event["type"]
-        if kind == "error":
-            raise provider_error(self.name, event.get("error"))
         if kind == "conversation.item.input_audio_transcription.delta":
             if self.emit:  # the model is still taking in speech: LiveVoice keeps waiting for the reply
                 await self.emit(LiveEvent("progress", text="hearing"))
