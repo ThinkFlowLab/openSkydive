@@ -12,6 +12,7 @@ from openskydive_bridge.plan_steps import (
     MAX_STEPS,
     PROMPT_SECTION,
     InvalidStep,
+    count_shown,
     element_label,
     element_line,
     is_secret_field,
@@ -700,3 +701,22 @@ def test_a_caption_cannot_receive_text_for_the_field_next_to_it():
     with pytest.raises(InvalidStep, match="text field.*2"):
         read_plan(plan(edit), tree)
     assert read_plan(plan(dict(edit, element=2)), tree).steps[0].element == 2
+
+
+FOCUSED = "Tree: full\n\t5 check box (on, replace-only, reports focus) Banana | 6 button (reports focus) OK\n"
+
+
+@pytest.mark.parametrize("text, tree, times", [
+    ("check box (on, replace-only) Banana", FOCUSED, 1),
+    ("button OK", FOCUSED, 1),
+    ("check box (off, replace-only) Banana", FOCUSED, 0),
+    ("(on, replace-only, reports focus) Banana", FOCUSED, 1),  # a check that asks for the focus still finds it
+    ("reports focus", FOCUSED, 2),
+    ("text field (text-input) Name", "\t5 text field (reports focus, text-input) Name\n", 1),
+    # What an app shows is compared as it is.
+    ("text Lamp (on)", "\t5 text Lamp (on, reports focus)\n", 0),
+    ("text Lamp left", "\t5 text Lamp (reports focus) left\n", 0),
+    ("text Note, Value: check box (on)", "\t5 text Note, Value: check box (on, reports focus)\n", 0),
+])
+def test_a_check_leaves_out_the_focus_mark_the_driver_writes_after_a_role(text, tree, times):
+    assert count_shown(text, tree) == times
