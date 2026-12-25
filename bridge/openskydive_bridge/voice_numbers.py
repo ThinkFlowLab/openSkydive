@@ -10,6 +10,8 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from typing import NamedTuple
 
+from .messages import Message
+
 _FIELD = re.compile(r"(?P<account>账号|帐号|账户|帐户|卡号|account|card)|"
                     r"(?P<amount>金额|转账|付款|支付|amount|transfer|pay|[$¥€£])")
 _ONES = "0-9零〇一幺二两三四五六七八九"
@@ -132,20 +134,21 @@ def _shown(text: str) -> list[str]:
     return ["-" * (match[0][0] != "-" and text[:match.start()].endswith("-")) + match[0] for match in _numbers(text)]
 
 
-def read_back(text: str) -> str:
+_HAN_TEXT = re.compile(r"[\u3400-\u9fff]")
+
+
+def read_back(text: str) -> Message:
     """The question that says the numbers heard in ``text``, in its language; the whole text when none is in figures."""
     numbers = _shown(text)
-    if re.search(r"[\u3400-\u9fff]", text):
-        return f"我听到的是{'、'.join(numbers)}，对吗？"
-    return f"I heard {', '.join(numbers) or f'“{text.strip()}”'}. Is that right?"
+    asked = Message("voiceSaid.readBack", numbers=", ".join(numbers) or f"“{text.strip()}”")
+    return asked.worded(f"我听到的是{'、'.join(numbers)}，对吗？") if _HAN_TEXT.search(text) else asked
 
 
-def heard_once(text: str) -> str:
+def heard_once(text: str) -> Message:
     """The numbers heard in ``text``, to show; the whole text when none is in figures."""
     numbers = _shown(text)
-    if re.search(r"[\u3400-\u9fff]", text):
-        return f"听到的是{'、'.join(numbers) or text.strip()}"
-    return f"Heard: {', '.join(numbers) or text.strip()}"
+    told = Message("voiceSaid.heardNumbers", numbers=", ".join(numbers) or text.strip())
+    return told.worded(f"听到的是{'、'.join(numbers) or text.strip()}") if _HAN_TEXT.search(text) else told
 
 
 def find_conflict(*texts: str) -> Conflict | None:

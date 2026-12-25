@@ -37,6 +37,14 @@ const TO_SAY: Record<string, RegExp> = {
   "bar.ask.earlyYes": /\byes\b|确认/,
   "bar.ask.earlyYesNoPicture": /\bno\b|不要/,
   "bridge.paused.byHandsDuringVoice": /\bcontinue\b|继续/,
+  "bridge.voiceSaid.stopIsPause": /\bcontinue\b|继续/,
+  "bridge.voiceSaid.wordPaused": /\bcontinue\b|继续/,
+  "bridge.voiceSaid.heldNotCaught": /\bcontinue\b|继续/,
+  "bridge.voiceSaid.nextHeld": /\bcontinue\b|继续/,
+  "bridge.voiceSaid.askedWhich": /\bcontinue\b|继续/,
+  "bridge.voiceSaid.notSentPaused": /\bcontinue\b|继续/,
+  "bridge.voiceSaid.yesOrNo": /(\byes\b|确认).*(\bno\b|不要)/,
+  "bridge.voiceSaid.yesOrNoClick": /(\byes\b|确认).*(\bno\b|不要)/,
   "settings.privacy.byVoice.help": /(\byes\b|确认).*(\bno\b|不要)/,
 };
 

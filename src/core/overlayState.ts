@@ -1,5 +1,6 @@
 import { isPreviewDataUrl, isScreenText, isTarget, type AgentEvent, type Mode, type OverlayMode, type SteerState, type VoiceProvider, type VoiceSource, type VoiceState, type Say } from "./protocol";
 import { isDemoModel } from "./modelRef";
+import { wordsOf } from "./bridgeWords";
 import { fill, resolveUiLocale, textIn, type UiLocale } from "../i18n";
 import type { Settings } from "../settings/api";
 import { heardWords, inSentenceCase } from "./format";
@@ -1279,15 +1280,15 @@ export const alertIn = (event: AgentEvent): string | null => (event.type === "he
 
 function reduceAlert(state: OverlayState, event: Extract<AgentEvent, { type: "helper_ended" | "voice_alert" }>): OverlayState {
   if (event.type === "helper_ended") return withSaid({ ...state, voiceAlert: event.reason, earlyYes: false }, event, { alert: "reason" });
-  return state.liveVoice.on && event.text !== "" ? { ...state, voiceAlert: event.text, earlyYes: false } : state;
+  return state.liveVoice.on && event.text !== "" ? withSaid({ ...state, voiceAlert: event.text, earlyYes: false }, event, { alert: "text" }) : state;
 }
 
-const QWEN_RECOVERY_NOTES = new Set([
-  "已识别，但连接中断，未执行。请核对或重说。",
-  "已识别，但指令解析超时，未执行。请核对或重说。",
-  "Speech recognized but connection lost. Nothing ran. Review or repeat the instruction.",
-  "Speech recognized but intent timed out. Nothing ran. Review or repeat the instruction.",
-]);
+/** The bridge's notes on a whole instruction that was heard and not passed on: the person can check its words and send them. */
+const LOST_INSTRUCTION: ReadonlySet<string> = new Set(["voiceSaid.undelivered", "voiceSaid.linkLost", "voiceSaid.timedOut"]);
+
+/** Whether the note says that the instruction was lost, and the bar has told its words. */
+const lostInstruction = (state: OverlayState, { say, heard }: Extract<AgentEvent, { type: "voice_intent" }>): boolean =>
+  LOST_INSTRUCTION.has(String(say?.["note"]?.code)) && sayOf(state, "alert")?.values["words"] === heard;
 
 /** The whole behaviour of the overlay: what it shows after each thing that happens. */
 export function reduce(state: OverlayState, input: OverlayInput): OverlayState {
@@ -1303,10 +1304,7 @@ export function reduce(state: OverlayState, input: OverlayInput): OverlayState {
     // A lost instruction can be reviewed and sent manually. Never turn a transcript into a command.
     if (input.intent === "pause" && input.done && input.heard.trim() && state.phase === "paused" &&
         liveVoice.on && state.sharing.kind === "all" && !state.confirm && !state.draft && !state.fromAgent &&
-        !state.hands && state.steering?.state !== "sending" &&
-        (input.note === "没听清，任务已暂停，请再说一遍" || input.note === "Didn't catch that: paused. Repeat the instruction or press Resume." ||
-          (liveVoice.provider === "qwen" && QWEN_RECOVERY_NOTES.has(input.note))) &&
-        state.voiceAlert === `${input.note}: “${input.heard}”`) {
+        !state.hands && state.steering?.state !== "sending" && lostInstruction(state, input)) {
       const note = textIn(state.uiLocale).bar.change.lost;
       return { ...state, liveVoice: { ...liveVoice, note }, ...giveBack(state, input.heard) };
     }
@@ -1376,9 +1374,10 @@ function reduceLiveVoice(state: OverlayState, event: Extract<AgentEvent, { type:
 /** What was heard and done, as the bar shows it: the user's words, then what voice did with them. */
 function intentNote(event: Extract<AgentEvent, { type: "voice_intent" }>, locale: UiLocale): string {
   const text = textIn(locale).cloudVoice;
+  const note = wordsOf(event, "note", locale);
   const heard = (outcome: string): string => (event.heard === "" ? outcome : fill(text.heard, { words: heardWords(event.heard), outcome }));
   if (event.intent === "cancel_next") return heard(text.cancelledNext);
   const intent = Object.hasOwn(text.intents, event.intent) ? text.intents[event.intent as keyof typeof text.intents] : event.intent;
-  const what = event.intent === "answer" && event.done ? event.note || intent : event.text === "" ? intent : `${intent} "${inSentenceCase(event.text)}"`;
-  return heard(event.done ? what : fill(text.notDone, { outcome: what, reason: event.note }));
+  const what = event.intent === "answer" && event.done ? note || intent : event.text === "" ? intent : `${intent} "${inSentenceCase(event.text)}"`;
+  return heard(event.done ? what : fill(text.notDone, { outcome: what, reason: note }));
 }

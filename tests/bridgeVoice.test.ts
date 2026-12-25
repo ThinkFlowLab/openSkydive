@@ -54,6 +54,46 @@ describe("why cloud voice is off or not connected", () => {
   });
 });
 
+describe("what voice says of a sentence", () => {
+  const quote = (note: string, words: string): Say => said("voiceSaid.quoting", { note: said(`voiceSaid.${note}`), words });
+  const alert = (say: Say): AgentEvent => ({ type: "voice_alert", text: "in English", say: { text: say } });
+  const lineOf = (event: AgentEvent): string => cloudLine(after([...open, ...up, event]));
+
+  it("is told in the interface's language, with the words it quotes", () => {
+    for (const [key, text] of Object.entries(own.voiceSaid)) {
+      const values = Object.fromEntries([...text.matchAll(/\{(\w+)\}/g)].map(([, name]) => [name!, "E1"]));
+      expect(lineOf(alert(said(`voiceSaid.${key}`, values))), key).toContain(text.replace(/\{\w+\}/g, "E1"));
+    }
+    expect(lineOf(alert(quote("noReply", "打开")))).toContain("没有收到回复，指令未执行：“打开”");
+  });
+
+  it("writes the words of the recognizer, all in capitals, as a sentence", () => {
+    expect(lineOf(alert(quote("noReply", "OPEN MY NOTES")))).toContain("“Open my notes”");
+    expect(lineOf(alert(said("voiceSaid.sayAgainWords", { words: "BBC" })))).toContain("“BBC”");
+  });
+
+  it("goes with the intent it is about", () => {
+    const event = (say?: Say): AgentEvent => ({ type: "voice_intent", intent: "start_task", text: "", heard: "打开", done: false, note: "in English", ...(say ? { say: { note: say } } : {}) });
+    expect(lineOf(event(said("voiceSaid.queued")))).toContain(own.voiceSaid.queued);
+    expect(lineOf(event())).toContain("in English");
+    expect(lineOf(event(said("voiceSaid.later")))).toContain("in English");
+  });
+
+  it("gives no words back for a note without a code, or with an alert that quotes none", () => {
+    const paused = after([...open, { type: "ui/submit", task: "t1", text: "x", at: 0 }, ...up, { type: "paused", task: "t1", reason: "R", resumable: true }]);
+    const note = (more: object): OverlayInput => ({ type: "voice_intent", intent: "pause", text: "", heard: "打开", done: true, note: "in English", ...more }) as OverlayInput;
+    const lost = { say: { note: said("voiceSaid.undelivered") } };
+    const words = alert(said("voiceSaid.undeliveredWords", { words: "打开" }));
+    expect(reduce(reduce(paused, words), note(lost)).draft).toBe("打开");
+    expect([reduce(reduce(paused, words), note({})), reduce(reduce(paused, words), note({ say: {} })), reduce(paused, note(lost))].map(({ draft }) => draft)).toEqual(["", "", ""]);
+  });
+
+  it("goes away after its time, as an alert without a code does", () => {
+    const state = after([...open, ...up, alert(said("voiceSaid.goOn")), { type: "ui/voiceAlertExpired", text: "in English" }]);
+    expect(cloudLine(state)).not.toContain(own.voiceSaid.goOn);
+  });
+});
+
 describe("in the panel", () => {
   let root: HTMLElement;
   beforeEach(() => document.body.replaceChildren((root = document.createElement("main"))));

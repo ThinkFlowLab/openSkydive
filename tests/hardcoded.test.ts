@@ -50,8 +50,7 @@ const SCENARIO: readonly RegExp[] = [
   /^((OpenAI|OpenRouter|Ollama|LM Studio) · )?(m\d|qwen\/qwen4-35b-a3b)( \((https:\/\/a\.test\/v1|OPENSKYDIVE_API_BASE)\))?$/, // the models the person connected
   /^(https?:\/\/(localhost:\d+|a\.test)\/v1|nowhere)$/, // their servers
   /^(settings-unreadable\.json|Permission denied \(os error 13\)|HTTP 40[14]|de-DE|fine|hm|refused|skipped|timed out|microphone|not trusted|the runtime did not answer|The disk is full|Voice connection failed\.|Couldn't check permissions: .*|Fast local model: on .*)$/,
-  // ponytail: the bridge writes these in English or the language spoken. They need the bridge to say what happened, not how to say it.
-  /^('?E1'?|Didn't catch that: .*|已听到“改成蓝色”，指令未执行。.*)$/,
+  /^('?E1'?|改成蓝色)$/, // what stands in a sentence of the bridge
 ];
 /** What no screen here shows, and why. */
 const SHOWN_ELSEWHERE: readonly string[] = [

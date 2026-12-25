@@ -53,7 +53,7 @@
 {"dir":"event","type":"voice_request","text":"open the calculator","heard":"open the calculator","submit":true}
 {"dir":"event","type":"voice_intent","intent":"start_task","text":"After the last task (\"open the calculator\"): add 3 and 5","heard":"add 3 and 5","done":true,"note":""}
 {"dir":"event","type":"voice_request","text":"After the last task (\"open the calculator\"): add 3 and 5","heard":"add 3 and 5","submit":true}
-{"dir":"event","type":"voice_intent","intent":"steer","text":"add 3 and 5","heard":"add 3 and 5","done":false,"note":"not passed on: the task ended while you spoke. Say it again"}
+{"dir":"event","type":"voice_intent","intent":"steer","text":"add 3 and 5","heard":"add 3 and 5","done":false,"note":"not passed on: the task ended while you spoke. Say it again","say":{"note":{"code":"voiceSaid.lost","values":{}}}}
 {"dir":"event","type":"voice_steer","task":"t1","text":"use my work email"}
 {"dir":"command","type":"voice_pcm","pcm":"AAA="}
 {"dir":"command","type":"voice_device_reopens"}
@@ -81,16 +81,17 @@
 {"dir":"event","type":"voice_answer","task":"t1","id":"c1","allow":false}
 {"dir":"event","type":"voice_queue","text":"打开备忘录写下明天开会","count":1}
 {"dir":"event","type":"voice_queue","text":"","count":0}
-{"dir":"event","type":"voice_intent","intent":"start_task","text":"打开备忘录写下明天开会","heard":"打开备忘录写下明天开会","done":true,"note":"queued: it starts when this task ends"}
+{"dir":"event","type":"voice_intent","intent":"start_task","text":"打开备忘录写下明天开会","heard":"打开备忘录写下明天开会","done":true,"note":"queued: it starts when this task ends","say":{"note":{"code":"voiceSaid.queued","values":{}}}}
 {"dir":"event","type":"voice_intent","intent":"cancel_next","text":"","heard":"那个不要了","done":true,"note":""}
-{"dir":"event","type":"voice_intent","intent":"start_task","text":"打开备忘录写下明天开会","heard":"打开备忘录写下明天开会","done":false,"note":"not started: the task before it did not finish"}
+{"dir":"event","type":"voice_intent","intent":"start_task","text":"打开备忘录写下明天开会","heard":"打开备忘录写下明天开会","done":false,"note":"not started: the task before it did not finish","say":{"note":{"code":"voiceSaid.notStarted","values":{}}}}
 {"dir":"command","type":"voice_queue_cancel"}
 {"dir":"command","type":"get_ready"}
 {"dir":"command","type":"voice_queue_wait","on":true}
 {"dir":"command","type":"voice_queue_wait","on":false}
 {"dir":"command","type":"set_live_voice","on":true,"voice_provider":"openai","voice_screen":true,"voice_screen_idle":true,"voice_answers":true}
 {"dir":"event","type":"live_voice","on":true,"connected":true,"spent_usd":0.0031,"reason":"","voice_provider":"openai"}
-{"dir":"event","type":"voice_alert","text":"Didn't get that request: say it again"}
+{"dir":"event","type":"voice_alert","text":"Didn't catch that request: say it again","say":{"text":{"code":"voiceSaid.sayAgain","values":{}}}}
+{"dir":"event","type":"voice_alert","text":"没听清，任务已暂停，请再说一遍: “改成汇编”","say":{"text":{"code":"voiceSaid.undeliveredWords","values":{"words":"改成汇编"}}}}
 {"dir":"command","type":"set_live_voice","on":true,"voice_provider":"openai","voice_screen":true,"voice_screen_idle":true,"voice_answers":true}
 {"dir":"event","type":"live_voice","on":true,"connected":true,"spent_usd":0.0031,"reason":"","voice_provider":"openai"}
 {"dir":"command","type":"set_live_voice","on":true,"voice_provider":"openrouter","voice_screen":true,"voice_screen_idle":true,"voice_answers":true}

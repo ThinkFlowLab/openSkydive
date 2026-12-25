@@ -1,5 +1,4 @@
 import { textIn, type UiLocale } from "../src/i18n";
-import { alertText } from "../src/core/format";
 import { describe, expect, it, vi } from "vitest";
 import { initialState, reduce, takesDictation, type OverlayInput, type OverlayState, type Chosen } from "../src/core/overlayState";
 import type { AgentCommand, AgentEvent } from "../src/core/protocol";
@@ -270,12 +269,6 @@ describe("VoiceLink", () => {
   it("opens the panel on words that wait to be run, without taking the keyboard", () => {
     const listening = reduce(state([...running, ended.done]), { type: "ui/listen" });
     expect(reduce(listening, { type: "ui/heldWords" })).toMatchObject({ view: "panel", focused: false, invited: true });
-  });
-
-  it("distinguishes captured but unapplied words from missing audio", () => {
-    expect(alertText("没听清，请再说一遍: “改成汇编”")).toContain("已听到“改成汇编”");
-    expect(alertText("没听清，任务已暂停，请再说一遍: “改成汇编”")).toContain("任务已暂停");
-    expect(alertText("没听清，请再说一遍")).toBe("没听清，请再说一遍");
   });
 
   it.each(["done", "failed"] as const)("listens for a follow-up once the person opens the panel of a %s task", (how) => {
@@ -705,12 +698,12 @@ it("offers an unapplied spoken edit for review without resuming or replacing typ
     { type: "ui/open" }, { type: "ui/submit", task: "t1", text: "写一段程序", at: 0 },
     { type: "paused", task: "t1", reason: "Holding…", resumable: true },
   ]);
-  const lost = { type: "voice_intent", intent: "pause", done: true, heard: "改成汇编", text: "", note: "没听清，任务已暂停，请再说一遍" } as const;
-  const notified = reduce(paused, { type: "voice_alert", text: `${lost.note}: “${lost.heard}”` });
+  const lost = { type: "voice_intent", intent: "pause", done: true, heard: "改成汇编", text: "", note: "in English", say: { note: { code: "voiceSaid.undelivered", values: {} } } } as const;
+  const notified = reduce(paused, { type: "voice_alert", text: "in English", say: { text: { code: "voiceSaid.undeliveredWords", values: { words: lost.heard } } } });
   expect(reduce(paused, lost).draft).toBe("");
   expect(reduce(notified, lost)).toMatchObject({ phase: "paused", draft: "改成汇编", typed: true });
   expect(reduce({ ...notified, draft: "改成 Java", typed: true }, lost).draft).toBe("改成 Java");
-  expect(reduce(paused, { ...lost, note: "" }).draft).toBe("");
+  expect(reduce(notified, { ...lost, say: { note: { code: "voiceSaid.stopIsPause", values: {} } } }).draft).toBe("");
   expect(reduce({ ...notified, phase: "done" }, lost).draft).toBe("");
   expect(reduce({ ...notified, fromAgent: true }, lost).draft).toBe("");
   expect(reduce({ ...notified, steering: { text: "pending", state: "sending", after: null } }, lost).draft).toBe("");
@@ -718,18 +711,16 @@ it("offers an unapplied spoken edit for review without resuming or replacing typ
 });
 
 it.each([
-  "已识别，但连接中断，未执行。请核对或重说。",
-  "已识别，但指令解析超时，未执行。请核对或重说。",
-  "Speech recognized but connection lost. Nothing ran. Review or repeat the instruction.",
-  "Speech recognized but intent timed out. Nothing ran. Review or repeat the instruction.",
-])("uses the existing pause draft once for Qwen recovery (%s)", (note) => {
+  "voiceSaid.linkLost", "voiceSaid.timedOut",
+])("uses the existing pause draft once for Qwen recovery (%s)", (code) => {
+  const why = { code, values: {} };
   const paused = state([
     { type: "live_voice", voice_provider: "qwen", on: true, connected: false, spent_usd: 0, reason: "" },
     { type: "ui/open" }, { type: "ui/submit", task: "t1", text: "写一段程序", at: 0 },
     { type: "paused", task: "t1", reason: "Holding…", resumable: true },
-    { type: "voice_alert", text: `${note}: “改成汇编”` },
+    { type: "voice_alert", text: "in English", say: { text: { code: "voiceSaid.quoting", values: { note: why, words: "改成汇编" } } } },
   ]);
-  const lost = { type: "voice_intent", intent: "pause", done: true, heard: "改成汇编", text: "", note } as const;
+  const lost = { type: "voice_intent", intent: "pause", done: true, heard: "改成汇编", text: "", note: "in English", say: { note: why } } as const;
   expect(reduce(reduce(paused, lost), lost)).toMatchObject({ phase: "paused", draft: "改成汇编", typed: true });
   expect(reduce({ ...paused, draft: "已有文字", typed: true }, lost).draft).toBe("已有文字");
   expect(reduce(paused, { ...lost, heard: "另一条指令" }).draft).toBe("");
