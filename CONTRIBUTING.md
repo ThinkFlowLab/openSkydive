@@ -161,6 +161,8 @@ The interface's words are in `src/i18n`: one JSON file per language, with the sa
 
 1. Copy `src/i18n/en.json` to `src/i18n/<tag>.json` and translate the values. Keep each `{placeholder}`; it may move within
    its text. Where English has `one` and `other` forms, add the forms your language needs (`few`, `many`).
+   The app's own checks of a spoken answer know English and Chinese only: where a text tells people to say “yes”, “no” or
+   “continue”, keep that word as it is.
 2. Add the tag and the language's own name to `src/i18n/locales.json`, and the file to `TEXT` in `src/i18n/index.ts`.
 3. Add the language to `UiLanguage` in `src-tauri/src/settings.rs` and to `native_text` in `src-tauri/src/native_text.rs`,
    for the menus and window titles.
@@ -172,7 +174,10 @@ Three kinds of words are not in these files yet: the bridge's (voice alerts, rea
 core's (setup checks, dictation and update errors) and the macOS permission prompts (`src-tauri/Info.plist`). They appear in
 English or in the language spoken. Pages are laid out from left to right only.
 
-Add a new text to every language file. `tests/hardcoded.test.ts` fails when a screen in
+Add a new text to every language file. One you cannot translate goes into `src/i18n/untranslated.json`, under the language:
+people see it in English until someone does, and `tests/i18n.test.ts` fails on a gap that is not listed there. A word that
+is the same in your language as in English, such as “Pause” in German, goes there too. When you
+change what an English text says, translate it again or list it. `tests/hardcoded.test.ts` fails when a screen in
 `tests/screens.ts` shows one that is not from the files, or when no screen there shows a text of the files.
 
 ### Add a model provider

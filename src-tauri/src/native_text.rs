@@ -2,6 +2,7 @@
 
 use crate::settings::UiLanguage;
 use serde::Deserialize;
+use serde_json::Value;
 
 #[derive(Debug, Deserialize)]
 pub struct NativeText {
@@ -43,17 +44,32 @@ impl MenuText {
     }
 }
 
-/// The words in this language. The files are built in, and the tests read each of them.
+/// The words in this language, in English where its file has none, as the pages do. The files are built in.
 pub fn native_text(language: UiLanguage) -> NativeText {
-    #[derive(Deserialize)]
-    struct File {
-        native: NativeText,
-    }
-    let file = match language {
-        UiLanguage::English => include_str!("../../src/i18n/en.json"),
+    let own = match language {
+        UiLanguage::English => "{}",
         UiLanguage::SimplifiedChinese => include_str!("../../src/i18n/zh-CN.json"),
     };
-    serde_json::from_str::<File>(file).expect("a language file has the menus' words").native
+    over_english(own)
+}
+
+fn over_english(own: &str) -> NativeText {
+    let read = |file: &str| -> Value { serde_json::from_str(file).expect("a language file is JSON") };
+    let mut words = read(include_str!("../../src/i18n/en.json"))["native"].take();
+    put_over(&mut words, read(own)["native"].take());
+    serde_json::from_value(words).expect("en.json has the menus' words")
+}
+
+fn put_over(words: &mut Value, own: Value) {
+    match (words, own) {
+        (Value::Object(words), Value::Object(own)) => {
+            for (key, text) in own {
+                put_over(words.entry(key).or_insert(Value::Null), text);
+            }
+        }
+        (_, Value::Null) => {}
+        (words, own) => *words = own,
+    }
 }
 
 #[cfg(test)]
@@ -77,6 +93,13 @@ mod tests {
             }
             assert!(menu.update("9.8.7").contains("9.8.7") && !menu.update("9.8.7").contains('{'), "{language:?}");
         }
+    }
+
+    #[test]
+    fn a_text_a_language_has_not_is_in_english() {
+        let words = over_english(r#"{"native":{"menu":{"quit":"Beenden"}}}"#);
+        assert_eq!((words.menu.quit.as_str(), words.menu.open.as_str()), ("Beenden", "Open openSkydive"));
+        assert_eq!(over_english("{}").windows.welcome, "Welcome to openSkydive");
     }
 
     #[test]

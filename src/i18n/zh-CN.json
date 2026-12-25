@@ -347,7 +347,6 @@
       "showAll": "全部显示",
       "showLess": "收起",
       "allSteps": {
-        "one": "显示全部 {count} 步",
         "other": "显示全部 {count} 步"
       },
       "earlyYes": "尚未允许：问题还没有完整显示。请看完后再说一次“确认”，或点击“{allow}”",
@@ -446,7 +445,6 @@
     "reuse": "编辑并重新执行",
     "yesterday": "昨天",
     "steps": {
-      "one": "{count} 步",
       "other": "{count} 步"
     },
     "outcomes": {
@@ -547,7 +545,6 @@
   "voiceSetup": {
     "checking": "正在检查云端语音配置…",
     "left": {
-      "one": "云端语音未开启，还需配置 {count} 项",
       "other": "云端语音未开启，还需配置 {count} 项"
     },
     "unknown": "无法完成云端语音检查",

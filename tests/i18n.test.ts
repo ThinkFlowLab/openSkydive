@@ -1,5 +1,8 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { counted, fill, fillParts, listed, LOCALES, resolveUiLocale, textIn, type UiLocale } from "../src/i18n";
+import { counted, fill, fillParts, listed, LOCALES, overEnglish, resolveUiLocale, textIn, type UiLocale } from "../src/i18n";
+import untranslated from "../src/i18n/untranslated.json";
 
 /** Every text by its path, so two languages can be compared: "onboarding.starters.0". */
 function texts(node: unknown, path = ""): Record<string, string> {
@@ -7,22 +10,51 @@ function texts(node: unknown, path = ""): Record<string, string> {
   if (typeof node !== "object" || node === null) throw new Error(`${path} is neither text nor a group of texts`);
   return Object.assign({}, ...Object.entries(node).map(([key, value]) => texts(value, path === "" ? key : `${path}.${key}`)));
 }
-const placeholders = (text: string): string[] => [...new Set(text.match(/\{\w+\}/g) ?? [])].sort();
+const placeholders = (text: string): string => [...new Set(text.match(/\{\w+\}/g) ?? [])].sort().join();
 const tags = LOCALES.map(([tag]) => tag);
-const english = texts(textIn("en"));
+/** What the language's own file has: `textIn` fills its gaps with English. */
+const own = (tag: UiLocale): Record<string, string> => texts(JSON.parse(readFileSync(resolve("src/i18n", `${tag}.json`), "utf8")));
+const english = own("en");
+const isPlural = (key: string): boolean => key.replace(/\.\w+$/, ".other") in english && /\.(zero|one|two|few|many|other)$/.test(key);
+/** The texts a language needs: English's, with the plural forms of its own rules. */
+const needed = (tag: UiLocale): string[] => {
+  const forms = new Intl.PluralRules(tag).resolvedOptions().pluralCategories;
+  const plural = Object.keys(english).filter((key) => isPlural(key) && key.endsWith(".other")).flatMap((key) => forms.map((form) => key.replace(/other$/, form)));
+  return [...Object.keys(english).filter((key) => !isPlural(key)), ...plural].sort();
+};
+
+/** Names, which are the same in every language. */
+const NAMES = [
+  "bar.ask.from", "cloudVoice.sources.gemini.maker", "cloudVoice.sources.openai.maker", "cloudVoice.sources.gpt-live.maker",
+  "cloudVoice.sources.qwen.maker", "settings.realtime.gemini-live.maker",
+];
+
+/** The spoken answers that the bridge checks itself (voice_numbers.py), by the texts that tell people to say them. */
+const TO_SAY: Record<string, RegExp> = {
+  "bar.line.pausedMayGoOn": /\bcontinue\b|继续/,
+  "bar.ask.earlyYes": /\byes\b|确认/,
+  "bar.ask.earlyYesNoPicture": /\bno\b|不要/,
+  "settings.privacy.byVoice.help": /(\byes\b|确认).*(\bno\b|不要)/,
+};
 
 describe("every language", () => {
-  it.each(tags)("has the same texts as English, none empty (%s)", (tag) => {
-    const own = texts(textIn(tag));
-    const keys = (all: Record<string, string>) => Object.keys(all).filter((key) => !/\.(zero|two|few|many)$/.test(key)).sort();
-    expect(keys(own)).toEqual(keys(english));
-    expect(Object.entries(own).filter(([, text]) => text === "")).toEqual([]);
+  it.each(tags)("tells people to say only what the bridge checks (%s)", (tag) => {
+    const shown = texts(textIn(tag));
+    expect(Object.entries(TO_SAY).filter(([key, words]) => !words.test(shown[key]!)).map(([key]) => key)).toEqual([]);
   });
 
-  it.each(tags)("takes the same values as English (%s)", (tag) => {
-    const own = texts(textIn(tag));
-    const shared = (key: string): string => (key in english ? key : key.replace(/\w+$/, "other")); // a plural form English has not
-    expect(Object.keys(own).filter((key) => placeholders(own[key]!).join() !== placeholders(english[shared(key)] ?? "").join())).toEqual([]);
+  it.each(tags)("has every text, but for the gaps untranslated.json admits (%s)", (tag) => {
+    const has = own(tag);
+    const same = (key: string): boolean => tag !== "en" && has[key] === english[key] && !NAMES.includes(key);
+    const gaps = needed(tag).filter((key) => !(key in has) || same(key));
+    expect(gaps).toEqual((untranslated as Partial<Record<UiLocale, string[]>>)[tag] ?? []);
+  });
+
+  it.each(tags)("has no text that is empty, unknown or takes other values than English (%s)", (tag) => {
+    const known = new Set(needed(tag));
+    const source = (key: string): string => english[key] ?? english[key.replace(/\w+$/, "other")] ?? "";
+    const wrong = Object.entries(own(tag)).filter(([key, text]) => !known.has(key) || text.trim() === "" || placeholders(text) !== placeholders(source(key)));
+    expect(wrong).toEqual([]);
   });
 
   it.each(tags)("names the menu item that opens setup as the menu does (%s)", (tag) => {
@@ -33,28 +65,19 @@ describe("every language", () => {
     expect(onboarding.trayKeyNote).toContain(bare(native.menu.setup));
   });
 
-  it.each(tags)("has every plural form its own rules use (%s)", (tag) => {
-    const own = texts(textIn(tag));
-    const groups = Object.keys(own).filter((key) => key.endsWith(".other")).map((key) => key.slice(0, -".other".length));
-    expect(groups.length).toBeGreaterThan(0);
-    const forms = new Intl.PluralRules(tag).resolvedOptions().pluralCategories;
-    expect(groups.flatMap((group) => forms.map((form) => `${group}.${form}`)).filter((key) => !(key in own))).toEqual([]);
-  });
-
   it("has its own words", () => {
     expect([textIn("en").onboarding.back, textIn("zh-CN").onboarding.back]).toEqual(["Back", "返回上一步"]);
   });
 });
 
-/** Names, which are the same in every language. */
-const NAMES = [
-  "bar.ask.from", "cloudVoice.sources.gemini.maker", "cloudVoice.sources.openai.maker", "cloudVoice.sources.gpt-live.maker",
-  "cloudVoice.sources.qwen.maker", "settings.realtime.gemini-live.maker",
-];
+describe("a language with gaps", () => {
+  const base = { menu: { open: "Open", quit: "Quit" }, starters: ["a", "b"] };
 
-it.each(tags.filter((tag) => tag !== "en"))("has every text translated, but for names (%s)", (tag) => {
-  const own = texts(textIn(tag));
-  expect(Object.keys(english).filter((key) => own[key] === english[key] && !NAMES.includes(key))).toEqual([]);
+  it("shows English there, and its own words elsewhere", () => {
+    expect(overEnglish(base, { menu: { quit: "Beenden" } })).toEqual({ menu: { open: "Open", quit: "Beenden" }, starters: ["a", "b"] });
+    expect(overEnglish(base, { starters: ["x", "y"] })).toEqual({ ...base, starters: ["x", "y"] });
+    expect(overEnglish(base, {})).toEqual(base);
+  });
 });
 
 describe("elements within a text", () => {
