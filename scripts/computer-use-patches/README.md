@@ -137,6 +137,9 @@ Each patch's note says what it does in full. In short:
 - `0052-take-window-pictures-from-the-compositor-on-windows.patch`: on Windows 10 a picture of a window no longer fails in the
   compositor first because of the window's invisible borders. It shows the visible window only, and points on it map to the
   pixels they show. A window that changes size is still refused. The desktop goes straight to PrintWindow.
+- `0053-start-the-capture-helper-before-the-first-picture-on-windows.patch`: on Windows the first read of a new driver
+  starts the capture helper and its graphics device beside it, so the first picture of a window does not wait for them. The
+  helper takes no picture until one is asked for.
 
 ## Adding a patch
 

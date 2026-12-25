@@ -1,0 +1,452 @@
+What: on Windows the first picture of a window no longer waits for the capture helper to start.
+  Window pictures come from a helper process that needs a graphics device. Both were made inside the first capture of
+  every driver, and a driver is replaced after each task. On Windows 10 build 19045 with a maximized 3840x2100 window
+  that was about 300-400 ms of a first capture; later ones reuse the helper. A helper file that Windows has not run
+  before takes longer still: 1093-1686 ms with a new file, 617-709 ms after that.
+  1. The first read of a driver (a list of applications, a window or its controls) starts the helper and its graphics
+  device on another thread, once. The read does not wait for it. The request names no window and the helper takes no
+  picture, so the first picture is taken when it is asked for, with the same checks as before.
+  2. A capture that comes earlier waits for the helper that is starting instead of starting a second one; cancelling
+  the capture or closing the driver ends that wait. If the preparation fails, the capture starts its own helper.
+  Measured there, the first capture command of a new driver after listing the applications, 7 each, alternating: 793-973
+  ms before (middle 850) and 540-599 ms after (middle 565). Later captures: 464-541 and 458-522 ms.
+Default behaviour changed: yes: a driver that reads applications or windows has the capture helper running (about 42 MB)
+  even when no window picture follows. A driver that only takes pictures of the whole screen still starts none. Nothing
+  about when, or of what, a picture is taken changes.
+Systems: Windows (native C#).
+Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (the Linux driver commit; nothing here runs on Linux).
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0052)
+Upstream: TODO
+Remove when: the pinned commit starts the capture helper before the first picture is asked for.
+Test: tests/native/windows/CapturePreparationTests.cs (the first read prepares, no window or picture is asked for, the
+  first picture uses that helper, a failed preparation, cancelling and closing during one)
+
+diff --git a/os_adapter/windows/Sources/Capture/NativeCapture.cs b/os_adapter/windows/Sources/Capture/NativeCapture.cs
+index 3356052..ccca607 100644
+--- a/os_adapter/windows/Sources/Capture/NativeCapture.cs
++++ b/os_adapter/windows/Sources/Capture/NativeCapture.cs
+@@ -12,13 +12,14 @@ namespace ComputerUse.Windows
+ {
+     // Read-only pixels. No activation, UIA traversal,
+     // clipboard change or legacy Backend/Frame is involved in this adapter.
+-    internal sealed class NativeCapture : INativeCaptureBackend, IDisposable
++    internal sealed class NativeCapture : INativeCaptureBackend, INativeCapturePreparation, IDisposable
+     {
+         readonly NativeReadStore store;
+         readonly NativePointerCaptures captures;
+         readonly string desktopScope;
+         readonly NativeCaptureWorker worker = new NativeCaptureWorker(NativeWindowPixels.StartWorker);
+         public void Dispose() { worker.Dispose(); }
++        public void Prepare() { worker.Prepare(); }
+         internal NativeCapture(NativeReadStore store, string session, NativePointerCaptures captures = null)
+         {
+             this.store = store;
+diff --git a/os_adapter/windows/Sources/Capture/NativeCaptureWorker.cs b/os_adapter/windows/Sources/Capture/NativeCaptureWorker.cs
+index ca99540..3ada7c1 100644
+--- a/os_adapter/windows/Sources/Capture/NativeCaptureWorker.cs
++++ b/os_adapter/windows/Sources/Capture/NativeCaptureWorker.cs
+@@ -2,6 +2,7 @@
+ 
+ using System;
+ using System.Collections.Generic;
++using System.Threading;
+ 
+ namespace ComputerUse.Windows
+ {
+@@ -14,6 +15,9 @@ namespace ComputerUse.Windows
+         INativeWorkerProcess worker;
+         long sequence;
+         bool retired, disposed;
++        const int PrepareMs = 2500;
++        int prepared;
++        volatile bool closing;
+ 
+         internal NativeCaptureWorker(Func<INativeWorkerProcess> create) { this.create = create; }
+ 
+@@ -32,48 +36,88 @@ namespace ComputerUse.Windows
+             }
+         }
+ 
++        // Starting the helper and its graphics device takes most of a first
++        // picture's time. Do it once, beside the work that comes before that
++        // picture. No window is named and no pixel is read. A failure is left
++        // to the next capture, which starts its own helper and reports.
++        internal void Prepare()
++        {
++            if (closing || Interlocked.Exchange(ref prepared, 1) != 0)
++                return;
++            ThreadPool.QueueUserWorkItem(unused =>
++            {
++                try
++                {
++                    lock (gate)
++                        if (worker == null && !closing && !retired)
++                            Talk(Wire.Obj("route", "prepare"), CheckOpen, Wire.Now + PrepareMs);
++                }
++                catch (Exception)
++                {
++                }
++            });
++        }
++
++        void CheckOpen()
++        {
++            if (closing)
++                throw new Failure("cancelled", "the capture helper's owner is closed");
++        }
++
+         internal Dictionary<string, object> Exchange(Dictionary<string, object> parameters, Request request, int budgetMs)
+         {
+-            lock (gate)
++            // Preparation may hold the helper; a cancelled request does not wait for it.
++            while (!Monitor.TryEnter(gate, 20))
++                request.Check();
++            try
+             {
+                 request.Check();
+                 if (disposed || retired)
+                     throw new Failure("observation_unavailable", "capture helper cleanup is unconfirmed or its owner is closed");
+-                try
+-                {
+-                    double deadline = Math.Min(request.Deadline, Wire.Now + budgetMs);
+-                    if (worker == null)
+-                        worker = create();
+-                    var message = new Dictionary<string, object>(parameters);
+-                    long id = ++sequence;
+-                    message["id"] = id;
+-                    worker.Send(message);
+-                    string line = null;
+-                    while (line == null && Wire.Now < deadline)
+-                    {
+-                        request.Check();
+-                        line = worker.Poll((int)Math.Ceiling(Math.Min(20, Math.Max(0, deadline - Wire.Now))));
+-                    }
+-                    request.Check();
+-                    if (line == null)
+-                        throw new Failure("observation_unavailable", "capture timed out; helper terminated");
+-                    var result = Wire.Object(Wire.Serializer().DeserializeObject(line));
+-                    if (!result.ContainsKey("id") || Convert.ToInt64(result["id"]) != id)
+-                        throw new Failure("observation_unavailable", "capture helper response identity mismatch");
+-                    if (result.ContainsKey("error"))
+-                        throw new Failure("observation_unavailable", (string)result["error"]);
+-                    return result;
+-                }
+-                catch
++                return Talk(parameters, request.Check, Math.Min(request.Deadline, Wire.Now + budgetMs));
++            }
++            finally
++            {
++                Monitor.Exit(gate);
++            }
++        }
++
++        Dictionary<string, object> Talk(Dictionary<string, object> parameters, Action check, double deadline)
++        {
++            try
++            {
++                if (worker == null)
++                    worker = create();
++                var message = new Dictionary<string, object>(parameters);
++                long id = ++sequence;
++                message["id"] = id;
++                worker.Send(message);
++                string line = null;
++                while (line == null && Wire.Now < deadline)
+                 {
+-                    Discard();
+-                    throw;
++                    check();
++                    line = worker.Poll((int)Math.Ceiling(Math.Min(20, Math.Max(0, deadline - Wire.Now))));
+                 }
++                check();
++                if (line == null)
++                    throw new Failure("observation_unavailable", "capture timed out; helper terminated");
++                var result = Wire.Object(Wire.Serializer().DeserializeObject(line));
++                if (!result.ContainsKey("id") || Convert.ToInt64(result["id"]) != id)
++                    throw new Failure("observation_unavailable", "capture helper response identity mismatch");
++                if (result.ContainsKey("error"))
++                    throw new Failure("observation_unavailable", (string)result["error"]);
++                return result;
++            }
++            catch
++            {
++                Discard();
++                throw;
+             }
+         }
+ 
+         public void Dispose()
+         {
++            closing = true;
+             lock (gate)
+             {
+                 if (disposed)
+diff --git a/os_adapter/windows/Sources/Contracts/NativePorts.cs b/os_adapter/windows/Sources/Contracts/NativePorts.cs
+index d9d8cb3..f127e60 100644
+--- a/os_adapter/windows/Sources/Contracts/NativePorts.cs
++++ b/os_adapter/windows/Sources/Contracts/NativePorts.cs
+@@ -33,6 +33,13 @@ namespace ComputerUse.Windows
+                        bool settle = true, bool reported = false);
+     }
+ 
++    // Makes what every window picture needs ready beside other work. It takes no
++    // picture, never waits and never fails.
++    internal interface INativeCapturePreparation
++    {
++        void Prepare();
++    }
++
+     internal interface INativeReadEventBackend : IDisposable
+     {
+     }
+diff --git a/os_adapter/windows/Sources/Runtime/NativeRuntime.cs b/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
+index 71852e1..0d58fdf 100644
+--- a/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
++++ b/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
+@@ -367,6 +367,10 @@ namespace ComputerUse.Windows
+                     reader as INativeReadPreparation, AcquireObservationPreparation);
+             if (method != "inspect")
+                 throw new Failure("invalid_request", "v5 never dispatches legacy read or input commands");
++            // A read comes before the first picture of a window.
++            var pictures = capture as INativeCapturePreparation;
++            if (pictures != null)
++                pictures.Prepare();
+             return queries.Run(p, r, new NativeOperationView(operation, original, write, deadline));
+         }
+ 
+diff --git a/os_adapter/windows/Workers/Capture/Program.cs b/os_adapter/windows/Workers/Capture/Program.cs
+index 887f87a..a90cf34 100644
+--- a/os_adapter/windows/Workers/Capture/Program.cs
++++ b/os_adapter/windows/Workers/Capture/Program.cs
+@@ -318,6 +318,21 @@ namespace ComputerUse.Windows
+             }
+         }
+ 
++        // Asked before the first picture: the device takes longer to make than a
++        // picture. Without one the next compositor capture tries again and reports it.
++        static object Prepare()
++        {
++            try
++            {
++                SharedDevice();
++            }
++            catch (Exception)
++            {
++                return Wire.Obj("ready", false);
++            }
++            return Wire.Obj("ready", true);
++        }
++
+         // The process and D3D device are warm resources; captured images,
+         // frame pools and sessions are strictly per request. No active capture
+         // survives publication of a response or the idle ReadLine below.
+@@ -370,7 +385,9 @@ namespace ComputerUse.Windows
+                     {
+                         var parameters = Wire.Object(Wire.Serializer().DeserializeObject(line));
+                         id = (long)Wire.Num(parameters, "id", 1, 9007199254740991, true);
+-                        var output = Wire.Object(Capture(parameters));
++                        object route;
++                        bool prepare = parameters.TryGetValue("route", out route) && Equals(route, "prepare");
++                        var output = Wire.Object(prepare ? Prepare() : Capture(parameters));
+                         output["id"] = id;
+                         Console.WriteLine(Wire.Json(output));
+                         Console.Out.Flush();
+diff --git a/tests/native/windows/CapturePreparationTests.cs b/tests/native/windows/CapturePreparationTests.cs
+new file mode 100644
+index 0000000..d01db4e
+--- /dev/null
++++ b/tests/native/windows/CapturePreparationTests.cs
+@@ -0,0 +1,169 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.Collections.Generic;
++using System.Diagnostics;
++using System.Linq;
++using System.Threading;
++
++namespace ComputerUse.Windows
++{
++    // The capture helper is started beside the first read, without a window and
++    // without a picture, and the first picture then uses that same helper.
++    internal static class CapturePreparationTests
++    {
++        sealed class Helper : INativeWorkerProcess
++        {
++            internal readonly List<Dictionary<string, object>> Sent = new List<Dictionary<string, object>>();
++            internal readonly ManualResetEvent Answer = new ManualResetEvent(true);
++            internal volatile bool Stopped;
++            public void Send(object value) { lock (Sent) Sent.Add(Wire.Object(value)); }
++            public string Poll(int milliseconds)
++            {
++                if (!Answer.WaitOne(milliseconds)) return null;
++                lock (Sent) return "{\"id\":" + Sent.Last()["id"] + ",\"ready\":true}";
++            }
++            public bool Stop(int grace = 0) { Stopped = true; return true; }
++            public bool ExitConfirmed { get { return Stopped; } }
++            public void Dispose() { }
++            internal string[] Routes { get { lock (Sent) return Sent.Select(x => (string)x["route"]).ToArray(); } }
++        }
++
++        sealed class Backend : INativeReadBackend, INativeCaptureBackend, INativeCapturePreparation
++        {
++            internal int Prepared;
++            public void Prepare() { Prepared++; }
++            public void Validate(Dictionary<string, object> target, Request request) { request.Check(); }
++            public object Inspect(Dictionary<string, object> target, Dictionary<string, object> query, Request request)
++            { return Wire.Obj(); }
++            public void Release() { }
++            public object Capture(Dictionary<string, object> target, string kind, int maxDimension, bool visualText,
++                                  Request request, bool settle = true, bool reported = false)
++            { return Wire.Obj("image", "fixture"); }
++        }
++
++        static Dictionary<string, object> Window() { return Wire.Obj("route", "wgc", "handle", 1L); }
++        static Request Ask(int ms = 5000) { return new Request(CancellationToken.None, ms); }
++
++        internal static void Run()
++        {
++            Reuse();
++            OnlyOnce();
++            Failure();
++            Waiting();
++            Closing();
++            FirstRead();
++        }
++
++        static void Reuse()
++        {
++            var helpers = new List<Helper>();
++            using (var worker = new NativeCaptureWorker(() => { var h = new Helper(); lock (helpers) helpers.Add(h); return h; }))
++            {
++                worker.Prepare();
++                worker.Prepare();
++                Until(() => { lock (helpers) return helpers.Count == 1 && helpers[0].Routes.Length == 1; }, "a read must start the helper");
++                Check(helpers[0].Sent[0].Keys.OrderBy(k => k).SequenceEqual(new[] { "id", "route" }) &&
++                      helpers[0].Routes[0] == "prepare", "preparation must not name a window or ask for a picture");
++                worker.Exchange(Window(), Ask(), 2500);
++                Check(helpers.Count == 1 && helpers[0].Routes.SequenceEqual(new[] { "prepare", "wgc" }),
++                      "the first picture must use the prepared helper, with a request of its own");
++            }
++            Check(helpers[0].Stopped, "the prepared helper must end with its owner");
++        }
++
++        static void OnlyOnce()
++        {
++            int created = 0;
++            var helper = new Helper();
++            using (var worker = new NativeCaptureWorker(() => { created++; return helper; }))
++            {
++                worker.Exchange(Window(), Ask(), 2500);
++                worker.Prepare();
++                Thread.Sleep(100);
++                Check(created == 1 && helper.Routes.SequenceEqual(new[] { "wgc" }), "a running helper needs no preparation");
++            }
++        }
++
++        static void Failure()
++        {
++            int created = 0;
++            using (var worker = new NativeCaptureWorker(() =>
++                { if (Interlocked.Increment(ref created) == 1) throw new InvalidOperationException("no helper"); return new Helper(); }))
++            {
++                worker.Prepare();
++                Until(() => Volatile.Read(ref created) == 1, "preparation was not tried");
++                Check(worker.Exchange(Window(), Ask(), 2500).ContainsKey("ready") && created == 2,
++                      "a failed preparation must leave the picture its own helper");
++            }
++        }
++
++        static void Waiting()
++        {
++            var helper = new Helper();
++            helper.Answer.Reset();
++            using (var worker = new NativeCaptureWorker(() => helper))
++            {
++                worker.Prepare();
++                Until(() => helper.Routes.Length == 1, "preparation was not tried");
++                using (var stop = new CancellationTokenSource(50))
++                {
++                    var watch = Stopwatch.StartNew();
++                    string code = null;
++                    try { worker.Exchange(Window(), new Request(stop.Token, 5000), 2500); }
++                    catch (Failure error) { code = error.Code; }
++                    Check(code == "cancelled" && watch.ElapsedMilliseconds < 1000,
++                          "a cancelled picture must not wait for the preparation");
++                }
++                helper.Answer.Set();
++                worker.Exchange(Window(), Ask(), 2500);
++                Check(helper.Routes.Length == 2, "the preparation must still serve the next picture");
++            }
++        }
++
++        static void Closing()
++        {
++            var helper = new Helper();
++            helper.Answer.Reset();
++            var worker = new NativeCaptureWorker(() => helper);
++            worker.Prepare();
++            Until(() => helper.Routes.Length == 1, "preparation was not tried");
++            var watch = Stopwatch.StartNew();
++            worker.Dispose();
++            Check(helper.Stopped && watch.ElapsedMilliseconds < 1000, "closing must end an unfinished preparation");
++        }
++
++        static void FirstRead()
++        {
++            string session = Guid.NewGuid().ToString();
++            var backend = new Backend();
++            var runtime = new NativeRuntime(session, backend, capture: backend);
++            var target = Wire.Obj("session", session, "instance", null, "rootWindow", null, "surface", null,
++                                  "node", null, "capture", null);
++            var operation = Wire.Object(runtime.Perform("begin", Wire.Obj("mode", "read", "target", target,
++                "intent", Wire.Obj("kind", "read", "parameters", Wire.Obj())), Ask()))["operation"];
++            runtime.Perform("capture", Wire.Obj("operation", operation, "target", target, "kind", "desktop",
++                                                "maxDimension", 1200), Ask());
++            Check(backend.Prepared == 0, "a picture of the whole screen needs no helper");
++            runtime.Perform("inspect", Wire.Obj("operation", operation, "target", target,
++                                                "query", Wire.Obj("kind", "applications")), Ask());
++            Check(backend.Prepared == 1, "the first read must prepare the first picture");
++            runtime.Perform("finish", Wire.Obj("operation", operation), Ask());
++        }
++
++        static void Until(Func<bool> done, string otherwise)
++        {
++            var watch = Stopwatch.StartNew();
++            while (!done())
++            {
++                Check(watch.ElapsedMilliseconds < 3000, otherwise);
++                Thread.Sleep(5);
++            }
++        }
++
++        static void Check(bool condition, string otherwise)
++        {
++            if (!condition) throw new Exception(otherwise);
++        }
++    }
++}
+diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
+index 7a7a79b..9d3ed66 100644
+--- a/tests/native/windows/IntentTests.cs
++++ b/tests/native/windows/IntentTests.cs
+@@ -1622,6 +1622,7 @@ namespace ComputerUse.Windows
+             DirectedInputTests.Run();
+             VirtualKeyboardTests.Run();
+             WindowPasteTests.Run();
++            CapturePreparationTests.Run();
+             ReadSubscriptions();
+             CheckPrimaryClick("ControlType.Button", new[] { "Invoke.Invoke" }, "Invoke.Invoke", "elementClick");
+             PartialActionEvidence();
+diff --git a/tests/native/windows/IntentTests.csproj b/tests/native/windows/IntentTests.csproj
+index 1d622e5..449107e 100644
+--- a/tests/native/windows/IntentTests.csproj
++++ b/tests/native/windows/IntentTests.csproj
+@@ -26,6 +26,7 @@
+     <Compile Include="$(NativeSources)/Read/NativeReadSubscription.cs" />
+     <Compile Include="$(NativeSources)/Read/NativeCapturedText.cs;$(NativeSources)/Read/NativeReadValues.cs" />
+     <Compile Include="$(NativeSources)/Capture/NativeCaptureGeometry.cs;$(NativeSources)/Capture/WindowPreview.cs" />
++    <Compile Include="$(NativeSources)/Capture/NativeCaptureWorker.cs" />
+     <Compile Include="$(NativeSources)/Control/Object/**/*.cs;$(NativeSources)/Control/Click/**/*.cs;$(NativeSources)/Control/SelectionInsert/**/*.cs;$(NativeSources)/Control/Keyboard/Preparation/**/*.cs;$(NativeSources)/Control/Keyboard/TextDispatch/**/*.cs;$(NativeSources)/Control/Keyboard/CharacterDispatch/**/*.cs" />
+     <Compile Include="$(NativeSources)/Control/NativeExecution.cs;$(NativeSources)/Control/NativeKeyboard.cs;$(NativeSources)/Control/NativeText.cs;$(NativeSources)/Control/NativeStartMenu.cs;$(NativeSources)/Control/NativeSegmentedTextUia.cs;$(NativeSources)/Control/NativePaste.cs;$(NativeSources)/Control/NativeClipboard.cs;$(NativeSources)/Control/NativePointer.cs;$(NativeSources)/Control/NativeElementHit.cs;$(NativeSources)/Control/NativePointerClickAdmission.cs;$(NativeSources)/Control/NativeCapturedPointerFrame.cs;$(NativeSources)/Control/NativePointerCapture.cs;$(NativeSources)/Control/NativeScroll.cs" />
+   </ItemGroup>
