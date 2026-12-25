@@ -189,7 +189,7 @@ describe("the first page", () => {
 
   it("forgets a failed connection once Demo is picked", async () => {
     api.platform = () => "windows";
-    api.checkSetup = async () => [{ name: "model_reply", status: "missing", text: "HTTP 401", fix: null }];
+    api.checkSetup = async () => [{ name: "model_reply", status: "missing", text: "HTTP 401", fix: null, tested: true }];
     await start();
     await connectTo("ollama");
     await click("Connect");
@@ -199,7 +199,7 @@ describe("the first page", () => {
   });
 
   it("closes without the bar where the connection failed, and leads with the first thing that is missing", async () => {
-    api.checkSetup = async () => [{ name: "model_reply", status: "missing", text: "HTTP 401", fix: null }];
+    api.checkSetup = async () => [{ name: "model_reply", status: "missing", text: "HTTP 401", fix: null, tested: true }];
     api.granted = { ...ALL };
     await start();
     await click("Not now");
@@ -220,7 +220,7 @@ describe("the first page", () => {
   it("asks again what runs the tasks when a failed connection was left through the first page", async () => {
     api.platform = () => "windows";
     api.keyFound = true;
-    api.checkSetup = async () => [{ name: "model_reply", status: "missing", text: "HTTP 401", fix: null }];
+    api.checkSetup = async () => [{ name: "model_reply", status: "missing", text: "HTTP 401", fix: null, tested: true }];
     await start();
     expect([...root.querySelectorAll("button")].map(({ textContent }) => textContent)).not.toContain("Back");
     await connectTo("openai");
@@ -859,8 +859,8 @@ describe("getting started polish", () => {
 
   it("says why a connection failed, keeps what was typed, and connects on a second try", async () => {
     let rows: LocalModelStatus[] = [
-      { name: "model", status: "ok", text: "Model: ollama/bad-model", fix: null },
-      { name: "model_reply", status: "missing", text: "Model bad-model not found (404)", fix: "Check model ID" },
+      { name: "model", status: "ok", text: "Model: ollama/bad-model", fix: null, tested: true },
+      { name: "model_reply", status: "missing", text: "Model bad-model not found (404)", fix: "Check model ID", tested: true },
     ];
     api.platform = () => "windows";
     api.checkSetup = async () => rows;
@@ -875,14 +875,14 @@ describe("getting started polish", () => {
     expect([modelRow().querySelector("input")!.value, button("Continue").hidden]).toEqual(["bad-model", true]);
     button("Try again");
     // A skipped request never counts as an answer.
-    rows = [{ name: "model_reply", status: "warn", text: "Model reply: not tried until the model and its key are set", fix: null }];
+    rows = [{ name: "model_reply", status: "warn", text: "Model reply: not tried until the model and its key are set", fix: null, tested: false }];
     await click("Try again");
     expect([verdict().startsWith("Connection not tested"), button("Continue").hidden]).toEqual([true, true]);
     retype("qwen3.5:9b");
     expect(root.querySelector<HTMLElement>("[data-part=model-verify]")?.hidden).toBe(true);
     rows = [
-      { name: "model_reply", status: "ok", text: "Model reply: ollama/qwen3.5:9b answered", fix: null },
-      { name: "microphone", status: "warn", text: "Check microphone access in system settings.", fix: null },
+      { name: "model_reply", status: "ok", text: "Model reply: ollama/qwen3.5:9b answered", fix: null, tested: true },
+      { name: "microphone", status: "warn", text: "Check microphone access in system settings.", fix: null, tested: true },
     ];
     await click("Connect");
     expect(verdict()).toBe("Connection verified. ollama/qwen3.5:9b replied.");
@@ -897,7 +897,7 @@ describe("getting started polish", () => {
     api.platform = () => "windows";
     api.keyFound = true;
     let answer: (rows: LocalModelStatus[]) => void = () => {};
-    let check = async (): Promise<LocalModelStatus[]> => [{ name: "model_reply", status: "missing", text: "HTTP 401", fix: null }];
+    let check = async (): Promise<LocalModelStatus[]> => [{ name: "model_reply", status: "missing", text: "HTTP 401", fix: null, tested: true }];
     api.checkSetup = () => check();
     await start();
     await connectTo("openai");
@@ -924,21 +924,32 @@ describe("getting started polish", () => {
     expect(root.textContent).not.toMatch(/Connection (not tested|verified)/);
   });
 
+  it("offers no download when it is the agent's runtime that is not found", async () => {
+    api.keyFound = true;
+    api.checkSetup = async () => [{ name: "agent_runtime", status: "missing", text: "Agent runtime: not found or not working at /x/python3", fix: null, tested: true }];
+    api.platform = () => "windows";
+    await start();
+    await connectTo("ollama");
+    await click("Connect");
+    expect(root.querySelector(".verify-rows")?.textContent).toContain("/x/python3");
+    expect(root.querySelector(".verify-rows code")).toBeNull();
+  });
+
   it("gives the command that downloads a model Ollama does not have", async () => {
     let provider = "ollama";
     api.keyFound = true;
-    api.checkSetup = async () => [{ name: "model_reply", status: "missing", text: "Model reply: HTTP 404: model not found", fix: null }];
+    api.checkSetup = async () => [{ name: "model_reply", status: "missing", text: "Model reply: HTTP 404: model not found", fix: null, tested: true }];
     api.platform = () => "windows";
     await start();
     await connectTo(provider);
     await click("Connect");
     expect(root.querySelector(".verify-rows code")?.textContent).toBe("ollama pull qwen3.5:9b");
-    api.checkSetup = async () => [{ name: "model_reply", status: "missing", text: "connection refused", fix: null }];
+    api.checkSetup = async () => [{ name: "model_reply", status: "missing", text: "connection refused", fix: null, tested: true }];
     await start();
     await connectTo(provider);
     await click("Connect");
     expect(root.querySelector(".verify-rows code")).toBeNull();
-    api.checkSetup = async () => [{ name: "model_reply", status: "missing", text: "Model reply: HTTP 404: model not found", fix: null }];
+    api.checkSetup = async () => [{ name: "model_reply", status: "missing", text: "Model reply: HTTP 404: model not found", fix: null, tested: true }];
     await start();
     await connectTo(provider);
     await click("Back");
@@ -980,12 +991,12 @@ describe("getting started polish", () => {
     expect([verdict(), box.hidden, button("Connect").disabled]).toEqual(["ollama/qwen3.5:9b saved. Testing the connection…", false, true]);
     retype("qwen3.5:14b");
     expect([box.hidden, button("Connect").disabled]).toEqual([true, false]);
-    answer([{ status: "missing", text: "Stale error", fix: null }]);
+    answer([{ status: "missing", text: "Stale error", fix: null, tested: true }]);
     await flush();
     expect([box.hidden, root.textContent?.includes("Stale error")]).toEqual([true, false]);
     await click("Connect");
     await click("Not now");
-    answer([{ name: "model_reply", status: "missing", text: "Late error", fix: null }]);
+    answer([{ name: "model_reply", status: "missing", text: "Late error", fix: null, tested: true }]);
     await flush();
     expect(title()).toBe("You're set");
   });
@@ -1052,7 +1063,7 @@ it("Windows zh-CN keeps a failed connection visible through Not now until a succ
   api.uiLanguage = "zh-CN";
   let ok = false;
   api.checkSetup = async (online) => online
-    ? [{ name: "model_reply", status: ok ? "ok" : "missing", text: ok ? "OK" : "Model not found (404)", fix: null }]
+    ? [{ name: "model_reply", status: ok ? "ok" : "missing", text: ok ? "OK" : "Model not found (404)", fix: null, tested: true }]
     : [];
   await start();
   await connectTo("ollama");

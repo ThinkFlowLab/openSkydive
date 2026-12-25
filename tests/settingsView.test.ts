@@ -110,9 +110,9 @@ describe("setup checks", () => {
 
   it("reports Connection verified even with a Windows microphone warning, and keeps warnings visible independently", async () => {
     api.setupRows = [
-      { name: "model", status: "ok", text: "Model: openrouter/qwen/qwen4-35b-a3b", fix: null },
-      { name: "model_reply", status: "ok", text: "Model reply: openrouter/qwen/qwen4-35b-a3b answered", fix: null },
-      { name: "microphone", status: "warn", text: "Check microphone access in system settings.", fix: null },
+      { name: "model", status: "ok", text: "Model: openrouter/qwen/qwen4-35b-a3b", fix: null, tested: true },
+      { name: "model_reply", status: "ok", text: "Model reply: openrouter/qwen/qwen4-35b-a3b answered", fix: null, tested: true },
+      { name: "microphone", status: "warn", text: "Check microphone access in system settings.", fix: null, tested: true },
     ];
     await open("models");
     byLabel<HTMLInputElement>("Include connection tests").click();
@@ -127,8 +127,8 @@ describe("setup checks", () => {
   it("reports failed on a failed model probe and never counts a missing or skipped model probe as verified", async () => {
     await open("models");
     api.setupRows = [
-      { name: "model_reply", status: "missing", text: "Model reply: HTTP 404", fix: "Check model ID" },
-      { name: "microphone", status: "ok", text: "Microphone: ready", fix: null },
+      { name: "model_reply", status: "missing", text: "Model reply: HTTP 404", fix: "Check model ID", tested: true },
+      { name: "microphone", status: "ok", text: "Microphone: ready", fix: null, tested: true },
     ];
     byLabel<HTMLInputElement>("Include connection tests").click();
     button("Check setup").click();
@@ -137,8 +137,8 @@ describe("setup checks", () => {
 
     // Missing model_reply row must not count as verified.
     api.setupRows = [
-      { name: "model", status: "ok", text: "Model: openrouter/qwen/qwen4-35b-a3b", fix: null },
-      { name: "microphone", status: "ok", text: "Microphone: ready", fix: null },
+      { name: "model", status: "ok", text: "Model: openrouter/qwen/qwen4-35b-a3b", fix: null, tested: true },
+      { name: "microphone", status: "ok", text: "Microphone: ready", fix: null, tested: true },
     ];
     byLabel<HTMLInputElement>("Include connection tests").click();
     button("Check setup").click();
@@ -147,7 +147,7 @@ describe("setup checks", () => {
     expect(text()).not.toContain("Connection verified");
 
     // Skipped realtime probe ("not tested") must not count as verified.
-    api.setupRows = [{ name: "realtime", status: "ok", text: "Task model (gemini-live): Configured. Connection not tested.", fix: null }];
+    api.setupRows = [{ name: "realtime", status: "ok", text: "Task model (gemini-live): Configured. Connection not tested.", fix: null, tested: false }];
     byLabel<HTMLInputElement>("Include connection tests").click();
     button("Check setup").click();
     await flush();
@@ -381,6 +381,7 @@ describe("models", () => {
       status: "warn",
       text: "Fast local model: off: no local model backend: PyTorch is not installed (torch missing).",
       fix: "To turn on the fast local model, see https://github.com/ThinkFlowLab/openSkydive/blob/main/docs/local-model.md#with-the-installed-app",
+      tested: true,
     };
     await open("models");
     const line = root.querySelector("[data-part=local-model]");
@@ -2168,7 +2169,7 @@ it("shows Chinese Windows settings, optional billing and voice controls without 
   expect(text()).toContain("任务执行方式");
   expect(text()).toContain("可能产生费用");
   expect(text()).toContain(api.settings.model.model);
-  api.setupRows = [{ name: "model_reply", status: "missing", text: "HTTP 401", fix: null }];
+  api.setupRows = [{ name: "model_reply", status: "missing", text: "HTTP 401", fix: null, tested: true }];
   byLabel<HTMLInputElement>("同时测试连接").click();
   button("检查配置").click();
   await flush();

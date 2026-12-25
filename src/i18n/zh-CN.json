@@ -868,5 +868,38 @@
       "whileYouWork": "正在等待你停止使用鼠标和键盘",
       "clickedUnasked": "已暂停：某一步可能点击了 {text}（屏幕上的文字），而事先没有询问你。请查看该应用，然后继续或停止。"
     }
+  },
+  "core": {
+    "setup": {
+      "model": {
+        "set": "模型：{model}",
+        "problem": "模型：{model}：{problem}",
+        "fix": "请到 设置 → 模型 选择模型。"
+      },
+      "key": {
+        "notNeeded": "模型密钥：{provider} 无需密钥",
+        "inEnvironment": "模型密钥：已在环境变量中找到 {variable}",
+        "inKeychain": "模型密钥：已在钥匙串中找到 {variable}",
+        "optional": "模型密钥：此服务器未设置 {variable}，{provider} 无需密钥也可使用",
+        "missing": "模型密钥：钥匙串和环境变量中均未找到 {variable}",
+        "fixMenuBar": "请在菜单栏的“{item}”中粘贴密钥，或设置环境变量 {variable}。",
+        "fixTray": "请在托盘菜单的“{item}”中粘贴密钥，或设置环境变量 {variable}。"
+      },
+      "runtime": {
+        "ready": "助手运行环境：已就绪",
+        "problem": "助手运行环境：{problem}",
+        "notWorking": "在 {path} 未找到或无法运行",
+        "fixWindows": "请在 PowerShell 中运行 scripts/setup-agent.ps1 来配置助手。",
+        "fixCheckout": "请运行一次 scripts/start.sh 来配置助手。",
+        "fixInstalled": "请用最新版本重新安装 openSkydive。"
+      },
+      "reply": {
+        "demo": "模型回复：未测试，演示模式不运行模型",
+        "noRuntime": "模型回复：未测试，助手运行环境未能启动",
+        "notReady": "模型回复：未测试，请先设置模型及其密钥",
+        "answered": "模型回复：{model} 已回复",
+        "failed": "模型回复：{reason}"
+      }
+    }
   }
 }

@@ -60,7 +60,7 @@ const api: SettingsApi = {
   voiceInUse: async () => "dictation",
   runningApps: async () => [],
   checkSetup: async () => [],
-  localModelStatus: async () => ({ status: "ok", text: localModel, fix: null }),
+  localModelStatus: async () => ({ status: "ok", text: localModel, fix: null, tested: true }),
   startAtLogin: async () => false,
   setStartAtLogin: async () => {},
 };

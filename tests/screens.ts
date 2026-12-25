@@ -1,6 +1,7 @@
 import { fill, LOCALES, textIn } from "../src/i18n";
 import { initialState, isRunning, reduce, type OverlayInput, type OverlayState, type Phase, type Preferences } from "../src/core/overlayState";
 import type { VoiceProvider, VoiceSource } from "../src/core/protocol";
+import type { Said } from "../src/core/said";
 import { defaultBindings, NO_KEY_LABELS } from "../src/core/shortcuts";
 import type { BrainId, BrainStatus, HistoryItem, LocalModelStatus, Settings } from "../src/settings/api";
 import { createSettingsView, type SettingsView } from "../src/settings/settingsView";
@@ -9,6 +10,7 @@ import { createView, type Seeing } from "../src/ui/view";
 import type { VoiceInfo } from "../src/ui/voice";
 import { createWelcomeView } from "../src/welcome/welcomeView";
 import { asBridge } from "./asBridge";
+import { asCore, sentencesOf } from "./asCore";
 import { FakeSettingsApi } from "./fakeSettingsApi";
 import { FakeVoiceSetup } from "./fakeVoiceSetup";
 import { FakeWelcomeApi } from "./fakeWelcomeApi";
@@ -321,7 +323,17 @@ const page = ({ pane, set, voice = true, onDevice = false, after }: Page): Scree
 const unset = (api: FakeSettingsApi): void => void (api.brains = {
   "qwen-omni": { available: false, missing: ["DASHSCOPE_API_KEY"], capUsd: 3 }, "gemini-live": { available: false, missing: ["GEMINI_API_KEY"], capUsd: 3 },
 });
-const row = (name: string, status: LocalModelStatus["status"], text: string): LocalModelStatus => ({ name, status, text, fix: null });
+const row = (name: string, status: LocalModelStatus["status"], text: Said): LocalModelStatus => ({ name, status, text, fix: null, tested: true });
+
+/** Values for the core's sentences, by the name of their place. */
+const VALUES: Record<string, Said> = {
+  item: asCore("native.menu.permissions"),
+  model: "maker/m1", provider: "m1", id: "m1", path: "x/python3", variable: "OPENAI_API_KEY", error: "HTTP 401", problem: "HTTP 401",
+  reason: "HTTP 401",
+};
+/** Each sentence the core has in these groups. */
+const everyOne = (...groups: string[]): Said[] =>
+  groups.flatMap(sentencesOf).map(([code, text]) => asCore(code, Object.fromEntries([...text.matchAll(/\{(\w+)\}/g)].map(([, name]) => [name!, VALUES[name!]!]))));
 
 type Named = (text: ReturnType<typeof textIn>) => string;
 /** What a button is called in any language; as it is drawn, so also in the made-up one of hardcoded.test.ts. */
@@ -395,6 +407,14 @@ const SETTINGS: [string, Screen][] = [
   ["models, setup checked", page({
     pane: "models",
     set: (api) => (api.setupRows = [row("model_reply", "missing", "HTTP 401"), row("realtime", "missing", "HTTP 404"), row("model_key", "missing", "402"), row("model_reply", "missing", "timed out"), row("a", "ok", "fine"), row("b", "warn", "hm")]),
+    after: pressNamed(CHECK),
+  })],
+  ["models, every line of the setup check", page({ pane: "models", set: (api) => (api.setupRows = everyOne("core.setup").map((said) => row("a", "warn", said))), after: pressNamed(CHECK) })],
+  ["models, a check with its fix", page({
+    pane: "models",
+    set: (api) => {
+      api.setupRows = [{ ...row("model", "missing", asCore("core.setup.model.problem", { model: "maker/m1", problem: "HTTP 404" })), fix: asCore("core.setup.model.fix") }];
+    },
     after: pressNamed(CHECK),
   })],
   ["voice, cannot dictate", page({ pane: "voice", voice: false })],

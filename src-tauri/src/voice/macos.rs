@@ -158,7 +158,7 @@ pub(crate) fn microphone_check() -> crate::doctor::Line {
         AVAudioApplicationRecordPermission::Denied => (Status::Missing, DENIED_MIC),
         _ => (Status::Warn, "Microphone permission not checked yet. Click the microphone to request access."),
     };
-    line("microphone", status, text.to_string(), None)
+    line("microphone", status, text.into(), None)
 }
 
 fn mic_permission() -> AVAudioApplicationRecordPermission {

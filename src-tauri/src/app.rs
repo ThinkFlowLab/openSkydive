@@ -1456,7 +1456,7 @@ fn model_setup_lines_with(
 }
 
 fn setup_lines(dir: &std::path::Path, settings: &Settings, online: impl Fn() -> bool) -> Vec<crate::doctor::Line> {
-    use crate::doctor::{line, Status};
+    use crate::doctor::{line, Line, Status};
     let lookup = key_lookup(&login_env::lookup, &SystemVault);
     let demo = settings.model.is_demo() || demo_from_env();
     let brain = settings.brain().filter(|_| !demo);
@@ -1475,6 +1475,7 @@ fn setup_lines(dir: &std::path::Path, settings: &Settings, online: impl Fn() -> 
     if let Some(brain) = brain {
         rows.retain(|row| !matches!(row.name, "model" | "model_key"));
         let status = crate::brain::status(brain, settings, cfg!(target_os = "linux"), &lookup);
+        let mut tested = true;
         let (level, message) = if !status.missing.is_empty() {
             (Status::Missing, format!("Set {} under Models.", status.missing.join(", ")))
         } else if !status.available {
@@ -1483,9 +1484,10 @@ fn setup_lines(dir: &std::path::Path, settings: &Settings, online: impl Fn() -> 
             let provider = if brain == crate::brain::Brain::GeminiLive { "gemini" } else { "qwen-omni" };
             connection_result(voice_setup::check_session(dir, provider, crate::brain::credentials(settings, &lookup)))
         } else {
+            tested = false;
             (Status::Ok, "Configured. Connection not tested.".to_string())
         };
-        rows.push(line("realtime", level, format!("Task model ({}): {message}", brain.id()), None));
+        rows.push(Line { tested, ..line("realtime", level, format!("Task model ({}): {message}", brain.id()).into(), None) });
     }
     #[cfg(target_os = "macos")]
     rows.push(crate::voice::microphone_check());
@@ -1517,7 +1519,7 @@ fn setup_lines(dir: &std::path::Path, settings: &Settings, online: impl Fn() -> 
     } else {
         (Status::Ok, "Configured. Connection not tested.".to_string())
     };
-    rows.push(line("voice", level, format!("Voice ({}): {message}", source.id()), None));
+    rows.push(line("voice", level, format!("Voice ({}): {message}", source.id()).into(), None));
     rows
 }
 
@@ -2896,7 +2898,7 @@ mod tests {
     #[test]
     fn setup_reports_a_failed_session_as_a_missing_requirement() {
         let (status, text) = connection_result(Err("Check your key.".into()));
-        let row = crate::doctor::line("voice", status, text, None);
+        let row = crate::doctor::line("voice", status, text.into(), None);
         let value = serde_json::to_value(row).unwrap();
         assert_eq!(value["status"], "missing");
         assert_eq!(value["text"], "Check your key.");

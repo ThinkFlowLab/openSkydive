@@ -13,8 +13,9 @@ use crate::keys::{key_variable, KeySource, ServerVault};
 use crate::login_env;
 use crate::mcp_mode::after_flag;
 use crate::model_ref::ModelRef;
-use crate::permissions::{self, tcc_services, Permission, Permissions, HELPER_BUNDLE, SETUP_ITEM};
+use crate::permissions::{self, tcc_services, Permission, Permissions, HELPER_BUNDLE};
 use crate::providers::required_variable;
+use crate::said::Said;
 
 const FLAG: &str = "--doctor";
 const PING: &str = "--ping";
@@ -83,7 +84,7 @@ pub fn linux_session(session_type: Option<&str>, wayland_display: Option<&str>, 
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Desktop {
-    MacOs(Result<Permissions, String>),
+    MacOs(Result<Permissions, Said>),
     Linux(LinuxSession),
     Windows,
 }
@@ -127,7 +128,7 @@ pub struct Facts {
     /// The variable the provider's key lives in, and where it was found.
     pub key: Option<(&'static str, Option<KeySource>)>,
     /// The probe's answer, or why it could not run.
-    pub probe: Result<Probe, String>,
+    pub probe: Result<Probe, Said>,
     pub ping_asked: bool,
     /// A checkout sets the runtime up with `scripts/start.sh`; an installed app brings its own.
     pub checkout: bool,
@@ -156,17 +157,33 @@ pub struct Line {
     /// A stable name scripts can match on, whatever the wording of `text` becomes.
     pub name: &'static str,
     pub status: Status,
-    pub text: String,
-    pub fix: Option<String>,
+    pub text: Said,
+    pub fix: Option<Said>,
+    /// Whether the check was made. Its status alone does not say so: a model that nothing asked for a reply is no fault.
+    pub tested: bool,
 }
 
-pub(crate) fn line(name: &'static str, status: Status, text: String, fix: Option<String>) -> Line {
-    Line { name, status, text, fix }
+pub(crate) fn line(name: &'static str, status: Status, text: Said, fix: Option<Said>) -> Line {
+    Line { name, status, text, fix, tested: true }
+}
+
+/// A line for a check that was not made; `text` says why.
+pub(crate) fn untested(name: &'static str, status: Status, text: Said, fix: Option<Said>) -> Line {
+    Line { tested: false, ..line(name, status, text, fix) }
+}
+
+/// The menu's item that opens the setup window, as the menu names it.
+fn setup_item() -> Said {
+    if cfg!(target_os = "macos") {
+        said!("native.menu.permissions")
+    } else {
+        said!("native.menu.setup")
+    }
 }
 
 fn permission(name: &'static str, label: &str, granted: bool, pane: &str, which: Permission) -> Line {
     if granted {
-        return line(name, Status::Ok, format!("{label}: on for the agent's helper, {HELPER_APP}"), None);
+        return line(name, Status::Ok, format!("{label}: on for the agent's helper, {HELPER_APP}").into(), None);
     }
     let reset: Vec<String> = tcc_services(which)
         .iter()
@@ -178,7 +195,7 @@ fn permission(name: &'static str, label: &str, granted: bool, pane: &str, which:
          another copy of {HELPER_APP}: run `{}`, then turn it on again.",
         reset.join(" && ")
     );
-    line(name, Status::Missing, format!("{label}: off for the agent's helper, {HELPER_APP}"), Some(fix))
+    line(name, Status::Missing, format!("{label}: off for the agent's helper, {HELPER_APP}").into(), Some(fix.into()))
 }
 
 fn desktop_lines(desktop: &Desktop) -> Vec<Line> {
@@ -199,7 +216,7 @@ fn desktop_lines(desktop: &Desktop) -> Vec<Line> {
                 Permission::Screen,
             ),
         ],
-        Desktop::MacOs(Err(error)) => vec![line("permissions", Status::Warn, format!("Permissions: {error}"), None)],
+        Desktop::MacOs(Err(error)) => vec![untested("permissions", Status::Warn, format!("Permissions: {error}").into(), None)],
         Desktop::Linux(LinuxSession::X11) => {
             vec![line("desktop_session", Status::Ok, "Desktop session: X11".into(), None)]
         }
@@ -221,91 +238,78 @@ fn desktop_lines(desktop: &Desktop) -> Vec<Line> {
     }
 }
 
-fn model_line(model: &ModelRef, probe: &Result<Probe, String>) -> Line {
-    match probe.as_ref().ok().and_then(|p| p.model.as_ref()) {
+fn model_line(model: &ModelRef, probe: &Result<Probe, Said>) -> Line {
+    let model = model.to_string();
+    match probe.as_ref().ok().and_then(|p| p.model.as_deref()) {
         Some(problem) => line(
             "model",
             Status::Missing,
-            format!("Model: {model}: {problem}"),
-            Some("Pick a model in Settings → Models.".into()),
+            said!("core.setup.model.problem", model = model, problem = problem),
+            Some(said!("core.setup.model.fix")),
         ),
-        None => line("model", Status::Ok, format!("Model: {model}"), None),
+        None => line("model", Status::Ok, said!("core.setup.model.set", model = model), None),
     }
 }
 
 fn key_line(provider: &str, key: Option<(&str, Option<KeySource>)>) -> Line {
+    let found = |text| line("model_key", Status::Ok, text, None);
     match key {
-        None => line("model_key", Status::Ok, format!("Model key: {provider} needs none"), None),
-        Some((variable, Some(KeySource::Environment))) => {
-            line("model_key", Status::Ok, format!("Model key: {variable} found in the environment"), None)
-        }
-        Some((variable, Some(KeySource::Keychain))) => {
-            line("model_key", Status::Ok, format!("Model key: {variable} found in the keychain"), None)
-        }
+        None => found(said!("core.setup.key.notNeeded", provider = provider)),
+        Some((variable, Some(KeySource::Environment))) => found(said!("core.setup.key.inEnvironment", variable = variable)),
+        Some((variable, Some(KeySource::Keychain))) => found(said!("core.setup.key.inKeychain", variable = variable)),
         Some((variable, None)) if required_variable(provider) != Some(variable) => {
-            line("model_key", Status::Ok, format!("Model key: {variable} not set for this server, and {provider} works without one"), None)
+            found(said!("core.setup.key.optional", variable = variable, provider = provider))
         }
-        Some((variable, None)) => line(
-            "model_key",
-            Status::Missing,
-            format!("Model key: {variable} not found in the keychain or the environment"),
-            Some(format!(
-                "Paste a key in the {} {SETUP_ITEM}, or set the {variable} environment variable.",
-                if cfg!(target_os = "macos") { "menu bar's" } else { "tray menu's" }
-            )),
-        ),
+        Some((variable, None)) => {
+            let fix = if cfg!(target_os = "macos") {
+                said!("core.setup.key.fixMenuBar", item = setup_item(), variable = variable)
+            } else {
+                said!("core.setup.key.fixTray", item = setup_item(), variable = variable)
+            };
+            line("model_key", Status::Missing, said!("core.setup.key.missing", variable = variable), Some(fix))
+        }
     }
 }
 
-fn runtime_line(probe: &Result<Probe, String>, checkout: bool, desktop: &Desktop) -> Line {
+fn runtime_line(probe: &Result<Probe, Said>, checkout: bool, desktop: &Desktop) -> Line {
     let problem = match probe {
         Err(error) => Some(error.clone()),
-        Ok(found) => found.runtime.clone(),
+        Ok(found) => found.runtime.as_deref().map(Said::from),
+    };
+    let Some(problem) = problem else {
+        return line("agent_runtime", Status::Ok, said!("core.setup.runtime.ready"), None);
     };
     let fix = if checkout && matches!(desktop, Desktop::Windows) {
-        "Run scripts/setup-agent.ps1 in PowerShell to set up the agent."
+        said!("core.setup.runtime.fixWindows")
     } else if checkout {
-        "Run scripts/start.sh once to set up the agent."
+        said!("core.setup.runtime.fixCheckout")
     } else {
-        "Reinstall openSkydive from the latest release."
+        said!("core.setup.runtime.fixInstalled")
     };
-    match problem {
-        Some(problem) => line("agent_runtime", Status::Missing, format!("Agent runtime: {problem}"), Some(fix.into())),
-        None => line("agent_runtime", Status::Ok, "Agent runtime: ready".into(), None),
-    }
+    line("agent_runtime", Status::Missing, said!("core.setup.runtime.problem", problem = problem), Some(fix))
 }
 
-fn ping_line(model: &ModelRef, probe: &Result<Probe, String>) -> Line {
+fn ping_line(model: &ModelRef, probe: &Result<Probe, Said>) -> Line {
     if model.is_demo() {
-        return line("model_reply", Status::Ok, "Model reply: not tried; Demo runs no model".into(), None);
+        return untested("model_reply", Status::Ok, said!("core.setup.reply.demo"), None);
     }
     match probe.as_ref().map(|p| p.ping.as_ref()) {
-        Err(_) => line(
-            "model_reply",
-            Status::Warn,
-            "Model reply: not tried, the agent runtime did not start".into(),
-            None,
-        ),
-        Ok(None) => line(
-            "model_reply",
-            Status::Warn,
-            "Model reply: not tried until the model and its key are set".into(),
-            None,
-        ),
-        Ok(Some(ping)) if ping.ok => line("model_reply", Status::Ok, format!("Model reply: {model} answered"), None),
-        Ok(Some(ping)) => line(
-            "model_reply",
-            Status::Missing,
-            format!("Model reply: {}", ping.reason),
-            Some(ping.reason.clone()),
-        ),
+        Err(_) => untested("model_reply", Status::Warn, said!("core.setup.reply.noRuntime"), None),
+        Ok(None) => untested("model_reply", Status::Warn, said!("core.setup.reply.notReady"), None),
+        Ok(Some(ping)) if ping.ok => {
+            line("model_reply", Status::Ok, said!("core.setup.reply.answered", model = model.to_string()), None)
+        }
+        Ok(Some(ping)) => {
+            let reason = ping.reason.as_str();
+            line("model_reply", Status::Missing, said!("core.setup.reply.failed", reason = reason), Some(reason.into()))
+        }
     }
 }
 
 /// The local model: optional, so it is never "missing"; off is a warning with the way to turn it on.
-pub fn local_model_line(probe: &Result<Probe, String>, checkout: bool) -> Line {
+pub fn local_model_line(probe: &Result<Probe, Said>, checkout: bool) -> Line {
     let Some(found) = probe.as_ref().ok().and_then(|p| p.local_model.as_ref()) else {
-        return line(
+        return untested(
             "local_model",
             Status::Warn,
             "Fast local model: not checked, the agent runtime did not start".into(),
@@ -317,12 +321,12 @@ pub fn local_model_line(probe: &Result<Probe, String>, checkout: bool) -> Line {
     let checkout_only = !checkout && (reason.contains("bridge/.venv") || reason.contains("scripts/"));
     let guide = if checkout { LOCAL_MODEL_CHECKOUT } else { LOCAL_MODEL_INSTALLED };
     let fix = Some(if checkout_only {
-        format!("The command above is for a checkout. For the installed app, see {guide}")
+        format!("The command above is for a checkout. For the installed app, see {guide}").into()
     } else {
-        format!("To turn on the fast local model, see {guide}")
+        format!("To turn on the fast local model, see {guide}").into()
     });
     if !found.agent {
-        return line("local_model", Status::Warn, format!("Fast local model: not used: {reason}."), fix);
+        return line("local_model", Status::Warn, format!("Fast local model: not used: {reason}.").into(), fix);
     }
     match (found.locate, found.watch_and_click) {
         (true, true) => {
@@ -330,17 +334,17 @@ pub fn local_model_line(probe: &Result<Probe, String>, checkout: bool) -> Line {
             line(
                 "local_model",
                 Status::Ok,
-                format!("Fast local model: on (locate and watch_and_click; the model loads at its first use){stream}."),
+                format!("Fast local model: on (locate and watch_and_click; the model loads at its first use){stream}.").into(),
                 None,
             )
         }
         (true, false) => line(
             "local_model",
             Status::Warn,
-            format!("Fast local model: locate is on; watch_and_click is off: {reason}."),
+            format!("Fast local model: locate is on; watch_and_click is off: {reason}.").into(),
             fix,
         ),
-        _ => line("local_model", Status::Warn, format!("Fast local model: off: {reason}."), fix),
+        _ => line("local_model", Status::Warn, format!("Fast local model: off: {reason}.").into(), fix),
     }
 }
 
@@ -363,7 +367,7 @@ pub fn report(lines: &[Line], ping_asked: bool) -> (String, bool) {
     for check in lines {
         let _ = writeln!(text, "{:<8} {}", check.status.name(), check.text);
     }
-    let fixes: Vec<&String> = lines.iter().filter_map(|check| check.fix.as_ref()).collect();
+    let fixes: Vec<&Said> = lines.iter().filter_map(|check| check.fix.as_ref()).collect();
     if fixes.is_empty() {
         text.push_str("\nEverything openSkydive needs is in place.\n");
     } else {
@@ -391,8 +395,8 @@ pub fn json_report(lines: &[Line]) -> (String, bool) {
             serde_json::json!({
                 "name": check.name,
                 "status": check.status.name(),
-                "text": check.text,
-                "fix": check.fix,
+                "text": check.text.english(),
+                "fix": check.fix.as_ref().map(Said::english),
             })
         })
         .collect();
@@ -409,7 +413,7 @@ pub fn parse_probe(output: &str) -> Option<Probe> {
 
 fn desktop(bridge_dir: &Path) -> Desktop {
     if cfg!(target_os = "macos") {
-        Desktop::MacOs(permissions::check(bridge_dir))
+        Desktop::MacOs(permissions::check(bridge_dir).map_err(Said::from))
     } else if cfg!(windows) {
         Desktop::Windows
     } else {
@@ -434,10 +438,10 @@ pub fn probe(
     given: Vec<(String, String)>,
     asked: Options,
     background: bool,
-) -> Result<Probe, String> {
+) -> Result<Probe, Said> {
     let mut invocation = probe_invocation(bridge_dir, model, asked.ping, cfg!(windows), background);
     invocation.env.extend(given);
-    let missing = || format!("not found or not working at {}", invocation.program.display());
+    let missing = || said!("core.setup.runtime.notWorking", path = invocation.program.display().to_string());
     let output = login_env::output_within(invocation.command(), PROBE_TIMEOUT).ok_or_else(missing)?;
     parse_probe(&output).ok_or_else(missing)
 }

@@ -128,7 +128,7 @@ describe("the setup window that is open while the language changes", () => {
     await press(root, CARD.cloud);
     await press(root, "form button[type=submit]");
     await change(api);
-    answer([{ name: "model_reply", status: "ok", text: "fine", fix: null }]);
+    answer([{ name: "model_reply", status: "ok", text: "fine", fix: null, tested: true }]);
     await flush();
     expect(root.querySelector("[data-part=verify-status]")?.textContent).toContain("Connection verified");
   });
