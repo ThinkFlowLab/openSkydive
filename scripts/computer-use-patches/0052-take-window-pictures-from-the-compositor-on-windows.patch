@@ -236,14 +236,14 @@ index 0000000..4ffe757
 +    }
 +}
 diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
-index e39faca..5f389a9 100644
+index e39faca..5011f0f 100644
 --- a/tests/native/windows/IntentTests.cs
 +++ b/tests/native/windows/IntentTests.cs
-@@ -1583,6 +1583,7 @@ namespace ComputerUse.Windows
-             HeldDragTests.Run();
-             AppHeldDragTests.Run();
-             ShellWindowTests.Run();
+@@ -1591,6 +1591,7 @@ namespace ComputerUse.Windows
+             CheckEditProtocolIdentity();
+             CheckSegmentedRangeContract();
+             CheckInputSettle();
 +            CaptureSourceTests.Run();
-             GeometryRecoveryTests.Run();
-             WindowLifetimeTests.Run();
-             PreviewHandoff.Check(false);
+             Require(!NativeCompositeEditorLayout.CanTraverse(false, false, true, false) &&
+                     !NativeCompositeEditorLayout.CanTraverse(true, true, false, true),
+                     "An independently focusable unknown wrapper or an action owner cannot lend its child editor to an outer composite");
