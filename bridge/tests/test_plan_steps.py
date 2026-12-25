@@ -129,6 +129,11 @@ def test_done_in_an_earlier_step_is_still_an_unknown_field():
     ("1368", "4 text 1,3685", 0), ("1368", "4 text 11,368", 0), ("1368", "4 text 1,36,8", 0),
     ("1368", "4 text 1.368", 0),  # the decimal point of a smaller number
     ("368", "4 text 1,368", 1), ("200", "4 text 100,200", 1),  # a short number is looked for as it stands
+    # the driver quotes a text that has a comma, and a check names the role with the number
+    ("text 1368", '4 text "1,368", Item status: ""', 1), ("text -1368", '4 text "-1,368"', 1),
+    ('text "1,368"', "4 text 1368", 1), ('text "1368"', '4 text "1,368"', 1), ('text "1,368"', '4 text "1,368"', 1),
+    ("text 1368", '4 text "1,368.5"', 0), ("text 1368", '4 text "-1,368"', 0), ("text 1368", '4 text "1,3685"', 0),
+    ("text 1368", '4 text "1,368 items"', 0), ("text 1368", '4 text "11,368"', 0),
 ])
 def test_a_number_is_found_with_its_digits_grouped_or_not(text, shown, times):
     assert count_shown(text, shown) == times
@@ -139,6 +144,7 @@ def test_a_typed_number_shown_back_with_its_digits_grouped_is_still_the_plan_s_i
     typing = read_step({"kind": "type", "title": "t", "text": typed, "expect": {"kind": "none"}}, None)
     for text in (typed, shown):
         assert check_is_input(f"text {text}", [typing], "4 text 0", f"4 text {shown}")
+        assert check_is_input(f"text {text}", [typing], "4 text 0", '4 text "1,368", Item status: ""')
 
 
 def test_a_toggle_click_must_be_checked_by_its_new_state():

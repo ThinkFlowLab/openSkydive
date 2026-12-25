@@ -429,6 +429,15 @@ def _ungrouped(text: str) -> str:
     return _GROUPED.sub(lambda m: m[0].replace(",", ""), text)
 
 
+_QUOTED_WHOLE_NUMBER = re.compile(r'"([-−]?\d{4,})"')
+
+
+def _plain_numbers(text: str) -> str:
+    """``_ungrouped``, and without the quotes around a whole number: the driver quotes a text that has a comma,
+    so the same number is ``text "1,368"`` in one app and ``text 1368`` in another."""
+    return _QUOTED_WHOLE_NUMBER.sub(r"\1", _ungrouped(text))
+
+
 def count_shown(text: str, tree: str, entered: tuple[list[str], list[str]] | None = None) -> int:
     """How often the tree's words show this text, as a whole token where it starts or ends with a letter
     or a digit: "5" is not in "59". A number given as a control's value is the whole value, in either form
@@ -440,7 +449,7 @@ def count_shown(text: str, tree: str, entered: tuple[list[str], list[str]] | Non
         tree = _tree_without_focus(tree)
     text, words = visible(text), visible(words_of(tree))
     if re.search(r"\d{4}", _ungrouped(text)) and "Value:" not in text:
-        text, words = _ungrouped(text), _ungrouped(words)
+        text, words = _plain_numbers(text), _plain_numbers(words)
         entered = entered and ([_ungrouped(t) for t in entered[0]], entered[1])
     if entered is not None:
         words = _hide_input(words, *entered)
