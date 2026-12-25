@@ -57,11 +57,10 @@ beforeEach(() => {
 
 describe("a press aimed at Pause", () => {
   it("or Expand is taken at once after the hand pauses, also when they came at 0 on the clock", () => {
-    settle(...started, question("c1"));
     now = 0;
     settle(...started, step);
     show(state([...started, step, paused(true)]));
-    click(button("Show steps"));
+    click(button("Expand"));
     expect(intents).toEqual([{ type: "open" }]);
   });
 
@@ -218,7 +217,7 @@ describe("a press aimed at a button that another one replaced", () => {
 describe("a press after an earlier one", () => {
   const askAfterAPress = (): void => {
     settle(...started, step);
-    click(button("Show steps"));
+    click(button("Expand"));
     show(state([...started, step, question("c1")]));
   };
 
@@ -446,11 +445,12 @@ describe("a double-click", () => {
     expect(intents.at(-1)).toEqual({ type: "stop" });
   });
 
-  it.each([100, 900])("on Stop stops once and does not open the bar again, %d ms apart", (ms) => {
+  it.each([100, 900])("on Stop stops once and takes neither its notice away nor the task up again, %d ms apart", (ms) => {
     settle(...started, step);
     click(button("Stop"));
     show(state([...started, step, { type: "ui/stop" }]));
-    again(button("Follow up"), ms);
+    again(button("Dismiss"), ms);
+    click(button("Resume"), 3);
     expect(intents).toEqual([{ type: "stop" }]);
   });
 
@@ -459,9 +459,11 @@ describe("a double-click", () => {
     click(button("Collapse", "[data-part=panel]"));
     show(state([...started, step, inPanel, { type: "ui/close" }]));
     again(button("Stop"), 100);
+    send("mousedown", root, 3);
+    send("click", root.querySelector("[data-part=title]")!, 3);
     expect(intents).toEqual([{ type: "close" }]);
     now += 1000;
-    click(button("Show steps"));
+    click(button("Expand"));
     show(state([...started, step, inPanel]));
     again(button("Settings", "[data-part=panel]"), 100);
     expect(intents).toEqual([{ type: "close" }, { type: "open" }]);
@@ -475,7 +477,7 @@ describe("a finished task", () => {
   it("offers its buttons once they have been there", () => {
     settle(...started, step);
     settle(...started, step, done);
-    click(button("Follow up"));
+    click(button("Expand"));
     expect(intents).toEqual([{ type: "open" }]);
   });
 });

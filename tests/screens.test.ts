@@ -2,7 +2,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LOCALES } from "../src/i18n";
-import { NOW, SCREENS, visible, type Screen, type Tag } from "./screens";
+import { NOW, SCREENS, visible, type Screen, type Tag, stopGone } from "./screens";
 
 const OTHERS = LOCALES.map(([tag]) => tag).filter((tag) => tag !== "en");
 
@@ -59,6 +59,18 @@ describe.each(Object.entries(SCREENS))("what every screen says: %s", (part, scre
 
   it("is what it said before, in English", async () => {
     await expect(await toldIn("en", screens)).toMatchFileSnapshot(`__snapshots__/${part}.en.txt`);
+  }, 30_000);
+
+  it("offers Stop wherever a task runs", async () => {
+    const gone: string[] = [];
+    for (const [name, draw] of screens) {
+      const root = document.createElement("main");
+      document.body.replaceChildren(root);
+      await draw(root, "en");
+      const buttons = [...root.querySelectorAll<HTMLElement>("button")].filter((each) => each.closest("[hidden]") === null);
+      if (stopGone(name, root, buttons, "en")) gone.push(name);
+    }
+    expect(gone).toEqual([]);
   }, 30_000);
 
   // SCREENS_TO=<folder> also writes them there, for a translator to read.

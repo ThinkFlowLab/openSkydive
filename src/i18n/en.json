@@ -172,7 +172,6 @@
   },
   "bar": {
     "status": {
-      "prompt": "Ready",
       "thinking": "Thinking",
       "working": "Working",
       "guiding": "Guide",
@@ -186,15 +185,11 @@
     "buttons": {
       "expand": {
         "label": "Expand",
-        "help": "Shows the result, and takes what you ask next."
+        "help": "Opens the bar: the steps, the result, and a box for what you ask next."
       },
-      "showSteps": {
-        "label": "Show steps",
-        "help": "What was done so far, and a box to change the task."
-      },
-      "unfold": {
-        "label": "Show Follow up",
-        "help": "Lets you go on from the stopped task."
+      "review": {
+        "label": "Review",
+        "help": "Shows the whole question. You can allow it there."
       },
       "pause": {
         "label": "Pause",
@@ -223,14 +218,6 @@
       "runForReal": {
         "label": "Run it for real",
         "help": "Does the same request in Act mode."
-      },
-      "followUp": {
-        "label": "Follow up",
-        "help": "Ask for more. It remembers this task."
-      },
-      "followUpStopped": {
-        "label": "Follow up",
-        "help": "Go on from the stopped task."
       }
     },
     "panel": {
@@ -244,7 +231,7 @@
       },
       "collapse": {
         "label": "Collapse",
-        "help": "Puts the panel away. The same keys open it again."
+        "help": "Puts the bar away. A task that runs stays on screen as the small bar."
       },
       "keep": {
         "label": "Keep listening",
@@ -284,7 +271,6 @@
     "mic": {
       "on": "Stop listening",
       "onNamed": "Stop listening ({name})",
-      "off": "Say what’s next",
       "start": "Start listening",
       "listens": "Listening",
       "waits": "Dictation waits until the task ends",
@@ -326,7 +312,7 @@
     "ask": {
       "skip": "Skip",
       "allow": "Allow",
-      "openToReview": "Open the panel to review",
+      "openToReview": "Needs your OK",
       "pictureAlt": "The area the clicks are limited to",
       "pictureMissing": "No picture of the area could be shown, so this cannot be allowed.",
       "from": "openSkydive",
@@ -373,6 +359,7 @@
       "speak": "Speak or type. Speaking interrupts.",
       "speakMuted": "Speak or type. Replies are muted."
     },
+    "goOn": "Go on from where you stopped. Look at the screen first, and do not repeat what is done.",
     "saying": "You are saying: “{words}”",
     "notListening": {
       "short": "Not listening",
@@ -384,7 +371,7 @@
       "running": "Not listening while the task runs."
     },
     "change": {
-      "notTaken": "The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: stop the task, press Follow up and run them, or send them once it ends.",
+      "notTaken": "The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: stop the task, open the bar, press Follow up and run them, or send them once it ends.",
       "notTakenAgent": "The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: stop the task and run them, or send them once it ends.",
       "ended": "The task ended before your change reached it. Press Enter to send it as a follow-up.",
       "sending": "Sending your change…",
@@ -395,7 +382,8 @@
       "lost": "Change not delivered. Review the draft before sending."
     },
     "following": {
-      "on": "Following up on: {request}",
+      "followUp": "Follow up",
+      "followUpHelp": "Goes on from this task. It remembers what was asked.",
       "newTask": "New task",
       "newTaskHelp": "Starts fresh. The last task is not passed on."
     },
@@ -472,11 +460,9 @@
     "speaking": "Speaking",
     "waitingFor": "Waiting for {voice}…",
     "waiting": "Waiting for a reply…",
-    "inFull": "Cloud voice: {words}",
     "opening": "Starting cloud voice with {maker}.",
     "waitsForQuiet": "It takes over once it is quiet. Until then dictation listens.",
     "waitsForAccess": "Please wait for microphone access. Allow it in System Settings if prompted.",
-    "micOn": "Cloud voice on: your microphone is on.",
     "review": "Review the text before pressing Run.",
     "checkSetup": "Settings → Models → Check setup.",
     "retry": "Mic on. Speak to retry.",

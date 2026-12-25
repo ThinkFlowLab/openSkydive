@@ -1,5 +1,6 @@
 import {
   adoptedRequest,
+  askedAgain,
   alertIn,
   canAllow,
   canRunForReal,
@@ -8,6 +9,7 @@ import {
   guideFinished,
   initialState,
   isRunning,
+  resumable,
   modeRefusal,
   reduce,
   SETTINGS_UNREAD,
@@ -129,8 +131,8 @@ function recap(state: OverlayState): { previous_request: string; previous_summar
 const soundField = (state: OverlayState): { voice_sound?: false } => (state.voiceSound ? {} : { voice_sound: false });
 
 /** What the bar alone does, with an action of the same name. */
-type PlainIntent = Extract<PanelIntent, { type: "newTask" | "listen" | "heldWords" | "unfold" }>;
-const PLAIN: readonly string[] = ["newTask", "listen", "heldWords", "unfold"] satisfies PlainIntent["type"][];
+type PlainIntent = Extract<PanelIntent, { type: "newTask" | "listen" | "heldWords" }>;
+const PLAIN: readonly string[] = ["newTask", "listen", "heldWords"] satisfies PlainIntent["type"][];
 const isPlain = (intent: PanelIntent): intent is PlainIntent => PLAIN.includes(intent.type);
 
 /** Joins the three parts: intents and agent events go into the reducer; the result is drawn. */
@@ -771,8 +773,19 @@ export class Controller {
   }
 
   private resume(): void {
+    if (!isRunning(this.state.phase)) return this.resumeStopped();
     this.apply({ type: "ui/goOn" });
     this.sendForTask((task) => ({ type: "resume", task }));
+  }
+
+  /** Stop has ended the run: a new task goes on from what is on the screen. */
+  private resumeStopped(): void {
+    const stopped = resumable(this.state);
+    if (stopped === undefined) return;
+    const mode = stopped.mode === this.state.mode ? undefined : stopped.mode;
+    this.apply({ type: "ui/open", followUp: true });
+    this.submit(textIn(this.state.uiLocale).bar.goOn, false, undefined, {}, false, mode);
+    this.apply({ type: "ui/resumes", request: stopped.request });
   }
 
   private stop(): void {
@@ -812,15 +825,17 @@ export class Controller {
 
   /** Runs the task again as last asked, with the changes the agent read. A follow-up stays one, in its conversation. */
   private tryAgain(as?: OverlayMode): void {
-    const { fromAgent, task, turns, agentsMode } = this.state; // pressing Retry does not make another agent's words the person's
+    const { fromAgent, task, turns, agentsMode, sent } = this.state; // pressing Retry does not make another agent's words the person's
     // An agent's plan stays a plan. What it asked to do goes by the person's mode, which may only plan.
     const again = fromAgent && agentsMode !== undefined && clicks(agentsMode) ? undefined : agentsMode;
     const mode = as === undefined ? again : as;
-    const request = adoptedRequest(this.state);
+    const shown = adoptedRequest(this.state);
+    const request = askedAgain(this.state);
     const taskId = turns.length === 0 || task === null ? this.deps.newTaskId : (): string => task;
     this.apply({ type: "ui/makeWay", turns });
     // The core knows whether that task was private, and then keeps this one out of History too.
     this.submit(request, false, undefined, { retry_of: task === null ? "" : task }, fromAgent, mode, taskId);
+    if (sent !== null) this.apply({ type: "ui/resumes", request: shown });
   }
 
   private setPreferences(chosen: Chosen): void {

@@ -91,13 +91,14 @@ describe("routeShortcut", () => {
 
     const reviewed = (): OverlayState =>
       [
+        { type: "ui/open" },
         { type: "ui/pictureShown", id: "c2" },
         { type: "ui/partSeen", id: "c2", part: "picture" },
         { type: "ui/partSeen", id: "c2", part: "question" },
       ].reduce((state, action) => reduce(state, action as OverlayInput), ask(PNG));
 
     it("cannot be allowed by a key once its picture is drawn but not yet seen in the panel", () => {
-      const drawn = reduce(ask(PNG), { type: "ui/pictureShown", id: "c2" });
+      const drawn = reduce(reduce(ask(PNG), { type: "ui/open" }), { type: "ui/pictureShown", id: "c2" });
       expect(routeShortcut("allow", drawn)).toBeNull();
       const pictureOnly = reduce(drawn, { type: "ui/partSeen", id: "c2", part: "picture" });
       expect(routeKey({ place: "Cmd+Enter", letter: "Cmd+Enter", typed: true }, mac, "mac", pictureOnly)).toBeNull();

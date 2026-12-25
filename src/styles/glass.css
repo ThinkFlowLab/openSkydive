@@ -106,8 +106,8 @@ body {
 .pill:not(:hover) .grip { opacity: 0; }
 [data-movable="false"] .grip { display: none; }
 
-.pill .btn.icon:not([aria-pressed="true"]) { border-color: transparent; background: transparent; color: var(--meta); }
-.pill .btn.icon:not(:disabled):hover { background: rgba(255, 255, 255, 0.14); color: var(--text); }
+.pill .btn.icon:not([aria-pressed="true"], .primary) { border-color: transparent; background: transparent; color: var(--meta); }
+.pill .btn.icon:not(:disabled, .primary):hover { background: rgba(255, 255, 255, 0.14); color: var(--text); }
 
 /* A task runs and voice does not listen. */
 .deaf { display: inline-flex; flex: none; color: var(--meta); }
@@ -211,6 +211,10 @@ body {
 .btn.icon { width: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
 .btn .glyph { width: 12px; height: 12px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 
+/* Stop and Resume are filled shapes, as on any player. */
+.btn[data-at-once] .glyph, .btn.icon.primary .glyph { fill: currentColor; }
+.pill .btn.icon:is([data-at-once], [data-pauses]) { color: #fff; background: rgba(255, 255, 255, 0.13); }
+
 /* a button's shortcut, in quiet words after its label */
 .key-hint { font: inherit; font-size: 11px; font-weight: 500; margin-left: 6px; color: var(--meta); }
 .btn.primary .key-hint { color: rgba(17, 24, 39, 0.66); }
@@ -228,26 +232,25 @@ body {
   box-sizing: border-box;
   width: min(680px, var(--bar-max, 680px));
   border-radius: var(--radius);
-  padding: 8px 8px 6px;
+  padding: 8px 58px 8px 8px;
   animation: drop 220ms ease-out;
 }
 /* While a task runs: what it does, then the box to change it. A question gets the whole width, for its picture. */
 .panel[data-running] { width: min(480px, var(--bar-max, 480px)); }
 [data-phase="confirm"] .panel[data-running] { width: min(680px, var(--bar-max, 680px)); }
 .panel[data-running] > :is(.voice-note, .cloud-status, .cloud-next) { order: 1; }
-.panel[data-running] > .ask-row { order: 2; margin: 6px -8px 0; padding: 4px 8px 0; border-top: 1px solid rgba(255, 255, 255, 0.1); }
+.panel[data-running] > .ask-row { order: 2; margin: 6px 0 0 -8px; padding: 4px 0 0 8px; border-top: 1px solid rgba(255, 255, 255, 0.1); }
 .panel[data-running] :is(.mics:not(:has([data-on="cloud"])), .keep, [data-part="voice-note"]) { display: none; }
 .panel[data-running] .field { font-size: 15px; }
-.panel[data-running] .ask-foot { margin-bottom: 0; border-radius: 0; background: none; padding-block: 8px 4px; }
+.panel[data-running] .ask-foot { margin-bottom: 0; padding-block: 8px 4px; }
 .panel > * { flex: none; }
 .gap { flex: 1; }
 [hidden] { display: none !important; }
 /* Every row shares two edges: text and marks start 10 px in, buttons end flush with the panel's padding. */
-.panel-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-height: 26px; padding: 0 0 4px 10px; }
+.panel-head { display: flex; align-items: center; gap: 10px; min-height: 26px; padding: 0 0 4px 10px; }
 .panel-head .status { font-size: 13px; font-weight: 600; color: var(--meta); letter-spacing: 0.02em; }
-.panel-head .btn.icon { height: 26px; }
-.panel-head .btn.icon:not(:has(.key-hint)) { width: 26px; }
-.panel-head .btn:has(.key-hint) { color: var(--meta); border-color: transparent; background: transparent; }
+.panel-head .btn { height: 26px; }
+.panel-head .btn.icon { width: 26px; }
 .field:disabled { opacity: 0.55; }
 
 .panel-body {
@@ -363,10 +366,8 @@ body {
   flex-direction: column;
   align-items: flex-start;
   gap: 6px;
-  margin: 0 -8px -8px;
-  padding: 12px 8px 14px 18px;
-  border-radius: 0 0 var(--radius) var(--radius);
-  background: linear-gradient(180deg, rgba(18, 20, 30, 0), rgba(18, 20, 30, 0.5) 12px);
+  margin: 0 0 -8px -8px;
+  padding: 12px 0 14px 18px;
 }
 .ask-foot:not(:has(.btn)) { display: none; }
 /* A greyed out Allow keeps its label readable over any desktop. */
@@ -417,10 +418,21 @@ body {
 /* The question needs the room more than words typed meanwhile. */
 [data-phase="confirm"] .field { max-height: 64px; }
 
-/* What the box goes on from: one line, its button at the end. */
-.following { display: flex; align-items: center; gap: 8px; padding-left: 10px; margin-bottom: 4px; font-size: 13px; color: var(--meta); }
-.following-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.following .btn { height: 26px; padding: 0 10px; font-size: 12px; }
+/* What the box goes on from, or may go on from, beside how that ended. */
+.following-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--meta); }
+.context-link { flex: none; padding: 4px 2px; font: inherit; font-size: 13px; font-weight: 600; white-space: nowrap; color: #a7d8ff; border: 0; background: none; cursor: pointer; }
+.context-link:hover { text-decoration: underline; }
+
+/* The arrow that opens the bar and puts it back: a column of its own at the right end, the same in every state. */
+.pill, .panel { position: relative; }
+.pill-row { padding-right: 58px; }
+:is(.pill, .panel):has(.fold)::after { content: ""; position: absolute; top: 9px; bottom: 9px; right: 49px; width: 1px; background: rgba(255, 255, 255, 0.15); pointer-events: none; }
+:is(.pill, .panel) .btn.fold { position: absolute; top: 8px; right: 8px; width: 34px; height: 34px; border: 0; border-radius: 17px; color: #fff; background: rgba(255, 255, 255, 0.13); }
+.pill .btn.fold { top: 7px; width: 32px; height: 32px; }
+.pill[data-full] .btn.fold { top: 8px; }
+:is(.pill, .panel) .btn.fold:hover { background: rgba(255, 255, 255, 0.26); }
+.fold .glyph { width: 21px; height: 21px; stroke-width: 1.7; }
+.pill:has(.fold) .title { cursor: pointer; }
 
 /* The box, the microphones and Run: these stay on the box's first line however long the text gets. */
 .ask-row { display: flex; align-items: flex-start; gap: 8px; }
@@ -433,7 +445,7 @@ body {
 .keep[aria-pressed="true"] { color: var(--green); background: rgba(139, 230, 168, 0.16); }
 
 /* Always one line: "Ctrl+1" fits, and a longer key of the person's own is cut short. No button moves to a second line. */
-.tools { display: flex; align-items: center; gap: 2px; margin: 6px -8px 0; padding: 6px 8px 0; border-top: 1px solid rgba(255, 255, 255, 0.1); }
+.tools { display: flex; align-items: center; gap: 2px; margin: 6px 0 0 -8px; padding: 6px 0 0 8px; border-top: 1px solid rgba(255, 255, 255, 0.1); }
 .tools > .btn { height: 28px; color: var(--meta); border-color: transparent; background: transparent; }
 .tools > .btn[aria-expanded="true"], .tools > .btn:not(:disabled):hover { background: rgba(255, 255, 255, 0.14); color: var(--text); }
 /* As wide as the longest English or Chinese word, so no button beside it moves when the mode changes. A longer word makes it wider. */
@@ -750,7 +762,9 @@ body {
 .welcome kbd { font: inherit; font-weight: 600; padding: 1px 6px; border: 1px solid #cfd3da; border-bottom-width: 2px; border-radius: 5px; background: #fff; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-/* The speaker button by the status: amber while Cloud voice is muted. */
+/* The speaker button on Cloud voice's line: amber while it is muted. */
+.cloud-status .sound { width: 26px; height: 26px; border-color: transparent; }
+.sound[data-muted="false"] { color: var(--meta); background: transparent; }
 .sound[data-muted="true"] { color: #1d1f24; background: var(--amber); }
 .sound[data-muted="true"] .glyph:first-child, .sound[data-muted="false"] .glyph:last-child { display: none; }
 /* The panel's microphone has both icons, a pill's only the one it needs. */

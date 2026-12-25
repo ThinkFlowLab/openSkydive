@@ -21,9 +21,6 @@ title: History: Your finished tasks. Open one to see it or run it again.
 aria-label: History
 title: Settings: Models, voice, privacy and shortcuts.
 aria-label: Settings
-title: Collapse: Puts the panel away. The same keys open it again.
-aria-label: Collapse
-K1
 Listening
 Try
 Open Calculator, calculate 12 × 7, and leave the result on screen
@@ -31,6 +28,8 @@ List my open windows
 Summarize what is on my screen
 Note: cloud models may receive screen content when summarizing or acting.
 Enter to run · Esc Esc to stop · Move mouse or type to pause
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
 
 ## empty box, microphone off
 (as before, but)
@@ -105,27 +104,25 @@ Enter to run · Esc Esc to stop · Move mouse or type to pause
 - Summarize what is on my screen
 - Note: cloud models may receive screen content when summarizing or acting.
 - Enter to run · Esc Esc to stop · Move mouse or type to pause
-+ Ready
-+ title: Cloud voice on
-+ Cloud voice: hearing you
-+ title: Mute spoken replies
-+ aria-label: Mute spoken replies
 + placeholder: Speak or type. Speaking interrupts.
 + title: Stop listening
 + You are saying: “open the notes”
-+ Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
++ title: Cloud voice on
++ Hearing you
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
++ title: Mute spoken replies
++ aria-label: Mute spoken replies
 
 ## the mic is off over typed words
 (as before, but)
-- Ready
-- title: Cloud voice on
-- Cloud voice: hearing you
-- title: Mute spoken replies
-- aria-label: Mute spoken replies
 - placeholder: Speak or type. Speaking interrupts.
 - title: Stop listening
 - You are saying: “open the notes”
-- Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
+- title: Cloud voice on
+- Hearing you
+- Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
+- title: Mute spoken replies
+- aria-label: Mute spoken replies
 + placeholder: Type what to do, or click the mic to talk
 + title: Start listening
 + Not listening. The mic is off.
@@ -323,9 +320,6 @@ Enter to run · Esc Esc to stop · Move mouse or type to pause
 ## question out of sight
 Waiting for you
 Act
-title: Collapse: Puts the panel away. The same keys open it again.
-aria-label: Collapse
-K1
 placeholder: Change course: type and press Enter
 aria-label: What to do
 title: Dictation waits until the task ends
@@ -338,7 +332,7 @@ title: export the report
 export the report
 0:00
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
 step 2
 Show all 2 steps
 openSkydive
@@ -350,6 +344,8 @@ send
 title: Skip
 Skip
 See the whole question to turn on send.
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
 
 ## picture question out of sight
 (as before, but)
@@ -383,20 +379,17 @@ See the whole question to turn on send.
 title: Paused
 Paused
 title: Resume: Goes on from where it paused.
-Resume
-title: Show steps: What was done so far, and a box to change the task.
-aria-label: Show steps
+aria-label: Resume
 title: Pause: Holds the task until you resume it.
 aria-label: Pause
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
 
 ## paused: Holding…
 Paused
 Act
-title: Collapse: Puts the panel away. The same keys open it again.
-aria-label: Collapse
-K1
 placeholder: Change course: type and press Enter
 aria-label: What to do
 title: Dictation waits until the task ends
@@ -409,12 +402,14 @@ title: export the report
 export the report
 0:00
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
 step 1
 step 2
 Holding…
 title: Resume: Goes on from where it paused.
-Resume
+aria-label: Resume
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
 
 ## paused: Waiting until you stop using the mouse and keyboard
 (as before, but)
@@ -430,11 +425,11 @@ Resume
 title: Paused: a step may have clicked 'E1' (text on the screen), which you were not asked about. Look at the app, then resume or stop.
 Paused: a step may have clicked 'E1' (text on the screen), which you were not asked about. Look at the app, then resume or stop.
 title: Resume: Goes on from where it paused.
-Resume
-title: Show steps: What was done so far, and a box to change the task.
-aria-label: Show steps
+aria-label: Resume
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
 
 ## paused by hand
 (as before, but)
@@ -448,10 +443,10 @@ title: Thinking
 Thinking
 title: Not listening while this task runs. Show the steps to type a change.
 aria-label: Not listening
-title: Show steps: What was done so far, and a box to change the task.
-aria-label: Show steps
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
 
 ## not listening, no key
 placeholder: Type what to do
@@ -473,8 +468,6 @@ title: History: Your finished tasks. Open one to see it or run it again.
 aria-label: History
 title: Settings: Models, voice, privacy and shortcuts.
 aria-label: Settings
-title: Collapse: Puts the panel away. The same keys open it again.
-aria-label: Collapse
 Not listening. Click the mic to talk.
 Try
 Open Calculator, calculate 12 × 7, and leave the result on screen
@@ -482,13 +475,12 @@ List my open windows
 Summarize what is on my screen
 Note: cloud models may receive screen content when summarizing or acting.
 Enter to run · Esc Esc to stop · Move mouse or type to pause
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
 
 ## change read by the agent
 Working
 Act
-title: Collapse: Puts the panel away. The same keys open it again.
-aria-label: Collapse
-K1
 placeholder: Change course: type and press Enter
 aria-label: What to do
 title: Dictation waits until the task ends
@@ -502,11 +494,13 @@ title: export the report
 export the report
 0:00
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
 step 1
 step 2
 New instruction: as a pdf
 step 3
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
 
 ## GPT-Live asks, task window
 placeholder: Type what to do, or click the mic to talk
@@ -529,12 +523,11 @@ title: History: Your finished tasks. Open one to see it or run it again.
 aria-label: History
 title: Settings: Models, voice, privacy and shortcuts.
 aria-label: Settings
-title: Collapse: Puts the panel away. The same keys open it again.
-aria-label: Collapse
-K1
 All microphone audio goes to OpenAI until you stop it, with pauses and short commands. So does up to 1 picture per second of the task's window.
 Agree and start
 Cancel
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
 
 ## GPT-Live asks, whole screen
 (as before, but)
@@ -548,14 +541,13 @@ Cancel
 - All microphone audio goes to OpenAI until you stop it, with pauses and short commands. So does up to 1 picture per second of your whole screen while no task runs.
 - Agree and start
 - Cancel
-+ Ready
-+ title: Cloud voice on
-+ Cloud voice on
-+ title: Mute spoken replies
-+ aria-label: Mute spoken replies
 + placeholder: Wait for the microphone or type
 + title: Stop listening
-+ Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Pictures of the task's window go too.
++ title: Cloud voice on
++ Cloud voice on
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Pictures of the task's window go too.
++ title: Mute spoken replies
++ aria-label: Mute spoken replies
 + Try
 + Open Calculator, calculate 12 × 7, and leave the result on screen
 + List my open windows
@@ -565,23 +557,22 @@ Cancel
 
 ## cloud voice, whole screen
 (as before, but)
-- Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Pictures of the task's window go too.
-+ Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Pictures of your whole screen while no task runs go too.
+- Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Pictures of the task's window go too.
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Pictures of your whole screen while no task runs go too.
 
 ## local voice on
 (as before, but)
-- Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Pictures of your whole screen while no task runs go too.
-+ Cloud voice on: your microphone is on. The text of your speech goes to your chat server, $0.25 so far.
+- Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Pictures of your whole screen while no task runs go too.
++ The text of your speech goes to your chat server, $0.25 so far.
 
 ## voice lost with the agent
 (as before, but)
-- Ready
+- placeholder: Wait for the microphone or type
 - title: Cloud voice on
 - Cloud voice on
+- The text of your speech goes to your chat server, $0.25 so far.
 - title: Mute spoken replies
 - aria-label: Mute spoken replies
-- placeholder: Wait for the microphone or type
-- Cloud voice on: your microphone is on. The text of your speech goes to your chat server, $0.25 so far.
 + placeholder: Listening… say or type what to do
 + title: Keep listening: Listens again after each task, and runs what you say.
 + aria-label: Keep listening
@@ -606,18 +597,18 @@ Cloud voice on
 title: 已听到“改成蓝色”，指令未执行。任务已暂停，请重说改动或手动继续。
 已听到“改成蓝色”，指令未执行。任务已暂停，请重说改动或手动继续。
 title: Resume: Goes on from where it paused.
-Resume
-title: Show steps: What was done so far, and a box to change the task.
-aria-label: Show steps
+aria-label: Resume
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
 
 ## the recognizer missed a request
 (as before, but)
 - title: 已听到“改成蓝色”，指令未执行。任务已暂停，请重说改动或手动继续。
 - 已听到“改成蓝色”，指令未执行。任务已暂停，请重说改动或手动继续。
 - title: Resume: Goes on from where it paused.
-- Resume
+- aria-label: Resume
 + title: 已听到“改成蓝色”，指令未执行。请重说或输入完整指令。
 + 已听到“改成蓝色”，指令未执行。请重说或输入完整指令。
 
@@ -643,9 +634,6 @@ title: History: Your finished tasks. Open one to see it or run it again.
 aria-label: History
 title: Settings: Models, voice, privacy and shortcuts.
 aria-label: Settings
-title: Collapse: Puts the panel away. The same keys open it again.
-aria-label: Collapse
-K1
 Not listening. Click the mic or press K1 to talk.
 title: export the report
 export the report
@@ -653,10 +641,10 @@ export the report
 Pick the app to share
 Private mode is on. Choose the app in Settings → Privacy and safety.
 title: Retry: Runs the same request again.
-Retry
+aria-label: Retry
 Open Privacy
-title: Dismiss: Closes this. A finished task stays in History.
-aria-label: Dismiss
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
 
 ## settings unread
 (as before, but)
@@ -669,7 +657,7 @@ aria-label: Dismiss
 - Pick the app to share
 - Private mode is on. Choose the app in Settings → Privacy and safety.
 - title: Retry: Runs the same request again.
-- Retry
+- aria-label: Retry
 - Open Privacy
 + placeholder: Listening… say or type what to do
 + title: Stop listening
@@ -685,17 +673,14 @@ title: Thinking: export the report
 Thinking: export the report
 title: Not listening while this task runs. Show the steps to type a change.
 aria-label: Not listening
-title: Show steps: What was done so far, and a box to change the task.
-aria-label: Show steps
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
 
 ## thinking, panel
 Thinking
 Act
-title: Collapse: Puts the panel away. The same keys open it again.
-aria-label: Collapse
-K1
 placeholder: Change course: type and press Enter
 aria-label: What to do
 title: Dictation waits until the task ends
@@ -708,24 +693,23 @@ title: export the report
 export the report
 0:00
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
 
 ## working, pill
 title: step 2
 step 2
 title: Not listening while this task runs. Show the steps to type a change.
 aria-label: Not listening
-title: Show steps: What was done so far, and a box to change the task.
-aria-label: Show steps
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
 
 ## working, panel
 Working
 Act
-title: Collapse: Puts the panel away. The same keys open it again.
-aria-label: Collapse
-K1
 placeholder: Change course: type and press Enter
 aria-label: What to do
 title: Dictation waits until the task ends
@@ -738,26 +722,25 @@ title: export the report
 export the report
 0:00
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
 step 1
 step 2
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
 
 ## working without a step, pill
 title: Working
 Working
 title: Not listening while this task runs. Show the steps to type a change.
 aria-label: Not listening
-title: Show steps: What was done so far, and a box to change the task.
-aria-label: Show steps
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
 
 ## working without a step, panel
 Working
 Act
-title: Collapse: Puts the panel away. The same keys open it again.
-aria-label: Collapse
-K1
 placeholder: Change course: type and press Enter
 aria-label: What to do
 title: Dictation waits until the task ends
@@ -770,7 +753,9 @@ title: export the report
 export the report
 0:00
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
 
 ## dry run, pill
 Dry run
@@ -778,24 +763,21 @@ title: step 1
 step 1
 title: Not listening while this task runs. Show the steps to type a change.
 aria-label: Not listening
-title: Show steps: What was done so far, and a box to change the task.
-aria-label: Show steps
 title: Pause: Holds the task until you resume it.
 aria-label: Pause
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
 
 ## dry run, panel
 (as before, but)
 - title: step 1
 - title: Not listening while this task runs. Show the steps to type a change.
 - aria-label: Not listening
-- title: Show steps: What was done so far, and a box to change the task.
-- aria-label: Show steps
+- title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+- aria-label: Expand
 + Working
-+ title: Collapse: Puts the panel away. The same keys open it again.
-+ aria-label: Collapse
-+ K1
 + placeholder: Change course: type and press Enter
 + aria-label: What to do
 + title: Dictation waits until the task ends
@@ -808,60 +790,56 @@ Stop
 + export the report
 + 0:00
 + data-dry: · dry run
++ title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
++ aria-label: Collapse
 
 ## plan done, pill
 title: saved
 saved
 title: Run it for real: Does the same request in Act mode.
 Run it for real
-title: Follow up: Ask for more. It remembers this task.
-Follow up
-K1
-title: Say what’s next
-aria-label: Say what’s next
 title: Dismiss: Closes this. A finished task stays in History.
 aria-label: Dismiss
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
 
 ## plan done, panel
-(as before, but)
-- title: saved
-- title: Follow up: Ask for more. It remembers this task.
-- Follow up
-- title: Say what’s next
-- aria-label: Say what’s next
-+ Done
-+ title: export the report
-+ Following up on: export the report
-+ title: Starts fresh. The last task is not passed on.
-+ New task
-+ placeholder: Follow up
-+ aria-label: What to do
-+ title: Start listening
-+ aria-label: Microphone
-+ K2
-+ title: It plans every step and shows them, but touches nothing.
-+ Plan
-+ aria-label: Mode
-+ title: It clicks and types for you, with the app in front.
-+ Act
-+ title: It clicks and types for you, without bringing the app to the front. Your mouse and keyboard pause it only during a step that takes them over.
-+ Background
-+ title: It plans every step and shows them, but touches nothing.
-+ Dry run
-+ title: It points at where to click, and you do the clicking.
-+ Guide
-+ title: History: Your finished tasks. Open one to see it or run it again.
-+ aria-label: History
-+ title: Settings: Models, voice, privacy and shortcuts.
-+ aria-label: Settings
-+ title: Collapse: Puts the panel away. The same keys open it again.
-+ aria-label: Collapse
-+ Not listening. Click the mic or press K1 to talk.
-+ title: export the report
-+ export the report
-+ 0:00
-+ data-dry: · dry run
-+ step 1
+Done
+title: export the report
+↳ export the report
+title: Starts fresh. The last task is not passed on.
+New task
+placeholder: Follow up
+aria-label: What to do
+title: Start listening
+aria-label: Microphone
+K2
+title: It plans every step and shows them, but touches nothing.
+Plan
+aria-label: Mode
+title: It clicks and types for you, with the app in front.
+Act
+title: It clicks and types for you, without bringing the app to the front. Your mouse and keyboard pause it only during a step that takes them over.
+Background
+title: It plans every step and shows them, but touches nothing.
+Dry run
+title: It points at where to click, and you do the clicking.
+Guide
+title: History: Your finished tasks. Open one to see it or run it again.
+aria-label: History
+title: Settings: Models, voice, privacy and shortcuts.
+aria-label: Settings
+Not listening. Click the mic or press K1 to talk.
+title: export the report
+export the report
+0:00
+data-dry: · dry run
+step 1
+saved
+title: Run it for real: Does the same request in Act mode.
+Run it for real
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
 
 ## sharing one app, pill
 Sharing: A1
@@ -869,17 +847,14 @@ title: step 2
 step 2
 title: Not listening while this task runs. Show the steps to type a change.
 aria-label: Not listening
-title: Show steps: What was done so far, and a box to change the task.
-aria-label: Show steps
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
 
 ## sharing one app, panel
 Working
 Act
-title: Collapse: Puts the panel away. The same keys open it again.
-aria-label: Collapse
-K1
 placeholder: Change course: type and press Enter
 aria-label: What to do
 title: Dictation waits until the task ends
@@ -893,26 +868,25 @@ export the report
 Sharing: A1
 0:00
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
 step 1
 step 2
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
 
 ## configured model, pill
 title: step 2
 step 2
 title: Not listening while this task runs. Show the steps to type a change.
 aria-label: Not listening
-title: Show steps: What was done so far, and a box to change the task.
-aria-label: Show steps
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
 
 ## configured model, panel
 Working
 Act
-title: Collapse: Puts the panel away. The same keys open it again.
-aria-label: Collapse
-K1
 placeholder: Change course: type and press Enter
 aria-label: What to do
 title: Dictation waits until the task ends
@@ -927,26 +901,25 @@ title: maker/m1
 m1
 0:00
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
 step 1
 step 2
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
 
 ## realtime model, pill
 title: step 2
 step 2
 title: Not listening while this task runs. Show the steps to type a change.
 aria-label: Not listening
-title: Show steps: What was done so far, and a box to change the task.
-aria-label: Show steps
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
 
 ## realtime model, panel
 Working
 Act
-title: Collapse: Puts the panel away. The same keys open it again.
-aria-label: Collapse
-K1
 placeholder: Change course: type and press Enter
 aria-label: What to do
 title: Dictation waits until the task ends
@@ -961,26 +934,25 @@ title: gemini-live-1: a realtime model decides each step
 Streaming · Gemini Live
 0:00
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
 step 1
 step 2
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
 
 ## Qwen model, pill
 title: step 2
 step 2
 title: Not listening while this task runs. Show the steps to type a change.
 aria-label: Not listening
-title: Show steps: What was done so far, and a box to change the task.
-aria-label: Show steps
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
 
 ## Qwen model, panel
 Working
 Act
-title: Collapse: Puts the panel away. The same keys open it again.
-aria-label: Collapse
-K1
 placeholder: Change course: type and press Enter
 aria-label: What to do
 title: Dictation waits until the task ends
@@ -995,9 +967,11 @@ title: qwen3.8-omni-1: a realtime model decides each step
 Qwen Omni · realtime
 0:00
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
 step 1
 step 2
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
 
 ## guiding, pill
 title: mark 1
@@ -1007,14 +981,13 @@ Guide · 1 of 2
 title: Next: You did this one: go on.
 Next
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
 
 ## guiding, panel
 Guide
 Act
-title: Collapse: Puts the panel away. The same keys open it again.
-aria-label: Collapse
-K1
 placeholder: Change course: type and press Enter
 aria-label: What to do
 title: Dictation waits until the task ends
@@ -1027,10 +1000,12 @@ title: export the report
 export the report
 0:00
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
 mark 1 · Guide · 1 of 2
 title: Next: You did this one: go on.
 Next
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
 
 ## last guide, pill
 title: mark 1
@@ -1040,23 +1015,24 @@ Guide · step 1
 title: Done: You did this one: go on.
 Done
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
 
 ## last guide, panel
 Guide
 Act
-title: Collapse: Puts the panel away. The same keys open it again.
-aria-label: Collapse
-K1
 Not listening while the task runs.
 title: export the report
 export the report
 0:00
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
 mark 1 · Guide · step 1
 title: Done: You did this one: go on.
 Done
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
 
 ## guide with a request waiting
 title: Cloud voice on
@@ -1068,12 +1044,14 @@ Request waits for Done
 title: Done: You did this one: go on.
 Done
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
 
 ## guide finished
 Done
 title: export the report
-Following up on: export the report
+↳ export the report
 title: Starts fresh. The last task is not passed on.
 New task
 placeholder: Follow up
@@ -1096,36 +1074,30 @@ title: History: Your finished tasks. Open one to see it or run it again.
 aria-label: History
 title: Settings: Models, voice, privacy and shortcuts.
 aria-label: Settings
-title: Collapse: Puts the panel away. The same keys open it again.
-aria-label: Collapse
-K1
 Not listening. Click the mic or press K1 to talk.
 title: export the report
 export the report
 0:00
 Guide finished
-title: Dismiss: Closes this. A finished task stays in History.
-aria-label: Dismiss
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
 
 ## paused, pill
 title: Paused
 Paused
 title: Resume: Goes on from where it paused.
-Resume
-title: Show steps: What was done so far, and a box to change the task.
-aria-label: Show steps
+aria-label: Resume
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
 
 ## paused, panel
 (as before, but)
 - title: Paused
-- title: Show steps: What was done so far, and a box to change the task.
-- aria-label: Show steps
+- title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+- aria-label: Expand
 + Act
-+ title: Collapse: Puts the panel away. The same keys open it again.
-+ aria-label: Collapse
-+ K1
 + placeholder: Change course: type and press Enter
 + aria-label: What to do
 + title: Dictation waits until the task ends
@@ -1140,23 +1112,22 @@ Stop
 + step 1
 + step 2
 + Paused
++ title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
++ aria-label: Collapse
 
 ## undone, pill
 title: put back
 put back
 title: Undone
 Undone
-title: Show steps: What was done so far, and a box to change the task.
-aria-label: Show steps
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
 
 ## undone, panel
 Undone
 Act
-title: Collapse: Puts the panel away. The same keys open it again.
-aria-label: Collapse
-K1
 placeholder: Change course: type and press Enter
 aria-label: What to do
 title: Dictation waits until the task ends
@@ -1169,10 +1140,12 @@ title: export the report
 export the report
 0:00
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
 step 1
 step 2
 put back
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
 
 ## question, pill
 title: send it?
@@ -1182,52 +1155,17 @@ send
 title: Skip
 Skip
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
 
 ## question, panel
 (as before, but)
 - title: send it?
-+ Waiting for you
-+ Act
-+ title: Collapse: Puts the panel away. The same keys open it again.
-+ aria-label: Collapse
-+ K1
-+ placeholder: Change course: type and press Enter
-+ aria-label: What to do
-+ title: Dictation waits until the task ends
-+ aria-label: Microphone
-+ K2
-+ title: Gives the running task your change.
-+ Change
-+ Not listening while the task runs.
-+ title: export the report
-+ export the report
-+ 0:00
-+ step 2
-+ Show all 2 steps
-+ openSkydive
-
-## question collapsed
-title: Open the panel to review
-Open the panel to review
-title: Expand: Shows the result, and takes what you ask next.
-aria-label: Expand
-K1
-title: Skip
-Skip
-title: Stop: Ends the task at once. Its key works in any app.
-Stop
-
-## question with a picture
-(as before, but)
-- title: Open the panel to review
-- Open the panel to review
-- title: Expand: Shows the result, and takes what you ask next.
+- title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
 - aria-label: Expand
 + Waiting for you
 + Act
-+ title: Collapse: Puts the panel away. The same keys open it again.
-+ aria-label: Collapse
 + placeholder: Change course: type and press Enter
 + aria-label: What to do
 + title: Dictation waits until the task ends
@@ -1242,12 +1180,50 @@ Stop
 + step 2
 + Show all 2 steps
 + openSkydive
-+ send it?
-+ alt: The area the clicks are limited to
-+ Text in the area, as read from your window
-+ row
-+ The assistant describes it as
-+ “the row”
++ title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
++ aria-label: Collapse
+
+## question collapsed
+title: Needs your OK
+Needs your OK
+title: Review: Shows the whole question. You can allow it there.
+Review
+title: Skip
+Skip
+title: Stop: Ends the task at once. Its key works in any app.
+aria-label: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
+
+## question with a picture
+Waiting for you
+Act
+placeholder: Change course: type and press Enter
+aria-label: What to do
+title: Dictation waits until the task ends
+aria-label: Microphone
+K2
+title: Gives the running task your change.
+Change
+Not listening while the task runs.
+title: export the report
+export the report
+0:00
+title: Stop: Ends the task at once. Its key works in any app.
+aria-label: Stop
+step 2
+Show all 2 steps
+openSkydive
+send it?
+alt: The area the clicks are limited to
+Text in the area, as read from your window
+row
+The assistant describes it as
+“the row”
+title: Skip
+Skip
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
 
 ## question whose picture is missing
 (as before, but)
@@ -1261,17 +1237,18 @@ Stop
 ## a yes too early
 title: Cloud voice on
 Cloud voice on
-title: Open the panel to review
-Open the panel to review
+title: Needs your OK
+Needs your OK
 title: Not allowed yet: the whole question was not in view. Read it, then say yes again or press send
 Not allowed yet: the whole question was not in view. Read it, then say yes again or press send
-title: Expand: Shows the result, and takes what you ask next.
-aria-label: Expand
-K1
+title: Review: Shows the whole question. You can allow it there.
+Review
 title: Skip
 Skip
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
 
 ## a yes to a missing picture
 (as before, but)
@@ -1287,18 +1264,15 @@ Clicking in the area: press Esc to stop (moving the mouse also stops it)
 ## done, pill
 title: saved
 saved
-title: Follow up: Ask for more. It remembers this task.
-Follow up
-K1
-title: Say what’s next
-aria-label: Say what’s next
 title: Dismiss: Closes this. A finished task stays in History.
 aria-label: Dismiss
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
 
 ## done, panel
 Done
 title: export the report
-Following up on: export the report
+↳ export the report
 title: Starts fresh. The last task is not passed on.
 New task
 placeholder: Follow up
@@ -1321,9 +1295,6 @@ title: History: Your finished tasks. Open one to see it or run it again.
 aria-label: History
 title: Settings: Models, voice, privacy and shortcuts.
 aria-label: Settings
-title: Collapse: Puts the panel away. The same keys open it again.
-aria-label: Collapse
-K1
 Not listening. Click the mic or press K1 to talk.
 title: export the report
 export the report
@@ -1331,26 +1302,29 @@ export the report
 step 1
 step 2
 saved
-title: Dismiss: Closes this. A finished task stays in History.
-aria-label: Dismiss
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
 
 ## done, folded
 title: saved
 Done
-title: Expand: Shows the result, and takes what you ask next.
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
 aria-label: Expand
-K1
 
 ## stopped, pill
 title: Stopped
 Stopped
-title: Follow up: Go on from the stopped task.
-Follow up
+title: Resume: Goes on from where it paused.
+aria-label: Resume
 title: Dismiss: Closes this. A finished task stays in History.
 aria-label: Dismiss
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
 
 ## stopped, panel
 Stopped
+title: Resume: Goes on from where it paused.
+aria-label: Resume
 placeholder: Type what to do
 aria-label: What to do
 title: Start listening
@@ -1371,29 +1345,31 @@ title: History: Your finished tasks. Open one to see it or run it again.
 aria-label: History
 title: Settings: Models, voice, privacy and shortcuts.
 aria-label: Settings
-title: Collapse: Puts the panel away. The same keys open it again.
-aria-label: Collapse
-K1
 export the report
 Stopped
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
 
 ## stopped with cloud voice
 title: Stopped. Cloud voice is off
 Stopped. Cloud voice is off
-title: Follow up: Go on from the stopped task.
-Follow up
+title: Resume: Goes on from where it paused.
+aria-label: Resume
 title: Dismiss: Closes this. A finished task stays in History.
 aria-label: Dismiss
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
 
 ## stopped, folded
 title: Stopped
 Stopped
-title: Show Follow up: Lets you go on from the stopped task.
-aria-label: Show Follow up
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
 
 ## a request that was changed
+Stopped
 title: export the report
-Following up on: export the report
+↳ export the report
 title: Starts fresh. The last task is not passed on.
 New task
 placeholder: Listening… say or type a follow-up
@@ -1418,15 +1394,84 @@ title: History: Your finished tasks. Open one to see it or run it again.
 aria-label: History
 title: Settings: Models, voice, privacy and shortcuts.
 aria-label: Settings
-title: Collapse: Puts the panel away. The same keys open it again.
-aria-label: Collapse
-K1
 Listening
 export the report
 Stopped
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
 
 ## follow up
 (as before, but)
+
+## stopped, opened
+(as before, but)
+- ↳ export the report
+- title: Starts fresh. The last task is not passed on.
+- New task
+- placeholder: Listening… say or type a follow-up
+- Stopped
++ title: Resume: Goes on from where it paused.
++ aria-label: Resume
++ title: Goes on from this task. It remembers what was asked.
++ ↪ Follow up
++ placeholder: Listening… say or type what to do
++ Try
++ Open Calculator, calculate 12 × 7, and leave the result on screen
++ List my open windows
++ Summarize what is on my screen
++ Note: cloud models may receive screen content when summarizing or acting.
++ Enter to run · Esc Esc to stop · Move mouse or type to pause
+
+## done, opened
+(as before, but)
+- Stopped
+- title: Resume: Goes on from where it paused.
+- aria-label: Resume
+- title: Goes on from this task. It remembers what was asked.
+- ↪ Follow up
+- placeholder: Listening… say or type what to do
+- Try
+- Open Calculator, calculate 12 × 7, and leave the result on screen
+- List my open windows
+- Summarize what is on my screen
+- Note: cloud models may receive screen content when summarizing or acting.
+- Enter to run · Esc Esc to stop · Move mouse or type to pause
++ Done
++ ↳ export the report
++ title: Starts fresh. The last task is not passed on.
++ New task
++ placeholder: Listening… say or type a follow-up
++ title: export the report
++ 0:00
++ step 1
++ step 2
++ saved
+
+## done, new task
+(as before, but)
+- ↳ export the report
+- title: Starts fresh. The last task is not passed on.
+- New task
+- placeholder: Listening… say or type a follow-up
+- title: export the report
+- 0:00
+- step 1
+- step 2
+- saved
++ title: Goes on from this task. It remembers what was asked.
++ ↪ Follow up
++ placeholder: Listening… say or type what to do
++ Try
++ Open Calculator, calculate 12 × 7, and leave the result on screen
++ List my open windows
++ Summarize what is on my screen
++ Note: cloud models may receive screen content when summarizing or acting.
++ Enter to run · Esc Esc to stop · Move mouse or type to pause
+
+## failed, new task
+(as before, but)
+- Done
++ Failed
 
 ## failed, pill
 title: E1
@@ -1434,56 +1479,50 @@ E1
 title: why
 why
 title: Retry: Runs the same request again.
-Retry
-title: Follow up: Ask for more. It remembers this task.
-Follow up
-K1
-title: Say what’s next
-aria-label: Say what’s next
+aria-label: Retry
 title: Dismiss: Closes this. A finished task stays in History.
 aria-label: Dismiss
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
 
 ## failed, panel
-(as before, but)
-- title: E1
-- title: why
-- title: Follow up: Ask for more. It remembers this task.
-- Follow up
-- title: Say what’s next
-- aria-label: Say what’s next
-+ Failed
-+ title: export the report
-+ Following up on: export the report
-+ title: Starts fresh. The last task is not passed on.
-+ New task
-+ placeholder: Follow up
-+ aria-label: What to do
-+ title: Start listening
-+ aria-label: Microphone
-+ K2
-+ title: It clicks and types for you, with the app in front.
-+ Run
-+ aria-label: Mode
-+ title: It clicks and types for you, with the app in front.
-+ Act
-+ title: It clicks and types for you, without bringing the app to the front. Your mouse and keyboard pause it only during a step that takes them over.
-+ Background
-+ title: It plans every step and shows them, but touches nothing.
-+ Dry run
-+ title: It points at where to click, and you do the clicking.
-+ Guide
-+ title: History: Your finished tasks. Open one to see it or run it again.
-+ aria-label: History
-+ title: Settings: Models, voice, privacy and shortcuts.
-+ aria-label: Settings
-+ title: Collapse: Puts the panel away. The same keys open it again.
-+ aria-label: Collapse
-+ Not listening. Click the mic or press K1 to talk.
-+ title: export the report
-+ export the report
-+ 0:00
-+ step 1
-+ step 2
+Failed
+title: export the report
+↳ export the report
+title: Starts fresh. The last task is not passed on.
+New task
+placeholder: Follow up
+aria-label: What to do
+title: Start listening
+aria-label: Microphone
+K2
+title: It clicks and types for you, with the app in front.
+Run
+aria-label: Mode
+title: It clicks and types for you, with the app in front.
+Act
+title: It clicks and types for you, without bringing the app to the front. Your mouse and keyboard pause it only during a step that takes them over.
+Background
+title: It plans every step and shows them, but touches nothing.
+Dry run
+title: It points at where to click, and you do the clicking.
+Guide
+title: History: Your finished tasks. Open one to see it or run it again.
+aria-label: History
+title: Settings: Models, voice, privacy and shortcuts.
+aria-label: Settings
+Not listening. Click the mic or press K1 to talk.
+title: export the report
+export the report
+0:00
+step 1
+step 2
+E1
+why
+title: Retry: Runs the same request again.
+aria-label: Retry
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
 
 ## failed on the model
 (as before, but)
@@ -1516,9 +1555,6 @@ aria-label: Dismiss
 ## change being sent
 Working
 Act
-title: Collapse: Puts the panel away. The same keys open it again.
-aria-label: Collapse
-K1
 placeholder: Change course: type and press Enter
 aria-label: What to do
 title: Dictation waits until the task ends
@@ -1532,9 +1568,11 @@ title: export the report
 export the report
 0:00
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
 step 1
 step 2
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
 
 ## change taken
 (as before, but)
@@ -1549,7 +1587,7 @@ step 2
 + Got it. The agent reads this once it goes on.
 + Paused
 + title: Resume: Goes on from where it paused.
-+ Resume
++ aria-label: Resume
 
 ## change read
 (as before, but)
@@ -1557,18 +1595,18 @@ step 2
 - Got it. The agent reads this once it goes on.
 - Paused
 - title: Resume: Goes on from where it paused.
-- Resume
+- aria-label: Resume
 + Working
 + Sending your change…
 
 ## change not taken
 (as before, but)
 - Sending your change…
-+ The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: stop the task, press Follow up and run them, or send them once it ends.
++ The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: stop the task, open the bar, press Follow up and run them, or send them once it ends.
 
 ## another agent's change not taken
 (as before, but)
-- The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: stop the task, press Follow up and run them, or send them once it ends.
+- The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: stop the task, open the bar, press Follow up and run them, or send them once it ends.
 + The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: stop the task and run them, or send them once it ends.
 
 ## change after the end
@@ -1581,9 +1619,9 @@ step 2
 - Not listening while the task runs.
 - The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: stop the task and run them, or send them once it ends.
 - title: Stop: Ends the task at once. Its key works in any app.
-- Stop
+- aria-label: Stop
 + Done
-+ Following up on: export the report
++ ↳ export the report
 + title: Starts fresh. The last task is not passed on.
 + New task
 + placeholder: Follow up
@@ -1606,14 +1644,12 @@ step 2
 + The task ended before your change reached it. Press Enter to send it as a follow-up.
 + title: export the report
 + saved
-+ title: Dismiss: Closes this. A finished task stays in History.
-+ aria-label: Dismiss
 
 ## cloud voice opening
 (as before, but)
 - Done
 - title: export the report
-- Following up on: export the report
+- ↳ export the report
 - title: Starts fresh. The last task is not passed on.
 - New task
 - placeholder: Follow up
@@ -1626,16 +1662,13 @@ step 2
 - step 1
 - step 2
 - saved
-- title: Dismiss: Closes this. A finished task stays in History.
-- aria-label: Dismiss
-+ Ready
-+ title: Mute spoken replies
-+ aria-label: Mute spoken replies
 + placeholder: Listening… say or type what to do
 + title: Stop listening
 + title: Keep listening: Listens again after each task, and runs what you say.
 + aria-label: Keep listening
 + Starting cloud voice with Qwen.
++ title: Mute spoken replies
++ aria-label: Mute spoken replies
 + Listening
 + Try
 + Open Calculator, calculate 12 × 7, and leave the result on screen
@@ -1651,9 +1684,9 @@ step 2
 - aria-label: Keep listening
 - Starting cloud voice with Qwen.
 - Listening
++ placeholder: Wait for GPT-Live to connect or type
 + title: Cloud voice on
 + Starting voice…
-+ placeholder: Wait for GPT-Live to connect or type
 + Starting cloud voice with OpenAI.
 
 ## cloud voice waits for the microphone
@@ -1665,190 +1698,177 @@ step 2
 
 ## cloud voice muted
 (as before, but)
+- placeholder: Wait for the microphone or type
 - Starting voice…
+- Please wait for microphone access. Allow it in System Settings if prompted. Speech goes to Qwen.
 - title: Mute spoken replies
 - aria-label: Mute spoken replies
-- placeholder: Wait for the microphone or type
-- Please wait for microphone access. Allow it in System Settings if prompted. Speech goes to Qwen.
-+ Cloud voice: listening
++ placeholder: Speak or type. Replies are muted.
++ Listening
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
 + title: Turn spoken replies on
 + aria-label: Turn spoken replies on
-+ placeholder: Speak or type. Replies are muted.
-+ Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
 
 ## cloud voice, pictures
 (as before, but)
-- Cloud voice: listening
+- placeholder: Speak or type. Replies are muted.
+- Listening
+- Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
 - title: Turn spoken replies on
 - aria-label: Turn spoken replies on
-- placeholder: Speak or type. Replies are muted.
-- Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
++ placeholder: Wait for the microphone or type
 + Cloud voice on
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Pictures of the task's window and your whole screen while no task runs go too.
 + title: Mute spoken replies
 + aria-label: Mute spoken replies
-+ placeholder: Wait for the microphone or type
-+ Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Pictures of the task's window and your whole screen while no task runs go too.
 
 ## cloud voice listening, pill
 title: Cloud voice on
 Listening
 title: step 2
 step 2
-title: Show steps: What was done so far, and a box to change the task.
-aria-label: Show steps
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
 
 ## cloud voice listening, panel
-Working
-Act
-title: Cloud voice on
-Cloud voice: listening
-title: Mute spoken replies
-aria-label: Mute spoken replies
-title: Collapse: Puts the panel away. The same keys open it again.
-aria-label: Collapse
-K1
-placeholder: Speak or type. Speaking interrupts.
-aria-label: What to do
-title: Stop listening
-aria-label: Microphone
-K2
-title: Gives the running task your change.
-Change
-Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
-title: export the report
-export the report
-0:00
-title: Stop: Ends the task at once. Its key works in any app.
-Stop
-step 1
-step 2
+(as before, but)
+- title: step 2
+- title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+- aria-label: Expand
++ Working
++ Act
++ placeholder: Speak or type. Speaking interrupts.
++ aria-label: What to do
++ title: Stop listening
++ aria-label: Microphone
++ K2
++ title: Gives the running task your change.
++ Change
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
++ title: Mute spoken replies
++ aria-label: Mute spoken replies
++ title: export the report
++ export the report
++ 0:00
++ step 1
++ title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
++ aria-label: Collapse
 
 ## cloud voice hearing, pill
 title: Cloud voice on
 Hearing you
 title: step 2
 step 2
-title: Show steps: What was done so far, and a box to change the task.
-aria-label: Show steps
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
 
 ## cloud voice hearing, panel
-Working
-Act
-title: Cloud voice on
-Cloud voice: hearing you
-title: Mute spoken replies
-aria-label: Mute spoken replies
-title: Collapse: Puts the panel away. The same keys open it again.
-aria-label: Collapse
-K1
-placeholder: Speak or type. Speaking interrupts.
-aria-label: What to do
-title: Stop listening
-aria-label: Microphone
-K2
-title: Gives the running task your change.
-Change
-Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
-title: export the report
-export the report
-0:00
-title: Stop: Ends the task at once. Its key works in any app.
-Stop
-step 1
-step 2
+(as before, but)
+- title: step 2
+- title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+- aria-label: Expand
++ Working
++ Act
++ placeholder: Speak or type. Speaking interrupts.
++ aria-label: What to do
++ title: Stop listening
++ aria-label: Microphone
++ K2
++ title: Gives the running task your change.
++ Change
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
++ title: Mute spoken replies
++ aria-label: Mute spoken replies
++ title: export the report
++ export the report
++ 0:00
++ step 1
++ title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
++ aria-label: Collapse
 
 ## cloud voice thinking, pill
 title: Cloud voice on
 Waiting for Qwen…
 title: step 2
 step 2
-title: Show steps: What was done so far, and a box to change the task.
-aria-label: Show steps
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
 
 ## cloud voice thinking, panel
-Working
-Act
-title: Cloud voice on
-Cloud voice: waiting for Qwen…
-title: Mute spoken replies
-aria-label: Mute spoken replies
-title: Collapse: Puts the panel away. The same keys open it again.
-aria-label: Collapse
-K1
-placeholder: Speak or type. Speaking interrupts.
-aria-label: What to do
-title: Stop listening
-aria-label: Microphone
-K2
-title: Gives the running task your change.
-Change
-Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
-title: export the report
-export the report
-0:00
-title: Stop: Ends the task at once. Its key works in any app.
-Stop
-step 1
-step 2
+(as before, but)
+- title: step 2
+- title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+- aria-label: Expand
++ Working
++ Act
++ placeholder: Speak or type. Speaking interrupts.
++ aria-label: What to do
++ title: Stop listening
++ aria-label: Microphone
++ K2
++ title: Gives the running task your change.
++ Change
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
++ title: Mute spoken replies
++ aria-label: Mute spoken replies
++ title: export the report
++ export the report
++ 0:00
++ step 1
++ title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
++ aria-label: Collapse
 
 ## cloud voice speaking, pill
 title: Cloud voice on
 Speaking
 title: step 2
 step 2
-title: Show steps: What was done so far, and a box to change the task.
-aria-label: Show steps
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
 
 ## cloud voice speaking, panel
-Working
-Act
-title: Cloud voice on
-Cloud voice: speaking
-title: Mute spoken replies
-aria-label: Mute spoken replies
-title: Collapse: Puts the panel away. The same keys open it again.
-aria-label: Collapse
-K1
-placeholder: Speak or type. Speaking interrupts.
-aria-label: What to do
-title: Stop listening
-aria-label: Microphone
-K2
-title: Gives the running task your change.
-Change
-Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
-title: export the report
-export the report
-0:00
-title: Stop: Ends the task at once. Its key works in any app.
-Stop
-step 1
-step 2
+(as before, but)
+- title: step 2
+- title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+- aria-label: Expand
++ Working
++ Act
++ placeholder: Speak or type. Speaking interrupts.
++ aria-label: What to do
++ title: Stop listening
++ aria-label: Microphone
++ K2
++ title: Gives the running task your change.
++ Change
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
++ title: Mute spoken replies
++ aria-label: Mute spoken replies
++ title: export the report
++ export the report
++ 0:00
++ step 1
++ title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
++ aria-label: Collapse
 
 ## local voice thinking
 title: Cloud voice on
 Waiting for a reply…
 title: step 2
 step 2
-title: Show steps: What was done so far, and a box to change the task.
-aria-label: Show steps
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
 
 ## cloud voice connecting
-Ready
-title: Your microphone is on. Qwen is not connected.
-Cloud voice: connecting…
-title: Mute spoken replies
-aria-label: Mute spoken replies
 placeholder: Wait for the microphone or type
 aria-label: What to do
 title: Stop listening
@@ -1869,48 +1889,50 @@ title: History: Your finished tasks. Open one to see it or run it again.
 aria-label: History
 title: Settings: Models, voice, privacy and shortcuts.
 aria-label: Settings
-title: Collapse: Puts the panel away. The same keys open it again.
-aria-label: Collapse
-K1
-Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
+title: Your microphone is on. Qwen is not connected.
+Connecting…
+Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
+title: Mute spoken replies
+aria-label: Mute spoken replies
 Try
 Open Calculator, calculate 12 × 7, and leave the result on screen
 List my open windows
 Summarize what is on my screen
 Note: cloud models may receive screen content when summarizing or acting.
 Enter to run · Esc Esc to stop · Move mouse or type to pause
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
 
 ## cloud voice reconnecting
 (as before, but)
-- Cloud voice: connecting…
-+ Cloud voice: reconnecting…
+- Connecting…
++ Reconnecting…
 
 ## cloud voice offline
 (as before, but)
-- title: Your microphone is on. Qwen is not connected.
-- Cloud voice: reconnecting…
 - placeholder: Wait for the microphone or type
-- Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
+- title: Your microphone is on. Qwen is not connected.
+- Reconnecting…
+- Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
 - Try
 - Open Calculator, calculate 12 × 7, and leave the result on screen
 - List my open windows
 - Summarize what is on my screen
 - Note: cloud models may receive screen content when summarizing or acting.
 - Enter to run · Esc Esc to stop · Move mouse or type to pause
++ placeholder: Type, or speak to try the voice again
 + title: Voice connection failed.
 + Voice offline
-+ placeholder: Type, or speak to try the voice again
 + Voice connection failed. Review the text before pressing Run. Settings → Models → Check setup. Mic on. Speak to retry. Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
 
 ## voice did not connect
 (as before, but)
-- Ready
+- placeholder: Type, or speak to try the voice again
 - title: Voice connection failed.
 - Voice offline
+- Voice connection failed. Review the text before pressing Run. Settings → Models → Check setup. Mic on. Speak to retry. Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
 - title: Mute spoken replies
 - aria-label: Mute spoken replies
-- placeholder: Type, or speak to try the voice again
-- Voice connection failed. Review the text before pressing Run. Settings → Models → Check setup. Mic on. Speak to retry. Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
 + placeholder: Listening… say or type what to do
 + title: Keep listening: Listens again after each task, and runs what you say.
 + aria-label: Keep listening
@@ -1930,21 +1952,20 @@ Enter to run · Esc Esc to stop · Move mouse or type to pause
 - aria-label: Keep listening
 - Cloud voice could not connect, so it is off.
 - Listening
-+ Ready
++ placeholder: Wait for the microphone or type
 + title: Cloud voice on
 + Starting voice…
++ GPT-Live · Waiting for microphone access. $0.25 reserved in your voice budget.
 + title: Mute spoken replies
 + aria-label: Mute spoken replies
-+ placeholder: Wait for the microphone or type
-+ GPT-Live · Waiting for microphone access. $0.25 reserved in your voice budget.
 
 ## GPT-Live connecting
 (as before, but)
-- Starting voice…
 - placeholder: Wait for the microphone or type
+- Starting voice…
 - GPT-Live · Waiting for microphone access. $0.25 reserved in your voice budget.
-+ OpenAI · live mic
 + placeholder: Wait for GPT-Live to connect
++ OpenAI · live mic
 + GPT-Live · Microphone on. Connecting to OpenAI… $0.25 reserved in your voice budget.
 
 ## GPT-Live on
@@ -1961,63 +1982,56 @@ Enter to run · Esc Esc to stop · Move mouse or type to pause
 
 ## voice did a thing
 (as before, but)
-- OpenAI · live mic
 - placeholder: Talk to GPT-Live. Type to control the desktop.
+- OpenAI · live mic
 - GPT-Live · Turning off cloud voice for Private mode. $0.25 reserved in your voice budget.
-+ Cloud voice on
 + placeholder: Wait for the microphone or type
-+ Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": new task "sort it"
++ Cloud voice on
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": new task "sort it"
 
 ## voice did not do it
 (as before, but)
-- Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": new task "sort it"
-+ Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": new task (not done: N1)
+- Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": new task "sort it"
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": new task (not done: N1)
 
 ## voice did steer
 (as before, but)
-- Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": new task (not done: N1)
-+ Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": change
+- Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": new task (not done: N1)
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": change
 
 ## voice did pause
 (as before, but)
-- Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": change
-+ Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": pause
+- Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": change
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": pause
 
 ## voice did resume
 (as before, but)
-- Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": pause
-+ Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": resume
+- Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": pause
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": resume
 
 ## voice did stop
 (as before, but)
-- Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": resume
-+ Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": stop
+- Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": resume
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": stop
 
 ## voice did answer
 (as before, but)
-- Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": stop
-+ Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": answer (not done: N1)
+- Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": stop
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": answer (not done: N1)
 
 ## voice did later_kind
 (as before, but)
-- Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": answer (not done: N1)
-+ Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": later_kind
+- Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": answer (not done: N1)
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": later_kind
 
 ## voice cancelled the next
 (as before, but)
-- Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": later_kind
-+ Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. next request cancelled
+- Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": later_kind
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far. next request cancelled
 
 ## a change that was lost
 Paused
 Act
-title: Cloud voice on
-Cloud voice on
-title: Mute spoken replies
-aria-label: Mute spoken replies
-title: Collapse: Puts the panel away. The same keys open it again.
-aria-label: Collapse
-K1
 placeholder: Wait for the microphone or type
 aria-label: What to do
 title: Stop listening
@@ -2025,40 +2039,41 @@ aria-label: Microphone
 K2
 title: Gives the running task your change.
 Change
-Didn't catch that: paused. Repeat the instruction or press Resume.: “as a pdf”. Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Change not delivered. Review the draft before sending.
+title: Cloud voice on
+Cloud voice on
+Didn't catch that: paused. Repeat the instruction or press Resume.: “as a pdf”. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Change not delivered. Review the draft before sending.
+title: Mute spoken replies
+aria-label: Mute spoken replies
 title: export the report
 export the report
 0:00
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
 step 1
 step 2
 Paused by voice
 title: Resume: Goes on from where it paused.
-Resume
+aria-label: Resume
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
 
 ## request waiting, pill
 title: Cloud voice on
 Cloud voice on
 title: step 2
 step 2
-title: Show steps: What was done so far, and a box to change the task.
-aria-label: Show steps
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
 
 ## request waiting, panel
 (as before, but)
 - title: step 2
-- title: Show steps: What was done so far, and a box to change the task.
-- aria-label: Show steps
+- title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+- aria-label: Expand
 + Working
 + Act
-+ title: Mute spoken replies
-+ aria-label: Mute spoken replies
-+ title: Collapse: Puts the panel away. The same keys open it again.
-+ aria-label: Collapse
-+ K1
 + placeholder: Wait for the microphone or type
 + aria-label: What to do
 + title: Stop listening
@@ -2066,7 +2081,9 @@ Stop
 + K2
 + title: Gives the running task your change.
 + Change
-+ Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
++ title: Mute spoken replies
++ aria-label: Mute spoken replies
 + Next: next one (+2)
 + title: Cancel next request
 + aria-label: Cancel next request
@@ -2075,6 +2092,8 @@ Stop
 + export the report
 + 0:00
 + step 1
++ title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
++ aria-label: Collapse
 
 ## request waiting, paused, pill
 title: Cloud voice on
@@ -2084,25 +2103,20 @@ Paused
 title: Request queued. Open the panel for options.
 Request queued. Open the panel for options.
 title: Resume: Goes on from where it paused.
-Resume
-title: Show steps: What was done so far, and a box to change the task.
-aria-label: Show steps
+aria-label: Resume
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
 
 ## request waiting, paused, panel
 (as before, but)
 - title: Paused
 - title: Request queued. Open the panel for options.
 - Request queued. Open the panel for options.
-- title: Show steps: What was done so far, and a box to change the task.
-- aria-label: Show steps
+- title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+- aria-label: Expand
 + Act
-+ title: Mute spoken replies
-+ aria-label: Mute spoken replies
-+ title: Collapse: Puts the panel away. The same keys open it again.
-+ aria-label: Collapse
-+ K1
 + placeholder: Wait for the microphone or type
 + aria-label: What to do
 + title: Stop listening
@@ -2110,7 +2124,9 @@ Stop
 + K2
 + title: Gives the running task your change.
 + Change
-+ Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
++ title: Mute spoken replies
++ aria-label: Mute spoken replies
 + Paused. Queued: next one
 + Stop current task and run this
 + title: Cancel next request
@@ -2122,6 +2138,8 @@ Stop
 + step 1
 + step 2
 + Paused
++ title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
++ aria-label: Collapse
 
 ## paused by voice
 title: Cloud voice on
@@ -2129,11 +2147,11 @@ Listening
 title: Paused. Repeat your change, or Resume
 Paused. Repeat your change, or Resume
 title: Resume: Goes on from where it paused.
-Resume
-title: Show steps: What was done so far, and a box to change the task.
-aria-label: Show steps
+aria-label: Resume
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
 
 ## paused by voice, may go on
 (as before, but)
@@ -2165,9 +2183,6 @@ title: History: Your finished tasks. Open one to see it or run it again.
 aria-label: History
 title: Settings: Models, voice, privacy and shortcuts.
 aria-label: Settings
-title: Collapse: Puts the panel away. The same keys open it again.
-aria-label: Collapse
-K1
 Listening
 Heard “sort it”. That is short for a task: press Run to run it, or say or type more.
 Try
@@ -2176,6 +2191,8 @@ List my open windows
 Summarize what is on my screen
 Note: cloud models may receive screen content when summarizing or acting.
 Enter to run · Esc Esc to stop · Move mouse or type to pause
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
 
 ## dictation, cut
 (as before, but)
@@ -2215,9 +2232,6 @@ Enter to run · Esc Esc to stop · Move mouse or type to pause
 ## voice picked, task runs
 Working
 Act
-title: Collapse: Puts the panel away. The same keys open it again.
-aria-label: Collapse
-K1
 placeholder: Change course: type and press Enter
 aria-label: What to do
 title: Voice is turned on before a task, not while one runs
@@ -2229,9 +2243,11 @@ title: export the report
 export the report
 0:00
 title: Stop: Ends the task at once. Its key works in any app.
-Stop
+aria-label: Stop
 step 1
 step 2
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
 
 ## star prompt
 (as before, but)
@@ -2241,9 +2257,9 @@ step 2
 - title: Gives the running task your change.
 - Change
 - title: Stop: Ends the task at once. Its key works in any app.
-- Stop
+- aria-label: Stop
 + Done
-+ Following up on: export the report
++ ↳ export the report
 + title: Starts fresh. The last task is not passed on.
 + New task
 + placeholder: Follow up
@@ -2271,8 +2287,6 @@ step 2
 + Star on GitHub
 + Already starred
 + Hide
-+ title: Dismiss: Closes this. A finished task stays in History.
-+ aria-label: Dismiss
 
 ## mascot idle
 aria-label: openSkydive: ready. Click to open.

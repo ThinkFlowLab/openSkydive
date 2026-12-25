@@ -68,10 +68,10 @@ def ui_state(tree: str) -> str:
     """The app's phase as its buttons show it (view.ts): language independent."""
     has = lambda label: button(tree, label) is not None
     if has("Resume"):
-        return "paused"
+        return "paused" if has("Stop") else "stopped"  # Resume after a stop starts a task
     if has("Retry"):
         return "failed"
-    if has("Follow up") or (has("Dismiss") and not has("Stop")):
+    if any(map(has, ("New task", "Dismiss"))):
         return "done"
     if has("Pause") or has("Stop"):
         return "running"
@@ -210,7 +210,7 @@ def run_case(case: str, env: dict, out: Path, timeout: float) -> dict:
                 t = round(time.monotonic() - t_submit, 2)
                 timeline.append({"t": t, "state": state, "paused_by_input": YOU_MOVED in tree})
                 trees.append(f"--- t={t} {state}\n{tree}")
-                if state in ("done", "failed"):
+                if state in ("done", "failed", "stopped"):
                     break
                 if state == "paused":
                     if case == "pause-resume" and injections and t - injections[-1] <= PAUSE_WITHIN + 1:

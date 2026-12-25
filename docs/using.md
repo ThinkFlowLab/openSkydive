@@ -85,13 +85,15 @@ paused until you resume it. A question open then is withdrawn and asked again
 only if still needed, and so is a guide's pointers. Words the agent did not get to before it finished come back
 to the box. Retry, a follow-up and the history keep the changes it read. Retry on a follow-up goes on with
 its conversation, so "now delete it" still knows what "it" is. The classic agent cannot do this and
-says so: stop it, press **Follow up** and send the change.
+says so: stop it, open the bar, press **Follow up** and send the change.
 
-After you stop a task, opening the bar starts a new one that knows nothing of it. To go on from the stopped task,
-press **Follow up** while the bar says **Stopped**. It says so until you dismiss it or open the bar.
+**Stop** ends a task at once. **Resume**, the triangle that comes in its place, starts a new task that is told what the
+stopped one was asked, and to look at the screen first and go on from there.
 
-After a task is done or failed, what you type or say next goes on from it: the box says *Following up on* and names it.
-Press **New task** there to start one that knows nothing of it.
+After a stop, what you type in the opened bar starts a new task that knows nothing of the stopped one. Press **Follow
+up** over the box to go on from it with your own words. After a task is done or failed it is the other way round: what
+you type or say next goes on from it, and **New task** starts one that knows nothing of it. The two switch back and forth
+until you send, and your words stay in the box.
 
 ## Windows direct input to controls (preview)
 
@@ -106,7 +108,7 @@ off by default and leaves your confirmation settings unchanged.
 
 | Action | macOS | Windows and Linux | Works |
 | --- | --- | --- | --- |
-| Open the panel / back to the pill | ⌥Space | Alt+Space (Linux: Ctrl+Shift+Space) | anywhere |
+| Open the bar / put it back | ⌥Space | Alt+Space (Linux: Ctrl+Shift+Space) | anywhere |
 | Stop | Esc Esc | Esc Esc | anywhere, while a task runs |
 | Pause / resume | ⌘P | Ctrl+P | in the panel |
 | Microphone | ⌘D | Ctrl+D | in the panel |
@@ -117,7 +119,7 @@ off by default and leaves your confirmation settings unchanged.
 
 On Windows, Ctrl+Shift+Space opens the panel too, until you set your own key. Use it if another app has taken Alt+Space.
 
-Each button in the overlay shows its shortcut, and says what it does when you hover over it. The pill shows only the open key and Esc Esc, because the other keys
+Each button in the overlay shows its shortcut, and says what it does when you hover over it. The pill shows only Esc Esc, because the other keys
 work only while the panel has the keyboard.
 
 A click does nothing on a button that came or moved under the pointer in the last half second, so a click on its way to
@@ -125,8 +127,12 @@ A click does nothing on a button that came or moved under the pointer in the las
 second click of a double-click on another button. Shortcuts do not have this wait. While a task is paused, **Pause** stays in its
 place, greyed out, and **Resume** is at the left of the other buttons.
 
+The arrow at the right end opens the bar and puts it back, as ⌥Space does. A task that runs goes on in the pill; one that
+ended is put away and stays in History.
+
 In the panel, a question or a failure scrolls into view by itself. The button that allows a question, and its key,
-work once the whole question has been in view for half a second. A question too long for the pill opens the panel.
+work once the whole question has been in view for half a second. A question with a picture or a
+command, or too long for the pill, says *Needs your OK* there: press **Review** to see all of it.
 
 While the agent thinks or works without Cloud voice, a crossed-out microphone on the pill says that nothing listens.
 The arrow beside it opens the steps, with a box to type a change.
@@ -156,9 +162,9 @@ Settings → Appearance has three choices, each independent of the others:
 - **While a task runs**: what the bar shows, from the next task you send:
   - **Current step** (default), the pill: one line that keeps its width while the task works or is paused. A question or a
     failure is wider and takes as many lines as it needs, with its buttons under it. A few seconds after a task is
-    done or stopped, the pill folds to a small **Done** or **Stopped**; its arrow shows the rest.
+    done or stopped, the pill folds to a small **Done** or **Stopped**; its arrow opens the bar.
   - **All steps**, the panel: every step with a tick, the full answer, earlier turns, and a box to follow up. When the
-    task ends, click the mic, there or on the pill, to say the follow-up. **Keep listening**, the arrows beside the mic, does that
+    task ends, open the bar and click the mic to say the follow-up. **Keep listening**, the arrows beside the mic, does that
     after each task of yours, until you turn it or the mic off; while the bar is closed nothing listens. The box says *Listening…* while dictation
     listens, and a line under it why it does not. Empty the box while it listens to drop what you said. The next sentence then waits in the box for **Run**.
 

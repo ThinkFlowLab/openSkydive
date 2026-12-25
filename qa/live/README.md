@@ -132,7 +132,7 @@ keychain), provider `custom` through the recording proxy, microphone off. No voi
 - `pause-resume`: the same; while the agent works, Shift is pressed through the desktop driver. The app must show
   Paused within 2 s; Resume is clicked and the task must still end with 84.
 
-The app's phase is read from its buttons (Resume, Retry, Follow up, Pause/Stop). A pause the test did not cause
+The app's phase is read from its buttons (Resume, Retry, New task, Dismiss, Pause/Stop). A pause the test did not cause
 is resumed and makes the case UNTRUSTED. `e2e.py` does not answer the app's questions: a step that asks waits in
 the app until the case times out (`--timeout`, 120 s). Results: `results/e2e-*/e2e.json`, with every window read in
 `<case>.timeline.txt`. Exit 0 pass, 1 fail, 2 untrusted or a precondition missing.

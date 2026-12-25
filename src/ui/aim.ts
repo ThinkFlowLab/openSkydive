@@ -83,6 +83,6 @@ export class Aim {
     const stops = actsAtOnce(buttonAt(event.target));
     this.aimedAt = event.detail === 0 || stops ? Infinity : Math.min(this.downAt - AIMED_AFTER_MS, this.burstAt);
     const strays = stops && this.strays && event.detail !== 0;
-    if (strays || !this.meantFor(this.swappedAt)) event.stopPropagation();
+    if (strays || !this.meantFor(this.swappedAt)) event.stopImmediatePropagation(); // a click after a pointer capture is the root's own
   }
 }

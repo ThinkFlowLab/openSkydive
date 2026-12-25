@@ -144,12 +144,10 @@ export interface ConfirmRequest {
   target: string | null;
   /** The parts to see that have been within the panel's visible scroll area while it was open. */
   seen: AskPart[];
-  /** The view the person had before this question opened the panel, to go back to once it is answered. */
+  /** The view the person opened the panel from for this question, to go back to once it is answered. */
   returnTo: View | null;
   /** The pill has no room for the whole of it, or it holds a command to be run (`whole`), which is read in the panel. */
   tall: boolean;
-  /** The person collapsed the panel with it: it stays on the pill until they open the panel. */
-  collapsed: boolean;
   /** How many spoken yeses came before the whole question was in view: each brings more of it there. */
   unseenYes: number;
 }
@@ -239,6 +237,8 @@ export interface OverlayState {
   task: string | null;
   /** What the person asked for. */
   request: string;
+  /** What the agent was sent, where the bar shows something else: a resumed task was told to go on. */
+  sent: string | null;
   /** True when the request continues the previous task's conversation. */
   followUp: boolean;
   /** Another agent asked for the task (`run_task` or `drive`): its words stay out of the person's next task. */
@@ -288,6 +288,8 @@ export interface OverlayState {
   drawer: Drawer | null;
   /** Earlier requests in this conversation, oldest first. */
   turns: Turn[];
+  /** The conversation that ended before this prompt: the next request may go on from it, or start fresh. */
+  earlier: { turns: Turn[]; as: "done" | "failed" | "stopped"; fromAgent: boolean; mode: OverlayMode } | null;
   /** False while the agent itself waits for the desktop to go idle: only it can end that pause. */
   resumable: boolean;
   /** Where to return to when a pause ends. */
@@ -448,10 +450,10 @@ export type UiAction =
   | { type: "ui/setPreferences"; chosen: Chosen }
   | { type: "ui/setupGaps"; gaps: SetupGaps }
   | { type: "ui/tick"; at: number }
-  /** The seconds after a task ended are over: the bar settles, and a stopped task's notice goes if it offers no Follow up. */
+  /** The seconds after a task ended are over: the bar settles, and a stopped task's notice goes if it offers no Resume. */
   | { type: "ui/settle" }
-  /** A stopped task's notice that had settled is shown again. */
-  | { type: "ui/unfold" }
+  /** The task just sent goes on with a stopped one: the bar shows what that one was asked. */
+  | { type: "ui/resumes"; request: string }
   /** The voice alert `text` has been shown long enough; a newer one stays. */
   | { type: "ui/voiceAlertExpired"; text: string };
 
@@ -479,6 +481,7 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     unsaved: "",
     task: null,
     request: "",
+    sent: null,
     followUp: false,
     fromAgent: false,
     steering: null,
@@ -527,6 +530,7 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     heard: "",
     drawer: null,
     turns: [],
+    earlier: null,
   };
 }
 
@@ -566,15 +570,16 @@ export const STOPPED_WITH_VOICE = "Stopped. Cloud voice is off";
 
 /**
  * A running task that was stopped says so; anything else just closes. The task itself is over, but the person's own can
- * be followed up as a new task by the notice's Follow up (`open`). Another agent's keeps nothing, whoever stopped it.
+ * be gone on from as a new task, by Resume or Follow up. Another agent's keeps nothing, whoever stopped it.
  */
-const stopped = (state: OverlayState): OverlayState =>
-  state.phase === "stopped" ? state : isRunning(state.phase)
-    ? {
-        ...toIdle(state), phase: "stopped", message: state.liveVoice.on ? STOPPED_WITH_VOICE : STOPPED, view: "pill", fresh: true,
-        turns: state.fromAgent ? [] : [...state.turns, { request: adoptedRequest(state), summary: STOPPED }],
-      }
-    : toIdle(state);
+function stopped(state: OverlayState): OverlayState {
+  if (state.phase === "stopped") return state;
+  if (!isRunning(state.phase)) return toIdle(state);
+  const notice = { ...toIdle(state), phase: "stopped", message: state.liveVoice.on ? STOPPED_WITH_VOICE : STOPPED, view: "pill", fresh: true } as const;
+  if (state.fromAgent) return notice;
+  const turns = [...state.turns, { request: adoptedRequest(state), summary: STOPPED }];
+  return { ...notice, turns, earlier: { turns, as: "stopped", fromAgent: false, mode: taskMode(state) } };
+}
 
 /** Whether your mouse and keyboard pause the task that runs: in Act, unless Settings say otherwise (`_hands_pause` in session.py). The demo has no hands to pause for. */
 export const handsPause = (state: OverlayState): boolean => state.inputPauses && taskMode(state) === "act" && !isDemoActive(state);
@@ -598,11 +603,14 @@ export function modeRefusal(state: OverlayState, asked: Mode): string | null {
 }
 
 const picksMode = (state: OverlayState, mode: OverlayMode): OverlayState =>
-  isRunning(state.phase) ? state : { ...state, mode, agentsMode: undefined };
+  isRunning(state.phase) ? state : { ...state, mode, agentsMode: undefined, earlier: inMode(state.earlier, mode) };
+
+/** A mode set since is the one Resume goes by. */
+const inMode = (earlier: OverlayState["earlier"], mode: OverlayMode): OverlayState["earlier"] => (earlier === null ? null : { ...earlier, mode });
 
 /** An agent's "act" leaves a mode that clicks as it is, so Background stays Background. The mode of its own ended task stays too: Retry goes by it. */
 const agentSetsMode = (state: OverlayState, asked: Mode): OverlayState =>
-  clicks(asked) || modeRefusal(state, asked) !== null ? state : { ...state, mode: asked };
+  clicks(asked) || modeRefusal(state, asked) !== null ? state : { ...state, mode: asked, earlier: inMode(state.earlier, asked) };
 
 /** Where a request can be typed: the prompt, or under the answer of a finished task. */
 const TAKES_REQUEST: readonly Phase[] = ["prompt", "done", "failed"];
@@ -732,6 +740,9 @@ export function adoptedRequest(state: OverlayState): string {
   return [state.request, ...read.map((text) => `Changed while it ran: ${text}`)].join("\n\n");
 }
 
+/** What Retry sends the agent: what it was sent before, with the changes it read. */
+export const askedAgain = (state: OverlayState): string => adoptedRequest(state.sent === null ? state : { ...state, request: state.sent });
+
 /** A finished dry run of a request that makes sense alone; one that follows up on others would lose what it is about. */
 export const canRunForReal = (state: OverlayState): boolean =>
   state.phase === "done" && state.turns.length === 0 && state.steps.some((step) => step.dry);
@@ -839,11 +850,23 @@ function open(state: OverlayState, followUp: boolean): OverlayState {
     const note = liveVoice.note === VOICE_NOT_CONNECTED ? "" : liveVoice.note;
     return { ...state, ...opened, ...mic, phase: "prompt", liveVoice: { ...liveVoice, note } };
   }
-  // A stopped task is over: only its Follow up keeps what the person said for the next request, until the prompt closes.
-  if (state.phase === "stopped") return { ...toIdle(state), ...opened, ...mic, phase: "prompt", turns: followUp ? state.turns : [] };
+  // A stopped task is over: only Follow up keeps what the person said for the next request, until the prompt closes.
+  if (state.phase === "stopped") {
+    return { ...toIdle(state), ...opened, ...mic, phase: "prompt", turns: followUp ? state.turns : [], earlier: state.earlier };
+  }
+  if (followUp) return followsEarlier(state);
   // Opened while the task runs, it is to watch or steer: dictation waits for an opening after the end.
-  return { ...state, ...opened, invited: takesRequest(state.phase) };
+  return { ...state, ...opened, confirm: answeredFrom(state), invited: takesRequest(state.phase) };
 }
+
+type Earlier = NonNullable<OverlayState["earlier"]>;
+
+const followsEarlier = (state: OverlayState): OverlayState =>
+  state.earlier === null ? state : { ...state, turns: state.earlier.turns, fromAgent: state.earlier.fromAgent };
+
+/** A question the person opens from the small bar leaves it small once it is answered. */
+const answeredFrom = ({ confirm, view }: OverlayState): ConfirmRequest | null =>
+  confirm === null || view === "panel" ? confirm : { ...confirm, returnTo: view };
 
 const makeWay = (state: OverlayState, turns: Turn[]): OverlayState =>
   ({ ...toIdle(state), liveVoice: state.liveVoice, turns, voiceNext: null, phase: "prompt", view: "panel" });
@@ -856,19 +879,40 @@ export function followedUp(state: OverlayState): string {
   return last === undefined ? "" : last.request;
 }
 
+/** The task that ended before this prompt, while the next request does not go on from it. */
+export const offered = ({ turns, earlier }: OverlayState): Turn | undefined =>
+  turns.length > 0 || earlier === null ? undefined : earlier.turns.at(-1);
+
+/** The task the person stopped, while Resume can go on with it; none for any other, and for another agent's. */
+export function resumable(state: OverlayState): { request: string; mode: OverlayMode } | undefined {
+  if (state.earlier === null || state.earlier.as !== "stopped") return undefined;
+  const turn = state.phase === "stopped" ? state.turns.at(-1) : offered(state);
+  return turn && { request: turn.request, mode: state.earlier.mode };
+}
+
 /** The words in the box stay, typed or heard, and so does whether dictation listens. */
 function newTask(state: OverlayState): OverlayState {
   if (followedUp(state) === "") return state;
   const { liveVoice, draft, heard, invited } = state;
-  return { ...toIdle(state), liveVoice, draft, heard, invited, phase: "prompt", view: "panel", focused: true };
+  return { ...toIdle(state), liveVoice, draft, heard, invited, earlier: endedConversation(state), phase: "prompt", view: "panel", focused: true };
 }
 
+function endedConversation(state: OverlayState): Earlier | null {
+  if (state.phase !== "done" && state.phase !== "failed") return state.earlier;
+  // A request Private mode held back never became a task.
+  const last = state.task === null ? [] : [{ request: adoptedRequest(state), summary: state.message }];
+  const turns = [...state.turns, ...last];
+  return { turns, as: state.phase, fromAgent: state.fromAgent, mode: taskMode(state) };
+}
+
+/** The small bar is for a task that runs; one that ended is put away, and stays in History. */
 function close(state: OverlayState): OverlayState {
   if (state.phase === "prompt") return toIdle(state);
   if (state.phase === "idle" || (state.view === "pill" && !state.focused)) return state;
   // Words heard so far go, as in a closed prompt.
   const draft = withoutHeard(state);
-  return { ...keepChosenView(state), view: "pill", focused: false, invited: state.invited && state.continuous && followedUp(state) !== "", draft };
+  if (state.view === "panel" && !isRunning(state.phase)) return { ...toIdle(state), draft };
+  return { ...state, view: "pill", focused: false, invited: false, draft };
 }
 
 function settled(state: OverlayState): OverlayState {
@@ -879,7 +923,7 @@ function settled(state: OverlayState): OverlayState {
 /** Stays until it is dismissed. The controller holds it back while a task has the bar. */
 const settingsUnread = (state: OverlayState, detail: string): OverlayState => {
   const { focused, invited, turns } = state;
-  return { ...toIdle(state), phase: "failed", message: SETTINGS_UNREAD, detail, view: "panel", focused, invited, turns };
+  return { ...toIdle(state), phase: "failed", message: SETTINGS_UNREAD, detail, view: state.phase === "prompt" ? "panel" : state.view, focused, invited, turns };
 };
 
 const openingVoice = (state: OverlayState, opening: VoiceProvider | null, note = ""): OverlayState =>
@@ -915,19 +959,19 @@ function reduceKeptChoice(state: OverlayState, action: KeptChoice | AskAction): 
   }
 }
 
-type Work = Extract<UiAction, { type: "ui/submit" | "ui/newTask" | "ui/unfold" | "ui/makeWay" | "ui/pickUp" | "ui/steer" }>;
-const isWork = (action: Work | KeptChoice | AskAction): action is Work => ["ui/submit", "ui/newTask", "ui/unfold", "ui/makeWay", "ui/pickUp", "ui/steer"].includes(action.type);
+type Work = Extract<UiAction, { type: "ui/submit" | "ui/newTask" | "ui/resumes" | "ui/makeWay" | "ui/pickUp" | "ui/steer" }>;
+const isWork = (action: Work | KeptChoice | AskAction): action is Work => ["ui/submit", "ui/newTask", "ui/resumes", "ui/makeWay", "ui/pickUp", "ui/steer"].includes(action.type);
 const isGuideAction = (action: UiAction): action is GuideAction => ["ui/guideNext", "ui/endGuide"].includes(action.type);
 
-/** What gives the bar a task or the task new words, or brings a stopped one's Follow up back. */
+/** What gives the bar a task or the task new words. */
 function reduceWork(state: OverlayState, action: Work): OverlayState {
   switch (action.type) {
     case "ui/submit":
       return submit(state, action);
     case "ui/newTask":
       return newTask(state);
-    case "ui/unfold":
-      return state.phase === "stopped" ? { ...state, fresh: true } : state;
+    case "ui/resumes":
+      return { ...state, request: action.request, sent: state.request };
     case "ui/makeWay":
       return makeWay(state, action.turns);
     case "ui/pickUp":
@@ -1013,7 +1057,7 @@ function reduceUi(state: OverlayState, action: Exclude<UiAction, MicAction | Gui
       return reuse(state, action.text);
     case "ui/answer":
       if (state.phase !== "confirm" || (action.allow && !canAllow(state))) return state;
-      return { ...state, phase: "thinking", confirm: null, view: viewAfterQuestion(state, state.confirm) };
+      return { ...state, phase: "thinking", confirm: null, ...viewAfterQuestion(state, state.confirm) };
     case "ui/pictureShown":
     case "ui/pictureFailed":
       return pictureDrawn(state, action.id, action.type === "ui/pictureShown" ? "shown" : "missing");
@@ -1038,13 +1082,9 @@ function tick(state: OverlayState, at: number): OverlayState {
   return { ...state, elapsedMs: Math.max(0, at - state.startedAt) };
 }
 
-/** The person collapsed the panel a question opened: from then on the view is theirs, kept once it is answered. */
-const keepChosenView = (state: OverlayState): OverlayState =>
-  state.confirm === null ? state : { ...state, confirm: { ...state.confirm, returnTo: null, collapsed: true } };
-
-/** Once a question is over, the panel it opened goes back to the view before, unless the person is typing in it. */
-const viewAfterQuestion = (state: OverlayState, asked: ConfirmRequest | null): View =>
-  isTyping(state) || asked?.returnTo == null ? state.view : asked.returnTo;
+/** Once a question is over, the panel opened for it goes back to the view before, unless the person is typing in it. */
+const viewAfterQuestion = (state: OverlayState, asked: ConfirmRequest | null): Pick<OverlayState, "view" | "focused"> =>
+  isTyping(state) || asked?.returnTo == null ? { view: state.view, focused: state.focused } : { view: asked.returnTo, focused: false };
 
 /** True while the panel is on screen with the open question in it, so its picture can be in the page. */
 const panelShowsQuestion = (state: OverlayState): boolean => state.phase === "confirm" && state.view === "panel";
@@ -1057,12 +1097,11 @@ function pictureDrawn(state: OverlayState, id: string, picture: "shown" | "missi
   return { ...state, confirm: { ...confirm, picture } };
 }
 
-/** A question too long for the pill opens the panel, as one with a picture does, and goes back to the pill once answered. */
+/** A question too long for the pill is answered in the panel, as one with a picture is, once the person opens it. */
 function tallQuestion(state: OverlayState, id: string): OverlayState {
   const { confirm, view } = state;
   if (confirm === null || confirm.id !== id || view === "panel") return state;
-  const known = { ...confirm, tall: true };
-  return confirm.collapsed ? { ...state, confirm: known } : { ...state, view: "panel", confirm: { ...known, returnTo: view } };
+  return { ...state, confirm: { ...confirm, tall: true } };
 }
 
 /** A part counts as seen only for the open question, while the panel shows it, with its picture drawn if it has one. */
@@ -1084,7 +1123,7 @@ function letGoOfPicture(state: OverlayState): OverlayState {
   return { ...state, confirm: { ...confirm, picture: confirm.picture === "shown" ? "pending" : confirm.picture, seen: [] } };
 }
 
-function confirmOf(event: Extract<AgentEvent, { type: "confirm" }>, view: View): ConfirmRequest {
+function confirmOf(event: Extract<AgentEvent, { type: "confirm" }>): ConfirmRequest {
   // Text sent but past its limits makes the question one whose parts cannot all be shown: never "no text".
   const broken =
     (event.screen_text !== undefined && !isScreenText(event.screen_text)) || (event.target !== undefined && !isTarget(event.target));
@@ -1101,9 +1140,8 @@ function confirmOf(event: Extract<AgentEvent, { type: "confirm" }>, view: View):
     screenText: isScreenText(event.screen_text) ? [...event.screen_text] : [],
     target: isTarget(event.target) ? event.target : null,
     seen: [],
-    returnTo: (picture !== "none" || whole) && view !== "panel" ? view : null,
+    returnTo: null,
     tall: whole,
-    collapsed: false,
     unseenYes: 0,
   };
 }
@@ -1150,11 +1188,9 @@ function reduceTaskEvent(
       return addGuide(state, mark);
     }
     case "confirm": {
-      const asked = confirmOf(event, state.view);
-      // A question that follows one that opened the panel goes back to the same view.
-      const confirm = { ...asked, returnTo: asked.returnTo ?? state.confirm?.returnTo ?? null };
-      // One with a picture or a command is answered in the panel, where the picture, its text and the whole question show.
-      return { ...state, phase: "confirm", confirm, view: panelOnly(confirm) ? "panel" : state.view };
+      // One that follows another in a panel opened for that goes back to the same view.
+      const confirm = { ...confirmOf(event), returnTo: state.confirm === null ? null : state.confirm.returnTo };
+      return { ...state, phase: "confirm", confirm };
     }
     case "paused":
       return {
@@ -1202,7 +1238,7 @@ function reduceHands(state: OverlayState, event: Extract<AgentEvent, { type: "ha
   if (event.state === "free") return noticed.hands === event.agreement ? { ...noticed, hands: null } : noticed;
   // Never over a question: its buttons could not be clicked.
   if (event.task !== state.task || !isRunning(state.phase) || asking(state)) return noticed;
-  return { ...keepChosenView(noticed), hands: event.agreement, view: "pill", focused: false };
+  return { ...noticed, hands: event.agreement, view: "pill", focused: false };
 }
 
 /** A drawer shows only in the panel, and gives way to a question. */
@@ -1299,9 +1335,9 @@ export function reduce(state: OverlayState, input: OverlayInput): OverlayState {
  */
 function closeStaleConfirm(before: ConfirmRequest | null, state: OverlayState): OverlayState {
   if (state.phase === "confirm" || (state.phase === "paused" && state.resumeTo === "confirm")) return state;
-  const view = state.phase === "idle" ? state.view : viewAfterQuestion(state, before);
-  if (state.confirm === null && view === state.view) return state;
-  return { ...state, confirm: null, view };
+  const shown = state.phase === "idle" ? state : viewAfterQuestion(state, before);
+  if (state.confirm === null && shown.view === state.view) return state;
+  return { ...state, confirm: null, view: shown.view, focused: shown.focused };
 }
 
 // What the app says when the agent goes away with voice on: VOICE_LOST in src-tauri/src/agent.rs, word for word.

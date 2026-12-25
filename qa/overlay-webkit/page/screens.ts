@@ -1,8 +1,7 @@
 // Every screen of tests/screens.ts, drawn with the real stylesheet in one language. The driver asks what does not fit.
 import "../../../src/styles/glass.css";
-import { isRunning, type Phase } from "../../../src/core/overlayState";
 import { LOCALES, textIn } from "../../../src/i18n";
-import { SCREENS, type Tag } from "../../../tests/screens";
+import { SCREENS, stopGone, wordBoxes, type Tag } from "../../../tests/screens";
 
 // WebKit runs the timers of a page that is not on screen once a second. The screens only wait for what is next.
 const soon = new MessageChannel();
@@ -78,7 +77,7 @@ function toldOnHover(node: HTMLElement): boolean {
 /** Whether the node's words run over what is beside it, or a box hides part of them. */
 function cut(node: HTMLElement): boolean {
   if (!forEyes(node) || toldOnHover(node)) return false;
-  const words = lines(node);
+  const words = wordBoxes(node);
   return words.some((line) => besides(line, node.getBoundingClientRect())) || hidden(words, node);
 }
 /** The bar's window is as large as the bar itself (src/ui/barRoom.ts); the other windows are as wide as the page. */
@@ -108,11 +107,6 @@ function covered(node: HTMLElement): boolean {
   const hit = document.elementFromPoint(left + width / 2, top + height / 2);
   return hit !== null && !node.contains(hit) && hit.closest("label")?.contains(node) !== true;
 }
-/** The screen on which clicks go through the bar: only the stop key ends the task there. */
-const NO_STOP = "clicks go through";
-/** Whether a task runs with no Stop on the screen. */
-const stopGone = (name: string, drawn: HTMLElement[]): boolean =>
-  name !== NO_STOP && isRunning(root.dataset["phase"] as Phase) && !drawn.some((node) => node.matches("button") && node.querySelector(".btn-label")?.textContent === textIn(tag).bar.buttons.stop.label);
 const crossing = (a: DOMRect, b: DOMRect): boolean =>
   Math.min(a.right, b.right) - Math.max(a.left, b.left) > 2 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 4;
 /** What is left of an area inside every box around it that hides or scrolls the rest. */
@@ -163,7 +157,7 @@ const screens = {
       ["hint cut", hintCut], ["two lines", wraps], ["no picture", missing],
       ["not visible", unseen], ["covered", covered],
     ];
-    return [...drawn.flatMap((node) => flaws.filter(([, has]) => has(node)).map(([flaw]) => `${flaw}: ${named(node)}`)), ...overlaps(drawn), ...(stopGone(shown, drawn) ? ["no Stop"] : []), ...errors];
+    return [...drawn.flatMap((node) => flaws.filter(([, has]) => has(node)).map(([flaw]) => `${flaw}: ${named(node)}`)), ...overlaps(drawn), ...(stopGone(shown, root, drawn, tag) ? ["no Stop"] : []), ...errors];
   },
   /** The part of the page that has something on it. */
   extent(): number[] {

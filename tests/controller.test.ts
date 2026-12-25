@@ -675,9 +675,10 @@ describe("Controller", () => {
       allow: "Allow",
       preview: "data:image/png;base64,iVBORw0KGgo=",
     });
-    expect(last().view).toBe("panel");
+    expect(last().view).toBe("pill");
     controller.handle({ type: "answer", allow: true });
     expect(transport.sent.map((c) => c.type)).toEqual(["start"]);
+    controller.handle({ type: "open" });
     controller.handle({ type: "picture", id: "c2", shown: true });
     // Drawn is not enough: the picture and the question must have been in the panel's visible area too.
     controller.handle({ type: "answer", allow: true });
@@ -686,7 +687,7 @@ describe("Controller", () => {
     controller.handle({ type: "seen", id: "c2", part: "question" });
     controller.handle({ type: "answer", allow: true });
     expect(transport.sent.at(-1)).toEqual({ type: "answer", task: "t1", id: "c2", allow: true });
-    // The question opened the panel over the pill: answering it goes back to the pill.
+    // Opened from the pill for this question: answering it goes back to the pill.
     expect(last().view).toBe("pill");
   });
 
