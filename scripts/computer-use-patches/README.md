@@ -56,6 +56,8 @@ Each patch's note says what it does in full. In short:
   so a model need not guess a sleep while a page loads. Only the read it returns is shown to the model. The search it
   just typed does not count as a result (unless `until_text` is all of it), though the window title, the tab, the
   address and the search box all show it.
+- `0020-say-why-the-keyboard-cannot-type-a-text-on-linux.patch`: on Linux, text that cannot be typed with the keyboard
+  layout is refused with that reason and a pointer to `paste(text)`, not with "No confirmed route".
 - `0021-find-and-place-the-controls-of-gtk4-windows.patch`: on Linux with X11, the controls of a GTK4 window are found
   wherever the window stands, not only in the top left corner. Pointer input is refused where GTK4 reports a
   wrong place or something hidden is in the way: in a popover, scrolled out of view, on a page that is not shown.
