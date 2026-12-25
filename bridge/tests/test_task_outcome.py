@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 from openskydive_bridge import live_brain
+from openskydive_bridge.element_labels import ElementLabels
 from openskydive_bridge.task_outcome import TaskOutcome
 
 from .test_session import Overlay, Scripted
@@ -880,7 +881,7 @@ async def streamed(monkeypatch, request, desk, *replies):
     from .test_live_brain import ENV, FakeWire, act
 
     monkeypatch.setattr(time, "sleep", lambda seconds: None)
-    says = [live_brain.Reply(text=reply, input_tokens=10) if isinstance(reply, str) else
+    says = [reply if isinstance(reply, live_brain.Reply) else live_brain.Reply(text=reply, input_tokens=10) if isinstance(reply, str) else
             [act(f"{n}_{k}", name, app=1, **more) for k, (name, more) in enumerate(reply if isinstance(reply, list) else [reply])]
             for n, reply in enumerate(replies)]
     left = [*says, *([act(90 + n, "finish", answer="已完成")] for n in range(5))]
@@ -939,6 +940,46 @@ async def test_a_look_of_the_models_own_counts_as_before(monkeypatch, does):
 
 async def test_text_typed_as_the_form_closed_is_judged_by_what_a_look_shows(monkeypatch):
     assert (await streamed(monkeypatch, NAMED, Desk(), LOOK, [MORE, CONFIRM], LOOK))[0] == "failed"
+
+
+async def test_a_look_for_a_new_connection_does_not_forget_a_form(monkeypatch):
+    from .test_live_brain import act
+
+    grown = live_brain.Reply(calls=[act(7, "click", app=1, **CONFIRM[1])], input_tokens=live_brain.QwenWire.reopen_at + 1)
+    ended, codes = await streamed(monkeypatch, TICKED, Desk(stays=True), LOOK, TICK, grown)
+    assert ended == "done" and codes[-1] != codes[-2] and re.search(r"full=True\)$", codes[-1])
+
+
+class Renaming(Desk):
+    ok = property(lambda self: "OK" if self.box == "x" else "取消", lambda self, name: None)
+
+
+async def test_a_button_that_was_named_cancel_before_does_not_cancel_the_form(monkeypatch):
+    assert (await streamed(monkeypatch, TICKED, Renaming(), LOOK, TICK, CONFIRM))[0] == "done"
+
+
+def test_a_button_counts_by_the_name_it_has_now():
+    for names, met in ((("取消", "完成"), True), (("取消", "Submit"), True), (("完成", "取消"), False)):
+        check, labels = TaskOutcome("勾选加急"), ElementLabels()
+        for name in names:
+            tree = f'Window 0, App: "Form".\nTree: full\n9 [x] checkbox 加急 | 4 button {name}'
+            check.saw(tree)
+            labels.saw(tree)
+        code = "app.element(4).click()"
+        check.refusal(code, labels.of(code), "关闭", labels.newest(code))
+        check.saw(f'{live_brain.HAS_CLOSED.format(window=2)}\nApp: "Form".\nTree: full\nWindow 0: "List"; window=0\n1 text Menu')
+        assert (check.failure() is None) is met
+
+
+@pytest.mark.parametrize("request_text, good, bad", [("勾选加急", "9 [x] checkbox 加急", "9 [ ] checkbox 加急"),
+                                                     ("把“Name”改为“Bob”", "8 text field Name, Value: Bob", "8 text field Name, Value: Ann")])
+def test_what_is_later_shown_as_wrong_is_no_longer_kept(request_text, good, bad):
+    closed = f'{live_brain.HAS_CLOSED.format(window=2)}\nApp: "Form".\nTree: full\nWindow 0: "List"; window=0\n1 text Menu'
+    check = TaskOutcome(request_text)
+    for step, shown in ("button OK", good), ("button OK", closed), ("button Edit", bad), ("button Reset", good), ("button Cancel", closed):
+        check.refusal("app.element(4).click()", step)
+        check.saw(shown if shown is closed else f'Window 0, App: "Form".\nTree: full\n{shown}')
+    assert check.failure() is not None
 
 
 def test_a_dialog_that_is_cancelled_does_not_touch_another_app():

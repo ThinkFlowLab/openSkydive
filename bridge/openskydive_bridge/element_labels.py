@@ -166,6 +166,7 @@ class ElementLabels:
     def __init__(self):
         self._words: OrderedDict[int, list[str]] = OrderedDict()  # ordinary labels, latest first
         self._risky: OrderedDict[int, list[str]] = OrderedDict()  # labels the gate asks about
+        self._newest: OrderedDict[int, list[str]] = OrderedDict()
         # Numbers last seen as items of a menu or popup that belongs to a window (a context menu): it closes when the
         # person answers a question about one of them, so such an item is not asked about (authorizer.MENU_CLOSES).
         self._menu: OrderedDict[int, None] = OrderedDict()
@@ -180,6 +181,8 @@ class ElementLabels:
             return
         windows = "" if element else without_element_reads(text)  # where a menu can be seen whole
         for number, labels in _tree_labels(text).items():
+            self._newest[number] = labels.all()
+            self._newest.move_to_end(number)
             if labels.ordinary:
                 earlier = self._words.pop(number, [])
                 latest = labels.ordinary[::-1]
@@ -199,6 +202,8 @@ class ElementLabels:
             self._menu.popitem(last=False)
         while len(self._words) > MAX_ELEMENTS:
             self._words.popitem(last=False)  # the numbers not seen for longest
+        while len(self._newest) > MAX_ELEMENTS:
+            self._newest.popitem(last=False)
         while len(self._risky) > MAX_RISKY:
             self._risky.popitem(last=False)
 
@@ -210,6 +215,9 @@ class ElementLabels:
         """Every label the elements this code names had in the trees seen so far, one line each: what the code surely acts
         on, for a rule that stops a step without asking."""
         return self._lines(_written_numbers(code))
+
+    def newest(self, code: str) -> str:
+        return "\n".join(words for number in dict.fromkeys(_written_numbers(code)) for words in self._newest.get(number, []))
 
     def to_ask_about(self, code: str, possible: Iterable[int] = ()) -> str:
         """The same, with the elements the code may act on (``_guessed_numbers``, and ``possible``, those found by
