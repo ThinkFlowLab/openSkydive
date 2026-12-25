@@ -8,7 +8,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
-use tauri::menu::{Menu, MenuBuilder};
+use tauri::menu::{Menu, MenuBuilder, MenuItem, MenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize, RunEvent, WebviewUrl,
@@ -27,13 +27,14 @@ use crate::doctor::Options;
 use crate::hands::{self, Hands, Received};
 use crate::history::{History, HistoryEntry};
 use crate::key_hold::{self, KeyLine};
-use crate::keys::{self, key_variable, KeyVault, SystemVault};
+use crate::keys::{self, key_variable, KeyVault, ServerVault, SystemVault};
 use crate::layout::{
     area_of, bar_origin, bar_room, clamp_size, dragged, first_stop, mascot_area, mascot_origin, mascot_shows,
     moved_to, popover_origin, spot_of, spot_origin, Area, Drag, MascotAway, Placement, Spot, ToldRoom,
 };
 use crate::login_env;
 use crate::login_item;
+use crate::native_text::{native_text, NativeText};
 use crate::notes::{self, AppNotes, NotesFile};
 use crate::one_copy::{self, Ask, Asks, Running, Start};
 use crate::permissions::{self, Permissions};
@@ -41,7 +42,7 @@ use crate::providers::{required_variable, ADDRESS_VARIABLE, PROVIDERS};
 use crate::remote::{self, BarInbox, RemoteAction, RemoteHub, Reply};
 use crate::ring::{self, Marks, Ring};
 use crate::running_apps;
-use crate::settings::{Appearance, FileStore, InForce, OverlayMode, QwenWorkspace, Settings, SettingsStore, VoicePictures, VoiceSource};
+use crate::settings::{Appearance, FileStore, InForce, OverlayMode, QwenWorkspace, Settings, SettingsStore, UiLanguage, VoicePictures, VoiceSource};
 use crate::shortcuts::{self, Platform};
 use crate::install::{self, Installer, Install};
 use crate::update::{self, CheckError, Curl, LastCheck, Os, Update, Version, Wake};
@@ -176,6 +177,9 @@ fn invocation_for(settings: &Settings, dir: &std::path::Path, env_fake: bool, wi
         .extend(background_input_env(windows, background_input(settings, env_fake)));
     invocation.env.push(crate::brain::choice_env(settings));
     invocation.env.push(("PYTHONUNBUFFERED".into(), "1".into()));
+    // Over what the bridge would inherit from the app, whatever runs the tasks. `bridge_invocation` adds the key that is
+    // for the server in use after it, and the later value counts.
+    invocation.env.push((keys::SERVER_KEY.into(), String::new()));
     invocation
 }
 
@@ -196,9 +200,7 @@ fn bridge_invocation(app: &AppHandle) -> Invocation {
         && !invocation.args.iter().any(|arg| arg == "--fake")
         && task_key != Some("OPENAI_API_KEY");
     for name in task_key.into_iter().chain(preview.then_some("OPENAI_API_KEY")) {
-        if let Some(value) = keys::find_key(name, &login_env::lookup, &SystemVault) {
-            invocation.env.push((name.into(), value));
-        }
+        invocation.env.extend(server_vault(&settings, None).given(name));
     }
     invocation.env.push(("OPENSKYDIVE_BAR".into(), "1".into()));
     invocation.env.extend(settings.address_env(&login_env::lookup));
@@ -227,6 +229,11 @@ fn has_what_it_needs(settings: &Settings, invocation: &Invocation) -> bool {
         Some(brain) => brain.needs().iter().all(|needed| given(needed)),
         None => required_variable(&settings.model.provider).is_none_or(given),
     }
+}
+
+/// The system keychain as the custom server at `address` sees it, or the one in use (`Settings::server_address`).
+fn server_vault<'a>(settings: &'a Settings, address: Option<&'a str>) -> ServerVault<'a> {
+    ServerVault { vault: &SystemVault, settings, shell: &login_env::lookup, address }
 }
 
 /// Finds a variable as a model's key is found: the environment, the login shell, then the keychain.
@@ -990,7 +997,7 @@ fn keep_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Setting
     }
     let before = core.store.load();
     settings.check_since(&before)?;
-    let settings = settings.with_voice_consent_since(&before);
+    let settings = settings.with_voice_consent_since(&before).with_unnamed_key_kept(&before).with_model_listed(&before, |each| own_model_is_ready(each, &login_env::lookup, &SystemVault));
     crate::brain::check(&before, &settings, cfg!(target_os = "linux"), &key_lookup(&login_env::lookup, &SystemVault))?;
     core.store.save(&settings).map_err(|e| e.to_string())?;
     put_into_effect(&app, &core, &settings);
@@ -1012,7 +1019,7 @@ fn put_into_effect(app: &AppHandle, core: &Core, settings: &Settings) {
         set_remote(app, settings.mcp_enabled);
     }
     if before.ui_language != settings.ui_language {
-        refresh_tray(app);
+        refresh_native_text(app, settings.ui_language);
     }
     nudge_update_check(core, &before, settings);
     if before.shortcuts != settings.shortcuts {
@@ -1254,10 +1261,12 @@ fn clear_history(core: tauri::State<'_, Core>) -> Result<(), String> {
 }
 
 /// Whether this provider's key was found, chosen in Settings or not. Async, so a slow login shell never holds up the
-/// main thread.
+/// main thread. `server` is a custom server's address, as `Settings::server_address` takes it.
 #[tauri::command]
-async fn key_status(provider: String) -> KeyStatus {
-    key_status_of(&provider, &login_env::lookup, &SystemVault)
+async fn key_status(app: AppHandle, provider: String, server: Option<String>) -> KeyStatus {
+    let settings = app.state::<Core>().store.load();
+    let vault = server_vault(&settings, server.as_deref());
+    key_status_of(&provider, &|name| vault.from_shell(name), &vault)
 }
 
 /// Names only, never a value.
@@ -1311,8 +1320,9 @@ async fn brain_status(app: AppHandle) -> BTreeMap<&'static str, crate::brain::St
 }
 
 #[tauri::command]
-fn store_key(app: AppHandle, core: tauri::State<'_, Core>, variable: String, key: String) -> Result<(), String> {
-    keys::store_key(&SystemVault, &variable, &key)?;
+fn store_key(app: AppHandle, core: tauri::State<'_, Core>, variable: String, key: String, server: Option<String>) -> Result<(), String> {
+    let settings = core.store.load();
+    keys::store_key(&server_vault(&settings, server.as_deref()), &variable, &key)?;
     core.agent.restart();
     start_bridge(&app);
     // The windows read which voice is set up when they hear of changed settings, and a key can complete it.
@@ -1421,7 +1431,7 @@ async fn check_model_setup(app: AppHandle, window: WebviewWindow, online: bool) 
 fn model_setup_lines(dir: &std::path::Path, settings: &Settings, online: impl Fn() -> bool) -> Vec<crate::doctor::Line> {
     let demo = settings.model.is_demo() || demo_from_env();
     model_setup_lines_with(settings, demo, &login_env::lookup, online, |model, address, ping, bg| {
-        crate::doctor::inspect(dir, model, address, Options { ping, json: false }, bg)
+        crate::doctor::inspect(dir, model, address, &server_vault(settings, None), Options { ping, ..Options::default() }, bg)
     })
 }
 
@@ -1451,6 +1461,7 @@ fn setup_lines(dir: &std::path::Path, settings: &Settings, online: impl Fn() -> 
         dir,
         if brain.is_some() || demo { &runtime_only } else { &settings.model },
         if brain.is_some() || demo { None } else { settings.address_env(&login_env::lookup) },
+        &server_vault(settings, None),
         Options { ping: brain.is_none() && online(), json: false },
         background_input(settings, demo),
     );
@@ -1727,6 +1738,11 @@ fn model_is_ready(settings: &Settings, shell: &dyn Fn(&str) -> Option<String>, v
         let lookup = key_lookup(shell, vault);
         return brain.needs().iter().all(|name| settings.variable(name, &lookup).is_some_and(|v| !v.is_empty()));
     }
+    own_model_is_ready(settings, shell, vault)
+}
+
+/// The same for the model the person set, whether or not a realtime model runs the tasks.
+fn own_model_is_ready(settings: &Settings, shell: &dyn Fn(&str) -> Option<String>, vault: &dyn KeyVault) -> bool {
     match required_variable(&settings.model.provider) {
         None => true,
         Some(ADDRESS_VARIABLE) => settings.address_env(shell).is_some(),
@@ -1741,12 +1757,10 @@ fn show_welcome(app: &AppHandle) {
         return;
     }
     let url = WebviewUrl::App("index.html?view=welcome".into());
-    // Windows and Linux list the providers with the keys found, which takes more room.
-    let height = if cfg!(target_os = "macos") { 590.0 } else { 680.0 };
     let shown = WebviewWindowBuilder::new(app, WELCOME, url)
-        .title("Welcome to openSkydive")
+        .title(native_text_now(app).windows.welcome)
         .browser_accelerator_keys(RELOADS)
-        .inner_size(520.0, height)
+        .inner_size(520.0, 680.0)
         .resizable(false)
         .center()
         .build()
@@ -1839,7 +1853,7 @@ fn show_settings(app: &AppHandle, pane: &str) {
     }
     let url = WebviewUrl::App(format!("index.html?view=settings&pane={pane}").into());
     let _ = WebviewWindowBuilder::new(app, SETTINGS, url)
-        .title("openSkydive Settings")
+        .title(native_text_now(app).windows.settings)
         .browser_accelerator_keys(RELOADS)
         .inner_size(860.0, 620.0)
         .min_inner_size(720.0, 520.0)
@@ -1855,8 +1869,9 @@ fn glass_effect() -> tauri::utils::config::WindowEffectsConfig {
     EffectsBuilder::new().effect(Effect::HudWindow).state(EffectState::Active).build()
 }
 
-/// Built once and kept: on Linux the menu must outlive the call that opens it.
+/// Kept: on Linux the menu must outlive the call that opens it.
 struct MascotMenu {
+    hide: MenuItem<tauri::Wry>,
     menu: Menu<tauri::Wry>,
 }
 
@@ -1865,8 +1880,9 @@ fn hides_mascot(menu_choice: &str) -> bool {
 }
 
 fn build_mascot_menu(app: &AppHandle) -> tauri::Result<()> {
-    let menu = MenuBuilder::new(app).text(HIDE_MASCOT, "Hide until next start").build()?;
-    app.manage(MascotMenu { menu });
+    let hide = MenuItemBuilder::with_id(HIDE_MASCOT, native_text_now(app).menu.hide_mascot).build(app)?;
+    let menu = MenuBuilder::new(app).item(&hide).build()?;
+    app.manage(MascotMenu { hide, menu });
     // This hears every menu's choices, the tray's too.
     app.on_menu_event(|app, event| {
         if hides_mascot(event.id.as_ref()) {
@@ -2261,21 +2277,37 @@ const MENU_ICON: tauri::image::Image<'static> = tauri::include_image!("icons/32x
 
 const TRAY: &str = "main";
 
+/// The menus' and windows' words, in the interface's language now.
+fn native_text_now(app: &AppHandle) -> NativeText {
+    native_text(app.state::<Core>().store.load().ui_language)
+}
+
+/// Puts the menus and the open windows' titles in the language picked just now.
+fn refresh_native_text(app: &AppHandle, language: UiLanguage) {
+    refresh_tray(app);
+    let words = native_text(language);
+    let renamed = app.state::<MascotMenu>().hide.set_text(words.menu.hide_mascot);
+    let titles = [(SETTINGS, words.windows.settings), (WELCOME, words.windows.welcome)];
+    let titled = titles.iter().filter_map(|(label, title)| window(app, label).map(|open| open.set_title(title)));
+    for failed in std::iter::once(renamed).chain(titled).filter_map(Result::err) {
+        eprintln!("openSkydive: could not change a menu or title to the new language: {failed}");
+    }
+}
+
 fn tray_menu(app: &AppHandle, update: Option<&Update>) -> tauri::Result<Menu<tauri::Wry>> {
-    let zh = app.state::<Core>().store.load().ui_language == crate::settings::UiLanguage::SimplifiedChinese;
-    let setup = if cfg!(target_os = "macos") { "权限与密钥…" } else { "设置与密钥…" };
+    let words = native_text_now(app).menu;
     let menu = MenuBuilder::new(app).icon("about", "openSkydive", MENU_ICON);
     let menu = match update {
-        Some(update) => menu.text("update", if zh { format!("发现新版本 {}", update.version) } else { format!("Update available: {}", update.version) }),
+        Some(update) => menu.text("update", words.update(&update.version)),
         None => menu,
     };
     menu.separator()
-        .text("open", if zh { "打开 openSkydive" } else { "Open openSkydive" })
-        .text("history", if zh { "任务历史" } else { "History" })
-        .text("settings", if zh { "设置…" } else { "Settings…" })
-        .text("welcome", if zh { setup } else { permissions::SETUP_ITEM })
+        .text("open", &words.open)
+        .text("history", &words.history)
+        .text("settings", &words.settings)
+        .text("welcome", words.welcome())
         .separator()
-        .text("quit", if zh { "退出 openSkydive" } else { "Quit openSkydive" })
+        .text("quit", &words.quit)
         .build()
 }
 
@@ -2546,6 +2578,7 @@ fn check_setup_if_asked(context: &tauri::Context) {
         &bridge_dir(resources.ok()),
         &settings.model,
         settings.address_env(&login_env::lookup),
+        &server_vault(&settings, None),
         asked,
         background,
     ));
@@ -2685,6 +2718,7 @@ pub fn run() {
             app.manage(crate::voice::Voice::default());
             let store = FileStore::new(config.join("settings.json"));
             store.move_work_in_background();
+            store.note_unnamed_entry(&login_env::lookup);
             let in_force = InForce::new(store.load());
             app.manage(Core {
                 agent,
@@ -3049,6 +3083,24 @@ mod tests {
 
     fn address_in_shell(name: &str) -> Option<String> {
         (name == ADDRESS_VARIABLE).then(|| "http://from-shell/v1".into())
+    }
+
+    #[test]
+    fn no_bridge_inherits_a_custom_servers_key_from_the_app() {
+        let custom = r#"{"model":{"provider":"custom","model":"m"},"customAddress":"https://my-server/v1"}"#;
+        let streaming = r#"{"model":{"provider":"custom","model":"m"},"customAddress":"https://my-server/v1","taskModel":"gemini-live"}"#;
+        for json in ["{}", custom, streaming] {
+            let settings: Settings = serde_json::from_str(json).unwrap();
+            let mut invocation = invocation_for(&settings, std::path::Path::new("/bridge"), false, false);
+            let value = |invocation: &Invocation| {
+                let command = invocation.command();
+                let found = command.get_envs().find(|(name, _)| *name == "OPENSKYDIVE_API_KEY");
+                found.and_then(|(_, value)| value).map(|value| value.to_string_lossy().into_owned())
+            };
+            assert_eq!(value(&invocation).as_deref(), Some(""), "{json}");
+            invocation.env.push(("OPENSKYDIVE_API_KEY".into(), "for-this-server".into()));
+            assert_eq!(value(&invocation).as_deref(), Some("for-this-server"));
+        }
     }
 
     #[test]

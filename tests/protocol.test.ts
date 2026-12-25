@@ -192,3 +192,22 @@ describe("hands", () => {
     });
   });
 });
+
+describe("which of the bridge's sentences a text is", () => {
+  const paused = (say: unknown): unknown =>
+    parseEvent(JSON.stringify({ dir: "event", type: "paused", task: "t1", reason: "Paused", resumable: true, say }))?.say;
+  const code = { code: "paused.byButton", values: {} };
+
+  it("is read for a text the event has", () => {
+    expect(paused({ reason: code })).toEqual({ reason: code });
+    expect(paused({ reason: { code: "a", values: { n: 2, app: "Mail" }, more: 1 } })).toEqual({ reason: { code: "a", values: { n: 2, app: "Mail" } } });
+  });
+
+  it.each([
+    ["none", undefined], ["no object", "x"], ["a field the event has not", { detail: code }], ["no code", { reason: { values: {} } }],
+    ["no values", { reason: { code: "a" } }], ["a value that is no text", { reason: { code: "a", values: { x: { html: "b" } } } }],
+  ])("is left out, and the event kept, for %s", (_, say) => {
+    expect(paused(say)).toBeUndefined();
+    expect(parseEvent(JSON.stringify({ dir: "event", type: "paused", task: "t1", reason: "Paused", resumable: true, say }))).toMatchObject({ reason: "Paused" });
+  });
+});

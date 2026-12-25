@@ -185,3 +185,99 @@ async def test_a_plan_s_result_passes_the_hints_without_an_error():
     rail._hints = SimpleNamespace(after_tool_call=nothing)
     await rail.after_tool_call(SimpleNamespace(inputs=SimpleNamespace(
         tool_name="run_plan", tool_msg=ToolMessage(content="1. Press 7 -> ok", tool_call_id="p"))))
+
+
+async def test_a_keypad_on_one_line_is_still_a_tree_to_later_compactions():
+    """computer-use finds a reply's trees by where they begin and end, and only while the reply is the one it saw."""
+    from computer_use_agent.history import _digest, _observation_history
+
+    tree = ("Window 0, App: \"pad\"; computer.app('application:1a').read(window=0).\nTree: full\n0 window Pad\n\t"
+            + " | ".join(f"{i} button {i - 1}" for i in range(1, 11)))
+    text = "receipt\n\n" + tree
+    message = ToolMessage(content=text, tool_call_id="t")
+    message.metadata["computer_use_observations"] = {
+        "digest": _digest(text), "observations": [(9, len(text), _digest(tree))]}
+    rail = HintRail(toolkit=SimpleNamespace())
+
+    async def seen(ctx):
+        return None
+
+    rail._hints = SimpleNamespace(after_tool_call=seen)
+    await rail.after_tool_call(SimpleNamespace(inputs=SimpleNamespace(
+        tool_msg=message, tool_name="computer_use", tool_args={"code": "app.read()"})))
+    (start, end, digest), = _observation_history(message)["observations"]
+    assert message.content[:start] == "receipt\n\n" and end == len(message.content)
+    assert "on-screen keys" in message.content[start:end] and digest == _digest(message.content[start:end])
+
+
+async def test_the_keys_with_their_numbers_are_not_dropped_for_a_later_line_without_them():
+    from computer_use_agent.history import _digest, compact_observations
+
+    tree = ("Window 0, App: \"pad\"; computer.app('application:1a').read(window=0).\nTree: full\n0 window Pad\n\t"
+            + " | ".join(f"{i} button {i - 1}" for i in range(1, 11)))
+    rail = HintRail(toolkit=SimpleNamespace())
+
+    async def seen(ctx):
+        return None
+
+    rail._hints = SimpleNamespace(after_tool_call=seen)
+    messages = []
+    for code in ("app.read()", "app.read()", 'app.type_text("1", window=0)'):
+        messages.append(ToolMessage(content=tree, tool_call_id="t", metadata={
+            "computer_use_observations": {"digest": _digest(tree), "observations": [(0, len(tree), _digest(tree))]}}))
+        await rail.after_tool_call(SimpleNamespace(inputs=SimpleNamespace(
+            tool_msg=messages[-1], tool_name="computer_use", tool_args={"code": code})))
+    assert ["9 button 8" in m.content for m in messages] == [False, True, False]
+    compact_observations(messages)
+    assert "9 button 8" in messages[1].content
+
+
+async def test_a_keypad_in_the_first_look_is_one_line_and_the_model_s_next_read_lists_its_keys():
+    """12-25: the calculator the bridge had read was given as 28 numbered buttons, and the model pressed them one by
+    one; in a read of its own they are one line that says they can be typed (screen_keys.py)."""
+    from openskydive_bridge.first_look import exchange, look_code
+    from openskydive_bridge.jiuwen_rails import FirstLookRail
+    from openskydive_bridge.screen_keys import ScreenKeys
+
+    from .test_screen_keys import CALC, READ, SHORT
+
+    given = []
+    context = SimpleNamespace(get_messages=lambda: [], set_messages=given.extend)
+    keys = ScreenKeys()
+    await FirstLookRail(lambda: exchange(look_code("win32calc"), "Read win32calc", CALC), keys).before_model_call(
+        SimpleNamespace(context=context))
+    assert given[-1].content == SHORT
+    assert keys.show([CALC], *READ) == [CALC]
+
+
+@pytest.mark.parametrize("closed", [True, False], ids=["opened", "running"])
+async def test_the_model_s_first_view_of_a_keypad_says_to_type_on_it(closed):
+    """Through the agent's own rails: an opened Calculator given as thirty numbered buttons was pressed key by key, so
+    the time won by opening it first was lost again (12-25, Windows)."""
+    from openskydive_bridge.jiuwen_agent import JiuwenAgent
+    from openskydive_bridge.open_first import Hints
+
+    from .test_open_first import RUNNING, Toolkit, act, agent_with, authorizing
+    from .test_screen_keys import CALC, READ, SHORT
+
+    listed = "'win32calc' 0 window(s), also 'Calculator'"
+    toolkit = Toolkit(read=CALC, running=RUNNING if closed else listed.replace(" 0 ", " 1 "), closed=listed if closed else "")
+    words, sent, given, rails = "Open Calculator and work out 12*7", [], [], {}
+    hints = Hints()
+    hints.remember(words, "Calculator", False)
+    agent = agent_with(toolkit, sent, hints=hints, kind=JiuwenAgent)
+
+    class Agent:
+        async def invoke(self, inputs):
+            context = SimpleNamespace(get_messages=lambda: [], set_messages=given.extend)
+            rails.update({type(rail).__name__: rail for rail in agent._rails(toolkit)})
+            await rails["FirstLookRail"].before_model_call(SimpleNamespace(context=context))
+            return {"output": "done"}
+
+    agent._agent = Agent()
+    await agent.run(act(words), "c", lambda kind, data: None, authorizing([], words=words))
+    seen = given[-1].content
+    assert seen.startswith(SHORT) and "button 7" not in seen
+    assert 'typed all at once with app.type_text("...", window=0) as the characters of a keyboard' in seen
+    assert "such as + - * / =" in seen
+    assert rails["HintRail"].screen_keys.show([CALC], *READ) == [CALC]  # "read again to click one" holds

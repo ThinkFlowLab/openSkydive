@@ -6,7 +6,9 @@ import { defaultBindings, keyLabels, NO_KEY_LABELS, type KeyLabels } from "../sr
 import { routeKey, routeShortcut } from "../src/core/shortcutRouter";
 import type { VoiceProvider, VoiceSource } from "../src/core/protocol";
 import type { HistoryItem } from "../src/settings/api";
-import { createView, LOOK_AGAIN_MS, PAGE_SEEING, SEEN_AFTER_MS, SPEAKING_HOLD, VOICE_PAUSE, type Intent, type Seeing } from "../src/ui/view";
+import { LOCALES, textIn } from "../src/i18n";
+import { asBridge } from "./asBridge";
+import { createView, LOOK_AGAIN_MS, PAGE_SEEING, SEEN_AFTER_MS, type Intent, type Seeing } from "../src/ui/view";
 
 let root: HTMLElement;
 let intents: Intent[];
@@ -199,7 +201,7 @@ describe("running", () => {
     });
 
     it("keeps its place, greyed out, while the task is paused", () => {
-      show(reduce(working({ mode: "background" }), { type: "paused", task: "t1", reason: "Paused", resumable: true }));
+      show(reduce(working({ mode: "background" }), asBridge({ type: "paused", task: "t1", reason: "Paused", resumable: true })));
       expect(names()).toEqual(["Resume", "Show steps", "Pause", "Stop"]);
       expect(button("Pause").disabled).toBe(true);
     });
@@ -395,7 +397,7 @@ describe("your move", () => {
   const working: OverlayInput[] = [...started, { type: "step", task: "t1", n: 1, title: "Typing the reply", dry: false }];
 
   it("shows why it paused, with Resume and Stop", () => {
-    show(state([...working, { type: "paused", task: "t1", reason: "You are using the window the agent needs", resumable: true }]));
+    show(state([...working, asBridge({ type: "paused", task: "t1", reason: "You are using the window the agent needs", resumable: true })]));
     expect(text("[data-part=title]")).toBe("You are using the window the agent needs");
     button("Resume").click();
     button("Stop").click();
@@ -405,7 +407,7 @@ describe("your move", () => {
   it.each(["mac", "windows", "linux"] as const)("opens from its Show steps button while paused, with no key on it, on %s", (platform) => {
     const keys = keyLabels(defaultBindings(platform), platform);
     createView(root, (intent) => intents.push(intent), () => keys, true, noHistory)(
-      state([...working, { type: "paused", task: "t1", reason: "Paused", resumable: true }]),
+      state([...working, asBridge({ type: "paused", task: "t1", reason: "Paused", resumable: true })]),
     );
     const names = [...root.querySelectorAll("[data-part=pill] button")].map((b) => b.getAttribute("aria-label") ?? b.firstChild?.textContent);
     expect(names).toEqual(["Resume", "Show steps", "Stop"]);
@@ -415,7 +417,7 @@ describe("your move", () => {
   });
 
   it("offers no Resume while the agent waits for you to let go of the mouse, since it could not end that wait", () => {
-    const waiting: OverlayInput = { type: "paused", task: "t1", reason: "Waiting until you stop using the mouse and keyboard", resumable: false };
+    const waiting: OverlayInput = asBridge({ type: "paused", task: "t1", reason: "Waiting until you stop using the mouse and keyboard", resumable: false });
     show(state([...working, waiting]));
     expect(text("[data-part=title]")).toBe("Waiting until you stop using the mouse and keyboard");
     expect(() => button("Resume")).toThrow();
@@ -453,13 +455,26 @@ describe("guide", () => {
     expect(text("[data-part=meta]")).toBe("Guide · 1 of 2");
   });
 
+  it("counts a single pointer too", () => {
+    show(state([...started, { ...mark(1, "Click Export, top right"), total: 1 } as OverlayInput]));
+    expect(text("[data-part=meta]")).toBe("Guide · 1 of 1");
+  });
+
   it("offers Next, then Done on the last pointer", () => {
     show(state(guiding));
+    expect(button("Next").classList.contains("primary")).toBe(true);
     button("Next").click();
     show(state([...guiding, { type: "ui/guideNext" }]));
     button("Done").click();
     expect(intents).toEqual([{ type: "guideNext" }, { type: "guideNext" }]);
   });
+});
+
+it("says the whole note beside the title on hover, where the pill has to cut it", () => {
+  show({ ...state([...started, { type: "live_voice", on: true, connected: true, spent_usd: 0, reason: "" }, { type: "paused", task: "t1", reason: "Paused", resumable: true }, { type: "voice_queue", text: "next one", count: 1 }]), view: "pill" });
+  const note = root.querySelector<HTMLElement>("[data-part=meta]");
+  expect(note?.textContent).toBe("Request queued. Open the panel for options.");
+  expect(note?.title).toBe(note?.textContent);
 });
 
 describe("guide steps from a live agent, whose count is not known", () => {
@@ -2222,7 +2237,7 @@ describe("changing course while the task works", () => {
     show(
       state([
         ...working,
-        { type: "paused", task: "t1", reason: "Paused", resumable: true },
+        asBridge({ type: "paused", task: "t1", reason: "Paused", resumable: true }),
         { type: "ui/steer", text: "Not 30" },
         { type: "steer", task: "t1", state: "taken" },
       ]),
@@ -2334,7 +2349,7 @@ describe("how a task ended", () => {
     show({ ...working, mode: "dry" });
     expect(titles()).toEqual(["Show steps: What was done so far, and a box to change the task.", "Pause: Holds the task until you resume it.", "Stop: Ends the task at once. Its key works in any app."]);
     show({ ...working, mode: "dry", uiLocale: "zh-CN" });
-    expect(titles()).toEqual(["查看步骤: 查看已完成的步骤，并可修改任务。", "暂停: 暂停任务，直到你点击继续。", "停止: 立即结束任务，快捷键在任何应用中都有效。"]);
+    expect(titles()).toEqual(["查看步骤：查看已完成的步骤，并可修改任务。", "暂停：暂停任务，直到你点击继续。", "停止：立即结束任务，快捷键在任何应用中都有效。"]);
     show({ ...reduce(working, { type: "confirm", task: "t1", id: "c1", question: "Send?", allow: "Send it" }), uiLocale: "zh-CN" });
     expect(titles().slice(0, 1)).toEqual(["Send it"]);
     show({ ...state([...started, { type: "ui/stop" }, settle]), uiLocale: "zh-CN" });
@@ -2346,7 +2361,7 @@ describe("how a task ended", () => {
     const working = { ...state([...started, { type: "step", task: "t1", n: 1, title: "Typing", dry: false }]), mode: "dry", uiLocale: "zh-CN" } as const;
     show(working);
     expect([marked("pauses"), marked("aside")]).toEqual([["暂停"], ["停止"]]);
-    show(reduce(working, { type: "paused", task: "t1", reason: "Paused", resumable: true }));
+    show(reduce(working, asBridge({ type: "paused", task: "t1", reason: "Paused", resumable: true })));
     expect(marked("pauses")).toEqual([]);
     show(state([...started, { type: "failed", task: "t1", reason: "No", detail: "" }]));
     expect(marked("aside")).toEqual(["Say what’s next", "Dismiss"]);
@@ -2388,11 +2403,13 @@ describe("how a task ended", () => {
   describe("a pause that says something to act on", () => {
     const WARNS = "Paused: a step may have clicked 'Delete' (text on the screen), which you were not asked about. Look at the app, then resume or stop.";
     const pausedFor = (reason: string, resumable = true): OverlayState =>
-      state([...started, { type: "step", task: "t1", n: 1, title: "Typing", dry: false }, { type: "paused", task: "t1", reason, resumable }]);
+      state([...started, { type: "step", task: "t1", n: 1, title: "Typing", dry: false }, asBridge({ type: "paused", task: "t1", reason, resumable })]);
 
-    it("shows the whole of it", () => {
-      show(pausedFor(WARNS));
-      expect([text("[data-part=title]"), pill().dataset["size"], pill().hasAttribute("data-full")]).toEqual([WARNS, "wide", true]);
+    it.each(LOCALES)("shows the whole of it (%s)", (uiLocale) => {
+      const say = { reason: { code: "paused.clickedUnasked", values: { text: "'Delete'" } } };
+      show({ ...state([...started, { type: "paused", task: "t1", reason: WARNS, resumable: true, say }]), uiLocale });
+      const words = textIn(uiLocale).bridge.paused.clickedUnasked.replace("{text}", "'Delete'");
+      expect([text("[data-part=title]"), pill().dataset["size"], pill().hasAttribute("data-full")]).toEqual([words, "wide", true]);
     });
 
     it.each([
@@ -2405,10 +2422,32 @@ describe("how a task ended", () => {
         const shape = (): unknown[] => [pill().dataset["size"], pill().hasAttribute("data-full"), pill().querySelector(".actions")?.lastElementChild?.textContent];
         show(state(working));
         const before = shape();
-        show(state([...working, { type: "paused", task: "t1", reason, resumable: !reason.startsWith("Waiting") }]));
+        show(state([...working, asBridge({ type: "paused", task: "t1", reason, resumable: !reason.startsWith("Waiting") })]));
         expect(shape()).toEqual(before);
         expect(root.querySelector<HTMLElement>("[data-part=title]")?.title).toBe(reason);
       }
+    });
+
+    it.each(["paused.fromTheFuture", "aNewGroup.withA.sentence", "paused.byButton.more"])("shows a pause this page does not know in the bridge's own words, all of it (%s)", (code) => {
+      const say = { reason: { code, values: {} } };
+      show({ ...state([...started, { type: "paused", task: "t1", reason: "A new reason", resumable: true, say }]), uiLocale: "zh-CN" });
+      expect([text("[data-part=title]"), pill().hasAttribute("data-full")]).toEqual(["A new reason", true]);
+    });
+
+    it("shows a known one in the interface's language, and the bridge's words when a value is missing", () => {
+      const pausedOver = (values: Record<string, string>): string => {
+        const say = { reason: { code: "paused.clickedUnasked", values } };
+        show({ ...state([...started, { type: "paused", task: "t1", reason: WARNS, resumable: true, say }]), uiLocale: "zh-CN" });
+        return text("[data-part=title]");
+      };
+      expect(pausedOver({ text: "'Delete'" })).toBe(textIn("zh-CN").bridge.paused.clickedUnasked.replace("{text}", "'Delete'"));
+      expect(pausedOver({})).toBe(WARNS);
+    });
+
+    it("lets go of the code with its words", () => {
+      const paused = state([...started, asBridge({ type: "paused", task: "t1", reason: "Paused", resumable: true })]);
+      show({ ...reduce(paused, { type: "failed", task: "t1", reason: "Paused for good", detail: "" }), uiLocale: "zh-CN" });
+      expect(text("[data-part=title]")).toBe("Paused for good");
     });
 
     it("shows why the agent itself waits", () => {
@@ -2471,7 +2510,7 @@ describe("how a task ended", () => {
     show(guide);
     expect(button("Next").title).toBe("Next: You did this one: go on.");
     show({ ...guide, uiLocale: "zh-CN" });
-    expect(button("Next").title).toBe("Next: 这一步已完成，继续。");
+    expect(button("下一步").title).toBe("下一步：这一步已完成，继续。");
     show({ ...state([...started, { type: "step", task: "t1", n: 1, title: "Typing", dry: false }]), uiLocale: "zh-CN" });
     expect([...root.querySelectorAll<HTMLElement>("[data-part=not-listening]")].map((each) => [each.getAttribute("aria-label"), each.title])).toEqual([["未在监听", "任务执行期间不监听。查看步骤后可输入修改。"]]);
   });
@@ -2480,7 +2519,7 @@ describe("how a task ended", () => {
     const working = [...started, { type: "step", task: "t1", n: 1, title: "Typing", dry: false }] as OverlayInput[];
     show(state(working));
     const size = pill().dataset["size"];
-    show(state([...working, { type: "paused", task: "t1", reason: "Paused: you used the mouse or keyboard", resumable: true }]));
+    show(state([...working, asBridge({ type: "paused", task: "t1", reason: "Paused: you used the mouse or keyboard", resumable: true })]));
     expect([pill().dataset["size"], text("[data-part=title]")]).toEqual([size, "Paused"]);
     expect(root.querySelector<HTMLElement>("[data-part=title]")?.title).toBe("Paused: you used the mouse or keyboard");
   });
@@ -2570,7 +2609,7 @@ describe("how a task ended", () => {
       show(open);
       expect([row().hidden, row().title]).toEqual([false, "Keep listening: Listens again after each task, and runs what you say."]);
       show({ ...open, uiLocale: "zh-CN" });
-      expect(row().title).toBe("持续听写: 每个任务结束后继续听写，并执行你说的内容。");
+      expect(row().title).toBe("持续听写：每个任务结束后继续听写，并执行你说的内容。");
       show({ ...open, micOn: false });
       expect(row().hidden).toBe(true);
       show = createView(root, () => {}, () => NO_KEY_LABELS, false, noHistory);
@@ -2665,7 +2704,7 @@ describe("what cloud voice does now", () => {
   const part = (name: string): HTMLElement => root.querySelector(`[data-part=${name}]`) as HTMLElement;
   const badge = (): string => text("[data-part=cloud-badge]");
   const title = (): string => text("[data-part=pill] [data-part=title]");
-  const paused = (reason: string): OverlayInput => ({ type: "paused", task: "t1", reason, resumable: true });
+  const paused = (reason: string): OverlayInput => (asBridge({ type: "paused", task: "t1", reason, resumable: true }));
 
   it.each([["listening", "Listening"], ["hearing", "Hearing you"], ["thinking", "Waiting for Qwen…"], ["speaking", "Speaking"]] as const)(
     "names %s on the badge: short on the pill, where the step needs the room", (now, words) => {
@@ -2725,7 +2764,7 @@ describe("what cloud voice does now", () => {
       show(state([...failed, lost]));
       expect([badge(), part("cloud-badge").title]).toEqual(["Voice offline", "Voice connection failed. Check the network."]);
       show({ ...state([...failed, lost]), view: "panel" });
-      expect(text("[data-part=cloud-note]")).toContain("Voice connection failed. Check the network. Heard \"open the calc\": start_task (not done: say it again)");
+      expect(text("[data-part=cloud-note]")).toContain("Voice connection failed. Check the network. Heard \"open the calc\": new task (not done: say it again)");
       show({ ...state([...failed, listens]), view: "panel" });
       expect(text("[data-part=cloud-note]")).toContain("Voice connection failed. Check the network. Settings");
       show(state([...failed, lost, link(false, "The line is slow")]));
@@ -2771,7 +2810,7 @@ describe("what cloud voice does now", () => {
     show(state([...open, activity("hearing", "open the calc")]));
     expect(root.querySelector("textarea")?.placeholder).toBe("open the calc");
     show(state([...open, activity("hearing", "open the calc"), activity("thinking")]));
-    expect(root.querySelector("textarea")?.placeholder).toBe("Speak or type. Speak over a reply to interrupt.");
+    expect(root.querySelector("textarea")?.placeholder).toBe("Speak or type. Speaking interrupts.");
   });
 
   it("shows the recognizer's capitals as a sentence, in the box, on the bar and in the panel", () => {
@@ -2960,11 +2999,6 @@ describe("what cloud voice does now", () => {
     expect(title()).toBe("Paused by voice");
   });
 
-  it("knows the reasons the bridge gives for its own holds", () => {
-    const fixtures = readFileSync(resolve(__dirname, "../protocol/fixtures.jsonl"), "utf8");
-    for (const reason of [SPEAKING_HOLD, VOICE_PAUSE]) expect(fixtures).toContain(`"reason":"${reason}"`);
-  });
-
   it("says how to go on from a pause by voice, and only what works", () => {
     show(state([...working, paused("Paused by voice"), activity("listening", "", true)]));
     expect(title()).toBe("Paused. Say “continue” or press Resume");
@@ -3010,7 +3044,7 @@ describe("the voice alert on the pill", () => {
   });
 
   it("keeps Resume when paused", () => {
-    show(state([...working, voiceOn, { type: "paused", task: "t1", reason: "Paused", resumable: true }, alert]));
+    show(state([...working, voiceOn, asBridge({ type: "paused", task: "t1", reason: "Paused", resumable: true }), alert]));
     expect(text("[data-part=pill] [data-part=title]")).toBe(words);
     expect(button("Resume")).toBeDefined();
   });
@@ -3279,6 +3313,9 @@ describe("the microphone in the panel", () => {
       { type: "live_voice", voice_provider: "gpt-live", on: true, connected: true, spent_usd: 0.07, reason: "" }, { type: "voice_listening" }]));
     expect(text("[data-part=cloud-note]")).toBe("GPT-Live · OpenAI receives all microphone audio. $0.07 reserved in your voice budget.");
     expect(text("[data-part=cloud-badge]")).toBe("OpenAI · live mic");
+    show(state([open, talk("gpt-live"),
+      { type: "live_voice", voice_provider: "gpt-live", on: true, connected: true, spent_usd: 0, reason: "" }, { type: "voice_listening" }]));
+    expect(text("[data-part=cloud-note]")).toBe("GPT-Live · OpenAI receives all microphone audio.");
   });
 
   it("names the pictures OpenAI gets during GPT-Live too", () => {
@@ -3364,7 +3401,7 @@ describe("the History drawer", () => {
     expect(rows()[0]?.querySelector(".past-meta")?.textContent).toBe("Act · 9 steps · 1m 12s");
     head(1).click();
     expect(opened()).toEqual([false, true]);
-    expect(rows()[1]?.querySelector(".past-summary")?.textContent).toBe("stopped");
+    expect(rows()[1]?.querySelector(".past-summary")?.textContent).toBe("Stopped");
     expect(rows()[1]?.querySelector(".past-meta")?.textContent).toBe("Dry run · 1 step");
     head(1).click();
     expect(opened()).toEqual([false, false]);
@@ -3475,7 +3512,7 @@ describe("the speaker button", () => {
     show(on);
     expect(button().getAttribute("aria-label")).toBe("Mute spoken replies");
     expect(button().dataset["muted"]).toBe("false");
-    expect(root.querySelector<HTMLInputElement>("[data-part=input]")!.placeholder).toContain("Speak over a reply");
+    expect(root.querySelector<HTMLInputElement>("[data-part=input]")!.placeholder).toContain("Speaking interrupts");
     button().click();
     expect(intents.at(-1)).toEqual({ type: "toggleVoiceSound" });
     show(reduce(on, { type: "ui/toggleVoiceSound" }));
@@ -3531,13 +3568,13 @@ describe("first-use onboarding in the panel", () => {
   it("tells a screen reader that it listens, and names the microphone's click, in both languages", () => {
     const said = (): string => text("[data-part=listening-said]");
     const open = state([{ type: "ui/open" }]);
-    const mic = (): string => button("Microphone").title;
+    const mic = (name = "Microphone"): string => button(name).title;
     show(open);
     expect([said(), mic()]).toEqual(["Listening", "Stop listening"]);
     show({ ...open, uiLocale: "zh-CN" });
-    expect([said(), mic()]).toEqual(["正在监听", "停止监听"]);
+    expect([said(), mic("麦克风")]).toEqual(["正在监听", "停止监听"]);
     show({ ...open, micOn: false, uiLocale: "zh-CN" });
-    expect([said(), mic()]).toEqual(["", "开始监听"]);
+    expect([said(), mic("麦克风")]).toEqual(["", "开始监听"]);
   });
 
   it.each<[string, Partial<OverlayState>, string, string]>([
@@ -3680,7 +3717,7 @@ describe("first-use onboarding in the panel", () => {
 it("offers a visible choice only for a single queued request on a paused task", () => {
   const paused = state([...started, { type: "ui/open" },
     { type: "live_voice", voice_provider: "qwen", on: true, connected: true, spent_usd: 0, reason: "" },
-    { type: "paused", task: "t1", resumable: true, reason: "Paused" },
+    asBridge({ type: "paused", task: "t1", resumable: true, reason: "Paused" }),
     { type: "voice_queue", text: "打开计算器", count: 1 }]);
   show({ ...paused, uiLocale: "zh-CN" });
   const choice = root.querySelector<HTMLButtonElement>("[data-part=replace-paused]")!;

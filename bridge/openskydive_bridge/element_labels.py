@@ -455,10 +455,15 @@ _INLINE_CHILD = re.compile(r" \[\d+ .*$")
 _STATES = re.compile(r" ?\([^()]*\)")
 
 
+def own_words(words: str) -> str:
+    """An element's words without those of a control the driver writes inside its line."""
+    return _INLINE_CHILD.sub("", words)
+
+
 def identity(words: str) -> str:
     """An element's role and name (what identifies it), as the driver writes them before its attributes, without its
     states and without what changes as it is used (a field's value, its selected text)."""
-    head = _ATTRIBUTE.split(_INLINE_CHILD.sub("", words), 1)[0]
+    head = _ATTRIBUTE.split(own_words(words), 1)[0]
     head = _USED_FIELD.split(head, 1)[0]
     return " ".join(_STATES.sub("", head, count=1).split())
 

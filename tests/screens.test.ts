@@ -1,0 +1,70 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { LOCALES } from "../src/i18n";
+import { NOW, SCREENS, visible, type Screen, type Tag } from "./screens";
+
+const OTHERS = LOCALES.map(([tag]) => tag).filter((tag) => tag !== "en");
+
+beforeEach(() => {
+  localStorage.clear();
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+  Element.prototype.scrollIntoView = () => {}; // jsdom has no layout, so it has none
+});
+afterEach(() => vi.useRealTimers());
+
+async function drawn(draw: Screen, tag: Tag): Promise<string[]> {
+  const root = document.createElement("main");
+  document.body.replaceChildren(root);
+  localStorage.clear();
+  await draw(root, tag);
+  return visible(root).flatMap((text) => text.split("\n"));
+}
+
+/** `all` without one of each line in `gone`. */
+function without(all: string[], gone: string[]): string[] {
+  const left = [...gone];
+  return all.filter((line) => {
+    const at = left.indexOf(line);
+    if (at >= 0) left.splice(at, 1);
+    return at < 0;
+  });
+}
+
+/** A screen as its lines or as what changed since the screen before, whichever is shorter to read. */
+function told(now: string[], before: string[]): string {
+  const changes = [...without(before, now).map((line) => `- ${line}`), ...without(now, before).map((line) => `+ ${line}`)];
+  return (changes.length < now.length ? ["(as before, but)", ...changes] : now).join("\n");
+}
+
+/** Every screen of one part in this language, as text to read through. */
+async function toldIn(tag: Tag, screens: [string, Screen][]): Promise<string> {
+  let before: string[] = [];
+  const all: string[] = [];
+  for (const [name, draw] of screens) {
+    const now = await drawn(draw, tag);
+    expect(now, name).not.toEqual([]);
+    expect(now.filter((line) => /\{\w+\}/.test(line)), name).toEqual([]);
+    all.push(`## ${name}\n${told(now, before)}`);
+    before = now;
+  }
+  return `${all.join("\n\n")}\n`;
+}
+
+describe.each(Object.entries(SCREENS))("what every screen says: %s", (part, screens) => {
+  it("has another name for each screen", () => {
+    const names = screens.map(([name]) => name);
+    expect(names.filter((name, at) => names.indexOf(name) !== at)).toEqual([]);
+  });
+
+  it("is what it said before, in English", async () => {
+    await expect(await toldIn("en", screens)).toMatchFileSnapshot(`__snapshots__/${part}.en.txt`);
+  }, 30_000);
+
+  // SCREENS_TO=<folder> also writes them there, for a translator to read.
+  it.each(OTHERS)("has every value filled in, in %s", async (tag) => {
+    const text = await toldIn(tag, screens);
+    const folder = process.env["SCREENS_TO"];
+    if (folder) writeFileSync(join(folder, `${part}.${tag}.txt`), text);
+  }, 30_000);
+});

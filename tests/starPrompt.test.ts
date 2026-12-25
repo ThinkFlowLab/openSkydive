@@ -116,7 +116,7 @@ it("respects a Settings click between completion and opening the result", () => 
   finish(show, real);
   show(real);
   show(done(real));
-  repositoryLink(openRepository).querySelector("button")!.click();
+  repositoryLink(openRepository, "en").querySelector("button")!.click();
   show(panel(done(real)));
   expect(button(star)).toBeUndefined();
   finish(bar(), real);

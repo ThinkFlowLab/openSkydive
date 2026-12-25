@@ -10,12 +10,14 @@ import { openKeyPage, openRepository, tauriSettingsApi } from "./settings/tauriS
 import { fakeHistory } from "./transport/fakeHistory";
 import { FakeTransport } from "./transport/fakeTransport";
 import { tauriVoiceKeeper, tauriVoiceSetup, wanted } from "./transport/tauriVoiceSetup";
+import { resolveUiLocale, textIn, type UiLocale } from "./i18n";
 import { inTauri, listenJson, tauriShell } from "./transport/tauriShell";
 import { TauriTransport } from "./transport/tauriTransport";
 import { Controller, type LiveTask, type VoiceKeeper } from "./ui/controller";
 import { createInkView } from "./ui/inkView";
 import { createMascotView } from "./ui/mascotView";
-import { createWelcomeView, type Permissions, type StreamingApi } from "./welcome/welcomeView";
+import { changed } from "./settings/modelPicker";
+import { createWelcomeView, type WelcomeApi } from "./welcome/welcomeView";
 import type { KeyStatus } from "./settings/api";
 import { attachBarDrag } from "./ui/barDrag";
 import { keepBarSized, type Room } from "./ui/barRoom";
@@ -87,6 +89,8 @@ function busyTeller(tauri: boolean): (state: OverlayState) => void {
   };
 }
 
+const uiLocaleOf = (settings: Settings | null): UiLocale => resolveUiLocale(settings?.uiLanguage);
+
 async function startBar(): Promise<void> {
   const tauri = inTauri();
   const settings = tauri ? await tauriShell.invoke("get_settings") as Settings : null;
@@ -106,7 +110,8 @@ async function startBar(): Promise<void> {
   let language = settings?.language;
   const locale = (): string => speechLocale(language, navigator.language);
   await endOldDictation(tauri);
-  const speech = await speechSourceFor(platform, tauri ? tauriShell : null, locale);
+  let uiLocale = uiLocaleOf(settings);
+  const speech = await speechSourceFor(platform, tauri ? tauriShell : null, locale, () => textIn(uiLocale).dictation);
   let voice: VoiceLink | null = null;
   const show = createView(
     root,
@@ -116,7 +121,9 @@ async function startBar(): Promise<void> {
       get available() {
         return speech.available;
       },
-      name: speech.name,
+      get name() {
+        return speech.name;
+      },
       get reason() {
         return speech.reason ?? null;
       },
@@ -161,6 +168,7 @@ async function startBar(): Promise<void> {
     useDemo: async () => void (await tauriShell.invoke("use_demo_model")),
     declineRemote: (request) => void tauriShell.invoke("remote_declined", { request }),
     answerMode: (request, refusal) => void tauriShell.invoke("remote_mode_answered", { request, refusal }),
+    getReady: () => transport.send({ type: "get_ready" }),
     voiceOnOpen: () => voiceOnOpen(platform),
     dictationHears: () => (voice as VoiceLink).hearing,
     keepVoice: voiceKeeperOn(platform),
@@ -185,6 +193,7 @@ async function startBar(): Promise<void> {
     talk = new TalkReader(tauriVoiceSetup, settings as Settings, voiceSetupOn(platform) !== null, (picked) => active.setTalk(picked));
     listenJson<Settings>("settings-changed", (next) => {
       appearance = next.appearance;
+      uiLocale = uiLocaleOf(next);
       if (next.language !== language) {
         language = next.language;
         // Listening may work in one language and not in another: the mic's state is asked again.
@@ -259,7 +268,7 @@ function startMascot(): void {
 async function startSettings(): Promise<void> {
   const platform = (await tauriShell.invoke("platform")) as Platform;
   const settings = (await tauriShell.invoke("get_settings")) as Settings;
-  const speech = await speechSourceFor(platform, tauriShell, () => speechLocale(settings.language, navigator.language));
+  const speech = await speechSourceFor(platform, tauriShell, () => speechLocale(settings.language, navigator.language), () => textIn(resolveUiLocale(settings.uiLanguage)).dictation);
   const pane = params.get("pane");
   const view = await createSettingsView(root, tauriSettingsApi(platform), pane === null ? "models" : pane, speech.available, speech.reason, speech.onDevice);
   listenJson<string>("show-pane", (pane) => void view.show(pane));
@@ -268,23 +277,13 @@ async function startSettings(): Promise<void> {
   view.voiceBusy((await tauriShell.invoke("voice_busy")) === true);
 }
 
-/** Setup offers Streaming on Windows. Linux cannot run it yet, and on a Mac it is picked in Settings. */
-const streamingSetup: StreamingApi = {
-  chosen: async () => ((await tauriShell.invoke("get_settings")) as Settings).taskModel === "gemini-live",
-  choose: async (voiceSource, on) => {
-    const settings = (await tauriShell.invoke("get_settings")) as Settings;
-    const taskModel = on ? "gemini-live" : settings.taskModel === "gemini-live" ? "configured" : settings.taskModel;
-    await wanted(tauriShell.invoke("save_settings", { settings: { ...settings, voiceSource, taskModel } }) as Promise<void>);
-  },
-};
-
 async function startWelcome(): Promise<void> {
   const platform = (await tauriShell.invoke("platform")) as Platform;
   await createWelcomeView(root, {
     platform: () => platform,
     permissions: async () => {
       try {
-        return (await tauriShell.invoke("permission_status")) as Permissions;
+        return (await tauriShell.invoke("permission_status")) as Awaited<ReturnType<WelcomeApi["permissions"]>>;
       } catch (error) {
         throw new Error(String(error));
       }
@@ -298,10 +297,10 @@ async function startWelcome(): Promise<void> {
       }
     },
     choice: async () => (await tauriShell.invoke("get_settings")) as Settings,
-    keyStatus: async (provider) => (await tauriShell.invoke("key_status", { provider })) as KeyStatus,
-    storeKey: async (variable, key) => {
+    keyStatus: async (provider, server) => (await tauriShell.invoke("key_status", { provider, server })) as KeyStatus,
+    storeKey: async (variable, key, server) => {
       try {
-        await tauriShell.invoke("store_key", { variable, key });
+        await tauriShell.invoke("store_key", { variable, key, server });
       } catch (error) {
         throw new Error(String(error));
       }
@@ -309,7 +308,7 @@ async function startWelcome(): Promise<void> {
     saveModel: async (change) => {
       try {
         const settings = (await tauriShell.invoke("get_settings")) as Settings;
-        await tauriShell.invoke("save_settings", { settings: { ...settings, ...change } });
+        await tauriShell.invoke("save_settings", { settings: { ...settings, ...changed(settings, change) } });
       } catch (error) {
         throw new Error(String(error));
       }
@@ -318,8 +317,6 @@ async function startWelcome(): Promise<void> {
     watchSettings: (changed) => void listenJson("settings-changed", changed),
     openShortcut: async () => ((await tauriShell.invoke("get_bindings")) as Record<string, string>)["toggle"] ?? "Alt+Space",
     voice: voiceSetupOn(platform),
-    voicePicked: async () => ((await tauriShell.invoke("get_settings")) as Settings).voiceSource,
-    streaming: platform === "windows" ? streamingSetup : null,
     recheckKeys: async () => void (await tauriShell.invoke("recheck_keys")),
     checkSetup: async (online) => {
       try {

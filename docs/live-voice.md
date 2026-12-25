@@ -91,7 +91,7 @@ on Windows.
 ## Cloud voice: the two local speech models
 
 Cloud voice needs two small speech models on your computer, and without them it does not turn on. Click
-**Download** in **Settings → Voice**, or on the voice page of the setup window: the app fetches what is missing
+**Download** in **Settings → Voice**: the app fetches what is missing
 (about 135 MB) from the sherpa-onnx releases on GitHub, checks each file's SHA-256 and keeps it in
 `~/.cache/openskydive/voice`. Nothing is downloaded before you click. Both are open weights:
 
@@ -166,17 +166,43 @@ Every change to cloud voice is checked against this rule.
   (the user's decision, 2026-12-21: no wait after the touch; touch again to pause again). The pause button or a
   question on screen is never let go by voice. Clicks
   still ask first.
-- **The rest of a request joins it.** A sentence begun within 1.5 s of the end of a request the ear heard cut off
-  (`complete: false`), while that request waits, is starting or has just begun, goes with it as one request in your
-  words.
-- **On macOS, a spoken request in Act mode may open the app it names before the agent's first model call.** The ear's
+- **A request you stop in the middle of waits for its rest.** With no task running, a request the ear heard cut off
+  (`complete: false`) does not start. It is shown in the input box, and the bar says "Go on". The next request or change
+  you say joins it, and the whole starts once, after the same checks as a request said in one go. Words the ear takes for
+  neither join only within 1.5 s, and only if they were heard without doubt. Words left out are asked for again; the next
+  request or change completes the request without them. After 4 s without a rest the request is
+  forgotten, and the bar asks you to say all of it again. What you say after that is a new request, also if it is
+  only the second half. A stop, a pause, "算了", another task or a
+  microphone that was gone for a moment ends the wait too. The
+  words stay in the box, and **Run** starts what is in it. Known limits: the ear cannot tell a cut-off request that
+  sounds whole ("打开计算器帮我算一下"). One cut off while a task runs, or behind a request that waits, is queued as it is, and
+  one decided just after a task ended starts as it is. A new request said within the 4 s is taken for the rest.
+- **The rest of a request already sent joins it.** A sentence begun within 1.5 s of the end of a cut-off request that
+  waits, is starting or has just begun goes with it as one request in your words.
+- **A spoken request in Act mode may open the app it names before the agent's first model call.** The ear's
   `intent` for a request can also name an app to open and say whether opening it is the whole request. The bridge
-  opens it only when your words name that app by its whole name, it is closed, it is known by its system identity,
-  and no window app runs without one; then it opens and reads it through the same checks as the agent's own calls
+  opens it only when your words have that app's whole name (in upper or lower case) and it is closed; then it opens and reads it through the same checks as the agent's own calls
   (asking first, pause and stop, Private mode, which refuses any app but the shared one). "Open Calculator" alone then
   ends with "Opened Calculator." and no model call; a follow-up is told what was done. With no app named, a name two
-  apps share, or an app already running, the task goes to the agent as before. The classic agent and the live brains never open, and on Windows and
-  Linux the ear is not asked for an app. Set `OPENSKYDIVE_OPEN_FIRST=0` where the bridge starts to turn it off.
+  apps share, or an app already running, the task goes to the agent as before.
+  Listing the apps, opening and the first read may take 8 s together, without the time you take for a pause or a
+  question. After that the bridge cuts the read, resets the driver's session and asks the agent, which is told that the
+  app may still be opening; the bridge does not open it again.
+  When looking up the closed app fails, the running apps are listed once more without it, and nothing is opened or
+  read before the agent is asked. Each
+  listing may take 5 s, so two slow ones can pass the 8 s; then nothing is read before the agent is asked.
+  The classic agent and the live brains never open. How an app is known to
+  be closed: on macOS by its system identity, and nothing is opened while a window app runs without one. On Linux by
+  the programs that run (their files, names and the menu entry they were started from) and the windows' own names; an
+  app started by a script, Snap or Flatpak is never opened this way, and nothing is opened while a window's program
+  cannot be told. On Windows by its exact name among the installed apps, when no process has its file,
+  folder or package. An app with no window whose launcher starts a program of another name elsewhere can be missed, and
+  is then opened again. The same lookup gives an app that Windows lists by its program (win32calc) the name of its
+  launch entry (Calculator), when the program is surely that entry's, so that the running app is read. A running app
+  whose name your words have only in another case ("open calculator") is read when the ear names it, and only then. Linux and Windows
+  need the driver patch 0011; without it the ear is not asked for an app. The run log's `first_look` line says what was
+  chosen or why nothing was, in counts and fixed words, without names. Set
+  `OPENSKYDIVE_OPEN_FIRST=0` where the bridge starts to turn it off.
 
 ## GPT-Live-1.2 preview
 
@@ -281,7 +307,7 @@ answers without a gap can still confuse playback.
    entered. **Streaming** (experimental) uses one Gemini Live session to hear you and to act. It may
    get steps wrong, or say that a step is done when it is not. Each step that sends a picture waits until the server has it
    and 1.2 seconds more: Gemini answers from the pictures it has taken in by then, and without the wait it saw the screen as
-   it was one step earlier. On Windows, setup offers it too. It is not available on Linux yet. It needs a Gemini API key, and shares one session with your voice only when the ear is **Gemini**.
+   it was one step earlier. It is not available on Linux yet. It needs a Gemini API key, and shares one session with your voice only when the ear is **Gemini**.
    [Agent architecture](architecture.md) compares the two.
    **Qwen Omni (realtime)**, under **Another realtime model**, needs the same key, region and workspace ID as the Qwen ear. A change applies
    from the next task, and turns Cloud voice off: turn it on again in the panel, or close and open the bar.
@@ -504,7 +530,7 @@ desktop agent still uses its own model and sharing settings.
   chunk. If the local recognizer fails on a sentence, none of it is sent and the task stays paused.
 - **Words come from you.** A task or an instruction is the transcript of what you said, never the model's text. No
   transcript, or quoted words that are not in it: nothing starts or changes ("Didn't catch that"), and the bar asks
-  you to say it again. A spoken task or change runs with your words at once and never waits in the input box. Known
+  you to say it again. A spoken task or change runs with your words at once and waits in the input box only if it was cut off. Known
   limit: if the transcript lost the end of a sentence, the part that was heard runs (GPT-Live sends transcripts in
   pieces, so a call can come before the rest of the sentence; Qwen, Gemini, GPT Realtime and OpenRouter hold the call
   until its transcript, Gemini and GPT Realtime at most 1.5 s after the reply ended, OpenRouter 3 s).

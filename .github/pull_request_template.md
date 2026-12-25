@@ -28,4 +28,4 @@
      or when the agent asks first, pauses or stops. -->
 
 - [ ] `scripts/test.sh` passes on my machine.
-- [ ] I read every line of the diff, including lines an AI tool wrote. AI tools used: <!-- none, or which and for what -->
+- AI tools used: <!-- none, or which and for what -->
