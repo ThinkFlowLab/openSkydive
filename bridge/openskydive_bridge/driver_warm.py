@@ -12,7 +12,7 @@ and no words or sound are given to it. The task still lists the apps itself, whe
 
 ``CONNECT_AND_LIST``, for the bar, also asks once for the running apps, and nothing uses the answer: a driver's first
 listing took 0.73 s and each later one 0.1 s (medians of 6 and 3 on a Windows laptop, 2026-12-25). The driver's log keeps
-every answer, so this asks for the apps' names alone: ``computer.list_apps()`` would add window titles.
+every answer, so this leaves out the window titles that ``computer.list_apps()`` asks for.
 
 A driver that no task used within ``KEEP_S`` is let go again. Whatever fails here leaves the task as it was without it.
 """
@@ -36,7 +36,7 @@ del connected_platform
 CONNECT_AND_LIST = CONNECT_ONLY + "computer._executor.run(lambda: computer._controller.reader.directory.applications())\n"
 CONNECT_TITLE = "Get ready"
 KEEP_S = 60.0  # how long a connected worker is kept with no task
-CONNECT_S = 10.0  # how long a connection may take: it holds the driver's lock, so a stop's reset waits behind it
+CONNECT_S = 10.0  # how long a connection, with the bar's listing, may take: it holds the driver's lock, so a stop's reset waits behind it
 WAIT_S = 2.0  # how long a task waits for a connection under way; the listing's own time limit starts after it
 
 _LOG = logging.getLogger(__name__)
