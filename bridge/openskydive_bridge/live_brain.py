@@ -2023,7 +2023,7 @@ class LiveBrain:
                    (CHECK, self._check and not self._objected))
         for why, applies in reasons:
             if applies and why not in self._objected:
-                self._objected.append(why)
+                self._objected += [why, OFF] if why is REFUSED_LAST and ADMITS.search(said) else [why]
                 return why
         unseen = self._not_shown(answer) if self._objected.count(UNSEEN) < UNSEEN_MOST else None
         if unseen is None and NOT_IN_LIST in self._objected:
