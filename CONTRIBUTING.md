@@ -167,8 +167,8 @@ The interface's words are in `src/i18n`: one JSON file per language, with the sa
 3. Add the language to `UiLanguage` in `src-tauri/src/settings.rs` and to `native_text` in `src-tauri/src/native_text.rs`,
    for the menus and window titles.
 4. Run `npx vitest run tests/i18n.test.ts` and `cargo test --lib` in `src-tauri`: they name each text or plural
-   form that is missing or still English. `npx vitest run tests/screens.test.ts` then writes what every screen says in your
-   language to `tests/__snapshots__`, to read through.
+   form that is missing or still English. `SCREENS_TO=<a folder> npx vitest run tests/screens.test.ts` then writes what every
+   screen says in your language to that folder, to read through.
 
 Three kinds of words are not in these files yet: the bridge's (voice alerts, reasons for a pause, confirmation questions), the
 core's (setup checks, dictation and update errors) and the macOS permission prompts (`src-tauri/Info.plist`). They appear in

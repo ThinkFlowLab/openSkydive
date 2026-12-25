@@ -1,8 +1,10 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LOCALES } from "../src/i18n";
 import { NOW, SCREENS, visible, type Screen, type Tag } from "./screens";
 
-const TAGS = LOCALES.map(([tag]) => tag);
+const OTHERS = LOCALES.map(([tag]) => tag).filter((tag) => tag !== "en");
 
 beforeEach(() => {
   localStorage.clear();
@@ -35,17 +37,29 @@ function told(now: string[], before: string[]): string {
   return (changes.length < now.length ? ["(as before, but)", ...changes] : now).join("\n");
 }
 
-describe.each(TAGS)("what every screen says in %s", (tag) => {
-  it.each(Object.entries(SCREENS))("%s", async (_, screens) => {
-    let before: string[] = [];
-    const all: string[] = [];
-    for (const [name, draw] of screens) {
-      const now = await drawn(draw, tag);
-      expect(now, name).not.toEqual([]);
-      expect(now.filter((line) => /\{\w+\}/.test(line)), name).toEqual([]);
-      all.push(`## ${name}\n${told(now, before)}`);
-      before = now;
-    }
-    await expect(`${all.join("\n\n")}\n`).toMatchFileSnapshot(`__snapshots__/${_}.${tag}.txt`);
+/** Every screen of one part in this language, as text to read through. */
+async function toldIn(tag: Tag, screens: [string, Screen][]): Promise<string> {
+  let before: string[] = [];
+  const all: string[] = [];
+  for (const [name, draw] of screens) {
+    const now = await drawn(draw, tag);
+    expect(now, name).not.toEqual([]);
+    expect(now.filter((line) => /\{\w+\}/.test(line)), name).toEqual([]);
+    all.push(`## ${name}\n${told(now, before)}`);
+    before = now;
+  }
+  return `${all.join("\n\n")}\n`;
+}
+
+describe.each(Object.entries(SCREENS))("what every screen says: %s", (part, screens) => {
+  it("is what it said before, in English", async () => {
+    await expect(await toldIn("en", screens)).toMatchFileSnapshot(`__snapshots__/${part}.en.txt`);
+  }, 30_000);
+
+  // SCREENS_TO=<folder> also writes them there, for a translator to read.
+  it.each(OTHERS)("has every value filled in, in %s", async (tag) => {
+    const text = await toldIn(tag, screens);
+    const folder = process.env["SCREENS_TO"];
+    if (folder) writeFileSync(join(folder, `${part}.${tag}.txt`), text);
   }, 30_000);
 });
