@@ -39,6 +39,7 @@ use crate::native_text::{native_text, NativeText};
 use crate::notes::{self, AppNotes, NotesFile};
 use crate::one_copy::{self, Ask, Asks, Running, Start};
 use crate::permissions::{self, Permissions};
+use crate::quiet_show;
 use crate::providers::{required_variable, ADDRESS_VARIABLE, PROVIDERS};
 use crate::remote::{self, BarInbox, RemoteAction, RemoteHub, Reply};
 use crate::ring::{self, Marks, Ring};
@@ -580,14 +581,7 @@ fn saved_spot(file: &SpotFile) -> Option<Spot> {
 
 /// Only take_focus should activate the bar. A passive update must leave typing in the user's app.
 fn show_passively(win: &WebviewWindow) {
-    #[cfg(windows)]
-    if let Ok(hwnd) = win.hwnd() {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindowAsync, SW_SHOWNOACTIVATE};
-        // SAFETY: this is the live Tauri window handle. A closed window makes the call fail.
-        unsafe { ShowWindowAsync(hwnd.0 as _, SW_SHOWNOACTIVATE) };
-        return;
-    }
-    let _ = win.show();
+    let _ = quiet_show::show(&win.as_ref().window());
 }
 
 #[tauri::command]
@@ -2071,7 +2065,7 @@ fn opaque_layer(_win: &Window) {}
 fn show_click_through(win: &Window) -> tauri::Result<()> {
     #[cfg(not(target_os = "linux"))]
     win.set_ignore_cursor_events(true)?;
-    win.show()?;
+    quiet_show::show(win)?;
     // Shown first on Linux: tao panics on click-through for a window that is not shown yet (tao#1409).
     #[cfg(target_os = "linux")]
     {
