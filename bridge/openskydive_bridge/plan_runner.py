@@ -265,7 +265,9 @@ class PlanRun:
         self._quick_at: float | None = None  # when the last step run came back, if that was a quick click (_quick)
         self._before: dict = {}
         self._dialog: str | None = None  # a dialog a screen_change step opened: focus steps go to it
-        self._since: list[Step] = []  # the steps run since the tree in self._tree was read
+        self._focus_tree: str | None = None  # the tree as last read, but for a look that only checks the window
+        self._since: list[Step] = []  # the steps run since that read
+        self._since_look: list[Step] = []  # the steps run since the tree in self._tree was read, by a look or not
         self._screen_changed = False  # a screen_change check held in this plan
         self._input_only = False  # the last step's tree_text check found only what this plan entered
         self._done = False  # the plan asks to end the task: only then is the last check compared with its input
@@ -419,17 +421,17 @@ class PlanRun:
         records.append(record)
         if step.window is not None and not self._fresh and not self._shown:
             # A step before it was not checked, or waited: which window is current is not known from the last read.
-            since = self._since
+            since, focus_tree = self._since, self._focus_tree
             await self._look_before(app, record)
-            self._since = since  # it checks the window only: what those steps did to the focus is weighed as without it
+            # It checks the window only: what those steps did to the focus is weighed as without it.
+            self._since, self._focus_tree = since, focus_tree
         why = step.risk()
         if why is None and step.element is not None and self._tree is not None:
             # What the app shows on the element, in the app's own words: a button labelled Enviar asks whatever
             # the title says (desktop 12-16: "Envía el formulario" ran unasked). The gate reads the title.
             if risky_element("\n".join(tree_labels(self._tree).get(step.element, []))):
                 why = "its element's label names something hard to take back"
-        if why is None and goes_to_focus(step) and (
-                focus_may_be_secret(self._tree, self._since) or self._fresh and focus_may_be_secret(self._tree, [])):
+        if why is None and goes_to_focus(step) and self._focus_may_be_secret():
             # A key step too: a password typed one key at a time.
             why = "types into whatever has the focus, which may be a password field"
         if why is None and deletes(step) and any(selects_all(s) for s in self._ran):
@@ -534,6 +536,7 @@ class PlanRun:
         self._fresh = False
         self._quick_at = self._clock() if quick else None
         self._since.append(step)
+        self._since_look.append(step)
         self._ran.append(step)
         if not reply.ok:
             record["result"] = "failed"
@@ -615,6 +618,13 @@ class PlanRun:
                 and all(s.kind == "click" and s.element is not None for s in (step, following))
                 and following.element != step.element and not risky_words(step.title))
 
+    def _focus_may_be_secret(self) -> bool:
+        """By any account of where the focus is: the last read's, as if no look at a window had come after it; the
+        last look's, with the steps run since; and those before the look too, as the focus it reports may lag."""
+        return (focus_may_be_secret(self._focus_tree, self._since)
+                or focus_may_be_secret(self._tree, self._since_look)
+                or focus_may_be_secret(self._tree, self._since))
+
     def _goes_to(self, step: Step, tree: str, record: dict) -> None:
         """The step does not run unless the window it names is the app's current one in this tree."""
         why = other_window(step.window, tree)
@@ -639,7 +649,7 @@ class PlanRun:
             record["result"] = "not run"
             raise _Stop(f"not run: while the user was asked about this step, {odd}")
         if self._watch.holds() == self._holds:
-            self._tree, fresh = whole.text, True
+            self._tree, self._since_look, fresh = whole.text, [], True
         # Else it waited a pause out: the app is still compared with the tree from before it (_after_pause).
         self._fresh = fresh
 
@@ -1051,7 +1061,7 @@ class PlanRun:
             raise _Stop(f"could not read {app}: {_short(reply.text)}")
         if _PARTIAL.search(reply.text):
             raise _Stop(f"the driver gave only what changed in {app}, not its whole tree; read it with computer_use")
-        self._since = []  # every tree read here becomes self._tree
+        self._since, self._since_look, self._focus_tree = [], [], reply.text  # every tree read here becomes self._tree
         return reply.text
 
     async def _report(self, app: Selector, lines: list[str], end: str) -> str:

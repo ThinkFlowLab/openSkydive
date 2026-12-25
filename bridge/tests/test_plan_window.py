@@ -193,23 +193,60 @@ async def test_typing_after_tab_with_a_password_field_in_the_window_is_asked_abo
     assert desktop.risky == [False, True, True]  # neither look, before the step or after the yes, forgets the Tab
 
 
-async def test_typing_is_asked_about_when_the_look_shows_the_focus_in_a_password_field():
-    fields = "\n60 text field Name\n61 secure text field Password\n"
+class MovesByItself(Calculator):
+    """The page puts the focus in ``then`` by itself, once the first step ran or, ``while_asked``, before the yes."""
 
-    class Moves(Calculator):
-        focus = 60
+    def __init__(self, start, then, while_asked=False):
+        super().__init__()
+        self.focus, self.then, self.while_asked = start, then, while_asked
 
-        def tree(self):
-            tree = re.sub("(?m)^Reported AX focus.*\n", "", super().tree())
-            return f"{tree}{fields}Reported AX focus in window 0 at capture: element {self.focus}.\n"
+    def tree(self):
+        tree = re.sub("(?m)^Reported AX focus.*\n", "", super().tree())
+        fields = "\n60 text field Name\n61 secure text field Password\n"
+        return f"{tree}{fields}Reported AX focus in window 0 at capture: element {self.focus}.\n"
 
+    async def act(self, title, code, *, risky=False, ready=None):
+        if self.while_asked and risky:
+            self.focus = self.then
+        reply = await super().act(title, code, risky=risky, ready=ready)
+        if not self.while_asked:
+            self.focus = self.then
+        return reply
+
+
+@pytest.mark.parametrize("while_asked", [False, True], ids=["after a step", "while asked"])
+async def test_typing_is_asked_about_from_the_look_that_shows_the_focus_in_a_password_field_on(while_asked):
+    desktop = MovesByItself(60, 61, while_asked)
+    steps = types("ab", element=60, label="Name"), types("cd", window=0, risky=while_asked), types("ef"), key("5")
+    await runner(desktop)(plan(*steps))
+    assert desktop.risky == [False, True, True, True]  # the last two give no window: what the look showed still counts
+
+
+async def test_a_step_after_that_look_that_puts_the_focus_elsewhere_ends_the_question():
+    desktop = MovesByItself(60, 61)
+    steps = (types("ab"), types("cd", window=0), types("ef", element=60, label="Name"), types("gh"))
+    await runner(desktop)(plan(*steps))
+    assert desktop.risky == [False, True, False, False]
+
+
+@pytest.mark.parametrize("window", [{}, {"window": 0}])
+async def test_a_look_at_the_window_does_not_end_a_question_asked_without_it(window):
+    desktop = MovesByItself(61, 60)
+    await runner(desktop)(plan(types("ab"), types("cd", **window), types("ef")))
+    assert desktop.risky == [True, True, True]
+
+
+async def test_a_password_field_that_only_the_look_shows_counts_after_a_tab():
+    """The focus the driver reports may lag: Tab may have moved it into the field that has just appeared."""
+    class Appears(Calculator):
         async def act(self, title, code, *, risky=False, ready=None):
             reply = await super().act(title, code, risky=risky, ready=ready)
-            self.focus = 61  # the page moves on by itself once the name is typed
+            self.extra = "\n61 secure text field Password\nReported AX focus in window 0 at capture: element 9.\n"
             return reply
 
-    desktop = Moves()
-    await runner(desktop)(plan(types("ab", element=60, label="Name"), types("cd", window=0)))
+    desktop = Appears()
+    desktop.extra = "\nReported AX focus in window 0 at capture: element 9.\n"
+    await runner(desktop)(plan(key("tab"), types("abc", window=0)))
     assert desktop.risky == [False, True]
 
 
