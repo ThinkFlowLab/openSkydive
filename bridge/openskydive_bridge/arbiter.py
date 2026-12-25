@@ -32,6 +32,8 @@ from typing import Callable
 
 import asyncio
 
+from .messages import Message
+
 
 class Action(Enum):
     PAUSE = "pause"
@@ -77,11 +79,11 @@ VOICE_HOLDS = (VOICE_SOFT, VOICE)  # the only holds voice may clear
 
 
 def voice_soft_hold() -> Signal:
-    return Signal(VOICE_SOFT, Action.PAUSE, BUTTON_PRIORITY, "Holding…")  # no next step; the one under way finishes
+    return Signal(VOICE_SOFT, Action.PAUSE, BUTTON_PRIORITY, Message("paused.speaking"))  # no next step; the one under way finishes
 
 
 def voice_pause() -> Signal:
-    return Signal(VOICE, Action.PAUSE, BUTTON_PRIORITY, "Paused by voice")
+    return Signal(VOICE, Action.PAUSE, BUTTON_PRIORITY, Message("paused.byVoice"))
 
 
 def voice_resume() -> Signal:

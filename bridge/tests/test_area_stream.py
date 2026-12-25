@@ -313,20 +313,28 @@ def test_what_is_over_the_area_comes_from_the_helper_only_while_its_read_is_curr
 
 def test_only_openSkydives_click_through_overlays_are_left_out_and_they_are_the_apps_own():
     """The titles left out are titles app.rs gives its windows (the ring's strips, the ink), so a renamed window
-    fails here; the bar and the questions take clicks, the mascot does while the agent rests, and none is among them.
+    fails here; the bar and the questions take clicks, the mascot does while the agent rests, and Settings and setup
+    have a title in each interface language (src/i18n): none of those is among them.
     That the ring and the ink are click-through is the app's (shown through show_click_through on every system) and
     was checked on the desktop (#125); this test does not read how app.rs builds them, so a change in that code alone
     does not fail it."""
+    import json
     import re
     from pathlib import Path
 
     from openskydive_bridge.area_stream import OVERLAY_TITLES
 
-    app = (Path(__file__).resolve().parents[2] / "src-tauri" / "src" / "app.rs").read_text()
+    root = Path(__file__).resolve().parents[2]
+    app = (root / "src-tauri" / "src" / "app.rs").read_text()
     titles = set(re.findall(r'\.title\("([^"]+)"\)', app))
     assert set(OVERLAY_TITLES) <= set(titles), titles
-    for title in ("openSkydive", "openSkydive mascot", "openSkydive Settings", "Welcome to openSkydive"):
+    for title in ("openSkydive", "openSkydive mascot"):
         assert title in titles and title not in OVERLAY_TITLES
+    texts = root / "src" / "i18n"
+    named = {tag: json.loads((texts / f"{tag}.json").read_text(encoding="utf-8")).get("native", {}).get("windows", {})
+             for tag in json.loads((texts / "locales.json").read_text(encoding="utf-8"))}
+    assert set(named["en"]) == {"settings", "welcome"}
+    assert not {title for windows in named.values() for title in windows.values()} & set(OVERLAY_TITLES)
 
 
 def test_a_still_frame_is_handed_out_again_only_on_the_streams_own_recent_confirmation_of_it():

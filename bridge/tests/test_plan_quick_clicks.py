@@ -17,7 +17,7 @@ from openskydive_bridge.scope import EveryApp
 from openskydive_bridge.window_frames import DeliveredFrames
 
 from .test_always_ask import authorizer_for
-from .test_plan_runner import Calculator, plan, press, runner
+from .test_plan_runner import Calculator, Watch, plan, press, runner
 
 QUICK = 'computer.app("Wizard").element(3).click(settle="reported")'
 PLAIN = 'computer.app("Wizard").element(3).click()'
@@ -50,6 +50,29 @@ async def test_only_an_unchecked_click_before_another_click_by_number_is_quick()
     assert outcome.complete, outcome.text
     assert desktop.quick == [True, True, False] and desktop.display == "789"
     assert [record.get("quick") for record in outcome.records] == [True, True, None]
+
+
+async def test_a_pause_or_a_new_instruction_during_a_quick_click_is_seen_before_the_next_one():
+    """A touch of the mouse or keyboard pauses the run (hands_off.py), here while the first quick click is under way.
+    The next click knows of the pause (PlanRun._after_pause), as after any other step."""
+    for what in ("pause", "instruction"):
+        desktop, watch = QuickCalculator(), Watch()
+        act = desktop.act
+
+        async def touched(title, code, *, act=act, watch=watch, what=what, **options):
+            reply = await act(title, code, **options)
+            if what == "pause":
+                watch.pauses = watch.pauses or 1
+            else:
+                watch.instruction = True
+            return reply
+
+        desktop.act = touched
+        outcome = await runner(desktop, watch=watch)(plan(press(9, "7"), press(10, "8"), press(11, "9", "789")))
+        if what == "instruction":
+            assert desktop.quick == [True] and not outcome.complete, outcome.text
+        else:
+            assert outcome.complete and [bool(r.get("held")) for r in outcome.records] == [False, True, False]
 
 
 async def test_a_step_with_a_check_and_the_last_step_keep_the_whole_wait():
@@ -281,22 +304,23 @@ async def test_a_quick_click_on_a_risky_control_is_still_asked_about():
     assert asked[0] == asked[1] and len(asked[0]) == 1, asked
 
 
-def test_it_is_on_by_default_on_windows_only_needs_the_patch_and_0_turns_it_off(monkeypatch):
+def test_it_is_on_by_default_on_windows_and_linux_needs_the_patch_and_0_turns_it_off(monkeypatch):
     name = driver_options.PLAN_QUICK_CLICKS
-    assert not driver_options.plan_quick_clicks({}, "win32")  # conftest: the driver has no patch 0013
+    for system in ("win32", "linux"):
+        assert not driver_options.plan_quick_clicks({}, system)  # conftest: the driver has no patch 0013
     monkeypatch.setattr(driver_options, "element_click_supported", lambda: True)
-    for env in ({}, {name: ""}, {name: "1"}):
-        assert driver_options.plan_quick_clicks(env, "win32")
-    for value in ("0", " 0 "):
-        assert not driver_options.plan_quick_clicks({name: value}, "win32")
+    for system in ("win32", "linux"):
+        for env in ({}, {name: ""}, {name: "1"}):
+            assert driver_options.plan_quick_clicks(env, system)
+        for value in ("0", " 0 "):
+            assert not driver_options.plan_quick_clicks({name: value}, system)
 
     def asked():
-        raise AssertionError("the driver is looked at only on Windows")
+        raise AssertionError("the driver is not looked at on macOS")
 
     monkeypatch.setattr(driver_options, "element_click_supported", asked)
-    for system in ("darwin", "linux"):
-        for env in ({}, {name: "1"}):
-            assert not driver_options.plan_quick_clicks(env, system)
+    for env in ({}, {name: "1"}):
+        assert not driver_options.plan_quick_clicks(env, "darwin")
 
 
 class EarlyPicture(dict):

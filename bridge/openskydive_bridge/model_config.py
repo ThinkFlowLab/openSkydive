@@ -17,6 +17,8 @@ PROVIDER_VARIABLE = "OPENSKYDIVE_PROVIDER"
 MODEL_VARIABLE = "OPENSKYDIVE_MODEL"
 CUSTOM_BASE_VARIABLE = "OPENSKYDIVE_API_BASE"
 CUSTOM_KEY_VARIABLE = "OPENSKYDIVE_API_KEY"
+# Another address for a provider that needs no key (Ollama, LM Studio): the app sets it from Settings.
+SERVER_VARIABLE = "OPENSKYDIVE_SERVER_URL"
 GATEWAY_VARIABLE = "OPENSKYDIVE_GATEWAY_URL"
 MAX_TOKENS_VARIABLE = "OPENSKYDIVE_MAX_TOKENS"
 # Each call's output limit. Unset, OpenRouter reserves the model's maximum against the balance,
@@ -169,8 +171,11 @@ def _resolve(provider: str, model: str, env: Mapping[str, str]) -> ModelSettings
     if name not in _PROVIDERS:
         raise UnknownProvider(provider)
     api_base, key_env = _PROVIDERS[name]
-    address = gateway(env) if key_env is not None else None
-    if key_env is not None and not _is_set(env, key_env):
+    if key_env is None:
+        given = env[SERVER_VARIABLE].strip() if _is_set(env, SERVER_VARIABLE) else api_base
+        return ModelSettings(api_base=given, api_key_env=None, model=model)
+    address = gateway(env)
+    if not _is_set(env, key_env):
         raise MissingKey(key_env, f"Set {key_env} to use the {name} provider.")
     settings = ModelSettings(api_base=api_base, api_key_env=key_env, model=model)
     if name == "anthropic":

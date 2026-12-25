@@ -1,0 +1,161 @@
+What: on Linux, a click on an element by number no longer asks about the mouse when the element's own action is ready.
+  Before a click the driver collects every way to send it: the control's own action (AT-SPI do_action), and the mouse,
+  for which it asks the application for the place of the control, what lies at that point and what is around it. It then
+  takes the action whenever it is ready: it does not move the mouse (least_disruptive_group). The answers about the mouse
+  only went into the diagnostics.
+  They are asked as before for a right click, a double click, a click with other parameters, a control without an own
+  action that means "click", one whose action is not ready or could not be read, and when the same click is looked at a
+  second time, which is what follows an action that was refused before it was sent.
+Default behaviour changed: no other click is sent. The diagnostics of a click by action name no mouse route. Whether the
+  window is the right one, allowed, and not blocked by a dialog is checked as before, when the click is prepared and again
+  right before it is sent. A control hidden behind another window was not refused before either when its action was ready.
+Systems: Linux only (os_adapter/linux); applied on all three.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
+Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
+Upstream: TODO
+Remove when: the pinned commit collects the mouse route only when it can be taken.
+Test: tests/regression/test_linux_click_leaves_out_pointer.py (fails on the pinned commit, passes with the patch).
+
+diff --git a/os_adapter/linux/src/computer_use_linux/control/input_context/passes/leave_out_pointer.py b/os_adapter/linux/src/computer_use_linux/control/input_context/passes/leave_out_pointer.py
+new file mode 100644
+index 0000000..857d99c
+--- /dev/null
++++ b/os_adapter/linux/src/computer_use_linux/control/input_context/passes/leave_out_pointer.py
+@@ -0,0 +1,43 @@
++# coding: utf-8
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++"""RESOURCE: leave_out_pointer; decide from retained facts, without a native query.
++
++Common Python policy takes the control's own primary action before the mouse on
++Linux, so the mouse route's geometry, hit test and neighbours are questions
++nobody reads while that action is ready. They are asked again as soon as the
++operation is inspected a second time, which is what follows a refused action.
++"""
++
++from computer_use_linux.control.action.support import equivalent_action
++
++
++def leave_out_pointer(operation, actions):
++    parameters = operation.intent["parameters"]
++    if (
++        operation.pointer_left_out
++        or operation.click_contract is None
++        or not operation.action_intent_offers
++        or not actions["actionsComplete"]
++        or actions["binding"]["node"] is None
++        or parameters.get("button", "left") != "left"
++        or parameters.get("count", 1) != 1
++        or not set(parameters) <= {"button", "count"}
++    ):
++        return False
++    offered = [p for p in actions["primitives"] if p["unit"] == "native_action"]
++    primary = equivalent_action("click", actions["nativeRole"], [p["action"]["name"] for p in offered])
++    operation.pointer_left_out = any(
++        p["action"]["name"] == primary and p["supported"] == "yes" and p["readiness"] == "yes" for p in offered
++    )
++    return operation.pointer_left_out
++
++
++CONTRACT = {
++    "input": ("operation", "actions"),
++    "output": "whether this inspection leaves out the mouse route",
++    "effects": ("RESOURCE",),
++    "borrows": ("operation", "actions"),
++    "writes": ("operation.pointer_left_out",),
++    "failure_boundary": "no query, preparation, dispatch, fallback or retry",
++}
+diff --git a/os_adapter/linux/src/computer_use_linux/control/input_context/pipeline.py b/os_adapter/linux/src/computer_use_linux/control/input_context/pipeline.py
+index cd5ffe2..4a48258 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/input_context/pipeline.py
++++ b/os_adapter/linux/src/computer_use_linux/control/input_context/pipeline.py
+@@ -14,2 +14,3 @@ from .passes.collect_pointer_contracts import collect_pointer_contracts
+ from .passes.collect_unit_contracts import collect_unit_contracts
++from .passes.leave_out_pointer import leave_out_pointer
+ from .passes.resolve_context_selection import resolve_context_selection
+@@ -48,3 +49,6 @@ class NativeInputContextPipeline:
+             else:
+-                result = collect_pointer_contracts(scope, actions, ctx, self.units.element_pointer)
++                if leave_out_pointer(scope.operation, actions):
++                    result = actions
++                else:
++                    result = collect_pointer_contracts(scope, actions, ctx, self.units.element_pointer)
+         else:
+diff --git a/os_adapter/linux/src/computer_use_linux/runtime/native_operation.py b/os_adapter/linux/src/computer_use_linux/runtime/native_operation.py
+index 540aa59..8d33d8d 100644
+--- a/os_adapter/linux/src/computer_use_linux/runtime/native_operation.py
++++ b/os_adapter/linux/src/computer_use_linux/runtime/native_operation.py
+@@ -35,2 +35,3 @@ class NativeOperation:
+     action_intent_offers: bool = False
++    pointer_left_out: bool = False
+ 
+diff --git a/tests/regression/test_linux_click_leaves_out_pointer.py b/tests/regression/test_linux_click_leaves_out_pointer.py
+new file mode 100644
+index 0000000..abf3be0
+--- /dev/null
++++ b/tests/regression/test_linux_click_leaves_out_pointer.py
+@@ -0,0 +1,64 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++"""A ready action of the control's own spares the click the mouse route's questions."""
++
++import pytest
++from regression.test_linux_explicit_actions import native_modules, scene
++from regression.test_linux_optional_input_candidates import candidates, dispatch_action, run_context
++
++__all__ = ["candidates", "native_modules", "scene"]
++
++
++@pytest.fixture
++def click(candidates):
++    candidates.operation.click_contract = "v3"
++    candidates.operation.action_intent_offers = True
++    asked = []
++    inspect = candidates.pointer.inspect
++
++    def counted(*args, **options):
++        asked.append(args)
++        return inspect(*args, **options)
++
++    candidates.pointer.inspect = counted
++    candidates.asked = asked
++    return candidates
++
++
++def test_a_ready_primary_action_is_offered_and_sent_without_asking_for_the_mouse(click):
++    result = run_context(click)
++
++    assert click.asked == []
++    assert [p["unit"] for p in result["primitives"]] == ["native_action", "native_action"]
++    assert result["primitives"][0]["click"]["equivalence"] == "elementClick"
++    assert dispatch_action(click, result)["dispatch"] == "dispatched"
++    assert click.scene.sent == [(0, "activate")]
++
++
++def test_a_second_look_in_the_same_click_offers_the_mouse_again(click):
++    run_context(click)
++    result = run_context(click)
++
++    assert len(click.asked) == 1
++    assert [p["unit"] for p in result["primitives"]][-1] == "pointer_sequence"
++
++
++@pytest.mark.parametrize(
++    "change",
++    [
++        lambda c: c.operation.intent["parameters"].update(button="right"),
++        lambda c: c.operation.intent["parameters"].update(count=2),
++        lambda c: setattr(c.scene, "enabled", False),
++        lambda c: setattr(c.scene, "actions", [{"name": "menu", "description": "Open menu"}]),
++        lambda c: setattr(c.scene, "actions", [{"name": "activate", "description": "One of two"}] * 2),
++        lambda c: setattr(c.scene, "name_error", 0),
++        lambda c: setattr(c.operation, "action_intent_offers", False),
++    ],
++    ids=["right", "double", "disabled", "other action", "ambiguous", "unreadable", "old contract"],
++)
++def test_every_other_click_still_asks_for_the_mouse(click, change):
++    change(click)
++
++    run_context(click)
++
++    assert len(click.asked) == 1

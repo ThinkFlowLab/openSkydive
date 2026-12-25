@@ -34,8 +34,8 @@ UNPATCHED_ELSEWHERE = ("The computer-use driver in the Python that OPENSKYDIVE_D
 
 PLAN_QUICK_CLICKS = "OPENSKYDIVE_PLAN_QUICK_CLICKS"
 UNPATCHED_ELEMENT = ("The computer-use driver installed here does not have openSkydive's patch 0013 "
-                     "(scripts/computer-use-patches), so run_plan waits half a second after every click. "
-                     "Run the setup again (scripts\\setup-agent.ps1).")
+                     "(scripts/computer-use-patches), so run_plan waits longer after some clicks than it needs to. "
+                     "Run the setup again (scripts\\setup-agent.ps1 on Windows, scripts/setup-agent.sh elsewhere).")
 
 
 def background_input(env: Mapping[str, str] | None = None, system: str | None = None) -> bool:
@@ -45,10 +45,14 @@ def background_input(env: Mapping[str, str] | None = None, system: str | None = 
 
 
 def plan_quick_clicks(env: Mapping[str, str] | None = None, system: str | None = None) -> bool:
-    """Whether the picture after a plan's click that nobody looks at may be taken before the driver's half second is
-    over (``PlanRun._quick``): Windows only, where that wait is. On when the driver has patch 0013; 0 turns it off."""
+    """Whether the driver may cut short what it does after a plan's click whose picture nobody looks at
+    (``PlanRun._quick``). On Windows it takes that picture before its half second is over; on Linux, with patch 0034, it
+    leaves out reading the whole window once the application has reported a change (when none is reported it reads it, as
+    a driver without 0034 does and as after a click by the mouse or on a web page).
+    On when the driver has patch 0013, which takes the option; 0 turns it off. Not on macOS, where the option changes
+    nothing."""
     settings = os.environ if env is None else env
-    return ((system or sys.platform) == "win32" and (settings.get(PLAN_QUICK_CLICKS) or "").strip() != "0"
+    return ((system or sys.platform) in ("win32", "linux") and (settings.get(PLAN_QUICK_CLICKS) or "").strip() != "0"
             and element_click_supported())
 
 
@@ -110,7 +114,7 @@ def supported() -> bool:
 
 @functools.cache
 def element_click_supported() -> bool:
-    """Whether the installed driver has patch 0013; logged once when it does not (asked only on Windows)."""
+    """Whether the installed driver has patch 0013; logged once when it does not (not asked on macOS)."""
     try:
         found = takes_element_click(_installed())
     except (ImportError, ValueError, AgentFailed):

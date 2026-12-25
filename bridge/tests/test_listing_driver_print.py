@@ -56,7 +56,7 @@ def _refresher(text):
 
 
 @pytest.mark.parametrize("text", [NEW, OLD], ids=["prints-itself", "prints-nothing"])
-@pytest.mark.parametrize("closed", [False, True], ids=["running", "with-closed"])
+@pytest.mark.parametrize("closed", [None, "Lanternfish"], ids=["running", "with-closed"])
 async def test_the_listing_is_the_bridge_s_own_lines_whatever_the_driver_prints(text, closed):
     r = _refresher(text)
     listing = await r.opening(closed=closed)

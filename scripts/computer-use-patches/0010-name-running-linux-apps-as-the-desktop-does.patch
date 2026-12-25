@@ -1,0 +1,438 @@
+What: on Linux a running application is also listed, and found, by the names of the installed desktop entry whose
+  program it runs. Before, it had one name, the one its toolkit reports: the program's (gnome-calculator, gedit). The
+  user sees and says the entry's (Calculator, Text Editor, 计算器), which only the separate row of the installed
+  application had. So a host could not tell that the application the user names is running, and
+  computer.app("Calculator") chose the installed row and started a second copy. macOS already lists a running
+  application with its other names. A name is given only on evidence, from exactly one entry, that holds for every
+  window of the process (a browser also shows web applications with entries of their own): the entry's declared
+  StartupWMClass is a class of the window; or, where it declares none, the process runs the very file the entry's
+  command names and the window carries the entry's ID, or that file's name if the command gives it no program to run
+  (an interpreter, or a shared Electron, runs many). With two such entries, or an entry that could not be read, it
+  gets none. An installed application also keeps its untranslated
+  name as an alias. The agent also starts the MCP server with the host's LANG, LANGUAGE, LC_ALL and LC_MESSAGES: they
+  were dropped, so Gio gave every name untranslated on a desktop in another language. The provider now also sets its
+  messages locale from them, which Python leaves at "C": seen on Ubuntu 24.04 in Chinese, where 98 of 158 entries keep
+  their translated names in the language pack and were listed in English only.
+Default behaviour changed: on Linux only. computer.app(name) with an entry's name selects the running application
+  where it started or raised another before; its aliases are new in list_apps(). No installation identity is given:
+  identifier and path stay None. Applications the server launches inherit the desktop's language, as they do from its
+  menu, and GLib's error texts may be in that language. A key in McpConfig.env still wins; an unset one stays unset.
+Systems: Linux. connection.py passes the four variables only there. Applied on all three.
+Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (after patches 0002-0009)
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0009)
+Upstream: TODO
+Remove when: the pinned commit gives running Linux applications their desktop entry's names and passes the language.
+Test: tests/unit_tests/test_linux_running_app_names.py (8 of its 15 cases fail without the change, all pass with it).
+
+diff --git a/computer_use_agent/connection.py b/computer_use_agent/connection.py
+index 1a54cfe..9608400 100644
+--- a/computer_use_agent/connection.py
++++ b/computer_use_agent/connection.py
+@@ -6,6 +6,7 @@
+ import asyncio
+ import logging
+ import os
++import sys
+ from contextlib import AsyncExitStack, asynccontextmanager
+ from contextvars import ContextVar
+ from uuid import uuid4
+@@ -143,6 +144,10 @@ class McpConnection:
+             # Windows environment names are case-insensitive. An explicit
+             # override owns this key regardless of its spelling.
+             desktop_keys += ("ProgramData",)
++        if sys.platform.startswith("linux"):
++            # Gio names installed applications in the language these give, as the
++            # user's menu does; without them every name is the untranslated one.
++            desktop_keys += ("LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG")
+         # Runtime knobs such as COMPUTER_USE_EXEC_TIMEOUT_MS configure the server
+         # process itself, but stdio's default environment only carries OS basics,
+         # so an exported knob would never reach the server. Explicit config.env
+diff --git a/os_adapter/linux/src/computer_use_linux/__main__.py b/os_adapter/linux/src/computer_use_linux/__main__.py
+index adeabbd..8ec0239 100644
+--- a/os_adapter/linux/src/computer_use_linux/__main__.py
++++ b/os_adapter/linux/src/computer_use_linux/__main__.py
+@@ -6,6 +6,7 @@ from __future__ import annotations
+ import argparse
+ import contextlib
+ import json
++import locale
+ import os
+ import signal
+ import sys
+@@ -53,6 +54,10 @@ def main():
+                 )
+             output.write(json.dumps(result) + "\n")
+             return 0
++        # Gio names applications in the messages locale. Without this call it is "C", whatever the
++        # environment says, and every name is the untranslated one. Numbers and dates stay as they are.
++        with contextlib.suppress(locale.Error):  # that language is not installed here
++            locale.setlocale(locale.LC_MESSAGES, "")
+         # Validate hello before importing or initializing native resources.
+         server = Server(native_backend, output=output)
+         for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+diff --git a/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py b/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
+index 0bdff48..ea26a39 100644
+--- a/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
++++ b/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
+@@ -5,6 +5,7 @@
+ 
+ from __future__ import annotations
+ 
++import os
+ from collections import OrderedDict
+ from typing import Any, NamedTuple
+ 
+@@ -15,6 +16,15 @@ from computer_use_linux.windowing.native_installation import NativeInstallation,
+ from computer_use_linux.windowing.process_identity import process_birth
+ 
+ 
++def process_executable(pid, birth):
++    """The file this very process runs, or None when that cannot be told."""
++    try:
++        path = os.readlink(f"/proc/{pid}/exe")
++    except OSError:
++        return None
++    return path if process_start(pid) == birth else None
++
++
+ class DirectoryRead(NamedTuple):
+     """Application catalogue, window membership, and discovery limitations."""
+ 
+@@ -114,6 +124,33 @@ class NativeDirectory:
+             self.accessibility_gap(error, ctx, notes, detail)
+             return [], False
+ 
++    @staticmethod
++    def name_running(applications, members, installed, ctx):
++        """Give a running application the names of the installed entry whose program it runs.
++
++        A toolkit reports the program's name (gnome-calculator), while the user
++        sees and says the desktop entry's (Calculator). These are only further
++        names: the application gets no installation identity from them.
++        """
++        for app_id, items in members.items():
++            ctx.check()
++            # Every window must be the entry's: a browser also shows web applications with entries of their own.
++            windows = [{value for value in item.window.wm_class or () if isinstance(value, str)} for item in items]
++            window = items[0].window
++            if not window.pid or not window.process_start:
++                continue
++            executable = process_executable(window.pid, window.process_start)
++            entries = [
++                record for record in installed
++                if all(record.runs_as(executable, classes) for classes in windows)
++            ]
++            if len(entries) != 1:
++                continue
++            app = applications[app_id]
++            names = [name for name in entries[0].names if name != app["displayName"] and len(name) <= 4096]
++            if names:
++                app["aliases"] = names
++
+     def discover(self, ctx, *, include_installations=True, window_summary=False) -> DirectoryRead:
+         ax, notes = self.b.ax, []
+         windows = self.windows(ctx, notes)
+@@ -191,13 +228,16 @@ class NativeDirectory:
+         except self.b.ax.glib.Error as error:
+             gap(notes, "Installed application directory unavailable: " + str(error))
+             installed = []
++        records, every_entry_read = [], True
+         for app in installed:
+             ctx.check()
+             if len(applications) >= 4096:
+                 gap(notes, "Application directory limited to 4096 entries.")
++                every_entry_read = False
+                 break
+             try:
+                 record = NativeInstallation.capture(app, self.b.ax.gio, ctx, glib=self.b.ax.glib)
++                records.append(record)
+                 identifier_local = self.identity(("installation", record.key))
+                 # A retained target remains immutable across catalogue refreshes.
+                 self.installations.setdefault(identifier_local, record)
+@@ -213,12 +253,19 @@ class NativeDirectory:
+                     path=record.path,
+                     identifier=record.identifier,
+                 )
++                # Keep the untranslated name selectable beside the translated one.
++                others = [name for name in record.names if name != record.label and len(name) <= 4096]
++                if others:
++                    applications[identifier_local]["aliases"] = others
+                 keys = window_class_keys((record.startup_wm_class,))
+                 if keys:
+                     applications[identifier_local]["matchKeys"] = list(keys)
+             except (Failure, self.b.ax.glib.Error) as error:
+                 ctx.check()
+                 gap(notes, "Installed application metadata unavailable: " + str(error))
++                every_entry_read = False
++        if every_entry_read:  # otherwise another entry of the same program may be the unread one
++            self.name_running(applications, members, records, ctx)
+         return DirectoryRead(applications, members, windows, list(dict.fromkeys(notes))[:128])
+ 
+     def applications(self, ctx, *, window_summary=False):
+diff --git a/os_adapter/linux/src/computer_use_linux/windowing/native_installation.py b/os_adapter/linux/src/computer_use_linux/windowing/native_installation.py
+index 268e4f6..6eba6dd 100644
+--- a/os_adapter/linux/src/computer_use_linux/windowing/native_installation.py
++++ b/os_adapter/linux/src/computer_use_linux/windowing/native_installation.py
+@@ -159,6 +159,30 @@ class NativeInstallation:
+     reason: str | None
+     native: object = field(compare=False, repr=False)
+     startup_wm_class: str | None = None
++    untranslated: str | None = None
++    given_program: bool = True  # the command has an argument that is no option and no field code
++
++    @property
++    def names(self):
++        """The name the desktop shows, then the entry's own Name= in no language, when they differ."""
++        return tuple(dict.fromkeys(name for name in (self.label, self.untranslated) if name and name.strip()))
++
++    def runs_as(self, executable, classes):
++        """Whether a process of this executable, with a window of these classes, runs this entry's program.
++
++        The executable alone is not enough: an interpreter runs many programs.
++        The window must also carry this entry's ID, or the executable's name
++        when the command gives that executable nothing to run (as it does an
++        interpreter, or a shared Electron).
++        """
++        if self.startup_wm_class and self.startup_wm_class in classes:
++            return True
++        if self.startup_wm_class or not executable or executable != self.executable_path:
++            return False
++        own = {self.identifier.removesuffix(".desktop").casefold()}
++        if not self.given_program:
++            own.add(os.path.basename(executable).casefold())
++        return any(value.casefold() in own for value in classes)
+ 
+     @property
+     def path(self):
+@@ -232,16 +256,21 @@ class NativeInstallation:
+         # get_executable() is only a debug label: Gio's binary_from_exec
+         # stops at the first space and preserves quotes. Use GLib's tokenizer
+         # for a static first argument; Gio alone expands fields and launches.
+-        executable, parse_reason = None, None
++        executable, parse_reason, given_program = None, None, True
+         commandline = native.get_commandline()
+         try:
+             parsed, argv = glib.shell_parse_argv(commandline or "")
+             if parsed and argv and isinstance(argv[0], str):
+                 executable = argv[0]
++                given_program = any(not value.startswith(("-", "%")) for value in argv[1:])
+             if executable is None or "%" in executable:
+                 parse_reason = "The executable argument is not a confirmed static desktop entry."
+         except glib.Error:
+             parse_reason = "GLib could not parse the desktop command identity."
++        # The entry's plain Name=, whatever the session's language is.
++        untranslated = native.get_string("Name") if hasattr(native, "get_string") else None
++        if not isinstance(untranslated, str):
++            untranslated = None
+         dbus, terminal = native.get_boolean("DBusActivatable"), native.get_boolean("Terminal")
+         startup_class = native.get_startup_wm_class() if hasattr(native, "get_startup_wm_class") else None
+         if not window_class_keys((startup_class,)):
+@@ -280,6 +309,8 @@ class NativeInstallation:
+             reason,
+             native,
+             startup_class,
++            untranslated,
++            given_program,
+         )
+ 
+     def validate(self, ctx=None):
+diff --git a/tests/unit_tests/test_linux_running_app_names.py b/tests/unit_tests/test_linux_running_app_names.py
+new file mode 100644
+index 0000000..ca7d278
+--- /dev/null
++++ b/tests/unit_tests/test_linux_running_app_names.py
+@@ -0,0 +1,194 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++"""On Linux a running application also has the names of the installed entry whose program it runs."""
++
++import asyncio
++import sys
++from collections import OrderedDict
++from pathlib import Path
++from types import SimpleNamespace
++
++import pytest
++from computer_use_agent import McpConfig
++from computer_use_agent import connection as connection_module
++from computer_use_agent.connection import McpConnection
++
++sys.path.insert(0, str(Path(__file__).parents[2] / "os_adapter" / "linux" / "src"))
++
++from computer_use_linux.windowing import native_directory  # noqa: E402
++from computer_use_linux.windowing.native_directory import NativeDirectory  # noqa: E402
++
++CALCULATOR = "/usr/bin/gnome-calculator"
++PYTHON = "/usr/bin/python3.12"
++
++
++class GLibError(Exception):
++    pass
++
++
++class Entry:
++    """A Gio.DesktopAppInfo: the names, the command line and the declared window class of a .desktop file."""
++
++    def __init__(self, folder, identifier, label, command, *, name=None, startup_class=None):
++        self.file = folder / identifier
++        self.file.write_text("[Desktop Entry]\n")
++        self.identifier, self.label, self.command = identifier, label, command
++        self.name, self.startup_class = name or label, startup_class
++
++    def get_id(self):
++        return self.identifier
++
++    def get_display_name(self):
++        return self.label
++
++    def get_filename(self):
++        return str(self.file)
++
++    def get_commandline(self):
++        return self.command
++
++    def get_boolean(self, _key):
++        return False
++
++    def get_startup_wm_class(self):
++        return self.startup_class
++
++    def get_string(self, key):
++        return self.name if key == "Name" else None
++
++
++def window(pid, name, *classes):
++    return SimpleNamespace(window=SimpleNamespace(
++        id=pid, pid=pid, process_start=f"birth-{pid}", app=name, wm_class=classes, mapped=True, title="t"))
++
++
++@pytest.fixture
++def listed(tmp_path, monkeypatch):
++    """The directory's rows for these entries and windows; ``runs`` says which file each process runs."""
++
++    def rows(entries, windows, runs):
++        real = native_directory.NativeInstallation.capture.__func__.__globals__
++        # The programs are not installed here: an absolute command resolves to itself.
++        monkeypatch.setitem(real, "_executable", lambda path: (path, ("identity", path)) if path else None)
++        monkeypatch.setattr(native_directory, "process_executable", lambda pid, birth: runs.get(pid), raising=False)
++        by_file = {str(entry.file.resolve()): entry for entry in entries}
++        gio = SimpleNamespace(DesktopAppInfo=SimpleNamespace(new_from_filename=by_file.get))
++        glib = SimpleNamespace(Error=GLibError, shell_parse_argv=lambda line: (True, line.split()))
++        backend = SimpleNamespace(
++            ax=SimpleNamespace(applications=lambda notes: [], glib=glib, gio=gio), installed=lambda: entries)
++        directory = NativeDirectory(backend, None, "session")
++        assert isinstance(directory.ids, OrderedDict)
++        monkeypatch.setattr(directory, "windows", lambda ctx, notes: windows)
++        monkeypatch.setattr(directory, "window_application", lambda item: f"app-{item.window.pid}")
++        result = directory.discover(SimpleNamespace(check=lambda: None))
++        assert result.notes == []
++        return {app["displayName"]: app for app in result.applications.values() if app["isRunning"]}, result
++
++    return rows
++
++
++def test_a_running_program_has_the_names_the_user_sees_for_it(listed, tmp_path):
++    entry = Entry(tmp_path, "org.gnome.Calculator.desktop", "计算器", CALCULATOR, name="Calculator")
++    running, result = listed([entry], [window(7, "gnome-calculator", "gnome-calculator")], {7: CALCULATOR})
++    app = running["gnome-calculator"]
++    assert app["aliases"] == ["计算器", "Calculator"]
++    # More names, and no more than that: which installation started it is still not known.
++    assert app["identifier"] is None and app["path"] is None
++    installed = next(app for app in result.applications.values() if not app["isRunning"])
++    assert installed["displayName"] == "计算器" and installed["aliases"] == ["Calculator"]
++
++
++def test_an_application_id_as_the_window_class_counts_too(listed, tmp_path):
++    entry = Entry(tmp_path, "org.gnome.Nautilus.desktop", "Files", "/usr/bin/nautilus")
++    running, _ = listed([entry], [window(7, "nautilus", "org.gnome.Nautilus")], {7: "/usr/bin/nautilus"})
++    assert running["nautilus"]["aliases"] == ["Files"]
++
++
++def test_a_declared_window_class_names_a_program_started_by_a_script(listed, tmp_path):
++    entry = Entry(tmp_path, "browser.desktop", "Web Browser", "/usr/bin/start-browser", startup_class="browser")
++    running, _ = listed([entry], [window(7, "browser-bin", "browser", "Browser")], {7: "/opt/browser/browser-bin"})
++    assert running["browser-bin"]["aliases"] == ["Web Browser"]
++
++
++@pytest.mark.parametrize("program, classes, commands", [
++    (PYTHON, ("notes.py", "Notes.py"), [f"{PYTHON} /opt/mail.py"]),  # another program of the same interpreter
++    ("/home/u/gnome-calculator", ("gnome-calculator",), [CALCULATOR]),  # another file with the same name
++    (None, ("gnome-calculator",), [CALCULATOR]),  # what the process runs cannot be read
++    (CALCULATOR, (), [CALCULATOR]),  # its windows do not say what they are
++    (CALCULATOR, ("gnome-calculator",), [CALCULATOR, f"{CALCULATOR} --mode=financial"]),  # two entries run it
++])
++def test_an_entry_that_is_not_certainly_this_program_s_gives_it_no_name(listed, tmp_path, program, classes, commands):
++    entries = [Entry(tmp_path, f"entry{n}.desktop", f"Name {n}", command) for n, command in enumerate(commands)]
++    running, _ = listed(entries, [window(7, "program", *classes)], {7: program})
++    assert "aliases" not in running["program"]
++
++
++def test_a_shared_runtime_s_name_is_no_evidence_for_the_one_entry_that_uses_it(listed, tmp_path):
++    electron = "/usr/lib/electron/electron"
++    entry = Entry(tmp_path, "signal-desktop.desktop", "Signal", f"{electron} --flag /usr/lib/signal/app.asar %U")
++    windows = [window(7, "other", "electron", "Electron"), window(8, "signal", "signal-desktop")]
++    running, _ = listed([entry], windows, {7: electron, 8: electron})
++    assert "aliases" not in running["other"] and running["signal"]["aliases"] == ["Signal"]
++
++
++def test_a_browser_is_not_named_after_a_web_application_it_shows_beside_its_own_window(listed, tmp_path):
++    entry = Entry(tmp_path, "chat.desktop", "Chat", "/opt/chrome/start --app-id=abc", startup_class="crx_abc")
++    windows = [window(7, "chrome", "crx_abc"), window(7, "chrome", "google-chrome")]
++    running, _ = listed([entry], windows, {7: "/opt/chrome/chrome"})
++    assert "aliases" not in running["chrome"]
++    running, _ = listed([entry], windows[:1], {7: "/opt/chrome/chrome"})
++    assert running["chrome"]["aliases"] == ["Chat"]
++
++
++@pytest.mark.parametrize("platform, passed", [("linux", True), ("darwin", False), ("win32", False)])
++def test_the_server_gets_the_desktop_s_language_on_linux(monkeypatch, platform, passed):
++    language = {"LANG": "zh_CN.UTF-8", "LANGUAGE": "zh_CN:en", "LC_MESSAGES": "zh_CN.UTF-8", "LC_ALL": "zh_CN.UTF-8"}
++    for key, value in language.items():
++        monkeypatch.setenv(key, value)
++    seen = {}
++
++    class Started(Exception):
++        pass
++
++    def stdio_client(params, **_):
++        seen.update(params.env)
++        raise Started
++
++    monkeypatch.setattr(connection_module, "stdio_client", stdio_client)
++    monkeypatch.setattr(connection_module, "get_default_environment", dict)
++    monkeypatch.setattr(sys, "platform", platform)
++
++    async def run():
++        with pytest.raises(Started):
++            await McpConnection(McpConfig(command="unused", args=[], env={})).start()
++
++    asyncio.run(run())
++    assert {key: seen.get(key) for key in language} == (language if passed else dict.fromkeys(language))
++
++
++@pytest.mark.parametrize("installed", [True, False])
++def test_the_provider_takes_the_messages_language_of_its_environment(monkeypatch, installed):
++    import locale
++
++    from computer_use_linux import __main__ as provider
++
++    calls = []
++
++    def setlocale(category, value=None):
++        calls.append((category, value))
++        if not installed:
++            raise locale.Error("unsupported locale setting")
++
++    class Server:
++        def __init__(self, *_, **__):
++            assert calls == [(locale.LC_MESSAGES, "")]  # before anything native, and only the messages
++
++        def run(self):
++            return 0
++
++    monkeypatch.setattr(locale, "setlocale", setlocale)
++    monkeypatch.setattr(provider, "Server", Server)
++    monkeypatch.setattr(provider.signal, "signal", lambda *_: None)
++    monkeypatch.setattr(sys, "platform", "test")
++    monkeypatch.setattr(sys, "argv", ["provider"])
++    assert provider.main() == 0

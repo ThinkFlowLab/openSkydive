@@ -44,6 +44,15 @@ Each patch's note says what it does in full. In short:
 - `0009-check-an-element-before-acting-on-it-by-number.patch`: with `COMPUTER_USE_ELEMENT_BASELINE=1`, an action on an
   element by number is not sent when its role or name changed since the host's model last saw it. Off otherwise; the
   bridge turns it on where the driver has it and marks the calls whose reads count.
+- `0010-name-running-linux-apps-as-the-desktop-does.patch`: on Linux a running app also has the names of the one
+  installed entry whose program it runs (gnome-calculator is also Calculator and 计算器), and the MCP server gets the
+  desktop's language (`LANG`, `LANGUAGE`, `LC_ALL`, `LC_MESSAGES`), so that it lists apps by the names the menu shows.
+- `0011-find-a-closed-app-by-name.patch`: `computer.list_apps(closed=name)` also gives the closed app of exactly that
+  name on Linux and Windows, for the bridge to open the app a spoken request names before the model's first call. On
+  Windows a running app that is listed by its file (win32calc) then also has the name of its Start-menu entry.
+  Installed apps with a longer name that holds that one come with it, so that the bridge does not open the wrong one.
+- `0012-wait-for-a-linux-app-s-elements-after-opening-it.patch`: on Linux, opening an app and reading it in one call
+  waits up to 1.5 s for the window's elements, which come a little after the window. That read was often empty.
 - `0013-let-a-click-end-the-wait-on-the-windows-report-on-windows.patch`: `Element.click(settle="reported")`. On
   Windows the picture after that click is taken once the window has reported a change and is quiet, at most the 500 ms
   that every other picture waits. For a click whose picture nobody looks at.
@@ -56,6 +65,8 @@ Each patch's note says what it does in full. In short:
   so a model need not guess a sleep while a page loads. Only the read it returns is shown to the model. The search it
   just typed does not count as a result (unless `until_text` is all of it), though the window title, the tab, the
   address and the search box all show it.
+- `0020-say-why-the-keyboard-cannot-type-a-text-on-linux.patch`: on Linux, text that cannot be typed with the keyboard
+  layout is refused with that reason and a pointer to `paste(text)`, not with "No confirmed route".
 - `0021-find-and-place-the-controls-of-gtk4-windows.patch`: on Linux with X11, the controls of a GTK4 window are found
   wherever the window stands, not only in the top left corner. Pointer input is refused where GTK4 reports a
   wrong place or something hidden is in the way: in a popover, scrolled out of view, on a page that is not shown.
@@ -63,9 +74,54 @@ Each patch's note says what it does in full. In short:
   looked up by name, the search runs again within its own `timeout_ms` and then fails with `stale_target`, instead of
   returning the renamed control to be clicked.
 - `0025-open-a-folder-window-when-only-the-desktop-is-there-on-windows.patch`: on Windows `app.reopen()` for File
-  Explorer opens one folder window at This PC when only the desktop and the taskbar are there, and the lists say so.
+  Explorer opens one folder window at This PC when only the desktop and the taskbar are there. The lists
+  say so and name the action that opens an item on the desktop.
 - `0026-handle-repeated-records-once-on-windows.patch`: on Windows a read handles the records that almost every element
   repeats (absent fields, empty relations) once, not at every element. The reply is the same.
+- `0030-ask-for-a-linux-window-in-one-go.patch`: on Linux a read asks for the facts of many controls at once instead
+  of waiting for each reply. The content is the same; the patch says what was measured.
+- `0032-wait-for-the-answer-to-an-action-by-number.patch`: on Linux, an action on an element by number ends when the
+  application has reported a change and is quiet, or after 350 ms. A GTK 4 button acts 250 ms after it was told to, and
+  the result showed the window as it was before the click.
+- `0033-type-text-through-the-queue-of-a-window-without-a-text-field-on-windows.patch`: on Windows text typed into a
+  window without a text field, such as a calculator, goes through the window's message queue, where the window looks
+  for it, and the receipt says when no text of the window changed.
+- `0034-leave-out-the-read-after-a-click-nobody-judges-on-linux.patch`: on Linux a click with `settle="reported"` (0013)
+  that was sent as the control's own action is answered without reading the whole window after it, when the application
+  has reported a change while 0032 waited for one. With no change reported the window is read as before. 0044 makes that
+  wait tell what it heard; without it the window is always read. run_plan gives the option for a click that has no check
+  and is followed by a click on another numbered element, which it reads again itself.
+- `0035-ask-about-the-mouse-only-when-it-is-needed-on-linux.patch`: on Linux a click on an element whose own action is
+  ready no longer asks the application where the mouse would have to click; that was never used.
+- `0037-write-repeated-read-records-once-on-linux.patch`: on Linux a reply holds each repeated read record once. What a
+  caller gets is the same; the reply for a web page is half as long.
+- `0038-open-list-items-that-can-only-be-opened-on-windows.patch`: on Windows an ordinary click on a list item that can
+  only be opened (a row in Settings) opens it. Such a window ignores mouse button messages, and the receipt says so.
+- `0039-double-click-in-a-list-view-behind-another-window-on-windows.patch`: on Windows a click or double click in a
+  native list view, such as a desktop icon, no longer waits for itself while another window is in front.
+- `0040-say-what-opening-or-selecting-an-item-did-on-windows.patch`: on Windows a click that was sent as a selection of
+  a list item says so and how to open it, a refused short action name comes with the full names, and, only where the host sets
+  `COMPUTER_USE_REPORT_OPENED_APPS=1`, an action that can open something names the other applications that newly show
+  a window.
+- `0041-keep-pasted-text-until-the-control-has-it-on-linux.patch`: on Linux, pasted text stays on the clipboard
+  until the target control reports inserted text, for 1 s at most, so Chrome no longer pastes nothing.
+- `0042-read-a-windows-tree-with-fewer-questions-on-windows.patch`: on Windows a read no longer parses and writes
+  again a tree that it only passes on, asks for pattern properties only where the pattern is, takes window
+  handles together with the elements, and throws no exception for a field that an element does not have.
+- `0044-do-not-take-a-clock-for-the-answer-to-an-action-on-linux.patch`: on Linux the wait of 0032 is not over before a
+  GTK 4 or Qt button can have acted, and what changes by itself (a clock, a progress bar) does not end it. 0034 needs it.
+- `0045-keep-a-click-in-the-window-in-front-from-becoming-a-drag-on-windows.patch`: on Windows a left click in the window
+  in front is pressed and released in one step. A file list could take the pause between the two for a drag, and a double
+  click then waited until the time limit. If it still becomes a drag, the click is reported as not confirmed.
+- `0046-show-the-folder-window-or-the-desktop-at-once-on-windows.patch`: on Windows a read of File Explorer shows the
+  controls of its only open window, or of the desktop when there is none, instead of a list of windows. The desktop
+  and the taskbar no longer count as windows that could be meant.
+- `0047-paste-into-a-terminal-on-linux.patch`: on Linux, pasting into a terminal works (Ctrl+Shift+V instead of Ctrl+V).
+  Control characters are refused there, and so are several lines unless the host passes on that the person agreed to
+  exactly that text.
+- `0048-select-the-old-text-of-an-address-bar-before-replacing-it-on-windows.patch`: on Windows, replacing the text of an
+  editor that shares its window with other controls, such as Chrome's address bar, selects the old text through the
+  editor and checks it. If the old text is known to be unselected, nothing is typed and the action fails.
 
 ## Adding a patch
 

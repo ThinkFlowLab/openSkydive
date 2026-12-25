@@ -1,0 +1,75 @@
+"""The bridge's own sentences: English text for whoever reads it, with the code a page translates."""
+
+import copy
+import json
+
+import pytest
+
+from openskydive_bridge import protocol
+from openskydive_bridge.arbiter import Arbiter, pause_button, user_input, voice_pause, voice_soft_hold
+from openskydive_bridge.authorizer import YOU_MOVED
+from openskydive_bridge.mapping import EventMapper
+from openskydive_bridge.messages import Message
+from openskydive_bridge.redact import Redactor
+from openskydive_bridge.session import PAUSED_BY_USER, YOU_MOVED_WHILE_VOICE
+
+
+def line(fields, keys=()):
+    return json.loads(protocol.encode_event(protocol.Event("paused", fields), Redactor(keys).scrub))
+
+
+def test_a_message_is_its_english_sentence_with_its_values():
+    asked = Message("paused.clickedUnasked", text="'Pay'")
+    assert asked == ("Paused: a step may have clicked 'Pay' (text on the screen), which you were not asked about. "
+                     "Look at the app, then resume or stop.")
+    assert (asked.code, asked.values) == ("paused.clickedUnasked", {"text": "'Pay'"})
+
+
+def test_a_value_is_put_in_as_it_is():
+    assert "{text} \\1" in Message("paused.clickedUnasked", text="{text} \\1")
+
+
+@pytest.mark.parametrize("wrong", [lambda: Message("paused.unknown"), lambda: Message("paused.clickedUnasked")])
+def test_an_unknown_code_or_a_missing_value_is_an_error_where_it_is_written(wrong):
+    with pytest.raises(KeyError):
+        wrong()
+
+
+def test_a_copy_is_the_same_message():
+    asked = Message("paused.clickedUnasked", text="x")
+    for twin in (copy.copy(asked), copy.deepcopy(asked)):
+        assert (twin, twin.code, twin.values) == (asked, asked.code, asked.values)
+
+
+def test_the_line_has_the_sentence_and_says_which_one_it_is():
+    sent = line({"task": "t1", "reason": Message("paused.byButton"), "resumable": True})
+    assert sent["reason"] == "Paused" and sent["say"] == {"reason": {"code": "paused.byButton", "values": {}}}
+
+
+def test_words_that_are_not_the_bridges_come_without_a_code():
+    assert "say" not in line({"task": "t1", "reason": "The provider said no"})
+    assert "say" not in line({"task": "t1", "reason": f"{Message('paused.byButton')}: and more"})
+
+
+@pytest.mark.parametrize("secret", ["sk-secret-0123456789", "api_key=abcd1234efgh5678ijkl"])
+def test_a_sentence_with_a_key_in_it_goes_without_its_code_and_values(secret):
+    sent = line({"task": "t1", "reason": Message("paused.clickedUnasked", text=secret)}, ["sk-secret-0123456789"])
+    assert secret not in json.dumps(sent) and "[redacted]" in sent["reason"] and "say" not in sent
+
+
+@pytest.mark.parametrize(("signal", "code"), [
+    (pause_button(PAUSED_BY_USER), "paused.byButton"), (user_input(YOU_MOVED), "paused.byHands"),
+    (user_input(YOU_MOVED_WHILE_VOICE), "paused.byHandsDuringVoice"), (voice_pause(), "paused.byVoice"),
+    (voice_soft_hold(), "paused.speaking"),
+])
+def test_every_pause_of_a_run_says_which_it_is(signal, code):
+    said = []
+    arbiter = Arbiter()
+    arbiter.begin(lambda kind, **fields: said.append(line({"task": "t1", **fields})))
+    assert arbiter.signal(signal)
+    assert said[0]["say"]["reason"]["code"] == code
+
+
+def test_the_agents_own_wait_says_so_too():
+    [event] = EventMapper("t1").map("desktop_paused", {})
+    assert line(event.fields)["say"]["reason"]["code"] == "paused.whileYouWork"

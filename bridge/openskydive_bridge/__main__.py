@@ -88,11 +88,12 @@ def _agent(args, session):
         # A misspelt choice runs no agent, and says so on every task: it does not run the other agent without a word.
         print(f"openSkydive bridge: {error}", file=sys.stderr, flush=True)
         return Refused(str(error))
+    other_apps = args.private_app is None
     if jiuwen:
-        return JiuwenAgent(_agent_env(args), session.brain if session else None)
+        return JiuwenAgent(_agent_env(args), session.brain if session else None, other_apps=other_apps)
     from .real_agent import RealAgent
 
-    return RealAgent(os.environ)
+    return RealAgent(os.environ, other_apps=other_apps)
 
 
 def _agent_env(args):

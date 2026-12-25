@@ -287,7 +287,7 @@ class CommandInput:
             note = f"(in {SOME_APP}; what would run is not shown here)"
         if not typed:
             return Found(None, note, sites)
-        straight = _straight(reading.code)
+        straight = _straight(reading.code, waits=True)
         # A click may paste or press Run, a drop leaves its text or path there: neither can be shown.
         more = "" if len(typed) == len(sites) else ", and what a click or a drop runs there, which is not shown here"
         if not straight:
@@ -303,6 +303,8 @@ class CommandInput:
                 groups.append((place, []))
             groups[-1][1].append(_shown(site))
         shown = "; then in ".join(f"{place}: {self._command(parts, straight)}" for place, parts in groups)
+        if any(site.method == "paste" and len((site.text or "").splitlines()) > 1 for site in typed):
+            more += " (some programs run each line at once, and that cannot be stopped midway)"
         return Found(f"Run in {shown}{more}", note, sites)
 
     def _command(self, parts: list[str | None], straight: bool) -> str:
@@ -386,14 +388,16 @@ def _focus_role(label: str) -> bool:
     return any(text == role or (text.startswith(role) and not text[len(role)].isalnum()) for role in _CLICK_IS_FOCUS)
 
 
-def _straight(code: str) -> bool:
-    """Whether every line of the code runs once, in order: no loop, branch or function, but for reads that may fail."""
+def _straight(code: str, *, waits: bool = False) -> bool:
+    """Whether every line of the code runs once, in order: no loop, branch or function, but for reads that may fail
+    and, with ``waits``, the import that a wait needs."""
     try:
         tree = ast.parse(code)
     except (SyntaxError, ValueError):
         return False
     repeats = (ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
-    return (all(isinstance(line, (ast.Expr, ast.Assign, ast.AnnAssign)) or _only_reads(line) or _only_stops(line) for line in tree.body)
+    return (all(isinstance(line, (ast.Expr, ast.Assign, ast.AnnAssign)) or _only_reads(line) or _only_stops(line)
+                or waits and ast.unparse(line) == "import time" for line in tree.body)
             and not any(isinstance(node, repeats) for node in ast.walk(tree)))
 
 

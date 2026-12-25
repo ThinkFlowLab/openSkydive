@@ -744,6 +744,11 @@ namespace OpenSkydive.ScreenStream
             finally { Marshal.Release(pointer); }
         }
 
+        // Nothing in the capture loop uses these two, so as locals they were garbage-collected while it ran, and the
+        // frames then stopped without an error (each time after frame 2090 on Windows Server 2025, about 70 s).
+        static GraphicsCaptureItem captureItem;
+        static GraphicsCaptureSession captureSession;
+
         static void RunCapture(Options o)
         {
             if (!GraphicsCaptureSession.IsSupported())
@@ -762,7 +767,7 @@ namespace OpenSkydive.ScreenStream
                      m.Left + "," + m.Top + "," + (m.Right - m.Left) + "," + (m.Bottom - m.Top) + ")");
 
             IDirect3DDevice device = Device();
-            var item = MonitorItem(monitor);
+            var item = captureItem = MonitorItem(monitor);
             var size = item.Size;
             if (size.Width != m.Right - m.Left || size.Height != m.Bottom - m.Top)
                 Fail(5, "system", "the display's capture is " + size.Width + "x" + size.Height + ", not its " +
@@ -789,7 +794,7 @@ namespace OpenSkydive.ScreenStream
 
             var arrived = new AutoResetEvent(false);
             var pool = Direct3D11CaptureFramePool.CreateFreeThreaded(device, DirectXPixelFormat.B8G8R8A8UIntNormalized, 2, size);
-            var session = pool.CreateCaptureSession(item);
+            var session = captureSession = pool.CreateCaptureSession(item);
             if (Windows.Foundation.Metadata.ApiInformation.IsPropertyPresent("Windows.Graphics.Capture.GraphicsCaptureSession", "IsCursorCaptureEnabled"))
                 session.IsCursorCaptureEnabled = o.Cursor;
             // The system's capture border stays (as in the driver): it shows the person that the screen is being read.

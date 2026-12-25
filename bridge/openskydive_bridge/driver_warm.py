@@ -1,4 +1,4 @@
-"""Gets the driver ready when the user starts to speak and no task runs, so that the task they say does not wait for it.
+"""Gets the driver ready when the user opens the bar or starts to speak and no task runs, so that their task does not wait.
 
 On Windows a task's first call waited 1.56 s (median of 29 tasks, 2026-12-23): 0.75 s for the worker's Python, 0.5 s to
 connect to the native driver, 0.28 s for the listing itself. Since patch 0015 a reset starts the next worker's Python,
@@ -9,6 +9,10 @@ its first sound to its task, so both can be done by then.
 ``CONNECT_ONLY`` is one ordinary computer_use call, so the driver sets its input guard around it as around any other. It
 starts the worker and connects, and that is all: it lists no app, reads no window, takes no picture and sends no input,
 and no words or sound are given to it. The task still lists the apps itself, when it starts, under its own checks.
+
+``CONNECT_AND_LIST``, for the bar, also asks once for the running apps, and nothing uses the answer: a driver's first
+listing took 0.73 s and each later one 0.1 s (medians of 6 and 3 on a Windows laptop, 2026-12-25). The driver's log keeps
+every answer, so this leaves out the window titles that ``computer.list_apps()`` asks for.
 
 A driver that no task used within ``KEEP_S`` is let go again. Whatever fails here leaves the task as it was without it.
 """
@@ -29,22 +33,23 @@ from computer_use.interaction.query.instances.scope import connected_platform
 computer._executor.run(lambda: connected_platform(computer._controller))
 del connected_platform
 """
+CONNECT_AND_LIST = CONNECT_ONLY + "computer._executor.run(lambda: computer._controller.reader.directory.applications())\n"
 CONNECT_TITLE = "Get ready"
 KEEP_S = 60.0  # how long a connected worker is kept with no task
-CONNECT_S = 10.0  # how long a connection may take: it holds the driver's lock, so a stop's reset waits behind it
+CONNECT_S = 10.0  # how long a connection, with the bar's listing, may take: it holds the driver's lock, so a stop's reset waits behind it
 WAIT_S = 2.0  # how long a task waits for a connection under way; the listing's own time limit starts after it
 
 _LOG = logging.getLogger(__name__)
 
 
 class Warmth:
-    """``call()`` sends ``CONNECT_ONLY`` to the driver; ``busy()`` says whether a run goes on or waits to start."""
+    """``call(code)`` sends one of the codes above to the driver; ``busy()`` says whether a run goes on or waits to start."""
 
     def __init__(self, worker: Worker, busy: Callable[[], bool], platform: str = sys.platform):
         self.platform = platform
         self._worker = worker
         self._busy = busy
-        self._call: Callable[[], Awaitable[Any]] | None = None  # None until the agent is built, and once it closed
+        self._call: Callable[[str], Awaitable[Any]] | None = None  # None until the agent is built, and once it closed
         self._warming: asyncio.Future | None = None
         self._letting_go: asyncio.Future | None = None
         self._timer: asyncio.TimerHandle | None = None
@@ -52,14 +57,15 @@ class Warmth:
         self._ok: bool | None = None  # how the last connection ended, not yet said to a task
         self._ms = 0.0
 
-    def use(self, call: Callable[[], Awaitable[Any]] | None) -> None:
+    def use(self, call: Callable[[str], Awaitable[Any]] | None) -> None:
         """The driver to connect, once there is one; None when it closes."""
         self._call = call
         if call is None:
             self._stop_timer()
 
-    def warm(self) -> bool:
-        """Start connecting, without waiting for it; False when there is nothing to do."""
+    def warm(self, code: str, allowed: Callable[[], bool] = lambda: True) -> bool:
+        """Start connecting with ``code``, without waiting for it; False when there is nothing to do. ``allowed`` is asked
+        again after a reset under way: Private mode or a pause may begin during it."""
         if self.platform != "win32" or self._call is None or self._busy() or _going(self._warming):
             return False
         clearing = self._worker.clearing or _going(self._letting_go)
@@ -72,7 +78,7 @@ class Warmth:
         self._stop_timer()
         self._ok = None
         # In a context of its own: the driver's connection drops a call made in an activity turn that has ended.
-        self._warming = asyncio.get_running_loop().create_task(self._connect(), context=contextvars.Context())
+        self._warming = asyncio.get_running_loop().create_task(self._connect(code, allowed), context=contextvars.Context())
         return True
 
     async def ready(self, mark: Callable[..., None]) -> None:
@@ -101,17 +107,17 @@ class Warmth:
         worker = self._worker
         return not worker.unconfirmed and not worker.calls and (worker.fresh or worker.started == 0)
 
-    async def _connect(self) -> None:
+    async def _connect(self, code: str, allowed: Callable[[], bool]) -> None:
         await self._worker.cleared()  # a reset under way: the worker after it is the one to connect
         call = self._call
-        if call is None or self._busy() or not self._clean():
+        if call is None or self._busy() or not self._clean() or not allowed():
             return
         started = time.monotonic()
         self._worker.fresh = False  # a stop, a pause and a task's end reset it from here on
         self._connected = self._worker.started
         hung = False
         try:
-            ok = getattr(await asyncio.wait_for(call(), CONNECT_S), "isError", None) is not True
+            ok = getattr(await asyncio.wait_for(call(code), CONNECT_S), "isError", None) is not True
         except Exception as error:  # noqa: BLE001 - the task's own first call meets it again
             _LOG.info("Getting the driver ready failed: %s", type(error).__name__)
             ok, hung = False, isinstance(error, TimeoutError)

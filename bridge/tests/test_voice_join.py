@@ -68,22 +68,22 @@ async def test_a_whole_request_right_after_a_whole_request_is_its_own():
     await app.session.close()
 
 
-async def test_a_sentence_begun_after_the_gap_is_its_own_request():
+async def test_a_sentence_begun_after_the_gap_is_still_the_rest_of_a_request_cut_off():
     app = App()
     clock = app.live._clock = _Clock()
     await app.voice_on()
     await v82(app, clock, [ear("request", REST)], gap_to=69.89 + live_voice.JOIN_GAP_S + 0.2)
-    texts = [e.fields["text"] for e in app.of("voice_request")]
-    assert texts[0] == FIRST and FIRST + REST not in texts
+    assert [e.fields["text"] for e in app.of("voice_request") if e.fields["submit"]] == [FIRST + REST]
     await app.session.close()
 
 
-async def test_an_ack_right_after_a_request_joins_nothing():
+async def test_an_ack_right_after_a_request_cut_off_joins_and_starts_nothing():
     app = App()
     clock = app.live._clock = _Clock()
     await app.voice_on()
     await v82(app, clock, [ear("ack", REST)])
-    assert [e.fields["text"] for e in app.of("voice_request")] == [FIRST]
+    await asyncio.sleep(live_voice.HALF_TICK_S * 3)
+    assert [(e.fields["text"], e.fields["submit"]) for e in app.of("voice_request")] == [(FIRST, False)]
     await app.session.close()
 
 
@@ -104,19 +104,50 @@ async def test_the_rest_said_right_after_a_request_began_goes_to_that_task_whole
     await app.session.close()
 
 
+class FirstEndsWhenTold(Steerable):
+    """Its first task ends as the last model call comes back, held or not; the next ones go on."""
+
+    def __init__(self):
+        super().__init__([("Reading", "app.read()")] * 30, step_delay=SLOW)
+        self.finish = asyncio.Event()
+        self.runs = 0
+
+    async def run(self, query, conversation_id, heard, authorize):
+        self.runs += 1
+        if self.runs > 1:
+            return await super().run(query, conversation_id, heard, authorize)
+        await self.finish.wait()
+        return "Exported."
+
+
+async def cut_as_the_task_ends(app, agent, clock):
+    """A request cut off that is said while a task runs, and decided once that task has ended: it is on its way at once.
+    The words it starts with."""
+    await app.send("start", task="t0", text="Export this report", mode="act")
+    await start(app, clock, 10.0)
+    await end(app, clock, 12.0, FIRST)
+    agent.finish.set()
+    for _ in range(100):
+        if not app.session._running():
+            break
+        await asyncio.sleep(0.02)
+    await app.backend.says(cut(), LiveEvent("turn_done"))
+    started = [e.fields["text"] for e in app.of("voice_request") if e.fields["submit"]]
+    assert len(started) == 1 and started[0].endswith(FIRST)
+    return started[0]
+
+
 async def test_the_rest_said_while_a_request_is_on_its_way_goes_to_it_when_it_begins():
-    agent = Steerable([("Reading", "app.read()")] * 30, step_delay=SLOW)
+    agent = FirstEndsWhenTold()
     app = App(agent)
     clock = app.live._clock = _Clock()
     await app.voice_on()
-    await start(app, clock, 10.0)
-    await end(app, clock, 12.0, FIRST)
-    await app.backend.says(cut(), LiveEvent("turn_done"))  # sent to the app, not begun
+    sent = await cut_as_the_task_ends(app, agent, clock)
     await start(app, clock, 12.7)
     await end(app, clock, 14.0, REST)
     await app.backend.says(ear("request", REST), LiveEvent("turn_done"))
     assert not app.live._queued
-    await app.send("start", task="t1", text=FIRST, mode="act")
+    await app.send("start", task="t1", text=sent, mode="act")
     for _ in range(100):
         if app.of("voice_steer"):
             break
@@ -147,18 +178,17 @@ async def test_a_rest_the_running_task_did_not_take_leaves_it_paused():
 
 
 async def test_a_rest_waiting_for_a_start_that_never_comes_is_forgotten():
-    app = App()
+    agent = FirstEndsWhenTold()
+    app = App(agent)
     clock = app.live._clock = _Clock()
     await app.voice_on()
-    await start(app, clock, 10.0)
-    await end(app, clock, 12.0, FIRST)
-    await app.backend.says(cut(), LiveEvent("turn_done"))
+    sent = await cut_as_the_task_ends(app, agent, clock)
     await start(app, clock, 12.7)
     await end(app, clock, 14.0, REST)
     await app.backend.says(ear("request", REST), LiveEvent("turn_done"))
     assert app.live._rest_on_start is not None
     clock.now += 60  # it never began; much later the user starts the same words themselves
-    await app.send("start", task="t1", text=FIRST, mode="act")
+    await app.send("start", task="t1", text=sent, mode="act")
     await asyncio.sleep(0.05)
     assert not [e for e in app.of("voice_intent") if e.fields["intent"] == "steer"]
     await app.session.close()

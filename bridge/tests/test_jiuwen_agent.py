@@ -394,6 +394,8 @@ async def test_a_pause_during_a_call_asks_the_model_nothing_until_resume(needs_c
     assert len(model.requests) == 2
     tool = [m for m in _messages(model.requests[1]) if m["role"] == "tool"][-1]
     assert "the user paused the task" in tool["content"]
+    # The model is asked after Resume: a note of the pause alone made it end the task and wait to be told to go on.
+    assert "That pause is over: the task goes on now." in tool["content"]
 
 
 async def test_a_stop_during_a_call_asks_the_model_nothing_more(needs_computer_use):

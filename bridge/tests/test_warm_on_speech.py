@@ -13,7 +13,7 @@ import pytest
 
 from openskydive_bridge import driver_warm
 from openskydive_bridge.arbiter import pause_button
-from openskydive_bridge.driver_warm import CONNECT_ONLY
+from openskydive_bridge.driver_warm import CONNECT_AND_LIST, CONNECT_ONLY
 from openskydive_bridge.jiuwen_agent import JiuwenAgent
 from openskydive_bridge.real_agent import RESET_TOOL, RealAgent
 from openskydive_bridge.run_log import VARIABLE as RUN_LOGS
@@ -22,7 +22,7 @@ from openskydive_bridge.scope import OneApp
 from .test_build_off_loop import Built
 from .test_live_voice import App
 
-WARM, LIST = "warm", "list"
+WARM, WARM_AND_LIST, LIST = "warm", "warm and list", "list"
 
 
 class Driver:
@@ -34,7 +34,8 @@ class Driver:
         self._lock = asyncio.Lock()
 
     async def call(self, name, arguments):
-        kind = "reset" if name == RESET_TOOL else WARM if arguments["code"] == CONNECT_ONLY else LIST
+        early = {CONNECT_ONLY: WARM, CONNECT_AND_LIST: WARM_AND_LIST}
+        kind = "reset" if name == RESET_TOOL else early.get(arguments["code"], LIST)
         async with self._lock:
             self.calls.append(kind)
             try:
@@ -96,6 +97,64 @@ async def test_warming_only_connects_and_the_task_then_lists_the_apps(cls):
 def test_connecting_asks_the_driver_for_nothing_on_screen():
     for reads in ("list_apps", "list_windows", "read", "screenshot", "click", "press", "type", "app("):
         assert reads not in CONNECT_ONLY
+
+
+@CLASSES
+async def test_getting_ready_lists_the_apps_and_the_task_still_lists_them_itself(cls):
+    driver = Driver()
+    agent = agent_with(cls, driver)
+    assert agent.get_ready() is True
+    await settle()
+    assert agent.get_ready() is False  # the bar opened again: still ready
+    assert agent.warm_driver() is False  # and so for a word said
+    assert driver.calls == [WARM_AND_LIST]
+    assert await run(agent) == "Done."
+    assert driver.calls == [WARM_AND_LIST, LIST, "reset"]
+
+
+@CLASSES
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+async def test_getting_ready_does_nothing_on_mac_and_linux(cls, platform):
+    driver = Driver()
+    agent = agent_with(cls, driver, platform)
+    assert agent.get_ready() is False
+    await settle()
+    assert driver.calls == []
+
+
+@CLASSES
+async def test_getting_ready_does_nothing_while_a_task_runs(cls):
+    driver = Driver()
+    agent = agent_with(cls, driver)
+    agent._runs = 1
+    assert agent.get_ready() is False
+    await settle()
+    assert driver.calls == []
+
+
+async def test_getting_ready_in_the_driver_itself_asks_for_the_apps_without_window_titles(monkeypatch):
+    """``CONNECT_AND_LIST`` run by the installed driver's own runtime: its log keeps every answer, so no title is asked for."""
+    runtime = pytest.importorskip("computer_use_mcp.runtime", reason="needs computer-use; CI installs only .[dev,mcp]")
+    pytest.importorskip("computer_use")
+    from computer_use.interaction.read.acquisition.directory.service import NativeDirectory
+    from computer_use.native.connection import Connection
+
+    asked, sent = [], []
+
+    async def request(self, method, params, *_, **__):
+        asked.append((method, params))
+        return {"session": "s1", "platform": "windows", "capabilities": []}
+
+    async def query(self, query, *_, **__):
+        asked.append(query)
+        return {"session": "s1", "applications": []}
+
+    monkeypatch.setattr(Connection, "request", request)
+    monkeypatch.setattr(NativeDirectory, "_query", query)
+    result = await runtime.Runtime(sent.append).execute({"code": CONNECT_AND_LIST, "title": "x", "executionId": 1})
+    assert asked == [(None, {}), {"kind": "applications"}]  # no "windowSummary", which adds window titles
+    assert "Completed" in str(result) and not result.get("isError")
+    assert not any("output" in message for message in sent)
 
 
 async def test_connecting_in_the_driver_itself_sends_its_handshake_alone(monkeypatch):
@@ -243,6 +302,21 @@ async def test_speech_while_the_worker_is_let_go_warms_the_one_after_it(cls, mon
     assert driver.calls == [WARM, "reset", WARM]
     await run(agent)
     assert driver.calls == [WARM, "reset", WARM, LIST, "reset"]
+
+
+@CLASSES
+async def test_apps_are_not_listed_when_that_is_no_longer_allowed_after_a_reset(cls, monkeypatch):
+    monkeypatch.setattr(driver_warm, "KEEP_S", 0.01)
+    driver = Driver(reset_s=0.05)
+    agent = agent_with(cls, driver)
+    agent.warm_driver()
+    await asyncio.sleep(0.03)
+    assert driver.calls == [WARM, "reset"]  # under way
+    allowed = [True]
+    assert agent.get_ready(lambda: allowed[0]) is True
+    allowed[0] = False  # Private mode, or a pause
+    await asyncio.sleep(0.1)
+    assert driver.calls == [WARM, "reset"]
 
 
 @CLASSES
@@ -439,6 +513,68 @@ async def test_a_warming_that_fails_never_stops_the_voice():
     await app.voice_on()
     await app.live.speech_start()
     assert app.live.on and app.live._turn is not None
+    await app.session.close()
+
+
+# --- the bar ----------------------------------------------------------------------------------------------
+def opened_bar(**options):
+    app = App(**options)
+    app.readied = []
+    app.session._agent.get_ready = lambda allowed: app.readied.append(allowed) or True
+    return app
+
+
+async def test_opening_the_bar_gets_the_driver_ready():
+    app = opened_bar()
+    await app.send("get_ready")
+    [allowed] = app.readied
+    assert allowed() is True
+    app.session._private = True  # turned on while the driver still resets: the agent asks again before it lists
+    assert allowed() is False
+    app.session._private = False
+    app.session._arbiter.signal(pause_button("Paused"))
+    assert allowed() is False
+    await app.session.close()
+
+
+async def test_opening_the_bar_gets_nothing_ready_in_private_mode_or_with_one_shared_app():
+    app = opened_bar()
+    app.session._private = True
+    await app.send("get_ready")
+    app.session._private, app.session._scope = False, OneApp("Notes")
+    await app.send("get_ready")
+    assert app.readied == []
+    await app.session.close()
+
+
+async def test_opening_the_bar_gets_nothing_ready_while_paused():
+    app = opened_bar()
+    app.session._arbiter.signal(pause_button("Paused"))
+    await app.send("get_ready")
+    assert app.readied == []
+    await app.session.close()
+
+
+async def test_opening_the_bar_gets_nothing_ready_while_a_task_runs():
+    app = opened_bar()
+    await app.start()
+    await app.send("get_ready")
+    assert app.readied == []
+    await app.session.close()
+
+
+async def test_getting_ready_that_fails_or_that_the_agent_does_not_offer_says_nothing():
+    app = opened_bar()
+
+    def broken(allowed):
+        raise RuntimeError("driver missing")
+
+    app.session._agent.get_ready = broken
+    said = len(app.events)
+    await app.send("get_ready")
+    del app.session._agent.get_ready
+    await app.send("get_ready")
+    assert len(app.events) == said
     await app.session.close()
 
 

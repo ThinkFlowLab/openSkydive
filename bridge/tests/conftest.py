@@ -61,6 +61,8 @@ def _driver_patched(monkeypatch, request):
         # Nor does a test depend on whether the driver installed here has patch 0009, which adds a mark to each call: one
         # about the marks says so itself (test_element_baseline_marks.py).
         monkeypatch.setattr("openskydive_bridge.driver_patches.offers_element_baseline", lambda: False)
+        # Nor on patch 0011, which offers the ear two more fields on Linux and Windows (test_open_first.py).
+        monkeypatch.setattr("openskydive_bridge.driver_patches.offers_closed_apps", lambda: False)
 
 
 @pytest.fixture(autouse=True)

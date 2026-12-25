@@ -14,8 +14,9 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 it("the native duplex replay's controller writes only commands to stdout when Vite has something to say", () => {
   root = realpathSync.native(mkdtempSync(join(tmpdir(), "duplex-controller-")));
   cpSync(join(repo, "src"), join(root, "src"), { recursive: true });
-  const providers = "bridge/openskydive_bridge/providers.json";
-  cpSync(join(repo, providers), join(root, providers));
+  for (const shared of ["providers.json", "messages.json"]) {
+    cpSync(join(repo, "bridge/openskydive_bridge", shared), join(root, "bridge/openskydive_bridge", shared));
+  }
   writeFileSync(join(root, "package.json"), "{}");
   // Vite's record of a start with another lockfile: it announces that it prepares the dependencies again.
   const cache = join(root, "node_modules/.vite/deps");

@@ -1,0 +1,299 @@
+What: on Linux, a clock in the window no longer ends the wait for the answer to an action by number (patch 0032).
+  That wait is over when the application has reported a change and is quiet for 30 ms. Any change of the application
+  counted, so in a window with a clock it ended after about 130 ms, while a GTK 4 button acts 250 ms after the action.
+  The slow read after the action used to cover that. Without the read (patch 0034) the next step of a plan came before
+  the button had acted: in a test window where "Go" turns "Next" into "Pay 9.99" and a clock changes every 100 ms, the
+  plan Go, Next pressed "Pay 9.99" 8 of 8 times. With this patch 0 of 8, as before 0034: the plan stops because the
+  element changed. In the same window made with Qt and a change every 40 ms: 1 of 8 before, 0 of 8 after.
+  Two things, each enough for the GTK 4 window by itself:
+  - The wait is not over before the toolkit lets a button act: 280 ms after the action for GTK 4 (gtkbutton.c,
+    ACTIVATE_TIMEOUT, 250 ms), 130 ms for Qt (QAbstractButton.animateClick, 100 ms). Other toolkits act at once.
+  - What reported a change while no action was under way, in the two seconds before the action, is no answer to it. This
+    is for an application that takes its time after the button has acted.
+  The wait now also tells whether it heard such a change once the button can have acted. Patch 0034 leaves the read out
+  only when it did.
+Default behaviour changed: yes, on Linux. In a window that changes by itself an action by number can return later, still
+  after 350 ms at most. In a quiet GTK 4 or Qt window the wait was that long already.
+Not covered: an application that shows the result later than 350 ms after the action; the first change of a slow clock
+  that falls into the wait of an application that takes its time, after its button can have acted. That one is taken for
+  the answer, and so is a late change from the action before, one the driver took in late, and a change reported in the
+  few milliseconds between the last check before the action and the action itself: the wait can be over too soon, and the read of patch 0034 left out.
+Systems: Linux only (os_adapter/linux); applied on all three.
+Depends on: patches 0032 and 0034. After patch 0041, whose test makes the object that hears the events by hand: it now also gets
+  the key function that the real one always has.
+Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
+Upstream: TODO
+Remove when: the pinned commit waits for the answer to an action by number upstream.
+Test: tests/regression/test_linux_action_reaction.py (its new tests fail without the patch, pass with it).
+
+diff --git a/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py b/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
+index 79114cf..23b6d46 100644
+--- a/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
++++ b/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
+@@ -25,6 +25,11 @@ APPLICATION_ROOT, APPLICATION = "/org/a11y/atspi/accessible/root", "org.a11y.ats
+ INPUT_ECHO = frozenset("object:state-changed:" + s for s in ("focused", "active", "armed", "pressed"))
+ # Seconds. A GTK 4 button acts 250 ms after do_action (gtkbutton.c, ACTIVATE_TIMEOUT); 263 ms was the latest measured.
+ ANSWER_LIMIT, ANSWER_QUIET = 0.35, 0.03
++# Seconds. What a window reports sooner after an action is not the answer to it: a GTK 4 button acts on the timer above,
++# a Qt one 100 ms after its action (QAbstractButton.animateClick). A clock in the window would end the wait before.
++GTK4_ACTS, QT_ACTS = 0.25, 0.1
++# Seconds. What changed without an action so shortly before it, such as a clock, is no answer either.
++UNASKED_SECONDS, UNASKED_KEPT = 2.0, 64
+ # Chrome's page process keeps most changes back for 150 ms before it passes them on, but sends all it has at once when
+ # asked what is at a point. That question only reads. It is asked three times per ANSWER_QUIET, so that a further
+ # change is still heard.
+@@ -43,6 +48,7 @@ class Space(NamedTuple):
+ 
+ class NativeAccessibility:
+     answers = None  # (when it was taken in, what reported it) since listen(); None while no action is under way
++    unasked = None  # key: (when, what) of the last changes that were reported while no action was under way
+ 
+     def __init__(self):
+         import gi
+@@ -179,8 +185,16 @@ class NativeAccessibility:
+             return
+         obj = event.source
+         if obj is not None:
+-            if self.answers is not None and kind not in INPUT_ECHO:
+-                self.answers.append((time.monotonic(), obj))
++            if kind not in INPUT_ECHO:
++                if self.answers is not None:
++                    self.answers.append((time.monotonic(), obj))
++                else:
++                    if self.unasked is None:
++                        self.unasked = OrderedDict()
++                    self.unasked[self.native_key(obj)] = time.monotonic(), obj
++                    self.unasked.move_to_end(self.native_key(obj))
++                    while len(self.unasked) > UNASKED_KEPT:
++                        self.unasked.popitem(last=False)
+             if kind == "object:state-changed:focused":
+                 key = self.native_key(obj)
+                 if event.detail1:
+@@ -222,13 +236,18 @@ class NativeAccessibility:
+ 
+     def wait_for_answer(self, obj, sent, ctx):
+         """Return when obj's application has reported a change and is quiet again, or at the limit: not every
+-        action changes something, so no answer is no error."""
+-        end = min(sent + ANSWER_LIMIT, ctx.deadline - 0.05)
++        action changes something, so no answer is no error. Tells whether it reported one after a button
++        can have acted."""
++        end = least = min(sent + ANSWER_LIMIT, ctx.deadline - 0.05)
++        unasked = {key for key, (at, _) in (self.unasked or {}).items() if sent - at < UNASKED_SECONDS}
++        toolkit, answered, acts = None, False, 0
+         try:
+             process = self.atspi.Accessible.get_process_id(obj)
++            toolkit, acts = self._toolkit(obj)
++            least = min(end, sent + acts + ANSWER_QUIET)
+         except self.glib.Error:
+             process = None  # gone, or it cannot say: only the limit is left
+-        until, point = end, self._nudge_point(obj)
++        until, point = end, self._nudge_point(obj) if toolkit == CHROMIUM else None
+         nudge = 0 if point else end
+         while (now := time.monotonic()) < until:
+             ctx.check()
+@@ -238,17 +256,29 @@ class NativeAccessibility:
+             self.pump()
+             heard, self.answers = self.answers, []
+             # Each question goes to the accessibility bus: a flood from other applications must not pass the limit.
+-            if process is not None and any(at >= sent and time.monotonic() < end and self._is_from(source, process)
+-                                           for at, source in heard):
+-                until = min(end, time.monotonic() + ANSWER_QUIET)
++            last = None if process is None else next(
++                (at for at, source in reversed(heard) if at >= sent and self.native_key(source) not in unasked
++                 and time.monotonic() < end and self._is_from(source, process)), None)
++            if last is not None:
++                until = max(least, min(end, time.monotonic() + ANSWER_QUIET))
++                answered = answered or last >= sent + acts
+             time.sleep(max(0, min(0.005, until - time.monotonic())))
++        return answered
++
++    def _toolkit(self, obj):
++        """The name of obj's toolkit, and how long it keeps an action by number before a button acts on it."""
++        app = self.call(self.atspi.Accessible.get_application, obj)
++        if app is None:
++            return None, ANSWER_LIMIT
++        name = self.call(self.atspi.Accessible.get_toolkit_name, app)
++        kind = str(name).lower()
++        if kind == "gtk" and str(self.call(self.atspi.Accessible.get_toolkit_version, app)).split(".")[0] == "4":
++            return name, GTK4_ACTS
++        return name, QT_ACTS if kind == "qt" else 0
+ 
+     def _nudge_point(self, obj):
+         """Where to ask an application that keeps changes back, else None."""
+         try:
+-            app = self.call(self.atspi.Accessible.get_application, obj)
+-            if app is None or self.call(self.atspi.Accessible.get_toolkit_name, app) != CHROMIUM:
+-                return None
+             rect = self.rect(obj)
+         except self.glib.Error:
+             return None
+diff --git a/tests/regression/test_linux_action_reaction.py b/tests/regression/test_linux_action_reaction.py
+index 7bd045c..b38a6f3 100644
+--- a/tests/regression/test_linux_action_reaction.py
++++ b/tests/regression/test_linux_action_reaction.py
+@@ -41,7 +41,7 @@ def native():
+ @pytest.fixture
+ def desktop(native, monkeypatch):
+     """The real event callback and action pipeline; the application (process 7) is what ``answer`` makes of it."""
+-    due = []  # (when, kind, process)
++    due = []  # (when, kind, process, the control that reports)
+ 
+     class Loop:
+         @staticmethod
+@@ -52,26 +52,29 @@ def desktop(native, monkeypatch):
+         def iteration(_):
+             event = min(due)
+             due.remove(event)
+-            _, kind, process = event
+-            ax.event(SimpleNamespace(type=kind, detail1=1, source=SimpleNamespace(process=process)))
++            _, kind, process, name = event
++            ax.event(SimpleNamespace(type=kind, detail1=1, source=SimpleNamespace(process=process, name=name)))
+ 
+     ax = object.__new__(native.accessibility.NativeAccessibility)
+     accessible = SimpleNamespace(get_process_id=lambda obj: obj.process, clear_cache_single=lambda obj: None,
+                                  get_application=lambda obj: obj, get_toolkit_name=lambda app: d.toolkit,
++                                 get_toolkit_version=lambda app: d.version,
+                                  get_component_iface=lambda obj: obj)
+     component = SimpleNamespace(get_extents=lambda obj, _: SimpleNamespace(x=10, y=20, width=30, height=40),
+                                 get_accessible_at_point=lambda obj, x, y, _: d.asked(x, y))
+     ax._a = SimpleNamespace(Accessible=accessible, Component=component, CoordType=SimpleNamespace(SCREEN=0),
+                             set_timeout=lambda *_: None)
+     ax.glib = SimpleNamespace(Error=ProviderError, MainContext=SimpleNamespace(default=lambda: Loop))
+-    ax.native_key, ax.ctx, ax.dead, ax._state = id, None, {}, "ready"
++    # A source with a name is the same control each time.
++    ax.native_key, ax.ctx, ax.dead, ax._state = lambda obj: getattr(obj, "name", id(obj)), None, {}, "ready"
+     ax.focus_events, ax.focus_lost = OrderedDict(), None
+     button = SimpleNamespace(process=7)
+     d = SimpleNamespace(answer=lambda: None, check=lambda: None, clicks=0, ctx=None, ax=ax, order=[],
+-                        toolkit="gtk", asked=lambda x, y: pytest.fail("only Chromium is asked during the wait"))
++                        toolkit="gtk", version="3.24.41",
++                        asked=lambda x, y: pytest.fail("only Chromium is asked during the wait"))
+ 
+-    def later(seconds, kind=TEXT, process=7):
+-        due.append((time.monotonic() + seconds, kind, process))
++    def later(seconds, kind=TEXT, process=7, name=None):
++        due.append((time.monotonic() + seconds, kind, process, name or f"control {len(due)} at {time.monotonic()}"))
+ 
+     def do_action(interface, method, obj, index):
+         assert (interface, method, obj) == ("Action", "do_action", button)
+@@ -272,3 +275,106 @@ def test_chromium_with_nothing_to_tell_is_waited_for_and_a_failed_question_is_no
+     desktop.answer = lambda: desktop.later(0.15)
+     receipt, took = desktop.click()
+     assert succeeded(receipt) and not desktop.due and took >= 0.15
++
++
++GTK4, QT = ("GTK", "4.14.5"), ("Qt", "6.4.2")
++
++
++@pytest.mark.parametrize("toolkit, acts", [(GTK4, BUTTON_TIMER + 0.013), (QT, 0.1)])
++def test_a_clock_in_the_window_does_not_end_the_wait_before_the_button_acts(desktop, toolkit, acts):
++    """The next click was sent before the button had acted, and pressed what this button was about to change."""
++    desktop.toolkit, desktop.version = toolkit
++
++    def answer():
++        desktop.later(0.02, name="clock")
++        desktop.later(acts, name="price")
++
++    desktop.answer = answer
++    receipt, took = desktop.click()
++    assert succeeded(receipt) and not desktop.due and took < LIMIT + SLACK
++
++
++@pytest.mark.parametrize("toolkit", [GTK4, QT, ("Chromium", "148"), ("GTK", "3.24.41")])
++def test_what_already_changed_by_itself_before_the_action_is_no_answer(desktop, toolkit):
++    """An application that takes its time, in a window with a clock, is waited for as in a window without one."""
++    desktop.toolkit, desktop.version = toolkit
++    desktop.asked = lambda x, y: None  # only Chromium is asked
++    desktop.later(0, name="clock")
++    desktop.ax.pump()
++
++    def answer():
++        for n in range(1, 4):
++            desktop.later(n * 0.04, name="clock")
++        desktop.later(0.3, name="price")
++
++    desktop.answer = answer
++    desktop.click()
++    assert not desktop.due
++
++
++def test_what_changed_long_before_the_action_can_be_its_answer(desktop, native, monkeypatch):
++    monkeypatch.setattr(native.accessibility, "UNASKED_SECONDS", 0.05)
++    desktop.later(0, name="display")
++    desktop.ax.pump()
++    time.sleep(0.06)
++    desktop.answer = lambda: desktop.later(0.01, name="display")
++    _, took = desktop.click()
++    assert took < 0.2
++
++
++def test_the_answer_to_one_action_can_be_the_answer_to_the_next(desktop):
++    """The display of a calculator changes with every digit."""
++    desktop.answer = lambda: desktop.later(0.01, name="display")
++    for _ in range(3):
++        _, took = desktop.click()
++        assert took < 0.2
++
++
++def test_only_the_last_changes_without_an_action_are_kept(desktop, native):
++    for n in range(300):
++        desktop.later(0, name=f"row {n}")
++    while desktop.due:
++        desktop.ax.pump()
++    assert len(desktop.ax.unasked) == native.accessibility.UNASKED_KEPT
++
++
++def test_a_window_whose_application_is_gone_is_given_the_whole_time(desktop):
++    desktop.ax._a.Accessible.get_application = lambda obj: None
++    desktop.answer = lambda: desktop.later(0.01)
++    receipt, took = desktop.click()
++    assert succeeded(receipt) and took >= LIMIT - 0.01
++
++
++@pytest.mark.parametrize("answer, heard", [
++    (dict(seconds=0.02), True),
++    (None, False),  # nothing in the window changes
++    (dict(seconds=0.02, kind="object:state-changed:pressed"), False),  # the press itself
++    (dict(seconds=0.02, process=8), False),  # another application
++    (dict(seconds=0.02, name="clock"), False),  # what changed by itself before the action
++    (dict(seconds=LIMIT + 0.2), False),  # too late
++])
++def test_the_receipt_tells_whether_the_application_answered(desktop, answer, heard):
++    """A caller that wants no read after the click still gets one when no change was reported."""
++    desktop.later(0, name="clock")
++    desktop.ax.pump()
++    desktop.answer = lambda: answer and desktop.later(**answer)
++    receipt, _ = desktop.click()
++    assert succeeded(receipt) and receipt.get("applicationAnswered", False) is heard
++
++
++@pytest.mark.parametrize("toolkit, version, after, heard", [
++    ("gtk", "4.14.5", 0.02, False), ("gtk", "4.14.5", BUTTON_TIMER + 0.01, True),
++    ("Qt", "6.4.2", 0.02, False), ("Qt", "6.4.2", 0.11, True), ("gtk", "3.24.41", 0.02, True),
++])
++def test_a_change_before_the_button_can_have_acted_is_not_its_answer(desktop, toolkit, version, after, heard):
++    """The first change of a slow clock, or a late one from the click before."""
++    desktop.toolkit, desktop.version = toolkit, version
++    desktop.answer = lambda: desktop.later(after)
++    receipt, _ = desktop.click()
++    assert succeeded(receipt) and receipt.get("applicationAnswered", False) is heard
++
++
++def test_an_action_that_the_application_refused_is_not_answered(desktop):
++    desktop.answer = lambda: desktop.later(0.01) or False
++    receipt, _ = desktop.click()
++    assert not succeeded(receipt) and "applicationAnswered" not in receipt
+diff --git a/tests/regression/test_linux_paste_until_taken.py b/tests/regression/test_linux_paste_until_taken.py
+index 92e5081..d1a0d5f 100644
+--- a/tests/regression/test_linux_paste_until_taken.py
++++ b/tests/regression/test_linux_paste_until_taken.py
+@@ -231,7 +231,7 @@ def test_only_an_insertion_into_the_target_or_of_the_text_counts(linux, source,
+ def test_the_accessibility_events_reach_the_watch(linux):
+     module = linux("objects.native_accessibility")
+     ax, seen = object.__new__(module.NativeAccessibility), []
+-    ax._state, ax._clear_cache = "ready", lambda obj: None
++    ax._state, ax._clear_cache, ax.native_key = "ready", lambda obj: None, id
+     ax.text_inserted = lambda obj, text: seen.append((obj, text))
+     ax.event(SimpleNamespace(type="object:text-changed:insert", source="box", any_data="测试"))
+     ax.event(SimpleNamespace(type="object:text-changed:delete", source="box", any_data="x"))

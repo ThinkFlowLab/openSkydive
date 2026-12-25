@@ -696,13 +696,38 @@ def test_code_that_may_go_two_ways_is_straight_only_when_it_just_reads(tried, wh
     assert not _straight(where.format(tried)) and _straight(where.format("app.read()"))
 
 
-async def test_the_question_for_pasted_lines_says_what_runs(monkeypatch):
+@pytest.mark.parametrize("read", [False, True])
+@pytest.mark.parametrize("more, shown", [({"enter": True}, "ls⏎rm -rf x⏎"), ({"element": 7}, "ls⏎rm -rf x")])
+async def test_the_lines_the_live_model_pastes_into_a_terminal_are_the_ones_agreed_to(monkeypatch, read, more, shown):
     from openskydive_bridge.live_brain import translate
 
     monkeypatch.setattr("openskydive_bridge.live_brain.sys.platform", "linux")
-    code = translate("type", {"app": 1, "title": "Go", "text": "ls\nrm -rf x", "enter": True}, None, read=False)["code"]
+    steps = in_terminal(apps=Apps(commands=names(["Terminal"]), others=names(["Notes"]), front_name="Notes"))
+    await steps.step("List the apps", "print(computer.list_apps())")
+    steps.authorize.step_ended("tool_result", {"result": 'app=1 "Terminal" (running) · 1 window "~"'})
+    code = translate("type", {"app": 1, "title": "Go", "text": "ls\nrm -rf x", **more}, None, read=read, window=2)["code"]
     assert "raise ComputerUseError" in code
-    assert await asked(code.replace("computer.app(1)", 'computer.app("Terminal")')) == ['Run in Terminal: "ls⏎rm -rf x⏎"?']
+    assert isinstance(await steps.step("Go", code), Call)
+    assert len(steps.questions) == 1 and steps.questions[0].startswith(f'Run in Terminal: "{shown}" (some programs')
+    assert steps.authorize.agreed_paste(code) == "ls\nrm -rf x"
+
+
+@pytest.mark.parametrize("line", ["import time as app", "import time, os", "from time import sleep", "if True:\n    import time"])
+def test_only_the_plain_import_of_a_wait_is_straight(line):
+    from openskydive_bridge.runs_commands import _straight
+
+    assert _straight("import time\ntime.sleep(1)", waits=True) and not _straight("import time") and not _straight(line, waits=True)
+
+
+async def test_the_enter_after_text_that_the_live_model_typed_is_asked_about_too(monkeypatch):
+    from openskydive_bridge.live_brain import translate
+
+    monkeypatch.setattr("openskydive_bridge.live_brain.sys.platform", "linux")
+    steps = in_terminal()
+    for name, args in (("type", {"text": "ls"}), ("key", {"key": "Return"})):
+        code = translate(name, {"app": 1, "title": "Go", **args}, None)["code"].replace("computer.app(1)", 'computer.app("Terminal")')
+        assert isinstance(await steps.step("Go", code), Call)
+    assert steps.questions[0] == 'Run in Terminal: "ls"?' and len(steps.questions) == 2
 
 
 @pytest.mark.parametrize("line", [

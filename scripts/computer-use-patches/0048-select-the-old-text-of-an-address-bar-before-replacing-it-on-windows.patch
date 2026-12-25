@@ -1,0 +1,331 @@
+What: on Windows, replacing the text of an editor that shares its window with other controls (Chrome's address bar, or
+  a field of the page in front) selects the old text through that editor's own text range, and reads the selection back.
+  Before, the driver sent Ctrl+A as a key message and typed without looking. To a window in the foreground only the
+  message goes, without the key state that says Ctrl is held. After a click in Chrome's address bar nothing was then
+  selected, and the new text was added to the old one: "about:blank" and a new address became one wrong address.
+  Ctrl+A is still sent when the range cannot be selected. If the editor then shows that some of its text is not
+  selected, the replacement stops with an error and types nothing.
+  An editor that does not expose its text or selection, and a protected field, are typed into as before.
+  Measured with Chrome in front, without a model, on one Windows computer: a click and then a replacement kept the old
+  address 10 times of 10 before and 0 of 10 after; a field in the page, 3 of 3 before and 0 of 3 after.
+Default behaviour changed: yes, for such editors only. Native edit controls are unchanged.
+Systems: Windows only (C#); applied on macOS too, where nothing builds it.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
+Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (the Linux driver commit; its older Windows driver lacks these files).
+Upstream: TODO
+Remove when: the pinned commit selects and checks the text of a window's own editor before replacing it.
+Test: tests/native/windows (WindowKeyboardTests, RangeReplacement).
+
+diff --git a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
+index fa7c599..9a7b3f5 100644
+--- a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
++++ b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
+@@ -48,6 +48,8 @@ namespace ComputerUse.Windows
+     {
+         bool UsesTextRange { get; }
+         void SelectAll(Request request, Action entering);
++        // Null when the editor does not expose its selection.
++        bool? AllSelected(Request request);
+     }
+ 
+     internal interface INativeWindowPasteReceiver
+@@ -573,6 +575,11 @@ namespace ComputerUse.Windows
+                 r.Check();
+                 op.CheckOwnership();
+                 receiver.Validate(r);
++                // An accepted Ctrl+A can still select nothing. Typing would
++                // then add to the old text and look like a replacement.
++                if (useRange && range.AllSelected(r) == false)
++                    throw new Failure("input_unavailable",
++                                      "the editor kept its old text unselected, so nothing was typed; select the text, then type");
+                 activate(key);
+             };
+             try
+diff --git a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
+index 141bcd1..cf75378 100644
+--- a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
++++ b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
+@@ -125,7 +125,9 @@ namespace ComputerUse.Windows
+             if (kind == "key" && node == null && OwnsMenu(root.Handle) == true)
+                 return MenuQueue(binding, within, root);
+             var receiver = NativeWindowKeyboardFocus.Sample(root.Handle);
+-            NativeWindowLocalEditor local = null;
++            // An editor which already reports focus needs no local binding,
++            // but its old text still has to be selected and checked.
++            NativeWindowLocalEditor local = null, selecting = null;
+             NativeWindowDocument document = null;
+             bool shared = false;
+             if (node == null)
+@@ -172,6 +174,7 @@ namespace ComputerUse.Windows
+                                     "no matching current editor, embedded document or local focus on the retained shared host");
+                         }
+                     }
++                    else if (kind == "replace") selecting = NativeWindowLocalEditor.Selecting(store, host, node, r);
+                 }
+             }
+             if (receiver == IntPtr.Zero || !Native.Inside(root.Handle, receiver))
+@@ -179,7 +182,7 @@ namespace ComputerUse.Windows
+             return new DirectedReceiver(this, binding, within, root, receiver, node,
+                 NativeCharacterWin32.ClassIdentity(receiver), kind != "key", shared, IntPtr.Zero,
+                 local, null, document, node == null && receiver == root.Handle, addressed: true,
+-                pasteChord: pasteChord && document == null);
++                pasteChord: pasteChord && document == null, selecting: selecting);
+         }
+ 
+         // A UIA provider can time out while the window's own MSAA client
+@@ -202,7 +205,9 @@ namespace ComputerUse.Windows
+                 return MenuQueue(binding, within, root);
+             IntPtr receiver;
+             bool shared = false;
+-            NativeWindowLocalEditor local = null;
++            // An editor which already reports focus needs no local binding,
++            // but its old text still has to be selected and checked.
++            NativeWindowLocalEditor local = null, selecting = null;
+             NativeWindowDocument document = null;
+             bool allowDocument = pair != null && (kind == "focus" || kind == "paste" || session != null &&
+                 (kind == "insert" || kind == "key" || kind == "replace" && node != null));
+@@ -246,6 +251,7 @@ namespace ComputerUse.Windows
+                         if (local == null)
+                             throw new Failure("input_unavailable", "the selected element is not the shared host's active editor");
+                     }
++                    else if (kind == "replace") selecting = NativeWindowLocalEditor.Selecting(store, host, node, r);
+                     if (receiver == IntPtr.Zero) receiver = host;
+                     if (receiver == IntPtr.Zero || document == null && !NativeKeyboardRoute.Contains(root.Handle, host, receiver, true))
+                         throw new Failure("input_unavailable", "the shared keyboard HWND cannot be bound to the selected element");
+@@ -273,7 +279,7 @@ namespace ComputerUse.Windows
+             if (kind == "replace" && document == null && session == null && (shared || !(classes.Edit || classes.RichEdit20)))
+                 throw new Failure("input_unavailable", "the receiver needs a directed selection shortcut");
+             var result = new DirectedReceiver(this, binding, within, root, receiver, node, classes, kind != "key" && kind != "focus",
+-                                               shared, combo, local, session, document, windowOnly);
++                                               shared, combo, local, session, document, windowOnly, selecting: selecting);
+             // After Tab the native HWND can remain identical even when the WPF
+             // editor changes. Pin the receiver the framework actually reports.
+             if (!windowOnly && session != null && node == null && receiver == root.Handle && local == null &&
+@@ -299,7 +305,7 @@ namespace ComputerUse.Windows
+             readonly Window root, recipient;
+             readonly IntPtr combo;
+             readonly NativeNodeRecord node;
+-            readonly NativeWindowLocalEditor local;
++            readonly NativeWindowLocalEditor local, selecting;
+             readonly NativeWindowDocument document;
+             readonly NativeCharacterClassEvidence classes;
+             readonly bool writing, shared, directEditor, addressed, pasteChord, menuQueue, selectionItem;
+@@ -334,7 +340,7 @@ namespace ComputerUse.Windows
+                                     NativeCharacterClassEvidence classes, bool writing, bool shared, IntPtr combo,
+                                     NativeWindowLocalEditor local, KeyboardSession session, NativeWindowDocument document,
+                                     bool windowOnly, bool addressed = false, bool pasteChord = false, bool menuQueue = false,
+-                                    bool selectionItem = false)
++                                    bool selectionItem = false, NativeWindowLocalEditor selecting = null)
+             {
+                 WindowOnly = windowOnly;
+                 this.menuQueue = menuQueue;
+@@ -345,6 +351,7 @@ namespace ComputerUse.Windows
+                 directEditor = session != null && !shared && classes.DocumentCommands;
+                 this.selectionItem = selectionItem;
+                 this.local = local;
++                this.selecting = local ?? selecting;
+                 this.combo = combo;
+                 this.owner = owner; this.binding = binding; this.within = within; this.root = root;
+                 this.node = node; this.classes = classes; this.writing = writing; this.shared = shared;
+@@ -536,9 +543,16 @@ namespace ComputerUse.Windows
+ 
+             public void SelectAll(Request request, Action entering)
+             {
+-                if (document == null) throw new InputProbeUnavailable();
++                if (document == null && selecting == null) throw new InputProbeUnavailable();
+                 try
+                 {
++                    if (document == null)
++                    {
++                        try { selecting.SelectAll(request, () => { CheckRecipient(request); entering(); }); }
++                        catch (Failure) { throw; }
++                        catch (Exception) { request.Check(); throw new InputProbeUnavailable(); }
++                        return;
++                    }
+                     document.SelectAll(request, () => {
+                         CheckRecipient(request);
+                         pair.CheckActivation();
+@@ -548,6 +562,11 @@ namespace ComputerUse.Windows
+                 catch (COMException) { request.Check(); throw new InputProbeUnavailable(); }
+             }
+ 
++            public bool? AllSelected(Request r)
++            {
++                return document != null || selecting == null ? null : selecting.AllSelected(r);
++            }
++
+             public void RequireFullSelection(Request r)
+             {
+                 CheckRecipient(r);
+@@ -557,6 +576,12 @@ namespace ComputerUse.Windows
+                     catch (COMException) { r.Check(); throw new InputProbeUnavailable(); }
+                     return;
+                 }
++                if (selecting != null)
++                {
++                    if (selecting.AllSelected(r) != true)
++                        throw new Failure("input_unavailable", "the local editor did not select all its text for replacement");
++                    return;
++                }
+                 int length = NativeSelectionInsertWin32.TextLength(recipient.Handle, r);
+                 var selection = NativeSelectionInsertWin32.Selection(recipient.Handle, r);
+                 if (selection.Start != 0 || selection.End != length)
+diff --git a/os_adapter/windows/Sources/Control/NativeWindowLocalEditor.cs b/os_adapter/windows/Sources/Control/NativeWindowLocalEditor.cs
+index 444cb24..6060392 100644
+--- a/os_adapter/windows/Sources/Control/NativeWindowLocalEditor.cs
++++ b/os_adapter/windows/Sources/Control/NativeWindowLocalEditor.cs
+@@ -3,6 +3,7 @@
+ using System;
+ using System.Runtime.InteropServices;
+ using System.Windows.Automation;
++using System.Windows.Automation.Text;
+ using UIA = NativeUIA;
+ 
+ namespace ComputerUse.Windows
+@@ -50,8 +51,11 @@ namespace ComputerUse.Windows
+             return (focus.get_accName(0) ?? "") == (element.Native.CurrentName ?? "");
+         }
+ 
++        // reported: the requested element itself reports keyboard focus. Its
++        // center can still belong to another element, as in Chrome's address
++        // bar, so that point is evidence only for an editor which does not.
+         internal static NativeWindowLocalEditor Find(NativeReadStore store, IntPtr handle, NativeNodeRecord requested,
+-                                                      Request r)
++                                                      Request r, bool reported = false)
+         {
+             if (handle == IntPtr.Zero) return null;
+             r.Check();
+@@ -84,6 +88,7 @@ namespace ComputerUse.Windows
+                     return null;
+                 var identity = NativeReadStore.Runtime(editor);
+                 if (String.IsNullOrEmpty(identity) || requested != null && requested.Runtime != identity ||
++                    !(reported && requested != null) &&
+                     !NativeWindowsPointer.LocalElementHit(editor, identity, host, point, r)) return null;
+                 return new NativeWindowLocalEditor(client, focus, editor, identity);
+             }
+@@ -92,6 +97,21 @@ namespace ComputerUse.Windows
+             catch (InvalidOperationException) { r.Check(); return null; }
+         }
+ 
++        // Only offers a better way to select. An editor which cannot answer,
++        // whatever its provider throws, is typed into as if it was not asked.
++        internal static NativeWindowLocalEditor Selecting(NativeReadStore store, IntPtr handle,
++                                                           NativeNodeRecord requested, Request r)
++        {
++            try { return Find(store, handle, requested, r, reported: true); }
++            catch (Failure error)
++            {
++                r.Check();
++                if (!NativePointerProperty.OptionalFailure(error)) throw;
++                return null;
++            }
++            catch (Exception) { r.Check(); return null; }
++        }
++
+         int? Length(Request r)
+         {
+             r.Check();
+@@ -107,6 +127,68 @@ namespace ComputerUse.Windows
+             catch (ElementNotAvailableException) { r.Check(); return null; }
+         }
+ 
++        UiaTextPattern Text()
++        {
++            object pattern;
++            return editor.TryGetCurrentPattern(TextPattern.Pattern, out pattern) ? (UiaTextPattern)pattern : null;
++        }
++
++        // Select through the editor itself. Ctrl+A needs the receiver to see
++        // Ctrl held, which a window in the foreground does not when the key
++        // only arrives as a message.
++        internal void SelectAll(Request r, Action entering)
++        {
++            // Never touch the text of a protected or unreadable editor here.
++            var pattern = Length(r).HasValue ? Text() : null;
++            var range = pattern == null ? null : pattern.DocumentRange;
++            if (range == null)
++                throw new Failure("input_unavailable", "the local editor does not expose its own text range");
++            entering();
++            range.Select();
++            Native.NoteVisualInput();
++        }
++
++        // Null means that the editor does not say. Only a selection which was
++        // read and leaves text out is evidence that typing would keep it.
++        internal bool? AllSelected(Request r)
++        {
++            double until = Math.Min(r.Deadline, Wire.Now + 500);
++            while (true)
++            {
++                bool? all = ReadAllSelected(r);
++                if (all != false || Wire.Now + 5 >= until) return all;
++                r.Wait(5);
++            }
++        }
++
++        bool? ReadAllSelected(Request r)
++        {
++            try
++            {
++                int? length = Length(r);
++                if (!length.HasValue) return null;
++                // An empty editor can expose its placeholder as the range.
++                if (length == 0) return true;
++                var pattern = Text();
++                var range = pattern == null ? null : pattern.DocumentRange;
++                var selected = range == null ? null : pattern.GetSelection();
++                if (selected == null || selected.Length != 1 || selected[0] == null) return null;
++                if (selected[0].CompareEndpoints(TextPatternRangeEndpoint.Start, range, TextPatternRangeEndpoint.Start) > 0)
++                    return false;
++                if (selected[0].CompareEndpoints(TextPatternRangeEndpoint.End, range, TextPatternRangeEndpoint.End) >= 0)
++                    return true;
++                // A range can end in paragraph marks which no selection
++                // reaches. They are not old text; anything else is.
++                var rest = range.Clone();
++                rest.MoveEndpointByRange(TextPatternRangeEndpoint.Start, selected[0], TextPatternRangeEndpoint.End);
++                const int Most = 64;
++                var left = rest.GetText(Most);
++                return left.Length < Most && left.Trim('\r', '\n').Length == 0;
++            }
++            catch (Failure) { throw; }
++            catch (Exception) { r.Check(); return null; }
++        }
++
+         // A shared host may queue the actual edit behind its window
+         // procedure. Observe the previous character's progress before
+         // checking focus for the next one. Length is a scheduling hint:
+diff --git a/tests/native/windows/WindowKeyboardTests.cs b/tests/native/windows/WindowKeyboardTests.cs
+index 17c17be..594d2fa 100644
+--- a/tests/native/windows/WindowKeyboardTests.cs
++++ b/tests/native/windows/WindowKeyboardTests.cs
+@@ -714,6 +714,12 @@ namespace ComputerUse.Windows
+             entering();
+             selections++;
+         }
++        bool? allSelected;
++        public bool? AllSelected(Request r)
++        {
++            Check(!fullSelection && selections == 1 && messages.SequenceEqual(new uint[] { 0x100, 0x101 }));
++            return allSelected;
++        }
+ 
+         static void RangeReplacement()
+         {
+@@ -744,6 +750,17 @@ namespace ComputerUse.Windows
+                 else changed.Expect(0x100, 0x101, 0x102, 0x102);
+                 Check(changed.values[0] == 'A' && changed.values[1] == 'A');
+                 if (text != "") Check(changed.reserved.Modifiers == 2 && changed.reserved.Code == 'A');
++
++                // The editor took Ctrl+A and still shows unselected text.
++                // Neither the text nor Delete may follow.
++                var kept = new WindowKeyboardTests { activation = "range", fullSelection = false, allSelected = false };
++                kept.Dispatch("replace", text);
++                kept.Expect(0x100, 0x101);
++                Check(kept.opened == kept.closed);
++
++                var selected = new WindowKeyboardTests { activation = "range", fullSelection = false, allSelected = true };
++                selected.Dispatch("replace", text);
++                Check(selected.messages.Count == 4);
+             }
+         }
+ 

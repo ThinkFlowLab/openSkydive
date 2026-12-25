@@ -694,7 +694,7 @@ mod tests {
                 serde_json::json!({"dir":"event","type":"step","task":"t1","n":1,"title":"Open File menu","dry":false}),
             ),
             (
-                r#"{"dir":"event","type":"paused","task":"t1","reason":"You are using the window","resumable":true}"#,
+                r#"{"dir":"event","type":"paused","task":"t1","reason":"You are using the window","resumable":true,"say":{"reason":{"code":"paused.byHands","values":{}}}}"#,
                 serde_json::json!({"dir":"event","type":"paused","task":"t1","reason":"You are using the window","resumable":true}),
             ),
             (
@@ -799,8 +799,8 @@ mod tests {
     #[test]
     fn no_fixture_event_reaches_a_remote_client_with_a_picture_a_place_or_what_was_heard() {
         const FIXTURES: &str = include_str!("../../protocol/fixtures.jsonl");
-        const NEVER: [&str; 11] =
-            ["preview", "screen_text", "target", "x", "y", "w", "h", "shape", "label", "text", "agreement"];
+        const NEVER: [&str; 12] =
+            ["say", "preview", "screen_text", "target", "x", "y", "w", "h", "shape", "label", "text", "agreement"];
         let mut sent = 0;
         for line in FIXTURES.lines() {
             for own in [true, false] {

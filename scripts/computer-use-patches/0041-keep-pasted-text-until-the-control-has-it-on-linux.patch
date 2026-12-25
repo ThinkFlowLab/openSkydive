@@ -1,0 +1,789 @@
+What: On Linux a paste put the clipboard back as soon as the target process had taken the text once. Taking the text is
+not using it: Chrome takes it at about 13 to 50 ms and again at about 112 ms, and hands a page its paste event only
+after that, once in 74 pastes 173 ms after its last request. When the clipboard had changed by then the page got
+nothing, while the result said that the text was transferred. The text now stays until the target control reports
+inserted text (an accessibility event; nothing is read from the control), and for 1 s where no control reports it; the
+result then says so. A copy made by someone else, or a stop, ends this at once. The driver also answers the requests of
+the target as they arrive instead of every 10 ms.
+Default behaviour changed: on Linux only, the text is on the clipboard until it was inserted, for 1 s at most after the
+target first took it, and then the clipboard holds again what it held before; a
+paste into a control that reports nothing takes up to 1 s longer. Who may take it is unchanged: only the target process.
+Systems: Linux.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
+Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
+Upstream: TODO
+Remove when: the pinned commits have it upstream.
+
+diff --git a/os_adapter/linux/src/computer_use_linux/control/native_clipboard.py b/os_adapter/linux/src/computer_use_linux/control/native_clipboard.py
+index effdf12..8a4c8f9 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/native_clipboard.py
++++ b/os_adapter/linux/src/computer_use_linux/control/native_clipboard.py
+@@ -11,6 +11,7 @@ server grabs make ownership changes conditional; no grab waits on another client
+ from __future__ import annotations
+ 
+ import re
++import select
+ import threading
+ import time
+ from collections import deque
+@@ -25,6 +26,9 @@ class NativeClipboard:
+     TRANSFER_TIMEOUT = 1.5
+     CLEANUP_TIMEOUT = 1.5
+     CONVERSION_TIMEOUT = 0.8
++    HOLD = 1.0  # how long the text stays when no control reports an insertion
++    SETTLED = 0.05  # after an insertion, how long the target process must have asked for nothing
++    SPARE = 0.15
+ 
+     def __init__(self):
+         from Xlib import X, Xatom, display, protocol
+@@ -59,6 +63,7 @@ class NativeClipboard:
+             self.notifies, self.properties, self.requests = deque(maxlen=256), deque(maxlen=256), deque()
+             self.data, self.stamp, self.phase, self.consumer = {}, 0, None, None
+             self.transferred, self.pending, self.watches = False, {}, {}
++            self.asked = 0.0  # when the target process last asked for anything, after its first transfer
+             self.active = None
+             self.broken = False
+             mask = (
+@@ -140,7 +145,13 @@ class NativeClipboard:
+                 raise Failure("X11 clipboard transfer timed out.", "input_unavailable", effect=ctx.effect)
+             # Only our event dispatcher consumes our X connection. Other backend
+             # pumps may run from Request.pause and are safe to interleave.
+-            ctx.pause(min(0.01, max(0, until - time.monotonic())))
++            self.nap(ctx, min(0.01, max(0, until - time.monotonic())))
++
++    def nap(self, ctx, seconds):
++        """Pause, but not past the next request: Chrome makes about 14 in a row, each after the answer to the last."""
++        ctx.pause(0)
++        if not self.d.pending_events():
++            select.select([self.d], [], [], seconds)
+ 
+     def timestamp(self, ctx):
+         atom = self.atom["_COMPUTER_USE_CLIPBOARD_TIME"]
+@@ -339,6 +350,10 @@ class NativeClipboard:
+             and (not event.time or not self.older(event.time, self.stamp))
+         )
+         try:
++            # There is no consumer any more when putting the clipboard back failed; requests still need an answer.
++            if self.transferred and okay and self.phase == "temporary":
++                if self.consumer and self.consumer(requestor.id):
++                    self.asked = time.monotonic()
+             if okay and event.target == self.atom["MULTIPLE"]:
+                 okay = bool(event.property)
+                 if okay:
+@@ -488,7 +503,30 @@ class NativeClipboard:
+             self.watches.pop(xid, None)
+         self.pending.clear()
+ 
+-    def paste(self, text, ctx, send, consumer):
++    def until_landed(self, ctx, landed):
++        """Keep the text until landed() says that the target control has it.
++
++        That the target process took the text does not mean that it used it: Chrome takes the text twice, may pause
++        before it hands the text to the page, and hands over nothing when the clipboard has changed by then. Without a
++        report the text stays for HOLD. This ends early when someone else copies, or when the request is stopped or out
++        of time; none of these fails the paste here.
++        """
++        self.asked = time.monotonic()
++        # Leave the call time to finish: a paste that went through must not turn into a missed deadline.
++        until = min(self.asked + self.HOLD, ctx.deadline - self.SPARE)
++        generation = self.active["owned"][1]
++        try:
++            while self.versions[self.selection] == generation:
++                now = time.monotonic()
++                if now >= until or (not self.pending and now - self.asked >= self.SETTLED and landed()):
++                    return
++                self.nap(ctx, 0.01)
++                self.pump()
++        except Failure as failure:
++            if failure.code not in ("cancelled", "deadline_exceeded"):
++                raise  # The caller reports these two itself, after the clipboard is put back.
++
++    def paste(self, text, ctx, send, consumer, landed=lambda: False):
+         require(
+             not self.closed and not self.broken and self.active is None,
+             "Clipboard connection is unavailable or already leased.",
+@@ -518,6 +556,7 @@ class NativeClipboard:
+                     failure.code if failure.code in ("cancelled", "deadline_exceeded") else "execution_unknown",
+                     effect="possible",
+                 ) from failure
++            self.until_landed(ctx, landed)
+         except Exception as failure:
+             error = failure
+         finally:
+@@ -537,7 +576,13 @@ class NativeClipboard:
+                     error = failure
+             if cleanup == "complete":
+                 self.active, self.phase, self.data = None, None, {}
+-        return dict(prepared=lease["changing"], transferred=self.transferred, cleanup=cleanup, error=error)
++        return dict(
++            prepared=lease["changing"],
++            transferred=self.transferred,
++            landed=landed(),
++            cleanup=cleanup,
++            error=error,
++        )
+ 
+     def close(self):
+         if self.closed:
+diff --git a/os_adapter/linux/src/computer_use_linux/control/native_paste.py b/os_adapter/linux/src/computer_use_linux/control/native_paste.py
+index 8bb5674..156bf45 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/native_paste.py
++++ b/os_adapter/linux/src/computer_use_linux/control/native_paste.py
+@@ -30,6 +30,43 @@ def paste_intent(value):
+     return deepcopy(value)
+ 
+ 
++class InsertionWatch:
++    """Whether the target reported the insertion of pasted text. Reads nothing from the target."""
++
++    def __init__(self, text, targets, key):
++        # The last line: a rich editor inserts the lines one by one.
++        self.last = next((line.strip() for line in reversed(text.splitlines()) if line.strip()), "")
++        self.targets, self.key = targets, key
++        self.taken, self.seen = False, False
++
++    def watched(self, consumer):
++        """Start to count when the target takes the text: a report before that is of earlier input."""
++
++        def takes(requestor):
++            taken = consumer(requestor)
++            self.taken = self.taken or bool(taken)
++            return taken
++
++        return takes
++
++    def inserted(self, source, text):
++        """Count too little rather than too much.
++
++        A report that is missed costs up to a second; one that is of something else, such as typing just before, can
++        take the text away before the target used it.
++        """
++        if not self.taken:
++            return
++        text = text.strip() if isinstance(text, str) else ""
++        if self.key(source) in self.targets:
++            self.seen = self.seen or not text or self.last in text
++        else:  # A rich editor reports the paragraph that changed, not itself.
++            self.seen = self.seen or bool(text) and text == self.last
++
++    def landed(self):
++        return self.seen
++
++
+ class NativePaste(NativeKeyboard):
+     requires_editable = True
+ 
+@@ -123,7 +160,14 @@ class NativePaste(NativeKeyboard):
+                     self.desktop.press_key("ctrl+v", ctx, validate=guard, before_dispatch=barrier)
+                     dispatch, detail = "dispatched", "Paste shortcut sent; read to verify its effect."
+ 
+-                receipt = clipboard.paste(operation.intent["parameters"]["text"], ctx, send, consumer)
++                text = operation.intent["parameters"]["text"]
++                targets = {self.ax.native_key(obj) for obj in (receiver["obj"], sequence.obj) if obj is not None}
++                watch = InsertionWatch(text, targets, self.ax.native_key)
++                self.ax.text_inserted = watch.inserted
++                try:
++                    receipt = clipboard.paste(text, ctx, send, watch.watched(consumer), watch.landed)
++                finally:
++                    self.ax.text_inserted = None
+                 cleanup = receipt["cleanup"]
+                 if receipt["prepared"]:
+                     preparation.append("clipboard")
+@@ -135,6 +179,8 @@ class NativePaste(NativeKeyboard):
+                         "read to verify its "
+                         "effect."
+                     )
++                    if not receipt["landed"]:
++                        detail += " No control has reported inserted text yet."
+                 # A process consuming the clipboard is not proof of a particular
+                 # control value. Business confirmation remains unavailable.
+                 ctx.check()
+diff --git a/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py b/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
+index 028fd0a..79114cf 100644
+--- a/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
++++ b/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
+@@ -62,6 +62,7 @@ class NativeAccessibility:
+         # input unit validates live state and scope instead of trusting order.
+         self.focus_events = OrderedDict()
+         self.focus_lost = None
++        self.text_inserted = None  # set for one paste
+         # The desktop's current windows, to prove that a GTK4 window has no twin.
+         self.desktop_windows = None
+         self.events = (
+@@ -193,6 +194,10 @@ class NativeAccessibility:
+                         # The owner compares retained native identity; no
+                         # ancestry/provider queries belong in this callback.
+                         self.focus_lost(obj)
++            text_inserted = getattr(self, "text_inserted", None)
++            if text_inserted is not None and kind.startswith("object:text-changed:insert"):
++                # As above, no provider query belongs in this callback.
++                text_inserted(obj, getattr(event, "any_data", None))
+             if kind == "window:destroy":
+                 self.dead[self.native_key(obj)] = obj
+                 self.focus_events.pop(self.native_key(obj), None)
+diff --git a/tests/regression/test_linux_paste_keeps_newer_copy.py b/tests/regression/test_linux_paste_keeps_newer_copy.py
+new file mode 100644
+index 0000000..6462337
+--- /dev/null
++++ b/tests/regression/test_linux_paste_keeps_newer_copy.py
+@@ -0,0 +1,198 @@
++# coding: utf-8
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++"""A copy made while the pasted text is on the clipboard is kept, whenever it is made.
++
++The whole of paste() runs here, with its checks under the server grab, over a stand-in for the X server.
++"""
++
++import importlib
++import sys
++import threading
++from collections import deque
++from pathlib import Path
++from types import SimpleNamespace
++from unittest.mock import patch
++
++import pytest
++
++TARGET, TEXT, TARGETS, MANAGER_SEL, SEL, US, USER_APP, MANAGER = 7, 101, 102, 51, 50, 1, 99, 77
++
++
++@pytest.fixture
++def world(monkeypatch):
++    source = Path(__file__).resolve().parents[2] / "os_adapter/linux/src"
++    with patch.object(sys, "path", [str(source), *sys.path]):
++        module = importlib.import_module("computer_use_linux.control.native_clipboard")
++        protocol = importlib.import_module("computer_use_linux.contracts.protocol")
++    clock = SimpleNamespace(now=1000.0)
++    monkeypatch.setattr(module.time, "monotonic", lambda: clock.now)
++
++    def build(*, hooks=None):
++        hooks = hooks or {}
++        b = object.__new__(module.NativeClipboard)
++        srv = SimpleNamespace(owner=USER_APP, gen=3, sets=[], grabbed=0, sent=None, stamps=0, log=[])
++        b.closed = b.broken = False
++        b.active, b.phase, b.data, b.stamp, b.consumer = None, None, {}, 0, None
++        b.pending, b.watches, b.requests = {}, {}, deque()
++        b.notifies, b.properties = deque(), deque()
++        b.max_property = b.MAX_BYTES
++        b.window = SimpleNamespace(
++            id=US,
++            change_property=None,
++            delete_property=lambda _: None,
++            convert_selection=lambda *_: srv.log.append("save_targets"),
++        )
++        b.selection, b.manager = SEL, MANAGER_SEL
++        b.versions = {SEL: srv.gen, MANAGER_SEL: 0}
++        b.xlib = SimpleNamespace(NONE=0)
++        b.request = SimpleNamespace(SetSelectionOwner="own")
++        b.atom = {"MULTIPLE": 103, "TARGETS": TARGETS, "TIMESTAMP": 104, "SAVE_TARGETS": 105,
++                  "_COMPUTER_USE_CLIPBOARD_SAVE": 106}
++        b.atoms = SimpleNamespace(ATOM=4, INTEGER=19)
++        b.event = SimpleNamespace(SelectionNotify=lambda **reply: reply)
++        cancelled = threading.Event()
++        ctx = protocol.Request(clock.now + 30.0, threading.Event(), cancelled)
++
++        def nap(c, seconds):
++            c.check()
++            clock.now += max(seconds, 0.001)
++            c.check()
++
++        b.nap = nap
++
++        def grab():
++            srv.grabbed += 1
++
++        def ungrab():
++            srv.grabbed -= 1
++
++        b.d = SimpleNamespace(
++            display=None, grab_server=grab, ungrab_server=ungrab, flush=lambda: None,
++            intern_atom=lambda name: TEXT if name == "UTF8_STRING" else hash(name) % 1000 + 1000,
++            create_resource_object=lambda _, xid: SimpleNamespace(
++                id=xid, change_property=lambda *_: None, send_event=lambda *_: None),
++        )
++        saved = {TEXT: (TEXT, 8, b"of the user")}
++        b.snapshot = lambda c: (5, (srv.owner, srv.gen), saved)
++
++        def external_copy(owner=55):
++            assert not srv.grabbed, "another client cannot act while we hold the server grab"
++            srv.owner, srv.gen = owner, srv.gen + 1
++            srv.log.append("external_copy")
++
++        srv.external_copy = external_copy
++
++        def passed():
++            return (clock.now - srv.sent) * 1000 if srv.sent is not None else -1
++
++        def pump(*, service=True):
++            hook = hooks.get("pump")
++            if hook and not srv.grabbed:
++                hook(srv, passed())
++            b.versions[SEL] = srv.gen
++            if srv.sent is not None and passed() >= 13 and not b.transferred and srv.owner == US:
++                b.transferred = True  # the target took the text once
++
++        b.pump = pump
++        b.sync = lambda *, service=True: pump(service=service)
++        b.owner = lambda selection=None: MANAGER if selection == MANAGER_SEL else srv.owner
++
++        def version(selection=None, *, service=True):
++            pump(service=service)
++            return srv.owner, srv.gen
++
++        b.version = version
++
++        def timestamp(c):
++            srv.stamps += 1
++            hook = hooks.get("timestamp")
++            if hook:
++                hook(srv, srv.stamps)
++            return 100 + srv.stamps
++
++        b.timestamp = timestamp
++
++        def checked(function, *args, **kwargs):
++            if function == "own":
++                assert srv.grabbed
++                srv.owner, srv.gen = kwargs["window"], srv.gen + 1
++                srv.sets.append((kwargs["window"], b.phase, dict(b.data)))
++            elif function is None:  # window.change_property for SAVE_TARGETS
++                srv.log.append("save_list")
++            else:
++                function(*args, **kwargs)
++
++        b.checked = checked
++
++        def notify(window, selection, target, stamp, c, timeout):
++            # the manager takes the saved formats and becomes the owner
++            srv.owner, srv.gen = MANAGER, srv.gen + 1
++            srv.log.append("manager_owns")
++            return SimpleNamespace(property=b.atom["_COMPUTER_USE_CLIPBOARD_SAVE"])
++
++        b.notify = notify
++        b.unwatch = b.pending.clear
++
++        def send(guard):
++            guard()
++            srv.sent = clock.now
++
++        def run():
++            return b.paste("secret-to-paste", ctx, send, lambda xid: xid == TARGET, lambda: False)
++
++        return SimpleNamespace(b=b, srv=srv, run=run, cancelled=cancelled, passed=passed)
++
++    return build
++
++
++def phases(w):
++    return [(window, phase) for window, phase, _ in w.srv.sets]
++
++
++def test_copy_during_hold_is_never_overwritten(world):
++    def pump(srv, passed):
++        if passed >= 300 and srv.owner == US:
++            srv.external_copy()
++
++    w = world(hooks={"pump": pump})
++    r = w.run()
++    assert phases(w) == [(US, "temporary")]  # no second SetSelectionOwner
++    assert w.srv.owner == 55 and r["cleanup"] == "complete" and r["error"] is None
++    assert w.passed() < 400  # the wait ended with the copy
++
++
++def test_copy_between_restore_check_and_write_is_not_overwritten(world):
++    def timestamp(srv, n):
++        if n == 1:  # restore(): after version(), before change_owner()'s grab
++            srv.external_copy()
++
++    w = world(hooks={"timestamp": timestamp})
++    r = w.run()
++    assert phases(w) == [(US, "temporary")]
++    assert w.srv.owner == 55 and r["cleanup"] == "complete" and r["error"] is None
++
++
++def test_copy_between_restore_write_and_manager_handoff_is_not_overwritten(world):
++    def timestamp(srv, n):
++        if n == 2:  # handoff(): after we published the saved formats, before the SAVE_TARGETS grab
++            srv.external_copy()
++
++    w = world(hooks={"timestamp": timestamp})
++    r = w.run()
++    assert phases(w) == [(US, "temporary"), (US, "restore")]
++    assert w.srv.owner == 55 and "save_targets" not in w.srv.log
++    assert r["cleanup"] == "complete" and r["error"] is None
++
++
++def test_cancel_during_hold_still_restores(world):
++    holder = {}
++
++    def pump(srv, passed):
++        if passed >= 200:
++            holder["w"].cancelled.set()
++
++    w = holder["w"] = world(hooks={"pump": pump})
++    r = w.run()
++    assert phases(w) == [(US, "temporary"), (US, "restore")] and w.srv.owner == MANAGER
++    assert r["cleanup"] == "complete" and r["error"] is None and w.passed() < 300
+diff --git a/tests/regression/test_linux_paste_until_taken.py b/tests/regression/test_linux_paste_until_taken.py
+new file mode 100644
+index 0000000..92e5081
+--- /dev/null
++++ b/tests/regression/test_linux_paste_until_taken.py
+@@ -0,0 +1,356 @@
++# coding: utf-8
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++"""The pasted text stays on the clipboard until the target control reports that text was inserted.
++
++That the program took the text does not mean that it used it. Chrome takes it twice, and gives a page nothing when the
++clipboard changes before the page has its paste event, which can come more than 0.15 s after the last request.
++"""
++
++import importlib
++import socket
++import sys
++import threading
++import time
++from collections import deque
++from pathlib import Path
++from types import SimpleNamespace
++from unittest.mock import Mock, patch
++
++import pytest
++
++TARGET, OTHER, TEXT, TARGETS = 7, 8, 101, 102
++
++
++class Clock:
++    def __init__(self):
++        self.now = 1000.0
++
++    def monotonic(self):
++        return self.now
++
++
++@pytest.fixture
++def paste(monkeypatch):
++    """Paste into a program that asks at the given times (ms after the key); return what it got."""
++    source = Path(__file__).resolve().parents[2] / "os_adapter/linux/src"
++    with patch.object(sys, "path", [str(source), *sys.path]):
++        module = importlib.import_module("computer_use_linux.control.native_clipboard")
++        protocol = importlib.import_module("computer_use_linux.contracts.protocol")
++    clock = Clock()
++    monkeypatch.setattr(module.time, "monotonic", clock.monotonic)
++
++    def run(asks, *, lands_at=None, received_at=0, copied_at=None, cancelled_at=None, seconds=30.0):
++        board = object.__new__(module.NativeClipboard)
++        board.closed = board.broken = False
++        board.active, board.phase, board.data, board.stamp = None, None, {}, 0
++        board.pending, board.watches, board.requests = {}, {}, deque()
++        board.max_property = board.MAX_BYTES
++        board.window, board.selection = SimpleNamespace(id=1), 50
++        board.versions = {50: 0}
++        board.xlib = SimpleNamespace(NONE=0)
++        board.atom = {"MULTIPLE": 103, "TARGETS": TARGETS, "TIMESTAMP": 104, "SAVE_TARGETS": 105}
++        board.atoms = SimpleNamespace(ATOM=4, INTEGER=19)
++        board.event = SimpleNamespace(SelectionNotify=lambda **reply: reply)
++        board.nap = lambda ctx, seconds: ctx.pause(seconds)
++        board.d = SimpleNamespace(
++            intern_atom=lambda name: TEXT if name == "UTF8_STRING" else hash(name) % 1000 + 1000,
++            create_resource_object=lambda _, xid: SimpleNamespace(
++                id=xid, change_property=lambda *_: None, send_event=lambda *_: None
++            ),
++        )
++        board.snapshot = lambda ctx: (5, (0, 0), {})
++        board.checked = lambda function, *args, **kwargs: function(*args, **kwargs)
++        board.watch = lambda requestor: None
++        board.unwatch = board.pending.clear
++        cancelled = threading.Event()
++        state = SimpleNamespace(owner=0, sent=None, got=[], restored=None)
++
++        def change_owner(expected, stamp, data, phase, ctx, *, clear=False):
++            board.data, board.stamp, board.phase = data, stamp, phase
++            board.active["changing"] = True
++            state.owner = 1
++            board.versions[50] += 1
++            return state.owner, board.versions[50]
++
++        def restore(lease):
++            state.restored = (clock.now - state.sent) * 1000
++            board.phase = "restore"
++
++        def respond(xid, target):
++            before = dict(board.pending)
++            board.respond(
++                SimpleNamespace(requestor=xid, property=60, target=target, selection=50, owner=1, time=0)
++            )
++            if board.pending != before:
++                if not board.transferred or not received_at:
++                    board.pending.clear()
++                board.transferred = True
++                state.got.append(xid)
++
++        def pump(*, service=True):
++            passed = (clock.now - state.sent) * 1000 if state.sent else -1
++            if copied_at is not None and passed >= copied_at and state.owner == 1:
++                state.owner = 99
++                board.versions[50] += 1
++            if received_at and passed >= received_at:
++                board.pending.clear()
++            if cancelled_at is not None and passed >= cancelled_at:
++                cancelled.set()
++            while asks and passed >= asks[0][0]:
++                _, xid, target = asks.pop(0)
++                if state.owner == 1:
++                    respond(xid, target)
++
++        board.change_owner, board.restore, board.pump = change_owner, restore, pump
++        board.owner = lambda selection=None: state.owner
++        ctx = protocol.Request(clock.now + seconds, threading.Event(), cancelled)
++
++        def pause(wait=0.02):
++            ctx.check()
++            clock.now += max(wait, 0.001)
++            ctx.check()
++
++        ctx.pause = pause
++
++        def send(guard):
++            state.sent = clock.now
++
++        def landed():
++            return lands_at is not None and (clock.now - state.sent) * 1000 >= lands_at
++
++        receipt = board.paste("测试", ctx, send, lambda xid: xid == TARGET, landed)
++        return SimpleNamespace(receipt=receipt, got=state.got, restored=state.restored)
++
++    return run
++
++
++# The times measured with Chrome: it keeps asking which formats there are until it takes the text again.
++CHROME = [(13, TARGET, TEXT)] + [(at, TARGET, TARGETS) for at in range(23, 112, 11)] + [(112, TARGET, TEXT)]
++
++
++def test_text_taken_twice_is_there_both_times(paste):
++    done = paste(list(CHROME), lands_at=130)
++    assert done.got == [TARGET, TARGET]
++    assert done.receipt["error"] is None and done.receipt["transferred"] and done.receipt["cleanup"] == "complete"
++    assert done.receipt["landed"]
++
++
++@pytest.mark.parametrize("lands_at", [285, 412, 900])
++def test_a_program_that_pauses_after_its_last_request_still_has_the_text(paste, lands_at):
++    # Measured once in 74 pastes: Chrome paused 173 ms between its last request and the paste event of the page.
++    done = paste(list(CHROME), lands_at=lands_at)
++    assert lands_at <= done.restored < lands_at + 50
++
++
++def test_the_clipboard_is_put_back_soon_after_the_text_was_inserted(paste):
++    done = paste([(13, TARGET, TEXT)], lands_at=20)
++    assert done.got == [TARGET]
++    assert 20 <= done.restored < 100
++
++
++def test_text_still_being_received_is_not_taken_away(paste):
++    done = paste([(13, TARGET, TEXT), (40, TARGET, TEXT)], lands_at=45, received_at=500)
++    assert done.got == [TARGET, TARGET]
++    assert 500 <= done.restored < 600
++
++
++def test_without_a_report_the_text_stays_for_a_second_and_the_receipt_says_so(paste):
++    done = paste([(13, TARGET, TEXT)])
++    assert 1000 <= done.restored < 1100
++    assert done.receipt["error"] is None and done.receipt["transferred"] and not done.receipt["landed"]
++
++
++def test_a_program_that_never_stops_asking_does_not_hold_it_for_good(paste):
++    done = paste([(at, TARGET, TARGETS if at > 13 else TEXT) for at in range(13, 20000, 10)], lands_at=20)
++    assert done.receipt["error"] is None
++    assert 1000 <= done.restored < 1100
++
++
++def test_another_program_that_keeps_asking_does_not_hold_it(paste):
++    done = paste([(13, TARGET, TEXT)] + [(at, OTHER, TARGETS) for at in range(20, 3000, 10)], lands_at=20)
++    assert done.got == [TARGET]
++    assert done.restored < 100
++
++
++def test_a_copy_made_meanwhile_ends_the_wait(paste):
++    assert paste(list(CHROME), copied_at=50).restored < 100
++
++
++def test_a_stop_ends_the_wait_and_the_clipboard_is_put_back(paste):
++    done = paste(list(CHROME), cancelled_at=50)
++    assert done.restored < 100
++    assert done.receipt["transferred"] and done.receipt["cleanup"] == "complete"
++
++
++def test_the_wait_does_not_use_up_the_time_of_the_call(paste):
++    done = paste(list(CHROME), seconds=0.5)
++    assert done.receipt["error"] is None
++    assert done.restored < 400
++
++
++def test_text_that_is_never_taken_is_still_an_error(paste):
++    done = paste([])
++    assert done.receipt["error"].code == "execution_unknown" and not done.receipt["transferred"]
++
++
++@pytest.fixture
++def linux(monkeypatch):
++    source = Path(__file__).resolve().parents[2] / "os_adapter/linux/src"
++    with patch.object(sys, "path", [str(source), *sys.path]):
++        yield lambda name: importlib.import_module("computer_use_linux." + name)
++
++
++@pytest.mark.parametrize(
++    ("source", "inserted", "counts"),
++    [
++        ("box", "测试\n第二行", True),
++        ("box", "测试 第二行", True),  # a field of one line
++        ("box", "", True),  # the program does not say which text
++        ("box", None, True),
++        ("box", "测试", False),  # more is to come
++        ("box", "typed before", False),  # a late report
++        ("paragraph", "第二行", True),  # a rich editor reports the paragraph, not itself
++        ("chat log", "a new message", False),
++        ("chat log", "somebody wrote 第二行", False),
++        ("chat log", "", False),
++        ("chat log", None, False),
++    ],
++)
++def test_only_an_insertion_into_the_target_or_of_the_text_counts(linux, source, inserted, counts):
++    watch = linux("control.native_paste").InsertionWatch("测试\n第二行", {"box"}, lambda obj: obj)
++    takes = watch.watched(lambda xid: xid == TARGET)
++    assert not takes(OTHER)
++    watch.inserted("box", "测试 第二行")
++    assert not watch.landed()  # the target has not taken the text yet: a report of earlier input
++    assert takes(TARGET)
++    watch.inserted(source, inserted)
++    assert watch.landed() is counts
++
++
++def test_the_accessibility_events_reach_the_watch(linux):
++    module = linux("objects.native_accessibility")
++    ax, seen = object.__new__(module.NativeAccessibility), []
++    ax._state, ax._clear_cache = "ready", lambda obj: None
++    ax.text_inserted = lambda obj, text: seen.append((obj, text))
++    ax.event(SimpleNamespace(type="object:text-changed:insert", source="box", any_data="测试"))
++    ax.event(SimpleNamespace(type="object:text-changed:delete", source="box", any_data="x"))
++    ax.text_inserted = None
++    ax.event(SimpleNamespace(type="object:text-changed:insert", source="box", any_data="later"))
++    assert seen == [("box", "测试")]
++
++
++@pytest.fixture
++def board(linux):
++    """A clipboard at the end of a paste, which the user had filled before; the X server is a dict."""
++    module = linux("control.native_clipboard")
++    board = object.__new__(module.NativeClipboard)
++    board.window, board.selection, board.versions = SimpleNamespace(id=1), 50, {50: 1}
++    board.data, board.stamp, board.phase = {TEXT: (TEXT, 8, b"pasted")}, 1, "temporary"
++    board.server = {"owner": 1}
++    board.lease = {"previous": (99, 0), "saved": {TEXT: (TEXT, 8, b"of the user")}, "owned": (1, 1), "changing": True}
++    board.active = board.lease
++    board.request, board.xlib = SimpleNamespace(SetSelectionOwner="own"), SimpleNamespace(NONE=0)
++    board.d = SimpleNamespace(display=None, grab_server=Mock(), ungrab_server=Mock(), flush=Mock())
++    board.sync = board.pump = lambda **_: None
++    board.owner = lambda selection=None: board.server["owner"]
++    board.version = lambda selection=None, **_: (board.server["owner"], board.versions[50])
++    board.timestamp = lambda ctx: 2
++
++    def checked(function, *, window, **_):
++        assert function == "own"
++        board.server["owner"] = window
++        board.versions[50] += 1
++
++    board.checked, board.handoff = checked, Mock()
++    return board
++
++
++def test_putting_back_offers_what_the_user_had_and_no_longer_the_pasted_text(board):
++    board.restore(board.lease)
++    assert board.data == {TEXT: (TEXT, 8, b"of the user")} and board.phase == "restore"
++    board.handoff.assert_called_once()
++
++
++def test_putting_back_an_empty_clipboard_leaves_no_pasted_text_in_it(board):
++    board.lease["previous"] = (0, 0)
++    board.restore(board.lease)
++    assert board.server["owner"] == 0
++
++
++def test_putting_back_does_not_overwrite_what_the_user_copied_meanwhile(board):
++    board.server["owner"] = 99
++    board.versions[50] += 1
++    board.restore(board.lease)
++    assert board.server["owner"] == 99
++    board.handoff.assert_not_called()
++
++
++def test_requests_are_still_answered_after_putting_back_failed(board):
++    # The text is refused then, but the program that asks must not be left waiting.
++    replies = []
++    board.consumer, board.transferred, board.pending = None, True, {}
++    board.atom, board.atoms = {"MULTIPLE": 103, "TARGETS": TARGETS, "TIMESTAMP": 104, "SAVE_TARGETS": 105}, Mock()
++    board.event = SimpleNamespace(SelectionNotify=lambda **reply: reply)
++    board.d.create_resource_object = lambda _, xid: SimpleNamespace(
++        id=xid, change_property=lambda *_: None, send_event=replies.append
++    )
++    board.checked = lambda function, *args: function(*args)
++    for target in (TARGETS, TEXT):
++        board.respond(SimpleNamespace(requestor=OTHER, property=60, target=target, selection=50, owner=1, time=0))
++    assert [reply["property"] for reply in replies] == [60, 0]
++
++
++def test_the_wait_ends_with_the_next_request_and_not_before_it(linux):
++    module, protocol = linux("control.native_clipboard"), linux("contracts.protocol")
++    board = object.__new__(module.NativeClipboard)
++    ours, server = socket.socketpair()
++    with ours, server:
++        board.d = SimpleNamespace(fileno=ours.fileno, pending_events=lambda: 0)
++        ctx = protocol.Request(time.monotonic() + 30, threading.Event(), threading.Event())
++        started = time.monotonic()
++        board.nap(ctx, 0.05)
++        assert time.monotonic() - started >= 0.04
++        server.send(b"x")
++        started = time.monotonic()
++        board.nap(ctx, 5)
++        assert time.monotonic() - started < 2
++        ctx.cancelled.set()
++        with pytest.raises(protocol.Failure):
++            board.nap(ctx, 5)
++
++
++@pytest.mark.parametrize("reported", [True, False])
++def test_the_paste_listens_for_the_report_of_its_target(linux, monkeypatch, reported):
++    module, protocol = linux("control.native_paste"), linux("contracts.protocol")
++    receiver = {"ready": True, "editable": True, "obj": "box", "selected": "window", "window": "window"}
++    unit = object.__new__(module.NativePaste)
++    unit.ax = SimpleNamespace(begin=Mock(), native_key=lambda obj: obj, text_inserted=None)
++    unit.guard, unit.preflight = lambda *_: receiver, Mock()
++    unit.continuous_guard, unit.recipients = lambda *_: receiver, None
++    unit.desktop = SimpleNamespace(
++        can_input=True, keys=set(), buttons=set(), require_idle_input=Mock(), clipboard_consumer=lambda _: lambda _: True
++    )
++    unit.desktop.press_key = lambda key, ctx, *, validate, before_dispatch: (validate(), before_dispatch())
++    monkeypatch.setattr(module, "NativeSequenceReceiver", lambda *_, **__: SimpleNamespace(obj="box"))
++    monkeypatch.setattr(module, "require_global_input", Mock())
++
++    def paste(text, ctx, send, consumer, landed):
++        send(lambda: None)
++        assert consumer(TARGET)
++        unit.ax.text_inserted("box", "typed before")
++        assert not landed()
++        if reported:
++            unit.ax.text_inserted("box", text)
++        return {"prepared": True, "transferred": True, "landed": landed(), "cleanup": "complete", "error": None}
++
++    unit.b = SimpleNamespace(get_clipboard=lambda: SimpleNamespace(paste=paste))
++    contract = {"unit": "clipboard_paste", "supported": True, "target": {"node": "box"}}
++    operation = SimpleNamespace(
++        contracts={"id": contract}, intent={"kind": "paste", "parameters": {"text": "测试"}}, dispatched=False
++    )
++    command = {"primitiveId": "id", "kind": "clipboard_paste", "target": {"node": "box"}, "foreground": False}
++    result = unit.execute(operation, command, protocol.Request(time.monotonic() + 5, threading.Event()))
++    assert result["errorCode"] is None and result["dispatch"] == "dispatched" and operation.dispatched
++    assert ("No control has reported" in result["detail"]) is not reported
++    assert unit.ax.text_inserted is None

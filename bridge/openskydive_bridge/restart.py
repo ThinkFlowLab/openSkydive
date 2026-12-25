@@ -6,7 +6,7 @@ it says ``target process exited or changed``, and list_windows does not renew it
 does (desktop 12-16, QA plan_check restart). In the live QA suite, which reopens Calculator before
 each run, two of four warm runs spent two model calls on it: a read that failed, then list_apps.
 
-``Refresher`` does three things, for both agents:
+``Refresher`` does four things, for both agents:
 
 - at a task's start, before its first model call, it lists the apps once and the model is given the listing
   with the request (``opening``, ``with_apps``): without it the model guessed an app's name, the read failed
@@ -21,7 +21,8 @@ each run, two of four warm runs spent two model calls on it: a read that failed,
 - after a ``computer_use`` call whose app the driver does not find, it gives the names of the apps there are, running
   and closed (the driver's error names none, and the model spent a call on listing them itself), and tells the model
   to use one of them only if it is the same app, else to say so and stop there: in a live run the model went on
-  looking for an app that is not installed until it was stopped. The call is not run again with another name.
+  looking for an app that is not installed until it was stopped. The call is not run again with another name;
+- after a look at the whole Windows screen it says how to open an icon on the desktop (``desktop_note``).
 
 Listing is a look the bridge makes on its own. It is asked of the run's ``Authorizer.may_look``, which
 waits while the run is paused and refuses what Private mode does not share (computer.list_apps reaches
@@ -102,6 +103,34 @@ def closed_not_listed_note(platform: str) -> str:
     look = ("computer.list_apps() does not list them here either; a read by the name an app is installed under opens it"
             if platform == "win32" else "print(computer.list_apps()) shows them: look there before you say an app is not found")
     return "\n(That list has only apps that are running. Installed apps that are not running are left out of it. " + look + ".)"
+
+
+# The desktop's own line in the Windows driver's look at the whole screen. The driver writes a window's title as a
+# JSON string, so a title cannot make a line of this form. "explorer" is the process's name in every language.
+_WHOLE_SCREEN = re.compile(r"^Desktop: full view$", re.MULTILINE)
+_DESKTOP_WINDOW = re.compile(r'^  "((?i:explorer))" — "Program Manager" \([^()\n]*\) window=([0-9]+); '
+                             r"application: computer\.app\(([0-9]+)\)$", re.MULTILINE)
+_EXPLORER_WINDOW = re.compile(r'^  "(?i:explorer)" — .*$', re.MULTILINE)
+# After a blank line: the toolkit's history knows a result by its own text and what follows a blank line (history.py).
+DESKTOP_NOTE = ('\n\n(The desktop\'s icons are in window {window} of computer.app({app}). To open one, read '
+                'computer.app({app}).read(window={window}, view="tree") and use the item\'s "Invoke.Invoke" action '
+                "(perform_action): it does not take the user's mouse.)")
+
+
+def desktop_note(text: str, platform: str) -> str:
+    """How to open an icon on the desktop, after a look at the whole screen on Windows; "" for anything else. The
+    driver says it only when the desktop's app is read (patch 0025); a model that saw the picture alone
+    double-clicked the icon with the user's mouse, which asks first (2 of the 4 stops in live runs, 12-25)."""
+    if platform != "win32" or not _WHOLE_SCREEN.search(text):
+        return ""
+    lines = _DESKTOP_WINDOW.findall(text)
+    if not lines:
+        return ""
+    name, window, number = lines[-1]  # windows are listed front to back: a folder of that name comes before the desktop
+    # By its name the question before a step knows the app; by a number only after a list of apps gave it (runs of
+    # 12-25: the icon's own action was asked about). Two apps of that name: the number is the only one that tells.
+    shared = any(not line.endswith(f"; application: computer.app({number})") for line in _EXPLORER_WINDOW.findall(text))
+    return DESKTOP_NOTE.format(window=window, app=number if shared else f'"{name}"')
 
 
 # What both agents are told up front (preamble.py puts it before every request): the same words on each path.
@@ -243,24 +272,39 @@ class Refresher:
         self._mark = mark
         self._clock = clock
         self._listed = False
-        self.closed_apps: list = []  # the closed apps of the last opening(closed=True), for open_first.py
+        self.closed_apps: list = []  # the closed apps of the last opening(closed=...), for open_first.py
+        self.listing_ms: float | None = None  # how long the last opening's listing took, for the run log
+        self.listing_driver_s = 0.0  # of that, the driver's part: without a pause the listing waited for
+        self._asked_driver: float | None = None
 
     def started(self) -> None:
         """A new task: list the apps again before its first computer_use call."""
         self._listed = False
 
-    async def opening(self, closed: bool = False) -> str | None:
+    async def opening(self, closed: str | None = None) -> str | None:
         """At a task's start: list the apps, if the run lets it, for the model to be given with the request; the
         task's first call then lists nothing more. None when nothing was listed (Private mode, a failure, a
         timeout or an empty listing).
 
-        ``closed``: list the closed apps too, in the same call, for open_first.py; they are kept in ``closed_apps``
-        and not given to the model."""
+        ``closed``, an app's name: list the closed apps too, in the same call, for open_first.py (on Linux and
+        Windows only that one and those whose longer name holds its); they are kept in
+        ``closed_apps`` and not given to the model. When that call fails, the running apps are listed as without
+        it: looking for the app to open must not cost the task its app list (``lookup_failed``: the closed apps are
+        then not known, which is not the same as none)."""
         from .open_first import split_listing, with_closed
 
         self._listed = True
-        self.closed_apps = []
-        result = await self._listing("before_task", shared=True, code=with_closed(OPENING_LIST) if closed else OPENING_LIST)
+        self.closed_apps, self.lookup_failed = [], False
+        started, self.listing_driver_s = self._clock(), 0.0
+        for code in ([with_closed(OPENING_LIST, closed)] if closed else []) + [OPENING_LIST]:
+            self._asked_driver = None
+            result = await self._listing("before_task", shared=True, code=code)
+            if self._asked_driver is not None:
+                self.listing_driver_s += self._clock() - self._asked_driver
+            if not getattr(result, "isError", False):  # listed, not let by the run, or timed out
+                break
+            self.lookup_failed = bool(closed)
+        self.listing_ms = round((self._clock() - started) * 1000, 1)
         if result is None or getattr(result, "isError", False):
             return None
         if not closed:
@@ -276,10 +320,12 @@ class Refresher:
 
     async def call(self, name: str, inputs: dict) -> Any:
         output = await self._call(name, inputs)
-        if name != "computer_use" or getattr(output, "success", True):
+        if name != "computer_use":
             return output
         text = _text(output)
-        if restarted(text):
+        if getattr(output, "success", True):
+            note = desktop_note(text, sys.platform)
+        elif restarted(text):
             note = RESTART_NOTE if await self.list("after_restart") else NOT_LISTED_NOTE
         elif NOT_FOUND.search(text):
             note = NOT_FOUND_NOTE + await self._names()
@@ -355,6 +401,7 @@ class Refresher:
             if note is not None:
                 self._mark("apps_not_listed", why=why)  # Private mode, or no run
                 return None
+            self._asked_driver = self._clock()
             listing = asyncio.ensure_future(
                 self._connection_call("computer_use", {"title": LIST_TITLE, "code": code}))
             listing.add_done_callback(_quietly)

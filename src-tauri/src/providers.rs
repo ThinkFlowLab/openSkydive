@@ -24,6 +24,10 @@ pub static PROVIDERS: LazyLock<Vec<Provider>> = LazyLock::new(|| {
 /// The variable that gives the bridge the address of a server of the person's own.
 pub const ADDRESS_VARIABLE: &str = "OPENSKYDIVE_API_BASE";
 
+/// The variable that gives the bridge another address for a server that needs no key (Ollama, LM Studio). It is not
+/// `ADDRESS_VARIABLE`, which a shell may set for a custom server.
+pub const SERVER_VARIABLE: &str = "OPENSKYDIVE_SERVER_URL";
+
 /// The variable a task cannot start without: the key, or the address of a server of the person's own, whose key is
 /// optional. None for a provider that runs locally.
 pub fn required_variable(id: &str) -> Option<&'static str> {

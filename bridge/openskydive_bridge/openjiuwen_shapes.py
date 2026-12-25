@@ -34,6 +34,16 @@ def read_call(arguments: object) -> Call | None:
     return Call(title if isinstance(title, str) else "", arguments["code"], arguments)
 
 
+def argument_names(arguments: object) -> list[str]:
+    """The names of a call's arguments, also of one that is no computer_use call; none when they cannot be read."""
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments)
+        except ValueError:
+            return []
+    return [str(name) for name in arguments] if isinstance(arguments, dict) else []
+
+
 def as_sent(call: Call, sent: object) -> object:
     """The call's checked arguments in the form they were sent: JSON text or a mapping."""
     return json.dumps(dict(call.arguments), ensure_ascii=False) if isinstance(sent, str) else dict(call.arguments)

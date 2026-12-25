@@ -40,6 +40,7 @@ const told = async (): Promise<void> => {
 };
 const open = async (startsWithBar = true): Promise<void> => {
   pane = new VoicePane({
+    locale: "en",
     dictation: "Your words appear in the box as you speak.",
     setup,
     keeper: {
