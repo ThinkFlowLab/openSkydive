@@ -24,6 +24,8 @@ pub mod mcp_mode;
 pub mod native_text;
 pub mod notes;
 pub mod one_copy;
+#[cfg(target_os = "macos")]
+mod pointer;
 pub mod model_ref;
 pub mod permissions;
 pub mod programs;

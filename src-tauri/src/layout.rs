@@ -168,6 +168,29 @@ pub fn spot_origin(spot: Spot, area: Area, width: f64, height: f64) -> (f64, f64
     (kept.centre_x - width / 2.0, kept.top)
 }
 
+/// Room around the chip for its shadow: `CHIP_MARGIN` in src/ui/chips.ts.
+pub const CHIP_MARGIN: f64 = 14.0;
+/// Between the bar and a chip that goes above it.
+const CHIP_GAP: f64 = 6.0;
+
+/// The name of the button under the pointer, in pixels from the bar's top left corner.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct Chip {
+    pub text: String,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// Where the chip's window goes: on the bar's screen, and above the bar where there is no room under it.
+pub fn chip_placement(bar: Placement, chip: &Chip, area: Area) -> Placement {
+    let x = (bar.0 + chip.x).min(area.x + area.w - chip.width).max(area.x);
+    let below = bar.1 + chip.y;
+    let y = if below + chip.height > area.y + area.h { bar.1 - CHIP_GAP - chip.height } else { below };
+    (x - CHIP_MARGIN, y - CHIP_MARGIN, chip.width + 2.0 * CHIP_MARGIN, chip.height + 2.0 * CHIP_MARGIN)
+}
+
 pub fn spot_of((x, y, w, _): Placement, scale: f64) -> Spot {
     Spot {
         centre_x: x + w / 2.0,
@@ -314,6 +337,20 @@ mod tests {
         assert_eq!(bar_origin(SCREEN, 2000.0).0, 0.0);
     }
 
+
+    #[test]
+    fn a_chip_goes_under_its_button_and_stays_on_the_bars_screen() {
+        let chip = |x, y| Chip { text: "Stop".into(), x, y, width: 90.0, height: 24.0 };
+        let right = SCREEN.x + SCREEN.w;
+        let bottom = SCREEN.y + SCREEN.h;
+        let size = (90.0 + 2.0 * CHIP_MARGIN, 24.0 + 2.0 * CHIP_MARGIN);
+        let at = |x: f64, y: f64| (x - CHIP_MARGIN, y - CHIP_MARGIN, size.0, size.1);
+        assert_eq!(chip_placement((400.0, 100.0, 400.0, 48.0), &chip(300.0, 46.0), SCREEN), at(700.0, 146.0));
+        assert_eq!(chip_placement((right - 400.0, 100.0, 400.0, 48.0), &chip(350.0, 46.0), SCREEN), at(right - 90.0, 146.0));
+        assert_eq!(chip_placement((SCREEN.x, 100.0, 400.0, 48.0), &chip(-20.0, 46.0), SCREEN), at(SCREEN.x, 146.0));
+        assert_eq!(chip_placement((400.0, bottom - 70.0, 400.0, 48.0), &chip(300.0, 46.0), SCREEN), at(700.0, bottom - 24.0));
+        assert_eq!(chip_placement((400.0, bottom - 48.0, 400.0, 48.0), &chip(300.0, 46.0), SCREEN), at(700.0, bottom - 78.0));
+    }
 
     #[test]
     fn the_mascot_stays_hidden_when_off_or_where_it_would_be_a_black_box() {
