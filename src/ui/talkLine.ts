@@ -5,7 +5,7 @@ import { isRunning, picturesOf, talksThrough, voiceActive, type OverlayState } f
 import type { VoiceProvider } from "../core/protocol";
 import { fill, textIn } from "../i18n";
 import { el, setShown, setText } from "./dom";
-import { CLOUD_SOURCES } from "./voiceChecklist";
+import { CLOUD_SOURCES, voiceName } from "./voiceChecklist";
 
 /** Which pictures are ticked for a voice, as the texts about them are named. */
 export function picturesSeen(state: OverlayState, provider: VoiceProvider): "none" | "task" | "idle" | "both" {
@@ -21,7 +21,7 @@ function agreedGptLive(state: OverlayState): Intent {
 /** The picked cloud voice that lacks something, by its name; "" when none does or a task runs. */
 function unsetVoice(state: OverlayState): string {
   const { source, ready } = talksThrough(state);
-  return ready || source === "dictation" || isRunning(state.phase) || voiceActive(state) ? "" : CLOUD_SOURCES[source].label;
+  return ready || source === "dictation" || isRunning(state.phase) || voiceActive(state) ? "" : voiceName(CLOUD_SOURCES[source], state.uiLocale);
 }
 
 export class TalkLine {

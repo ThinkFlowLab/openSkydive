@@ -2,15 +2,14 @@
 import { fill, resolveUiLocale, textIn, type UiText } from "../i18n";
 import { formatModelRef, isDemoModel } from "../core/modelRef";
 import { el, setText } from "../ui/dom";
-import { CLOUD_SOURCES, type VoiceSource } from "../ui/voiceChecklist";
+import { CLOUD_SOURCES, voiceName, type VoiceSource } from "../ui/voiceChecklist";
 import type { BrainId, Settings, TaskModel } from "./api";
 
 export type TaskChoice = Pick<Settings, "model" | "taskModel" | "privateMode"> & Partial<Pick<Settings, "uiLanguage">>;
 
-const REALTIME: Record<BrainId, { name: string; maker: string }> = {
-  "gemini-live": { name: "Streaming", maker: "Google" },
-  "qwen-omni": { name: "Qwen Omni", maker: "Alibaba Cloud Model Studio" },
-};
+/** What the realtime models are called, and who runs them. */
+export const realtimeText = (model: BrainId, { uiLanguage }: Partial<Pick<Settings, "uiLanguage">>): { name: string; maker: string } =>
+  textIn(resolveUiLocale(uiLanguage)).settings.realtime[model];
 
 /** What decides the steps of the next task: Private mode keeps the realtime models off. */
 export const taskModelInUse = ({ privateMode, taskModel }: TaskChoice): TaskModel => (privateMode ? "configured" : taskModel);
@@ -20,19 +19,19 @@ const textFor = ({ uiLanguage }: TaskChoice): UiText["settings"]["inUse"] => tex
 export function tasksInUse(settings: TaskChoice): string {
   const running = taskModelInUse(settings);
   const text = textFor(settings);
-  return running === "configured" ? fill(text.configured, { model: formatModelRef(settings.model) }) : fill(text.realtime, REALTIME[running]);
+  return running === "configured" ? fill(text.configured, { model: formatModelRef(settings.model) }) : fill(text.realtime, realtimeText(running, settings));
 }
 
 /** The realtime model that runs the tasks while the configured one waits; null where none does, as in Demo. */
 export function realtimeInUse(settings: TaskChoice): string | null {
   const running = taskModelInUse(settings);
-  return running === "configured" || isDemoModel(settings.model) ? null : REALTIME[running].name;
+  return running === "configured" || isDemoModel(settings.model) ? null : realtimeText(running, settings).name;
 }
 
 function voiceSet(source: VoiceSource, settings: TaskChoice, dictates: boolean): string {
   const text = textFor(settings);
   if (source === "dictation") return dictates ? text.dictation : "";
-  return settings.privateMode ? text.cloudOff : fill(text.cloud, { voice: CLOUD_SOURCES[source].label });
+  return settings.privateMode ? text.cloudOff : fill(text.cloud, { voice: voiceName(CLOUD_SOURCES[source], resolveUiLocale(settings.uiLanguage)) });
 }
 
 /** Both in one line; `voice` is null where it is not known. Demo runs no model and has no cloud voice: empty. */

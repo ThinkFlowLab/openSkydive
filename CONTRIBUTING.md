@@ -155,6 +155,26 @@ deleting, paying, buying, publishing.
 [#41](https://github.com/ThinkFlowLab/openSkydive/pull/41) added Russian this way. Say on
 [#83](https://github.com/ThinkFlowLab/openSkydive/issues/83) which language you are taking.
 
+### Add an interface language
+
+The interface's words are in `src/i18n`: one JSON file per language, with the same keys. `en.json` is the original.
+
+1. Copy `src/i18n/en.json` to `src/i18n/<tag>.json` and translate the values. Keep each `{placeholder}`; it may move within
+   its text. Where English has `one` and `other` forms, add the forms your language needs (`few`, `many`).
+2. Add the tag and the language's own name to `src/i18n/locales.json`, and the file to `TEXT` in `src/i18n/index.ts`.
+3. Add the language to `UiLanguage` in `src-tauri/src/settings.rs` and to `native_text` in `src-tauri/src/native_text.rs`,
+   for the menus and window titles.
+4. Run `npx vitest run tests/i18n.test.ts` and `cargo test --lib` in `src-tauri`: they name each text or plural
+   form that is missing or still English. `npx vitest run tests/screens.test.ts` then writes what every screen says in your
+   language to `tests/__snapshots__`, to read through.
+
+Three kinds of words are not in these files yet: the bridge's (voice alerts, reasons for a pause, confirmation questions), the
+core's (setup checks, dictation and update errors) and the macOS permission prompts (`src-tauri/Info.plist`). They appear in
+English or in the language spoken. Pages are laid out from left to right only.
+
+Add a new text to every language file. `tests/hardcoded.test.ts` fails when a screen in
+`tests/screens.ts` shows one that is not from the files, or when no screen there shows a text of the files.
+
 ### Add a model provider
 
 1. Add it to `bridge/openskydive_bridge/providers.json`: its id, name, address (`null` only when the person

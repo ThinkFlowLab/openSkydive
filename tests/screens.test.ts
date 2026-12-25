@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { LOCALES } from "../src/i18n";
 import { NOW, SCREENS, visible, type Screen, type Tag } from "./screens";
 
-const TAGS: Tag[] = ["en", "zh-CN"];
+const TAGS = LOCALES.map(([tag]) => tag);
 
 beforeEach(() => {
   localStorage.clear();
@@ -41,6 +42,7 @@ describe.each(TAGS)("what every screen says in %s", (tag) => {
     for (const [name, draw] of screens) {
       const now = await drawn(draw, tag);
       expect(now, name).not.toEqual([]);
+      expect(now.filter((line) => /\{\w+\}/.test(line)), name).toEqual([]);
       all.push(`## ${name}\n${told(now, before)}`);
       before = now;
     }

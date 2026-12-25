@@ -460,6 +460,7 @@ describe("guide", () => {
 
   it("offers Next, then Done on the last pointer", () => {
     show(state(guiding));
+    expect(button("Next").classList.contains("primary")).toBe(true);
     button("Next").click();
     show(state([...guiding, { type: "ui/guideNext" }]));
     button("Done").click();
@@ -2339,7 +2340,7 @@ describe("how a task ended", () => {
     show({ ...working, mode: "dry" });
     expect(titles()).toEqual(["Show steps: What was done so far, and a box to change the task.", "Pause: Holds the task until you resume it.", "Stop: Ends the task at once. Its key works in any app."]);
     show({ ...working, mode: "dry", uiLocale: "zh-CN" });
-    expect(titles()).toEqual(["查看步骤: 查看已完成的步骤，并可修改任务。", "暂停: 暂停任务，直到你点击继续。", "停止: 立即结束任务，快捷键在任何应用中都有效。"]);
+    expect(titles()).toEqual(["查看步骤：查看已完成的步骤，并可修改任务。", "暂停：暂停任务，直到你点击继续。", "停止：立即结束任务，快捷键在任何应用中都有效。"]);
     show({ ...reduce(working, { type: "confirm", task: "t1", id: "c1", question: "Send?", allow: "Send it" }), uiLocale: "zh-CN" });
     expect(titles().slice(0, 1)).toEqual(["Send it"]);
     show({ ...state([...started, { type: "ui/stop" }, settle]), uiLocale: "zh-CN" });
@@ -2476,7 +2477,7 @@ describe("how a task ended", () => {
     show(guide);
     expect(button("Next").title).toBe("Next: You did this one: go on.");
     show({ ...guide, uiLocale: "zh-CN" });
-    expect(button("Next").title).toBe("Next: 这一步已完成，继续。");
+    expect(button("下一步").title).toBe("下一步：这一步已完成，继续。");
     show({ ...state([...started, { type: "step", task: "t1", n: 1, title: "Typing", dry: false }]), uiLocale: "zh-CN" });
     expect([...root.querySelectorAll<HTMLElement>("[data-part=not-listening]")].map((each) => [each.getAttribute("aria-label"), each.title])).toEqual([["未在监听", "任务执行期间不监听。查看步骤后可输入修改。"]]);
   });
@@ -2575,7 +2576,7 @@ describe("how a task ended", () => {
       show(open);
       expect([row().hidden, row().title]).toEqual([false, "Keep listening: Listens again after each task, and runs what you say."]);
       show({ ...open, uiLocale: "zh-CN" });
-      expect(row().title).toBe("持续听写: 每个任务结束后继续听写，并执行你说的内容。");
+      expect(row().title).toBe("持续听写：每个任务结束后继续听写，并执行你说的内容。");
       show({ ...open, micOn: false });
       expect(row().hidden).toBe(true);
       show = createView(root, () => {}, () => NO_KEY_LABELS, false, noHistory);
@@ -2730,7 +2731,7 @@ describe("what cloud voice does now", () => {
       show(state([...failed, lost]));
       expect([badge(), part("cloud-badge").title]).toEqual(["Voice offline", "Voice connection failed. Check the network."]);
       show({ ...state([...failed, lost]), view: "panel" });
-      expect(text("[data-part=cloud-note]")).toContain("Voice connection failed. Check the network. Heard \"open the calc\": start_task (not done: say it again)");
+      expect(text("[data-part=cloud-note]")).toContain("Voice connection failed. Check the network. Heard \"open the calc\": new task (not done: say it again)");
       show({ ...state([...failed, listens]), view: "panel" });
       expect(text("[data-part=cloud-note]")).toContain("Voice connection failed. Check the network. Settings");
       show(state([...failed, lost, link(false, "The line is slow")]));
@@ -3372,7 +3373,7 @@ describe("the History drawer", () => {
     expect(rows()[0]?.querySelector(".past-meta")?.textContent).toBe("Act · 9 steps · 1m 12s");
     head(1).click();
     expect(opened()).toEqual([false, true]);
-    expect(rows()[1]?.querySelector(".past-summary")?.textContent).toBe("stopped");
+    expect(rows()[1]?.querySelector(".past-summary")?.textContent).toBe("Stopped");
     expect(rows()[1]?.querySelector(".past-meta")?.textContent).toBe("Dry run · 1 step");
     head(1).click();
     expect(opened()).toEqual([false, false]);
@@ -3539,13 +3540,13 @@ describe("first-use onboarding in the panel", () => {
   it("tells a screen reader that it listens, and names the microphone's click, in both languages", () => {
     const said = (): string => text("[data-part=listening-said]");
     const open = state([{ type: "ui/open" }]);
-    const mic = (): string => button("Microphone").title;
+    const mic = (name = "Microphone"): string => button(name).title;
     show(open);
     expect([said(), mic()]).toEqual(["Listening", "Stop listening"]);
     show({ ...open, uiLocale: "zh-CN" });
-    expect([said(), mic()]).toEqual(["正在监听", "停止监听"]);
+    expect([said(), mic("麦克风")]).toEqual(["正在监听", "停止监听"]);
     show({ ...open, micOn: false, uiLocale: "zh-CN" });
-    expect([said(), mic()]).toEqual(["", "开始监听"]);
+    expect([said(), mic("麦克风")]).toEqual(["", "开始监听"]);
   });
 
   it.each<[string, Partial<OverlayState>, string, string]>([

@@ -45,6 +45,21 @@ export const browserTimer: Timer = {
 
 type Step = "start" | "connect" | "permissions" | "ready";
 
+/** Whether drawing this page again would lose what the person chose or typed, or the end of what runs. */
+function keepsPage(root: HTMLElement, step: Step): boolean {
+  const said = [...root.querySelectorAll("[role=alert]")].some(({ textContent }) => textContent !== "");
+  return step === "connect" || said || root.querySelector("button:disabled:not([hidden])") !== null;
+}
+
+/** A language changed in Settings is taken now, or with the next page where drawing this one again would lose something. */
+function followLanguage(api: WelcomeApi, root: HTMLElement, step: () => Step, take: (language: NonNullable<Settings["uiLanguage"]>) => void, render: () => void): void {
+  api.watchSettings(() => void api.choice().then(({ uiLanguage }) => {
+    if (uiLanguage === undefined) return;
+    take(uiLanguage);
+    if (resolveUiLocale(uiLanguage) !== root.lang && !keepsPage(root, step())) render();
+  }, () => {}));
+}
+
 export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, timer: Timer = browserTimer): Promise<void> {
   const platform = api.platform();
   const mac = platform === "mac";
@@ -106,8 +121,6 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
 
   const goTo = (target: number | null): void => {
     if (target === null || target === index) return;
-    stopPolling();
-    stopPolling = () => {};
     index = target;
     render();
   };
@@ -128,7 +141,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     const t = copy();
     const plan = planned();
     const at = plan.indexOf(step);
-    return el("div", { class: "progress", "aria-label": `Step ${at + 1} of ${plan.length}` }, [
+    return el("div", { class: "progress", "aria-label": fill(t.stepOf, { current: at + 1, total: plan.length }) }, [
       el("span", { class: "dots" }, plan.map((_, i) => el("span", { class: i < at ? "step-mark done" : i === at ? "step-mark on" : "step-mark" }))),
       fill(t.stepProgress, {
         current: at + 1, total: plan.length, label: step === "ready" && connection === "failed" ? t.almostSetTitle : t.stepLabels[step],
@@ -273,8 +286,13 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     return [el("p", { class: "hint" }, [fill(copy().uncheckedModel, { model })])];
   }
 
+  followLanguage(api, root, () => steps[index] as Step, (uiLanguage) => void (choice = { ...choice, uiLanguage }), render);
+
   function render(): void {
+    stopPolling();
+    stopPolling = () => {};
     revision += 1;
+    root.lang = locale();
     const step = steps[index] ?? "ready";
     const brand = el("div", { class: "welcome-brand" }, [
       el("img", { src: "/brand/logo.svg", alt: "", width: "22", height: "22" }),

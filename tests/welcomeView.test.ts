@@ -514,7 +514,7 @@ describe("welcome", () => {
     expect(inUse()).toBe(`Your tasks are set to run on openrouter/anthropic/claude-haiku-5.5.${said}`);
   });
 
-  it("follows what Settings changes while the last page is open, and reads nothing before it is", async () => {
+  it("follows what Settings changes while the last page is open, and before it is only asks once for the language", async () => {
     api.granted = ALL;
     api.keyFound = true;
     api.voice = new FakeVoiceSetup();
@@ -523,9 +523,10 @@ describe("welcome", () => {
     const choice = api.choice;
     api.choice = async () => ((reads += 1), choice());
     await start();
+    const atStart = reads;
     api.settingsChanged();
     await flush();
-    expect(reads).toBe(1);
+    expect(reads).toBe(atStart + 1);
     await click("Not now");
     expect(inUse()).toContain("anthropic/claude-haiku-5.5. Your voice is set to dictation.");
     api.taskModel = "gemini-live";
@@ -1042,7 +1043,7 @@ describe("getting started polish", () => {
     await click("暂时跳过");
     expect(title()).toBe("还差一步即可运行");
     expect(button("去配置模型")).toBeDefined();
-    expect(button("先试 Demo")).toBeDefined();
+    expect(button("先试演示模式")).toBeDefined();
   });
 });
 

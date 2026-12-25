@@ -68,10 +68,12 @@ export function starPrompt(open: (() => Promise<void>) | undefined) {
     return [star.ask, link];
   };
   const due = trackCompletions();
+  let locale: UiLocale = "en";
   function update(state: OverlayState): void {
     const ready = due(state);
     if (state.view !== "panel" || state.phase !== "done") return hide();
-    if (ready) node.append(...ask(state.uiLocale));
+    if (ready || (node.firstChild !== null && locale !== state.uiLocale)) node.replaceChildren(...ask(state.uiLocale));
+    locale = state.uiLocale;
   }
   return { node, update };
 }

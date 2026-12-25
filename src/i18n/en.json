@@ -114,7 +114,6 @@
     "trayKeyNote": "To change a key, open Setup and keys… from the tray icon.",
     "savedLocally": "Saved {model}. It applies from the next task.",
     "savedNotInUse": "Saved {model}. It is not in use yet. {inUse} To use the saved model, pick “{configuredName}” under Live models.",
-    "savedCheckPrompt": "Saved (connection not tested). Run a live connection test to verify your key and model ID.",
     "activeTaskModelDiffers": "Note: tasks currently run on {activeLabel}, not {savedModel}. This test checks only {savedModel}; change the task model in Settings → Models to use it.",
     "checking": "Checking…",
     "connectionVerified": "Connection verified. Your task model replied.",
@@ -177,7 +176,10 @@
     "recoveryModelsHint": "Check your provider, model ID, server address, or API key in Settings → Models.",
     "recoveryVoiceHint": "Check your microphone access or voice setup in Settings → Voice.",
     "recoveryPermissionsHint": "Grant Accessibility and Screen Recording in the setup wizard.",
-    "recoveryPrivacyHint": "Pick the app to share in Settings → Privacy and safety."
+    "recoveryPrivacyHint": "Pick the app to share in Settings → Privacy and safety.",
+    "stepOf": "Step {current} of {total}",
+    "addressSet": "{variable} is set",
+    "keyFrom": "{page}. "
   },
   "bar": {
     "status": {
@@ -442,7 +444,10 @@
       "open": "Star on GitHub",
       "already": "Already starred",
       "hide": "Hide"
-    }
+    },
+    "tooltip": "{name}: {help}",
+    "changedWhile": "Changed while it ran: {request}",
+    "dryStep": "· dry run"
   },
   "history": {
     "title": "History",
@@ -453,6 +458,16 @@
     "steps": {
       "one": "{count} step",
       "other": "{count} steps"
+    },
+    "outcomes": {
+      "done": "Done",
+      "failed": "Failed",
+      "stopped": "Stopped"
+    },
+    "duration": {
+      "seconds": "{seconds}s",
+      "minutes": "{minutes}m {seconds}s",
+      "hours": "{hours}h {minutes}m"
     }
   },
   "cloudVoice": {
@@ -527,6 +542,16 @@
         "maker": "your chat server",
         "billing": "Your speech becomes text on this computer. It starts, changes and stops tasks, but does not answer questions, and steps are approved by clicking."
       }
+    },
+    "sentence": "{words}.",
+    "localVoice": "Local ASR + Chat",
+    "intents": {
+      "start_task": "new task",
+      "steer": "change",
+      "pause": "pause",
+      "resume": "resume",
+      "stop": "stop",
+      "answer": "answer"
     }
   },
   "voiceSetup": {
@@ -663,7 +688,6 @@
       "streaming": "Streaming",
       "experimental": "Experimental",
       "qwen": "Qwen Omni (realtime)",
-      "other": "Another realtime model",
       "notOnLinux": "Not available on Linux yet.",
       "private": "Off in Private mode: the model above runs every task.",
       "privatePicked": "Off in Private mode: the model above runs every task. It comes back when you turn Private mode off.",
@@ -694,7 +718,8 @@
         "saved": "Qwen setup saved. Your task model and voice selections are unchanged.",
         "keyNotSaved": "Could not confirm the DashScope key was saved. Check your system keychain and try again.",
         "onlyWorkspaceSaved": "Workspace saved. Could not confirm the DashScope key was saved. Check your system keychain and try again."
-      }
+      },
+      "anotherModel": "Another realtime model"
     },
     "voice": {
       "talkThrough": "Talk through",
@@ -845,6 +870,17 @@
         "label": "Check for updates",
         "help": "Asks GitHub once a day for the latest release. Nothing is installed until you click."
       }
+    },
+    "checkPrompt": "Saved (connection not tested). Run a live connection test to verify your key and model ID.",
+    "realtime": {
+      "gemini-live": {
+        "name": "Streaming",
+        "maker": "Google"
+      },
+      "qwen-omni": {
+        "name": "Qwen Omni",
+        "maker": "Alibaba Cloud Model Studio"
+      }
     }
   },
   "native": {
@@ -861,6 +897,14 @@
     "windows": {
       "settings": "openSkydive Settings",
       "welcome": "Welcome to openSkydive"
+    }
+  },
+  "providers": {
+    "customName": "Custom server",
+    "about": {
+      "ollama": "No key needed. Start Ollama and load the model first. Use https:// for a server on another computer.",
+      "lmstudio": "No key needed. Start the LM Studio server and load the model first. Use https:// for a server on another computer.",
+      "custom": "Any OpenAI-compatible server. A key you set is sent to this address. Use https:// for a server on another computer."
     }
   }
 }

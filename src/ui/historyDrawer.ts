@@ -1,4 +1,4 @@
-import { historyMeta, historyWhen, inSentenceCase } from "../core/format";
+import { historyMeta, historyWhen, outcomeText, shownRequest } from "../core/format";
 import type { HistoryItem } from "../settings/api";
 import { el, setAttr, setShown } from "./dom";
 import { fill, textIn, type UiLocale } from "../i18n";
@@ -67,7 +67,7 @@ export class HistoryDrawer {
 
   private row(item: HistoryItem): Row {
     const text = textIn(this.locale);
-    const request = inSentenceCase(item.request);
+    const request = shownRequest(item.request, this.locale);
     const head = el("button", { type: "button", class: "past-head", "aria-expanded": "false" }, [
       el("span", { class: "past-dot", "aria-hidden": "true" }),
       el("span", { class: "past-request" }, [request]),
@@ -79,7 +79,7 @@ export class HistoryDrawer {
     const known = MODES.find((info) => info.mode === item.mode);
     const mode = known === undefined ? item.mode : modeText(known.mode, text).label;
     const body = el("div", { class: "past-body" }, [
-      el("p", { class: "past-summary" }, [item.summary || item.outcome]),
+      el("p", { class: "past-summary" }, [item.summary || outcomeText(item.outcome, this.locale)]),
       el("p", { class: "past-meta" }, [`${mode} · ${historyMeta(item.steps, item.durationMs, this.locale)}`]),
       reuse,
     ]);
