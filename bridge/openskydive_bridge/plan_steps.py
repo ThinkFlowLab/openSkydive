@@ -425,6 +425,22 @@ def count_shown(text: str, tree: str, entered: tuple[list[str], list[str]] | Non
     return len(re.findall(head + re.escape(text) + tail, words))
 
 
+_NUMBERED_CHECK = re.compile(r"\s*(\d{1,8}) (?=\S)")
+
+
+def without_own_number(text: str, number: int | None, words: str) -> str | None:
+    """A check copied from the tree with its element's number in front ("1 check box (on) Apples"), without that number;
+    None when the number is not the step's own element's, or ``words``, what the tree shows on that element, do not
+    begin with the rest. Any other number is content ("7 items") and stays in the check."""
+    lead = _NUMBERED_CHECK.match(visible(text))
+    if lead is None or number is None or int(lead[1]) != number:
+        return None
+    rest, words = visible(text)[lead.end():].rstrip(), visible(words)
+    tail = r"(?![0-9A-Za-z])" if rest[-1].isascii() and rest[-1].isalnum() else ""
+    # The focus may have moved since the line was copied; it is not what the element shows.
+    return rest if re.match(re.escape(without_focus(rest)) + tail, without_focus(words)) else None
+
+
 SEEN_LINES, SEEN_CHARS = 3, 80
 
 

@@ -1805,3 +1805,90 @@ async def test_only_the_drivers_focus_mark_is_left_out_of_a_switchs_state(box, t
     desktop = Boxes({True: box, False: box}, on=False)
     outcome = await runner(desktop, timeouts={"tree_text": 0})(form_plan(box_step(box, text)))
     assert desktop.clicks == 1, outcome.text
+
+
+ORDER_FORM = {
+    # A Windows form as the driver wrote it (12-25), its first box focused.
+    1: "check box ({0}, reports focus) 苹果", 2: "check box ({0}) 香蕉", 3: "check box ({0}) 牛奶",
+}
+
+
+class OrderForm(Form):
+    """A form of checkboxes. ``flips`` says which box a click on another one flips instead; ``moved``: the boxes
+    have other numbers after a click."""
+
+    def __init__(self, on=(), flips=None, moved=False):
+        super().__init__()
+        self.on, self.flips, self.moved, self.clicks = set(on), flips or {}, moved, []
+
+    async def act(self, title: str, code: str, *, risky: bool = False, ready=None):
+        for number in ORDER_FORM:
+            if f".element({number}).click()" in code:
+                self.clicks.append(number)
+                self.on ^= {self.flips.get(number, number)}
+        return await super().act(title, code, risky=risky, ready=ready)
+
+    def tree(self) -> str:
+        shift = 100 if self.moved and self.clicks else 0
+        return ("Window 0, App: \"Google Chrome\"; computer.app('Google Chrome').read(window=0).\nTree: full\n"
+                "0 window (focusable) 点单\n" + "".join(
+                    f'\t{n + shift} {words.format("on" if n in self.on else "off")}, Value: <unavailable>, '
+                    'Secondary Actions: "Toggle.Toggle"\n' for n, words in ORDER_FORM.items()))
+
+
+def tick(number: int, text: str) -> dict:
+    return {**form_click(number, ORDER_FORM[number].format("off")), "expect": {"kind": "tree_text", "text": text}}
+
+
+@pytest.mark.parametrize("texts", [
+    ["1 check box (on) 苹果", "2 check box (on) 香蕉", "3 check box (on) 牛奶"],
+    ["1 check box (on", "2 check box (on", "3 check box (on"],
+])
+async def test_a_check_copied_with_its_elements_number_holds_and_ends_the_task(texts):
+    """Windows, 12-24 and 12-25: the model copied the whole line of the tree, number included. The check could never
+    hold: the plan waited its time out and stopped after its first box."""
+    desktop = OrderForm()
+    steps = [tick(number, text) for number, text in enumerate(texts, 1)]
+    outcome = await runner(desktop, timeouts={"tree_text": 0})(
+        form_plan(*steps) | {"done": True, "summary": "All are ticked."})
+    assert desktop.clicks == [1, 2, 3] and desktop.on == {1, 2, 3}, outcome.text
+    assert outcome.finished, outcome.text
+
+
+@pytest.mark.parametrize("text", ["2 check box (on) 香蕉", "2 check box (on, reports focus) 香蕉"])
+async def test_a_box_already_ticked_is_not_clicked_when_its_check_has_the_number(text):
+    desktop = OrderForm(on={2})
+    outcome = await runner(desktop, timeouts={"tree_text": 0})(form_plan(
+        {**tick(2, text), "label": ORDER_FORM[2].format("on")}))
+    assert desktop.clicks == [] and desktop.on == {2}, outcome.text
+    assert outcome.records[-1]["check"] == "already_set"
+
+
+@pytest.mark.parametrize("desktop, text", [
+    (OrderForm(), "3 check box (on) 香蕉"),  # the number of another element than the step's
+    (OrderForm(), "2 check box (on) 牛奶"),  # the words of another element
+    (OrderForm(), "2 check box"),  # shown before the click and after it
+    (OrderForm(flips={2: 3}), "2 check box (on"),  # another box was ticked, not the step's
+    (OrderForm(moved=True), "2 check box (on) 香蕉"),  # the numbers are others after the click
+])
+async def test_a_numbered_check_that_is_not_the_steps_element_as_the_click_made_it_fails(desktop, text):
+    outcome = await runner(desktop, timeouts={"tree_text": 0})(form_plan(tick(2, text)))
+    assert desktop.clicks == [2] and outcome.records[-1]["result"] == "check failed", outcome.text
+
+
+@pytest.mark.parametrize("before, after, text, holds", [
+    ("7 button Refresh\n\t8 text 6 items", "7 button Refresh\n\t8 text 7 items", "7 items", True),
+    ("7 button Refresh\n\t8 text 6 items", "7 button Refresh\n\t8 text 9 items", "7 items", False),
+    ("7 button Refresh\n\t8 text none", "7 button Refresh\n\t8 text 17 items", "7 items", False),
+    ("7 button Open file\n\t8 text none", "7 button Open file\n\t8 text 2 file", "7 file", False),
+    # The element's own number, and its words were there before the step: another button like it proves nothing.
+    ("7 button Save\n\t8 text none", "7 button Save\n\t8 button Save", "7 button Save", False),
+    ("7 button Play\n\t8 text none", "7 button Pause\n\t8 text none", "7 button Pause", True),
+    ("7 file | 8 text none", "7 file | 8 text 2 file", "7 file", False),  # a cell without a role
+])
+def test_a_number_that_is_content_stays_in_the_check(before, after, text, holds):
+    from openskydive_bridge.plan_runner import _held_text
+    from openskydive_bridge.plan_steps import Expect, Step
+
+    step = Step("click", "Press", Expect("tree_text", text), element=7, label="button")
+    assert (_held_text(step, f"Tree: full\n\t{before}\n", f"Tree: full\n\t{after}\n") is not None) is holds
