@@ -42,9 +42,13 @@ hint is shown together with Allow.
 
 Step 10 draws each screen of the bar, Settings and setup at its window's width, in each language of
 `src/i18n/locales.json` and in `long`: English with every vowel doubled, about 40 % longer, as many languages are. It fails
-when words are cut off with no tooltip that has them, when only a sliver of them is left, when they run over what is beside
-them, or when a button is outside the window. It judges only what can be measured. For the rest it saves pictures of a few
-screens in each language to `shots/`, for a person to look at. No picture is ever compared: fonts differ between systems.
+when words are cut off with no tooltip that has them, when only a sliver of them is left, when words lie on other words or
+on a button, when a button breaks into two lines, when a button or words are outside the window (for the bar, that is the bar
+itself), when the hint in a box does not fit, and when a picture is missing.
+
+It judges only what can be measured. For the rest, `--gallery` as the third argument saves a picture of every screen in each
+language to `shots/`, for a person to look at. No picture is ever compared: fonts differ between systems. They are printed to
+PDF first, which shows half-transparent areas as solid.
 
 An offscreen page is hidden (`document.visibilityState` is `hidden`, as for a minimised or covered window or one
 on another Space), and a hidden page sees nothing: the view counts no part as seen and does not look on its
@@ -55,8 +59,7 @@ does, so the layout rules can be checked offscreen. A hidden WebKit page also ru
 callbacks (`counts.raf` stays 0) while scroll events and `ResizeObserver` still arrive; the view's look after
 the picture is drawn falls back to a timer (`LOOK_AGAIN_MS`) when no frame comes, so the fits steps (1b, 3e,
 3g) are judged directly. `takeSnapshot` of a hidden page returns the page as first painted (background only),
-so the PNGs of steps 0a to 5b show no panel; the printed rectangles are the evidence of what was in view. The pictures of
-step 10 are printed to PDF first, which does show the page.
+so the PNGs of steps 0a to 5b show no panel; the printed rectangles are the evidence of what was in view.
 
 Known limits of what the view can tell: only a hidden page and the panel's own scroll area count. A page that
 is visible but drawn at opacity 0, or a window partly off the screen or partly covered by another window, is

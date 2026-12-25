@@ -16,6 +16,7 @@ guard args.count >= 3 else {
 let pageDir = URL(fileURLWithPath: args[1], isDirectory: true)
 let shotDir = URL(fileURLWithPath: args[2], isDirectory: true)
 let useWindow = !args.contains("--no-window")
+let gallery = args.contains("--gallery")
 try? FileManager.default.createDirectory(at: shotDir, withIntermediateDirectories: true)
 
 /// Serves the built page from disk under qa://app/, so no server runs and the page has one origin.
@@ -310,24 +311,23 @@ return c.toDataURL('image/png');
     if !ok { failures += 1 }
     print("[\(ok ? "PASS" : "FAIL")] \(step): \(found.prefix(2)) screens and boxes with words, \(wrong.count) not whole")
     for each in wrong { print("    \(each)") }
-    await pictures(of: page, part: part, language: language, width: width)
+    if gallery && !(part == "settings" && width < 860) { await pictures(of: page, part: part, language: language) }
 }
 
-/// Pictures for a person to look at, never compared: fonts differ between systems. Printed, because a snapshot of a page
-/// that is not on screen shows only its background.
-let pictured: [(part: String, screen: String, width: Int, height: Int)] = [
-    ("bar", "request waiting, paused, pill", 720, 120), ("bar", "history", 720, 700), ("settings", "models, mac", 860, 620),
-    ("settings", "privacy, mac", 860, 620), ("setup", "what runs the tasks", 520, 680), ("setup", "ready, mac", 520, 680),
-]
-@MainActor func pictures(of page: WKWebView, part: String, language: String, width: Int) async {
-    for each in pictured where each.part == part && each.width == width {
-        _ = try? await page.callAsyncJavaScript("await screens.draw(name);", arguments: ["name": each.screen], in: nil, contentWorld: .page)
+/// Pictures of every screen for a person to look at, with `--gallery`. They are never compared: fonts differ between systems.
+/// Printed, because a snapshot of a page that is not on screen shows only its background.
+@MainActor func pictures(of page: WKWebView, part: String, language: String) async {
+    let names = (try? await page.callAsyncJavaScript("return screens.names();", arguments: [:], in: nil, contentWorld: .page)) as? [String] ?? []
+    for (at, name) in names.enumerated() {
+        let extent = (try? await page.callAsyncJavaScript("await screens.draw(name); return screens.extent();", arguments: ["name": name], in: nil, contentWorld: .page)) as? [Double] ?? []
         let area = WKPDFConfiguration()
-        area.rect = CGRect(x: 0, y: 0, width: each.width, height: each.height)
+        guard extent.count == 4 else { print("    no size for \(name)"); continue }
+        area.rect = CGRect(x: extent[0], y: extent[1], width: extent[2], height: extent[3])
         guard let pdf = try? await page.pdf(configuration: area), let image = NSImage(data: pdf), let tiff = image.tiffRepresentation,
-              let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { print("    no picture of \(each.screen)"); continue }
-        try? png.write(to: shotDir.appendingPathComponent("\(part)-\(each.screen)-\(language).png"))
+              let picture = NSBitmapImageRep(data: tiff)?.representation(using: .jpeg, properties: [.compressionFactor: 0.7]) else { print("    no picture of \(name)"); continue }
+        try? picture.write(to: shotDir.appendingPathComponent("\(part)-\(String(format: "%03d", at))-\(language).jpg"))
     }
+    try? JSONSerialization.data(withJSONObject: names).write(to: shotDir.appendingPathComponent("\(part).json"))
 }
 
 /// Judges that nothing of the question or the failure on screen is out of view in a window 700 px wide.

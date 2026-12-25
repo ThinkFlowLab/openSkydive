@@ -25,6 +25,7 @@ function stretch(texts: Record<string, unknown>): void {
   }
 }
 if (language === "long") stretch(textIn("en"));
+const root = document.getElementById("root") as HTMLElement;
 const tag: Tag = LOCALES.find(([listed]) => listed === language)?.[0] ?? "en";
 
 const wordsOf = (node: Element): string => [...node.childNodes].map((child) => (child instanceof Text ? child.data : "")).join("").trim();
@@ -60,20 +61,42 @@ function cut(node: HTMLElement): boolean {
   const words = lines(node);
   return words.some((line) => besides(line, node.getBoundingClientRect())) || hidden(words, node);
 }
-function outside(node: HTMLElement): boolean {
-  const { left, right } = node.getBoundingClientRect();
-  return left < -1 || right > document.documentElement.clientWidth + 1;
+/** The bar's window is as large as the bar itself (src/ui/barRoom.ts); the other windows are as wide as the page. */
+const windowBox = (): DOMRect => (part === "bar" ? root.getBoundingClientRect() : new DOMRect(0, 0, document.documentElement.clientWidth, Infinity));
+const outside = (node: HTMLElement): boolean => besides(node.getBoundingClientRect(), windowBox());
+/** Whether a button's words need a second line, which makes it taller than those beside it. */
+const wraps = (node: HTMLElement): boolean => node.closest(".btn") !== null && new Set(lines(node).map((line) => Math.round(line.top))).size > 1;
+const missing = (node: HTMLElement): boolean => node instanceof HTMLImageElement && node.complete && node.naturalWidth === 0;
+const isControl = (node: Element): boolean => node.matches("button, input, select, textarea");
+const crossing = (a: DOMRect, b: DOMRect): boolean =>
+  Math.min(a.right, b.right) - Math.max(a.left, b.left) > 2 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 4;
+/** What is left of an area inside every box around it that hides or scrolls the rest. */
+function seen(area: DOMRect, box: HTMLElement | null): DOMRect {
+  if (box === null || box === document.body) return area;
+  const { overflowX, overflowY } = getComputedStyle(box);
+  const { left, right, top, bottom } = box.getBoundingClientRect();
+  const [x1, x2] = overflowX === "visible" ? [area.left, area.right] : [Math.max(area.left, left), Math.min(area.right, right)];
+  const [y1, y2] = overflowY === "visible" ? [area.top, area.bottom] : [Math.max(area.top, top), Math.min(area.bottom, bottom)];
+  return seen(new DOMRect(x1, y1, Math.max(0, x2 - x1), Math.max(0, y2 - y1)), box.parentElement);
+}
+/** The words that lie on other words or on a button. */
+function overlaps(drawn: HTMLElement[]): string[] {
+  const areas = drawn.filter((node) => getComputedStyle(node).clipPath === "none" && getComputedStyle(node).opacity !== "0")
+    .map((node) => ({ node, words: lines(node).map((line) => seen(line, node)), box: isControl(node) ? [seen(node.getBoundingClientRect(), node)] : [] }));
+  return areas.flatMap(({ node, words }) => words.length === 0 ? [] : areas
+    .filter((other) => !other.node.contains(node) && !node.contains(other.node) && [...other.box, ...other.words].some((area) => words.some((line) => crossing(line, area))))
+    .map((other) => `over ${wordsOf(other.node) || other.node.tagName}: ${wordsOf(node)}`));
 }
 /** Whether an empty box is too narrow for the words that say what goes into it. */
 function hintCut(node: HTMLElement): boolean {
-  if (!(node instanceof HTMLInputElement) || node.placeholder === "" || node.value !== "") return false;
+  if (!(node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) || node.placeholder === "" || node.value !== "") return false;
+  if (language === "long" && node.matches(".field")) return false; // the bar's box ends a hint that is too long with "…"
   const { font, paddingLeft, paddingRight } = getComputedStyle(node);
   const pen = document.createElement("canvas").getContext("2d") as CanvasRenderingContext2D;
   pen.font = font;
   return pen.measureText(node.placeholder).width > node.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight) + 1;
 }
 
-const root = document.getElementById("root") as HTMLElement;
 const screens = {
   names: (): string[] => (SCREENS[part] ?? []).map(([name]) => name),
   async draw(name: string): Promise<void> {
@@ -84,11 +107,17 @@ const screens = {
   /** The words on the screen that a person cannot read whole, and why. */
   misfits(): string[] {
     const drawn = [...root.querySelectorAll<HTMLElement>("*")].filter((node) => node.getClientRects().length > 0 && node.closest("svg") === null);
-    return drawn.flatMap((node) => {
-      const words = wordsOf(node);
-      const wrong = words !== "" && cut(node) ? "cut" : (words !== "" || node.matches("button, input, select")) && outside(node) ? "outside" : hintCut(node) ? "hint cut" : null;
-      return wrong === null ? [] : [`${wrong}: ${words || node.getAttribute("placeholder") || node.getAttribute("aria-label") || node.tagName}`];
-    });
+    const flaws: [string, (node: HTMLElement) => boolean][] = [
+      ["cut", (node) => wordsOf(node) !== "" && cut(node)], ["outside", (node) => (wordsOf(node) !== "" || isControl(node)) && outside(node)],
+      ["hint cut", hintCut], ["two lines", wraps], ["no picture", missing],
+    ];
+    const named = (node: HTMLElement): string => wordsOf(node) || node.getAttribute("placeholder") || node.getAttribute("aria-label") || node.tagName;
+    return [...drawn.flatMap((node) => flaws.filter(([, has]) => has(node)).map(([flaw]) => `${flaw}: ${named(node)}`)), ...overlaps(drawn)];
+  },
+  /** The part of the page that has something on it. */
+  extent(): number[] {
+    const { top, height } = root.getBoundingClientRect();
+    return part === "bar" ? [0, 0, document.documentElement.clientWidth, top + height + 16] : [0, 0, document.documentElement.clientWidth, Math.max(innerHeight, document.documentElement.scrollHeight)];
   },
   /** How many boxes with words were looked at: none would prove nothing. */
   looked: (): number => [...root.querySelectorAll("*")].filter((node) => node.getClientRects().length > 0 && wordsOf(node) !== "").length,

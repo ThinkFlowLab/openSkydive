@@ -194,6 +194,7 @@ body {
   cursor: pointer;
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
   flex: none;
+  white-space: nowrap;
 }
 .btn:focus-visible, .segment:focus-visible, .starter-chip:focus-visible, .nav-item:focus-visible, .inline-link:focus-visible, .start-card:focus-visible, .provider-chip:has(:focus-visible) {
   outline: 2px solid var(--blue);
@@ -401,7 +402,8 @@ body {
   border: 0;
   outline: none;
 }
-.field::placeholder { color: var(--meta); }
+/* One line: the box is as tall as what is typed, so a second line of the hint would be cut through. */
+.field::placeholder { color: var(--meta); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* The question needs the room more than words typed meanwhile. */
 [data-phase="confirm"] .field { max-height: 64px; }
 
@@ -425,7 +427,7 @@ body {
 .tools > .btn { height: 28px; color: var(--meta); border-color: transparent; background: transparent; }
 .tools > .btn[aria-expanded="true"], .tools > .btn:not(:disabled):hover { background: rgba(255, 255, 255, 0.14); color: var(--text); }
 /* Wide enough for each of its words, so no button beside it moves when the mode changes. */
-.run { width: 84px; padding: 0; }
+.run { min-width: 84px; padding: 0 10px; }
 
 .mic[aria-pressed="true"], .mic[aria-pressed="true"] .key-hint { color: var(--red); }
 .mic[aria-pressed="false"] { color: var(--meta); }

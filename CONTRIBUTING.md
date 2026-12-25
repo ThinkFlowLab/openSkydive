@@ -174,8 +174,8 @@ The interface's words are in `src/i18n`: one JSON file per language, with the sa
    for the menus and window titles.
 4. Run `npx vitest run tests/i18n.test.ts` and `cargo test --lib` in `src-tauri`: they name each text or plural
    form that is missing or still English. `SCREENS_TO=<a folder> npx vitest run tests/screens.test.ts` then writes what every
-   screen says in your language to that folder, to read through. On a Mac, `qa/overlay-webkit/run.sh` also shows whether all
-   of it fits, and saves pictures.
+   screen says in your language to that folder, to read through. On a Mac, `qa/overlay-webkit/run.sh dist/screens --no-window --gallery`
+   also shows whether all of it fits, and saves a picture of every screen.
 
 The bridge writes its sentences in English, in `bridge/openskydive_bridge/messages.json`, and sends each with its code
 (`Message` in `messages.py`). The pages show the translation under `bridge` in the language's file, and code compares the code,

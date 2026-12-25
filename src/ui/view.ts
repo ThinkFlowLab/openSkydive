@@ -762,8 +762,8 @@ function lostWords(state: OverlayState): string {
   return words === "" || /[.!?。！？]$/.test(words) ? words : fill(cloudText(state).sentence, { words });
 }
 
-/** The sentences there are, on one line. */
-const sentences = (...all: string[]): string => all.filter((each) => each !== "").join(" ");
+/** The sentences there are, on one line; no space follows a Chinese full stop. */
+const sentences = (...all: string[]): string => all.filter((each) => each !== "").join(" ").replace(/([。！？]) /g, "$1");
 
 function picturesToo(state: OverlayState, provider: VoiceProvider): string {
   const seen = picturesSeen(state, provider);
