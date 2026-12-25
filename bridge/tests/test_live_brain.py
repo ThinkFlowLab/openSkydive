@@ -3077,6 +3077,14 @@ def test_the_words_of_the_drivers_patches_are_the_ones_the_bridge_knows():
     assert not live_brain._paste_unsure(told) and not live_brain._CLIPBOARD_REFUSED.search(told)
 
 
+@pytest.mark.parametrize("platform, checks", [("linux", True), ("darwin", False), ("win32", False)])
+@pytest.mark.parametrize("more", [{}, {"replace": True}, {"enter": True}])
+def test_only_on_linux_is_a_paste_checked_by_the_drivers_words(monkeypatch, platform, checks, more):
+    monkeypatch.setattr(live_brain.sys, "platform", platform)
+    code = live_brain.translate("type", {"app": 1, "title": "Write it", "element": 4, "text": "one\ntwo", **more}, None)["code"]
+    assert "paste(" in code and (".detail" in code) is ("raise ComputerUseError" in code) is checks
+
+
 def test_the_words_the_bridge_looks_for_are_the_linux_drivers():
     errors = pytest.importorskip("computer_use.errors")
     receipts = pytest.importorskip("computer_use_mcp.receipts")
