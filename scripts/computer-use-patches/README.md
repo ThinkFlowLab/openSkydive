@@ -81,8 +81,8 @@ Each patch's note says what it does in full. In short:
 - `0039-double-click-in-a-list-view-behind-another-window-on-windows.patch`: on Windows a click or double click in a
   native list view, such as a desktop icon, no longer waits for itself while another window is in front.
 - `0041-read-a-windows-tree-with-fewer-questions-on-windows.patch`: on Windows a read no longer parses and writes
-  again a tree that it only passes on, asks for pattern properties only where the pattern is, and takes window
-  handles together with the elements. An app that is started and observed is read once, not twice.
+  again a tree that it only passes on, asks for pattern properties only where the pattern is, takes window
+  handles together with the elements, and throws no exception for a field that an element does not have. An app that is started and observed is read once, not twice.
 
 ## Adding a patch
 

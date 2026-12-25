@@ -11,10 +11,17 @@ What: reading a window's elements on Windows takes less time, with the same resu
  asks the element itself before it acts.
  5. Starting an app and observing it read the whole window twice: once to select the window, and again for the view,
  because on Windows the first tree is always dropped. Now selecting the window reads no tree.
+ 6. A field that an element does not have was reported by throwing an exception, thousands of times on a web page. The
+ same report is now returned. Text fields read one right after the other share the password and identity check that
+ stands between them; every read still has one before and one after it. Finding the next element to read text from no
+ longer goes through all waiting elements.
  Measured on a Windows computer for 1 to 4, one whole read, median of 10 before and after, versions in turn: Calculator 248 and
  203 ms, Notepad 133 and 121 ms, a WPF window with 125 elements 1140 and 935 ms, a web page with 519 elements 2865 and
- 2566 ms.
-What stays: the text a read gives, compared on these four windows. The checks before input are not changed.
+ 2566 ms. For all of it, on another Windows computer in Chrome, median of 9: a page with 485 elements 1774 and 1594 ms,
+ three times that page (cut at the 8 MB limit in both) 2006 and 1721 ms, a form with password fields 1867 and 1654 ms.
+ Calls into the browser for the first page: 5288 and 4117.
+What stays: every element, field and status a read gives, compared one by one on the three pages in Chrome. The checks
+ before input are not changed.
 Default behaviour changed: no, the same result with less work.
 Systems: Windows only (C#, and in the shared Python a step that only the Windows driver takes).
 Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (the Linux driver commit; nothing here runs on Linux, and
@@ -737,10 +744,121 @@ index 7cef4e3..1a7a069 100644
                  return; // The pointer unit provides the actual mapped physical position.
              if (binding["node"] != null)
 diff --git a/os_adapter/windows/Sources/Read/NativeRead.cs b/os_adapter/windows/Sources/Read/NativeRead.cs
-index 786aaf2..93eada6 100644
+index 786aaf2..fe93774 100644
 --- a/os_adapter/windows/Sources/Read/NativeRead.cs
 +++ b/os_adapter/windows/Sources/Read/NativeRead.cs
-@@ -409,6 +409,8 @@ namespace ComputerUse.Windows
+@@ -280,6 +280,15 @@ namespace ComputerUse.Windows
+             return value;
+         }
+ 
++        // As Get, with an absent property returned as NotSupported.
++        object Observe(UiaElement e, int property)
++        {
++            Check();
++            object value = cache == null ? e.GetCurrentPropertyValue(property, true) : cache.Observe(e, property);
++            request.Check();
++            return value;
++        }
++
+         UiaClient.Pattern[] Patterns(UiaElement e)
+         {
+             Check();
+@@ -289,6 +298,17 @@ namespace ComputerUse.Windows
+         }
+         NativeReadText TextReader(NativeNodeRecord node, string field = null)
+         {
++            NativeFieldUnavailable missing;
++            var reader = TextReader(node, field, out missing);
++            if (missing != null)
++                throw missing;
++            return reader;
++        }
++
++        // The reader, or why this element has none for the field.
++        NativeReadText TextReader(NativeNodeRecord node, string field, out NativeFieldUnavailable missing)
++        {
++            missing = null;
+             // Availability was captured with the node's properties. Avoid
+             // repeated cross-process GetCurrentPattern failures for every text
+             // field/relation on controls that do not expose TextPattern.
+@@ -303,9 +323,12 @@ namespace ComputerUse.Windows
+             bool nativeText = supported.Any(p => p.Id == TextPattern.Pattern.Id);
+             bool nativeTextChild = supported.Any(p => p.Id == (int)UIA.UIA_PatternIds.UIA_TextChildPatternId);
+             if (!nativeText && nativeTextChild && NativeReadTextChildSource.RequiresOwnTextPattern(field))
+-                throw new NativeFieldUnavailable(
++            {
++                missing = new NativeFieldUnavailable(
+                     "unsupported",
+                     "TextChildPattern exposes this child's exact range, not its own TextPattern selection, visibility or position capabilities; container state was not substituted");
++                return null;
++            }
+             TextSourceResolution resolved;
+             if (!textReaders.TryGetValue(node.Id, out resolved))
+             {
+@@ -330,10 +353,13 @@ namespace ComputerUse.Windows
+                 textReaders[node.Id] = resolved;
+             }
+             if (resolved.Failure != null)
+-                throw new NativeFieldUnavailable((string)resolved.Failure["state"], (string)resolved.Failure["detail"]);
++                missing = new NativeFieldUnavailable((string)resolved.Failure["state"], (string)resolved.Failure["detail"]);
+             return resolved.Reader;
+         }
+ 
++        // The value. A fact most elements lack comes back as the
++        // NativeFieldUnavailable itself: a page has thousands of those, and
++        // throwing each one costs far more than the read that found it.
+         object Field(NativeNodeRecord node, string name, int textLimit = NativeCapturedText.PreviewUnits + 1)
+         {
+             Trace("field " + node.Id + " " + name);
+@@ -342,7 +368,7 @@ namespace ComputerUse.Windows
+             {
+                 if (new IntPtr(Convert.ToInt64(Get(e, AutomationElement.NativeWindowHandleProperty))) !=
+                     node.Window.Native.Handle)
+-                    throw new NativeFieldUnavailable("absent", "not the selected native window root");
++                    return new NativeFieldUnavailable("absent", "not the selected native window root");
+                 node.Window.Native.Validate();
+                 Native.RECT bounds;
+                 var origin = new Native.POINT();
+@@ -364,7 +390,7 @@ namespace ComputerUse.Windows
+                 // Window is a UIA role, not a top-level HWND contract. Resolve
+                 // the nearest native host without using title or process name.
+                 if (Get(e, AutomationElement.ControlTypeProperty) as ControlType != ControlType.Window)
+-                    throw new NativeFieldUnavailable(
++                    return new NativeFieldUnavailable(
+                         "unsupported", "native host scope is only requested for Window content boundaries");
+                 Check();
+                 node.Window.Native.Validate();
+@@ -392,23 +418,34 @@ namespace ComputerUse.Windows
+                     throw new NativeFieldUnavailable(
+                         "unsupported",
+                         "The observed object is outside the selected window; embedded-object relations are not expanded. Select its independent window to explore it.");
+-                return TextReader(node, name).ObjectRanges(child => store.KeepRelated(child, node, request));
+             }
++            NativeReadText reader = null;
++            if (name.StartsWith("Text.", StringComparison.Ordinal) && name != "Text.CaretRange")
++            {
++                NativeFieldUnavailable missing;
++                reader = TextReader(node, name, out missing);
++                if (missing != null)
++                    return missing;
++            }
++            if (name == "Text.ObjectRanges")
++                return reader.ObjectRanges(child => store.KeepRelated(child, node, request));
+             if (name == "Text.LineRanges")
+-                return TextReader(node, name).LineRanges(request);
++                return reader.LineRanges(request);
+             if (name == "Text.CaretRange")
+             {
+                 if (!Patterns(e).Any(pattern => pattern.Id == 10024))
+-                    throw new NativeFieldUnavailable("unsupported", "UIA does not expose TextPattern2");
++                    return new NativeFieldUnavailable("unsupported", "UIA does not expose TextPattern2");
+                 return TextReader(node, name).CaretRange(focusedFields.Contains(name));
+             }
+ 
+             if (name.StartsWith("Text.", StringComparison.Ordinal))
+-                return TextReader(node, name).Field(name, textLimit);
++                return reader.Field(name, textLimit);
+             RequirePattern(e, name);
              if (name == "Value.Value")
              {
                  object password = Get(e, AutomationElement.IsPasswordProperty);
@@ -749,12 +867,15 @@ index 786aaf2..93eada6 100644
                  if (!(password is bool) || (bool)password)
                      throw new NativeFieldUnavailable("unsupported",
                                                       "protected or unknown-protection text is not captured");
-@@ -432,7 +434,14 @@ namespace ComputerUse.Windows
+@@ -432,9 +469,22 @@ namespace ComputerUse.Windows
              int id;
              object value;
              if (NativeReadSchema.Properties.TryGetValue(name, out property))
+-                value = name == "NativeWindowHandle" ? Get(e, property.Id) : Get(e, property);
 +            {
-                 value = name == "NativeWindowHandle" ? Get(e, property.Id) : Get(e, property);
++                value = Observe(e, property.Id);
++                if (ReferenceEquals(value, AutomationElement.NotSupported))
++                    return new NativeFieldUnavailable("unsupported");
 +                // Read apart from the password state: ask once more after it.
 +                if (name == "Value.Value" && cache != null && !cache.ReadTogether(e) &&
 +                    cache.PasswordBeside(e, property) as bool? != false)
@@ -762,9 +883,98 @@ index 786aaf2..93eada6 100644
 +                                                     "protected or unknown-protection text is not captured");
 +            }
              else if (NativeReadSchema.ReadingProperties.TryGetValue(name, out id))
-                 value = Get(e, id);
+-                value = Get(e, id);
++            {
++                value = Observe(e, id);
++                if (ReferenceEquals(value, AutomationElement.NotSupported))
++                    return new NativeFieldUnavailable("unsupported");
++            }
              else
-@@ -1222,7 +1231,8 @@ namespace ComputerUse.Windows
+                 throw new NativeFieldUnavailable("unsupported", "unknown UIA property");
+             var controlType = value as ControlType;
+@@ -989,7 +1039,7 @@ namespace ComputerUse.Windows
+             internal NativeNodeRecord Node;
+             internal int Depth;
+             internal Dictionary<string, object> Values, Statuses, Result;
+-            internal bool EarlyRead, TextTimedOut;
++            internal bool EarlyRead, TextTimedOut, Primary;
+         }
+ 
+         internal static bool PrimaryTextCandidate(Dictionary<string, object> values, int depth)
+@@ -1045,6 +1095,9 @@ namespace ComputerUse.Windows
+ 
+         void ReadFields(NodeRead row, IEnumerable<string> fields, NativeCapturedText.Budget budget)
+         {
++            TextSourceResolution earlier;
++            if (textReaders.TryGetValue(row.Node.Id, out earlier) && earlier.Reader != null)
++                earlier.Reader.Recheck();
+             foreach (string field in fields)
+             {
+                 try
+@@ -1071,6 +1124,12 @@ namespace ComputerUse.Windows
+                         continue;
+                     }
+                     object value = Field(row.Node, field, budget.RequestLimit);
++                    var missing = value as NativeFieldUnavailable;
++                    if (missing != null)
++                    {
++                        Unread(row, field, missing);
++                        continue;
++                    }
+                     var caret = field == "Text.CaretRange" ? value as Dictionary<string, object> : null;
+                     if (caret != null && caret.ContainsKey("state") && Equals(caret["state"], "notProbed"))
+                     {
+@@ -1120,23 +1179,28 @@ namespace ComputerUse.Windows
+                 }
+                 catch (Exception error)
+                 {
+-                    var status = Status(error);
+-                    TextSourceResolution resolution;
+-                    if (field.StartsWith("Text.", StringComparison.Ordinal) &&
+-                        textReaders.TryGetValue(row.Node.Id, out resolution) && resolution.Reader != null)
+-                    {
+-                        var reader = resolution.Reader;
+-                        status["nativeReadSource"] = reader.Source;
+-                        var references = RangeReferences(reader, field);
+-                        if (references != null)
+-                            status["nativeRanges"] = references;
+-                    }
+-
+-                    row.Statuses[field] = status;
++                    Unread(row, field, error);
+                 }
+             }
+         }
+ 
++        void Unread(NodeRead row, string field, Exception error)
++        {
++            var status = Status(error);
++            TextSourceResolution resolution;
++            if (field.StartsWith("Text.", StringComparison.Ordinal) &&
++                textReaders.TryGetValue(row.Node.Id, out resolution) && resolution.Reader != null)
++            {
++                var reader = resolution.Reader;
++                status["nativeReadSource"] = reader.Source;
++                var references = RangeReferences(reader, field);
++                if (references != null)
++                    status["nativeRanges"] = references;
++            }
++
++            row.Statuses[field] = status;
++        }
++
+         object Nodes(Dictionary<string, object> target, Dictionary<string, object> query)
+         {
+             double start = Wire.Now;
+@@ -1212,6 +1276,7 @@ namespace ComputerUse.Windows
+                         pending.Enqueue(Tuple.Create(id, 0));
+                     }
+             var deferred = new List<NodeRead>();
++            int primaries = 0; // How many deferred rows are primary.
+             var ordinaryFields = fields.Where(f => !f.StartsWith("Text.", StringComparison.Ordinal)).ToArray();
+             var textFields = fields.Except(ordinaryFields).ToArray();
+             var ordinaryRelations = properties.Where(p => p != "Text.Children").ToArray();
+@@ -1222,7 +1287,8 @@ namespace ComputerUse.Windows
              var nodes = new List<object>();
              var edges = new List<object>();
              var notes = observationNotes;
@@ -774,7 +984,7 @@ index 786aaf2..93eada6 100644
              Action<NodeRead, string[]> readEdges = (row, names) =>
              {
                  foreach (string property in names)
-@@ -1255,7 +1265,7 @@ namespace ComputerUse.Windows
+@@ -1255,7 +1321,7 @@ namespace ComputerUse.Windows
                      var children = Wire.Array(edge["targets"]).Cast<string>().ToArray();
                      edgeBudget -= children.Length;
                      edges.Add(edge);
@@ -783,7 +993,7 @@ index 786aaf2..93eada6 100644
                      foreach (string child in children)
                      {
                          bool expand = row.Depth < depthLimit &&
-@@ -1281,7 +1291,7 @@ namespace ComputerUse.Windows
+@@ -1281,7 +1347,7 @@ namespace ComputerUse.Windows
              var primaryText = textFields.Where(f => f == "Text.DocumentRange" || f == "Text.Source").ToArray();
              Action<NodeRead, string[], bool> enrich = (row, names, relations) =>
              {
@@ -792,7 +1002,7 @@ index 786aaf2..93eada6 100644
                  double saved = until;
                  until = Math.Min(saved, Wire.Now + 350);
                  try
-@@ -1321,11 +1331,11 @@ namespace ComputerUse.Windows
+@@ -1321,26 +1387,28 @@ namespace ComputerUse.Windows
                      until = saved;
                  }
  
@@ -806,7 +1016,28 @@ index 786aaf2..93eada6 100644
                      break;
                  if (pending.Count == 0 || nodes.Count >= maximum)
                  {
-@@ -1406,7 +1416,7 @@ namespace ComputerUse.Windows
+-                    var preferred = deferred.FirstOrDefault(primaryCandidate);
++                    var preferred = primaries == 0 ? null : deferred.FirstOrDefault(entry => entry.Primary);
+                     var row = preferred != null && priorityBurst < 2 ? preferred : deferred[0];
+                     deferred.Remove(row);
+-                    priorityBurst = primaryCandidate(row) ? priorityBurst + 1 : 0;
++                    if (row.Primary)
++                        primaries--;
++                    priorityBurst = row.Primary ? priorityBurst + 1 : 0;
+                     enrich(row, textFields, true);
+                     continue;
+                 }
+ 
+-                if (primaryText.Length != 0 && earlyTime < 600 && until - Wire.Now > 500 &&
++                if (primaryText.Length != 0 && primaries != 0 && earlyTime < 600 && until - Wire.Now > 500 &&
+                     (structureBatch >= 32 || Wire.Now - batchStarted >= 150))
+                 {
+-                    var candidate = deferred.Where(row => !row.EarlyRead && !row.TextTimedOut && primaryCandidate(row))
++                    var candidate = deferred.Where(row => !row.EarlyRead && !row.TextTimedOut && row.Primary)
+                                         .OrderBy(row => row.Values.ContainsKey("HasKeyboardFocus") &&
+                                                                 Equals(row.Values["HasKeyboardFocus"], true)
+                                                             ? 0
+@@ -1406,10 +1474,16 @@ namespace ComputerUse.Windows
                  rowRead.Result = Wire.Obj("node", node.Id, "requestedFields", fields, "values", values, "fieldStatus",
                                            statuses, "actions", Actions(node.Element));
                  nodes.Add(rowRead.Result);
@@ -814,8 +1045,17 @@ index 786aaf2..93eada6 100644
 +                wire.Add(rowRead.Result);
                  readEdges(rowRead, ordinaryRelations);
                  if (textFields.Length != 0 || textRelations.Length != 0)
++                {
++                    // Its facts are ordinary fields: read above, once.
++                    rowRead.Primary = primaryCandidate(rowRead);
++                    if (rowRead.Primary)
++                        primaries++;
                      deferred.Add(rowRead);
-@@ -1417,7 +1427,7 @@ namespace ComputerUse.Windows
++                }
+             }
+ 
+             if (nodes.Count == 0)
+@@ -1417,7 +1491,7 @@ namespace ComputerUse.Windows
                      "observation_unavailable",
                      "the shared preparation and collection budget expired before a root snapshot could be collected",
                      "read the same restored target again; no content input was replayed");
@@ -825,7 +1065,7 @@ index 786aaf2..93eada6 100644
                  string state = Wire.Now >= until ? "timeout" : "partial";
                  string detail =
 diff --git a/os_adapter/windows/Sources/Read/NativeReadCache.cs b/os_adapter/windows/Sources/Read/NativeReadCache.cs
-index e51df59..28590a7 100644
+index e51df59..3b596d8 100644
 --- a/os_adapter/windows/Sources/Read/NativeReadCache.cs
 +++ b/os_adapter/windows/Sources/Read/NativeReadCache.cs
 @@ -14,6 +14,12 @@ namespace ComputerUse.Windows
@@ -906,11 +1146,21 @@ index e51df59..28590a7 100644
          internal UiaElement Snapshot(UiaElement element)
          {
              check();
-@@ -109,13 +164,14 @@ namespace ComputerUse.Windows
+@@ -109,13 +164,24 @@ namespace ComputerUse.Windows
  
          internal object Get(UiaElement element, int property)
          {
 -            var snapshot = Snapshot(element);
++            object value = Observe(element, property);
++            if (ReferenceEquals(value, AutomationElement.NotSupported) &&
++                property != AutomationElement.NativeWindowHandleProperty.Id)
++                throw new NativeFieldUnavailable("unsupported");
++            return value;
++        }
++
++        // The value, or UIA's own mark for a property the element lacks.
++        internal object Observe(UiaElement element, int property)
++        {
 +            var snapshot = patternProperties.ContainsKey(property) ? PatternSnapshot(element, property)
 +                                                                   : Snapshot(element);
              check();
@@ -923,7 +1173,13 @@ index e51df59..28590a7 100644
                  value = element.GetCurrentPropertyValue(property, true, UnavailableArrayMember);
              else
              {
-@@ -137,6 +193,27 @@ namespace ComputerUse.Windows
+@@ -131,12 +197,30 @@ namespace ComputerUse.Windows
+             }
+ 
+             check();
+-            if (ReferenceEquals(value, AutomationElement.NotSupported) &&
+-                property != AutomationElement.NativeWindowHandleProperty.Id)
+-                throw new NativeFieldUnavailable("unsupported");
              return value;
          }
  
@@ -951,7 +1207,7 @@ index e51df59..28590a7 100644
          internal UiaClient.Pattern[] Patterns(UiaElement element)
          {
              check();
-@@ -196,6 +273,8 @@ namespace ComputerUse.Windows
+@@ -196,6 +280,8 @@ namespace ComputerUse.Windows
                  // its position must not prevent later cached objects arriving.
                  if (child != null)
                  {
@@ -960,12 +1216,49 @@ index e51df59..28590a7 100644
                      string id = Key(child);
                      if (!snapshots.ContainsKey(id))
                          snapshots[id] = child;
+diff --git a/os_adapter/windows/Sources/Read/NativeReadText.cs b/os_adapter/windows/Sources/Read/NativeReadText.cs
+index 5124062..f209cca 100644
+--- a/os_adapter/windows/Sources/Read/NativeReadText.cs
++++ b/os_adapter/windows/Sources/Read/NativeReadText.cs
+@@ -90,16 +90,31 @@ namespace ComputerUse.Windows
+             return ReferenceEquals(value, TextPattern.MixedAttributeValue) ? "mixed" : value;
+         }
+ 
++        // Every read stands between two checks. Fields read one right after
++        // the other share the check between them: nothing is read in between.
++        bool verified;
+         internal object Field(string field, int limit)
+         {
+-            CheckIdentity();
++            if (verified)
++                check();
++            else
++                CheckIdentity();
++            verified = false;
+             var result = ReadField(field, limit);
+             CheckIdentity();
++            verified = true;
+             return result;
+         }
+ 
++        // Before a new run of fields: other elements were read since.
++        internal void Recheck()
++        {
++            verified = false;
++        }
++
+         void CheckIdentity()
+         {
++            verified = false; // Only a field just read may pass its check on.
+             check();
+             if (validate != null)
+                 validate();
 diff --git a/os_adapter/windows/Sources/Read/NativeWireMeter.cs b/os_adapter/windows/Sources/Read/NativeWireMeter.cs
 new file mode 100644
-index 0000000..d786f4c
+index 0000000..fc5f3f1
 --- /dev/null
 +++ b/os_adapter/windows/Sources/Read/NativeWireMeter.cs
-@@ -0,0 +1,113 @@
+@@ -0,0 +1,124 @@
 +// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +using System;
@@ -1040,13 +1333,24 @@ index 0000000..d786f4c
 +            return Encoding.UTF8.GetByteCount(Wire.Json(value));
 +        }
 +
++        // A plain ASCII character is one byte. Any other may be escaped, at
++        // worst as \u0000, or take up to three bytes: six covers both.
++        static long TextBound(string text)
++        {
++            long bytes = text.Length;
++            foreach (char c in text)
++                if (c < ' ' || c > '~' || c == '"' || c == '\\' || c == '<' || c == '>' || c == '&' || c == '\'')
++                    bytes += 5;
++            return bytes;
++        }
++
 +        internal static long Bound(object value, int depth)
 +        {
 +            if (value == null || value is bool)
 +                return 5;
 +            var text = value as string;
 +            if (text != null)
-+                return 6L * text.Length + 2; // At worst every character is \u0000.
++                return TextBound(text) + 2;
 +            if (value is int || value is long || value is double || value is uint || value is short ||
 +                value is ushort || value is byte || value is ulong || value is float || value is decimal)
 +                return 40;
@@ -1061,7 +1365,7 @@ index 0000000..d786f4c
 +                    long part = Bound(field.Value, depth + 1);
 +                    if (part == Unknown)
 +                        return Unknown;
-+                    total += 6L * field.Key.Length + 4 + part;
++                    total += TextBound(field.Key) + 4 + part;
 +                }
 +                return total;
 +            }
