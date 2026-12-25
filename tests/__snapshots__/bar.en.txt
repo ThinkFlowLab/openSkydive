@@ -378,7 +378,7 @@ aria-label: Collapse
 ## paused where the mouse pauses nothing
 title: Paused
 Paused
-title: Resume: Goes on from where it paused.
+title: Resume: Goes on from where it was.
 aria-label: Resume
 title: Pause: Holds the task until you resume it.
 aria-label: Pause
@@ -406,7 +406,7 @@ aria-label: Stop
 step 1
 step 2
 Holding…
-title: Resume: Goes on from where it paused.
+title: Resume: Goes on from where it was.
 aria-label: Resume
 title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
 aria-label: Collapse
@@ -424,7 +424,7 @@ aria-label: Collapse
 ## paused over a click nobody was asked about
 title: Paused: a step may have clicked 'E1' (text on the screen), which you were not asked about. Look at the app, then resume or stop.
 Paused: a step may have clicked 'E1' (text on the screen), which you were not asked about. Look at the app, then resume or stop.
-title: Resume: Goes on from where it paused.
+title: Resume: Goes on from where it was.
 aria-label: Resume
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
@@ -596,7 +596,7 @@ title: Cloud voice on
 Cloud voice on
 title: 已听到“改成蓝色”，指令未执行。任务已暂停，请重说改动或手动继续。
 已听到“改成蓝色”，指令未执行。任务已暂停，请重说改动或手动继续。
-title: Resume: Goes on from where it paused.
+title: Resume: Goes on from where it was.
 aria-label: Resume
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
@@ -607,7 +607,7 @@ aria-label: Expand
 (as before, but)
 - title: 已听到“改成蓝色”，指令未执行。任务已暂停，请重说改动或手动继续。
 - 已听到“改成蓝色”，指令未执行。任务已暂停，请重说改动或手动继续。
-- title: Resume: Goes on from where it paused.
+- title: Resume: Goes on from where it was.
 - aria-label: Resume
 + title: 已听到“改成蓝色”，指令未执行。请重说或输入完整指令。
 + 已听到“改成蓝色”，指令未执行。请重说或输入完整指令。
@@ -1085,7 +1085,7 @@ aria-label: Collapse
 ## paused, pill
 title: Paused
 Paused
-title: Resume: Goes on from where it paused.
+title: Resume: Goes on from where it was.
 aria-label: Resume
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
@@ -1314,7 +1314,7 @@ aria-label: Expand
 ## stopped, pill
 title: Stopped
 Stopped
-title: Resume: Goes on from where it paused.
+title: Resume: Goes on from where it was.
 aria-label: Resume
 title: Dismiss: Closes this. A finished task stays in History.
 aria-label: Dismiss
@@ -1323,7 +1323,7 @@ aria-label: Expand
 
 ## stopped, panel
 Stopped
-title: Resume: Goes on from where it paused.
+title: Resume: Goes on from where it was.
 aria-label: Resume
 placeholder: Type what to do
 aria-label: What to do
@@ -1353,7 +1353,7 @@ aria-label: Collapse
 ## stopped with cloud voice
 title: Stopped. Cloud voice is off
 Stopped. Cloud voice is off
-title: Resume: Goes on from where it paused.
+title: Resume: Goes on from where it was.
 aria-label: Resume
 title: Dismiss: Closes this. A finished task stays in History.
 aria-label: Dismiss
@@ -1403,29 +1403,60 @@ aria-label: Collapse
 ## follow up
 (as before, but)
 
+## stopped, a plan run for real
+title: Stopped
+Stopped
+title: Resume in Act: Goes on from where it was.
+aria-label: Resume in Act
+title: Dismiss: Closes this. A finished task stays in History.
+aria-label: Dismiss
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
+
 ## stopped, opened
-(as before, but)
-- ↳ export the report
-- title: Starts fresh. The last task is not passed on.
-- New task
-- placeholder: Listening… say or type a follow-up
-- Stopped
-+ title: Resume: Goes on from where it paused.
-+ aria-label: Resume
-+ title: Goes on from this task. It remembers what was asked.
-+ ↪ Follow up
-+ placeholder: Listening… say or type what to do
-+ Try
-+ Open Calculator, calculate 12 × 7, and leave the result on screen
-+ List my open windows
-+ Summarize what is on my screen
-+ Note: cloud models may receive screen content when summarizing or acting.
-+ Enter to run · Esc Esc to stop · Move mouse or type to pause
+Stopped
+title: export the report
+export the report
+title: Resume: Goes on from where it was.
+aria-label: Resume
+title: Goes on from this task. It remembers what was asked.
+↪ Follow up
+placeholder: Listening… say or type what to do
+aria-label: What to do
+title: Stop listening
+aria-label: Microphone
+K2
+title: Keep listening: Listens again after each task, and runs what you say.
+aria-label: Keep listening
+title: It clicks and types for you, with the app in front.
+Run
+aria-label: Mode
+title: It clicks and types for you, with the app in front.
+Act
+title: It clicks and types for you, without bringing the app to the front. Your mouse and keyboard pause it only during a step that takes them over.
+Background
+title: It plans every step and shows them, but touches nothing.
+Dry run
+title: It points at where to click, and you do the clicking.
+Guide
+title: History: Your finished tasks. Open one to see it or run it again.
+aria-label: History
+title: Settings: Models, voice, privacy and shortcuts.
+aria-label: Settings
+Listening
+Try
+Open Calculator, calculate 12 × 7, and leave the result on screen
+List my open windows
+Summarize what is on my screen
+Note: cloud models may receive screen content when summarizing or acting.
+Enter to run · Esc Esc to stop · Move mouse or type to pause
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
 
 ## done, opened
 (as before, but)
 - Stopped
-- title: Resume: Goes on from where it paused.
+- title: Resume: Goes on from where it was.
 - aria-label: Resume
 - title: Goes on from this task. It remembers what was asked.
 - ↪ Follow up
@@ -1586,7 +1617,7 @@ aria-label: Collapse
 + Paused
 + Got it. The agent reads this once it goes on.
 + Paused
-+ title: Resume: Goes on from where it paused.
++ title: Resume: Goes on from where it was.
 + aria-label: Resume
 
 ## change read
@@ -1594,7 +1625,7 @@ aria-label: Collapse
 - Paused
 - Got it. The agent reads this once it goes on.
 - Paused
-- title: Resume: Goes on from where it paused.
+- title: Resume: Goes on from where it was.
 - aria-label: Resume
 + Working
 + Sending your change…
@@ -2052,7 +2083,7 @@ aria-label: Stop
 step 1
 step 2
 Paused by voice
-title: Resume: Goes on from where it paused.
+title: Resume: Goes on from where it was.
 aria-label: Resume
 title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
 aria-label: Collapse
@@ -2102,7 +2133,7 @@ title: Paused
 Paused
 title: Request queued. Open the panel for options.
 Request queued. Open the panel for options.
-title: Resume: Goes on from where it paused.
+title: Resume: Goes on from where it was.
 aria-label: Resume
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
@@ -2146,7 +2177,7 @@ title: Cloud voice on
 Listening
 title: Paused. Repeat your change, or Resume
 Paused. Repeat your change, or Resume
-title: Resume: Goes on from where it paused.
+title: Resume: Goes on from where it was.
 aria-label: Resume
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop

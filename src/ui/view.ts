@@ -1020,8 +1020,18 @@ const failedButtons = (state: OverlayState): ButtonSpec[] => [...retryOf(state),
 /** Nothing was asked when the settings could not be read, so there is nothing to run again. */
 const retryOf = (state: OverlayState): ButtonSpec[] => (state.request === "" ? [] : [own(state, "retry")]);
 
+/** Resume says the mode it goes on in where that is not the person's: a plan that was run for real clicks again. */
+function resumeStopped(state: OverlayState): ButtonSpec {
+  const button = own(state, "resume");
+  const mode = resumable(state)?.mode;
+  if (mode === undefined || mode === state.mode) return button;
+  const text = textIn(state.uiLocale);
+  const label = fill(text.bar.buttons.resume.inMode, { mode: modeText(mode, text).label });
+  return { ...button, label, tooltip: tooltipOf(state, label, text.bar.buttons.resume.help) };
+}
+
 const stoppedButtons = (state: OverlayState): ButtonSpec[] =>
-  resumable(state) === undefined ? [own(state, "dismiss")] : [own(state, "resume"), own(state, "dismiss"), own(state, "expand")];
+  resumable(state) === undefined ? [own(state, "dismiss")] : [resumeStopped(state), own(state, "dismiss"), own(state, "expand")];
 
 const ENDED: readonly Phase[] = ["done", "failed", "stopped"];
 
@@ -1813,7 +1823,7 @@ class Panel {
 
   private updateGoOn(state: OverlayState): void {
     // Typed words are a request of their own, which Resume would leave out.
-    this.goOn.update(resumable(state) === undefined || state.draft.trim() !== "" ? [] : [own(state, "resume")], NO_KEY_LABELS);
+    this.goOn.update(resumable(state) === undefined || state.draft.trim() !== "" ? [] : [resumeStopped(state)], NO_KEY_LABELS);
   }
 
   private updateInput(state: OverlayState, labels: KeyLabels): void {

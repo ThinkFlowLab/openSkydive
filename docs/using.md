@@ -88,7 +88,8 @@ its conversation, so "now delete it" still knows what "it" is. The classic agent
 says so: stop it, open the bar, press **Follow up** and send the change.
 
 **Stop** ends a task at once. **Resume**, the triangle that comes in its place, starts a new task that is told what the
-stopped one was asked, and to look at the screen first and go on from there.
+stopped one was asked, and to look at the screen first and go on from there. It runs in the mode the stopped task ran
+in, unless you picked another since. After a stopped **Run it for real** that is Act, and the button says so.
 
 After a stop, what you type in the opened bar starts a new task that knows nothing of the stopped one. Press **Follow
 up** over the box to go on from it with your own words. After a task is done or failed it is the other way round: what
