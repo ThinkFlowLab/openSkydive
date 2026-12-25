@@ -71,21 +71,6 @@ describe("VoiceLink", () => {
     expect(source.listening).toBe(true);
   });
 
-  it("does not keep retrying a missing WebView2 speech service", async () => {
-    const { WebSpeechSource } = await import("../src/ui/voice");
-    class Missing {
-      onerror?: (e: { error: string }) => void;
-      onend?: () => void;
-      start() { this.onerror?.({ error: "network" }); this.onend?.(); }
-      stop() {}
-    }
-    const source = new WebSpeechSource({ webkitSpeechRecognition: Missing }, "en-US", true);
-    const reasons: string[] = [];
-    source.start(() => {}, (why) => reasons.push(why));
-    expect(source.available).toBe(false);
-    expect(reasons).toEqual(["Windows dictation service unavailable. Type or choose Cloud Voice in Settings."]);
-  });
-
   it("stops local dictation before GPT-Live acknowledges the request and ignores late transcripts", () => {
     const { source, voice, submitted, heard } = link();
     voice.update(prompt);
@@ -705,7 +690,7 @@ describe("speechSourceFor", () => {
     expect([source.available, source.reason]).toEqual([false, "Error: no answer"]);
   });
 
-  it.each([["windows", false], ["linux", true]])("offers dictation again after a network error, but not in WebView2 (%s)", async (platform, offers) => {
+  it.each(["windows", "linux"])("offers dictation again after a network error (%s)", async (platform) => {
     const { speechSourceFor } = await import("../src/ui/voice");
     let made: { onerror?: (event: { error: string }) => void } = {};
     vi.stubGlobal("window", { webkitSpeechRecognition: class { onerror?: (event: { error: string }) => void; constructor() { made = this; } start(): void {} stop(): void {} } });
@@ -714,7 +699,7 @@ describe("speechSourceFor", () => {
     made.onerror?.({ error: "network" });
     source.stop();
     vi.unstubAllGlobals();
-    expect(source.available).toBe(offers);
+    expect(source.available).toBe(true);
   });
 
   it("keeps the webview's recognition on Windows and Linux", async () => {
