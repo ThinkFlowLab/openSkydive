@@ -24,8 +24,13 @@ It has two tools:
   taken sooner, once the window has reported a change and is quiet, when nobody looks at it: the click has no check,
   the plan itself does not ask about it, and the next step clicks another numbered element. That next click then comes
   sooner too; its element is read again just before it, as always. Every picture the model sees waits the half second.
-  `OPENSKYDIVE_PLAN_QUICK_CLICKS=0` in the bridge's environment brings the half second back after every click, as does
-  a driver without patch 0013.
+  On Linux there is no such wait; the driver reads all the controls of the window after a click, which takes longer than
+  the click. After a click like the one above that read is left out (patch 0034): the
+  driver has then waited until the application reported a change and is quiet, 350 ms at most (patch 0032), where a
+  clock in the window does not count (patch 0044). A click that
+  had to be sent by the mouse is not waited for that way and keeps the read.
+  `OPENSKYDIVE_PLAN_QUICK_CLICKS=0` in the bridge's environment brings the half second and the read back after every
+  click, as does a driver without patch 0013 (on Linux: or 0034).
 
 With the local model installed it has two more, `locate` and `watch_and_click` (below).
 

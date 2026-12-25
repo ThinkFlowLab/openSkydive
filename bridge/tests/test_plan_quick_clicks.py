@@ -281,22 +281,23 @@ async def test_a_quick_click_on_a_risky_control_is_still_asked_about():
     assert asked[0] == asked[1] and len(asked[0]) == 1, asked
 
 
-def test_it_is_on_by_default_on_windows_only_needs_the_patch_and_0_turns_it_off(monkeypatch):
+def test_it_is_on_by_default_on_windows_and_linux_needs_the_patch_and_0_turns_it_off(monkeypatch):
     name = driver_options.PLAN_QUICK_CLICKS
-    assert not driver_options.plan_quick_clicks({}, "win32")  # conftest: the driver has no patch 0013
+    for system in ("win32", "linux"):
+        assert not driver_options.plan_quick_clicks({}, system)  # conftest: the driver has no patch 0013
     monkeypatch.setattr(driver_options, "element_click_supported", lambda: True)
-    for env in ({}, {name: ""}, {name: "1"}):
-        assert driver_options.plan_quick_clicks(env, "win32")
-    for value in ("0", " 0 "):
-        assert not driver_options.plan_quick_clicks({name: value}, "win32")
+    for system in ("win32", "linux"):
+        for env in ({}, {name: ""}, {name: "1"}):
+            assert driver_options.plan_quick_clicks(env, system)
+        for value in ("0", " 0 "):
+            assert not driver_options.plan_quick_clicks({name: value}, system)
 
     def asked():
-        raise AssertionError("the driver is looked at only on Windows")
+        raise AssertionError("the driver is not looked at on macOS")
 
     monkeypatch.setattr(driver_options, "element_click_supported", asked)
-    for system in ("darwin", "linux"):
-        for env in ({}, {name: "1"}):
-            assert not driver_options.plan_quick_clicks(env, system)
+    for env in ({}, {name: "1"}):
+        assert not driver_options.plan_quick_clicks(env, "darwin")
 
 
 class EarlyPicture(dict):
