@@ -6,7 +6,7 @@ import { el } from "../ui/dom";
 import { repositoryLink } from "../ui/starPrompt";
 import { dictationNote } from "../ui/voice";
 import type { View } from "../core/overlayState";
-import { modelCheckHint, classifyModelConnection, type Appearance, type HistoryItem, type Install, type Language, type Settings, type SettingsApi, type UpdateStatus } from "./api";
+import { modelCheckHint, classifyModelConnection, type HistoryItem, type Install, type Language, type Settings, type SettingsApi, type UpdateStatus } from "./api";
 import { Drafts, hasUnsaved } from "./drafts";
 import { realtimeInUse, taskModelInUse, tasksInUse } from "./inUse";
 import { changed, createModelPicker, whileLocked } from "./modelPicker";
@@ -110,21 +110,6 @@ class Refusals {
   private sayAgainIfReplaced(reason: string, control: HTMLElement): void {
     if (this.loading > 0) this.late.push([reason, control]);
   }
-}
-
-/** One choice out of a few, side by side in one row. */
-function segments<K extends "appearance" | "defaultView">(name: K, { label, help }: Named, options: [Settings[K], string][], { follow, save }: Saving): HTMLElement {
-  const buttons = options.map(([value, text]) => {
-    const input = el("input", { type: "radio", name, value });
-    follow((stored) => (input.checked = value === stored[name]));
-    input.addEventListener("change", () => input.checked && void save(() => ({ [name]: value }), input));
-    return el("label", {}, [input, el("span", {}, [text])]);
-  });
-  return el("div", { class: "field-row" }, [
-    el("span", { class: "label" }, [label]),
-    el("div", { class: "segments", role: "radiogroup", "aria-label": label, "aria-describedby": `${name}-hint` }, buttons),
-    el("span", { class: "hint", id: `${name}-hint` }, [help]),
-  ]);
 }
 
 /** What saving a model did: nothing for the next task while a realtime model runs the tasks. Empty once another model was saved elsewhere. */
@@ -658,12 +643,8 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     },
     async appearance(into) {
       const text = settingsText().appearance;
-      const platform = api.platform();
       into.append(
         toggle(text.mascot, "showMascot"),
-        segments("appearance", platform === "linux" ? { ...text.place, help: text.placeOnLinux } : text.place,
-          [["pill", text.top], ["popover", platform === "mac" ? text.menuBar : text.tray]], { follow, save }),
-        segments("defaultView", text.view, [["pill", text.currentStep], ["panel", text.allSteps]], { follow, save }),
         voice ? toggle(text.mic, "micOn") : unavailableToggle(text.mic.label, voiceUnavailable()),
       );
       into.append(await startAtLoginRow());

@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { View } from "../src/core/overlayState";
 import { parseEvent, type AgentCommand } from "../src/core/protocol";
 import { routeRemote } from "../src/core/remoteRouter";
 import { NO_KEY_LABELS } from "../src/core/shortcuts";
@@ -28,7 +27,7 @@ function say(line: Record<string, unknown>): void {
 }
 
 /** The overlay with its view and shell calls, as `src/main.ts` joins them. */
-function overlay(defaultView: View): void {
+function overlay(): void {
   document.body.innerHTML = '<div id="root"></div>';
   sent = [];
   calls = [];
@@ -42,7 +41,6 @@ function overlay(defaultView: View): void {
     clock: () => 0,
     newTaskId: () => `t${++id}`,
     openPane: () => {},
-    preferences: { defaultView },
   });
   say({ type: "live_voice", voice_provider: "qwen", on: true, connected: true, spent_usd: 0, reason: "" });
 }
@@ -77,7 +75,7 @@ function moves(what: () => void): string[] {
 
 beforeEach(() => {
   vi.useFakeTimers();
-  overlay("pill");
+  overlay();
 });
 afterEach(() => {
   controller.dispose();
@@ -173,13 +171,11 @@ describe("while the person types a change in the panel", () => {
   });
 });
 
-it("keeps the keyboard of a person typing in the box when a spoken request starts in the panel", () => {
-  overlay("panel");
+it("keeps the words of a person typing in the box when a spoken request starts", () => {
   controller.handle({ type: "open" });
   type("and then");
-  expect(moves(() => say({ type: "voice_request", text: "Export this report", heard: "Export this report", submit: true }))).toEqual([]);
+  expect(moves(() => say({ type: "voice_request", text: "Export this report", heard: "Export this report", submit: true }))).toEqual(["return_focus"]);
   expect(sent.at(-1)).toMatchObject({ type: "start", text: "Export this report" });
-  expect(document.activeElement).toBe(box());
   controller.handle({ type: "stop" });
   controller.handle({ type: "open" });
   expect(box().value).toBe("and then");
@@ -263,7 +259,7 @@ describe("the keyboard goes back", () => {
   });
 
   it("when cloud voice put its own words in the box and the person started them by voice", () => {
-    overlay("panel");
+    overlay();
     controller.handle({ type: "open" });
     type("and then");
     type("");
@@ -295,8 +291,7 @@ describe("the keyboard goes back", () => {
   });
 });
 
-it.each(["pill", "panel"] as const)("a follow-up tried again on the %s gives the keyboard back, also with words in the box", (view) => {
-  overlay(view);
+it("a follow-up tried again gives the keyboard back, also with words in the box", () => {
   watching();
   say({ type: "done", task: "t1", summary: "Found it", steps: 1 });
   controller.handle({ type: "submit", text: "now delete it" });
@@ -310,7 +305,6 @@ it.each(["pill", "panel"] as const)("a follow-up tried again on the %s gives the
 });
 
 it("another agent's task leaves the keyboard to the app the person is in, also with words in the box", () => {
-  overlay("panel");
   controller.handle({ type: "open" });
   type("delete the old");
   const request = { type: "run_task", text: "Export the ledger", mode: "act" } as const;

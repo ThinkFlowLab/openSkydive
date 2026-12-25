@@ -150,24 +150,26 @@ Shortcuts → *Show shortcuts on buttons* hides the key caps.
 
 ## Appearance
 
-Settings → Appearance has three choices, each independent of the others:
+The bar opens at the top of the screen. Drag it by any empty part to where you want it, on any screen; it stays there.
+Double-click an empty part to send it back. When a step uses the shared mouse, its clicks pass through the bar for
+up to 3 seconds; the bar's own buttons cannot be clicked meanwhile. **Esc Esc** still stops the task, unless that step
+presses keys itself.
 
-- **Show mascot** (on by default): Glide the owl sits in the bottom-right corner and shows by its pose how the task is
-  going. Click it to open the bar, or drag it anywhere on the screen; it stays there. Right-click it and choose
-  **Hide until next start** to send it away until you open openSkydive again, or until you turn **Show mascot** off
-  and on. While the agent clicks and types, clicks pass through it.
-- **Bar position**: **Top of screen** (default) or **Under the menu bar icon** (**By the tray icon** on Windows). On
-  Linux the bar opens at the top either way. When a step uses the shared mouse, its clicks pass through the bar for
-  up to 3 seconds; the bar's own buttons cannot be clicked meanwhile. **Esc Esc** still stops the task, unless that step
-  presses keys itself.
-- **While a task runs**: what the bar shows, from the next task you send:
-  - **Current step** (default), the pill: one line that keeps its width while the task works or is paused. A question or a
-    failure is wider and takes as many lines as it needs, with its buttons under it. A few seconds after a task is
-    done or stopped, the pill folds to a small **Done** or **Stopped**; its arrow opens the bar.
-  - **All steps**, the panel: every step with a tick, the full answer, earlier turns, and a box to follow up. When the
-    task ends, open the bar and click the mic to say the follow-up. **Keep listening**, the arrows beside the mic, does that
-    after each task of yours, until you turn it or the mic off; while the bar is closed nothing listens. The box says *Listening…* while dictation
-    listens, and a line under it why it does not. Empty the box while it listens to drop what you said. The next sentence then waits in the box for **Run**.
+**Settings → Appearance → Show mascot** (on by default): Glide the owl sits in the bottom-right corner and
+shows by its pose how the task is going. Click it to open the bar, or drag it anywhere on the screen; it stays there.
+Right-click it and choose **Hide until next start** to send it away until you open openSkydive again, or until you turn
+**Show mascot** off and on. While the agent clicks and types, clicks pass through it.
+
+The bar has two sizes:
+
+- **The pill**, while a task runs: one line that keeps its width while the task works or is paused. A question or a
+  failure is wider and takes as many lines as it needs, with its buttons under it. Nothing the agent sends makes it
+  larger than that. A few seconds after a task is done or stopped, the pill folds to a small **Done** or **Stopped**; its
+  arrow opens the bar.
+- **The panel**, once you open it: every step with a tick, the full answer, earlier turns, and a box to follow up. When the
+  task ends, open the bar and click the mic to say the follow-up. **Keep listening**, the arrows beside the mic, does that
+  after each task of yours, until you turn it or the mic off; while the bar is closed nothing listens. The box says *Listening…* while dictation
+  listens, and a line under it why it does not. Empty the box while it listens to drop what you said. The next sentence then waits in the box for **Run**.
 
 <table>
   <tr>
@@ -180,14 +182,14 @@ Settings → Appearance has three choices, each independent of the others:
   </tr>
 </table>
 
-Press **⌥Space** to open the panel and type there, and again to go back to the pill. To start in the panel
-instead, choose **All steps** under "While a task runs".
+Press **⌥Space** to open the panel and type there, and again to put it back.
 
 The box grows with your request. **Enter** runs it and **Shift+Enter** starts a new line.
 
 **History** opens your finished tasks inside the panel. Click one to see its whole request and its result. **Edit and
 run again** puts the request back in the box and turns dictation off, so that it does not replace the request. Turn it
-on again with the microphone button: it listens once the box has no text you typed or put back. Cloud voice stays on, and a task you say to it still starts.
+on again with the microphone button: it listens once the box has no text you typed or put back. If it was on before, it is on again the next
+time you open the bar. Cloud voice stays on, and a task you say to it still starts.
 
 ### My language
 

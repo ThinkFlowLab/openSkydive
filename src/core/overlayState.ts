@@ -79,7 +79,7 @@ type VoiceSettings = Partial<Pick<Settings, "voiceApprovals" | "voicePictures" |
 
 /** What the overlay starts with: the stored settings, or its own defaults in the browser preview, which has none. */
 export function preferencesIn(
-  settings: (Pick<Settings, "micOn" | "defaultView" | "privateMode" | "privateApp"> & VoiceSettings & Partial<Pick<Settings, "mode">>) | null,
+  settings: (Pick<Settings, "micOn" | "privateMode" | "privateApp"> & VoiceSettings & Partial<Pick<Settings, "mode">>) | null,
 ): Preferences {
   if (settings === null) return {};
   const { mode = "act" } = settings;
@@ -87,18 +87,17 @@ export function preferencesIn(
 }
 
 /** The overlay's part of the settings, which can change while it is open. */
-export type Chosen = Pick<OverlayState, "defaultView" | "sharing"> & Partial<Pick<OverlayState, "micOn" | "voiceApprovals" | "voicePictures" | "demo" | "pauseOnInput" | "uiLocale">>;
+export type Chosen = Pick<OverlayState, "sharing"> & Partial<Pick<OverlayState, "micOn" | "voiceApprovals" | "voicePictures" | "demo" | "pauseOnInput" | "uiLocale">>;
 
-export function chosenIn(settings: Pick<Settings, "micOn" | "defaultView" | "privateMode" | "privateApp"> & VoiceSettings): Chosen {
-  const { micOn, defaultView, privateMode, privateApp, voicePictures = {}, model, pauseOnInput, uiLanguage } = settings;
+export function chosenIn(settings: Pick<Settings, "micOn" | "privateMode" | "privateApp"> & VoiceSettings): Chosen {
+  const { micOn, privateMode, privateApp, voicePictures = {}, model, pauseOnInput, uiLanguage } = settings;
   const voiceApprovals = settings.voiceApprovals !== false; // on unless turned off (settings from before it: on)
   const demo = model === undefined ? {} : { demo: isDemoModel(model) };
   const pause = pauseOnInput === undefined ? {} : { pauseOnInput };
   const uiLocale = uiLanguage === undefined ? {} : { uiLocale: resolveUiLocale(uiLanguage) };
-  if (!privateMode) return { micOn, defaultView, sharing: { kind: "all" }, voiceApprovals, voicePictures, ...demo, ...pause, ...uiLocale };
+  if (!privateMode) return { micOn, sharing: { kind: "all" }, voiceApprovals, voicePictures, ...demo, ...pause, ...uiLocale };
   return {
     micOn,
-    defaultView,
     sharing: privateApp === null || privateApp === "" ? { kind: "unpicked" } : { kind: "app", app: privateApp },
     voiceApprovals,
     voicePictures,
@@ -266,8 +265,6 @@ export interface OverlayState {
   elapsedMs: number;
   /** Which of the two views is on screen while a task is shown. */
   view: View;
-  /** The view a task goes to once it is sent, chosen in settings. */
-  defaultView: View;
   /** True while the bar holds the keyboard: the prompt, or a panel the person opened or typed in. */
   focused: boolean;
   /** Cloud voice turned the mic off, not the person: opening the closed bar turns it on again. */
@@ -463,10 +460,9 @@ const RUNNING: readonly Phase[] = ["thinking", "working", "guiding", "paused", "
 
 export const isRunning = (phase: Phase): boolean => RUNNING.includes(phase);
 
-export type Preferences = Partial<Pick<OverlayState, "micOn" | "micAtOpen" | "mode" | "defaultView" | "sharing" | "voiceApprovals" | "voiceSound" | "voicePictures" | "talkRead" | "demo" | "demoForced" | "pauseOnInput" | "setupGaps" | "uiLocale">>;
+export type Preferences = Partial<Pick<OverlayState, "micOn" | "micAtOpen" | "mode" | "sharing" | "voiceApprovals" | "voiceSound" | "voicePictures" | "talkRead" | "demo" | "demoForced" | "pauseOnInput" | "setupGaps" | "uiLocale">>;
 
 export function initialState(preferences: Preferences = {}): OverlayState {
-  const defaultView = preferences.defaultView ?? "pill";
   return {
     phase: "idle",
     mode: "act",
@@ -517,8 +513,7 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     setupGaps: NO_SETUP_GAPS,
     uiLocale: "en",
     ...preferences,
-    view: defaultView,
-    defaultView,
+    view: "pill",
     focused: false,
     micAtOpen: preferences.micAtOpen ?? preferences.micOn ?? true,
     micTaken: false,
@@ -539,7 +534,6 @@ const toIdle = (state: OverlayState): OverlayState => ({
   ...initialState(),
   mode: state.mode,
   micOn: state.micOn,
-  defaultView: state.defaultView,
   sharing: state.sharing,
   voiceApprovals: state.voiceApprovals,
   voiceSound: state.voiceSound,
@@ -560,7 +554,6 @@ const toIdle = (state: OverlayState): OverlayState => ({
   continuous: state.continuous,
   draft: state.typed ? state.draft : "",
   typed: state.typed,
-  view: state.defaultView,
 });
 
 /** What the bar says when a task was stopped. */

@@ -30,7 +30,7 @@ use crate::key_hold::{self, KeyLine};
 use crate::keys::{self, key_variable, KeyVault, ServerVault, SystemVault};
 use crate::layout::{
     area_of, bar_origin, bar_room, clamp_size, dragged, first_stop, mascot_area, mascot_origin, mascot_shows,
-    moved_to, popover_origin, spot_of, spot_origin, Area, Drag, MascotAway, Placement, Spot, ToldRoom,
+    moved_to, spot_of, spot_origin, Area, Drag, MascotAway, Placement, Spot, ToldRoom,
 };
 use crate::login_env;
 use crate::login_item;
@@ -42,7 +42,7 @@ use crate::providers::{required_variable, ADDRESS_VARIABLE, PROVIDERS};
 use crate::remote::{self, BarInbox, RemoteAction, RemoteHub, Reply};
 use crate::ring::{self, Marks, Ring};
 use crate::running_apps;
-use crate::settings::{Appearance, FileStore, InForce, OverlayMode, QwenWorkspace, Settings, SettingsStore, UiLanguage, VoicePictures, VoiceSource};
+use crate::settings::{FileStore, InForce, OverlayMode, QwenWorkspace, Settings, SettingsStore, UiLanguage, VoicePictures, VoiceSource};
 use crate::shortcuts::{self, Platform};
 use crate::install::{self, Installer, Install};
 use crate::update::{self, CheckError, Curl, LastCheck, Os, Update, Version, Wake};
@@ -419,15 +419,6 @@ fn with_app_notes(core: &Core, line: String) -> String {
     }
 }
 
-/// Where the person dragged the bar. The popover hangs from the tray icon, so a spot dragged in another style does not
-/// apply to it.
-fn bar_spot(core: &Core) -> Option<Spot> {
-    match core.store.load().appearance {
-        Appearance::Popover => None,
-        _ => *core.spot.lock().unwrap(),
-    }
-}
-
 /// The work area the bar goes to.
 fn bar_area(bar: &WebviewWindow, spot: Option<Spot>) -> Option<Area> {
     spot.and_then(|spot| area_of(spot, &work_areas(bar)))
@@ -438,7 +429,7 @@ fn bar_area(bar: &WebviewWindow, spot: Option<Spot>) -> Option<Area> {
 fn tell_room(app: &AppHandle) {
     let Some(bar) = window(app, BAR) else { return };
     let core = app.state::<Core>();
-    let Some(room) = bar_area(&bar, bar_spot(&core)).map(bar_room) else {
+    let Some(room) = bar_area(&bar, *core.spot.lock().unwrap()).map(bar_room) else {
         return;
     };
     let news = core.told_room.lock().unwrap().news(room);
@@ -452,19 +443,10 @@ fn tell_room(app: &AppHandle) {
 fn place_bar(app: AppHandle, width: f64, height: f64) -> Option<(f64, f64)> {
     let bar = window(&app, BAR)?;
     let core = app.state::<Core>();
-    let appearance = core.store.load().appearance;
-    let spot = bar_spot(&core);
-    let tray = (appearance == Appearance::Popover).then(|| tray_icon_area(&app, &bar)).flatten();
-    let area = tray.map(|(_, work)| work).or_else(|| bar_area(&bar, spot))?;
+    let spot = *core.spot.lock().unwrap();
+    let area = bar_area(&bar, spot)?;
     let (w, h) = clamp_size(area, width.ceil(), height.ceil());
-    let (x, y) = match (appearance, spot) {
-        (Appearance::Popover, _) => match tray {
-            Some((icon, _)) => popover_origin(icon, area, w, h),
-            None => bar_origin(area, w),
-        },
-        (_, Some(spot)) => spot_origin(spot, area, w, h),
-        (_, None) => bar_origin(area, w),
-    };
+    let (x, y) = spot.map_or_else(|| bar_origin(area, w), |spot| spot_origin(spot, area, w, h));
     move_bar(&bar, &core, (x, y, w, h), area);
     let room = bar_room(area);
     core.told_room.lock().unwrap().news(room); // the page reads it from this answer
@@ -515,10 +497,6 @@ fn begin_bar_drag(app: AppHandle, core: tauri::State<'_, Core>) {
 fn drag_bar(app: AppHandle, dx: f64, dy: f64) {
     let Some(bar) = window(&app, BAR) else { return };
     let core = app.state::<Core>();
-    // The style can switch to the popover mid-drag; the popover stays under the tray icon.
-    if core.store.load().appearance == Appearance::Popover {
-        return;
-    }
     let drag = *core.drag_from.lock().unwrap();
     let placed = *core.placed.lock().unwrap();
     let (Some(drag), Some(((_, _, w, h), _))) = (drag, placed) else {
@@ -2193,13 +2171,9 @@ fn round_corners(_window: &WebviewWindow) {}
 /// As `.mascot` in glass.css: the picture and its shadow, no larger, since the window takes clicks everywhere it covers.
 const MASCOT_PX: f64 = 136.0;
 
-/// Moves the bar and shows or hides the mascot, each only when its own setting changed.
+/// Shows or hides the mascot, only when its own setting changed.
 fn apply_look(app: &AppHandle, before: &Settings, after: &Settings) {
-    let change = before.look_change(after);
-    if change.moves_bar {
-        place_again(app);
-    }
-    if change.mascot {
+    if before.switches_mascot(after) {
         app.state::<Core>().mascot_away.lock().unwrap().switched();
         place_mascot(app);
     }
@@ -2249,25 +2223,6 @@ fn let_clicks_past(mascot: &WebviewWindow, on: bool) {
         eprintln!("openSkydive: could not change whether the mascot takes clicks: {error}");
     }
     opaque_layer(&mascot.as_ref().window());
-}
-
-/// Where the tray icon is now, read from the system; none where it does not say (Linux).
-fn tray_icon_area(app: &AppHandle, bar: &WebviewWindow) -> Option<(Area, Area)> {
-    let rect = app.tray_by_id(TRAY)?.rect().ok().flatten()?;
-    let (work, scale) = if cfg!(windows) {
-        let pos = rect.position.to_physical::<f64>(bar.scale_factor().ok()?);
-        let monitor = bar.monitor_from_point(pos.x, pos.y).ok().flatten()?;
-        (logical_work_area(&monitor), monitor.scale_factor())
-    } else {
-        work_area(bar)?
-    };
-    let position = rect.position.to_logical::<f64>(scale);
-    let size = rect.size.to_logical::<f64>(scale);
-    if size.width <= 0.0 || size.height <= 0.0 {
-        return None;
-    }
-    let icon = Area { x: position.x, y: position.y, w: size.width, h: size.height, scale };
-    Some((icon, work))
 }
 
 /// The menu bar glyph: one colour, drawn as a template so macOS tints it for light and dark menu bars.

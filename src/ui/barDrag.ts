@@ -101,8 +101,8 @@ export function attachDrag(root: HTMLElement, shell: Invoker, commands: DragComm
 const BAR_DRAG: DragCommands = { begin: "begin_bar_drag", move: "drag_bar", end: "end_bar_drag" };
 
 /** Lets a person drag the bar by any empty part of it, and double-click it back to its default place. */
-export function attachBarDrag(root: HTMLElement, shell: Invoker, movable: () => boolean, schedule: Schedule): void {
-  const takes = (event: MouseEvent): boolean => movable() && !ownsPointer(event.target);
+export function attachBarDrag(root: HTMLElement, shell: Invoker, schedule: Schedule): void {
+  const takes = (event: MouseEvent): boolean => !ownsPointer(event.target);
   const dragged = attachDrag(root, shell, BAR_DRAG, takes, schedule);
   root.addEventListener("click", (event) => {
     if (dragged() && !ownsPointer(event.target)) event.stopImmediatePropagation();

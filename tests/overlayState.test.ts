@@ -502,7 +502,7 @@ it("starts the next guide at its first pointer", () => {
 });
 
 it("goes by the pause setting its task began with: a change counts from the next one", () => {
-  const chosen = { sharing: { kind: "all" }, defaultView: "pill", pauseOnInput: false } as unknown as Chosen;
+  const chosen = { sharing: { kind: "all" }, pauseOnInput: false } as unknown as Chosen;
   const changed = reduce(submitted(), { type: "ui/setPreferences", chosen });
   expect([handsPause(initialState()), handsPause(submitted()), handsPause(changed)]).toEqual([true, true, true]);
   const next = run([{ type: "done", task: "t1", summary: "ok", steps: 1 }, { type: "ui/open" }, { type: "ui/submit", task: "t2", text: "More", at: 1 }], changed);
@@ -675,11 +675,6 @@ describe("two views: the pill and the panel", () => {
     expect(submitted()).toMatchObject({ view: "pill", focused: false });
   });
 
-  it("goes to the panel instead when that is the chosen view", () => {
-    const state = run([{ type: "ui/open" }, { type: "ui/submit", task: "t1", text: "x", at: 0 }], initialState({ defaultView: "panel" }));
-    expect(state).toMatchObject({ view: "panel", focused: false });
-  });
-
   it("expands a running task into the panel and takes the keyboard when opened", () => {
     expect(reduce(submitted(), { type: "ui/open" })).toMatchObject({ phase: "thinking", view: "panel", focused: true });
   });
@@ -721,10 +716,6 @@ describe("two views: the pill and the panel", () => {
     expect(fresh.turns).toEqual([]);
   });
 
-  it("changes the chosen view from settings", () => {
-    const chosen = { defaultView: "panel", sharing: { kind: "all" } } as const;
-    expect(reduce(initialState(), { type: "ui/setPreferences", chosen }).defaultView).toBe("panel");
-  });
 });
 
 describe("preferences from settings", () => {
@@ -743,9 +734,9 @@ describe("a task that ran before the page was loaded", () => {
   const pickUp = { type: "ui/pickUp", task: "t1", text: "Export", at: 1_000, fromAgent: true, mode: "background" } as const;
 
   it("runs on the bar as it did, without taking the keyboard", () => {
-    const shown = reduce(initialState({ defaultView: "panel", sharing: { kind: "app", app: "Mail" } }), pickUp);
+    const shown = reduce(initialState({ sharing: { kind: "app", app: "Mail" } }), pickUp);
     expect(shown).toMatchObject({ phase: "thinking", task: "t1", request: "Export", mode: "act", agentsMode: "background", startedAt: 1_000 });
-    expect(shown).toMatchObject({ fromAgent: true, shared: "Mail", focused: false, view: "panel", followUp: false });
+    expect(shown).toMatchObject({ fromAgent: true, shared: "Mail", focused: false, view: "pill", followUp: false });
     expect(reduce(shown, { type: "step", task: "t1", n: 1, title: "Clicking Export", dry: false }).phase).toBe("working");
   });
 
@@ -802,7 +793,7 @@ describe("private mode", () => {
   });
 
   it("keeps the app a task shares when the setting changes while it runs", () => {
-    const chosen = { defaultView: "pill", sharing: { kind: "all" } } as const;
+    const chosen = { sharing: { kind: "all" } } as const;
     const running = reduce(submit(initialState({ sharing: mail })), { type: "ui/setPreferences", chosen });
     expect(running.shared).toBe("Mail");
     const next = submit(reduce(running, { type: "ui/stop" }));
@@ -810,31 +801,29 @@ describe("private mode", () => {
   });
 
   it("starts from the stored settings, or from its own defaults when there are none", () => {
-    const stored = { micOn: false, defaultView: "panel", privateMode: true, privateApp: "Mail" } as const;
-    expect(preferencesIn(stored)).toEqual({ micOn: false, mode: "act", defaultView: "panel", sharing: mail, voiceApprovals: true, voicePictures: {} });
+    const stored = { micOn: false, privateMode: true, privateApp: "Mail" } as const;
+    expect(preferencesIn(stored)).toEqual({ micOn: false, mode: "act", sharing: mail, voiceApprovals: true, voicePictures: {} });
     expect(preferencesIn(null)).toEqual({});
   });
 
   it("starts in the mode the person last picked", () => {
-    const stored = { micOn: true, defaultView: "pill", privateMode: false, privateApp: null, mode: "dry" } as const;
+    const stored = { micOn: true, privateMode: false, privateApp: null, mode: "dry" } as const;
     expect(initialState(preferencesIn(stored)).mode).toBe("dry");
   });
 
   it("reads the setting: off shares every app, on with no pick shares none yet", () => {
     const sharing = (privateMode: boolean, privateApp: string | null) =>
-      chosenIn({ micOn: true, defaultView: "panel", privateMode, privateApp }).sharing;
+      chosenIn({ micOn: true, privateMode, privateApp }).sharing;
     expect(sharing(false, "Mail")).toEqual({ kind: "all" });
     expect(sharing(true, null)).toEqual({ kind: "unpicked" });
     expect(sharing(true, "")).toEqual({ kind: "unpicked" });
     expect(sharing(true, "Mail")).toEqual(mail);
-    expect(chosenIn({ micOn: true, defaultView: "panel", privateMode: true, privateApp: "Mail" }).defaultView).toBe("panel");
   });
 
   it("tracks Demo mode, forced Demo, and pauseOnInput across settings and task resets", () => {
     const demo = chosenIn({
       micOn: true,
-      defaultView: "pill",
-      privateMode: false,
+          privateMode: false,
       privateApp: null,
       pauseOnInput: false,
       model: { provider: "demo", model: "scripted" },
@@ -843,8 +832,7 @@ describe("private mode", () => {
     expect(demo.pauseOnInput).toBe(false);
     const real = chosenIn({
       micOn: true,
-      defaultView: "pill",
-      privateMode: false,
+          privateMode: false,
       privateApp: null,
       pauseOnInput: true,
       model: { provider: "openrouter", model: "qwen/qwen4-35b-a3b" },
@@ -860,8 +848,7 @@ describe("private mode", () => {
   it("tracks setupGaps and uiLocale across settings updates and resets to idle", () => {
     const zh = chosenIn({
       micOn: true,
-      defaultView: "pill",
-      privateMode: false,
+          privateMode: false,
       privateApp: null,
       uiLanguage: "zh-CN",
       language: "en",
@@ -1335,7 +1322,6 @@ describe("the drawers", () => {
 
   it("do not open where no panel shows them", () => {
     expect(run([toggle("history")]).drawer).toBeNull();
-    expect(reduce(initialState({ defaultView: "panel" }), toggle("history")).drawer).toBeNull();
     expect(run([...started, toggle("history")]).drawer).toBeNull();
   });
 

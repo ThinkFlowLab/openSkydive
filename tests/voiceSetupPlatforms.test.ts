@@ -3,7 +3,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /** The settings as the core tells them once something was saved. */
-const SAVED = { model: { provider: "openrouter", model: "m" }, voiceSource: "gemini", voiceOn: null, voicePictures: {}, appearance: "pill", micOn: true, defaultView: "pill", privateMode: false, privateApp: null };
+const SAVED = { model: { provider: "openrouter", model: "m" }, voiceSource: "gemini", voiceOn: null, voicePictures: {}, micOn: true, privateMode: false, privateApp: null };
 const MODEL = { provider: "openrouter", model: "anthropic/claude-haiku-5.5" };
 
 /** The app's commands as the windows call them, on this platform. */
@@ -15,7 +15,7 @@ function app(platform: string, asked: string[], answer: (command: string, args: 
     if (own !== undefined) return own;
     switch (command) {
       case "platform": return platform;
-      case "get_settings": return { model: MODEL, taskModel: "configured", customAddress: null, voiceSource: "gemini", appearance: "pill", micOn: true };
+      case "get_settings": return { model: MODEL, taskModel: "configured", customAddress: null, voiceSource: "gemini", micOn: true };
       case "key_status": return { variable: "OPENROUTER_API_KEY", found: true, addressFound: false };
       case "permission_status": return { accessibility: true, screen: true };
       case "get_bindings": return { toggle: "Alt+Space" };

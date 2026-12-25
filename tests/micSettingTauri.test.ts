@@ -5,7 +5,7 @@ type Handler = (message: { payload: unknown }) => void;
 it("the desktop bar takes a changed microphone switch from Settings without a restart", async () => {
   document.body.innerHTML = '<div id="root"></div>';
   Object.assign(globalThis, { ResizeObserver: class { observe(): void {} } });
-  const settings = { micOn: true, defaultView: "pill", privateMode: false, privateApp: null, appearance: "pill", language: "auto" };
+  const settings = { micOn: true, privateMode: false, privateApp: null, language: "auto" };
   const answers: Record<string, unknown> = {
     platform: "mac", get_bindings: {}, voice_status: { available: true, reason: null }, voice_in_use: "dictation", get_settings: settings, voice_on_open: "gemini",
   };

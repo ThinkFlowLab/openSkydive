@@ -205,7 +205,7 @@ describe("VoiceLink", () => {
 
   describe("Keep listening", () => {
     const on = state(keep);
-    const chosen = { sharing: { kind: "all" }, defaultView: "pill" } as unknown as Chosen;
+    const chosen = { sharing: { kind: "all" } } as unknown as Chosen;
     const kept = (from: OverlayState, action: OverlayInput): boolean => reduce(from, action).continuous;
 
     it("stays on when other settings change, and goes off with the microphone's switch", () => {
@@ -260,7 +260,7 @@ describe("VoiceLink", () => {
 
   it("drops Keep listening when leaving Private mode brings another voice back", () => {
     const talk = { source: "qwen", ready: true, startsWithBar: true } as const;
-    const chosen = { sharing: { kind: "all" }, defaultView: "pill" } as unknown as Chosen;
+    const chosen = { sharing: { kind: "all" } } as unknown as Chosen;
     const mail = { ...state([{ type: "ui/open" }]), talk, sharing: { kind: "app", app: "Mail" } } as OverlayState;
     const on = reduce(mail, { type: "ui/toggleContinuous" });
     expect([on.continuous, reduce(on, { type: "ui/setPreferences", chosen }).continuous]).toEqual([true, false]);
@@ -319,7 +319,7 @@ describe("VoiceLink", () => {
 
   it("does not listen on its own when a task ends in a panel nobody opened", () => {
     const { source, voice } = link();
-    voice.update([...running, ended.done].reduce(reduce, initialState({ defaultView: "panel" })));
+    voice.update({ ...state([...running, ended.done]), view: "panel" });
     expect(source.listening).toBe(false);
   });
 

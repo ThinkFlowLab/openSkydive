@@ -96,14 +96,9 @@ acting, amber is your move, green is finished, red is stop or failure.
 - Before sending, deleting, paying or entering a password, it asks and waits.
 - A follow-up after Done continues the same conversation.
 
-**Appearance**, chosen in Settings. The bar opens in one of two places, and the mascot is a separate switch, on by
-default:
-
-| Choice | What you see |
-|---|---|
-| Top of screen (default) | Bar and pill at the top centre. Click the pill for the step list. |
-| Under the menu bar icon | A panel under the menu bar or tray icon, with the step list. |
-| Show mascot (on by default) | Glide the owl in a corner, beside either bar. The pose is the status. |
+**Appearance.** The bar opens at the top centre of the screen and can be dragged. A task runs in the small pill, and
+the arrow or the shortcut opens the step list. Glide the owl sits in a corner and shows the status by its pose; a
+switch in Settings, on by default, hides it.
 
 **Shortcuts.** Global and rebindable; a clash is flagged before saving.
 

@@ -1,13 +1,10 @@
 import { textIn, type UiLocale } from "../i18n";
-import type { OverlayState, View } from "../core/overlayState";
+import type { OverlayState } from "../core/overlayState";
 import type { ModelRef } from "../core/modelRef";
 import type { OverlayMode } from "../core/protocol";
 import type { Platform } from "../core/shortcuts";
 import type { VoiceKeeper } from "../ui/controller";
 import type { QwenWorkspace, VoiceSetupApi, VoiceSource } from "../ui/voiceChecklist";
-
-/** Where the bar opens: the top of the screen, or under the tray icon. */
-export type Appearance = "pill" | "popover";
 
 /** A realtime model that can take the configured model's seat; `gemini-live` is "Streaming" in the window. */
 export type BrainId = "qwen-omni" | "gemini-live";
@@ -34,10 +31,7 @@ export interface Settings {
   qwenWorkspace: QwenWorkspace | null;
   /** Off ("configured") until picked here; the core refuses a realtime model in Private mode and without its key. */
   taskModel: TaskModel;
-  appearance: Appearance;
   showMascot: boolean;
-  /** Where a task goes once it is sent: the steady pill, or the full panel. */
-  defaultView: View;
   /** The mode the person last picked in the overlay, which starts in it. */
   mode: OverlayMode;
   micOn: boolean;

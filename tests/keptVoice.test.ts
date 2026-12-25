@@ -3,7 +3,7 @@ import { chosenIn, initialState, preferencesIn, reduce, type OverlayState } from
 import type { AgentCommand, AgentEvent, VoiceProvider } from "../src/core/protocol";
 import { Controller, type VoiceKeeper } from "../src/ui/controller";
 
-const STORED = { micOn: true, defaultView: "pill", privateMode: false, privateApp: null } as const;
+const STORED = { micOn: true, privateMode: false, privateApp: null } as const;
 const PICTURES: OverlayState["voicePictures"] = { qwen: { task: true, idle: false }, gemini: { task: true, idle: true } };
 
 let sent: AgentCommand[];

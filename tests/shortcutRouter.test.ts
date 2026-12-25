@@ -30,7 +30,7 @@ describe("routeShortcut", () => {
 
   it("takes the keyboard when the panel is shown but not focused", () => {
     const shown = [{ type: "ui/open" }, { type: "ui/submit", task: "t1", text: "Export", at: 0 }] as OverlayInput[];
-    expect(routeShortcut("toggle", shown.reduce(reduce, initialState({ defaultView: "panel" })))).toEqual({ type: "open" });
+    expect(routeShortcut("toggle", { ...shown.reduce(reduce, initialState()), view: "panel" })).toEqual({ type: "open" });
   });
 
   it("pauses a working agent and resumes a paused one", () => {

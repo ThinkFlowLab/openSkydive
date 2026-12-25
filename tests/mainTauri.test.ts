@@ -25,7 +25,7 @@ const text = (part: string): string | undefined => document.querySelector(`[data
 it("asks the core about the settings file, says when it listens, and shows a task that runs already", async () => {
   document.body.innerHTML = '<div id="root"></div>';
   Object.assign(globalThis, { ResizeObserver: class { observe(): void {} } });
-  const settings = { micOn: false, defaultView: "pill", privateMode: true, privateApp: null, appearance: "pill", language: "auto" };
+  const settings = { micOn: false, privateMode: true, privateApp: null, language: "auto" };
   const core = fakeCore({
     platform: "mac",
     get_bindings: {},
