@@ -9,8 +9,10 @@ What: reading a window's elements on Windows takes less time, with the same resu
  the element says in that same visit that it is not a password field.
  4. An element's window handle comes with the element, not from another visit for each element and parent. Input still
  asks the element itself before it acts.
- 5. Starting an app and observing it read the whole window twice: once to select the window, and again for the view,
- because on Windows the first tree is always dropped. Now selecting the window reads no tree.
+ 5. The first read of a running app read the whole window twice: once to select the window, and again for the view,
+ because on Windows the first tree is always dropped. Now selecting the window reads no tree. An app that the same
+ call started is still read twice: its window may still be drawing, and the first read gives it that time. Without
+ it, the first look at Settings showed an empty frame in 4 of 4 runs, and in 1 of 4 with it.
  6. A field that an element does not have was reported by throwing an exception, thousands of times on a web page. The
  same report is now returned. Text fields read one right after the other share the password and identity check that
  stands between them; every read still has one before and one after it. Finding the next element to read text from no
@@ -156,14 +158,15 @@ index a1fd28f..fe2e598 100644
      """Preserve the catalogue and any fixed root when a view needs a choice."""
  
 diff --git a/computer_use_engine/interaction/read/passes/select_read_components.py b/computer_use_engine/interaction/read/passes/select_read_components.py
-index 8d7217f..a42c5aa 100644
+index 8d7217f..981bcd6 100644
 --- a/computer_use_engine/interaction/read/passes/select_read_components.py
 +++ b/computer_use_engine/interaction/read/passes/select_read_components.py
-@@ -19,6 +19,8 @@ def execute(value: ApplicationSelection, control: Control) -> ReadComponentKind:
+@@ -19,6 +19,9 @@ def execute(value: ApplicationSelection, control: Control) -> ReadComponentKind:
      """Choose menu observation when requested or when the application has no working window."""
      if value.request.menu_path is not None:
          return ReadComponentKind.MENU
-+    if value.selection is not None and value.request.scope_only:
++    # The window of an application that this call started may still be drawing: collecting it here gives it that time.
++    if value.selection is not None and value.request.scope_only and value.launch is None:
 +        return ReadComponentKind.SCOPE
      if value.selection is not None:
          return ReadComponentKind.WINDOW
@@ -1473,11 +1476,14 @@ index efbcab1..a0bd09d 100644
      selector, options = captured[0]
 diff --git a/tests/regression/test_windows_start_reads_once.py b/tests/regression/test_windows_start_reads_once.py
 new file mode 100644
-index 0000000..39b7053
+index 0000000..21541f8
 --- /dev/null
 +++ b/tests/regression/test_windows_start_reads_once.py
-@@ -0,0 +1,73 @@
-+"""On Windows the window views read a started window themselves, so selecting it collects no content."""
+@@ -0,0 +1,87 @@
++"""On Windows the window views read the selected window themselves, so selecting it collects no content.
++
++A window that the same call started is the exception.
++"""
 +
 +import asyncio
 +from types import SimpleNamespace
@@ -1486,9 +1492,17 @@ index 0000000..39b7053
 +import pytest
 +from computer_use.interaction.query.instances import scope as instance_scope
 +from computer_use.interaction.read.app import NativeAppReader
++from computer_use.interaction.read.app_read.model import (
++    ApplicationSelection,
++    ReadCall,
++    ReadComponentKind,
++    ReadRequest,
++    _StartupReceipt,
++)
 +from computer_use.interaction.read.model import AppScope
-+from computer_use.interaction.write.pipeline import WritePipeline
++from computer_use.interaction.read.passes import select_read_components
 +from computer_use.native.contracts import Binding
++from computer_use.native.scopes import RunningApplication
 +from regression.test_compat_d34_read_contracts import directory, window
 +from regression.test_compat_observation_budget_delivery import Port
 +
@@ -1496,34 +1510,37 @@ index 0000000..39b7053
 +pytestmark = pytest.mark.usefixtures("native_read")
 +
 +
-+def test_selecting_a_started_window_returns_it_with_the_receipt_and_reads_no_content(monkeypatch):
-+    port = Port(SimpleNamespace(now=100.0), expired_at="none")
++def test_selecting_the_window_of_a_running_application_reads_no_content():
++    port = Port(SimpleNamespace(now=100.0), expired_at="none", partial=False)
 +    port.connect = AsyncMock(return_value=Binding("session", None, None, None))
 +    reader = NativeAppReader(port)
-+    installed = {
-+        "id": "installed", "displayName": "Fixture", "isRunning": False,
-+        "identifier": "fixture.app", "path": "C:\\Fixture.exe",
-+    }
-+    running = {"id": "application", "displayName": "Fixture", "isRunning": True}
-+    started = directory(window("one"))
-+    reader.directory.collect = AsyncMock(
-+        return_value={"session": "session", "applications": [installed], "stopReasons": []}
-+    )
-+    reader._startup_directory = AsyncMock(return_value=(running, started))
-+    launch = {"application": running, "dispatch": "dispatched", "detail": "The selected application started."}
-+    monkeypatch.setattr(WritePipeline, "run_in_call", AsyncMock(return_value=launch))
++    current = directory(window("one"))
++    reader.directory.collect = AsyncMock(return_value=current)
 +    remembered = []
 +
-+    # Any native collection of the window's content would fail: this port answers none.
 +    selected = asyncio.run(
-+        reader.read("Fixture", view="tree", overview=False, scope_only=True, on_scope=remembered.append)
++        reader.read(
++            RunningApplication("application", "Fixture", "session"), view="tree", overview=False, scope_only=True,
++            on_scope=remembered.append,
++        )
 +    )
 +
 +    assert isinstance(selected, AppScope)
 +    assert selected.selection.root.root_window == "one"
 +    assert remembered[-1] == selected.selection
-+    assert selected.directory is started
-+    assert selected.launch["detail"] == "The selected application started."
++    assert selected.launch is None
++    assert not port.queries
++
++
++@pytest.mark.parametrize(
++    "launch,chosen", [(None, ReadComponentKind.SCOPE), ({"dispatch": "dispatched"}, ReadComponentKind.WINDOW)]
++)
++def test_the_window_of_an_application_this_call_started_is_collected_while_it_draws(launch, chosen):
++    # The window views read right after this. Without this read they came first, and got a frame with nothing in it.
++    call = ReadCall(ReadRequest("Fixture", scope_only=True), None, _StartupReceipt(launch))
++    selection = ApplicationSelection(call, {"id": "application"}, directory(window("one")), selection=object())
++
++    assert select_read_components.execute(selection, None) is chosen
 +
 +
 +@pytest.mark.parametrize("platform,once", [("windows", True), ("macos", False), ("linux", False)])
