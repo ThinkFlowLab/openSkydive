@@ -63,8 +63,9 @@ class Warmth:
         if call is None:
             self._stop_timer()
 
-    def warm(self, code: str) -> bool:
-        """Start connecting with ``code``, without waiting for it; False when there is nothing to do."""
+    def warm(self, code: str, allowed: Callable[[], bool] = lambda: True) -> bool:
+        """Start connecting with ``code``, without waiting for it; False when there is nothing to do. ``allowed`` is asked
+        again after a reset under way: Private mode or a pause may begin during it."""
         if self.platform != "win32" or self._call is None or self._busy() or _going(self._warming):
             return False
         clearing = self._worker.clearing or _going(self._letting_go)
@@ -77,7 +78,7 @@ class Warmth:
         self._stop_timer()
         self._ok = None
         # In a context of its own: the driver's connection drops a call made in an activity turn that has ended.
-        self._warming = asyncio.get_running_loop().create_task(self._connect(code), context=contextvars.Context())
+        self._warming = asyncio.get_running_loop().create_task(self._connect(code, allowed), context=contextvars.Context())
         return True
 
     async def ready(self, mark: Callable[..., None]) -> None:
@@ -106,10 +107,10 @@ class Warmth:
         worker = self._worker
         return not worker.unconfirmed and not worker.calls and (worker.fresh or worker.started == 0)
 
-    async def _connect(self, code: str) -> None:
+    async def _connect(self, code: str, allowed: Callable[[], bool]) -> None:
         await self._worker.cleared()  # a reset under way: the worker after it is the one to connect
         call = self._call
-        if call is None or self._busy() or not self._clean():
+        if call is None or self._busy() or not self._clean() or not allowed():
             return
         started = time.monotonic()
         self._worker.fresh = False  # a stop, a pause and a task's end reset it from here on

@@ -305,6 +305,21 @@ async def test_speech_while_the_worker_is_let_go_warms_the_one_after_it(cls, mon
 
 
 @CLASSES
+async def test_apps_are_not_listed_when_that_is_no_longer_allowed_after_a_reset(cls, monkeypatch):
+    monkeypatch.setattr(driver_warm, "KEEP_S", 0.01)
+    driver = Driver(reset_s=0.05)
+    agent = agent_with(cls, driver)
+    agent.warm_driver()
+    await asyncio.sleep(0.03)
+    assert driver.calls == [WARM, "reset"]  # under way
+    allowed = [True]
+    assert agent.get_ready(lambda: allowed[0]) is True
+    allowed[0] = False  # Private mode, or a pause
+    await asyncio.sleep(0.1)
+    assert driver.calls == [WARM, "reset"]
+
+
+@CLASSES
 async def test_a_task_while_the_worker_is_let_go_lists_the_apps_in_the_one_after_it(cls, monkeypatch):
     monkeypatch.setattr(driver_warm, "KEEP_S", 0.01)
     driver = Driver(reset_s=0.05)
@@ -505,14 +520,20 @@ async def test_a_warming_that_fails_never_stops_the_voice():
 def opened_bar(**options):
     app = App(**options)
     app.readied = []
-    app.session._agent.get_ready = lambda: app.readied.append(1) or True
+    app.session._agent.get_ready = lambda allowed: app.readied.append(allowed) or True
     return app
 
 
 async def test_opening_the_bar_gets_the_driver_ready():
     app = opened_bar()
     await app.send("get_ready")
-    assert app.readied == [1]
+    [allowed] = app.readied
+    assert allowed() is True
+    app.session._private = True  # turned on while the driver still resets: the agent asks again before it lists
+    assert allowed() is False
+    app.session._private = False
+    app.session._arbiter.signal(pause_button("Paused"))
+    assert allowed() is False
     await app.session.close()
 
 
@@ -545,7 +566,7 @@ async def test_opening_the_bar_gets_nothing_ready_while_a_task_runs():
 async def test_getting_ready_that_fails_or_that_the_agent_does_not_offer_says_nothing():
     app = opened_bar()
 
-    def broken():
+    def broken(allowed):
         raise RuntimeError("driver missing")
 
     app.session._agent.get_ready = broken

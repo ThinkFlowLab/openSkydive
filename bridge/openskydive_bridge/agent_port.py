@@ -40,5 +40,5 @@ class AgentPort(Protocol):
 # looking at the screen, acting or asking a model.
 # It may also have ``warm_driver() -> bool``: called when the user starts to speak and no task goes on, with every app
 # shared, to get what runs its steps ready. It reads nothing on screen, acts on nothing and is given no words.
-# It may also have ``get_ready() -> bool``: the same, called when the user opens the bar. It may list the running apps, on
-# this computer only.
+# It may also have ``get_ready(allowed) -> bool``: the same, called when the user opens the bar. It may list the running
+# apps, on this computer only, if ``allowed()`` still says so just before.

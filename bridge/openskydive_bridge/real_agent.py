@@ -288,10 +288,10 @@ class RealAgent:
         they may say (driver_warm.py). It reads nothing on screen and acts on nothing. Whether it started to."""
         return self._warmth.warm(CONNECT_ONLY)
 
-    def get_ready(self) -> bool:
+    def get_ready(self, allowed: Callable[[], bool] = lambda: True) -> bool:
         """The user opens the bar with no task going: as ``warm_driver``, and the apps are listed once, for the driver's
-        slow first listing to be over; nothing uses the list. Whether it started to."""
-        return self._warmth.warm(CONNECT_AND_LIST)
+        slow first listing to be over; nothing uses the list. ``allowed`` says whether the apps may still be listed. Whether it started to."""
+        return self._warmth.warm(CONNECT_AND_LIST, allowed)
 
     def _build_ended(self, building: asyncio.Future) -> None:
         self._building = None
