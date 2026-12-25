@@ -474,14 +474,20 @@ def plan_limit_note(seconds: float, was_reset: bool = True, code: str = "") -> s
             + _type_hint(code) + " The rest of the plan did not run: send it again from this step, in a new plan.")
 
 
+# The model reads the note of a paused call only once nothing holds the run (jiuwen_rails.HoldRail), so the note says
+# so. Told only of the pause, the model took the task for still paused and ended it, waiting to be told to go on.
+PAUSE_OVER = "That pause is over: the task goes on now. "
+
+
 def plan_paused_note(was_reset: bool = True, code: str = "") -> str:
-    return ("Stopped: the user paused the task while this run_plan step ran. " + (RESET_SAID if was_reset else NOT_RESET_SAID)
-            + _type_hint(code) + " Once the task goes on, send the rest of the plan again from this step.")
+    return ("Stopped: the user paused the task while this run_plan step ran. " + PAUSE_OVER
+            + (RESET_SAID if was_reset else NOT_RESET_SAID)
+            + _type_hint(code) + " Then send the rest of the plan again from this step.")
 
 
 def paused_note(was_reset: bool = True) -> str:
-    return ("Stopped: the user paused the task while this call ran. " + (RESET_SAID if was_reset else NOT_RESET_SAID)
-            + " Do so once the task goes on.")
+    return ("Stopped: the user paused the task while this call ran. " + PAUSE_OVER
+            + (RESET_SAID if was_reset else NOT_RESET_SAID))
 
 
 PAUSED_NOTE = paused_note()

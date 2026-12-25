@@ -599,6 +599,7 @@ async def test_a_cut_run_plan_step_is_told_as_a_step_and_keeps_the_model_on_run_
     out = await running
     assert out.note.startswith("Stopped: the user paused the task while this run_plan step ran.")
     assert "send the rest of the plan again from this step" in out.note
+    assert "That pause is over: the task goes on now." in out.note  # read only after Resume (HoldRail)
 
 
 # --- Repro: the counter's paid button (desktop 12-19) -------------------------------------------------------
