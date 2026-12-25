@@ -2977,8 +2977,9 @@ class DriverError(Exception):
 
 
 WENT_IN = "Paste shortcut sent and clipboard data transferred to the target process; read to verify its effect."
-ASKED_AGAIN = (" The program looked at the clipboard again after it took the text. Some programs are done then, such as the address bar of "
-               "Chrome. A busy page may have pasted nothing or the earlier clipboard. Read the field before pasting again.")
+UNREPORTED = " No control has reported inserted text yet."
+NOT_AGREED = ("Nothing was pasted: a terminal may run each line at once, and the person has not agreed to exactly this text. Paste it in a step of "
+              "its own, with the whole text written in the code, or paste one line without a line break.")
 
 
 class Field:
@@ -3032,7 +3033,7 @@ def test_text_the_keyboard_layout_does_not_have_is_pasted(on_linux, text):
     assert _entered(Field(), text) == [("type", text, False), "Return"]
 
 
-@pytest.mark.parametrize("says", [WENT_IN + ASKED_AGAIN, "Paste shortcut sent; read to verify its effect.", "Pasted.", "",
+@pytest.mark.parametrize("says", [WENT_IN + UNREPORTED, "Paste shortcut sent; read to verify its effect.", "Pasted.", "",
                                   WENT_IN + " Clipboard or held-input cleanup could not be confirmed; reconnect before more input."])
 @pytest.mark.parametrize("text, more", [("Привет", {}), ("one\ntwo", {}), ("Привет", {"replace": True}), ("one\ntwo", {"element": None})])
 def test_enter_is_not_pressed_unless_the_driver_says_that_the_text_was_taken(on_linux, says, text, more):
@@ -3049,7 +3050,7 @@ def test_no_action_of_the_group_follows_text_that_may_not_be_in(on_linux, groupe
     first = ([act(1, "steps", app=1, actions=does)] if grouped else
              [act(i, d["do"], app=1, **{k: v for k, v in d.items() if k != "do"}) for i, d in enumerate(does, 1)])
     code = ask(brain([first]), [{"role": "user", "content": "Write it"}]).calls[0]["args"]["code"].replace("time.sleep(", "abs(")
-    for says, did in ((WENT_IN, ["click"]), (WENT_IN + ASKED_AGAIN, [])):
+    for says, did in ((WENT_IN, ["click"]), (WENT_IN + UNREPORTED, [])):
         field = Field(DriverError(NOT_ON_IT, "none"), says)
         with contextlib.suppress(DriverError):
             exec(code, {"computer": field, "ComputerUseError": DriverError})
@@ -3065,6 +3066,15 @@ def test_the_drivers_own_error_carries_what_the_bridge_reads(on_linux):
     told = receipts.failure_text(raised.value)
     assert told == f"ComputerUseError: [Element 4]: {live_brain.NOT_CONFIRMED}\nEffect: possible"
     assert live_brain._paste_unsure(told) and live_brain._FAILED_AT.search(told)[1] == "4"
+
+
+def test_the_words_of_the_drivers_patches_are_the_ones_the_bridge_knows():
+    patches = Path(__file__).resolve().parents[2] / "scripts/computer-use-patches"
+    pasted, terminal = (next(patches.glob(f"{number}-*.patch")).read_text(encoding="utf-8") for number in ("0041", "0047"))
+    assert f'detail += "{UNREPORTED}"' in pasted
+    assert '"' + NOT_AGREED.split(" Paste it")[0] in terminal
+    told = f"ComputerUseError: paste [Window 0 / Element 4]: {NOT_AGREED}\nEffect: possible"
+    assert not live_brain._paste_unsure(told) and not live_brain._CLIPBOARD_REFUSED.search(told)
 
 
 def test_the_words_the_bridge_looks_for_are_the_linux_drivers():
@@ -3210,7 +3220,7 @@ def test_a_field_is_told_as_emptied_only_when_the_group_got_to_it(on_linux, said
 
 REFUSED_CLIPBOARD = ("ComputerUseError: paste [Window 0 / Element 4]: Existing clipboard needs an X11 clipboard manager for durable restoration; "
                      "paste was not started.\nEffect: none")
-NOT_TAKEN = (f"Action [dispatched]: #2 Window 0 / Element 4 / paste. {WENT_IN}{ASKED_AGAIN}\n"
+NOT_TAKEN = (f"Action [dispatched]: #2 Window 0 / Element 4 / paste. {WENT_IN}{UNREPORTED}\n"
              f"ComputerUseError: [Element 4]: {live_brain.NOT_CONFIRMED}\nEffect: possible")
 
 
@@ -3222,8 +3232,7 @@ NOT_TAKEN = (f"Action [dispatched]: #2 Window 0 / Element 4 / paste. {WENT_IN}{A
         "Clipboard text cannot contain NUL.", "X11 clipboard transfer timed out.", "X11 clipboard paste supports at most 64 KiB per operation.")),
     ("ComputerUseError: paste [Window 0 / Element 4]: The selected control is not the keyboard receiver.\nEffect: none", False),
     ("ComputerUseError: paste [Window 0 / Element 4]: Clipboard changed during preservation; paste was not started.\nEffect: none", False),
-    ("ComputerUseError: paste [Window 0 / Element 4]: The program does not answer, so nothing was sent. Clipboard or held-input cleanup could "
-     "not be confirmed; reconnect before more input.\nEffect: none", False),
+    (f"ComputerUseError: paste [Window 0 / Element 4]: {NOT_AGREED}\nEffect: possible", False),
     ("ComputerUseError: click [Window 0 / Element 4]: no clipboard\nEffect: none", False)])
 @pytest.mark.parametrize("replace", [False, True])
 @pytest.mark.parametrize("grouped", [False, True])
@@ -3266,10 +3275,8 @@ def test_text_that_may_not_be_in_is_compared_with_the_window_after_a_wait(on_lin
     ("ComputerUseError: paste [Window 0 / Element 4]: Paste shortcut was sent, but target clipboard consumption was not confirmed.\nEffect: possible", True),
     ("ComputerUseError: paste [Window 0 / Element 4]: X server rejected a clipboard transfer.\nEffect: possible\n"
      "Scope cleanup: unknown.", True),
-    ("ComputerUseError: paste [Window 0 / Element 4]: The program does not answer, so nothing was sent. Read its window and paste again once "
-     "it answers.\nEffect: none", False),
-    ("ComputerUseError: paste [Window 0 / Element 4]: The program does not answer, so nothing was sent. Read its window and paste again once "
-     "it answers.\nEffect: possible", False),
+    (f"ComputerUseError: paste [Window 0 / Element 4]: {NOT_AGREED}\nEffect: none", False),
+    (f"ComputerUseError: paste [Window 0 / Element 4]: {NOT_AGREED}\nEffect: possible", False),
     ("ComputerUseError: paste [Window 0 / Element 4]: The selected control is not the keyboard receiver.\nEffect: none", False),
     ("ComputerUseError: paste [Window 0 / Element 4]: The field cannot be edited now; paste was not sent.\nEffect: possible", False),
     ("ComputerUseError: paste [Window 0 / Element 4]: Clipboard connection is unavailable or already leased.\nEffect: possible", False),

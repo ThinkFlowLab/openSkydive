@@ -284,7 +284,7 @@ except ComputerUseError as error:
         raise
     {pasted}"""
 TAKEN = "clipboard data transferred to the target process; read to verify its effect."
-NOT_CONFIRMED = "the program did not confirm that it took the text"
+NOT_CONFIRMED = "nothing confirmed that the text went in"
 UNLESS_TAKEN = """pasted = {paste}
 if not pasted.detail.endswith({taken}):
     raise ComputerUseError(dict(code="execution_unknown", effect="possible", target={target}, detail={said}))"""
@@ -297,7 +297,7 @@ ENTER_LATER = "Enter was not pressed: this system does not say whether a paste w
 LOOK_FIRST = ("The text may not be in, or something copied earlier may be there instead. Nothing after it was done, not even Enter. Look at "
               "the field first: the same text sent again could be there twice.\n")
 _CLIPBOARD_REFUSED = re.compile(r"^ComputerUseError: paste \[[^\]\n]*\]: (?![^\n]*\b(?:changed|busy|timed out|at most|NUL)\b)[^\n]*\bclipboard\b(?! or held-input)", re.I | re.M)
-_UNSENT = re.compile(r"^ComputerUseError: paste \[[^\]\n]*\]: [^\n]*(?:paste was not (?:started|sent)|nothing was sent|connection is unavailable|no (?:paste|further key)(?: was)? sent"
+_UNSENT = re.compile(r"^ComputerUseError: paste \[[^\]\n]*\]: [^\n]*(?:paste was not (?:started|sent)|nothing was pasted|connection is unavailable|no (?:paste|further key)(?: was)? sent"
                      r"|unsupported targets|cannot be safely preserved|could not be preserved|preservation budget|no (?:safely )?preservable)", re.I | re.M)
 _NOT_TAKEN = re.compile(rf"^ComputerUseError: [^\n]*{NOT_CONFIRMED}", re.M)
 _FAILED_STEP = re.compile(r"^ComputerUseError: (\w+) \[", re.M)
