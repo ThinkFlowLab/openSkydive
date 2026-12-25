@@ -73,6 +73,7 @@ class CiJobsTest(unittest.TestCase):
             ".github/workflows/build.yml": {"actionlint", "core"},
             ".github/workflows/bridge-jiuwen.yml": {"actionlint", "bridge-jiuwen"},
             "src/ui/view.ts": OVERLAY | APP,
+            "src/i18n/locales.json": OVERLAY | APP | CORE,
             "tests/view.test.ts": OVERLAY,
             "src-tauri/src/ring.rs": CORE | APP,
             "src-tauri/src/app.rs": CORE | APP | {"bridge"},

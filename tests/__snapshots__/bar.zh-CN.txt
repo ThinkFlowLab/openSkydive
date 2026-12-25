@@ -1,0 +1,1854 @@
+## empty box
+placeholder: 正在听… 说出或输入任务
+aria-label: 任务指令
+title: 停止监听
+aria-label: Microphone
+K2
+title: 持续听写: 每个任务结束后继续听写，并执行你说的内容。
+aria-label: 持续听写
+title: 将应用切到前台，自动点击和输入。
+执行
+aria-label: Mode
+title: 将应用切到前台，自动点击和输入。
+前台执行
+title: 在后台操作应用，无需切换到前台。 仅当某一步接管键鼠时，使用键鼠才会暂停任务。
+后台执行
+title: 只列出操作步骤，不实际操作电脑。
+预演
+title: 标出点击位置，由你亲自操作。
+引导
+title: 历史: 已完成的任务，可再次查看或执行。
+aria-label: 历史
+title: 设置: 模型、语音、隐私和快捷键。
+aria-label: 设置
+title: 收起: 收起面板，同一快捷键可再次打开。
+aria-label: 收起
+K1
+正在监听
+试试
+打开计算器，计算 12 × 7，把结果留在屏幕上
+列出当前打开的窗口
+总结当前屏幕内容
+提示：使用云端模型执行或总结屏幕时，屏幕内容可能会发送给模型服务商。
+Enter 执行 · 连按两次 Esc 停止 · 移动鼠标或打字可暂停
+
+## empty box, microphone off
+(as before, but)
+- placeholder: 正在听… 说出或输入任务
+- title: 停止监听
+- title: 持续听写: 每个任务结束后继续听写，并执行你说的内容。
+- aria-label: 持续听写
+- 正在监听
++ placeholder: 输入任务，或点击麦克风开启语音
++ title: 开始监听
++ 麦克风已关闭，未在监听。
+
+## empty box, no voice here
+(as before, but)
+- placeholder: 输入任务，或点击麦克风开启语音
+- title: 开始监听
+- K2
+- 麦克风已关闭，未在监听。
++ placeholder: 输入任务（语音不可用）
++ title: Voice is not available here
+
+## empty box, not listening
+(as before, but)
+- placeholder: 输入任务（语音不可用）
+- title: Voice is not available here
++ placeholder: 输入任务
++ title: 开始监听
++ K2
++ 未在监听。点击麦克风或按 K1开始说话。
+
+## empty box, not listening, keyboard on it
+(as before, but)
+- 未在监听。点击麦克风或按 K1开始说话。
++ 未在监听。点击麦克风或按 K2开始说话。
+
+## typed words
+(as before, but)
+- 未在监听。点击麦克风或按 K2开始说话。
+- 试试
+- 打开计算器，计算 12 × 7，把结果留在屏幕上
+- 列出当前打开的窗口
+- 总结当前屏幕内容
+- 提示：使用云端模型执行或总结屏幕时，屏幕内容可能会发送给模型服务商。
+- Enter 执行 · 连按两次 Esc 停止 · 移动鼠标或打字可暂停
++ 输入框内有手动输入的文字，已暂停监听。
+
+## dictation by name
+(as before, but)
+- placeholder: 输入任务
+- title: 开始监听
+- 输入框内有手动输入的文字，已暂停监听。
++ placeholder: 正在听… 说出或输入任务
++ title: 停止监听 (D1)
++ title: 持续听写: 每个任务结束后继续听写，并执行你说的内容。
++ aria-label: 持续听写
++ 正在监听
++ 试试
++ 打开计算器，计算 12 × 7，把结果留在屏幕上
++ 列出当前打开的窗口
++ 总结当前屏幕内容
++ 提示：使用云端模型执行或总结屏幕时，屏幕内容可能会发送给模型服务商。
++ Enter 执行 · 连按两次 Esc 停止 · 移动鼠标或打字可暂停
+
+## cloud voice picked
+(as before, but)
+- placeholder: 正在听… 说出或输入任务
+- title: 停止监听 (D1)
+- title: 持续听写: 每个任务结束后继续听写，并执行你说的内容。
+- aria-label: 持续听写
+- 正在监听
++ placeholder: 输入任务，或点击麦克风说话
++ title: Talk. Speech goes to Qwen
+
+## cloud voice picked, not set up
+(as before, but)
+- placeholder: 输入任务，或点击麦克风说话
+- title: Talk. Speech goes to Qwen
++ placeholder: 输入任务
++ title: Qwen is not set up yet
++ Qwen 尚未配置。
++ 前往设置
+
+## GPT-Live asks
+(as before, but)
+- placeholder: 输入任务
+- title: Qwen is not set up yet
+- Qwen 尚未配置。
+- 前往设置
+- 试试
+- 打开计算器，计算 12 × 7，把结果留在屏幕上
+- 列出当前打开的窗口
+- 总结当前屏幕内容
+- 提示：使用云端模型执行或总结屏幕时，屏幕内容可能会发送给模型服务商。
+- Enter 执行 · 连按两次 Esc 停止 · 移动鼠标或打字可暂停
++ placeholder: 输入任务，或点击麦克风说话
++ title: Talk. Speech goes to OpenAI
++ 在你停止前，所有麦克风音频（包括停顿和简短指令）都会发送给 OpenAI。还会发送任务窗口和无任务时的整个屏幕的画面，每秒最多一张。
++ 同意并开始
++ 取消
+
+## GPT-Live asks, no pictures
+(as before, but)
+- 在你停止前，所有麦克风音频（包括停顿和简短指令）都会发送给 OpenAI。还会发送任务窗口和无任务时的整个屏幕的画面，每秒最多一张。
++ 在你停止前，所有麦克风音频（包括停顿和简短指令）都会发送给 OpenAI。
+
+## mode dry
+(as before, but)
+- placeholder: 输入任务，或点击麦克风说话
+- title: Talk. Speech goes to OpenAI
+- 执行
+- title: 将应用切到前台，自动点击和输入。
+- 在你停止前，所有麦克风音频（包括停顿和简短指令）都会发送给 OpenAI。
+- 同意并开始
+- 取消
++ placeholder: 正在听… 说出或输入任务
++ title: 停止监听
++ title: 持续听写: 每个任务结束后继续听写，并执行你说的内容。
++ aria-label: 持续听写
++ 生成计划
++ title: 只列出操作步骤，不实际操作电脑。
++ 正在监听
++ 试试
++ 打开计算器，计算 12 × 7，把结果留在屏幕上
++ 列出当前打开的窗口
++ 总结当前屏幕内容
++ 提示：使用云端模型执行或总结屏幕时，屏幕内容可能会发送给模型服务商。
++ Enter 执行 · 连按两次 Esc 停止
+
+## mode guide
+(as before, but)
+- 生成计划
+- title: 只列出操作步骤，不实际操作电脑。
++ 开始引导
++ title: 标出点击位置，由你亲自操作。
+
+## mode background
+(as before, but)
+- 开始引导
+- title: 标出点击位置，由你亲自操作。
+- Enter 执行 · 连按两次 Esc 停止
++ title: 在后台操作应用，无需切换到前台。
++ 执行
++ Enter 执行 · 连按两次 Esc 停止 · 接管鼠键步骤中动鼠键可暂停
+
+## setup gaps
+(as before, but)
+- title: 在后台操作应用，无需切换到前台。
+- Enter 执行 · 连按两次 Esc 停止 · 接管鼠键步骤中动鼠键可暂停
++ title: 将应用切到前台，自动点击和输入。
++ 尚缺少任务模型与 macOS 权限（辅助功能权限、录屏权限）。
++ 完成授权
++ 去配置模型
++ 先试 Demo
++ Enter 执行 · 连按两次 Esc 停止 · 移动鼠标或打字可暂停
+
+## model gap
+(as before, but)
+- 尚缺少任务模型与 macOS 权限（辅助功能权限、录屏权限）。
+- 完成授权
++ 尚未完成任务模型或 API 密钥配置，暂时无法运行真实任务。
+
+## permission gap
+(as before, but)
+- 尚未完成任务模型或 API 密钥配置，暂时无法运行真实任务。
+- 去配置模型
+- 先试 Demo
++ 尚缺少 macOS 权限：辅助功能权限。
++ 完成授权
+
+## demo
+(as before, but)
+- 尚缺少 macOS 权限：辅助功能权限。
+- 完成授权
+- 打开计算器，计算 12 × 7，把结果留在屏幕上
+- 列出当前打开的窗口
+- 总结当前屏幕内容
+- 提示：使用云端模型执行或总结屏幕时，屏幕内容可能会发送给模型服务商。
++ Demo 模式 · 仅播放脚本演示，不会点击或打字。
++ 切换真实模型
++ 播放 4 步导出演示
+
+## demo forced
+(as before, but)
+- Demo 模式 · 仅播放脚本演示，不会点击或打字。
+- 切换真实模型
++ Demo 模式（--demo）· 请去掉 --demo 或取消 OPENSKYDIVE_FAKE 后重启以使用真实模型。
+
+## choice not saved
+(as before, but)
+- Demo 模式（--demo）· 请去掉 --demo 或取消 OPENSKYDIVE_FAKE 后重启以使用真实模型。
+- 播放 4 步导出演示
++ Your choice was not saved: E1
++ 打开计算器，计算 12 × 7，把结果留在屏幕上
++ 列出当前打开的窗口
++ 总结当前屏幕内容
++ 提示：使用云端模型执行或总结屏幕时，屏幕内容可能会发送给模型服务商。
+
+## history
+(as before, but)
+- Your choice was not saved: E1
+- 试试
+- 打开计算器，计算 12 × 7，把结果留在屏幕上
+- 列出当前打开的窗口
+- 总结当前屏幕内容
+- 提示：使用云端模型执行或总结屏幕时，屏幕内容可能会发送给模型服务商。
+- Enter 执行 · 连按两次 Esc 停止 · 移动鼠标或打字可暂停
++ aria-label: 历史
++ sort the invoices
++ 昨天
++ sorted
++ 前台执行 · 1 步 · 12s
++ 编辑并重新执行
++ plan the trip
++ 星期二
++ failed
++ 预演 · 22 步
++ 编辑并重新执行
++ open the notes
++ 2025年2月13日
++ stopped
++ 引导 · 0 步 · 1h 1m
++ 编辑并重新执行
+
+## history, empty
+(as before, but)
+- sort the invoices
+- 昨天
+- sorted
+- 前台执行 · 1 步 · 12s
+- 编辑并重新执行
+- plan the trip
+- 星期二
+- failed
+- 预演 · 22 步
+- 编辑并重新执行
+- open the notes
+- 2025年2月13日
+- stopped
+- 引导 · 0 步 · 1h 1m
+- 编辑并重新执行
++ 暂无已结束的任务。
+
+## the recognizer missed a change
+title: 云端语音已开启
+云端语音已开启
+title: 已听到“改成蓝色”，指令未执行。任务已暂停，请重说改动或手动继续。
+已听到“改成蓝色”，指令未执行。任务已暂停，请重说改动或手动继续。
+title: 继续: 从暂停处继续。
+继续
+title: 查看步骤: 查看已完成的步骤，并可修改任务。
+aria-label: 查看步骤
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+
+## the recognizer missed a request
+(as before, but)
+- title: 已听到“改成蓝色”，指令未执行。任务已暂停，请重说改动或手动继续。
+- 已听到“改成蓝色”，指令未执行。任务已暂停，请重说改动或手动继续。
+- title: 继续: 从暂停处继续。
+- 继续
++ title: 已听到“改成蓝色”，指令未执行。请重说或输入完整指令。
++ 已听到“改成蓝色”，指令未执行。请重说或输入完整指令。
+
+## private mode, no app
+失败
+placeholder: 输入后续要求
+aria-label: 任务指令
+title: 开始监听
+aria-label: Microphone
+K2
+title: 将应用切到前台，自动点击和输入。
+执行
+aria-label: Mode
+title: 将应用切到前台，自动点击和输入。
+前台执行
+title: 在后台操作应用，无需切换到前台。 仅当某一步接管键鼠时，使用键鼠才会暂停任务。
+后台执行
+title: 只列出操作步骤，不实际操作电脑。
+预演
+title: 标出点击位置，由你亲自操作。
+引导
+title: 历史: 已完成的任务，可再次查看或执行。
+aria-label: 历史
+title: 设置: 模型、语音、隐私和快捷键。
+aria-label: 设置
+title: 收起: 收起面板，同一快捷键可再次打开。
+aria-label: 收起
+K1
+未在监听。点击麦克风或按 K1开始说话。
+title: export the report
+export the report
+0:00
+Pick the app to share
+Private mode is on. Choose the app in Settings → Privacy and safety.
+请到 设置 → 隐私与安全 选择允许操作的应用。
+title: 重试: 再次执行同一请求。
+重试
+打开隐私设置
+title: 关闭: 关闭提示，已完成的任务保留在历史中。
+aria-label: 关闭
+
+## settings unread
+(as before, but)
+- placeholder: 输入后续要求
+- title: 开始监听
+- 未在监听。点击麦克风或按 K1开始说话。
+- title: export the report
+- export the report
+- 0:00
+- Pick the app to share
+- Private mode is on. Choose the app in Settings → Privacy and safety.
+- 请到 设置 → 隐私与安全 选择允许操作的应用。
+- title: 重试: 再次执行同一请求。
+- 重试
+- 打开隐私设置
++ placeholder: 正在听… 说出或输入后续要求
++ title: 停止监听
++ title: 持续听写: 每个任务结束后继续听写，并执行你说的内容。
++ aria-label: 持续听写
++ 正在监听
++ Your settings could not be read
++ 请到 设置 → 模型 检查服务商、模型 ID、服务器地址或 API 密钥。
++ 打开模型设置
+
+## thinking, pill
+title: Thinking: export the report
+Thinking: export the report
+title: 任务执行期间不监听。查看步骤后可输入修改。
+aria-label: 未在监听
+title: 查看步骤: 查看已完成的步骤，并可修改任务。
+aria-label: 查看步骤
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+
+## thinking, panel
+思考中
+前台执行
+title: 收起: 收起面板，同一快捷键可再次打开。
+aria-label: 收起
+K1
+placeholder: 输入新的指令，按回车修改任务
+aria-label: 任务指令
+title: Dictation waits until the task ends
+aria-label: Microphone
+K2
+title: 把新指令交给正在执行的任务。
+修改
+任务执行期间暂停监听。
+title: export the report
+export the report
+0:00
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+
+## working, pill
+title: step 2
+step 2
+title: 任务执行期间不监听。查看步骤后可输入修改。
+aria-label: 未在监听
+title: 查看步骤: 查看已完成的步骤，并可修改任务。
+aria-label: 查看步骤
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+
+## working, panel
+执行中
+前台执行
+title: 收起: 收起面板，同一快捷键可再次打开。
+aria-label: 收起
+K1
+placeholder: 输入新的指令，按回车修改任务
+aria-label: 任务指令
+title: Dictation waits until the task ends
+aria-label: Microphone
+K2
+title: 把新指令交给正在执行的任务。
+修改
+任务执行期间暂停监听。
+title: export the report
+export the report
+0:00
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+step 1
+step 2
+
+## working without a step, pill
+title: Working
+Working
+title: 任务执行期间不监听。查看步骤后可输入修改。
+aria-label: 未在监听
+title: 查看步骤: 查看已完成的步骤，并可修改任务。
+aria-label: 查看步骤
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+
+## working without a step, panel
+执行中
+前台执行
+title: 收起: 收起面板，同一快捷键可再次打开。
+aria-label: 收起
+K1
+placeholder: 输入新的指令，按回车修改任务
+aria-label: 任务指令
+title: Dictation waits until the task ends
+aria-label: Microphone
+K2
+title: 把新指令交给正在执行的任务。
+修改
+任务执行期间暂停监听。
+title: export the report
+export the report
+0:00
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+
+## dry run, pill
+Dry run
+title: step 1
+step 1
+title: 任务执行期间不监听。查看步骤后可输入修改。
+aria-label: 未在监听
+title: 查看步骤: 查看已完成的步骤，并可修改任务。
+aria-label: 查看步骤
+title: 暂停: 暂停任务，直到你点击继续。
+aria-label: 暂停
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+
+## dry run, panel
+执行中
+预演
+title: 收起: 收起面板，同一快捷键可再次打开。
+aria-label: 收起
+K1
+placeholder: 输入新的指令，按回车修改任务
+aria-label: 任务指令
+title: Dictation waits until the task ends
+aria-label: Microphone
+K2
+title: 把新指令交给正在执行的任务。
+修改
+任务执行期间暂停监听。
+title: export the report
+export the report
+0:00
+title: 暂停: 暂停任务，直到你点击继续。
+aria-label: 暂停
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+step 1
+
+## plan done, pill
+title: saved
+saved
+title: 实际执行: 在前台执行模式下执行同一请求。
+实际执行
+title: 追问: 继续提出要求，会记住此任务。
+追问
+K1
+title: 说出后续要求
+aria-label: 说出后续要求
+title: 关闭: 关闭提示，已完成的任务保留在历史中。
+aria-label: 关闭
+
+## plan done, panel
+(as before, but)
+- title: saved
+- title: 追问: 继续提出要求，会记住此任务。
+- 追问
+- title: 说出后续要求
+- aria-label: 说出后续要求
++ 已完成
++ title: export the report
++ 追问：export the report
++ title: 重新开始，不带上一个任务的内容
++ 新任务
++ placeholder: 输入后续要求
++ aria-label: 任务指令
++ title: 开始监听
++ aria-label: Microphone
++ K2
++ title: 只列出操作步骤，不实际操作电脑。
++ 生成计划
++ aria-label: Mode
++ title: 将应用切到前台，自动点击和输入。
++ 前台执行
++ title: 在后台操作应用，无需切换到前台。 仅当某一步接管键鼠时，使用键鼠才会暂停任务。
++ 后台执行
++ title: 只列出操作步骤，不实际操作电脑。
++ 预演
++ title: 标出点击位置，由你亲自操作。
++ 引导
++ title: 历史: 已完成的任务，可再次查看或执行。
++ aria-label: 历史
++ title: 设置: 模型、语音、隐私和快捷键。
++ aria-label: 设置
++ title: 收起: 收起面板，同一快捷键可再次打开。
++ aria-label: 收起
++ 未在监听。点击麦克风或按 K1开始说话。
++ title: export the report
++ export the report
++ 0:00
++ step 1
+
+## sharing one app, pill
+Sharing: A1
+title: step 2
+step 2
+title: 任务执行期间不监听。查看步骤后可输入修改。
+aria-label: 未在监听
+title: 查看步骤: 查看已完成的步骤，并可修改任务。
+aria-label: 查看步骤
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+
+## sharing one app, panel
+执行中
+前台执行
+title: 收起: 收起面板，同一快捷键可再次打开。
+aria-label: 收起
+K1
+placeholder: 输入新的指令，按回车修改任务
+aria-label: 任务指令
+title: Dictation waits until the task ends
+aria-label: Microphone
+K2
+title: 把新指令交给正在执行的任务。
+修改
+任务执行期间暂停监听。
+title: export the report
+export the report
+Sharing: A1
+0:00
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+step 1
+step 2
+
+## configured model, pill
+title: step 2
+step 2
+title: 任务执行期间不监听。查看步骤后可输入修改。
+aria-label: 未在监听
+title: 查看步骤: 查看已完成的步骤，并可修改任务。
+aria-label: 查看步骤
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+
+## configured model, panel
+执行中
+前台执行
+title: 收起: 收起面板，同一快捷键可再次打开。
+aria-label: 收起
+K1
+placeholder: 输入新的指令，按回车修改任务
+aria-label: 任务指令
+title: Dictation waits until the task ends
+aria-label: Microphone
+K2
+title: 把新指令交给正在执行的任务。
+修改
+任务执行期间暂停监听。
+title: export the report
+export the report
+title: maker/m1
+m1
+0:00
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+step 1
+step 2
+
+## realtime model, pill
+title: step 2
+step 2
+title: 任务执行期间不监听。查看步骤后可输入修改。
+aria-label: 未在监听
+title: 查看步骤: 查看已完成的步骤，并可修改任务。
+aria-label: 查看步骤
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+
+## realtime model, panel
+执行中
+前台执行
+title: 收起: 收起面板，同一快捷键可再次打开。
+aria-label: 收起
+K1
+placeholder: 输入新的指令，按回车修改任务
+aria-label: 任务指令
+title: Dictation waits until the task ends
+aria-label: Microphone
+K2
+title: 把新指令交给正在执行的任务。
+修改
+任务执行期间暂停监听。
+title: export the report
+export the report
+title: gemini-live-1: a realtime model decides each step
+Streaming · Gemini Live
+0:00
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+step 1
+step 2
+
+## Qwen model, pill
+title: step 2
+step 2
+title: 任务执行期间不监听。查看步骤后可输入修改。
+aria-label: 未在监听
+title: 查看步骤: 查看已完成的步骤，并可修改任务。
+aria-label: 查看步骤
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+
+## Qwen model, panel
+执行中
+前台执行
+title: 收起: 收起面板，同一快捷键可再次打开。
+aria-label: 收起
+K1
+placeholder: 输入新的指令，按回车修改任务
+aria-label: 任务指令
+title: Dictation waits until the task ends
+aria-label: Microphone
+K2
+title: 把新指令交给正在执行的任务。
+修改
+任务执行期间暂停监听。
+title: export the report
+export the report
+title: qwen3.8-omni-1: a realtime model decides each step
+Qwen Omni · realtime
+0:00
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+step 1
+step 2
+
+## guiding, pill
+title: mark 1
+mark 1
+Guide · 1 of 2
+title: Next: 这一步已完成，继续。
+Next
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+
+## guiding, panel
+(as before, but)
+- title: mark 1
+- mark 1
+- Guide · 1 of 2
++ 引导中
++ 前台执行
++ title: 收起: 收起面板，同一快捷键可再次打开。
++ aria-label: 收起
++ K1
++ placeholder: 输入新的指令，按回车修改任务
++ aria-label: 任务指令
++ title: Dictation waits until the task ends
++ aria-label: Microphone
++ K2
++ title: 把新指令交给正在执行的任务。
++ 修改
++ 任务执行期间暂停监听。
++ title: export the report
++ export the report
++ 0:00
++ mark 1 · Guide · 1 of 2
+
+## last guide, pill
+title: mark 1
+mark 1
+Guide · step 1
+title: Done: 这一步已完成，继续。
+Done
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+
+## last guide, panel
+(as before, but)
+- title: mark 1
+- mark 1
+- Guide · step 1
++ 引导中
++ 前台执行
++ title: 收起: 收起面板，同一快捷键可再次打开。
++ aria-label: 收起
++ K1
++ placeholder: 执行中…
++ aria-label: 任务指令
++ title: Dictation waits until the task ends
++ aria-label: Microphone
++ K2
++ title: 将应用切到前台，自动点击和输入。
++ 执行
++ 任务执行期间暂停监听。
++ title: export the report
++ export the report
++ 0:00
++ mark 1 · Guide · step 1
+
+## guide with a request waiting
+title: 云端语音已开启
+云端语音已开启
+title: mark 1
+mark 1
+Request waits for Done
+title: Done: 这一步已完成，继续。
+Done
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+
+## guide finished
+已完成
+title: export the report
+追问：export the report
+title: 重新开始，不带上一个任务的内容
+新任务
+placeholder: 输入后续要求
+aria-label: 任务指令
+title: 开始监听
+aria-label: Microphone
+K2
+title: 将应用切到前台，自动点击和输入。
+执行
+aria-label: Mode
+title: 将应用切到前台，自动点击和输入。
+前台执行
+title: 在后台操作应用，无需切换到前台。 仅当某一步接管键鼠时，使用键鼠才会暂停任务。
+后台执行
+title: 只列出操作步骤，不实际操作电脑。
+预演
+title: 标出点击位置，由你亲自操作。
+引导
+title: 历史: 已完成的任务，可再次查看或执行。
+aria-label: 历史
+title: 设置: 模型、语音、隐私和快捷键。
+aria-label: 设置
+title: 收起: 收起面板，同一快捷键可再次打开。
+aria-label: 收起
+K1
+未在监听。点击麦克风或按 K1开始说话。
+title: export the report
+export the report
+0:00
+Guide finished
+title: 关闭: 关闭提示，已完成的任务保留在历史中。
+aria-label: 关闭
+
+## paused, pill
+title: Paused
+Paused
+title: 继续: 从暂停处继续。
+继续
+title: 查看步骤: 查看已完成的步骤，并可修改任务。
+aria-label: 查看步骤
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+
+## paused, panel
+(as before, but)
+- title: Paused
+- title: 查看步骤: 查看已完成的步骤，并可修改任务。
+- aria-label: 查看步骤
++ 已暂停
++ 前台执行
++ title: 收起: 收起面板，同一快捷键可再次打开。
++ aria-label: 收起
++ K1
++ placeholder: 输入新的指令，按回车修改任务
++ aria-label: 任务指令
++ title: Dictation waits until the task ends
++ aria-label: Microphone
++ K2
++ title: 把新指令交给正在执行的任务。
++ 修改
++ 任务执行期间暂停监听。
++ title: export the report
++ export the report
++ 0:00
++ step 1
++ step 2
+
+## undone, pill
+title: put back
+put back
+Undone
+title: 查看步骤: 查看已完成的步骤，并可修改任务。
+aria-label: 查看步骤
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+
+## undone, panel
+已撤销
+前台执行
+title: 收起: 收起面板，同一快捷键可再次打开。
+aria-label: 收起
+K1
+placeholder: 输入新的指令，按回车修改任务
+aria-label: 任务指令
+title: Dictation waits until the task ends
+aria-label: Microphone
+K2
+title: 把新指令交给正在执行的任务。
+修改
+任务执行期间暂停监听。
+title: export the report
+export the report
+0:00
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+step 1
+step 2
+put back
+
+## question, pill
+title: send it?
+send it?
+title: send
+send
+title: 跳过
+跳过
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+
+## question, panel
+(as before, but)
+- title: send it?
++ 等待确认
++ 前台执行
++ title: 收起: 收起面板，同一快捷键可再次打开。
++ aria-label: 收起
++ K1
++ placeholder: 输入新的指令，按回车修改任务
++ aria-label: 任务指令
++ title: Dictation waits until the task ends
++ aria-label: Microphone
++ K2
++ title: 把新指令交给正在执行的任务。
++ 修改
++ 任务执行期间暂停监听。
++ title: export the report
++ export the report
++ 0:00
++ step 2
++ Show all 2 steps
++ openSkydive
+
+## question collapsed
+title: Open the panel to review
+Open the panel to review
+title: 展开: 查看结果并提出后续要求。
+aria-label: 展开
+K1
+title: 跳过
+跳过
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+
+## question with a picture
+(as before, but)
+- title: Open the panel to review
+- Open the panel to review
+- title: 展开: 查看结果并提出后续要求。
+- aria-label: 展开
++ 等待确认
++ 前台执行
++ title: 收起: 收起面板，同一快捷键可再次打开。
++ aria-label: 收起
++ placeholder: 输入新的指令，按回车修改任务
++ aria-label: 任务指令
++ title: Dictation waits until the task ends
++ aria-label: Microphone
++ K2
++ title: 把新指令交给正在执行的任务。
++ 修改
++ 任务执行期间暂停监听。
++ title: export the report
++ export the report
++ 0:00
++ step 2
++ Show all 2 steps
++ openSkydive
++ send it?
++ alt: The area the clicks are limited to
++ Text in the area, as read from your window
++ row
++ The assistant describes it as
++ “the row”
+
+## question whose picture is missing
+(as before, but)
+- alt: The area the clicks are limited to
+- Text in the area, as read from your window
+- row
+- The assistant describes it as
+- “the row”
++ No picture of the area could be shown, so this cannot be allowed.
+
+## a yes too early
+title: 云端语音已开启
+云端语音已开启
+title: Open the panel to review
+Open the panel to review
+Not allowed yet: the whole question was not in view. Read it, then say yes again or press send
+title: 展开: 查看结果并提出后续要求。
+aria-label: 展开
+K1
+title: 跳过
+跳过
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+
+## a yes to a missing picture
+(as before, but)
+- Not allowed yet: the whole question was not in view. Read it, then say yes again or press send
++ Not allowed: the question's picture cannot be shown. Say no or press Skip
+
+## clicks go through
+title: Clicking in the area: press Esc to stop (moving the mouse also stops it)
+Clicking in the area: press Esc to stop (moving the mouse also stops it)
+
+## done, pill
+title: saved
+saved
+title: 追问: 继续提出要求，会记住此任务。
+追问
+K1
+title: 说出后续要求
+aria-label: 说出后续要求
+title: 关闭: 关闭提示，已完成的任务保留在历史中。
+aria-label: 关闭
+
+## done, panel
+已完成
+title: export the report
+追问：export the report
+title: 重新开始，不带上一个任务的内容
+新任务
+placeholder: 输入后续要求
+aria-label: 任务指令
+title: 开始监听
+aria-label: Microphone
+K2
+title: 将应用切到前台，自动点击和输入。
+执行
+aria-label: Mode
+title: 将应用切到前台，自动点击和输入。
+前台执行
+title: 在后台操作应用，无需切换到前台。 仅当某一步接管键鼠时，使用键鼠才会暂停任务。
+后台执行
+title: 只列出操作步骤，不实际操作电脑。
+预演
+title: 标出点击位置，由你亲自操作。
+引导
+title: 历史: 已完成的任务，可再次查看或执行。
+aria-label: 历史
+title: 设置: 模型、语音、隐私和快捷键。
+aria-label: 设置
+title: 收起: 收起面板，同一快捷键可再次打开。
+aria-label: 收起
+K1
+未在监听。点击麦克风或按 K1开始说话。
+title: export the report
+export the report
+0:00
+step 1
+step 2
+saved
+title: 关闭: 关闭提示，已完成的任务保留在历史中。
+aria-label: 关闭
+
+## done, folded
+title: saved
+已完成
+title: 展开: 查看结果并提出后续要求。
+aria-label: 展开
+K1
+
+## stopped, pill
+title: Stopped
+Stopped
+title: 追问: 从已停止的任务继续。
+追问
+title: 关闭: 关闭提示，已完成的任务保留在历史中。
+aria-label: 关闭
+
+## stopped, panel
+已停止
+placeholder: 输入后续要求
+aria-label: 任务指令
+title: 开始监听
+aria-label: Microphone
+K2
+title: 将应用切到前台，自动点击和输入。
+执行
+aria-label: Mode
+title: 将应用切到前台，自动点击和输入。
+前台执行
+title: 在后台操作应用，无需切换到前台。 仅当某一步接管键鼠时，使用键鼠才会暂停任务。
+后台执行
+title: 只列出操作步骤，不实际操作电脑。
+预演
+title: 标出点击位置，由你亲自操作。
+引导
+title: 历史: 已完成的任务，可再次查看或执行。
+aria-label: 历史
+title: 设置: 模型、语音、隐私和快捷键。
+aria-label: 设置
+title: 收起: 收起面板，同一快捷键可再次打开。
+aria-label: 收起
+K1
+export the report
+Stopped
+
+## stopped with cloud voice
+title: Stopped. Cloud voice is off
+Stopped. Cloud voice is off
+title: 追问: 从已停止的任务继续。
+追问
+title: 关闭: 关闭提示，已完成的任务保留在历史中。
+aria-label: 关闭
+
+## stopped, folded
+title: Stopped
+已停止
+title: 显示追问: 可从已停止的任务继续。
+aria-label: 显示追问
+
+## follow up
+title: export the report
+追问：export the report
+title: 重新开始，不带上一个任务的内容
+新任务
+placeholder: 正在听… 说出或输入后续要求
+aria-label: 任务指令
+title: 停止监听
+aria-label: Microphone
+K2
+title: 持续听写: 每个任务结束后继续听写，并执行你说的内容。
+aria-label: 持续听写
+title: 将应用切到前台，自动点击和输入。
+执行
+aria-label: Mode
+title: 将应用切到前台，自动点击和输入。
+前台执行
+title: 在后台操作应用，无需切换到前台。 仅当某一步接管键鼠时，使用键鼠才会暂停任务。
+后台执行
+title: 只列出操作步骤，不实际操作电脑。
+预演
+title: 标出点击位置，由你亲自操作。
+引导
+title: 历史: 已完成的任务，可再次查看或执行。
+aria-label: 历史
+title: 设置: 模型、语音、隐私和快捷键。
+aria-label: 设置
+title: 收起: 收起面板，同一快捷键可再次打开。
+aria-label: 收起
+K1
+正在监听
+export the report
+Stopped
+
+## failed, pill
+title: E1
+E1
+why
+title: 重试: 再次执行同一请求。
+重试
+title: 追问: 继续提出要求，会记住此任务。
+追问
+K1
+title: 说出后续要求
+aria-label: 说出后续要求
+title: 关闭: 关闭提示，已完成的任务保留在历史中。
+aria-label: 关闭
+
+## failed, panel
+(as before, but)
+- title: E1
+- title: 追问: 继续提出要求，会记住此任务。
+- 追问
+- title: 说出后续要求
+- aria-label: 说出后续要求
++ 失败
++ title: export the report
++ 追问：export the report
++ title: 重新开始，不带上一个任务的内容
++ 新任务
++ placeholder: 输入后续要求
++ aria-label: 任务指令
++ title: 开始监听
++ aria-label: Microphone
++ K2
++ title: 将应用切到前台，自动点击和输入。
++ 执行
++ aria-label: Mode
++ title: 将应用切到前台，自动点击和输入。
++ 前台执行
++ title: 在后台操作应用，无需切换到前台。 仅当某一步接管键鼠时，使用键鼠才会暂停任务。
++ 后台执行
++ title: 只列出操作步骤，不实际操作电脑。
++ 预演
++ title: 标出点击位置，由你亲自操作。
++ 引导
++ title: 历史: 已完成的任务，可再次查看或执行。
++ aria-label: 历史
++ title: 设置: 模型、语音、隐私和快捷键。
++ aria-label: 设置
++ title: 收起: 收起面板，同一快捷键可再次打开。
++ aria-label: 收起
++ 未在监听。点击麦克风或按 K1开始说话。
++ title: export the report
++ export the report
++ 0:00
++ step 1
++ step 2
+
+## failed on the model
+(as before, but)
+- step 1
+- step 2
+- E1
+- why
++ HTTP 404
++ 请到 设置 → 模型 检查服务商、模型 ID、服务器地址或 API 密钥。
++ 打开模型设置
+
+## failed on voice
+(as before, but)
+- HTTP 404
+- 请到 设置 → 模型 检查服务商、模型 ID、服务器地址或 API 密钥。
+- 打开模型设置
++ microphone
++ 请到 设置 → 语音 检查麦克风权限或语音配置。
++ 打开语音设置
+
+## failed on a permission
+(as before, but)
+- microphone
+- 请到 设置 → 语音 检查麦克风权限或语音配置。
+- 打开语音设置
++ not trusted
++ 请打开引导向导完成辅助功能和录屏权限授权。
++ 完成系统授权
+
+## change being sent
+执行中
+前台执行
+title: 收起: 收起面板，同一快捷键可再次打开。
+aria-label: 收起
+K1
+placeholder: 输入新的指令，按回车修改任务
+aria-label: 任务指令
+title: Dictation waits until the task ends
+aria-label: Microphone
+K2
+title: 把新指令交给正在执行的任务。
+修改
+任务执行期间暂停监听。
+Sending your change…
+title: export the report
+export the report
+0:00
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+step 1
+step 2
+
+## change taken
+(as before, but)
+- Sending your change…
++ Got it. The agent changes course before its next step.
+
+## change taken, paused
+(as before, but)
+- 执行中
+- Got it. The agent changes course before its next step.
++ 已暂停
++ Got it. The agent reads this once it goes on.
++ Paused
++ title: 继续: 从暂停处继续。
++ 继续
+
+## change read
+(as before, but)
+- 已暂停
+- Got it. The agent reads this once it goes on.
+- Paused
+- title: 继续: 从暂停处继续。
+- 继续
++ 执行中
++ Sending your change…
+
+## change not taken
+(as before, but)
+- Sending your change…
++ The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: stop the task, press Follow up and run them, or send them once it ends.
+
+## another agent's change not taken
+(as before, but)
+- The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: stop the task, press Follow up and run them, or send them once it ends.
++ The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: stop the task and run them, or send them once it ends.
+
+## change after the end
+(as before, but)
+- 执行中
+- placeholder: 输入新的指令，按回车修改任务
+- title: Dictation waits until the task ends
+- title: 把新指令交给正在执行的任务。
+- 修改
+- 任务执行期间暂停监听。
+- The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: stop the task and run them, or send them once it ends.
+- title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+- 停止
++ 已完成
++ 追问：export the report
++ title: 重新开始，不带上一个任务的内容
++ 新任务
++ placeholder: 输入后续要求
++ title: 开始监听
++ title: 将应用切到前台，自动点击和输入。
++ 执行
++ aria-label: Mode
++ title: 将应用切到前台，自动点击和输入。
++ title: 在后台操作应用，无需切换到前台。 仅当某一步接管键鼠时，使用键鼠才会暂停任务。
++ 后台执行
++ title: 只列出操作步骤，不实际操作电脑。
++ 预演
++ title: 标出点击位置，由你亲自操作。
++ 引导
++ title: 历史: 已完成的任务，可再次查看或执行。
++ aria-label: 历史
++ title: 设置: 模型、语音、隐私和快捷键。
++ aria-label: 设置
++ 输入框内有手动输入的文字，已暂停监听。
++ The task ended before your change reached it. Press Enter to send it as a follow-up.
++ title: export the report
++ saved
++ title: 关闭: 关闭提示，已完成的任务保留在历史中。
++ aria-label: 关闭
+
+## cloud voice opening
+(as before, but)
+- 已完成
+- title: export the report
+- 追问：export the report
+- title: 重新开始，不带上一个任务的内容
+- 新任务
+- placeholder: 输入后续要求
+- title: 开始监听
+- 输入框内有手动输入的文字，已暂停监听。
+- The task ended before your change reached it. Press Enter to send it as a follow-up.
+- title: export the report
+- export the report
+- 0:00
+- step 1
+- step 2
+- saved
+- title: 关闭: 关闭提示，已完成的任务保留在历史中。
+- aria-label: 关闭
++ 准备就绪
++ title: 关闭语音播报
++ aria-label: 关闭语音播报
++ placeholder: 正在听… 说出或输入任务
++ title: 停止监听
++ title: 持续听写: 每个任务结束后继续听写，并执行你说的内容。
++ aria-label: 持续听写
++ Starting cloud voice with Qwen.
++ 正在监听
++ 试试
++ 打开计算器，计算 12 × 7，把结果留在屏幕上
++ 列出当前打开的窗口
++ 总结当前屏幕内容
++ 提示：使用云端模型执行或总结屏幕时，屏幕内容可能会发送给模型服务商。
++ Enter 执行 · 连按两次 Esc 停止 · 移动鼠标或打字可暂停
+
+## cloud voice waits for quiet
+(as before, but)
+- placeholder: 正在听… 说出或输入任务
+- title: 持续听写: 每个任务结束后继续听写，并执行你说的内容。
+- aria-label: 持续听写
+- Starting cloud voice with Qwen.
+- 正在监听
++ title: 云端语音已开启
++ 正在启动语音…
++ placeholder: 等待 GPT-Live 连接，或直接输入
++ Starting cloud voice with OpenAI.
+
+## cloud voice waits for the microphone
+(as before, but)
+- placeholder: 等待 GPT-Live 连接，或直接输入
+- Starting cloud voice with OpenAI.
++ placeholder: 等待麦克风开启，或直接输入
++ Please wait for microphone access. Allow it in System Settings if prompted. Speech goes to Qwen.
+
+## cloud voice muted
+(as before, but)
+- 正在启动语音…
+- title: 关闭语音播报
+- aria-label: 关闭语音播报
+- placeholder: 等待麦克风开启，或直接输入
+- Please wait for microphone access. Allow it in System Settings if prompted. Speech goes to Qwen.
++ 云端语音：正在听
++ title: 开启语音播报
++ aria-label: 开启语音播报
++ placeholder: 说出或输入任务。回复已静音。
++ Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
+
+## cloud voice, pictures
+(as before, but)
+- 云端语音：正在听
+- title: 开启语音播报
+- aria-label: 开启语音播报
+- placeholder: 说出或输入任务。回复已静音。
+- Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
++ 云端语音已开启
++ title: 关闭语音播报
++ aria-label: 关闭语音播报
++ placeholder: 等待麦克风开启，或直接输入
++ Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Pictures of the task's window and your whole screen while no task runs go too.
+
+## cloud voice listening, pill
+title: 云端语音已开启
+正在听
+title: step 2
+step 2
+title: 查看步骤: 查看已完成的步骤，并可修改任务。
+aria-label: 查看步骤
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+
+## cloud voice listening, panel
+执行中
+前台执行
+title: 云端语音已开启
+云端语音：正在听
+title: 关闭语音播报
+aria-label: 关闭语音播报
+title: 收起: 收起面板，同一快捷键可再次打开。
+aria-label: 收起
+K1
+placeholder: 说出或输入任务。说话可打断回复。
+aria-label: 任务指令
+title: 停止监听
+aria-label: Microphone
+K2
+title: 把新指令交给正在执行的任务。
+修改
+Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
+title: export the report
+export the report
+0:00
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+step 1
+step 2
+
+## cloud voice hearing, pill
+title: 云端语音已开启
+听到你说话
+title: step 2
+step 2
+title: 查看步骤: 查看已完成的步骤，并可修改任务。
+aria-label: 查看步骤
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+
+## cloud voice hearing, panel
+执行中
+前台执行
+title: 云端语音已开启
+云端语音：听到你说话
+title: 关闭语音播报
+aria-label: 关闭语音播报
+title: 收起: 收起面板，同一快捷键可再次打开。
+aria-label: 收起
+K1
+placeholder: 说出或输入任务。说话可打断回复。
+aria-label: 任务指令
+title: 停止监听
+aria-label: Microphone
+K2
+title: 把新指令交给正在执行的任务。
+修改
+Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
+title: export the report
+export the report
+0:00
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+step 1
+step 2
+
+## cloud voice thinking, pill
+title: 云端语音已开启
+等待 Qwen 回复…
+title: step 2
+step 2
+title: 查看步骤: 查看已完成的步骤，并可修改任务。
+aria-label: 查看步骤
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+
+## cloud voice thinking, panel
+执行中
+前台执行
+title: 云端语音已开启
+云端语音：等待 Qwen 回复…
+title: 关闭语音播报
+aria-label: 关闭语音播报
+title: 收起: 收起面板，同一快捷键可再次打开。
+aria-label: 收起
+K1
+placeholder: 说出或输入任务。说话可打断回复。
+aria-label: 任务指令
+title: 停止监听
+aria-label: Microphone
+K2
+title: 把新指令交给正在执行的任务。
+修改
+Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
+title: export the report
+export the report
+0:00
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+step 1
+step 2
+
+## cloud voice speaking, pill
+title: 云端语音已开启
+正在说话
+title: step 2
+step 2
+title: 查看步骤: 查看已完成的步骤，并可修改任务。
+aria-label: 查看步骤
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+
+## cloud voice speaking, panel
+执行中
+前台执行
+title: 云端语音已开启
+云端语音：正在说话
+title: 关闭语音播报
+aria-label: 关闭语音播报
+title: 收起: 收起面板，同一快捷键可再次打开。
+aria-label: 收起
+K1
+placeholder: 说出或输入任务。说话可打断回复。
+aria-label: 任务指令
+title: 停止监听
+aria-label: Microphone
+K2
+title: 把新指令交给正在执行的任务。
+修改
+Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
+title: export the report
+export the report
+0:00
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+step 1
+step 2
+
+## local voice thinking
+title: 云端语音已开启
+等待回复…
+title: step 2
+step 2
+title: 查看步骤: 查看已完成的步骤，并可修改任务。
+aria-label: 查看步骤
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+
+## cloud voice connecting
+准备就绪
+title: 麦克风已开启，Qwen 未连接。
+云端语音：正在连接…
+title: 关闭语音播报
+aria-label: 关闭语音播报
+placeholder: 等待麦克风开启，或直接输入
+aria-label: 任务指令
+title: 停止监听
+aria-label: Microphone
+K2
+title: 将应用切到前台，自动点击和输入。
+执行
+aria-label: Mode
+title: 将应用切到前台，自动点击和输入。
+前台执行
+title: 在后台操作应用，无需切换到前台。 仅当某一步接管键鼠时，使用键鼠才会暂停任务。
+后台执行
+title: 只列出操作步骤，不实际操作电脑。
+预演
+title: 标出点击位置，由你亲自操作。
+引导
+title: 历史: 已完成的任务，可再次查看或执行。
+aria-label: 历史
+title: 设置: 模型、语音、隐私和快捷键。
+aria-label: 设置
+title: 收起: 收起面板，同一快捷键可再次打开。
+aria-label: 收起
+K1
+Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
+试试
+打开计算器，计算 12 × 7，把结果留在屏幕上
+列出当前打开的窗口
+总结当前屏幕内容
+提示：使用云端模型执行或总结屏幕时，屏幕内容可能会发送给模型服务商。
+Enter 执行 · 连按两次 Esc 停止 · 移动鼠标或打字可暂停
+
+## cloud voice reconnecting
+(as before, but)
+- 云端语音：正在连接…
++ 云端语音：正在重新连接…
+
+## cloud voice offline
+(as before, but)
+- title: 麦克风已开启，Qwen 未连接。
+- 云端语音：正在重新连接…
+- Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
+- 试试
+- 打开计算器，计算 12 × 7，把结果留在屏幕上
+- 列出当前打开的窗口
+- 总结当前屏幕内容
+- 提示：使用云端模型执行或总结屏幕时，屏幕内容可能会发送给模型服务商。
+- Enter 执行 · 连按两次 Esc 停止 · 移动鼠标或打字可暂停
++ title: Voice connection failed.
++ 语音离线
++ Voice connection failed. Review the text before pressing Run. Settings → Models → Check setup. Mic on. Speak to retry. Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
+
+## voice did not connect
+(as before, but)
+- 准备就绪
+- title: Voice connection failed.
+- 语音离线
+- title: 关闭语音播报
+- aria-label: 关闭语音播报
+- placeholder: 等待麦克风开启，或直接输入
+- Voice connection failed. Review the text before pressing Run. Settings → Models → Check setup. Mic on. Speak to retry. Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
++ placeholder: 正在听… 说出或输入任务
++ title: 持续听写: 每个任务结束后继续听写，并执行你说的内容。
++ aria-label: 持续听写
++ Cloud voice could not connect, so it is off.
++ 正在监听
++ 试试
++ 打开计算器，计算 12 × 7，把结果留在屏幕上
++ 列出当前打开的窗口
++ 总结当前屏幕内容
++ 提示：使用云端模型执行或总结屏幕时，屏幕内容可能会发送给模型服务商。
++ Enter 执行 · 连按两次 Esc 停止 · 移动鼠标或打字可暂停
+
+## GPT-Live waits
+(as before, but)
+- placeholder: 正在听… 说出或输入任务
+- title: 持续听写: 每个任务结束后继续听写，并执行你说的内容。
+- aria-label: 持续听写
+- Cloud voice could not connect, so it is off.
+- 正在监听
++ 准备就绪
++ title: 云端语音已开启
++ 正在启动语音…
++ title: 关闭语音播报
++ aria-label: 关闭语音播报
++ placeholder: 等待麦克风开启，或直接输入
++ GPT-Live · Waiting for microphone access. $0.25 reserved in your voice budget.
+
+## GPT-Live connecting
+(as before, but)
+- 正在启动语音…
+- placeholder: 等待麦克风开启，或直接输入
+- GPT-Live · Waiting for microphone access. $0.25 reserved in your voice budget.
++ OpenAI · live mic
++ placeholder: 等待 GPT-Live 连接
++ GPT-Live · Microphone on. Connecting to OpenAI… $0.25 reserved in your voice budget.
+
+## GPT-Live on
+(as before, but)
+- placeholder: 等待 GPT-Live 连接
+- GPT-Live · Microphone on. Connecting to OpenAI… $0.25 reserved in your voice budget.
++ placeholder: 与 GPT-Live 对话，输入文字操作电脑
++ GPT-Live · OpenAI receives all microphone audio. $0.25 reserved in your voice budget. Pictures of the task's window and your whole screen while no task runs go too.
+
+## GPT-Live in private mode
+(as before, but)
+- GPT-Live · OpenAI receives all microphone audio. $0.25 reserved in your voice budget. Pictures of the task's window and your whole screen while no task runs go too.
++ GPT-Live · Turning off cloud voice for Private mode. $0.25 reserved in your voice budget.
+
+## voice did a thing
+(as before, but)
+- OpenAI · live mic
+- placeholder: 与 GPT-Live 对话，输入文字操作电脑
+- GPT-Live · Turning off cloud voice for Private mode. $0.25 reserved in your voice budget.
++ 云端语音已开启
++ placeholder: 等待麦克风开启，或直接输入
++ Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": start_task "sort it"
+
+## voice did not do it
+(as before, but)
+- Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": start_task "sort it"
++ Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": start_task (not done: N1)
+
+## voice cancelled the next
+(as before, but)
+- Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Heard "sort it": start_task (not done: N1)
++ Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. next request cancelled
+
+## a change that was lost
+已暂停
+前台执行
+title: 云端语音已开启
+云端语音已开启
+title: 关闭语音播报
+aria-label: 关闭语音播报
+title: 收起: 收起面板，同一快捷键可再次打开。
+aria-label: 收起
+K1
+placeholder: 等待麦克风开启，或直接输入
+aria-label: 任务指令
+title: 停止监听
+aria-label: Microphone
+K2
+title: 把新指令交给正在执行的任务。
+修改
+Didn't catch that: paused. Repeat the instruction or press Resume.: “as a pdf”. Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. 改令未送达，请核对输入框中的内容后再提交。
+title: export the report
+export the report
+0:00
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+step 1
+step 2
+Paused by voice
+title: 继续: 从暂停处继续。
+继续
+
+## request waiting, pill
+title: 云端语音已开启
+云端语音已开启
+title: step 2
+step 2
+title: 查看步骤: 查看已完成的步骤，并可修改任务。
+aria-label: 查看步骤
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+
+## request waiting, panel
+(as before, but)
+- title: step 2
+- title: 查看步骤: 查看已完成的步骤，并可修改任务。
+- aria-label: 查看步骤
++ 执行中
++ 前台执行
++ title: 关闭语音播报
++ aria-label: 关闭语音播报
++ title: 收起: 收起面板，同一快捷键可再次打开。
++ aria-label: 收起
++ K1
++ placeholder: 等待麦克风开启，或直接输入
++ aria-label: 任务指令
++ title: 停止监听
++ aria-label: Microphone
++ K2
++ title: 把新指令交给正在执行的任务。
++ 修改
++ Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
++ 下一条：next one (+2)
++ title: Cancel next request
++ aria-label: Cancel next request
++ ×
++ title: export the report
++ export the report
++ 0:00
++ step 1
+
+## request waiting, paused, pill
+title: 云端语音已开启
+云端语音已开启
+title: Paused
+Paused
+新指令正在排队，展开面板查看
+title: 继续: 从暂停处继续。
+继续
+title: 查看步骤: 查看已完成的步骤，并可修改任务。
+aria-label: 查看步骤
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+
+## request waiting, paused, panel
+(as before, but)
+- title: Paused
+- 新指令正在排队，展开面板查看
+- title: 查看步骤: 查看已完成的步骤，并可修改任务。
+- aria-label: 查看步骤
++ 已暂停
++ 前台执行
++ title: 关闭语音播报
++ aria-label: 关闭语音播报
++ title: 收起: 收起面板，同一快捷键可再次打开。
++ aria-label: 收起
++ K1
++ placeholder: 等待麦克风开启，或直接输入
++ aria-label: 任务指令
++ title: 停止监听
++ aria-label: Microphone
++ K2
++ title: 把新指令交给正在执行的任务。
++ 修改
++ Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
++ 当前任务已暂停，等待执行：next one
++ 停止当前任务并执行这条
++ title: Cancel next request
++ aria-label: Cancel next request
++ ×
++ title: export the report
++ export the report
++ 0:00
++ step 1
++ step 2
+
+## paused by voice
+title: 云端语音已开启
+正在听
+title: Paused. Repeat your change, or Resume
+Paused. Repeat your change, or Resume
+title: 继续: 从暂停处继续。
+继续
+title: 查看步骤: 查看已完成的步骤，并可修改任务。
+aria-label: 查看步骤
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+
+## paused by voice, may go on
+(as before, but)
+- title: Paused. Repeat your change, or Resume
+- Paused. Repeat your change, or Resume
++ title: Paused. Say “continue” or press Resume
++ Paused. Say “continue” or press Resume
+
+## voice picked, task runs
+执行中
+前台执行
+title: 收起: 收起面板，同一快捷键可再次打开。
+aria-label: 收起
+K1
+placeholder: 输入新的指令，按回车修改任务
+aria-label: 任务指令
+title: Voice is turned on before a task, not while one runs
+aria-label: Microphone
+K2
+title: 把新指令交给正在执行的任务。
+修改
+title: export the report
+export the report
+0:00
+title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+停止
+step 1
+step 2
+
+## star prompt
+(as before, but)
+- 执行中
+- placeholder: 输入新的指令，按回车修改任务
+- title: Voice is turned on before a task, not while one runs
+- title: 把新指令交给正在执行的任务。
+- 修改
+- title: 停止: 立即结束任务，快捷键在任何应用中都有效。
+- 停止
++ 已完成
++ 追问：export the report
++ title: 重新开始，不带上一个任务的内容
++ 新任务
++ placeholder: 输入后续要求
++ title: 开始监听
++ title: 将应用切到前台，自动点击和输入。
++ 执行
++ aria-label: Mode
++ title: 将应用切到前台，自动点击和输入。
++ title: 在后台操作应用，无需切换到前台。 仅当某一步接管键鼠时，使用键鼠才会暂停任务。
++ 后台执行
++ title: 只列出操作步骤，不实际操作电脑。
++ 预演
++ title: 标出点击位置，由你亲自操作。
++ 引导
++ title: 历史: 已完成的任务，可再次查看或执行。
++ aria-label: 历史
++ title: 设置: 模型、语音、隐私和快捷键。
++ aria-label: 设置
++ 未在监听。点击麦克风或按 K1开始说话。
++ title: export the report
++ title: maker/m1
++ m1
++ saved
++ Enjoying openSkydive?
++ Star on GitHub
++ Already starred
++ Hide
++ title: 关闭: 关闭提示，已完成的任务保留在历史中。
++ aria-label: 关闭
+
+## mascot idle
+aria-label: openSkydive: ready. Click to open.
+
+## mascot thinking
+aria-label: openSkydive: Thinking
+
+## mascot working
+aria-label: openSkydive: Working
+
+## mascot guiding
+aria-label: openSkydive: mark 1
+
+## mascot prompt
+aria-label: openSkydive: Listening

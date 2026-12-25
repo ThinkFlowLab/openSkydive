@@ -1,7 +1,7 @@
 // The provider, model and key fields that the welcome window and Settings both show.
 import type { ModelRef } from "../core/modelRef";
 import { PROVIDER_LIST, type ProviderInfo } from "../core/providers";
-import { onboardingCopy, type OnboardingCopy, type UiLocale } from "../core/uiLocale";
+import { fill, textIn, type OnboardingText, type UiLocale } from "../i18n";
 import { el } from "../ui/dom";
 import type { KeyStatus, Settings } from "./api";
 
@@ -69,7 +69,7 @@ function row(label: string, control: HTMLElement, note: HTMLElement | null): HTM
   return el("label", { class: "field-row" }, [el("span", { class: "label" }, [label]), control, ...(note === null ? [] : [note])]);
 }
 
-function keySourceParts(provider: ProviderInfo, copy: OnboardingCopy, openKeyPage?: () => void): (string | HTMLElement)[] {
+function keySourceParts(provider: ProviderInfo, copy: OnboardingText, openKeyPage?: () => void): (string | HTMLElement)[] {
   if (provider.keyPage === null) return [];
   if (openKeyPage === undefined) return [`${copy.keyGetPrefix}${provider.keyPage}. `];
   const link = el("button", { type: "button", class: "inline-link", "data-part": "key-page-link" }, [provider.keyPage]);
@@ -80,18 +80,18 @@ function keySourceParts(provider: ProviderInfo, copy: OnboardingCopy, openKeyPag
   return [copy.keyGetPrefix, link, ". "];
 }
 
-function keyNoteParts(provider: ProviderInfo, status: KeyStatus, copy: OnboardingCopy, openKeyPage?: () => void): (string | HTMLElement)[] {
+function keyNoteParts(provider: ProviderInfo, status: KeyStatus, copy: OnboardingText, openKeyPage?: () => void): (string | HTMLElement)[] {
   if (provider.address === null) return [status.found ? copy.serverKeySetNote : copy.serverKeyStore];
-  if (status.found) return [copy.keySetNote(status.variable ?? "")];
+  if (status.found) return [fill(copy.keySetNote, { variable: status.variable ?? "" })];
   return [
     ...keySourceParts(provider, copy, openKeyPage),
-    copy.keyStoreKeychain(status.variable ?? ""),
+    fill(copy.keyStoreKeychain, { variable: status.variable ?? "" }),
   ];
 }
 
 /** The key note beside a chooser, which can look for the keys again. */
-function sourceNoteParts(provider: ProviderInfo, status: KeyStatus, copy: OnboardingCopy, openKeyPage?: () => void): (string | HTMLElement)[] {
-  if (status.source === "environment") return [copy.keyEnvNote(status.variable ?? "")];
+function sourceNoteParts(provider: ProviderInfo, status: KeyStatus, copy: OnboardingText, openKeyPage?: () => void): (string | HTMLElement)[] {
+  if (status.source === "environment") return [fill(copy.keyEnvNote, { variable: status.variable ?? "" })];
   if (status.source === "keychain") return [copy.keyKeychainNote];
   return [...keySourceParts(provider, copy, openKeyPage), copy.keyStoreKeychainShort];
 }
@@ -127,7 +127,7 @@ class ModelField {
   readonly input = el("input", { type: "text", spellcheck: "false", autocomplete: "off" });
   readonly nodes: HTMLElement[];
 
-  constructor(copy: OnboardingCopy) {
+  constructor(copy: OnboardingText) {
     this.choice = el("div", { class: "field-row", "data-part": "model-choice", role: "radiogroup", "aria-label": copy.modelChoiceLabel }, [
       el("span", { class: "label" }, [copy.modelChoiceLabel]),
       el("div", { class: "model-choice" }, [
@@ -178,7 +178,7 @@ class ModelField {
 const hasAddressField = ({ address, keyVariable }: ProviderInfo): boolean => address === null || keyVariable === null;
 
 class ModelPicker {
-  private readonly copy: OnboardingCopy;
+  private readonly copy: OnboardingText;
   private readonly select = el("select", {}, PROVIDER_LIST.map((listed) => el("option", { value: listed.id }, [listed.name])));
   private readonly address = el("input", { type: "text", spellcheck: "false", autocomplete: "off" });
   private readonly addressRow: HTMLLabelElement;
@@ -197,7 +197,7 @@ class ModelPicker {
   private checking: Promise<KeyStatus | null> = Promise.resolve(null);
 
   constructor(private readonly api: ModelPickerApi, private readonly options: ModelPickerOptions) {
-    this.copy = onboardingCopy(options.locale ?? "en");
+    this.copy = textIn(options.locale ?? "en").onboarding;
     this.addressRow = row(this.copy.addressLabel, this.address, null);
     this.model = new ModelField(this.copy);
     this.keyRow = row(this.copy.apiKeyLabel, this.key, this.note);
@@ -266,7 +266,7 @@ class ModelPicker {
     const asked = this.provider;
     this.note.textContent = "";
     this.key.disabled = false;
-    this.key.placeholder = asked.keyOptional ? this.copy.keyOptionalPlaceholder : this.copy.keyPastePlaceholder(asked.name);
+    this.key.placeholder = asked.keyOptional ? this.copy.keyOptionalPlaceholder : fill(this.copy.keyPastePlaceholder, { providerName: asked.name });
     const checking = this.api.keyStatus(asked.id, this.server()).catch(() => null);
     this.checking = checking;
     void checking.then((status) => {
@@ -303,7 +303,7 @@ class ModelPicker {
     // A key pasted here would be saved and never used.
     this.key.value = "";
     this.key.disabled = true;
-    this.key.placeholder = this.copy.keyUsingEnv(status.variable ?? "");
+    this.key.placeholder = fill(this.copy.keyUsingEnv, { variable: status.variable ?? "" });
   }
 
   private async submit(): Promise<void> {
@@ -364,7 +364,7 @@ class ModelPicker {
     const pasted = this.key.value.trim();
     if (pasted === "") {
       if (status.found || this.provider.keyOptional) return;
-      throw new Refused(this.copy.pasteProviderKey(this.provider.name), this.key);
+      throw new Refused(fill(this.copy.pasteProviderKey, { providerName: this.provider.name }), this.key);
     }
     if (status.variable !== null) await this.storeKey(status.variable, pasted);
   }
@@ -373,7 +373,7 @@ class ModelPicker {
     try {
       await this.api.storeKey(variable, pasted, this.server());
     } catch {
-      throw new Refused(this.copy.keySaveFailed(variable), this.key);
+      throw new Refused(fill(this.copy.keySaveFailed, { variable }), this.key);
     }
     this.key.value = "";
     this.check();

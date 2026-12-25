@@ -1,0 +1,1591 @@
+## models, mac
+aria-label: Settings
+openSkydive
+Models
+Voice
+Appearance
+Shortcuts
+Privacy and safety
+Notes for one app
+History
+Updates
+Interface language
+English
+简体中文
+Models
+In use
+OpenRouter · qwen/qwen4-35b-a3b
+Add a model or change a key
+Provider
+OpenRouter
+Anthropic
+OpenAI
+Google
+DeepSeek
+Ollama
+LM Studio
+Custom server
+aria-label: Model
+Model
+qwen/qwen4-35b-a3b
+Suggested
+Another model
+Model ID
+placeholder: Type any model ID
+Use the provider's exact ID. The model needs to read images and call tools.
+API key
+placeholder: Paste your OpenRouter key
+OPENROUTER_API_KEY is set. To replace it, paste a new key. A variable set in your shell wins.
+Save
+Use Demo
+Demo plays a scripted task so you can see openSkydive work with no key. No model runs, nothing is sent over the network, and nothing is clicked or typed.
+Live models (experimental)
+How tasks run
+Your tasks are set to run on openrouter/qwen/qwen4-35b-a3b. Your voice is set to dictation.
+aria-label: How tasks run
+Cloud model
+The model you connected decides each step. More reliable.
+Streaming
+Experimental
+One Gemini Live session hears you and acts. It may get steps wrong. Google gets your request, window text and screenshots. Billed to your Gemini key. Actions stop at $3.00 until the agent restarts.
+Another realtime model
+Qwen Omni (realtime)
+Alibaba Cloud Model Studio gets your request, window text and screenshots of the apps it works in. Billed to your DashScope key. Actions stop at $3.00 until the agent restarts.
+Change Qwen setup
+aria-label: Qwen setup
+Advanced · Environment variables
+DASHSCOPE_API_KEY overrides a saved key. DASHSCOPE_REGION and DASHSCOPE_WORKSPACE_ID apply when no workspace is saved.
+Click helper on this computer (fast local model)
+Fast local model: on (locate and watch_and_click).
+Check the whole setup
+Check setup
+Include connection tests (may incur charges)
+Checks saved settings locally by default. Connection tests may send a fixed prompt or open a session. No audio or screenshots.
+
+## models, windows
+(as before, but)
+
+## models, linux
+(as before, but)
+- One Gemini Live session hears you and acts. It may get steps wrong. Google gets your request, window text and screenshots. Billed to your Gemini key. Actions stop at $3.00 until the agent restarts.
++ Not available on Linux yet.
+
+## voice, mac
+aria-label: Settings
+openSkydive
+Models
+Voice
+Appearance
+Shortcuts
+Privacy and safety
+Notes for one app
+History
+Updates
+Interface language
+English
+简体中文
+Voice
+Talk through
+Dictation
+Gemini
+GPT Realtime
+OpenRouter
+Qwen
+GPT-Live-1.2
+Local ASR + Chat
+Your words appear in the box as you speak. The system's speech recognition may send your audio to its maker, such as Microsoft on Windows.
+
+## voice, windows
+(as before, but)
+
+## voice, linux
+(as before, but)
+
+## appearance, mac
+(as before, but)
+- Voice
+- Talk through
+- Dictation
+- Gemini
+- GPT Realtime
+- OpenRouter
+- Qwen
+- GPT-Live-1.2
+- Local ASR + Chat
+- Your words appear in the box as you speak. The system's speech recognition may send your audio to its maker, such as Microsoft on Windows.
++ Appearance
++ Show mascot
++ Glide shows how the task is going. Click it to open the bar, drag it anywhere, or right-click it to hide it until the next start. Turn this off and on to bring it back sooner.
++ Bar position
++ aria-label: Bar position
++ Top of screen
++ Under the menu bar icon
++ Where the bar opens.
++ While a task runs
++ aria-label: While a task runs
++ Current step
++ All steps
++ Applies to the next task you send. The open shortcut switches a running task to all steps.
++ Microphone on when the bar opens
++ Turning it off also ends Cloud voice. You can always type instead.
++ Start at login
++ Opens openSkydive when you sign in. The microphone stays off and no task starts.
++ Language
++ My language
++ Automatic
++ English
++ 中文（简体）
++ 日本語
++ 한국어
++ Español
++ Français
++ Deutsch
++ The language you speak and type in. Speech recognition listens for it, and the agent writes its steps and answers in it. Automatic guesses from what you say and type. Cloud voice takes a change the next time you turn it on.
+
+## appearance, windows
+(as before, but)
+- Under the menu bar icon
++ By the tray icon
+
+## appearance, linux
+(as before, but)
+- Where the bar opens.
++ On Linux the bar opens at the top of the screen either way.
+
+## shortcuts, mac
+aria-label: Settings
+openSkydive
+Models
+Voice
+Appearance
+Shortcuts
+Privacy and safety
+Notes for one app
+History
+Updates
+Interface language
+English
+简体中文
+Shortcuts
+Anywhere
+Open or close
+⌥Space
+Stop: Esc Esc (press Esc twice within a second) while a task runs. This one is fixed.
+In the panel
+Pause or resume
+⌘P
+Microphone
+⌘D
+Act mode
+⌘1
+Dry run mode
+⌘3
+Guide mode
+⌘4
+Background mode
+⌘2
+Allow a confirmation
+⌘↩
+Skip a confirmation
+⌘⌫
+Run again
+⌘R
+History
+⌘Y
+Settings
+⌘,
+These work while the panel is open and has the keyboard. Click a shortcut, then press the new keys.
+Show shortcuts on buttons
+Each button in the overlay shows its key.
+
+## shortcuts, windows
+(as before, but)
+- ⌥Space
+- ⌘P
+- ⌘D
+- ⌘1
+- ⌘3
+- ⌘4
+- ⌘2
+- ⌘↩
+- ⌘⌫
+- ⌘R
+- ⌘Y
+- ⌘,
++ Alt+Space
++ Win+P
++ Win+D
++ Win+1
++ Win+3
++ Win+4
++ Win+2
++ Win+Enter
++ Win+Backspace
++ Win+R
++ Win+Y
++ Win+,
+
+## shortcuts, linux
+(as before, but)
+- Win+P
+- Win+D
+- Win+1
+- Win+3
+- Win+4
+- Win+2
+- Win+Enter
+- Win+Backspace
+- Win+R
+- Win+Y
+- Win+,
++ Cmd+P
++ Cmd+D
++ Cmd+1
++ Cmd+3
++ Cmd+4
++ Cmd+2
++ Cmd+Enter
++ Cmd+Backspace
++ Cmd+R
++ Cmd+Y
++ Cmd+,
+
+## privacy, mac
+aria-label: Settings
+openSkydive
+Models
+Voice
+Appearance
+Shortcuts
+Privacy and safety
+Notes for one app
+History
+Updates
+Interface language
+English
+简体中文
+Privacy and safety
+Ask before sending, deleting or paying
+The agent asks before steps that look like these. This is best effort: it goes by how the agent names each step.
+Ask before every click or keystroke
+The sure way: the agent asks before each step that changes anything.
+Pause when I use the mouse or keyboard
+Act mode only: if you touch the mouse or keyboard just before the agent clicks or types, it pauses. Resume carries on. In Background mode they pause it only during a step that takes over the mouse and keyboard.
+Approve confirmations by voice
+With cloud voice on, say “yes” or “确认” to approve a step, or “no” or “不要” to decline. “Okay” and “好的” leave the question open. Voice can mishear you and cannot identify speakers. Turn off to answer only by clicking. Applies the next time you turn cloud voice on.
+Private mode
+The agent sees and acts in only the app you pick. Nothing is written to History. Turning this on, or picking another app, ends a task that runs.
+Keep history
+What you asked and how it ended. No screenshots.
+Let other agents use openSkydive (MCP)
+Lets tools like Claude Code start tasks here.
+
+## privacy, windows
+(as before, but)
++ Send input directly to controls (Windows)
++ Click and type in supported windows without using global input. Apps may still come forward. Your pause setting above still applies in Act mode.
+
+## privacy, linux
+(as before, but)
+- Send input directly to controls (Windows)
+- Click and type in supported windows without using global input. Apps may still come forward. Your pause setting above still applies in Act mode.
+
+## notes, mac
+aria-label: Settings
+openSkydive
+Models
+Voice
+Appearance
+Shortcuts
+Privacy and safety
+Notes for one app
+History
+Updates
+Interface language
+English
+简体中文
+Notes for one app
+Short notes the agent follows in one app, such as Mail: Sign emails with 'Best, Sam'. A note goes to the model provider only with a request for that app: one that names the app, or one you send while you are in it. Up to 10 apps, 5 notes each, 200 characters a note. The check before risky steps never reads notes.
+No notes yet.
+App
+As its name appears, for example Mail.
+Note
+One short instruction, up to 200 characters.
+Add note
+Never send notes
+Your notes stay here, and none goes with any request.
+
+## notes, windows
+(as before, but)
+
+## notes, linux
+(as before, but)
+
+## history, mac
+(as before, but)
+- Notes for one app
+- Short notes the agent follows in one app, such as Mail: Sign emails with 'Best, Sam'. A note goes to the model provider only with a request for that app: one that names the app, or one you send while you are in it. Up to 10 apps, 5 notes each, 200 characters a note. The check before risky steps never reads notes.
+- No notes yet.
+- App
+- As its name appears, for example Mail.
+- Note
+- One short instruction, up to 200 characters.
+- Add note
+- Never send notes
+- Your notes stay here, and none goes with any request.
++ History
++ No tasks yet.
++ Clear history
+
+## history, windows
+(as before, but)
+
+## history, linux
+(as before, but)
+
+## updates, mac
+(as before, but)
+- History
+- No tasks yet.
+- Clear history
++ Updates
++ openSkydive 0.1.0
++ Up to date
++ Check now
++ Check for updates
++ Asks GitHub once a day for the latest release. Nothing is installed until you click.
++ Star on GitHub
+
+## updates, windows
+(as before, but)
+
+## updates, linux
+(as before, but)
+
+## models, not set up
+(as before, but)
+- Updates
+- openSkydive 0.1.0
+- Up to date
+- Check now
+- Check for updates
+- Asks GitHub once a day for the latest release. Nothing is installed until you click.
+- Star on GitHub
++ Models
++ In use
++ OpenRouter · qwen/qwen4-35b-a3b
++ Add a model or change a key
++ Provider
++ OpenRouter
++ Anthropic
++ OpenAI
++ Google
++ DeepSeek
++ Ollama
++ LM Studio
++ Custom server
++ aria-label: Model
++ Model
++ qwen/qwen4-35b-a3b
++ Suggested
++ Another model
++ Model ID
++ placeholder: Type any model ID
++ Use the provider's exact ID. The model needs to read images and call tools.
++ API key
++ placeholder: Paste your OpenRouter key
++ Get one at openrouter.ai/keys.
++ Stored in the system keychain as OPENROUTER_API_KEY. A variable set in your shell wins.
++ Save
++ Use Demo
++ Demo plays a scripted task so you can see openSkydive work with no key. No model runs, nothing is sent over the network, and nothing is clicked or typed.
++ Live models (experimental)
++ How tasks run
++ Your tasks are set to run on openrouter/qwen/qwen4-35b-a3b. Your voice is set to dictation.
++ aria-label: How tasks run
++ Cloud model
++ The model you connected decides each step. More reliable.
++ Streaming
++ Experimental
++ One Gemini Live session hears you and acts. It may get steps wrong. Needs a Gemini API key. Get one at aistudio.google.com/apikey.
++ placeholder: Paste your Gemini key
++ aria-label: Gemini API key
++ Save key
++ Another realtime model
++ Qwen Omni (realtime)
++ Set up your Alibaba Cloud Model Studio workspace below.
++ aria-label: Qwen setup
++ Qwen tasks and voice share this workspace. The key is kept in the system keychain. A key set in your shell wins over it.
++ placeholder: Paste your DashScope key
++ aria-label: DashScope key
++ aria-label: Region
++ Use workspace from environment
++ Pick a region…
++ China (Beijing)
++ Singapore
++ Save Qwen setup
++ Advanced · Environment variables
++ DASHSCOPE_API_KEY overrides a saved key. DASHSCOPE_REGION and DASHSCOPE_WORKSPACE_ID apply when no workspace is saved.
++ Missing DASHSCOPE_API_KEY.
++ Click helper on this computer (fast local model)
++ Fast local model: on (locate and watch_and_click).
++ Check the whole setup
++ Check setup
++ Include connection tests (may incur charges)
++ Checks saved settings locally by default. Connection tests may send a fixed prompt or open a session. No audio or screenshots.
+
+## models, private mode
+(as before, but)
+- Get one at openrouter.ai/keys.
+- Stored in the system keychain as OPENROUTER_API_KEY. A variable set in your shell wins.
+- One Gemini Live session hears you and acts. It may get steps wrong. Needs a Gemini API key. Get one at aistudio.google.com/apikey.
+- placeholder: Paste your Gemini key
+- aria-label: Gemini API key
+- Save key
+- Set up your Alibaba Cloud Model Studio workspace below.
+- aria-label: Qwen setup
+- Qwen tasks and voice share this workspace. The key is kept in the system keychain. A key set in your shell wins over it.
+- placeholder: Paste your DashScope key
+- aria-label: DashScope key
+- aria-label: Region
+- Use workspace from environment
+- Pick a region…
+- China (Beijing)
+- Singapore
+- Save Qwen setup
+- Advanced · Environment variables
+- DASHSCOPE_API_KEY overrides a saved key. DASHSCOPE_REGION and DASHSCOPE_WORKSPACE_ID apply when no workspace is saved.
+- Missing DASHSCOPE_API_KEY.
++ OPENROUTER_API_KEY is set. To replace it, paste a new key. A variable set in your shell wins.
++ Off in Private mode: the model above runs every task.
++ Off in Private mode: the model above runs every task.
+
+## models, streaming
+(as before, but)
+- Your tasks are set to run on openrouter/qwen/qwen4-35b-a3b. Your voice is set to dictation.
+- Off in Private mode: the model above runs every task.
+- Off in Private mode: the model above runs every task.
++ Your tasks are set to run on Streaming: Google gets your request, window text and screenshots.
++ Your other models
++ aria-label: Use OpenRouter · qwen/qwen4-35b-a3b
++ Use
++ (not used while Streaming is on)
++ Your tasks are set to run on Streaming: Google gets your request, window text and screenshots. Your voice is set to dictation.
++ One Gemini Live session hears you and acts. It may get steps wrong. Google gets your request, window text and screenshots. Billed to your Gemini key. Actions stop at $3.00 until the agent restarts.
++ Alibaba Cloud Model Studio gets your request, window text and screenshots of the apps it works in. Billed to your DashScope key. Actions stop at $3.00 until the agent restarts.
++ Change Qwen setup
++ aria-label: Qwen setup
++ Advanced · Environment variables
++ DASHSCOPE_API_KEY overrides a saved key. DASHSCOPE_REGION and DASHSCOPE_WORKSPACE_ID apply when no workspace is saved.
++ Typed tasks work now. To talk to it, pick Gemini under Voice.
+
+## models, Qwen
+(as before, but)
+- Your tasks are set to run on Streaming: Google gets your request, window text and screenshots.
+- (not used while Streaming is on)
+- Your tasks are set to run on Streaming: Google gets your request, window text and screenshots. Your voice is set to dictation.
+- Typed tasks work now. To talk to it, pick Gemini under Voice.
++ Your tasks are set to run on Qwen Omni: Alibaba Cloud Model Studio gets your request, window text and screenshots.
++ (not used while Qwen Omni is on)
++ Your tasks are set to run on Qwen Omni: Alibaba Cloud Model Studio gets your request, window text and screenshots. Your voice is set to dictation.
+
+## models, demo
+(as before, but)
+- Your tasks are set to run on Qwen Omni: Alibaba Cloud Model Studio gets your request, window text and screenshots.
+- Your other models
+- OpenRouter · qwen/qwen4-35b-a3b
+- aria-label: Use OpenRouter · qwen/qwen4-35b-a3b
+- Use
+- (not used while Qwen Omni is on)
+- Your tasks are set to run on Qwen Omni: Alibaba Cloud Model Studio gets your request, window text and screenshots. Your voice is set to dictation.
++ Demo
++ Demo is on. Save a model to turn it off.
++ Demo is on, so a scripted task plays in any mode.
+
+## models, own server
+(as before, but)
+- Demo
+- Demo is on. Save a model to turn it off.
+- qwen/qwen4-35b-a3b
+- API key
+- placeholder: Paste your OpenRouter key
+- OPENROUTER_API_KEY is set. To replace it, paste a new key. A variable set in your shell wins.
+- Cloud model
+- Demo is on, so a scripted task plays in any mode.
++ Ollama · m1
++ Address
++ placeholder: http://localhost:11434/v1
++ qwen3.5:9b
++ No key needed. Start Ollama and load the model first. Use https:// for a server on another computer.
++ Your tasks are set to run on ollama/m1. Your voice is set to dictation.
++ Your model
+
+## models, several kept
+(as before, but)
+- Ollama · m1
+- Address
+- placeholder: http://localhost:11434/v1
+- qwen3.5:9b
+- No key needed. Start Ollama and load the model first. Use https:// for a server on another computer.
+- Your tasks are set to run on ollama/m1. Your voice is set to dictation.
+- Your model
++ OpenRouter · qwen/qwen4-35b-a3b
++ Your other models
++ OpenAI · m2
++ aria-label: Use OpenAI · m2
++ Use
++ aria-label: Remove OpenAI · m2
++ Remove
++ Custom server · m3
++ https://a.test/v1
++ aria-label: Use Custom server · m3 (https://a.test/v1)
++ Use
++ aria-label: Remove Custom server · m3 (https://a.test/v1)
++ Remove
++ Custom server · m4
++ OPENSKYDIVE_API_BASE
++ aria-label: Use Custom server · m4 (OPENSKYDIVE_API_BASE)
++ Use
++ aria-label: Remove Custom server · m4 (OPENSKYDIVE_API_BASE)
++ Remove
++ qwen/qwen4-35b-a3b
++ API key
++ placeholder: Paste your OpenRouter key
++ OPENROUTER_API_KEY is set. To replace it, paste a new key. A variable set in your shell wins.
++ Your tasks are set to run on openrouter/qwen/qwen4-35b-a3b. Your voice is set to dictation.
++ Cloud model
+
+## models, still checking
+(as before, but)
+- Your other models
+- OpenAI · m2
+- aria-label: Use OpenAI · m2
+- Use
+- aria-label: Remove OpenAI · m2
+- Remove
+- Custom server · m3
+- https://a.test/v1
+- aria-label: Use Custom server · m3 (https://a.test/v1)
+- Use
+- aria-label: Remove Custom server · m3 (https://a.test/v1)
+- Remove
+- Custom server · m4
+- OPENSKYDIVE_API_BASE
+- aria-label: Use Custom server · m4 (OPENSKYDIVE_API_BASE)
+- Use
+- aria-label: Remove Custom server · m4 (OPENSKYDIVE_API_BASE)
+- Remove
+- Fast local model: on (locate and watch_and_click).
++ Checking…
+
+## models, checks fail
+(as before, but)
+- One Gemini Live session hears you and acts. It may get steps wrong. Google gets your request, window text and screenshots. Billed to your Gemini key. Actions stop at $3.00 until the agent restarts.
+- Alibaba Cloud Model Studio gets your request, window text and screenshots of the apps it works in. Billed to your DashScope key. Actions stop at $3.00 until the agent restarts.
+- Change Qwen setup
+- aria-label: Qwen setup
+- Advanced · Environment variables
+- DASHSCOPE_API_KEY overrides a saved key. DASHSCOPE_REGION and DASHSCOPE_WORKSPACE_ID apply when no workspace is saved.
+- Checking…
++ One Gemini Live session hears you and acts. It may get steps wrong. Google gets your request, window text and screenshots. Billed to your Gemini key. Actions stop at $0.00 until the agent restarts.
++ Alibaba Cloud Model Studio gets your request, window text and screenshots of the apps it works in. Billed to your DashScope key. Actions stop at $0.00 until the agent restarts.
++ Streaming and Qwen Omni: not checked (E1)
++ Fast local model: not checked (E2)
+
+## models, saved
+(as before, but)
+- One Gemini Live session hears you and acts. It may get steps wrong. Google gets your request, window text and screenshots. Billed to your Gemini key. Actions stop at $0.00 until the agent restarts.
+- Alibaba Cloud Model Studio gets your request, window text and screenshots of the apps it works in. Billed to your DashScope key. Actions stop at $0.00 until the agent restarts.
+- Streaming and Qwen Omni: not checked (E1)
+- Fast local model: not checked (E2)
++ Saved openrouter/qwen/qwen4-35b-a3b. It applies from the next task.
++ Saved (connection not tested). Run a live connection test to verify your key and model ID.
++ One Gemini Live session hears you and acts. It may get steps wrong. Google gets your request, window text and screenshots. Billed to your Gemini key. Actions stop at $3.00 until the agent restarts.
++ Alibaba Cloud Model Studio gets your request, window text and screenshots of the apps it works in. Billed to your DashScope key. Actions stop at $3.00 until the agent restarts.
++ Change Qwen setup
++ aria-label: Qwen setup
++ Advanced · Environment variables
++ DASHSCOPE_API_KEY overrides a saved key. DASHSCOPE_REGION and DASHSCOPE_WORKSPACE_ID apply when no workspace is saved.
++ Fast local model: on (locate and watch_and_click).
+
+## models, saved, not in use
+(as before, but)
+- Saved openrouter/qwen/qwen4-35b-a3b. It applies from the next task.
+- Your tasks are set to run on openrouter/qwen/qwen4-35b-a3b. Your voice is set to dictation.
++ Your tasks are set to run on Streaming: Google gets your request, window text and screenshots.
++ Your other models
++ aria-label: Use OpenRouter · qwen/qwen4-35b-a3b
++ Use
++ (not used while Streaming is on)
++ Saved openrouter/qwen/qwen4-35b-a3b. It is not in use yet. Your tasks are set to run on Streaming: Google gets your request, window text and screenshots. To use the saved model, pick “Cloud model” under Live models.
++ Your tasks are set to run on Streaming: Google gets your request, window text and screenshots. Your voice is set to dictation.
++ Typed tasks work now. To talk to it, pick Gemini under Voice.
+
+## models, no address
+(as before, but)
+- Your tasks are set to run on Streaming: Google gets your request, window text and screenshots.
+- Your other models
+- OpenRouter · qwen/qwen4-35b-a3b
+- aria-label: Use OpenRouter · qwen/qwen4-35b-a3b
+- Use
+- (not used while Streaming is on)
+- aria-label: Model
+- Model
+- qwen/qwen4-35b-a3b
+- Suggested
+- Another model
+- placeholder: Paste your OpenRouter key
+- OPENROUTER_API_KEY is set. To replace it, paste a new key. A variable set in your shell wins.
+- Saved openrouter/qwen/qwen4-35b-a3b. It is not in use yet. Your tasks are set to run on Streaming: Google gets your request, window text and screenshots. To use the saved model, pick “Cloud model” under Live models.
+- Saved (connection not tested). Run a live connection test to verify your key and model ID.
+- Your tasks are set to run on Streaming: Google gets your request, window text and screenshots. Your voice is set to dictation.
+- Cloud model
+- Typed tasks work now. To talk to it, pick Gemini under Voice.
++ Custom server · m1
++ OPENSKYDIVE_API_BASE
++ Address
++ placeholder: https://your-server/v1
++ placeholder: Only if your server needs one
++ A key for this server is set. To replace it, paste a new key. A key in your shell counts only for the server in OPENSKYDIVE_API_BASE.
++ Any OpenAI-compatible server. A key you set is sent to this address. Use https:// for a server on another computer.
++ Enter the server address.
++ Your tasks are set to run on custom/m1. Your voice is set to dictation.
++ Your model
+
+## models, bad address
+(as before, but)
+- OPENSKYDIVE_API_BASE
+- Enter the server address.
++ nowhere
++ Enter an address that starts with http:// or https://, with no key in it.
+
+## models, no model
+(as before, but)
+- Custom server · m1
+- nowhere
+- Enter an address that starts with http:// or https://, with no key in it.
+- Your tasks are set to run on custom/m1. Your voice is set to dictation.
++ Custom server ·
++ http://localhost:1/v1
++ Enter a model ID.
++ Your tasks are set to run on custom/. Your voice is set to dictation.
+
+## models, no key
+(as before, but)
+- Custom server ·
+- http://localhost:1/v1
+- Address
+- placeholder: https://your-server/v1
+- placeholder: Only if your server needs one
+- A key for this server is set. To replace it, paste a new key. A key in your shell counts only for the server in OPENSKYDIVE_API_BASE.
+- Any OpenAI-compatible server. A key you set is sent to this address. Use https:// for a server on another computer.
+- Enter a model ID.
+- Your tasks are set to run on custom/. Your voice is set to dictation.
+- Your model
++ OpenRouter · qwen/qwen4-35b-a3b
++ aria-label: Model
++ Model
++ qwen/qwen4-35b-a3b
++ Suggested
++ Another model
++ placeholder: Paste your OpenRouter key
++ Get one at openrouter.ai/keys.
++ Stored in the system keychain as OPENROUTER_API_KEY. A variable set in your shell wins.
++ Paste your OpenRouter key.
++ Your tasks are set to run on openrouter/qwen/qwen4-35b-a3b. Your voice is set to dictation.
++ Cloud model
+
+## models, key not kept
+(as before, but)
+- Paste your OpenRouter key.
++ Could not confirm that OPENROUTER_API_KEY was saved. Check your system keychain and try again.
+
+## models, keys unread
+(as before, but)
+- Get one at openrouter.ai/keys.
+- Stored in the system keychain as OPENROUTER_API_KEY. A variable set in your shell wins.
+- Could not confirm that OPENROUTER_API_KEY was saved. Check your system keychain and try again.
++ Could not check the API key.
++ Could not check the API key. Try again.
+
+## models, Gemini key left empty
+(as before, but)
+- Could not check the API key.
+- Could not check the API key. Try again.
+- One Gemini Live session hears you and acts. It may get steps wrong. Google gets your request, window text and screenshots. Billed to your Gemini key. Actions stop at $3.00 until the agent restarts.
+- Alibaba Cloud Model Studio gets your request, window text and screenshots of the apps it works in. Billed to your DashScope key. Actions stop at $3.00 until the agent restarts.
+- Change Qwen setup
++ OPENROUTER_API_KEY is set. To replace it, paste a new key. A variable set in your shell wins.
++ One Gemini Live session hears you and acts. It may get steps wrong. Needs a Gemini API key. Get one at aistudio.google.com/apikey.
++ placeholder: Paste your Gemini key
++ aria-label: Gemini API key
++ Save key
++ Paste your Gemini key.
++ Set up your Alibaba Cloud Model Studio workspace below.
++ Qwen tasks and voice share this workspace. The key is kept in the system keychain. A key set in your shell wins over it.
++ placeholder: Paste your DashScope key
++ aria-label: DashScope key
++ aria-label: Region
++ Use workspace from environment
++ Pick a region…
++ China (Beijing)
++ Singapore
++ Save Qwen setup
++ Missing DASHSCOPE_API_KEY.
+
+## models, busy
+(as before, but)
+- Your tasks are set to run on openrouter/qwen/qwen4-35b-a3b. Your voice is set to dictation.
+- One Gemini Live session hears you and acts. It may get steps wrong. Needs a Gemini API key. Get one at aistudio.google.com/apikey.
+- placeholder: Paste your Gemini key
+- aria-label: Gemini API key
+- Save key
+- Paste your Gemini key.
+- Set up your Alibaba Cloud Model Studio workspace below.
+- Qwen tasks and voice share this workspace. The key is kept in the system keychain. A key set in your shell wins over it.
+- placeholder: Paste your DashScope key
+- aria-label: DashScope key
+- aria-label: Region
+- Use workspace from environment
+- Pick a region…
+- China (Beijing)
+- Singapore
+- Save Qwen setup
+- Missing DASHSCOPE_API_KEY.
++ Your tasks are set to run on Qwen Omni: Alibaba Cloud Model Studio gets your request, window text and screenshots.
++ Your other models
++ aria-label: Use OpenRouter · qwen/qwen4-35b-a3b
++ Use
++ (not used while Qwen Omni is on)
++ Your tasks are set to run on Qwen Omni: Alibaba Cloud Model Studio gets your request, window text and screenshots. Your voice is set to dictation.
++ One Gemini Live session hears you and acts. It may get steps wrong. Google gets your request, window text and screenshots. Billed to your Gemini key. Actions stop at $3.00 until the agent restarts.
++ Alibaba Cloud Model Studio gets your request, window text and screenshots of the apps it works in. Billed to your DashScope key. Actions stop at $3.00 until the agent restarts.
++ Change Qwen setup
++ Stop the task or voice to change Qwen setup.
+
+## models, Qwen voice
+(as before, but)
+- Your tasks are set to run on Qwen Omni: Alibaba Cloud Model Studio gets your request, window text and screenshots.
+- Your other models
+- aria-label: Use OpenRouter · qwen/qwen4-35b-a3b
+- Use
+- (not used while Qwen Omni is on)
+- Your tasks are set to run on Qwen Omni: Alibaba Cloud Model Studio gets your request, window text and screenshots. Your voice is set to dictation.
+- Stop the task or voice to change Qwen setup.
++ Your tasks are set to run on openrouter/qwen/qwen4-35b-a3b. Your voice is set to Qwen.
+
+## models, connection verified
+(as before, but)
+- Your tasks are set to run on openrouter/qwen/qwen4-35b-a3b. Your voice is set to Qwen.
++ Your tasks are set to run on openrouter/qwen/qwen4-35b-a3b. Your voice is set to dictation.
++ Connection verified. Your task model replied.
++ OK · fine
+
+## models, connection failed
+(as before, but)
+- Connection verified. Your task model replied.
+- OK · fine
++ Connection check failed. Edit your fields above and try again.
++ Action needed · refused
+
+## models, connection not tested
+(as before, but)
+- Connection check failed. Edit your fields above and try again.
+- Action needed · refused
++ Connection not tested. Fix any missing model or runtime item below and try again.
++ Check · skipped
+
+## voice, on this Mac only
+aria-label: Settings
+openSkydive
+Models
+Voice
+Appearance
+Shortcuts
+Privacy and safety
+Notes for one app
+History
+Updates
+Interface language
+English
+简体中文
+Voice
+Talk through
+Dictation
+Gemini
+GPT Realtime
+OpenRouter
+Qwen
+GPT-Live-1.2
+Local ASR + Chat
+Your words appear in the box as you speak. They are turned into text on this Mac.
+
+## voice, busy
+(as before, but)
+- Your words appear in the box as you speak. They are turned into text on this Mac.
++ Voice is on or a task runs. Stop it in the panel to change this page.
++ Your words appear in the box as you speak. The system's speech recognition may send your audio to its maker, such as Microsoft on Windows.
+
+## models, setup checked
+(as before, but)
+- Voice
+- Voice is on or a task runs. Stop it in the panel to change this page.
+- Talk through
+- Dictation
+- Gemini
+- GPT Realtime
+- Qwen
+- GPT-Live-1.2
+- Local ASR + Chat
+- Your words appear in the box as you speak. The system's speech recognition may send your audio to its maker, such as Microsoft on Windows.
++ Models
++ In use
++ OpenRouter · qwen/qwen4-35b-a3b
++ Add a model or change a key
++ Provider
++ Anthropic
++ OpenAI
++ Google
++ DeepSeek
++ Ollama
++ LM Studio
++ Custom server
++ aria-label: Model
++ Model
++ qwen/qwen4-35b-a3b
++ Suggested
++ Another model
++ Model ID
++ placeholder: Type any model ID
++ Use the provider's exact ID. The model needs to read images and call tools.
++ API key
++ placeholder: Paste your OpenRouter key
++ OPENROUTER_API_KEY is set. To replace it, paste a new key. A variable set in your shell wins.
++ Save
++ Use Demo
++ Demo plays a scripted task so you can see openSkydive work with no key. No model runs, nothing is sent over the network, and nothing is clicked or typed.
++ Live models (experimental)
++ How tasks run
++ Your tasks are set to run on openrouter/qwen/qwen4-35b-a3b. Your voice is set to dictation.
++ aria-label: How tasks run
++ Cloud model
++ The model you connected decides each step. More reliable.
++ Streaming
++ Experimental
++ One Gemini Live session hears you and acts. It may get steps wrong. Google gets your request, window text and screenshots. Billed to your Gemini key. Actions stop at $3.00 until the agent restarts.
++ Another realtime model
++ Qwen Omni (realtime)
++ Alibaba Cloud Model Studio gets your request, window text and screenshots of the apps it works in. Billed to your DashScope key. Actions stop at $3.00 until the agent restarts.
++ Change Qwen setup
++ aria-label: Qwen setup
++ Advanced · Environment variables
++ DASHSCOPE_API_KEY overrides a saved key. DASHSCOPE_REGION and DASHSCOPE_WORKSPACE_ID apply when no workspace is saved.
++ Click helper on this computer (fast local model)
++ Fast local model: on (locate and watch_and_click).
++ Check the whole setup
++ Check setup
++ Include connection tests (may incur charges)
++ Checks saved settings locally by default. Connection tests may send a fixed prompt or open a session. No audio or screenshots.
++ Action needed · HTTP 401 — Check the provider and API key.
++ Action needed · HTTP 404 — Check the model ID, endpoint and model access.
++ Action needed · 402 — Check your balance and usage limits.
++ Action needed · timed out — Check the network and endpoint, then retry.
++ OK · fine
++ Check · hm
+
+## voice, cannot dictate
+aria-label: Settings
+openSkydive
+Models
+Voice
+Appearance
+Shortcuts
+Privacy and safety
+Notes for one app
+History
+Updates
+Interface language
+English
+简体中文
+Voice
+Talk through
+Dictation
+Gemini
+GPT Realtime
+OpenRouter
+Qwen
+GPT-Live-1.2
+Local ASR + Chat
+Voice is not available here
+
+## voice, gemini
+(as before, but)
+- Voice is not available here
++ Speech goes to Gemini. It listens whenever you open the bar, unless you turn it off or pick Dictation. Billed to your Gemini key. Speak over a reply to interrupt.
++ Cloud voice is off. 1 thing left to set up
++ Gemini key added
++ Change
++ Needs local speech models, 135 MB from GitHub. They hear “stop” without the cloud.
++ Download
++ Test connection
++ The test opens a connection and closes it. It sends no sound.
++ Listen when the bar opens
++ Finish the setup above first.
++ Pictures
++ Show the task's window
++ With each sentence you say while a task runs, one small picture of the task's window goes to Gemini.
++ Show my screen when no task runs
++ With each sentence you say while no task runs, one picture of your whole screen goes to Gemini.
+
+## voice, gemini, ready
+(as before, but)
+- Cloud voice is off. 1 thing left to set up
+- Needs local speech models, 135 MB from GitHub. They hear “stop” without the cloud.
+- Download
+- Finish the setup above first.
++ Cloud voice is ready
++ Speech models are on this computer
++ Starts the voice each time you open the bar. Turning the voice on or off in the panel changes this too.
+
+## voice, gemini, missing
+(as before, but)
+- Cloud voice is ready
+- Gemini key added
+- Change
+- Speech models are on this computer
+- Starts the voice each time you open the bar. Turning the voice on or off in the panel changes this too.
++ Cloud voice is off. 2 things left to set up
++ Needs your Gemini key. Get one at aistudio.google.com/apikey. It is kept in the system keychain. A key set in your shell wins over it.
++ placeholder: Paste your Gemini key
++ aria-label: Gemini key
++ Save key
++ Needs local speech models, 135 MB from GitHub. They hear “stop” without the cloud.
++ Download
++ Finish the setup above first.
+
+## voice, openai
+(as before, but)
+- Speech goes to Gemini. It listens whenever you open the bar, unless you turn it off or pick Dictation. Billed to your Gemini key. Speak over a reply to interrupt.
+- Cloud voice is off. 2 things left to set up
+- Needs your Gemini key. Get one at aistudio.google.com/apikey. It is kept in the system keychain. A key set in your shell wins over it.
+- placeholder: Paste your Gemini key
+- aria-label: Gemini key
+- Save key
+- With each sentence you say while a task runs, one small picture of the task's window goes to Gemini.
+- With each sentence you say while no task runs, one picture of your whole screen goes to Gemini.
++ Speech goes to OpenAI. Left on, it listens whenever you open the bar. Billed to your OpenAI key. Speak over a reply to interrupt.
++ Cloud voice is off. 1 thing left to set up
++ OpenAI key added
++ Change
++ With each sentence you say while a task runs, one small picture of the task's window goes to OpenAI.
++ With each sentence you say while no task runs, one picture of your whole screen goes to OpenAI.
+
+## voice, openai, ready
+(as before, but)
+- Cloud voice is off. 1 thing left to set up
+- Needs local speech models, 135 MB from GitHub. They hear “stop” without the cloud.
+- Download
+- Finish the setup above first.
++ Cloud voice is ready
++ Speech models are on this computer
++ Starts the voice each time you open the bar. Turning the voice on or off in the panel changes this too.
+
+## voice, openai, missing
+(as before, but)
+- Cloud voice is ready
+- OpenAI key added
+- Change
+- Speech models are on this computer
+- Starts the voice each time you open the bar. Turning the voice on or off in the panel changes this too.
++ Cloud voice is off. 2 things left to set up
++ Needs your OpenAI key. Get one at platform.openai.com/api-keys. It is kept in the system keychain. A key set in your shell wins over it.
++ placeholder: Paste your OpenAI key
++ aria-label: OpenAI key
++ Save key
++ Needs local speech models, 135 MB from GitHub. They hear “stop” without the cloud.
++ Download
++ Finish the setup above first.
+
+## voice, openrouter
+(as before, but)
+- Speech goes to OpenAI. Left on, it listens whenever you open the bar. Billed to your OpenAI key. Speak over a reply to interrupt.
+- Cloud voice is off. 2 things left to set up
+- Needs your OpenAI key. Get one at platform.openai.com/api-keys. It is kept in the system keychain. A key set in your shell wins over it.
+- placeholder: Paste your OpenAI key
+- aria-label: OpenAI key
+- Save key
+- With each sentence you say while a task runs, one small picture of the task's window goes to OpenAI.
+- With each sentence you say while no task runs, one picture of your whole screen goes to OpenAI.
++ Speech goes to OpenRouter and OpenAI. Left on, it listens whenever you open the bar. Billed to your OpenRouter key. Speak over a reply to interrupt.
++ Cloud voice is off. 1 thing left to set up
++ OpenRouter key added
++ Change
++ With each sentence you say while a task runs, one small picture of the task's window goes to OpenRouter and OpenAI.
++ With each sentence you say while no task runs, one picture of your whole screen goes to OpenRouter and OpenAI.
+
+## voice, openrouter, ready
+(as before, but)
+- Cloud voice is off. 1 thing left to set up
+- Needs local speech models, 135 MB from GitHub. They hear “stop” without the cloud.
+- Download
+- Finish the setup above first.
++ Cloud voice is ready
++ Speech models are on this computer
++ Starts the voice each time you open the bar. Turning the voice on or off in the panel changes this too.
+
+## voice, openrouter, missing
+(as before, but)
+- Cloud voice is ready
+- OpenRouter key added
+- Change
+- Speech models are on this computer
+- Starts the voice each time you open the bar. Turning the voice on or off in the panel changes this too.
++ Cloud voice is off. 2 things left to set up
++ Needs your OpenRouter key. Get one at openrouter.ai/keys. It is kept in the system keychain. A key set in your shell wins over it.
++ placeholder: Paste your OpenRouter key
++ aria-label: OpenRouter key
++ Save key
++ Needs local speech models, 135 MB from GitHub. They hear “stop” without the cloud.
++ Download
++ Finish the setup above first.
+
+## voice, qwen
+(as before, but)
+- Speech goes to OpenRouter and OpenAI. Left on, it listens whenever you open the bar. Billed to your OpenRouter key. Speak over a reply to interrupt.
+- Needs your OpenRouter key. Get one at openrouter.ai/keys. It is kept in the system keychain. A key set in your shell wins over it.
+- placeholder: Paste your OpenRouter key
+- aria-label: OpenRouter key
+- Save key
+- With each sentence you say while a task runs, one small picture of the task's window goes to OpenRouter and OpenAI.
+- With each sentence you say while no task runs, one picture of your whole screen goes to OpenRouter and OpenAI.
++ Speech goes to Qwen. Left on, it listens whenever you open the bar. Billed to your DashScope key. Speak over a reply to interrupt. Silent screen tasks are unavailable.
++ Qwen tasks and voice share this workspace. The key is kept in the system keychain. A key set in your shell wins over it.
++ placeholder: Key found. Paste a new one to replace it
++ aria-label: DashScope key
++ aria-label: Region
++ Pick a region…
++ China (Beijing)
++ Singapore
++ placeholder: Workspace ID
++ aria-label: Workspace ID
++ Save
++ With each sentence you say while a task runs, one small picture of the task's window goes to Qwen.
++ With each sentence you say while no task runs, one picture of your whole screen goes to Qwen.
+
+## voice, qwen, ready
+(as before, but)
+- Cloud voice is off. 2 things left to set up
+- Qwen tasks and voice share this workspace. The key is kept in the system keychain. A key set in your shell wins over it.
+- placeholder: Key found. Paste a new one to replace it
+- aria-label: DashScope key
+- aria-label: Region
+- Pick a region…
+- China (Beijing)
+- Singapore
+- placeholder: Workspace ID
+- aria-label: Workspace ID
+- Save
+- Needs local speech models, 135 MB from GitHub. They hear “stop” without the cloud.
+- Download
+- Finish the setup above first.
++ Cloud voice is ready
++ DashScope key added
++ Change
++ Speech models are on this computer
++ Starts the voice each time you open the bar. Turning the voice on or off in the panel changes this too.
+
+## voice, qwen, missing
+(as before, but)
+- Cloud voice is ready
+- DashScope key added
+- Change
+- Speech models are on this computer
+- Starts the voice each time you open the bar. Turning the voice on or off in the panel changes this too.
++ Cloud voice is off. 2 things left to set up
++ Qwen tasks and voice share this workspace. The key is kept in the system keychain. A key set in your shell wins over it.
++ placeholder: Key found. Paste a new one to replace it
++ aria-label: DashScope key
++ aria-label: Region
++ Pick a region…
++ China (Beijing)
++ Singapore
++ placeholder: Workspace ID
++ aria-label: Workspace ID
++ Save
++ Needs local speech models, 135 MB from GitHub. They hear “stop” without the cloud.
++ Download
++ Finish the setup above first.
+
+## voice, gpt-live
+(as before, but)
+- Speech goes to Qwen. Left on, it listens whenever you open the bar. Billed to your DashScope key. Speak over a reply to interrupt. Silent screen tasks are unavailable.
+- Cloud voice is off. 2 things left to set up
+- Qwen tasks and voice share this workspace. The key is kept in the system keychain. A key set in your shell wins over it.
+- placeholder: Key found. Paste a new one to replace it
+- aria-label: DashScope key
+- aria-label: Region
+- Pick a region…
+- China (Beijing)
+- Singapore
+- placeholder: Workspace ID
+- aria-label: Workspace ID
+- Save
+- Needs local speech models, 135 MB from GitHub. They hear “stop” without the cloud.
+- Download
+- Test connection
+- The test opens a connection and closes it. It sends no sound.
+- Listen when the bar opens
+- Finish the setup above first.
+- With each sentence you say while a task runs, one small picture of the task's window goes to Qwen.
+- With each sentence you say while no task runs, one picture of your whole screen goes to Qwen.
++ Speech goes to OpenAI. A conversation: it cannot control your desktop, and stops playback and pauses a running task when you speak. The panel asks before each session. Billed by time, up to 60 seconds per session: $0.05/min for audio or $0.07/min with video.
++ Couldn't check all that cloud voice needs
++ Cannot read properties of undefined (reading 'state')
++ While a task runs, send OpenAI up to 1 frame per second of the task’s window.
++ While no task runs, send OpenAI up to 1 frame per second of your whole screen.
+
+## voice, gpt-live, ready
+(as before, but)
+- Couldn't check all that cloud voice needs
+- Cannot read properties of undefined (reading 'state')
++ Cloud voice is ready
++ OpenAI key added
++ Change
+
+## voice, gpt-live, missing
+(as before, but)
+- Cloud voice is ready
+- OpenAI key added
+- Change
++ Cloud voice is off. 1 thing left to set up
++ Needs your OpenAI key. Get one at platform.openai.com/api-keys. It is kept in the system keychain. A key set in your shell wins over it.
++ placeholder: Paste your OpenAI key
++ aria-label: OpenAI key
++ Save key
+
+## voice, asr-chat
+(as before, but)
+- Speech goes to OpenAI. A conversation: it cannot control your desktop, and stops playback and pauses a running task when you speak. The panel asks before each session. Billed by time, up to 60 seconds per session: $0.05/min for audio or $0.07/min with video.
+- Needs your OpenAI key. Get one at platform.openai.com/api-keys. It is kept in the system keychain. A key set in your shell wins over it.
+- placeholder: Paste your OpenAI key
+- aria-label: OpenAI key
+- Save key
+- While a task runs, send OpenAI up to 1 frame per second of the task’s window.
+- While no task runs, send OpenAI up to 1 frame per second of your whole screen.
++ The text of your speech goes to your chat server. Your speech becomes text on this computer. It starts, changes and stops tasks, but does not answer questions, and steps are approved by clicking.
++ Your chat server is set up
++ Needs local speech models, 135 MB from GitHub. They hear “stop” without the cloud.
++ Download
++ Listen when the bar opens
++ Finish the setup above first.
++ With each sentence you say while a task runs, one small picture of the task's window goes to your chat server.
++ With each sentence you say while no task runs, one picture of your whole screen goes to your chat server.
+
+## voice, asr-chat, ready
+(as before, but)
+- Cloud voice is off. 1 thing left to set up
+- Needs local speech models, 135 MB from GitHub. They hear “stop” without the cloud.
+- Download
+- Finish the setup above first.
++ Cloud voice is ready
++ Speech models are on this computer
++ Starts the voice each time you open the bar. Turning the voice on or off in the panel changes this too.
+
+## voice, asr-chat, missing
+(as before, but)
+- Cloud voice is ready
+- Your chat server is set up
+- Speech models are on this computer
+- Starts the voice each time you open the bar. Turning the voice on or off in the panel changes this too.
++ Cloud voice is off. 2 things left to set up
++ Set your chat server up with the OPENSKYDIVE_LIVE variables in docs/live-voice.md, then start openSkydive again.
++ Needs local speech models, 135 MB from GitHub. They hear “stop” without the cloud.
++ Download
++ Finish the setup above first.
+
+## voice, demo model
+(as before, but)
+- The text of your speech goes to your chat server. Your speech becomes text on this computer. It starts, changes and stops tasks, but does not answer questions, and steps are approved by clicking.
+- Set your chat server up with the OPENSKYDIVE_LIVE variables in docs/live-voice.md, then start openSkydive again.
+- With each sentence you say while a task runs, one small picture of the task's window goes to your chat server.
+- With each sentence you say while no task runs, one picture of your whole screen goes to your chat server.
++ Speech goes to OpenAI. Left on, it listens whenever you open the bar. Billed to your OpenAI key. Speak over a reply to interrupt.
++ Cloud voice does not work with the Demo model. Pick another in Settings → Models.
++ Test connection
++ The test opens a connection and closes it. It sends no sound.
++ With each sentence you say while a task runs, one small picture of the task's window goes to OpenAI.
++ With each sentence you say while no task runs, one picture of your whole screen goes to OpenAI.
+
+## voice, still checking
+(as before, but)
+- Cloud voice is off. 2 things left to set up
+- Cloud voice does not work with the Demo model. Pick another in Settings → Models.
++ Checking what cloud voice needs
+
+## voice, unknown
+(as before, but)
+- Checking what cloud voice needs
+- Needs local speech models, 135 MB from GitHub. They hear “stop” without the cloud.
+- Download
++ Couldn't check all that cloud voice needs
++ the runtime did not answer
++ the runtime did not answer
+
+## voice, private mode
+(as before, but)
+- Speech goes to OpenAI. Left on, it listens whenever you open the bar. Billed to your OpenAI key. Speak over a reply to interrupt.
+- Couldn't check all that cloud voice needs
+- the runtime did not answer
+- the runtime did not answer
+- Test connection
+- The test opens a connection and closes it. It sends no sound.
+- Listen when the bar opens
+- Finish the setup above first.
+- Pictures
+- Show the task's window
+- With each sentence you say while a task runs, one small picture of the task's window goes to OpenAI.
+- Show my screen when no task runs
+- With each sentence you say while no task runs, one picture of your whole screen goes to OpenAI.
++ Cloud voice is off in Private mode.
++ Your words appear in the box as you speak. The system's speech recognition may send your audio to its maker, such as Microsoft on Windows.
+
+## voice, downloading
+(as before, but)
+- Cloud voice is off in Private mode.
+- Your words appear in the box as you speak. The system's speech recognition may send your audio to its maker, such as Microsoft on Windows.
++ Speech goes to OpenAI. Left on, it listens whenever you open the bar. Billed to your OpenAI key. Speak over a reply to interrupt.
++ Cloud voice is off. 1 thing left to set up
++ OpenAI key added
++ Change
++ Downloading the speech models: 25%
++ Test connection
++ The test opens a connection and closes it. It sends no sound.
++ Listen when the bar opens
++ Finish the setup above first.
++ Pictures
++ Show the task's window
++ With each sentence you say while a task runs, one small picture of the task's window goes to OpenAI.
++ Show my screen when no task runs
++ With each sentence you say while no task runs, one picture of your whole screen goes to OpenAI.
+
+## appearance, no voice
+aria-label: Settings
+openSkydive
+Models
+Voice
+Appearance
+Shortcuts
+Privacy and safety
+Notes for one app
+History
+Updates
+Interface language
+English
+简体中文
+Appearance
+Show mascot
+Glide shows how the task is going. Click it to open the bar, drag it anywhere, or right-click it to hide it until the next start. Turn this off and on to bring it back sooner.
+Bar position
+aria-label: Bar position
+Top of screen
+Under the menu bar icon
+Where the bar opens.
+While a task runs
+aria-label: While a task runs
+Current step
+All steps
+Applies to the next task you send. The open shortcut switches a running task to all steps.
+Microphone on when the bar opens
+Voice is not available here.
+Start at login
+Opens openSkydive when you sign in. The microphone stays off and no task starts.
+Language
+My language
+Automatic
+English
+中文（简体）
+日本語
+한국어
+Español
+Français
+Deutsch
+The language you speak and type in. Speech recognition listens for it, and the agent writes its steps and answers in it. Automatic guesses from what you say and type. Cloud voice takes a change the next time you turn it on.
+
+## appearance, login item unread
+(as before, but)
+- Voice is not available here.
+- Opens openSkydive when you sign in. The microphone stays off and no task starts.
++ Turning it off also ends Cloud voice. You can always type instead.
++ Not available: E1
+
+## privacy, private mode
+aria-label: Settings
+openSkydive
+Models
+Voice
+Appearance
+Shortcuts
+Privacy and safety
+Notes for one app
+History
+Updates
+Interface language
+English
+简体中文
+Privacy and safety
+Ask before sending, deleting or paying
+The agent asks before steps that look like these. This is best effort: it goes by how the agent names each step.
+Ask before every click or keystroke
+The sure way: the agent asks before each step that changes anything.
+Pause when I use the mouse or keyboard
+Act mode only: if you touch the mouse or keyboard just before the agent clicks or types, it pauses. Resume carries on. In Background mode they pause it only during a step that takes over the mouse and keyboard.
+Approve confirmations by voice
+With cloud voice on, say “yes” or “确认” to approve a step, or “no” or “不要” to decline. “Okay” and “好的” leave the question open. Voice can mishear you and cannot identify speakers. Turn off to answer only by clicking. Applies the next time you turn cloud voice on.
+Private mode
+The agent sees and acts in only the app you pick. Nothing is written to History. Turning this on, or picking another app, ends a task that runs.
+Shared app
+Pick an app…
+Gone
+Mail
+Notes
+Running apps are listed. Steps that reach another app or the whole screen are refused.
+Keep history
+What you asked and how it ended. No screenshots.
+Let other agents use openSkydive (MCP)
+Lets tools like Claude Code start tasks here.
+
+## privacy, no apps
+(as before, but)
+- Gone
+- Mail
+- Notes
++ E1
+
+## shortcuts, one changed
+aria-label: Settings
+openSkydive
+Models
+Voice
+Appearance
+Shortcuts
+Privacy and safety
+Notes for one app
+History
+Updates
+Interface language
+English
+简体中文
+Shortcuts
+Anywhere
+Open or close
+⌥Space
+Stop: Esc Esc (press Esc twice within a second) while a task runs. This one is fixed.
+In the panel
+Pause or resume
+⌘J
+Reset
+Microphone
+⌘D
+Act mode
+⌘1
+Dry run mode
+⌘3
+Guide mode
+⌘4
+Background mode
+⌘2
+Allow a confirmation
+⌘↩
+Skip a confirmation
+⌘⌫
+Run again
+⌘R
+History
+⌘Y
+Settings
+⌘,
+These work while the panel is open and has the keyboard. Click a shortcut, then press the new keys.
+Show shortcuts on buttons
+Each button in the overlay shows its key.
+
+## notes, some
+aria-label: Settings
+openSkydive
+Models
+Voice
+Appearance
+Shortcuts
+Privacy and safety
+Notes for one app
+History
+Updates
+Interface language
+English
+简体中文
+Notes for one app
+Short notes the agent follows in one app, such as Mail: Sign emails with 'Best, Sam'. A note goes to the model provider only with a request for that app: one that names the app, or one you send while you are in it. Up to 10 apps, 5 notes each, 200 characters a note. The check before risky steps never reads notes.
+Mail
+n1
+aria-label: Remove "n1" from Mail
+Remove
+App
+As its name appears, for example Mail.
+Note
+One short instruction, up to 200 characters.
+Add note
+Never send notes
+Your notes stay here, and none goes with any request.
+
+## notes, unread
+(as before, but)
+- Mail
+- n1
+- aria-label: Remove "n1" from Mail
+- Remove
++ E1
+
+## history, some
+(as before, but)
+- Notes for one app
+- Short notes the agent follows in one app, such as Mail: Sign emails with 'Best, Sam'. A note goes to the model provider only with a request for that app: one that names the app, or one you send while you are in it. Up to 10 apps, 5 notes each, 200 characters a note. The check before risky steps never reads notes.
+- App
+- As its name appears, for example Mail.
+- Note
+- One short instruction, up to 200 characters.
+- Add note
+- Never send notes
+- Your notes stay here, and none goes with any request.
+- E1
++ History
++ sort the invoices
++ sorted
++ 1 step · 12s
++ a time
++ plan the trip
++ failed
++ 22 steps
++ a time
++ open the notes
++ stopped
++ 0 steps · 1h 1m
++ a time
++ Clear history
+
+## updates, found
+aria-label: Settings
+openSkydive
+Models
+Voice
+Appearance
+Shortcuts
+Privacy and safety
+Notes for one app
+History
+Updates
+Interface language
+English
+简体中文
+Updates
+openSkydive 0.1.0
+Update available: 9.9.9
+Download
+Check now
+Check for updates
+Asks GitHub once a day for the latest release. Nothing is installed until you click.
+Star on GitHub
+
+## updates, found, can install
+(as before, but)
++ Install and restart
+
+## updates, not yet
+(as before, but)
+- Update available: 9.9.9
+- Install and restart
+- Download
++ Not checked yet
+
+## updates, checking
+(as before, but)
+- Not checked yet
++ Checking…
+
+## updates, failed
+(as before, but)
+- Checking…
++ Could not check: E1
+
+## updates, downloading
+(as before, but)
+- Could not check: E1
+- Check now
++ Update available: 9.9.9
++ Downloading… 40%
++ Cancel
+
+## updates, ready
+(as before, but)
+- Downloading… 40%
+- Cancel
++ Downloaded. W1
++ Install and restart
++ Download
++ Check now
+
+## updates, installing
+(as before, but)
+- Downloaded. W1
+- Install and restart
+- Download
+- Check now
++ Installing. openSkydive closes and opens again.
+
+## updates, failed
+(as before, but)
+- Installing. openSkydive closes and opens again.
++ Could not install: W2
++ Install and restart
++ Download
++ Check now
+
+## a change refused
+(as before, but)
+- Updates
+- openSkydive 0.1.0
+- Update available: 9.9.9
+- Could not install: W2
+- Install and restart
+- Download
+- Check now
+- Check for updates
+- Asks GitHub once a day for the latest release. Nothing is installed until you click.
+- Star on GitHub
++ Appearance
++ Show mascot
++ Glide shows how the task is going. Click it to open the bar, drag it anywhere, or right-click it to hide it until the next start. Turn this off and on to bring it back sooner.
++ E1
++ Bar position
++ aria-label: Bar position
++ Top of screen
++ Under the menu bar icon
++ Where the bar opens.
++ While a task runs
++ aria-label: While a task runs
++ Current step
++ All steps
++ Applies to the next task you send. The open shortcut switches a running task to all steps.
++ Microphone on when the bar opens
++ Turning it off also ends Cloud voice. You can always type instead.
++ Start at login
++ Opens openSkydive when you sign in. The microphone stays off and no task starts.
++ Language
++ My language
++ Automatic
++ English
++ 中文（简体）
++ 日本語
++ 한국어
++ Español
++ Français
++ Deutsch
++ The language you speak and type in. Speech recognition listens for it, and the agent writes its steps and answers in it. Automatic guesses from what you say and type. Cloud voice takes a change the next time you turn it on.

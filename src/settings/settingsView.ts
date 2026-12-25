@@ -1,7 +1,7 @@
 import { historyMeta, inSentenceCase } from "../core/format";
 import { DEMO_MODEL, formatModelRef, isDemoModel, type ModelRef } from "../core/modelRef";
 import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, recordedKeys, usedBy, type Action, type Bindings, type Platform, type PressedKeys } from "../core/shortcuts";
-import { onboardingCopy, resolveUiLocale } from "../core/uiLocale";
+import { fill, LOCALES, resolveUiLocale, textIn } from "../i18n";
 import { el } from "../ui/dom";
 import { repositoryLink } from "../ui/starPrompt";
 import { dictationNote, VOICE_UNAVAILABLE } from "../ui/voice";
@@ -174,9 +174,11 @@ function segments<K extends "appearance" | "defaultView">(name: K, label: string
 function savedLine(model: ModelRef, now: Settings): string {
   const name = formatModelRef(model);
   if (name !== formatModelRef(now.model)) return "";
-  const copy = onboardingCopy(resolveUiLocale(now.uiLanguage));
-  if (taskModelInUse(now) === "configured") return copy.savedLocally(name);
-  return copy.savedNotInUse(name, tasksInUse(now), configuredName(model, resolveUiLocale(now.uiLanguage) === "zh-CN"));
+  const copy = textIn(resolveUiLocale(now.uiLanguage)).onboarding;
+  if (taskModelInUse(now) === "configured") return fill(copy.savedLocally, { model: name });
+  return fill(copy.savedNotInUse, {
+    model: name, inUse: tasksInUse(now), configuredName: configuredName(model, resolveUiLocale(now.uiLanguage) === "zh-CN"),
+  });
 }
 
 interface SavedNote {
@@ -212,7 +214,7 @@ function modelSection(follow: Saving["follow"], content: HTMLElement[]): HTMLEle
   let wasUsed: boolean | null = null;
   follow((now) => {
     const instead = realtimeInUse(now);
-    title.textContent = onboardingCopy(resolveUiLocale(now.uiLanguage)).addModel;
+    title.textContent = textIn(resolveUiLocale(now.uiLanguage)).onboarding.addModel;
     why.textContent = instead === null ? "" : ` (not used while ${instead} is on)`;
     const used = instead === null;
     if (used !== wasUsed) node.open = used || isBusy(node);
@@ -511,7 +513,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       const current = revision;
       const testedOnline = online.checked;
       run.disabled = online.disabled = true;
-      const copy = onboardingCopy(resolveUiLocale(stored.now.uiLanguage));
+      const copy = textIn(resolveUiLocale(stored.now.uiLanguage)).onboarding;
       results.textContent = copy.checking;
       try {
         const rows = await api.checkSetup(testedOnline);
@@ -661,7 +663,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
           actions: [demo],
           saved: ({ model }) => {
             saved.say(model, stored.now);
-            const copy = onboardingCopy(resolveUiLocale(stored.now.uiLanguage));
+            const copy = textIn(resolveUiLocale(stored.now.uiLanguage)).onboarding;
             verifyHint.textContent = copy.savedCheckPrompt;
             verifyHint.hidden = isDemoModel(model) || stored.now.privateMode;
             drafts.forget("models", picker, () => void render());
@@ -680,7 +682,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
         drafts.forget("models", picker, () => {});
         await show("models");
       });
-      const copy = onboardingCopy(resolveUiLocale(stored.now.uiLanguage));
+      const copy = textIn(resolveUiLocale(stored.now.uiLanguage)).onboarding;
       into.append(
         savedModels({ follow, save, switched: render }),
         modelSection(follow, [
@@ -850,12 +852,9 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     el("span", {}, ["openSkydive"]),
   ]);
 
-  const uiLanguage = el("select", { name: "uiLanguage" }, [
-    el("option", { value: "en" }, ["English"]),
-    el("option", { value: "zh-CN" }, ["简体中文"]),
-  ]);
+  const uiLanguage = el("select", { name: "uiLanguage" }, LOCALES.map(([tag, name]) => el("option", { value: tag }, [name])));
   uiLanguage.addEventListener("change", async () => {
-    const picked = uiLanguage.value === "zh-CN" ? "zh-CN" : "en";
+    const picked = resolveUiLocale(uiLanguage.value);
     uiLanguage.disabled = true;
     try {
       if (await save(() => ({ uiLanguage: picked }), uiLanguage)) await refreshLanguage();

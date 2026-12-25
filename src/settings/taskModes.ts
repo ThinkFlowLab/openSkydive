@@ -1,5 +1,5 @@
 // How tasks run: the configured model decides each step, or a realtime model does.
-import { resolveUiLocale } from "../core/uiLocale";
+import { resolveUiLocale } from "../i18n";
 import { isDemoModel, type ModelRef } from "../core/modelRef";
 import { PROVIDER_LIST, type ProviderInfo } from "../core/providers";
 import type { Platform } from "../core/shortcuts";

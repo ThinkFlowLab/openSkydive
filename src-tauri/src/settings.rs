@@ -2034,6 +2034,17 @@ mod tests {
     }
 
     #[test]
+    fn every_interface_language_the_picker_lists_is_kept() {
+        let listed: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(include_str!("../../src/i18n/locales.json")).unwrap();
+        assert!(listed.contains_key("en"));
+        for tag in listed.keys() {
+            let settings: Settings = serde_json::from_value(serde_json::json!({ "uiLanguage": tag })).unwrap();
+            assert_eq!(serde_json::to_value(&settings).unwrap()["uiLanguage"], tag.as_str());
+        }
+    }
+
+    #[test]
     fn my_language_is_automatic_by_default_in_files_from_before_it_and_from_a_newer_version() {
         assert_eq!(Settings::default().language, Language::Auto);
         let older: Settings = serde_json::from_str(r#"{"privateMode":true}"#).unwrap();
