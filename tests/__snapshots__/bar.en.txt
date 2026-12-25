@@ -2747,6 +2747,219 @@ data-chip: Expand · K1
 + aria-label: Collapse
 + data-chip: Collapse · K1
 
+## number read back, pill
+title: Cloud voice on
+Cloud voice on
+title: I heard 1500. Is that right?
+I heard 1500. Is that right?
+title: Yes, that is right
+Yes, that is right
+title: No, that is wrong
+No, that is wrong
+title: Stop: Ends the task at once. Its key works in any app.
+aria-label: Stop
+data-chip: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
+data-chip: Expand · K1
+
+## number read back, panel
+(as before, but)
+- title: I heard 1500. Is that right?
+- title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+- aria-label: Expand
+- data-chip: Expand · K1
++ Paused
++ Act
++ placeholder: Wait for the microphone or type
++ aria-label: What to do
++ title: Stop listening
++ aria-label: Microphone
++ data-chip: Stop listening · K2
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
++ title: Mute spoken replies
++ aria-label: Mute spoken replies
++ data-chip: Mute spoken replies
++ title: export the report
++ export the report
++ 0:00
++ step 1
++ step 2
++ Paused by voice
++ title: Resume: Goes on from where it was.
++ aria-label: Resume
++ data-chip: Resume
++ title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
++ aria-label: Collapse
++ data-chip: Collapse · K1
+
+## number read back, no answer yet, pill
+title: Cloud voice on
+Cloud voice on
+title: I heard 129312, 1231. Is that right?
+I heard 129312, 1231. Is that right?
+title: Nothing was sent. Press a button, or say the number again
+Nothing was sent. Press a button, or say the number again
+title: Yes, that is right
+Yes, that is right
+title: No, that is wrong
+No, that is wrong
+title: Stop: Ends the task at once. Its key works in any app.
+aria-label: Stop
+data-chip: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
+data-chip: Expand · K1
+
+## number read back, no answer yet, panel
+(as before, but)
+- title: I heard 129312, 1231. Is that right?
+- title: Nothing was sent. Press a button, or say the number again
+- title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+- aria-label: Expand
+- data-chip: Expand · K1
++ Paused
++ Act
++ placeholder: Wait for the microphone or type
++ aria-label: What to do
++ title: Stop listening
++ aria-label: Microphone
++ data-chip: Stop listening · K2
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
++ title: Mute spoken replies
++ aria-label: Mute spoken replies
++ data-chip: Mute spoken replies
++ title: export the report
++ export the report
++ 0:00
++ step 1
++ step 2
++ Paused by voice
++ title: Resume: Goes on from where it was.
++ aria-label: Resume
++ data-chip: Resume
++ title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
++ aria-label: Collapse
++ data-chip: Collapse · K1
+
+## number read back, no task
+(as before, but)
+- Paused
+- I heard 129312, 1231. Is that right?
+- title: export the report
+- export the report
+- 0:00
+- title: Stop: Ends the task at once. Its key works in any app.
+- aria-label: Stop
+- data-chip: Stop
+- step 1
+- step 2
+- Paused by voice
+- title: Resume: Goes on from where it was.
+- aria-label: Resume
+- data-chip: Resume
++ aria-label: Mode
++ title: It clicks and types for you, with the app in front.
++ data-chip: Act
++ title: It clicks and types for you, without bringing the app to the front. Your mouse and keyboard pause it only during a step that takes them over.
++ data-chip: Background
++ Background
++ title: It plans every step and shows them, but touches nothing.
++ data-chip: Dry run
++ Dry run
++ title: It points at where to click, and you do the clicking.
++ data-chip: Guide
++ Guide
++ title: History: Your finished tasks. Open one to see it or run it again.
++ aria-label: History
++ data-chip: History
++ title: Settings: Models, voice, privacy and shortcuts.
++ aria-label: Settings
++ data-chip: Settings
++ I heard 1500. Is that right?
+
+## number read back after a task, in many words
+title: Cloud voice on
+Cloud voice on
+title: I heard “open the report from last week and copy the total of every month into the table that I sent to Anna”. Is that right?
+I heard “open the report from last week and copy the total of every month into the table that I sent to Anna”. Is that right?
+title: Nothing was sent. Press a button, or say the number again
+Nothing was sent. Press a button, or say the number again
+title: Yes, that is right
+Yes, that is right
+title: No, that is wrong
+No, that is wrong
+title: Stop listening
+aria-label: Stop listening
+data-chip: Stop listening
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
+data-chip: Expand · K1
+
+## number read back, from right to left, pill
+(as before, but)
+- title: I heard “open the report from last week and copy the total of every month into the table that I sent to Anna”. Is that right?
+- I heard “open the report from last week and copy the total of every month into the table that I sent to Anna”. Is that right?
+- title: Nothing was sent. Press a button, or say the number again
+- Nothing was sent. Press a button, or say the number again
+- title: Stop listening
+- aria-label: Stop listening
+- data-chip: Stop listening
++ title: I heard “حوّل ألفًا وخمسمئة إلى آنا”. Is that right?
++ I heard “حوّل ألفًا وخمسمئة إلى آنا”. Is that right?
++ title: Stop: Ends the task at once. Its key works in any app.
++ aria-label: Stop
++ data-chip: Stop
+
+## number read back, from right to left, panel
+(as before, but)
+- title: I heard “حوّل ألفًا وخمسمئة إلى آنا”. Is that right?
+- title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+- aria-label: Expand
+- data-chip: Expand · K1
++ Paused
++ Act
++ placeholder: Wait for the microphone or type
++ aria-label: What to do
++ title: Stop listening
++ aria-label: Microphone
++ data-chip: Stop listening · K2
++ Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
++ title: Mute spoken replies
++ aria-label: Mute spoken replies
++ data-chip: Mute spoken replies
++ title: export the report
++ export the report
++ 0:00
++ step 1
++ step 2
++ Paused by voice
++ title: Resume: Goes on from where it was.
++ aria-label: Resume
++ data-chip: Resume
++ title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
++ aria-label: Collapse
++ data-chip: Collapse · K1
+
+## number read back under a question
+(as before, but)
+- Paused
+- I heard “حوّل ألفًا وخمسمئة إلى آنا”. Is that right?
+- step 1
+- Paused by voice
+- title: Resume: Goes on from where it was.
+- aria-label: Resume
+- data-chip: Resume
++ Waiting for you
++ I heard 1500. Is that right?
++ Show all 2 steps
++ openSkydive
++ send it?
++ title: send
++ send
++ title: Skip
++ Skip
+
 ## paused by voice
 title: Cloud voice on
 Listening
@@ -4158,10 +4371,17 @@ data-chip: Expand · K1
 + title: I heard E1. Is that right?
 + I heard E1. Is that right?
 
-## voiceSaid.heardNumbers
+## voiceSaid.numberWaits
 (as before, but)
 - title: I heard E1. Is that right?
 - I heard E1. Is that right?
++ title: Nothing was sent. Press a button, or say the number again
++ Nothing was sent. Press a button, or say the number again
+
+## voiceSaid.heardNumbers
+(as before, but)
+- title: Nothing was sent. Press a button, or say the number again
+- Nothing was sent. Press a button, or say the number again
 + title: Heard: E1
 + Heard: E1
 
@@ -4186,10 +4406,17 @@ data-chip: Expand · K1
 + title: Not sent: “E1”. Paused: say continue, or press Resume
 + Not sent: “E1”. Paused: say continue, or press Resume
 
-## voiceSaid.notCaught
+## voiceSaid.notSentLost
 (as before, but)
 - title: Not sent: “E1”. Paused: say continue, or press Resume
 - Not sent: “E1”. Paused: say continue, or press Resume
++ title: Not sent: “E1”. E1
++ Not sent: “E1”. E1
+
+## voiceSaid.notCaught
+(as before, but)
+- title: Not sent: “E1”. E1
+- Not sent: “E1”. E1
 + title: Didn't catch that
 + Didn't catch that
 

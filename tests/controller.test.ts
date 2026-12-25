@@ -1347,7 +1347,7 @@ describe("cloud voice", () => {
 
   it("requests Qwen explicitly and reports the active provider", () => {
     controller.handle({ type: "toggleLiveVoice", provider: "qwen" });
-    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "qwen", voice_answers: true });
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, ui: ["voice_number"], voice_provider: "qwen", voice_answers: true });
     transport.deliver({ type: "live_voice", voice_provider: "qwen", on: true, connected: true, spent_usd: 0, reason: "" });
     expect(last().liveVoice.provider).toBe("qwen");
   });
@@ -1355,7 +1355,7 @@ describe("cloud voice", () => {
   it("treats GPT Realtime (openai) as a full ear: pictures, answers, and spoken tasks and changes are taken", () => {
     controller.handle({ type: "toggleLiveVoice", provider: "openai", screen: true, screenIdle: true, continuous: true });
     expect(transport.sent.at(-1)).toEqual({
-      type: "set_live_voice", on: true, voice_provider: "openai", voice_screen: true, voice_screen_idle: true, voice_answers: true,
+      type: "set_live_voice", on: true, ui: ["voice_number"], voice_provider: "openai", voice_screen: true, voice_screen_idle: true, voice_answers: true,
     });
     transport.deliver({ type: "live_voice", voice_provider: "openai", on: true, connected: true, spent_usd: 0, reason: "" });
     expect(last().liveVoice.provider).toBe("openai");
@@ -1367,12 +1367,12 @@ describe("cloud voice", () => {
 
   it("keeps continuous audio out of Qwen and Gemini, and gives Gemini the same pictures and answers as Qwen", () => {
     controller.handle({ type: "toggleLiveVoice", provider: "qwen", screen: true, screenIdle: false, continuous: true });
-    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "qwen", voice_screen: true, voice_answers: true });
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, ui: ["voice_number"], voice_provider: "qwen", voice_screen: true, voice_answers: true });
     controller.handle({ type: "toggleLiveVoice" }); // off again
     transport.deliver({ type: "live_voice", on: false, connected: false, spent_usd: 0, reason: "" });
     controller.handle({ type: "toggleLiveVoice", provider: "gemini", screen: true, screenIdle: true, continuous: true });
     expect(transport.sent.at(-1)).toEqual({
-      type: "set_live_voice", on: true, voice_provider: "gemini", voice_screen: true, voice_screen_idle: true, voice_answers: true,
+      type: "set_live_voice", on: true, ui: ["voice_number"], voice_provider: "gemini", voice_screen: true, voice_screen_idle: true, voice_answers: true,
     });
   });
 
@@ -1383,7 +1383,7 @@ describe("cloud voice", () => {
   it("is off until the bridge says it is on, and the switch asks for the opposite of what is shown", () => {
     expect(last().liveVoice.on).toBe(false);
     controller.handle({ type: "toggleLiveVoice" });
-    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true });
+    expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, ui: ["voice_number"] });
     expect(last().liveVoice.on).toBe(false);
     on();
     controller.handle({ type: "toggleLiveVoice" });
@@ -1520,17 +1520,17 @@ describe("cloud voice", () => {
       approvals(false);
       controller.handle({ type: "open" });
       controller.handle({ type: "toggleLiveVoice", provider: "qwen" });
-      expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "qwen" });
+      expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, ui: ["voice_number"], voice_provider: "qwen" });
       controller.handle({ type: "toggleLiveVoice" }); // off again
       approvals(true);
       controller.handle({ type: "toggleLiveVoice", provider: "qwen" });
-      expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "qwen", voice_answers: true });
+      expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, ui: ["voice_number"], voice_provider: "qwen", voice_answers: true });
       controller.handle({ type: "toggleLiveVoice" });
       controller.handle({ type: "toggleLiveVoice", provider: "gemini" });
-      expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "gemini", voice_answers: true });
+      expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, ui: ["voice_number"], voice_provider: "gemini", voice_answers: true });
       controller.handle({ type: "toggleLiveVoice" });
       controller.handle({ type: "toggleLiveVoice", provider: "openai" });
-      expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "openai", voice_answers: true });
+      expect(transport.sent.at(-1)).toEqual({ type: "set_live_voice", on: true, ui: ["voice_number"], voice_provider: "openai", voice_answers: true });
     });
 
     it("answers the open question through GPT Realtime (openai) as through Qwen", () => {
@@ -1833,7 +1833,7 @@ describe("the voice that starts with the bar", () => {
 
   it("starts when the person opens the bar, without a picture of the screen", async () => {
     await opens();
-    expect(turnedOn()).toEqual([{ type: "set_live_voice", on: true, voice_provider: "gemini", voice_answers: true }]);
+    expect(turnedOn()).toEqual([{ type: "set_live_voice", on: true, ui: ["voice_number"], voice_provider: "gemini", voice_answers: true }]);
     expect(last().liveVoice.opening).toBe("gemini");
   });
 
@@ -2223,6 +2223,7 @@ it("only replaces a paused task on an explicit click for the current voice reque
   transport.deliver({ type: "voice_queue", text: "Open Notes", count: 1 });
   const before = transport.sent.length;
   controller.handle({ type: "replacePaused", task: "t1", text: "old" });
+  controller.handle({ type: "replacePaused", task: "t0", text: "Open Notes" });
   expect(transport.sent.length).toBe(before);
   controller.handle({ type: "replacePaused", task: "t1", text: "Open Notes" });
   expect(transport.sent.filter(c => c.type === "start")).toHaveLength(2);

@@ -93,7 +93,7 @@ describe("Cloud voice that starts while dictation has the microphone", () => {
     vi.advanceTimersByTime(QUIET_MS - 1);
     expect(waits()).toEqual([[], true]);
     vi.advanceTimersByTime(1);
-    expect(sent.at(-1)).toEqual({ type: "set_live_voice", on: true, voice_provider: "gemini", voice_answers: true });
+    expect(sent.at(-1)).toEqual({ type: "set_live_voice", on: true, ui: ["voice_number"], voice_provider: "gemini", voice_answers: true });
   });
 
   it("says what it waits for, until it is asked for", () => {

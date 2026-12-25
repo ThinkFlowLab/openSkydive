@@ -571,9 +571,20 @@ desktop agent still uses its own model and sharing settings.
   and nothing else heard on this computer. In doubt nothing is sent and the bar asks for it again. The words that are a
   yes are in `bridge/openskydive_bridge/spoken_yes.json`, for 13 languages; "ok" alone is none. Ukrainian "так" alone is
   none either, because in Russian it only means "so": say "так, вірно" or "підтверджую". In another language no word is
-  a yes: say "yes", or type the request. It ends only the pause that the question made. A sentence with another
-  number ("no, 1900") corrects it and goes with the request. Any other words, a stop, a pause by your hands or the
-  Resume button ends the offer: another request or change goes alone, and the bar says what was not sent.
+  a yes: press the button, or say "yes". It ends only the pause that the question made. A sentence with another
+  number ("no, 1900") corrects it and goes with the request. Another request or change
+  goes alone, and the bar says what was not sent.
+  The bar and the panel show the question with two buttons. "Yes, that is right" does what a spoken yes does, and also
+  ends a pause that your hand made on its way there, in the 2 seconds before the press. An older pause by your hand stays:
+  the number goes to the task, and the task waits for Resume. "No, that is wrong" does what a no does. Neither allows a step: a step
+  that needs your OK still asks. After an answer the app cannot place, such as a yes in a language that is not in the file,
+  nothing is sent, the question stays and only its buttons answer it. A yes said while a step's question is on screen too
+  counts for neither of them: the bar asks you to press a button. A no, a stop, another request or change, Resume, the
+  end of the task, voice going off, or 2 minutes without an answer end the question, and the bar says what was not sent
+  (not when you switch voice off yourself). The end of the question settles only that number. A change that did not get
+  through before it or at it, such as "no, 1900" that the model could not place, stays lost as in item 7 above: the bar says
+  it, and "continue" alone does not go on. A yes also settles what was lost before the number, as any change that the task
+  takes does.
 - **Faint speech grants nothing** (#294). If the whole sentence is very faint at the microphone, it cannot allow a
   step, go on, start or change a task; a no, a pause and a stop still work. For a request or a change, the bar says
   that it was too quiet, and the run log has the sentence's loudest level (`level_db`; it must reach -34 dBFS). Voice

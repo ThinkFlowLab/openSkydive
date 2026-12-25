@@ -128,6 +128,8 @@ function recap(state: OverlayState): { previous_request: string; previous_summar
   return { previous_request: turn.request, previous_summary: turn.summary };
 }
 
+/** GPT-Live reads back no number. */
+const numberField = (provider: VoiceProvider | undefined): Pick<VoiceStart, "ui"> => (provider === "gpt-live" ? {} : { ui: ["voice_number"] });
 const soundField = (state: OverlayState): { voice_sound?: false } => (state.voiceSound ? {} : { voice_sound: false });
 
 /** What the bar alone does, with an action of the same name. */
@@ -269,18 +271,12 @@ export class Controller {
         return this.toggleMic();
       case "toggleLiveVoice":
         return this.switchVoice(intent);
-      case "replacePaused": {
-        const { task, voiceNext } = this.state;
-        if (!replaceableVoiceRequest(this.state) || task !== intent.task || voiceNext?.text !== intent.text) return;
-        // Explicit replacement only. Stop clears the queue and the old context. Use normal submission
-        // so the new request gets a fresh task ID, current sharing policy and all confirmation checks.
-        this.deps.transport.send({ type: "voice_queue_cancel" });
-        this.sendForTask((id) => ({ type: "stop", task: id }));
-        this.apply({ type: "ui/makeWay", turns: [] });
-        return this.submit(intent.text, false);
-      }
+      case "replacePaused":
+        return this.replacePaused(intent.task, intent.text);
       case "cancelVoiceQueue":
         return this.deps.transport.send({ type: "voice_queue_cancel" });
+      case "answerNumber":
+        return this.answerNumber(intent.id, intent.yes);
       case "setMode":
         return this.setMode(intent.mode);
       case "agentSetsMode":
@@ -687,6 +683,7 @@ export class Controller {
       ...(pictures && screenIdle === true ? { voice_screen_idle: true } : {}),
       ...(isVoiceEar(provider) && this.state.voiceApprovals ? { voice_answers: true } : {}),
       ...soundField(this.state),
+      ...numberField(provider),
     };
     this.voiceStart = { command, provider: opening, sent: false };
     this.awaitQuiet();
@@ -746,6 +743,22 @@ export class Controller {
     const before = this.state;
     this.apply({ type: "ui/unseenYes" });
     if (this.state !== before) this.expireVoiceAlert(this.state.voiceAlert);
+  }
+
+  private replacePaused(paused: string, text: string): void {
+    const { task, voiceNext } = this.state;
+    if (!replaceableVoiceRequest(this.state) || task !== paused || voiceNext?.text !== text) return;
+    // Explicit replacement only. Stop clears the queue and the old context. Use normal submission
+    // so the new request gets a fresh task ID, current sharing policy and all confirmation checks.
+    this.deps.transport.send({ type: "voice_queue_cancel" });
+    this.sendForTask((id) => ({ type: "stop", task: id }));
+    this.apply({ type: "ui/makeWay", turns: [] });
+    return this.submit(text, false);
+  }
+
+  private answerNumber(id: string, yes: boolean): void {
+    if (this.closingVoice || this.state.voiceNumber?.id !== id) return;
+    this.deps.transport.send({ type: "voice_number_answer", id, yes });
   }
 
   private pause(): void {

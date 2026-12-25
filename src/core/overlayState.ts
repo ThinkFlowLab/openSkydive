@@ -207,6 +207,8 @@ const SAID_TEXTS = {
   message: (state: OverlayState): string => state.message,
   detail: (state: OverlayState): string => state.detail,
   alert: (state: OverlayState): string => state.voiceAlert,
+  number: (state: OverlayState): string => state.voiceNumber?.question ?? "",
+  numberNote: (state: OverlayState): string => state.voiceNumber?.note ?? "",
   voiceNote: (state: OverlayState): string => state.liveVoice.note,
   voiceFailure: (state: OverlayState): string => state.liveVoice.failure ?? "",
   handsNotice: (state: OverlayState): string => state.handsNotice,
@@ -318,6 +320,8 @@ export interface OverlayState {
   earlyYes: boolean;
   /** The request said while a task ran, which starts when the task ends by itself; `null` when none waits. */
   voiceNext: { text: string; count: number } | null;
+  /** A number cloud voice read back, until it is answered. Its yes is no permission for a step. */
+  voiceNumber: { id: string; question: string; note: string } | null;
   /** The model this task's run asks, as the bridge said when the run began; `null` until it says. */
   taskModel: TaskModel | null;
   /** True while the Demo model is selected in Settings, so the panel can surface a quick switch to a real model. */
@@ -512,6 +516,7 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     voiceAlert: "",
     earlyYes: false,
     voiceNext: null,
+    voiceNumber: null,
     taskModel: null,
     demo: false,
     demoForced: false,
@@ -559,6 +564,7 @@ const toIdle = (state: OverlayState): OverlayState => ({
   voiceAlert: state.voiceAlert,
   earlyYes: state.earlyYes,
   voiceNext: state.voiceNext,
+  voiceNumber: state.voiceNumber,
   keepListening: state.keepListening,
   draft: state.typed ? state.draft : "",
   typed: state.typed,
@@ -925,7 +931,7 @@ const settingsUnread = (state: OverlayState, detail: string): OverlayState => {
 };
 
 const openingVoice = (state: OverlayState, opening: VoiceProvider | null, note = ""): OverlayState =>
-  ({ ...state, liveVoice: opening ? { ...LIVE_VOICE_OFF, opening, note } : LIVE_VOICE_OFF, voiceNext: null });
+  ({ ...state, liveVoice: opening ? { ...LIVE_VOICE_OFF, opening, note } : LIVE_VOICE_OFF, voiceNext: null, voiceNumber: null });
 
 /** The Settings switch for the microphone. Turned on, it never begins to listen by itself: the person opens or clicks. */
 const setMic = (state: OverlayState, micOn: boolean): OverlayState =>
@@ -1171,7 +1177,7 @@ const saysOf = (state: OverlayState, name: SaidText, field: string): Pick<Turn, 
 
 function reduceTaskEvent(
   state: OverlayState,
-  event: Exclude<AgentEvent, { type: "heard" | "hands" | "live_voice" | "voice_intent" | "voice_request" | "voice_steer" | "voice_answer" | "voice_cut" | "voice_ready" | "voice_listening" | "voice_activity" | "voice_audio" | "voice_queue" | "voice_alert" | "helper_ended" }>,
+  event: Exclude<AgentEvent, { type: "heard" | "hands" | "live_voice" | "voice_intent" | "voice_request" | "voice_steer" | "voice_answer" | "voice_cut" | "voice_ready" | "voice_listening" | "voice_activity" | "voice_audio" | "voice_queue" | "voice_number" | "voice_alert" | "helper_ended" }>,
 ): OverlayState {
   if (event.task !== state.task || !isRunning(state.phase)) return state;
   switch (event.type) {
@@ -1284,8 +1290,19 @@ function reduceActivity(state: OverlayState, { state: now, text, resumes }: Extr
 export const alertIn = (event: AgentEvent): string | null => (event.type === "helper_ended" ? event.reason : event.type === "voice_alert" ? event.text : null);
 
 function reduceAlert(state: OverlayState, event: Extract<AgentEvent, { type: "helper_ended" | "voice_alert" }>): OverlayState {
-  if (event.type === "helper_ended") return withSaid({ ...state, voiceAlert: event.reason, earlyYes: false }, event, { alert: "reason" });
+  if (event.type === "helper_ended") return withSaid({ ...state, voiceAlert: event.reason, earlyYes: false, voiceNumber: null }, event, { alert: "reason" });
   return state.liveVoice.on && event.text !== "" ? withSaid({ ...state, voiceAlert: event.text, earlyYes: false }, event, { alert: "text" }) : state;
+}
+
+function reduceQueue(state: OverlayState, { text, count }: Extract<AgentEvent, { type: "voice_queue" }>): OverlayState {
+  const voiceNext = count > 0 && text !== "" ? { text, count } : null;
+  return state.liveVoice.on ? { ...state, voiceNext } : state;
+}
+
+function reduceNumber(state: OverlayState, event: Extract<AgentEvent, { type: "voice_number" }>): OverlayState {
+  const { id, question, note } = event;
+  if (!state.liveVoice.on) return state;
+  return withSaid({ ...state, voiceNumber: id === "" ? null : { id, question, note } }, event, { number: "question", numberNote: "note" });
 }
 
 /** The bridge's notes on a whole instruction that was heard and not passed on: the person can check its words and send them. */
@@ -1299,10 +1316,8 @@ const lostInstruction = (state: OverlayState, { say, heard }: Extract<AgentEvent
 export function reduce(state: OverlayState, input: OverlayInput): OverlayState {
   if (isUiAction(input)) return settle(reduceAction(state, input));
   if (input.type === "live_voice") return reduceLiveVoice(state, input);
-  if (input.type === "voice_queue") {
-    const voiceNext = input.count > 0 && input.text !== "" ? { text: input.text, count: input.count } : null;
-    return state.liveVoice.on ? { ...state, voiceNext } : state;
-  }
+  if (input.type === "voice_queue") return reduceQueue(state, input);
+  if (input.type === "voice_number") return reduceNumber(state, input);
   if (input.type === "helper_ended" || input.type === "voice_alert") return reduceAlert(state, input);
   if (input.type === "voice_intent") {
     const liveVoice = { ...state.liveVoice, note: intentNote(input, state.uiLocale) };
@@ -1378,7 +1393,7 @@ function reduceLiveVoice(state: OverlayState, event: Extract<AgentEvent, { type:
     ...(provider ? { provider } : {}), ...keptActivity(on, state.liveVoice), ...unconnected(event, state.liveVoice), on, listening: on && state.liveVoice.listening,
     connected: on && event.connected, spentUsd: event.spent_usd, note: voiceNote(state, event),
   };
-  const next = { ...(on ? withMicTaken(state) : state), liveVoice, voiceNext: on ? state.voiceNext : null };
+  const next = { ...(on ? withMicTaken(state) : state), liveVoice, ...(on ? {} : { voiceNext: null, voiceNumber: null }) };
   return withSaid(next, event, { voiceNote: "reason", voiceFailure: "reason" });
 }
 

@@ -730,6 +730,17 @@ function answerButtons(state: OverlayState): ButtonSpec[] {
   return [{ label: wordsOf(confirm, "allow", state.uiLocale), intent: { type: "answer", allow: true }, primary: true, key: "allow", answers: confirm.id, off }, skip];
 }
 
+function numberButtons(state: OverlayState): ButtonSpec[] {
+  const { voiceNumber } = state;
+  if (voiceNumber === null) return [];
+  const { id } = voiceNumber;
+  const { yes, no } = barText(state).number;
+  return [
+    { label: yes, intent: { type: "answerNumber", id, yes: true }, primary: true, answers: id },
+    { label: no, intent: { type: "answerNumber", id, yes: false }, answers: id },
+  ];
+}
+
 // ---- task model ----------------------------------------------------------------------------------
 
 /** The realtime models that Settings offers, by how their names begin. */
@@ -917,6 +928,9 @@ function withSharing(line: PillLine, state: OverlayState): PillLine {
   return line.tag === "" ? { ...line, tag: sharingLabel(state) } : line;
 }
 
+/** Whether the pill asks about the number read back. A question before a step goes first: only its own answers are there. */
+const asksNumber = (state: OverlayState): boolean => state.voiceNumber !== null && state.phase !== "confirm";
+
 function pillLine(state: OverlayState): PillLine {
   const line = phaseLine(state);
   // A failed restore is shown over everything, the bar may not take clicks; but a question keeps its title, the
@@ -927,6 +941,15 @@ function pillLine(state: OverlayState): PillLine {
   }
   // The pill cannot be clicked while the bar lets clicks through: it offers no buttons, only the stop key.
   if (state.hands !== null) return { title: barText(state).said.handsBusy, meta: alertWords(state), tag: "", buttons: [] };
+  return asksNumber(state) ? numberLine(state) : withVoiceNews(state, line);
+}
+
+function numberLine(state: OverlayState): PillLine {
+  const stop = isRunning(state.phase) ? [own(state, "stop")] : [];
+  return { title: saidWords(state, "number"), meta: saidWords(state, "numberNote") || alertWords(state), tag: "", buttons: [...numberButtons(state), ...stop, own(state, "expand")] };
+}
+
+function withVoiceNews(state: OverlayState, line: PillLine): PillLine {
   // What voice could not pass on stays in sight for a few seconds; the line keeps its buttons (Resume, Stop).
   if (state.voiceAlert !== "") {
     return state.phase === "confirm" ? { ...line, meta: alertWords(state) } : { ...line, title: alertWords(state), meta: "" };
@@ -985,11 +1008,11 @@ const warnsOnPause = (state: OverlayState): boolean => state.phase === "paused" 
 
 /** What must be read shows in full, on more lines if it needs them; so does a plan with its button to run it. */
 const showsInFull = (state: OverlayState): boolean =>
-  state.phase === "confirm" || state.phase === "failed" || state.hands !== null || warnsOnPause(state) || (canRunForReal(state) && !folded(state));
+  state.phase === "confirm" || asksNumber(state) || state.phase === "failed" || state.hands !== null || warnsOnPause(state) || (canRunForReal(state) && !folded(state));
 
 /** A finished or stopped task's pill after its first seconds: how it ended, and a way back to the rest. */
 const folded = (state: OverlayState): boolean =>
-  !state.fresh && (state.phase === "done" || state.phase === "stopped") && state.voiceAlert === "" && state.handsNotice === "" && dictated(state) === "";
+  !state.fresh && (state.phase === "done" || state.phase === "stopped") && state.voiceAlert === "" && !asksNumber(state) && state.handsNotice === "" && dictated(state) === "";
 
 function statusText(state: OverlayState, phase: Phase): string {
   switch (phase) {
@@ -1338,6 +1361,10 @@ class Panel {
   private readonly cloudNote: HTMLElement;
   private readonly cloudNext: HTMLElement;
   private readonly cloudNextText: HTMLElement;
+  private readonly number: HTMLElement;
+  private readonly numberQuestion = el("p", { class: "number-question", "data-part": "number-question", dir: "auto" });
+  private readonly numberNote = el("p", { class: "number-note", "data-part": "number-note" });
+  private readonly numberButtons: ButtonRow;
   private readonly replaceNext = el("button", { type: "button", class: "btn", "data-part": "replace-paused" });
   private readonly cancelNext = el("button", { type: "button", class: "cloud-next-cancel", "data-part": "cloud-next-cancel" }, ["×"]);
   private readonly modeRow: HTMLElement;
@@ -1481,6 +1508,8 @@ class Panel {
       }
     });
     this.cloudNext = el("p", { class: "cloud-note cloud-next", "data-part": "cloud-next" }, [this.cloudNextText, this.replaceNext, this.cancelNext]);
+    this.numberButtons = new ButtonRow(emit, aim, "left");
+    this.number = el("div", { class: "number", "data-part": "number", role: "status" }, [this.numberQuestion, this.numberNote, this.numberButtons.node]);
     this.run = el("button", { type: "button", class: "btn primary run", "data-part": "run" }, [icon("send")]);
     this.run.addEventListener("click", () => emit({ type: "submit", text: this.input.value }));
     const segments = MODES.map(({ mode, key }) => {
@@ -1591,6 +1620,7 @@ class Panel {
       this.setupBanner,
       this.talkLine.node,
       this.cloudStatus,
+      this.number,
       this.cloudNext,
       this.listeningSaid,
       this.voiceNote,
@@ -1797,6 +1827,7 @@ class Panel {
     setText(this.cloudNote, line);
     setAttr(this.cloudNote, "data-on", String(state.liveVoice.on));
     setShown(this.cloudStatus, line !== "");
+    this.updateNumber(state);
     const next = state.liveVoice.on ? state.voiceNext : null;
     const paused = state.phase === "paused";
     const more = next !== null && next.count > 1 ? ` (+${next.count - 1})` : "";
@@ -1804,6 +1835,15 @@ class Panel {
     setShown(this.replaceNext, replaceableVoiceRequest(state));
     setText(this.replaceNext, queue.replace);
     setShown(this.cloudNext, next !== null);
+  }
+
+  private updateNumber(state: OverlayState): void {
+    const note = saidWords(state, "numberNote");
+    setShown(this.number, state.voiceNumber !== null);
+    setText(this.numberQuestion, saidWords(state, "number"));
+    setText(this.numberNote, note);
+    setShown(this.numberNote, note !== "");
+    this.numberButtons.update(numberButtons(state), NO_KEY_LABELS);
   }
 
   /** Says which task the words in the box go on from, and offers one that does not. */

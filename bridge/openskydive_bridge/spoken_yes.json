@@ -2,73 +2,87 @@
   "en": {
     "yes": ["go ahead", "do it", "yes", "allow", "allow it", "approve", "confirm"],
     "beside": ["yeah", "yep", "ok", "okay", "sure", "fine", "alright", "all right"],
-    "ignored": ["please", "it", "that", "just", "then"]
+    "ignored": ["please", "it", "that", "just", "then"],
+    "no": ["no", "nope", "no thanks", "no thank you", "don't", "do not", "cancel"]
   },
   "zh": {
     "yes": ["没问题", "可以", "确定", "允许", "同意", "确认", "批准", "確認", "確定", "允許"],
     "beside": ["好", "行", "是", "对", "對"],
-    "ignored": ["啊", "呀", "的", "哦", "噢"]
+    "ignored": ["啊", "呀", "的", "哦", "噢"],
+    "no": ["不", "不要", "不用", "不用了", "不行", "不对", "取消", "算了"]
   },
   "zh-Hant": {
     "yes": ["沒問題", "可以", "確定", "允許", "同意", "確認", "批准"],
     "beside": ["好", "行", "是", "對"],
-    "ignored": ["啊", "呀", "的", "哦", "噢"]
+    "ignored": ["啊", "呀", "的", "哦", "噢"],
+    "no": ["不", "不要", "不用", "不用了", "不行", "不對", "取消", "算了"]
   },
   "de": {
     "yes": ["ja", "jawohl", "ich bestätige", "ich bestätige das"],
     "beside": ["genau", "richtig", "korrekt", "stimmt", "das stimmt", "das ist richtig", "das ist korrekt", "bitte", "ok", "okay"],
-    "ignored": []
+    "ignored": [],
+    "no": ["nein", "nein danke", "nee", "abbrechen"]
   },
   "fr": {
     "yes": ["oui", "je confirme", "j'autorise", "j'approuve"],
     "beside": ["ouais", "exact", "exactement", "correct", "c'est ça", "c'est exact", "c'est correct", "c'est bon", "d'accord",
                "vas y", "allez y", "s'il te plaît", "s'il vous plaît", "ok", "okay"],
-    "ignored": []
+    "ignored": [],
+    "no": ["non", "non merci", "annuler", "annule"]
   },
   "es": {
     "yes": ["sí", "confirmo", "lo confirmo", "autorizo", "apruebo"],
     "beside": ["correcto", "exacto", "es correcto", "así es", "está bien", "de acuerdo", "adelante", "vale", "por favor", "ok", "okay"],
-    "ignored": []
+    "ignored": [],
+    "no": ["no", "no gracias", "cancelar", "cancela"]
   },
   "it": {
     "yes": ["sì", "confermo", "lo confermo", "autorizzo", "approvo"],
     "beside": ["esatto", "corretto", "giusto", "è corretto", "è giusto", "è esatto", "va bene", "d'accordo", "per favore", "ok", "okay"],
-    "ignored": []
+    "ignored": [],
+    "no": ["no", "no grazie", "annulla"]
   },
   "pt": {
     "yes": ["sim", "confirmo", "autorizo", "aprovo"],
     "beside": ["certo", "correto", "exato", "está certo", "está correto", "isso", "isso mesmo", "por favor", "ok", "okay"],
-    "ignored": []
+    "ignored": [],
+    "no": ["não", "não obrigado", "não obrigada", "cancelar", "cancela"]
   },
   "nl": {
     "yes": ["ja", "jazeker", "ik bevestig", "ik bevestig het"],
     "beside": ["klopt", "dat klopt", "juist", "dat is juist", "correct", "dat is correct", "graag", "alsjeblieft", "alstublieft", "ok", "oké", "okay"],
-    "ignored": []
+    "ignored": [],
+    "no": ["nee", "nee bedankt", "annuleren"]
   },
   "pl": {
     "yes": ["tak", "potwierdzam", "zgadzam się", "zatwierdzam"],
     "beside": ["zgadza się", "to się zgadza", "dokładnie", "poprawnie", "prawidłowo", "proszę", "ok", "okej"],
-    "ignored": []
+    "ignored": [],
+    "no": ["nie", "nie dziękuję", "anuluj"]
   },
   "ru": {
     "yes": ["да", "подтверждаю", "разрешаю", "одобряю", "согласен", "согласна"],
     "beside": ["верно", "все верно", "всё верно", "правильно", "все правильно", "всё правильно", "пожалуйста", "ок", "окей"],
-    "ignored": []
+    "ignored": [],
+    "no": ["нет", "не надо", "нет спасибо", "отмена"]
   },
   "uk": {
     "yes": ["підтверджую", "дозволяю", "схвалюю", "так підтверджую", "так я підтверджую", "так дозволяю", "так вірно", "так усе вірно",
             "так все вірно"],
     "beside": ["вірно", "усе вірно", "все вірно", "правильно", "будь ласка", "ок", "окей"],
-    "ignored": []
+    "ignored": [],
+    "no": ["ні", "не треба", "ні дякую", "скасувати"]
   },
   "ja": {
     "yes": ["はい", "そうです", "その通りです", "そのとおりです", "間違いありません", "承認します", "許可します", "同意します"],
     "beside": ["ええ", "合っています", "合ってます", "正しいです", "間違いないです", "お願いします"],
-    "ignored": []
+    "ignored": [],
+    "no": ["いいえ", "違います", "やめて", "キャンセル"]
   },
   "ko": {
     "yes": ["네", "예", "맞습니다", "확인합니다", "승인합니다", "허용합니다", "동의합니다"],
     "beside": ["맞아요", "맞아", "좋아요", "좋습니다", "그렇습니다", "부탁합니다"],
-    "ignored": []
+    "ignored": [],
+    "no": ["아니요", "아니오", "아니", "취소"]
   }
 }

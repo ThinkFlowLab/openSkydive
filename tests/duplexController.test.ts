@@ -33,7 +33,7 @@ it("the native duplex replay's controller writes only commands to stdout when Vi
   expect(ran.status).toBe(0);
   expect(ran.stderr).toContain("Re-optimizing dependencies");
   expect(ran.stdout.trim().split("\n")).toEqual([
-    serializeCommand({ type: "set_live_voice", on: true, voice_provider: "qwen", voice_answers: true }),
+    serializeCommand({ type: "set_live_voice", on: true, voice_provider: "qwen", voice_answers: true, ui: ["voice_number"] }),
     serializeCommand({ type: "set_live_voice", on: false, why: "closing" }),
   ]);
 }, 30_000);

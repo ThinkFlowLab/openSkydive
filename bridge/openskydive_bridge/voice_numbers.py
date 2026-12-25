@@ -495,14 +495,15 @@ class _YesWords(NamedTuple):
     yes: tuple[str, ...]
     beside: tuple[str, ...]  # counts beside a yes, never alone
     ignored: frozenset[str]
+    no: frozenset[str]
 
 
 _KATAKANA = {code: code - 0x60 for code in range(0x30A1, 0x30F7)}  # each to its hiragana: "ハイ" is "はい"
 
 
 def _yes_words(lists: dict[str, list[str]]) -> _YesWords:
-    yes, beside, ignored = (tuple(map(_plain, lists[name])) for name in _YesWords._fields)
-    return _YesWords(yes, beside, frozenset(ignored))
+    yes, beside, ignored, no = (tuple(map(_plain, lists[name])) for name in _YesWords._fields)
+    return _YesWords(yes, beside, frozenset(ignored), frozenset(word.translate(_KATAKANA) for word in no))
 
 
 _YES_IN = {language: _yes_words(lists) for language, lists in
@@ -518,20 +519,30 @@ def is_english_yes(words: str) -> bool:
     return _ENGLISH_YES.issuperset(re.findall(r"[^\W\d_]+", _HAN.sub(" ", text)))
 
 
+def _statement(words: str) -> tuple[list[str], str]:
+    """The words of a sentence in one script and what stands between them; none for a question, a digit or two scripts."""
+    text = _plain(words).replace("\u2019", "'").strip()
+    if re.search(r"[?¿؟]|[吗呢么嘛][\W_]*$", text) or any(ch.isdigit() for ch in text):
+        return [], ""
+    han = _HAN.findall(text.translate(_KATAKANA))
+    if not han:
+        return re.findall(r"(?:[^\W\d_]|')+", text), " "
+    return ([] if re.search(r"[^\W\d_]", _HAN.sub(" ", text)) else han), ""
+
+
 def is_yes(words: str) -> bool:
     """Whether the whole sentence is a clear yes, in one language, to a number that was read back. Read here from the
     user's words and not left to the voice model, which does not know that a number is being asked about: a question, a
     digit, a no or any other word makes it no yes."""
-    text = _plain(words).replace("\u2019", "'").strip()
-    if re.search(r"[?¿؟]|[吗呢么嘛][\W_]*$", text) or any(ch.isdigit() for ch in text):
-        return False
-    said, sep = _HAN.findall(text.translate(_KATAKANA)), ""
-    if not said:
-        said, sep = re.findall(r"(?:[^\W\d_]|')+", text), " "
-    elif re.search(r"[^\W\d_]", _HAN.sub(" ", text)):
-        return False  # mixed languages
+    said, sep = _statement(words)
     return any(_only(sep.join(word for word in said if word not in language.ignored), language.yes, language.beside, sep)
                for language in _YES_IN.values())
+
+
+def is_no(words: str) -> bool:
+    """Whether the whole sentence is a no in any of the languages. It drops a number, so a wrong one costs a repeat."""
+    said, sep = _statement(words)
+    return any(sep.join(said) in language.no for language in _YES_IN.values())
 
 
 def _only(text: str, yes: tuple[str, ...], beside: tuple[str, ...], sep: str) -> bool:

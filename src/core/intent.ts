@@ -52,6 +52,8 @@ export type Intent =
   | { type: "toggleLiveVoice"; provider?: VoiceProvider; continuous?: boolean; screen?: boolean; screenIdle?: boolean }
   /** Drops the request cloud voice has queued to start when the task ends. */
   | { type: "cancelVoiceQueue" }
+  /** Answers the number that cloud voice read back, if `id` is still the one on screen. */
+  | { type: "answerNumber"; id: string; yes: boolean }
   | { type: "replacePaused"; task: string; text: string }
   | { type: "setMode"; mode: OverlayMode }
   /** Another agent's request to set the person's mode, answered under `request`. It lasts until the app closes. */
