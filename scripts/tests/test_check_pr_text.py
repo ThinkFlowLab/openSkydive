@@ -168,6 +168,13 @@ class TheAiToolsLine(Checked):
             line = f"- [{mark}] I read every line of the diff. AI tools used: none"
             self.passes(TITLE, filled().replace(AI_LINE, line))
 
+    def test_the_line_inside_a_box_is_not_the_last_heading_s_answer(self):
+        last = HEADINGS[-1]
+        for mark in (" ", "x"):
+            line = f"- [{mark}] I read every line of the diff. AI tools used: none"
+            body = filled().replace(AI_LINE, line).replace(f"## {last}\n\n{ANSWER}", f"## {last}")
+            self.one_problem(TITLE, body, f'"{last}" is not filled in')
+
 
 class TheReport(Checked):
     def test_problems_are_numbered_and_followed_by_where_the_rules_are(self):

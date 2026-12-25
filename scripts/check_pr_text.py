@@ -10,8 +10,10 @@ TITLE = re.compile(r"\[(Fix|Feat|Docs|CI|Chore)\] \S.*")
 COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 # ponytail: a "## " line inside a pasted code block ends its section early; skip fenced blocks if that misfires.
 HEADING = re.compile(r"^## +(.+?)[ \t]*$", re.MULTILINE)
-# The template's two closing lines, after any list marker GitHub draws: under any heading, they are not its answer.
-CLOSING = re.compile(r"(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+`scripts/test\.sh` passes|AI tools used:)")
+# The lines that close a description, after any list marker GitHub draws: under any heading, they are not its answer.
+# Descriptions already open on GitHub have "AI tools used:" at the end of an "I read every line of the diff" box.
+CLOSING = re.compile(r"(?:[-*+]|\d+[.)])[ \t]+"
+                     r"(?:\[[ xX]\][ \t]+(?:`scripts/test\.sh` passes|I read every line of the diff)|AI tools used:)")
 AI_TOOLS = re.compile(r"AI tools used:[ \t]*\S")
 
 
