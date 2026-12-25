@@ -168,9 +168,10 @@ class TaskRules:
                 if running else
                 " There is no active task. For an explicit new task call intent with kind request. Asking to do something"
                 " in an app (\"用计算器算一下十二乘以十二\", \"在计算器里输入...\") is one, also right after the last task."
-                " If the user takes back what they asked for just before (\"算了\", \"取消\", \"never mind\"), call intent with"
-                " kind cancel_queued. \"Don't open Mail\" or \"别打开邮件\" alone asks for nothing: kind chat. With anything to do"
-                " in it (\"don't open Mail, open Notes\") it is kind request."
+                " If the user takes back what they asked for just before (\"算了\", \"取消\", \"never mind\", or \"don't open"
+                " Mail\" after \"open Mail\"), call intent with kind cancel_queued. With nothing to take back, \"don't open Mail\""
+                " or \"别打开邮件\" alone asks for nothing: kind chat. With anything to do in it (\"don't open Mail, open Notes\")"
+                " it is kind request."
             )
             instructions += ACT_FIRST + rules + (
                 " Copy the entire spoken instruction verbatim in evidence, including corrections and prefixes."

@@ -22,6 +22,7 @@
     {"said": "press that button", "state": "idle", "intent": {"kind": "request", "evidence": "press that button", "complete": true, "needs_which": true}},
     {"said": "don't open Mail", "state": "idle", "intent": {"kind": "chat", "evidence": "don't open Mail", "complete": true}},
     {"said": "别打开邮件", "state": "idle", "intent": {"kind": "chat", "evidence": "别打开邮件", "complete": true}},
+    {"said": "don't open Mail", "state": "idle, \"open Mail\" just said", "intent": {"kind": "cancel_queued", "evidence": "don't open Mail", "complete": true}},
     {"said": "don't open Mail, open Notes", "state": "idle", "intent": {"kind": "request", "evidence": "don't open Mail, open Notes", "complete": true}},
     {"said": "don't send it", "state": "running", "intent": {"kind": "change", "evidence": "don't send it", "complete": true}},
     {"said": "嗯", "state": "running", "intent": {"kind": "ack", "evidence": "嗯", "complete": true}},
