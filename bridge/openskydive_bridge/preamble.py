@@ -49,6 +49,10 @@ _BATCH = (
 _WINDOWS_BATCH = _BATCH + (
     "Include predictable type and key steps for the same target in that plan. "
     "Stop the plan at a focus change, dialog or page load. "
+    "Before you set done, prove the result on Windows: list the windows or take a screenshot and read "
+    "back which window, app or folder is really in front. Never claim a window, folder or state "
+    "you have not just read from the screen. If what you wanted differs (minimize, not close; the "
+    "desktop, not the taskbar), say so in the summary instead of claiming success."
 )
 _VERIFY = (
     "Read the full tree before input. Use element IDs from that read, never line numbers. "
