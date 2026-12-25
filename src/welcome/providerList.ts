@@ -1,6 +1,5 @@
 // The providers of one route as buttons that say whose key was found, and who gets the screen content.
-import type { UiLocale } from "../core/uiLocale";
-import { onboardingCopy } from "../core/uiLocale";
+import { fill, textIn, type UiLocale } from "../i18n";
 import { PROVIDER_LIST, type ProviderInfo } from "../core/providers";
 import type { KeyStatus } from "../settings/api";
 import type { ProviderChooser } from "../settings/modelPicker";
@@ -39,7 +38,7 @@ export class ProviderList implements ProviderChooser {
 
   /** `lookForAll`: on a Mac each saved key that is read can bring up a keychain prompt, so only the picked one is read there. */
   constructor(private readonly api: ProviderListApi, private readonly route: ModelRoute, locale: UiLocale, private readonly lookForAll: boolean) {
-    this.copy = onboardingCopy(locale);
+    this.copy = textIn(locale).onboarding;
     this.rows = providersFor(route).map((provider) => this.rowFor(provider));
     this.again = el("button", { type: "button", class: "inline-link" }, [this.copy.checkAgain]);
     this.lookAgain = el("p", { class: "hint" }, [this.copy.environmentKeys, " ", this.again]);
@@ -57,7 +56,7 @@ export class ProviderList implements ProviderChooser {
       input.checked = provider.id === id;
       if (!input.checked) continue;
       setShown(this.lookAgain, provider.keyVariable !== null);
-      setText(this.goes, provider.address === null || provider.keyVariable === null ? this.copy.goesToAddress : this.copy.goesTo(provider.name));
+      setText(this.goes, provider.address === null || provider.keyVariable === null ? this.copy.goesToAddress : fill(this.copy.goesTo, { name: provider.name }));
     }
   }
 

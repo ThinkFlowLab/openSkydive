@@ -1,7 +1,5 @@
 """Answers the agent's question before each tool call: may this run?"""
 
-YOU_MOVED = "Paused: you used the mouse or keyboard"
-
 import ast
 import asyncio
 import concurrent.futures
@@ -16,6 +14,7 @@ from uuid import uuid4
 from .arbiter import BUTTON_PRIORITY, Action, Arbiter, Signal, user_input
 from .confirmation import STEERED_NOTE, TAKE_OVER_ALLOW, Confirmations, allow_label, question_for, take_over_question
 from .foreground import Foreground, Shower
+from .messages import Message
 from .gate import (
     Decision,
     Gate,
@@ -41,6 +40,8 @@ from .textedit_save import TextEditSave
 from .redact import Redactor
 from .run import Run
 from .runs_commands import UNREAD, CommandInput, Found, Reader
+
+YOU_MOVED = Message("paused.byHands")
 
 # Background mode: how long after a takeover step your mouse and keyboard still pause the task. While the step runs,
 # HandsOff counts all input as the agent's own (up to OWN_SLACK past its end), so input of yours during the step is
@@ -894,8 +895,7 @@ class Authorizer:
         """A run_plan step's press may have landed on an element that changed after its check, to something hard to
         take back (``shows``, screen text), and the user was not asked about it: the run pauses, as on Pause, with
         that as the reason, and goes on only when they resume. The app stays in front, so they can see what it did."""
-        reason = (f"Paused: a step may have clicked {shows!r} (text on the screen), which you were not asked about. "
-                  "Look at the app, then resume or stop.")
+        reason = Message("paused.clickedUnasked", text=repr(shows))
         if self._arbiter.signal(Signal("run_plan", Action.PAUSE, BUTTON_PRIORITY, reason)):
             self._shown = None  # as paused(): going on shows the app again. Their app is not brought back over it
 

@@ -1,4 +1,4 @@
-import type { UiLocale } from "../core/uiLocale";
+import { textIn, type UiLocale } from "../i18n";
 import type { OverlayState, View } from "../core/overlayState";
 import type { ModelRef } from "../core/modelRef";
 import type { OverlayMode } from "../core/protocol";
@@ -114,20 +114,20 @@ export interface LocalModelStatus {
 }
 
 /** Add a next step only to the relevant failed check. Retain the provider diagnostic. */
-export function modelCheckHint({ name, text, status, fix }: LocalModelStatus, locale: UiLocale): string {
-  const detail = fix && !text.includes(fix) ? " — " + fix : "";
+export function modelCheckHint({ name, text: found, status, fix }: LocalModelStatus, locale: UiLocale): string {
+  const detail = fix && !found.includes(fix) ? " — " + fix : "";
   if (status !== "missing" || (name !== "model_reply" && name !== "realtime" && name !== "model_key")) return detail;
-  const zh = locale === "zh-CN";
-  const reason = text + detail;
+  const text = textIn(locale).settings.modelHints;
+  const reason = found + detail;
   let hint = "";
   if (/\b402\b|insufficient[_ ]quota|balance|billing|credits|余额|额度/i.test(reason))
-    hint = zh ? "请检查账户余额和用量限额。" : "Check your balance and usage limits.";
+    hint = text.quota;
   else if (/\b401\b|invalid[_ ]api[_ ]key|model key was refused|unauthorized/i.test(reason) || name === "model_key")
-    hint = zh ? "请检查服务商和 API 密钥。" : "Check the provider and API key.";
+    hint = text.key;
   else if (/\b404\b|model.+not found|model_not_found|model isn't available/i.test(reason))
-    hint = zh ? "请检查模型 ID、服务地址和模型访问权限。" : "Check the model ID, endpoint and model access.";
+    hint = text.notFound;
   else if (/timed? ?out|connection refused|network|dns|超时/i.test(reason))
-    hint = zh ? "请检查网络和服务地址后重试。" : "Check the network and endpoint, then retry.";
+    hint = text.network;
   return hint ? detail + " — " + hint : detail;
 }
 

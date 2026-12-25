@@ -10,6 +10,7 @@ import { openKeyPage, openRepository, tauriSettingsApi } from "./settings/tauriS
 import { fakeHistory } from "./transport/fakeHistory";
 import { FakeTransport } from "./transport/fakeTransport";
 import { tauriVoiceKeeper, tauriVoiceSetup, wanted } from "./transport/tauriVoiceSetup";
+import { resolveUiLocale, textIn, type UiLocale } from "./i18n";
 import { inTauri, listenJson, tauriShell } from "./transport/tauriShell";
 import { TauriTransport } from "./transport/tauriTransport";
 import { Controller, type LiveTask, type VoiceKeeper } from "./ui/controller";
@@ -88,6 +89,8 @@ function busyTeller(tauri: boolean): (state: OverlayState) => void {
   };
 }
 
+const uiLocaleOf = (settings: Settings | null): UiLocale => resolveUiLocale(settings?.uiLanguage);
+
 async function startBar(): Promise<void> {
   const tauri = inTauri();
   const settings = tauri ? await tauriShell.invoke("get_settings") as Settings : null;
@@ -107,7 +110,8 @@ async function startBar(): Promise<void> {
   let language = settings?.language;
   const locale = (): string => speechLocale(language, navigator.language);
   await endOldDictation(tauri);
-  const speech = await speechSourceFor(platform, tauri ? tauriShell : null, locale);
+  let uiLocale = uiLocaleOf(settings);
+  const speech = await speechSourceFor(platform, tauri ? tauriShell : null, locale, () => textIn(uiLocale).dictation);
   let voice: VoiceLink | null = null;
   const show = createView(
     root,
@@ -117,7 +121,9 @@ async function startBar(): Promise<void> {
       get available() {
         return speech.available;
       },
-      name: speech.name,
+      get name() {
+        return speech.name;
+      },
       get reason() {
         return speech.reason ?? null;
       },
@@ -187,6 +193,7 @@ async function startBar(): Promise<void> {
     talk = new TalkReader(tauriVoiceSetup, settings as Settings, voiceSetupOn(platform) !== null, (picked) => active.setTalk(picked));
     listenJson<Settings>("settings-changed", (next) => {
       appearance = next.appearance;
+      uiLocale = uiLocaleOf(next);
       if (next.language !== language) {
         language = next.language;
         // Listening may work in one language and not in another: the mic's state is asked again.
@@ -261,7 +268,7 @@ function startMascot(): void {
 async function startSettings(): Promise<void> {
   const platform = (await tauriShell.invoke("platform")) as Platform;
   const settings = (await tauriShell.invoke("get_settings")) as Settings;
-  const speech = await speechSourceFor(platform, tauriShell, () => speechLocale(settings.language, navigator.language));
+  const speech = await speechSourceFor(platform, tauriShell, () => speechLocale(settings.language, navigator.language), () => textIn(resolveUiLocale(settings.uiLanguage)).dictation);
   const pane = params.get("pane");
   const view = await createSettingsView(root, tauriSettingsApi(platform), pane === null ? "models" : pane, speech.available, speech.reason, speech.onDevice);
   listenJson<string>("show-pane", (pane) => void view.show(pane));

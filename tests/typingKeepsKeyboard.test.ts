@@ -9,7 +9,7 @@ import { createShellSync } from "../src/ui/shellSync";
 import { createView } from "../src/ui/view";
 
 const PIXEL = "data:image/png;base64,iVBORw0KGgo=";
-const HOLDING = { type: "paused", task: "t1", reason: "Holding…", resumable: true };
+const HOLDING = { type: "paused", task: "t1", reason: "Holding…", resumable: true, say: { reason: { code: "paused.speaking", values: {} } } };
 const RESUMED = { type: "resumed", task: "t1" };
 const ASKED = { type: "confirm", task: "t1", id: "c1", question: "Send it?", allow: "Send" };
 const GIVEN_UP = { type: "thinking", task: "t1" };
