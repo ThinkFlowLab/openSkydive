@@ -873,10 +873,10 @@
       "clickedUnasked": "已暂停：某一步可能点击了 {text}（屏幕上的文字），而事先没有询问你。请查看该应用，然后继续或停止。"
     },
     "failed": {
-      "agentStopped": "智能体意外停止",
-      "agentFailed": "智能体未能完成任务",
+      "agentStopped": "助手意外停止",
+      "agentFailed": "助手未能完成任务",
       "toolStopped": "工具停止响应",
-      "notInstalled": "尚未安装操作电脑的智能体",
+      "notInstalled": "尚未安装操作电脑的助手",
       "helperEnded": "上一个任务没有结束，openSkydive 已关闭其辅助程序",
       "notDriven": "此处不能由其他智能体操控",
       "privateMode": "隐私模式已开启，实时模型已停止。请重新运行任务，将由你自己的模型执行。",
@@ -896,10 +896,10 @@
       "modelRefused": "模型拒绝了请求：{said}",
       "brainCapped": "实时模型已达到消费上限（${cap}），任务到此停止。",
       "gaveUp": "已停止：模型给出的操作无法执行。",
-      "noGeminiKey": "实时模式需要 Gemini API 密钥。请在“设置 → 模型”中添加，或在那里选择其他模式。",
+      "noGeminiKey": "边听边执行模式需要 Gemini API 密钥。请在“设置 → 模型”中添加，或在那里选择其他模式。",
       "noRegion": "请将 DASHSCOPE_REGION 设为有价格信息的地域",
       "noDashscopeKey": "缺少 DashScope 凭证",
-      "unknownAgent": "{variable}={value} 不是可用的智能体：设为 {classic} 使用经典智能体，设为 {standard}、'default' 或留空使用默认智能体",
+      "unknownAgent": "{variable}={value} 不是可用的助手：设为 {classic} 使用经典助手，设为 {standard}、'default' 或留空使用默认助手",
       "unknownBrain": "{variable}={value} 不是可用的实时模型：请设为 {known}，或不设置",
       "unknownProvider": "未知的服务商 {provider}。请选择其中之一：{known}。",
       "setKey": "要使用服务商 {provider}，请设置 {variable}。",
@@ -958,7 +958,7 @@
       "openrouterLimited": "OpenRouter 暂时限制了请求次数。请等一分钟再说一遍。",
       "qwenLimited": "阿里云暂时限制了请求次数。请等一分钟再说一遍。",
       "geminiLimited": "你的 Gemini 密钥已达到配额。请等一分钟，或在 Google AI Studio 查看配额和账单。",
-      "chatServer": "你的聊天服务器没有给出可用的回答（{why}）",
+      "chatServer": "你的对话服务器没有给出可用的回答（{why}）",
       "slow": "网络较慢：你的话还在发送中。",
       "connecting": "正在连接 GPT-Live…",
       "restLost": "已暂停：你请求的后半部分没有传到任务。"
@@ -1118,7 +1118,7 @@
       "remove": "移除",
       "post": "发布",
       "publish": "公开发布",
-      "transfer": "转账",
+      "transfer": "转移",
       "confirm": "确认"
     },
     "step": {

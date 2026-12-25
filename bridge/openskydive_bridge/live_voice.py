@@ -2836,7 +2836,7 @@ class LiveVoice:
         # chat, no call) joins it at the end of the sentence (``_turn_done``).
         corrects = self._corrects(turn, name, heard)
         alone = rest or carried or corrects is not None
-        if name in TAKES_TEXT and await self._was_a_rest(turn, event, heard, evidence, alone):
+        if name in TAKES_TEXT and await self._was_a_rest(turn, event, heard, alone):
             return
         half, said_in_all = self._rest_of_half(turn, heard)
         if ear is not None and name == STEER and not self._hands.running() and not carried:
@@ -3070,7 +3070,7 @@ class LiveVoice:
         back."""
         if self._vague is not None and turn.n > self._vague[0]:
             # A hum while voice holds the task for the answer passes the question on to the next sentence.
-            hummed = self._hands.paused() and self._is_hum(turn)
+            hummed = self._hands.paused() and (self._is_hum(turn) or self._refused_short(turn))
             self._vague = (turn.n, *self._vague[1:]) if hummed else None
         self._settle_number(turn)
 
@@ -3199,17 +3199,25 @@ class LiveVoice:
         """The question is over. The bar says what was not sent when another request or change went on without it. A task
         that the question paused stays paused, and "continue" goes on without what was not sent or was taken back."""
         went_on = {START_TASK, STEER} & set(turn.done)
+        moved_on = self._moves_on(turn)
         asked = self._close_number(tell=not went_on)
         if self.shows_number and not went_on:
             turn.loss_told = True
             self._mark("live_number_dropped", turn=turn.n)
             return
-        if asked is None or corrects_number(heard) or not (went_on or (turn.intent or {}).get("kind") == "cancel_queued"):
+        if asked is None or corrects_number(heard) or not moved_on:
             return
         self._settle_question()
         if went_on:
             self._mark("live_number_dropped", turn=turn.n)
             self._tell_not_sent(asked.words)
+
+    def _moves_on(self, turn: _Turn) -> bool:
+        """Whether another request or change went on, or the user said never mind: a hum that nobody placed is over then."""
+        moves = {START_TASK, STEER} & set(turn.done) or (turn.intent or {}).get("kind") == vd.CANCEL_QUEUED
+        if moves:
+            self._unsettled = [lost for lost in self._unsettled if not self._is_slight(lost)]
+        return bool(moves)
 
     def _tell_not_sent(self, words: str) -> None:
         zh = _SYLLABLE.search(words)
@@ -3949,15 +3957,16 @@ class LiveVoice:
 
     def _is_lost(self, turn: "_Turn") -> bool:
         """Whether it asked for something that was not taken, or the ear made no call for it. The app's own echo loses
-        nothing, and a refused "continue" may simply be said again. In your hands' pause faint speech or a few
-        words with no call ("hmm", or a "continue" that got no reply) are no loss: they paused nothing."""
+        nothing, and a refused "continue" may simply be said again. Faint speech or a few words ("hmm") are no loss when
+        the ear could not place them, nor with no call in your hands' pause: they paused nothing."""
         if any((turn.asked, turn.asks_nothing, turn.duplicate_paused, self._echo(turn))):
             return False
         if turn.intents and turn.intents != ["unclear"]:
             return any(i in TAKES_TEXT and i not in turn.done for i in turn.intents)
         if turn.delivery_note:  # even a short committed change ("改成汇编") can be lost
             return True
-        return not self._handled(turn) and not (self._hands.paused_by_hands() and self._is_slight(turn))
+        no_loss = turn.intents or self._hands.paused_by_hands()
+        return not self._handled(turn) and not (no_loss and self._is_slight(turn))
 
     @staticmethod
     def _is_slight(turn: "_Turn") -> bool:
@@ -4149,11 +4158,11 @@ class LiveVoice:
             return vd.grounded(evidence, heard)
         return vd.grounded(evidence, whole(half.words, heard)) and not vd.grounded(evidence, half.words)
 
-    async def _was_a_rest(self, turn: "_Turn", event: LiveEvent, heard: str, evidence: str, alone: bool) -> bool:
-        """Whether a request or a change is dealt with as the rest of the one before it. A short sound over a reply is too
-        short to be sure of that: the user is asked to say it again."""
-        if turn.short_over_reply and (self._half_before(turn) or self._join_target(turn)):
-            await self._not_placed(turn, event, heard, evidence)
+    async def _was_a_rest(self, turn: "_Turn", event: LiveEvent, heard: str, alone: bool) -> bool:
+        """Whether a request or a change is dealt with without running by itself: as the rest of the one before it, or
+        refused as too short."""
+        if turn.short_over_reply or self._no_change_at_number(turn, heard):
+            await self._refuse_short(turn, event, heard)
             return True
         if alone or not await self._join(turn, heard):
             return False
@@ -4161,6 +4170,28 @@ class LiveVoice:
         turn.done.append(event.name)
         await self._answer(event, "joined to the request said just before")
         return True
+
+    def _no_change_at_number(self, turn: "_Turn", heard: str) -> bool:
+        """Whether words that the ear takes for a request or a change are a plain no to the number on screen, or a sound
+        so short that it may be a hum or a "stop"."""
+        return self._asked_by_number(turn) and (
+            is_no(heard) or possible_ack(heard, turn.speech_s) and not corrects_number(heard))
+
+    @staticmethod
+    def _refused_short(turn: "_Turn") -> bool:
+        return turn.short_over_reply and bool(set(TAKES_TEXT) & set(turn.intents))
+
+    async def _refuse_short(self, turn: "_Turn", event: LiveEvent, words: str) -> None:
+        """A short sound over a reply that the ear takes for a request or a change may be a hum or a "stop": none of it is
+        sent, the task waits, and the user is asked to say it again."""
+        await self._did(turn, event.name, False, words, NOT_CAUGHT)
+        turn.say_again = _say_again(words)
+        if not self._hands.running():  # else the end of the sentence says it with the pause
+            self._tell_refused(turn)
+        elif turn.task_epoch != self._task_epoch:  # said as this task began, which has only half of what was wanted
+            turn.keep_hold = True
+            self._block_continue(turn)
+        await self._answer(event, f"not done: {NOT_CAUGHT}")
 
     async def _not_placed(self, turn: "_Turn", event: LiveEvent, heard: str, evidence: str) -> None:
         """Words the ear could not place, no task running: never silence (Windows test, 2026-12-22)."""

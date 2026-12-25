@@ -10,16 +10,15 @@ function sentenceOf(code: string, locale: UiLocale): string | null {
   return typeof found === "string" ? found : null;
 }
 
-/** What stands at `{name}` of a sentence, between `before` and `after`. A sentence in another goes on in lower case after a
- * word, and leaves its full stop to a question mark or another full stop (`_fitted` in messages.py). One that comes with its
- * own English is put in as it is. */
+/** What stands at `{name}` of a sentence, between `before` and `after`. In English, a sentence in another goes on in lower case
+ * after a word; in each language it leaves its full stop to a question mark or another full stop (`_fitted` in messages.py). */
 function shownAt(value: Say["values"][string], before: string, after: string, locale: UiLocale): string | number | null {
   if (typeof value !== "object") return value;
-  if ("text" in value) return bridgeWords(value.say, locale) ?? value.text;
+  if ("text" in value) return bridgeWords(value.say, locale);
   const words = bridgeWords(value, locale);
   if (words === null) return null;
   const text = /^[?.\uff1f\u3002]/.test(after) ? words.replace(/[.\u3002]$/, "") : words;
-  return /\p{L} $/u.test(before) ? text.charAt(0).toLowerCase() + text.slice(1) : text;
+  return locale === "en" && /\p{L} $/u.test(before) ? text.charAt(0).toLowerCase() + text.slice(1) : text;
 }
 
 /** The sentence in the interface's language; null when this page does not know it or a value is missing. */

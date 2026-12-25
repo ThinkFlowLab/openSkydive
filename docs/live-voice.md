@@ -349,7 +349,8 @@ answers without a gap can still confuse playback.
    - Say "不做了" (the task is paused, so this ends it), or press **Esc Esc**, to stop the task.
    A short "嗯" or a cough does not pause it once the voice model has said that it was one. Over the app's own voice the
    next step waits for that answer. If the model cannot tell, or no answer comes, the task stays paused: it may
-   have been a change. Press **Resume**, or say again what you wanted. With Gemini, a sentence that gets no answer counts as a cough
+   have been a change. Press **Resume**, or say again what you wanted. In a pause made by voice, up to four words
+   (syllables in Chinese) with no number in them that the model cannot place do not block "continue". With Gemini, a sentence that gets no answer counts as a cough
    only once Google's server has answered a ping sent after it: on a line that stalls, the task stays held. If this computer heard more than the cloud transcript has ("不要继续"
    heard as "继续"), the task stays paused too.
 8. **Turn it off** with the microphone button, or close the panel: Cloud voice never listens while the panel is closed.
@@ -546,11 +547,15 @@ desktop agent still uses its own model and sharing settings.
 - **Short speech over an answer waits for the ear.** Under 0.6 s, and no holding word ("嗯嗯", "Halt", "нет"): it may be
   a hum or a stop in any language, so no next step starts and the sound goes to the ear, without a picture (2026-12-25).
   An `ack`, or the ear's word of no speech, lets the task go on, and the answer plays on. Anything else follows the
-  table above and cuts the answer. With no reply the task stays paused, and the bar says so. Such a sound never allows a
+  table above and cuts the answer. With no reply the task stays paused, and the bar says so. A sound this
+  short that the ear takes for a change or a new request may still be a hum or a stop: nothing is sent, the task pauses,
+  and the bar asks you to say it again. A real short change ("rot", "蓝色") must be repeated too, best as a longer
+  sentence or once the app has stopped talking. "Continue" alone does not go on before that. Such a sound never allows a
   step, never ends a pause that was there before it, and never completes a request that waits for its rest. If you
   press Resume before the ear has answered, only a pause or a stop pauses the task again. While the app
   asks which one you mean over a running task, the question goes on, the task is paused, and the next sentence that is
-  no hum answers it. With nothing running or waiting, the sound stays on this machine. Longer speech cuts the answer at
+  no hum answers it. The same goes for a sound this short while a number read back waits: nothing is sent, and the question
+  stays with its buttons. With nothing running or waiting, the sound stays on this machine. Longer speech cuts the answer at
   once, and the ear decides what it was.
 - **The app's own voice coming back is not you.** With laptop speakers the app can hear itself (a Windows test,
   2026-12-22: echo heard as "好。" joined a vague request and started it). Speech that begins while the app plays the
