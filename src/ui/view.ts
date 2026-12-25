@@ -225,7 +225,6 @@ const TONES: Record<Phase, Tone> = {
   guiding: "amber",
   paused: "amber",
   confirm: "amber",
-  undone: "amber",
   done: "green",
   failed: "red",
   stopped: "grey",
@@ -940,8 +939,6 @@ function phaseLine(state: OverlayState): PillLine {
       // One with a picture, or too long for the pill, is allowed in the panel only: the pill can show neither it nor its allow.
       if (asksInPanel(state)) return { title: barText(state).ask.openToReview, meta: "", tag: "", buttons: [own(state, "review"), ...answerButtons(state).slice(-1), own(state, "stop"), own(state, "expand")] };
       return { title: questionOf(state), meta: "", tag: "", buttons: [...answerButtons(state), own(state, "stop"), own(state, "expand")] };
-    case "undone":
-      return { title: state.message, meta: barText(state).line.undone, tag: "", buttons: [own(state, "stop"), own(state, "expand")] };
     case "done":
       return { title: firstLine(messageWords(state)), meta: "", tag: "", buttons: [...(canRunForReal(state) ? [own(state, "runForReal")] : []), own(state, "dismiss"), own(state, "expand")] };
     case "failed":
@@ -2177,7 +2174,7 @@ class Panel {
   }
 
   private updateResult(state: OverlayState, labels: KeyLabels): void {
-    const finished = ENDED.includes(state.phase) || state.phase === "undone";
+    const finished = ENDED.includes(state.phase);
     setShown(this.result, finished);
     markOutcome(this.result, state);
     setText(this.answer, finished ? messageWords(state) : "");

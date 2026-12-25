@@ -36,7 +36,7 @@ event protocol.
 ### Events (bridge to overlay)
 
 `heard` (voice text), `thinking`, `step` (title, number), `guide` (point,
-circle, label), `confirm` (see below), `paused`, `undone`, `done` (summary),
+circle, label), `confirm` (see below), `paused`, `done` (summary),
 `failed` (reason, state left behind).
 
 `confirm` is `{type, task, id, question, allow, preview?, screen_text?, target?}`:
@@ -86,7 +86,7 @@ works the same way.
 | Guide | Explains, points, circles and labels on screen. Never clicks or types. |
 
 **States.** Idle, Prompt, Thinking, Working, Dry run, Guide, Paused, Confirm,
-Undone, Done, Stopped or failed. Colour carries the state: blue is the agent
+Done, Stopped or failed. Colour carries the state: blue is the agent
 acting, amber is your move, green is finished, red is stop or failure.
 
 **Control.**
@@ -156,7 +156,7 @@ that the driver starts. Both check the model and key, then offer a dry run.
 | 9 | MCP server | Claude Code starts, follows and stops a task through it |
 | 10 | Privacy mode, screen-capture test, packaging | One-app capture works; the overlay stays out of the agent's screenshots; installers for both systems |
 
-Later: spoken replies, the Undone state (needs the streaming version's
+Later: spoken replies, undoing a task (needs the streaming version's
 executor), instant commands with no model call, auto-update.
 
 ## Not verified yet

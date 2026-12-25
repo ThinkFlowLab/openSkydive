@@ -428,10 +428,6 @@ describe("your move", () => {
     ]);
   });
 
-  it("says what was undone", () => {
-    show(state([...working, { type: "undone", task: "t1", summary: "Moved 3 files back to Downloads" }]));
-    expect(text("[data-part=title]")).toBe("Moved 3 files back to Downloads");
-  });
 });
 
 describe("guide", () => {

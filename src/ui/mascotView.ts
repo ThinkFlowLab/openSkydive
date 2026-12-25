@@ -17,7 +17,6 @@ const POSES: Record<Phase, Pose> = {
   guiding: "left",
   paused: "hop",
   confirm: "hop",
-  undone: "hop",
   done: "happy",
   failed: "sleepy",
   stopped: "sitting",

@@ -1171,37 +1171,6 @@ data-chip: Expand · K1
 + aria-label: Collapse
 + data-chip: Collapse · K1
 
-## undone, pill
-title: put back
-put back
-title: Undone
-Undone
-title: Stop: Ends the task at once. Its key works in any app.
-aria-label: Stop
-data-chip: Stop
-title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
-aria-label: Expand
-data-chip: Expand · K1
-
-## undone, panel
-Undone
-Act
-placeholder: Change course: type and press Enter
-aria-label: What to do
-Not listening while the task runs.
-title: export the report
-export the report
-0:00
-title: Stop: Ends the task at once. Its key works in any app.
-aria-label: Stop
-data-chip: Stop
-step 1
-step 2
-put back
-title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
-aria-label: Collapse
-data-chip: Collapse · K1
-
 ## question, pill
 title: send it?
 send it?
