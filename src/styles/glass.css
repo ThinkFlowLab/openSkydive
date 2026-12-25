@@ -81,6 +81,9 @@ body {
 .pill[data-full] .actions [data-aside]:first-of-type, .pill[data-full] .actions :not([data-aside]) + [data-aside] { margin-left: auto; }
 /* A question longer than this opens the panel. */
 .pill[data-full] .title { min-width: 200px; max-height: 160px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Beside a long note the title keeps room for a word such as "Paused", and the buttons stay whole. The note is whole on hover. */
+.pill:not([data-size="chip"], [data-full]) .title { min-width: 5.5em; }
+.pill .meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pill[data-full] .meta {
   order: 1;
   flex: 1 1 100%;
@@ -191,6 +194,7 @@ body {
   cursor: pointer;
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
   flex: none;
+  white-space: nowrap;
 }
 .btn:focus-visible, .segment:focus-visible, .starter-chip:focus-visible, .nav-item:focus-visible, .inline-link:focus-visible, .start-card:focus-visible, .provider-chip:has(:focus-visible) {
   outline: 2px solid var(--blue);
@@ -279,7 +283,7 @@ body {
 .panel > .now-head > .request { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .request { flex: 1; min-width: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .elapsed { font-size: 12px; color: var(--meta); font-variant-numeric: tabular-nums; }
-.model-tag { max-width: 14em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-tag { max-width: 18em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .steps {
   list-style: none;
@@ -316,7 +320,7 @@ body {
 }
 /* While a question is open the steps are folded to the last one; this unfolds them, under the steps' text. */
 .steps-more { display: block; margin: 2px 0 0 24px; }
-.steps li[data-dry="true"]::after { content: " · dry run"; color: var(--blue); font-size: 11px; }
+.steps li[data-dry]::after { content: " " attr(data-dry); color: var(--blue); font-size: 11px; }
 
 .star-prompt:not(:empty) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; color: var(--meta); font-size: 13px; }
 .star-prompt .actions { flex: 0 1 auto; flex-wrap: wrap; }
@@ -398,7 +402,8 @@ body {
   border: 0;
   outline: none;
 }
-.field::placeholder { color: var(--meta); }
+/* One line: the box is as tall as what is typed, so a second line of the hint would be cut through. */
+.field::placeholder { color: var(--meta); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* The question needs the room more than words typed meanwhile. */
 [data-phase="confirm"] .field { max-height: 64px; }
 
@@ -421,8 +426,8 @@ body {
 .tools { display: flex; align-items: center; gap: 2px; margin: 6px -8px 0; padding: 6px 8px 0; border-top: 1px solid rgba(255, 255, 255, 0.1); }
 .tools > .btn { height: 28px; color: var(--meta); border-color: transparent; background: transparent; }
 .tools > .btn[aria-expanded="true"], .tools > .btn:not(:disabled):hover { background: rgba(255, 255, 255, 0.14); color: var(--text); }
-/* Wide enough for each of its words, so no button beside it moves when the mode changes. */
-.run { width: 84px; padding: 0; }
+/* As wide as the longest English or Chinese word, so no button beside it moves when the mode changes. A longer word makes it wider. */
+.run { min-width: 84px; padding: 0 10px; }
 
 .mic[aria-pressed="true"], .mic[aria-pressed="true"] .key-hint { color: var(--red); }
 .mic[aria-pressed="false"] { color: var(--meta); }

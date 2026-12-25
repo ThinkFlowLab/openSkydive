@@ -20,8 +20,8 @@ from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
-from .voice_numbers import (has_sum, in_digits, is_english_yes, joined_signs, quote_differs, reads_two_ways,
-                            signs_kept, sums_to_compare, to_compare)
+from .voice_numbers import (has_sum, in_digits, is_english_yes, joined_signs, plus_to_compare, quote_differs,
+                            reads_two_ways, signs_kept, sums_to_compare, to_compare)
 
 # What a sentence does: the actions ``LiveVoice`` carries out.
 PAUSE, EXIT, RESUME, STEER, REQUEST, QUEUE, ANSWER = "pause", "exit", "resume", "steer", "request", "queue", "answer"
@@ -159,9 +159,10 @@ def _within(quote: str, spoken: str) -> bool:
 
 def grounded(evidence: str, transcript: str) -> bool:
     """Whether the words the ear says it rests on were said: in the transcript, ignoring case, spaces and
-    punctuation, and whether a number is spelled out; or the whole transcript, with its sums written another way.
-    Nothing to rest on is not grounded."""
-    return _in_transcript(evidence, transcript) or _same_sums(evidence, transcript)
+    punctuation, and whether a number is spelled out; or the whole transcript, with its sums written another way; or
+    whole clauses of it, with a plus between two numbers written another way. Nothing to rest on is not grounded."""
+    return (_in_transcript(evidence, transcript) or _same_sums(evidence, transcript)
+            or _same_clauses(evidence, transcript))
 
 
 def _same_sums(evidence: str, transcript: str) -> bool:
@@ -174,6 +175,27 @@ def _same_sums(evidence: str, transcript: str) -> bool:
         return False
     quote, spoken = (_simplified()(sums_to_compare(text)) for text in (evidence, transcript))
     return has_sum(spoken) and signs_kept(quote) == signs_kept(spoken)
+
+
+_PAUSE_MARKS = re.compile(r"[，、。；！？;!?\n]|[,.](?!\d)")
+_MAX_CLAUSES = 60  # far more than one sentence has; the work below grows with the cube of them
+
+
+def _same_clauses(evidence: str, transcript: str) -> bool:
+    """Whether the quote is one or more whole clauses of the transcript but for a plus between two numbers ("25加18",
+    "25 + 18"; user's decision, 12-25). The ear often quotes only part of a long sentence. A clause that lacks a word is
+    refused, as in ``_same_sums``, and so is any quote from a transcript with a negation."""
+    if _NEGATION.search(transcript) or reads_two_ways(evidence) or reads_two_ways(transcript):
+        return False
+    quote, spoken = plus_to_compare(evidence), plus_to_compare(transcript)
+    if _signs_differ(quote, spoken) or not _within(quote, spoken):  # as ``_in_transcript`` compares them
+        return False
+    quoted, clauses = ([plus_to_compare(part) for part in _PAUSE_MARKS.split(text) if part.strip()]
+                       for text in (evidence, transcript))
+    wanted = signs_kept("、".join(quoted))
+    return len(clauses) <= _MAX_CLAUSES and any(
+        wanted == signs_kept("、".join(clauses[start:end]))
+        for start in range(len(clauses)) for end in range(start + 1, len(clauses) + 1))
 
 
 def _in_transcript(evidence: str, transcript: str) -> bool:
