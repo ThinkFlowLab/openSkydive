@@ -1056,7 +1056,7 @@ fn update_status(app: AppHandle) -> serde_json::Value {
 
 /// A click on Install and restart beside `version`. The page follows it through `update-install` events.
 #[tauri::command]
-fn install_update(app: AppHandle, version: String) -> Result<(), String> {
+fn install_update(app: AppHandle, version: String) -> Result<(), Said> {
     let core = app.state::<Core>();
     let found = core.update.lock().unwrap().clone();
     let update = install::chosen(found, &version, install::here())?;
@@ -1085,8 +1085,8 @@ fn install_test_update(app: &AppHandle) {
 const AGENT_ENDS_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Installs the update `manifest` names, on a thread of its own.
-fn install_from(app: &AppHandle, manifest: String, version: String) -> Result<(), String> {
-    let manifest = manifest.parse().map_err(|error| format!("{manifest:?} is not an address: {error}"))?;
+fn install_from(app: &AppHandle, manifest: String, version: String) -> Result<(), Said> {
+    let manifest = manifest.parse().map_err(|error| said!("core.update.noAddress", address = format!("{manifest:?}"), error = format!("{error}")))?;
     let exe = std::env::current_exe().map_err(|error| error.to_string())?;
     let core = app.state::<Core>();
     let folder = install::app_folder(&exe);
@@ -1116,8 +1116,8 @@ impl install::Host for InstallHost {
     type Package = install::Package;
 
     fn show(&self, state: Install) {
-        if let Install::Ready { .. } | Install::Failed { .. } = state {
-            eprintln!("openSkydive: update: {state:?}");
+        if let Install::Ready { why } | Install::Failed { why } = &state {
+            eprintln!("openSkydive: update: {why}");
         }
         self.app.state::<Core>().installer.set(state.clone());
         let _ = self.app.emit("update-install", state);
@@ -1130,7 +1130,7 @@ impl install::Host for InstallHost {
         install::download(&self.app, self.manifest.clone(), install::UPDATE_KEY, &self.version, installer, progress)
     }
 
-    fn copy_open(&self) -> Result<bool, String> {
+    fn copy_open(&self) -> Result<bool, Said> {
         crate::programs::runs_from(&self.exe)
     }
 
@@ -1148,15 +1148,15 @@ impl install::Host for InstallHost {
     }
 
     /// The agent's own programs may take a moment to end after it is closed.
-    fn others_open(&self) -> Result<bool, String> {
+    fn others_open(&self) -> Result<bool, Said> {
         crate::programs::stays(AGENT_ENDS_WITHIN, || crate::programs::runs_from(&self.folder))
     }
 
     /// On Windows the installer ends this app and starts the new one.
-    fn install(&self, package: &install::Package) -> Result<(), String> {
+    fn install(&self, package: &install::Package) -> Result<(), Said> {
         package.install()?;
         install::reopen_after_exit(&self.folder, |code| self.app.exit(code)).map_err(|error| {
-            format!("The update is installed, but openSkydive could not start it: {error}. Quit and open it again.")
+            said!("core.update.notReopened", error = error.to_string())
         })
     }
 
@@ -1167,7 +1167,7 @@ impl install::Host for InstallHost {
 
 /// Checks now, also with the daily check off, and returns what the check found.
 #[tauri::command]
-async fn check_for_update(app: AppHandle) -> Result<serde_json::Value, String> {
+async fn check_for_update(app: AppHandle) -> Result<serde_json::Value, Said> {
     let wake = app.state::<Core>().update_nudge.clone();
     let checked = tauri::async_runtime::spawn_blocking(move || update::check_now(&wake)).await;
     checked.map_err(|error| error.to_string())??;
@@ -1191,10 +1191,10 @@ fn open_repository() -> Result<(), Said> {
 }
 
 #[tauri::command]
-fn open_update(core: tauri::State<'_, Core>) -> Result<(), String> {
+fn open_update(core: tauri::State<'_, Core>) -> Result<(), Said> {
     let found = core.update.lock().unwrap().clone();
-    let update = found.ok_or("No update is available.")?;
-    update::open_link(&update.url).map_err(|e| format!("could not open {}: {e}", update.url))
+    let update = found.ok_or_else(|| said!("core.update.none"))?;
+    update::open_link(&update.url).map_err(|e| said!("core.open.failed", url = update.url.as_str(), error = e.to_string()))
 }
 
 #[tauri::command]
@@ -1351,7 +1351,7 @@ async fn voice_in_use(app: AppHandle) -> VoiceSource {
 
 /// The cloud voice to turn on as the person opens the bar, if any. It may start the bridge's Python (`voice_models`).
 #[tauri::command]
-async fn voice_on_open(app: AppHandle) -> Result<Option<VoiceSource>, String> {
+async fn voice_on_open(app: AppHandle) -> Result<Option<VoiceSource>, Said> {
     let dir = bridge_dir(app.path().resource_dir().ok());
     tauri::async_runtime::spawn_blocking(move || {
         let settings = || app.state::<Core>().store.load();
@@ -1539,7 +1539,7 @@ fn session_line(name: &'static str, about: impl Fn(Said) -> Said, opened: Option
 
 /// Opens one session with the voice in use and closes it. Rejects with why none opened.
 #[tauri::command]
-async fn check_voice(app: AppHandle, source: VoiceSource) -> Result<(), String> {
+async fn check_voice(app: AppHandle, source: VoiceSource) -> Result<(), Said> {
     let settings = app.state::<Core>().store.load();
     let dir = bridge_dir(app.path().resource_dir().ok());
     tauri::async_runtime::spawn_blocking(move || {
@@ -1596,7 +1596,7 @@ fn keep_voice_pictures(
 
 /// Which speech models are missing. It starts the bridge's Python, so it runs off the async threads.
 #[tauri::command]
-async fn voice_models(app: AppHandle) -> Result<voice_setup::Models, String> {
+async fn voice_models(app: AppHandle) -> Result<voice_setup::Models, Said> {
     let dir = bridge_dir(app.path().resource_dir().ok());
     tauri::async_runtime::spawn_blocking(move || voice_setup::models(&dir))
         .await
@@ -1606,9 +1606,9 @@ async fn voice_models(app: AppHandle) -> Result<voice_setup::Models, String> {
 /// Fetches the missing speech models, telling every window how far it is, and `null` when it ends. The bridge looks for
 /// them once, when it starts, so it starts again after.
 #[tauri::command]
-async fn download_voice_models(app: AppHandle) -> Result<(), String> {
+async fn download_voice_models(app: AppHandle) -> Result<(), Said> {
     static ONE_AT_A_TIME: tauri::async_runtime::Mutex<()> = tauri::async_runtime::Mutex::const_new(());
-    let _busy = ONE_AT_A_TIME.try_lock().map_err(|_| "The speech models are already downloading.")?;
+    let _busy = ONE_AT_A_TIME.try_lock().map_err(|_| said!("core.voice.downloading"))?;
     let dir = bridge_dir(app.path().resource_dir().ok());
     let teller = app.clone();
     let ended = tauri::async_runtime::spawn_blocking(move || {
@@ -2412,7 +2412,7 @@ impl update::Host for UpdateHost {
         *self.0.state::<Core>().last_check.lock().unwrap() = outcome;
     }
     fn log(&self, error: &CheckError) {
-        eprintln!("openSkydive: update check: {error}");
+        eprintln!("openSkydive: update check: {}", error.said());
     }
 }
 

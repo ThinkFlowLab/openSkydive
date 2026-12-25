@@ -158,16 +158,44 @@ data-chip: Collapse · K1
 + title: It clicks and types for you, with the app in front.
 + Not listening while the box has text you typed.
 
-## dictation by name
+## dictation is off, core.dictation.off
 (as before, but)
 - placeholder: Type a task, like “list my windows”
+- Not listening while the box has text you typed.
++ placeholder: Type what to do (voice is not available here)
++ title: Dictation is off on this Mac. Turn it on in System Settings → Keyboard → Dictation, then reopen openSkydive. You can type instead.
+
+## dictation is off, core.dictation.notOnThisMac
+(as before, but)
+- title: Dictation is off on this Mac. Turn it on in System Settings → Keyboard → Dictation, then reopen openSkydive. You can type instead.
++ title: Speech recognition for de-DE does not run on this Mac, and openSkydive does not send your voice to Apple. Add the language under System Settings → Keyboard → Dictation, or type instead.
+
+## dictation is off, core.microphone.off
+(as before, but)
+- title: Speech recognition for de-DE does not run on this Mac, and openSkydive does not send your voice to Apple. Add the language under System Settings → Keyboard → Dictation, or type instead.
++ title: The microphone is off for openSkydive. Turn it on in System Settings → Privacy & Security → Microphone, or type instead.
+
+## dictation stopped
+(as before, but)
+- placeholder: Type what to do (voice is not available here)
+- title: The microphone is off for openSkydive. Turn it on in System Settings → Privacy & Security → Microphone, or type instead.
 - aria-label: Run
 - data-chip: Run · Enter
 - title: It clicks and types for you, with the app in front.
-- Not listening while the box has text you typed.
++ placeholder: Type a task, like “list my windows”
++ title: Start listening
++ aria-label: Microphone
++ data-chip: Talk · K2
++ Speech recognition stopped: HTTP 401. Turn the mic off and on, or reopen the bar, to try again. You can type instead.
+
+## dictation by name
+(as before, but)
+- placeholder: Type a task, like “list my windows”
+- title: Start listening
+- data-chip: Talk · K2
+- Speech recognition stopped: HTTP 401. Turn the mic off and on, or reopen the bar, to try again. You can type instead.
 + placeholder: Listening… try “list my windows”
 + title: Stop listening (D1)
-+ aria-label: Microphone
 + data-chip: Stop listening · K2
 + Listening
 

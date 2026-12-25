@@ -12,16 +12,21 @@ use crate::backend::{pump, Invocation};
 use crate::keys::{self, key_variable, KeyVault};
 use crate::login_env;
 use crate::brain::Brain;
+use crate::said::Said;
 use crate::settings::{Settings, VoiceSource};
 use crate::update::hide_console;
 
 const MODELS_TIMEOUT: Duration = Duration::from_secs(30);
 /// Longer than the check's own limit (`voice_check.LIMIT_S`), which says more.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(45);
-#[cfg(windows)]
-pub const NO_ANSWER: &str = "The agent's runtime did not answer. Reinstall openSkydive, or run scripts/setup-agent.ps1 in PowerShell.";
-#[cfg(not(windows))]
-pub const NO_ANSWER: &str = "The agent's runtime did not answer. Reinstall openSkydive, or run scripts/start.sh in a checkout.";
+
+pub fn no_answer() -> Said {
+    if cfg!(windows) {
+        said!("core.voice.noAnswerOnWindows")
+    } else {
+        said!("core.voice.noAnswer")
+    }
+}
 
 /// The variables a provider needs. Qwen's say which workspace to reach as well.
 fn needs(source: VoiceSource) -> &'static [&'static str] {
@@ -82,8 +87,8 @@ pub fn on_open(
     settings: impl Fn() -> Settings,
     shell: &dyn Fn(&str) -> Option<String>,
     vault: &dyn KeyVault,
-    models: impl FnOnce() -> Result<Models, String>,
-) -> Result<Option<VoiceSource>, String> {
+    models: impl FnOnce() -> Result<Models, Said>,
+) -> Result<Option<VoiceSource>, Said> {
     let Some(source) = starting(&settings(), shell, vault) else { return Ok(None) };
     let Models { missing_bytes, problem } = models()?;
     let still = starting(&settings(), shell, vault) == Some(source);
@@ -159,22 +164,22 @@ pub fn check_connection(
     settings: &Settings,
     shell: &dyn Fn(&str) -> Option<String>,
     vault: &dyn KeyVault,
-) -> Result<(), String> {
+) -> Result<(), Said> {
     let env = credentials(settings, shell, vault);
     if in_use(settings, shell, vault) != source || !has_all(source, &env) {
-        return Err("Set this voice up first.".into());
+        return Err(said!("core.voice.setUpFirst"));
     }
     check_session(bridge_dir, source.id(), env)
 }
 
-pub(crate) fn check_session(bridge_dir: &Path, provider: &str, env: Vec<(String, String)>) -> Result<(), String> {
+pub(crate) fn check_session(bridge_dir: &Path, provider: &str, env: Vec<(String, String)>) -> Result<(), Said> {
     let mut invocation = Invocation::voice_check(bridge_dir, provider, cfg!(windows));
     invocation.env.extend(env);
     let mut command = invocation.command();
     hide_console(&mut command);
-    let output = login_env::output_within(command, CHECK_TIMEOUT).ok_or(NO_ANSWER)?;
-    let checked = output.lines().rev().find_map(|line| serde_json::from_str::<Checked>(line).ok()).ok_or(NO_ANSWER)?;
-    checked.problem.map_or(Ok(()), Err)
+    let output = login_env::output_within(command, CHECK_TIMEOUT).ok_or_else(no_answer)?;
+    let checked = output.lines().rev().find_map(|line| serde_json::from_str::<Checked>(line).ok()).ok_or_else(no_answer)?;
+    checked.problem.map_or(Ok(()), |problem| Err(problem.into()))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -186,13 +191,13 @@ pub struct Models {
 }
 
 /// Which models are missing, as the bridge's Python sees it.
-pub fn models(bridge_dir: &Path) -> Result<Models, String> {
-    let output = login_env::output_within(command(bridge_dir, false), MODELS_TIMEOUT).ok_or(NO_ANSWER)?;
+pub fn models(bridge_dir: &Path) -> Result<Models, Said> {
+    let output = login_env::output_within(command(bridge_dir, false), MODELS_TIMEOUT).ok_or_else(no_answer)?;
     output
         .lines()
         .rev()
         .find_map(|line| serde_json::from_str(line).ok())
-        .ok_or_else(|| NO_ANSWER.into())
+        .ok_or_else(no_answer)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -204,29 +209,29 @@ pub struct Progress {
 /// One line the download prints.
 #[derive(Debug, PartialEq, Eq, Deserialize)]
 #[serde(untagged)]
-enum Said {
+enum Printed {
     Progress(Progress),
     Failed { error: String },
     Finished { ok: bool },
 }
 
 /// Fetches the missing models, and returns once they are in place or with why they are not.
-pub fn download(bridge_dir: &Path, on_progress: impl Fn(Progress)) -> Result<(), String> {
+pub fn download(bridge_dir: &Path, on_progress: impl Fn(Progress)) -> Result<(), Said> {
     let mut child = command(bridge_dir, true)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .spawn()
-        .map_err(|error| format!("Couldn't start the download: {error}"))?;
-    let output = child.stdout.take().ok_or(NO_ANSWER)?;
-    let ended = Mutex::new(Err("The download stopped before it finished. Try again.".to_string()));
+        .map_err(|error| said!("core.voice.notStarted", error = error.to_string()))?;
+    let output = child.stdout.take().ok_or_else(no_answer)?;
+    let ended = Mutex::new(Err(said!("core.voice.cutShort")));
     pump(
         output,
         |line| match serde_json::from_str(&line) {
-            Ok(Said::Progress(progress)) => on_progress(progress),
-            Ok(Said::Failed { error }) => *ended.lock().unwrap() = Err(format!("Couldn't download the models: {error}")),
-            Ok(Said::Finished { ok: true }) => *ended.lock().unwrap() = Ok(()),
-            Ok(Said::Finished { ok: false }) | Err(_) => {}
+            Ok(Printed::Progress(progress)) => on_progress(progress),
+            Ok(Printed::Failed { error }) => *ended.lock().unwrap() = Err(said!("core.voice.failed", error = error)),
+            Ok(Printed::Finished { ok: true }) => *ended.lock().unwrap() = Ok(()),
+            Ok(Printed::Finished { ok: false }) | Err(_) => {}
         },
         || {},
     );

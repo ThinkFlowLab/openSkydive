@@ -11,7 +11,7 @@ import { openKeyPage, openRepository, tauriSettingsApi } from "./settings/tauriS
 import { fakeHistory } from "./transport/fakeHistory";
 import { FakeTransport } from "./transport/fakeTransport";
 import { tauriVoiceKeeper, tauriVoiceSetup, wanted } from "./transport/tauriVoiceSetup";
-import { resolveUiLocale, textIn, type UiLocale } from "./i18n";
+import { resolveUiLocale, type UiLocale } from "./i18n";
 import { inTauri, listenJson, tauriShell } from "./transport/tauriShell";
 import { TauriTransport } from "./transport/tauriTransport";
 import { Controller, type LiveTask, type VoiceKeeper } from "./ui/controller";
@@ -108,7 +108,7 @@ async function startBar(): Promise<void> {
   const locale = (): string => speechLocale(language, navigator.language);
   await endOldDictation(tauri);
   let uiLocale = uiLocaleOf(settings);
-  const speech = await speechSourceFor(platform, tauri ? tauriShell : null, locale, () => textIn(uiLocale).dictation);
+  const speech = await speechSourceFor(platform, tauri ? tauriShell : null, locale, () => uiLocale);
   let voice: VoiceLink | null = null;
   const show = createView(
     root,
@@ -269,9 +269,9 @@ function startMascot(): void {
 async function startSettings(): Promise<void> {
   const platform = (await tauriShell.invoke("platform")) as Platform;
   const settings = (await tauriShell.invoke("get_settings")) as Settings;
-  const speech = await speechSourceFor(platform, tauriShell, () => speechLocale(settings.language, navigator.language), () => textIn(resolveUiLocale(settings.uiLanguage)).dictation);
+  const speech = await speechSourceFor(platform, tauriShell, () => speechLocale(settings.language, navigator.language), () => uiLocaleOf(settings));
   const pane = params.get("pane");
-  const view = await createSettingsView(root, tauriSettingsApi(platform), pane === null ? "models" : pane, speech.available, speech.reason, speech.onDevice);
+  const view = await createSettingsView(root, tauriSettingsApi(platform), pane === null ? "models" : pane, speech.available, speech.why, speech.onDevice);
   listenJson<string>("show-pane", (pane) => void view.show(pane));
   listenJson<Settings>("settings-changed", (next) => view.update(next));
   await listenJson<boolean>("voice-busy", (on) => view.voiceBusy(on));

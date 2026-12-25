@@ -1004,6 +1004,48 @@
       "careful": "openSkydive started with Private mode on, and no task starts until you change that in Settings → Privacy and safety. Check your model and other choices too.",
       "copied": "{used} {unread} A copy of it is kept as {copy}, and saving a change replaces it. If you repair the file, openSkydive uses it the next time you open the bar.",
       "blocked": "{used} No change can be saved yet: openSkydive cannot read and replace settings.json ({error}). Give your account access to the file and its folder, then start openSkydive again. Or move the file away and choose again in Settings, which makes a new file. If you start openSkydive again before that, it uses its defaults: Private mode off, “Ask before every click” off and History on."
+    },
+    "dictation": {
+      "off": "Dictation is off on this Mac. Turn it on in System Settings → Keyboard → Dictation, then reopen openSkydive. You can type instead.",
+      "noPermission": "Speech Recognition is off for openSkydive. Turn it on in System Settings → Privacy & Security → Speech Recognition, or type instead.",
+      "noLanguage": "macOS has no speech recognition for {locale}. Type instead.",
+      "notOnThisMac": "Speech recognition for {locale} does not run on this Mac, and openSkydive does not send your voice to Apple. Add the language under System Settings → Keyboard → Dictation, or type instead.",
+      "noListener": "This system has no built-in listener in openSkydive yet.",
+      "stopped": "Speech recognition stopped: {description}.",
+      "notNow": "Speech recognition is not available right now.",
+      "noAudio": "Could not set up audio for speech recognition.",
+      "noMicrophone": "No microphone was found.",
+      "micNotStarted": "The microphone did not start: {error}."
+    },
+    "voice": {
+      "noAnswer": "The agent's runtime did not answer. Reinstall openSkydive, or run scripts/start.sh in a checkout.",
+      "setUpFirst": "Set this voice up first.",
+      "downloading": "The speech models are already downloading.",
+      "notStarted": "Couldn't start the download: {error}",
+      "cutShort": "The download stopped before it finished. Try again.",
+      "failed": "Couldn't download the models: {error}",
+      "noAnswerOnWindows": "The agent's runtime did not answer. Reinstall openSkydive, or run scripts/setup-agent.ps1 in PowerShell."
+    },
+    "update": {
+      "noRelease": "no release is published yet",
+      "status": "GitHub answered {status}",
+      "unreachable": "could not reach GitHub: {detail}",
+      "unreadable": "could not read GitHub's answer: {detail}",
+      "noVersion": "the tag {tag} is not a version",
+      "otherLink": "the link {url} is not on GitHub",
+      "noStatus": "curl printed no status",
+      "noWindowsFolder": "Cannot locate the Windows system folder.",
+      "notRunning": "the update check is not running",
+      "taskRuns": "Finish or stop the running task, then install.",
+      "othersOpen": "Something still uses openSkydive's files. Close the other openSkydive or the agent that uses it, or let a speech model finish downloading, then install.",
+      "newer": "{version} is out now. Click Check now, then install it.",
+      "notHere": "No update can be installed here.",
+      "otherVersion": "the release's update file is for another version",
+      "tooLarge": "the file is too large",
+      "noPrograms": "could not list the running programs",
+      "noAddress": "{address} is not an address: {error}",
+      "notReopened": "The update is installed, but openSkydive could not start it: {error}. Quit and open it again.",
+      "none": "No update is available."
     }
   }
 }

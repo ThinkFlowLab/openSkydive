@@ -77,7 +77,7 @@ const VALUES: Record<string, Said> = {
   helper: "Jiuwen CUA", item: asCore("native.menu.permissions"), pane: asCore("core.setup.pane.screen"), command: "ollama pull m1", guide: "docs/local-model.md",
   model: "maker/m1", provider: "m1", id: "m1", path: "x/python3", variable: "OPENAI_API_KEY", variables: "OPENAI_API_KEY", error: "HTTP 401", problem: "HTTP 401",
   most: "5", length: "240", app: "Notes", script: "scripts/setup-agent.ps1", url: "https://a.test/v1", line: "12", column: "7",
-  place: asCore("core.unread.place", { line: "12", column: "7" }), copy: "settings-unreadable.json", reason: "HTTP 401", effect: "hm", message: asCore("core.setup.connection.ok"),
+  place: asCore("core.unread.place", { line: "12", column: "7" }), copy: "settings-unreadable.json", reason: "HTTP 401", locale: "de-DE", description: "HTTP 401", status: "404", detail: "HTTP 401", tag: "x/y", version: "9.9.9", address: "x/y", effect: "hm", message: asCore("core.setup.connection.ok"),
 };
 /** The core's sentence with a value in each of its places. */
 const sample = ([code, text]: [string, string]): Said => asCore(code, Object.fromEntries([...text.matchAll(/\{(\w+)\}/g)].map(([, name]) => [name!, VALUES[name!]!])));
@@ -177,6 +177,10 @@ const BAR: [string, Screen][] = [
     return bar({ inputs: [open], ...more })(root, tag);
   }]),
   ["typed words", bar({ inputs: [open, { type: "ui/typed", text: "sort it" }] })],
+  ...(["core.dictation.off", "core.dictation.notOnThisMac", "core.microphone.off"].map((code): [string, Screen] => [`dictation is off, ${code}`, (root, tag) =>
+    bar({ inputs: [open], voice: { available: false, reason: wordsOf(sample(sentencesOf(code)[0]!), tag) } })(root, tag)])),
+  ["dictation stopped", (root, tag) =>
+    bar({ inputs: [open], voice: { available: true, stopped: wordsOf(asCore("dictation.tryAgain", { reason: asCore("core.dictation.stopped", { description: "HTTP 401" }) }), tag) } })(root, tag)],
   ["dictation by name", bar({ inputs: [open], voice: { available: true, name: "D1" } })],
   ["cloud voice hears words over typed ones", bar({ inputs: [open, ...cloud, { type: "ui/typed", text: "sort it" }, activity("hearing", "open the notes")] })],
   ["the mic is off over typed words", bar({ inputs: [open, { type: "ui/toggleMic" }, { type: "ui/typed", text: "sort it" }] })],
@@ -427,7 +431,7 @@ const SETTINGS: [string, Screen][] = [
   ["models, every line of the setup check", page({ pane: "models", set: (api) => (api.setupRows = everyOne("core.setup", "core.microphone").map((said) => row("a", "warn", said))), after: pressNamed(CHECK) })],
   ["models, every other sentence of the core", page({
     pane: "models",
-    set: (api) => (api.setupRows = everyOne("core.checks", "core.permissions", "core.apps", "core.open", "core.keys", "core.notes", "core.settings").map((said) => row("a", "warn", said))),
+    set: (api) => (api.setupRows = everyOne("core.checks", "core.permissions", "core.apps", "core.open", "core.keys", "core.notes", "core.settings", "core.dictation", "core.voice", "core.update").map((said) => row("a", "warn", said))),
     after: pressNamed(CHECK),
   })],
   ["models, a check with its fix", page({
@@ -508,6 +512,8 @@ const SETTINGS: [string, Screen][] = [
   ["updates, found, can install", page({ pane: "updates", set: (api) => (api.update = { ...api.update, canInstall: true, available: { version: "9.9.9", url: "u" } }) })],
   ["updates, not yet", page({ pane: "updates", set: (api) => (api.update = { ...api.update, lastCheck: "notYet" }) })],
   ["updates, checking", page({ pane: "updates", set: (api) => (api.checkForUpdate = () => new Promise(() => {})), after: pressNamed((text) => text.settings.updates.checkNow) })],
+  ["updates, GitHub not reached", page({ pane: "updates", set: (api) => (api.update = { ...api.update, lastCheck: { failed: asCore("core.update.unreachable", { detail: "timed out" }) } }) })],
+  ["updates, downloaded, others open", page({ pane: "updates", set: (api) => (api.update = { ...api.update, canInstall: true, available: { version: "9.9.9", url: "u" }, install: { state: "ready", why: asCore("core.update.othersOpen") } }) })],
   ["updates, check failed", page({ pane: "updates", set: (api) => (api.update = { ...api.update, lastCheck: { failed: "E1" } }) })],
   ...([{ state: "downloading", percent: 40 }, { state: "downloading", percent: null }, { state: "ready", why: "W1" }, { state: "installing" }, { state: "failed", why: "W2" }] as const).map((install): [string, Screen] => [
     `updates, ${install.state}${"percent" in install && install.percent === null ? ", just begun" : ""}`, page({ pane: "updates", set: (api) => (api.update = { ...api.update, canInstall: true, available: { version: "9.9.9", url: "u" }, install }) }),

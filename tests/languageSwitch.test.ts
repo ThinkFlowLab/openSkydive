@@ -171,7 +171,7 @@ describe("dictation", () => {
     stop(): void {}
   }
   const listening = (locale: UiLocale): { link: VoiceLink; source: WebSpeechSource } => {
-    const source = new WebSpeechSource({ SpeechRecognition: Recognition }, "en-US", false, () => textIn(locale).dictation);
+    const source = new WebSpeechSource({ SpeechRecognition: Recognition }, "en-US", false, () => locale);
     const link = new VoiceLink(source, { heard: () => {}, submit: () => {} });
     link.update(reduce(initialState({ uiLocale: locale }), { type: "ui/open" }));
     return { link, source };
@@ -188,7 +188,7 @@ describe("dictation", () => {
   });
 
   it.each(LOCALES)("says in the interface's language that Windows is not connected yet (%s)", (locale) => {
-    const source = new WebSpeechSource({ SpeechRecognition: Recognition }, "en-US", true, () => textIn(locale).dictation);
+    const source = new WebSpeechSource({ SpeechRecognition: Recognition }, "en-US", true, () => locale);
     source.start(() => {});
     Recognition.last.onerror!({ error: "network" });
     Recognition.last.onend!();

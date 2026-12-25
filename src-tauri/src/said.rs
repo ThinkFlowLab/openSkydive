@@ -79,6 +79,8 @@ impl fmt::Display for Said {
     }
 }
 
+impl std::error::Error for Said {}
+
 impl From<String> for Said {
     fn from(text: String) -> Self {
         Said::Theirs(text)

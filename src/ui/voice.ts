@@ -1,5 +1,6 @@
 import { takesDictation, type OverlayState } from "../core/overlayState";
-import { fill, textIn, type UiText } from "../i18n";
+import { reasonOf, wordsIfAny, wordsOf, type Said } from "../core/said";
+import { fill, textIn, type UiLocale, type UiText } from "../i18n";
 import { SpeechConnection, watchSound, type SoundWatch } from "./speechConnection";
 import type { Language } from "../settings/api";
 
@@ -54,7 +55,7 @@ export interface SpeechSource {
 
 /** How `voice-ended` arrives from the app: `lasting` waits for a change in System Settings, `passing` may go away. */
 export interface VoiceStopped {
-  reason: string;
+  reason: Said;
   kind: "lasting" | "passing";
 }
 
@@ -64,6 +65,8 @@ export interface VoiceInfo {
   /** What the bar calls this listener; plain "dictation" without one. */
   readonly name?: string | undefined;
   readonly reason?: string | null;
+  /** The same, as the core said it. */
+  readonly why?: Said | null;
   readonly stopped?: string | null;
   /** Why dictated words are in the entry and do not run now, and what the person can do. */
   readonly held?: string | null;
@@ -520,12 +523,16 @@ export class WebSpeechSource implements SpeechSource, VoiceInfo {
     scope: Record<string, unknown> = window as unknown as Record<string, unknown>,
     private readonly locale: Locale = () => navigator.language,
     webView2 = false,
-    private readonly text: () => DictationText = () => textIn("en").dictation,
+    private readonly uiLocale: () => UiLocale = () => "en",
     watch: () => SoundWatch = watchSound,
   ) {
     this.goesOn = webView2;
     this.connection = webView2 ? new SpeechConnection(watch, (missed) => this.connected(missed)) : null;
     this.Recognition = (scope["SpeechRecognition"] ?? scope["webkitSpeechRecognition"]) as RecognitionClass | undefined;
+  }
+
+  private text(): DictationText {
+    return textIn(this.uiLocale()).dictation;
   }
 
   get available(): boolean {
@@ -652,7 +659,7 @@ export interface VoiceShell {
 /** Whether the native listener works here, and if not, why (from `voice_status`). */
 export interface VoiceStatus {
   available: boolean;
-  reason: string | null;
+  reason: Said | null;
 }
 
 /**
@@ -661,18 +668,18 @@ export interface VoiceStatus {
  */
 export class NativeSpeechSource implements SpeechSource, VoiceInfo {
   get name(): string {
-    return this.text().name;
+    return textIn(this.uiLocale()).dictation.name;
   }
   readonly onDevice = true;
   readonly tellsSound = true;
   private unlisten: (() => void)[] = [];
-  private stoppedWhy: string | null = null;
+  private stoppedWhy: Said | null = null;
 
   constructor(
     private readonly shell: VoiceShell,
     private status: VoiceStatus,
     private readonly locale: Locale,
-    private readonly text: () => DictationText = () => textIn("en").dictation,
+    private readonly uiLocale: () => UiLocale = () => "en",
   ) {}
 
   get available(): boolean {
@@ -681,12 +688,16 @@ export class NativeSpeechSource implements SpeechSource, VoiceInfo {
 
   /** Why voice is not available, for the greyed-out mic. */
   get reason(): string | null {
+    return wordsIfAny(this.why, this.uiLocale());
+  }
+
+  get why(): Said | null {
     return this.status.reason;
   }
 
   /** Why listening last stopped on its own (Dictation off, no microphone), or null since it started again. */
   get stopped(): string | null {
-    return this.stoppedWhy;
+    return wordsIfAny(this.stoppedWhy, this.uiLocale());
   }
 
   start(onText: (text: string, final: boolean) => void, ended?: (reason: string) => void, onSound: (on: boolean | null) => void = () => {}): void {
@@ -704,16 +715,17 @@ export class NativeSpeechSource implements SpeechSource, VoiceInfo {
         // Anything but a named passing stop is taken as lasting: greying the mic out is the safe side.
         if (kind !== "passing") this.status = { available: false, reason };
         this.stop();
-        ended?.(reason);
+        ended?.(wordsOf(reason, this.uiLocale()));
       }),
     ];
     const session = this.unlisten;
     this.shell.invoke("voice_start", { locale: localeNow(this.locale) }).catch((error: unknown) => {
-      console.warn(`Voice did not start: ${String(error)}`);
+      console.warn(`Voice did not start: ${reasonOf(error, "en")}`);
       if (this.unlisten !== session) return;
-      this.stoppedWhy = this.text().notStarted;
+      const { notStarted } = textIn(this.uiLocale()).dictation;
+      this.stoppedWhy = notStarted;
       this.stop();
-      ended?.(this.stoppedWhy);
+      ended?.(notStarted);
     });
   }
 
@@ -736,13 +748,13 @@ export class NativeSpeechSource implements SpeechSource, VoiceInfo {
 }
 
 /** The listener for this platform: the app's own on macOS, the webview's elsewhere. */
-export async function speechSourceFor(platform: string, shell: VoiceShell | null, locale: Locale, text: () => DictationText): Promise<SpeechSource & VoiceInfo> {
-  if (platform === "windows" && shell !== null) return new WebSpeechSource(undefined, locale, true, text);
-  if (platform !== "mac" || shell === null) return new WebSpeechSource(undefined, locale, false, text);
+export async function speechSourceFor(platform: string, shell: VoiceShell | null, locale: Locale, uiLocale: () => UiLocale): Promise<SpeechSource & VoiceInfo> {
+  if (platform === "windows" && shell !== null) return new WebSpeechSource(undefined, locale, true, uiLocale);
+  if (platform !== "mac" || shell === null) return new WebSpeechSource(undefined, locale, false, uiLocale);
   try {
     const status = (await shell.invoke("voice_status", { locale: localeNow(locale) })) as VoiceStatus;
-    return new NativeSpeechSource(shell, status, locale, text);
+    return new NativeSpeechSource(shell, status, locale, uiLocale);
   } catch (error) {
-    return new NativeSpeechSource(shell, { available: false, reason: String(error) }, locale, text);
+    return new NativeSpeechSource(shell, { available: false, reason: String(error) }, locale, uiLocale);
   }
 }

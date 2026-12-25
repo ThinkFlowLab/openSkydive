@@ -1012,6 +1012,48 @@
       "careful": "openSkydive 已以隐私模式启动，在 设置 → 隐私与安全 中更改之前不会开始任务。请同时检查模型和其他选择。",
       "copied": "{used}{unread}副本保留为 {copy}，保存更改时会替换原文件。如果你修复了该文件，下次打开面板时 openSkydive 会使用它。",
       "blocked": "{used}目前无法保存更改：openSkydive 无法读取和替换 settings.json（{error}）。请为你的账户授予该文件及其文件夹的访问权限，然后重新启动 openSkydive。也可以移走该文件，再到设置中重新选择，这会生成新文件。如果在此之前重新启动 openSkydive，它会使用默认设置：隐私模式关闭，“每次点击或按键前询问”关闭，任务历史开启。"
+    },
+    "dictation": {
+      "off": "这台 Mac 的听写未开启。请到 系统设置 → 键盘 → 听写 开启，然后重新打开 openSkydive，也可以直接打字。",
+      "noPermission": "openSkydive 的语音识别权限未开启。请到 系统设置 → 隐私与安全性 → 语音识别 开启，也可以直接打字。",
+      "noLanguage": "macOS 不支持 {locale} 的语音识别，请直接打字。",
+      "notOnThisMac": "这台 Mac 无法在本机识别 {locale} 语音，openSkydive 也不会将你的语音发送给 Apple。请到 系统设置 → 键盘 → 听写 添加该语言，也可以直接打字。",
+      "noListener": "openSkydive 在此系统上还没有内置听写。",
+      "stopped": "语音识别已中断：{description}。",
+      "notNow": "语音识别暂时不可用。",
+      "noAudio": "无法为语音识别设置音频。",
+      "noMicrophone": "未找到麦克风。",
+      "micNotStarted": "麦克风未能启动：{error}。"
+    },
+    "voice": {
+      "noAnswer": "助手运行环境没有响应。请重新安装 openSkydive，或在源码目录中运行 scripts/start.sh。",
+      "setUpFirst": "请先配置此语音。",
+      "downloading": "语音模型正在下载。",
+      "notStarted": "无法开始下载：{error}",
+      "cutShort": "下载在完成前中断，请重试。",
+      "failed": "无法下载模型：{error}",
+      "noAnswerOnWindows": "助手运行环境没有响应。请重新安装 openSkydive，或在 PowerShell 中运行 scripts/setup-agent.ps1。"
+    },
+    "update": {
+      "noRelease": "尚未发布任何版本",
+      "status": "GitHub 返回 {status}",
+      "unreachable": "无法连接 GitHub：{detail}",
+      "unreadable": "无法读取 GitHub 的响应：{detail}",
+      "noVersion": "标签 {tag} 不是版本号",
+      "otherLink": "链接 {url} 不在 GitHub 上",
+      "noStatus": "curl 未返回状态码",
+      "noWindowsFolder": "找不到 Windows 系统文件夹。",
+      "notRunning": "更新检查未在运行",
+      "taskRuns": "请先完成或停止当前任务，再安装。",
+      "othersOpen": "仍有程序在使用 openSkydive 的文件。请关闭另一个 openSkydive 或使用它的智能体，或等待语音模型下载完成，再安装。",
+      "newer": "{version} 已发布。请点击“立即检查”，再安装。",
+      "notHere": "此处无法安装更新。",
+      "otherVersion": "该版本的更新文件属于其他版本",
+      "tooLarge": "文件过大",
+      "noPrograms": "无法列出运行中的程序",
+      "noAddress": "{address} 不是有效地址：{error}",
+      "notReopened": "更新已安装，但 openSkydive 无法启动：{error}。请退出后重新打开。",
+      "none": "没有可用更新。"
     }
   }
 }
