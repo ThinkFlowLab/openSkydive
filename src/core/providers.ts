@@ -14,8 +14,6 @@ export interface ProviderInfo {
   keyOptional: boolean;
   /** The one model filled in for the person, or empty when the server names its own. */
   suggestedModel: string;
-  /** Shown in an empty model field. */
-  exampleModel: string;
   /** What a person has to do besides choosing it, or empty. */
   about: string;
 }

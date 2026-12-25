@@ -1218,6 +1218,13 @@ function reduceAlert(state: OverlayState, event: Extract<AgentEvent, { type: "he
   return state.liveVoice.on && event.text !== "" ? { ...state, voiceAlert: event.text } : state;
 }
 
+const QWEN_RECOVERY_NOTES = new Set([
+  "已识别，但连接中断，未执行。请核对或重说。",
+  "已识别，但指令解析超时，未执行。请核对或重说。",
+  "Speech recognized but connection lost. Nothing ran. Review or repeat the instruction.",
+  "Speech recognized but intent timed out. Nothing ran. Review or repeat the instruction.",
+]);
+
 /** The whole behaviour of the overlay: what it shows after each thing that happens. */
 export function reduce(state: OverlayState, input: OverlayInput): OverlayState {
   if (isUiAction(input)) return settle(reduceAction(state, input));
@@ -1233,7 +1240,8 @@ export function reduce(state: OverlayState, input: OverlayInput): OverlayState {
     if (input.intent === "pause" && input.done && input.heard.trim() && state.phase === "paused" &&
         liveVoice.on && state.sharing.kind === "all" && !state.confirm && !state.draft && !state.fromAgent &&
         !state.hands && state.steering?.state !== "sending" &&
-        (input.note === "没听清，任务已暂停，请再说一遍" || input.note === "Didn't catch that: paused. Repeat the instruction or press Resume.") &&
+        (input.note === "没听清，任务已暂停，请再说一遍" || input.note === "Didn't catch that: paused. Repeat the instruction or press Resume." ||
+          (liveVoice.provider === "qwen" && QWEN_RECOVERY_NOTES.has(input.note))) &&
         state.voiceAlert === `${input.note}: “${input.heard}”`) {
       const note = state.uiLocale === "zh-CN" ? "改令未送达，请核对输入框中的内容后再提交。" : "Change not delivered. Review the draft before sending.";
       return { ...state, liveVoice: { ...liveVoice, note }, ...giveBack(state, input.heard) };

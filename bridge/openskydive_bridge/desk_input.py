@@ -150,6 +150,7 @@ class AreaInput:
 HID_SYSTEM_STATE = 1  # kCGEventSourceStateHIDSystemState: the hardware's input, whoever posted it
 LEFT_BUTTON = 0  # kCGMouseButtonLeft
 MAC_EVENT_TYPES = {
+    "motion": (5,),  # kCGEventMouseMoved
     "key": (10, 11, 12),  # kCGEventKeyDown, kCGEventKeyUp, kCGEventFlagsChanged
     "scroll": (22,),  # kCGEventScrollWheel
     "other_button": (3, 4, 7, 25, 26, 27),  # right down, up, dragged; other down, up, dragged

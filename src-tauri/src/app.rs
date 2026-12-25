@@ -27,7 +27,7 @@ use crate::doctor::Options;
 use crate::hands::{self, Hands, Received};
 use crate::history::{History, HistoryEntry};
 use crate::key_hold::{self, KeyLine};
-use crate::keys::{self, key_variable, KeyVault, SystemVault};
+use crate::keys::{self, key_variable, KeyVault, ServerVault, SystemVault};
 use crate::layout::{
     area_of, bar_origin, bar_room, clamp_size, dragged, first_stop, mascot_area, mascot_origin, mascot_shows,
     moved_to, popover_origin, spot_of, spot_origin, Area, Drag, MascotAway, Placement, Spot, ToldRoom,
@@ -176,22 +176,30 @@ fn invocation_for(settings: &Settings, dir: &std::path::Path, env_fake: bool, wi
         .extend(background_input_env(windows, background_input(settings, env_fake)));
     invocation.env.push(crate::brain::choice_env(settings));
     invocation.env.push(("PYTHONUNBUFFERED".into(), "1".into()));
+    // Over what the bridge would inherit from the app, whatever runs the tasks. `bridge_invocation` adds the key that is
+    // for the server in use after it, and the later value counts.
+    invocation.env.push((keys::SERVER_KEY.into(), String::new()));
     invocation
+}
+
+fn configured_task_key(settings: &Settings) -> Option<&'static str> {
+    if settings.brain().is_some() {
+        return None;
+    }
+    key_variable(&settings.model.provider)
 }
 
 fn bridge_invocation(app: &AppHandle) -> Invocation {
     let settings = app.state::<Core>().in_force.get();
     let dir = bridge_dir(app.path().resource_dir().ok());
     let mut invocation = invocation_for(&settings, &dir, demo_from_env(), cfg!(windows));
-    let task_key = key_variable(&settings.model.provider);
+    let task_key = configured_task_key(&settings);
     // A separate voice provider only needs a Keychain lookup on an explicit preview launch.
     let preview = std::env::var("OPENSKYDIVE_GPT_LIVE").as_deref() == Ok("1")
         && !invocation.args.iter().any(|arg| arg == "--fake")
         && task_key != Some("OPENAI_API_KEY");
     for name in task_key.into_iter().chain(preview.then_some("OPENAI_API_KEY")) {
-        if let Some(value) = keys::find_key(name, &login_env::lookup, &SystemVault) {
-            invocation.env.push((name.into(), value));
-        }
+        invocation.env.extend(server_vault(&settings, None).given(name));
     }
     invocation.env.push(("OPENSKYDIVE_BAR".into(), "1".into()));
     invocation.env.extend(settings.address_env(&login_env::lookup));
@@ -220,6 +228,11 @@ fn has_what_it_needs(settings: &Settings, invocation: &Invocation) -> bool {
         Some(brain) => brain.needs().iter().all(|needed| given(needed)),
         None => required_variable(&settings.model.provider).is_none_or(given),
     }
+}
+
+/// The system keychain as the custom server at `address` sees it, or the one in use (`Settings::server_address`).
+fn server_vault<'a>(settings: &'a Settings, address: Option<&'a str>) -> ServerVault<'a> {
+    ServerVault { vault: &SystemVault, settings, shell: &login_env::lookup, address }
 }
 
 /// Finds a variable as a model's key is found: the environment, the login shell, then the keychain.
@@ -983,7 +996,7 @@ fn keep_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Setting
     }
     let before = core.store.load();
     settings.check_since(&before)?;
-    let settings = settings.with_voice_consent_since(&before);
+    let settings = settings.with_voice_consent_since(&before).with_unnamed_key_kept(&before).with_model_listed(&before, |each| own_model_is_ready(each, &login_env::lookup, &SystemVault));
     crate::brain::check(&before, &settings, cfg!(target_os = "linux"), &key_lookup(&login_env::lookup, &SystemVault))?;
     core.store.save(&settings).map_err(|e| e.to_string())?;
     put_into_effect(&app, &core, &settings);
@@ -1247,10 +1260,12 @@ fn clear_history(core: tauri::State<'_, Core>) -> Result<(), String> {
 }
 
 /// Whether this provider's key was found, chosen in Settings or not. Async, so a slow login shell never holds up the
-/// main thread.
+/// main thread. `server` is a custom server's address, as `Settings::server_address` takes it.
 #[tauri::command]
-async fn key_status(provider: String) -> KeyStatus {
-    key_status_of(&provider, &login_env::lookup, &SystemVault)
+async fn key_status(app: AppHandle, provider: String, server: Option<String>) -> KeyStatus {
+    let settings = app.state::<Core>().store.load();
+    let vault = server_vault(&settings, server.as_deref());
+    key_status_of(&provider, &|name| vault.from_shell(name), &vault)
 }
 
 /// Names only, never a value.
@@ -1304,8 +1319,9 @@ async fn brain_status(app: AppHandle) -> BTreeMap<&'static str, crate::brain::St
 }
 
 #[tauri::command]
-fn store_key(app: AppHandle, core: tauri::State<'_, Core>, variable: String, key: String) -> Result<(), String> {
-    keys::store_key(&SystemVault, &variable, &key)?;
+fn store_key(app: AppHandle, core: tauri::State<'_, Core>, variable: String, key: String, server: Option<String>) -> Result<(), String> {
+    let settings = core.store.load();
+    keys::store_key(&server_vault(&settings, server.as_deref()), &variable, &key)?;
     core.agent.restart();
     start_bridge(&app);
     // The windows read which voice is set up when they hear of changed settings, and a key can complete it.
@@ -1414,7 +1430,7 @@ async fn check_model_setup(app: AppHandle, window: WebviewWindow, online: bool) 
 fn model_setup_lines(dir: &std::path::Path, settings: &Settings, online: impl Fn() -> bool) -> Vec<crate::doctor::Line> {
     let demo = settings.model.is_demo() || demo_from_env();
     model_setup_lines_with(settings, demo, &login_env::lookup, online, |model, address, ping, bg| {
-        crate::doctor::inspect(dir, model, address, Options { ping, json: false }, bg)
+        crate::doctor::inspect(dir, model, address, &server_vault(settings, None), Options { ping, ..Options::default() }, bg)
     })
 }
 
@@ -1444,6 +1460,7 @@ fn setup_lines(dir: &std::path::Path, settings: &Settings, online: impl Fn() -> 
         dir,
         if brain.is_some() || demo { &runtime_only } else { &settings.model },
         if brain.is_some() || demo { None } else { settings.address_env(&login_env::lookup) },
+        &server_vault(settings, None),
         Options { ping: brain.is_none() && online(), json: false },
         background_input(settings, demo),
     );
@@ -1716,6 +1733,15 @@ fn setup_is_needed(
 
 /// Whether the model in use has its key, or its address when it is a server of the person's own.
 fn model_is_ready(settings: &Settings, shell: &dyn Fn(&str) -> Option<String>, vault: &dyn KeyVault) -> bool {
+    if let Some(brain) = settings.brain() {
+        let lookup = key_lookup(shell, vault);
+        return brain.needs().iter().all(|name| settings.variable(name, &lookup).is_some_and(|v| !v.is_empty()));
+    }
+    own_model_is_ready(settings, shell, vault)
+}
+
+/// The same for the model the person set, whether or not a realtime model runs the tasks.
+fn own_model_is_ready(settings: &Settings, shell: &dyn Fn(&str) -> Option<String>, vault: &dyn KeyVault) -> bool {
     match required_variable(&settings.model.provider) {
         None => true,
         Some(ADDRESS_VARIABLE) => settings.address_env(shell).is_some(),
@@ -1730,12 +1756,10 @@ fn show_welcome(app: &AppHandle) {
         return;
     }
     let url = WebviewUrl::App("index.html?view=welcome".into());
-    // Windows and Linux list the providers with the keys found, which takes more room.
-    let height = if cfg!(target_os = "macos") { 590.0 } else { 680.0 };
     let shown = WebviewWindowBuilder::new(app, WELCOME, url)
         .title("Welcome to openSkydive")
         .browser_accelerator_keys(RELOADS)
-        .inner_size(520.0, height)
+        .inner_size(520.0, 680.0)
         .resizable(false)
         .center()
         .build()
@@ -2535,6 +2559,7 @@ fn check_setup_if_asked(context: &tauri::Context) {
         &bridge_dir(resources.ok()),
         &settings.model,
         settings.address_env(&login_env::lookup),
+        &server_vault(&settings, None),
         asked,
         background,
     ));
@@ -2674,6 +2699,7 @@ pub fn run() {
             app.manage(crate::voice::Voice::default());
             let store = FileStore::new(config.join("settings.json"));
             store.move_work_in_background();
+            store.note_unnamed_entry(&login_env::lookup);
             let in_force = InForce::new(store.load());
             app.manage(Core {
                 agent,
@@ -2960,6 +2986,32 @@ mod tests {
     }
 
     #[test]
+    fn welcome_checks_the_active_qwen_workspace_without_the_fallback_provider() {
+        let settings = Settings { task_model: crate::settings::TaskModel::QwenOmni, ..Settings::default() };
+        let shell = |name: &str| {
+            assert_ne!(Some(name), key_variable(&settings.model.provider));
+            crate::brain::NEEDS.contains(&name).then(|| "provided".into())
+        };
+        assert!(!setup_is_needed(&settings, true, &shell, &OneKey(""), || true));
+        assert!(setup_is_needed(&settings, true, &|_| None, &OneKey("OPENROUTER_API_KEY"), || true));
+    }
+
+    #[test]
+    fn realtime_tasks_skip_the_configured_vault_key_except_in_private_mode() {
+        use crate::settings::TaskModel;
+        let mut settings = Settings::default();
+        let configured = configured_task_key(&settings);
+        assert!(configured.is_some());
+        for model in [TaskModel::QwenOmni, TaskModel::GeminiLive] {
+            settings.task_model = model;
+            assert_eq!(configured_task_key(&settings), None);
+            settings.private_mode = true;
+            assert_eq!(configured_task_key(&settings), configured);
+            settings.private_mode = false;
+        }
+    }
+
+    #[test]
     fn a_bridge_is_started_early_only_with_the_key_its_agent_needs() {
         use crate::settings::TaskModel;
         let ready = |settings: &Settings, key: Option<&str>| {
@@ -3012,6 +3064,24 @@ mod tests {
 
     fn address_in_shell(name: &str) -> Option<String> {
         (name == ADDRESS_VARIABLE).then(|| "http://from-shell/v1".into())
+    }
+
+    #[test]
+    fn no_bridge_inherits_a_custom_servers_key_from_the_app() {
+        let custom = r#"{"model":{"provider":"custom","model":"m"},"customAddress":"https://my-server/v1"}"#;
+        let streaming = r#"{"model":{"provider":"custom","model":"m"},"customAddress":"https://my-server/v1","taskModel":"gemini-live"}"#;
+        for json in ["{}", custom, streaming] {
+            let settings: Settings = serde_json::from_str(json).unwrap();
+            let mut invocation = invocation_for(&settings, std::path::Path::new("/bridge"), false, false);
+            let value = |invocation: &Invocation| {
+                let command = invocation.command();
+                let found = command.get_envs().find(|(name, _)| *name == "OPENSKYDIVE_API_KEY");
+                found.and_then(|(_, value)| value).map(|value| value.to_string_lossy().into_owned())
+            };
+            assert_eq!(value(&invocation).as_deref(), Some(""), "{json}");
+            invocation.env.push(("OPENSKYDIVE_API_KEY".into(), "for-this-server".into()));
+            assert_eq!(value(&invocation).as_deref(), Some("for-this-server"));
+        }
     }
 
     #[test]

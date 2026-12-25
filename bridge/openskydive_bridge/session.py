@@ -796,9 +796,7 @@ class Session:
             # Hands on the desk in Act mode: they hold it now. Not while a question is open (your hands answer it), and
             # not in Guide or Dry run, where your hands do the work.
             hands_on = self._hands_pause() and self._task_hands_off.user_active()
-            if hands_on and self._arbiter.signal(user_input(YOU_MOVED_WHILE_VOICE)):
-                if self._authorize is not None:
-                    self._authorize.paused(by_your_input=True)
+            if hands_on and self._pause_for_hands("hold_release"):
                 return False
             return self._arbiter.let_go_of_speaking()
 
@@ -963,7 +961,8 @@ class Session:
             await asyncio.sleep(self._watch_every)
             self._hands_off.observe()  # busy or not: input that follows on from a start is traced through
             if self._hands_count(run) and self._hands_off.user_active():
-                self._pause_for_hands()
+                source = self._hands_off.activity_source() if isinstance(self._hands_off, HandsOff) else "activity"
+                self._pause_for_hands(source)
 
     async def _watch_pointer(self, run: Run) -> None:
         """Pause when you keep moving the mouse, or (where your devices can be told from the agent's) press a key or
@@ -973,8 +972,10 @@ class Session:
             await asyncio.sleep(POINTER_EVERY)
             if not self._hands_count(run):
                 self._pointer_watch.look_away()
-            elif self._pointer_watch.waving() or self._pointer_watch.pressed():
-                self._pause_for_hands()
+            elif self._pointer_watch.waving():
+                self._pause_for_hands("pointer_motion")
+            elif self._pointer_watch.pressed():
+                self._pause_for_hands("key_or_button")
 
     def _hands_count(self, run: Run) -> bool:
         # Input while voice holds the task (the user speaking, or a spoken pause) turns that hold into your hands'
@@ -982,10 +983,15 @@ class Session:
         free = (self._arbiter.free or self._arbiter.holder in VOICE_HOLDS) and not self._confirmations.waiting and not run.ended
         return free and self._hands_pause()
 
-    def _pause_for_hands(self) -> None:
-        why = YOU_MOVED_WHILE_VOICE if self._arbiter.holder in VOICE_HOLDS else YOU_MOVED
-        if self._arbiter.signal(user_input(why)) and self._authorize is not None:
+    def _pause_for_hands(self, source: str) -> bool:
+        during_voice = self._arbiter.holder in VOICE_HOLDS
+        if not self._arbiter.signal(user_input(YOU_MOVED_WHILE_VOICE if during_voice else YOU_MOVED)):
+            return False
+        if self._authorize is not None:
             self._authorize.paused(by_your_input=True)
+        if self.live is not None and self.live.on:
+            self.live.input_paused(source, during_voice)
+        return True
 
     def _hands_pause(self) -> bool:
         """Whether your mouse and keyboard pause the task now: always in Act; in Background only while a step that

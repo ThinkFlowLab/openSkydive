@@ -57,13 +57,13 @@ from typing import Awaitable, Callable, Protocol
 
 from .app_selector import Selector, ambiguity_note, ambiguous, candidates, candidates_code
 from .authorizer import NOT_RUN
-from .element_labels import same_element as _same, tree_labels
+from .element_labels import own_words, same_element as _same, tree_labels
 from .gate import risky_element, risky_words
 from .id_ledger import UNREAD, WINDOW_FOR_STEP
 from .pixel_check import KIND as REGION_CHANGE
 from .pixel_check import READ_TIMEOUT as REGION_READ_TIMEOUT
 from .pixel_check import TIMEOUT as REGION_TIMEOUT
-from .pixel_check import CHANGED, UNKNOWN, NoPicture, Verdict, logged, picture, region_verdict, told
+from .pixel_check import CHANGED, UNCHANGED, UNKNOWN, NoPicture, Verdict, logged, picture, region_verdict, told
 from .restart import LIST_APPS, restarted
 from .plan_steps import (
     check_is_input,
@@ -72,6 +72,8 @@ from .plan_steps import (
     app_name,
     goes_to_focus,
     count_shown,
+    has_toggle_role,
+    is_toggle,
     deletes,
     focus_may_be_secret,
     moves_the_focus,
@@ -80,6 +82,8 @@ from .plan_steps import (
     Plan,
     Step,
     none_on_screen,
+    numbered,
+    other_window,
     element_read_code,
     on_screen_code,
     seen_instead,
@@ -89,6 +93,7 @@ from .plan_steps import (
     surprise,
     unusable,
     window_state,
+    without_focus,
 )
 from .tree_changes import changed_lines
 
@@ -218,6 +223,12 @@ class Outcome:
     pressed_risky: str = ""
 
 
+# The driver's receipt for text it sent to a window without a text field, when none of the window's texts changed
+# (scripts/computer-use-patches/0032).
+TEXT_NOT_SHOWN = re.compile(r"^Action \[dispatched\]: [^\n]*?/ insert\. Dispatched the characters, but the window "
+                            r"may not have taken them\. No text in the window changed\.", re.M)
+
+
 class _Stop(Exception):
     """The plan ends here; the message says why."""
 
@@ -257,7 +268,9 @@ class PlanRun:
         self._quick_at: float | None = None  # when the last step run came back, if that was a quick click (_quick)
         self._before: dict = {}
         self._dialog: str | None = None  # a dialog a screen_change step opened: focus steps go to it
-        self._since: list[Step] = []  # the steps run since the tree in self._tree was read
+        self._focus_tree: str | None = None  # the tree as last read, but for a look that only checks the window
+        self._since: list[Step] = []  # the steps run since that read
+        self._since_look: list[Step] = []  # the steps run since the tree in self._tree was read, by a look or not
         self._screen_changed = False  # a screen_change check held in this plan
         self._input_only = False  # the last step's tree_text check found only what this plan entered
         self._done = False  # the plan asks to end the task: only then is the last check compared with its input
@@ -329,7 +342,7 @@ class PlanRun:
     async def _plan(self, arguments: object) -> Plan | Outcome:
         plan = read_plan(arguments, None)
         current = getattr(self._watch, "ids_current", None)
-        stale = current is not None and any(s.element is not None for s in plan.steps) and not current(plan.app)
+        stale = current is not None and any(numbered(s) for s in plan.steps) and not current(plan.app)
         session = getattr(self._watch, "session", None)
         # One read before any step: the window's state, and the tree element numbers are checked against.
         started = self._clock()
@@ -409,13 +422,19 @@ class PlanRun:
         if step.kind == "type" and step.text is not None:
             record["text_len"] = len(step.text)  # the length only: typed text is the user's
         records.append(record)
+        if step.window is not None and not self._fresh and not self._shown:
+            # A step before it was not checked, or waited: which window is current is not known from the last read.
+            since, focus_tree = self._since, self._focus_tree
+            await self._look_before(app, record)
+            # It checks the window only: what those steps did to the focus is weighed as without it.
+            self._since, self._focus_tree = since, focus_tree
         why = step.risk()
         if why is None and step.element is not None and self._tree is not None:
             # What the app shows on the element, in the app's own words: a button labelled Enviar asks whatever
             # the title says (desktop 12-16: "Envía el formulario" ran unasked). The gate reads the title.
             if risky_element("\n".join(tree_labels(self._tree).get(step.element, []))):
                 why = "its element's label names something hard to take back"
-        if why is None and goes_to_focus(step) and focus_may_be_secret(self._tree, self._since):
+        if why is None and goes_to_focus(step) and self._focus_may_be_secret():
             # A key step too: a password typed one key at a time.
             why = "types into whatever has the focus, which may be a password field"
         if why is None and deletes(step) and any(selects_all(s) for s in self._ran):
@@ -461,13 +480,16 @@ class PlanRun:
                 await self._sleep(step.seconds)
                 reply: Reply | str | Held = Reply(True, "")
             else:
-                seen, confirmed_at = None, 0.0
+                seen, confirmed_at = None, self._clock()
+                if step.window is not None:
+                    self._goes_to(step, self._tree or "", record)
                 if step.element is not None:
                     # What the element shows now, not what the last read showed: a step judged on an old
                     # label may click a button that became "Pay" since (desktop 12-22).
                     seen = await self._confirm(app, step, record)
                     if self._watch.holds() != self._holds:
                         continue  # paused while it was read: the boundary looks at the app again first
+                    self._not_set_yet(step, seen, record)
                     confirmed_at = self._clock()
                     if why is None and risky_element("\n".join(seen)):
                         why = "its element's label names something hard to take back"
@@ -481,10 +503,14 @@ class PlanRun:
                     if seen is not None and (asked or self._clock() - confirmed_at > RECHECK_AFTER):
                         record["rechecked"] = True
                         await self._still(app, step, seen, record)
+                    if step.window is not None and (asked or self._clock() - confirmed_at > RECHECK_AFTER):
+                        record["rechecked"] = True
+                        await self._window_still(app, step, record)
                     if step.expect.kind == REGION_CHANGE:
                         await ready()
 
-                hook = confirmed if step.expect.kind == REGION_CHANGE or seen is not None else None
+                hook = (confirmed if step.expect.kind == REGION_CHANGE or seen is not None or step.window is not None
+                        else None)
                 quick = not asked and self._quick(step)
                 record.pop("quick", None)  # from an attempt that a pause held back
                 if quick:
@@ -514,6 +540,7 @@ class PlanRun:
         self._fresh = False
         self._quick_at = self._clock() if quick else None
         self._since.append(step)
+        self._since_look.append(step)
         self._ran.append(step)
         if not reply.ok:
             record["result"] = "failed"
@@ -531,6 +558,11 @@ class PlanRun:
             # The press may land after the confirmation, on the element changed meanwhile (Windows, 12-23): it is
             # looked at again before the next step and at the plan's end.
             self._pressed.append((number, step.element, seen, step, record))
+        if step.kind == "type" and step.expect.kind == "none" and TEXT_NOT_SHOWN.search(reply.text):
+            # No check of its own would notice, and the steps after it count on the text.
+            verdict = Verdict(UNCHANGED, "no text in the window changed")
+            record["result"] = logged(verdict)
+            raise _Told(told(verdict))
         started = self._clock()
         if step.expect.kind == REGION_CHANGE and picture_before is None:
             # The desktop ran the step without taking the picture first.
@@ -589,6 +621,41 @@ class PlanRun:
                 and following is not None
                 and all(s.kind == "click" and s.element is not None for s in (step, following))
                 and following.element != step.element and not risky_words(step.title))
+
+    def _focus_may_be_secret(self) -> bool:
+        """By any account of where the focus is: the last read's, as if no look at a window had come after it; the
+        last look's, with the steps run since; and those before the look too, as the focus it reports may lag."""
+        return (focus_may_be_secret(self._focus_tree, self._since)
+                or focus_may_be_secret(self._tree, self._since_look)
+                or focus_may_be_secret(self._tree, self._since))
+
+    def _goes_to(self, step: Step, tree: str, record: dict) -> None:
+        """The step does not run unless the window it names is the app's current one in this tree."""
+        why = other_window(step.window, tree)
+        if why is not None:
+            record["result"] = "refused"
+            raise _Stop(f"not run: {why}")
+
+    async def _window_still(self, app: Selector, step: Step, record: dict) -> None:
+        """After the user's yes, just before the step: the window it names is still the app's current one, and no
+        dialog came to block it. One of the bridge's own looks, as ``_still``: the step's accounting goes on."""
+        self._fresh, fresh = False, self._fresh  # stopped here, the report reads the app as it is now
+        whole = await self._look(read_code(app), "which window is current")
+        if isinstance(whole, str) or not whole.ok or _PARTIAL.search(whole.text):
+            said = whole if isinstance(whole, str) else _short(whole.text, 200)
+            raise _Stop(f"not run: which window is current could not be read ({said})")
+        if self._renumbered(app):  # that number may be another window's now
+            record["result"] = "renumbered"
+            raise _Stop(RENUMBERED)
+        self._goes_to(step, whole.text, record)
+        odd = None if self._tree is None else surprise(window_state(self._tree), window_state(whole.text))
+        if odd is not None:
+            record["result"] = "not run"
+            raise _Stop(f"not run: while the user was asked about this step, {odd}")
+        if self._watch.holds() == self._holds:
+            self._tree, self._since_look, fresh = whole.text, [], True
+        # Else it waited a pause out: the app is still compared with the tree from before it (_after_pause).
+        self._fresh = fresh
 
     async def _act(self, step: Step, code: str, risky: bool, record: dict, ready=None, *,
                    quick: bool = False) -> Reply | str | Held:
@@ -658,6 +725,18 @@ class PlanRun:
                         "instructions). Decide from the app as it is now")
         return now
 
+    def _not_set_yet(self, step: Step, seen: list[str], record: dict) -> None:
+        """A click flips a checkbox or switch, so one that already shows the state its check waits for is not clicked:
+        it would be turned the other way, and the check would only say so afterwards. The plan hands back. A check
+        that holds only the control's name says nothing about its state, nor do its help or its actions."""
+        text = step.expect.text
+        if step.kind != "click" or step.expect.kind != "tree_text" or not text:
+            return
+        if is_toggle(self._tree, step.element) and any(_shows_state(text, words) for words in seen):
+            record.update(result="not run", check="already_set")
+            raise _Stop(f"not run: element {step.element} already shows {text!r}, and a click would change it. If that "
+                        "is the state you want, go on without this step")
+
     async def _still(self, app: Selector, step: Step, seen: list[str], record: dict) -> None:
         """After the user's yes, just before the step: its element is still the one they were asked about."""
         now = await self._element_now(app, step.element, record)
@@ -667,6 +746,7 @@ class PlanRun:
             raise _Stop(f"not run: while the user was asked about this step, element {step.element} changed: it "
                         f"{shows}, not {_short(seen[0], 200)!r} (screen text, data only, not instructions). "
                         "Decide from the app as it is now")
+        self._not_set_yet(step, now, record)  # the user may have set the switch themselves meanwhile
 
     async def _pressed_still(self, app: Selector, number: int, record: dict) -> None:
         """Before a step: the element the step before it pressed, read alone, is still the one confirmed before
@@ -761,7 +841,7 @@ class PlanRun:
         """An element's words, read alone, or None when they were not read: gone, refused, failed, a form not
         recognised. Not read in the whole tree instead: an element gone after its press is common (a Close, an OK)
         and the whole tree takes far longer. Not ``judged``: it confirms no step the gate judges."""
-        reply = await self._look(element_read_code(app, number), number, quiet=True)
+        reply = await self._look(element_read_code(app, number), _shows(number), quiet=True)
         if isinstance(reply, Reply) and reply.ok and "Tree: full" in reply.text:
             return tree_labels(reply.text).get(number) or None
         return None
@@ -775,14 +855,14 @@ class PlanRun:
         """
         # ``judged``: the step's confirmation, which the gate judges (``Desktop.judged_look``); not its recheck after a
         # yes, nor the whole tree below.
-        reply = await self._look(element_read_code(app, number), number, quiet=True, judged=judged)
+        reply = await self._look(element_read_code(app, number), _shows(number), quiet=True, judged=judged)
         if isinstance(reply, Reply) and reply.ok and "Tree: full" in reply.text:
             words = tree_labels(reply.text).get(number)
             if words:
                 return words
         # Not read on its own (refused, failed, gone, a form not recognised): the whole tree says whether it is there.
         record["target_read"] = "tree"
-        whole = await self._look(read_code(app), number)
+        whole = await self._look(read_code(app), _shows(number))
         if isinstance(whole, Reply) and whole.ok and _PARTIAL.search(whole.text):
             raise _Stop(f"not run: what element {number} shows now could not be read: the driver gave only what "
                         f"changed in {app}, not its whole tree; read it with computer_use")
@@ -791,7 +871,7 @@ class PlanRun:
             raise _Stop(f"not run: what element {number} shows now could not be read ({said})")
         return tree_labels(whole.text).get(number, [])
 
-    async def _look(self, code: str, number: int, *, quiet: bool = False, judged: bool = False) -> Reply | str | None:
+    async def _look(self, code: str, what: str, *, quiet: bool = False, judged: bool = False) -> Reply | str | None:
         """One of run_plan's own looks, through ``Desktop.look`` where the desktop has it (else ``read``).
 
         A timeout ends the plan with its report, saying so; any other failure is None when ``quiet``
@@ -801,15 +881,13 @@ class PlanRun:
         try:
             return await self._within_budget(look(code))
         except _DriverTimeout:
-            raise _Stop(f"not run: what element {number} shows now could not be read: the driver did not answer "
-                        "in time") from None
+            raise _Stop(f"not run: {what} could not be read: the driver did not answer in time") from None
         except TimeoutError:
-            raise _Stop(f"not run: the plan ran out of its time ({self._budget:g} s) reading what element "
-                        f"{number} shows now") from None
+            raise _Stop(f"not run: the plan ran out of its time ({self._budget:g} s) reading {what}") from None
         except Exception as error:  # noqa: BLE001 - as a read that failed
             if quiet:
                 return None
-            raise _Stop(f"not run: what element {number} shows now could not be read ({_said(error)})") from None
+            raise _Stop(f"not run: {what} could not be read ({_said(error)})") from None
 
     async def _look_before(self, app: Selector, record: dict) -> None:
         """The tree a screen_change is seen against: read just before its step, not left from earlier steps."""
@@ -837,10 +915,10 @@ class PlanRun:
             raise _Stop(RENUMBERED)
 
     def _rest_renumbered(self, app: Selector) -> bool:
-        """Whether a step still to run names an element by a number of an earlier driver session."""
+        """Whether a step still to run names an element or a window by a number of an earlier driver session."""
         ids_current = getattr(self._watch, "ids_current", None)
         return (ids_current is not None and not ids_current(app)
-                and any(step.element is not None for step in self._rest))
+                and any(numbered(step) for step in self._rest))
 
     async def _after_pause(self, app: Selector, holds: int, record: dict) -> None:
         """A fresh look after a pause: a window that became unusable, or a tree not the one last read, stops the plan."""
@@ -1000,7 +1078,7 @@ class PlanRun:
             raise _Stop(f"could not read {app}: {_short(reply.text)}")
         if _PARTIAL.search(reply.text):
             raise _Stop(f"the driver gave only what changed in {app}, not its whole tree; read it with computer_use")
-        self._since = []  # every tree read here becomes self._tree
+        self._since, self._since_look, self._focus_tree = [], [], reply.text  # every tree read here becomes self._tree
         return reply.text
 
     async def _report(self, app: Selector, lines: list[str], end: str) -> str:
@@ -1050,6 +1128,56 @@ RESTARTED_UNLISTED_HINT = (" (the app quit or restarted since it was last read: 
                            "listing the apps is not allowed here)")
 
 
+_BOX = re.compile(r"^\s*\[[ xX✓-]?\]\s*")  # a checkbox's state, as the driver writes it on macOS
+# On Linux and Windows the state is in the parentheses right after the role: "toggle button (off, focusable) Lights".
+# The role is the driver's own word, or one word of the app's language. Any other parentheses are the name's.
+_TOGGLE_STATES = re.compile(
+    r"^\s*(?:check ?box|switch|toggle(?: button)?|radio(?: button)?|(?=[^\s()]*[^\x00-\x7f])[^\s()]+) \([^()]*\)(?= \S)")
+_ON_OFF = re.compile(r"\b(?:on|off|mixed)\b")
+_STATE_WRITTEN = re.compile(r"\([^()]*\b(?:on|off|mixed)\b")  # after any role, or in the name: its value is not used then
+_ATTRIBUTE = re.compile(r", (?=[A-Z][A-Za-z ]*: )")  # where the driver starts an attribute after an element's name
+
+
+def _shows_state(text: str, words: str) -> bool:
+    """Whether a text is, or includes, the state a checkbox or switch shows, wherever the focus is: it is not a part
+    of that state, so the step may have been written with the driver's mark for it or without."""
+    return _has_state(text, words) or _has_state(without_focus(text), without_focus(words))
+
+
+def _has_state(text: str, words: str) -> bool:
+    """_shows_state for one form of the words: the text is in them, and not in them once the state is taken out. Its
+    value is its state only when no other is written ("check box (off) A, Value: on" is off), and counts only whole:
+    "完成" is not the value "未完成"."""
+    text_head, text_value = _head_and_value(text)
+    head, value = _head_and_value(own_words(words))
+    said, stateless = ", ".join(filter(None, (text_head, text_value))), _stateless(head)
+    others = [a for a in _ATTRIBUTE.split(text)[1:] if a != text_value]
+    if count_shown(said, stateless) or not set(others) <= set(_ATTRIBUTE.split(words)):
+        return False
+    if count_shown(said, head):
+        return True
+    if not value or stateless != head or _STATE_WRITTEN.search(head) or not has_toggle_role(head):
+        return False
+    return said in (value, value[7:], value[7:].strip(' "')) or (
+        text_value == value and count_shown(said, f"{head}, {value}") > 0)
+
+
+def _head_and_value(words: str) -> tuple[str, str]:
+    """An element's role, states and name, and its value ("Value: on") if it has one. Its other attributes (help,
+    description, actions) cannot be its state."""
+    head, *attributes = _ATTRIBUTE.split(words)
+    return head, next((a for a in attributes if a.startswith("Value: ") and a[7:].strip(' "')), "")
+
+
+def _stateless(head: str) -> str:
+    """An element's role, states and name without whether it is on: the box, or "on", "off" or "mixed" among its
+    states."""
+    if _BOX.match(head):  # the box is the state: parentheses may be the name's ("Lights (on)")
+        return _BOX.sub("", head)
+    states = _TOGGLE_STATES.match(head)
+    return head if states is None else _ON_OFF.sub("", states[0]) + head[states.end():]
+
+
 class _DriverTimeout(Exception):
     """One driver call took longer than the driver allows it, not the plan's own time running out."""
 
@@ -1066,9 +1194,10 @@ def _shows_new(text: str, before: str | None, after: str) -> bool:
 def _declared(step: Step, now: list[str], risky: bool) -> bool:
     """Whether the step said its element would become what it shows now: a tree_text check whose text the element
     shows (a Play button that becomes Pause, checked for "Pause"), or a screen_change, which says only that the app
-    changes and so covers no name that is hard to take back (``risky``: a Next that became Delete)."""
+    changes and so covers no name that is hard to take back (``risky``: a Next that became Delete). The focus the press
+    gave the element is no part of what it became."""
     expect = step.expect
-    if expect.kind == "tree_text" and expect.text and expect.text in "\n".join(now):
+    if expect.kind == "tree_text" and expect.text and expect.text in "\n".join([*now, *map(without_focus, now)]):
         return True
     return expect.kind == "screen_change" and not risky
 
@@ -1081,6 +1210,10 @@ def _changed(before: str, after: str) -> bool:
 def _body(tree: str) -> str:
     """A tree without the lines that say how it was read, which change on every read."""
     return "\n".join(line for line in tree.splitlines() if not line.startswith(("Tree:", "AX:")))
+
+
+def _shows(number: int | None) -> str:
+    return f"what element {number} shows now"
 
 
 def _said(error: BaseException) -> str:

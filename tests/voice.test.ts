@@ -723,3 +723,22 @@ it("offers an unapplied spoken edit for review without resuming or replacing typ
   expect(reduce({ ...notified, steering: { text: "pending", state: "sending", after: null } }, lost).draft).toBe("");
   expect(reduce(notified, { ...lost, heard: "别的指令" }).draft).toBe("");
 });
+
+it.each([
+  "已识别，但连接中断，未执行。请核对或重说。",
+  "已识别，但指令解析超时，未执行。请核对或重说。",
+  "Speech recognized but connection lost. Nothing ran. Review or repeat the instruction.",
+  "Speech recognized but intent timed out. Nothing ran. Review or repeat the instruction.",
+])("uses the existing pause draft once for Qwen recovery (%s)", (note) => {
+  const paused = state([
+    { type: "live_voice", voice_provider: "qwen", on: true, connected: false, spent_usd: 0, reason: "" },
+    { type: "ui/open" }, { type: "ui/submit", task: "t1", text: "写一段程序", at: 0 },
+    { type: "paused", task: "t1", reason: "Holding…", resumable: true },
+    { type: "voice_alert", text: `${note}: “改成汇编”` },
+  ]);
+  const lost = { type: "voice_intent", intent: "pause", done: true, heard: "改成汇编", text: "", note } as const;
+  expect(reduce(reduce(paused, lost), lost)).toMatchObject({ phase: "paused", draft: "改成汇编", typed: true });
+  expect(reduce({ ...paused, draft: "已有文字", typed: true }, lost).draft).toBe("已有文字");
+  expect(reduce(paused, { ...lost, heard: "另一条指令" }).draft).toBe("");
+  expect(reduce({ ...paused, phase: "done" }, lost).draft).toBe("");
+});

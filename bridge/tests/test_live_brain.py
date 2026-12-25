@@ -1860,3 +1860,47 @@ def test_a_correction_has_the_request_beside_it_and_a_new_connection_gets_both_u
     ask(b, history)
     record = sent(1)[0][1]
     assert whole in record and change in record
+
+
+@pytest.mark.parametrize("title", ["勾选 Verified", "点击 Verified 复选框", "勾选“Verified”复选框", "Check the Verified checkbox"])
+def test_point_by_named_checkbox_prefers_its_number(title):
+    tree = "Window 0\nTree: full\n3 [ ] checkbox Verified | 4 button Save"
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title=title, at=[59, 613])]])
+    history = [SYSTEM, {"role": "user", "content": "勾选 Verified"}]
+    ask(b, history)
+    code = ask(b, history + result("c1", tree, png(524, 310))).calls[0]["args"]["code"]
+    assert "element(3)" in code and "point(" not in code
+
+
+def test_named_checkbox_does_not_guess_a_duplicate_or_partial_name():
+    args = {"at": [59, 613], "title": "勾选 Verified"}
+    for tree in ["3 [ ] checkbox Verified | 4 [ ] checkbox Verified", "3 [ ] checkbox Verified by mail"]:
+        assert live_brain._as_titled(args, tree) == args
+
+
+def test_three_point_misses_survive_a_fresh_look_at_the_same_picture():
+    pic = png(524, 310)
+    click = lambda i: act(i, "click", app=1, title="Click here", at=[59, 613])
+    b = brain([[act(1, "look", app=1)], [click(2)], [click(3)], [act(4, "look", app=1)],
+               [click(5)], [act(6, "look", app=1)], [click(7)], [act(8, "click", app=1, title="Click Verified", element=3)]])
+    history = [SYSTEM, {"role": "user", "content": "Check Verified"}]
+    for i in range(1, 7):
+        assert ask(b, history).calls[0]["id"] == f"c{i}"
+        history += result(f"c{i}", DONE, pic)
+    assert ask(b, history).calls[0]["id"] == "c8"
+
+
+@pytest.mark.parametrize("platform,element,press", [("darwin", 3, True), ("darwin", 4, False), ("win32", 3, False)])
+def test_mac_checkbox_uses_accessibility_action_and_rereads(monkeypatch, platform, element, press):
+    import sys
+
+    tree = "Window 0\nTree: full\n3 [ ] checkbox Verified | 4 button Save"
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Click", element=element)]])
+    history = [SYSTEM, {"role": "user", "content": "Check the box and save"}]
+    ask(b, history)
+    monkeypatch.setattr(sys, "platform", platform)
+    code = ask(b, history + result("c1", tree, png(524, 310))).calls[0]["args"]["code"]
+    if press:
+        assert 'element(3).perform_action("AXPress")' in code and "full=True" in code
+    else:
+        assert f"element({element}).click()" in code

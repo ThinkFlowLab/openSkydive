@@ -180,7 +180,7 @@ It must print `63c798ba4fe73c9a92c4d15fa58ca9739774d83bfcd7911d5d2c58310fbd9146`
 
 Restart openSkydive first: the agent looks for the model when it is built, which happens when the app opens.
 
-Settings → Models says, under "Fast local model", whether `locate` and `watch_and_click` are on and, if not,
+Settings → Models says, under "Click helper on this computer (fast local model)", whether `locate` and `watch_and_click` are on and, if not,
 why not. `openskydive --doctor` prints the same line (`local_model`; see [Check your setup](setup-check.md)).
 Both run the checks below without loading the model, and both take a few seconds (Settings keeps the answer
 for a minute). "On" means the tools are offered: the model loads at its first use.
