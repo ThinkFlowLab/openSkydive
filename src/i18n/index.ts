@@ -25,3 +25,7 @@ export const fill = (text: string, values: Readonly<Record<string, string | numb
     if (!Object.hasOwn(values, name)) throw new Error(`No value for {${name}} in “${text}”`);
     return String(values[name]);
   });
+
+/** The form of `forms` for this many, by the language's own plural rules, with `{count}` filled in. A language adds the forms it needs. */
+export const counted = (forms: Readonly<Record<string, string>> & { other: string }, count: number, locale: UiLocale): string =>
+  fill(forms[new Intl.PluralRules(locale).select(count)] ?? forms.other, { count });

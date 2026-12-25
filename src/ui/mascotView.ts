@@ -1,7 +1,9 @@
 import type { OverlayState, Phase } from "../core/overlayState";
 import { attachDrag, type DragCommands } from "./barDrag";
 import type { Schedule } from "./barSizer";
+import { fill, textIn } from "../i18n";
 import { el } from "./dom";
+import { ownWords } from "./ownWords";
 import type { Invoker } from "./shellSync";
 
 export type Pose = "sitting" | "peek" | "left" | "laptop" | "hop" | "happy" | "sleepy";
@@ -24,21 +26,22 @@ const POSES: Record<Phase, Pose> = {
 export const poseFor = (state: OverlayState): Pose => POSES[state.phase];
 
 function headline(state: OverlayState): string {
+  const { mascot } = textIn(state.uiLocale).bar;
   switch (state.phase) {
     case "idle":
       return "";
     case "prompt":
-      return "Listening";
+      return mascot.listening;
     case "thinking":
-      return "Thinking";
+      return mascot.thinking;
     case "working":
-      return state.step?.title ?? "Working";
+      return state.step?.title ?? mascot.working;
     case "guiding":
-      return state.guide?.title ?? "Guiding";
+      return state.guide?.title ?? mascot.guiding;
     case "confirm":
       return state.confirm?.question ?? "";
     default:
-      return state.message;
+      return ownWords(state.message, state.uiLocale);
   }
 }
 
@@ -70,6 +73,7 @@ export function createMascotView(root: HTMLElement, shell: Invoker, schedule: Sc
       const replay = pose === "sleepy" ? `?crash=${++crashes}` : "";
       picture.setAttribute("src", `/mascot/glide-${pose}.svg${replay}`);
     }
-    button.setAttribute("aria-label", line === "" ? "openSkydive: ready. Click to open." : `openSkydive: ${line}`);
+    const { mascot } = textIn(state.uiLocale).bar;
+    button.setAttribute("aria-label", line === "" ? mascot.ready : fill(mascot.now, { line }));
   };
 }
