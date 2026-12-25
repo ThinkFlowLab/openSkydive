@@ -6,7 +6,7 @@ it says ``target process exited or changed``, and list_windows does not renew it
 does (desktop 12-16, QA plan_check restart). In the live QA suite, which reopens Calculator before
 each run, two of four warm runs spent two model calls on it: a read that failed, then list_apps.
 
-``Refresher`` does three things, for both agents:
+``Refresher`` does four things, for both agents:
 
 - at a task's start, before its first model call, it lists the apps once and the model is given the listing
   with the request (``opening``, ``with_apps``): without it the model guessed an app's name, the read failed
@@ -21,7 +21,8 @@ each run, two of four warm runs spent two model calls on it: a read that failed,
 - after a ``computer_use`` call whose app the driver does not find, it gives the names of the apps there are, running
   and closed (the driver's error names none, and the model spent a call on listing them itself), and tells the model
   to use one of them only if it is the same app, else to say so and stop there: in a live run the model went on
-  looking for an app that is not installed until it was stopped. The call is not run again with another name.
+  looking for an app that is not installed until it was stopped. The call is not run again with another name;
+- after a look at the whole Windows screen it says how to open an icon on the desktop (``desktop_note``).
 
 Listing is a look the bridge makes on its own. It is asked of the run's ``Authorizer.may_look``, which
 waits while the run is paused and refuses what Private mode does not share (computer.list_apps reaches
@@ -102,6 +103,34 @@ def closed_not_listed_note(platform: str) -> str:
     look = ("computer.list_apps() does not list them here either; a read by the name an app is installed under opens it"
             if platform == "win32" else "print(computer.list_apps()) shows them: look there before you say an app is not found")
     return "\n(That list has only apps that are running. Installed apps that are not running are left out of it. " + look + ".)"
+
+
+# The desktop's own line in the Windows driver's look at the whole screen. The driver writes a window's title as a
+# JSON string, so a title cannot make a line of this form. "explorer" is the process's name in every language.
+_WHOLE_SCREEN = re.compile(r"^Desktop: full view$", re.MULTILINE)
+_DESKTOP_WINDOW = re.compile(r'^  "((?i:explorer))" — "Program Manager" \([^()\n]*\) window=([0-9]+); '
+                             r"application: computer\.app\(([0-9]+)\)$", re.MULTILINE)
+_EXPLORER_WINDOW = re.compile(r'^  "(?i:explorer)" — .*$', re.MULTILINE)
+# After a blank line: the toolkit's history knows a result by its own text and what follows a blank line (history.py).
+DESKTOP_NOTE = ('\n\n(The desktop\'s icons are in window {window} of computer.app({app}). To open one, read '
+                'computer.app({app}).read(window={window}, view="tree") and use the item\'s "Invoke.Invoke" action '
+                "(perform_action): it does not take the user's mouse.)")
+
+
+def desktop_note(text: str, platform: str) -> str:
+    """How to open an icon on the desktop, after a look at the whole screen on Windows; "" for anything else. The
+    driver says it only when the desktop's app is read (patch 0025); a model that saw the picture alone
+    double-clicked the icon with the user's mouse, which asks first (2 of the 4 stops in live runs, 12-25)."""
+    if platform != "win32" or not _WHOLE_SCREEN.search(text):
+        return ""
+    lines = _DESKTOP_WINDOW.findall(text)
+    if not lines:
+        return ""
+    name, window, number = lines[-1]  # windows are listed front to back: a folder of that name comes before the desktop
+    # By its name the question before a step knows the app; by a number only after a list of apps gave it (runs of
+    # 12-25: the icon's own action was asked about). Two apps of that name: the number is the only one that tells.
+    shared = any(not line.endswith(f"; application: computer.app({number})") for line in _EXPLORER_WINDOW.findall(text))
+    return DESKTOP_NOTE.format(window=window, app=number if shared else f'"{name}"')
 
 
 # What both agents are told up front (preamble.py puts it before every request): the same words on each path.
@@ -291,10 +320,12 @@ class Refresher:
 
     async def call(self, name: str, inputs: dict) -> Any:
         output = await self._call(name, inputs)
-        if name != "computer_use" or getattr(output, "success", True):
+        if name != "computer_use":
             return output
         text = _text(output)
-        if restarted(text):
+        if getattr(output, "success", True):
+            note = desktop_note(text, sys.platform)
+        elif restarted(text):
             note = RESTART_NOTE if await self.list("after_restart") else NOT_LISTED_NOTE
         elif NOT_FOUND.search(text):
             note = NOT_FOUND_NOTE + await self._names()

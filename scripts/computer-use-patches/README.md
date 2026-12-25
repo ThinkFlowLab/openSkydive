@@ -86,6 +86,13 @@ Each patch's note says what it does in full. In short:
 - `0033-type-text-through-the-queue-of-a-window-without-a-text-field-on-windows.patch`: on Windows text typed into a
   window without a text field, such as a calculator, goes through the window's message queue, where the window looks
   for it, and the receipt says when no text of the window changed.
+- `0034-leave-out-the-read-after-a-click-nobody-judges-on-linux.patch`: on Linux a click with `settle="reported"` (0013)
+  that was sent as the control's own action is answered without reading the whole window after it, when the application
+  has reported a change while 0032 waited for one. With no change reported the window is read as before. 0044 makes that
+  wait tell what it heard; without it the window is always read. run_plan gives the option for a click that has no check
+  and is followed by a click on another numbered element, which it reads again itself.
+- `0035-ask-about-the-mouse-only-when-it-is-needed-on-linux.patch`: on Linux a click on an element whose own action is
+  ready no longer asks the application where the mouse would have to click; that was never used.
 - `0037-write-repeated-read-records-once-on-linux.patch`: on Linux a reply holds each repeated read record once. What a
   caller gets is the same; the reply for a web page is half as long.
 - `0038-open-list-items-that-can-only-be-opened-on-windows.patch`: on Windows an ordinary click on a list item that can
@@ -101,6 +108,8 @@ Each patch's note says what it does in full. In short:
 - `0042-read-a-windows-tree-with-fewer-questions-on-windows.patch`: on Windows a read no longer parses and writes
   again a tree that it only passes on, asks for pattern properties only where the pattern is, takes window
   handles together with the elements, and throws no exception for a field that an element does not have.
+- `0044-do-not-take-a-clock-for-the-answer-to-an-action-on-linux.patch`: on Linux the wait of 0032 is not over before a
+  GTK 4 or Qt button can have acted, and what changes by itself (a clock, a progress bar) does not end it. 0034 needs it.
 - `0045-keep-a-click-in-the-window-in-front-from-becoming-a-drag-on-windows.patch`: on Windows a left click in the window
   in front is pressed and released in one step. A file list could take the pause between the two for a drag, and a double
   click then waited until the time limit. If it still becomes a drag, the click is reported as not confirmed.
