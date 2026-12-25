@@ -82,6 +82,8 @@ Each patch's note says what it does in full. In short:
   only be opened (a row in Settings) opens it. Such a window ignores mouse button messages, and the receipt says so.
 - `0039-double-click-in-a-list-view-behind-another-window-on-windows.patch`: on Windows a click or double click in a
   native list view, such as a desktop icon, no longer waits for itself while another window is in front.
+- `0041-keep-pasted-text-until-the-control-has-it-on-linux.patch`: on Linux, pasted text stays on the clipboard
+  until the target control reports inserted text, for 1 s at most, so Chrome no longer pastes nothing.
 
 ## Adding a patch
 
