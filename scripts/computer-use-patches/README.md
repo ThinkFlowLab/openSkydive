@@ -66,9 +66,9 @@ Each patch's note says what it does in full. In short:
   Explorer opens one folder window at This PC when only the desktop and the taskbar are there, and the lists say so.
 - `0026-handle-repeated-records-once-on-windows.patch`: on Windows a read handles the records that almost every element
   repeats (absent fields, empty relations) once, not at every element. The reply is the same.
-- `0034-open-list-items-that-can-only-be-opened-on-windows.patch`: on Windows an ordinary click on a list item that can
+- `0038-open-list-items-that-can-only-be-opened-on-windows.patch`: on Windows an ordinary click on a list item that can
   only be opened (a row in Settings) opens it. Such a window ignores mouse button messages, and the receipt says so.
-- `0037-double-click-in-a-list-view-behind-another-window-on-windows.patch`: on Windows a click or double click in a
+- `0039-double-click-in-a-list-view-behind-another-window-on-windows.patch`: on Windows a click or double click in a
   native list view, such as a desktop icon, no longer waits for itself while another window is in front.
 
 ## Adding a patch
