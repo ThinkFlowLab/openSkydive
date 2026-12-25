@@ -69,9 +69,6 @@ Each patch's note says what it does in full. In short:
   say so and name the action that opens an item on the desktop.
 - `0026-handle-repeated-records-once-on-windows.patch`: on Windows a read handles the records that almost every element
   repeats (absent fields, empty relations) once, not at every element. The reply is the same.
-- `0027-click-an-element-without-the-picture-after-it-on-windows.patch`: `Element.click(observe="none")` leaves out the
-  read after that click. openSkydive uses it for a plan's clicks on Windows, whose picture nobody looks at. It is written
-  on top of patch 0013, whose own option openSkydive does not use.
 - `0030-ask-for-a-linux-window-in-one-go.patch`: on Linux a read asks for the facts of many controls at once instead
   of waiting for each reply. The content is the same; the patch says what was measured.
 - `0032-wait-for-the-answer-to-an-action-by-number.patch`: on Linux, an action on an element by number ends when the

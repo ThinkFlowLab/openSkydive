@@ -1,7 +1,7 @@
-"""Does leaving out the picture after a click (OPENSKYDIVE_PLAN_QUICK_CLICKS, driver patch 0027) lose or misplace clicks?
+"""Does an early picture after a click (OPENSKYDIVE_PLAN_QUICK_CLICKS, driver patch 0013) lose or misplace clicks?
 
 Windows only, no model and no key. Real clicks on Calculator: 20 a pass in a fixed order, as run_plan carries them out
-(its checks of each element included), 10 passes with every picture and 10 without, taken in turn. The display after
+(its checks of each element included), 10 passes as before and 10 with early pictures, taken in turn. The display after
 each half of a pass must hold exactly the digits clicked. Repeated digits are in the order on purpose: two clicks on one
 key are where a click is most easily lost. The bridge's questions are left out: they only add time between two clicks.
 Not covered: an app whose buttons change, move or open a dialog after a click. Calculator's never do, so exit code 0
@@ -10,8 +10,8 @@ means that no click is lost, not that a plan notices a change that comes late: p
 First open Calculator (English, Standard mode, one window; the classic win32calc.exe of Windows Server works too), then
 leave the mouse and keyboard alone. About 10 minutes, from the repository's folder (the agent writes logs there):
   bridge\\.venv\\Scripts\\python qa\\live\\plan_quick_clicks.py --out results.json
-Exit code: 0 no click lost or wrong; 1 one was without the pictures: the default must go back to off; 2 the test says
-nothing (it could not run, clicks were lost without them too, or no picture was left out).
+Exit code: 0 no click lost or wrong; 1 one was with early pictures: the default must go back to off; 2 the test says
+nothing (it could not run, clicks were lost without them too, or no picture was early).
 The judging alone, on any system, with no window: --selftest.
 """
 
@@ -27,7 +27,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bridge"))
 
-HALVES = ("7785009123", "4416620538")  # 20 clicks; two halves, since the display holds 16 digits
+HALVES = ("7785009123", "4416620538")  # 20 clicks; two halves, since a plan holds 12 steps and the display 16 digits
 KEYS = dict(zip("0123456789", ("Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine")))
 # "Display is" in the new Calculator, "Result" in the classic one: "57 " in quotes while a number is typed, 57 after "=".
 DISPLAY = re.compile(r"""(?:Display is |Result, Value: "?)([-\d,. \u00a0\u202a-\u202f]*\d)""")
@@ -75,7 +75,7 @@ def judge(halves: list[dict]) -> tuple[int, str]:
         return 1, f"{bad(after)} of {len(after)} halves wrong with the setting, {bad(before)} of {len(before)} without"
     if bad(before):
         return 2, f"no result: {bad(before)} of {len(before)} halves were wrong without the setting"
-    # The clicks with no picture are counted as the plan asked for them; only the time shows that none was taken.
+    # The early pictures are counted as the plan asked for it; only the time shows that the driver took them.
     if statistics.median(h["seconds"] for h in after) >= statistics.median(h["seconds"] for h in before):
         return 2, "no result: the clicks were no faster with the setting, so it may have had no effect"
     return 0, f"no click lost or wrong in {sum(len(h['wanted']) for h in after)} clicks with the setting"
@@ -112,7 +112,7 @@ async def with_desktops(work) -> None:
 
     env = {**os.environ, driver_options.PLAN_QUICK_CLICKS: "1"}
     if not driver_options.plan_quick_clicks(env):
-        raise SystemExit("The installed driver does not have patch 0027: run scripts\\setup-agent.ps1 first.")
+        raise SystemExit("The installed driver does not have patch 0013: run scripts\\setup-agent.ps1 first.")
 
     async def allowed(title, code, **options):
         return None

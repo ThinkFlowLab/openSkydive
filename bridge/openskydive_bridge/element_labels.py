@@ -157,18 +157,9 @@ def _cells_on(line: str, indent: int, records: list[tuple[int, Columns]]) -> Ite
             yield element.number, f"{role} {element.words}"
 
 
-_VISUAL_LABEL = re.compile(r", Visual label: (\d{1,8})(?=,|[ \t]*$)")
-
-
 def tree_labels(tree: str) -> dict[int, list[str]]:
     """Each element number the tree shows and its words (role first), every time it shows it: one pass."""
     return {number: labels.all() for number, labels in _tree_labels(tree).items()}
-
-
-def text_inside(words: str) -> int | None:
-    """The number of the text drawn inside this element, which its line ends in ("button Plus, Visual label: 57")."""
-    found = _VISUAL_LABEL.search(words)
-    return int(found[1]) if found else None
 
 
 class ElementLabels:
@@ -214,12 +205,6 @@ class ElementLabels:
     def words(self, number: int) -> list[str]:
         """Every label this element number had in the trees seen so far."""
         return self._risky.get(number, []) + self._words.get(number, [])
-
-    def around(self, number: int) -> int | None:
-        """The button last seen with ``number`` as the text inside it, in whichever app."""
-        latest = chain(((n, words[-1]) for n, words in reversed(self._risky.items())),
-                       ((n, words[0]) for n, words in reversed(self._words.items())))
-        return next((n for n, words in latest if words.startswith("button ") and text_inside(words) == number), None)
 
     def of(self, code: str) -> str:
         """Every label the elements this code names had in the trees seen so far, one line each: what the code surely acts

@@ -20,7 +20,6 @@ from dataclasses import dataclass
 
 from .app_selector import DESCRIPTION as APP_DESCRIPTION
 from .app_selector import MAX_CANDIDATES, Selector, candidates, selector
-from .element_labels import tree_labels
 from .gate import _ROLES
 from .tree_lines import elements_on
 
@@ -28,7 +27,7 @@ TOOL = "run_plan"
 KINDS = ("click", "double_click", "type", "key", "scroll", "wait")
 EXPECT_KINDS = ("tree_text", "screen_change", "region_change", "none")
 DIRECTIONS = ("up", "down", "left", "right")
-MAX_STEPS = 24
+MAX_STEPS = 12
 MAX_WAIT = 10.0
 # The most characters one type step may type. A step that sends input is cut at code_loop.INPUT_CALL_LIMIT (15 s), and
 # a cut step has typed only part of its text; 200 characters leave 75 ms a character. Not measured on a desktop: the
@@ -81,8 +80,7 @@ STEP_SCHEMA = {
             "additionalProperties": False,
             "required": ["kind"],
             "properties": {
-                "kind": {"type": "string", "enum": list(EXPECT_KINDS),
-                         "description": "Keys of a keypad, Clear included: none, and tree_text with the result on the last one."},
+                "kind": {"type": "string", "enum": list(EXPECT_KINDS)},
                 "text": {"type": "string", "description": "tree_text: exact text the tree will then contain."},
             },
         },
@@ -123,7 +121,6 @@ a model turn. Where the tree does not show the targets (a page drawn in a canvas
 predict (a page loads, a menu or dialog opens, a list scrolls).
 
 - `app` is the exact selector you passed to computer.app(...); element numbers are that App's.
-- `steps` has at most {MAX_STEPS} steps; a longer plan is refused and none of it runs.
 - Each step: `kind` ({", ".join(KINDS)}), `title`, and its place: `element` with `label` (the words
   after the number in the tree), or `at`, a point in the app's latest screenshot.
 - `expect` is checked right after the step: `tree_text` with `text` (the tree will then contain
@@ -136,10 +133,8 @@ predict (a page loads, a menu or dialog opens, a list scrolls).
   switch or radio button needs `tree_text`.
 - Check only text that will show exactly so once the step is done. While a number or sum is typed a
   display often shows the whole entry (`text 12×7`), not the key just pressed: give those steps `none`
-  and check the result on the last one (`text 84` after =). Write a result as the app shows numbers: many
-  group the digits (`1,368`, not `1368`). A failed check says what the app shows there instead.
-- A step that may change nothing (Clear on a display that may be at 0, a tab that may be open) gets
-  `none` and stays in one plan with the steps after it: its check would fail and end the plan.
+  and check the result on the last one (`text 84` after =). A failed check says what the app shows
+  there instead.
 - A step whose check fails ends the plan; you get the tree and what ran. So does a dialog of the app
   coming to block its window, or its current window changing, after a step whose `expect` is not
   `screen_change`. Nothing runs while the app's window is minimized, on another desktop space or
@@ -235,7 +230,6 @@ class Step:
     seconds: float = 0.0
     risky: bool = False
     window: int | None = None  # where typing or a key with no element goes, as the tree numbers it
-    corrected: str = ""  # what the report says when the step presses another key than the model wrote (_digit_key)
 
     def risk(self) -> str | None:
         """Why this step needs the user's yes before it runs, or None."""
@@ -341,17 +335,6 @@ def caption_fields(tree: str) -> dict[int, int]:
     return {int(m[1]): int(m[3]) for m in pairs}
 
 
-def button_of_icon(tree: str, icon: int, label: str | None) -> int:
-    """The button whose own icon or caption ``icon`` is, when ``label`` is the button's; else ``icon`` itself.
-
-    On Windows a button's line ends in the number of the text inside it ("56 button Plus, Visual label: 57"), and a
-    model may take that number for the button's. Only the button that says so itself, alone, and has the label."""
-    owners = [int(m[1]) for m in re.finditer(rf"(?m)^[ \t+~]*(\d{{1,8}}) [^\n]*, Visual label: {icon}(?=,|[ \t]*$)", tree)]
-    if not label or len(owners) != 1 or labels_match(label, element_label(tree, icon), str(icon)):
-        return icon
-    return owners[0] if labels_match(label, element_label(tree, owners[0]), str(owners[0])) else icon
-
-
 def element_line(tree: str, number: int) -> str:
     return _element(tree, number)[0]
 
@@ -421,27 +404,14 @@ def _one_form(words: str) -> str:
     return _NUMBER_VALUE.sub(lambda m: f'Value: "{m[1] or m[2]}"', words)
 
 
-_GROUPED = re.compile(r"(?<![\d.,])\d{1,3}(?:,\d{3})+(?![\d,])")
-
-
-def _ungrouped(text: str) -> str:
-    """The text with each number written without the commas between its groups of three digits."""
-    return _GROUPED.sub(lambda m: m[0].replace(",", ""), text)
-
-
 def count_shown(text: str, tree: str, entered: tuple[list[str], list[str]] | None = None) -> int:
     """How often the tree's words show this text, as a whole token where it starts or ends with a letter
     or a digit: "5" is not in "59". A number given as a control's value is the whole value, in either form
-    the driver writes it; a number of four digits or more counts with its groups parted by commas or not, as apps
-    write 1368 both ways, except where the text names a ``Value:``; where the comma is the decimal mark, 1,368 counts
-    as 1368 too. The driver's focus mark counts only for a text that has it. With ``entered`` (typed texts, runs of
-    pressed keys), only outside what those put on screen."""
+    the driver writes it. The driver's focus mark counts only for a text that has it. With ``entered`` (typed
+    texts, runs of pressed keys), only outside what those put on screen."""
     if _FOCUS_MARK not in text:
         tree = _tree_without_focus(tree)
     text, words = visible(text), visible(words_of(tree))
-    if re.search(r"\d{4}", _ungrouped(text)) and "Value:" not in text:
-        text, words = _ungrouped(text), _ungrouped(words)
-        entered = entered and ([_ungrouped(t) for t in entered[0]], entered[1])
     if entered is not None:
         words = _hide_input(words, *entered)
     if _UNCLOSED_NUMBER.search(text):
@@ -554,11 +524,10 @@ def check_is_input(text: str, steps, before: str | None, after: str) -> bool:
     text or of a run of pressed keys; or, with those entries (whole) blotted out of both trees, the text no
     longer shows more often after the steps than before them."""
     typed, runs = entered(steps)
-    sources = [_ungrouped(source) for source in (*typed, *runs)]
-    value = _ungrouped(visible(text)).strip().strip("\"'").strip()
+    value = visible(text).strip().strip("\"'").strip()
     parts = value.split(None, 1)
     for candidate in {value, parts[1].strip("\"'") if len(parts) == 2 else ""}:
-        if candidate and any(candidate in source for source in sources):
+        if candidate and any(candidate in source for source in (*typed, *runs)):
             return True
     hidden_after = count_shown(text, after, (typed, runs))
     return hidden_after <= (0 if before is None else count_shown(text, before, (typed, runs)))
@@ -933,16 +902,8 @@ def read_step(data: object, tree: str | None) -> Step:
             raise InvalidStep("window is for type or key without an element")
         if tree is not None and (why := other_window(window, tree)) is not None:
             raise InvalidStep(why)
-    corrected = ""
     if element is not None:
-        if tree is not None:
-            element = button_of_icon(tree, element, label)
         _check_element(element, label, tree)
-        if kind in ("click", "double_click") and tree is not None:
-            written = element
-            element, label = _digit_key(title, element, label, tree)
-            if element != written:
-                corrected = f"; pressed element {element}, the key its title names, not element {written}"
         if kind == "type" and tree is not None:
             if (field := caption_fields(tree).get(element)) is not None:
                 raise InvalidStep(f"type needs the text field (element {field}), not its caption")
@@ -951,7 +912,7 @@ def read_step(data: object, tree: str | None) -> Step:
                           "showing its new state")
     if kind in ("type", "key") and tree is not None and is_secret_field(tree, element):
         risky = True  # the user's policy: a password is typed only after the user said yes (gate.py)
-    return Step(kind, title, expect, element, label, at, text, direction, pages, seconds, risky, window, corrected)
+    return Step(kind, title, expect, element, label, at, text, direction, pages, seconds, risky, window)
 
 
 def _expect(data: object) -> Expect:
@@ -984,41 +945,6 @@ def _check_element(element: int, label: str | None, tree: str | None) -> None:
 def numbered(step: Step) -> bool:
     """Whether the step names an element or a window by a number the driver gave it, which a reset ends."""
     return step.element is not None or step.window is not None
-
-
-_DIGITS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
-_PRESS_DIGIT = re.compile(r"(?:press|click|tap|enter)(?: the)?(?: (key|digit|number|button))? ([0-9])", re.I)
-
-
-def _digit(labels: list[str]) -> int | None:
-    """The digit that is a button's whole name, in figures or in words ("button Seven, Visual label: 76"), or None."""
-    for shown in labels:
-        role, _, name = _name(shown.split(",")[0]).partition(" ")
-        if role == "button" and (name in _DIGITS or re.fullmatch("[0-9]", name)):
-            return _DIGITS.index(name) if name in _DIGITS else int(name)
-    return None
-
-
-def _digit_key(title: str, element: int, label: str | None, tree: str) -> tuple[int, str | None]:
-    """The key a step titled "Press 1" presses, and its label. A model often takes the first row of a keypad's tree
-    (7, 8, 9) for 1, 2, 3. The title is what the user is shown, so a step on another digit's key goes to the one
-    button with the title's digit; with none or several of them it is refused. A title that is only a number changes
-    nothing: it may count the plan's steps. "Enter digit 1" can mean the first digit of a code, so it is refused too."""
-    wanted = _PRESS_DIGIT.fullmatch(title.strip())
-    if wanted is None:
-        return element, label
-    digit, shown = int(wanted[2]), tree_labels(tree)  # with the role a heading gives a key
-    if _digit(shown.get(element, [])) in (None, digit):
-        return element, label
-    if (wanted[1] or "key").lower() != "key":
-        raise InvalidStep(f"the step is titled {title!r}, which can mean a place in a code, and its element is the key "
-                          f"{element_label(tree, element)!r}; title the step with the key it presses, such as "
-                          "'Press 7', and use the number written in front of that key in the tree")
-    keys = [number for number, labels in shown.items() if _digit(labels) == digit]
-    if len(keys) == 1:
-        return keys[0], element_label(tree, keys[0])
-    raise InvalidStep(f"the step is titled {title!r} and its element is the key {element_label(tree, element)!r}; "
-                      f"find the key {_DIGITS[digit]} ({digit}) in the tree and use the number written in front of it")
 
 
 def names_elements(data: object) -> bool:
@@ -1089,9 +1015,6 @@ def unchecked_then_focus(before: list[Step], step: Step) -> bool:
     return False
 
 
-_PLAN_ENDS = frozenset({"done", "summary"})
-
-
 def read_plan(data: object, tree: str | None) -> Plan:
     """The plan in a tool input: every step is checked; the valid ones before the first invalid one run, except that a
     type step longer than MAX_TYPE_CHARS anywhere in the plan stops all of it."""
@@ -1108,10 +1031,6 @@ def read_plan(data: object, tree: str | None) -> Plan:
     raw = data.get("steps")
     if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_STEPS:
         raise InvalidStep(f"steps must be a list of 1 to {MAX_STEPS} steps")
-    if isinstance(raw[-1], dict) and _PLAN_ENDS & set(raw[-1]):
-        # A model often writes the plan's `done` and `summary` in its last step, which has no such fields.
-        data = {name: raw[-1][name] for name in _PLAN_ENDS & set(raw[-1])} | data
-        raw = [*raw[:-1], {name: value for name, value in raw[-1].items() if name not in _PLAN_ENDS}]
     done = data.get("done") is True
     summary = data.get("summary") if isinstance(data.get("summary"), str) else ""
     # The length of a type step's text does not depend on the screen, so it is checked for every step before any runs:
@@ -1166,13 +1085,13 @@ def _at(step: Step) -> str:
 def step_code(app: Selector, step: Step, *, quick: bool = False) -> str | None:
     """The SDK code that carries out this step through the app's object input; None for a wait.
 
-    ``quick``: a click of an element with no picture after it (driver patch 0027; ``PlanRun._unseen`` says when)."""
+    ``quick``: a click of an element whose picture may be taken early (driver patch 0013; ``PlanRun._quick`` says when)."""
     target = _place(app, step)
     window = "" if step.window is None else f", window={step.window}"
     match step.kind:
         case "click":
             if quick and step.element is not None:
-                return f'{target}.click(observe="none")'
+                return f'{target}.click(settle="reported")'
             return f"{target}.click()" if step.element is not None else f"{target}.click({_at(step)})"
         case "double_click":
             option = "ClickOption(count=2)"

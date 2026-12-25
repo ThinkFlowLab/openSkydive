@@ -108,8 +108,7 @@ TIMEOUTS = {"tree_text": 2.5, "screen_change": 2.0, REGION_CHANGE: REGION_TIMEOU
 # with none.
 PLAN_BUDGET = 3300.0
 POLL = 0.15
-# How long the driver waits after a click before its picture. A click with no picture that is not quick (PlanRun._quick)
-# is waited for here as long, and after a quick one the report waits it.
+# How long the driver waits after a click before its picture. After a quick click (PlanRun._quick) the report waits it.
 CLICK_SETTLE = 0.5
 # After a yes that took longer than this (a question was open), a step's element is read again before it runs.
 RECHECK_AFTER = 0.2
@@ -130,7 +129,7 @@ HELD = Held()
 
 
 class Desktop(Protocol):
-    # Optional, off without it: ``quick_clicks``, whether the picture after a click may be left out (PlanRun._unseen).
+    # Optional, off without it: ``quick_clicks``, whether the picture after a click may be taken early (PlanRun._quick).
     # risky: the step is hard to take back, so the bridge asks the user first (when confirmations are on).
     # quick: the code is such a click, written by the plan (passed only then).
     async def act(self, title: str, code: str, *, risky: bool = False,
@@ -186,7 +185,6 @@ _REFUSALS = (
     ("ambiguous_app", r"more than one running app answers to"),
     ("steps", r"steps must be a list"),
     ("element_label", r"is .* in the tree, not "),
-    ("digit", r"its element is the key "),
     ("element_missing", r"is not in the app's tree now"),
     ("label_missing", r"give `label` with `element`"),
     ("focus_unchecked", r"into whatever has the focus"),
@@ -473,7 +471,7 @@ class PlanRun:
             picture_before = await self._picture_before(app, step, record)
 
         seen: list[str] | None = None
-        unseen = quick = False
+        quick = False
         while True:
             await self._boundary(app, record)
             await self._pressed_still(app, number, record)
@@ -513,13 +511,12 @@ class PlanRun:
 
                 hook = (confirmed if step.expect.kind == REGION_CHANGE or seen is not None or step.window is not None
                         else None)
-                unseen = not asked and self._unseen(step)
-                quick = unseen and self._quick(step)
+                quick = not asked and self._quick(step)
                 record.pop("quick", None)  # from an attempt that a pause held back
                 if quick:
                     record["quick"] = True
                 try:
-                    reply = await self._act(step, step_code(app, step, quick=unseen), asked, record, hook, quick=unseen)
+                    reply = await self._act(step, step_code(app, step, quick=quick), asked, record, hook, quick=quick)
                 except _Stop:
                     if seen and record.get("result") in ("timed out", "error") and self._deadline > self._clock():
                         # (With the plan's own time used up nothing more can be read, and the tree it has is given.)
@@ -541,7 +538,7 @@ class PlanRun:
             record["result"] = "refused"
             raise _Stop(reply)
         self._fresh = False
-        self._quick_at = self._clock() if unseen else None
+        self._quick_at = self._clock() if quick else None
         self._since.append(step)
         self._since_look.append(step)
         self._ran.append(step)
@@ -566,9 +563,6 @@ class PlanRun:
             verdict = Verdict(UNCHANGED, "no text in the window changed")
             record["result"] = logged(verdict)
             raise _Told(told(verdict))
-        if unseen and not quick:
-            await self._sleep(max(0.0, min(CLICK_SETTLE, self._deadline - self._clock())))
-            self._quick_at = None
         started = self._clock()
         if step.expect.kind == REGION_CHANGE and picture_before is None:
             # The desktop ran the step without taking the picture first.
@@ -591,8 +585,8 @@ class PlanRun:
             if (step.kind == "click" and step.element is not None and step.expect.kind == "tree_text"
                     and before and self._tree and _changed(before, self._tree)):
                 self._state.failed_click = (hash((app, step.element, _body(self._tree))), hash(step.expect))
-            raise _Stop(f"ran, but the check failed: {detail}{step.corrected}")
-        return f"ok: {detail}{step.corrected} (run {record['execute_ms']:.0f} ms, check {record['check_ms']:.0f} ms)"
+            raise _Stop(f"ran, but the check failed: {detail}")
+        return f"ok: {detail} (run {record['execute_ms']:.0f} ms, check {record['check_ms']:.0f} ms)"
 
     async def _within_budget(self, call: Awaitable):
         """The call, unless the plan's time runs out first (TimeoutError); a call that times out on its
@@ -610,26 +604,23 @@ class PlanRun:
 
         return await asyncio.wait_for(own(), left)
 
-    def _unseen(self, step: Step) -> bool:
-        """Whether nobody looks at the driver's picture after this click, so that it is left out: a check reads the
-        app's tree itself, until it holds or its time is up, and only the plan's report goes to the model, from a read
-        of its own. A click whose title or element reads as risky, which often opens a dialog, keeps it."""
-        return (getattr(self._desktop, "quick_clicks", False) and step.kind == "click" and step.element is not None
-                and step.expect.kind != REGION_CHANGE and not risky_words(step.title))
-
     def _quick(self, step: Step) -> bool:
-        """Whether the plan goes on at once after this click with no picture, without waiting CLICK_SETTLE.
+        """Whether the driver may take its picture after this click as soon as the window has reported a change and is
+        quiet (at most half a second, as always), not always half a second after the click: nobody looks at that
+        picture (only the plan's report goes to the model, from a read of its own).
 
-        The next look then comes sooner, maybe on the way to the click's result. So only a click right before one of
-        another element: that step looks at this element again, and reads its own just before it acts
-        (``_pressed_still``, ``_confirm``). A click whose element is clicked again next, which often becomes another
-        button (a "Next" that turns into "Pay"), is waited for. A key, text or a point has no such look; nor has the
-        last step. A checked click is waited for too: else its check may read the app before a dialog that opens late,
-        and the steps after it only look at single elements.
+        Taken so early, the picture can show a state on the way to the click's result. So only a click of an element
+        that has no check, right before one of another element: that step looks at this element again, and reads its
+        own just before it acts (``_pressed_still``, ``_confirm``). A click whose title or element reads as risky,
+        which often opens a dialog, keeps the whole wait, and so does one whose element is clicked again next, which
+        often becomes another button (a "Next" that turns into "Pay"). A key, text or a point has no such look; nor
+        has the last step.
         """
         following = self._rest[1] if len(self._rest) > 1 else None
-        return (step.expect.kind == "none" and following is not None and following.kind == "click"
-                and following.element is not None and following.element != step.element)
+        return (getattr(self._desktop, "quick_clicks", False) and step.expect.kind == "none"
+                and following is not None
+                and all(s.kind == "click" and s.element is not None for s in (step, following))
+                and following.element != step.element and not risky_words(step.title))
 
     def _focus_may_be_secret(self) -> bool:
         """By any account of where the focus is: the last read's, as if no look at a window had come after it; the
@@ -1265,8 +1256,7 @@ class PlanState:
 
     def ran(self, outcome: Outcome) -> None:
         invalid = bool(outcome.cut) or outcome.refused in {
-            "steps", "element_label", "element_missing", "label_missing", "step_fields", "repeated_click",
-            "digit"
+            "steps", "element_label", "element_missing", "label_missing", "step_fields", "repeated_click"
         }
         if outcome.records and outcome.records[-1].get("result") == "check failed":
             invalid = True

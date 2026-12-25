@@ -140,7 +140,7 @@ the app until the case times out (`--timeout`, 120 s). Results: `results/e2e-*/e
 ## Clicks without the read after them (Windows)
 
 `qa/live/plan_quick_clicks.py` checks that `OPENSKYDIVE_PLAN_QUICK_CLICKS` loses no click: 20 clicks in a fixed order on
-Calculator, 10 passes with a picture after every click and 10 without, real input, no model. Its docstring says how to run it and what its
+Calculator, 10 passes with every picture after the whole wait and 10 with early ones, real input, no model. Its docstring says how to run it and what its
 exit codes mean. `--selftest` checks its judging on any system, with no window.
 
 Calculator's buttons never change. `qa/live/plan_late_changes.py` does the same on a local page that
