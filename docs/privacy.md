@@ -19,8 +19,8 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   6000 characters, and it writes that list to no file (only `OPENSKYDIVE_BRAIN_TRACE`, a debugging switch described below, can put it in one). A name
   the model then uses in a step or an answer goes where every step and answer goes: the driver's log, the history, and
   the voice that reads the answer out. In Private mode none of these names are read or sent. When a step is refused because its window was not read, or its element
-  numbers are old, openSkydive reads that window again and its accessibility text goes to the model with the error. With Cloud voice, a closed app a spoken request
-  names may be opened for that first read (`OPENSKYDIVE_OPEN_FIRST=0` turns this off).
+  numbers are old, openSkydive reads that window again and its accessibility text goes to the model with the error. With Cloud voice, a closed app that a
+  spoken request in Act mode names may be opened and read before the model is asked (`OPENSKYDIVE_OPEN_FIRST=0` turns this off).
   To tell which apps are closed, openSkydive reads the names and program paths of the processes that run on your
   computer: on Windows when a closed app was named, on Linux each time it lists the apps, in every task and also with
   `OPENSKYDIVE_OPEN_FIRST=0`. On Linux it also reads their environment, and keeps only the variable that names the menu
