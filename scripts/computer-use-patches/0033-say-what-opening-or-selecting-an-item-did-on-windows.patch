@@ -87,10 +87,10 @@ index 15978b6..1cfc973 100644
                  input_baseline or baseline, before_tree, recover_window_layout=(
 diff --git a/computer_use_engine/interaction/write/request/offered_actions.py b/computer_use_engine/interaction/write/request/offered_actions.py
 new file mode 100644
-index 0000000..7851207
+index 0000000..d51c6db
 --- /dev/null
 +++ b/computer_use_engine/interaction/write/request/offered_actions.py
-@@ -0,0 +1,80 @@
+@@ -0,0 +1,86 @@
 +# coding: utf-8
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
@@ -102,6 +102,7 @@ index 0000000..7851207
 +
 +from __future__ import annotations
 +
++import logging
 +from typing import TYPE_CHECKING
 +
 +from computer_use.native.contracts import Binding
@@ -113,6 +114,8 @@ index 0000000..7851207
 +    from computer_use.interaction.requests import ExecuteAction
 +    from computer_use.native.port import NativePort
 +    from computer_use.protocol.records import Record
++
++_LOG = logging.getLogger(__name__)
 +
 +OPEN = "Invoke.Invoke"  # the UIA method with which a list item opens
 +
@@ -128,10 +131,13 @@ index 0000000..7851207
 +        return None
 +    if not tree.capture.contains_observed(target.node):
 +        return None
-+    actions = (tree.capture.node_view(target.node, ("actions",)) or {}).get("actions")
-+    if actions is None:
++    try:
++        actions = (tree.capture.node_view(target.node, ("actions",)) or {}).get("actions") or ()
++        names = tuple(item["key"] for item in actions if item.get("key") and item.get("available") is not False)
++    except Exception as error:  # noqa: BLE001 - the action is over; what is added to its result is optional
++        _LOG.warning("the listed actions could not be read: %s", type(error).__name__)
 +        return None
-+    return tuple(item["key"] for item in actions if item.get("key") and item.get("available") is not False)
++    return names or None  # a list without a name is also what a failed read of the names leaves
 +
 +
 +def explain_unknown_action(
@@ -298,10 +304,10 @@ index 0000000..7b3d373
 +            )
 diff --git a/tests/regression/test_windows_open_receipts.py b/tests/regression/test_windows_open_receipts.py
 new file mode 100644
-index 0000000..c57f8a4
+index 0000000..2b7374d
 --- /dev/null
 +++ b/tests/regression/test_windows_open_receipts.py
-@@ -0,0 +1,298 @@
+@@ -0,0 +1,306 @@
 +# coding: utf-8
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
@@ -575,6 +581,7 @@ index 0000000..c57f8a4
 +@pytest.mark.parametrize("names, expected", [
 +    (["Invoke.Invoke", "SelectionItem.Select"], 'use its "Invoke.Invoke" action'),
 +    (None, 'use "Invoke.Invoke" if the element lists it'),
++    ([], 'use "Invoke.Invoke" if the element lists it'),  # a failed read of the names leaves only the other entries
 +    (["SelectionItem.Select"], None),
 +])
 +def test_a_click_that_only_selected_says_how_to_open(monkeypatch, names, expected):
@@ -587,6 +594,13 @@ index 0000000..c57f8a4
 +    else:
 +        with ActionPresentation().render_for_output(receipt) as (_, shown):
 +            assert "sent as a selection of the item. If the item did not open, use" in shown and expected in shown
++
++
++def test_names_that_cannot_be_read_never_change_the_result(monkeypatch):
++    desk = Desk(monkeypatch, names=["Invoke.Invoke"])
++    desk.controller.state(desk.ui).query_snapshot.capture.actions = {"state": "complete"}
++    desk.receipt["selectedItem"] = True
++    assert desk.run(Intent("click", {"button": "left", "count": 1})).status == "dispatched"
 +
 +
 +def test_the_names_come_from_a_real_read(native_read, monkeypatch):
