@@ -54,6 +54,8 @@ CHECK_FAILED = "Not run: openSkydive could not check this step. Write it another
 # The argument that marks a computer_use call for the driver (patch 0009), which sends it as request metadata, never to
 # the server: "model", whose result the model gets, and "judged", the bridge's read of an element the gate judges next.
 BASELINE = "_baseline"
+# The argument that gives the driver the lines the person agreed to have pasted into a terminal (patch 0047).
+AGREED_PASTE = "_agreed_paste"
 # Set while the bridge runs a call of its own through the model's path whose text the model does not get (the outcome's
 # readback, an open that is the whole request): the call is not marked (patch 0009).
 _FOR_THE_BRIDGE: contextvars.ContextVar[bool] = contextvars.ContextVar("for_the_bridge", default=False)
@@ -122,6 +124,7 @@ class RealAgent:
         # (``_driver_renewed``).
         self.ledger = IdLedger()  # which element numbers the model may use, per driver session (id_ledger.py)
         self._bindings = Bindings()  # the app handles earlier calls left in the worker (app_bindings.py)
+        self._takes_agreed: bool | None = None  # whether the driver has patch 0047
         self._baseline: bool | None = None  # whether the driver keeps what the model saw of each element (patch 0009)
         self._toolkit = None
         self._driver: int | None = None  # the identity of the driver connection's session, as last seen
@@ -380,6 +383,17 @@ class RealAgent:
             self._baseline = driver_patches.offers_element_baseline()
         return self._baseline
 
+    def _with_agreed_paste(self, inputs: Any, code: object) -> Any:
+        """The call, with the lines the person agreed to have pasted into a terminal, if it does that (patch 0047).
+        Read when the call is sent: a pause or a new instruction before that takes the agreement away."""
+        agreed = getattr(self._authorize, "agreed_paste", None)
+        text = agreed(code) if agreed is not None and isinstance(code, str) else None
+        if text is None:
+            return inputs
+        if self._takes_agreed is None:
+            self._takes_agreed = driver_patches.offers_agreed_paste()
+        return {**inputs, AGREED_PASTE: text} if self._takes_agreed else inputs
+
     def _model_sees(self, code: str) -> bool:
         """Whether what this call of the model's returns goes to the model, as the driver returns it, when the call
         ends: only such a call is marked "model" (patch 0009)."""
@@ -527,9 +541,9 @@ class RealAgent:
             return await call(name, inputs)
         code = inputs.get("code") if isinstance(inputs, dict) else None
         if isinstance(inputs, dict):
-            # Only the bridge marks a call (patch 0009): one of the model's own is dropped. A step of run_plan's is not
-            # marked: its result goes to the plan, not to the model.
-            inputs = {key: value for key, value in inputs.items() if key != BASELINE}
+            # Only the bridge marks a call (patches 0009 and 0047): one of the model's own is dropped. A step of
+            # run_plan's is not marked: its result goes to the plan, not to the model.
+            inputs = {key: value for key, value in inputs.items() if key not in (BASELINE, AGREED_PASTE)}
             if (not plan_step and not _FOR_THE_BRIDGE.get() and self._marks() and isinstance(code, str)
                     and self._model_sees(code)):
                 inputs[BASELINE] = "model"
@@ -550,7 +564,7 @@ class RealAgent:
         preparing = None if plan_step else _PREPARING.get()
         outcome = None
         try:
-            outcome = await limited(lambda: call(name, inputs),
+            outcome = await limited(lambda: call(name, self._with_agreed_paste(inputs, code)),
                                     code if isinstance(code, str) else "", getattr(self._authorize, "held", None),
                                     offers_watch=self._offers_watch, plan_step=plan_step,
                                     worker=self._worker, before_dispatch=check_step,
