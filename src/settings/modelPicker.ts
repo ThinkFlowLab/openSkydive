@@ -32,6 +32,8 @@ export interface ProviderChooser {
 export interface ModelPickerOptions {
   chooser?: ProviderChooser;
   inUse: ModelChoice;
+  /** The provider picked first; the one in use when left out. */
+  startAt?: string;
   saveLabel: string;
   /** Shown between the fields and the buttons: what came of the last save. */
   result?: HTMLElement;
@@ -196,7 +198,7 @@ class ModelPicker {
     ]);
     this.form = el("form", { class: "model-picker" }, [this.fields]);
     this.inUse = options.inUse;
-    this.provider = providerFor(options.inUse.model.provider);
+    this.provider = providerFor(options.startAt === undefined ? options.inUse.model.provider : options.startAt);
     if (options.inUse.customAddress !== null) this.address.value = options.inUse.customAddress;
     this.show();
     this.settle();

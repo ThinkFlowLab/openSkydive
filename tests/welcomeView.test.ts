@@ -135,16 +135,17 @@ const button = (label: string): HTMLButtonElement => {
   if (found === undefined) throw new Error(`no button ${label} in: ${root.textContent}`);
   return found;
 };
-const modelRow = (label = "Model ID"): HTMLElement => [...root.querySelectorAll("label")].find((l) => l.querySelector(".label")?.textContent === label)!;
-/** Picks this provider on the model page. */
+const modelRow = (label = "Model ID"): HTMLElement =>
+  [...root.querySelectorAll("label")].find((l) => l.querySelector(".label")?.textContent === label)!;
+/** Opens the Connect page from the first one, on this provider. */
+const connectToHere = async (provider: string): Promise<void> => {
+  root.querySelector<HTMLInputElement>(`input[name=provider][value=${provider}]`)!.click();
+  await flush();
+};
 const connectTo = async (provider: string): Promise<void> => {
-  const radio = root.querySelector<HTMLInputElement>(`input[name=provider][value=${provider}]`);
-  const list = root.querySelector("select");
-  if (radio !== null) radio.click();
-  else if (list !== null) {
-    list.value = provider;
-    list.dispatchEvent(new Event("change", { bubbles: true }));
-  }
+  const own = ["ollama", "lmstudio"].includes(provider);
+  root.querySelectorAll<HTMLButtonElement>(".start-card")[own ? 1 : 0]!.click();
+  root.querySelector<HTMLInputElement>(`input[name=provider][value=${provider}]`)!.click();
   await flush();
 };
 const click = async (label: string): Promise<void> => {
@@ -152,20 +153,178 @@ const click = async (label: string): Promise<void> => {
   await flush();
 };
 
-describe("welcome", () => {
-  it("asks for Accessibility first, then Screen Recording, then the model", async () => {
+const demoCard = async (): Promise<void> => {
+  root.querySelectorAll<HTMLButtonElement>(".start-card")[2]!.click();
+  await flush();
+};
+const START = "What should run your tasks?";
+const CONNECT = "Connect a cloud model";
+
+describe("the first page", () => {
+  it("asks what runs the tasks, then connects it, then asks for the permissions", async () => {
     await start();
+    expect([title(), root.querySelector(".progress")?.textContent]).toEqual([START, "Step 1 of 5 · Choose"]);
+    await connectTo("openai");
+    expect([title(), root.querySelector(".progress")?.textContent]).toEqual([CONNECT, "Step 2 of 5 · Connect"]);
+    expect(root.querySelector(".progress")?.getAttribute("aria-label")).toBe("Step 2 of 5");
+    expect([...root.querySelectorAll(".step-mark")].map((each) => each.className)).toEqual(["step-mark done", "step-mark on", "step-mark", "step-mark", "step-mark"]);
+    root.querySelector<HTMLInputElement>("input[type=password]")!.value = "sk-test";
+    await click("Connect");
+    await click("Continue");
     expect(title()).toBe("Let openSkydive use your apps");
-    expect(root.textContent).toContain("Step 1 of 4");
     await click("Not now");
     expect(title()).toBe("Let openSkydive see your screen");
-    await click("Not now");
-    expect(title()).toBe("Choose your model");
   });
+
+  it("leaves the model out on Not now, and goes back to the first page", async () => {
+    await start();
+    await click("Not now");
+    expect(title()).toBe("Let openSkydive use your apps");
+    await click("Back");
+    expect(title()).toBe(START);
+  });
+
+  it("offers a cloud provider or a server of the person's own, and any address on both", async () => {
+    await start();
+    const offered = (): string[] => [...root.querySelectorAll<HTMLInputElement>("input[name=provider]")].map(({ value }) => value);
+    await connectTo("openrouter");
+    const cloud = offered();
+    const names = (): (string | null | undefined)[] => [...root.querySelectorAll(".provider-chip")].map((each) => each.children[1]?.textContent);
+    expect([title(), names().at(0), names().at(-1)]).toEqual([CONNECT, "OpenRouter", "Other provider"]);
+    expect(button("Check again").closest<HTMLElement>("p")?.hidden).toBe(false);
+    await click("Back");
+    await connectTo("ollama");
+    expect([title(), names().at(0), names().at(-1)]).toEqual(["Connect your own model", "Ollama", "Other server"]);
+    // Ollama takes no key, so there is none to look for.
+    expect(button("Check again").closest<HTMLElement>("p")?.hidden).toBe(true);
+    const own = offered();
+    expect([cloud, own]).toEqual([["openrouter", "anthropic", "openai", "google", "deepseek", "custom"], ["ollama", "lmstudio", "custom"]]);
+    expect(new Set([...cloud, ...own])).toEqual(new Set(PROVIDER_LIST.map(({ id }) => id)));
+  });
+
+  it("says who gets the screen content", async () => {
+    await start();
+    const goes = (): string => root.querySelector("[data-part=goes-to]")?.textContent ?? "";
+    await connectTo("google");
+    expect(goes()).toBe("Tasks and screen content go to Google.");
+    await connectToHere("custom");
+    expect(goes()).toBe("Tasks and screen content go to the server at this address.");
+  });
+
+  it("starts at the provider in use, and at the first one on the other route", async () => {
+    api.inUse = { provider: "lmstudio", model: "" };
+    api.platform = () => "windows";
+    await start();
+    const cards = root.querySelectorAll<HTMLButtonElement>(".start-card");
+    cards[1]!.click();
+    const picked = (): string => root.querySelector<HTMLInputElement>("input[name=provider]:checked")!.value;
+    expect(picked()).toBe("lmstudio");
+    await click("Back");
+    root.querySelectorAll<HTMLButtonElement>(".start-card")[0]!.click();
+    expect(picked()).toBe("openrouter");
+  });
+
+  it("reads only the picked provider's key on a Mac, where each one can bring up a keychain prompt", async () => {
+    await start();
+    const read = new Set<string>();
+    const status = api.keyStatus;
+    api.keyStatus = async (provider) => (read.add(provider), status(provider));
+    await connectTo("openrouter");
+    expect([...read]).toEqual(["openrouter"]);
+  });
+
+  it("connects a real model after Demo, and asks for the permissions then", async () => {
+    api.inUse = DEMO_MODEL;
+    await start();
+    expect(root.textContent).toContain("Step 1 of 2");
+    await connectTo("ollama");
+    expect(root.textContent).toContain("Step 2 of 5");
+    await click("Connect");
+    await click("Continue");
+    expect([api.inUse.provider, title()]).toEqual(["ollama", "Let openSkydive use your apps"]);
+  });
+
+  it("stays on Demo when its Connect page is left", async () => {
+    api.inUse = DEMO_MODEL;
+    await start();
+    await connectTo("openai");
+    await click("Not now");
+    expect(title()).toBe("You're set");
+    expect(root.textContent).toContain("Demo is on");
+  });
+
+  it("offers Demo where the helper is not set up", async () => {
+    api.inUse = DEMO_MODEL;
+    api.failCheck = true;
+    await start();
+    expect(title()).toBe(START);
+    // A real model needs both permissions, which could not be read.
+    await connectTo("ollama");
+    await click("Connect");
+    await click("Continue");
+    await click("Not now");
+    await click("Not now");
+    expect(root.textContent).toContain("until it has Accessibility and Screen Recording.");
+  });
+
+  it("forgets a failed connection once Demo is picked", async () => {
+    api.platform = () => "windows";
+    api.checkSetup = async () => [{ name: "model_reply", status: "missing", text: "HTTP 401", fix: null }];
+    await start();
+    await connectTo("ollama");
+    await click("Connect");
+    await click("Back");
+    await demoCard();
+    expect([title(), root.querySelector(".progress")?.textContent]).toEqual(["You're set", "Step 2 of 2 · Ready"]);
+  });
+
+  it("closes without the bar where the connection failed, and leads with the first thing that is missing", async () => {
+    api.checkSetup = async () => [{ name: "model_reply", status: "missing", text: "HTTP 401", fix: null }];
+    api.granted = { ...ALL };
+    await start();
+    await click("Not now");
+    expect(button("Set up model").classList.contains("primary")).toBe(true);
+    await click("Set up model");
+    await connectTo("ollama");
+    await click("Connect");
+    await click("Not now");
+    await click("Not now");
+    expect([api.closed, api.openedBar]).toEqual([true, false]);
+    api.granted = { ...NONE };
+    api.inUse = { provider: "openai", model: "m" };
+    await start();
+    while (title() !== "Almost set") await click("Not now");
+    expect([button("Finish permissions"), button("Set up model")].map((each) => each.classList.contains("primary"))).toEqual([true, false]);
+  });
+
+  it("asks again what runs the tasks when a failed connection was left through the first page", async () => {
+    api.platform = () => "windows";
+    api.keyFound = true;
+    api.checkSetup = async () => [{ name: "model_reply", status: "missing", text: "HTTP 401", fix: null }];
+    await start();
+    expect([...root.querySelectorAll("button")].map(({ textContent }) => textContent)).not.toContain("Back");
+    await connectTo("openai");
+    await click("Connect");
+    await click("Not now");
+    await click("Set up model");
+    expect(title()).toBe(CONNECT);
+    await click("Back");
+    await click("Not now");
+    await click("Set up model");
+    expect(title()).toBe(START);
+  });
+});
+
+describe("welcome", () => {
+
+  describe("the permission pages", () => {
+  beforeEach(() => void (api.keyFound = true));
 
   it("names the helper to turn on, since that is what System Settings lists", async () => {
     await start();
     expect(root.textContent).toContain("Jiuwen CUA");
+    // It is the first page here, so there is none to go back to.
+    expect([...root.querySelectorAll("button")].map(({ textContent }) => textContent)).not.toContain("Back");
   });
 
   it("opens System Settings with the guide", async () => {
@@ -258,6 +417,7 @@ describe("welcome", () => {
     await timer.advance(600);
     expect(title()).toBe("Let openSkydive see your screen");
   });
+  });
 
   it("stops checking once it has left the permission pages", async () => {
     api.granted = { ...ALL };
@@ -273,9 +433,10 @@ describe("welcome", () => {
 
   it("skips what is already in place", async () => {
     api.granted = { accessibility: true, screen: false };
+    api.keyFound = true;
     await start();
     expect(title()).toBe("Let openSkydive see your screen");
-    expect(root.textContent).toContain("Step 1 of 3");
+    expect(root.textContent).toContain("Step 1 of 2");
   });
 
   it("skips the model when its key is already found, for example in the shell", async () => {
@@ -305,18 +466,12 @@ describe("welcome", () => {
     expect(title()).toBe("You're set");
   });
 
-  it("offers the same providers as Settings", async () => {
-    api.granted = { ...ALL };
-    await start();
-    const offered = [...root.querySelectorAll("option")].map((option) => option.value);
-    expect(offered).toEqual(PROVIDER_LIST.map((provider) => provider.id));
-  });
-
   it("stays on the page while no key is given, and names the model as missing when skipped", async () => {
     api.granted = { ...ALL };
     await start();
+    await connectTo("openrouter");
     await click("Connect");
-    expect(title()).toBe("Choose your model");
+    expect([title(), root.textContent?.includes("Paste your OpenRouter key.")]).toEqual([CONNECT, true]);
     await click("Not now");
     expect(title()).toBe("Almost set");
     expect(root.textContent).toContain("until it has a model");
@@ -334,34 +489,25 @@ describe("welcome", () => {
     api.inUse = { provider: "custom", model: "my-model" };
     api.keyFound = true;
     await start();
-    expect(title()).toBe("Choose your model");
+    expect(title()).toBe(START);
     api.customAddress = "https://my-server/v1";
     await start();
     expect(title()).toBe("You're set");
     api.inUse = { provider: "openai", model: "some-model" };
     api.keyFound = false;
     await start();
-    await click("Use Demo");
+    await demoCard();
     expect(api.customAddress).toBe("https://my-server/v1");
-  });
-
-  it("offers no Demo once a model is connected", async () => {
-    api.granted = { ...ALL };
-    api.keyFound = false;
-    await start();
-    await connectTo("ollama");
-    await click("Connect");
-    expect([button("Use Demo").hidden, button("Not now").hidden]).toEqual([true, true]);
   });
 
   it("says why Demo could not be chosen", async () => {
     api.granted = { ...ALL };
     api.failSave = true;
     await start();
-    await click("Use Demo");
+    await demoCard();
     expect(root.textContent).toContain("The disk is full");
-    expect(title()).toBe("Choose your model");
-    expect(button("Use Demo").disabled).toBe(false);
+    expect(title()).toBe(START);
+    expect([...root.querySelectorAll("button")].some(({ disabled }) => disabled)).toBe(false);
   });
 
   it("shows the shortcut that opens the bar, and closes on Start", async () => {
@@ -454,23 +600,21 @@ describe("welcome", () => {
     expect(root.textContent).toContain("scripts/start.sh");
   });
 
-  it("offers Demo on the model page and needs no permissions or key after picking it", async () => {
+  it("offers Demo on the first page and needs no permissions or key after picking it", async () => {
     await start();
-    await click("Not now");
-    await click("Not now");
-    expect(title()).toBe("Choose your model");
     expect(root.textContent).toContain("No model runs");
     expect(root.textContent).toContain("nothing is clicked");
-    await click("Use Demo");
+    await demoCard();
     expect(api.inUse).toEqual(DEMO_MODEL);
     expect(title()).toBe("You're set");
-    expect(root.textContent).toContain("Demo");
+    expect(root.textContent).toContain("Step 2 of 2");
     expect(root.textContent).not.toContain("can't act");
   });
 
-  it("skips permissions and the model when Demo is already chosen", async () => {
+  it("skips the permissions when Demo is already chosen", async () => {
     api.inUse = DEMO_MODEL;
     await start();
+    await click("Not now");
     expect(title()).toBe("You're set");
     expect(root.textContent).toContain("Demo");
   });
@@ -478,25 +622,23 @@ describe("welcome", () => {
   it("asks only for the model on Windows", async () => {
     api.platform = () => "windows";
     await start();
-    expect(title()).toBe("Choose your model");
-    expect(root.textContent).toContain("Step 1 of 2");
+    expect(title()).toBe(START);
+    expect(root.textContent).toContain("Step 1 of 3");
   });
 });
 
 describe.each(["windows", "linux"] as const)("setup on %s", (platform) => {
   const state = (provider: string): string =>
     root.querySelector(`input[name=provider][value=${provider}]`)?.closest("label")?.querySelector(".hint")?.textContent ?? "";
-  const pick = async (provider: string): Promise<void> => {
-    root.querySelector<HTMLInputElement>(`input[name=provider][value=${provider}]`)!.click();
-    await flush();
-  };
+  const pick = connectToHere;
   const key = (): HTMLInputElement => root.querySelector("input[type=password]") as HTMLInputElement;
   beforeEach(() => (api.platform = () => platform as "windows"));
 
-  it("shows the model page and the instructions even when the key is found", async () => {
+  it("shows the model pages and the instructions even when the key is found", async () => {
     api.keyFound = true;
     await start();
-    expect(title()).toBe("Choose your model");
+    expect(title()).toBe(START);
+    await connectTo("openrouter");
     await click("Connect");
     await click("Continue");
     expect(title()).toBe("How it works");
@@ -508,19 +650,21 @@ describe.each(["windows", "linux"] as const)("setup on %s", (platform) => {
     api.permissions = async () => Promise.reject(new Error("asked"));
     api.inEnvironment.add("OPENAI_API_KEY");
     await start();
-    expect([state("openai"), state("anthropic"), state("ollama"), state("custom")]).toEqual([
-      "From OPENAI_API_KEY", "No key", "No key needed", "Your own server",
-    ]);
+    await connectTo("openai");
+    expect([state("openai"), state("anthropic"), state("custom")]).toEqual(["Key found", "", ""]);
+    expect(root.textContent).toContain("OPENAI_API_KEY is set on this computer and wins over a saved key.");
     api.keyFound = true;
     await start();
-    expect([state("openai"), state("anthropic")]).toEqual(["From OPENAI_API_KEY", "Saved key"]);
+    await connectTo("anthropic");
+    expect([state("openai"), state("anthropic")]).toEqual(["Key found", "Key found"]);
+    expect(root.textContent).toContain("Saved in the system keychain.");
   });
 
   it("replaces a saved key, and takes none where a variable would win over it", async () => {
     api.keyFound = true;
     api.inEnvironment.add("OPENAI_API_KEY");
     await start();
-    await pick("openai");
+    await connectTo("openai");
     expect([key().disabled, key().placeholder]).toEqual([true, "Using OPENAI_API_KEY"]);
     await pick("openrouter");
     expect(key().disabled).toBe(false);
@@ -529,26 +673,18 @@ describe.each(["windows", "linux"] as const)("setup on %s", (platform) => {
     expect(api.stored).toEqual([["OPENROUTER_API_KEY", "sk-new"]]);
   });
 
-  it("unfolds the other providers when one of them has its key", async () => {
-    await start();
-    const others = (): boolean => (root.querySelector("details") as HTMLDetailsElement).open;
-    expect(others()).toBe(false);
-    api.inEnvironment.add("GEMINI_API_KEY");
-    await start();
-    expect(others()).toBe(true);
-  });
-
   it("finds a variable that was set while the app runs, and keeps the typed model", async () => {
     await start();
+    await connectTo("openrouter");
     const model = root.querySelector<HTMLInputElement>("input[type=text]:not([hidden])")!;
-    expect(state("openrouter")).toBe("No key");
+    expect(state("openrouter")).toBe("");
     const typed = modelRow().querySelector("input")!;
     typed.value = "typed/model";
     api.setNow = ["OPENROUTER_API_KEY"];
     await click("Check again");
     await flush();
     expect(model.isConnected).toBe(true);
-    expect([state("openrouter"), key().disabled, typed.value]).toEqual(["From OPENROUTER_API_KEY", true, "typed/model"]);
+    expect([state("openrouter"), key().disabled, typed.value]).toEqual(["Key found", true, "typed/model"]);
     await click("Not now");
     expect(title()).toBe("How it works");
   });
@@ -556,9 +692,10 @@ describe.each(["windows", "linux"] as const)("setup on %s", (platform) => {
   it("keeps the list when the variables cannot be read again", async () => {
     api.recheckKeys = async () => Promise.reject(new Error("no answer"));
     await start();
+    await connectTo("openrouter");
     await click("Check again");
     await flush();
-    expect([state("openrouter"), button("Check again").disabled]).toEqual(["No key", false]);
+    expect([state("openrouter"), button("Check again").disabled]).toEqual(["", false]);
   });
 
   it("names a missing model, and goes back to it", async () => {
@@ -568,7 +705,7 @@ describe.each(["windows", "linux"] as const)("setup on %s", (platform) => {
     expect(root.textContent).toContain("Setup and keys");
     expect(root.textContent).toContain("until it has a model");
     await click("Back");
-    expect(title()).toBe("Choose your model");
+    expect(title()).toBe(START);
   });
 
   it("opens each page at its top, also after the one before was scrolled down", async () => {
@@ -582,7 +719,7 @@ describe.each(["windows", "linux"] as const)("setup on %s", (platform) => {
   it("offers a real model again after Demo", async () => {
     api.inUse = DEMO_MODEL;
     await start();
-    expect(title()).toBe("Choose your model");
+    expect(title()).toBe(START);
     await click("Not now");
     expect(root.textContent).toContain("Demo is on");
   });
@@ -934,7 +1071,7 @@ describe("the voice step", () => {
   it("is left out after Demo is picked", async () => {
     api.keyFound = false;
     await start();
-    await click("Use Demo");
+    await demoCard();
     expect(title()).toBe("You're set");
   });
 });
@@ -942,25 +1079,21 @@ describe("the voice step", () => {
 describe("getting started polish", () => {
   it("labels each step clearly, lets Mac users go back to skipped steps, and skips already-granted permissions", async () => {
     await start();
-    expect(root.textContent).toContain("Step 1 of 4 · Accessibility");
+    await click("Not now");
+    expect(root.textContent).toContain("Step 3 of 5 · Accessibility");
     // Grant Accessibility: wizard auto-advances to Screen Recording.
     api.granted.accessibility = true;
     await timer.advance(1600);
     expect(title()).toBe("Let openSkydive see your screen");
-    expect(root.textContent).toContain("Step 2 of 4 · Screen Recording");
-    // No Back button on Screen Recording because Accessibility is already granted.
-    expect([...root.querySelectorAll("button")].map((b) => b.textContent)).not.toContain("Back");
-    // Skip Screen Recording and Model to land on Almost set.
-    await click("Not now");
-    expect(root.textContent).toContain("Step 3 of 4 · Model");
+    expect(root.textContent).toContain("Step 4 of 5 · Screen Recording");
     await click("Not now");
     expect(title()).toBe("Almost set");
-    expect(root.textContent).toContain("Step 4 of 4 · Ready");
-    // Going back from Almost set returns to the skipped Model step, then Screen Recording.
-    await click("Back");
-    expect(title()).toBe("Choose your model");
+    expect(root.textContent).toContain("Step 5 of 5 · Ready");
     await click("Back");
     expect(title()).toBe("Let openSkydive see your screen");
+    // Accessibility is granted, so Back leads past it.
+    await click("Back");
+    expect(title()).toBe(START);
   });
 
   it("opens the bar when clicking Start, and shows quick-start safety tips on Mac", async () => {
@@ -1004,6 +1137,7 @@ describe("getting started polish", () => {
   });
 
   it("keeps polling Screen Recording and hides Back when Accessibility is granted while on Screen Recording", async () => {
+    api.keyFound = true;
     await start();
     await click("Not now");
     expect(title()).toBe("Let openSkydive see your screen");
@@ -1016,7 +1150,7 @@ describe("getting started polish", () => {
     await flush();
     api.granted.screen = true;
     await timer.advance(3000);
-    expect(title()).toBe("Choose your model");
+    expect(title()).toBe("You're set");
   });
 
   it("locks navigation while voice save is pending and ignores stale completions after leaving the page", async () => {
@@ -1059,7 +1193,7 @@ describe("getting started polish", () => {
     expect([saveBtn.disabled, skipBtn.disabled, backBtn.disabled]).toEqual([false, false, false]);
     expect(root.querySelector("[role=alert]")?.textContent).toBe("Save failed");
     await click("Back");
-    expect(title()).toBe("Choose your model");
+    expect(title()).toBe(START);
   });
 
   it.each(["windows", "linux"] as const)("matches %s safety summary to disabled pauseOnInput, disabled confirmRisky, and confirmAll", async (platform) => {
@@ -1193,7 +1327,7 @@ describe("getting started polish", () => {
     await connectTo("openai");
     await click("Connect");
     check = () => new Promise<LocalModelStatus[]>((resolve) => (answer = resolve));
-    await connectTo("anthropic");
+    await connectToHere("anthropic");
     await click("Connect");
     await click("Not now");
     answer([]);
@@ -1267,10 +1401,10 @@ describe("getting started polish", () => {
     expect(title()).toBe("Let openSkydive use your apps");
     await click("Not now");
     await click("Not now");
-    await click("Not now");
-    // Set up model jumps straight to Model.
     await click("Set up model");
-    expect(title()).toBe("Choose your model");
+    expect(title()).toBe(START);
+    await click("Not now");
+    await click("Not now");
     await click("Not now");
     // Try Demo first saves DEMO_MODEL and renders You're set.
     await click("Try Demo first");
@@ -1301,10 +1435,11 @@ describe("getting started polish", () => {
     api.uiLanguage = "zh-CN";
     api.voice = new FakeVoiceSetup();
     await start();
-    expect(title()).toBe("配置你的任务模型");
-    expect(root.textContent).toContain("未配置密钥");
+    expect(title()).toBe("用什么来执行任务？");
+    expect(root.textContent).toContain("第 1/4 步 · 选择");
+    await connectTo("openai");
+    expect(title()).toBe("连接云端模型");
     expect(root.textContent).toContain("重新检查");
-    expect(root.textContent).toContain("第 1/3 步 · 任务模型");
     await click("暂时跳过");
     expect(title()).toBe("选择交互方式");
     expect(root.querySelector(".recommended-badge")?.textContent).toBe("推荐");

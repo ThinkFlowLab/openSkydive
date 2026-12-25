@@ -1741,12 +1741,10 @@ fn show_welcome(app: &AppHandle) {
         return;
     }
     let url = WebviewUrl::App("index.html?view=welcome".into());
-    // Windows and Linux list the providers with the keys found, which takes more room.
-    let height = if cfg!(target_os = "macos") { 590.0 } else { 680.0 };
     let shown = WebviewWindowBuilder::new(app, WELCOME, url)
         .title("Welcome to openSkydive")
         .browser_accelerator_keys(RELOADS)
-        .inner_size(520.0, height)
+        .inner_size(520.0, 680.0)
         .resizable(false)
         .center()
         .build()

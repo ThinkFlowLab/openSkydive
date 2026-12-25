@@ -1,6 +1,5 @@
-// The first-run window: one page per missing permission, one for the model and its key, then how to start.
-// Windows and Linux need no permission. There the model page always shows, with where each key was found, and the last
-// page says how the agent works.
+// The first-run window: what runs the tasks, its connection, one page per missing permission, then how to start.
+// Windows and Linux need no permission. There the model pages always show, and the last page says how the agent works.
 // Pages that are already done are left out, and a permission page moves on by itself once
 // the permission is turned on in System Settings.
 import { DEMO_MODEL, formatModelRef, isDemoModel } from "../core/modelRef";
@@ -8,10 +7,10 @@ import { keysLabel, type Platform } from "../core/shortcuts";
 import { onboardingCopy, resolveUiLocale, type OnboardingCopy, type UiLocale } from "../core/uiLocale";
 import type { ModelConnectionState, Settings } from "../settings/api";
 import { inUseNote, type TaskChoice } from "../settings/inUse";
-import { isReady, whileLocked, type ModelChoice } from "../settings/modelPicker";
+import { isReady, type ModelChoice } from "../settings/modelPicker";
 import { el, setShown, setText } from "../ui/dom";
 import { connectPage, type ConnectApi } from "./connectPage";
-import { ProviderList } from "./providerList";
+import type { ModelRoute } from "./providerList";
 import { CLOUD_SOURCES, reasonOf, VoiceChecklist, type CloudSource, type VoiceSetupApi, type VoiceSource } from "../ui/voiceChecklist";
 
 export interface Permissions {
@@ -50,8 +49,6 @@ export interface WelcomeApi extends ConnectApi {
   streaming: StreamingApi | null;
   /** The voice the person picked, or null: their keys decide it then. */
   voicePicked(): Promise<VoiceSource | null>;
-  /** Looks again for keys in the person's environment variables. */
-  recheckKeys(): Promise<void>;
   /** Optional explicit UI locale override (used by tests); defaults to `resolveUiLocale(choice.uiLanguage)`. */
   uiLocale?: UiLocale;
   /** Whether speech can be typed for the person without cloud voice. */
@@ -83,7 +80,7 @@ export const STALE_MS = 15000;
 const HELPER = "Jiuwen CUA";
 
 export type PermissionStep = "accessibility" | "screen";
-type Step = PermissionStep | "model" | "voice" | "ready";
+type Step = "start" | "connect" | PermissionStep | "voice" | "ready";
 
 function permissionCopy(step: PermissionStep, copy: OnboardingCopy): { title: string; body: string; name: string } {
   return step === "accessibility"
@@ -102,55 +99,54 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
   let connection: ModelConnectionState = "not_tested";
   let granted: Permissions;
   try {
-    // Demo needs neither permission, so it is not blocked when the helper is not set up.
-    granted =
-      mac && !isDemoModel(choice.model) ? await api.permissions() : { accessibility: true, screen: true };
+    granted = mac ? await api.permissions() : { accessibility: true, screen: true };
   } catch (error) {
-    const t = copy();
-    root.replaceChildren(
-      el("main", { class: "welcome" }, [
-        el("h1", {}, [t.welcomeErrorTitle]),
-        el("p", {}, [error instanceof Error ? error.message : String(error)]),
-        actions(button(t.close, "primary", () => api.close())),
-      ]),
-    );
-    return;
+    if (!isDemoModel(choice.model)) {
+      const t = copy();
+      root.replaceChildren(
+        el("main", { class: "welcome" }, [
+          el("h1", {}, [t.welcomeErrorTitle]),
+          el("p", {}, [error instanceof Error ? error.message : String(error)]),
+          actions(button(t.close, "primary", () => api.close())),
+        ]),
+      );
+      return;
+    }
+    // Demo needs neither permission, so it is not blocked when the helper is not set up.
+    granted = { accessibility: false, screen: false };
   }
   const shortcut = keysLabel(await api.openShortcut(), platform);
 
-  const steps: Step[] = !mac
-    ? ["model", ...voiceStep(api), "ready"]
-    : isDemoModel(choice.model)
-      ? ["ready"]
-      : [
-          ...(granted.accessibility ? [] : ["accessibility" as const]),
-          ...(granted.screen ? [] : ["screen" as const]),
-          ...(modelReady ? [] : ["model" as const]),
-          ...voiceStep(api),
-          "ready",
-        ];
+  /** Set on the first page. Null there, and after Not now: the Connect page is then left out. */
+  let route: ModelRoute | null = null;
+  const steps: Step[] = [
+    ...(mac && modelReady && !isDemoModel(choice.model) ? [] : ["start" as const, "connect" as const]),
+    ...(granted.accessibility ? [] : ["accessibility" as const]),
+    ...(granted.screen ? [] : ["screen" as const]),
+    ...voiceStep(api),
+    "ready",
+  ];
   let index = 0;
   let revision = 0;
   let stopPolling: () => void = () => {};
 
-  const skippableBack = (step: Step): boolean =>
-    (step === "voice" && isDemoModel(choice.model)) ||
-    (step === "accessibility" && granted.accessibility) ||
-    (step === "screen" && granted.screen);
-
-  const previousIndex = (from: number): number | null => {
-    for (let i = from - 1; i >= 0; i--) {
-      if (!skippableBack(steps[i] as Step)) return i;
-    }
-    return null;
+  /** The steps the choice so far leads through: Demo needs no key, no permission and no cloud voice. */
+  const planned = (): Step[] => {
+    const demo = isDemoModel(choice.model) && route === null;
+    return demo ? steps.filter((step) => step === "start" || step === "ready") : steps;
+  };
+  const isOpen = (step: Step): boolean => {
+    if (step === "accessibility" || step === "screen") return !granted[step];
+    return step !== "connect" || route !== null;
   };
 
   const destination = (by: 1 | -1): number | null => {
-    if (by === -1) return previousIndex(index);
-    let target = Math.max(0, Math.min(index + 1, steps.length - 1));
-    // Demo has no cloud voice.
-    if (steps[target] === "voice" && isDemoModel(choice.model)) target = Math.min(target + 1, steps.length - 1);
-    return target === index ? null : target;
+    for (let i = index + by; ; i += by) {
+      const step = steps[i];
+      if (step === undefined) break;
+      if (planned().includes(step) && isOpen(step)) return i;
+    }
+    return null;
   };
 
   const goTo = (target: number | null): void => {
@@ -171,13 +167,15 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
   const advanceFrom = (pageRevision: number): void => {
     if (pageRevision === revision) next();
   };
-  const back = (): HTMLButtonElement[] => (previousIndex(index) === null ? [] : [button(copy().back, "", () => go(-1))]);
+  const back = (): HTMLButtonElement[] => (destination(-1) === null ? [] : [button(copy().back, "", () => go(-1))]);
 
   function progress(step: Step): HTMLElement {
     const t = copy();
-    return el("div", { class: "progress", "aria-label": `Step ${index + 1} of ${steps.length}` }, [
-      el("span", { class: "dots" }, steps.map((_, i) => el("span", { class: i === index ? "dot on" : i < index ? "dot past" : "dot" }))),
-      t.stepProgress(index + 1, steps.length, step === "ready" && connection === "failed" ? t.almostSetTitle : t.stepLabel(step)),
+    const plan = planned();
+    const at = plan.indexOf(step);
+    return el("div", { class: "progress", "aria-label": `Step ${at + 1} of ${plan.length}` }, [
+      el("span", { class: "dots" }, plan.map((_, i) => el("span", { class: i < at ? "step-mark done" : i === at ? "step-mark on" : "step-mark" }))),
+      t.stepProgress(at + 1, plan.length, step === "ready" && connection === "failed" ? t.almostSetTitle : t.stepLabel(step)),
     ]);
   }
 
@@ -188,7 +186,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     const status = el("p", { class: "status", role: "status" }, [el("span", { class: "spinner" }), t.waitingFor(page.name)]);
     const backButtons = back();
     const syncBack = (): void => {
-      const eligible = previousIndex(index) !== null;
+      const eligible = destination(-1) !== null;
       for (const b of backButtons) {
         b.hidden = !eligible;
         b.disabled = !eligible;
@@ -227,18 +225,55 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     ];
   }
 
+  /** Saves Demo from a page's button; `locked` wait meanwhile, and `error` says why it was refused. */
+  async function useDemo(locked: HTMLButtonElement[], error: HTMLElement): Promise<boolean> {
+    const pageRevision = revision;
+    for (const b of locked) b.disabled = true;
+    error.textContent = "";
+    try {
+      await api.saveModel({ model: DEMO_MODEL });
+      choice = { ...choice, model: DEMO_MODEL };
+      connection = "not_tested";
+      return pageRevision === revision;
+    } catch (failure) {
+      for (const b of locked) b.disabled = false;
+      error.textContent = failure instanceof Error ? failure.message : String(failure);
+      return false;
+    }
+  }
+
+  function startPage(): HTMLElement[] {
+    const t = copy();
+    route = null;
+    const error = el("p", { class: "alert", role: "alert" });
+    const take = (picked: ModelRoute): void => {
+      route = picked;
+      goTo(steps.indexOf("connect"));
+    };
+    const cards = [
+      card(t.cloudCard, () => take("cloud")),
+      card(t.ownCard, () => take("own")),
+      card(t.demoCard, () => void useDemo(all, error).then((done) => done && next())),
+    ];
+    const all = [...cards, button(t.notNow, "", next)];
+    return [
+      el("h1", {}, [t.startTitle]),
+      el("p", {}, [t.startLead]),
+      ...cards,
+      error,
+      actions(all[3] as HTMLButtonElement),
+    ];
+  }
+
   function modelPage(): HTMLElement[] {
     const pageRevision = revision;
-    const t = copy();
-    const error = el("p", { class: "alert", role: "alert" });
-    const demo = button(t.useDemo, "", () => void chooseDemo());
-    const nodes = connectPage(api, {
-      lead: mac ? t.modelLeadMac : t.modelLeadOther,
-      ...(mac ? {} : { chooser: new ProviderList(api, locale()) }),
+    return connectPage(api, {
+      route: route as ModelRoute,
+      lookForAllKeys: !mac,
       inUse: choice,
       locale: locale(),
-      copy: t,
-      skip: [demo, button(t.notNow, "", () => void leave())],
+      copy: copy(),
+      skip: button(copy().notNow, "", () => void leave()),
       back: back(),
       isCurrent: () => pageRevision === revision,
       saved: (saved) => {
@@ -249,24 +284,14 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
       tested: (state) => void (connection = state),
       next: () => advanceFrom(pageRevision),
     });
-    async function chooseDemo(): Promise<void> {
-      error.textContent = "";
-      try {
-        await whileLocked(demo, () => api.saveModel({ model: DEMO_MODEL }));
-        choice = { ...choice, model: DEMO_MODEL };
-        advanceFrom(pageRevision);
-      } catch (failure) {
-        error.textContent = failure instanceof Error ? failure.message : String(failure);
-      }
-    }
     async function leave(): Promise<void> {
-      // The key may have been found by Check again.
-      if (!isDemoModel(choice.model)) {
+      if (isDemoModel(choice.model)) route = null;
+      else {
+        // The key may have been found by Check again.
         modelReady = await api.keyStatus(choice.model.provider).then((status) => isReady(choice, status), () => modelReady);
       }
       advanceFrom(pageRevision);
     }
-    return [...nodes, error, el("p", { class: "hint" }, [t.demoHint])];
   }
 
   function readyPage(): HTMLElement[] {
@@ -281,7 +306,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
       return [
         el("h1", {}, [t.almostSetTitle]),
         el("p", { class: "alert", role: "alert" }, [t.retryConnection(formatModelRef(choice.model))]),
-        actions(button(t.setUpModel, "primary", () => jumpTo("model")), button(t.notNow, "", () => api.close(false)), ...back()),
+        actions(button(t.setUpModel, "primary", () => jumpTo(route === null ? "start" : "connect")), button(t.notNow, "", () => api.close(false)), ...back()),
       ];
     }
     const missingKeys: ("accessibility" | "screen" | "model")[] = [
@@ -292,35 +317,13 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     const missing = missingKeys.map((k) => t.missingNames[k]);
     const fixError = el("p", { class: "alert", role: "alert" });
     const fixButtons: HTMLButtonElement[] = [];
-    let demoBusy = false;
-    const setReadyBusy = (on: boolean): void => {
-      demoBusy = on;
-      for (const b of endButtons) b.disabled = on;
-    };
     if (missingKeys.includes("accessibility") || missingKeys.includes("screen")) {
       const firstPerm = missingKeys.includes("accessibility") ? "accessibility" : "screen";
       fixButtons.push(button(t.finishPermissions, "primary", () => jumpTo(firstPerm)));
     }
     if (missingKeys.includes("model")) {
-      fixButtons.push(button(t.setUpModel, fixButtons.length === 0 ? "primary" : "", () => jumpTo("model")));
-      const demoBtn = button(t.tryDemoFirst, "", () => void switchToDemo());
-      async function switchToDemo(): Promise<void> {
-        if (demoBusy) return;
-        setReadyBusy(true);
-        fixError.textContent = "";
-        try {
-          await api.saveModel({ model: DEMO_MODEL });
-          if (pageRevision !== revision) return;
-          choice = { ...choice, model: DEMO_MODEL };
-          modelReady = true;
-          render();
-        } catch (failure) {
-          if (pageRevision !== revision) return;
-          setReadyBusy(false);
-          fixError.textContent = failure instanceof Error ? failure.message : String(failure);
-        }
-      }
-      fixButtons.push(demoBtn);
+      fixButtons.push(button(t.setUpModel, fixButtons.length === 0 ? "primary" : "", () => jumpTo("start")));
+      fixButtons.push(button(t.tryDemoFirst, "", () => void useDemo(endButtons, fixError).then((done) => done && render())));
     }
     const endButtons: HTMLButtonElement[] =
       missingKeys.length === 0 ? [startButton, ...back()] : [...fixButtons, button(t.start, "", () => api.close(true)), ...back()];
@@ -350,7 +353,8 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
   const pages: Record<Step, () => HTMLElement[]> = {
     accessibility: () => permissionPage("accessibility"),
     screen: () => permissionPage("screen"),
-    model: modelPage,
+    start: startPage,
+    connect: modelPage,
     voice: () => {
       const pageRevision = revision;
       const t = copy();
@@ -388,7 +392,6 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     if (step === "ready") content.splice(1, 0, ...connectionLine());
     root.replaceChildren(el("main", { class: "welcome" }, [brand, progress(step), ...content]));
     document.documentElement.scrollTop = 0;
-    root.querySelector<HTMLElement>("select")?.focus();
   }
 
   render();
@@ -661,6 +664,13 @@ function staleOffer(api: WelcomeApi, step: PermissionStep, arrived: boolean, t: 
 
 function button(label: string, kind: string, onClick: () => void): HTMLButtonElement {
   const node = el("button", { type: "button", class: kind ? `btn ${kind}` : "btn" }, [label]);
+  node.addEventListener("click", onClick);
+  return node;
+}
+
+/** A choice on the first page: its name, and what it means. */
+function card([name, about]: readonly [string, string], onClick: () => void): HTMLButtonElement {
+  const node = el("button", { type: "button", class: "start-card" }, [el("strong", {}, [name]), el("span", {}, [about])]);
   node.addEventListener("click", onClick);
   return node;
 }

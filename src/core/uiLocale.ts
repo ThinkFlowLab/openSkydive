@@ -6,7 +6,7 @@ export function resolveUiLocale(language?: UiLocale | null): UiLocale {
 }
 
 export interface OnboardingCopy {
-  stepLabel: (step: "accessibility" | "screen" | "model" | "voice" | "ready") => string;
+  stepLabel: (step: "start" | "connect" | "accessibility" | "screen" | "voice" | "ready") => string;
   stepProgress: (current: number, total: number, label: string) => string;
   back: string;
   notNow: string;
@@ -16,7 +16,6 @@ export interface OnboardingCopy {
   saveAndContinue: string;
   retryConnection: (model: string) => string;
   uncheckedModel: (model: string) => string;
-  useDemo: string;
   tryDemoFirst: string;
   setUpModel: string;
   finishPermissions: string;
@@ -31,14 +30,26 @@ export interface OnboardingCopy {
   waitingFor: (name: string) => string;
   doneCheck: string;
   dragHint: string;
+  startTitle: string;
+  startLead: string;
+  cloudCard: readonly [name: string, about: string];
+  ownCard: readonly [name: string, about: string];
+  demoCard: readonly [name: string, about: string];
+  connectCloudTitle: string;
+  connectCloudLead: string;
+  connectOwnTitle: string;
+  connectOwnLead: string;
   connect: string;
   tryAgain: string;
   connectNote: string;
   savedTesting: (model: string) => string;
-  modelTitle: string;
-  modelLeadMac: string;
-  modelLeadOther: string;
-  demoHint: string;
+  otherProvider: string;
+  otherServer: string;
+  keyFound: string;
+  checkAgain: string;
+  environmentKeys: string;
+  goesTo: (name: string) => string;
+  goesToAddress: string;
   voiceTitle: string;
   voiceLeadNoStream: string;
   voiceLeadWithStream: string;
@@ -136,7 +147,7 @@ export interface OnboardingCopy {
 }
 
 const EN: OnboardingCopy = {
-  stepLabel: (step) => ({ accessibility: "Accessibility", screen: "Screen Recording", model: "Model", voice: "Voice", ready: "Ready" })[step],
+  stepLabel: (step) => ({ start: "Choose", connect: "Connect", accessibility: "Accessibility", screen: "Screen Recording", voice: "Voice", ready: "Ready" })[step],
   stepProgress: (current, total, label) => `Step ${current} of ${total} · ${label}`,
   back: "Back",
   notNow: "Not now",
@@ -146,7 +157,6 @@ const EN: OnboardingCopy = {
   saveAndContinue: "Save and continue",
   retryConnection: (model) => `${model} failed the connection check. Review the model and key, then test again.`,
   uncheckedModel: (model) => `${model} saved. Connection not tested.`,
-  useDemo: "Use Demo",
   tryDemoFirst: "Try Demo first",
   setUpModel: "Set up model",
   finishPermissions: "Finish permissions",
@@ -163,14 +173,26 @@ const EN: OnboardingCopy = {
   waitingFor: (name) => `Waiting for ${name}…`,
   doneCheck: "✓ Done",
   dragHint: "Not in the list? Drag the app tile from the guide into it.",
+  startTitle: "What should run your tasks?",
+  startLead: "openSkydive uses an AI model to read your screen and decide each step. You can change it at any time in Settings → Models.",
+  cloudCard: ["Cloud model", "A provider runs the model. You connect with an API key."],
+  ownCard: ["Your own model", "You run the model, on this computer or on a server you choose."],
+  demoCard: ["Demo", "Watch a scripted task. No model runs, nothing is sent over the network, and nothing is clicked or typed."],
+  connectCloudTitle: "Connect a cloud model",
+  connectCloudLead: "Choose a provider.",
+  connectOwnTitle: "Connect your own model",
+  connectOwnLead: "Choose what serves it.",
   connect: "Connect",
   tryAgain: "Try again",
   connectNote: "Connect saves this and sends the model one short request. A provider may charge for it. No audio or screenshot is sent.",
   savedTesting: (model) => `${model} saved. Testing the connection…`,
-  modelTitle: "Choose your model",
-  modelLeadMac: "Use a cloud provider or a model on this computer. You can change the model later in Settings → Models.",
-  modelLeadOther: "openSkydive looked for keys in your environment variables and the system keychain. You can change the model later in Settings → Models.",
-  demoHint: "No key? Demo plays a scripted task. No model runs, nothing is sent over the network, and nothing is clicked or typed.",
+  otherProvider: "Other provider",
+  otherServer: "Other server",
+  keyFound: "Key found",
+  checkAgain: "Check again",
+  environmentKeys: "Keys in your environment variables are found too.",
+  goesTo: (name) => `Tasks and screen content go to ${name}.`,
+  goesToAddress: "Tasks and screen content go to the server at this address.",
   voiceTitle: "Choose how you talk",
   voiceLeadNoStream: "You can change this later in Settings → Voice.",
   voiceLeadWithStream: "Change it later in Settings → Voice, or Streaming in Settings → Models.",
@@ -271,7 +293,7 @@ const EN: OnboardingCopy = {
 };
 
 const ZH: OnboardingCopy = {
-  stepLabel: (step) => ({ accessibility: "辅助功能", screen: "录屏权限", model: "任务模型", voice: "语音方式", ready: "准备就绪" })[step],
+  stepLabel: (step) => ({ start: "选择", connect: "连接", accessibility: "辅助功能", screen: "录屏权限", voice: "语音方式", ready: "准备就绪" })[step],
   stepProgress: (current, total, label) => `第 ${current}/${total} 步 · ${label}`,
   back: "返回上一步",
   notNow: "暂时跳过",
@@ -281,7 +303,6 @@ const ZH: OnboardingCopy = {
   saveAndContinue: "保存并继续",
   retryConnection: (model) => `${model} 连接验证失败，请检查模型和密钥后重新测试。`,
   uncheckedModel: (model) => `${model} 已保存，尚未验证连接。`,
-  useDemo: "先试 Demo",
   tryDemoFirst: "先试 Demo",
   setUpModel: "去配置模型",
   finishPermissions: "完成授权",
@@ -298,14 +319,26 @@ const ZH: OnboardingCopy = {
   waitingFor: (name) => `正在等待 ${name} 生效…`,
   doneCheck: "✓ 已授权",
   dragHint: "列表里没看到？把引导窗口里的应用图标拖进列表即可。",
+  startTitle: "用什么来执行任务？",
+  startLead: "openSkydive 使用 AI 模型读取屏幕并决定每一步。之后可随时在“设置 → 模型”中更改。",
+  cloudCard: ["云端模型", "由服务商运行模型，使用 API 密钥连接。"],
+  ownCard: ["自己的模型", "由你运行模型，可以在本机，也可以在你选择的服务器上。"],
+  demoCard: ["Demo", "观看脚本演示：不调用模型、不联网、不会点击或打字。"],
+  connectCloudTitle: "连接云端模型",
+  connectCloudLead: "选择服务商。",
+  connectOwnTitle: "连接自己的模型",
+  connectOwnLead: "选择模型的运行方式。",
   connect: "连接",
   tryAgain: "重试",
   connectNote: "点击“连接”会保存以上内容，并向模型发送一次简短请求，服务商可能收费。不会发送音频或截图。",
   savedTesting: (model) => `${model} 已保存，正在测试连接…`,
-  modelTitle: "配置你的任务模型",
-  modelLeadMac: "选择一个云端服务商或本机模型即可开始。之后可在“设置 → 模型”中修改。",
-  modelLeadOther: "openSkydive 已自动检查环境变量和系统钥匙串中的密钥。之后可在“设置 → 模型”中修改。",
-  demoHint: "暂时没有密钥？点“先试 Demo”可观看脚本演示：不调用模型、不联网、不会点击或打字。",
+  otherProvider: "其他服务商",
+  otherServer: "其他服务器",
+  keyFound: "已找到密钥",
+  checkAgain: "重新检查",
+  environmentKeys: "也会查找环境变量中的密钥。",
+  goesTo: (name) => `任务和屏幕内容会发送给 ${name}。`,
+  goesToAddress: "任务和屏幕内容会发送到该地址的服务器。",
   voiceTitle: "选择交互方式",
   voiceLeadNoStream: "之后可在“设置 → 语音”中修改。",
   voiceLeadWithStream: "之后可在“设置 → 语音”中修改，或在“设置 → 模型”中切换边听边执行模式。",
@@ -363,7 +396,7 @@ const ZH: OnboardingCopy = {
   modelIdHint: "请填写服务商给出的准确 ID。模型需要能读取图片并调用工具。",
   apiKeyLabel: "API 密钥",
   keySetNote: (variable) => `已检测到 ${variable}。如需更换，直接粘贴新密钥即可（终端环境变量优先级更高）。`,
-  keyEnvNote: (variable) => `已从系统环境变量读取 ${variable}（优先级高于已保存密钥）。如需更换请修改环境变量后点 Check again。`,
+  keyEnvNote: (variable) => `已从系统环境变量读取 ${variable}（优先级高于已保存密钥）。如需更换，请修改环境变量后点“重新检查”。`,
   keyKeychainNote: "已保存在系统钥匙串中。如需更换，直接粘贴新密钥即可。",
   keyGetPrefix: "前往申请：",
   keyStoreKeychain: (variable) => `将安全存入系统钥匙串（${variable}），环境变量优先级更高。`,

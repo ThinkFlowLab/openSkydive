@@ -86,8 +86,8 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   under `dev.thinkflowlab.openskydive`. openSkydive can replace a saved key but never deletes one: remove it in the
   keychain itself.
 - **Setup on Windows and Linux** looks for every listed provider's key and shows the variable's name and where the key was
-  found, never the key. **Check again** reads those variables again, and the ones Qwen and a custom server need: from your
-  user and system environment variables in the Windows registry, or from your login shell on Linux. Nothing is sent.
+  found, never the key. On a Mac it looks only for the key of the provider you pick. **Check again** reads those variables again, and the ones Qwen and a custom server need: from your
+  user and system environment variables in the Windows registry, or from your login shell on Linux and macOS. Nothing is sent.
 - **A Cloud voice key** goes to its provider while Cloud voice is on and when you click **Test connection** or opt into connection tests in **Check setup** (with Streaming, the Gemini key also goes to Google for each task). With `OPENSKYDIVE_GEMINI_URL` set, the Gemini key goes to that address instead of Google in all these cases, but only when the app was started with that variable: one set only in your login shell's profile is not seen, and everything goes to Google. The app looks a provider's variables up in your
   environment, login shell or keychain when **Settings → Voice** or the setup window's voice page shows that provider, when it
   starts the bridge with that voice saved, and when the bar starts, opens or hears of changed settings with that voice picked. It looks up the Gemini key also when no voice is picked, at that start and as you open the bar. It hands them to the bridge after you click **Use this key** or **Save key**

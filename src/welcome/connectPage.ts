@@ -3,24 +3,25 @@ import { formatModelRef } from "../core/modelRef";
 import type { OnboardingCopy, UiLocale } from "../core/uiLocale";
 import { classifyModelConnection, modelCheckHint, type LocalModelStatus, type ModelConnectionState } from "../settings/api";
 import { realtimeInUse, type TaskChoice } from "../settings/inUse";
-import { createModelPicker, type ModelChoice, type ModelPickerApi, type ProviderChooser } from "../settings/modelPicker";
+import { createModelPicker, type ModelChoice, type ModelPickerApi } from "../settings/modelPicker";
 import { el, setShown, setText } from "../ui/dom";
 import { reasonOf } from "../ui/voiceChecklist";
+import { providersFor, ProviderList, type ModelRoute, type ProviderListApi } from "./providerList";
 
-export interface ConnectApi extends ModelPickerApi {
+export interface ConnectApi extends ModelPickerApi, ProviderListApi {
   /** Checks the saved model; `online` also sends it one request. */
   checkSetup(online: boolean): Promise<LocalModelStatus[]>;
 }
 
 export interface ConnectOptions {
-  lead: string;
-  /** What the provider is picked with, where it is not the plain list. */
-  chooser?: ProviderChooser;
+  route: ModelRoute;
+  /** Whether each provider says that its key was found, before it is picked. */
+  lookForAllKeys: boolean;
   inUse: ModelChoice & TaskChoice;
   locale: UiLocale;
   copy: OnboardingCopy;
-  /** Buttons beside Connect: those a connected model makes needless, and Back. */
-  skip: HTMLButtonElement[];
+  /** Buttons beside Connect: Not now and Back. */
+  skip: HTMLButtonElement;
   back: HTMLButtonElement[];
   /** Whether this page is still the one on screen. */
   isCurrent(): boolean;
@@ -67,8 +68,20 @@ function resultBox({ copy, locale }: ConnectOptions) {
   };
 }
 
+const headings = (copy: OnboardingCopy): Record<ModelRoute, [title: string, lead: string]> => ({
+  cloud: [copy.connectCloudTitle, copy.connectCloudLead],
+  own: [copy.connectOwnTitle, copy.connectOwnLead],
+});
+
+/** The provider in use where this route offers it, or else the first one. */
+function firstProvider(route: ModelRoute, inUse: string): string {
+  const offered = providersFor(route).map(({ id }) => id);
+  return offered.includes(inUse) ? inUse : (offered[0] as string);
+}
+
 export function connectPage(api: ConnectApi, options: ConnectOptions): HTMLElement[] {
-  const { copy, locale, chooser, skip } = options;
+  const { copy, locale, route, skip } = options;
+  const [title, lead] = headings(copy)[route];
   let inUse = options.inUse;
   /** A new one for each check and edit: a check that answers after either is not shown. */
   let turn = {};
@@ -77,11 +90,12 @@ export function connectPage(api: ConnectApi, options: ConnectOptions): HTMLEleme
   goOn.addEventListener("click", options.next);
 
   const picker = createModelPicker(api, {
-    ...(chooser === undefined ? {} : { chooser }),
+    startAt: firstProvider(route, inUse.model.provider),
+    chooser: new ProviderList(api, route, locale, options.lookForAllKeys),
     inUse,
     saveLabel: copy.connect,
     result: result.node,
-    actions: [goOn, ...skip, ...options.back],
+    actions: [goOn, skip, ...options.back],
     saved: (choice) => {
       inUse = { ...inUse, ...choice };
       options.saved(choice);
@@ -95,7 +109,7 @@ export function connectPage(api: ConnectApi, options: ConnectOptions): HTMLEleme
   const showConnected = (on: boolean): void => {
     setShown(goOn, on);
     setShown(connect, !on);
-    for (const button of skip) setShown(button, !on);
+    setShown(skip, !on);
   };
 
   async function test(): Promise<void> {
@@ -132,8 +146,8 @@ export function connectPage(api: ConnectApi, options: ConnectOptions): HTMLEleme
   picker.addEventListener("input", edited);
   picker.addEventListener("change", edited);
   return [
-    el("h1", {}, [copy.modelTitle]),
-    el("p", {}, [options.lead]),
+    el("h1", {}, [title]),
+    el("p", {}, [lead]),
     picker,
     el("p", { class: "hint" }, [copy.connectNote]),
   ];
