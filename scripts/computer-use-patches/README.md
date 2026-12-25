@@ -125,6 +125,9 @@ Each patch's note says what it does in full. In short:
 - `0048-select-the-old-text-of-an-address-bar-before-replacing-it-on-windows.patch`: on Windows, replacing the text of an
   editor that shares its window with other controls, such as Chrome's address bar, selects the old text through the
   editor and checks it. If the old text is known to be unselected, nothing is typed and the action fails.
+- `0049-do-not-wait-for-a-slow-window-list-at-every-listing-on-windows.patch`: on Windows, listing the apps waits for UI
+  Automation's own window list only once per driver, not each time. Where that list is slow, a later listing uses its last
+  answer, with each window checked again, so a window that only UI Automation lists can appear one listing late.
 
 ## Adding a patch
 

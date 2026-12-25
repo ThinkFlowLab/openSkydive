@@ -1,0 +1,567 @@
+What: on Windows, listing the apps no longer waits for the UI Automation window list every time. That list adds the few
+  windows that EnumWindows leaves out, and has its own process. On some computers UI Automation needs 1.1 to 1.6 s to
+  find that no window follows the last one, although every window answers within milliseconds. The driver gave it 1.2 s,
+  stopped the process when that was over, and started it again for the next listing, which then failed the same way:
+  each listing took 1.2 s, never had that list, and was marked incomplete. Now only the first listing of a driver waits
+  up to 1.2 s. The process goes on, and a later listing takes its newest finished answer without a wait and asks again.
+  A process that is slow is waited for again after a minute, for 250 ms at most. Measured on one such computer
+  (Windows 10, 3 driver starts each): listings after the first took 1213 to 1256 ms before and 6 to 40 ms after, with
+  the same windows. The first one did not change (1.6 s: 1.2 s of this wait and 0.4 s for starting the reader).
+  Each window in an answer is checked again each time it is used: that it exists, is the same window as when the
+  question was asked, belongs to the same process, and is visible and top-level.
+  A cancelled call no longer stops the process. A question open for more than 5 s, a malformed answer or an exit does.
+  The process still ends with the driver, also when the driver is killed in the middle of a question.
+Default behaviour changed: yes, on Windows, and only where that list takes more than 250 ms. A window that only UI
+  Automation lists (such as the Start menu or a notification while another window is in front) and that opened after
+  the last question is missing from the first listing after it opened. It is there in a later listing, once the
+  process has looked again. Ordinary windows come from EnumWindows, at once, as before. A listing that uses an earlier
+  answer is not marked incomplete, because callers refuse to go on with an incomplete one. One without any
+  answer still is.
+Systems: Windows (native C#).
+Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (the Linux driver commit; it leaves out 0025 and 0046, next to whose
+  tests this patch adds its own).
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0048)
+Upstream: TODO
+Remove when: the pinned commit no longer waits for a slow UI Automation window list at every listing.
+Test: tests/native/windows/DirectoryWorkerTests.cs
+
+diff --git a/os_adapter/windows/Sources/Read/NativeRead.cs b/os_adapter/windows/Sources/Read/NativeRead.cs
+index 2f7b515..c28a374 100644
+--- a/os_adapter/windows/Sources/Read/NativeRead.cs
++++ b/os_adapter/windows/Sources/Read/NativeRead.cs
+@@ -216,7 +216,6 @@ namespace ComputerUse.Windows
+             nativeValuesByObject.Clear();
+             rangeNodes.Clear();
+             store.Release();
+-            NativeWindowDiscovery.Release();
+         }
+ 
+         public void Dispose()
+diff --git a/os_adapter/windows/Sources/Windowing/NativeDirectoryWorker.cs b/os_adapter/windows/Sources/Windowing/NativeDirectoryWorker.cs
+new file mode 100644
+index 0000000..71bc3a1
+--- /dev/null
++++ b/os_adapter/windows/Sources/Windowing/NativeDirectoryWorker.cs
+@@ -0,0 +1,136 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.Collections.Generic;
++
++namespace ComputerUse.Windows
++{
++    // Asks the directory worker for the optional UIA window list. On some
++    // computers UIA needs about a second to find that no window follows the
++    // last one. Only the first listing waits for that; the worker then keeps
++    // running, and a later listing takes the newest finished answer while the
++    // worker looks again. An answer names handles only, so it grants nothing:
++    // the caller checks each window again every time it uses one.
++    internal sealed class NativeDirectoryWorker<T> where T : class
++    {
++        // Without any answer a listing would lack the windows that only UIA lists.
++        internal const int FirstWaitMs = 1200;
++        // A quick worker answers within a few milliseconds.
++        internal const int WaitMs = 250;
++        // How long a slow worker is not waited for again.
++        internal const int SlowMs = 60000;
++        internal const int StuckMs = 5000;
++
++        readonly Func<double> clock;
++        // Reads a frame, given its expected id and the window generations from before the question.
++        readonly Func<string, long, Dictionary<IntPtr, long>, T> read;
++        INativeWorkerProcess worker;
++        long sequence;
++        bool open;
++        double askedAt, slowUntil;
++        Dictionary<IntPtr, long> before;
++        T last;
++        internal bool RequiresRestart { get; private set; }
++
++        internal NativeDirectoryWorker(Func<double> clock, Func<string, long, Dictionary<IntPtr, long>, T> read)
++        {
++            this.clock = clock;
++            this.read = read;
++        }
++
++        // Null when there is no answer yet. "earlier" tells that the answer is
++        // from before this call. Throws when the worker failed; it is then stopped.
++        internal T Ask(Action check, double until, Func<INativeWorkerProcess> create,
++                       Func<Dictionary<IntPtr, long>> generations, out bool earlier)
++        {
++            earlier = false;
++            bool caller = false;
++            Action checkCaller = () => { caller = true; check(); caller = false; };
++            checkCaller();
++            try
++            {
++                if (open && !Take(0) && clock() - askedAt > StuckMs)
++                {
++                    slowUntil = clock() + SlowMs;
++                    throw new TimeoutException("the UIA directory worker does not answer");
++                }
++
++                if (!open)
++                {
++                    before = generations();
++                    if (worker == null)
++                        worker = create();
++                    worker.Send(Wire.Obj("id", ++sequence));
++                    open = true;
++                    askedAt = clock();
++                    // This starts the read. Without it, the later look at an answer
++                    // that nobody waited for would find none and take it for stuck.
++                    if (Take(0))
++                        return last;
++                }
++
++                double start = clock();
++                if (start >= slowUntil)
++                {
++                    until = Math.Min(until, start + (last == null ? FirstWaitMs : WaitMs));
++                    while (clock() < until)
++                    {
++                        checkCaller();
++                        if (Take((int)Math.Ceiling(Math.Max(0, Math.Min(20, until - clock())))))
++                        {
++                            checkCaller();
++                            NoteSlow(start);
++                            return last;
++                        }
++                    }
++
++                    // A caller with less time than that says nothing about the worker.
++                    NoteSlow(start);
++                }
++
++                earlier = last != null;
++                return last;
++            }
++            catch (Exception)
++            {
++                // A cancelled caller says nothing about the worker either; its answer is still to come.
++                if (!caller)
++                    Stop();
++                throw;
++            }
++        }
++
++        void NoteSlow(double start)
++        {
++            if (clock() - start >= WaitMs)
++                slowUntil = clock() + SlowMs;
++        }
++
++        bool Take(int milliseconds)
++        {
++            string line = worker.Poll(milliseconds);
++            if (line == null)
++                return false;
++            open = false;
++            last = read(line, sequence, before);
++            return true;
++        }
++
++        internal bool Stop()
++        {
++            open = false;
++            last = null;
++            if (worker == null)
++                return true;
++            if (!worker.Stop())
++            {
++                RequiresRestart = true;
++                return false;
++            }
++
++            worker.Dispose();
++            worker = null;
++            return true;
++        }
++    }
++}
+diff --git a/os_adapter/windows/Sources/Windowing/NativeWindowDiscovery.cs b/os_adapter/windows/Sources/Windowing/NativeWindowDiscovery.cs
+index bc726a0..e6a6651 100644
+--- a/os_adapter/windows/Sources/Windowing/NativeWindowDiscovery.cs
++++ b/os_adapter/windows/Sources/Windowing/NativeWindowDiscovery.cs
+@@ -26,11 +26,10 @@ namespace ComputerUse.Windows
+         }
+ 
+         static readonly object gate = new object ();
+-        const int SupplementMs = 1200, CapturePublicationMs = 200;
+-        static INativeWorkerProcess supplement;
+-        static long sequence;
+-        static bool unavailableForLease;
+-        internal static bool RequiresRestart { get; private set; }
++        const int CapturePublicationMs = 200;
++        static readonly NativeDirectoryWorker<Snapshot> supplement =
++            new NativeDirectoryWorker<Snapshot>(() => Wire.Now, WorkerReply);
++        internal static bool RequiresRestart { get { return supplement.RequiresRestart; } }
+ 
+         internal static bool NeedsDesktopSupplement(string kind, string rootWindow, bool accessibility)
+         {
+@@ -168,53 +167,31 @@ namespace ComputerUse.Windows
+             return 0;
+         }
+ 
+-        static bool StopSupplement()
+-        {
+-            if (supplement == null)
+-                return true;
+-            if (!supplement.Stop())
+-            {
+-                RequiresRestart = true;
+-                return false;
+-            }
+-
+-            supplement.Dispose();
+-            supplement = null;
+-            return true;
+-        }
+-
+-        internal static void Release()
+-        {
+-            lock (gate)
+-            {
+-                unavailableForLease = false;
+-            }
+-        }
+-
+         internal static void Close()
+         {
+             lock (gate)
+             {
+-                if (!StopSupplement())
++                if (!supplement.Stop())
+                     throw new Failure("observation_unavailable", "directory worker cleanup could not be confirmed");
+             }
+         }
+ 
+-        internal static Snapshot Supplement(Request request, List<string> notes, double? captureDeadline = null,
+-                                            Func<INativeWorkerProcess> createWorker = null)
++        internal static Snapshot Supplement(Request request, List<string> notes, out bool earlier,
++                                            double? captureDeadline = null, Func<INativeWorkerProcess> createWorker = null)
+         {
++            earlier = false;
+             lock (gate)
+             {
+-                if (RequiresRestart || unavailableForLease)
++                if (RequiresRestart)
+                 {
+-                    NativeReadStore.Note(notes, "UIA desktop metadata supplement is unavailable in this read lease; using native window discovery without repeating it.");
++                    NativeReadStore.Note(notes, "UIA desktop metadata supplement is unavailable; using native window discovery without repeating it.");
+                     return null;
+                 }
+ 
+                 try
+                 {
+                     request.Check();
+-                    double until = Math.Min(request.Deadline, Wire.Now + SupplementMs);
++                    double until = request.Deadline;
+                     if (captureDeadline.HasValue)
+                     {
+                         // Leave time for confirmed helper exit, Win32 rows, and delivery of the pixels.
+@@ -226,31 +203,17 @@ namespace ComputerUse.Windows
+                         }
+                     }
+ 
+-                    var before = Native.GenerationSnapshot();
+-                    if (supplement == null)
+-                        supplement = createWorker == null ? new NativeChildProcess("--window-directory-worker") : createWorker();
+-                    long id = ++sequence;
+-                    supplement.Send(Wire.Obj("id", id));
+-                    while (Wire.Now < until)
+-                    {
+-                        request.Check();
+-                        int wait = (int)Math.Ceiling(Math.Max(0, Math.Min(20, until - Wire.Now)));
+-                        string line = supplement.Poll(wait);
+-                        if (line != null)
+-                        {
+-                            request.Check();
+-                            return WorkerReply(line, id, before);
+-                        }
+-                    }
+-
+-                    throw new NativeFieldUnavailable("timeout", captureDeadline.HasValue
+-                        ? "UIA desktop enumeration exceeded its capture metadata budget"
+-                        : "UIA desktop enumeration exceeded its isolated 1200 ms budget");
++                    var answer = supplement.Ask(request.Check, until,
++                        createWorker ?? (() => new NativeChildProcess("--window-directory-worker")),
++                        Native.GenerationSnapshot, out earlier);
++                    // No note for an earlier answer: readers take a note for an incomplete
++                    // directory, and would then refuse on every listing of such a computer.
++                    if (answer == null)
++                        NativeReadStore.Note(notes, "UIA desktop enumeration has not finished; native window identities and independent target root collection remain available.");
++                    return answer;
+                 }
+                 catch (Exception error)
+                 {
+-                    unavailableForLease = true;
+-                    StopSupplement();
+                     request.Check();
+                     NativeReadStore.Note(notes, "UIA desktop enumeration unavailable: " + error.Message + "; native window identities and independent target root collection remain available.");
+                     return null;
+@@ -280,7 +243,8 @@ namespace ComputerUse.Windows
+             if (Visible(root) && seen.Add(root))
+                 handles.Insert(0, root);
+             primaryCount = handles.Count;
+-            var extra = accessibility ? Supplement(request, notes, captureDeadline) : null;
++            bool earlier = false;
++            var extra = accessibility ? Supplement(request, notes, out earlier, captureDeadline) : null;
+             if (extra != null)
+             {
+                 foreach (string note in extra.Notes)
+@@ -290,7 +254,9 @@ namespace ComputerUse.Windows
+                     request.Check();
+                     if (Native.Generation(item.Handle) != item.Generation || Native.PID(item.Handle) != item.Pid || !Visible(item.Handle) || Native.GetAncestor(item.Handle, 2) != item.Handle)
+                     {
+-                        NativeReadStore.Note(notes, "A UIA-discovered window changed before directory assembly.");
++                        // That windows closed since an earlier answer is no gap in this directory.
++                        if (!earlier)
++                            NativeReadStore.Note(notes, "A UIA-discovered window changed before directory assembly.");
+                         continue;
+                     }
+ 
+diff --git a/tests/native/windows/DirectoryWorkerTests.cs b/tests/native/windows/DirectoryWorkerTests.cs
+new file mode 100644
+index 0000000..036a4db
+--- /dev/null
++++ b/tests/native/windows/DirectoryWorkerTests.cs
+@@ -0,0 +1,214 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.Collections.Generic;
++
++namespace ComputerUse.Windows
++{
++    internal static class DirectoryWorkerTests
++    {
++        static double now;
++
++        // Answers each question after a delay on the test's own clock, with what
++        // was on the desktop when it was asked. As with a real pipe, a line is
++        // found without waiting only when the read began before the line came.
++        sealed class Worker : INativeWorkerProcess
++        {
++            internal double Delay;
++            internal int Sent, Stopped;
++            internal bool Stops = true, Fails;
++            double ready = -1;
++            bool reading;
++            string answer;
++            public void Send(object value)
++            {
++                Require(ready < 0, "a question that is open is not repeated");
++                Sent++;
++                ready = now + Delay;
++                answer = desktop;
++            }
++            public string Poll(int milliseconds)
++            {
++                if (Fails) throw new InvalidOperationException("worker exited");
++                bool started = reading;
++                reading = true;
++                if (ready >= 0 && ready <= now + milliseconds && (started || milliseconds > 0))
++                {
++                    now = Math.Max(now, ready);
++                    ready = -1;
++                    reading = false;
++                    return answer;
++                }
++                now += milliseconds;
++                return null;
++            }
++            public bool Stop(int grace = 0) { Stopped++; return Stops; }
++            public bool ExitConfirmed { get { return Stops && Stopped > 0; } }
++            public void Dispose() { }
++        }
++
++        static string desktop;
++        static int started;
++        static long lastId;
++        static bool earlier;
++
++        static NativeDirectoryWorker<string> Directory()
++        {
++            now = 1000;
++            started = 0;
++            desktop = "one";
++            return new NativeDirectoryWorker<string>(() => now, (line, id, before) => {
++                Require(before != null, "an answer comes with the generations from before its question");
++                if (line == "broken") throw new InvalidOperationException("malformed frame");
++                lastId = id;
++                return line;
++            });
++        }
++
++        static string Ask(NativeDirectoryWorker<string> directory, Worker worker, Action check = null, double budget = 30000)
++        {
++            return directory.Ask(check ?? (() => { }), now + budget, () => { started++; return worker; },
++                                 () => new Dictionary<IntPtr, long>(), out earlier);
++        }
++
++        internal static void Run()
++        {
++            Quick();
++            Slow();
++            Late();
++            Stuck();
++            Failed();
++            Cancelled();
++            ShortBudget();
++        }
++
++        static void Quick()
++        {
++            var worker = new Worker { Delay = 100 };
++            var directory = Directory();
++            for (int n = 1; n <= 3; n++)
++            {
++                desktop = "listing " + n;
++                Require(Ask(directory, worker) == desktop && !earlier && lastId == n, "a quick answer belongs to its own listing");
++            }
++            Require(started == 1 && now == 1300, "one worker serves every listing");
++        }
++
++        static void Slow()
++        {
++            var worker = new Worker { Delay = 1100 };
++            var directory = Directory();
++            Require(Ask(directory, worker) == "one" && !earlier && now == 2100, "only the first listing waits for all of it");
++            for (int n = 0; n < 20; n++)
++            {
++                now += n % 2 == 0 ? 10 : 2000;
++                double start = now;
++                Require(Ask(directory, worker) == "one" && earlier && now == start,
++                        "later listings neither wait nor lose the windows known so far");
++            }
++            Require(started == 1 && worker.Stopped == 0, "a slow worker keeps running");
++
++            // The next check of its speed costs one short wait.
++            now += NativeDirectoryWorker<string>.SlowMs;
++            double again = now;
++            Ask(directory, worker);
++            Require(earlier && now == again + NativeDirectoryWorker<string>.WaitMs, "the speed is checked again with a short wait");
++            again = now;
++            Ask(directory, worker);
++            Require(now == again, "a worker that is still slow is not waited for again");
++
++            worker.Delay = 10;
++            now += NativeDirectoryWorker<string>.SlowMs;
++            desktop = "quick again";
++            Require(Ask(directory, worker) == "quick again" && !earlier, "a worker that became quick answers its own listing again");
++        }
++
++        // The price: a window that only UIA lists is missing from the first
++        // listing after it opened, and is there once the worker looked again.
++        static void Late()
++        {
++            var worker = new Worker { Delay = 1100 };
++            var directory = Directory();
++            Ask(directory, worker);
++            Ask(directory, worker);
++            now += 5 * NativeDirectoryWorker<string>.StuckMs;
++            desktop = "one, opened";
++            Require(Ask(directory, worker) == "one" && earlier, "a listing right after the window opened misses it");
++            now += 500;
++            Require(Ask(directory, worker) == "one" && earlier, "the worker is still looking");
++            now += 600;
++            Require(Ask(directory, worker) == "one, opened" && earlier, "the window is there when the worker has looked");
++            Require(worker.Stopped == 0, "an answer that waited long is not taken for a stuck worker");
++        }
++
++        static void Stuck()
++        {
++            var stuck = new Worker { Delay = 1e9 };
++            var directory = Directory();
++            Require(Ask(directory, stuck) == null && now == 1000 + NativeDirectoryWorker<string>.FirstWaitMs, "the first wait is bounded");
++            Require(Ask(directory, stuck) == null && now == 1000 + NativeDirectoryWorker<string>.FirstWaitMs, "it is not paid again");
++            now += NativeDirectoryWorker<string>.StuckMs + 1;
++            Throws(() => Ask(directory, stuck), "a stuck worker is reported");
++            Require(stuck.Stopped == 1 && !directory.RequiresRestart, "a stuck worker is stopped");
++            double start = now;
++            var next = new Worker { Delay = 1100 };
++            Require(Ask(directory, next) == null && now == start && started == 2, "a new one is asked without a wait");
++            now += 1100;
++            Require(Ask(directory, next) == "one", "its answer is used when it comes");
++        }
++
++        static void Failed()
++        {
++            var broken = new Worker { Delay = 10 };
++            var directory = Directory();
++            Ask(directory, broken);
++            desktop = "broken";
++            Throws(() => Ask(directory, broken), "a malformed answer is reported");
++            Require(broken.Stopped == 1, "its worker is stopped");
++            desktop = "two";
++            Require(Ask(directory, new Worker { Delay = 10 }) == "two" && !earlier && started == 2, "the next listing starts a new one");
++
++            directory = Directory();
++            Throws(() => Ask(directory, new Worker { Fails = true, Stops = false }), "a worker that exits is reported");
++            Require(directory.RequiresRestart, "an unconfirmed exit retires the driver");
++        }
++
++        static void Cancelled()
++        {
++            var kept = new Worker { Delay = 100 };
++            var directory = Directory();
++            int checks = 0;
++            Throws(() => Ask(directory, kept, () => { if (++checks > 2) throw new OperationCanceledException(); }), "cancelled");
++            Require(kept.Sent == 1 && kept.Stopped == 0, "cancelling the caller does not stop the worker");
++            Require(Ask(directory, kept) == "one" && kept.Sent == 1, "its answer is used by the next listing");
++
++            // The driver closes while a question is open.
++            kept.Delay = 1e9;
++            Ask(directory, kept);
++            Require(directory.Stop() && kept.Stopped == 1, "closing stops a worker that is still looking");
++        }
++
++        // A screenshot can leave only a few milliseconds for the window list.
++        static void ShortBudget()
++        {
++            var worker = new Worker { Delay = 100 };
++            var directory = Directory();
++            Require(Ask(directory, worker, budget: 30) == null && now == 1030, "the caller's time is kept");
++            desktop = "two";
++            now += 200;
++            Require(Ask(directory, worker) == "two" && !earlier, "a caller in a hurry does not make the worker count as slow");
++        }
++
++        static void Throws(Action action, string message)
++        {
++            try { action(); }
++            catch (Exception) { return; }
++            throw new Exception(message);
++        }
++
++        static void Require(bool value, string message)
++        {
++            if (!value) throw new Exception(message);
++        }
++    }
++}
+diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
+index e39faca..90e11bb 100644
+--- a/tests/native/windows/IntentTests.cs
++++ b/tests/native/windows/IntentTests.cs
+@@ -1583,6 +1583,7 @@ namespace ComputerUse.Windows
+             HeldDragTests.Run();
+             AppHeldDragTests.Run();
+             ShellWindowTests.Run();
++            DirectoryWorkerTests.Run();
+             GeometryRecoveryTests.Run();
+             WindowLifetimeTests.Run();
+             PreviewHandoff.Check(false);
+diff --git a/tests/native/windows/IntentTests.csproj b/tests/native/windows/IntentTests.csproj
+index 42673aa..80dfe63 100644
+--- a/tests/native/windows/IntentTests.csproj
++++ b/tests/native/windows/IntentTests.csproj
+@@ -11,6 +11,7 @@
+     <Compile Include="$(NativeSources)/Objects/NativeObservationScope.cs" />
+     <Compile Include="$(NativeSources)/Windowing/NativeProcessLifetime.cs" />
+     <Compile Include="$(NativeSources)/Windowing/NativeShellWindows.cs" />
++    <Compile Include="$(NativeSources)/Windowing/NativeDirectoryWorker.cs" />
+     <Compile Include="$(NativeSources)/Control/NativeGlobalPointer.cs" />
+     <Compile Include="$(NativeSources)/Control/NativeWindowPoint.cs;$(NativeSources)/Control/NativeWindowWheel.cs;$(NativeSources)/Control/NativeWindowDrag.cs" />
+     <Compile Include="$(NativeSources)/Control/Keyboard/NativeWindowKeyboard.cs" />
