@@ -17,7 +17,7 @@ from .test_live_voice_numbers import PAY, once
 from .test_local_words import FakeSpotter, to_model
 from .test_voice_owed_replies import REALTIME, RealtimeServer, begin, gemini_reply, voice
 from .test_voice_owed_replies import Offline as Gemini
-from .test_voice_short_speech import short_speech
+from .test_voice_short_speech import after_the_question, asking_which, short_speech
 
 DONE = LiveEvent("turn_done")
 REPLY = LiveEvent("audio", data=OLD * 250)  # five seconds, still playing in every test below
@@ -112,6 +112,117 @@ async def test_any_other_answer_pauses_the_task_and_cuts_the_reply(over, kind):
         await talk.app.backend.says(DONE)  # "which one?" was said
     assert talk.arbiter.holder == "voice" and talk.app.session._running()
     assert talk.cuts == cuts + 1
+
+
+# --- a change or a request in under 0.6 s ------------------------------------------------------------------
+def sent(app):
+    return app.of("voice_steer") + [e for e in app.of("voice_request") if e.fields["submit"]]
+
+
+@pytest.mark.parametrize("kind", ["change", "request"])
+@pytest.mark.parametrize("more", [{}, {"needs_which": True}, {"complete": False}])
+@pytest.mark.parametrize("words", ["嗯嗯", "halt", "HALT!", "rot", "蓝色", "أحمر"])
+async def test_a_short_sound_taken_for_a_change_sends_nothing_and_asks_again(over, words, more, kind):
+    talk = await over()
+    cuts = talk.cuts
+    await talk.says(words)
+    await talk.model(words, kind, **more)
+    assert not sent(talk.app) and not talk.app.live._queued
+    assert talk.arbiter.holder == "voice" and talk.cuts == cuts + 1
+    (said,) = talk.alerts
+    assert words in said and ("请再说一遍" in said or "Repeat" in said)
+
+
+async def test_continue_alone_does_not_go_on_after_a_short_change_and_the_change_said_again_does(over):
+    talk = await over()
+    await talk.says("rot")
+    await talk.model("rot", "change")
+
+    async def says(words, kind):
+        talk.spotter.final = talk.spotter.partial = words
+        await talk.app.speak()
+        await talk.model(words, kind)
+
+    await says("please go on", "resume")
+    assert talk.arbiter.holder == "voice"
+    await says("take the red one", "change")
+    assert [e.fields["text"] for e in talk.app.of("voice_steer")] == ["take the red one"]
+    await says("please go on", "resume")
+    assert talk.arbiter.free
+
+
+@pytest.mark.parametrize("who, holder", [("button", "pause_button"), ("mouse", "user_input"), ("voice", "voice")])
+async def test_a_short_change_in_a_pause_sends_nothing_and_asks_again(over, who, holder):
+    talk = await over()
+    await pause_by(talk, who)
+    await talk.says("rot")
+    await talk.model("rot", "change")
+    assert not sent(talk.app) and talk.arbiter.holder == holder and len(talk.alerts) == 1
+
+
+async def test_a_short_change_answered_after_resume_sends_nothing_and_asks_again(over):
+    talk = await over()
+    await talk.says("rot")
+    await talk.app.send("resume", task="t1")
+    await talk.model("rot", "change")
+    assert not sent(talk.app) and talk.arbiter.free and len(talk.alerts) == 1
+
+
+async def test_a_short_answer_over_which_one_keeps_the_question_open():
+    app, spotter = await asking_which()
+    try:
+        await short_speech(app, spotter, "rot")
+        await app.backend.says(DONE)
+        await app.backend.says(LiveEvent("heard", text="rot"), ear("change", "rot"), DONE)
+        assert not sent(app) and app.session._arbiter.holder == "voice"
+        await after_the_question(app, spotter, "红色那个", "change")
+        assert [e.fields["text"] for e in sent(app)] == ["点那个按钮，红色那个"]
+    finally:
+        await app.session.close()
+
+
+async def test_a_longer_sentence_that_was_refused_closes_which_one():
+    app, spotter = await asking_which()
+    try:
+        await short_speech(app, spotter, "嗯")  # the question is open, and voice holds the task for its answer
+        await app.backend.says(DONE)
+        await app.backend.says(LiveEvent("heard", text="嗯"), ear("ack", "嗯"), DONE)
+        await short_speech(app, spotter, "发给李四", blocks=40)
+        await app.backend.says(LiveEvent("heard", text="发给李四"), ear("change", "删除文件"), DONE)
+        await after_the_question(app, spotter, "把它保存一下", "change")
+        assert [e.fields["text"] for e in sent(app)] == ["把它保存一下"]
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.parametrize("heard, quoted", [("rot bitte", "rot"), ("", "rot")])
+async def test_the_panel_shows_only_what_was_heard_of_a_short_change(over, heard, quoted):
+    talk = await over()
+    await talk.says("rot")
+    await talk.app.backend.says(*([LiveEvent("heard", text=heard)] if heard else []), ear("change", quoted), DONE)
+    (refused,) = [e.fields for e in talk.app.of("voice_intent") if e.fields["intent"] == "steer"]
+    assert (refused["heard"], refused["done"]) == (heard, False)
+    assert not sent(talk.app) and talk.arbiter.holder == "voice"
+
+
+async def test_a_short_change_answered_after_its_task_ended_starts_nothing(over):
+    talk = await over()
+    await talk.says("rot")
+    await talk.app.send("stop", task="t1")
+    await talk.model("rot", "change")
+    assert not sent(talk.app)
+
+
+async def test_a_short_rest_said_as_its_task_begins_holds_that_task(over):
+    talk = await over(running=False)
+    talk.app.live._overlap.reset()
+    await talk.app.speak()
+    await talk.model("Open the Notes app", "request", REPLY)
+    await talk.says("rot")
+    await talk.app.send("start", task="t1", text="Open the Notes app", mode="act")
+    await talk.model("rot", "change")
+    assert len(sent(talk.app)) == 1 and talk.arbiter.holder == "voice"
+    assert talk.app.live._unsettled and "say it again" in talk.alerts[-1]
 
 
 async def test_the_answer_itself_is_heard_after_the_old_reply_is_cut(over):

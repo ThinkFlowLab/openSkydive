@@ -2836,7 +2836,7 @@ class LiveVoice:
         # chat, no call) joins it at the end of the sentence (``_turn_done``).
         corrects = self._corrects(turn, name, heard)
         alone = rest or carried or corrects is not None
-        if name in TAKES_TEXT and await self._was_a_rest(turn, event, heard, evidence, alone):
+        if name in TAKES_TEXT and await self._was_a_rest(turn, event, heard, alone):
             return
         half, said_in_all = self._rest_of_half(turn, heard)
         if ear is not None and name == STEER and not self._hands.running() and not carried:
@@ -3070,7 +3070,7 @@ class LiveVoice:
         back."""
         if self._vague is not None and turn.n > self._vague[0]:
             # A hum while voice holds the task for the answer passes the question on to the next sentence.
-            hummed = self._hands.paused() and self._is_hum(turn)
+            hummed = self._hands.paused() and (self._is_hum(turn) or self._refused_short(turn))
             self._vague = (turn.n, *self._vague[1:]) if hummed else None
         self._settle_number(turn)
 
@@ -4149,11 +4149,11 @@ class LiveVoice:
             return vd.grounded(evidence, heard)
         return vd.grounded(evidence, whole(half.words, heard)) and not vd.grounded(evidence, half.words)
 
-    async def _was_a_rest(self, turn: "_Turn", event: LiveEvent, heard: str, evidence: str, alone: bool) -> bool:
-        """Whether a request or a change is dealt with as the rest of the one before it. A short sound over a reply is too
-        short to be sure of that: the user is asked to say it again."""
-        if turn.short_over_reply and (self._half_before(turn) or self._join_target(turn)):
-            await self._not_placed(turn, event, heard, evidence)
+    async def _was_a_rest(self, turn: "_Turn", event: LiveEvent, heard: str, alone: bool) -> bool:
+        """Whether a request or a change is dealt with without running by itself: as the rest of the one before it, or
+        refused as too short."""
+        if turn.short_over_reply:
+            await self._refuse_short(turn, event, heard)
             return True
         if alone or not await self._join(turn, heard):
             return False
@@ -4161,6 +4161,22 @@ class LiveVoice:
         turn.done.append(event.name)
         await self._answer(event, "joined to the request said just before")
         return True
+
+    @staticmethod
+    def _refused_short(turn: "_Turn") -> bool:
+        return turn.short_over_reply and bool(set(TAKES_TEXT) & set(turn.intents))
+
+    async def _refuse_short(self, turn: "_Turn", event: LiveEvent, words: str) -> None:
+        """A short sound over a reply that the ear takes for a request or a change may be a hum or a "stop": none of it is
+        sent, the task waits, and the user is asked to say it again."""
+        await self._did(turn, event.name, False, words, NOT_CAUGHT)
+        turn.say_again = _say_again(words)
+        if not self._hands.running():  # else the end of the sentence says it with the pause
+            self._tell_refused(turn)
+        elif turn.task_epoch != self._task_epoch:  # said as this task began, which has only half of what was wanted
+            turn.keep_hold = True
+            self._block_continue(turn)
+        await self._answer(event, f"not done: {NOT_CAUGHT}")
 
     async def _not_placed(self, turn: "_Turn", event: LiveEvent, heard: str, evidence: str) -> None:
         """Words the ear could not place, no task running: never silence (Windows test, 2026-12-22)."""

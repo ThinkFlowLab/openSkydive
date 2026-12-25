@@ -111,6 +111,8 @@ async def test_the_answer_after_a_hum_goes_with_what_it_answers(hums):
         for hum in hums:
             await short_speech(app, spotter, hum)
         await app.backend.says(LiveEvent("turn_done"))
+        for hum in hums:
+            await app.backend.says(LiveEvent("heard", text=hum), ear("ack", hum), LiveEvent("turn_done"))
         await after_the_question(app, spotter, "红色那个", "change")
         (sent,) = app.of("voice_steer")
         assert sent.fields["text"] == "点那个按钮，红色那个"
@@ -204,6 +206,8 @@ async def test_a_holding_word_in_the_answer_pauses_the_task_with_or_without_a_hu
         if hum:
             await short_speech(app, spotter, hum)
         await app.backend.says(LiveEvent("turn_done"))
+        if hum:
+            await app.backend.says(LiveEvent("heard", text=hum), ear("ack", hum), LiveEvent("turn_done"))
         await after_the_question(app, spotter, "Stop the timer", "change")
         assert [e.fields["text"] for e in app.of("voice_steer")] == ["点那个按钮，Stop the timer"]
         assert app.session._arbiter.paused
