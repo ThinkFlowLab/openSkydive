@@ -348,9 +348,16 @@ Clone the repository with `git clone https://github.com/ThinkFlowLab/openSkydive
   To build and install the app for the current user instead, run `.\scripts\build-exe.ps1 -Install`.
   [Windows build details](docs/install.md#windows)
 
-On first launch, follow [Quick start](#quick-start). To check a Mac or Linux checkout, run
-`cargo run --manifest-path src-tauri/Cargo.toml --quiet -- --doctor --json` from the repository root.
-On Windows, use the [installed app check](#check-your-setup).
+On first launch, follow [Quick start](#quick-start).
+
+To check a source checkout on macOS, Linux or Windows, run this command from the repository root after setting
+up the agent. On Windows, stop `npx tauri dev` first so Cargo can rebuild the executable if needed.
+
+```sh
+cargo run --manifest-path src-tauri/Cargo.toml --quiet -- --doctor --json
+```
+
+This checks the local setup without calling a model. For an installed app, see [Check your setup](#check-your-setup).
 
 ## Guides
 

@@ -319,7 +319,15 @@ https://github.com/ThinkFlowLab/openSkydive/blob/main/README.zh-CN.md#下载
 
   如需构建安装包并为当前用户安装，请运行 `.\scripts\build-exe.ps1 -Install`。[Windows 构建说明](docs/install.md#windows)
 
-首次启动时，按[快速开始](#快速开始)配置。Mac 和 Linux 可在仓库根目录运行 `cargo run --manifest-path src-tauri/Cargo.toml --quiet -- --doctor --json` 检查源码版。Windows 使用[安装版自检命令](#检查安装状态)。
+首次启动时，按[快速开始](#快速开始)配置。
+
+在 macOS、Linux 或 Windows 上，配置好智能体后，可在仓库根目录运行以下命令检查源码版。Windows 用户请先停止 `npx tauri dev`，以便 Cargo 在需要时重新构建可执行文件。
+
+```sh
+cargo run --manifest-path src-tauri/Cargo.toml --quiet -- --doctor --json
+```
+
+该命令检查本地运行环境，不会调用模型。安装版请参阅[检查安装状态](#检查安装状态)。
 
 ## 使用指南
 
