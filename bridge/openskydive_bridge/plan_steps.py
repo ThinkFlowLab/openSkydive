@@ -429,7 +429,7 @@ def _ungrouped(text: str) -> str:
     return _GROUPED.sub(lambda m: m[0].replace(",", ""), text)
 
 
-_QUOTED_WHOLE_NUMBER = re.compile(r'"([-−]?\d{4,})"')
+_QUOTED_WHOLE_NUMBER = re.compile(r'"([-−]?\d{4,})(?:"|\Z)')  # a check may leave the last quote out
 
 
 def _plain_numbers(text: str) -> str:
@@ -450,7 +450,7 @@ def count_shown(text: str, tree: str, entered: tuple[list[str], list[str]] | Non
     text, words = visible(text), visible(words_of(tree))
     if re.search(r"\d{4}", _ungrouped(text)) and "Value:" not in text:
         text, words = _plain_numbers(text), _plain_numbers(words)
-        entered = entered and ([_ungrouped(t) for t in entered[0]], entered[1])
+        entered = entered and tuple([_ungrouped(t) for t in part] for part in entered)
     if entered is not None:
         words = _hide_input(words, *entered)
     if _UNCLOSED_NUMBER.search(text):

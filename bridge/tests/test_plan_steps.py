@@ -132,6 +132,7 @@ def test_done_in_an_earlier_step_is_still_an_unknown_field():
     # the driver quotes a text that has a comma, and a check names the role with the number
     ("text 1368", '4 text "1,368", Item status: ""', 1), ("text -1368", '4 text "-1,368"', 1),
     ('text "1,368"', "4 text 1368", 1), ('text "1368"', '4 text "1,368"', 1), ('text "1,368"', '4 text "1,368"', 1),
+    ('text "1,368', '4 text "1,368"', 1),  # its closing quote left out
     ("text 1368", '4 text "1,368.5"', 0), ("text 1368", '4 text "-1,368"', 0), ("text 1368", '4 text "1,3685"', 0),
     ("text 1368", '4 text "1,368 items"', 0), ("text 1368", '4 text "11,368"', 0),
 ])
@@ -145,6 +146,15 @@ def test_a_typed_number_shown_back_with_its_digits_grouped_is_still_the_plan_s_i
     for text in (typed, shown):
         assert check_is_input(f"text {text}", [typing], "4 text 0", f"4 text {shown}")
         assert check_is_input(f"text {text}", [typing], "4 text 0", '4 text "1,368", Item status: ""')
+
+
+@pytest.mark.parametrize("text, after", [
+    ("text field 1,368", "4 text field 1,368"), ("text field 1368", "4 text field 1368"),
+    ("text field 1368", '4 text field "1,368"'),
+])
+def test_a_number_pressed_key_by_key_with_its_comma_is_still_the_plan_s_input(text, after):
+    keys = [read_step({"kind": "key", "title": "t", "text": key, "expect": {"kind": "none"}}, None) for key in "1,368"]
+    assert check_is_input(text, keys, "4 text field 0", after)
 
 
 def test_a_toggle_click_must_be_checked_by_its_new_state():
