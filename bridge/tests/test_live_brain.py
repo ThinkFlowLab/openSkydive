@@ -4638,3 +4638,44 @@ def test_a_mac_checkbox_is_pressed_also_when_a_read_was_too_large_to_list(monkey
         history += result(ask(b, history).calls[0]["id"], read, png(524, 310 + n))
     code = ask(b, history).calls[0]["args"]["code"]
     assert ('element(9).perform_action("AXPress")' in code) is pressed and ("element(9).click()" in code) is not pressed
+
+
+THEN = {"do": "click", "element": 9, "title": "Next"}
+READ_FAILED = "ComputerUseError: read [window]: the application did not answer\nEffect: none"
+
+
+def _ends_after(said, *group, answer="Done", more=()):
+    b = brain([[act(1, "look", app=1)], [steps(2, 1, *group)], *more, *[[act(n, "finish", answer=answer)] for n in range(3, 9)]])
+    history = [SYSTEM, {"role": "user", "content": "Set it"}]
+    history += result(ask(b, history).calls[0]["id"], DIALOG, png(9, 9))
+    for text in said:
+        history += result(ask(b, history).calls[0]["id"], text)
+    assert ask(b, history).text == answer
+    return [s[2] for s in every_sent() if s[0] == "output" and s[2] in (live_brain.STOPPED_EARLY, live_brain.OFF, live_brain.REFUSED_LAST)]
+
+
+@pytest.mark.parametrize("said, group, back", [
+    (f"{DONE_IN_2}\n{ENDED}", (OK, THEN), True),
+    (f"{DONE_IN_2}\n{ENDED_TOO}", (NAME, OK, THEN), True),
+    (f"{DONE_IN_2}\n{DONE_IN_2}\n{DONE_IN_2}\n{ENDED}", (NAME, OK, THEN), True),
+    (f"{DONE_IN_2}\n{DONE_IN_2}\n{DONE_IN_2}\n{NOT_ITS}", (NAME, OK, THEN), True),
+    (f"{DONE_IN_2}\nComputerUseError: click [Element 9]: element 9 is gone\nEffect: none", (OK, THEN), True),
+    (f"{DONE_IN_2}\n{ENDED}", (OK, OK), True),
+    (f"{DONE_IN_2}\n{DONE_IN_2}\n{CLOSED}\n{WHOLE}", (OK, THEN), False),
+    (f"{DONE_IN_2}\n{DONE_IN_2}\n{CLOSED}\n{ENDED}", (OK, THEN), False),
+    (f"{DONE_IN_2}\n{DONE_IN_2}\n{READ_FAILED}", (OK, THEN), False),
+    (f"{DONE_IN_2}\n{DONE_IN_2}\nComputerUseError: the observed application lifetime expired\nEffect: none", (OK, THEN), False),
+    (f"{DONE_IN_2}\n{ENDED}", (OK,), False),
+    ("Not run: the user said no.", (OK, THEN), False)])
+def test_a_task_does_not_end_at_once_after_a_group_that_stopped_before_its_end(said, group, back):
+    assert _ends_after([said], *group) == [live_brain.STOPPED_EARLY] * back
+
+
+def test_a_group_that_did_nothing_or_an_honest_answer_is_sent_back_only_once():
+    assert _ends_after([ENDED], OK, THEN) == [live_brain.REFUSED_LAST]
+    assert _ends_after([f"{DONE_IN_2}\n{ENDED}"], OK, THEN, answer="I could not press Next.") == [live_brain.STOPPED_EARLY]
+
+
+def test_an_action_after_the_group_that_stopped_lets_the_task_end():
+    after = [f"{DONE_IN_2}\n{ENDED}", f"{DONE_IN_2}\n{WHOLE}"]
+    assert _ends_after(after, OK, THEN, more=[[act(20, "click", app=1, element=9, title="Next")]]) == []
