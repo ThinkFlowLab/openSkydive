@@ -1,7 +1,7 @@
-"""Does an early picture after a click (OPENSKYDIVE_PLAN_QUICK_CLICKS, driver patch 0027) lose or misplace clicks?
+"""Does leaving out the picture after a click (OPENSKYDIVE_PLAN_QUICK_CLICKS, driver patch 0027) lose or misplace clicks?
 
 Windows only, no model and no key. Real clicks on Calculator: 20 a pass in a fixed order, as run_plan carries them out
-(its checks of each element included), 10 passes as before and 10 with early pictures, taken in turn. The display after
+(its checks of each element included), 10 passes with every picture and 10 without, taken in turn. The display after
 each half of a pass must hold exactly the digits clicked. Repeated digits are in the order on purpose: two clicks on one
 key are where a click is most easily lost. The bridge's questions are left out: they only add time between two clicks.
 Not covered: an app whose buttons change, move or open a dialog after a click. Calculator's never do, so exit code 0
@@ -10,8 +10,8 @@ means that no click is lost, not that a plan notices a change that comes late: p
 First open Calculator (English, Standard mode, one window; the classic win32calc.exe of Windows Server works too), then
 leave the mouse and keyboard alone. About 10 minutes, from the repository's folder (the agent writes logs there):
   bridge\\.venv\\Scripts\\python qa\\live\\plan_quick_clicks.py --out results.json
-Exit code: 0 no click lost or wrong; 1 one was with early pictures: the default must go back to off; 2 the test says
-nothing (it could not run, clicks were lost without them too, or no picture was early).
+Exit code: 0 no click lost or wrong; 1 one was without the pictures: the default must go back to off; 2 the test says
+nothing (it could not run, clicks were lost without them too, or no picture was left out).
 The judging alone, on any system, with no window: --selftest.
 """
 

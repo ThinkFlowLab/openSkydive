@@ -588,14 +588,15 @@ class PlanRun:
     def _quick(self, step: Step) -> bool:
         """Whether the plan goes on at once after this click with no picture, without waiting CLICK_SETTLE.
 
-        The next look then comes sooner, maybe on the way to the click's result. So only a click right before one of
+        A checked click is waited for: its check would else read the app before a dialog the click opened late, and
+        the steps after it only look at single elements. The next look then comes sooner, maybe on the way to the click's result. So only a click right before one of
         another element: that step looks at this element again, and reads its own just before it acts
         (``_pressed_still``, ``_confirm``). A click whose element is clicked again next, which often becomes another
         button (a "Next" that turns into "Pay"), is waited for. A key, text or a point has no such look; nor has the
         last step.
         """
         following = self._rest[1] if len(self._rest) > 1 else None
-        return (following is not None and following.kind == "click" and following.element is not None
+        return (step.expect.kind == "none" and following is not None and following.kind == "click" and following.element is not None
                 and following.element != step.element)
 
     async def _act(self, step: Step, code: str, risky: bool, record: dict, ready=None, *,
@@ -1131,7 +1132,8 @@ class PlanState:
 
     def ran(self, outcome: Outcome) -> None:
         invalid = bool(outcome.cut) or outcome.refused in {
-            "steps", "element_label", "element_missing", "label_missing", "step_fields", "repeated_click"
+            "steps", "element_label", "element_missing", "label_missing", "step_fields", "repeated_click",
+            "digit"
         }
         if outcome.records and outcome.records[-1].get("result") == "check failed":
             invalid = True

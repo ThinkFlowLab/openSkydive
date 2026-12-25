@@ -76,10 +76,37 @@ async def test_a_click_before_another_click_by_number_is_quick():
 
 @pytest.mark.parametrize("check", [{"kind": "tree_text", "text": "text 7"}, {"kind": "screen_change"}],
                          ids=lambda check: check["kind"])
-async def test_a_checked_click_is_quick_since_its_check_reads_the_tree_and_not_the_picture(check):
+async def test_a_checked_click_leaves_the_picture_out_and_waits_before_its_check(check):
     desktop = QuickCalculator()
-    outcome = await runner(desktop)(plan({**press(9, "7"), "expect": check}, press(10, "8")))
-    assert outcome.complete and [r.get("quick") for r in outcome.records] == [True, None], outcome.text
+    waited, outcome = await waits(desktop, {**press(9, "7"), "expect": check}, press(10, "8"))
+    assert outcome.complete and desktop.quick == [True, True] and waited[0] == 0.5, outcome.text
+
+
+async def test_a_dialog_that_opens_soon_after_a_checked_click_stops_the_plan():
+    now, clicked = [0.0], []
+
+    class Asking(QuickCalculator):
+        def tree(self):
+            if clicked and now[0] - clicked[0] >= 0.25:
+                self.blocked = "Blocked by: 2\n"
+            return super().tree()
+
+        async def act(self, title, code, **options):
+            reply = await super().act(title, code, **options)
+            clicked.append(now[0])
+            return reply
+
+        async def read(self, code):
+            now[0] += 0.1
+            return await super().read(code)
+
+    async def sleep(seconds):
+        now[0] += seconds
+
+    desktop = Asking()
+    outcome = await PlanRun(desktop, clock=lambda: now[0], sleep=sleep)(
+        plan(press(9, "7", "7"), press(10, "8", "78"), press(11, "9", "789")))
+    assert not outcome.complete and len(clicked) == 1 and "now blocks" in outcome.text, outcome.text
 
 
 @pytest.mark.parametrize("last", [press(9, "7"), press(9, "7", "7")], ids=["no check", "a check of the tree"])

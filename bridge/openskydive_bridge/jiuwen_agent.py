@@ -381,8 +381,8 @@ class JiuwenAgent(RealAgent):
 
         ``risky`` (a run_plan step marked or found risky), ``always_ask`` and ``repeat``
         (watch_and_click's one question, asked even with confirmations off, and its later clicks),
-        ``probe`` (whether the code could run at all, asking nothing), ``quick`` (run_plan's own click whose
-        picture may be taken early), ``bridge_owned`` (static bridge-generated Instant steps allowed to pass
+        ``probe`` (whether the code could run at all, asking nothing), ``quick`` (run_plan's own click with
+        no picture after it), ``bridge_owned`` (static bridge-generated Instant steps allowed to pass
         ``observe="none"``), ``preview``, ``screen_text`` and ``target`` (what the area mode shows with its
         question), and ``names`` (what earlier calls left in names) are passed on only when set, to the
         bridge's Authorizer, with the Authorizer's own names; a computer_use call is judged by the gate as before.
@@ -458,7 +458,7 @@ class ToolkitDesktop:
     def __init__(self, toolkit: Any, authorize, holds=lambda: 0, steered=lambda: False, call=None, saw=None,
                  look=None, undispatched=None, saw_element=None, judges=False, renewed=None, quick_clicks=False):
         self._toolkit = toolkit
-        self.quick_clicks = quick_clicks  # the picture after a plan's click may be taken early (PlanRun._quick)
+        self.quick_clicks = quick_clicks  # a plan's click may leave out the picture after it (PlanRun._unseen)
         # Counts a driver session that the connection is about to replace (RealAgent._driver_renewed): a read here may
         # be the call that sets the reset off.
         self._renewed = renewed or (lambda: None)

@@ -396,8 +396,8 @@ def count_shown(text: str, tree: str, entered: tuple[list[str], list[str]] | Non
     """How often the tree's words show this text, as a whole token where it starts or ends with a letter
     or a digit: "5" is not in "59". A number given as a control's value is the whole value, in either form
     the driver writes it; a number of four digits or more counts with its groups parted by commas or not, as apps
-    write 1368 both ways, except where the text names a ``Value:``. With ``entered`` (typed texts, runs of pressed keys), only outside
-    what those put on screen."""
+    write 1368 both ways, except where the text names a ``Value:``; where the comma is the decimal mark, 1,368 counts
+    as 1368 too. With ``entered`` (typed texts, runs of pressed keys), only outside what those put on screen."""
     text, words = visible(text), visible(words_of(tree))
     if re.search(r"\d{4}", _ungrouped(text)) and "Value:" not in text:
         text, words = _ungrouped(text), _ungrouped(words)
@@ -871,7 +871,7 @@ def read_step(data: object, tree: str | None) -> Step:
         if tree is not None:
             element = button_of_icon(tree, element, label)
         _check_element(element, label, tree)
-        if kind == "click" and tree is not None:
+        if kind in ("click", "double_click") and tree is not None:
             written = element
             element, label = _digit_key(title, element, label, tree)
             if element != written:
@@ -919,8 +919,10 @@ _PRESS_DIGIT = re.compile(r"(?:(?:press|click|tap|enter)(?: the)?(?: (?:key|digi
 
 
 def _digit(shown: str) -> int | None:
-    """The digit a key is named by, in figures or in words ("button Seven, Visual label: 76"), or None."""
-    name = _name(shown.split(",")[0]).split(" ")[-1]
+    """The digit that is a button's whole name, in figures or in words ("button Seven, Visual label: 76"), or None."""
+    role, _, name = _name(shown.split(",")[0]).partition(" ")
+    if role != "button":
+        return None
     return _DIGITS.index(name) if name in _DIGITS else int(name) if re.fullmatch("[0-9]", name) else None
 
 
@@ -934,7 +936,7 @@ def _digit_key(title: str, element: int, label: str | None, tree: str) -> tuple[
         return element, label
     digit = int(wanted[1])
     keys = {e.number: e.words for line in tree.splitlines() for e in elements_on(line)
-            if e.words.startswith("button ") and _digit(e.words) == digit}
+            if _digit(e.words) == digit}
     if len(keys) == 1:
         return next(iter(keys.items()))
     raise InvalidStep(f"the step is titled {title!r} and its element is the key {shown!r}; find the key "
@@ -1086,7 +1088,7 @@ def _at(step: Step) -> str:
 def step_code(app: Selector, step: Step, *, quick: bool = False) -> str | None:
     """The SDK code that carries out this step through the app's object input; None for a wait.
 
-    ``quick``: a click of an element with no picture after it (driver patch 0027; ``PlanRun._quick`` says when)."""
+    ``quick``: a click of an element with no picture after it (driver patch 0027; ``PlanRun._unseen`` says when)."""
     target = _place(app, step)
     match step.kind:
         case "click":

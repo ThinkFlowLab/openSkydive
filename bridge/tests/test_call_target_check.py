@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from openskydive_bridge.authorizer import NOT_RUN
+from openskydive_bridge.element_labels import ElementLabels
 from openskydive_bridge.id_ledger import PLANNED_BEFORE, STALE_IDS
 from openskydive_bridge.jiuwen_agent import JiuwenAgent
 from openskydive_bridge.real_agent import RealAgent
@@ -537,6 +538,14 @@ async def test_a_click_on_the_text_inside_a_button_is_told_the_button(kind, monk
 @pytest.mark.parametrize("number", [58, 85])
 async def test_the_button_itself_and_a_text_of_no_button_are_clicked(kind, number, monkeypatch):
     assert await click_on(number, Keypad(), kind, monkeypatch) is None
+
+
+@pytest.mark.parametrize("line, button", [("button Plus", 58), ("button Delete", 58), ("button Send", 58),
+                                          ("group Shipping", None)])
+def test_the_button_around_a_text_is_found_a_risky_one_too_but_no_group(line, button):
+    labels = ElementLabels()
+    labels.saw(EQUALS.replace("button Equals", line))
+    assert labels.around(59) == button
 
 
 @pytest.mark.parametrize("kind", KINDS)

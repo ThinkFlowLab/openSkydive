@@ -1528,6 +1528,12 @@ async def test_results_the_search_found_still_end_the_task():
     assert outcome.finished, outcome.text
 
 
+def test_a_plan_refused_for_a_mixed_up_key_counts_as_invalid():
+    state = PlanState()
+    state.ran(Outcome("Not run", refused="digit"))
+    assert state.invalid
+
+
 def test_repeated_failed_checks_request_a_single_step_until_recovered():
     state = PlanState()
     for _ in range(2):

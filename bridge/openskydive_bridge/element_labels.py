@@ -216,8 +216,10 @@ class ElementLabels:
         return self._risky.get(number, []) + self._words.get(number, [])
 
     def around(self, number: int) -> int | None:
-        """The element last seen with ``number`` as the text inside it, in whichever app."""
-        return next((n for n, words in reversed(self._words.items()) if text_inside(words[0]) == number), None)
+        """The button last seen with ``number`` as the text inside it, in whichever app."""
+        latest = chain(((n, words[-1]) for n, words in reversed(self._risky.items())),
+                       ((n, words[0]) for n, words in reversed(self._words.items())))
+        return next((n for n, words in latest if words.startswith("button ") and text_inside(words) == number), None)
 
     def of(self, code: str) -> str:
         """Every label the elements this code names had in the trees seen so far, one line each: what the code surely acts

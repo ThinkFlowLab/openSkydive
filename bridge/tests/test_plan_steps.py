@@ -241,6 +241,27 @@ def test_a_step_titled_with_one_digit_does_not_press_another(title, element, lab
     assert refusal_kind(str(refused.value)) == "digit"
 
 
+def test_a_double_click_titled_with_one_digit_goes_to_that_key_too():
+    assert read_step({**_press(75, "Seven"), "kind": "double_click", "title": "Press 1"}, KEYS).element == 63
+
+
+@pytest.mark.parametrize("title, element, label", [
+    ("Enter 5", 4, "text field Address line 2"), ("Click 5", 6, "tab Sheet 2"), ("Enter 5", 7, "combo box Quantity 2"),
+    ("Click 5", 8, "button Room 2"),
+])
+def test_only_a_number_key_is_changed_to_the_key_its_title_names(title, element, label):
+    form = ("1 window Form\n\t4 text field Address line 2\n\t5 button 5\n\t6 tab Sheet 2\n\t7 combo box Quantity 2\n"
+            "\t8 button Room 2\n")
+    read = read_step({**_press(element, label), "title": title}, form)
+    assert read.element == element and not read.corrected
+
+
+@pytest.mark.parametrize("other", ["button Room 1", "button Delete row 1"])
+def test_a_button_whose_name_only_ends_in_the_digit_is_not_that_key(other):
+    with pytest.raises(InvalidStep, match="titled"):
+        read_step({**_press(75, "Seven"), "title": "Press 1"}, KEYS.replace("button One, Visual label: 64", other))
+
+
 @pytest.mark.parametrize("label", ["One", "8"])
 def test_a_label_that_is_not_its_element_s_is_refused_whatever_the_title_says(label):
     with pytest.raises(InvalidStep, match="in the tree, not"):

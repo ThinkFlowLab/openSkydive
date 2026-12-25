@@ -22,10 +22,12 @@ It has two tools:
   whatever has the focus) is asked about first. In a dry run and in Guide mode each step is shown in turn and none runs.
   On Windows the driver takes a picture half a second after a click. A plan's click on a numbered element leaves that
   picture out, since nobody looks at it, unless its title or element reads as risky, the plan asks about it or its
-  check compares pictures. The plan still waits the half second, except when the next step clicks another numbered
-  element: that next click then comes sooner, and its element is read again just before it, as always.
+  check compares pictures. The plan still waits the half second, except after a click with no check when the next step
+  clicks another numbered element: that next click then comes sooner, and its element is read again just before it, as
+  always.
   `OPENSKYDIVE_PLAN_QUICK_CLICKS=0` in the bridge's environment brings the picture back after every click, as does
-  a driver without patch 0027. A step titled with one digit ("Press 1") does not click the key of another digit.
+  a driver without patch 0027. A step titled with one digit ("Press 1") whose element is the key of another
+  digit presses the one key with that digit, and the report says so; with none or several such keys it does not run.
 
 With the local model installed it has two more, `locate` and `watch_and_click` (below).
 

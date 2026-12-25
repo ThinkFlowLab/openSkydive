@@ -130,7 +130,10 @@ def test_a_driver_without_patch_0027_is_named_once(monkeypatch, caplog):
     assert [r.getMessage() for r in caplog.records].count(driver_options.UNPATCHED_ELEMENT) == 1
 
 
-@pytest.mark.parametrize("source, found", [("class Element:\n    def click(self, *, settle=None): ...\n", True), (PATCHED, False), ("", False)])
+@pytest.mark.parametrize("source, found", [
+    ("class Element:\n    def click(self, *, observe=None): ...\n", True),
+    ("class Element:\n    def click(self, *, settle=None): ...\n", False),  # patch 0013 without 0027
+    (PATCHED, False), ("", False)])
 def test_the_click_of_an_element_is_looked_for_in_the_driver_python_that_is_used(monkeypatch, caplog, source, found):
     monkeypatch.setenv(driver_patches.DRIVER_PYTHON, "/opt/driver/python")
     monkeypatch.setattr(driver_patches, "driver_source", lambda: source)
