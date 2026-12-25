@@ -194,8 +194,8 @@ The core's sentences are under `core` in the language files, in English too. `sa
 The pages show it with `wordsOf` (`src/core/said.ts`). `--doctor`, logs and other agents get the English.
 
 Still in English or in the language spoken: the bridge's other words (voice alerts, failures, confirmation questions,
-the Demo's steps), the core's other sentences (Settings' own checks, its errors about dictation, voice setup, updates,
-settings, keys and notes) and the macOS permission prompts (`src-tauri/Info.plist`). Pages are laid out from left to right only.
+the Demo's steps), the core's errors (about dictation, voice setup, updates, settings, keys and notes) and the macOS
+permission prompts (`src-tauri/Info.plist`). Pages are laid out from left to right only.
 
 Add a new text to every language file. One you cannot translate goes into `src/i18n/untranslated.json`, under the language:
 people see it in English until someone does, and `tests/i18n.test.ts` fails on a gap that is not listed there. A word that

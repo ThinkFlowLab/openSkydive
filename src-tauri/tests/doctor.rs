@@ -696,9 +696,6 @@ fn each_check_goes_to_the_page_with_the_codes_of_its_sentences() {
     let codes = |said: &Said, prefix: &str| said.code().is_some_and(|code| code.starts_with(prefix));
     for facts in every_setup() {
         for check in lines(&facts) {
-            if !matches!(check.name, "model" | "model_key" | "agent_runtime" | "model_reply") {
-                continue;
-            }
             assert!(codes(&check.text, "core.setup."), "{check:?}");
             let bridge_said_it = check.name == "model_reply";
             assert!(bridge_said_it || check.fix.iter().all(|fix| codes(fix, "core.setup.")), "{check:?}");
