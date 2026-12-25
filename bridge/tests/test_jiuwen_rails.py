@@ -185,3 +185,48 @@ async def test_a_plan_s_result_passes_the_hints_without_an_error():
     rail._hints = SimpleNamespace(after_tool_call=nothing)
     await rail.after_tool_call(SimpleNamespace(inputs=SimpleNamespace(
         tool_name="run_plan", tool_msg=ToolMessage(content="1. Press 7 -> ok", tool_call_id="p"))))
+
+
+async def test_a_keypad_on_one_line_is_still_a_tree_to_later_compactions():
+    """computer-use finds a reply's trees by where they begin and end, and only while the reply is the one it saw."""
+    from computer_use_agent.history import _digest, _observation_history
+
+    tree = ("Window 0, App: \"pad\"; computer.app('application:1a').read(window=0).\nTree: full\n0 window Pad\n\t"
+            + " | ".join(f"{i} button {i - 1}" for i in range(1, 11)))
+    text = "receipt\n\n" + tree
+    message = ToolMessage(content=text, tool_call_id="t")
+    message.metadata["computer_use_observations"] = {
+        "digest": _digest(text), "observations": [(9, len(text), _digest(tree))]}
+    rail = HintRail(toolkit=SimpleNamespace())
+
+    async def seen(ctx):
+        return None
+
+    rail._hints = SimpleNamespace(after_tool_call=seen)
+    await rail.after_tool_call(SimpleNamespace(inputs=SimpleNamespace(
+        tool_msg=message, tool_name="computer_use", tool_args={"code": "app.read()"})))
+    (start, end, digest), = _observation_history(message)["observations"]
+    assert message.content[:start] == "receipt\n\n" and end == len(message.content)
+    assert "on-screen keys" in message.content[start:end] and digest == _digest(message.content[start:end])
+
+
+async def test_the_keys_with_their_numbers_are_not_dropped_for_a_later_line_without_them():
+    from computer_use_agent.history import _digest, compact_observations
+
+    tree = ("Window 0, App: \"pad\"; computer.app('application:1a').read(window=0).\nTree: full\n0 window Pad\n\t"
+            + " | ".join(f"{i} button {i - 1}" for i in range(1, 11)))
+    rail = HintRail(toolkit=SimpleNamespace())
+
+    async def seen(ctx):
+        return None
+
+    rail._hints = SimpleNamespace(after_tool_call=seen)
+    messages = []
+    for code in ("app.read()", "app.read()", 'app.type_text("1", window=0)'):
+        messages.append(ToolMessage(content=tree, tool_call_id="t", metadata={
+            "computer_use_observations": {"digest": _digest(tree), "observations": [(0, len(tree), _digest(tree))]}}))
+        await rail.after_tool_call(SimpleNamespace(inputs=SimpleNamespace(
+            tool_msg=messages[-1], tool_name="computer_use", tool_args={"code": code})))
+    assert ["9 button 8" in m.content for m in messages] == [False, True, False]
+    compact_observations(messages)
+    assert "9 button 8" in messages[1].content

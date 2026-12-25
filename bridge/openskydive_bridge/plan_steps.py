@@ -63,6 +63,8 @@ STEP_SCHEMA = {
         "title": {"type": "string", "description": "A few words for the user, e.g. 'Press 7'."},
         "element": {"type": "integer", "description": "Element number from the app's tree, with `label`."},
         "label": {"type": "string", "description": "The words after that number in the tree."},
+        "window": {"type": "integer", "description": "type or key without `element`: the number of the window in the "
+                                                     "app's tree that has the focus, as in 'Window 0'."},
         "at": {
             "type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2,
             "description": "Instead of `element`: a point in the app's latest screenshot, in its pixels.",
@@ -137,7 +139,8 @@ predict (a page loads, a menu or dialog opens, a list scrolls).
   coming to block its window, or its current window changing, after a step whose `expect` is not
   `screen_change`. Nothing runs while the app's window is minimized, on another desktop space or
   blocked by one of its dialogs.
-- Typing or a key with no `element` goes to whatever has the focus: since the last step with a
+- Typing or a key with no `element` goes to whatever has the focus in `window`, the number of the app's
+  current window in the tree (`Window 0`): since the last step with a
   `tree_text` or `screen_change` check, no click, Return, Space, Escape or shortcut may have run with
   `expect` `none`. After a
   `screen_change` that opened a dialog, it is asked about.
@@ -226,6 +229,7 @@ class Step:
     pages: float = 1.0
     seconds: float = 0.0
     risky: bool = False
+    window: int | None = None  # where typing or a key with no element goes, as the tree numbers it
 
     def risk(self) -> str | None:
         """Why this step needs the user's yes before it runs, or None."""
@@ -710,6 +714,18 @@ def unusable(state: WindowState) -> str | None:
             "answer")
 
 
+def other_window(window: int, tree: str) -> str | None:
+    """Why input meant for this window is not sent, or None when it is the app's current window in the tree.
+
+    Nothing is guessed: with another window current, or none told, the input goes nowhere."""
+    target = window_state(tree).target
+    if target == str(window):
+        return None
+    if target is None:
+        return f"which window of the app is current cannot be told from its tree, so nothing goes to window {window}"
+    return f"window {window} is not the app's current window, which is window {target}; read the app again"
+
+
 def surprise(before: WindowState, after: WindowState) -> str | None:
     """A change between two reads that a step expecting no new window does not explain, or None.
 
@@ -844,6 +860,11 @@ def read_step(data: object, tree: str | None) -> Step:
         at = (_number({"x": at[0]}, "x"), _number({"y": at[1]}, "y"))
         if at[0] < 0 or at[1] < 0:
             raise InvalidStep("at must be a point inside the screenshot")
+    window = data.get("window")
+    if isinstance(window, str) and re.fullmatch(r"0|[1-9][0-9]{0,7}", window):
+        window = int(window)
+    if window is not None and (isinstance(window, bool) or not isinstance(window, int) or window < 0):
+        raise InvalidStep("window must be a whole number from the tree")
     risky = data.get("risky", False)
     if not isinstance(risky, bool):
         raise InvalidStep("risky must be true or false")
@@ -876,6 +897,11 @@ def read_step(data: object, tree: str | None) -> Step:
     seconds = _number(data, "seconds") or 0.0
     if kind == "wait" and (element is not None or not 0 < seconds <= MAX_WAIT):
         raise InvalidStep(f"wait takes no element and needs seconds in (0, {MAX_WAIT:g}]")
+    if window is not None:
+        if kind not in ("type", "key") or element is not None:
+            raise InvalidStep("window is for type or key without an element")
+        if tree is not None and (why := other_window(window, tree)) is not None:
+            raise InvalidStep(why)
     if element is not None:
         _check_element(element, label, tree)
         if kind == "type" and tree is not None:
@@ -886,7 +912,7 @@ def read_step(data: object, tree: str | None) -> Step:
                           "showing its new state")
     if kind in ("type", "key") and tree is not None and is_secret_field(tree, element):
         risky = True  # the user's policy: a password is typed only after the user said yes (gate.py)
-    return Step(kind, title, expect, element, label, at, text, direction, pages, seconds, risky)
+    return Step(kind, title, expect, element, label, at, text, direction, pages, seconds, risky, window)
 
 
 def _expect(data: object) -> Expect:
@@ -914,6 +940,11 @@ def _check_element(element: int, label: str | None, tree: str | None) -> None:
     if shown and not labels_match(label, shown, str(element)):
         raise InvalidStep(f"element {element} is {shown!r} in the tree, not {label!r}; find {label!r} in the tree and "
                           "use the number written in front of it")
+
+
+def numbered(step: Step) -> bool:
+    """Whether the step names an element or a window by a number the driver gave it, which a reset ends."""
+    return step.element is not None or step.window is not None
 
 
 def names_elements(data: object) -> bool:
@@ -1056,6 +1087,7 @@ def step_code(app: Selector, step: Step, *, quick: bool = False) -> str | None:
 
     ``quick``: a click of an element whose picture may be taken early (driver patch 0013; ``PlanRun._quick`` says when)."""
     target = _place(app, step)
+    window = "" if step.window is None else f", window={step.window}"
     match step.kind:
         case "click":
             if quick and step.element is not None:
@@ -1065,9 +1097,9 @@ def step_code(app: Selector, step: Step, *, quick: bool = False) -> str | None:
             option = "ClickOption(count=2)"
             return f"{target}.click({option})" if step.element is not None else f"{target}.click({option}, {_at(step)})"
         case "type":
-            return f"{target}.type_text({json.dumps(step.text, ensure_ascii=False)})"
+            return f"{target}.type_text({json.dumps(step.text, ensure_ascii=False)}{window})"
         case "key":
-            return f"{target}.press_key({json.dumps(step.text, ensure_ascii=False)})"
+            return f"{target}.press_key({json.dumps(step.text, ensure_ascii=False)}{window})"
         case "scroll":
             where = "" if step.element is not None else f", {_at(step)}"
             return f"{target}.scroll({json.dumps(step.direction)}{where}, pages={step.pages:g})"
