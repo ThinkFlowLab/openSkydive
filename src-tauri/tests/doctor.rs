@@ -129,7 +129,7 @@ fn a_custom_server_without_a_key_is_healthy() {
     let key = Some(("OPENSKYDIVE_API_KEY", None));
     let (text, healthy) = report(&lines(&Facts { model, key, ..facts() }), false);
     assert!(healthy, "{text}");
-    assert!(text.contains("ok       Model key: OPENSKYDIVE_API_KEY not set, and custom works without one"), "{text}");
+    assert!(text.contains("ok       Model key: OPENSKYDIVE_API_KEY not set for this server, and custom works without one"), "{text}");
 }
 
 #[test]
