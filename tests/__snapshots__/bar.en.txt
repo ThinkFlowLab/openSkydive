@@ -711,6 +711,147 @@ data-chip: Collapse · K1
 + Check your provider, model ID, server address, or API key in Settings → Models.
 + Open Models
 
+## settings unread, replaced, pill
+title: Your settings could not be read
+Your settings could not be read
+title: settings.json could not be read in full (line 12, column 7). Your last change replaced it, and the replaced file is kept as settings-unreadable.json. Check your choices in Settings. To use the replaced file again, repair that copy, put it back as settings.json, then open the bar.
+settings.json could not be read in full (line 12, column 7). Your last change replaced it, and the replaced file is kept as settings-unreadable.json. Check your choices in Settings. To use the replaced file again, repair that copy, put it back as settings.json, then open the bar.
+title: Dismiss: Closes this. A finished task stays in History.
+aria-label: Dismiss
+data-chip: Dismiss
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
+data-chip: Expand · K1
+
+## settings unread, replaced, panel
+Failed
+placeholder: Listening… try “list my windows”
+aria-label: What to do
+title: Stop listening
+aria-label: Microphone
+data-chip: Stop listening · K2
+aria-label: Mode
+title: It clicks and types for you, with the app in front.
+data-chip: Act
+Act
+title: It clicks and types for you, without bringing the app to the front. Your mouse and keyboard pause it only during a step that takes them over.
+data-chip: Background
+Background
+title: It plans every step and shows them, but touches nothing.
+data-chip: Dry run
+Dry run
+title: It points at where to click, and you do the clicking.
+data-chip: Guide
+Guide
+title: History: Your finished tasks. Open one to see it or run it again.
+aria-label: History
+data-chip: History
+title: Settings: Models, voice, privacy and shortcuts.
+aria-label: Settings
+data-chip: Settings
+Listening
+Your settings could not be read
+settings.json could not be read in full (line 12, column 7). Your last change replaced it, and the replaced file is kept as settings-unreadable.json. Check your choices in Settings. To use the replaced file again, repair that copy, put it back as settings.json, then open the bar.
+Check your provider, model ID, server address, or API key in Settings → Models.
+Open Models
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
+data-chip: Collapse · K1
+
+## settings unread, copied, pill
+title: Your settings could not be read
+Your settings could not be read
+title: openSkydive goes on with the choices it had before. settings.json could not be read in full (line 12, column 7). A copy of it is kept as settings-unreadable.json, and saving a change replaces it. If you repair the file, openSkydive uses it the next time you open the bar.
+openSkydive goes on with the choices it had before. settings.json could not be read in full (line 12, column 7). A copy of it is kept as settings-unreadable.json, and saving a change replaces it. If you repair the file, openSkydive uses it the next time you open the bar.
+title: Dismiss: Closes this. A finished task stays in History.
+aria-label: Dismiss
+data-chip: Dismiss
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
+data-chip: Expand · K1
+
+## settings unread, copied, panel
+Failed
+placeholder: Listening… try “list my windows”
+aria-label: What to do
+title: Stop listening
+aria-label: Microphone
+data-chip: Stop listening · K2
+aria-label: Mode
+title: It clicks and types for you, with the app in front.
+data-chip: Act
+Act
+title: It clicks and types for you, without bringing the app to the front. Your mouse and keyboard pause it only during a step that takes them over.
+data-chip: Background
+Background
+title: It plans every step and shows them, but touches nothing.
+data-chip: Dry run
+Dry run
+title: It points at where to click, and you do the clicking.
+data-chip: Guide
+Guide
+title: History: Your finished tasks. Open one to see it or run it again.
+aria-label: History
+data-chip: History
+title: Settings: Models, voice, privacy and shortcuts.
+aria-label: Settings
+data-chip: Settings
+Listening
+Your settings could not be read
+openSkydive goes on with the choices it had before. settings.json could not be read in full (line 12, column 7). A copy of it is kept as settings-unreadable.json, and saving a change replaces it. If you repair the file, openSkydive uses it the next time you open the bar.
+Check your provider, model ID, server address, or API key in Settings → Models.
+Open Models
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
+data-chip: Collapse · K1
+
+## settings unread, blocked, pill
+title: Your settings could not be read
+Your settings could not be read
+title: openSkydive started with Private mode on, and no task starts until you change that in Settings → Privacy and safety. Check your model and other choices too. No change can be saved yet: openSkydive cannot read and replace settings.json (Permission denied (os error 13)). Give your account access to the file and its folder, then start openSkydive again. Or move the file away and choose again in Settings, which makes a new file. If you start openSkydive again before that, it uses its defaults: Private mode off, “Ask before every click” off and History on.
+openSkydive started with Private mode on, and no task starts until you change that in Settings → Privacy and safety. Check your model and other choices too. No change can be saved yet: openSkydive cannot read and replace settings.json (Permission denied (os error 13)). Give your account access to the file and its folder, then start openSkydive again. Or move the file away and choose again in Settings, which makes a new file. If you start openSkydive again before that, it uses its defaults: Private mode off, “Ask before every click” off and History on.
+title: Dismiss: Closes this. A finished task stays in History.
+aria-label: Dismiss
+data-chip: Dismiss
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
+data-chip: Expand · K1
+
+## settings unread, blocked, panel
+Failed
+placeholder: Listening… try “list my windows”
+aria-label: What to do
+title: Stop listening
+aria-label: Microphone
+data-chip: Stop listening · K2
+aria-label: Mode
+title: It clicks and types for you, with the app in front.
+data-chip: Act
+Act
+title: It clicks and types for you, without bringing the app to the front. Your mouse and keyboard pause it only during a step that takes them over.
+data-chip: Background
+Background
+title: It plans every step and shows them, but touches nothing.
+data-chip: Dry run
+Dry run
+title: It points at where to click, and you do the clicking.
+data-chip: Guide
+Guide
+title: History: Your finished tasks. Open one to see it or run it again.
+aria-label: History
+data-chip: History
+title: Settings: Models, voice, privacy and shortcuts.
+aria-label: Settings
+data-chip: Settings
+Listening
+Your settings could not be read
+openSkydive started with Private mode on, and no task starts until you change that in Settings → Privacy and safety. Check your model and other choices too. No change can be saved yet: openSkydive cannot read and replace settings.json (Permission denied (os error 13)). Give your account access to the file and its folder, then start openSkydive again. Or move the file away and choose again in Settings, which makes a new file. If you start openSkydive again before that, it uses its defaults: Private mode off, “Ask before every click” off and History on.
+Check your provider, model ID, server address, or API key in Settings → Models.
+Open Models
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
+data-chip: Collapse · K1
+
 ## thinking, pill
 title: Thinking: export the report
 Thinking: export the report

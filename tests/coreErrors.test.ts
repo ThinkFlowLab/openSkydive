@@ -7,7 +7,7 @@ import { tauriVoiceSetup } from "../src/transport/tauriVoiceSetup";
 import { asCore } from "./asCore";
 import { FakeSettingsApi } from "./fakeSettingsApi";
 
-const refused = asCore("core.keys.addressFirst");
+const refused = asCore("core.settings.streamingNeeds");
 let root: HTMLElement;
 beforeEach(() => {
   root = document.createElement("main");
@@ -22,14 +22,14 @@ it("rejects with the core's sentence in English for a log, and shows it in the i
   for (const call of [() => api.save({} as never), () => api.storeKey("GEMINI_API_KEY", "k"), () => api.openUpdate(), () => tauriVoiceSetup.choose("gemini")]) {
     const error = await call().then(() => null, (failure: unknown) => failure);
     expect(error).toBeInstanceOf(Error);
-    expect([String(error), reasonOf(error, "zh-CN")]).toEqual(["Error: Enter the server's address before its key.", "请先填写服务器地址，再填写密钥。"]);
+    expect([String(error), reasonOf(error, "zh-CN")]).toEqual(["Error: Streaming needs a Gemini API key.", "“边听边执行”需要 Gemini API 密钥。"]);
   }
 });
 
 it.each<[string, unknown, string]>([
   ["the system's own words", "No space left on device (os error 28)", "No space left on device (os error 28)"],
   ["an error of the page", new Error("offline"), "offline"],
-  ["a sentence that nobody wrapped", refused, "请先填写服务器地址，再填写密钥。"],
+  ["a sentence that nobody wrapped", refused, "“边听边执行”需要 Gemini API 密钥。"],
   ["something that is no sentence", { text: 5, say: null }, "[object Object]"],
   ["a sentence without a code", { text: "It broke.", say: { values: {} } }, "[object Object]"],
   ["a sentence without values", { text: "It broke.", say: { code: "core.keys.empty", values: null } }, "[object Object]"],
@@ -52,9 +52,14 @@ const alerts = (): string[] => [...root.querySelectorAll("[role=alert]")].map((e
 const rejects = (code: string, values = {}) => async (): Promise<never> => readable(Promise.reject(asCore(code, values)));
 
 it("says in Chinese why a setting was not saved", async () => {
-  await settings("privacy", (api) => (api.save = rejects("core.keys.unknown", { variable: "V1" })));
+  await settings("privacy", (api) => (api.save = rejects("core.settings.anotherVoice")));
   root.querySelector<HTMLInputElement>("input[type=checkbox]")!.click();
-  await vi.waitFor(() => expect(alerts()).toEqual(["openSkydive 不使用 V1 这个密钥"]));
+  await vi.waitFor(() => expect(alerts()).toEqual(["已保存的是另一种语音。请在语音页重新选择此语音。"]));
+});
+
+it("says in Chinese why the notes cannot be read, with the system's error as it is", async () => {
+  await settings("notes", (api) => (api.appNotes = rejects("core.notes.unreadable", { error: "Permission denied (os error 13)" })));
+  expect(alerts()).toEqual(["无法读取应用备注：Permission denied (os error 13)"]);
 });
 
 it("says in Chinese why the setup was not checked, but not once other settings are saved", async () => {

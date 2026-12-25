@@ -1,7 +1,7 @@
 import { fill, LOCALES, textIn } from "../src/i18n";
 import { initialState, isRunning, reduce, type OverlayInput, type OverlayState, type Phase, type Preferences } from "../src/core/overlayState";
 import type { VoiceProvider, VoiceSource } from "../src/core/protocol";
-import { readable, type Said } from "../src/core/said";
+import { readable, wordsOf, type Said } from "../src/core/said";
 import { defaultBindings, NO_KEY_LABELS } from "../src/core/shortcuts";
 import type { BrainId, BrainStatus, HistoryItem, LocalModelStatus, Settings } from "../src/settings/api";
 import { createSettingsView, type SettingsView } from "../src/settings/settingsView";
@@ -76,14 +76,24 @@ export function visible(root: Element): string[] {
 const VALUES: Record<string, Said> = {
   helper: "Jiuwen CUA", item: asCore("native.menu.permissions"), pane: asCore("core.setup.pane.screen"), command: "ollama pull m1", guide: "docs/local-model.md",
   model: "maker/m1", provider: "m1", id: "m1", path: "x/python3", variable: "OPENAI_API_KEY", variables: "OPENAI_API_KEY", error: "HTTP 401", problem: "HTTP 401",
-  script: "scripts/setup-agent.ps1", url: "https://a.test/v1",
-  reason: "HTTP 401", effect: "hm", message: asCore("core.setup.connection.ok"),
+  most: "5", length: "240", app: "Notes", script: "scripts/setup-agent.ps1", url: "https://a.test/v1", line: "12", column: "7",
+  place: asCore("core.unread.place", { line: "12", column: "7" }), copy: "settings-unreadable.json", reason: "HTTP 401", effect: "hm", message: asCore("core.setup.connection.ok"),
 };
 /** The core's sentence with a value in each of its places. */
 const sample = ([code, text]: [string, string]): Said => asCore(code, Object.fromEntries([...text.matchAll(/\{(\w+)\}/g)].map(([, name]) => [name!, VALUES[name!]!])));
 /** Each sentence the core has in these groups. */
 const everyOne = (...groups: string[]): Said[] => groups.flatMap(sentencesOf).map(sample);
 const refuses = (code: string) => (): Promise<never> => readable(Promise.reject(sample(sentencesOf(code)[0]!)));
+
+/** What the bar says about a settings file it could not read, by what became of the file. */
+const UNREAD: Record<string, Said> = (() => {
+  const [unread, copy] = [asCore("core.unread.file", { place: VALUES["place"]! }), VALUES["copy"]!];
+  return {
+    replaced: asCore("core.unread.replaced", { unread, copy }),
+    copied: asCore("core.unread.copied", { used: asCore("core.unread.goesOn"), unread, copy }),
+    blocked: asCore("core.unread.blocked", { used: asCore("core.unread.careful"), error: "Permission denied (os error 13)" }),
+  };
+})();
 
 // ---- the bar ------------------------------------------------------------------------------------
 
@@ -213,6 +223,8 @@ const BAR: [string, Screen][] = [
   ["the recognizer missed a request", bar({ inputs: [...working, ...cloud, { type: "voice_alert", text: "没听清，请再说一遍：“改成蓝色”" }], more: { view: "pill" } })],
   ["private mode, no app", bar({ start: { sharing: { kind: "unpicked" } }, inputs: sent, more: { view: "panel" } })],
   ["settings unread", bar({ inputs: [open, { type: "ui/settingsUnread" } as OverlayInput], more: { view: "panel" } })],
+  ...["replaced", "copied", "blocked"].flatMap((how) => (["pill", "panel"] as const).map((view): [string, Screen] => [`settings unread, ${how}, ${view}`, (root, tag) =>
+    bar({ inputs: [open, { type: "ui/settingsUnread", detail: wordsOf(UNREAD[how]!, tag) }], more: { view } })(root, tag)])),
   ...pillAndPanel("thinking", { inputs: sent }),
   ...pillAndPanel("working", { inputs: working }),
   ...pillAndPanel("working without a step", { inputs: sent, more: { phase: "working" } }),
@@ -415,7 +427,7 @@ const SETTINGS: [string, Screen][] = [
   ["models, every line of the setup check", page({ pane: "models", set: (api) => (api.setupRows = everyOne("core.setup", "core.microphone").map((said) => row("a", "warn", said))), after: pressNamed(CHECK) })],
   ["models, every other sentence of the core", page({
     pane: "models",
-    set: (api) => (api.setupRows = everyOne("core.checks", "core.permissions", "core.apps", "core.open", "core.keys").map((said) => row("a", "warn", said))),
+    set: (api) => (api.setupRows = everyOne("core.checks", "core.permissions", "core.apps", "core.open", "core.keys", "core.notes", "core.settings").map((said) => row("a", "warn", said))),
     after: pressNamed(CHECK),
   })],
   ["models, a check with its fix", page({
@@ -489,6 +501,7 @@ const SETTINGS: [string, Screen][] = [
     refused.click();
   } })],
   ["notes, some", page({ pane: "notes", set: (api) => (api.notes = { neverSend: false, apps: [{ app: "Mail", notes: ["n1"] }] }) })],
+  ["notes, one refused", page({ pane: "notes", set: (api) => (api.addAppNote = refuses("core.notes.full")), after: pressNamed((text) => text.settings.notes.add) })],
   ["notes, unread", page({ pane: "notes", set: (api) => (api.unreadableNotes = "E1") })],
   ["history, some", page({ pane: "history", set: (api) => (api.entries = HISTORY), after: (root) => root.querySelectorAll(".when").forEach((when) => (when.textContent = "a time")) })], // in the computer's own time zone
   ["updates, found", page({ pane: "updates", set: (api) => (api.update = { ...api.update, available: { version: "9.9.9", url: "u" } }) })],
@@ -499,7 +512,7 @@ const SETTINGS: [string, Screen][] = [
   ...([{ state: "downloading", percent: 40 }, { state: "downloading", percent: null }, { state: "ready", why: "W1" }, { state: "installing" }, { state: "failed", why: "W2" }] as const).map((install): [string, Screen] => [
     `updates, ${install.state}${"percent" in install && install.percent === null ? ", just begun" : ""}`, page({ pane: "updates", set: (api) => (api.update = { ...api.update, canInstall: true, available: { version: "9.9.9", url: "u" }, install }) }),
   ]),
-  ["a change refused by the core", page({ pane: "privacy", set: (api) => (api.save = refuses("core.keys.empty")), after: (root) => root.querySelector<HTMLInputElement>("input[type=checkbox]")?.click() })],
+  ["a change refused by the core", page({ pane: "privacy", set: (api) => (api.save = refuses("core.settings.anotherVoice")), after: (root) => root.querySelector<HTMLInputElement>("input[type=checkbox]")?.click() })],
   ["a change refused", page({ pane: "appearance", after: (root, api) => { api.rejectWith = "E1"; root.querySelector<HTMLInputElement>("input[type=checkbox]")?.click(); } })],
 ];
 

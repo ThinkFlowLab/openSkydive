@@ -91,6 +91,12 @@ impl From<&str> for Said {
     }
 }
 
+impl From<usize> for Said {
+    fn from(number: usize) -> Self {
+        Said::Theirs(number.to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

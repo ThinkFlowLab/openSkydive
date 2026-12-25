@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
+use crate::said::Said;
 use crate::settings::Settings;
 
 /// The bridge's variable (`live_brain.BRAIN_VARIABLE`).
@@ -30,12 +31,12 @@ pub enum Brain {
 impl Brain {
     const ALL: [Brain; 2] = [Brain::QwenOmni, Brain::GeminiLive];
 
-    /// Its id, its name for the person, and the variables it needs. The id is a key of the bridge's `live_brain.BRAINS`,
+    /// Its id, and the variables it needs. The id is a key of the bridge's `live_brain.BRAINS`,
     /// and the settings file and the Settings window use it too.
-    const fn facts(self) -> (&'static str, &'static str, &'static [&'static str]) {
+    const fn facts(self) -> (&'static str, &'static [&'static str]) {
         match self {
-            Brain::QwenOmni => ("qwen-omni", "Qwen Omni", &NEEDS),
-            Brain::GeminiLive => ("gemini-live", "Streaming", &["GEMINI_API_KEY"]),
+            Brain::QwenOmni => ("qwen-omni", &NEEDS),
+            Brain::GeminiLive => ("gemini-live", &["GEMINI_API_KEY"]),
         }
     }
 
@@ -43,12 +44,15 @@ impl Brain {
         self.facts().0
     }
 
-    fn label(self) -> &'static str {
-        self.facts().1
+    fn label(self) -> Said {
+        match self {
+            Brain::QwenOmni => said!("settings.realtime.qwen-omni.name"),
+            Brain::GeminiLive => said!("settings.realtime.gemini-live.name"),
+        }
     }
 
     pub fn needs(self) -> &'static [&'static str] {
-        self.facts().2
+        self.facts().1
     }
 
     /// Whether this system's package can connect to it: the Linux one leaves out what a Gemini session needs.
@@ -98,21 +102,21 @@ pub fn check(
     after: &Settings,
     linux: bool,
     lookup: &dyn Fn(&str) -> Option<String>,
-) -> Result<(), String> {
+) -> Result<(), Said> {
     let Some(brain) = after.task_model.brain().filter(|_| after.task_model != before.task_model) else {
         return Ok(());
     };
     if after.private_mode {
-        return Err(format!("{} is off in Private mode.", brain.label()));
+        return Err(said!("core.settings.privateMode", model = brain.label()));
     }
     if !brain.runs_here(linux) {
-        return Err(format!("{} is not available on Linux yet.", brain.label()));
+        return Err(said!("core.settings.notOnLinux", model = brain.label()));
     }
     let missing = brain.missing(after, lookup);
     match brain {
         _ if missing.is_empty() => Ok(()),
-        Brain::QwenOmni => Err(format!("Qwen Omni needs {} set in your shell.", missing.join(", "))),
-        Brain::GeminiLive => Err("Streaming needs a Gemini API key.".into()),
+        Brain::QwenOmni => Err(said!("core.settings.qwenNeeds", variables = missing.join(", "))),
+        Brain::GeminiLive => Err(said!("core.settings.streamingNeeds")),
     }
 }
 
@@ -186,10 +190,11 @@ mod tests {
         assert_eq!(check(&before, &streaming(), false, &all), Ok(()));
         let private = |settings: Settings| Settings { private_mode: true, ..settings };
         let refused = check(&private(before.clone()), &private(streaming()), false, &all);
-        assert_eq!(refused, Err("Streaming is off in Private mode.".into()));
-        assert_eq!(check(&before, &streaming(), false, &none), Err("Streaming needs a Gemini API key.".into()));
+        assert_eq!(refused, Err(said!("core.settings.privateMode", model = Brain::GeminiLive.label())));
+        assert_eq!(refused.unwrap_err().english(), "Streaming is off in Private mode.");
+        assert_eq!(check(&before, &streaming(), false, &none), Err(said!("core.settings.streamingNeeds")));
         // One realtime model does not vouch for the other, and leaving one always works.
-        assert_eq!(check(&brain(), &streaming(), false, &none), Err("Streaming needs a Gemini API key.".into()));
+        assert_eq!(check(&brain(), &streaming(), false, &none), Err(said!("core.settings.streamingNeeds")));
         assert_eq!(check(&streaming(), &before, false, &none), Ok(()));
         assert_eq!(check(&streaming(), &private(streaming()), false, &none), Ok(()));
     }
@@ -197,7 +202,7 @@ mod tests {
     #[test]
     fn streaming_is_not_offered_on_linux_and_qwen_omni_still_is() {
         let before = Settings::default();
-        assert_eq!(check(&before, &streaming(), true, &all), Err("Streaming is not available on Linux yet.".into()));
+        assert_eq!(check(&before, &streaming(), true, &all), Err(said!("core.settings.notOnLinux", model = Brain::GeminiLive.label())));
         assert_eq!(check(&before, &brain(), true, &all), Ok(()));
         let found = statuses(&Settings::default(), true, &all);
         assert!(!found["gemini-live"].available && found["qwen-omni"].available);
@@ -254,9 +259,9 @@ mod tests {
         assert_eq!(check(&before, &brain(), false, &all), Ok(()));
         let private_before = Settings { private_mode: true, ..before.clone() };
         let private_after = Settings { private_mode: true, ..brain() };
-        assert_eq!(check(&private_before, &private_after, false, &all), Err("Qwen Omni is off in Private mode.".into()));
+        assert_eq!(check(&private_before, &private_after, false, &all), Err(said!("core.settings.privateMode", model = Brain::QwenOmni.label())));
         let error = check(&before, &brain(), false, &none).unwrap_err();
-        assert!(error.contains("DASHSCOPE_API_KEY, DASHSCOPE_REGION, DASHSCOPE_WORKSPACE_ID"), "{error}");
+        assert!(error.english().contains("DASHSCOPE_API_KEY, DASHSCOPE_REGION, DASHSCOPE_WORKSPACE_ID"), "{error}");
         // Turning it off, and saving other settings with an earlier pick, always works.
         assert_eq!(check(&brain(), &before, false, &none), Ok(()));
         assert_eq!(check(&brain(), &Settings { private_mode: true, ..brain() }, false, &none), Ok(()));

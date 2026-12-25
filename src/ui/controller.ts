@@ -27,7 +27,7 @@ import {
   type Chosen,
   type VoicePictures,
 } from "../core/overlayState";
-import { reasonOf } from "../core/said";
+import { reasonOf, wordsOf, type Said } from "../core/said";
 import { textIn } from "../i18n";
 import { OVERLAY_UI, agentMode, isVoiceEar, parseEvent, type AgentCommand, type AgentEvent, type Mode, type OverlayMode, type VoiceEar, type VoiceOffWhy, type VoiceProvider } from "../core/protocol";
 import type { AgentTransport } from "../transport/transport";
@@ -102,7 +102,7 @@ export interface ControllerDeps {
   keepMode?: ((mode: OverlayMode) => Promise<void>) | undefined;
   preferences?: Preferences;
   /** What the core has yet to say about a settings file it could not read; it says it once. */
-  unreadSettings?: (() => Promise<string | null>) | undefined;
+  unreadSettings?: (() => Promise<Said | null>) | undefined;
   /** The overlay's part of the settings in force. */
   settingsNow?: (() => Promise<Chosen>) | undefined;
 }
@@ -168,7 +168,7 @@ export class Controller {
   /** When the task shown last ended, while the bar still shows it fresh. */
   private endedAt: number | null = null;
   /** What the core said about the settings, until the person dismisses the card or sends a request from it. */
-  private unread: string | null = null;
+  private unread: Said | null = null;
   private readonly unsubscribe: () => void;
   private readonly ticker: ReturnType<typeof setInterval>;
   private voiceAlertTimer: ReturnType<typeof setTimeout> | null = null;
@@ -215,7 +215,7 @@ export class Controller {
     } catch (error) {
       console.error("openSkydive: could not ask about the settings file", error);
     }
-    if (this.unread !== null && takesCard(this.state)) this.apply({ type: "ui/settingsUnread", detail: this.unread });
+    if (this.unread !== null && takesCard(this.state)) this.apply({ type: "ui/settingsUnread", detail: wordsOf(this.unread, this.state.uiLocale) });
   }
 
   /** The voice picked in Settings, or what is set up for it, was read again. */

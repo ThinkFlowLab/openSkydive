@@ -1204,6 +1204,21 @@ Dictation listens again after each task, and runs what you say. It stops when yo
 + Check · Enter the server's address before its key.
 + Check · OPENAI_API_KEY is not a key openSkydive uses
 + Check · The key is empty
++ Check · Name the app the note is for.
++ Check · Write the note first.
++ Check · A note can be 5 characters long. This one has 240.
++ Check · Notes has 5 notes, the most one app can have. Remove one to add another.
++ Check · You can keep notes for 5 apps. Remove an app's notes to add another app.
++ Check · That note is already gone.
++ Check · Your app notes break a rule: HTTP 401
++ Check · Your app notes could not be read: HTTP 401
++ Check · Your app notes could not be saved: HTTP 401
++ Check · Enter the workspace ID as Model Studio shows it: small letters, digits and dashes.
++ Check · another voice is saved. Pick this one again under Voice.
++ Check · maker/m1 is off in Private mode.
++ Check · maker/m1 is not available on Linux yet.
++ Check · Qwen Omni needs OPENAI_API_KEY set in your shell.
++ Check · Streaming needs a Gemini API key.
 
 ## models, a check with its fix
 (as before, but)
@@ -1225,6 +1240,21 @@ Dictation listens again after each task, and runs what you say. It stops when yo
 - Check · Enter the server's address before its key.
 - Check · OPENAI_API_KEY is not a key openSkydive uses
 - Check · The key is empty
+- Check · Name the app the note is for.
+- Check · Write the note first.
+- Check · A note can be 5 characters long. This one has 240.
+- Check · Notes has 5 notes, the most one app can have. Remove one to add another.
+- Check · You can keep notes for 5 apps. Remove an app's notes to add another app.
+- Check · That note is already gone.
+- Check · Your app notes break a rule: HTTP 401
+- Check · Your app notes could not be read: HTTP 401
+- Check · Your app notes could not be saved: HTTP 401
+- Check · Enter the workspace ID as Model Studio shows it: small letters, digits and dashes.
+- Check · another voice is saved. Pick this one again under Voice.
+- Check · maker/m1 is off in Private mode.
+- Check · maker/m1 is not available on Linux yet.
+- Check · Qwen Omni needs OPENAI_API_KEY set in your shell.
+- Check · Streaming needs a Gemini API key.
 + Fast local model: off: no reason given.
 + To turn on the fast local model, see docs/local-model.md
 + Action needed · Model: maker/m1: HTTP 404 — Pick a model in Settings → Models.
@@ -1956,12 +1986,19 @@ Clear history
 + Never send notes
 + Your notes stay here, and none goes with any request.
 
-## notes, unread
+## notes, one refused
 (as before, but)
 - Mail
 - n1
 - aria-label: Remove "n1" from Mail
 - Remove
++ No notes yet.
++ Notes has 5 notes, the most one app can have. Remove one to add another.
+
+## notes, unread
+(as before, but)
+- No notes yet.
+- Notes has 5 notes, the most one app can have. Remove one to add another.
 + E1
 
 ## history, some
@@ -2087,7 +2124,7 @@ Star on GitHub
 + Privacy and safety
 + Ask before sending, deleting or paying
 + The agent asks before steps that look like these. This is best effort: it goes by how the agent names each step.
-+ The key is empty
++ another voice is saved. Pick this one again under Voice.
 + Ask before every click or keystroke
 + The sure way: the agent asks before each step that changes anything.
 + Pause when I use the mouse or keyboard

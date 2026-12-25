@@ -984,6 +984,34 @@
       "addressFirst": "请先填写服务器地址，再填写密钥。",
       "unknown": "openSkydive 不使用 {variable} 这个密钥",
       "empty": "密钥为空"
+    },
+    "notes": {
+      "noApp": "请填写备注对应的应用。",
+      "noNote": "请先填写备注。",
+      "tooLong": "备注最多 {most} 个字符，当前为 {length} 个。",
+      "full": "{app} 已有 {most} 条备注，达到单个应用的上限。请先移除一条再添加。",
+      "tooManyApps": "最多可为 {most} 个应用保存备注。请先移除某个应用的备注再添加。",
+      "gone": "这条备注已不存在。",
+      "broken": "应用备注不符合规则：{reason}",
+      "unreadable": "无法读取应用备注：{error}",
+      "unsaved": "无法保存应用备注：{error}"
+    },
+    "settings": {
+      "workspaceId": "请按阿里云百炼显示的内容填写工作空间 ID：仅含小写字母、数字和短横线。",
+      "anotherVoice": "已保存的是另一种语音。请在语音页重新选择此语音。",
+      "privateMode": "隐私模式下无法使用 {model}。",
+      "notOnLinux": "{model} 暂不支持 Linux。",
+      "qwenNeeds": "通义千问 Omni 需要在终端环境中设置 {variables}。",
+      "streamingNeeds": "“边听边执行”需要 Gemini API 密钥。"
+    },
+    "unread": {
+      "place": "第 {line} 行第 {column} 列",
+      "file": "settings.json 无法完整读取（{place}）。",
+      "replaced": "{unread}你的上一次更改已替换该文件，被替换的文件保留为 {copy}。请在设置中检查你的选择。如需恢复被替换的文件，请修复该副本，改回 settings.json，然后打开面板。",
+      "goesOn": "openSkydive 继续使用之前的设置。",
+      "careful": "openSkydive 已以隐私模式启动，在 设置 → 隐私与安全 中更改之前不会开始任务。请同时检查模型和其他选择。",
+      "copied": "{used}{unread}副本保留为 {copy}，保存更改时会替换原文件。如果你修复了该文件，下次打开面板时 openSkydive 会使用它。",
+      "blocked": "{used}目前无法保存更改：openSkydive 无法读取和替换 settings.json（{error}）。请为你的账户授予该文件及其文件夹的访问权限，然后重新启动 openSkydive。也可以移走该文件，再到设置中重新选择，这会生成新文件。如果在此之前重新启动 openSkydive，它会使用默认设置：隐私模式关闭，“每次点击或按键前询问”关闭，任务历史开启。"
     }
   }
 }
