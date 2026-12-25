@@ -226,6 +226,12 @@ def app_blocker(request: str, result) -> str:
     return ""
 
 
+def _right(click: ast.Call) -> bool:
+    option = click.args[0] if len(click.args) == 1 else None
+    return (isinstance(option, ast.Call) and isinstance(option.func, ast.Name) and option.func.id == "ClickOption"
+            and [ast.unparse(word) for word in option.keywords] == ["button='right'"])
+
+
 class TaskOutcome:
     def __init__(self, request: str, shared_app: str | None = None):
         self.shared_app = shared_app
@@ -606,7 +612,7 @@ class TaskOutcome:
                 continue
             selector = target.args[0].value
             label = self.boxes.get(str(selector)) if isinstance(selector, int) else selector
-            if label not in self.boxes.values():
+            if label not in self.boxes.values() or call.func.attr == "click" and _right(call):
                 continue
             press = (call.func.attr == "perform_action" and call.args
                      and isinstance(call.args[0], ast.Constant) and call.args[0].value == "AXPress")

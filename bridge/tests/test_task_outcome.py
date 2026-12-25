@@ -971,3 +971,14 @@ def test_only_a_step_that_cancels_counts_as_one(labels, code, cancels):
     check.refusal(code, labels)
     check.refusal("app.read()", "button 取消")
     assert check._cancelled is cancels
+
+
+@pytest.mark.parametrize("box", ["9 [ ] checkbox 加急", "9 [x] checkbox 加急"])
+def test_a_right_click_on_a_named_box_is_not_taken_for_ticking_it(monkeypatch, box):
+    monkeypatch.setattr("sys.platform", "darwin")
+    check = TaskOutcome("勾选加急")
+    check.saw(f'Window 0, App: "Form".\nTree: full\n{box}')
+    click = live_brain.translate("click", {"app": 1, "element": 9, "title": "右键点击加急", "right": True}, None)["code"]
+    assert 'button="right"' in click and check.refusal(click, "") is None
+    for option in ("", "ClickOption(count=2)", 'ClickOption(button="left")', 'ClickOption(count=2, button="right")', "option"):
+        assert check.refusal(f"app.element(9).click({option})", "")
