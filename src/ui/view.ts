@@ -24,6 +24,8 @@ import {
   hasSetupGaps,
   isDemoActive,
   isRunning,
+  offered,
+  resumable,
   offersKeepListening,
   PICK_APP,
   PICTURE_MAX_SIDE,
@@ -160,21 +162,16 @@ type ButtonName = keyof UiText["bar"]["buttons"];
 
 /** The buttons the bar has of its own, but for their words. The words on a question's buttons are the agent's. */
 const BUTTONS: Record<ButtonName, Omit<ButtonSpec, "label" | "tooltip">> = {
-  expand: { intent: { type: "open" }, icon: "expand", key: "toggle" },
-  /** Without its key, which would only crowd the pill of a task that runs. */
-  showSteps: { intent: { type: "open" }, icon: "expand" },
-  unfold: { intent: { type: "unfold" }, icon: "expand" },
+  expand: { intent: { type: "open" }, icon: "expand" },
+  review: { intent: { type: "open" }, primary: true },
   pause: { intent: { type: "pause" }, icon: "pause", key: "pause" },
   /** Pause while the task is paused already, often by the hand on its way to press it: Resume never takes its place. */
   paused: { intent: { type: "pause" }, icon: "pause", key: "pause", off: true },
-  stop: { intent: { type: "stop" }, key: "stop", atOnce: true },
-  resume: { intent: { type: "resume" }, primary: true, key: "pause" },
+  stop: { intent: { type: "stop" }, icon: "stop", key: "stop", atOnce: true },
+  resume: { intent: { type: "resume" }, icon: "resume", primary: true, key: "pause" },
   dismiss: { intent: { type: "dismiss" }, icon: "dismiss" },
-  retry: { intent: { type: "retry" }, key: "rerun" },
+  retry: { intent: { type: "retry" }, icon: "retry", key: "rerun" },
   runForReal: { intent: { type: "runForReal" }, primary: true },
-  followUp: { intent: { type: "open" }, key: "toggle" },
-  /** No key: the shortcut opens the bar for a new request. */
-  followUpStopped: { intent: { type: "open", followUp: true } },
 };
 
 const barText = ({ uiLocale }: OverlayState): UiText["bar"] => textIn(uiLocale).bar;
@@ -272,7 +269,8 @@ function markButton(button: HTMLButtonElement, spec: ButtonSpec): void {
   }
   setAttr(button, "data-at-once", spec.atOnce === true ? "true" : null);
   setAttr(button, "data-pauses", type === "pause" && !button.disabled ? "true" : null);
-  setAttr(button, "data-aside", spec.listens !== undefined || type === "stop" || type === "dismiss" ? "true" : null);
+  setAttr(button, "data-aside", spec.listens !== undefined || type === "stop" || type === "dismiss" || spec.icon === "expand" ? "true" : null);
+  button.classList.toggle("fold", spec.icon === "expand");
 }
 
 function buttonFor(spec: ButtonSpec, emit: Emit, hint: string): HTMLButtonElement {
@@ -808,7 +806,7 @@ export function cloudLine(state: OverlayState): string {
   const pictures = picturesToo(state, provider);
   if (failure !== undefined) return sentences(lostWords(state), offlineLine(state, failure), costLine(state, source), pictures);
   if (!liveVoice.listening) return sentences(note || text.waitsForAccess, fill(text.sentence, { words: speechGoes(source, uiLocale) }), pictures);
-  return sentences(lostWords(state), text.micOn, costLine(state, source), pictures, note);
+  return sentences(lostWords(state), costLine(state, source), pictures, note);
 }
 
 const cloudBadge = (): HTMLElement => el("span", { class: "cloud-badge", "data-part": "cloud-badge" });
@@ -826,24 +824,22 @@ function doing(provider: VoiceProvider, now: VoiceState, { uiLocale }: OverlaySt
   return provider === "asr-chat" ? text.waiting : fill(text.waitingFor, { voice: voiceName(CLOUD_SOURCES[provider], uiLocale) });
 }
 
-/** `short`: on the pill, the badge leaves the room to the step's title. In the panel it says what the words are about. */
-function badgeOf(state: OverlayState, short: boolean): Badge {
+function badgeOf(state: OverlayState): Badge {
   const { liveVoice } = state;
   const text = cloudText(state);
   const { provider = "gemini", activity, failure, listening } = liveVoice;
-  const inFull = (words: string): string => (short ? words : fill(text.inFull, { words: `${words.charAt(0).toLowerCase()}${words.slice(1)}` }));
   if (failure !== undefined) return { text: text.offline, title: failure, voice: "offline" };
   const link = voiceLink(liveVoice);
   if (!listening) return { text: text.starting, title: text.on, voice: null };
   if (provider === "gpt-live") return { text: text.gptLive, title: text.on, voice: null };
-  if (link !== "open") return { text: inFull(text[link]), title: fill(text.unconnected, { voice: voiceName(CLOUD_SOURCES[provider], state.uiLocale) }), voice: "connecting" };
+  if (link !== "open") return { text: text[link], title: fill(text.unconnected, { voice: voiceName(CLOUD_SOURCES[provider], state.uiLocale) }), voice: "connecting" };
   if (activity === undefined) return { text: text.on, title: text.on, voice: null };
-  return { text: inFull(doing(provider, activity.state, state)), title: text.on, voice: activity.state };
+  return { text: doing(provider, activity.state, state), title: text.on, voice: activity.state };
 }
 
-function updateBadge(badge: HTMLElement, state: OverlayState, short: boolean): void {
+function updateBadge(badge: HTMLElement, state: OverlayState): void {
   const { liveVoice, phase } = state;
-  const { text, title, voice } = badgeOf(state, short);
+  const { text, title, voice } = badgeOf(state);
   setAttr(badge, "title", title);
   setAttr(badge, "data-voice", voice);
   // The microphone picks up speech, whether or not the provider gets it yet.
@@ -944,26 +940,26 @@ function phaseLine(state: OverlayState): PillLine {
     case "idle":
     case "prompt":
     case "thinking":
-      return { title: orWordsSaid(state, thinkingLine(state)), meta: "", tag: "", buttons: [own(state, "showSteps"), ...pauseWith(state, own(state, "pause")), own(state, "stop")] };
+      return { title: orWordsSaid(state, thinkingLine(state)), meta: "", tag: "", buttons: [...pauseWith(state, own(state, "pause")), own(state, "stop"), own(state, "expand")] };
     case "working":
       return {
         title: orWordsSaid(state, state.step?.title ?? barText(state).line.working),
         meta: "",
         tag: state.step?.dry === true ? barText(state).line.dryRun : "",
-        buttons: [own(state, "showSteps"), ...pauseWith(state, own(state, "pause")), own(state, "stop")],
+        buttons: [...pauseWith(state, own(state, "pause")), own(state, "stop"), own(state, "expand")],
       };
     case "guiding":
-      return { title: state.guide?.title ?? "", meta: guideMeta(state), tag: "", buttons: [guideButton(state), own(state, "stop")] };
+      return { title: state.guide === null ? "" : state.guide.title, meta: guideMeta(state), tag: "", buttons: [guideButton(state), own(state, "stop"), own(state, "expand")] };
     case "paused":
-      return { title: pausedLine(state), meta: "", tag: "", buttons: [...(state.resumable ? [own(state, "resume")] : []), own(state, "showSteps"), ...pauseWith(state, own(state, "paused")), own(state, "stop")] };
+      return { title: pausedLine(state), meta: "", tag: "", buttons: [...(state.resumable ? [own(state, "resume")] : []), ...pauseWith(state, own(state, "paused")), own(state, "stop"), own(state, "expand")] };
     case "confirm":
       // One with a picture, or too long for the pill, is allowed in the panel only: the pill can show neither it nor its allow.
-      if (asksInPanel(state)) return { title: barText(state).ask.openToReview, meta: "", tag: "", buttons: [own(state, "expand"), ...answerButtons(state).slice(-1), own(state, "stop")] };
-      return { title: questionOf(state), meta: "", tag: "", buttons: [...answerButtons(state), own(state, "stop")] };
+      if (asksInPanel(state)) return { title: barText(state).ask.openToReview, meta: "", tag: "", buttons: [own(state, "review"), ...answerButtons(state).slice(-1), own(state, "stop"), own(state, "expand")] };
+      return { title: questionOf(state), meta: "", tag: "", buttons: [...answerButtons(state), own(state, "stop"), own(state, "expand")] };
     case "undone":
-      return { title: state.message, meta: barText(state).line.undone, tag: "", buttons: [own(state, "showSteps"), own(state, "stop")] };
+      return { title: state.message, meta: barText(state).line.undone, tag: "", buttons: [own(state, "stop"), own(state, "expand")] };
     case "done":
-      return { title: firstLine(messageWords(state)), meta: "", tag: "", buttons: [...(canRunForReal(state) ? [own(state, "runForReal")] : []), own(state, "followUp"), own(state, "dismiss")] };
+      return { title: firstLine(messageWords(state)), meta: "", tag: "", buttons: [...(canRunForReal(state) ? [own(state, "runForReal")] : []), own(state, "dismiss"), own(state, "expand")] };
     case "failed":
       return { title: firstLine(messageWords(state)), meta: ownWords(state.detail, state.uiLocale), tag: "", buttons: failedButtons(state) };
     case "stopped":
@@ -993,10 +989,18 @@ const showsInFull = (state: OverlayState): boolean =>
 const folded = (state: OverlayState): boolean =>
   !state.fresh && (state.phase === "done" || state.phase === "stopped") && state.voiceAlert === "" && state.handsNotice === "" && dictated(state) === "";
 
-const statusText = (state: OverlayState): string => (state.phase === "idle" ? "" : barText(state).status[state.phase]);
+function statusText(state: OverlayState, phase: Phase): string {
+  switch (phase) {
+    case "idle":
+    case "prompt": // the box says it all
+      return "";
+    default:
+      return barText(state).status[phase];
+  }
+}
 
 function foldedLine(state: OverlayState): PillLine {
-  return { title: statusText(state), hover: messageWords(state), meta: "", tag: "", buttons: [own(state, state.phase === "done" ? "expand" : "unfold")] };
+  return { title: statusText(state, state.phase), hover: messageWords(state), meta: "", tag: "", buttons: [own(state, "expand")] };
 }
 
 type PillSize = "chip" | "short" | "wide";
@@ -1011,14 +1015,24 @@ function pillSize(state: OverlayState): PillSize {
   return saysMore(state) || tagged || voiceActive(state) ? "wide" : "short";
 }
 
-/** Private mode fails a request before any task starts: there is nothing to follow up. */
-const failedButtons = (state: OverlayState): ButtonSpec[] => [...retryOf(state), state.task === null ? own(state, "expand") : own(state, "followUp"), own(state, "dismiss")];
+const failedButtons = (state: OverlayState): ButtonSpec[] => [...retryOf(state), own(state, "dismiss"), own(state, "expand")];
 
 /** Nothing was asked when the settings could not be read, so there is nothing to run again. */
 const retryOf = (state: OverlayState): ButtonSpec[] => (state.request === "" ? [] : [own(state, "retry")]);
 
-/** Another agent's stopped task keeps no turns, so only the person's own can be followed up. */
-const stoppedButtons = (state: OverlayState): ButtonSpec[] => (state.turns.length > 0 ? [own(state, "followUpStopped"), own(state, "dismiss")] : [own(state, "dismiss")]);
+/** Resume says the mode it goes on in where that is not the person's: a plan that was run for real clicks again. */
+function resumeStopped(state: OverlayState): ButtonSpec[] {
+  const stopped = resumable(state);
+  if (stopped === undefined) return [];
+  const button = own(state, "resume");
+  if (stopped.mode === state.mode) return [button];
+  const text = textIn(state.uiLocale);
+  const label = fill(text.bar.buttons.resume.inMode, { mode: modeText(stopped.mode, text).label });
+  return [{ ...button, label, tooltip: tooltipOf(state, label, text.bar.buttons.resume.help) }];
+}
+
+const stoppedButtons = (state: OverlayState): ButtonSpec[] =>
+  resumable(state) === undefined ? [own(state, "dismiss")] : [...resumeStopped(state), own(state, "dismiss"), own(state, "expand")];
 
 const ENDED: readonly Phase[] = ["done", "failed", "stopped"];
 
@@ -1032,34 +1046,19 @@ function markOutcome(node: Element, state: OverlayState): void {
 function resultButtons(state: OverlayState): ButtonSpec[] {
   if (state.phase === "failed") {
     const fix = recoveryForFailure(state, textIn(state.uiLocale).onboarding);
-    return [...retryOf(state), ...(fix === null ? [] : [fix.button]), own(state, "dismiss")];
+    return [...retryOf(state), ...(fix === null ? [] : [fix.button])];
   }
-  if (canRunForReal(state)) return [own(state, "runForReal"), own(state, "dismiss")];
-  return ENDED.includes(state.phase) ? [own(state, "dismiss")] : [];
+  return canRunForReal(state) ? [own(state, "runForReal")] : [];
 }
 
 /** Whether dictation listens now: it is wanted, and has not stopped on its own. */
 const dictates = (state: OverlayState, voice: VoiceInfo): boolean => voice.available && !voice.stopped && takesDictation(state);
 
-/** What the microphone of a finished task's pill does with dictation: listen there, or open the panel, which alone says what is wrong. */
-function dictationIntent(state: OverlayState, voice: VoiceInfo): Intent | null {
-  if (!voice.available) return null;
-  const stopped = takesDictation(state) && !dictates(state, voice);
-  return state.typed || stopped ? { type: "open" } : { type: "listen" };
-}
-
-/** GPT-Live asks for consent first, in the panel. */
-const cloudIntent = (state: OverlayState): Intent | null =>
-  talksThrough(state).source === "gpt-live" && !voiceActive(state) ? { type: "open" } : micIntent(state);
-
-/** The microphone of a finished task's pill; none where no voice can follow up. */
+/** The microphone of a finished task's pill, only while it listens: what is on can always be turned off. */
 function pillMic(state: OverlayState, voice: VoiceInfo): ButtonSpec[] {
-  if (followedUp(state) === "") return [];
-  const cloud = picksCloud(state) || voiceActive(state);
-  const intent = cloud ? cloudIntent(state) : dictationIntent(state, voice);
-  if (intent === null) return [];
-  const on = voiceActive(state) || dictates(state, voice);
-  return [{ label: barText(state).mic[on ? "on" : "off"], intent, icon: on ? "wave" : "mic", listens: on }];
+  const cloud = voiceActive(state);
+  if (followedUp(state) === "" || !(cloud || dictates(state, voice))) return [];
+  return [{ label: barText(state).mic.on, intent: cloud ? { type: "toggleLiveVoice" } : { type: "listen" }, icon: "wave", listens: true }];
 }
 
 /** The words dictation hears for the next request, while the pill is all there is to show them. A notice goes over them. */
@@ -1078,6 +1077,7 @@ function shownLine(state: OverlayState, size: PillSize): PillLine {
 
 /** One steady line, more for a question or a failure, in one of three widths: it is built once and only its words change. */
 class Pill {
+  private pressedWords = false;
   private redraw: () => void = () => {};
   readonly node: HTMLElement;
   private readonly row: HTMLElement;
@@ -1093,6 +1093,7 @@ class Pill {
     private readonly emit: Emit,
     private readonly voice: VoiceInfo,
     aim: Aim,
+    root: HTMLElement,
   ) {
     this.cloud = cloudBadge();
     this.cloud.setAttribute("role", "status");
@@ -1105,6 +1106,8 @@ class Pill {
     this.meta = new Optional(this.row, el("span", { class: "meta", "data-part": "meta" }), () => this.deaf);
     this.node = el("div", { class: "glass pill", "data-part": "pill", role: "status" }, [this.row]);
     this.node.addEventListener("mouseleave", () => this.redraw());
+    root.addEventListener("pointerdown", (event) => (this.pressedWords = event.target === this.title));
+    root.addEventListener("click", this.openByWords);
   }
 
   /** A pill does not fold under the pointer, which may be on its way to a button: it does once the pointer has left. */
@@ -1122,7 +1125,7 @@ class Pill {
     const size = pillSize(state);
     const line = shownLine(state, size);
     const saying = wordsSaid(state) || dictated(state);
-    updateBadge(this.cloud, state, true);
+    updateBadge(this.cloud, state);
     setShown(this.deaf, saysNotListening(state));
     setAttr(this.node, "data-size", size);
     // Words change several times a second: a screen reader hears the badge, not every word back.
@@ -1135,18 +1138,24 @@ class Pill {
     this.tag.update(line.tag);
     this.meta.update(line.meta);
     setAttr(this.meta.node, "title", line.meta || null);
-    this.buttons.update(this.withMic(state, line.buttons), { ...NO_KEY_LABELS, toggle: labels.toggle, stop: labels.stop });
+    this.buttons.update(this.withMic(state, line.buttons), { ...NO_KEY_LABELS, stop: labels.stop });
     this.buttons.look();
     this.showNewest(line.title === quoted(saying));
     this.reportTall(state);
   }
 
-  /** Beside Dismiss; on a chip only while it listens. */
+  /** Before Dismiss and the arrow, which keep their places. */
   private withMic(state: OverlayState, buttons: ButtonSpec[]): ButtonSpec[] {
-    const mic = pillMic(state, this.voice).filter(({ listens }) => listens === true || !folded(state));
-    const dismiss = buttons.filter(({ intent }) => intent.type === "dismiss");
-    return [...buttons.filter((each) => !dismiss.includes(each)), ...mic, ...dismiss];
+    const last = (each: ButtonSpec): boolean => each.icon === "dismiss" || each.icon === "expand";
+    return [...buttons.filter((each) => !last(each)), ...pillMic(state, this.voice), ...buttons.filter(last)];
   }
+
+  /** A click on the words opens the bar, where the arrow would. After a pointer capture its click goes to the root. */
+  private readonly openByWords = (event: Event): void => {
+    const onWords = this.pressedWords || event.target === this.title;
+    this.pressedWords = false;
+    if (onWords && this.node.isConnected) this.node.querySelector<HTMLElement>(".fold")?.click();
+  };
 
   /** Sends a question the pill has no room for to the panel, after this draw. */
   private reportTall({ phase, confirm }: OverlayState): void {
@@ -1178,7 +1187,7 @@ class Pill {
 
 // ---- the panel --------------------------------------------------------------------------------
 
-/** Another agent's stopped task has no Follow up to press (`stoppedButtons`). */
+/** Another agent's stopped task cannot be followed up. */
 function notTaken(state: OverlayState): string {
   const text = barText(state).change;
   return state.fromAgent ? text.notTakenAgent : text.notTaken;
@@ -1295,8 +1304,9 @@ class Panel {
   private readonly hinted: [HTMLElement, keyof KeyLabels][] = [];
   private readonly input: HTMLTextAreaElement;
   private readonly following = el("span", { class: "following-text", "data-part": "following" });
-  private readonly newTask = el("button", { type: "button", class: "btn", "data-part": "new-task" });
-  private readonly followingRow = el("div", { class: "following" }, [this.following, this.newTask]);
+  private readonly newTask = el("button", { type: "button", class: "context-link", "data-part": "new-task" });
+  /** Resume, for the task the person stopped. */
+  private readonly goOn: ButtonRow;
   /** The words being said, over the empty box, and under one with words of its own. */
   private readonly heard = el("div", { class: "heard", "data-part": "heard" });
   private readonly saying = el("p", { class: "saying", "data-part": "saying" });
@@ -1307,8 +1317,6 @@ class Panel {
   private readonly settingsButton: HTMLButtonElement;
   private readonly historyButton: HTMLButtonElement;
   private readonly collapse: HTMLButtonElement;
-  /** The same in the status row while a task runs, when the row under the box is away. */
-  private readonly collapseRunning: HTMLButtonElement;
   private readonly talkLine: TalkLine;
   private readonly historyDrawer: HistoryDrawer;
   private readonly cloudStatus: HTMLElement;
@@ -1419,12 +1427,12 @@ class Panel {
     };
     this.settingsButton = headButton({ label: "", intent: { type: "openPane", pane: "models" }, icon: "settings", key: "settings" });
     this.historyButton = headButton({ label: "", intent: { type: "toggleDrawer", drawer: "history" }, icon: "history", key: "history" });
-    const collapse = { label: "", intent: { type: "close" }, icon: "collapse", key: "toggle" } as const;
-    this.collapse = headButton(collapse);
-    this.collapseRunning = headButton(collapse);
+    this.collapse = buttonFor({ label: "", intent: { type: "close" }, icon: "collapse" }, emit, "");
+    this.collapse.classList.add("fold");
+    this.goOn = new ButtonRow(emit, aim, "left");
     this.sound = el("button", { type: "button", class: "btn icon sound", "data-part": "voice-sound" }, [icon("sound"), icon("muted")]);
     this.sound.addEventListener("click", () => emit({ type: "toggleVoiceSound" }));
-    this.head = el("div", { class: "panel-head" }, [this.dot, this.status, this.runMode, this.badge, this.sound, el("span", { class: "gap" }), this.collapseRunning]);
+    this.head = el("div", { class: "panel-head" }, [this.dot, this.status, this.following, this.goOn.node, this.newTask, this.runMode]);
 
     this.input = el("textarea", { class: "field", rows: "1", "data-part": "input", autocomplete: "off", spellcheck: "false" });
     this.input.addEventListener("input", () => {
@@ -1442,7 +1450,7 @@ class Panel {
     this.mic = el("button", { type: "button", class: "btn icon mic" }, [icon("mic"), icon("wave")]);
     this.mic.addEventListener("click", () => this.pressMic(emit));
     this.hinted.push([this.mic, "mic"]);
-    this.newTask.addEventListener("click", () => emit({ type: "newTask" }));
+    this.newTask.addEventListener("click", () => emit(this.switches));
     this.keep.addEventListener("click", () => emit({ type: "toggleContinuous" }));
     this.voiceNote = el("p", { class: "voice-note", "data-part": "voice-note", role: "status" });
     this.steerNote = el("p", { class: "voice-note", "data-part": "steer-note", role: "status" });
@@ -1452,7 +1460,7 @@ class Panel {
       this.focus();
     });
     this.cloudNote = el("p", { class: "cloud-note", "data-part": "cloud-note", role: "status" });
-    this.cloudStatus = el("div", { class: "cloud-status", "data-part": "cloud-status" }, [this.cloudNote]);
+    this.cloudStatus = el("div", { class: "cloud-status", "data-part": "cloud-status" }, [this.badge, this.cloudNote, this.sound]);
     this.cloudNextText = el("span", { class: "cloud-next-text", "data-part": "cloud-next-text" });
     this.cancelNext.addEventListener("click", () => emit({ type: "cancelVoiceQueue" }));
     this.replaceNext.addEventListener("click", () => {
@@ -1564,7 +1572,6 @@ class Panel {
 
     this.node = el("div", { class: "glass panel", "data-part": "panel" }, [
       this.head,
-      this.followingRow,
       this.askRow = el("div", { class: "ask-row" }, [el("div", { class: "box" }, [this.input, this.heard]), el("span", { class: "mics" }, [this.mic, this.keep]), this.run]),
       this.saying,
       this.tools = el("div", { class: "tools" }, [
@@ -1572,7 +1579,6 @@ class Panel {
         el("span", { class: "gap" }),
         this.historyButton,
         this.settingsButton,
-        this.collapse,
       ]),
       this.demoBanner,
       this.setupBanner,
@@ -1586,8 +1592,14 @@ class Panel {
       this.historyDrawer.node,
       body,
       this.askFoot,
+      this.collapse,
     ]);
     this.node.addEventListener("mousedown", keepKeyboard);
+  }
+
+  /** What the link beside the task that ended does: go on from it, or start fresh. */
+  private get switches(): Intent {
+    return this.last === null || offered(this.last) === undefined ? { type: "newTask" } : { type: "open", followUp: true };
   }
 
   /** What lies over the task closes before the bar does. */
@@ -1642,16 +1654,16 @@ class Panel {
   }
 
   update(state: OverlayState, labels: KeyLabels): void {
-    setAttr(this.dot, "data-tone", TONES[state.phase]);
-    setText(this.status, statusText(state));
-    // Before a task the box says it all; Cloud voice always says that it is on.
-    setShown(this.head, state.phase !== "prompt" || voiceActive(state));
+    const as = state.earlier === null ? state.phase : state.earlier.as; // the line is about the task that ended
+    setAttr(this.dot, "data-tone", TONES[as]);
+    setText(this.status, statusText(state, as));
+    // Before a task the box says it all.
+    setShown(this.head, state.phase !== "prompt" || state.earlier !== null);
     const running = isRunning(state.phase);
     setAttr(this.node, "data-running", running ? "true" : null);
     setShown(this.tools, !running);
     setText(this.runMode, modeText(taskMode(state), textIn(state.uiLocale)).label);
     setShown(this.runMode, running);
-    setShown(this.collapseRunning, running);
     // A mic that cannot listen carries no key cap.
     for (const [button, key] of this.hinted) setHint(button, button === this.mic && !this.voice.available ? "" : labels[key]);
     this.last = state;
@@ -1740,7 +1752,6 @@ class Panel {
     setHelp(this.historyButton, panel.history, tooltip);
     setHelp(this.settingsButton, panel.settings, tooltip);
     setHelp(this.collapse, panel.collapse, tooltip);
-    setHelp(this.collapseRunning, panel.collapse, tooltip);
     setAttr(this.mic, "aria-label", microphone);
     setAttr(this.modeRow, "aria-label", modeRow);
     setAttr(this.cancelNext, "aria-label", queue.cancel);
@@ -1774,7 +1785,7 @@ class Panel {
   /** Stays in sight whichever drawer is open: where speech goes. The microphone's button stops it. */
   private updateCloudStatus(state: OverlayState): void {
     this.talkLine.update(state);
-    updateBadge(this.badge, state, false);
+    updateBadge(this.badge, state);
     const { sound, queue, unsaved } = barText(state);
     const voiceSound = state.voiceSound ? sound.mute : sound.unmute;
     setAttr(this.sound, "aria-label", voiceSound);
@@ -1797,12 +1808,23 @@ class Panel {
   /** Says which task the words in the box go on from, and offers one that does not. */
   private updateFollowing(state: OverlayState): void {
     const { following } = barText(state);
-    const last = firstLine(shownRequest(followedUp(state), state.uiLocale));
-    setText(this.following, fill(following.on, { request: last }));
-    setAttr(this.following, "title", followedUp(state));
-    setText(this.newTask, following.newTask);
-    setAttr(this.newTask, "title", following.newTaskHelp);
-    setShown(this.followingRow, last !== "");
+    const may = offered(state);
+    const request = may === undefined ? followedUp(state) : may.request;
+    const line = firstLine(shownRequest(request, state.uiLocale));
+    const [mark, link, help] = may === undefined
+      ? ["↳ ", following.newTask, following.newTaskHelp]
+      : ["", `↪ ${following.followUp}`, following.followUpHelp];
+    setText(this.following, `${mark}${line}`);
+    setAttr(this.following, "title", request);
+    setText(this.newTask, link);
+    setAttr(this.newTask, "title", help);
+    for (const part of [this.following, this.newTask]) setShown(part, line !== "");
+    this.updateGoOn(state);
+  }
+
+  private updateGoOn(state: OverlayState): void {
+    // Typed words are a request of their own, which Resume would leave out.
+    this.goOn.update(state.draft.trim() === "" ? resumeStopped(state) : [], NO_KEY_LABELS);
   }
 
   private updateInput(state: OverlayState, labels: KeyLabels): void {
@@ -2238,7 +2260,7 @@ export function createView(
       panel.update(state, keys());
       if (state.focused && !focused) panel.focus();
     } else {
-      pill ??= new Pill(emit, info, aim);
+      pill ??= new Pill(emit, info, aim, root);
       put(pill.node);
       pill.update(state, keys());
       panel?.dropPreview();

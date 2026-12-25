@@ -145,8 +145,29 @@ describe("resetting the bar", () => {
     expect(calls).toEqual([["reset_bar_spot", undefined]]);
   });
 
+  it("stays where it is when the first press of the double-click changed the bar", () => {
+    pointer(empty, "pointerdown", 100, 100);
+    empty.remove();
+    pointer(root, "pointerdown", 100, 100);
+    root.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    expect(calls).toEqual([]);
+  });
+
   it("leaves a double-click on a button alone", () => {
     stop.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     expect(calls).toEqual([]);
+  });
+});
+
+describe("a click on the bar", () => {
+  it.each([[160, false], [101, true]])("goes through where the pointer let go at %d, unless that ended a drag", (x, through) => {
+    const clicked: (string | null)[] = [];
+    for (const part of [empty, stop]) part.addEventListener("click", () => clicked.push(part.textContent));
+    pointer(empty, "pointerdown", 100, 100);
+    pointer(root, "pointermove", x, 100);
+    pointer(root, "pointerup", x, 100);
+    empty.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    stop.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(clicked).toEqual(through ? ["Working", "Stop"] : ["Stop"]);
   });
 });

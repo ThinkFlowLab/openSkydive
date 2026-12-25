@@ -189,7 +189,6 @@ describe("VoiceLink", () => {
   it.each<[string, OverlayInput[]]>([
     ["a task that failed", [...keep, task(1), ended.failed]],
     ["a task the person typed", [...keep, { type: "ui/typed", text: "export this" }, task(1), ended.done]],
-    ["the panel was closed over the result", [...keep, task(1), ended.done, { type: "ui/open" }, { type: "ui/close" }]],
     ["a stop and a task after it", [...keep, task(1), { type: "ui/stop" }, { type: "ui/open" }, task(1), ended.done]],
   ])("keeps listening after %s, once told to", (_, inputs) => {
     expect(listens(inputs)).toBe(true);

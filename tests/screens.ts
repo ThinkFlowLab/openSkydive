@@ -1,5 +1,5 @@
 import { fill, LOCALES, textIn } from "../src/i18n";
-import { initialState, reduce, type OverlayInput, type OverlayState, type Preferences } from "../src/core/overlayState";
+import { initialState, isRunning, reduce, type OverlayInput, type OverlayState, type Phase, type Preferences } from "../src/core/overlayState";
 import type { VoiceProvider, VoiceSource } from "../src/core/protocol";
 import { defaultBindings, NO_KEY_LABELS } from "../src/core/shortcuts";
 import type { BrainId, BrainStatus, HistoryItem, LocalModelStatus, Settings } from "../src/settings/api";
@@ -20,6 +20,35 @@ export type Screen = (root: HTMLElement, tag: Tag) => Promise<void> | void;
 /** Noon where the computer is, so that the days of the history are the same in every time zone. */
 export const NOW = new Date(2026, 2, 20, 12).getTime();
 const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+/** The screen on which clicks go through the bar: only the stop key ends the task there. */
+const NO_STOP = "clicks go through";
+/** Whether a task runs on this screen with no Stop among the controls drawn. */
+export const stopGone = (name: string, root: HTMLElement, drawn: HTMLElement[], tag: Tag): boolean =>
+  name !== NO_STOP && isRunning(root.dataset["phase"] as Phase) && !drawn.some((node) => node.matches("button") && node.getAttribute("aria-label") === textIn(tag).bar.buttons.stop.label);
+
+/** Where each word of the node is, for a page with a layout: without the space a line that wraps may end in, which hangs over the edge. */
+export const wordBoxes = (node: Element): DOMRect[] =>
+  [...node.childNodes].filter((child) => child instanceof Text).flatMap((text) =>
+    [...text.data.matchAll(/\S+/g)].flatMap(({ index, 0: word }) => {
+      const range = document.createRange();
+      range.setStart(text, index);
+      range.setEnd(text, index + word.length);
+      return [...range.getClientRects()];
+    }));
+
+type Edges = Pick<DOMRect, "left" | "right">;
+
+/** Whether words leave their box sideways. WebKit may count the space a wrapped line ends in to a word: scrollWidth leaves it out. */
+export function overruns(words: Edges[], box: Edges, { clientWidth, scrollWidth }: Pick<Element, "clientWidth" | "scrollWidth">): boolean {
+  const fits = clientWidth > 0 && scrollWidth <= clientWidth; // text in a line has no width of its own here
+  return words.some(({ left, right }) => left < box.left - 1 || (right > box.right + 1 && !fits));
+}
+
+/** How many pixels the words reach past their box, for the report. */
+export const farthest = (words: Edges[], box: Edges): number =>
+  Math.round(Math.max(0, ...words.flatMap(({ left, right }) => [box.left - left, right - box.right])));
+
 const ATTRIBUTES = ["placeholder", "title", "aria-label", "alt", "data-dry"]; // the stylesheet writes data-dry
 
 /** What a person can see or hear of a page: each text, tooltip and accessible name, in order. Hidden parts are left out. */
@@ -142,7 +171,7 @@ const BAR: [string, Screen][] = [
     after: (root) => root.querySelectorAll<HTMLElement>(".past-body").forEach((body) => (body.hidden = false)),
   })],
   ["question out of sight", bar({ inputs: [...working, ask()], more: { view: "panel" }, seeing: BELOW })],
-  ["picture question out of sight", bar({ inputs: [...working, ask({ preview: PNG, allow: "" }), { type: "ui/pictureShown", id: "c1" }], seeing: BELOW })],
+  ["picture question out of sight", bar({ inputs: [...working, ask({ preview: PNG, allow: "" }), open, { type: "ui/pictureShown", id: "c1" }], seeing: BELOW })],
   ["question, all steps", bar({ inputs: [...working, ask()], more: { view: "panel" }, after: (root) => root.querySelector<HTMLElement>("[data-part=steps-more]")?.click() })],
   ["one step more than the last", bar({ inputs: [...working, ask()], more: { view: "panel", steps: [{ n: 1, title: "step 1", dry: false }, { n: 2, title: "step 2", dry: false }] } })],
   ["paused where the mouse pauses nothing", bar({ start: { pauseOnInput: false }, inputs: [...working, paused("Paused")], more: { view: "pill" } })],
@@ -181,8 +210,8 @@ const BAR: [string, Screen][] = [
   ...pillAndPanel("undone", { inputs: [...working, { type: "undone", task: "t1", summary: "put back" }] }),
   ...pillAndPanel("question", { inputs: [...working, ask()] }),
   ["question collapsed", bar({ inputs: [...working, ask({ whole: true })], more: { view: "pill" } })],
-  ["question with a picture", bar({ inputs: [...working, ask({ preview: PNG, screen_text: ["row"], target: "the row" })] })],
-  ["question whose picture is missing", bar({ inputs: [...working, ask({ preview: "" })] })],
+  ["question with a picture", bar({ inputs: [...working, ask({ preview: PNG, screen_text: ["row"], target: "the row" }), open] })],
+  ["question whose picture is missing", bar({ inputs: [...working, ask({ preview: "" }), open] })],
   ["a yes too early", bar({ inputs: [...working, ...cloud, ask({ whole: true }), { type: "ui/unseenYes" }], more: { view: "pill" } })],
   ["a yes to a missing picture", bar({ inputs: [...working, ...cloud, ask({ preview: "" }), { type: "ui/unseenYes" }], more: { view: "pill" } })],
   ["clicks go through", bar({ inputs: [...working, { type: "hands", task: "t1", state: "busy", agreement: "a1" }] })],
@@ -193,6 +222,11 @@ const BAR: [string, Screen][] = [
   ["stopped, folded", bar({ inputs: [...working, { type: "ui/stop" }, { type: "ui/settle" }] })],
   ["a request that was changed", bar({ inputs: [...working, steer, steered("read"), { type: "ui/stop" }, { type: "ui/open", followUp: true }] })],
   ["follow up", bar({ inputs: [...working, { type: "ui/stop" }, { type: "ui/open", followUp: true }] })],
+  ["stopped, a plan run for real", bar({ inputs: [...sent, { type: "ui/stop" }], more: { mode: "dry" } })],
+  ["stopped, opened", bar({ inputs: [...working, { type: "ui/stop" }, open] })],
+  ["done, opened", bar({ inputs: [...working, done, open] })],
+  ["done, new task", bar({ inputs: [...working, done, open, { type: "ui/newTask" }] })],
+  ["failed, new task", bar({ inputs: [...working, failed("no answer"), open, { type: "ui/newTask" }] })],
   ...pillAndPanel("failed", { inputs: [...working, failed("E1", "why")] }),
   ["failed on the model", bar({ inputs: [...sent, failed("HTTP 404")], more: { view: "panel" } })],
   ["failed on voice", bar({ inputs: [...sent, failed("microphone")], more: { view: "panel" } })],

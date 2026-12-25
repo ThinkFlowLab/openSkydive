@@ -202,7 +202,7 @@ describe("running", () => {
 
     it("keeps its place, greyed out, while the task is paused", () => {
       show(reduce(working({ mode: "background" }), asBridge({ type: "paused", task: "t1", reason: "Paused", resumable: true })));
-      expect(names()).toEqual(["Resume", "Show steps", "Pause", "Stop"]);
+      expect(names()).toEqual(["Resume", "Pause", "Stop", "Expand"]);
       expect(button("Pause").disabled).toBe(true);
     });
   });
@@ -228,9 +228,9 @@ describe("running", () => {
     expect(root.querySelector("[data-part=steps]")).toBeNull();
   });
 
-  it("opens the panel from its Show steps button", () => {
+  it("opens the panel from its arrow", () => {
     show(state([...started, { type: "step", task: "t1", n: 1, title: "Reading the window", dry: false }]));
-    button("Show steps").click();
+    button("Expand").click();
     expect(intents).toEqual([{ type: "open" }]);
   });
 
@@ -356,10 +356,10 @@ describe("the panel", () => {
     expect(intents).toEqual([{ type: "answer", allow: true }]);
   });
 
-  it("offers only Dismiss once the task is done", () => {
+  it("offers no button of a task that is done", () => {
     show(opened([...started, { type: "done", task: "t1", summary: "Saved it", steps: 1 }]));
     const result = [...root.querySelectorAll("[data-part=ask-foot] button")].map((b) => b.getAttribute("aria-label") ?? b.textContent);
-    expect(result).toEqual(["Dismiss"]);
+    expect(result).toEqual([]);
   });
 
   it("makes the allow button the primary one", () => {
@@ -404,15 +404,15 @@ describe("your move", () => {
     expect(intents).toEqual([{ type: "resume" }, { type: "stop" }]);
   });
 
-  it.each(["mac", "windows", "linux"] as const)("opens from its Show steps button while paused, with no key on it, on %s", (platform) => {
+  it.each(["mac", "windows", "linux"] as const)("opens from its arrow while paused, with no key on it, on %s", (platform) => {
     const keys = keyLabels(defaultBindings(platform), platform);
     createView(root, (intent) => intents.push(intent), () => keys, true, noHistory)(
       state([...working, asBridge({ type: "paused", task: "t1", reason: "Paused", resumable: true })]),
     );
     const names = [...root.querySelectorAll("[data-part=pill] button")].map((b) => b.getAttribute("aria-label") ?? b.firstChild?.textContent);
-    expect(names).toEqual(["Resume", "Show steps", "Stop"]);
-    expect(button("Show steps").querySelector("kbd")).toBeNull();
-    button("Show steps").click();
+    expect(names).toEqual(["Resume", "Stop", "Expand"]);
+    expect(button("Expand").querySelector("kbd")).toBeNull();
+    button("Expand").click();
     expect(intents).toEqual([{ type: "open" }]);
   });
 
@@ -499,10 +499,10 @@ describe("guide steps from a live agent, whose count is not known", () => {
 });
 
 describe("finished", () => {
-  it("shows the result with Follow up and a way to dismiss", () => {
+  it("shows the result, with ways to open and to dismiss it", () => {
     show(state([...started, { type: "done", task: "t1", summary: "Saved Q3-revenue.pdf to Desktop", steps: 4 }]));
     expect(text("[data-part=title]")).toBe("Saved Q3-revenue.pdf to Desktop");
-    button("Follow up").click();
+    button("Expand").click();
     button("Dismiss").click();
     expect(intents).toEqual([{ type: "open" }, { type: "dismiss" }]);
   });
@@ -515,6 +515,7 @@ describe("finished", () => {
     expect(shown.textContent).not.toContain("Retry");
     expect(shown.textContent).not.toContain("0:00");
     expect(shown.querySelector("[data-part=answer]")?.closest("[hidden]") ?? null).toBeNull();
+    if (view === "panel") return; // its arrow puts it back in the pill, which has Dismiss
     button("Dismiss").click();
     expect(intents).toEqual([{ type: "dismiss" }]);
   });
@@ -554,14 +555,14 @@ describe("shortcut hints", () => {
     show({ ...working, mode: "background" });
     expect(hint("Pause")).toBe("");
     show(state([...started, { type: "done", task: "t1", summary: "ok", steps: 1 }, { type: "ui/settle" }]));
-    expect(hint("Expand")).toBe("⌥Space");
+    expect(hint("Expand")).toBe("");
   });
 
   it("shows every key on the focused panel", () => {
     show({ ...opened([...started, step]), mode: "background" });
     expect(hint("Pause")).toBe("⌘P");
     expect(hint("Stop")).toBe("Esc Esc");
-    expect(hint("Collapse")).toBe("⌥Space");
+    expect(hint("Collapse")).toBe("");
   });
 
   it("shows the mode and microphone keys while the panel takes a request", () => {
@@ -621,9 +622,9 @@ describe("icon buttons", () => {
     button(name).classList.contains("icon"),
   ];
 
-  it("draws Show steps on the pill as an icon, not a font character", () => {
+  it("draws Expand on the pill as an icon, not a font character", () => {
     show(state([...started, { type: "step", task: "t1", n: 1, title: "Clicking Export", dry: false }]));
-    expect(drawn("Show steps")).toEqual([true, "", true]);
+    expect(drawn("Expand")).toEqual([true, "", true]);
   });
 
   it("draws Collapse and Microphone on the panel as icons", () => {
@@ -843,9 +844,9 @@ describe("who is listening", () => {
     const alerted = reduce(open, { type: "voice_alert", text: lost });
     show(alerted);
     const line = () => root.querySelector('[data-part="cloud-status"]')?.textContent ?? "";
-    expect(line().startsWith(`${lost}. Cloud voice on:`)).toBe(true);
+    expect(line()).toContain(`${lost}. Speech goes to`);
     show(reduce(alerted, { type: "ui/voiceAlertExpired", text: lost }));
-    expect(line().startsWith("Cloud voice on:")).toBe(true);
+    expect(line()).not.toContain(lost);
     show(reduce(listening, { type: "voice_alert", text: "Not sent: “OPEN MY NOTES”" }));
     expect(root.querySelector("[data-part=pill] [data-part=title]")?.textContent).toBe("Not sent: “Open my notes”");
   });
@@ -918,6 +919,9 @@ describe("a question's picture", () => {
   const working: OverlayInput[] = [...started, { type: "step", task: "t1", n: 1, title: "Watching the window", dry: false }];
   const ask = (preview?: unknown, extra: Record<string, unknown> = {}): OverlayInput =>
     ({ type: "confirm", task: "t1", id: "c1", question: QUESTION, allow: "Allow", preview, ...extra }) as OverlayInput;
+  /** The person opens the bar for a question the small one cannot show whole. */
+  const reviewed = (inputs: OverlayInput[]): OverlayState =>
+    state(inputs.flatMap((each) => (each.type === "confirm" && (each.preview !== undefined || each.whole === true) ? [each, { type: "ui/open" }] : [each])));
   const images = (): HTMLImageElement[] => [...root.querySelectorAll("img")];
   /** The question's own buttons, in the panel or the pill. */
   const buttons = (): string[] =>
@@ -1024,7 +1028,7 @@ describe("a question's picture", () => {
   /** The view and the reducer together, as the controller joins them: the view's reports reach the state. */
   function live(inputs: OverlayInput[]): { current: () => OverlayState; handle: (input: OverlayInput) => void } {
     sight.reset();
-    let current = state(inputs);
+    let current = reviewed(inputs);
     const handle = (input: OverlayInput): void => {
       current = reduce(current, input);
       draw(current);
@@ -1150,7 +1154,7 @@ describe("a question's picture", () => {
       const { handle } = live([...working, command]);
       handle({ type: "ui/close" });
       expect(buttons()).not.toContain("Run");
-      expect(root.textContent).toContain("Open the panel to review");
+      expect(root.textContent).toContain("Needs your OK");
     });
   });
 
@@ -1264,22 +1268,22 @@ describe("a question's picture", () => {
     ["a valid one", PNG],
     ["an invalid one", "javascript:alert(1)"],
   ])("with %s, is never in the pill, which shows neither it nor Allow", (_name, preview) => {
-    show(state([...working, ask(preview), { type: "ui/close" }]));
+    show(reviewed([...working, ask(preview), { type: "ui/close" }]));
     expect(root.querySelector("[data-part=pill]")).not.toBeNull();
     expect(root.querySelector("[data-part=pill] img")).toBeNull();
-    expect(text("[data-part=title]")).toBe("Open the panel to review");
+    expect(text("[data-part=title]")).toBe("Needs your OK");
     expect(buttons()).not.toContain("Allow");
     expect(root.innerHTML).not.toContain("base64");
-    button("Expand").click();
+    button("Review").click();
     expect(intents.at(-1)).toEqual({ type: "open" });
   });
 
   it("leaves a question without a picture as it was, in the pill, with Allow", () => {
-    show(state([...working, ask()]));
+    show(reviewed([...working, ask()]));
     expect(root.querySelector("[data-part=pill]")).not.toBeNull();
     expect(text("[data-part=title]")).toBe(QUESTION);
     expect(() => button("Allow")).not.toThrow();
-    show(state([...working, ask(), { type: "ui/open" }]));
+    show(reviewed([...working, ask(), { type: "ui/open" }]));
     expect(missing()?.hidden).toBe(true);
     expect(() => button("Allow")).not.toThrow();
   });
@@ -1320,17 +1324,17 @@ describe("a question's picture", () => {
     ["the task is stopped", { type: "stopped", task: "t1" }],
     ["the task is done", { type: "done", task: "t1", summary: "Clicked it", steps: 2 }],
   ])("goes when %s", (_name, input) => {
-    show(state([...working, ask(PNG)]));
+    show(reviewed([...working, ask(PNG)]));
     expect(images()).toHaveLength(1);
-    show(state([...working, ask(PNG), input]));
+    show(reviewed([...working, ask(PNG), input]));
     expect(root.querySelector("img")).toBeNull();
     expect(root.innerHTML).not.toContain("base64");
   });
 
   it("is let go when the panel gives way to the pill", () => {
-    show(state([...working, ask(PNG)]));
+    show(reviewed([...working, ask(PNG)]));
     const inPanel = images()[0];
-    show(state([...working, ask(PNG), { type: "ui/close" }]));
+    show(reviewed([...working, ask(PNG), { type: "ui/close" }]));
     expect(inPanel?.isConnected).toBe(false);
     expect(inPanel?.hasAttribute("src")).toBe(false);
   });
@@ -1536,7 +1540,7 @@ describe("a question's picture", () => {
     });
 
     it("says nothing for a question without a picture, or one whose picture could not be shown", () => {
-      show(state([...working, ask(), { type: "ui/open" }]));
+      show(reviewed([...working, ask(), { type: "ui/open" }]));
       expect(button("Allow")).toBeDefined();
       expect(hint()).toBeNull();
       live([...working, takeOver()]);
@@ -1939,6 +1943,7 @@ describe("a question's picture", () => {
       sight.wait(300);
       view.handle({ type: "ui/answer", allow: false });
       view.handle(takeOver({ id: "c2" }));
+      view.handle({ type: "ui/open" });
       load(images()[0], 480, 600);
       lay(PARTS);
       sight.look();
@@ -2250,7 +2255,7 @@ describe("changing course while the task works", () => {
     show(state([...working, { type: "ui/steer", text: "Not 30, make it 20" }]));
     show(state([...working, { type: "ui/steer", text: "Not 30, make it 20" }, { type: "steer", task: "t1", state: "not_taken" }]));
     expect(input().value).toBe("Not 30, make it 20");
-    expect(note()).toBe("The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: stop the task, press Follow up and run them, or send them once it ends.");
+    expect(note()).toBe("The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: stop the task, open the bar, press Follow up and run them, or send them once it ends.");
   });
 
   it("names no Follow up for another agent's task, whose stopped notice has none", () => {
@@ -2317,14 +2322,12 @@ describe("how a task ended", () => {
     expect(intents).toEqual([{ type: "open" }]);
   });
 
-  it("folds a stopped task to a small Stopped that brings its Follow up back", () => {
+  it("folds a stopped task to a small Stopped that opens", () => {
     const folded = [...started, { type: "ui/stop" }, settle] as OverlayInput[];
     show(state(folded));
     expect([pill().dataset["size"], text("[data-part=title]")]).toEqual(["chip", "Stopped"]);
-    button("Show Follow up").click();
-    expect(intents).toEqual([{ type: "unfold" }]);
-    show(state([...folded, { type: "ui/unfold" }]));
-    expect(button("Follow up")).toBeDefined();
+    button("Expand").click();
+    expect(intents).toEqual([{ type: "open" }]);
   });
 
   it("keeps a chip for the microphone only while it listens, and unfolds for the words", () => {
@@ -2347,9 +2350,9 @@ describe("how a task ended", () => {
     const titles = (): string[] => [...pill().querySelectorAll("button")].map((b) => b.title);
     const working = state([...started, { type: "step", task: "t1", n: 1, title: "Typing", dry: false }]);
     show({ ...working, mode: "dry" });
-    expect(titles()).toEqual(["Show steps: What was done so far, and a box to change the task.", "Pause: Holds the task until you resume it.", "Stop: Ends the task at once. Its key works in any app."]);
+    expect(titles()).toEqual(["Pause: Holds the task until you resume it.", "Stop: Ends the task at once. Its key works in any app.", "Expand: Opens the bar: the steps, the result, and a box for what you ask next."]);
     show({ ...working, mode: "dry", uiLocale: "zh-CN" });
-    expect(titles()).toEqual(["查看步骤：查看已完成的步骤，并可修改任务。", "暂停：暂停任务，直到你点击继续。", "停止：立即结束任务，快捷键在任何应用中都有效。"]);
+    expect(titles()).toEqual(["暂停：暂停任务，直到你点击继续。", "停止：立即结束任务，快捷键在任何应用中都有效。", "展开：展开操作条：查看步骤和结果，并可继续输入要求。"]);
     show({ ...reduce(working, { type: "confirm", task: "t1", id: "c1", question: "Send?", allow: "Send it" }), uiLocale: "zh-CN" });
     expect(titles().slice(0, 1)).toEqual(["Send it"]);
     show({ ...state([...started, { type: "ui/stop" }, settle]), uiLocale: "zh-CN" });
@@ -2360,11 +2363,11 @@ describe("how a task ended", () => {
     const marked = (name: string): string[] => [...pill().querySelectorAll<HTMLElement>(`button[data-${name}]`)].map((b) => b.getAttribute("aria-label") ?? b.firstChild?.textContent ?? "");
     const working = { ...state([...started, { type: "step", task: "t1", n: 1, title: "Typing", dry: false }]), mode: "dry", uiLocale: "zh-CN" } as const;
     show(working);
-    expect([marked("pauses"), marked("aside")]).toEqual([["暂停"], ["停止"]]);
+    expect([marked("pauses"), marked("aside")]).toEqual([["暂停"], ["停止", "展开"]]);
     show(reduce(working, asBridge({ type: "paused", task: "t1", reason: "Paused", resumable: true })));
     expect(marked("pauses")).toEqual([]);
     show(state([...started, { type: "failed", task: "t1", reason: "No", detail: "" }]));
-    expect(marked("aside")).toEqual(["Say what’s next", "Dismiss"]);
+    expect(marked("aside")).toEqual(["Dismiss", "Expand"]);
   });
 
   it.each<[string, Partial<OverlayState>, string]>([
@@ -2533,15 +2536,9 @@ describe("how a task ended", () => {
     expect(intents).toEqual([{ type: "retry" }]);
   });
 
-  it("offers a follow-up by name after a failure", () => {
-    show(state([...started, failed]));
-    button("Follow up").click();
-    expect(intents).toEqual([{ type: "open" }]);
-  });
-
   it("offers no follow-up where Private mode held the request back: no task ran", () => {
     show({ ...state([...started, failed]), task: null });
-    expect([...pill().querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Retry", "Expand", "Dismiss"]);
+    expect([...pill().querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Retry", "Dismiss", "Expand"]);
   });
 
   it("offers no follow-up to another agent's stopped task, whose words are not kept", () => {
@@ -2561,20 +2558,19 @@ describe("how a task ended", () => {
     const over = [...started, done] as OverlayInput[];
     const heard = (words: string): OverlayInput[] => [...over, { type: "ui/listen" }, { type: "heard", task: "", text: words, final: false }];
 
-    it("starts and stops listening there", () => {
+    it("is there only while it listens, and stops that", () => {
       show(state(over));
-      expect(button("Say what’s next").getAttribute("aria-pressed")).toBe("false");
-      button("Say what’s next").click();
-      expect(intents).toEqual([{ type: "listen" }]);
+      expect(root.querySelector(".mic")).toBeNull();
       show(state([...over, { type: "ui/listen" }]));
       expect(button("Stop listening").getAttribute("aria-pressed")).toBe("true");
+      button("Stop listening").click();
+      expect(intents).toEqual([{ type: "listen" }]);
     });
 
     it.each<[string, OverlayInput[], OverlayInput[], boolean]>([
       ["a result, asked on the pill", [done], [{ type: "ui/listen" }], true],
       ["a failure, asked on the pill", [{ type: "failed", task: "t1", reason: "No", detail: "" }], [{ type: "ui/listen" }], true],
-      ["a result, its panel collapsed", [done], [{ type: "ui/open" }, { type: "ui/close" }], true],
-      ["the card about the settings, collapsed", [{ type: "ui/dismiss" }, { type: "ui/open" }, { type: "ui/settingsUnread", detail: "Broken" }], [{ type: "ui/close" }], false],
+      ["the card about the settings", [{ type: "ui/dismiss" }, { type: "ui/settingsUnread", detail: "Broken" }], [], false],
     ])("is lit on the pill of %s, if that listens", (_, end, after, listens) => {
       const shown = after.reduce(reduce, { ...state([...started, ...end]), continuous: true });
       show(shown);
@@ -2593,14 +2589,10 @@ describe("how a task ended", () => {
       expect(text("[data-part=title]")).toBe("“now email it”");
     });
 
-    it("opens the panel instead where there is more to say there", () => {
-      show(state([...over, { type: "ui/typed", text: "half" }]));
-      button("Say what’s next").click();
-      expect(intents.at(-1)).toEqual({ type: "open" });
+    it("is not there once listening stopped on its own", () => {
       show = createView(root, (intent) => intents.push(intent), () => NO_KEY_LABELS, { available: true, stopped: "No microphone was found." }, noHistory);
       show(state([...over, { type: "ui/listen" }]));
-      button("Say what’s next").click();
-      expect(intents.at(-1)).toEqual({ type: "open" });
+      expect(root.querySelector(".mic")).toBeNull();
     });
 
     it("offers Keep listening beside the microphone in both languages, and only where it can be switched", () => {
@@ -2617,11 +2609,8 @@ describe("how a task ended", () => {
       expect(row().hidden).toBe(true);
     });
 
-    it("asks in the panel before GPT-Live hears anything, and stops it at once", () => {
+    it("stops GPT-Live at once", () => {
       const talk = { source: "gpt-live", ready: true, startsWithBar: false } as const;
-      show({ ...state(over), talk });
-      button("Say what’s next").click();
-      expect(intents.at(-1)).toEqual({ type: "open" });
       const live = { type: "live_voice", on: true, connected: true, spent_usd: 0, reason: "", voice_provider: "gpt-live" } as const;
       show({ ...state([...over, live]), talk, uiLocale: "zh-CN" });
       button("停止监听").click();
@@ -2635,52 +2624,33 @@ describe("how a task ended", () => {
       show(state(over));
       expect(root.querySelector(".mic")).toBeNull();
     });
-
-    it("starts and stops the cloud voice picked in Settings", () => {
-      const cloud = { source: "qwen", ready: true, startsWithBar: false } as const;
-      show({ ...state(over), talk: cloud });
-      button("Say what’s next").click();
-      expect(intents.at(-1)).toMatchObject({ type: "toggleLiveVoice", provider: "qwen" });
-      show({ ...state(over), talk: { ...cloud, ready: false } });
-      expect(root.querySelector(".mic")).toBeNull();
-    });
   });
 
   it("says which task the box goes on from, and offers a new one", () => {
-    const following = (): HTMLElement => root.querySelector("[data-part=following]")!.parentElement as HTMLElement;
     const over = [...started, done, { type: "ui/open" }] as OverlayInput[];
     show(state(over));
-    expect(text("[data-part=following]")).toBe("Following up on: Export this report");
-    expect(following().hidden).toBe(false);
+    expect(text("[data-part=following]")).toBe("↳ Export this report");
     button("New task").click();
     expect(intents).toEqual([{ type: "newTask" }]);
     show(state([...over, { type: "ui/newTask" }]));
-    expect(following().hidden).toBe(true);
-    show(state([...started, { type: "ui/stop" }, { type: "ui/open", followUp: true }]));
-    expect(following().hidden).toBe(false);
+    expect(text("[data-part=following]")).toBe("Export this report");
+    button("↪ Follow up").click();
+    expect(intents.at(-1)).toEqual({ type: "open", followUp: true });
     show({ ...state(over), uiLocale: "zh-CN" });
-    expect([text("[data-part=following]"), button("新任务").title]).toEqual(["追问：Export this report", "重新开始，不带上一个任务的内容"]);
+    expect([text("[data-part=following]"), button("新任务").title]).toEqual(["↳ Export this report", "重新开始，不带上一个任务的内容"]);
   });
 
   it.each([[started], [[{ type: "ui/open" }] as OverlayInput[]]])("names no task to go on from while one runs, or before the first", (inputs) => {
     show(state([...inputs, { type: "ui/open" }]));
-    expect(root.querySelector("[data-part=following]")!.parentElement!.hidden).toBe(true);
+    expect(["following", "new-task"].map((name) => root.querySelector<HTMLElement>(`[data-part=${name}]`)!.hidden)).toEqual([true, true]);
   });
 
-  it("follows a stopped task up by its button, which shows no shortcut: the bar's own starts afresh", () => {
-    const keys = keyLabels(defaultBindings("windows"), "windows");
-    createView(root, (intent) => intents.push(intent), () => keys, true, noHistory)(state([...started, { type: "ui/stop" }]));
-    expect(button("Follow up").querySelector("kbd")).toBeNull();
-    button("Follow up").click();
-    expect(intents).toEqual([{ type: "open", followUp: true }]);
-  });
-
-  it("says Stopped in a neutral pill with Follow up and Dismiss", () => {
+  it("says Stopped in a neutral pill with Resume and Dismiss", () => {
     show(state([...started, { type: "ui/stop" }]));
     expect(pill().dataset).toMatchObject({ outcome: "stopped", fresh: "true" });
     expect(text("[data-part=title]")).toBe("Stopped");
     expect(root.querySelector(".dot")?.getAttribute("data-tone")).toBe("grey");
-    expect([...pill().querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Follow up", "Dismiss"]);
+    expect([...pill().querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Resume", "Dismiss", "Expand"]);
   });
 
   it("marks the panel's result the same way when the panel is open", () => {
@@ -2707,9 +2677,9 @@ describe("what cloud voice does now", () => {
   const paused = (reason: string): OverlayInput => (asBridge({ type: "paused", task: "t1", reason, resumable: true }));
 
   it.each([["listening", "Listening"], ["hearing", "Hearing you"], ["thinking", "Waiting for Qwen…"], ["speaking", "Speaking"]] as const)(
-    "names %s on the badge: short on the pill, where the step needs the room", (now, words) => {
+    "names %s on the badge, in the panel as on the pill", (now, words) => {
       show(state([...open, activity(now)]));
-      expect(badge()).toBe(`Cloud voice: ${words.charAt(0).toLowerCase()}${words.slice(1)}`);
+      expect(badge()).toBe(words);
       show(state([...working, activity(now)]));
       expect([badge(), title()]).toEqual([words, "Typing"]);
       expect(part("cloud-badge").title).toBe("Cloud voice on");
@@ -2729,7 +2699,7 @@ describe("what cloud voice does now", () => {
       show(state([...running, link(false), listens, activity("hearing", "open the calc")]));
       expect(look()).toEqual(["Connecting…", "connecting", ""]);
       show(state([{ type: "ui/open" }, link(false), listens, activity("hearing")]));
-      expect(badge()).toBe("Cloud voice: connecting…");
+      expect(badge()).toBe("Connecting…");
     });
 
     it("says that it hears once the connection is open", () => {
@@ -2802,7 +2772,7 @@ describe("what cloud voice does now", () => {
       expect(part("cloud-badge").title).toBe("麦克风已开启，Qwen 未连接。");
       expect(said(link(true), listens, link(false, "Voice connection failed. x"))).toBe("语音离线");
       show({ ...state([{ type: "ui/open" }, link(true), listens, activity("listening")]), uiLocale: "zh-CN" });
-      expect(badge()).toBe("云端语音：正在听");
+      expect(badge()).toBe("正在听");
     });
   });
 
@@ -3155,7 +3125,7 @@ describe("a dry run's result", () => {
 
   it("offers to run it for real", () => {
     show(state([...dry, done]));
-    expect(labels()).toEqual(["Run it for real", "Dismiss"]);
+    expect(labels()).toEqual(["Run it for real"]);
     button("Run it for real").click();
     expect(intents).toEqual([{ type: "runForReal" }]);
   });
@@ -3163,12 +3133,12 @@ describe("a dry run's result", () => {
   it("is not offered after a real task, a failed plan or a follow-up, whose request makes no sense alone", () => {
     const step: OverlayInput = { type: "step", task: "t1", n: 1, title: "Clicking Export", dry: false };
     show(state([...started, step, { type: "ui/open" }, done]));
-    expect(labels()).toEqual(["Dismiss"]);
+    expect(labels()).toEqual([]);
     show(state([...dry, { type: "failed", task: "t1", reason: "no", detail: "" }]));
     expect(labels()).not.toContain("Run it for real");
     const again: OverlayInput[] = [...dry, done, { type: "ui/submit", task: "t2", text: "And the next one", at: 0 }];
     show(state([...again, { type: "step", task: "t1", n: 1, title: "Clicking Next", dry: true }, { type: "ui/open" }, done]));
-    expect(labels()).toEqual(["Dismiss"]);
+    expect(labels()).toEqual([]);
   });
 });
 
@@ -3555,12 +3525,12 @@ describe("first-use onboarding in the panel", () => {
     expect(starters().hidden).toBe(true);
   });
 
-  it("is two rows before a task: the status row comes with a task or Cloud voice", () => {
+  it("is two rows before a task, also with Cloud voice: the status row comes with a task", () => {
     const head = (): boolean => root.querySelector<HTMLElement>(".panel-head")!.hasAttribute("hidden");
     show(state([{ type: "ui/open" }]));
     expect(head()).toBe(true);
     show(state([{ type: "ui/open" }, { type: "live_voice", on: true, connected: true, spent_usd: 0, reason: "", voice_provider: "qwen" }]));
-    expect(head()).toBe(false);
+    expect(head()).toBe(true);
     show(state([...started, { type: "ui/open" }]));
     expect(head()).toBe(false);
   });
@@ -3693,7 +3663,7 @@ describe("first-use onboarding in the panel", () => {
     show(opened([...started, { type: "failed", task: "t1", reason: "Couldn't find Export", detail: "nothing changed" }]));
     expect(
       [...root.querySelectorAll("[data-part=ask-foot] button")].map((b) => b.textContent || b.getAttribute("aria-label")),
-    ).toEqual(["Retry", "Dismiss"]);
+    ).toEqual(["Retry"]);
   });
 
   it("renders Chinese panel onboarding, starters, setup banner, and recovery hints when uiLocale is zh-CN", () => {

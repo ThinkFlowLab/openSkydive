@@ -44,6 +44,7 @@ const AS_IT_IS: readonly RegExp[] = [
 
 /** What the screens' own scenarios say: requests, steps, answers, and the words of the agent, its bridge and the core. */
 const SCENARIO: readonly RegExp[] = [
+  /^↳ (export the report|sort the invoices|plan the trip|open the notes)$/, // what a request follows
   /^(export the report|sort the invoices|plan the trip|open the notes|as a pdf|sorted|saved|put back|step \d|mark \d( ·)?|maker\/m1|send( it\?)?|row|“the row”|why|Mail|Notes|Gone)$/,
   /^("?sort it"?|next one( \(\+2\))?|[A-Z]\d|[mn]\d|later_kind|[\w.-]+(\/[\w.-]*)+|gemini-live-1|qwen3\.8-omni-1)$/,
   /^((OpenAI|OpenRouter|Ollama|LM Studio) · )?(m\d|qwen\/qwen4-35b-a3b)( \((https:\/\/a\.test\/v1|OPENSKYDIVE_API_BASE)\))?$/, // the models the person connected
@@ -56,6 +57,7 @@ const SCENARIO: readonly RegExp[] = [
 const SHOWN_ELSEWHERE: readonly string[] = [
   "native.", // the core's menus and titles: native_text.rs
   "dictation.", "bar.changedWhile", // languageSwitch.test.ts
+  "bar.goOn", // what Resume asks the agent: oneArrow.test.ts
   "cloudVoice.waitsForQuiet", // the controller says it: micHandover.test.ts
   "bar.ask.scroll.", "bar.ask.turnOn.", "bar.ask.showAll", // need a page with a layout: view.test.ts
   "bar.ask.allSteps.one", // the button comes with two steps

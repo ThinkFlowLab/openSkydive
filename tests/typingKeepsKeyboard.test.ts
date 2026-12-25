@@ -55,7 +55,7 @@ function type(words: string): void {
 }
 
 const press = (label: string): void =>
-  [...document.querySelectorAll("button")].find((button) => button.firstChild?.textContent === label)!.click();
+  [...document.querySelectorAll("button")].find((button) => (button.getAttribute("aria-label") ?? button.firstChild?.textContent) === label)!.click();
 
 /** The whole question has been in view, as the view reports it once it has a layout. */
 const seeQuestion = (): void => controller.handle({ type: "seen", id: "c1", part: "question" });
@@ -130,10 +130,11 @@ describe("while the person types a change in the panel", () => {
   });
 
   it.each([["given up", GIVEN_UP], ["answered by voice", { ...SPOKEN_YES, allow: false }]])(
-    "keeps the panel a picture question opened when it is %s",
+    "keeps the panel opened for a picture question when it is %s",
     (_, line) => {
       controller.handle({ type: "close" });
       say({ ...ASKED, preview: PIXEL });
+    controller.handle({ type: "open" });
       type("not Word but");
       expect(moves(() => say(line))).toEqual([]);
       expect(controller.current.phase).toBe("thinking");
@@ -141,9 +142,10 @@ describe("while the person types a change in the panel", () => {
     },
   );
 
-  it("gives it back on Esc after the picture question that opened the panel is gone", () => {
+  it("gives it back on Esc after the picture question the panel was opened for is gone", () => {
     controller.handle({ type: "close" });
     say({ ...ASKED, preview: PIXEL });
+    controller.handle({ type: "open" });
     type("not Word but");
     say(GIVEN_UP);
     const esc = new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true });
@@ -151,9 +153,10 @@ describe("while the person types a change in the panel", () => {
     expect(document.contains(document.querySelector("[data-part=input]"))).toBe(false);
   });
 
-  it("moves neither the keyboard nor the cursor at the first words in a panel that opened by itself", () => {
+  it("moves neither the keyboard nor the cursor at the first words in a panel opened for a question", () => {
     controller.handle({ type: "close" });
     say({ ...ASKED, preview: PIXEL });
+    controller.handle({ type: "open" });
     box().focus();
     box().value = "but not Word";
     box().setSelectionRange(4, 4);
@@ -285,6 +288,7 @@ describe("the keyboard goes back", () => {
   it("when the panel gives way to the pill", () => {
     controller.handle({ type: "close" });
     say({ ...ASKED, preview: PIXEL });
+    controller.handle({ type: "open" });
     type("not Word but");
     expect(moves(() => press("Skip"))).toEqual(["return_focus"]);
     expect(document.contains(document.querySelector("[data-part=input]"))).toBe(false);

@@ -2,7 +2,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LOCALES } from "../src/i18n";
-import { NOW, SCREENS, visible, type Screen, type Tag } from "./screens";
+import { farthest, NOW, overruns, SCREENS, visible, type Screen, type Tag, stopGone } from "./screens";
 
 const OTHERS = LOCALES.map(([tag]) => tag).filter((tag) => tag !== "en");
 
@@ -61,10 +61,44 @@ describe.each(Object.entries(SCREENS))("what every screen says: %s", (part, scre
     await expect(await toldIn("en", screens)).toMatchFileSnapshot(`__snapshots__/${part}.en.txt`);
   }, 30_000);
 
+  it("offers Stop wherever a task runs", async () => {
+    const gone: string[] = [];
+    for (const [name, draw] of screens) {
+      const root = document.createElement("main");
+      document.body.replaceChildren(root);
+      await draw(root, "en");
+      const buttons = [...root.querySelectorAll<HTMLElement>("button")].filter((each) => each.closest("[hidden]") === null);
+      if (stopGone(name, root, buttons, "en")) gone.push(name);
+    }
+    expect(gone).toEqual([]);
+  }, 30_000);
+
   // SCREENS_TO=<folder> also writes them there, for a translator to read.
   it.each(OTHERS)("has every value filled in, in %s", async (tag) => {
     const text = await toldIn(tag, screens);
     const folder = process.env["SCREENS_TO"];
     if (folder) writeFileSync(join(folder, `${part}.${tag}.txt`), text);
   }, 30_000);
+});
+
+describe("words that leave their box", () => {
+  const box = { left: 100, right: 200 };
+  const block = (scrollWidth: number, clientWidth = 100) => ({ clientWidth, scrollWidth });
+  it.each([
+    ["inside", [{ left: 100, right: 200 }], block(150), false],
+    ["a pixel past on both sides", [{ left: 99, right: 201 }], block(101), false],
+    ["past the right end", [{ left: 100, right: 150 }, { left: 150, right: 201.5 }], block(102), true],
+    ["past it only by the space of a wrapped line", [{ left: 150, right: 203 }], block(100), false],
+    ["past the left end, which nothing scrolls to", [{ left: 98.5, right: 150 }], block(100), true],
+    ["past the right end of text in a line", [{ left: 150, right: 203 }], block(0, 0), true],
+    ["past the right end of a box one pixel wide", [{ left: 150, right: 203 }], block(1, 1), false],
+  ])("%s", (_, words, sizes, expected) => {
+    expect(overruns(words, box, sizes)).toBe(expected);
+  });
+
+  it("says by how much, on the worse side", () => {
+    expect(farthest([{ left: 90, right: 150 }, { left: 150, right: 203 }], box)).toBe(10);
+    expect(farthest([{ left: 98, right: 150 }, { left: 150, right: 207 }], box)).toBe(7);
+    expect(farthest([{ left: 110, right: 150 }], box)).toBe(0);
+  });
 });
