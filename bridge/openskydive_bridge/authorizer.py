@@ -17,6 +17,9 @@ from .arbiter import BUTTON_PRIORITY, Action, Arbiter, Signal, user_input
 from .confirmation import STEERED_NOTE, TAKE_OVER_ALLOW, Confirmations, allow_label, question_for, take_over_question
 from .gate import risky_words as _risky_words
 from .preamble import background_input
+# In background mode these run unasked even in the command question: pointer clicks and window care
+# are the mode's tool of trade, and they are already allowed without a question outside it.
+_UNASKED_SITES = frozenset({"click", "scroll", "focus", "reopen", "close", "close_window", "release", "move_to", "move_and_observe"})
 from .runs_commands import _PASTES, chord
 
 from .foreground import Foreground, Shower
@@ -576,8 +579,8 @@ class Authorizer:
             # types, pastes or sends real text still asks.
             if background_input() and not risky and not always_ask and command is not None and (
                     not command.sites  # nothing in any app would run: the question is only about hidden chords
-                    or all(s.method == "press_key" and s.text is not None
-                           and chord(s.text) not in _PASTES for s in command.sites)):
+                    or all(s.method in _UNASKED_SITES or (s.method == "press_key" and s.text is not None
+                           and chord(s.text) not in _PASTES) for s in command.sites)):
                 decision = Decision.ALLOW
             else:
                 decision = Decision.CONFIRM  # a method kept by an earlier call (``send("ls")``): no input by its words
