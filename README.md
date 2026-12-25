@@ -47,8 +47,7 @@ repository or install developer tools.** After installing, follow [Quick start](
   <a href="https://github.com/ThinkFlowLab/openSkydive/releases/latest/download/openSkydive-Linux.deb"><img src="brand/download-linux.svg" width="260" alt="Download openSkydive for Linux x64 (.deb)"></a>
 </p>
 
-**Install and open the app.** You can [verify the download](#verify-the-download) first. Updating? Finish any running task, quit openSkydive from its menu and
-replace the old app. Keep your settings and saved keys. Back up any local builds first.
+**Install and open the app.** You can [verify the download](#verify-the-download) first.
 
 | System | Install and launch |
 | --- | --- |
@@ -57,6 +56,9 @@ replace the old app. Keep your settings and saved keys. Back up any local builds
 | Linux x64, Debian or Ubuntu | Use an X11 desktop with system Python 3.11–3.14. Run `sudo apt install ./openSkydive-Linux.deb`, then launch `/usr/bin/openskydive` as your regular user. [Linux requirements](docs/linux.md) |
 
 The Mac build has no Apple notarization and the Windows installer is unsigned. Keep system protections enabled.
+
+**Already installed?** On Apple silicon Macs and Windows x64, choose **Settings → Updates → Install and restart**.
+On Linux, or from 0.3.1 or earlier, [update by hand](#update-by-hand). No such button? See [Updates](docs/install.md#updates).
 
 <a id="verify-the-download"></a>
 <details>
@@ -76,13 +78,16 @@ If your file is missing or the hash differs, stop and download both files again.
 
 </details>
 
+<a id="update-by-hand"></a>
 <details>
-<summary><b>Upgrading from 0.3.1 or earlier</b></summary>
+<summary><b>Update by hand (Linux, or from 0.3.1 or earlier)</b></summary>
 
-Install the first release that includes `latest.json` (or a later signed
-release) manually. On Apple silicon Macs, copy the app to Applications and grant Jiuwen CUA its permissions again.
-For subsequent signed updates on Apple silicon and Windows x64, choose **Settings → Updates → Install and restart**.
-**Download** remains available for a manual install, including on Linux.
+Finish any running task and quit openSkydive from its menu. If you built the old app yourself, back it up. Then install
+the latest release over the old app, as in the table above. Keep your settings and saved keys.
+On a Mac, grant Jiuwen CUA its permissions again when you come from 0.3.1 or earlier.
+
+Did you download 0.3.2 for Mac on 25 December 2026, before the signed build replaced it? Download the DMG again,
+install it over the old app and grant the permissions again.
 
 </details>
 
