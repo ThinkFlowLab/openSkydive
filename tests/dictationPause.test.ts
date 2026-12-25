@@ -268,6 +268,26 @@ it("counts the quiet from the last new word", () => {
   expect(ran()).toEqual(["open the first note"]);
 });
 
+it("goes on with a finished half before the recognizer has begun its next run", () => {
+  engine.hears("open calculator and multiply", true);
+  engine.hears("12 x 7", true);
+  expect(ranInQuiet()).toEqual(["open calculator and multiply 12 x 7"]);
+});
+
+it("still hears words while a request waits, whatever empty results come", () => {
+  finishes("open the first note");
+  engine.hears("");
+  engine.hears("", true);
+  expect([voice.hearing, box()]).toEqual(["words", "open the first note"]);
+  expect(ranInQuiet()).toEqual(["open the first note"]);
+});
+
+it("takes back words that the recognizer takes back", () => {
+  engine.hears("open");
+  engine.hears("");
+  expect(box()).toBe("");
+});
+
 it("says that the request runs in a moment, and that more can be added", () => {
   finishes("open the first note");
   expect(voice.held).toContain("keep talking");
@@ -286,7 +306,11 @@ it("waits for words while there is sound, up to four seconds", () => {
 it("runs as soon as a sound without words is over", () => {
   finishes("open the first note");
   engine.onsoundstart?.();
-  vi.advanceTimersByTime(2000);
+  vi.advanceTimersByTime(1499);
+  engine.onsoundend?.();
+  expect(ran()).toEqual([]);
+  engine.onsoundstart?.();
+  vi.advanceTimersByTime(500);
   engine.onsoundend?.();
   expect(ran()).toEqual(["open the first note"]);
 });

@@ -264,15 +264,15 @@ export class VoiceLink {
 
   private ended(reason: string): void {
     const { sentence } = this;
-    const waited = this.runs !== undefined;
+    const waiting = this.runs === undefined ? null : sentence;
     this.forget();
     if (sentence !== null) this.sentence = { ...sentence, open: false, paused: false };
     this.lacksStart = deafNote;
     this.onSound(null);
     this.sink.ended?.(reason);
-    if (sentence === null || !waited) return;
-    this.note = stoppedNote(sentence.text);
-    this.sink.held?.(sentence.text);
+    if (waiting === null) return;
+    this.note = stoppedNote(waiting.text);
+    this.sink.held?.(waiting.text);
   }
 
   private onSound(on: boolean | null): void {
@@ -298,8 +298,11 @@ export class VoiceLink {
     this.note = null;
     const before = this.wordsBefore();
     if (before !== "" && this.waitedLong()) this.lacksStart ??= pausedNote;
-    if (!final) return this.show(before === "" ? text : beginsWith(before, rest) ? before : joined(before, rest), before);
-    const said = joined(before, rest);
+    if (final) this.ends(joined(before, rest));
+    else this.show(before === "" ? text : beginsWith(before, rest) ? before : joined(before, rest), before);
+  }
+
+  private ends(said: string): void {
     const at = this.sentence !== null && plain(this.sentence.text) === plain(said) ? this.sentence.at : Date.now();
     const { lacksStart } = this;
     this.lacksStart = null;
