@@ -423,7 +423,7 @@ const SETTINGS: [string, Screen][] = [
   ["updates, found, can install", page({ pane: "updates", set: (api) => (api.update = { ...api.update, canInstall: true, available: { version: "9.9.9", url: "u" } }) })],
   ["updates, not yet", page({ pane: "updates", set: (api) => (api.update = { ...api.update, lastCheck: "notYet" }) })],
   ["updates, checking", page({ pane: "updates", set: (api) => (api.checkForUpdate = () => new Promise(() => {})), after: pressNamed((text) => text.settings.updates.checkNow) })],
-  ["updates, failed", page({ pane: "updates", set: (api) => (api.update = { ...api.update, lastCheck: { failed: "E1" } }) })],
+  ["updates, check failed", page({ pane: "updates", set: (api) => (api.update = { ...api.update, lastCheck: { failed: "E1" } }) })],
   ...([{ state: "downloading", percent: 40 }, { state: "downloading", percent: null }, { state: "ready", why: "W1" }, { state: "installing" }, { state: "failed", why: "W2" }] as const).map((install): [string, Screen] => [
     `updates, ${install.state}${"percent" in install && install.percent === null ? ", just begun" : ""}`, page({ pane: "updates", set: (api) => (api.update = { ...api.update, canInstall: true, available: { version: "9.9.9", url: "u" }, install }) }),
   ]),

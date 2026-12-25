@@ -2810,7 +2810,7 @@ describe("what cloud voice does now", () => {
     show(state([...open, activity("hearing", "open the calc")]));
     expect(root.querySelector("textarea")?.placeholder).toBe("open the calc");
     show(state([...open, activity("hearing", "open the calc"), activity("thinking")]));
-    expect(root.querySelector("textarea")?.placeholder).toBe("Speak or type, even over a reply");
+    expect(root.querySelector("textarea")?.placeholder).toBe("Speak or type. Speaking interrupts.");
   });
 
   it("shows the recognizer's capitals as a sentence, in the box, on the bar and in the panel", () => {
@@ -3512,7 +3512,7 @@ describe("the speaker button", () => {
     show(on);
     expect(button().getAttribute("aria-label")).toBe("Mute spoken replies");
     expect(button().dataset["muted"]).toBe("false");
-    expect(root.querySelector<HTMLInputElement>("[data-part=input]")!.placeholder).toContain("even over a reply");
+    expect(root.querySelector<HTMLInputElement>("[data-part=input]")!.placeholder).toContain("Speaking interrupts");
     button().click();
     expect(intents.at(-1)).toEqual({ type: "toggleVoiceSound" });
     show(reduce(on, { type: "ui/toggleVoiceSound" }));

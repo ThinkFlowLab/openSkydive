@@ -1680,7 +1680,7 @@ aria-label: Mute spoken replies
 title: Collapse: Puts the panel away. The same keys open it again.
 aria-label: Collapse
 K1
-placeholder: Speak or type, even over a reply
+placeholder: Speak or type. Speaking interrupts.
 aria-label: What to do
 title: Stop listening
 aria-label: Microphone
@@ -1716,7 +1716,7 @@ aria-label: Mute spoken replies
 title: Collapse: Puts the panel away. The same keys open it again.
 aria-label: Collapse
 K1
-placeholder: Speak or type, even over a reply
+placeholder: Speak or type. Speaking interrupts.
 aria-label: What to do
 title: Stop listening
 aria-label: Microphone
@@ -1752,7 +1752,7 @@ aria-label: Mute spoken replies
 title: Collapse: Puts the panel away. The same keys open it again.
 aria-label: Collapse
 K1
-placeholder: Speak or type, even over a reply
+placeholder: Speak or type. Speaking interrupts.
 aria-label: What to do
 title: Stop listening
 aria-label: Microphone
@@ -1788,7 +1788,7 @@ aria-label: Mute spoken replies
 title: Collapse: Puts the panel away. The same keys open it again.
 aria-label: Collapse
 K1
-placeholder: Speak or type, even over a reply
+placeholder: Speak or type. Speaking interrupts.
 aria-label: What to do
 title: Stop listening
 aria-label: Microphone

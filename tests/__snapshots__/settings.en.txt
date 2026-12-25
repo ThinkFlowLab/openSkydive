@@ -1879,7 +1879,7 @@ Star on GitHub
 - Not checked yet
 + Checking…
 
-## updates, failed
+## updates, check failed
 (as before, but)
 - Checking…
 + Could not check: E1

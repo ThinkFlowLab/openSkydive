@@ -84,9 +84,13 @@ pull request is merged, the checks on a pull request from a fork start after a m
 `scripts/test-live.sh` runs the real agent and model in Dry run. It needs `OPENROUTER_API_KEY`, the macOS
 permissions and a few cents of credit. It is optional; say in the pull request whether you ran it.
 
-[`qa/live/run.py`](qa/live/README.md) and `qa/live/e2e.py` do small real tasks on a Mac. They move the mouse for about five
-minutes and cost a few cents, so CI does not run them. Run them before a release, and when a change touches how a task is
-paused, resumed, stopped or asked about, what the bridge sends to the page, or how the agent sees and clicks.
+Two scripts do small real tasks on a Mac. They use the mouse and paid model calls, so CI does not run them
+([how to run them](qa/live/README.md)). Run them before a release, and when a change touches what they cover:
+
+- `qa/live/run.py`: how the agent sees, clicks and types. It runs the classic agent; `--agents jiuwen` runs the default one.
+- `qa/live/e2e.py`: a task typed into the real app, and pausing and resuming it, with the default agent.
+
+Neither covers Stop or the questions the agent asks. Try those by hand.
 
 ## Record clips and change the logo
 

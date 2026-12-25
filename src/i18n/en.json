@@ -372,7 +372,7 @@
       "waitsForMic": "Wait for the microphone or type",
       "gptLive": "Talk to GPT-Live. Type to control the desktop.",
       "gptLiveConnecting": "Wait for GPT-Live to connect",
-      "speak": "Speak or type, even over a reply",
+      "speak": "Speak or type. Speaking interrupts.",
       "speakMuted": "Speak or type. Replies are muted."
     },
     "notListening": {

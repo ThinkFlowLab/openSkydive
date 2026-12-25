@@ -52,6 +52,11 @@ async function toldIn(tag: Tag, screens: [string, Screen][]): Promise<string> {
 }
 
 describe.each(Object.entries(SCREENS))("what every screen says: %s", (part, screens) => {
+  it("has another name for each screen", () => {
+    const names = screens.map(([name]) => name);
+    expect(names.filter((name, at) => names.indexOf(name) !== at)).toEqual([]);
+  });
+
   it("is what it said before, in English", async () => {
     await expect(await toldIn("en", screens)).toMatchFileSnapshot(`__snapshots__/${part}.en.txt`);
   }, 30_000);

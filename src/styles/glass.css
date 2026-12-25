@@ -426,7 +426,7 @@ body {
 .tools { display: flex; align-items: center; gap: 2px; margin: 6px -8px 0; padding: 6px 8px 0; border-top: 1px solid rgba(255, 255, 255, 0.1); }
 .tools > .btn { height: 28px; color: var(--meta); border-color: transparent; background: transparent; }
 .tools > .btn[aria-expanded="true"], .tools > .btn:not(:disabled):hover { background: rgba(255, 255, 255, 0.14); color: var(--text); }
-/* Wide enough for each of its words, so no button beside it moves when the mode changes. */
+/* As wide as the longest English or Chinese word, so no button beside it moves when the mode changes. A longer word makes it wider. */
 .run { min-width: 84px; padding: 0 10px; }
 
 .mic[aria-pressed="true"], .mic[aria-pressed="true"] .key-hint { color: var(--red); }

@@ -7,6 +7,7 @@ repo=$(cd "$here/../.." && pwd)
 out=${1:-"$repo/dist/qa-overlay-webkit-run"}
 mode=${2:---window}
 mkdir -p "$out"
+out=$(cd "$out" && pwd) # Vite reads a relative path from the page's folder
 (cd "$repo" && QA_OUT="$out/page" npx vite build --config qa/overlay-webkit/vite.config.ts)
 swiftc -O "$here/main.swift" -o "$out/overlay-webkit"
 exec "$out/overlay-webkit" "$out/page" "$out/shots" "$mode" ${3:+"$3"}
