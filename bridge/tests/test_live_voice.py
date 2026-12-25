@@ -2975,12 +2975,12 @@ async def test_qwen_timeout_reports_recognition_without_replaying():
         await old.says(LiveEvent("progress", text="committed"), LiveEvent("heard", text="打开计算器"))
         await wait_until(lambda: old.closed)
         await old.on_event(ear("request", "打开计算器"))
-        assert not app.of("voice_request")
+        draft, = app.of("voice_request")
+        assert draft.fields == {"heard": "打开计算器", "text": "打开计算器", "submit": False}
+        assert not app.of("voice_intent")
         alert, = app.of("voice_alert")
         assert "已识别" in alert.fields["text"] and "超时" in alert.fields["text"]
-        draft, = app.of("voice_intent")
-        assert draft.fields["heard"] == "打开计算器" and not draft.fields["done"]
-        assert alert.fields["text"] == draft.fields["note"] + ": “打开计算器”"
+        assert alert.fields["text"].endswith(": “打开计算器”")
     finally:
         await app.session.close()
 
@@ -2997,7 +2997,9 @@ async def test_qwen_disconnect_while_paused_requires_fresh_validated_resume(prev
                                LiveEvent("closed", text="Connection lost" if previous == "改成汇编" else ""))
         await wait_until(lambda: app.live._turn is None, limit=1.0)
         if previous == "改成汇编":
-            assert any(e.fields["intent"] == "steer" and not e.fields["done"] for e in app.of("voice_intent"))
+            held, = app.of("voice_intent")
+            assert held.fields["intent"] == "pause" and held.fields["heard"] == previous
+            assert not app.of("voice_request") and not app.of("voice_steer")
         assert app.session._arbiter.paused
         await app.speak("继续执行任务")
         await app.backend.says(ear("request", "继续执行任务"))
@@ -3044,5 +3046,48 @@ async def test_qwen_late_audio_commit_is_bounded_and_distinct_from_intent_timeou
             await wait_until(lambda: app.backend.closed, limit=0.6)
             assert not app.of("voice_request")
             assert "未确认收到语音" in app.of("voice_alert")[-1].fields["text"]
+    finally:
+        await app.session.close()
+
+
+async def test_qwen_one_unapplied_change_while_running_uses_the_existing_pause_draft():
+    app = App(backend=SlowLine, reply_timeout_s=0.05)
+    await app.voice_on(voice_screen=True)
+    await app.start()
+    try:
+        await app.speak()
+        old = app.backend
+        await old.says(LiveEvent("progress", text="committed"), LiveEvent("heard", text="改成汇编"))
+        await wait_until(lambda: app.live._turn is None)
+        await old.on_event(ear("request", "改成汇编"))
+        assert app.session._arbiter.paused
+        assert not app.of("voice_request") and not app.of("voice_steer")
+        held, = app.of("voice_intent")
+        assert held.fields["intent"] == "pause" and held.fields["heard"] == "改成汇编"
+        alert, = app.of("voice_alert")
+        assert alert.fields["text"] == held.fields["note"] + ": “改成汇编”"
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.parametrize("next_words,manual", [("继续", False), ("继续执行任务", True)])
+async def test_qwen_retry_cannot_override_a_different_resume_or_manual_pause(next_words, manual):
+    app = App(backend=SlowLine, reply_timeout_s=0.05)
+    await app.voice_on(voice_screen=True)
+    await app.start()
+    assert app.session._arbiter.signal(user_input("paused"))
+    try:
+        await app.speak()
+        old = app.backend
+        await old.says(LiveEvent("progress", text="committed"), LiveEvent("heard", text="继续执行任务"))
+        await wait_until(lambda: app.live._turn is None)
+        if manual:
+            await app.send("pause", task="t1")
+        await app.speak(next_words)
+        await old.says(ear("resume", "继续执行任务"), LiveEvent("turn_done"))
+        assert app.session._arbiter.paused
+        await app.backend.says(ear("resume", next_words), LiveEvent("turn_done"))
+        assert app.session._arbiter.paused and not app.of("resumed")
+        assert not app.of("voice_request") and not app.live._queued
     finally:
         await app.session.close()

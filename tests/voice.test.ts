@@ -724,17 +724,21 @@ it("offers an unapplied spoken edit for review without resuming or replacing typ
   expect(reduce(notified, { ...lost, heard: "别的指令" }).draft).toBe("");
 });
 
-it("keeps a Qwen timeout as an editable draft only for the matching alert and task phase", () => {
-  const idle = state([
-    { type: "ui/open" },
+it.each([
+  "已识别，但连接中断，未执行。请核对或重说。",
+  "已识别，但指令解析超时，未执行。请核对或重说。",
+  "Speech recognized but connection lost. Nothing ran. Review or repeat the instruction.",
+  "Speech recognized but intent timed out. Nothing ran. Review or repeat the instruction.",
+])("uses the existing pause draft once for Qwen recovery (%s)", (note) => {
+  const paused = state([
     { type: "live_voice", voice_provider: "qwen", on: true, connected: false, spent_usd: 0, reason: "" },
+    { type: "ui/open" }, { type: "ui/submit", task: "t1", text: "写一段程序", at: 0 },
+    { type: "paused", task: "t1", reason: "Holding…", resumable: true },
+    { type: "voice_alert", text: `${note}: “改成汇编”` },
   ]);
-  const missed = { type: "voice_intent", intent: "start_task", done: false, heard: "打开计算器", text: "", note: "已识别，但指令解析超时，未执行。请核对或重说。" } as const;
-  const notified = reduce(idle, { type: "voice_alert", text: missed.note + ': “' + missed.heard + '”' });
-  expect(reduce(notified, missed)).toMatchObject({ phase: "prompt", draft: missed.heard, typed: true });
-  expect(reduce(idle, missed).draft).toBe("");
-  expect(reduce({ ...notified, draft: "已有文字", typed: true }, missed).draft).toBe("已有文字");
-  expect(reduce({ ...notified, phase: "paused" }, missed).draft).toBe("");
-  expect(reduce({ ...notified, phase: "paused" }, { ...missed, intent: "steer" }).draft).toBe(missed.heard);
-  expect(reduce(notified, { ...missed, done: true }).draft).toBe("");
+  const lost = { type: "voice_intent", intent: "pause", done: true, heard: "改成汇编", text: "", note } as const;
+  expect(reduce(reduce(paused, lost), lost)).toMatchObject({ phase: "paused", draft: "改成汇编", typed: true });
+  expect(reduce({ ...paused, draft: "已有文字", typed: true }, lost).draft).toBe("已有文字");
+  expect(reduce(paused, { ...lost, heard: "另一条指令" }).draft).toBe("");
+  expect(reduce({ ...paused, phase: "done" }, lost).draft).toBe("");
 });

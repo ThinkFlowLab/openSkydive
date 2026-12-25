@@ -401,6 +401,8 @@ class _Turn:
     clear_frames: int | None = None  # counted on the microphone path only
     speech_s: float = 0.0  # from its first voiced sound to its last, by the detector
     loudest: float = 0.0  # the RMS of its loudest microphone frame: logged in dBFS
+    disconnected: bool = False  # no more replies can arrive on this connection
+    delivery_note: str = ""  # reason shown through the usual draft or pause path
     retry_resume: str = ""  # a committed resume that received no decision, never an instruction to execute
     unfinished_before: bool = False  # speech started over an unresolved turn of this paused task
     spotting: bool = False  # the spotter has this sentence (until it is finished)
@@ -1707,7 +1709,7 @@ class LiveVoice:
             log.warning("Cloud voice connection failed: %s", type(error).__name__)
             self._mark("live_send_failed", error=type(error).__name__)
             if self.provider == "qwen" and self._turn is not None:
-                self._turn.failed = True
+                self._turn.disconnected = True
             await self._close()
             self._say_state()
             return False
@@ -1925,7 +1927,8 @@ class LiveVoice:
         # A change to a task that is over makes no sense in one request with what was said after it.
         words = self._unanswered_words([t for t in owed if t.task_epoch == turn.task_epoch])
         turn.failed = True  # told here, not once more as a sentence with no call
-        self._alert(f"{NO_REPLY_ZH if _SYLLABLE.search(lost) else NO_REPLY_EN}: \u201c{lost}\u201d")
+        note = turn.delivery_note or (NO_REPLY_ZH if _SYLLABLE.search(lost) else NO_REPLY_EN)
+        self._alert(f"{note}: \u201c{lost}\u201d")
         if words and not (self._must_wait() or self._request_waits()):
             self._request(words, words, submit=False)
 
@@ -1986,7 +1989,7 @@ class LiveVoice:
             start = loop.time()
             wait_s = getattr(self._backend, "reply_wait_s", self._reply_timeout_s)
             cap = start + max(REPLY_CAP_S, wait_s)
-            while not turn.failed:
+            while not (turn.failed or turn.disconnected):
                 now = loop.time()
                 start = max(start, turn.speaking)
                 if not turn.committed:
@@ -2006,7 +2009,7 @@ class LiveVoice:
         if self._turn is turn or (self._turn is None and turn in self._pending):
             self._mark("live_no_reply", turn=turn.n, **_lengths(turn))
             if self.provider == "qwen" and turn.task_epoch == self._task_epoch:
-                self._mark("live_qwen_interrupted", turn=turn.n, committed=bool(turn.committed), disconnected=turn.failed)
+                self._mark("live_qwen_interrupted", turn=turn.n, committed=bool(turn.committed), disconnected=turn.disconnected)
                 self._qwen_missing_reply(turn)
             turn.keep_hold = True  # no reply is a failure, not a decision: it never sets the hands going again
             turn.no_reply = self._got_nothing(turn)
@@ -2024,46 +2027,29 @@ class LiveVoice:
                 await self._turn_done(hold_note=turn.why or UNDELIVERED_EN)
 
     def _qwen_missing_reply(self, turn: _Turn) -> None:
-        """A transcript can explain a failure but cannot authorize an action."""
-        # Confirmation cards have their own lost-instruction warning and block a later spoken yes.
-        if (turn.question or self._hands.asking() or turn.connect_failed or turn.came_to_something
-                or turn.done or turn.faint or turn.loss_told or self._echo(turn)):
-            return
-        # Preserve the existing multi-sentence draft path and local transcription fallback.
-        if not turn.failed and (len(self._pending) > 1 or (not turn.committed and self._words_of(turn))):
+        """Classify the loss. The existing no-reply and pause paths own all transcript recovery."""
+        if turn.question or self._hands.asking() or not self._got_nothing(turn):
             return
         heard = " ".join(turn.heard).strip()
+        if not turn.committed:
+            if not self._unanswered_words(self._owed_with(turn)):
+                chinese = _SYLLABLE.search(turn.local_words or " ".join(self._lines))
+                en = "Qwen disconnected before confirming receipt." if turn.disconnected else "Qwen did not confirm receipt."
+                turn.why = ("Qwen 未确认收到语音，未执行。重连后请重说。" if chinese else en + " Repeat after reconnecting.")
+                self._alert(turn.why)
+                turn.loss_told = True
+            return
+        if not heard:
+            return
         words = heard.rstrip("。.!！")
-        if turn.committed and heard:
-            zh = "连接中断" if turn.failed else "指令解析超时"
-            en = "connection lost" if turn.failed else "intent timed out"
-            turn.why = (f"已识别，但{zh}，未执行。请核对或重说。" if _SYLLABLE.search(heard)
-                        else f"Speech recognized but {en}. Nothing ran. Review or repeat the instruction.")
-            if (turn.paused_at_start and words in RESUME_WORDS and not turn.cut_off and not turn.cut_in
-                    and not turn.unfinished_before and self._voice_can_resume()
-                    and (not turn.local_words or vd.whole(turn.local_words, heard))):
-                turn.retry_resume = words
-        elif not turn.committed:
-            chinese = _SYLLABLE.search(turn.local_words or " ".join(self._lines))
-            if turn.failed:
-                turn.why = ("Qwen 连接中断，未确认收到语音。重连后请重说。" if chinese else
-                            "Qwen disconnected before confirming receipt. Repeat after reconnecting.")
-            else:
-                turn.why = ("Qwen 未确认收到语音，未执行。重连后请重说。" if chinese else
-                            "Qwen did not confirm receipt of the audio. Repeat after reconnecting.")
-        if not turn.why:
-            return
-        turn.failed = True  # do not join an incomplete request or ask again with the generic fallback
-        turn.loss_told = True
-        if not turn.committed or not heard:
-            self._alert(turn.why)
-            return
-        self._alert(f"{turn.why}: “{heard}”")
-        if words not in RESUME_WORDS and not turn.cut_off and not turn.reply_bytes:
-            # A failed intent is informational. Only a later, explicit submission may run this draft.
-            intent = STEER if self._hands.running() else START_TASK
-            self._emit(Event("voice_intent", {"intent": intent, "text": "", "heard": heard,
-                                              "done": False, "note": turn.why}))
+        if (turn.paused_at_start and words in RESUME_WORDS and not turn.cut_off and not turn.cut_in
+                and not turn.unfinished_before and self._voice_can_resume()
+                and (not turn.local_words or vd.whole(turn.local_words, heard))):
+            turn.retry_resume = words
+        zh = "连接中断" if turn.disconnected else "指令解析超时"
+        en = "connection lost" if turn.disconnected else "intent timed out"
+        turn.delivery_note = (f"已识别，但{zh}，未执行。请核对或重说。" if _SYLLABLE.search(heard)
+                              else f"Speech recognized but {en}. Nothing ran. Review or repeat the instruction.")
 
     def _send_backlog_s(self) -> float:
         """Seconds of speech written to the connection here and not yet sent on: 0 when the backend cannot tell."""
@@ -2467,7 +2453,7 @@ class LiveVoice:
                 self._mark("live_" + event.kind, reason=event.reason[:120])
                 lost = self._turn if self.provider == "qwen" else None
                 if lost is not None:
-                    lost.failed = True  # even a silent close makes a reply impossible
+                    lost.disconnected = True  # even a silent close makes a reply impossible
                 await self._close()
                 if lost is not None and lost.committed and lost.heard and not lost.called:
                     self._say_state(event.text)  # _qwen_missing_reply reports this turn, with its transcript
@@ -3340,7 +3326,7 @@ class LiveVoice:
         await self._decide(turn, " ".join(turn.heard), source="transcript")
         heard = " ".join(turn.heard).strip()
         kind = None if turn.intent is None else turn.intent.get("kind")
-        if (not turn.failed and not turn.done and heard and PAUSE not in turn.intents and not vd.hold(heard)
+        if (not turn.delivery_note and not turn.done and heard and PAUSE not in turn.intents and not vd.hold(heard)
                 and (kind in ("unclear", "chat") if turn.intent is not None else not turn.intents)):
             await self._join(turn, heard)  # the rest of a request still in flight, whatever the ear made of it alone
         if heard and self._went_unanswered(turn):
@@ -3608,9 +3594,7 @@ class LiveVoice:
 
     def _no_reply_came(self, turn: "_Turn") -> None:
         """What the user said is unknown to the ear. In your hands' pause a short sentence is no loss (``_is_lost``)."""
-        # Even a four-syllable committed change ("改成汇编") must survive a transport failure.
-        recognized = self.provider == "qwen" and turn.committed and turn.heard
-        if recognized or not self._hands.paused_by_hands() or self._is_lost(turn):
+        if not self._hands.paused_by_hands() or self._is_lost(turn):
             self._block_continue(turn)
         self._lost_at_question(turn)
 
@@ -3640,12 +3624,18 @@ class LiveVoice:
             return False
         if turn.intents:
             return any(i in TAKES_TEXT and i not in turn.done for i in turn.intents)
+        if turn.delivery_note:  # even a short committed change ("改成汇编") can be lost
+            return True
         slight = turn.faint or 0 < vd.syllables(" ".join(turn.heard) or turn.local_words) <= vd.HOLD_MAX_SYLLABLES
         return not self._handled(turn) and not (slight and self._hands.paused_by_hands())
 
     def _remember_lost(self, turn: "_Turn") -> None:
         """The task is paused already: nothing pauses it again, and the bar says what was lost, once."""
-        self._block_continue(turn)
+        if turn.delivery_note and not turn.loss_told and not turn.retry_resume:
+            self._undelivered(turn, turn)
+            return
+        if not any(lost is turn for lost in self._unsettled):
+            self._block_continue(turn)
         if not turn.loss_told:
             self._tell_lost(turn, turn)
 
@@ -3716,7 +3706,7 @@ class LiveVoice:
         heard = self._told_words(said)
         words = heard or said.local_words
         zh, en = (QUIET_PAUSED_ZH, QUIET_PAUSED_EN) if said.faint else (UNDELIVERED_ZH, UNDELIVERED_EN)
-        note = zh if _SYLLABLE.search(words) or not words else en
+        note = said.delivery_note or (zh if _SYLLABLE.search(words) or not words else en)
         self._mark("live_kept_held", turn=ended.n, undelivered=True)
         self._alert(f"{note}: \u201c{heard}\u201d" if heard else note)
         return note
