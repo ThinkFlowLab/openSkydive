@@ -2106,7 +2106,9 @@ class LiveBrain:
             return True
         if call_id not in self._fused or _HAS_CLOSED.search(text):
             return False
-        return _WINDOW_GONE.search(text) is not None or len(_SENT.findall(text)) < len(self._groups[call_id])
+        steps = [self._args.get(n, {}) for n in self._groups[call_id]]
+        inputs = sum(1 + (bool(step.get("enter")) and not _enter_waits(step)) for step in steps)
+        return _WINDOW_GONE.search(text) is not None or len(_SENT.findall(text)) < inputs
 
     def _besides_no_such_app(self, answer: str) -> str | None:
         call_id, text = next(iter(self._actions_done()), ("", ""))

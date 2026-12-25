@@ -3521,6 +3521,8 @@ def _ends_after(said, *group, answer="Done", more=()):
     (f"{DONE_IN_2}\n{DONE_IN_2}\n{DONE_IN_2}\n{ENDED}", (NAME, OK, THEN), True),
     (f"{DONE_IN_2}\nComputerUseError: click [Element 9]: element 9 is gone\nEffect: none", (OK, THEN), True),
     (f"{DONE_IN_2}\n{ENDED}", (OK, OK), True),
+    (f"{DONE_IN_2}\n{DONE_IN_2}\nComputerUseError: pressKey [Window 2]: the key was not sent\nEffect: none", (OK, {**NAME, "enter": True}), True),
+    (f"{DONE_IN_2}\n{DONE_IN_2}\n{DONE_IN_2}\n{READ_FAILED}", (OK, {**NAME, "enter": True}), False),
     (f"{DONE_IN_2}\n{DONE_IN_2}\n{CLOSED}\n{WHOLE}", (OK, THEN), False),
     (f"{DONE_IN_2}\n{DONE_IN_2}\n{CLOSED}\n{ENDED}", (OK, THEN), False),
     (f"{DONE_IN_2}\n{DONE_IN_2}\n{READ_FAILED}", (OK, THEN), False),
