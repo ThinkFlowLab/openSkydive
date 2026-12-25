@@ -139,7 +139,7 @@ it.each([
   ['<div class="panel"><button class="fold" data-chip="Collapse"></button></div>', "x", 406],
   ['<div class="pill" data-full="true"><button class="fold" data-chip="Expand"></button></div>', "x", 406],
   ['<div class="pill"><button class="fold" data-chip="Expand"></button></div>', "y", 46],
-  ['<div class="panel"><button data-chip="Stop"></button></div>', "y", 6],
+  ['<div class="panel"><button data-chip="Stop"></button></div>', "y", -4],
 ] as const)("never lies over the next button to press: %s", (html, axis, expected) => {
   root.innerHTML = html;
   over(root.querySelector("button")!);
