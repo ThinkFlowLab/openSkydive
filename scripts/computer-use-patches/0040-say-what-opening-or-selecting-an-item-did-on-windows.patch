@@ -14,7 +14,8 @@ What: on Windows three results now say what a caller needs for its next step.
     opened the window. A failed look is logged and nothing is said. The second one is taken when the action and
     the return of the foreground are over. A window's title is an application's own text, so the characters of this
     driver's notation (= ' " \ |) are replaced in it.
-    Not reported: a new tab in a window that was already there, and a window that appears after that second look.
+    Not reported: a new tab in a window that was already there, a window that appears after that second look, and an
+    application none of whose windows has a title.
 Default behaviour changed: the texts, yes. The look at other applications is off unless the host sets the variable;
   a host that limits its model to one application must leave it off. The bridge sets it to 0 in Private mode.
 Systems: Windows. The shared Python code tests for it; macOS and Linux are unchanged.
@@ -183,7 +184,7 @@ new file mode 100644
 index 0000000..5e54262
 --- /dev/null
 +++ b/computer_use_engine/interaction/write/request/opened_elsewhere.py
-@@ -0,0 +1,121 @@
+@@ -0,0 +1,123 @@
 +# coding: utf-8
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
@@ -253,8 +254,10 @@ index 0000000..5e54262
 +        old = known.get(row["id"], {})
 +        if summary["count"] <= old.get("windowSummary", {}).get("count", 0):
 +            continue
-+        titles = [repr(_short(title)) for title in summary["titles"][:_TITLES] if title.strip()]
-+        result.append(repr(_short(row["displayName"])) + (f" ({', '.join(titles)})" if titles else ""))
++        titles = [repr(_short(title)) for title in summary["titles"] if title.strip()][:_TITLES]
++        # Windows' own services show windows without a title now and then. No action opened them.
++        if titles:
++            result.append(repr(_short(row["displayName"])) + f" ({', '.join(titles)})")
 +    return result
 +
 +
@@ -310,7 +313,7 @@ new file mode 100644
 index 0000000..b03c0f4
 --- /dev/null
 +++ b/tests/regression/test_windows_open_receipts.py
-@@ -0,0 +1,357 @@
+@@ -0,0 +1,360 @@
 +# coding: utf-8
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
@@ -375,6 +378,7 @@ index 0000000..b03c0f4
 +
 +
 +SHELL = app("explorer", "File Explorer", ("desktop",))
++NOTEPAD = app("n", "Notepad", ("w",), titles=["notes.txt - Notepad"])
 +
 +
 +class Desk:
@@ -430,7 +434,8 @@ index 0000000..b03c0f4
 +     "'Notepad' ('notes.txt - Notepad')"),
 +    ([SHELL, app("n", "Notepad", ("a",))],
 +     [SHELL, app("n", "Notepad", ("a", "b"), titles=["notes.txt - Notepad"])], "'Notepad' ('notes.txt - Notepad')"),
-+    ([SHELL, app("n", "Notepad", ("a",), count=0)], [SHELL, app("n", "Notepad", ("a",), count=1)], "'Notepad'"),
++    ([SHELL, app("n", "Notepad", ("a",), count=0)], [SHELL, app("n", "Notepad", ("a",), count=1, titles=["notes.txt"])],
++     "'Notepad' ('notes.txt')"),
 +])
 +def test_an_action_says_which_other_application_newly_shows_a_window(monkeypatch, reported, before, after, expected):
 +    desk = Desk(monkeypatch, before, after)
@@ -447,6 +452,7 @@ index 0000000..b03c0f4
 +    [SHELL],
 +    [app("explorer", "File Explorer", ("desktop", "folder"))],  # the same application: the ordinary read says so
 +    [SHELL, app("b", "Background", (), count=0)],
++    [SHELL, app("s", "svchost", ("w",))],  # a window without a title
 +])
 +def test_nothing_is_said_when_no_other_application_shows_a_new_window(monkeypatch, reported, after):
 +    desk = Desk(monkeypatch, [SHELL], after)
@@ -457,7 +463,7 @@ index 0000000..b03c0f4
 +def test_a_host_that_did_not_ask_gets_no_look_at_other_applications(monkeypatch):
 +    for value in (None, "0", ""):
 +        monkeypatch.delenv(VARIABLE, raising=False) if value is None else monkeypatch.setenv(VARIABLE, value)
-+        desk = Desk(monkeypatch, [SHELL], [SHELL, app("n", "Notepad", ("w",))])
++        desk = Desk(monkeypatch, [SHELL], [SHELL, NOTEPAD])
 +        desk.run()
 +        assert desk.said == []
 +        desk.applications.assert_not_awaited()
@@ -476,7 +482,7 @@ index 0000000..b03c0f4
 +
 +
 +def test_a_double_click_looks_too(monkeypatch, reported):
-+    desk = Desk(monkeypatch, [SHELL], [SHELL, app("n", "Notepad", ("w",))])
++    desk = Desk(monkeypatch, [SHELL], [SHELL, NOTEPAD])
 +    desk.run(Intent("click", {"button": "left", "count": 2}))
 +    assert len(desk.said) == 1
 +
@@ -532,7 +538,7 @@ index 0000000..b03c0f4
 +    desk = Desk(monkeypatch)
 +    desk.applications.side_effect = [
 +        dict(session=session, platform="windows", applications=rows)
-+        for session, rows in (("test", [SHELL]), ("restarted", [SHELL, app("n", "Notepad", ("w",))]))
++        for session, rows in (("test", [SHELL]), ("restarted", [SHELL, NOTEPAD]))
 +    ]
 +    assert desk.run().status == "dispatched"
 +    assert desk.said == [] and desk.applications.await_count == 2

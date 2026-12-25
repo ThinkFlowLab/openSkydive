@@ -1,4 +1,4 @@
-"""The driver names other apps that newly show a window (patch 0033) only where the model may know of them."""
+"""The driver names other apps that newly show a window (patch 0040) only where the model may know of them."""
 
 import pytest
 

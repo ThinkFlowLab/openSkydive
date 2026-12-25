@@ -72,16 +72,19 @@ Each patch's note says what it does in full. In short:
 - `0032-wait-for-the-answer-to-an-action-by-number.patch`: on Linux, an action on an element by number ends when the
   application has reported a change and is quiet, or after 350 ms. A GTK 4 button acts 250 ms after it was told to, and
   the result showed the window as it was before the click.
-- `0033-say-what-opening-or-selecting-an-item-did-on-windows.patch`: on Windows a click that was sent as a selection of
-  a list item says so and how to open it, a refused short action name comes with the full names, and, only where the host sets
-  `COMPUTER_USE_REPORT_OPENED_APPS=1`, an action that can open something names the other applications that newly show
-  a window.
+- `0033-type-text-through-the-queue-of-a-window-without-a-text-field-on-windows.patch`: on Windows text typed into a
+  window without a text field, such as a calculator, goes through the window's message queue, where the window looks
+  for it, and the receipt says when no text of the window changed.
 - `0037-write-repeated-read-records-once-on-linux.patch`: on Linux a reply holds each repeated read record once. What a
   caller gets is the same; the reply for a web page is half as long.
 - `0038-open-list-items-that-can-only-be-opened-on-windows.patch`: on Windows an ordinary click on a list item that can
   only be opened (a row in Settings) opens it. Such a window ignores mouse button messages, and the receipt says so.
 - `0039-double-click-in-a-list-view-behind-another-window-on-windows.patch`: on Windows a click or double click in a
   native list view, such as a desktop icon, no longer waits for itself while another window is in front.
+- `0040-say-what-opening-or-selecting-an-item-did-on-windows.patch`: on Windows a click that was sent as a selection of
+  a list item says so and how to open it, a refused short action name comes with the full names, and, only where the host sets
+  `COMPUTER_USE_REPORT_OPENED_APPS=1`, an action that can open something names the other applications that newly show
+  a window.
 
 ## Adding a patch
 
