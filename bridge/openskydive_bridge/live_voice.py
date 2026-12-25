@@ -4175,7 +4175,7 @@ class LiveVoice:
         """Whether words that the ear takes for a request or a change are a plain no to the number on screen, or a sound
         so short that it may be a hum or a "stop"."""
         return self._asked_by_number(turn) and (
-            is_no(heard) or possible_ack(heard, turn.audio_s) and not corrects_number(heard))
+            is_no(heard) or possible_ack(heard, turn.speech_s) and not corrects_number(heard))
 
     @staticmethod
     def _refused_short(turn: "_Turn") -> bool:

@@ -16,8 +16,10 @@ from .test_live_voice_answer import FakeQwen, asking
 from .test_live_voice_answer import ear as allows
 from .test_live_voice_clarify import Responds
 from .test_live_voice_numbers import PAY, once
+from .test_local_words import FakeSpotter
 from .test_voice_number_yes import alert, hands, holder, says
 from .test_voice_undelivered import Refusing
+from .test_voice_whole_transcript import LOUD
 
 NOT_SENT = f"Not sent: \u201c{PAY}\u201d."
 
@@ -605,6 +607,22 @@ async def test_a_short_sound_taken_for_a_change_sends_nothing_and_keeps_the_ques
     assert agent.steered == [] and app.live._queued == [] and holder(app) == "voice" and waits(app)
     await press(app, True)
     assert len(agent.steered) == 1 and agent.steered[0].endswith(PAY)
+    await app.session.close()
+
+
+@pytest.mark.parametrize("words, seconds, sent", [("use the blue one please", 1.2, True), ("嗯嗯", 0.4, False)])
+async def test_a_change_is_measured_by_all_of_its_speech_also_when_it_went_to_the_model_early(words, seconds, sent):
+    app, agent = await asked()
+    app.live._spotter = FakeSpotter("")
+    await app.live.speech_start()
+    for frame in range(1, round(seconds * 50) + 1):
+        await app.live.audio(LOUD, speech_s=frame / 50)
+        if frame == 10:
+            await app.live._hand_over(app.live._turn)
+    await app.live.speech_end()
+    await app.backend.says(LiveEvent("heard", text=words), ear("change", words), LiveEvent("turn_done"))
+    await asyncio.sleep(0.02)
+    assert [said.endswith(words) for said in agent.steered] == [True] * sent and is_open(app) != sent
     await app.session.close()
 
 

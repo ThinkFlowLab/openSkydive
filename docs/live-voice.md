@@ -349,7 +349,8 @@ answers without a gap can still confuse playback.
    - Say "不做了" (the task is paused, so this ends it), or press **Esc Esc**, to stop the task.
    A short "嗯" or a cough does not pause it once the voice model has said that it was one. Over the app's own voice the
    next step waits for that answer. If the model cannot tell, or no answer comes, the task stays paused: it may
-   have been a change. Press **Resume**, or say again what you wanted. With Gemini, a sentence that gets no answer counts as a cough
+   have been a change. Press **Resume**, or say again what you wanted. In a pause made by voice, up to four words
+   (syllables in Chinese) with no number in them that the model cannot place do not block "continue". With Gemini, a sentence that gets no answer counts as a cough
    only once Google's server has answered a ping sent after it: on a line that stalls, the task stays held. If this computer heard more than the cloud transcript has ("不要继续"
    heard as "继续"), the task stays paused too.
 8. **Turn it off** with the microphone button, or close the panel: Cloud voice never listens while the panel is closed.
