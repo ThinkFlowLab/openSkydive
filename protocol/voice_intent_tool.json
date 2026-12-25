@@ -19,6 +19,10 @@
     {"said": "点那个", "state": "running", "intent": {"kind": "change", "evidence": "点那个", "complete": true, "needs_which": true}},
     {"said": "click it", "state": "idle", "intent": {"kind": "request", "evidence": "click it", "complete": true, "needs_which": true}},
     {"said": "press that button", "state": "idle", "intent": {"kind": "request", "evidence": "press that button", "complete": true, "needs_which": true}},
+    {"said": "don't open Mail", "state": "idle", "intent": {"kind": "chat", "evidence": "don't open Mail", "complete": true}},
+    {"said": "别打开邮件", "state": "idle", "intent": {"kind": "chat", "evidence": "别打开邮件", "complete": true}},
+    {"said": "don't open Mail, open Notes", "state": "idle", "intent": {"kind": "request", "evidence": "don't open Mail, open Notes", "complete": true}},
+    {"said": "don't send it", "state": "running", "intent": {"kind": "change", "evidence": "don't send it", "complete": true}},
     {"said": "嗯", "state": "running", "intent": {"kind": "ack", "evidence": "嗯", "complete": true}},
     {"said": "帮我把备忘录", "state": "idle", "intent": {"kind": "request", "evidence": "帮我把备忘录", "complete": false}},
     {"said": "add up", "state": "idle", "intent": {"kind": "request", "evidence": "add up", "complete": false}}
