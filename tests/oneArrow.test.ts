@@ -283,7 +283,9 @@ describe("Resume after Stop", () => {
       bar.do({ type: "runForReal" }, { type: "stop" });
     };
     real();
-    bar.do({ type: "resume" });
+    expect([button("Resume"), button("Resume in Act")?.title]).toEqual([null, "Resume in Act: Goes on from where it was."]);
+    bar.do({ type: "open" });
+    button("Resume in Act")!.click();
     expect([modes(), bar.state.mode]).toEqual([["act"], "dry"]);
     real();
     bar.do({ type: "open" }, { type: "setMode", mode: "guide" }, { type: "resume" });

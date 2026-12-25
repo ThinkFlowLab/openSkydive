@@ -28,6 +28,8 @@ pub struct LiveTask {
     voice: Vec<Value>,
     /// The task last told to stop: neither the overlay's page nor the core tells it twice.
     stopped: Option<String>,
+    /// The mode last set, which a follow-up runs in: it names none itself.
+    mode: Option<Value>,
 }
 
 /// The kinds of line that no longer hold once this one came.
@@ -50,6 +52,10 @@ impl LiveTask {
     /// already, or another one runs by now.
     pub fn sent(&mut self, line: &str, now_ms: u64) -> bool {
         let Ok(command) = serde_json::from_str::<Value>(line) else { return true };
+        if field(&command, "type") == Some("set_mode") {
+            self.mode = Some(command);
+            return true;
+        }
         let (Some(kind), Some(id)) = (field(&command, "type"), field(&command, "task")) else { return true };
         match kind {
             "stop" => return self.stops(id),
@@ -57,11 +63,23 @@ impl LiveTask {
             _ if BEGINNINGS.contains(&kind) && command.get("steer") != Some(&Value::Bool(true)) => {
                 let id = id.to_string();
                 self.stopped = None;
-                self.task = Some(Task { id, begin: command, from_agent: false, begun_ms: now_ms, lines: Vec::new() });
+                let begin = self.in_its_mode(command);
+                self.task = Some(Task { id, begin, from_agent: false, begun_ms: now_ms, lines: Vec::new() });
             }
             _ => {}
         }
         true
+    }
+
+    fn in_its_mode(&self, mut command: Value) -> Value {
+        if let (None, Some(set)) = (command.get("mode"), &self.mode) {
+            for name in ["mode", "background"] {
+                if let Some(value) = set.get(name) {
+                    command[name] = value.clone();
+                }
+            }
+        }
+        command
     }
 
     /// The task just begun came from another agent over the remote door.
@@ -177,6 +195,19 @@ mod tests {
     fn shown(live: &LiveTask) -> Vec<String> {
         let picked = live.picked_up(1_000).unwrap();
         picked["events"].as_array().unwrap().iter().map(|line| line["type"].as_str().unwrap().into()).collect()
+    }
+
+    #[test]
+    fn a_follow_up_is_picked_up_in_the_mode_set_before_it_and_a_start_in_its_own() {
+        let mut live = LiveTask::default();
+        let begun = |live: &LiveTask| live.picked_up(0).unwrap()["command"].clone();
+        live.sent(r#"{"type":"follow_up","task":"t0","text":"Go on"}"#, 0);
+        assert_eq!(begun(&live).get("mode"), None);
+        live.sent(r#"{"type":"set_mode","mode":"act","background":true}"#, 0);
+        live.sent(r#"{"type":"follow_up","task":"t1","text":"Go on"}"#, 0);
+        assert_eq!((&begun(&live)["mode"], &begun(&live)["background"]), (&json!("act"), &json!(true)));
+        live.sent(r#"{"type":"start","task":"t2","text":"Export","mode":"dry"}"#, 0);
+        assert_eq!((&begun(&live)["mode"], begun(&live).get("background")), (&json!("dry"), None));
     }
 
     #[test]

@@ -417,7 +417,7 @@ data-chip: Collapse · K1
 ## paused where the mouse pauses nothing
 title: Paused
 Paused
-title: Resume: Goes on from where it paused.
+title: Resume: Goes on from where it was.
 aria-label: Resume
 data-chip: Resume
 title: Stop: Ends the task at once. Its key works in any app.
@@ -460,7 +460,7 @@ data-chip: Expand · K1
 ## paused over a click nobody was asked about
 title: Paused: a step may have clicked 'E1' (text on the screen), which you were not asked about. Look at the app, then resume or stop.
 Paused: a step may have clicked 'E1' (text on the screen), which you were not asked about. Look at the app, then resume or stop.
-title: Resume: Goes on from where it paused.
+title: Resume: Goes on from where it was.
 aria-label: Resume
 data-chip: Resume
 title: Stop: Ends the task at once. Its key works in any app.
@@ -481,7 +481,7 @@ data-chip: Expand · K1
 (as before, but)
 - title: Paused: you used the mouse or keyboard
 - Paused
-- title: Resume: Goes on from where it paused.
+- title: Resume: Goes on from where it was.
 - aria-label: Resume
 - data-chip: Resume
 + title: Thinking
@@ -630,7 +630,7 @@ title: Cloud voice on
 Cloud voice on
 title: 已听到“改成蓝色”，指令未执行。任务已暂停，请重说改动或手动继续。
 已听到“改成蓝色”，指令未执行。任务已暂停，请重说改动或手动继续。
-title: Resume: Goes on from where it paused.
+title: Resume: Goes on from where it was.
 aria-label: Resume
 data-chip: Resume
 title: Stop: Ends the task at once. Its key works in any app.
@@ -644,7 +644,7 @@ data-chip: Expand · K1
 (as before, but)
 - title: 已听到“改成蓝色”，指令未执行。任务已暂停，请重说改动或手动继续。
 - 已听到“改成蓝色”，指令未执行。任务已暂停，请重说改动或手动继续。
-- title: Resume: Goes on from where it paused.
+- title: Resume: Goes on from where it was.
 - aria-label: Resume
 - data-chip: Resume
 + title: 已听到“改成蓝色”，指令未执行。请重说或输入完整指令。
@@ -1141,7 +1141,7 @@ data-chip: Collapse · K1
 ## paused, pill
 title: Paused
 Paused
-title: Resume: Goes on from where it paused.
+title: Resume: Goes on from where it was.
 aria-label: Resume
 data-chip: Resume
 title: Stop: Ends the task at once. Its key works in any app.
@@ -1380,7 +1380,7 @@ data-chip: Expand · K1
 - Done
 + title: Stopped
 + Stopped
-+ title: Resume: Goes on from where it paused.
++ title: Resume: Goes on from where it was.
 + aria-label: Resume
 + data-chip: Resume
 + title: Dismiss: Closes this. A finished task stays in History.
@@ -1389,7 +1389,7 @@ data-chip: Expand · K1
 
 ## stopped, panel
 Stopped
-title: Resume: Goes on from where it paused.
+title: Resume: Goes on from where it was.
 aria-label: Resume
 data-chip: Resume
 placeholder: Type a task, like “list my windows”
@@ -1425,7 +1425,7 @@ data-chip: Collapse · K1
 ## stopped with cloud voice
 title: Stopped. Cloud voice is off
 Stopped. Cloud voice is off
-title: Resume: Goes on from where it paused.
+title: Resume: Goes on from where it was.
 aria-label: Resume
 data-chip: Resume
 title: Dismiss: Closes this. A finished task stays in History.
@@ -1482,24 +1482,61 @@ data-chip: Collapse · K1
 ## follow up
 (as before, but)
 
+## stopped, a plan run for real
+title: Stopped
+Stopped
+title: Resume in Act: Goes on from where it was.
+aria-label: Resume in Act
+data-chip: Resume in Act
+title: Dismiss: Closes this. A finished task stays in History.
+aria-label: Dismiss
+data-chip: Dismiss
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
+data-chip: Expand · K1
+
 ## stopped, opened
-(as before, but)
-- ↳ export the report
-- title: Starts fresh. The last task is not passed on.
-- New task
-- placeholder: Listening… say or type a follow-up
-- Stopped
-+ title: Resume: Goes on from where it paused.
-+ aria-label: Resume
-+ data-chip: Resume
-+ title: Goes on from this task. It remembers what was asked.
-+ ↪ Follow up
-+ placeholder: Listening… try “list my windows”
+Stopped
+title: export the report
+export the report
+title: Resume: Goes on from where it was.
+aria-label: Resume
+data-chip: Resume
+title: Goes on from this task. It remembers what was asked.
+↪ Follow up
+placeholder: Listening… try “list my windows”
+aria-label: What to do
+title: Stop listening
+aria-label: Microphone
+data-chip: Stop listening · K2
+aria-label: Mode
+title: It clicks and types for you, with the app in front.
+data-chip: Act
+Act
+title: It clicks and types for you, without bringing the app to the front. Your mouse and keyboard pause it only during a step that takes them over.
+data-chip: Background
+Background
+title: It plans every step and shows them, but touches nothing.
+data-chip: Dry run
+Dry run
+title: It points at where to click, and you do the clicking.
+data-chip: Guide
+Guide
+title: History: Your finished tasks. Open one to see it or run it again.
+aria-label: History
+data-chip: History
+title: Settings: Models, voice, privacy and shortcuts.
+aria-label: Settings
+data-chip: Settings
+Listening
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
+data-chip: Collapse · K1
 
 ## done, opened
 (as before, but)
 - Stopped
-- title: Resume: Goes on from where it paused.
+- title: Resume: Goes on from where it was.
 - aria-label: Resume
 - data-chip: Resume
 - title: Goes on from this task. It remembers what was asked.
@@ -1655,7 +1692,7 @@ data-chip: Collapse · K1
 + Paused
 + Got it. The agent reads this once it goes on.
 + Paused
-+ title: Resume: Goes on from where it paused.
++ title: Resume: Goes on from where it was.
 + aria-label: Resume
 + data-chip: Resume
 
@@ -1664,7 +1701,7 @@ data-chip: Collapse · K1
 - Paused
 - Got it. The agent reads this once it goes on.
 - Paused
-- title: Resume: Goes on from where it paused.
+- title: Resume: Goes on from where it was.
 - aria-label: Resume
 - data-chip: Resume
 + Working
@@ -2140,7 +2177,7 @@ data-chip: Stop
 step 1
 step 2
 Paused by voice
-title: Resume: Goes on from where it paused.
+title: Resume: Goes on from where it was.
 aria-label: Resume
 data-chip: Resume
 title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
@@ -2195,7 +2232,7 @@ title: Paused
 Paused
 title: Request queued. Open the panel for options.
 Request queued. Open the panel for options.
-title: Resume: Goes on from where it paused.
+title: Resume: Goes on from where it was.
 aria-label: Resume
 data-chip: Resume
 title: Stop: Ends the task at once. Its key works in any app.
@@ -2243,7 +2280,7 @@ title: Cloud voice on
 Listening
 title: Paused. Repeat your change, or Resume
 Paused. Repeat your change, or Resume
-title: Resume: Goes on from where it paused.
+title: Resume: Goes on from where it was.
 aria-label: Resume
 data-chip: Resume
 title: Stop: Ends the task at once. Its key works in any app.
