@@ -24,6 +24,7 @@ use crate::esc_esc::EscEsc;
 use crate::live_task::LiveTask;
 use crate::focus::{system_focus, SystemFocus};
 use crate::doctor::Options;
+use crate::said::Said;
 use crate::hands::{self, Hands, Received};
 use crate::history::{History, HistoryEntry};
 use crate::key_hold::{self, KeyLine};
@@ -1456,7 +1457,7 @@ fn model_setup_lines_with(
 }
 
 fn setup_lines(dir: &std::path::Path, settings: &Settings, online: impl Fn() -> bool) -> Vec<crate::doctor::Line> {
-    use crate::doctor::{line, Line, Status};
+    use crate::doctor::{line, untested, Status};
     let lookup = key_lookup(&login_env::lookup, &SystemVault);
     let demo = settings.model.is_demo() || demo_from_env();
     let brain = settings.brain().filter(|_| !demo);
@@ -1475,58 +1476,64 @@ fn setup_lines(dir: &std::path::Path, settings: &Settings, online: impl Fn() -> 
     if let Some(brain) = brain {
         rows.retain(|row| !matches!(row.name, "model" | "model_key"));
         let status = crate::brain::status(brain, settings, cfg!(target_os = "linux"), &lookup);
-        let mut tested = true;
-        let (level, message) = if !status.missing.is_empty() {
-            (Status::Missing, format!("Set {} under Models.", status.missing.join(", ")))
+        let id = brain.id();
+        let about = |message: Said| said!("core.setup.realtime", id = id, message = message);
+        rows.push(if !status.missing.is_empty() {
+            let keys = said!("core.setup.realtimeKeys", variables = status.missing.join(", "));
+            line("realtime", Status::Missing, about(keys), None)
         } else if !status.available {
-            (Status::Missing, "Unavailable on this system. Choose another task model.".to_string())
-        } else if online() {
-            let provider = if brain == crate::brain::Brain::GeminiLive { "gemini" } else { "qwen-omni" };
-            connection_result(voice_setup::check_session(dir, provider, crate::brain::credentials(settings, &lookup)))
+            line("realtime", Status::Missing, about(said!("core.setup.realtimeUnavailable")), None)
         } else {
-            tested = false;
-            (Status::Ok, "Configured. Connection not tested.".to_string())
-        };
-        rows.push(Line { tested, ..line("realtime", level, format!("Task model ({}): {message}", brain.id()).into(), None) });
+            let provider = if brain == crate::brain::Brain::GeminiLive { "gemini" } else { "qwen-omni" };
+            let opened = online().then(|| voice_setup::check_session(dir, provider, crate::brain::credentials(settings, &lookup)));
+            session_line("realtime", about, opened)
+        });
     }
     #[cfg(target_os = "macos")]
     rows.push(crate::voice::microphone_check());
     #[cfg(not(target_os = "macos"))]
-    rows.push(line("microphone", Status::Warn, "Check microphone access in system settings.".into(), None));
+    rows.push(untested("microphone", Status::Warn, said!("core.microphone.look"), None));
     if demo || settings.private_mode {
-        rows.push(line("voice", Status::Warn, "Cloud voice is off in Demo or Private mode.".into(), None));
+        rows.push(untested("voice", Status::Warn, said!("core.setup.voice.off"), None));
         return rows;
     }
     let source = voice_setup::in_use(settings, &login_env::lookup, &SystemVault);
     if source == VoiceSource::Dictation {
-        rows.push(line("voice", Status::Ok, "Dictation selected. No cloud voice needed.".into(), None));
+        rows.push(line("voice", Status::Ok, said!("core.setup.voice.dictation"), None));
         return rows;
     }
-    let models = voice_setup::models(dir);
-    let (level, text) = match models {
-        Ok(m) if m.problem.is_none() && m.missing_bytes == 0 => (Status::Ok, "Local speech models installed."),
-        Ok(m) if m.missing_bytes > 0 => (Status::Missing, "Download the missing speech models under Voice."),
-        _ => (Status::Warn, "Could not check the local speech models. See Voice."),
-    };
-    rows.push(line("speech_models", level, text.into(), None));
+    rows.push(speech_models_line(voice_setup::models(dir).ok()));
     let key = voice_setup::key(source, settings, &login_env::lookup, &SystemVault);
-    let (level, message) = if key.state != voice_setup::KeyState::Ready {
-        (Status::Missing, format!("Check {} under Voice.", key.variables.join(", ")))
+    let id = source.id();
+    let about = |message: Said| said!("core.setup.voice.row", id = id, message = message);
+    rows.push(if key.state != voice_setup::KeyState::Ready {
+        let keys = said!("core.setup.voice.keys", variables = key.variables.join(", "));
+        line("voice", Status::Missing, about(keys), None)
     } else if matches!(source, VoiceSource::GptLive | VoiceSource::AsrChat) {
-        (Status::Warn, "Connection test unavailable for this voice.".to_string())
-    } else if online() {
-        connection_result(voice_setup::check_connection(dir, source, settings, &login_env::lookup, &SystemVault))
+        untested("voice", Status::Warn, about(said!("core.setup.connection.untestable")), None)
     } else {
-        (Status::Ok, "Configured. Connection not tested.".to_string())
-    };
-    rows.push(line("voice", level, format!("Voice ({}): {message}", source.id()).into(), None));
+        let opened = online().then(|| voice_setup::check_connection(dir, source, settings, &login_env::lookup, &SystemVault));
+        session_line("voice", about, opened)
+    });
     rows
 }
 
-fn connection_result(result: Result<(), String>) -> (crate::doctor::Status, String) {
-    match result {
-        Ok(()) => (crate::doctor::Status::Ok, "Connected and closed.".into()),
-        Err(reason) => (crate::doctor::Status::Missing, reason),
+fn speech_models_line(found: Option<voice_setup::Models>) -> crate::doctor::Line {
+    use crate::doctor::{line, untested, Status};
+    match found {
+        Some(models) if models.missing_bytes > 0 => line("speech_models", Status::Missing, said!("core.setup.speechModels.missing"), None),
+        Some(models) if models.problem.is_none() => line("speech_models", Status::Ok, said!("core.setup.speechModels.installed"), None),
+        _ => untested("speech_models", Status::Warn, said!("core.setup.speechModels.unknown"), None),
+    }
+}
+
+/// The line about one session that was `opened` and closed, or that nobody asked to open. `about` names what it is with.
+fn session_line(name: &'static str, about: impl Fn(Said) -> Said, opened: Option<Result<(), impl Into<Said>>>) -> crate::doctor::Line {
+    use crate::doctor::{line, untested, Status};
+    match opened {
+        None => untested(name, Status::Ok, about(said!("core.setup.connection.notTested")), None),
+        Some(Ok(())) => line(name, Status::Ok, about(said!("core.setup.connection.ok")), None),
+        Some(Err(reason)) => line(name, Status::Missing, about(reason.into()), None),
     }
 }
 
@@ -1629,7 +1636,7 @@ static LOCAL_MODEL_LAST: tauri::async_runtime::Mutex<Option<LocalModelAnswer>> =
 struct LocalModelAnswer {
     when: std::time::Instant,
     background: bool,
-    answer: serde_json::Value,
+    answer: crate::doctor::Line,
 }
 
 impl LocalModelAnswer {
@@ -1642,7 +1649,7 @@ impl LocalModelAnswer {
 /// own checks. Answered to this window only: MCP clients never get it. The probe starts the bridge's Python and
 /// takes several seconds, so it runs off the async threads, one at a time, and its answer is kept for a minute.
 #[tauri::command]
-async fn local_model_status(app: AppHandle) -> serde_json::Value {
+async fn local_model_status(app: AppHandle) -> crate::doctor::Line {
     let mut last = LOCAL_MODEL_LAST.lock().await;
     let settings = app.state::<Core>().store.load();
     let background = cfg!(windows) && background_input(&settings, demo_from_env());
@@ -1656,8 +1663,7 @@ async fn local_model_status(app: AppHandle) -> serde_json::Value {
     })
     .await;
     match line {
-        Ok(line) => {
-            let answer = serde_json::json!({ "status": line.status.name(), "text": line.text, "fix": line.fix });
+        Ok(answer) => {
             *last = Some(LocalModelAnswer {
                 when: std::time::Instant::now(),
                 background,
@@ -1666,7 +1672,8 @@ async fn local_model_status(app: AppHandle) -> serde_json::Value {
             answer
         }
         Err(error) => {
-            serde_json::json!({ "status": "warn", "text": format!("Fast local model: not checked ({error})"), "fix": null })
+            let text = said!("settings.models.localUnchecked", reason = error.to_string());
+            crate::doctor::untested("local_model", crate::doctor::Status::Warn, text, None)
         }
     }
 }
@@ -2896,12 +2903,27 @@ mod tests {
     }
 
     #[test]
-    fn setup_reports_a_failed_session_as_a_missing_requirement() {
-        let (status, text) = connection_result(Err("Check your key.".into()));
-        let row = crate::doctor::line("voice", status, text.into(), None);
-        let value = serde_json::to_value(row).unwrap();
-        assert_eq!(value["status"], "missing");
-        assert_eq!(value["text"], "Check your key.");
+    fn setup_says_whether_a_session_was_opened_and_reports_a_failed_one_as_a_missing_requirement() {
+        let row = |opened: Option<Result<(), &str>>| {
+            let about = |message: Said| said!("core.setup.voice.row", id = "openai", message = message);
+            serde_json::to_value(session_line("voice", about, opened)).unwrap()
+        };
+        let read = |row: &serde_json::Value| (row["status"].clone(), row["tested"].clone(), row["text"]["text"].clone());
+        let said = |status: &str, tested: bool, text: &str| (status.into(), tested.into(), text.into());
+        assert_eq!(read(&row(None)), said("ok", false, "Voice (openai): Configured. Connection not tested."));
+        assert_eq!(read(&row(Some(Ok(())))), said("ok", true, "Voice (openai): Connected and closed."));
+        let failed = row(Some(Err("Check your key.")));
+        assert_eq!(read(&failed), said("missing", true, "Voice (openai): Check your key."));
+        assert_eq!(failed["text"]["say"]["values"]["message"], "Check your key.");
+    }
+
+    #[test]
+    fn setup_counts_the_speech_models_as_missing_only_when_a_download_would_help() {
+        let row = |missing_bytes, problem: Option<&str>| {
+            speech_models_line(Some(voice_setup::Models { missing_bytes, problem: problem.map(String::from) })).text.code().unwrap()
+        };
+        assert_eq!([row(0, None), row(1, None), row(1, Some("p"))].map(|code| code.rsplit('.').next().unwrap()), ["installed", "missing", "missing"]);
+        assert_eq!([row(0, Some("p")), speech_models_line(None).text.code().unwrap()], ["core.setup.speechModels.unknown"; 2]);
     }
 
     #[test]
@@ -2995,7 +3017,7 @@ mod tests {
         let old = LocalModelAnswer {
             when: std::time::Instant::now(),
             background: false,
-            answer: serde_json::Value::Null,
+            answer: crate::doctor::line("local_model", crate::doctor::Status::Ok, "on".into(), None),
         };
         assert!(old.fresh_for(false));
         assert!(!old.fresh_for(true));

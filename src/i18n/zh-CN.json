@@ -871,6 +871,26 @@
   },
   "core": {
     "setup": {
+      "accessibility": {
+        "on": "辅助功能：已对助手程序 {helper} 开启",
+        "off": "辅助功能：未对助手程序 {helper} 开启"
+      },
+      "screen": {
+        "on": "录屏：已对助手程序 {helper} 开启",
+        "off": "录屏：未对助手程序 {helper} 开启"
+      },
+      "permissionFix": "请打开 系统设置 → 隐私与安全性 → {pane}，开启 {helper}。菜单栏的“{item}”可直接打开该页面。如果已经开启，它可能属于另一份 {helper}：请运行 `{command}`，然后重新开启。",
+      "pane": {
+        "accessibility": "辅助功能",
+        "screen": "录屏与系统录音"
+      },
+      "permissions": "系统权限：{error}",
+      "session": {
+        "x11": "桌面会话：X11",
+        "wayland": "桌面会话：Wayland，助手在此无法截图、点击或输入",
+        "waylandFix": "请注销，并在登录界面选择 X11 会话（“GNOME on Xorg”或“Plasma (X11)”）。",
+        "noDisplay": "桌面会话：此终端中未找到显示器"
+      },
       "model": {
         "set": "模型：{model}",
         "problem": "模型：{model}：{problem}",
@@ -899,7 +919,44 @@
         "notReady": "模型回复：未测试，请先设置模型及其密钥",
         "answered": "模型回复：{model} 已回复",
         "failed": "模型回复：{reason}"
+      },
+      "localModel": {
+        "noRuntime": "快速本地模型：未检查，助手运行环境未能启动",
+        "notUsed": "快速本地模型：未使用：{reason}。",
+        "on": "快速本地模型：已开启（locate 和 watch_and_click；首次使用时加载模型）。",
+        "onWith": "快速本地模型：已开启（locate 和 watch_and_click；首次使用时加载模型）；{effect}。",
+        "locateOnly": "快速本地模型：locate 已开启，watch_and_click 未开启：{reason}。",
+        "off": "快速本地模型：未开启：{reason}。",
+        "noReason": "未说明原因",
+        "fix": "如需开启快速本地模型，请参阅 {guide}",
+        "fixInstalled": "上述命令适用于源码目录。已安装的应用请参阅 {guide}"
+      },
+      "realtime": "任务模型（{id}）：{message}",
+      "realtimeKeys": "请在模型页设置 {variables}。",
+      "realtimeUnavailable": "此系统不支持，请选择其他任务模型。",
+      "connection": {
+        "notTested": "已配置，未测试连接。",
+        "ok": "连接成功，已断开。",
+        "untestable": "此语音不支持连接测试。"
+      },
+      "voice": {
+        "row": "语音（{id}）：{message}",
+        "off": "演示模式和隐私模式下，云端语音关闭。",
+        "dictation": "已选择系统听写，无需云端语音。",
+        "keys": "请在语音页检查 {variables}。"
+      },
+      "speechModels": {
+        "installed": "本地语音模型已安装。",
+        "missing": "请在语音页下载缺少的语音模型。",
+        "unknown": "无法检查本地语音模型，请查看语音页。"
       }
+    },
+    "microphone": {
+      "granted": "已获得麦克风权限。",
+      "notAsked": "尚未检查麦克风权限。请点击麦克风以请求权限。",
+      "look": "请在系统设置中检查麦克风权限。",
+      "off": "openSkydive 的麦克风权限未开启。请到 系统设置 → 隐私与安全性 → 麦克风 开启，也可以直接打字。",
+      "offOnWindows": "桌面应用的麦克风权限未开启。请到 设置 → 隐私和安全性 → 麦克风 开启“允许桌面应用访问麦克风”，也可以直接打字。"
     }
   }
 }

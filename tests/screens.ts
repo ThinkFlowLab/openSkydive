@@ -327,9 +327,9 @@ const row = (name: string, status: LocalModelStatus["status"], text: Said): Loca
 
 /** Values for the core's sentences, by the name of their place. */
 const VALUES: Record<string, Said> = {
-  item: asCore("native.menu.permissions"),
-  model: "maker/m1", provider: "m1", id: "m1", path: "x/python3", variable: "OPENAI_API_KEY", error: "HTTP 401", problem: "HTTP 401",
-  reason: "HTTP 401",
+  helper: "Jiuwen CUA", item: asCore("native.menu.permissions"), pane: asCore("core.setup.pane.screen"), command: "ollama pull m1", guide: "docs/local-model.md",
+  model: "maker/m1", provider: "m1", id: "m1", path: "x/python3", variable: "OPENAI_API_KEY", variables: "OPENAI_API_KEY", error: "HTTP 401", problem: "HTTP 401",
+  reason: "HTTP 401", effect: "hm", message: asCore("core.setup.connection.ok"),
 };
 /** Each sentence the core has in these groups. */
 const everyOne = (...groups: string[]): Said[] =>
@@ -409,11 +409,13 @@ const SETTINGS: [string, Screen][] = [
     set: (api) => (api.setupRows = [row("model_reply", "missing", "HTTP 401"), row("realtime", "missing", "HTTP 404"), row("model_key", "missing", "402"), row("model_reply", "missing", "timed out"), row("a", "ok", "fine"), row("b", "warn", "hm")]),
     after: pressNamed(CHECK),
   })],
-  ["models, every line of the setup check", page({ pane: "models", set: (api) => (api.setupRows = everyOne("core.setup").map((said) => row("a", "warn", said))), after: pressNamed(CHECK) })],
+  ["models, every line of the setup check", page({ pane: "models", set: (api) => (api.setupRows = everyOne("core.setup", "core.microphone").map((said) => row("a", "warn", said))), after: pressNamed(CHECK) })],
   ["models, a check with its fix", page({
     pane: "models",
     set: (api) => {
+      const fix = asCore("core.setup.localModel.fix", { guide: "docs/local-model.md" });
       api.setupRows = [{ ...row("model", "missing", asCore("core.setup.model.problem", { model: "maker/m1", problem: "HTTP 404" })), fix: asCore("core.setup.model.fix") }];
+      api.localModel = { ...row("local_model", "warn", asCore("core.setup.localModel.off", { reason: asCore("core.setup.localModel.noReason") })), fix };
     },
     after: pressNamed(CHECK),
   })],

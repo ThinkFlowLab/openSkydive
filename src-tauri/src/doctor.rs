@@ -181,59 +181,48 @@ fn setup_item() -> Said {
     }
 }
 
-fn permission(name: &'static str, label: &str, granted: bool, pane: &str, which: Permission) -> Line {
+fn permission(which: Permission, granted: bool) -> Line {
+    let (name, on, off, pane) = match which {
+        Permission::Accessibility => (
+            "accessibility_permission",
+            said!("core.setup.accessibility.on", helper = HELPER_APP),
+            said!("core.setup.accessibility.off", helper = HELPER_APP),
+            said!("core.setup.pane.accessibility"),
+        ),
+        Permission::Screen => (
+            "screen_recording_permission",
+            said!("core.setup.screen.on", helper = HELPER_APP),
+            said!("core.setup.screen.off", helper = HELPER_APP),
+            said!("core.setup.pane.screen"),
+        ),
+    };
     if granted {
-        return line(name, Status::Ok, format!("{label}: on for the agent's helper, {HELPER_APP}").into(), None);
+        return line(name, Status::Ok, on, None);
     }
     let reset: Vec<String> = tcc_services(which)
         .iter()
         .map(|service| format!("tccutil reset {service} {HELPER_BUNDLE}"))
         .collect();
-    let fix = format!(
-        "Open System Settings → Privacy & Security → {pane} and turn on {HELPER_APP}. \
-         The menu bar's Permissions and key… opens it for you. If it is already on, it may belong to \
-         another copy of {HELPER_APP}: run `{}`, then turn it on again.",
-        reset.join(" && ")
-    );
-    line(name, Status::Missing, format!("{label}: off for the agent's helper, {HELPER_APP}").into(), Some(fix.into()))
+    let item = said!("native.menu.permissions");
+    let fix = said!("core.setup.permissionFix", pane = pane, helper = HELPER_APP, item = item, command = reset.join(" && "));
+    line(name, Status::Missing, off, Some(fix))
 }
 
 fn desktop_lines(desktop: &Desktop) -> Vec<Line> {
+    let session = |status, text, fix| vec![line("desktop_session", status, text, fix)];
     match desktop {
         Desktop::MacOs(Ok(granted)) => vec![
-            permission(
-                "accessibility_permission",
-                "Accessibility",
-                granted.accessibility,
-                "Accessibility",
-                Permission::Accessibility,
-            ),
-            permission(
-                "screen_recording_permission",
-                "Screen Recording",
-                granted.screen,
-                "Screen & System Audio Recording",
-                Permission::Screen,
-            ),
+            permission(Permission::Accessibility, granted.accessibility),
+            permission(Permission::Screen, granted.screen),
         ],
-        Desktop::MacOs(Err(error)) => vec![untested("permissions", Status::Warn, format!("Permissions: {error}").into(), None)],
-        Desktop::Linux(LinuxSession::X11) => {
-            vec![line("desktop_session", Status::Ok, "Desktop session: X11".into(), None)]
+        Desktop::MacOs(Err(error)) => {
+            vec![untested("permissions", Status::Warn, said!("core.setup.permissions", error = error.clone()), None)]
         }
-        Desktop::Linux(LinuxSession::Wayland) => vec![line(
-            "desktop_session",
-            Status::Missing,
-            "Desktop session: Wayland, where the agent can't take screenshots, click or type".into(),
-            Some("Log out and pick an X11 session (\"GNOME on Xorg\" or \"Plasma (X11)\") at the login screen.".into()),
-        )],
-        Desktop::Linux(LinuxSession::NoDisplay) => {
-            vec![line(
-                "desktop_session",
-                Status::Warn,
-                "Desktop session: no display found in this terminal".into(),
-                None,
-            )]
+        Desktop::Linux(LinuxSession::X11) => session(Status::Ok, said!("core.setup.session.x11"), None),
+        Desktop::Linux(LinuxSession::Wayland) => {
+            session(Status::Missing, said!("core.setup.session.wayland"), Some(said!("core.setup.session.waylandFix")))
         }
+        Desktop::Linux(LinuxSession::NoDisplay) => session(Status::Warn, said!("core.setup.session.noDisplay"), None),
         Desktop::Windows => vec![],
     }
 }
@@ -308,43 +297,29 @@ fn ping_line(model: &ModelRef, probe: &Result<Probe, Said>) -> Line {
 
 /// The local model: optional, so it is never "missing"; off is a warning with the way to turn it on.
 pub fn local_model_line(probe: &Result<Probe, Said>, checkout: bool) -> Line {
+    const NAME: &str = "local_model";
     let Some(found) = probe.as_ref().ok().and_then(|p| p.local_model.as_ref()) else {
-        return untested(
-            "local_model",
-            Status::Warn,
-            "Fast local model: not checked, the agent runtime did not start".into(),
-            None,
-        );
+        return untested(NAME, Status::Warn, said!("core.setup.localModel.noRuntime"), None);
     };
-    let reason = found.reason.as_deref().unwrap_or("no reason given");
+    let given = found.reason.as_deref();
+    let reason = given.map_or_else(|| said!("core.setup.localModel.noReason"), Said::from);
     // The bridge's reasons name a checkout's commands (bridge/.venv, scripts/…), which an installed app has not.
-    let checkout_only = !checkout && (reason.contains("bridge/.venv") || reason.contains("scripts/"));
-    let guide = if checkout { LOCAL_MODEL_CHECKOUT } else { LOCAL_MODEL_INSTALLED };
-    let fix = Some(if checkout_only {
-        format!("The command above is for a checkout. For the installed app, see {guide}").into()
+    let names_checkout = given.is_some_and(|reason| reason.contains("bridge/.venv") || reason.contains("scripts/"));
+    let fix = Some(if checkout {
+        said!("core.setup.localModel.fix", guide = LOCAL_MODEL_CHECKOUT)
+    } else if names_checkout {
+        said!("core.setup.localModel.fixInstalled", guide = LOCAL_MODEL_INSTALLED)
     } else {
-        format!("To turn on the fast local model, see {guide}").into()
+        said!("core.setup.localModel.fix", guide = LOCAL_MODEL_INSTALLED)
     });
     if !found.agent {
-        return line("local_model", Status::Warn, format!("Fast local model: not used: {reason}.").into(), fix);
+        return line(NAME, Status::Warn, said!("core.setup.localModel.notUsed", reason = reason), fix);
     }
-    match (found.locate, found.watch_and_click) {
-        (true, true) => {
-            let stream = found.stream.as_deref().map(|effect| format!("; {effect}")).unwrap_or_default();
-            line(
-                "local_model",
-                Status::Ok,
-                format!("Fast local model: on (locate and watch_and_click; the model loads at its first use){stream}.").into(),
-                None,
-            )
-        }
-        (true, false) => line(
-            "local_model",
-            Status::Warn,
-            format!("Fast local model: locate is on; watch_and_click is off: {reason}.").into(),
-            fix,
-        ),
-        _ => line("local_model", Status::Warn, format!("Fast local model: off: {reason}.").into(), fix),
+    match (found.locate, found.watch_and_click, found.stream.as_deref()) {
+        (true, true, None) => line(NAME, Status::Ok, said!("core.setup.localModel.on"), None),
+        (true, true, Some(effect)) => line(NAME, Status::Ok, said!("core.setup.localModel.onWith", effect = effect), None),
+        (true, false, _) => line(NAME, Status::Warn, said!("core.setup.localModel.locateOnly", reason = reason), fix),
+        _ => line(NAME, Status::Warn, said!("core.setup.localModel.off", reason = reason), fix),
     }
 }
 
