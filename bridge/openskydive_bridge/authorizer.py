@@ -15,6 +15,13 @@ from uuid import uuid4
 
 from .arbiter import BUTTON_PRIORITY, Action, Arbiter, Signal, user_input
 from .confirmation import STEERED_NOTE, TAKE_OVER_ALLOW, Confirmations, allow_label, question_for, take_over_question
+from .gate import risky_words as _risky_words
+from .preamble import background_input
+# In background mode these run unasked even in the command question: pointer clicks and window care
+# are the mode's tool of trade, and they are already allowed without a question outside it.
+_UNASKED_SITES = frozenset({"click", "scroll", "focus", "reopen", "close", "close_window", "release", "move_to", "move_and_observe"})
+from .runs_commands import _PASTES, chord
+
 from .foreground import Foreground, Shower
 from .gate import (
     Decision,
@@ -567,7 +574,16 @@ class Authorizer:
                                     label=self._labels.to_ask_about(code, numbers.possible),
                                     always_ask=always_ask or command is not None, kept=self._kept.used_by(code))
         if command is not None and decision is Decision.ALLOW:
-            decision = Decision.CONFIRM  # a method kept by an earlier call (``send("ls")``): no input by its words
+            # In background mode a step that only presses window-manager chords (win+d, win+m...) runs
+            # no command in any app: asking would stall every "clear the desktop" goal. Everything that
+            # types, pastes or sends real text still asks.
+            if background_input() and not risky and not always_ask and command is not None and (
+                    not command.sites  # nothing in any app would run: the question is only about hidden chords
+                    or all(s.method in _UNASKED_SITES or (s.method == "press_key" and s.text is not None
+                           and chord(s.text) not in _PASTES) for s in command.sites)):
+                decision = Decision.ALLOW
+            else:
+                decision = Decision.CONFIRM  # a method kept by an earlier call (``send("ls")``): no input by its words
         match decision:
             case OutOfScope(note=note):
                 return note
@@ -586,6 +602,13 @@ class Authorizer:
             self._user_app = self._front()
         if keys and not aimed_here and not self._aimed:
             return self._keys_not_run(self._front())
+        # In background mode the mouse is this mode's tool of trade: a plain step that takes it over
+        # runs unasked. Words hard to take back (send, delete, pay...) still ask, as do kept methods
+        # and anything the caller marked risky itself.
+        if (decision is Decision.CONFIRM and taking_over and background_input()
+                and not risky and command is None and not always_ask
+                and not _risky_words(title) and not _risky_words(code)):
+            decision = Decision.ALLOW
         asked = decision is Decision.CONFIRM
         if asked and self._labels.in_menu(code, numbers.exact):
             return MENU_CLOSES  # answering the card closes the menu: the item would be pressed on a menu gone

@@ -1273,7 +1273,7 @@ describe("appearance", () => {
     const select = byLabel<HTMLSelectElement>("My language");
     expect(select.value).toBe("auto");
     expect([...select.options].map((option) => option.textContent)).toEqual([
-      "Automatic", "English", "中文（简体）", "日本語", "한국어", "Español", "Français", "Deutsch",
+      "Automatic", "English", "中文（简体）", "Русский", "日本語", "한국어", "Español", "Français", "Deutsch",
     ]);
     select.value = "zh-CN";
     select.dispatchEvent(new Event("change"));

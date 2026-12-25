@@ -29,6 +29,7 @@ LANGUAGES: dict[str, Language] = {
     "es": Language("Spanish", "es-ES", "La persona habla sobre todo en español y a veces mezcla palabras en inglés."),
     "fr": Language("French", "fr-FR", "La personne parle surtout en français et mélange parfois des mots anglais."),
     "de": Language("German", "de-DE", "Die Person spricht meist Deutsch und mischt manchmal englische Wörter ein."),
+    "ru": Language("Russian", "ru-RU", "Говорящий говорит в основном по-русски и иногда вставляет английские слова."),
 }
 TAGS = tuple(LANGUAGES)
 

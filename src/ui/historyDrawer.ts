@@ -19,6 +19,7 @@ export class HistoryDrawer {
   private rows: Row[] = [];
   private shown = false;
   private zh = false;
+  private ru = false;
   private busy = false;
 
   constructor(
@@ -26,10 +27,11 @@ export class HistoryDrawer {
     private readonly onReuse: (text: string) => void,
   ) {}
 
-  update(shown: boolean, busy: boolean, zh = false): void {
-    const changed = zh !== this.zh;
+  update(shown: boolean, busy: boolean, zh = false, ru = false): void {
+    const changed = zh !== this.zh || ru !== this.ru;
     this.zh = zh;
-    setAttr(this.node, "aria-label", zh ? "历史" : "History");
+    this.ru = ru;
+    setAttr(this.node, "aria-label", zh ? "历史" : ru ? "История" : "History");
     setShown(this.node, shown);
     const ended = this.busy && !busy;
     this.busy = busy;
@@ -59,7 +61,7 @@ export class HistoryDrawer {
   }
 
   private fill(items: HistoryItem[]): void {
-    if (items.length === 0) return this.say(this.zh ? "暂无已结束的任务。" : "No finished tasks yet.");
+    if (items.length === 0) return this.say(this.zh ? "暂无已结束的任务。" : this.ru ? "Завершённых задач пока нет." : "No finished tasks yet.");
     this.rows = items.map((item) => this.row(item));
     this.node.replaceChildren(...this.rows.map((row) => row.node));
   }
@@ -69,16 +71,16 @@ export class HistoryDrawer {
     const head = el("button", { type: "button", class: "past-head", "aria-expanded": "false" }, [
       el("span", { class: "past-dot", "aria-hidden": "true" }),
       el("span", { class: "past-request" }, [request]),
-      el("span", { class: "past-when" }, [historyWhen(item.atMs, Date.now(), this.zh)]),
+      el("span", { class: "past-when" }, [historyWhen(item.atMs, Date.now(), this.zh, this.ru)]),
     ]);
-    const reuse = el("button", { type: "button", class: "btn past-reuse" }, [this.zh ? "编辑并重新执行" : "Edit and run again"]);
+    const reuse = el("button", { type: "button", class: "btn past-reuse" }, [this.zh ? "编辑并重新执行" : this.ru ? "Открыть и повторить" : "Edit and run again"]);
     reuse.disabled = this.busy;
     reuse.addEventListener("click", () => this.onReuse(item.request));
     const known = MODES.find((info) => info.mode === item.mode);
-    const mode = known === undefined ? item.mode : modeInfo(known.mode, this.zh).label;
+    const mode = known === undefined ? item.mode : modeInfo(known.mode, this.zh, this.ru).label;
     const body = el("div", { class: "past-body" }, [
       el("p", { class: "past-summary" }, [item.summary || item.outcome]),
-      el("p", { class: "past-meta" }, [`${mode} · ${historyMeta(item.steps, item.durationMs, this.zh)}`]),
+      el("p", { class: "past-meta" }, [`${mode} · ${historyMeta(item.steps, item.durationMs, this.zh, this.ru)}`]),
       reuse,
     ]);
     body.hidden = true;

@@ -10,6 +10,12 @@ PLAIN_QUESTION = "Continue?"
 PLAIN_ALLOW = "Allow"
 TAKE_OVER = "Take over your mouse and keyboard"
 TAKE_OVER_ALLOW = "Take over"
+# The same words for a title in Russian: the person's pick ("My language") names the titles' language.
+_RU = re.compile("[\u0400-\u04FF]")
+_RU_PLAIN_QUESTION = "Продолжить?"
+_RU_PLAIN_ALLOW = "Разрешить"
+_RU_TAKE_OVER = "Взять управление мышью и клавиатурой"
+_RU_TAKE_OVER_ALLOW = "Разрешить"
 
 # Risky verbs as step titles often carry them, and as a question should.
 _INSTRUCTIONS = {
@@ -43,7 +49,9 @@ def _verb_and_rest(title: str) -> tuple[str, str]:
 def question_for(title: str) -> str:
     """The step title turned into a question, such as "Send the reply?"."""
     text = " ".join(_verb_and_rest(title)).rstrip(".!?… ").strip()
-    return f"{text}?" if text else PLAIN_QUESTION
+    if text:
+        return f"{text}?"
+    return _RU_PLAIN_QUESTION if _RU.search(title) else PLAIN_QUESTION
 
 
 def take_over_question(title: str, keys_into: str | None = None) -> str:
@@ -52,6 +60,11 @@ def take_over_question(title: str, keys_into: str | None = None) -> str:
     keys_into: the app in front, for a step whose keys go to whichever app that is.
     """
     text = " ".join(_verb_and_rest(title)).rstrip(".!?… ").strip()
+    if _RU.search(title):
+        question = f"{_RU_TAKE_OVER}, чтобы {text[0].lower()}{text[1:]}?" if text else f"{_RU_TAKE_OVER}?"
+        if keys_into:
+            question += f" Клавиши уйдут в {keys_into} — приложение, которое сейчас впереди."
+        return question
     question = f"{TAKE_OVER} to {text[0].lower()}{text[1:]}?" if text else f"{TAKE_OVER}?"
     if keys_into:
         question += f" The keys go to {keys_into}, the app in front now."
@@ -66,7 +79,7 @@ def allow_label(title: str) -> str:
     """The word on the button that lets the step run: its verb, or a plain word when the first one may be no verb."""
     verb, _ = _verb_and_rest(title)
     if not verb or (_CJK.search(title) and not _known_verb(verb)):
-        return PLAIN_ALLOW
+        return _RU_PLAIN_ALLOW if _RU.search(title) else PLAIN_ALLOW
     return verb.capitalize()
 
 

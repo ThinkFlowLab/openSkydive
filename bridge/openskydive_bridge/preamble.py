@@ -49,6 +49,13 @@ _BATCH = (
 _WINDOWS_BATCH = _BATCH + (
     "Include predictable type and key steps for the same target in that plan. "
     "Stop the plan at a focus change, dialog or page load. "
+    "When the goal is on the desktop or a desktop icon sits behind open windows, clear the screen "
+    "first: press_key('win+d') shows the desktop, and press_key('win+d') again brings the windows "
+    "back. Minimize windows with win+d rather than closing them. "
+    "Before you set done, prove the result on Windows: list the windows or take a screenshot and read "
+    "back which window, app or folder is really in front. Never claim a window, folder or state "
+    "you have not just read from the screen. If what you wanted differs (minimize, not close; the "
+    "desktop, not the taskbar), say so in the summary instead of claiming success."
 )
 _VERIFY = (
     "Read the full tree before input. Use element IDs from that read, never line numbers. "

@@ -16,7 +16,7 @@ export type BrainId = "qwen-omni" | "gemini-live";
 export type TaskModel = "configured" | BrainId;
 
 /** "My language": the language the person speaks and types in, as a tag; "auto" lets each model guess (src-tauri/src/language.rs). */
-export type Language = "auto" | "en" | "zh-CN" | "ja" | "ko" | "es" | "fr" | "de";
+export type Language = "auto" | "en" | "zh-CN" | "ja" | "ko" | "es" | "fr" | "de" | "ru";
 
 /** Mirrors `Settings` in src-tauri/src/settings.rs. */
 export interface Settings {

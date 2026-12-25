@@ -1013,6 +1013,7 @@ fn put_into_effect(app: &AppHandle, core: &Core, settings: &Settings) {
     }
     if before.ui_language != settings.ui_language {
         refresh_tray(app);
+        let _ = build_mascot_menu(app);
     }
     nudge_update_check(core, &before, settings);
     if before.shortcuts != settings.shortcuts {
@@ -1865,7 +1866,10 @@ fn hides_mascot(menu_choice: &str) -> bool {
 }
 
 fn build_mascot_menu(app: &AppHandle) -> tauri::Result<()> {
-    let menu = MenuBuilder::new(app).text(HIDE_MASCOT, "Hide until next start").build()?;
+    let ru = app.state::<Core>().store.load().ui_language == crate::settings::UiLanguage::Russian;
+    let zh = app.state::<Core>().store.load().ui_language == crate::settings::UiLanguage::SimplifiedChinese;
+    let hide = if zh { "隐藏到下次启动" } else if ru { "Спрятать до следующего запуска" } else { "Hide until next start" };
+    let menu = MenuBuilder::new(app).text(HIDE_MASCOT, hide).build()?;
     app.manage(MascotMenu { menu });
     // This hears every menu's choices, the tray's too.
     app.on_menu_event(|app, event| {
@@ -2262,20 +2266,22 @@ const MENU_ICON: tauri::image::Image<'static> = tauri::include_image!("icons/32x
 const TRAY: &str = "main";
 
 fn tray_menu(app: &AppHandle, update: Option<&Update>) -> tauri::Result<Menu<tauri::Wry>> {
-    let zh = app.state::<Core>().store.load().ui_language == crate::settings::UiLanguage::SimplifiedChinese;
+    let ui = app.state::<Core>().store.load().ui_language;
+    let zh = ui == crate::settings::UiLanguage::SimplifiedChinese;
+    let ru = ui == crate::settings::UiLanguage::Russian;
     let setup = if cfg!(target_os = "macos") { "权限与密钥…" } else { "设置与密钥…" };
     let menu = MenuBuilder::new(app).icon("about", "openSkydive", MENU_ICON);
     let menu = match update {
-        Some(update) => menu.text("update", if zh { format!("发现新版本 {}", update.version) } else { format!("Update available: {}", update.version) }),
+        Some(update) => menu.text("update", if zh { format!("发现新版本 {}", update.version) } else if ru { format!("Доступно обновление: {}", update.version) } else { format!("Update available: {}", update.version) }),
         None => menu,
     };
     menu.separator()
-        .text("open", if zh { "打开 openSkydive" } else { "Open openSkydive" })
-        .text("history", if zh { "任务历史" } else { "History" })
-        .text("settings", if zh { "设置…" } else { "Settings…" })
-        .text("welcome", if zh { setup } else { permissions::SETUP_ITEM })
+        .text("open", if zh { "打开 openSkydive" } else if ru { "Открыть openSkydive" } else { "Open openSkydive" })
+        .text("history", if zh { "任务历史" } else if ru { "История задач" } else { "History" })
+        .text("settings", if zh { "设置…" } else if ru { "Настройки…" } else { "Settings…" })
+        .text("welcome", if zh { setup } else if ru { if cfg!(target_os = "macos") { "Права и ключи…" } else { "Настройка и ключи…" } } else { permissions::SETUP_ITEM })
         .separator()
-        .text("quit", if zh { "退出 openSkydive" } else { "Quit openSkydive" })
+        .text("quit", if zh { "退出 openSkydive" } else if ru { "Выйти из openSkydive" } else { "Quit openSkydive" })
         .build()
 }
 

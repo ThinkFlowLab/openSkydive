@@ -24,6 +24,8 @@ pub enum Language {
     French,
     #[serde(rename = "de")]
     German,
+    #[serde(rename = "ru")]
+    Russian,
 }
 
 impl Language {
@@ -38,6 +40,7 @@ impl Language {
             Language::Spanish => "es",
             Language::French => "fr",
             Language::German => "de",
+            Language::Russian => "ru",
         })
     }
 }
