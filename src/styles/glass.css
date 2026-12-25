@@ -484,7 +484,7 @@ body {
 .segment:disabled:not([aria-pressed="true"]) { opacity: 0.45; }
 .segment[aria-pressed="true"] { background: rgba(255, 255, 255, 0.22); color: var(--text); }
 
-/* Starter prompts and quick tips shown on a fresh empty prompt */
+/* Demo's scripted task, before the first task */
 .starters { padding: 8px 10px 4px; margin-top: 4px; border-top: 1px solid rgba(255, 255, 255, 0.1); display: flex; flex-direction: column; gap: 6px; }
 .starter-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .starter-label { font-size: 12px; font-weight: 600; color: var(--meta); margin-right: 2px; }

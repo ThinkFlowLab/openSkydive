@@ -794,6 +794,15 @@ describe("who is listening", () => {
     expect(note().hidden).toBe(true);
   });
 
+  it("keeps the mic beside heard words while dictation connects again, and hides it beside typed ones", () => {
+    show = createView(root, () => {}, () => NO_KEY_LABELS, { available: true, stopped: "Connecting to speech recognition…" }, noHistory);
+    const shown = (): boolean => !root.querySelector<HTMLElement>("button.mic")!.hidden;
+    show(state([{ type: "ui/open" }, { type: "heard", task: "", text: "export the report", final: false }]));
+    expect([input().value, pressed(), shown()]).toEqual(["export the report", "false", true]);
+    show(state([{ type: "ui/open" }, { type: "ui/typed", text: "export the report" }]));
+    expect([input().value, pressed(), shown()]).toEqual(["export the report", "false", false]);
+  });
+
   it("says it does not listen while a task runs, whatever stopped it before", () => {
     show = createView(root, () => {}, () => NO_KEY_LABELS, { available: true, stopped: "No microphone was found." }, noHistory);
     show(state([...started, { type: "ui/open" }]));
