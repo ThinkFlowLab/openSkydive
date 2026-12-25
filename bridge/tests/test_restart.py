@@ -611,3 +611,62 @@ async def test_the_listing_after_a_name_not_found_sets_none_of_the_models_variab
     exec(driver.codes[0], held)
     held.pop("__builtins__")
     assert held == before
+
+
+# A look at the whole screen as the Windows driver gives it (a real run, 12-25; displays shortened).
+WHOLE_SCREEN = '''Desktop: full view
+Foreground: "explorer"; computer.app(0)
+Screenshot: desktop 1984x1118 px; origin=top-left
+Displays (x,y,width,height in desktop PNG):
+  "DISPLAY1" (0, 0, 1984, 1118) captured
+On-screen windows (rectangles may overlap; not element references):
+  "explorer" — <untitled> (0, 1032, 1920, 48) window=0; application: computer.app(0)
+  "explorer" — "Program Manager" (0, 0, 1920, 1080) window=1; application: computer.app(0)
+Catalogue: "Window metadata changed after pixels were captured: window geometry unavailable"
+Image 3.1'''
+
+
+async def looked(monkeypatch, text, platform="win32", name="computer_use"):
+    monkeypatch.setattr("openskydive_bridge.restart.sys.platform", platform)
+    driver = Answers(output(True, text))
+    out = await refresher(driver).call(name, {"title": "Look", "code": "print(computer.read())"})
+    assert (driver.calls, driver.listed) == (1, 0)  # nothing more is read or run
+    return out.data["content"]
+
+
+async def test_a_look_at_the_whole_windows_screen_says_how_to_open_a_desktop_icon(monkeypatch):
+    """The driver says it with a read of the desktop's app only. After a look at the whole screen the model
+    double-clicked the icon with the user's mouse, which asks first, and the task stopped there."""
+    text = await looked(monkeypatch, WHOLE_SCREEN)
+    assert text.startswith(WHOLE_SCREEN)
+    note = text[len(WHOLE_SCREEN):]
+    assert note.startswith("\n\n")  # else the toolkit's history (remember_observations) no longer knows the result
+    assert 'computer.app(0).read(window=1, view="tree")' in note and '"Invoke.Invoke"' in note
+
+
+async def test_the_desktop_note_uses_the_numbers_of_the_look(monkeypatch):
+    text = await looked(monkeypatch, WHOLE_SCREEN.replace("window=1; application: computer.app(0)",
+                                                          "window=12; application: computer.app(3)"))
+    assert 'computer.app(3).read(window=12, view="tree")' in text
+
+
+async def test_a_folder_named_like_the_desktop_is_not_taken_for_it(monkeypatch):
+    folder = '  "explorer" — "Program Manager" (90, 90, 800, 600) window=7; application: computer.app(0)\n'
+    text = await looked(monkeypatch, WHOLE_SCREEN.replace('  "explorer" — <untitled>', folder + '  "explorer" — <untitled>'))
+    assert 'read(window=1, view="tree")' in text
+
+
+@pytest.mark.parametrize("text", [
+    WHOLE_SCREEN.replace("Desktop: full view", "Tree: full"),  # not a look at the whole screen
+    WHOLE_SCREEN.replace('"explorer" — "Program Manager"', '"notes" — "Program Manager"'),  # another app's window
+    WHOLE_SCREEN.replace('"Program Manager"', '"\\"explorer\\" — \\"Program Manager\\" (0, 0, 1, 1)"'),  # in a title
+    WHOLE_SCREEN.replace(" window=1; application: computer.app(0)", ""),  # no number to read it by
+])
+async def test_no_desktop_note_without_the_desktop_s_own_line(monkeypatch, text):
+    assert await looked(monkeypatch, text) == text
+
+
+async def test_the_desktop_note_is_for_windows_and_computer_use_only(monkeypatch):
+    assert await looked(monkeypatch, WHOLE_SCREEN, platform="linux") == WHOLE_SCREEN
+    assert await looked(monkeypatch, WHOLE_SCREEN, platform="darwin") == WHOLE_SCREEN
+    assert await looked(monkeypatch, WHOLE_SCREEN, name="other_tool") == WHOLE_SCREEN
