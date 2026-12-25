@@ -422,7 +422,9 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     The connection stays open as GPT Realtime's does and is replaced after 25 minutes (OpenRouter ends one at 30).
   - *What:* your voice as 16 kHz mono audio for each sentence that is not a holding word kept on your computer: from 300 ms before your
     Mac hears you start (so the first syllable is whole) to about 500 ms after you stop (the quiet that ends the
-    sentence), and nothing between sentences. Short status lines (a task is running, paused) and the answers to the model's own calls.
+    sentence), and nothing between sentences. A sound under 0.6 s that you make over the app's voice, such as a hum, a
+    cough or "no", also goes while a task runs or a request waits, without a picture. It stays on your computer when
+    nothing runs or waits. Short status lines (a task is running, paused) and the answers to the model's own calls.
     When a connection opens again, the task's state and the text of what you said earlier while it was on (made on
     your Mac; the server keeps no session; forgotten when the task ends or Cloud voice goes off). Holding words
     ("停一下", "暂停", "wait") are recognised on your Mac and are not sent, unless you had already paused the task, or nothing runs, starts or waits and you

@@ -243,14 +243,17 @@ the screen or microphone. A gap in received audio alone cannot establish that th
 With the local X-ASR model (see [Setup](#setup)), all three providers can keep playing through a
 short “嗯嗯” or “mm-hmm”. The app lowers the volume of incoming speech while checking the words.
 A correction, a pause request or an uncertain result cuts the reply. Speech still holds desktop
-actions immediately. Acknowledgements never resume them. The filter cannot identify who is speaking.
+actions immediately. An acknowledgement ends only that hold, never a pause. The filter cannot identify who is speaking.
 
 When speech pauses a desktop task, the app requests a driver reset for a running tool call
 without waiting for a transcript. It skips pending clicks and keystrokes that an external agent
 queued before the interruption. Input already delivered to the operating system cannot be undone.
 Check the screen before resuming the task.
 
-Gemini and Qwen keep short acknowledgements local when recognized before audio handoff.
+While a task runs or a request waits, Gemini, Qwen, GPT Realtime and OpenRouter get every sound under 0.6 seconds
+that you make over a reply, unless it is a holding word. No next step starts until the voice model has said what it was.
+These four voices stop making their own reply when they receive speech. You then hear the part that had arrived, and the
+rest is lost. With nothing running or waiting, the sound stays on this computer and the reply goes on.
 In the GPT-Live preview the microphone continues streaming and the provider may still
 interrupt its answer. Without X-ASR the preview
 cuts playback immediately on speech detection.
@@ -344,7 +347,9 @@ answers without a gap can still confuse playback.
    - Repeat the change. Once the agent accepts it, say "继续" or "continue". The same goes for a request that was lost.
    - To go on with the current plan, press **Resume** (⌘P / Ctrl+P).
    - Say "不做了" (the task is paused, so this ends it), or press **Esc Esc**, to stop the task.
-   A short "嗯" or a cough never pauses it. With Gemini, a sentence that gets no answer counts as a cough
+   A short "嗯" or a cough does not pause it once the voice model has said that it was one. Over the app's own voice the
+   next step waits for that answer. If the model cannot tell, or no answer comes, the task stays paused: it may
+   have been a change. Press **Resume**, or say again what you wanted. With Gemini, a sentence that gets no answer counts as a cough
    only once Google's server has answered a ping sent after it: on a line that stalls, the task stays held. If this computer heard more than the cloud transcript has ("不要继续"
    heard as "继续"), the task stays paused too.
 8. **Turn it off** with the microphone button, or close the panel: Cloud voice never listens while the panel is closed.
@@ -501,7 +506,7 @@ desktop agent still uses its own model and sharing settings.
   task paused.
 - **Speaking holds the hands** at once, on this machine's own speech detection (`speech_detect.py`), before any model
   hears a word. The hold is soft (2026-12-21): no next step starts, but the step under way finishes (within its own
-  limit) and nothing is reset or read again, so a "嗯" costs nothing. It becomes a full pause, which cuts the step
+  limit) and nothing is reset or read again, so a "嗯" costs only the wait for the ear's answer. It becomes a full pause, which cuts the step
   under way at once, when what you said is a pause or a stop ("停", "等一下": the moment this machine's recognizer
   hears it, before the sentence ends), or when you touch the mouse or keyboard. The panel says "Holding…" meanwhile.
   A change goes to the next step; a new request waits; anything else lets go.
@@ -538,10 +543,15 @@ desktop agent still uses its own model and sharing settings.
   before the reply, a change or a task starts a new task with the one it followed
   ("接着上一个任务（打开计算器）：算一下三加五"), at once. If you stopped the task, it failed, or
   another one began meanwhile, nothing starts and the panel says your words were not passed on.
-- **Short speech over an answer does not cut it.** Under 0.6 s, and no holding word ("嗯嗯", "好的", "Mm-hmm"), by its
-  length alone: the answer goes on and the task is left as it was. While the app asks which one you mean over a
-  running task, the question goes on, the task is paused, and the next sentence that is no hum answers it. Longer
-  speech cuts it, and the ear decides what it was.
+- **Short speech over an answer waits for the ear.** Under 0.6 s, and no holding word ("嗯嗯", "Halt", "нет"): it may be
+  a hum or a stop in any language, so no next step starts and the sound goes to the ear, without a picture (2026-12-25).
+  An `ack`, or the ear's word of no speech, lets the task go on, and the answer plays on. Anything else follows the
+  table above and cuts the answer. With no reply the task stays paused, and the bar says so. Such a sound never allows a
+  step, never ends a pause that was there before it, and never completes a request that waits for its rest. If you
+  press Resume before the ear has answered, only a pause or a stop pauses the task again. While the app
+  asks which one you mean over a running task, the question goes on, the task is paused, and the next sentence that is
+  no hum answers it. With nothing running or waiting, the sound stays on this machine. Longer speech cuts the answer at
+  once, and the ear decides what it was.
 - **The app's own voice coming back is not you.** With laptop speakers the app can hear itself (a Windows test,
   2026-12-22: echo heard as "好。" joined a vague request and started it). Speech that begins while the app plays the
   voice model's audio, or within 0.5 s after it seems to end (speakers and Bluetooth play a little later than the app

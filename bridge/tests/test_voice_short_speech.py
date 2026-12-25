@@ -63,6 +63,8 @@ async def test_after_the_hum_a_spoken_continue_goes_on_as_it_does_without_one(hu
         if hum:
             await short_speech(app, spotter, hum)
         await app.backend.says(LiveEvent("turn_done"))
+        if hum:
+            await app.backend.says(LiveEvent("heard", text=hum), ear("ack", hum), LiveEvent("turn_done"))
         app.live._overlap.until = 0.0
         spotter.final = spotter.partial = "继续"
         await app.speak("继续")

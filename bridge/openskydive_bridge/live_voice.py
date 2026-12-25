@@ -450,6 +450,7 @@ class _Turn:
     speaking: float = 0.0  # event-loop time the last audio of its reply came
     slow: bool = False  # the bar was told the line is slow
     overlapped: bool = False  # still check the final words if playback had to stop before recognition
+    short_over_reply: bool = False  # under ``ACK_UNDER_S`` over the app's voice: a hum or a "stop" in any language
     withheld: bool = False  # no more of it leaves the computer: no local command model, a slow line, too long, or a gap in it
     cut_in: bool = False  # it may have begun before this microphone was open, or it is the rest of one that did
     broken_off: bool = False  # it was ended here, in the middle of speech
@@ -960,9 +961,18 @@ class LiveVoice:
     def _nothing_to_hold(self) -> bool:
         """Whether nothing runs, is on its way, waits or is still undecided, so that a pause would do nothing."""
         asked = self._vague is not None and self._vague[1] == self._task_epoch  # "which one?" waits for its answer
-        if self._hands.running() or self._starting() or self._late_start() or self._request_waits() or asked:
-            return False
-        return all(said is None or self._handled(said) for said in (*self._pending, self._before))
+        return not asked and self._nothing_acts() and all(
+            said is None or self._handled(said) for said in (*self._pending, self._before))
+
+    def _nothing_acts(self) -> bool:
+        """Whether no task runs, is on its way or waits."""
+        return not (self._hands.running() or self._starting() or self._late_start() or self._request_waits())
+
+    def _nothing_to_stop(self) -> bool:
+        """Whether a short sound over a reply has nothing to hold: nothing acts, and what is still undecided is only the
+        reply being heard, which may do nothing any more (``playback_only``)."""
+        return self._nothing_acts() and all(said is None or said.playback_only or self._handled(said)
+                                            for said in (*self._pending, self._before))
 
     def _undecided(self, last: "_Turn | None") -> bool:
         """Whether a sentence said in this task still waits to be decided: a "continue" alone does not go on then."""
@@ -1479,7 +1489,11 @@ class LiveVoice:
         self._mark("live_input_pause", source=source, during_voice=during_voice)
 
     def resumed_by_button(self) -> None:
-        """Resume was pressed: the user goes on with the plan as it is, whatever was lost before."""
+        """Resume was pressed: the user goes on with the plan as it is, whatever was lost before. A short sound still
+        without its answer pauses the task again only if the model says that it was a pause or a stop."""
+        for turn in (*self._pending, self._turn):
+            if turn is not None and turn.short_over_reply:
+                turn.held = False
         self._settle_all()
         self._unchecked = None
         self._drop_owed()
@@ -1653,10 +1667,7 @@ class LiveVoice:
         turn.question = asked[0] if asked else ""
         spotter = self._ready_spotter()
         if spotter is not None:
-            self._overlap.start(self._clock(), self._pending[0].n if self._pending else None)
-            turn.overlapped = self._overlap.checking
-            if self._overlap.checking and self._pending:
-                self._pending[0].playback_only = True
+            self._begins_over(turn)
         if not self._overlap.checking:
             self._cut_reply()
         turn.started = self._speech_started
@@ -1691,6 +1702,14 @@ class LiveVoice:
             return
         if self._backend is not None and not turn.local:
             await self._send(self._backend.speech_start)
+
+    def _begins_over(self, turn: _Turn) -> None:
+        """Whether it begins over a reply. The sentence whose reply is being heard may do nothing any more."""
+        first = self._pending[0] if self._pending else None
+        self._overlap.start(self._clock(), None if first is None else first.n)
+        turn.overlapped = self._overlap.checking
+        if turn.overlapped and first is not None and first is self._heard_of:
+            first.playback_only = True
 
     def _cut_before(self, turn: _Turn) -> _Turn | None:
         """The sentence that it began right after, if that one was cut."""
@@ -1739,7 +1758,7 @@ class LiveVoice:
 
     async def _hand_over(self, turn: _Turn) -> None:
         """The sentence is no short command: the model gets it, from its first syllable."""
-        if self._overlap.checking:  # nor a hum: many words came before ``ACK_UNDER_S``
+        if self._overlap.checking and not turn.short_over_reply:  # nor a hum: many words came before ``ACK_UNDER_S``
             self._cut_reply()
         turn.local = False
         buffer, turn.buffer = turn.buffer, []
@@ -1882,19 +1901,12 @@ class LiveVoice:
             if said is not None:
                 turn.local_words = said
                 turn.cut_in &= not says_again(said, turn.repeats)
-                if (turn.overlapped and turn.local and not self._answers_check(turn)
-                        and possible_ack(said, turn.audio_s, final=True)):
-                    # Short speech over a reply ("嗯", by its length: RFC v2) never cuts it, nor submits the audio or
-                    # picture, grants a tool call or resumes a task; the task is left as it was before the user spoke.
-                    self._overlap.checking = False
-                    if turn.picture is not None:
-                        turn.picture.cancel()
-                    turn.buffer.clear()
-                    self._keep_held_for(self._before)
-                    turn.spoken = turn.handled = True
-                    await self._turn_done(hold_note="Task paused. Say continue or press Resume.")
-                    return
-                if self._overlap.checking:
+                turn.short_over_reply = (turn.overlapped and turn.local and not self._answers_check(turn)
+                                         and possible_ack(said, turn.audio_s, final=True))
+                if turn.short_over_reply:
+                    if await self._stays_here(turn):
+                        return
+                elif self._overlap.checking:
                     self._cut_reply()
                 decided = await self._decide(turn, said, source="local") if turn.local else None
                 if decided is not None:
@@ -1914,6 +1926,20 @@ class LiveVoice:
             self._waiting = asyncio.create_task(self._finish_after_open(turn, self._connecting))
             return
         await self._finish_speech(turn)
+
+    async def _stays_here(self, turn: _Turn) -> bool:
+        """A short sound over a reply goes to the model without a picture. With nothing to stop it ends here, and the reply
+        goes on."""
+        if turn.picture is not None:
+            turn.picture.cancel()
+            turn.picture = None
+        if not self._nothing_to_stop():
+            self._keep_held_for(self._before)
+            return False
+        turn.buffer.clear()
+        turn.spoken = turn.handled = True
+        await self._turn_done()
+        return True
 
     def _may_lack_words(self, turn: _Turn) -> bool:
         """A cut sentence, unless it was a noise with no words and no task runs."""
@@ -2093,6 +2119,11 @@ class LiveVoice:
             if self._turn is turn:
                 await self._turn_done(hold_note=turn.why or UNDELIVERED_EN)
 
+    def _tell_why(self, turn: _Turn) -> None:
+        """Why no reply comes, on the bar; the notice of the pause says it when a held task is about to be paused for it."""
+        if not (self._hands.soft_held() and self._words_of(turn)):
+            self._alert(turn.why)
+
     def _qwen_missing_reply(self, turn: _Turn) -> None:
         """Classify the loss. The existing no-reply and pause paths own all transcript recovery."""
         if turn.question or self._hands.asking() or not self._got_nothing(turn):
@@ -2103,7 +2134,7 @@ class LiveVoice:
                 chinese = _SYLLABLE.search(turn.local_words or " ".join(self._lines))
                 en = "Qwen disconnected before confirming receipt." if turn.disconnected else "Qwen did not confirm receipt."
                 turn.why = ("Qwen 未确认收到语音，未执行。重连后请重说。" if chinese else en + " Repeat after reconnecting.")
-                self._alert(turn.why)
+                self._tell_why(turn)
                 turn.loss_told = True
             return
         if not heard:
@@ -2417,6 +2448,15 @@ class LiveVoice:
             if self.sound:
                 self._sounds(turn.n, self._clock())
 
+    def _settle_reply(self, turn: _Turn | None, keep: bool) -> None:
+        """The model answers a short sound: the reply it was made over goes on (``keep``) or is cut. Only the first answer
+        counts, as what plays later is the answer itself."""
+        if turn is None or not turn.short_over_reply or turn is not self._turn or turn.called or turn.reply_bytes:
+            return
+        self._overlap.checking = False
+        if not keep:
+            self._stop_sound()
+
     def _reply_said(self, text: str, any_order: bool) -> None:
         """Words of a reply. Sent in no order (Gemini), the ones for a sentence begun near the app's own voice may be late
         ones of the reply played then: they count as heard before that sentence."""
@@ -2446,6 +2486,7 @@ class LiveVoice:
             case "audio":
                 turn = self._pending[0] if self._pending else None
                 if turn is not None:
+                    self._settle_reply(turn, keep=False)
                     turn.reply_bytes += len(event.data)
                     turn.unsaid = False
                     turn.speaking = asyncio.get_running_loop().time()
@@ -2563,6 +2604,7 @@ class LiveVoice:
         the user asked for something more ("好的，改成发给李四" as a yes and a change), and then nothing goes on."""
         turn = self._pending[0] if self._pending else None
         first = turn is None or not turn.called
+        self._settle_reply(turn, keep=event.args.get("kind") == "ack")
         # A mislabelled standalone resume must wait for turn_done and pass the very same
         # transcript, echo, pause-owner, task-epoch and missed-instruction checks as a normal resume.
         if (turn is not None and first and turn.paused_at_start and event.name == INTENT
@@ -2743,10 +2785,8 @@ class LiveVoice:
         # The rest of a request the ear heard cut off: one request (``_join``). What the ear could not place (unclear,
         # chat, no call) joins it at the end of the sentence (``_turn_done``).
         corrects = self._corrects(turn, name, heard)
-        if name in TAKES_TEXT and not rest and not carried and corrects is None and await self._join(turn, heard):
-            turn.intents.append(name)
-            turn.done.append(name)
-            await self._answer(event, "joined to the request said just before")
+        alone = rest or carried or corrects is not None
+        if name in TAKES_TEXT and await self._was_a_rest(turn, event, heard, evidence, alone):
             return
         half, said_in_all = self._rest_of_half(turn, heard)
         if ear is not None and name == STEER and not self._hands.running() and not carried:
@@ -3208,7 +3248,12 @@ class LiveVoice:
                         unfinished=getattr(self._backend, "transcript_in_pieces", False)
                         and not vd.heard_out(" ".join(turn.heard) or turn.local_words, turn.local_words, turn.speech_s,
                                              self._writes_kanji()),
-                        quiet=turn.clear_frames is not None and turn.clear_frames < 2)
+                        quiet=self._grants_nothing(turn))
+
+    @staticmethod
+    def _grants_nothing(turn: _Turn) -> bool:
+        """Too faint, or too short over the app's voice, to allow a step or go on."""
+        return turn.short_over_reply or turn.clear_frames is not None and turn.clear_frames < 2
 
     async def _left_out(self, turn: _Turn, name: str) -> None:
         """One sentence asked for two things ("好的，改成发给李四" as an ack and a change). A pause is still made. A change or
@@ -3387,6 +3432,7 @@ class LiveVoice:
         turn = self._turn
         if turn is None or not turn.spoken:
             return
+        self._settle_reply(turn, keep=self._handled(turn))
         self._turn = None
         await self._lose_going_on(turn)  # its reply never ended
         if turn.local and turn.unfinished_before and self._pending:
@@ -3485,13 +3531,11 @@ class LiveVoice:
                                           "note": note}))
 
     def _keep_held_for(self, previous: "_Turn | None") -> None:
-        """A sentence still undecided keeps the task held when a hum is said over its reply (#287)."""
-        if (previous is None or not previous.held or previous.task_epoch != self._task_epoch
+        """A question back keeps the task held when a short sound is made over it (#287)."""
+        if (previous is None or not (previous.held and previous.asked) or previous.task_epoch != self._task_epoch
                 or previous not in self._pending or self._handled(previous)):
             return
-        if not previous.asked:
-            self._owed_pause = self._owed_pause if previous.reply_bytes else previous
-        elif self._hands.pause():  # its reply is the question back, not an answer: the task waits for the user's
+        if self._hands.pause():  # its reply is the question back, not an answer: the task waits for the user's
             self._say_held(previous, CLARIFY_HELD)
 
     def _tell_in_a_pause(self, turn: "_Turn", heard: str) -> None:
@@ -3565,7 +3609,7 @@ class LiveVoice:
         self._hold_waiting(turn)
         self._hold_started()
         self._settle_cut_off(turn)
-        if turn.task_epoch != self._task_epoch or self._handled(turn):
+        if turn.task_epoch != self._task_epoch or self._handled(turn) or self._was_answered(turn):
             return
         if not self._voice_can_resume():
             if turn.held:
@@ -3573,6 +3617,11 @@ class LiveVoice:
             self._owed_pause = turn if turn.held else self._owed_pause
         elif self._is_lost(turn):
             self._remember_lost(turn)
+
+    def _was_answered(self, turn: "_Turn") -> bool:
+        """Whether it only asked or talked, and a short sound came over the answer: the sound alone decides then."""
+        over = self._turn is not None and self._turn.short_over_reply
+        return over and bool(turn.reply_bytes) and (turn.intent or {}).get("kind") in ("question", "chat")
 
     def _cut_off(self, turn: "_Turn | None") -> None:
         """An older sentence that no connection has, nor will: no reply to it can come. The user is told at once, and what
@@ -3883,6 +3932,19 @@ class LiveVoice:
             return vd.grounded(evidence, heard)
         return vd.grounded(evidence, whole(half.words, heard)) and not vd.grounded(evidence, half.words)
 
+    async def _was_a_rest(self, turn: "_Turn", event: LiveEvent, heard: str, evidence: str, alone: bool) -> bool:
+        """Whether a request or a change is dealt with as the rest of the one before it. A short sound over a reply is too
+        short to be sure of that: the user is asked to say it again."""
+        if turn.short_over_reply and (self._half_before(turn) or self._join_target(turn)):
+            await self._not_placed(turn, event, heard, evidence)
+            return True
+        if alone or not await self._join(turn, heard):
+            return False
+        turn.intents.append(event.name)
+        turn.done.append(event.name)
+        await self._answer(event, "joined to the request said just before")
+        return True
+
     async def _not_placed(self, turn: "_Turn", event: LiveEvent, heard: str, evidence: str) -> None:
         """Words the ear could not place, no task running: never silence (Windows test, 2026-12-22)."""
         if self._is_rest_unplaced(turn, heard):
@@ -3906,12 +3968,15 @@ class LiveVoice:
         """Whether words the ear took for no request are the rest of one: said right after it, and heard without doubt.
         In doubt they are left out, and the user says them again."""
         half = self._half_before(turn)
-        if half is None or turn.began - half.ended > JOIN_GAP_S or turn.n in self._incomplete:
+        if (half is None or turn.short_over_reply or turn.began - half.ended > JOIN_GAP_S
+                or turn.n in self._incomplete):
             return False
         unchecked = (turn.one_hearing or half.one_hearing) and needs_checking(whole(half.words, heard))
         return self._sure_of(turn, heard) and not unchecked and not self._echo(turn)
 
     async def _join_unplaced(self, turn: "_Turn", heard: str) -> None:
+        if turn.short_over_reply:  # a hum is no rest of a request
+            return
         if not self._is_rest_unplaced(turn, heard):
             await self._join(turn, heard)
             return

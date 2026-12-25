@@ -5,6 +5,7 @@ import asyncio
 import pytest
 
 from openskydive_bridge import live_voice
+from openskydive_bridge.fake_agent import FakeAgent
 from openskydive_bridge.live_port import ONE_HEARING, LiveEvent
 from openskydive_bridge.voice_refusal import NO_CREDIT
 
@@ -633,3 +634,52 @@ async def test_a_request_begun_after_the_microphone_was_gone_waits_for_its_rest_
     await talk.cut(15.0, 17.0)
     await talk.says(18.0, 19.0, REST, intent("change", REST, complete=True))
     assert talk.started() == [WHOLE]
+
+
+# --- what is not joined to the request before it --------------------------------------------------------------------
+async def begun_before_run(talk, first, rest, *reply, **how):
+    """Run is pressed on the first half while its rest is being said."""
+    await talk.cut(heard=first)
+    await talk.begins(12.7)
+    await talk.app.send("start", task="t1", text=first, mode="act")
+    await talk.ends(14.0, rest, *reply, **how)
+    return [e.fields["text"] for e in talk.app.of("voice_steer")]
+
+
+@pytest.mark.parametrize("faint, sent", [(False, [WHOLE]), (True, [])])
+async def test_a_rest_begun_before_run_goes_to_the_task_only_if_it_was_loud_enough(talk, faint, sent):
+    assert await begun_before_run(talk, FIRST, REST, intent("change", REST, complete=True), faint=faint) == sent
+
+
+async def test_an_amount_in_a_rest_begun_before_run_is_read_back_first(talk):
+    rest = "1500 dollars"
+    assert await begun_before_run(talk, AMOUNT, rest, intent("change", rest, complete=True), reason=ONE_HEARING) == []
+    assert "1500" in talk.alerts()[-1]
+
+
+async def test_a_change_whose_task_ended_follows_that_task_and_joins_nothing():
+    app = App(FakeAgent([("Reading", "app.read()")], step_delay=0.05))
+    await app.voice_on()
+    await app.send("start", task="t1", text="Open the calculator", mode="act")
+    await app.speak(FIRST)
+    await app.live.speech_start()  # right after it, before its answer
+    await app.backend.says(intent("ack", FIRST, complete=False), DONE)
+    await app.live.audio(b"\0" * 3200)
+    await app.backend.says(LiveEvent("heard", text=REST))
+    await app.live.speech_end()
+    await app.send("resume", task="t1")
+    async with asyncio.timeout(2):
+        while app.session._running():
+            await asyncio.sleep(0.01)
+    await app.backend.says(intent("change", REST, complete=True), DONE)
+    assert [e.fields["text"] for e in app.of("voice_request")] == [f'After the last task ("Open the calculator"): {REST}']
+    await app.session.close()
+
+
+async def test_a_corrected_number_goes_with_the_request_it_corrects_and_with_no_other(talk):
+    first = "Send 1500 dollars to"
+    await talk.app.start()
+    await talk.says(10.0, 12.0, first, intent("request", first, complete=False), reason=ONE_HEARING)
+    assert "1500" in talk.alerts()[-1]
+    await talk.says(12.7, 13.5, "no, 1600", intent("change", "no, 1600", complete=True))
+    assert talk.app.live._queued == [f"{first}, no, 1600"]
