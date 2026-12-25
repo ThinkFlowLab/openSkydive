@@ -15,10 +15,6 @@ What: reading a window's elements on Windows takes less time, with the same resu
  same report is now returned. Text fields read one right after the other share the password and identity check that
  stands between them; every read still has one before and one after it. Finding the next element to read text from no
  longer goes through all waiting elements.
- 6. A field that an element does not have was reported by throwing an exception, thousands of times on a web page. The
- same report is now returned. Text fields read one right after the other share the password and identity check that
- stands between them; every read still has one before and one after it. Finding the next element to read text from no
- longer goes through all waiting elements.
  Measured on a Windows computer for 1 to 4, one whole read, median of 10 before and after, versions in turn: Calculator 248 and
  203 ms, Notepad 133 and 121 ms, a WPF window with 125 elements 1140 and 935 ms, a web page with 519 elements 2865 and
  2566 ms. For all of it, on another Windows computer in Chrome, median of 9: a page with 485 elements 1882 and 1610 ms,
