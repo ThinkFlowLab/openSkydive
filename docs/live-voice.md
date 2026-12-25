@@ -166,9 +166,18 @@ Every change to cloud voice is checked against this rule.
   (the user's decision, 2026-12-21: no wait after the touch; touch again to pause again). The pause button or a
   question on screen is never let go by voice. Clicks
   still ask first.
-- **The rest of a request joins it.** A sentence begun within 1.5 s of the end of a request the ear heard cut off
-  (`complete: false`), while that request waits, is starting or has just begun, goes with it as one request in your
-  words.
+- **A request you stop in the middle of waits for its rest.** With no task running, a request the ear heard cut off
+  (`complete: false`) does not start. It is shown in the input box, and the bar says "Go on". The next request or change
+  you say joins it, and the whole starts once, after the same checks as a request said in one go. Words the ear takes for
+  neither join only within 1.5 s, and only if they were heard without doubt. Words left out are asked for again; the next
+  request or change completes the request without them. After 4 s without a rest the request is
+  forgotten, and the bar asks you to say all of it again. What you say after that is a new request, also if it is
+  only the second half. A stop, a pause, "算了" or another task ends the wait too. The
+  words stay in the box, and **Run** starts what is in it. Known limits: the ear cannot tell a cut-off request that
+  sounds whole ("打开计算器帮我算一下"). One cut off while a task runs, or behind a request that waits, is queued as it is, and
+  one decided just after a task ended starts as it is. A new request said within the 4 s is taken for the rest.
+- **The rest of a request already sent joins it.** A sentence begun within 1.5 s of the end of a cut-off request that
+  waits, is starting or has just begun goes with it as one request in your words.
 - **On macOS, a spoken request in Act mode may open the app it names before the agent's first model call.** The ear's
   `intent` for a request can also name an app to open and say whether opening it is the whole request. The bridge
   opens it only when your words name that app by its whole name, it is closed, it is known by its system identity,
@@ -504,7 +513,7 @@ desktop agent still uses its own model and sharing settings.
   chunk. If the local recognizer fails on a sentence, none of it is sent and the task stays paused.
 - **Words come from you.** A task or an instruction is the transcript of what you said, never the model's text. No
   transcript, or quoted words that are not in it: nothing starts or changes ("Didn't catch that"), and the bar asks
-  you to say it again. A spoken task or change runs with your words at once and never waits in the input box. Known
+  you to say it again. A spoken task or change runs with your words at once and waits in the input box only if it was cut off. Known
   limit: if the transcript lost the end of a sentence, the part that was heard runs (GPT-Live sends transcripts in
   pieces, so a call can come before the rest of the sentence; Qwen, Gemini, GPT Realtime and OpenRouter hold the call
   until its transcript, Gemini and GPT Realtime at most 1.5 s after the reply ended, OpenRouter 3 s).

@@ -1637,6 +1637,13 @@ describe("cloud voice", () => {
     expect(transport.sent.some((c) => c.type === "start")).toBe(false);
   });
 
+  it("keeps typed words when a request that was cut off comes for the box", () => {
+    on({ connected: true });
+    controller.handle({ type: "typed", text: "my edit" });
+    transport.deliver({ type: "voice_request", text: "write an email to Anna and tell her that", heard: "", submit: false });
+    expect(last().draft).toBe("my edit");
+  });
+
   it("puts a spoken task it may not run by itself in the box for Run", () => {
     on();
     transport.deliver({ type: "voice_request", text: "open the calculator for me", heard: "open the calculator for me", submit: false });
