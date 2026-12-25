@@ -78,7 +78,19 @@ function toldOnHover(node: HTMLElement): boolean {
 function cut(node: HTMLElement): boolean {
   if (!forEyes(node) || toldOnHover(node)) return false;
   const words = wordBoxes(node);
-  return words.some((line) => besides(line, node.getBoundingClientRect())) || hidden(words, node);
+  return overruns(words, node) || hidden(words, node);
+}
+/** Whether words leave their own box. A box that wraps may count the space at a line's end to a word: its scrollWidth does not. */
+function overruns(words: DOMRect[], node: HTMLElement): boolean {
+  const box = node.getBoundingClientRect();
+  const fits = node.clientWidth > 0 && node.scrollWidth <= node.clientWidth;
+  return words.some((line) => line.left < box.left - 1 || (line.right > box.right + 1 && !fits));
+}
+/** How far the words reach past their box, for the report. */
+function past(node: HTMLElement): string {
+  const box = node.getBoundingClientRect();
+  const most = Math.max(...wordBoxes(node).map((line) => Math.max(box.left - line.left, line.right - box.right)));
+  return `cut (${most.toFixed(1)} px past ${box.width.toFixed(1)}, scroll ${node.scrollWidth} of ${node.clientWidth})`;
 }
 /** The bar's window is as large as the bar itself (src/ui/barRoom.ts); the other windows are as wide as the page. */
 const windowBox = (): DOMRect => (part === "bar" ? root.getBoundingClientRect() : new DOMRect(0, 0, document.documentElement.clientWidth, Infinity));
@@ -157,7 +169,7 @@ const screens = {
       ["hint cut", hintCut], ["two lines", wraps], ["no picture", missing],
       ["not visible", unseen], ["covered", covered],
     ];
-    return [...drawn.flatMap((node) => flaws.filter(([, has]) => has(node)).map(([flaw]) => `${flaw}: ${named(node)}`)), ...overlaps(drawn), ...(stopGone(shown, root, drawn, tag) ? ["no Stop"] : []), ...errors];
+    return [...drawn.flatMap((node) => flaws.filter(([, has]) => has(node)).map(([flaw]) => `${flaw === "cut" ? past(node) : flaw}: ${named(node)}`)), ...overlaps(drawn), ...(stopGone(shown, root, drawn, tag) ? ["no Stop"] : []), ...errors];
   },
   /** The part of the page that has something on it. */
   extent(): number[] {
