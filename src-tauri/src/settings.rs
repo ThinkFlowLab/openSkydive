@@ -13,6 +13,7 @@ use crate::brain::Brain;
 use crate::language::{language_or_auto, Language};
 use crate::model_ref::ModelRef;
 use crate::providers::{self, ADDRESS_VARIABLE, SERVER_VARIABLE};
+use crate::said::Said;
 
 /// How the overlay runs a task. Background is Act that leaves the app where it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -108,10 +109,10 @@ pub struct QwenWorkspace {
 
 impl QwenWorkspace {
     /// The id becomes part of a host name, so it takes what the bridge takes there (`live_qwen.endpoint`).
-    pub fn check(&self) -> Result<(), String> {
+    pub fn check(&self) -> Result<(), Said> {
         let inner = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-';
         let valid = (2..=63).contains(&self.id.len()) && self.id.bytes().all(inner) && !self.id.starts_with('-') && !self.id.ends_with('-');
-        valid.then_some(()).ok_or_else(|| "Enter the workspace ID as Model Studio shows it: small letters, digits and dashes.".into())
+        valid.then_some(()).ok_or_else(|| said!("core.settings.workspaceId"))
     }
 }
 
@@ -282,13 +283,13 @@ struct Known {
     /// Whether the file was wrong since the last save.
     was_wrong: bool,
     /// Where the file was wrong, until the person is told.
-    untold: Option<String>,
+    untold: Option<Said>,
 }
 
 enum Parsed {
     Whole(Settings),
     /// `readable`: what is left of the file, and careful choices for the rest.
-    Damaged { readable: Settings, place: String },
+    Damaged { readable: Settings, place: Said },
 }
 
 impl FileStore {
@@ -382,7 +383,7 @@ impl Settings {
     }
 
     /// Why these settings cannot be saved over `before`, in words for the person.
-    pub fn check_since(&self, before: &Settings) -> Result<(), String> {
+    pub fn check_since(&self, before: &Settings) -> Result<(), Said> {
         match &self.qwen_workspace {
             Some(workspace) if self.qwen_workspace != before.qwen_workspace => workspace.check(),
             _ => Ok(()),
@@ -462,9 +463,9 @@ impl Settings {
 
     /// Cloud voice as the person left its switch: on with `source`, or off. A voice that is not the saved one is
     /// refused: another one would start with the bar.
-    pub fn with_voice_on(self, source: Option<VoiceSource>) -> Result<Self, String> {
+    pub fn with_voice_on(self, source: Option<VoiceSource>) -> Result<Self, Said> {
         if source.is_some_and(|on| on != self.cloud_voice()) {
-            return Err("another voice is saved. Pick this one again under Voice.".into());
+            return Err(said!("core.settings.anotherVoice"));
         }
         Ok(Settings { voice_on: Some(source.is_some()), ..self })
     }
@@ -539,7 +540,7 @@ fn json_in(bytes: &[u8]) -> &[u8] {
 fn parse(bytes: &[u8]) -> Parsed {
     let json = json_in(bytes);
     // Only the place: the parser's own words can quote the file.
-    let place = |error: serde_json::Error| format!("line {}, column {}", error.line(), error.column());
+    let place = |error: serde_json::Error| said!("core.unread.place", line = error.line(), column = error.column());
     let fields = match serde_json::from_slice::<Fields>(json) {
         Ok(fields) => fields,
         Err(error) => return Parsed::Damaged { readable: Settings::careful(), place: place(error) },
@@ -645,41 +646,26 @@ fn write_in_place(target: &Path, bytes: &[u8]) -> io::Result<()> {
 
 impl FileStore {
     /// Where the file is wrong, while the person was not told.
-    pub fn problem(&self) -> Option<String> {
+    pub fn problem(&self) -> Option<Said> {
         self.known.lock().unwrap().untold.clone()
     }
 
     /// What to tell the person about the file, once for each time it goes wrong, true as it is asked for.
-    pub fn untold_problem(&self) -> Option<String> {
+    pub fn untold_problem(&self) -> Option<Said> {
         self.load();
         let mut known = self.known.lock().unwrap();
         let place = known.untold.take()?;
-        let unread = format!("settings.json could not be read in full ({place}).");
+        let unread = said!("core.unread.file", place = place);
         if known.instead.is_none() {
-            return Some(format!(
-                "{unread} Your last change replaced it, and the replaced file is kept as {UNREADABLE_COPY}. \
-                 Check your choices in Settings. To use the replaced file again, repair that copy, put it back as \
-                 settings.json, then open the bar."
-            ));
+            return Some(said!("core.unread.replaced", unread = unread, copy = UNREADABLE_COPY));
         }
         let used = match known.good {
-            Some(_) => "openSkydive goes on with the choices it had before.",
-            None => {
-                "openSkydive started with Private mode on, and no task starts until you change that in Settings → \
-                 Privacy and safety. Check your model and other choices too."
-            }
+            Some(_) => said!("core.unread.goesOn"),
+            None => said!("core.unread.careful"),
         };
         Some(match fs::read(&self.path).and_then(|bytes| self.keep_copy(&bytes)) {
-            Ok(()) => format!(
-                "{used} {unread} A copy of it is kept as {UNREADABLE_COPY}, and saving a change replaces it. \
-                 If you repair the file, openSkydive uses it the next time you open the bar."
-            ),
-            Err(why) => format!(
-                "{used} No change can be saved yet: openSkydive cannot read and replace settings.json ({why}). Give your \
-                 account access to the file and its folder, then start openSkydive again. Or move the file away and \
-                 choose again in Settings, which makes a new file. If you start openSkydive again before that, it uses \
-                 its defaults: Private mode off, “Ask before every click” off and History on."
-            ),
+            Ok(()) => said!("core.unread.copied", used = used, unread = unread, copy = UNREADABLE_COPY),
+            Err(why) => said!("core.unread.blocked", used = used, error = why.to_string()),
         })
     }
 
@@ -768,7 +754,7 @@ impl SettingsStore for FileStore {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 return known.instead.as_ref().unwrap_or(known.good.get_or_insert_default()).clone();
             }
-            Err(error) => (Settings::careful(), error.to_string()),
+            Err(error) => (Settings::careful(), error.to_string().into()),
         };
         if known.instead.is_none() {
             known.untold = Some(place);
@@ -1067,7 +1053,7 @@ mod tests {
         fn get(&self, variable: &str) -> Option<String> {
             self.0.lock().unwrap().get(variable).cloned()
         }
-        fn set(&self, variable: &str, key: &str) -> Result<(), crate::said::Said> {
+        fn set(&self, variable: &str, key: &str) -> Result<(), Said> {
             self.0.lock().unwrap().insert(variable.into(), key.into());
             Ok(())
         }
@@ -1411,7 +1397,8 @@ mod tests {
         for _ in 0..2 {
             fs::write(&store.path, good.replace(r#""micOn": false"#, r#""micOn": "sk-secret""#)).unwrap();
             let told = store.untold_problem().unwrap();
-            assert!(told.contains("line ") && !told.contains("sk-secret"), "{told}");
+            let sent = serde_json::to_string(&told).unwrap();
+            assert!(sent.contains("line ") && !sent.contains("sk-secret"), "{sent}");
             assert_eq!(store.untold_problem(), None);
             store.save(&guarded()).unwrap();
             assert_eq!(store.untold_problem(), None);
@@ -1425,8 +1412,8 @@ mod tests {
         store.save(&mine).unwrap();
         fs::write(&store.path, "{").unwrap();
         assert_eq!(store.load(), mine, "the core, the bar and an open Settings window go on with the same choices");
-        assert!(store.problem().is_some_and(|place| place.contains("line 1")));
-        let told = store.untold_problem().unwrap();
+        assert!(store.problem().is_some_and(|place| place.english().contains("line 1")));
+        let told = store.untold_problem().unwrap().to_string();
         assert!(told.contains("goes on with the choices it had before") && !told.contains("Private mode"), "{told}");
         assert!(told.contains("If you repair the file, openSkydive uses it the next time you open the bar."), "{told}");
         store.save(&Settings { mode: OverlayMode::Dry, ..store.load() }).unwrap();
@@ -1451,7 +1438,7 @@ mod tests {
             fs::write(&store.path, "{").unwrap();
             let store = if broke_at_the_start { restarted(&store) } else { store };
             store.save(&Settings { private_mode: false, ..store.load() }).unwrap();
-            let told = store.untold_problem().unwrap();
+            let told = store.untold_problem().unwrap().to_string();
             assert!(told.contains("Your last change replaced it"), "{told}");
             assert!(!told.contains("If you repair the file"), "openSkydive never reads the copy: {told}");
             assert!(told.contains("repair that copy, put it back as settings.json, then open the bar"), "{told}");
@@ -1471,7 +1458,7 @@ mod tests {
         written(&store);
         fs::write(&store.path, "{").unwrap();
         let store = restarted(&store);
-        let told = store.untold_problem().unwrap();
+        let told = store.untold_problem().unwrap().to_string();
         assert!(told.contains("started with Private mode on") && told.contains("saving a change replaces it"), "{told}");
         assert_eq!(fs::read_to_string(store.path.with_file_name(UNREADABLE_COPY)).unwrap(), "{");
         store.save(&guarded()).unwrap();
@@ -1494,7 +1481,7 @@ mod tests {
                 fs::write(&store.path, if text == "good" { &good } else { text }).unwrap();
                 mode(&store.path, access);
                 let store = restarted(&store);
-                let told = store.untold_problem().unwrap();
+                let told = store.untold_problem().unwrap().to_string();
                 assert!(told.contains("No change can be saved yet") && !told.contains("saving a change"), "{told}");
                 assert!(told.contains("Give your account access") && told.contains("move the file away"), "{told}");
                 assert!(told.contains("Private mode off, “Ask before every click” off and History on"), "{told}");
@@ -1507,7 +1494,7 @@ mod tests {
                     let store = restarted(&store);
                     let named = store.untold_problem();
                     assert_eq!(named.is_none(), text == "good");
-                    if let Some(told) = named {
+                    if let Some(told) = named.as_ref().map(Said::english) {
                         assert!(told.contains("If you repair the file, openSkydive uses it the next time you open the bar."), "{told}");
                         fs::write(&store.path, &good).unwrap();
                         assert_eq!(store.load(), guarded(), "as the bar opens");
@@ -1536,13 +1523,13 @@ mod tests {
         fs::write(&store.path, "{").unwrap();
         mode(&dir.path().join("nested"), 0o500);
         let stuck = restarted(&store);
-        let told = stuck.untold_problem().unwrap();
+        let told = stuck.untold_problem().unwrap().to_string();
         let refused = stuck.save(&guarded());
         mode(&dir.path().join("nested"), 0o700);
         assert!(told.contains("access to the file and its folder"), "{told}");
         assert!(refused.is_err() && fs::read_to_string(&store.path).unwrap() == "{");
         let again = restarted(&store);
-        assert!(again.untold_problem().unwrap().contains("saving a change replaces it"));
+        assert!(again.untold_problem().unwrap().english().contains("saving a change replaces it"));
         again.save(&guarded()).unwrap();
         assert_eq!(restarted(&store).load(), guarded());
     }
@@ -1588,7 +1575,7 @@ mod tests {
         fs::create_dir_all(store.path.parent().unwrap()).unwrap();
         fs::write(&store.path, "{").unwrap();
         assert_eq!(store.load(), Settings::default());
-        let told = store.untold_problem().unwrap();
+        let told = store.untold_problem().unwrap().to_string();
         assert!(told.contains("goes on with the choices it had before") && !told.contains("Private mode"), "{told}");
     }
 

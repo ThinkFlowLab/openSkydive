@@ -984,7 +984,7 @@ fn judge_on_main(app: &AppHandle) -> Option<String> {
 
 /// What the bar has yet to say about a settings file that could not be read; asked when the bar can show it.
 #[tauri::command]
-fn unread_settings(app: AppHandle, core: tauri::State<'_, Core>) -> Option<String> {
+fn unread_settings(app: AppHandle, core: tauri::State<'_, Core>) -> Option<Said> {
     catch_up(&app, &core);
     core.store.untold_problem().inspect(|problem| eprintln!("openSkydive: {problem}"))
 }
@@ -1234,22 +1234,22 @@ fn record_history(core: tauri::State<'_, Core>, entry: NewEntry) {
 }
 
 #[tauri::command]
-fn get_app_notes(core: tauri::State<'_, Core>) -> Result<AppNotes, String> {
+fn get_app_notes(core: tauri::State<'_, Core>) -> Result<AppNotes, Said> {
     core.notes.load()
 }
 
 #[tauri::command]
-fn add_app_note(core: tauri::State<'_, Core>, app: String, note: String) -> Result<AppNotes, String> {
+fn add_app_note(core: tauri::State<'_, Core>, app: String, note: String) -> Result<AppNotes, Said> {
     core.notes.change(|notes| notes.add(&app, &note))
 }
 
 #[tauri::command]
-fn remove_app_note(core: tauri::State<'_, Core>, app: String, index: usize) -> Result<AppNotes, String> {
+fn remove_app_note(core: tauri::State<'_, Core>, app: String, index: usize) -> Result<AppNotes, Said> {
     core.notes.change(|notes| notes.remove(&app, index))
 }
 
 #[tauri::command]
-fn set_never_send_notes(core: tauri::State<'_, Core>, on: bool) -> Result<AppNotes, String> {
+fn set_never_send_notes(core: tauri::State<'_, Core>, on: bool) -> Result<AppNotes, Said> {
     core.notes.change(|notes| {
         notes.never_send = on;
         Ok(())

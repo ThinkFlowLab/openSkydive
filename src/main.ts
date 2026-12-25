@@ -3,7 +3,7 @@ import { chosenIn, initialState, isRunning, preferencesIn, voiceActive, type Cho
 import { routeRemote, type RemoteRequest } from "./core/remoteRouter";
 import { routeShortcut } from "./core/shortcutRouter";
 import type { OverlayMode, VoiceProvider } from "./core/protocol";
-import { readable } from "./core/said";
+import { readable, type Said } from "./core/said";
 import type { Platform } from "./core/shortcuts";
 import { createSettingsView } from "./settings/settingsView";
 import type { HistoryItem, LocalModelStatus, Settings } from "./settings/api";
@@ -59,7 +59,7 @@ const voiceKeeperOn = (platform: string): VoiceKeeper | undefined => (voiceSetup
 const keepMode = async (mode: OverlayMode): Promise<void> => void (await tauriShell.invoke("keep_mode", { mode }));
 const modeKeeperOn = (tauri: boolean): typeof keepMode | undefined => (tauri ? keepMode : undefined);
 
-const unreadSettings = async (): Promise<string | null> => (await tauriShell.invoke("unread_settings")) as string | null;
+const unreadSettings = async (): Promise<Said | null> => (await tauriShell.invoke("unread_settings")) as Said | null;
 const unreadSettingsOn = (tauri: boolean): typeof unreadSettings | undefined => (tauri ? unreadSettings : undefined);
 
 const settingsNow = async (): Promise<Chosen> => chosenIn((await tauriShell.invoke("get_settings")) as Settings);

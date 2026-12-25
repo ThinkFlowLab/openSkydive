@@ -976,6 +976,34 @@
       "addressFirst": "Enter the server's address before its key.",
       "unknown": "{variable} is not a key openSkydive uses",
       "empty": "The key is empty"
+    },
+    "notes": {
+      "noApp": "Name the app the note is for.",
+      "noNote": "Write the note first.",
+      "tooLong": "A note can be {most} characters long. This one has {length}.",
+      "full": "{app} has {most} notes, the most one app can have. Remove one to add another.",
+      "tooManyApps": "You can keep notes for {most} apps. Remove an app's notes to add another app.",
+      "gone": "That note is already gone.",
+      "broken": "Your app notes break a rule: {reason}",
+      "unreadable": "Your app notes could not be read: {error}",
+      "unsaved": "Your app notes could not be saved: {error}"
+    },
+    "settings": {
+      "workspaceId": "Enter the workspace ID as Model Studio shows it: small letters, digits and dashes.",
+      "anotherVoice": "another voice is saved. Pick this one again under Voice.",
+      "privateMode": "{model} is off in Private mode.",
+      "notOnLinux": "{model} is not available on Linux yet.",
+      "qwenNeeds": "Qwen Omni needs {variables} set in your shell.",
+      "streamingNeeds": "Streaming needs a Gemini API key."
+    },
+    "unread": {
+      "place": "line {line}, column {column}",
+      "file": "settings.json could not be read in full ({place}).",
+      "replaced": "{unread} Your last change replaced it, and the replaced file is kept as {copy}. Check your choices in Settings. To use the replaced file again, repair that copy, put it back as settings.json, then open the bar.",
+      "goesOn": "openSkydive goes on with the choices it had before.",
+      "careful": "openSkydive started with Private mode on, and no task starts until you change that in Settings → Privacy and safety. Check your model and other choices too.",
+      "copied": "{used} {unread} A copy of it is kept as {copy}, and saving a change replaces it. If you repair the file, openSkydive uses it the next time you open the bar.",
+      "blocked": "{used} No change can be saved yet: openSkydive cannot read and replace settings.json ({error}). Give your account access to the file and its folder, then start openSkydive again. Or move the file away and choose again in Settings, which makes a new file. If you start openSkydive again before that, it uses its defaults: Private mode off, “Ask before every click” off and History on."
     }
   }
 }
