@@ -48,7 +48,7 @@ def plan_quick_clicks(env: Mapping[str, str] | None = None, system: str | None =
     """Whether the driver may cut short what it does after a plan's click whose picture nobody looks at
     (``PlanRun._quick``). On Windows it takes that picture before its half second is over; on Linux, with patch 0034, it
     leaves out reading the whole window once the application has reported a change (when none is reported it reads it, as
-    a driver without 0034 does and as after a click by the mouse).
+    a driver without 0034 does and as after a click by the mouse or on a web page).
     On when the driver has patch 0013, which takes the option; 0 turns it off. Not on macOS, where the option changes
     nothing."""
     settings = os.environ if env is None else env
