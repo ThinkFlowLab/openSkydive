@@ -159,9 +159,9 @@ describe("VoiceLink", () => {
     expect(heard).toEqual(["英语。"]);
     expect(held).toEqual(["英语。"]);
     expect(voice.held).toContain("\u201c英语。\u201d");
-    // The next sentence is taken as usual, and the note goes.
+    // The note asks for more: what is said next joins the word, and the note goes.
     source.say("export this report", true);
-    expect(submitted).toEqual(["export this report"]);
+    expect(submitted).toEqual(["英语。 export this report"]);
     expect(voice.held).toBeNull();
   });
 
