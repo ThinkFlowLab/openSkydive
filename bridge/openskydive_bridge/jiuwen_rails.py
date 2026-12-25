@@ -39,13 +39,13 @@ class HintRail(AgentRail):
     def __init__(self, toolkit):
         super().__init__()
         self._hints = ComputerUseRail(toolkit)
-        self._screen_keys = ScreenKeys()
+        self.screen_keys = ScreenKeys()
         self._turn_begins = False
         self.compacted_turns = 0
 
     async def before_invoke(self, ctx):
         self._turn_begins = True
-        self._screen_keys.forget()
+        self.screen_keys.forget()
         await self._hints.before_invoke(ctx)
 
     async def after_tool_call(self, ctx):
@@ -53,7 +53,7 @@ class HintRail(AgentRail):
         message = getattr(ctx.inputs, "tool_msg", None)
         if message is not None and isinstance(message.content, str):
             arguments = getattr(ctx.inputs, "tool_args", None)
-            _rewrite(message, lambda parts: self._screen_keys.show(parts, ctx.inputs.tool_name, arguments))
+            _rewrite(message, lambda parts: self.screen_keys.show(parts, ctx.inputs.tool_name, arguments))
 
     async def before_model_call(self, ctx):
         if not self._turn_begins or ctx.context is None:
@@ -292,9 +292,11 @@ class FirstLookRail(AgentRail):
 
     priority = 10
 
-    def __init__(self, took):
+    def __init__(self, took, screen_keys: ScreenKeys | None = None):
         super().__init__()
         self._took = took
+        # What the model was shown of the keypads: as a read of its own, this one gives a keypad as one line to type.
+        self._screen_keys = screen_keys or ScreenKeys()
 
     async def before_model_call(self, ctx):
         if ctx.context is None:  # no request to give it with: it waits for the call that has one
@@ -306,6 +308,8 @@ class FirstLookRail(AgentRail):
         from openjiuwen.core.foundation.llm.schema.tool_call import ToolCall
 
         call, reply = look
+        [content] = self._screen_keys.show([reply["content"]], call["name"], call["arguments"])
+        reply = {**reply, "content": content}
         messages = list(ctx.context.get_messages())
         messages.append(AssistantMessage(content="", tool_calls=[ToolCall(type="function", **call)]))
         messages.append(ToolMessage(**reply))

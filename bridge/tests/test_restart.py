@@ -581,6 +581,20 @@ async def test_on_linux_closed_apps_are_told_also_when_an_open_app_has_no_identi
     assert "'Gedit'" not in text  # a read of it would open a second one
 
 
+@pytest.mark.parametrize("platform", ("darwin", "linux", "win32"))
+def test_the_names_are_listed_without_asking_the_driver_for_a_closed_app(monkeypatch, platform):
+    """Patch 0011 refuses an empty name, and the model was then told no name at all on Linux."""
+    from openskydive_bridge.restart import _names_code
+
+    monkeypatch.setattr("openskydive_bridge.open_first.sys.platform", platform)
+    app = SimpleNamespace(display_name="gedit", aliases=(), is_running=True, visible_window_count=1, identifier="g")
+    closed = SimpleNamespace(display_name="Calculator", aliases=(), is_running=False, visible_window_count=0, identifier="c")
+    printed = []
+    exec(_names_code(platform), {"computer": SimpleNamespace(list_apps=lambda: [app, closed]),
+                                 "print": lambda *said: printed.append(" ".join(map(str, said)))})
+    assert printed == ["'gedit' 1 window(s)", "--- closed apps", "'Calculator' 0 window(s)"]
+
+
 async def test_in_private_mode_a_name_no_app_answers_to_is_told_without_names():
     driver = Named(NO_MATCH)
     out = await refresher(driver, Looks(refuse="Not run: Private mode")).call("computer_use", {"title": "x", "code": "x"})

@@ -343,11 +343,13 @@ class JiuwenAgent(RealAgent):
         from .jiuwen_tools import PlanRail
         from .real_agent import _list_apps_rail
 
+        hints = HintRail(toolkit)
         return [HoldRail(lambda: self._part("admitted", None)), PlanningRail(self.ledger, getattr(self, "_brain", None)), SteeringRail(self._steering), PlanRail(self._plans),
                 _list_apps_rail(lambda: self._refresher),
                 _authorize_rail(self._gated, lambda: self._offers_watch, offers_plan=True,
-                                element_check=self._element_check), HintRail(toolkit),
-                PictureRail(self.pictures), TimingRail(lambda: self._run_log), FirstLookRail(self.took_first_look)]
+                                element_check=self._element_check), hints,
+                PictureRail(self.pictures), TimingRail(lambda: self._run_log),
+                FirstLookRail(self.took_first_look, hints.screen_keys)]
 
     def _saw(self, text: str) -> None:
         """run_plan's own read: the Authorizer keeps its tree's labels, as it does a call's (gate.risky_element)."""

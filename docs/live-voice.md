@@ -179,14 +179,30 @@ Every change to cloud voice is checked against this rule.
   one decided just after a task ended starts as it is. A new request said within the 4 s is taken for the rest.
 - **The rest of a request already sent joins it.** A sentence begun within 1.5 s of the end of a cut-off request that
   waits, is starting or has just begun goes with it as one request in your words.
-- **On macOS, a spoken request in Act mode may open the app it names before the agent's first model call.** The ear's
+- **A spoken request in Act mode may open the app it names before the agent's first model call.** The ear's
   `intent` for a request can also name an app to open and say whether opening it is the whole request. The bridge
-  opens it only when your words name that app by its whole name, it is closed, it is known by its system identity,
-  and no window app runs without one; then it opens and reads it through the same checks as the agent's own calls
+  opens it only when your words have that app's whole name (in upper or lower case) and it is closed; then it opens and reads it through the same checks as the agent's own calls
   (asking first, pause and stop, Private mode, which refuses any app but the shared one). "Open Calculator" alone then
   ends with "Opened Calculator." and no model call; a follow-up is told what was done. With no app named, a name two
-  apps share, or an app already running, the task goes to the agent as before. The classic agent and the live brains never open, and on Windows and
-  Linux the ear is not asked for an app. Set `OPENSKYDIVE_OPEN_FIRST=0` where the bridge starts to turn it off.
+  apps share, or an app already running, the task goes to the agent as before.
+  Listing the apps, opening and the first read may take 8 s together, without the time you take for a pause or a
+  question. After that the bridge cuts the read, resets the driver's session and asks the agent, which is told that the
+  app may still be opening; the bridge does not open it again.
+  When looking up the closed app fails, the running apps are listed once more without it, and nothing is opened or
+  read before the agent is asked. Each
+  listing may take 5 s, so two slow ones can pass the 8 s; then nothing is read before the agent is asked.
+  The classic agent and the live brains never open. How an app is known to
+  be closed: on macOS by its system identity, and nothing is opened while a window app runs without one. On Linux by
+  the programs that run (their files, names and the menu entry they were started from) and the windows' own names; an
+  app started by a script, Snap or Flatpak is never opened this way, and nothing is opened while a window's program
+  cannot be told. On Windows by its exact name among the installed apps, when no process has its file,
+  folder or package. An app with no window whose launcher starts a program of another name elsewhere can be missed, and
+  is then opened again. The same lookup gives an app that Windows lists by its program (win32calc) the name of its
+  launch entry (Calculator), when the program is surely that entry's, so that the running app is read. A running app
+  whose name your words have only in another case ("open calculator") is read when the ear names it, and only then. Linux and Windows
+  need the driver patch 0011; without it the ear is not asked for an app. The run log's `first_look` line says what was
+  chosen or why nothing was, in counts and fixed words, without names. Set
+  `OPENSKYDIVE_OPEN_FIRST=0` where the bridge starts to turn it off.
 
 ## GPT-Live-1.2 preview
 
