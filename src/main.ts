@@ -15,6 +15,7 @@ import { TauriTransport } from "./transport/tauriTransport";
 import { Controller, type LiveTask, type VoiceKeeper } from "./ui/controller";
 import { createInkView } from "./ui/inkView";
 import { createMascotView } from "./ui/mascotView";
+import { changed } from "./settings/modelPicker";
 import { createWelcomeView, type WelcomeApi } from "./welcome/welcomeView";
 import type { KeyStatus } from "./settings/api";
 import { attachBarDrag } from "./ui/barDrag";
@@ -299,7 +300,7 @@ async function startWelcome(): Promise<void> {
     saveModel: async (change) => {
       try {
         const settings = (await tauriShell.invoke("get_settings")) as Settings;
-        await tauriShell.invoke("save_settings", { settings: { ...settings, ...change } });
+        await tauriShell.invoke("save_settings", { settings: { ...settings, ...changed(settings, change) } });
       } catch (error) {
         throw new Error(String(error));
       }

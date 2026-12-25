@@ -9,7 +9,7 @@ import type { View } from "../core/overlayState";
 import { modelCheckHint, classifyModelConnection, type Appearance, type HistoryItem, type Install, type Language, type Settings, type SettingsApi, type UpdateStatus } from "./api";
 import { Drafts, hasUnsaved } from "./drafts";
 import { realtimeInUse, taskModelInUse, tasksInUse } from "./inUse";
-import { createModelPicker, whileLocked } from "./modelPicker";
+import { changed, createModelPicker, whileLocked } from "./modelPicker";
 import { notesPane } from "./notesPane";
 import { StoredSettings, type Change, type Draw } from "./storedSettings";
 import { configuredName, createTaskModes, type TaskModes } from "./taskModes";
@@ -645,7 +645,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
             await modes.refresh();
           },
           saveModel: async (change) => {
-            await stored.change(() => change);
+            await stored.change(({ model, customAddress, serverAddresses }) => changed({ model, customAddress, serverAddresses }, change));
             refusals.clear();
           },
           ...(api.openKeyPage === undefined ? {} : { openKeyPage: (provider) => api.openKeyPage!(provider) }),

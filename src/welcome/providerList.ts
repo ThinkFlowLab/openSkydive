@@ -57,7 +57,7 @@ export class ProviderList implements ProviderChooser {
       input.checked = provider.id === id;
       if (!input.checked) continue;
       setShown(this.lookAgain, provider.keyVariable !== null);
-      setText(this.goes, provider.address === null ? this.copy.goesToAddress : this.copy.goesTo(provider.name));
+      setText(this.goes, provider.address === null || provider.keyVariable === null ? this.copy.goesToAddress : this.copy.goesTo(provider.name));
     }
   }
 

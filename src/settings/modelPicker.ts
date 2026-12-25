@@ -6,9 +6,20 @@ import { el } from "../ui/dom";
 import type { KeyStatus, Settings } from "./api";
 
 /** The fields of Settings that the picker shows. */
-export type ModelChoice = Pick<Settings, "model" | "customAddress">;
-/** What it saves: the address only when a custom server is chosen, so another window's address is never put back. */
-export type ModelChange = Pick<Settings, "model"> & Partial<ModelChoice>;
+export type ModelChoice = Pick<Settings, "model" | "customAddress" | "serverAddresses">;
+/** What it saves: an address only for the server that is chosen, so another window's address is never put back. */
+export type ModelChange = Pick<Settings, "model"> & Partial<Pick<Settings, "customAddress">> & {
+  /** Where the chosen server that needs no key runs; null for its listed address. */
+  server?: { provider: string; address: string | null };
+};
+
+/** The change on top of the settings stored when it is saved. */
+export function changed(now: ModelChoice, { server, ...change }: ModelChange): ModelChoice {
+  if (server === undefined) return { ...now, ...change };
+  const { [server.provider]: _before, ...others } = now.serverAddresses;
+  const serverAddresses = server.address === null ? others : { ...others, [server.provider]: server.address };
+  return { ...now, ...change, serverAddresses };
+}
 
 export interface ModelPickerApi {
   keyStatus(provider: string): Promise<KeyStatus>;
@@ -84,7 +95,7 @@ function sourceNoteParts(provider: ProviderInfo, status: KeyStatus, copy: Onboar
 }
 
 /** Whether a task can start with this choice: it has its key, or its address when it is a server of the person's own. */
-export function isReady(choice: ModelChoice, status: KeyStatus): boolean {
+export function isReady(choice: Pick<Settings, "model" | "customAddress">, status: KeyStatus): boolean {
   if (providerFor(choice.model.provider).address !== null) return status.found;
   return choice.customAddress !== null || status.addressFound;
 }
@@ -161,6 +172,9 @@ class ModelField {
   }
 }
 
+/** A server of the person's own: one by address, or one that needs no key. */
+const hasAddressField = ({ address, keyVariable }: ProviderInfo): boolean => address === null || keyVariable === null;
+
 class ModelPicker {
   private readonly copy: OnboardingCopy;
   private readonly select = el("select", {}, PROVIDER_LIST.map((listed) => el("option", { value: listed.id }, [listed.name])));
@@ -199,7 +213,6 @@ class ModelPicker {
     this.form = el("form", { class: "model-picker" }, [this.fields]);
     this.inUse = options.inUse;
     this.provider = providerFor(options.startAt === undefined ? options.inUse.model.provider : options.startAt);
-    if (options.inUse.customAddress !== null) this.address.value = options.inUse.customAddress;
     this.show();
     this.settle();
     const pick = (id: string): void => {
@@ -221,11 +234,23 @@ class ModelPicker {
     this.options.chooser?.set(picked.id);
     this.model.show(picked.suggestedModel, this.inUse.model.provider === picked.id ? this.inUse.model.model : picked.suggestedModel);
     this.key.value = "";
-    this.addressRow.hidden = picked.address !== null;
+    this.addressRow.hidden = !hasAddressField(picked);
+    this.address.value = this.savedAddress(picked);
     this.keyRow.hidden = picked.keyVariable === null;
     this.about.textContent = picked.about;
     this.error.textContent = "";
     this.check();
+  }
+
+  private savedAddress({ id, address }: ProviderInfo): string {
+    const saved = address === null ? this.inUse.customAddress : this.inUse.serverAddresses[id];
+    if (typeof saved === "string") return saved;
+    return address === null ? "" : address;
+  }
+
+  private addressPlaceholder(inShell: boolean): string {
+    if (this.provider.address !== null) return this.provider.address;
+    return inShell ? "OPENSKYDIVE_API_BASE is set" : "https://your-server/v1";
   }
 
   /** Takes what the boxes show as stored: text typed after it differs from `defaultValue`. A key is never put there. */
@@ -246,7 +271,7 @@ class ModelPicker {
   }
 
   private showKey(status: KeyStatus | null): void {
-    this.address.placeholder = status?.addressFound === true ? "OPENSKYDIVE_API_BASE is set" : "https://your-server/v1";
+    this.address.placeholder = this.addressPlaceholder(status?.addressFound === true);
     this.note.classList.toggle("ok", status !== null && status.found);
     if (status === null) {
       this.note.textContent = this.copy.keyCheckError;
@@ -293,12 +318,13 @@ class ModelPicker {
   /** The key goes first: when it cannot be stored, the model in use stays. */
   private async save(): Promise<ModelChoice> {
     const status = await this.checkedStatus();
-    const address = this.provider.address === null ? { customAddress: this.enteredAddress(status) } : {};
+    const address = this.addressChange(status);
     const model = { provider: this.provider.id, model: this.model.input.value.trim() };
     if (model.model === "") throw new Refused(this.copy.enterModelId, this.model.input);
     await this.saveKey(status);
-    await this.api.saveModel({ model, ...address });
-    return { ...this.inUse, model, ...address };
+    const change = { model, ...address };
+    await this.api.saveModel(change);
+    return changed(this.inUse, change);
   }
 
   private async checkedStatus(): Promise<KeyStatus> {
@@ -308,9 +334,18 @@ class ModelPicker {
     throw new Refused(this.copy.keyCheckRetry, this.saveButton);
   }
 
-  private enteredAddress(status: KeyStatus): string | null {
+  private addressChange(status: KeyStatus): Omit<ModelChange, "model"> {
+    const { id, address } = this.provider;
+    if (address === null) return { customAddress: this.enteredAddress(status.addressFound) };
+    if (!hasAddressField(this.provider)) return {};
+    // An empty box is the listed address again.
+    const entered = this.enteredAddress(true);
+    return { server: { provider: id, address: entered === address ? null : entered } };
+  }
+
+  private enteredAddress(mayBeEmpty: boolean): string | null {
     const entered = this.address.value.trim();
-    if (entered === "" && status.addressFound) return null;
+    if (entered === "" && mayBeEmpty) return null;
     if (entered === "") throw new Refused(this.copy.enterServerAddress, this.address);
     if (isServerAddress(entered)) return entered;
     throw new Refused(this.copy.invalidServerAddress, this.address);

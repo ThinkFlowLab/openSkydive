@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { ModelRef } from "../src/core/modelRef";
 import { PROVIDER_LIST } from "../src/core/providers";
 import type { KeyStatus } from "../src/settings/api";
-import { createModelPicker, isReady, type ModelChange, type ModelChoice, type ModelPickerApi } from "../src/settings/modelPicker";
+import { changed, createModelPicker, isReady, type ModelChange, type ModelChoice, type ModelPickerApi } from "../src/settings/modelPicker";
 
 const OPENROUTER: ModelRef = { provider: "openrouter", model: "anthropic/claude-haiku-5.5" };
 
@@ -26,8 +26,10 @@ class FakeApi implements ModelPickerApi {
     this.writes.push(`key ${variable}=${key}`);
     this.found.add(variable);
   };
-  saveModel = async ({ model, customAddress }: ModelChange): Promise<void> => {
+  server: ModelChange["server"];
+  saveModel = async ({ model, customAddress, server }: ModelChange): Promise<void> => {
     if (this.failModel !== null) throw new Error(this.failModel);
+    this.server = server;
     this.writes.push(`model ${model.provider}/${model.model}${customAddress === undefined ? "" : ` at ${customAddress}`}`);
   };
   openKeyPage?: (provider: string) => Promise<void>;
@@ -39,7 +41,7 @@ let saved: ModelChoice[];
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const open = async (model: ModelRef = OPENROUTER, customAddress: string | null = null): Promise<void> => {
-  root.replaceChildren(createModelPicker(api, { inUse: { model, customAddress }, saveLabel: "Save", actions: [], saved: (choice) => void saved.push(choice) }));
+  root.replaceChildren(createModelPicker(api, { inUse: { model, customAddress, serverAddresses: {} }, saveLabel: "Save", actions: [], saved: (choice) => void saved.push(choice) }));
   await flush();
 };
 const row = (label: string): HTMLElement | null =>
@@ -93,7 +95,7 @@ describe("model picker", () => {
       ...(provider.keyVariable === null ? [] : [`key ${provider.keyVariable}=sk-test`]),
       `model ${id}/some-model${customAddress === null ? "" : ` at ${customAddress}`}`,
     ]);
-    expect(saved).toEqual([{ model: { provider: id, model: "some-model" }, customAddress }]);
+    expect(saved).toMatchObject([{ model: { provider: id, model: "some-model" }, customAddress }]);
     expect(alert()).toBe("");
   });
 
@@ -188,9 +190,54 @@ describe("model picker", () => {
     await open(OPENROUTER, "https://my-server/v1");
     await save();
     expect(api.writes).toEqual(["model openrouter/anthropic/claude-haiku-5.5"]);
-    expect(saved).toEqual([{ model: OPENROUTER, customAddress: "https://my-server/v1" }]);
+    expect(saved).toMatchObject([{ model: OPENROUTER, customAddress: "https://my-server/v1" }]);
     await pick("custom");
     expect(control("Address").value).toBe("https://my-server/v1");
+  });
+
+  it.each(["ollama", "lmstudio"])("saves another address for %s, and the listed one again as no entry", async (provider) => {
+    const listed = PROVIDER_LIST.find(({ id }) => id === provider)!.address!;
+    await open();
+    await pick(provider);
+    expect(control("Address").placeholder).toBe(listed);
+    expect(control("Address").value).toBe(listed);
+    control("Model ID").value = "m";
+    control("Address").value = " https://gpu.example.com/v1 ";
+    await save();
+    expect(api.server).toEqual({ provider, address: "https://gpu.example.com/v1" });
+    await pick("custom");
+    expect(control("Address").value).toBe("");
+    await pick(provider);
+    expect(control("Address").value).toBe("https://gpu.example.com/v1");
+    for (const again of ["", listed]) {
+      control("Address").value = again;
+      await save();
+      expect([alert(), api.server]).toEqual(["", { provider, address: null }]);
+      expect(saved.at(-1)?.serverAddresses).toEqual({});
+    }
+    control("Address").value = "https://user:secret@gpu.example.com/v1";
+    await save();
+    expect(alert()).toContain("with no key in it");
+  });
+
+  it("keeps the other server's address, and sends none for a provider that has its own", async () => {
+    api.found.add("OPENROUTER_API_KEY");
+    const inUse = { model: OPENROUTER, customAddress: null, serverAddresses: { lmstudio: "http://studio/v1" } };
+    root.replaceChildren(createModelPicker(api, { inUse, saveLabel: "Save", actions: [], saved: () => {} }));
+    await flush();
+    expect(row("Address")).toBeNull();
+    await save();
+    expect(api.server).toBeUndefined();
+    await pick("ollama");
+    control("Address").value = "http://gpu:11434/v1";
+    await save();
+    expect(api.server).toEqual({ provider: "ollama", address: "http://gpu:11434/v1" });
+    // Another window moved LM Studio meanwhile: its address stays as stored.
+    const now = { ...inUse, serverAddresses: { lmstudio: "http://moved/v1", ollama: "http://old/v1" } };
+    const model = { provider: "ollama", model: "m" };
+    expect(changed(now, { model, server: api.server! })).toEqual({
+      ...now, model, serverAddresses: { lmstudio: "http://moved/v1", ollama: "http://gpu:11434/v1" },
+    });
   });
 
   it("does not save a custom server without an address", async () => {
@@ -206,7 +253,7 @@ describe("model picker", () => {
     await open({ provider: "custom", model: "my-model" });
     expect(control("Address").placeholder).toBe("OPENSKYDIVE_API_BASE is set");
     await save();
-    expect(saved).toEqual([{ model: { provider: "custom", model: "my-model" }, customAddress: null }]);
+    expect(saved).toMatchObject([{ model: { provider: "custom", model: "my-model" }, customAddress: null }]);
   });
 
   it.each([
@@ -261,7 +308,7 @@ describe("model picker", () => {
     api.failModel = null;
     await save();
     expect(alert()).toBe("");
-    expect(saved).toEqual([{ model: OPENROUTER, customAddress: null }]);
+    expect(saved).toMatchObject([{ model: OPENROUTER, customAddress: null }]);
     expect(document.activeElement?.textContent).toBe("Save");
   });
 

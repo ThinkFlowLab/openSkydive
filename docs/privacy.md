@@ -10,7 +10,7 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
 - **To the model provider you pick:** your task, and the screenshots and accessibility text of the apps the
   agent works in. In [Private mode](private-mode.md), only steps that pass the check run. Those steps read
   screenshots and accessibility text from the one app you share. Code written to get past the check is not covered; see
-  [what Private mode does not guarantee](private-mode.md#what-private-mode-does-not-guarantee). With Ollama or LM Studio, model calls stay on your computer.
+  [what Private mode does not guarantee](private-mode.md#what-private-mode-does-not-guarantee). With Ollama or LM Studio, model calls stay on your computer, unless you enter another computer's address: they go there then.
   Outside Private mode, a task's first request also carries the names of the apps running then (each with its other
   names and its number of open windows, not their window titles), and, when the request names one app, that app's
   accessibility text, read before the model asks for it. When a step names an app that is not found, the names of the
@@ -32,8 +32,8 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   | OpenAI | `https://api.openai.com/v1` | `OPENAI_API_KEY` |
   | Google | `https://generativelanguage.googleapis.com/v1beta/openai/` | `GEMINI_API_KEY` |
   | DeepSeek | `https://api.deepseek.com` | `DEEPSEEK_API_KEY` |
-  | Ollama | `http://localhost:11434/v1` (your computer) | none |
-  | LM Studio | `http://localhost:1234/v1` (your computer) | none |
+  | Ollama | `http://localhost:11434/v1` (your computer), or the address you enter | none |
+  | LM Studio | `http://localhost:1234/v1` (your computer), or the address you enter | none |
   | Custom server | the address you enter | `OPENSKYDIVE_API_KEY`, optional |
 
   OpenRouter passes a request on to a company that runs the model you chose. For the default, `qwen/qwen4-35b-a3b`, openSkydive names

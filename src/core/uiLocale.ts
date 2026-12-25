@@ -52,6 +52,7 @@ export interface OnboardingCopy {
   environmentKeys: string;
   goesTo: (name: string) => string;
   goesToAddress: string;
+  ollamaPull: string;
   readyTitle: string;
   firstTaskTitle: string;
   firstTaskBody: (task: string) => string;
@@ -188,6 +189,7 @@ const EN: OnboardingCopy = {
   environmentKeys: "Keys in your environment variables are found too.",
   goesTo: (name) => `Tasks and screen content go to ${name}.`,
   goesToAddress: "Tasks and screen content go to the server at this address.",
+  ollamaPull: "To download the model, run this where Ollama runs, then try again: ",
   readyTitle: "You're set",
   firstTaskTitle: "A first task to try",
   firstTaskBody: (task) => `In the panel, pick “${task}”. Calculator should show 84.`,
@@ -327,6 +329,7 @@ const ZH: OnboardingCopy = {
   environmentKeys: "也会查找环境变量中的密钥。",
   goesTo: (name) => `任务和屏幕内容会发送给 ${name}。`,
   goesToAddress: "任务和屏幕内容会发送到该地址的服务器。",
+  ollamaPull: "如需下载模型，请在运行 Ollama 的电脑上执行以下命令，然后重试：",
   readyTitle: "准备就绪",
   firstTaskTitle: "先试一个任务",
   firstTaskBody: (task) => `在面板中选择“${task}”。计算器应显示 84。`,

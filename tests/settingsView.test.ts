@@ -11,6 +11,7 @@ import { FakeVoiceSetup } from "./fakeVoiceSetup";
 const DEFAULTS: Settings = {
   model: { provider: "openrouter", model: "qwen/qwen4-35b-a3b" },
   customAddress: null,
+  serverAddresses: {},
   qwenWorkspace: null,
   taskModel: "configured",
   appearance: "pill",

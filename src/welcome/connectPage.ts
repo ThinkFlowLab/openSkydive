@@ -30,6 +30,8 @@ export interface ConnectOptions {
   next(): void;
 }
 
+const isUnknownModel = ({ text }: LocalModelStatus): boolean => /\b404\b|not found/i.test(text);
+
 /** What came of Connect, between the fields and the buttons. */
 function resultBox({ copy, locale }: ConnectOptions) {
   const status = el("p", { role: "status", "data-part": "verify-status" });
@@ -61,6 +63,7 @@ function resultBox({ copy, locale }: ConnectOptions) {
       const wrong = found.filter((line) => line.status !== "ok");
       say(kind, text(formatModelRef(model)), [
         ...wrong.map((line) => el("p", { class: "warn" }, [line.text + modelCheckHint(line, locale)])),
+        ...(model.provider === "ollama" && wrong.some(isUnknownModel) ? [el("p", {}, [copy.ollamaPull, el("code", {}, [`ollama pull ${model.model}`])])] : []),
       ]);
     },
     refused: ({ model }: TaskChoice, reason: string): void =>

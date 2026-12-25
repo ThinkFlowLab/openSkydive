@@ -53,6 +53,7 @@ class FakeApi implements WelcomeApi {
   choice = async (): Promise<ModelChoice & TaskChoice & Partial<Pick<Settings, "pauseOnInput" | "confirmRisky" | "confirmAll" | "language">>> => ({
     model: this.inUse,
     customAddress: this.customAddress,
+    serverAddresses: {},
     taskModel: this.taskModel,
     privateMode: false,
     pauseOnInput: this.pauseOnInput,
@@ -995,6 +996,30 @@ describe("getting started polish", () => {
     await click("Not now");
     expect(root.textContent).toContain("Demo is on");
     expect(root.textContent).not.toMatch(/Connection (not tested|verified)/);
+  });
+
+  it("gives the command that downloads a model Ollama does not have", async () => {
+    let provider = "ollama";
+    api.keyFound = true;
+    api.checkSetup = async () => [{ name: "model_reply", status: "missing", text: "Model reply: HTTP 404: model not found", fix: null }];
+    api.platform = () => "windows";
+    await start();
+    await connectTo(provider);
+    await click("Connect");
+    expect(root.querySelector(".verify-rows code")?.textContent).toBe("ollama pull qwen3.5:9b");
+    api.checkSetup = async () => [{ name: "model_reply", status: "missing", text: "connection refused", fix: null }];
+    await start();
+    await connectTo(provider);
+    await click("Connect");
+    expect(root.querySelector(".verify-rows code")).toBeNull();
+    api.checkSetup = async () => [{ name: "model_reply", status: "missing", text: "Model reply: HTTP 404: model not found", fix: null }];
+    await start();
+    await connectTo(provider);
+    await click("Back");
+    provider = "openai";
+    await connectTo(provider);
+    await click("Connect");
+    expect(root.querySelector(".verify-rows code")).toBeNull();
   });
 
   it("takes Continue away once a connected model is changed", async () => {

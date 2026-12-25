@@ -488,7 +488,8 @@ fully on the Mac.
 
 - **Your model provider** gets your task, and the screenshots and accessibility text of the apps the agent works
   in. Outside Private mode it also gets the names of running apps, and of installed apps when an app is not found.
-  With Ollama or LM Studio, model calls stay on your computer. With **Streaming** picked in Settings, Google gets these
+  With Ollama or LM Studio, model calls stay on your computer, unless you enter another computer's address.
+  With **Streaming** picked in Settings, Google gets these
   instead, and with **Qwen Omni (realtime)**, Alibaba Cloud does. Both get a long window's text in parts, the later ones when
   the model asks for them.
 - **Dictation** turns your voice into text on your Mac on macOS. On Windows, the speech recognition may send your audio
@@ -532,7 +533,8 @@ your own computer with no key. See [Models](docs/models.md).
 
 ### Can it run with a local model?
 
-Yes. Pick Ollama or LM Studio in Settings → Models, and model calls stay on your computer. See
+Yes. Pick Ollama or LM Studio in Settings → Models, and model calls stay on your computer, unless you
+enter another computer's address. See
 [what we tested and the limits](docs/models.md#run-the-agent-on-a-local-model). The model setting
 does not cover your voice. With **Dictation** it stays on your Mac on macOS, and on Windows the speech recognition may
 send it to Microsoft. Cloud voice sends it to the voice provider, even with a local model; **Local ASR + Chat** sends only
