@@ -56,6 +56,13 @@ def provider_error(provider: str, error: object) -> ConnectionError:
     return Refused(kind) if kind else ConnectionError("provider error")
 
 
+def error_in(event: Mapping) -> object:
+    """The error a server's message carries, or None. Alibaba also sends the bare error, with no ``type``."""
+    if event.get("type") == "error":
+        return event.get("error") or event
+    return event if "type" not in event and "code" in event else None
+
+
 def failed_reply(provider: str, response: Mapping | None) -> str:
     """The kind of refusal that ended a reply (its ``response.done``); "" for any other end."""
     if response is None or response.get("status") != "failed":
