@@ -1,7 +1,7 @@
 //! Where an API key comes from: the environment, then the login shell, then the system keychain.
 //! Keys are never written to a file of ours.
 
-use crate::providers::{self, PROVIDERS};
+use crate::providers::{self, ADDRESS_VARIABLE, PROVIDERS};
 use crate::settings::Settings;
 
 pub const SERVICE: &str = "dev.thinkflowlab.openskydive";
@@ -29,6 +29,26 @@ pub struct ServerVault<'a> {
 impl ServerVault<'_> {
     fn address(&self) -> String {
         self.settings.server_address(self.address, self.shell)
+    }
+
+    /// A variable of the shell, without a custom server's key where the shell names another server or none.
+    pub fn from_shell(&self, variable: &str) -> Option<String> {
+        if variable == SERVER_KEY && (self.shell)(ADDRESS_VARIABLE).is_none_or(|address| address != self.address()) {
+            return None;
+        }
+        (self.shell)(variable)
+    }
+
+    /// The key and where it was found, as `locate_key` looks for it.
+    pub fn locate(&self, variable: &str) -> Option<(String, KeySource)> {
+        locate_key(variable, &|name| self.from_shell(name), self)
+    }
+
+    /// The variable with its key for the bridge. A custom server without one gets it empty: the bridge would otherwise
+    /// take the key that the app itself was started with.
+    pub fn given(&self, variable: &str) -> Option<(String, String)> {
+        let key = self.locate(variable).map(|(key, _)| key);
+        key.or_else(|| (variable == SERVER_KEY).then(String::new)).map(|key| (variable.into(), key))
     }
 }
 

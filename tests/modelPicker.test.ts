@@ -247,12 +247,13 @@ describe("model picker", () => {
     const stored: (string | undefined)[] = [];
     api.storeKey = async (_variable, _key, server) => void stored.push(server);
     await open({ provider: "custom", model: "m" }, "https://server-a/v1");
-    expect(root.textContent).toContain("OPENSKYDIVE_API_KEY is set.");
+    expect(root.textContent).toContain("A key for this server is set.");
     control("Address").value = " https://server-b/v1 ";
     control("Address").dispatchEvent(new Event("change", { bubbles: true }));
     await flush();
     // The key for server-a is not the one for server-b.
-    expect(root.textContent).not.toContain("OPENSKYDIVE_API_KEY is set.");
+    expect(root.textContent).toContain("Stored in the system keychain for this server.");
+    expect(root.textContent).not.toContain("wins");
     expect(asked).toEqual([["custom", "https://server-a/v1"], ["custom", "https://server-b/v1"]]);
     control("API key").value = "sk-b";
     await save();

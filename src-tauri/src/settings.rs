@@ -184,7 +184,7 @@ pub struct Settings {
     /// The Custom provider's server; none until one is entered. Kept while another provider is in use.
     pub custom_address: Option<String>,
     /// The custom server that the keychain entry without an address was saved for, empty where nothing says it
-    /// (`FileStore::note_unnamed_entry`). Without it, the entry goes with the address entered.
+    /// (`FileStore::note_unnamed_entry`). Without it, the entry is used for no server.
     pub unnamed_entry_address: Option<String>,
     /// Where the servers that need no key run, by provider id; a provider without an entry uses its listed address.
     #[serde(deserialize_with = "known_addresses")]
@@ -452,10 +452,11 @@ impl Settings {
         self
     }
 
-    /// These settings with the server that the keychain entry without an address belongs to, once the address changes.
+    /// These settings with the owner of the keychain entry without an address as it was. Where none was noted before the
+    /// address changes, it is nobody's.
     pub fn with_unnamed_key_kept(self, before: &Settings) -> Self {
         let moved = self.custom_address != before.custom_address;
-        let unnamed_entry_address = before.unnamed_entry_address.clone().or_else(|| moved.then(|| before.custom_address.clone().unwrap_or_default()));
+        let unnamed_entry_address = before.unnamed_entry_address.clone().or_else(|| moved.then(String::new));
         Self { unnamed_entry_address, ..self }
     }
 
@@ -468,8 +469,7 @@ impl Settings {
 
     /// Whether the keychain entry without an address was saved for this server.
     pub fn has_unnamed_entry(&self, address: &str) -> bool {
-        let owner = self.unnamed_entry_address.as_deref().or(self.custom_address.as_deref());
-        owner.is_some_and(|owner| !owner.is_empty() && owner == address)
+        !address.is_empty() && self.unnamed_entry_address.as_deref() == Some(address)
     }
 
     /// These settings without the voice choices that end with a change from `before`: Private mode forgets the pictures
@@ -766,11 +766,9 @@ impl FileStore {
         }
         let entered = fields.get("customAddress").and_then(serde_json::Value::as_str).map(String::from);
         let custom = fields.get("model").is_some_and(|model| model["provider"] == "custom");
-        let owner = entered.or_else(|| custom.then(|| shell(ADDRESS_VARIABLE)).flatten());
-        if owner.is_none() && custom {
-            return; // The shell may not have answered in time: the next start asks it again.
-        }
-        fields.insert(UNNAMED_ENTRY.into(), owner.unwrap_or_default().into());
+        // Asked once: an address that the shell names only later says nothing of the key's server.
+        let owner = entered.or_else(|| custom.then(|| shell(ADDRESS_VARIABLE)).flatten()).unwrap_or_default();
+        fields.insert(UNNAMED_ENTRY.into(), owner.into());
         if let Err(error) = self.write(&fields) {
             eprintln!("openSkydive: could not note which server the saved key is for: {error}");
         }
@@ -1131,9 +1129,11 @@ mod tests {
         let vault = Vault::default();
         let key = |settings: &Settings, address| at(settings, &vault, &|_| None, address).get(KEY);
         let set = |settings: &Settings, name: &str, value: &str| at(settings, &vault, &|_| None, None).set(name, value);
-        // From before each server had its own: one key, for the server in use.
+        // From before each server had its own: one key, for the server noted at the first start.
         vault.set(KEY, "old-key").unwrap();
-        let a = custom(Some(A));
+        assert_eq!(key(&custom(Some(A)), None), None, "nobody's until it is noted");
+        assert_eq!(key(&moved(&moved(&custom(Some(A)), Some(B)), Some(A)), None), None);
+        let a = Settings { unnamed_entry_address: Some(A.into()), ..custom(Some(A)) };
         assert_eq!(key(&a, None).as_deref(), Some("old-key"));
         assert_eq!(key(&a, Some(B)), None, "before server-b is saved");
         let b = moved(&a, Some(B));
@@ -1161,6 +1161,28 @@ mod tests {
         // The same server, entered in the form.
         assert_eq!(at(&custom(Some(A)), &vault, &in_b, None).get(KEY).as_deref(), Some("key-a"));
         assert!(at(&shells, &vault, &|_| None, None).set(KEY, "no-server").is_err());
+    }
+
+    #[test]
+    fn a_key_in_the_shell_goes_only_to_the_server_the_shell_names() {
+        let vault = Vault::default();
+        let shell = |name: &str| match name {
+            ADDRESS_VARIABLE => Some(A.to_string()),
+            KEY => Some("shell-key".to_string()),
+            _ => Some("other".to_string()),
+        };
+        let without_address = |name: &str| (name == KEY).then(|| "shell-key".to_string());
+        let given = |settings: &Settings, shell: &(dyn Fn(&str) -> Option<String> + Sync)| at(settings, &vault, shell, None).given(KEY).unwrap();
+        let pair = |key: &str| (KEY.to_string(), key.to_string());
+        assert_eq!(given(&custom(None), &shell), pair("shell-key"));
+        assert_eq!(given(&custom(Some(A)), &shell), pair("shell-key"), "the same server, entered in the form");
+        assert_eq!(given(&custom(Some(B)), &shell), pair(""), "empty, over what the bridge would inherit");
+        assert_eq!(given(&custom(Some(A)), &without_address), pair(""));
+        at(&custom(Some(B)), &vault, &shell, None).set(KEY, "key-b").unwrap();
+        assert_eq!(given(&custom(Some(B)), &shell), pair("key-b"));
+        // Other keys come from the shell as before, and are not given when there is none.
+        assert_eq!(at(&custom(Some(B)), &vault, &shell, None).given("OPENAI_API_KEY").unwrap().1, "other");
+        assert_eq!(at(&custom(Some(B)), &vault, &|_| None, None).given("OPENAI_API_KEY"), None);
     }
 
     #[test]
@@ -1192,11 +1214,16 @@ mod tests {
         // The shell's server.
         let shells = after_start(Some(r#"{"model":{"provider":"custom","model":"m"}}"#), &in_shell).load();
         assert_eq!(key(&shells, &in_shell).as_deref(), Some("old-key"));
-        // A shell that did not answer at the first start is asked again at the next one.
+        // Where the shell named no server at the first start, no server gets the key: not one it names later, and not
+        // one written into the file by hand.
         let silent = after_start(Some(r#"{"model":{"provider":"custom","model":"m"}}"#), &|_| None);
-        assert_eq!(key(&silent.load(), &in_shell), None);
         silent.note_unnamed_entry(&in_shell);
-        assert_eq!(key(&silent.load(), &in_shell).as_deref(), Some("old-key"));
+        assert_eq!(key(&silent.load(), &in_shell), None);
+        let mut file: serde_json::Value = serde_json::from_slice(&fs::read(&silent.path).unwrap()).unwrap();
+        file["customAddress"] = B.into();
+        fs::write(&silent.path, file.to_string()).unwrap();
+        silent.note_unnamed_entry(&|_| None);
+        assert_eq!(key(&silent.load(), &|_| None), None);
         // Settings that were reset, or never named a custom server, do not say whose it is.
         for file in [None, Some(r#"{"model":{"provider":"openai","model":"m"}}"#)] {
             let unknown = after_start(file, &in_shell).load();
