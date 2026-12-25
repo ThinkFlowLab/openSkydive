@@ -86,11 +86,11 @@ it("goes when its button is hidden", async () => {
 it("is drawn in the page of the preview, and seen only while it has a place", () => {
   const { show, measure } = pageChip(document.body);
   const node = document.querySelector<HTMLElement>("[role=tooltip]")!;
-  expect([measure("Stop"), node.textContent, node.style.visibility]).toEqual([{ width: 0, height: 0 }, "Stop", "hidden"]);
+  expect([measure("Stop"), node.textContent, node.style.visibility, node.style.position]).toEqual([{ width: 0, height: 0 }, "Stop", "hidden", "fixed"]);
   show({ text: "Run", x: 4, y: 5 });
   expect([node.textContent, node.style.left, node.style.top, node.style.visibility]).toEqual(["Run", "4px", "5px", "visible"]);
   show(null);
-  expect(node.style.visibility).toBe("hidden");
+  expect([node.style.visibility, node.style.position]).toEqual(["hidden", "fixed"]);
 });
 
 it("has a window of its own in the app, whose page shows the name it is told", () => {
