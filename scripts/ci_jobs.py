@@ -23,7 +23,7 @@ OVERLAY = (*PAGE, "tests/", "protocol/", "qa/overlay-webkit/",
            "qa/replay/duplex_controller.mjs")
 CORE = ("src-tauri/", "protocol/", "qa/replay/duplex_native.rs", "qa/replay/duplex_windows.rs",
         "bridge/openskydive_bridge/providers.json", "bridge/openskydive_bridge/languages.py",
-        "src/i18n/locales.json")
+        "src/i18n/")
 BRIDGE_CODE = ("bridge/openskydive_bridge/", "bridge/native/", "bridge/pyproject.toml")
 BRIDGE = ("bridge/", "protocol/")
 SCREEN_STREAM = (*BRIDGE, "scripts/build-screen-stream.sh", "scripts/build-exe.ps1", "scripts/build-linux.sh",
@@ -44,7 +44,7 @@ READS = {
     "core": (*CORE, "scripts/", "bridge/openskydive_bridge/", "README.md", ".github/pull_request_template.md",
              ".github/workflows/build.yml", "qa/update/in_app.py"),
     "core-windows": CORE,
-    "bridge": (*SCREEN_STREAM, "scripts/computer-use-patches/", "src-tauri/src/app.rs", "qa/live/", "qa/replay/"),
+    "bridge": (*SCREEN_STREAM, "scripts/computer-use-patches/", "src-tauri/src/app.rs", "src/i18n/", "qa/live/", "qa/replay/"),
     "bridge-jiuwen": (*BRIDGE, *DRIVER, ".github/workflows/bridge-jiuwen.yml"),
     "bridge-macos": (*SCREEN_STREAM, *SIGN_MAC),
     "bridge-linux-stream": SCREEN_STREAM,

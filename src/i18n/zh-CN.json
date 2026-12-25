@@ -846,5 +846,21 @@
         "help": "每天向 GitHub 查询一次最新版本。仅在你点击后安装。"
       }
     }
+  },
+  "native": {
+    "menu": {
+      "open": "打开 openSkydive",
+      "history": "任务历史",
+      "settings": "设置…",
+      "permissions": "权限与密钥…",
+      "setup": "设置与密钥…",
+      "quit": "退出 openSkydive",
+      "update": "发现新版本 {version}",
+      "hideMascot": "Hide until next start"
+    },
+    "windows": {
+      "settings": "openSkydive Settings",
+      "welcome": "Welcome to openSkydive"
+    }
   }
 }

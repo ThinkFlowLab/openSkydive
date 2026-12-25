@@ -21,6 +21,7 @@ pub mod live_task;
 pub mod login_env;
 mod login_item;
 pub mod mcp_mode;
+pub mod native_text;
 pub mod notes;
 pub mod one_copy;
 pub mod model_ref;
