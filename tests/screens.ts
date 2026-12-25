@@ -37,6 +37,18 @@ export const wordBoxes = (node: Element): DOMRect[] =>
       return [...range.getClientRects()];
     }));
 
+type Edges = Pick<DOMRect, "left" | "right">;
+
+/** Whether words leave their box sideways. WebKit may count the space a wrapped line ends in to a word: scrollWidth leaves it out. */
+export function overruns(words: Edges[], box: Edges, { clientWidth, scrollWidth }: Pick<Element, "clientWidth" | "scrollWidth">): boolean {
+  const fits = clientWidth > 0 && scrollWidth <= clientWidth; // text in a line has no width of its own here
+  return words.some(({ left, right }) => left < box.left - 1 || (right > box.right + 1 && !fits));
+}
+
+/** How many pixels the words reach past their box, for the report. */
+export const farthest = (words: Edges[], box: Edges): number =>
+  Math.round(Math.max(0, ...words.flatMap(({ left, right }) => [box.left - left, right - box.right])));
+
 const ATTRIBUTES = ["placeholder", "title", "aria-label", "alt", "data-dry"]; // the stylesheet writes data-dry
 
 /** What a person can see or hear of a page: each text, tooltip and accessible name, in order. Hidden parts are left out. */
