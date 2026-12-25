@@ -193,9 +193,12 @@ The core's sentences are under `core` in the language files, in English too. `sa
 (`src-tauri/src/said.rs`) makes the English sentence with its code and values, and a code that `en.json` lacks does not compile.
 The pages show it with `wordsOf` (`src/core/said.ts`). `--doctor`, logs and other agents get the English.
 
+macOS asks for the microphone and speech recognition with the text in `src-tauri/macos/<tag>.lproj/InfoPlist.strings`, in the
+language of the system, or the one picked for openSkydive in System Settings. English is in `src-tauri/Info.plist`. Add the folder for
+your language to `src-tauri/tauri.macos.conf.json`; `cargo test --lib` names one that is missing.
+
 Still in English or in the language spoken: the bridge's other words (voice alerts, failures, confirmation questions,
-the Demo's steps), what the core says in events of a task (`agent.rs`, `hands.rs`), and the macOS permission prompts
-(`src-tauri/Info.plist`). Pages are laid out from left to right only.
+the Demo's steps), what the core says in events of a task (`agent.rs`, `hands.rs`). Pages are laid out from left to right only.
 
 Add a new text to every language file. One you cannot translate goes into `src/i18n/untranslated.json`, under the language:
 people see it in English until someone does, and `tests/i18n.test.ts` fails on a gap that is not listed there. A word that
