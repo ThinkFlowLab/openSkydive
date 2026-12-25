@@ -27,8 +27,9 @@ It has two tools:
   On Linux there is no such wait; the driver reads all the controls of the window after a click, which takes longer than
   the click. After a click like the one above that read is left out (patch 0034): the
   driver has then waited until the application reported a change and is quiet, 350 ms at most (patch 0032), where a
-  clock in the window does not count (patch 0044). A click that
-  had to be sent by the mouse is not waited for that way and keeps the read.
+  clock in the window does not count once it has ticked before (patch 0044). A click that
+  had to be sent by the mouse is not waited for that way and keeps the read. An application that changes the next
+  control, or opens a dialog, later than that can be too late to stop the next click, which the longer read often did.
   `OPENSKYDIVE_PLAN_QUICK_CLICKS=0` in the bridge's environment brings the half second and the read back after every
   click, as does a driver without patch 0013 (on Linux: or 0034).
 
