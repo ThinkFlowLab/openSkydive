@@ -109,7 +109,8 @@ export function attachChips(root: HTMLElement, page: Drawer): (under: Element | 
 /** Draws a chip in the page: the preview's own, or the one alone in the window the app gives it. */
 export function pageChip(page: HTMLElement): { measure(text: string): Size; show(chip: Placed | null): void } {
   const node = el("div", { class: "tip", role: "tooltip" });
-  const hide = (): void => void (node.style.visibility = "hidden");
+  // Fixed, or it would lengthen the page: the bar then scrolls out of the window that is cut to it.
+  const hide = (): void => void Object.assign(node.style, { visibility: "hidden", position: "fixed", left: "0px", top: "0px" });
   hide();
   page.append(node);
   return {
@@ -120,7 +121,7 @@ export function pageChip(page: HTMLElement): { measure(text: string): Size; show
     show: (chip) => {
       if (chip === null) return hide();
       setText(node, chip.text);
-      Object.assign(node.style, { left: `${chip.x}px`, top: `${chip.y}px`, visibility: "visible" });
+      Object.assign(node.style, { left: `${chip.x}px`, top: `${chip.y}px`, position: "absolute", visibility: "visible" });
     },
   };
 }
