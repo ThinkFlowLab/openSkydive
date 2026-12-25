@@ -54,10 +54,10 @@ index e6cd05d..7783ae0 100644
          if pause is not None:
 diff --git a/computer_use_engine/session/agreed_paste.py b/computer_use_engine/session/agreed_paste.py
 new file mode 100644
-index 0000000..2bb0530
+index 0000000..270bcfb
 --- /dev/null
 +++ b/computer_use_engine/session/agreed_paste.py
-@@ -0,0 +1,57 @@
+@@ -0,0 +1,58 @@
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +"""The text with line breaks that the person agreed to have pasted into a terminal in this call.
@@ -65,7 +65,8 @@ index 0000000..2bb0530
 +A terminal runs what is before a line break. The host that asks the person gives the exact text it showed with the one
 +call it asked about; the Linux driver pastes a text with a line break into a terminal only when it is that text. Without
 +the host's word nothing is agreed to. One yes is for one paste: the first in the call that has this text takes it,
-+and a second one, from a name or a generator an earlier call left behind, is refused. The text is never logged.
++and a second one, from a name or a generator an earlier call left behind, is refused. The agreement is for the text
++and for one paste; which app gets it is not compared here. The text is never logged.
 +"""
 +
 +from __future__ import annotations
