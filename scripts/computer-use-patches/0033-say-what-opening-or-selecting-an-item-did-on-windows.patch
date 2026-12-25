@@ -41,10 +41,10 @@ index 2c727f6..cf7adf6 100644
          receipt["context"] = dict(step.context)
      reports_input_intent = step.observation_intent is not None and (not command.prepare)
 diff --git a/computer_use_engine/interaction/write/request/observation.py b/computer_use_engine/interaction/write/request/observation.py
-index 576bb54..aa936dd 100644
+index 15978b6..1cfc973 100644
 --- a/computer_use_engine/interaction/write/request/observation.py
 +++ b/computer_use_engine/interaction/write/request/observation.py
-@@ -20,6 +20,8 @@ from computer_use.interaction.requests import ExecuteAction
+@@ -21,6 +21,8 @@ from computer_use.interaction.requests import ExecuteAction
  from computer_use.interaction.write.request.foreground_return import complete_return
  from computer_use.interaction.write.request.menu_observation import observed_menu_window
  from computer_use.interaction.write.request.model import ObservedAction
@@ -53,12 +53,12 @@ index 576bb54..aa936dd 100644
  from computer_use.native.contracts import Binding
  from computer_use.native.foreground_return import foreground_return_scope
  from computer_use.native.queries import write_result_observation
-@@ -80,6 +82,14 @@ class WriteWithObservation(Node[ExecuteAction, ObservedAction]):
+@@ -86,6 +88,14 @@ class WriteWithObservation(Node[ExecuteAction, ObservedAction]):
          )
  
      async def _arun(self, request: ExecuteAction, control: Control) -> ObservedAction:
 +        prior = getattr(getattr(request.owner, "_instance", None), "directory", None)
-+        others = OtherApplications(self.controller.interfaces, request, prior)
++        others = OtherApplications(self.controller.reader.directory, request, prior)
 +        await others.before()
 +        outcome = await self.run_in_foreground_scope(request, control)
 +        await others.after()
@@ -68,7 +68,7 @@ index 576bb54..aa936dd 100644
          # A new read claim must not grant a new deadline after a failed write.
          # limit() also covers element scope refresh before native admission.
          with self.controller.port.calls.limit(WRITE_WITH_OBSERVATION_MS):
-@@ -169,6 +179,7 @@ class WriteWithObservation(Node[ExecuteAction, ObservedAction]):
+@@ -175,6 +185,7 @@ class WriteWithObservation(Node[ExecuteAction, ObservedAction]):
          try:
              receipt = await self.body.arun(request, control)
          except ComputerUseError as error:
@@ -76,7 +76,7 @@ index 576bb54..aa936dd 100644
              close_unavailable = request.intent.kind == "closeWindow" and error.code == "input_unavailable"
              refresh_needed = error.code in TARGET_OBSERVATION_ERRORS or close_unavailable
              # Internal failure metadata requests observation without changing the public error.
-@@ -224,6 +235,8 @@ class WriteWithObservation(Node[ExecuteAction, ObservedAction]):
+@@ -230,6 +241,8 @@ class WriteWithObservation(Node[ExecuteAction, ObservedAction]):
          baseline = receipt.pop("appChangeBaseline", None)
          input_baseline = receipt.pop("appChangeInputBaseline", None)
          observe_layout = receipt.pop("observeWindowLayout", False)
@@ -87,10 +87,10 @@ index 576bb54..aa936dd 100644
                  input_baseline or baseline, before_tree, recover_window_layout=(
 diff --git a/computer_use_engine/interaction/write/request/offered_actions.py b/computer_use_engine/interaction/write/request/offered_actions.py
 new file mode 100644
-index 0000000..b3709e4
+index 0000000..7851207
 --- /dev/null
 +++ b/computer_use_engine/interaction/write/request/offered_actions.py
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,80 @@
 +# coding: utf-8
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
@@ -119,17 +119,19 @@ index 0000000..b3709e4
 +
 +def listed_actions(
 +    request: ExecuteAction, tree: ReadSnapshot | None, tree_target: Binding | None
-+) -> tuple[tuple[str, ...], bool]:
-+    """The target's action names in the last read of its window, and whether that list is complete."""
++) -> tuple[str, ...] | None:
++    """The target's action names in the last read of its window, or None when that read does not tell."""
 +    target = request.target
 +    if tree is None or tree_target is None or not isinstance(target, Binding) or target.node is None:
-+        return (), False
++        return None
 +    if tree_target.session != target.session or window_binding(tree_target) != window_binding(target):
-+        return (), False
++        return None
 +    if not tree.capture.contains_observed(target.node):
-+        return (), False
-+    actions = (tree.capture.node_view(target.node, ("actions",)) or {}).get("actions") or {}
-+    return tuple(item["name"] for item in actions.get("items", ())), actions.get("state") == "complete"
++        return None
++    actions = (tree.capture.node_view(target.node, ("actions",)) or {}).get("actions")
++    if actions is None:
++        return None
++    return tuple(item["key"] for item in actions if item.get("key") and item.get("available") is not False)
 +
 +
 +def explain_unknown_action(
@@ -142,7 +144,7 @@ index 0000000..b3709e4
 +    if (error.code, error.effect) != ("input_unavailable", "none"):
 +        return
 +    name = request.intent.parameters["action"]
-+    names, _ = listed_actions(request, tree, tree_target)
++    names = listed_actions(request, tree, tree_target) or ()
 +    if name in names:
 +        return
 +    if names:
@@ -161,17 +163,17 @@ index 0000000..b3709e4
 +    receipt: Record, request: ExecuteAction, tree: ReadSnapshot | None, tree_target: Binding | None
 +) -> None:
 +    """Say that a click on a list item was sent as a selection, and how to open it; some lists open what is selected."""
-+    names, complete = listed_actions(request, tree, tree_target)
-+    if OPEN in names:
-+        how = f'use its "{OPEN}" action'
-+    elif complete:
-+        return
-+    else:
++    names = listed_actions(request, tree, tree_target)
++    if names is None:
 +        how = f'use "{OPEN}" if the element lists it'
++    elif OPEN in names:
++        how = f'use its "{OPEN}" action'
++    else:
++        return
 +    receipt["detail"] += f" This click was sent as a selection of the item. If the item did not open, {how}."
 diff --git a/computer_use_engine/interaction/write/request/opened_elsewhere.py b/computer_use_engine/interaction/write/request/opened_elsewhere.py
 new file mode 100644
-index 0000000..1349c5f
+index 0000000..7b3d373
 --- /dev/null
 +++ b/computer_use_engine/interaction/write/request/opened_elsewhere.py
 @@ -0,0 +1,119 @@
@@ -256,8 +258,8 @@ index 0000000..1349c5f
 +    ends the driver's session, the action is refused with nothing sent.
 +    """
 +
-+    def __init__(self, interfaces, request: ExecuteAction, prior: NativeDirectory | None) -> None:
-+        self._interfaces, self._prior, self._before = interfaces, prior, None
++    def __init__(self, directory, request: ExecuteAction, prior: NativeDirectory | None) -> None:
++        self._directory, self._prior, self._before = directory, prior, None
 +        self._wanted = (
 +            enabled() and prior is not None and prior["platform"] == "windows" and can_open(request.intent)
 +            and not getattr(request.owner, "_strict_window", False)
@@ -265,7 +267,7 @@ index 0000000..1349c5f
 +
 +    async def _look(self) -> NativeDirectory | None:
 +        try:
-+            return await self._interfaces.directory.applications(window_summary=True, timeout_ms=LOOK_MS)
++            return await self._directory.applications(window_summary=True, timeout_ms=LOOK_MS)
 +        except Exception as error:  # noqa: BLE001 - an optional look; the action's result is already known or due
 +            _LOG.warning("other applications could not be listed: %s", type(error).__name__)
 +            return None
@@ -296,10 +298,10 @@ index 0000000..1349c5f
 +            )
 diff --git a/tests/regression/test_windows_open_receipts.py b/tests/regression/test_windows_open_receipts.py
 new file mode 100644
-index 0000000..2383a68
+index 0000000..c57f8a4
 --- /dev/null
 +++ b/tests/regression/test_windows_open_receipts.py
-@@ -0,0 +1,280 @@
+@@ -0,0 +1,298 @@
 +# coding: utf-8
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
@@ -328,6 +330,7 @@ index 0000000..2383a68
 +from computer_use.session.results import result_receipt
 +from computer_use_mcp.receipts import failure_text
 +from regression.compatibility.click_route_fixtures import facts
++from regression.test_migrated_read_provider_facts import observation, open_capture, property_row, provider_value
 +
 +VARIABLE = "COMPUTER_USE_REPORT_OPENED_APPS"
 +REFUSED = "No confirmed route can perform this intent on the original target."
@@ -339,10 +342,13 @@ index 0000000..2383a68
 +
 +
 +class Capture:
-+    """The part of a retained read that says which actions an element listed."""
++    """The part of a retained read that says which actions an element listed.
 +
-+    def __init__(self, names, state="complete"):
-+        self.actions = {"state": state, "items": [{"name": name} for name in names]}
++    ``test_the_names_come_from_a_real_read`` holds this shape to what the read engine returns.
++    """
++
++    def __init__(self, names):
++        self.actions = [{"kind": "focus", "available": False}, *({"kind": "other", "key": name} for name in names)]
 +
 +    def contains_observed(self, node):
 +        return node == "node"
@@ -395,7 +401,7 @@ index 0000000..2383a68
 +            item if isinstance(item, BaseException) else dict(session="test", platform=platform, applications=item)
 +            for item in directories
 +        ])
-+        self.controller.interfaces.directory = SimpleNamespace(applications=self.applications)
++        monkeypatch.setattr(self.controller.reader.directory, "applications", self.applications)
 +        self.receipt = dict(status="dispatched", target="Notes", detail="Native action dispatched.")
 +        self.controller.engine.execute = AsyncMock(side_effect=lambda *_a, **_k: dict(self.receipt))
 +        self.said = []
@@ -488,8 +494,9 @@ index 0000000..2383a68
 +def test_the_second_look_waits_until_the_foreground_is_returned(monkeypatch, reported):
 +    done = []
 +    desk = Desk(monkeypatch, [SHELL], [SHELL])
-+    look = desk.controller.interfaces.directory.applications
-+    desk.controller.interfaces.directory.applications = lambda **kwargs: done.append("look") or look(**kwargs)
++    look = desk.applications
++    monkeypatch.setattr(
++        desk.controller.reader.directory, "applications", lambda **kwargs: done.append("look") or look(**kwargs))
 +
 +    async def returned(*_args):
 +        done.append("returned")
@@ -580,3 +587,16 @@ index 0000000..2383a68
 +    else:
 +        with ActionPresentation().render_for_output(receipt) as (_, shown):
 +            assert "sent as a selection of the item. If the item did not open, use" in shown and expected in shown
++
++
++def test_the_names_come_from_a_real_read(native_read, monkeypatch):
++    raw = observation("windows")
++    raw["nodes"][0]["properties"].append(property_row(
++        "toolkit", "actions", provider_value([{"name": "Invoke.Invoke"}, {"name": "SelectionItem.Select"}]),
++        read={"complete": True}))
++    desk = Desk(monkeypatch, names=[])
++    desk.target = replace(desk.target, node="root")
++    desk.controller.state(desk.ui).query_snapshot.capture = open_capture(native_read, raw)
++    desk.receipt["selectedItem"] = True
++    receipt = result_receipt(desk.run(Intent("click", {"button": "left", "count": 1})))
++    assert 'use its "Invoke.Invoke" action' in receipt["detail"]
