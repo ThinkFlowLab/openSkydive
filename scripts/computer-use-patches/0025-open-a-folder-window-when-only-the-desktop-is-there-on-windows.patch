@@ -15,7 +15,10 @@ What: on Windows app.reopen() for File Explorer opens a folder window when none 
     The Python process keeps that time, so a replaced driver process or session does not lose it; a restart of
     the Python process does. Starting File Explorer by its installed name does not use it.
   If Windows cannot list the windows, reopen fails with observation_incomplete and opens nothing. A list of
-  applications and an application read say when only the desktop and the taskbar are there and name app.reopen().
+  applications and a read of the application, or of one of its windows, say when only the desktop and the taskbar
+  are there, and that an item on the desktop opens with its "Invoke.Invoke" action. A model that reads only the
+  taskbar would otherwise never learn it. They do not name app.reopen(): This PC is not the folder a task about a
+  desktop item needs, and models that were pointed there went looking for the item from This PC.
 Default behaviour changed: yes, in the case above on Windows. A read of the running Shell opens nothing. File
   Explorer selected by its installed name, with only the desktop there, now counts as not running and is started,
   as any other application that is not running. reopen()
@@ -32,7 +35,7 @@ Test: tests/native/windows/ShellWindowTests.cs (which window counts, which of th
   test_compat_d34_read_contracts.py.
 
 diff --git a/computer_use_engine/interaction/application_reopen.py b/computer_use_engine/interaction/application_reopen.py
-index 996a3ed..cb098c6 100644
+index 996a3ed..f002e31 100644
 --- a/computer_use_engine/interaction/application_reopen.py
 +++ b/computer_use_engine/interaction/application_reopen.py
 @@ -3,6 +3,7 @@
@@ -43,12 +46,15 @@ index 996a3ed..cb098c6 100644
  
  from computer_use.diagnostics import local_failure
  from computer_use.errors import ComputerUseError
-@@ -18,6 +19,31 @@ from computer_use.session.results import action_result
+@@ -18,6 +19,34 @@ from computer_use.session.results import action_result
  from computer_use.session.surface_content import content_kind
  
  APP_REOPEN_HINT = "To request a window from this running application in the background, call app.reopen()."
 +ONLY_DESKTOP = "only the desktop and taskbar, no folder window"
-+FOLDER_WINDOW_HINT = "Only the desktop and taskbar are open. To open a folder window, call app.reopen()."
++ONLY_DESKTOP_HINT = (
++    "Only the desktop and taskbar are open. "
++    'To open an item on the desktop, use its "Invoke.Invoke" action (perform_action).'
++)
 +FOLDER_WINDOW_PENDING = (
 +    "Windows accepted the request for a folder window, but none has appeared yet. "
 +    "Read the application again before another app.reopen()."
@@ -75,7 +81,7 @@ index 996a3ed..cb098c6 100644
  
  
  def has_working_window(directory):
-@@ -40,7 +66,8 @@ async def observe_reopened(controller, ui):
+@@ -40,7 +69,8 @@ async def observe_reopened(controller, ui):
      for delay in (0.08, 0.16, 0.32, 0.64):
          # A complete list of window roots is still a point-in-time observation.
          # In particular, partial menu content does not settle a dispatched reopen.
@@ -85,7 +91,7 @@ index 996a3ed..cb098c6 100644
              break
          remaining = budget.remaining() if budget is not None else None
          if remaining is not None and remaining <= int(delay * 1000) + 100:
-@@ -69,6 +96,11 @@ async def reopen_application(controller, ui, collect):
+@@ -69,6 +99,11 @@ async def reopen_application(controller, ui, collect):
      if not windows and not window_present and not can_reopen_application(controller, directory):
          raise local_failure("The application's current window catalogue is incomplete.", "observation_incomplete")
  
@@ -97,7 +103,7 @@ index 996a3ed..cb098c6 100644
      receipt = {
          "intent": "reopen", "target": target.application, "status": "verified",
          "detail": "The original running application already has a window.",
-@@ -83,6 +115,9 @@ async def reopen_application(controller, ui, collect):
+@@ -83,6 +118,9 @@ async def reopen_application(controller, ui, collect):
                  async with controller.port.calls.operation(target, remaining, intent=Intent("reopen")) as lease:
                      native = await controller.port.reopen_application(lease.token, lease.target, lease.remaining())
                      dispatched = native["dispatch"] == "dispatched"
@@ -107,7 +113,7 @@ index 996a3ed..cb098c6 100644
                      if dispatched:
                          receipt.update(
                              status="dispatched", detail="The original running application accepted a background reopen."
-@@ -93,6 +128,9 @@ async def reopen_application(controller, ui, collect):
+@@ -93,6 +131,9 @@ async def reopen_application(controller, ui, collect):
                          )
                      action_completed(receipt)
          except BaseException as error:
@@ -117,7 +123,7 @@ index 996a3ed..cb098c6 100644
              if receipt["status"] == "dispatched":
                  error.action_receipt = receipt
                  error.add_note("The background reopen was already dispatched.")
-@@ -101,6 +139,11 @@ async def reopen_application(controller, ui, collect):
+@@ -101,6 +142,11 @@ async def reopen_application(controller, ui, collect):
      try:
          if receipt["status"] == "dispatched":
              directory = await observe_reopened(controller, ui)
@@ -146,19 +152,19 @@ index ec28588..c5915df 100644
                  if titles:
                      display += " " + ", ".join(repr(title) for title in titles)
 +                if summary.get("onlyDesktop"):
-+                    display += f" ({ONLY_DESKTOP}: use app.reopen())"
++                    display += f' ({ONLY_DESKTOP}: open an item on the desktop with its "Invoke.Invoke" action)'
              result.append(
                  FrozenRecord(
                      {
 diff --git a/computer_use_engine/interaction/read/presentation/headers.py b/computer_use_engine/interaction/read/presentation/headers.py
-index ddb147c..93d153b 100644
+index ddb147c..c5640c6 100644
 --- a/computer_use_engine/interaction/read/presentation/headers.py
 +++ b/computer_use_engine/interaction/read/presentation/headers.py
 @@ -9,6 +9,7 @@ from collections.abc import Mapping
  from dataclasses import dataclass, fields, is_dataclass
  from typing import Literal
  
-+from computer_use.interaction.application_reopen import FOLDER_WINDOW_HINT
++from computer_use.interaction.application_reopen import ONLY_DESKTOP_HINT
  from computer_use.interaction.read.delivery.image_caption import window_state_notes
  from computer_use.interaction.read.presentation.formatting import json_string
  from computer_use.identity import freeze
@@ -166,8 +172,8 @@ index ddb147c..93d153b 100644
      for window in header.windows:
          if not window.in_scope or not window.expanded:
              lines.append(member_heading(window))
-+    if header.scope == "application" and header.directory.get("onlyDesktop"):
-+        lines.append(FOLDER_WINDOW_HINT)
++    if header.directory.get("onlyDesktop"):
++        lines.append(ONLY_DESKTOP_HINT)
      lines.extend("Directory partial: " + reason for reason in header.directory_gaps)
      return "\n".join(lines)
  
@@ -632,30 +638,45 @@ index 0000000..3984637
 +    }
 +}
 diff --git a/tests/regression/test_compat_d34_read_contracts.py b/tests/regression/test_compat_d34_read_contracts.py
-index 52ddedc..34489a0 100644
+index 52ddedc..7015228 100644
 --- a/tests/regression/test_compat_d34_read_contracts.py
 +++ b/tests/regression/test_compat_d34_read_contracts.py
-@@ -199,6 +199,18 @@ def test_application_header_preserves_all_windows_and_unknown_parent_selection()
+@@ -4,6 +4,7 @@
+ 
+ import asyncio
+ from contextlib import nullcontext
++from dataclasses import replace
+ from types import SimpleNamespace
+ from unittest.mock import AsyncMock
+ 
+@@ -199,6 +200,25 @@ def test_application_header_preserves_all_windows_and_unknown_parent_selection()
      assert len(header.scoped) == 2
  
  
++@pytest.mark.parametrize("window_scope", [False, True])
 +@pytest.mark.parametrize("only_desktop", [True, False])
-+def test_application_header_says_how_to_open_a_folder_window(only_desktop):
++def test_header_says_how_to_open_a_desktop_item(only_desktop, window_scope):
 +    current = directory(window("desktop", title="Program Manager"), window("taskbar", title=""))
 +    if only_desktop:
 +        current["onlyDesktop"] = True
 +    controller, app, _ = setup(current)
 +    from computer_use.interaction.read.presentation.headers import interface_header
 +
-+    text = interface_header(capture_header(controller, app, current, parts=()))
-+    assert ("To open a folder window, call app.reopen()." in text) is only_desktop
++    header = capture_header(controller, app, current, parts=())
++    if window_scope:
++        # A read of the taskbar alone: the desktop is the window that was not read.
++        header = replace(header, scope="window")
++    text = interface_header(header)
++    assert ('To open an item on the desktop, use its "Invoke.Invoke" action' in text) is only_desktop
++    # reopen() opens This PC, which is not what a task about a desktop item needs.
++    assert "app.reopen()" not in text
 +
 +
  @pytest.mark.parametrize("seed, focused", [("confirmed", True), ("unavailable", True), ("confirmed", False)])
  def test_window_reads_and_related_diffs_publish_the_confirmed_ax_focus(monkeypatch, seed, focused, native_read):
      from computer_use.interaction.read.delivery.diff.formatting import plan_document_diff
 diff --git a/tests/regression/test_compat_window_catalogue.py b/tests/regression/test_compat_window_catalogue.py
-index ca4776c..3dfe8bb 100644
+index ca4776c..057aa5e 100644
 --- a/tests/regression/test_compat_window_catalogue.py
 +++ b/tests/regression/test_compat_window_catalogue.py
 @@ -201,6 +201,7 @@ def test_app_discovery_reports_owned_visible_windows_in_one_metadata_query():
@@ -666,7 +687,7 @@ index ca4776c..3dfe8bb 100644
      ]
  
      async def discover(_token, _binding, query, _timeout):
-@@ -217,12 +218,14 @@ def test_app_discovery_reports_owned_visible_windows_in_one_metadata_query():
+@@ -217,12 +218,15 @@ def test_app_discovery_reports_owned_visible_windows_in_one_metadata_query():
  
      native.directory = AsyncMock(side_effect=discover)
      with computer_for_controller(session_controller(native)) as computer:
@@ -677,7 +698,8 @@ index ca4776c..3dfe8bb 100644
          assert owner.window_titles == ("Document", "Long " + "x" * 58 + "…")
          assert "0 windows" in repr(empty) and "Document" in repr(owner)
          assert "0 windows" not in repr(unknown)
-+        assert "no folder window: use app.reopen()" in repr(desktop)
++        assert 'no folder window: open an item on the desktop with its "Invoke.Invoke" action' in repr(desktop)
++        assert "app.reopen()" not in repr(desktop)
 +        assert "app.reopen()" not in repr(owner)
          native.directory.assert_awaited_once()
          assert not native.queries

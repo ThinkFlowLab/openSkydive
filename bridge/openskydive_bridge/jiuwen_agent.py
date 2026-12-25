@@ -117,9 +117,9 @@ class JiuwenAgent(RealAgent):
 
     _asks_after_pause = True  # HoldRail
 
-    def __init__(self, env, shared_wire: live_brain.MakeWire | None = None):
+    def __init__(self, env, shared_wire: live_brain.MakeWire | None = None, *, other_apps: bool = False):
         """``shared_wire`` makes the brain's side of a live session that the voice shares (``gemini-live``)."""
-        super().__init__(env)
+        super().__init__(env, other_apps=other_apps)
         self._shared_wire = shared_wire
         self._plans = PlanState()
         self._log_folder = folder(env)

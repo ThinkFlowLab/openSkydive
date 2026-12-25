@@ -90,8 +90,10 @@ class RealAgent:
     # Whether the model is asked again only once a pause is over: what a call cut by a pause may then say of it.
     _asks_after_pause = False
 
-    def __init__(self, env: Mapping[str, str]):
+    def __init__(self, env: Mapping[str, str], *, other_apps: bool = False):
+        """``other_apps``: the model may be told of apps besides the one it works in (never in Private mode)."""
         self._env = env
+        self._other_apps = other_apps
         self._screenshots = ScreenshotBudget()
         self._agent = None
         self._building: asyncio.Future | None = None  # the build under way in a worker thread, if any
@@ -363,6 +365,7 @@ class RealAgent:
         config = driver_patches.with_driver_python(config, self._env)
         return with_driver_env(with_prestart(config, self._env),
                                {**driver_patches.NO_SAVED_METHODS_ENV,
+                                **driver_patches.opened_apps_env(self._other_apps),
                                 **(driver_patches.ELEMENT_BASELINE_ENV if self._marks() else {})})
 
     def _marks(self) -> bool:
