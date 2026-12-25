@@ -56,6 +56,7 @@ from .confirmation import STEERED_NOTE
 from .element_labels import ElementLabels
 from .id_ledger import RENUMBERED_SAID, STALE_IDS
 from .gate import needs_confirmation
+from .mapping import OWN_TITLES_ZH
 from .messages import Message
 from .model_config import MODEL_VARIABLE
 from .openjiuwen_shapes import AgentFailed
@@ -612,10 +613,6 @@ STORED_TREE = ("The record's last read shows no whole tree. The tree of app {app
                "in this driver session (labels and values may have changed since; the element numbers still hold):")
 
 
-# The brain's own step titles (the model writes its own in the request's language): in Chinese for a Chinese request,
-# as the overlay shows them. None of them is a step the gate asks about.
-OWN_TITLES_ZH = {"List the running apps": "列出正在运行的应用", "Look at the window": "查看窗口",
-                 "Wait for the app": "等待应用"}
 _CJK = re.compile(r"[\u4e00-\u9fff]")
 
 

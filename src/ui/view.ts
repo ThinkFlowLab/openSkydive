@@ -47,7 +47,7 @@ import { forInputMethod, NO_KEY_LABELS, type KeyLabels } from "../core/shortcuts
 import { counted, fill, listed, textIn, type OnboardingText, type UiLocale, type UiText } from "../i18n";
 import { MODES, modeText } from "./modes";
 import { wordsOf } from "../core/bridgeWords";
-import { bridgeTextOf, messageWords, ownWords, questionOf, saidWords } from "./ownWords";
+import { bridgeTextOf, messageWords, ownWords, questionOf, saidWords, titleOf } from "./ownWords";
 import { picturesSeen, TalkLine } from "./talkLine";
 import { CLOUD_SOURCES, makerOf, speechGoes, voiceName, type CloudSource } from "./voiceChecklist";
 import type { VoiceInfo } from "./voice";
@@ -700,6 +700,8 @@ class AskBlock {
 
 const firstLine = (text: string): string => text.split("\n")[0] ?? "";
 
+const guideTitle = ({ guide, uiLocale }: OverlayState): string => (guide === null ? "" : titleOf(guide, uiLocale));
+
 /** How far the guide is. The panel says elsewhere that it is one. */
 function guideMeta(state: OverlayState): string {
   const guide = state.guide;
@@ -945,13 +947,13 @@ function phaseLine(state: OverlayState): PillLine {
       return { title: orWordsSaid(state, thinkingLine(state)), meta: "", tag: "", buttons: [...pauseWith(own(state, "pause")), own(state, "stop"), own(state, "expand")] };
     case "working":
       return {
-        title: orWordsSaid(state, state.step?.title ?? barText(state).line.working),
+        title: orWordsSaid(state, state.step === null ? barText(state).line.working : titleOf(state.step, state.uiLocale)),
         meta: "",
         tag: state.step?.dry === true ? barText(state).line.dryRun : "",
         buttons: [...pauseWith(own(state, "pause")), own(state, "stop"), own(state, "expand")],
       };
     case "guiding":
-      return { title: state.guide === null ? "" : state.guide.title, meta: `${statusText(state, "guiding")} · ${guideMeta(state)}`, tag: "", buttons: [guideButton(state), own(state, "stop"), own(state, "expand")] };
+      return { title: guideTitle(state), meta: `${statusText(state, "guiding")} · ${guideMeta(state)}`, tag: "", buttons: [guideButton(state), own(state, "stop"), own(state, "expand")] };
     case "paused":
       return { title: pausedLine(state), meta: "", tag: "", buttons: [...(state.resumable ? [own(state, "resume")] : []), ...pauseWith(own(state, "paused")), own(state, "stop"), own(state, "expand")] };
     case "confirm":
@@ -1286,7 +1288,7 @@ export function stepLines(state: OverlayState): StepLine[] {
   };
   instructionsAfter(0);
   state.steps.forEach((step, i) => {
-    lines.push({ title: step.title, dry: step.dry, step: i });
+    lines.push({ title: titleOf(step, state.uiLocale), dry: step.dry, step: i });
     instructionsAfter(i + 1);
   });
   return lines;
@@ -2085,7 +2087,7 @@ class Panel {
       text = pausedLine(state);
       buttons = state.resumable ? [own(state, "resume")] : [];
     } else if (state.phase === "guiding") {
-      text = [state.guide?.title ?? "", guideMeta(state)].filter((part) => part !== "").join(" · ");
+      text = [guideTitle(state), guideMeta(state)].filter((part) => part !== "").join(" · ");
       buttons = [guideButton(state)];
     }
     setShown(this.ask, text !== "");

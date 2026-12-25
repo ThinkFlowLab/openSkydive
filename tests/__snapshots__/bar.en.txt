@@ -4831,5 +4831,279 @@ data-chip: Expand · K1
 ## question about a command
 (as before, but)
 
+## step.working
+title: Working
+Working
+title: Not listening while this task runs. Show the steps to type a change.
+aria-label: Not listening
+data-chip: Not listening
+title: Stop: Ends the task at once. Its key works in any app.
+aria-label: Stop
+data-chip: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
+data-chip: Expand · K1
+
+## step.onOtherScreen
+(as before, but)
+- title: Working
+- Working
++ title: E1 (on your other screen)
++ E1 (on your other screen)
+
+## step.demoRead
+(as before, but)
+- title: E1 (on your other screen)
+- E1 (on your other screen)
++ title: Reading the window
++ Reading the window
+
+## step.demoMenu
+(as before, but)
+- title: Reading the window
+- Reading the window
++ title: Opening the File menu
++ Opening the File menu
+
+## step.demoExport
+(as before, but)
+- title: Opening the File menu
+- Opening the File menu
++ title: Clicking Export
++ Clicking Export
+
+## step.demoCheck
+(as before, but)
+- title: Clicking Export
+- Clicking Export
++ title: Checking the saved file
++ Checking the saved file
+
+## step.listApps
+(as before, but)
+- title: Checking the saved file
+- Checking the saved file
++ title: List the running apps
++ List the running apps
+
+## step.look
+(as before, but)
+- title: List the running apps
+- List the running apps
++ title: Look at the window
++ Look at the window
+
+## step.wait
+(as before, but)
+- title: Look at the window
+- Look at the window
++ title: Wait for the app
++ Wait for the app
+
+## step.nextTab
+(as before, but)
+- title: Wait for the app
+- Wait for the app
++ title: Switch to next tab
++ Switch to next tab
+
+## step.previousTab
+(as before, but)
+- title: Switch to next tab
+- Switch to next tab
++ title: Switch to previous tab
++ Switch to previous tab
+
+## step.zoomIn
+(as before, but)
+- title: Switch to previous tab
+- Switch to previous tab
++ title: Zoom in
++ Zoom in
+
+## step.zoomOut
+(as before, but)
+- title: Zoom in
+- Zoom in
++ title: Zoom out
++ Zoom out
+
+## step.zoomReset
+(as before, but)
+- title: Zoom out
+- Zoom out
++ title: Reset zoom
++ Reset zoom
+
+## done.done
+Done
+title: export the report
+↳ export the report
+title: Starts fresh. The last task is not passed on.
+New task
+placeholder: Follow up
+aria-label: What to do
+title: Start listening
+aria-label: Microphone
+data-chip: Talk · K2
+aria-label: Mode
+title: It clicks and types for you, with the app in front.
+data-chip: Act
+Act
+title: It clicks and types for you, without bringing the app to the front. Your mouse and keyboard pause it only during a step that takes them over.
+data-chip: Background
+Background
+title: It plans every step and shows them, but touches nothing.
+data-chip: Dry run
+Dry run
+title: It points at where to click, and you do the clicking.
+data-chip: Guide
+Guide
+title: History: Your finished tasks. Open one to see it or run it again.
+aria-label: History
+data-chip: History
+title: Settings: Models, voice, privacy and shortcuts.
+aria-label: Settings
+data-chip: Settings
+Not listening. Click the mic or press K1 to talk.
+title: export the report
+export the report
+0:00
+step 1
+step 2
+Done
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
+data-chip: Collapse · K1
+
+## done.allSteps
+(as before, but)
+- Done
++ Finished all E1 steps
+
+## done.someSteps
+(as before, but)
+- Finished all E1 steps
++ Finished E1 of E1 steps
+
+## done.nextTab
+(as before, but)
+- Finished E1 of E1 steps
++ Switched to the next tab.
+
+## done.previousTab
+(as before, but)
+- Switched to the next tab.
++ Switched to the previous tab.
+
+## done.zoomIn
+(as before, but)
+- Switched to the previous tab.
++ Zoomed in.
+
+## done.zoomOut
+(as before, but)
+- Zoomed in.
++ Zoomed out.
+
+## done.zoomReset
+(as before, but)
+- Zoomed out.
++ Reset zoom.
+
+## done.shortcutSent
+(as before, but)
+- Reset zoom.
++ Shortcut sent.
+
+## done.dryRun
+(as before, but)
+- Shortcut sent.
++ Dry run: E1 (nothing clicked or pressed).
+
+## done.skipped
+(as before, but)
+- Dry run: E1 (nothing clicked or pressed).
++ Skipped: E1.
+
+## done.windowUnread
+(as before, but)
+- Skipped: E1.
++ Not run: the target window could not be verified before sending the shortcut.
+
+## done.windowChanged
+(as before, but)
+- Not run: the target window could not be verified before sending the shortcut.
++ Not run: the target window changed before the shortcut was sent.
+
+## done.titleChanged
+(as before, but)
+- Not run: the target window changed before the shortcut was sent.
++ Not run: the target window title changed before the shortcut was sent.
+
+## done.windowsChanged
+(as before, but)
+- Not run: the target window title changed before the shortcut was sent.
++ Not run: the browser windows changed before the shortcut was sent.
+
+## done.otherApp
+(as before, but)
+- Not run: the browser windows changed before the shortcut was sent.
++ Not run: Private mode shares another app than the target window.
+
+## done.incomplete
+(as before, but)
+- Not run: Private mode shares another app than the target window.
++ Not run: browser window lookup was incomplete; nothing was sent.
+
+## done.missing
+(as before, but)
+- Not run: browser window lookup was incomplete; nothing was sent.
++ Not run: the target browser window is no longer available.
+
+## done.notInFront
+(as before, but)
+- Not run: the target browser window is no longer available.
++ Not run: the target browser is no longer in the foreground; nothing was sent.
+
+## done.ambiguous
+(as before, but)
+- Not run: the target browser is no longer in the foreground; nothing was sent.
++ Not run: multiple browser windows matched; could not bind the exact window safely.
+
+## done.unsure
+(as before, but)
+- Not run: multiple browser windows matched; could not bind the exact window safely.
++ Not run: could not verify the target browser window.
+
+## done.and
+(as before, but)
+- Not run: could not verify the target browser window.
++ E1
++ 
++ E1
+
+## done.notCleared
+(as before, but)
+- E1
+- 
+- E1
++ openSkydive could not confirm that the computer-use driver ended what this task's code left running. If the computer does something you did not ask for, press Stop, or quit and restart openSkydive.
+
+## done.withheld
+(as before, but)
+- openSkydive could not confirm that the computer-use driver ended what this task's code left running. If the computer does something you did not ask for, press Stop, or quit and restart openSkydive.
++ openSkydive could not go on: its computer-use helper did not confirm that it restarted, so a step of this run might have clicked. Start the task again. If this message comes back, quit and restart openSkydive.
+
+## done.privateNow
+(as before, but)
+- openSkydive could not go on: its computer-use helper did not confirm that it restarted, so a step of this run might have clicked. Start the task again. If this message comes back, quit and restart openSkydive.
++ Not run: Private mode turned on before the shortcut was sent.
+
+## done.lateCheck
+(as before, but)
+- Not run: Private mode turned on before the shortcut was sent.
++ Not run: timed out verifying the target window before sending the shortcut.
+
 ## mascot prompt
 aria-label: openSkydive: Listening

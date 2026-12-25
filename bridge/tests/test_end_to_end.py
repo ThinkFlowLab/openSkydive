@@ -34,6 +34,7 @@ def test_the_fake_bridge_runs_a_task_from_start_to_done():
     assert events[0]["type"] == "thinking"
     assert [event["n"] for event in events if event["type"] == "step"] == [1, 2, 3, 4]
     assert events[-1]["steps"] == 4
+    assert all(event["say"][name]["code"] for event in events for name in ("title", "summary") if name in event)
 
 
 def _command(kind, **fields):

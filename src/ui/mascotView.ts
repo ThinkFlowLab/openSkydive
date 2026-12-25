@@ -3,7 +3,7 @@ import { attachDrag, type DragCommands } from "./barDrag";
 import type { Schedule } from "./barSizer";
 import { fill, textIn } from "../i18n";
 import { el } from "./dom";
-import { messageWords, questionOf } from "./ownWords";
+import { messageWords, questionOf, titleOf } from "./ownWords";
 import type { Invoker } from "./shellSync";
 
 export type Pose = "sitting" | "peek" | "left" | "laptop" | "hop" | "happy" | "sleepy";
@@ -34,9 +34,9 @@ function headline(state: OverlayState): string {
     case "thinking":
       return mascot.thinking;
     case "working":
-      return state.step?.title ?? mascot.working;
+      return state.step === null ? mascot.working : titleOf(state.step, state.uiLocale);
     case "guiding":
-      return state.guide?.title ?? mascot.guiding;
+      return state.guide === null ? mascot.guiding : titleOf(state.guide, state.uiLocale);
     case "confirm":
       return questionOf(state);
     default:

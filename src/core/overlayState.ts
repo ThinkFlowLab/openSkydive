@@ -22,6 +22,7 @@ export interface StepRecord {
   n: number;
   title: string;
   dry: boolean;
+  say?: AgentEvent["say"] | undefined;
 }
 
 /**
@@ -45,6 +46,7 @@ export interface GuideMark {
   w: number;
   h: number;
   label: string;
+  say?: AgentEvent["say"];
 }
 
 /** The pill is one steady line; the panel shows the whole task and takes a follow-up. */
@@ -1178,7 +1180,7 @@ function reduceTaskEvent(
       if (state.phase === "paused") return state.resumeTo === "guiding" ? state : { ...state, resumeTo: "thinking" };
       return state.phase === "guiding" ? state : { ...state, phase: "thinking" };
     case "step": {
-      const step = { n: event.n, title: event.title, dry: event.dry };
+      const step: StepRecord = { n: event.n, title: event.title, dry: event.dry, say: event.say };
       if (state.phase === "paused") {
         const resumeTo = state.resumeTo === "guiding" ? "guiding" : "working";
         return { ...state, resumeTo, step, steps: [...state.steps, step] };
@@ -1213,7 +1215,7 @@ function reduceTaskEvent(
     case "task_model":
       return { ...state, taskModel: { model: event.model, brain: event.brain } };
     case "done":
-      return finish(state, event.summary);
+      return withSaid(finish(state, event.summary), event, { message: "summary" });
     case "failed":
       return withSaid(ended({ ...state, phase: "failed", message: event.reason, detail: event.detail }), event, { message: "reason", detail: "detail" });
     case "stopped":

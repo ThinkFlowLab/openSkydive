@@ -446,17 +446,17 @@ class Session:
 
         async def recheck() -> str | None:
             if self._private:
-                return "Not run: Private mode turned on before the shortcut was sent."
+                return Message("done.privateNow")
             if self._instant_target is None:
                 return "Not run: the target window could not be verified before sending the shortcut."
             try:
                 current = await asyncio.wait_for(asyncio.to_thread(self._instant_target), TARGET_READ_TIMEOUT_S)
             except TimeoutError:
-                return "Not run: timed out verifying the target window before sending the shortcut."
+                return Message("done.lateCheck")
             except Exception:  # noqa: BLE001 - target lookup errors fail closed
                 return "Not run: the target window could not be verified before sending the shortcut."
             if self._private:
-                return "Not run: Private mode turned on before the shortcut was sent."
+                return Message("done.privateNow")
             return instant_mod.target_matches(step.target, current, self._scope)
 
         def save_binding(app_id: int, window_ref: int) -> None:

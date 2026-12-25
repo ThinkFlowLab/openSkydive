@@ -187,7 +187,9 @@ The interface's words are in `src/i18n`: one JSON file per language, with the sa
 
 The bridge writes its sentences in English, in `bridge/openskydive_bridge/messages.json`, and sends each with its code
 (`Message` in `messages.py`). The pages show the translation under `bridge` in the language's file, and code compares the code,
-never the sentence. So far the reasons for a pause are there.
+never the sentence. A value may be such a sentence itself: it then goes on in lower case after a word. A new sentence needs a code: a
+test of the bridge fails when one that a person reads goes out without. What cloud voice says aloud or on the bar is in the language
+spoken (`worded`), with the code of the same sentence for the page. The model's own words, such as the title of a step, have no code.
 
 The core's sentences are under `core` in the language files, in English too. `said!("core.setup.model.set", model = name)`
 (`src-tauri/src/said.rs`) makes the English sentence with its code and values, and a code that `en.json` lacks does not compile.
@@ -197,8 +199,8 @@ macOS asks for the microphone and speech recognition with the text in `src-tauri
 language of the system, or the one picked for openSkydive in System Settings. English is in `src-tauri/Info.plist`. Add the folder for
 your language to `src-tauri/tauri.macos.conf.json`; `cargo test --lib` names one that is missing.
 
-Still in English or in the language spoken: the bridge's other words (voice alerts, failures, confirmation questions,
-the Demo's steps), what the core says in events of a task (`agent.rs`, `hands.rs`). Pages are laid out from left to right only.
+Still in English or in the language spoken: the bridge's setup checks (doctor, Test connection) and what the core says in events of a
+task (`agent.rs`, `hands.rs`). Pages are laid out from left to right only.
 
 Add a new text to every language file. One you cannot translate goes into `src/i18n/untranslated.json`, under the language:
 people see it in English until someone does, and `tests/i18n.test.ts` fails on a gap that is not listed there. A word that

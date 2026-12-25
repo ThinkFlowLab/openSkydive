@@ -13,6 +13,8 @@
 {"dir":"event","type":"pointer","task":"t1","active":true}
 {"dir":"event","type":"hands","task":"t1","state":"busy","agreement":"a1","until_ms":1765900030000}
 {"dir":"event","type":"hands","task":"t1","state":"free","agreement":"a1"}
+{"dir":"event","type":"step","task":"t1","n":2,"title":"Reading the window","dry":false,"say":{"title":{"code":"step.demoRead","values":{}}}}
+{"dir":"event","type":"done","task":"t1","summary":"Finished all 4 steps","steps":4,"say":{"summary":{"code":"done.allSteps","values":{"total":4}}}}
 {"dir":"event","type":"done","task":"t1","summary":"Saved Q3-revenue.pdf to Desktop","steps":4}
 {"dir":"event","type":"failed","task":"t1","reason":"Couldn't find Export in Ledger","detail":"nothing changed","say":{"detail":{"code":"after.nothingChanged","values":{}}}}
 {"dir":"event","type":"failed","task":"t1","reason":"That model isn't available. Pick another in Settings → Models. The provider says: Retired.","detail":"nothing changed","say":{"reason":{"code":"failed.notAvailableSaid","values":{"said":"Retired."}},"detail":{"code":"after.nothingChanged","values":{}}}}
