@@ -575,8 +575,9 @@ class Authorizer:
             # no command in any app: asking would stall every "clear the desktop" goal. Everything that
             # types, pastes or sends real text still asks.
             if background_input() and not risky and not always_ask and command is not None and (
-                    command.sites and all(s.method == "press_key" and s.text is not None
-                                          and chord(s.text) not in _PASTES for s in command.sites)):
+                    not command.sites  # nothing in any app would run: the question is only about hidden chords
+                    or all(s.method == "press_key" and s.text is not None
+                           and chord(s.text) not in _PASTES for s in command.sites)):
                 decision = Decision.ALLOW
             else:
                 decision = Decision.CONFIRM  # a method kept by an earlier call (``send("ls")``): no input by its words
