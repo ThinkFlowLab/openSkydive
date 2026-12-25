@@ -228,6 +228,8 @@ MISSED = ("Not finished: your last click changed nothing in the picture, so what
           "call finish again.")
 REFUSED_LAST = ("Not finished: your last action was refused and did nothing (see its result), so what it was for is not done. Look at "
                 "the app and do it another way. If the task was done without it, call finish again.")
+STOPPED_EARLY = ("Not finished: your last group of actions stopped before its end (see its result), so some of them were not done. Look at the "
+                 "app and do only what is missing; never repeat what went through. If nothing is missing, call finish again.")
 OFF = ("Not finished: your answer says the result is not what the task asked. Fix it now (clear or undo, then do the "
        "wrong or missing steps again) and finish with what the last picture then shows. If it cannot be done, call "
        "finish again and say why.")
@@ -671,6 +673,7 @@ def _other_windows(text: str) -> str:
 
 HAS_CLOSED = "Window {window} has closed, so the whole app is read."
 _HAS_CLOSED = re.compile(r"^Window \d+ has closed, so the whole app is read\.$", re.M)
+_WINDOW_GONE = re.compile(r"^ComputerUseError: [^\n]*(?:Window identity no longer exists|working window lifetime ended)", re.M)
 
 
 def _look(window: int | None) -> str:
@@ -1440,6 +1443,7 @@ class LiveBrain:
         self._memo = ""  # the model's own progress note, written before a grown connection is closed
         self._noted: list[str] = []
         self._clean = True
+        self._cut: str | None = None
         self._queue: list[dict] = []  # the rest of a reply's group of actions, as calls, handed out one per ask
         self._handed: str | None = None  # the id of the group's action handed out last
         self._quiet: set[str] = set()  # actions of a group another followed: their pictures are not sent
@@ -1868,6 +1872,7 @@ class LiveBrain:
             call = self._queue.pop(0)
             self._handed = call["id"]
             return call
+        self._cut = None if last is None else last.get("tool_call_id")
         for call in self._queue:
             self._unrun[call["id"]] = DROPPED
         self._queue, self._handed = [], None
@@ -2093,6 +2098,16 @@ class LiveBrain:
     def _last_did_nothing(self) -> bool:
         return did_nothing(next(iter(self._actions_done()), ("", ""))[1])
 
+    def _last_stopped_early(self) -> bool:
+        call_id, text = next(iter(self._actions_done()), ("", ""))
+        if "ComputerUseError" not in text or did_nothing(text):
+            return False
+        if call_id == self._cut:
+            return True
+        if call_id not in self._fused or _HAS_CLOSED.search(text):
+            return False
+        return _WINDOW_GONE.search(text) is not None or len(_SENT.findall(text)) < len(self._groups[call_id])
+
     def _besides_no_such_app(self, answer: str) -> str | None:
         call_id, text = next(iter(self._actions_done()), ("", ""))
         asked = str(self._args.get(call_id, {}).get("app_name") or "")
@@ -2146,13 +2161,14 @@ class LiveBrain:
         besides = self._besides_no_such_app(answer)
         said = answer if besides is None else besides
         reasons = ((REFUSED_LAST, self._last_did_nothing() and besides is None),
+                   (STOPPED_EARLY, self._last_stopped_early()),
                    (ENDS, self._scrolled_any),  # no picture has shown the list's end yet
                    (OFF, ADMITS.search(_CANNOT.sub("", said) if self._compared else said)),
                    (MISSED, self._missed),
                    (CHECK, self._check and not self._objected))
         for why, applies in reasons:
             if applies and why not in self._objected:
-                self._objected += [why, OFF] if why is REFUSED_LAST and ADMITS.search(said) else [why]
+                self._objected += [why, OFF] if why in (REFUSED_LAST, STOPPED_EARLY) and ADMITS.search(said) else [why]
                 return why
         unseen = self._not_shown(answer) if self._objected.count(UNSEEN) < UNSEEN_MOST else None
         if unseen is None and NOT_IN_LIST in self._objected:
