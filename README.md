@@ -403,12 +403,6 @@ Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgp
 - **[Windows direct input](docs/using.md#windows-direct-input-to-controls-preview) (preview).** The agent can click and
   type in supported controls behind other windows.
 
-## Coming soon
-
-- **vLLM-Omni support.** Serve omni-modal models (speech, images and text in one model) with
-  [vLLM-Omni](https://github.com/vllm-project/vllm-omni) and point openSkydive at them.
-- **Local inference.** A model that runs inside openSkydive, with no key, no network and no separate server.
-
 ## How it works
 
 ```mermaid

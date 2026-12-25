@@ -358,11 +358,6 @@ OpenAI Skydive 的信息来自 OpenAI 的[使用条件说明](https://learn.chat
 - **本地历史记录。** 完成的任务列在你的电脑上，不含截图。面板里的 **History** 显示每个任务的完整内容，也可以把它的请求放回输入框里修改。
 - **[Windows 直接输入](docs/using.md#windows-direct-input-to-controls-preview)（预览）。** 智能体可以在被其他窗口挡住的受支持控件里点击和打字。
 
-## 即将推出
-
-- **支持 vLLM-Omni。** 用 [vLLM-Omni](https://github.com/vllm-project/vllm-omni) 部署全模态模型（一个模型处理语音、图像和文字），再让 openSkydive 连接它们。
-- **本地推理。** 在 openSkydive 内部运行的模型，不需要密钥、网络或单独的服务器。
-
 ## 工作原理
 
 ```mermaid
