@@ -696,6 +696,27 @@ def test_code_that_may_go_two_ways_is_straight_only_when_it_just_reads(tried, wh
     assert not _straight(where.format(tried)) and _straight(where.format("app.read()"))
 
 
+async def test_the_question_for_pasted_lines_says_what_runs(monkeypatch):
+    from openskydive_bridge.live_brain import translate
+
+    monkeypatch.setattr("openskydive_bridge.live_brain.sys.platform", "linux")
+    code = translate("type", {"app": 1, "title": "Go", "text": "ls\nrm -rf x", "enter": True}, None, read=False)["code"]
+    assert "raise ComputerUseError" in code
+    assert await asked(code.replace("computer.app(1)", 'computer.app("Terminal")')) == ['Run in Terminal: "ls⏎rm -rf x⏎"?']
+
+
+@pytest.mark.parametrize("line", [
+    "if not went.detail.endswith('x'):\n    app.type_text('rm')", "if not went.detail.endswith('x'):\n    raise ComputerUseError(dict(a=go()))",
+    "if not went.detail.endswith(go()):\n    raise ComputerUseError(dict(a=1))", "if not go().detail.endswith('x'):\n    raise ComputerUseError(dict(a=1))",
+    "if not went.detail.endswith('x'):\n    raise ComputerUseError(dict(a=1))\nelse:\n    go()", "if went:\n    raise ComputerUseError(dict(a=1))",
+    "if not went.detail.endswith('x'):\n    raise ComputerUseError(dict(a=1)) from go()", "if not went.detail.endswith('x'):\n    raise go(dict(a=1))",
+    "if not went.detail.endswith('x'):\n    go()\n    raise ComputerUseError(dict(a=1))"])
+def test_a_line_that_may_do_more_than_stop_is_not_straight(line):
+    from openskydive_bridge.runs_commands import _straight
+
+    assert _straight("if not went.detail.endswith('x'):\n    raise ComputerUseError(dict(a=1))") and not _straight(line)
+
+
 @pytest.mark.parametrize("handled", ["print(gone)", "if 'busy' in str(gone):\n        raise\n    print(gone)", "raise"])
 def test_a_try_of_the_model_s_own_does_not_let_the_enter_after_it_go_unasked(handled):
     from openskydive_bridge.runs_commands import _straight
