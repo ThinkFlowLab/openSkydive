@@ -69,7 +69,10 @@ const dictationInto = (bar: () => Controller, redraw: () => void): VoiceSink => 
   heard: (text) => bar().hear(text),
   sound: () => bar().awaitQuiet(),
   submit: (text) => bar().handle({ type: "submit", text }),
-  held: redraw,
+  held: () => {
+    bar().handle({ type: "heldWords" });
+    redraw();
+  },
   ended: redraw,
   resumed: redraw,
 });

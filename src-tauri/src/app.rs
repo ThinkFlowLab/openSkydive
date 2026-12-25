@@ -179,11 +179,18 @@ fn invocation_for(settings: &Settings, dir: &std::path::Path, env_fake: bool, wi
     invocation
 }
 
+fn configured_task_key(settings: &Settings) -> Option<&'static str> {
+    if settings.brain().is_some() {
+        return None;
+    }
+    key_variable(&settings.model.provider)
+}
+
 fn bridge_invocation(app: &AppHandle) -> Invocation {
     let settings = app.state::<Core>().in_force.get();
     let dir = bridge_dir(app.path().resource_dir().ok());
     let mut invocation = invocation_for(&settings, &dir, demo_from_env(), cfg!(windows));
-    let task_key = key_variable(&settings.model.provider);
+    let task_key = configured_task_key(&settings);
     // A separate voice provider only needs a Keychain lookup on an explicit preview launch.
     let preview = std::env::var("OPENSKYDIVE_GPT_LIVE").as_deref() == Ok("1")
         && !invocation.args.iter().any(|arg| arg == "--fake")
@@ -1716,6 +1723,10 @@ fn setup_is_needed(
 
 /// Whether the model in use has its key, or its address when it is a server of the person's own.
 fn model_is_ready(settings: &Settings, shell: &dyn Fn(&str) -> Option<String>, vault: &dyn KeyVault) -> bool {
+    if let Some(brain) = settings.brain() {
+        let lookup = key_lookup(shell, vault);
+        return brain.needs().iter().all(|name| settings.variable(name, &lookup).is_some_and(|v| !v.is_empty()));
+    }
     match required_variable(&settings.model.provider) {
         None => true,
         Some(ADDRESS_VARIABLE) => settings.address_env(shell).is_some(),
@@ -2957,6 +2968,32 @@ mod tests {
         assert_eq!(background(&picked, false, true).as_deref(), Some("1"));
         assert_eq!(background(&picked, true, true).as_deref(), Some("0"));
         assert_eq!(background(&picked, false, false), None);
+    }
+
+    #[test]
+    fn welcome_checks_the_active_qwen_workspace_without_the_fallback_provider() {
+        let settings = Settings { task_model: crate::settings::TaskModel::QwenOmni, ..Settings::default() };
+        let shell = |name: &str| {
+            assert_ne!(Some(name), key_variable(&settings.model.provider));
+            crate::brain::NEEDS.contains(&name).then(|| "provided".into())
+        };
+        assert!(!setup_is_needed(&settings, true, &shell, &OneKey(""), || true));
+        assert!(setup_is_needed(&settings, true, &|_| None, &OneKey("OPENROUTER_API_KEY"), || true));
+    }
+
+    #[test]
+    fn realtime_tasks_skip_the_configured_vault_key_except_in_private_mode() {
+        use crate::settings::TaskModel;
+        let mut settings = Settings::default();
+        let configured = configured_task_key(&settings);
+        assert!(configured.is_some());
+        for model in [TaskModel::QwenOmni, TaskModel::GeminiLive] {
+            settings.task_model = model;
+            assert_eq!(configured_task_key(&settings), None);
+            settings.private_mode = true;
+            assert_eq!(configured_task_key(&settings), configured);
+            settings.private_mode = false;
+        }
     }
 
     #[test]

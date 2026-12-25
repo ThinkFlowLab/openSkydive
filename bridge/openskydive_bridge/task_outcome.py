@@ -18,7 +18,8 @@ from .voice_numbers import han_digits, joined_signs
 
 _BOX = re.compile(r'\b(\d{1,8}) \[([ xX✓])\] checkbox ([^,|\n]{1,100})')
 _POPUP = re.compile(r'\bpop up button ([^,|\n]{1,100}), Value: ([^,|\n]{1,100})')
-_FIELD = re.compile(r'\btext field (?:\([^\n)]{1,100}\) )?([^,|\n]{1,80}), Value: ([^|\n]{0,500}?)'
+_FIELD = re.compile(r'\btext field (?:\([^\n)]{1,100}\) )?([^,|\n]{1,80})'
+                    r'(?:, Visual label: \d+)?(?:, Placeholder: [^,|\n]{1,100})?, Value: ([^|\n]{0,500}?)'
                     r'(?=, (?:Selected text|Actions):|$)', re.M)
 _EDIT = re.compile(r'替换|改为|改成|换成|填成|填为|修改|编辑|填写|填入|输入|写入|勾选|选中|取消选择|(?:方式|选项|下拉框)(?:切换到|设为)'
                    r'|\b(?:edit|replace|fill|type|check|uncheck)\b', re.I)
@@ -74,6 +75,8 @@ _OP = {"加": "+", "减": "-", "乘以": "×", "乘": "×", "*": "×"}
 _BREAK = re.compile(r'[。；;！？!?\n]|(?<!\d)[,，]|[,，](?!\d)'
                     r'|(?:并且?|然后|后再?|再)(?=把|将|取消|勾选|选中|点击|保存|提交|发送)')
 _BOUNDARY = re.compile(_QUOTE.pattern + '|' + _BREAK.pattern)
+_FORMAT = r'(?:全小写|全大写|中间一个空格|不加引号(?:和换行)?)'
+_FORMAT_NOTE = re.compile(_QUOTE.pattern + rf'|(?<=[a-zA-Z])（{_FORMAT}(?:[，,]\s*{_FORMAT})*）(?=[，,。；;]|$)')
 _SET = re.compile(r'(?:把|将)?\s*([“"][^”"\n]{1,100}[”"](?:栏|字段|输入框)?|[^“”"\n]{1,100}?)'
                   r'(?:里?的(?:原有?|旧)?(?:内容|值|文字))?(?:全部)?\s*'
                   r'(替换为|改为|改成|换成|填写为|填成|填为|填入|填(?=\s)|切换到|设为)\s*'
@@ -144,6 +147,9 @@ def _clauses(request: str):
 def _form_goals(request: str) -> tuple[dict[str, str], dict[str, bool], set[str]]:
     """Collect named edits before looking at the screen, including controls that may be missing."""
     edits, checks, required = {}, {}, set()
+    # A comma in a formatting note would otherwise leave half the note in the expected value.
+    # Match only unquoted Latin text followed by explicit formatting instructions.
+    request = _FORMAT_NOTE.sub(lambda m: m[0] if m["closed"] is not None else "", request)
     for clause in _clauses(request):
         clause = re.sub(r'^(?:并且?|然后|再|先|接着)?(?:请)?(?:帮我)?(?:在表单[里中])?\s*', '', clause)
         if clause.startswith(('不要', '别', '勿', '禁止', '是否', '只读', '查看', '检查')):
@@ -177,7 +183,7 @@ def _named_in(instruction: str) -> set[str]:
 
 
 def _label(name: str) -> str:
-    return re.sub(r'(?:栏|字段|输入框)$', '', name)
+    return re.sub(r'\s*(?:栏|字段|输入框|文本框)$', '', name)
 
 
 def only_actions(change: str) -> bool:

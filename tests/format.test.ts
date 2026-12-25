@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { alertText, elapsed, historyMeta, historyWhen, inSentenceCase, stepMeta } from "../src/core/format";
+import { alertText, elapsed, historyMeta, historyWhen, inSentenceCase } from "../src/core/format";
 
 new Date(0).toLocaleString(); // The first call loads the locale's data: on a slow Windows runner that is longer than a test may take.
 
@@ -45,12 +45,6 @@ describe("inSentenceCase", () => {
 
   it.each(["Then open BBC NEWS.", "BBC", "继续", "2 + 3", ""])("leaves other words as they are: %j", (words) => {
     expect(inSentenceCase(words)).toBe(words);
-  });
-});
-
-describe("stepMeta", () => {
-  it("joins the step number and the elapsed time", () => {
-    expect(stepMeta(2, 3_000)).toBe("step 2 · 0:03");
   });
 });
 

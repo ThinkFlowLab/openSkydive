@@ -177,6 +177,11 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   keyboard was used, which mouse buttons are down and how far the wheel has turned, to tell your input from the agent's.
   It does not listen to your keys and cannot learn here which key it was. It keeps only the last answer, in memory; it is
   not logged and not sent. The same setting turns it off.
+- **When your keyboard and mouse were used (macOS):** each time a task starts or goes on, also one started aloud or by
+  another agent, openSkydive asks macOS how long ago the left mouse button and the keyboard were last used, to tell whether a
+  click of yours did it. After such a click it asks the same of keys, mouse buttons and the wheel, for up to 8 seconds, so
+  that only the movement of the mouse is left out of the pause. It cannot learn here which key it was. It keeps none of the
+  answers, and logs and sends none. The same setting turns it off.
 - **Run logs** of the agent stay on your computer: one JSONL file per task, kept 7 days (at most 2000), in the `runs` folder of
   openSkydive's application data (`~/Library/Application Support/dev.thinkflowlab.openskydive/runs` on macOS). They hold timings, step kinds, what paused or resumed the task (your mouse or keyboard, a button, your voice), the kind of a failed step's error (one of a few fixed words, not its text), the model's id, token counts, generation ids and how many installed apps were found, but not the names of those apps, your task, window titles, trees or code; typed
   text only by its length. `OPENSKYDIVE_RUN_LOGS=off` turns them off, and a folder name there moves them.
@@ -309,7 +314,8 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   the bar opens** or pick another voice. Private mode forgets
   that a voice was left on and which pictures were ticked. No voice starts with the bar in Demo, in Private mode, on
   Linux, or with **Settings → Appearance → Microphone on when the bar opens** off (or the mic turned off in the panel); dictation is used where it can be.
-  Dictation listens while the voice starts, and takes over when the voice has not connected within 10 seconds of opening. It also
+  Dictation listens while the voice starts, and takes over when the voice has not connected within 10 seconds of
+  opening, or 32 seconds while it is still connecting. It also
   takes over when the voice ends by itself, but never on its own after a finished task: open the panel or click the mic.
 - **GPT-Live-1.2 preview** (macOS, `scripts/start.sh --gpt-live`). The bridge uses `OPENAI_API_KEY` to open a
   session at `https://api.openai.com/v1/live/sessions`. WebRTC negotiation includes local network candidates.
@@ -337,6 +343,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   A desktop task still uses its own configured model and sharing rules.
   - *Where:* Qwen sends speech to the selected Alibaba Cloud workspace at
     `{workspace}.{region}.maas.aliyuncs.com` over WebSocket with `DASHSCOPE_API_KEY` in the Authorization header.
+    Where a proxy is set on the computer, Cloud voice connects through it. The proxy sees that address, not the speech.
     Set `DASHSCOPE_WORKSPACE_ID` and `DASHSCOPE_REGION` (`cn-beijing` or `ap-southeast-1`) in the launch environment.
     The model is `qwen3.8-omni-flash-realtime`. DashScope transcribes speech and receives tool results.
     If you speak over a Qwen reply, the bridge asks DashScope to cancel that reply as soon as speech is

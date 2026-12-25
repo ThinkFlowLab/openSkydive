@@ -10,6 +10,7 @@ import os
 import re
 import sys
 from collections.abc import Iterator, Mapping
+from urllib.request import getproxies
 
 from .live_port import INSTRUCTIONS, LiveEvent, ServerError
 from .model_config import ConfigError
@@ -86,10 +87,17 @@ def _refused(provider: str, code: str, causes: list[BaseException]) -> str:
 
 
 def _unanswered(provider: str, causes: list[BaseException]) -> str:
+    proxied = any(getproxies().get(scheme) for scheme in ("socks", "https", "http", "all"))
+    places = ["the proxy this computer uses"] * proxied + ["the network"]
     if any(isinstance(cause, TimeoutError) for cause in causes):
-        return f"{NAMES[provider]} did not answer in time. Check the network and try again."
-    where = "the network, the region and the workspace ID" if provider == "qwen" else "the network"
-    return f"Could not reach {NAMES[provider]}. Check {where}."
+        return f"{NAMES[provider]} did not answer in time. Check {_listed(places)}{',' * proxied} and try again."
+    if provider == "qwen":
+        places += ["the region", "the workspace ID"]
+    return f"Could not reach {NAMES[provider]}. Check {_listed(places)}."
+
+
+def _listed(places: list[str]) -> str:
+    return " and ".join(filter(None, (", ".join(places[:-1]), places[-1])))
 
 
 def why(provider: str, error: Exception) -> str:

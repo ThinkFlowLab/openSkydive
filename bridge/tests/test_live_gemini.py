@@ -499,7 +499,7 @@ async def test_a_server_on_this_computer_is_reached_without_a_proxy(monkeypatch,
     monkeypatch.setattr(websockets, "connect", connect)
     with pytest.raises(ConnectionError):
         await live_gemini._dial({"GEMINI_API_KEY": "k"}, url, live_gemini.DEFAULT_MODEL)
-    assert ("proxy" in seen) == (direct and int(websockets.__version__.split(".")[0]) >= 15)
+    assert (seen["proxy"] is None) == direct
 
 
 async def test_the_key_does_not_follow_a_redirect():

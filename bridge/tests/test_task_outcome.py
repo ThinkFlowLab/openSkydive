@@ -792,3 +792,19 @@ def test_text_is_not_put_into_a_fields_caption(call):
     rules.captions = {5: 6}
     assert "element 5 is a caption" in rules.refusal(f"app = computer.app(1)\napp.element(5).{call}", "")
     assert rules.refusal(f"app = computer.app(1)\napp.element(6).{call}", "") is None
+
+
+@pytest.mark.parametrize("value,mark,expected", [("hello world", "x", "done"), ("hello World", "x", "failed"),
+                                                ("hello world", " ", "failed"), ("hello", "x", "failed")])
+async def test_mac_text_field_with_visual_label_and_format_instruction(value, mark, expected):
+    words = "把 Content 文本框设为 hello world（全小写，中间一个空格，不加引号和换行），勾选 Verified，然后点击一次 Save 按钮。"
+    tree = (FORM + "2 text field (text-input, reports focus) Content, Visual label: 1, Placeholder: Content, "
+            f'Value: {value}, Actions: "AXConfirm"\n3 [{mark}] checkbox Verified | 4 button Save')
+    assert (await replay(words, tree))[0] == expected
+
+
+async def test_format_words_inside_quotes_are_literal():
+    words = '把 Content 文本框设为“hello（全小写），world”，勾选 Verified。'
+    tree = FORM + '2 text field Content, Value: {}\n3 [x] checkbox Verified'
+    assert (await replay(words, tree.format('hello（全小写），world')))[0] == "done"
+    assert (await replay(words, tree.format('hello，world')))[0] == "failed"

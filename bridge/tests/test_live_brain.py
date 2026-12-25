@@ -3190,3 +3190,57 @@ def test_a_risky_word_after_a_backslash_is_asked_about(code):
 def test_a_field_whose_window_closed_after_the_text_was_put_in_is_not_said_to_be_empty(on_linux, text, said, empty):
     _in_a_dialog(f"{DONE_IN_2}\n{said}", {**NAME, "text": text, "replace": True, "enter": True}, grouped=False)
     assert ("may be empty now" in str(sent())) is (empty and text != "Ann")
+
+
+@pytest.mark.parametrize("title", ["勾选 Verified", "点击 Verified 复选框", "勾选“Verified”复选框", "Check the Verified checkbox"])
+def test_point_by_named_checkbox_prefers_its_number(title):
+    tree = "Window 0\nTree: full\n3 [ ] checkbox Verified | 4 button Save"
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title=title, at=[59, 613])]])
+    history = [SYSTEM, {"role": "user", "content": "勾选 Verified"}]
+    ask(b, history)
+    code = ask(b, history + result("c1", tree, png(524, 310))).calls[0]["args"]["code"]
+    assert "element(3)" in code and "point(" not in code
+
+
+def test_named_checkbox_does_not_guess_a_duplicate_or_partial_name():
+    args = {"at": [59, 613], "title": "勾选 Verified"}
+    for tree in ["3 [ ] checkbox Verified | 4 [ ] checkbox Verified", "3 [ ] checkbox Verified by mail"]:
+        assert live_brain._as_titled(args, tree) == args
+
+
+def test_three_point_misses_survive_a_fresh_look_at_the_same_picture():
+    pic = png(524, 310)
+    click = lambda i: act(i, "click", app=1, title="Click here", at=[59, 613])
+    b = brain([[act(1, "look", app=1)], [click(2)], [click(3)], [act(4, "look", app=1)],
+               [click(5)], [act(6, "look", app=1)], [click(7)], [act(8, "click", app=1, title="Click Verified", element=3)]])
+    history = [SYSTEM, {"role": "user", "content": "Check Verified"}]
+    for i in range(1, 7):
+        assert ask(b, history).calls[0]["id"] == f"c{i}"
+        history += result(f"c{i}", DONE, pic)
+    assert ask(b, history).calls[0]["id"] == "c8"
+
+
+@pytest.mark.parametrize("platform,element,press", [("darwin", 3, True), ("darwin", 4, False), ("win32", 3, False)])
+def test_mac_checkbox_uses_accessibility_action_and_rereads(monkeypatch, platform, element, press):
+    import sys
+
+    tree = "Window 0\nTree: full\n3 [ ] checkbox Verified | 4 button Save"
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Click", element=element)]])
+    history = [SYSTEM, {"role": "user", "content": "Check the box and save"}]
+    ask(b, history)
+    monkeypatch.setattr(sys, "platform", platform)
+    code = ask(b, history + result("c1", tree, png(524, 310))).calls[0]["args"]["code"]
+    if press:
+        assert 'element(3).perform_action("AXPress")' in code and 'app.read(view="both", window=0, full=True)' in code
+        assert live_brain.HAS_CLOSED.format(window=0) in code
+    else:
+        assert f"element({element}).click()" in code
+
+
+def test_a_right_click_on_a_mac_checkbox_does_not_tick_it(monkeypatch):
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Open its menu", element=3, right=True)]])
+    history = [SYSTEM, {"role": "user", "content": "Open the menu of the box"}]
+    ask(b, history)
+    monkeypatch.setattr(live_brain.sys, "platform", "darwin")
+    code = ask(b, history + result("c1", "Window 0\nTree: full\n3 [ ] checkbox Verified", png(524, 310))).calls[0]["args"]["code"]
+    assert 'element(3).click(ClickOption(button="right"))' in code and "perform_action" not in code
