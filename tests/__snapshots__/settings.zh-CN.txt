@@ -1,0 +1,1591 @@
+## models, mac
+aria-label: 设置
+openSkydive
+模型
+语音
+外观
+快捷键
+隐私与安全
+应用备注
+任务历史
+更新
+界面语言
+English
+简体中文
+模型
+正在使用
+OpenRouter · qwen/qwen4-35b-a3b
+添加模型或更换密钥
+服务商
+OpenRouter
+Anthropic
+OpenAI
+Google
+DeepSeek
+Ollama
+LM Studio
+Custom server
+aria-label: 模型
+模型
+qwen/qwen4-35b-a3b
+建议
+其他模型
+模型 ID
+placeholder: 填写任意模型 ID
+请填写服务商给出的准确 ID。模型需要能读取图片并调用工具。
+API 密钥
+placeholder: 粘贴你的 OpenRouter API 密钥
+已检测到 OPENROUTER_API_KEY。如需更换，直接粘贴新密钥即可（终端环境变量优先级更高）。
+保存
+使用演示模式
+演示模式只播放预设任务，无需密钥，不调用模型、不联网，也不会实际点击或输入。
+实时模型（实验）
+任务执行方式
+任务模型为 openrouter/qwen/qwen4-35b-a3b。已选择系统听写。
+aria-label: 任务执行方式
+云端模型
+由你连接的模型逐步决策，更可靠。
+边听边执行（Streaming）
+实验功能
+Gemini Live 边听边执行，但可能操作出错。Google 会收到请求、窗口文字和截图，并按密钥计费。费用达到 $3.00 时停止操作，重启助手后恢复。
+其他实时模型
+通义千问 Omni（实时）
+阿里云百炼 会收到请求、窗口文字和截图，并按密钥计费。费用达到 $3.00 时停止操作，重启助手后恢复。
+修改通义千问配置
+aria-label: Qwen setup
+高级选项 · 环境变量
+DASHSCOPE_API_KEY 优先于已保存的密钥。未保存工作空间时使用 DASHSCOPE_REGION 和 DASHSCOPE_WORKSPACE_ID。
+本机点击助手（快速本地模型）
+Fast local model: on (locate and watch_and_click).
+检查全部配置
+检查配置
+同时测试连接（可能产生费用）
+默认仅在本机检查已保存的配置。测试连接可能发送固定提示词或建立会话，不发送音频或截图。
+
+## models, windows
+(as before, but)
+
+## models, linux
+(as before, but)
+- Gemini Live 边听边执行，但可能操作出错。Google 会收到请求、窗口文字和截图，并按密钥计费。费用达到 $3.00 时停止操作，重启助手后恢复。
++ Linux 暂不支持。
+
+## voice, mac
+aria-label: 设置
+openSkydive
+模型
+语音
+外观
+快捷键
+隐私与安全
+应用备注
+任务历史
+更新
+界面语言
+English
+简体中文
+语音
+语音方式
+系统听写
+Gemini
+GPT Realtime
+OpenRouter
+Qwen
+GPT-Live-1.2
+Local ASR + Chat
+说话时，文字会出现在输入框中。系统听写可能将音频发送给系统提供商，例如 Windows 上的微软。
+
+## voice, windows
+(as before, but)
+
+## voice, linux
+(as before, but)
+
+## appearance, mac
+(as before, but)
+- 语音
+- 语音方式
+- 系统听写
+- Gemini
+- GPT Realtime
+- OpenRouter
+- Qwen
+- GPT-Live-1.2
+- Local ASR + Chat
+- 说话时，文字会出现在输入框中。系统听写可能将音频发送给系统提供商，例如 Windows 上的微软。
++ 外观
++ 显示吉祥物
++ 点击吉祥物打开面板，拖动可移动位置，右键可暂时隐藏。
++ 面板位置
++ aria-label: 面板位置
++ 屏幕顶部
++ 菜单栏图标下方
++ 选择面板打开的位置。
++ 任务执行时
++ aria-label: 任务执行时
++ 当前步骤
++ 全部步骤
++ 从下个任务开始生效。执行中使用唤出快捷键可查看全部步骤。
++ 打开面板时开启麦克风
++ 关闭麦克风也会结束云端语音。你仍可输入文字。
++ 登录时启动
++ 登录后打开 openSkydive，不开启麦克风或启动任务。
++ 语音与回复
++ 我的语言
++ 自动
++ English
++ 中文（简体）
++ 日本語
++ 한국어
++ Español
++ Français
++ Deutsch
++ 用于语音识别和任务回复。自动模式会根据输入判断语言。云端语音将在下次开启时生效。
+
+## appearance, windows
+(as before, but)
+- 菜单栏图标下方
++ 托盘图标旁
+
+## appearance, linux
+(as before, but)
+- 选择面板打开的位置。
++ Linux 上面板始终显示在屏幕顶部。
+
+## shortcuts, mac
+aria-label: 设置
+openSkydive
+模型
+语音
+外观
+快捷键
+隐私与安全
+应用备注
+任务历史
+更新
+界面语言
+English
+简体中文
+快捷键
+全局快捷键
+打开或关闭面板
+⌥Space
+执行任务时，在一秒内连按两次 Esc 停止任务。此快捷键不可更改。
+面板快捷键
+暂停或继续
+⌘P
+麦克风
+⌘D
+前台执行
+⌘1
+预演
+⌘3
+引导
+⌘4
+后台执行
+⌘2
+允许操作
+⌘↩
+跳过操作
+⌘⌫
+重新执行
+⌘R
+任务历史
+⌘Y
+设置
+⌘,
+面板获得焦点时生效。点击快捷键后，按下新的组合键。
+在按钮上显示快捷键
+显示面板按钮对应的快捷键。
+
+## shortcuts, windows
+(as before, but)
+- ⌥Space
+- ⌘P
+- ⌘D
+- ⌘1
+- ⌘3
+- ⌘4
+- ⌘2
+- ⌘↩
+- ⌘⌫
+- ⌘R
+- ⌘Y
+- ⌘,
++ Alt+Space
++ Win+P
++ Win+D
++ Win+1
++ Win+3
++ Win+4
++ Win+2
++ Win+Enter
++ Win+Backspace
++ Win+R
++ Win+Y
++ Win+,
+
+## shortcuts, linux
+(as before, but)
+- Win+P
+- Win+D
+- Win+1
+- Win+3
+- Win+4
+- Win+2
+- Win+Enter
+- Win+Backspace
+- Win+R
+- Win+Y
+- Win+,
++ Cmd+P
++ Cmd+D
++ Cmd+1
++ Cmd+3
++ Cmd+4
++ Cmd+2
++ Cmd+Enter
++ Cmd+Backspace
++ Cmd+R
++ Cmd+Y
++ Cmd+,
+
+## privacy, mac
+aria-label: 设置
+openSkydive
+模型
+语音
+外观
+快捷键
+隐私与安全
+应用备注
+任务历史
+更新
+界面语言
+English
+简体中文
+隐私与安全
+发送、删除或付款前询问
+根据步骤名称识别这些操作并提前询问，可能漏检。
+每次点击或按键前询问
+每次执行会产生更改的步骤前都要求确认。
+使用鼠标或键盘时暂停
+执行模式下，在助手操作前使用鼠标或键盘会暂停任务，可点击继续。后台模式仅在接管鼠标和键盘时暂停。
+允许语音确认
+云端语音开启后，说“确认”或“yes”允许操作，说“不要”或“no”拒绝。“好的”和“Okay”不作答。语音可能误识别且无法区分说话人。关闭后仅可点击确认，下次开启云端语音时生效。
+隐私模式
+仅查看和操作所选应用，不记录历史。开启或切换应用会结束当前任务。
+保留任务历史
+记录任务请求和结果，不保存截图。
+允许其他智能体使用 openSkydive（MCP）
+允许 Claude Code 等工具在此发起任务。
+
+## privacy, windows
+(as before, but)
++ 直接向控件发送输入（Windows）
++ 在支持的窗口中直接点击和输入，无需全局输入。应用仍可能切到前台，执行模式下的暂停设置仍有效。
+
+## privacy, linux
+(as before, but)
+- 直接向控件发送输入（Windows）
+- 在支持的窗口中直接点击和输入，无需全局输入。应用仍可能切到前台，执行模式下的暂停设置仍有效。
+
+## notes, mac
+aria-label: 设置
+openSkydive
+模型
+语音
+外观
+快捷键
+隐私与安全
+应用备注
+任务历史
+更新
+界面语言
+English
+简体中文
+应用备注
+为特定应用添加操作偏好。仅在请求提及该应用或你正在使用该应用时，才将备注发给模型。最多 10 个应用，每个应用 5 条，每条 200 字。风险检查不会读取备注。
+暂无备注。
+应用
+填写应用显示的名称，例如“邮件”。
+备注
+一条简短指令，最多 200 字。
+添加备注
+不发送备注
+备注仅保存在本机，不随请求发送。
+
+## notes, windows
+(as before, but)
+
+## notes, linux
+(as before, but)
+
+## history, mac
+(as before, but)
+- 应用备注
+- 为特定应用添加操作偏好。仅在请求提及该应用或你正在使用该应用时，才将备注发给模型。最多 10 个应用，每个应用 5 条，每条 200 字。风险检查不会读取备注。
+- 暂无备注。
+- 应用
+- 填写应用显示的名称，例如“邮件”。
+- 备注
+- 一条简短指令，最多 200 字。
+- 添加备注
+- 不发送备注
+- 备注仅保存在本机，不随请求发送。
++ 任务历史
++ 暂无任务。
++ 清空历史记录
+
+## history, windows
+(as before, but)
+
+## history, linux
+(as before, but)
+
+## updates, mac
+(as before, but)
+- 任务历史
+- 暂无任务。
+- 清空历史记录
++ 更新
++ openSkydive 0.1.0
++ 已是最新版本
++ 立即检查
++ 检查更新
++ 每天向 GitHub 查询一次最新版本。仅在你点击后安装。
++ Star on GitHub
+
+## updates, windows
+(as before, but)
+
+## updates, linux
+(as before, but)
+
+## models, not set up
+(as before, but)
+- 更新
+- openSkydive 0.1.0
+- 已是最新版本
+- 立即检查
+- 检查更新
+- 每天向 GitHub 查询一次最新版本。仅在你点击后安装。
+- Star on GitHub
++ 模型
++ 正在使用
++ OpenRouter · qwen/qwen4-35b-a3b
++ 添加模型或更换密钥
++ 服务商
++ OpenRouter
++ Anthropic
++ OpenAI
++ Google
++ DeepSeek
++ Ollama
++ LM Studio
++ Custom server
++ aria-label: 模型
++ 模型
++ qwen/qwen4-35b-a3b
++ 建议
++ 其他模型
++ 模型 ID
++ placeholder: 填写任意模型 ID
++ 请填写服务商给出的准确 ID。模型需要能读取图片并调用工具。
++ API 密钥
++ placeholder: 粘贴你的 OpenRouter API 密钥
++ 前往申请：openrouter.ai/keys.
++ 将安全存入系统钥匙串（OPENROUTER_API_KEY），环境变量优先级更高。
++ 保存
++ 使用演示模式
++ 演示模式只播放预设任务，无需密钥，不调用模型、不联网，也不会实际点击或输入。
++ 实时模型（实验）
++ 任务执行方式
++ 任务模型为 openrouter/qwen/qwen4-35b-a3b。已选择系统听写。
++ aria-label: 任务执行方式
++ 云端模型
++ 由你连接的模型逐步决策，更可靠。
++ 边听边执行（Streaming）
++ 实验功能
++ 请前往 aistudio.google.com/apikey 获取 Gemini API 密钥。
++ placeholder: 粘贴 Gemini 密钥
++ aria-label: Gemini API key
++ 保存密钥
++ 其他实时模型
++ 通义千问 Omni（实时）
++ 请在下方配置阿里云百炼工作空间。
++ aria-label: Qwen setup
++ Qwen tasks and voice share this workspace. The key is kept in the system keychain. A key set in your shell wins over it.
++ placeholder: Paste your DashScope key
++ aria-label: DashScope key
++ aria-label: Region
++ Use workspace from environment
++ Pick a region…
++ China (Beijing)
++ Singapore
++ Save Qwen setup
++ 高级选项 · 环境变量
++ DASHSCOPE_API_KEY 优先于已保存的密钥。未保存工作空间时使用 DASHSCOPE_REGION 和 DASHSCOPE_WORKSPACE_ID。
++ Missing DASHSCOPE_API_KEY.
++ 本机点击助手（快速本地模型）
++ Fast local model: on (locate and watch_and_click).
++ 检查全部配置
++ 检查配置
++ 同时测试连接（可能产生费用）
++ 默认仅在本机检查已保存的配置。测试连接可能发送固定提示词或建立会话，不发送音频或截图。
+
+## models, private mode
+(as before, but)
+- 前往申请：openrouter.ai/keys.
+- 将安全存入系统钥匙串（OPENROUTER_API_KEY），环境变量优先级更高。
+- 请前往 aistudio.google.com/apikey 获取 Gemini API 密钥。
+- placeholder: 粘贴 Gemini 密钥
+- aria-label: Gemini API key
+- 保存密钥
+- 请在下方配置阿里云百炼工作空间。
+- aria-label: Qwen setup
+- Qwen tasks and voice share this workspace. The key is kept in the system keychain. A key set in your shell wins over it.
+- placeholder: Paste your DashScope key
+- aria-label: DashScope key
+- aria-label: Region
+- Use workspace from environment
+- Pick a region…
+- China (Beijing)
+- Singapore
+- Save Qwen setup
+- 高级选项 · 环境变量
+- DASHSCOPE_API_KEY 优先于已保存的密钥。未保存工作空间时使用 DASHSCOPE_REGION 和 DASHSCOPE_WORKSPACE_ID。
+- Missing DASHSCOPE_API_KEY.
++ 已检测到 OPENROUTER_API_KEY。如需更换，直接粘贴新密钥即可（终端环境变量优先级更高）。
++ 隐私模式下停用实时模型，所有任务使用上方模型。
++ 隐私模式下停用实时模型，所有任务使用上方模型。
+
+## models, streaming
+(as before, but)
+- 任务模型为 openrouter/qwen/qwen4-35b-a3b。已选择系统听写。
+- 隐私模式下停用实时模型，所有任务使用上方模型。
+- 隐私模式下停用实时模型，所有任务使用上方模型。
++ 任务由 Streaming 执行，Google 会收到请求、窗口文字和截图。
++ 其他已连接的模型
++ aria-label: 使用 OpenRouter · qwen/qwen4-35b-a3b
++ 使用
++ (not used while Streaming is on)
++ 任务由 Streaming 执行，Google 会收到请求、窗口文字和截图。已选择系统听写。
++ Gemini Live 边听边执行，但可能操作出错。Google 会收到请求、窗口文字和截图，并按密钥计费。费用达到 $3.00 时停止操作，重启助手后恢复。
++ 阿里云百炼 会收到请求、窗口文字和截图，并按密钥计费。费用达到 $3.00 时停止操作，重启助手后恢复。
++ 修改通义千问配置
++ aria-label: Qwen setup
++ 高级选项 · 环境变量
++ DASHSCOPE_API_KEY 优先于已保存的密钥。未保存工作空间时使用 DASHSCOPE_REGION 和 DASHSCOPE_WORKSPACE_ID。
++ Typed tasks work now. To talk to it, pick Gemini under Voice.
+
+## models, Qwen
+(as before, but)
+- 任务由 Streaming 执行，Google 会收到请求、窗口文字和截图。
+- (not used while Streaming is on)
+- 任务由 Streaming 执行，Google 会收到请求、窗口文字和截图。已选择系统听写。
+- Typed tasks work now. To talk to it, pick Gemini under Voice.
++ 任务由 Qwen Omni 执行，Alibaba Cloud Model Studio 会收到请求、窗口文字和截图。
++ (not used while Qwen Omni is on)
++ 任务由 Qwen Omni 执行，Alibaba Cloud Model Studio 会收到请求、窗口文字和截图。已选择系统听写。
+
+## models, demo
+(as before, but)
+- 任务由 Qwen Omni 执行，Alibaba Cloud Model Studio 会收到请求、窗口文字和截图。
+- 其他已连接的模型
+- OpenRouter · qwen/qwen4-35b-a3b
+- aria-label: 使用 OpenRouter · qwen/qwen4-35b-a3b
+- 使用
+- (not used while Qwen Omni is on)
+- 任务由 Qwen Omni 执行，Alibaba Cloud Model Studio 会收到请求、窗口文字和截图。已选择系统听写。
++ Demo
++ 演示模式已开启，保存模型后退出。
++ Demo is on, so a scripted task plays in any mode.
+
+## models, own server
+(as before, but)
+- Demo
+- 演示模式已开启，保存模型后退出。
+- qwen/qwen4-35b-a3b
+- API 密钥
+- placeholder: 粘贴你的 OpenRouter API 密钥
+- 已检测到 OPENROUTER_API_KEY。如需更换，直接粘贴新密钥即可（终端环境变量优先级更高）。
+- 云端模型
+- Demo is on, so a scripted task plays in any mode.
++ Ollama · m1
++ 服务器地址
++ placeholder: http://localhost:11434/v1
++ qwen3.5:9b
++ No key needed. Start Ollama and load the model first. Use https:// for a server on another computer.
++ 任务模型为 ollama/m1。已选择系统听写。
++ 自定义模型
+
+## models, several kept
+(as before, but)
+- Ollama · m1
+- 服务器地址
+- placeholder: http://localhost:11434/v1
+- qwen3.5:9b
+- No key needed. Start Ollama and load the model first. Use https:// for a server on another computer.
+- 任务模型为 ollama/m1。已选择系统听写。
+- 自定义模型
++ OpenRouter · qwen/qwen4-35b-a3b
++ 其他已连接的模型
++ OpenAI · m2
++ aria-label: 使用 OpenAI · m2
++ 使用
++ aria-label: 移除 OpenAI · m2
++ 移除
++ Custom server · m3
++ https://a.test/v1
++ aria-label: 使用 Custom server · m3 (https://a.test/v1)
++ 使用
++ aria-label: 移除 Custom server · m3 (https://a.test/v1)
++ 移除
++ Custom server · m4
++ OPENSKYDIVE_API_BASE
++ aria-label: 使用 Custom server · m4 (OPENSKYDIVE_API_BASE)
++ 使用
++ aria-label: 移除 Custom server · m4 (OPENSKYDIVE_API_BASE)
++ 移除
++ qwen/qwen4-35b-a3b
++ API 密钥
++ placeholder: 粘贴你的 OpenRouter API 密钥
++ 已检测到 OPENROUTER_API_KEY。如需更换，直接粘贴新密钥即可（终端环境变量优先级更高）。
++ 任务模型为 openrouter/qwen/qwen4-35b-a3b。已选择系统听写。
++ 云端模型
+
+## models, still checking
+(as before, but)
+- 其他已连接的模型
+- OpenAI · m2
+- aria-label: 使用 OpenAI · m2
+- 使用
+- aria-label: 移除 OpenAI · m2
+- 移除
+- Custom server · m3
+- https://a.test/v1
+- aria-label: 使用 Custom server · m3 (https://a.test/v1)
+- 使用
+- aria-label: 移除 Custom server · m3 (https://a.test/v1)
+- 移除
+- Custom server · m4
+- OPENSKYDIVE_API_BASE
+- aria-label: 使用 Custom server · m4 (OPENSKYDIVE_API_BASE)
+- 使用
+- aria-label: 移除 Custom server · m4 (OPENSKYDIVE_API_BASE)
+- 移除
+- Fast local model: on (locate and watch_and_click).
++ 检查中…
+
+## models, checks fail
+(as before, but)
+- Gemini Live 边听边执行，但可能操作出错。Google 会收到请求、窗口文字和截图，并按密钥计费。费用达到 $3.00 时停止操作，重启助手后恢复。
+- 阿里云百炼 会收到请求、窗口文字和截图，并按密钥计费。费用达到 $3.00 时停止操作，重启助手后恢复。
+- 修改通义千问配置
+- aria-label: Qwen setup
+- 高级选项 · 环境变量
+- DASHSCOPE_API_KEY 优先于已保存的密钥。未保存工作空间时使用 DASHSCOPE_REGION 和 DASHSCOPE_WORKSPACE_ID。
+- 检查中…
++ Gemini Live 边听边执行，但可能操作出错。Google 会收到请求、窗口文字和截图，并按密钥计费。费用达到 $0.00 时停止操作，重启助手后恢复。
++ 阿里云百炼 会收到请求、窗口文字和截图，并按密钥计费。费用达到 $0.00 时停止操作，重启助手后恢复。
++ Streaming and Qwen Omni: not checked (E1)
++ Fast local model: not checked (E2)
+
+## models, saved
+(as before, but)
+- Gemini Live 边听边执行，但可能操作出错。Google 会收到请求、窗口文字和截图，并按密钥计费。费用达到 $0.00 时停止操作，重启助手后恢复。
+- 阿里云百炼 会收到请求、窗口文字和截图，并按密钥计费。费用达到 $0.00 时停止操作，重启助手后恢复。
+- Streaming and Qwen Omni: not checked (E1)
+- Fast local model: not checked (E2)
++ 已保存 openrouter/qwen/qwen4-35b-a3b（本地配置检查通过，尚未联网测试）。将在下一个任务生效。
++ 已保存（尚未联网验证）。可点击“测试连接”确认密钥与模型 ID 可正常响应。
++ Gemini Live 边听边执行，但可能操作出错。Google 会收到请求、窗口文字和截图，并按密钥计费。费用达到 $3.00 时停止操作，重启助手后恢复。
++ 阿里云百炼 会收到请求、窗口文字和截图，并按密钥计费。费用达到 $3.00 时停止操作，重启助手后恢复。
++ 修改通义千问配置
++ aria-label: Qwen setup
++ 高级选项 · 环境变量
++ DASHSCOPE_API_KEY 优先于已保存的密钥。未保存工作空间时使用 DASHSCOPE_REGION 和 DASHSCOPE_WORKSPACE_ID。
++ Fast local model: on (locate and watch_and_click).
+
+## models, saved, not in use
+(as before, but)
+- 已保存 openrouter/qwen/qwen4-35b-a3b（本地配置检查通过，尚未联网测试）。将在下一个任务生效。
+- 任务模型为 openrouter/qwen/qwen4-35b-a3b。已选择系统听写。
++ 任务由 Streaming 执行，Google 会收到请求、窗口文字和截图。
++ 其他已连接的模型
++ aria-label: 使用 OpenRouter · qwen/qwen4-35b-a3b
++ 使用
++ (not used while Streaming is on)
++ 已保存 openrouter/qwen/qwen4-35b-a3b，但当前未启用。任务由 Streaming 执行，Google 会收到请求、窗口文字和截图。 如需使用该模型，请在“实时模型”中选择“云端模型”。
++ 任务由 Streaming 执行，Google 会收到请求、窗口文字和截图。已选择系统听写。
++ Typed tasks work now. To talk to it, pick Gemini under Voice.
+
+## models, no address
+(as before, but)
+- 任务由 Streaming 执行，Google 会收到请求、窗口文字和截图。
+- 其他已连接的模型
+- OpenRouter · qwen/qwen4-35b-a3b
+- aria-label: 使用 OpenRouter · qwen/qwen4-35b-a3b
+- 使用
+- (not used while Streaming is on)
+- aria-label: 模型
+- 模型
+- qwen/qwen4-35b-a3b
+- 建议
+- 其他模型
+- placeholder: 粘贴你的 OpenRouter API 密钥
+- 已检测到 OPENROUTER_API_KEY。如需更换，直接粘贴新密钥即可（终端环境变量优先级更高）。
+- 已保存 openrouter/qwen/qwen4-35b-a3b，但当前未启用。任务由 Streaming 执行，Google 会收到请求、窗口文字和截图。 如需使用该模型，请在“实时模型”中选择“云端模型”。
+- 已保存（尚未联网验证）。可点击“测试连接”确认密钥与模型 ID 可正常响应。
+- 任务由 Streaming 执行，Google 会收到请求、窗口文字和截图。已选择系统听写。
+- 云端模型
+- Typed tasks work now. To talk to it, pick Gemini under Voice.
++ Custom server · m1
++ OPENSKYDIVE_API_BASE
++ 服务器地址
++ placeholder: https://your-server/v1
++ placeholder: 仅在你的服务器需要密钥时填写
++ 已有此服务器的密钥。如需更换，直接粘贴新密钥即可。终端中的密钥仅用于 OPENSKYDIVE_API_BASE 指定的服务器。
++ Any OpenAI-compatible server. A key you set is sent to this address. Use https:// for a server on another computer.
++ 请填写服务器地址。
++ 任务模型为 custom/m1。已选择系统听写。
++ 自定义模型
+
+## models, bad address
+(as before, but)
+- OPENSKYDIVE_API_BASE
+- 请填写服务器地址。
++ nowhere
++ 请填写以 http:// 或 https:// 开头的地址，且不要把密钥写在地址里。
+
+## models, no model
+(as before, but)
+- Custom server · m1
+- nowhere
+- 请填写以 http:// 或 https:// 开头的地址，且不要把密钥写在地址里。
+- 任务模型为 custom/m1。已选择系统听写。
++ Custom server ·
++ http://localhost:1/v1
++ 请填写模型 ID。
++ 任务模型为 custom/。已选择系统听写。
+
+## models, no key
+(as before, but)
+- Custom server ·
+- http://localhost:1/v1
+- 服务器地址
+- placeholder: https://your-server/v1
+- placeholder: 仅在你的服务器需要密钥时填写
+- 已有此服务器的密钥。如需更换，直接粘贴新密钥即可。终端中的密钥仅用于 OPENSKYDIVE_API_BASE 指定的服务器。
+- Any OpenAI-compatible server. A key you set is sent to this address. Use https:// for a server on another computer.
+- 请填写模型 ID。
+- 任务模型为 custom/。已选择系统听写。
+- 自定义模型
++ OpenRouter · qwen/qwen4-35b-a3b
++ aria-label: 模型
++ 模型
++ qwen/qwen4-35b-a3b
++ 建议
++ 其他模型
++ placeholder: 粘贴你的 OpenRouter API 密钥
++ 前往申请：openrouter.ai/keys.
++ 将安全存入系统钥匙串（OPENROUTER_API_KEY），环境变量优先级更高。
++ 请粘贴你的 OpenRouter API 密钥。
++ 任务模型为 openrouter/qwen/qwen4-35b-a3b。已选择系统听写。
++ 云端模型
+
+## models, key not kept
+(as before, but)
+- 请粘贴你的 OpenRouter API 密钥。
++ 无法确认 OPENROUTER_API_KEY 已保存，请检查系统钥匙串后重试。
+
+## models, keys unread
+(as before, but)
+- 前往申请：openrouter.ai/keys.
+- 将安全存入系统钥匙串（OPENROUTER_API_KEY），环境变量优先级更高。
+- 无法确认 OPENROUTER_API_KEY 已保存，请检查系统钥匙串后重试。
++ 无法检查 API 密钥状态。
++ 无法检查 API 密钥，请重试。
+
+## models, Gemini key left empty
+(as before, but)
+- 无法检查 API 密钥状态。
+- 无法检查 API 密钥，请重试。
+- Gemini Live 边听边执行，但可能操作出错。Google 会收到请求、窗口文字和截图，并按密钥计费。费用达到 $3.00 时停止操作，重启助手后恢复。
+- 阿里云百炼 会收到请求、窗口文字和截图，并按密钥计费。费用达到 $3.00 时停止操作，重启助手后恢复。
+- 修改通义千问配置
++ 已检测到 OPENROUTER_API_KEY。如需更换，直接粘贴新密钥即可（终端环境变量优先级更高）。
++ 请前往 aistudio.google.com/apikey 获取 Gemini API 密钥。
++ placeholder: 粘贴 Gemini 密钥
++ aria-label: Gemini API key
++ 保存密钥
++ 请粘贴 Gemini 密钥。
++ 请在下方配置阿里云百炼工作空间。
++ Qwen tasks and voice share this workspace. The key is kept in the system keychain. A key set in your shell wins over it.
++ placeholder: Paste your DashScope key
++ aria-label: DashScope key
++ aria-label: Region
++ Use workspace from environment
++ Pick a region…
++ China (Beijing)
++ Singapore
++ Save Qwen setup
++ Missing DASHSCOPE_API_KEY.
+
+## models, busy
+(as before, but)
+- 任务模型为 openrouter/qwen/qwen4-35b-a3b。已选择系统听写。
+- 请前往 aistudio.google.com/apikey 获取 Gemini API 密钥。
+- placeholder: 粘贴 Gemini 密钥
+- aria-label: Gemini API key
+- 保存密钥
+- 请粘贴 Gemini 密钥。
+- 请在下方配置阿里云百炼工作空间。
+- Qwen tasks and voice share this workspace. The key is kept in the system keychain. A key set in your shell wins over it.
+- placeholder: Paste your DashScope key
+- aria-label: DashScope key
+- aria-label: Region
+- Use workspace from environment
+- Pick a region…
+- China (Beijing)
+- Singapore
+- Save Qwen setup
+- Missing DASHSCOPE_API_KEY.
++ 任务由 Qwen Omni 执行，Alibaba Cloud Model Studio 会收到请求、窗口文字和截图。
++ 其他已连接的模型
++ aria-label: 使用 OpenRouter · qwen/qwen4-35b-a3b
++ 使用
++ (not used while Qwen Omni is on)
++ 任务由 Qwen Omni 执行，Alibaba Cloud Model Studio 会收到请求、窗口文字和截图。已选择系统听写。
++ Gemini Live 边听边执行，但可能操作出错。Google 会收到请求、窗口文字和截图，并按密钥计费。费用达到 $3.00 时停止操作，重启助手后恢复。
++ 阿里云百炼 会收到请求、窗口文字和截图，并按密钥计费。费用达到 $3.00 时停止操作，重启助手后恢复。
++ 修改通义千问配置
++ 请先停止任务或语音，再修改通义千问配置。
+
+## models, Qwen voice
+(as before, but)
+- 任务由 Qwen Omni 执行，Alibaba Cloud Model Studio 会收到请求、窗口文字和截图。
+- 其他已连接的模型
+- aria-label: 使用 OpenRouter · qwen/qwen4-35b-a3b
+- 使用
+- (not used while Qwen Omni is on)
+- 任务由 Qwen Omni 执行，Alibaba Cloud Model Studio 会收到请求、窗口文字和截图。已选择系统听写。
+- 请先停止任务或语音，再修改通义千问配置。
++ 任务模型为 openrouter/qwen/qwen4-35b-a3b。语音使用 Qwen。
+
+## models, connection verified
+(as before, but)
+- 任务模型为 openrouter/qwen/qwen4-35b-a3b。语音使用 Qwen。
++ 任务模型为 openrouter/qwen/qwen4-35b-a3b。已选择系统听写。
++ 连接已验证：任务模型正常响应。
++ 正常 · fine
+
+## models, connection failed
+(as before, but)
+- 连接已验证：任务模型正常响应。
+- 正常 · fine
++ 连接验证失败。已保留上方填写内容，可直接修改后重试。
++ 需处理 · refused
+
+## models, connection not tested
+(as before, but)
+- 连接验证失败。已保留上方填写内容，可直接修改后重试。
+- 需处理 · refused
++ 尚未完成联网验证。请先补齐下方缺少的模型或运行环境项，再重试测试。
++ 提示 · skipped
+
+## voice, on this Mac only
+aria-label: 设置
+openSkydive
+模型
+语音
+外观
+快捷键
+隐私与安全
+应用备注
+任务历史
+更新
+界面语言
+English
+简体中文
+语音
+语音方式
+系统听写
+Gemini
+GPT Realtime
+OpenRouter
+Qwen
+GPT-Live-1.2
+Local ASR + Chat
+说话时，文字会出现在输入框中。语音仅在这台 Mac 上转写。
+
+## voice, busy
+(as before, but)
+- 说话时，文字会出现在输入框中。语音仅在这台 Mac 上转写。
++ 请先在面板中停止语音或任务，再修改设置。
++ 说话时，文字会出现在输入框中。系统听写可能将音频发送给系统提供商，例如 Windows 上的微软。
+
+## models, setup checked
+(as before, but)
+- 语音
+- 请先在面板中停止语音或任务，再修改设置。
+- 语音方式
+- 系统听写
+- Gemini
+- GPT Realtime
+- Qwen
+- GPT-Live-1.2
+- Local ASR + Chat
+- 说话时，文字会出现在输入框中。系统听写可能将音频发送给系统提供商，例如 Windows 上的微软。
++ 模型
++ 正在使用
++ OpenRouter · qwen/qwen4-35b-a3b
++ 添加模型或更换密钥
++ 服务商
++ Anthropic
++ OpenAI
++ Google
++ DeepSeek
++ Ollama
++ LM Studio
++ Custom server
++ aria-label: 模型
++ 模型
++ qwen/qwen4-35b-a3b
++ 建议
++ 其他模型
++ 模型 ID
++ placeholder: 填写任意模型 ID
++ 请填写服务商给出的准确 ID。模型需要能读取图片并调用工具。
++ API 密钥
++ placeholder: 粘贴你的 OpenRouter API 密钥
++ 已检测到 OPENROUTER_API_KEY。如需更换，直接粘贴新密钥即可（终端环境变量优先级更高）。
++ 保存
++ 使用演示模式
++ 演示模式只播放预设任务，无需密钥，不调用模型、不联网，也不会实际点击或输入。
++ 实时模型（实验）
++ 任务执行方式
++ 任务模型为 openrouter/qwen/qwen4-35b-a3b。已选择系统听写。
++ aria-label: 任务执行方式
++ 云端模型
++ 由你连接的模型逐步决策，更可靠。
++ 边听边执行（Streaming）
++ 实验功能
++ Gemini Live 边听边执行，但可能操作出错。Google 会收到请求、窗口文字和截图，并按密钥计费。费用达到 $3.00 时停止操作，重启助手后恢复。
++ 其他实时模型
++ 通义千问 Omni（实时）
++ 阿里云百炼 会收到请求、窗口文字和截图，并按密钥计费。费用达到 $3.00 时停止操作，重启助手后恢复。
++ 修改通义千问配置
++ aria-label: Qwen setup
++ 高级选项 · 环境变量
++ DASHSCOPE_API_KEY 优先于已保存的密钥。未保存工作空间时使用 DASHSCOPE_REGION 和 DASHSCOPE_WORKSPACE_ID。
++ 本机点击助手（快速本地模型）
++ Fast local model: on (locate and watch_and_click).
++ 检查全部配置
++ 检查配置
++ 同时测试连接（可能产生费用）
++ 默认仅在本机检查已保存的配置。测试连接可能发送固定提示词或建立会话，不发送音频或截图。
++ 需处理 · HTTP 401 — 请检查服务商和 API 密钥。
++ 需处理 · HTTP 404 — 请检查模型 ID、服务地址和模型访问权限。
++ 需处理 · 402 — 请检查账户余额和用量限额。
++ 需处理 · timed out — 请检查网络和服务地址后重试。
++ 正常 · fine
++ 提示 · hm
+
+## voice, cannot dictate
+aria-label: 设置
+openSkydive
+模型
+语音
+外观
+快捷键
+隐私与安全
+应用备注
+任务历史
+更新
+界面语言
+English
+简体中文
+语音
+语音方式
+系统听写
+Gemini
+GPT Realtime
+OpenRouter
+Qwen
+GPT-Live-1.2
+Local ASR + Chat
+Voice is not available here
+
+## voice, gemini
+(as before, but)
+- Voice is not available here
++ Speech goes to Gemini. It listens whenever you open the bar, unless you turn it off or pick Dictation. Billed to your Gemini key. Speak over a reply to interrupt.
++ 云端语音未开启，还需配置 1 项
++ 已配置 Gemini 密钥
++ 更换
++ 需从 GitHub 下载 135 MB 本地语音模型，以便离线识别停止指令。
++ 下载
++ Test connection
++ The test opens a connection and closes it. It sends no sound.
++ Listen when the bar opens
++ Finish the setup above first.
++ 画面共享
++ Show the task's window
++ With each sentence you say while a task runs, one small picture of the task's window goes to Gemini.
++ Show my screen when no task runs
++ With each sentence you say while no task runs, one picture of your whole screen goes to Gemini.
+
+## voice, gemini, ready
+(as before, but)
+- 云端语音未开启，还需配置 1 项
+- 需从 GitHub 下载 135 MB 本地语音模型，以便离线识别停止指令。
+- 下载
+- Finish the setup above first.
++ 云端语音已就绪
++ 本地语音模型已安装
++ Starts the voice each time you open the bar. Turning the voice on or off in the panel changes this too.
+
+## voice, gemini, missing
+(as before, but)
+- 云端语音已就绪
+- 已配置 Gemini 密钥
+- 更换
+- 本地语音模型已安装
+- Starts the voice each time you open the bar. Turning the voice on or off in the panel changes this too.
++ 云端语音未开启，还需配置 2 项
++ 请填写 Gemini 密钥。申请地址为 aistudio.google.com/apikey。密钥保存在系统钥匙串中，环境变量优先。
++ placeholder: 粘贴 Gemini 密钥
++ aria-label: Gemini key
++ 保存密钥
++ 需从 GitHub 下载 135 MB 本地语音模型，以便离线识别停止指令。
++ 下载
++ Finish the setup above first.
+
+## voice, openai
+(as before, but)
+- Speech goes to Gemini. It listens whenever you open the bar, unless you turn it off or pick Dictation. Billed to your Gemini key. Speak over a reply to interrupt.
+- 云端语音未开启，还需配置 2 项
+- 请填写 Gemini 密钥。申请地址为 aistudio.google.com/apikey。密钥保存在系统钥匙串中，环境变量优先。
+- placeholder: 粘贴 Gemini 密钥
+- aria-label: Gemini key
+- 保存密钥
+- With each sentence you say while a task runs, one small picture of the task's window goes to Gemini.
+- With each sentence you say while no task runs, one picture of your whole screen goes to Gemini.
++ Speech goes to OpenAI. Left on, it listens whenever you open the bar. Billed to your OpenAI key. Speak over a reply to interrupt.
++ 云端语音未开启，还需配置 1 项
++ 已配置 OpenAI 密钥
++ 更换
++ With each sentence you say while a task runs, one small picture of the task's window goes to OpenAI.
++ With each sentence you say while no task runs, one picture of your whole screen goes to OpenAI.
+
+## voice, openai, ready
+(as before, but)
+- 云端语音未开启，还需配置 1 项
+- 需从 GitHub 下载 135 MB 本地语音模型，以便离线识别停止指令。
+- 下载
+- Finish the setup above first.
++ 云端语音已就绪
++ 本地语音模型已安装
++ Starts the voice each time you open the bar. Turning the voice on or off in the panel changes this too.
+
+## voice, openai, missing
+(as before, but)
+- 云端语音已就绪
+- 已配置 OpenAI 密钥
+- 更换
+- 本地语音模型已安装
+- Starts the voice each time you open the bar. Turning the voice on or off in the panel changes this too.
++ 云端语音未开启，还需配置 2 项
++ 请填写 OpenAI 密钥。申请地址为 platform.openai.com/api-keys。密钥保存在系统钥匙串中，环境变量优先。
++ placeholder: 粘贴 OpenAI 密钥
++ aria-label: OpenAI key
++ 保存密钥
++ 需从 GitHub 下载 135 MB 本地语音模型，以便离线识别停止指令。
++ 下载
++ Finish the setup above first.
+
+## voice, openrouter
+(as before, but)
+- Speech goes to OpenAI. Left on, it listens whenever you open the bar. Billed to your OpenAI key. Speak over a reply to interrupt.
+- 云端语音未开启，还需配置 2 项
+- 请填写 OpenAI 密钥。申请地址为 platform.openai.com/api-keys。密钥保存在系统钥匙串中，环境变量优先。
+- placeholder: 粘贴 OpenAI 密钥
+- aria-label: OpenAI key
+- 保存密钥
+- With each sentence you say while a task runs, one small picture of the task's window goes to OpenAI.
+- With each sentence you say while no task runs, one picture of your whole screen goes to OpenAI.
++ Speech goes to OpenRouter and OpenAI. Left on, it listens whenever you open the bar. Billed to your OpenRouter key. Speak over a reply to interrupt.
++ 云端语音未开启，还需配置 1 项
++ 已配置 OpenRouter 密钥
++ 更换
++ With each sentence you say while a task runs, one small picture of the task's window goes to OpenRouter and OpenAI.
++ With each sentence you say while no task runs, one picture of your whole screen goes to OpenRouter and OpenAI.
+
+## voice, openrouter, ready
+(as before, but)
+- 云端语音未开启，还需配置 1 项
+- 需从 GitHub 下载 135 MB 本地语音模型，以便离线识别停止指令。
+- 下载
+- Finish the setup above first.
++ 云端语音已就绪
++ 本地语音模型已安装
++ Starts the voice each time you open the bar. Turning the voice on or off in the panel changes this too.
+
+## voice, openrouter, missing
+(as before, but)
+- 云端语音已就绪
+- 已配置 OpenRouter 密钥
+- 更换
+- 本地语音模型已安装
+- Starts the voice each time you open the bar. Turning the voice on or off in the panel changes this too.
++ 云端语音未开启，还需配置 2 项
++ 请填写 OpenRouter 密钥。申请地址为 openrouter.ai/keys。密钥保存在系统钥匙串中，环境变量优先。
++ placeholder: 粘贴 OpenRouter 密钥
++ aria-label: OpenRouter key
++ 保存密钥
++ 需从 GitHub 下载 135 MB 本地语音模型，以便离线识别停止指令。
++ 下载
++ Finish the setup above first.
+
+## voice, qwen
+(as before, but)
+- Speech goes to OpenRouter and OpenAI. Left on, it listens whenever you open the bar. Billed to your OpenRouter key. Speak over a reply to interrupt.
+- 请填写 OpenRouter 密钥。申请地址为 openrouter.ai/keys。密钥保存在系统钥匙串中，环境变量优先。
+- placeholder: 粘贴 OpenRouter 密钥
+- aria-label: OpenRouter key
+- 保存密钥
+- With each sentence you say while a task runs, one small picture of the task's window goes to OpenRouter and OpenAI.
+- With each sentence you say while no task runs, one picture of your whole screen goes to OpenRouter and OpenAI.
++ Speech goes to Qwen. Left on, it listens whenever you open the bar. Billed to your DashScope key. Speak over a reply to interrupt. Silent screen tasks are unavailable.
++ Qwen tasks and voice share this workspace. The key is kept in the system keychain. A key set in your shell wins over it.
++ placeholder: Key found. Paste a new one to replace it
++ aria-label: DashScope key
++ aria-label: Region
++ Pick a region…
++ China (Beijing)
++ Singapore
++ placeholder: Workspace ID
++ aria-label: Workspace ID
++ 保存
++ With each sentence you say while a task runs, one small picture of the task's window goes to Qwen.
++ With each sentence you say while no task runs, one picture of your whole screen goes to Qwen.
+
+## voice, qwen, ready
+(as before, but)
+- 云端语音未开启，还需配置 2 项
+- Qwen tasks and voice share this workspace. The key is kept in the system keychain. A key set in your shell wins over it.
+- placeholder: Key found. Paste a new one to replace it
+- aria-label: DashScope key
+- aria-label: Region
+- Pick a region…
+- China (Beijing)
+- Singapore
+- placeholder: Workspace ID
+- aria-label: Workspace ID
+- 保存
+- 需从 GitHub 下载 135 MB 本地语音模型，以便离线识别停止指令。
+- 下载
+- Finish the setup above first.
++ 云端语音已就绪
++ 已配置 DashScope 密钥
++ 更换
++ 本地语音模型已安装
++ Starts the voice each time you open the bar. Turning the voice on or off in the panel changes this too.
+
+## voice, qwen, missing
+(as before, but)
+- 云端语音已就绪
+- 已配置 DashScope 密钥
+- 更换
+- 本地语音模型已安装
+- Starts the voice each time you open the bar. Turning the voice on or off in the panel changes this too.
++ 云端语音未开启，还需配置 2 项
++ Qwen tasks and voice share this workspace. The key is kept in the system keychain. A key set in your shell wins over it.
++ placeholder: Key found. Paste a new one to replace it
++ aria-label: DashScope key
++ aria-label: Region
++ Pick a region…
++ China (Beijing)
++ Singapore
++ placeholder: Workspace ID
++ aria-label: Workspace ID
++ 保存
++ 需从 GitHub 下载 135 MB 本地语音模型，以便离线识别停止指令。
++ 下载
++ Finish the setup above first.
+
+## voice, gpt-live
+(as before, but)
+- Speech goes to Qwen. Left on, it listens whenever you open the bar. Billed to your DashScope key. Speak over a reply to interrupt. Silent screen tasks are unavailable.
+- 云端语音未开启，还需配置 2 项
+- Qwen tasks and voice share this workspace. The key is kept in the system keychain. A key set in your shell wins over it.
+- placeholder: Key found. Paste a new one to replace it
+- aria-label: DashScope key
+- aria-label: Region
+- Pick a region…
+- China (Beijing)
+- Singapore
+- placeholder: Workspace ID
+- aria-label: Workspace ID
+- 保存
+- 需从 GitHub 下载 135 MB 本地语音模型，以便离线识别停止指令。
+- 下载
+- Test connection
+- The test opens a connection and closes it. It sends no sound.
+- Listen when the bar opens
+- Finish the setup above first.
+- With each sentence you say while a task runs, one small picture of the task's window goes to Qwen.
+- With each sentence you say while no task runs, one picture of your whole screen goes to Qwen.
++ Speech goes to OpenAI. A conversation: it cannot control your desktop, and stops playback and pauses a running task when you speak. The panel asks before each session. Billed by time, up to 60 seconds per session: $0.05/min for audio or $0.07/min with video.
++ 无法完成云端语音检查
++ Cannot read properties of undefined (reading 'state')
++ While a task runs, send OpenAI up to 1 frame per second of the task’s window.
++ While no task runs, send OpenAI up to 1 frame per second of your whole screen.
+
+## voice, gpt-live, ready
+(as before, but)
+- 无法完成云端语音检查
+- Cannot read properties of undefined (reading 'state')
++ 云端语音已就绪
++ 已配置 OpenAI 密钥
++ 更换
+
+## voice, gpt-live, missing
+(as before, but)
+- 云端语音已就绪
+- 已配置 OpenAI 密钥
+- 更换
++ 云端语音未开启，还需配置 1 项
++ 请填写 OpenAI 密钥。申请地址为 platform.openai.com/api-keys。密钥保存在系统钥匙串中，环境变量优先。
++ placeholder: 粘贴 OpenAI 密钥
++ aria-label: OpenAI key
++ 保存密钥
+
+## voice, asr-chat
+(as before, but)
+- Speech goes to OpenAI. A conversation: it cannot control your desktop, and stops playback and pauses a running task when you speak. The panel asks before each session. Billed by time, up to 60 seconds per session: $0.05/min for audio or $0.07/min with video.
+- 请填写 OpenAI 密钥。申请地址为 platform.openai.com/api-keys。密钥保存在系统钥匙串中，环境变量优先。
+- placeholder: 粘贴 OpenAI 密钥
+- aria-label: OpenAI key
+- 保存密钥
+- While a task runs, send OpenAI up to 1 frame per second of the task’s window.
+- While no task runs, send OpenAI up to 1 frame per second of your whole screen.
++ The text of your speech goes to your chat server. Your speech becomes text on this computer. It starts, changes and stops tasks, but does not answer questions, and steps are approved by clicking.
++ Your chat server is set up
++ 需从 GitHub 下载 135 MB 本地语音模型，以便离线识别停止指令。
++ 下载
++ Listen when the bar opens
++ Finish the setup above first.
++ With each sentence you say while a task runs, one small picture of the task's window goes to your chat server.
++ With each sentence you say while no task runs, one picture of your whole screen goes to your chat server.
+
+## voice, asr-chat, ready
+(as before, but)
+- 云端语音未开启，还需配置 1 项
+- 需从 GitHub 下载 135 MB 本地语音模型，以便离线识别停止指令。
+- 下载
+- Finish the setup above first.
++ 云端语音已就绪
++ 本地语音模型已安装
++ Starts the voice each time you open the bar. Turning the voice on or off in the panel changes this too.
+
+## voice, asr-chat, missing
+(as before, but)
+- 云端语音已就绪
+- Your chat server is set up
+- 本地语音模型已安装
+- Starts the voice each time you open the bar. Turning the voice on or off in the panel changes this too.
++ 云端语音未开启，还需配置 2 项
++ Set your chat server up with the OPENSKYDIVE_LIVE variables in docs/live-voice.md, then start openSkydive again.
++ 需从 GitHub 下载 135 MB 本地语音模型，以便离线识别停止指令。
++ 下载
++ Finish the setup above first.
+
+## voice, demo model
+(as before, but)
+- The text of your speech goes to your chat server. Your speech becomes text on this computer. It starts, changes and stops tasks, but does not answer questions, and steps are approved by clicking.
+- Set your chat server up with the OPENSKYDIVE_LIVE variables in docs/live-voice.md, then start openSkydive again.
+- With each sentence you say while a task runs, one small picture of the task's window goes to your chat server.
+- With each sentence you say while no task runs, one picture of your whole screen goes to your chat server.
++ Speech goes to OpenAI. Left on, it listens whenever you open the bar. Billed to your OpenAI key. Speak over a reply to interrupt.
++ 演示模式不支持云端语音，请到设置中的模型页切换模型。
++ Test connection
++ The test opens a connection and closes it. It sends no sound.
++ With each sentence you say while a task runs, one small picture of the task's window goes to OpenAI.
++ With each sentence you say while no task runs, one picture of your whole screen goes to OpenAI.
+
+## voice, still checking
+(as before, but)
+- 云端语音未开启，还需配置 2 项
+- 演示模式不支持云端语音，请到设置中的模型页切换模型。
++ 正在检查云端语音配置…
+
+## voice, unknown
+(as before, but)
+- 正在检查云端语音配置…
+- 需从 GitHub 下载 135 MB 本地语音模型，以便离线识别停止指令。
+- 下载
++ 无法完成云端语音检查
++ the runtime did not answer
++ the runtime did not answer
+
+## voice, private mode
+(as before, but)
+- Speech goes to OpenAI. Left on, it listens whenever you open the bar. Billed to your OpenAI key. Speak over a reply to interrupt.
+- 无法完成云端语音检查
+- the runtime did not answer
+- the runtime did not answer
+- Test connection
+- The test opens a connection and closes it. It sends no sound.
+- Listen when the bar opens
+- Finish the setup above first.
+- 画面共享
+- Show the task's window
+- With each sentence you say while a task runs, one small picture of the task's window goes to OpenAI.
+- Show my screen when no task runs
+- With each sentence you say while no task runs, one picture of your whole screen goes to OpenAI.
++ 隐私模式下已关闭云端语音。
++ 说话时，文字会出现在输入框中。系统听写可能将音频发送给系统提供商，例如 Windows 上的微软。
+
+## voice, downloading
+(as before, but)
+- 隐私模式下已关闭云端语音。
+- 说话时，文字会出现在输入框中。系统听写可能将音频发送给系统提供商，例如 Windows 上的微软。
++ Speech goes to OpenAI. Left on, it listens whenever you open the bar. Billed to your OpenAI key. Speak over a reply to interrupt.
++ 云端语音未开启，还需配置 1 项
++ 已配置 OpenAI 密钥
++ 更换
++ 正在下载语音模型 25%
++ Test connection
++ The test opens a connection and closes it. It sends no sound.
++ Listen when the bar opens
++ Finish the setup above first.
++ 画面共享
++ Show the task's window
++ With each sentence you say while a task runs, one small picture of the task's window goes to OpenAI.
++ Show my screen when no task runs
++ With each sentence you say while no task runs, one picture of your whole screen goes to OpenAI.
+
+## appearance, no voice
+aria-label: 设置
+openSkydive
+模型
+语音
+外观
+快捷键
+隐私与安全
+应用备注
+任务历史
+更新
+界面语言
+English
+简体中文
+外观
+显示吉祥物
+点击吉祥物打开面板，拖动可移动位置，右键可暂时隐藏。
+面板位置
+aria-label: 面板位置
+屏幕顶部
+菜单栏图标下方
+选择面板打开的位置。
+任务执行时
+aria-label: 任务执行时
+当前步骤
+全部步骤
+从下个任务开始生效。执行中使用唤出快捷键可查看全部步骤。
+打开面板时开启麦克风
+Voice is not available here.
+登录时启动
+登录后打开 openSkydive，不开启麦克风或启动任务。
+语音与回复
+我的语言
+自动
+English
+中文（简体）
+日本語
+한국어
+Español
+Français
+Deutsch
+用于语音识别和任务回复。自动模式会根据输入判断语言。云端语音将在下次开启时生效。
+
+## appearance, login item unread
+(as before, but)
+- Voice is not available here.
+- 登录后打开 openSkydive，不开启麦克风或启动任务。
++ 关闭麦克风也会结束云端语音。你仍可输入文字。
++ Not available: E1
+
+## privacy, private mode
+aria-label: 设置
+openSkydive
+模型
+语音
+外观
+快捷键
+隐私与安全
+应用备注
+任务历史
+更新
+界面语言
+English
+简体中文
+隐私与安全
+发送、删除或付款前询问
+根据步骤名称识别这些操作并提前询问，可能漏检。
+每次点击或按键前询问
+每次执行会产生更改的步骤前都要求确认。
+使用鼠标或键盘时暂停
+执行模式下，在助手操作前使用鼠标或键盘会暂停任务，可点击继续。后台模式仅在接管鼠标和键盘时暂停。
+允许语音确认
+云端语音开启后，说“确认”或“yes”允许操作，说“不要”或“no”拒绝。“好的”和“Okay”不作答。语音可能误识别且无法区分说话人。关闭后仅可点击确认，下次开启云端语音时生效。
+隐私模式
+仅查看和操作所选应用，不记录历史。开启或切换应用会结束当前任务。
+共享应用
+选择应用…
+Gone
+Mail
+Notes
+仅列出运行中的应用，拒绝访问其他应用或整个屏幕。
+保留任务历史
+记录任务请求和结果，不保存截图。
+允许其他智能体使用 openSkydive（MCP）
+允许 Claude Code 等工具在此发起任务。
+
+## privacy, no apps
+(as before, but)
+- Gone
+- Mail
+- Notes
++ E1
+
+## shortcuts, one changed
+aria-label: 设置
+openSkydive
+模型
+语音
+外观
+快捷键
+隐私与安全
+应用备注
+任务历史
+更新
+界面语言
+English
+简体中文
+快捷键
+全局快捷键
+打开或关闭面板
+⌥Space
+执行任务时，在一秒内连按两次 Esc 停止任务。此快捷键不可更改。
+面板快捷键
+暂停或继续
+⌘J
+重置
+麦克风
+⌘D
+前台执行
+⌘1
+预演
+⌘3
+引导
+⌘4
+后台执行
+⌘2
+允许操作
+⌘↩
+跳过操作
+⌘⌫
+重新执行
+⌘R
+任务历史
+⌘Y
+设置
+⌘,
+面板获得焦点时生效。点击快捷键后，按下新的组合键。
+在按钮上显示快捷键
+显示面板按钮对应的快捷键。
+
+## notes, some
+aria-label: 设置
+openSkydive
+模型
+语音
+外观
+快捷键
+隐私与安全
+应用备注
+任务历史
+更新
+界面语言
+English
+简体中文
+应用备注
+为特定应用添加操作偏好。仅在请求提及该应用或你正在使用该应用时，才将备注发给模型。最多 10 个应用，每个应用 5 条，每条 200 字。风险检查不会读取备注。
+Mail
+n1
+aria-label: Remove "n1" from Mail
+删除
+应用
+填写应用显示的名称，例如“邮件”。
+备注
+一条简短指令，最多 200 字。
+添加备注
+不发送备注
+备注仅保存在本机，不随请求发送。
+
+## notes, unread
+(as before, but)
+- Mail
+- n1
+- aria-label: Remove "n1" from Mail
+- 删除
++ E1
+
+## history, some
+(as before, but)
+- 应用备注
+- 为特定应用添加操作偏好。仅在请求提及该应用或你正在使用该应用时，才将备注发给模型。最多 10 个应用，每个应用 5 条，每条 200 字。风险检查不会读取备注。
+- 应用
+- 填写应用显示的名称，例如“邮件”。
+- 备注
+- 一条简短指令，最多 200 字。
+- 添加备注
+- 不发送备注
+- 备注仅保存在本机，不随请求发送。
+- E1
++ 任务历史
++ sort the invoices
++ sorted
++ 1 步 · 12s
++ a time
++ plan the trip
++ failed
++ 22 步
++ a time
++ open the notes
++ stopped
++ 0 步 · 1h 1m
++ a time
++ 清空历史记录
+
+## updates, found
+aria-label: 设置
+openSkydive
+模型
+语音
+外观
+快捷键
+隐私与安全
+应用备注
+任务历史
+更新
+界面语言
+English
+简体中文
+更新
+openSkydive 0.1.0
+有新版本 9.9.9
+下载
+立即检查
+检查更新
+每天向 GitHub 查询一次最新版本。仅在你点击后安装。
+Star on GitHub
+
+## updates, found, can install
+(as before, but)
++ 安装并重启
+
+## updates, not yet
+(as before, but)
+- 有新版本 9.9.9
+- 安装并重启
+- 下载
++ 尚未检查
+
+## updates, checking
+(as before, but)
+- 尚未检查
++ 检查中…
+
+## updates, failed
+(as before, but)
+- 检查中…
++ 检查失败：E1
+
+## updates, downloading
+(as before, but)
+- 检查失败：E1
+- 立即检查
++ 有新版本 9.9.9
++ 下载中… 40%
++ 取消
+
+## updates, ready
+(as before, but)
+- 下载中… 40%
+- 取消
++ 已下载。W1
++ 安装并重启
++ 下载
++ 立即检查
+
+## updates, installing
+(as before, but)
+- 已下载。W1
+- 安装并重启
+- 下载
+- 立即检查
++ 正在安装，openSkydive 将自动重启。
+
+## updates, failed
+(as before, but)
+- 正在安装，openSkydive 将自动重启。
++ 安装失败：W2
++ 安装并重启
++ 下载
++ 立即检查
+
+## a change refused
+(as before, but)
+- 更新
+- openSkydive 0.1.0
+- 有新版本 9.9.9
+- 安装失败：W2
+- 安装并重启
+- 下载
+- 立即检查
+- 检查更新
+- 每天向 GitHub 查询一次最新版本。仅在你点击后安装。
+- Star on GitHub
++ 外观
++ 显示吉祥物
++ 点击吉祥物打开面板，拖动可移动位置，右键可暂时隐藏。
++ E1
++ 面板位置
++ aria-label: 面板位置
++ 屏幕顶部
++ 菜单栏图标下方
++ 选择面板打开的位置。
++ 任务执行时
++ aria-label: 任务执行时
++ 当前步骤
++ 全部步骤
++ 从下个任务开始生效。执行中使用唤出快捷键可查看全部步骤。
++ 打开面板时开启麦克风
++ 关闭麦克风也会结束云端语音。你仍可输入文字。
++ 登录时启动
++ 登录后打开 openSkydive，不开启麦克风或启动任务。
++ 语音与回复
++ 我的语言
++ 自动
++ English
++ 中文（简体）
++ 日本語
++ 한국어
++ Español
++ Français
++ Deutsch
++ 用于语音识别和任务回复。自动模式会根据输入判断语言。云端语音将在下次开启时生效。

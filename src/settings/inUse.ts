@@ -1,5 +1,5 @@
 // What runs the tasks and hears the person now, in words. Settings and setup both say it from here.
-import { resolveUiLocale } from "../core/uiLocale";
+import { resolveUiLocale } from "../i18n";
 import { formatModelRef, isDemoModel } from "../core/modelRef";
 import { el, setText } from "../ui/dom";
 import { CLOUD_SOURCES, type VoiceSource } from "../ui/voiceChecklist";

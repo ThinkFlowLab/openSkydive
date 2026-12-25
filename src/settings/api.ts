@@ -1,4 +1,4 @@
-import type { UiLocale } from "../core/uiLocale";
+import type { UiLocale } from "../i18n";
 import type { OverlayState, View } from "../core/overlayState";
 import type { ModelRef } from "../core/modelRef";
 import type { OverlayMode } from "../core/protocol";

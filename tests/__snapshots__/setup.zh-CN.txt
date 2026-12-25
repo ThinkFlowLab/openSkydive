@@ -1,0 +1,437 @@
+## permissions
+openSkydive
+aria-label: Step 1 of 2
+第 1/2 步 · 系统权限
+允许 openSkydive 查看和点击
+请在系统设置的两个列表中都开启 Jiuwen CUA。openSkydive 通过这个助手执行操作。
+辅助功能
+替你点击和打字
+打开系统设置
+录屏与系统录音
+查看正在操作的应用
+下一步
+正在等待 辅助功能 生效…
+列表里没看到？把引导窗口里的应用图标拖进列表即可。
+暂时跳过
+
+## permissions, one granted
+(as before, but)
+- 下一步
+- 正在等待 辅助功能 生效…
++ 已开启
++ 正在等待 录屏与系统录音 生效…
+
+## permissions, both granted
+(as before, but)
+- 打开系统设置
+- 正在等待 录屏与系统录音 生效…
++ 已开启
++ ✓ 已授权
+
+## permissions, still waiting
+(as before, but)
+- 已开启
+- 已开启
+- ✓ 已授权
++ 打开系统设置
++ 下一步
++ 正在等待 辅助功能 生效…
++ 已经开启了？这个开关可能属于另一份 Jiuwen CUA。请先重置，再重新开启。
++ 重置并重新请求
+
+## permissions, reset
+(as before, but)
+- 已经开启了？这个开关可能属于另一份 Jiuwen CUA。请先重置，再重新开启。
++ 已重置。把引导窗口里的 Jiuwen CUA 拖进列表，然后开启。
+
+## permissions unread
+完成初始化设置
+Couldn't check permissions: run scripts/start.sh once to set up the agent.
+关闭
+
+## what runs the tasks
+openSkydive
+aria-label: Step 1 of 3
+第 1/3 步 · 选择
+用什么来执行任务？
+openSkydive 使用 AI 模型读取屏幕并决定每一步。之后可随时在“设置 → 模型”中更改。
+云端模型
+由服务商运行模型，使用 API 密钥连接。
+自己的模型
+由你运行模型，可以在本机，也可以在你选择的服务器上。
+Demo
+观看脚本演示：不调用模型、不联网、不会点击或打字。
+暂时跳过
+
+## Demo refused
+(as before, but)
++ The disk is full
+
+## a cloud model, mac
+openSkydive
+aria-label: Step 2 of 3
+第 2/3 步 · 连接
+连接云端模型
+选择服务商。
+aria-label: 服务商
+OpenRouter
+Anthropic
+OpenAI
+Google
+DeepSeek
+其他服务商
+也会查找环境变量中的密钥。
+重新检查
+任务和屏幕内容会发送给 OpenRouter。
+aria-label: 模型
+模型
+qwen/qwen4-35b-a3b
+建议
+其他模型
+模型 ID
+placeholder: 填写任意模型 ID
+请填写服务商给出的准确 ID。模型需要能读取图片并调用工具。
+API 密钥
+placeholder: 粘贴你的 OpenRouter API 密钥
+前往申请：openrouter.ai/keys.
+将安全保存在系统钥匙串中。
+连接
+暂时跳过
+返回上一步
+点击“连接”会保存以上内容，并向模型发送一次简短请求，服务商可能收费。不会发送音频或截图。
+
+## a cloud model, windows, a key found
+(as before, but)
++ 已找到密钥
+
+## a cloud model, its key in the environment
+(as before, but)
+- placeholder: 粘贴你的 OpenRouter API 密钥
+- 前往申请：openrouter.ai/keys.
+- 将安全保存在系统钥匙串中。
++ placeholder: 正在使用 OPENROUTER_API_KEY
++ 已从系统环境变量读取 OPENROUTER_API_KEY（优先级高于已保存密钥）。如需更换，请修改环境变量后点“重新检查”。
+
+## a cloud model, looking again
+(as before, but)
+- 已找到密钥
+- 重新检查
+- placeholder: 正在使用 OPENROUTER_API_KEY
+- 已从系统环境变量读取 OPENROUTER_API_KEY（优先级高于已保存密钥）。如需更换，请修改环境变量后点“重新检查”。
++ 正在检查…
++ placeholder: 粘贴你的 OpenRouter API 密钥
++ 前往申请：openrouter.ai/keys.
++ 将安全保存在系统钥匙串中。
+
+## a cloud model, no key given
+(as before, but)
+- 正在检查…
++ 重新检查
++ 请粘贴你的 OpenRouter API 密钥。
+
+## another provider
+(as before, but)
+- 任务和屏幕内容会发送给 OpenRouter。
+- aria-label: 模型
+- 模型
+- qwen/qwen4-35b-a3b
+- 建议
+- 其他模型
+- placeholder: 粘贴你的 OpenRouter API 密钥
+- 前往申请：openrouter.ai/keys.
+- 请粘贴你的 OpenRouter API 密钥。
++ 任务和屏幕内容会发送到该地址的服务器。
++ 服务器地址
++ placeholder: https://your-server/v1
++ placeholder: 仅在你的服务器需要密钥时填写
++ Any OpenAI-compatible server. A key you set is sent to this address. Use https:// for a server on another computer.
+
+## your own model
+openSkydive
+aria-label: Step 2 of 3
+第 2/3 步 · 连接
+连接自己的模型
+选择模型的运行方式。
+aria-label: 服务商
+Ollama
+LM Studio
+其他服务器
+任务和屏幕内容会发送到该地址的服务器。
+服务器地址
+placeholder: http://localhost:11434/v1
+aria-label: 模型
+模型
+qwen3.5:9b
+建议
+其他模型
+模型 ID
+placeholder: 填写任意模型 ID
+请填写服务商给出的准确 ID。模型需要能读取图片并调用工具。
+No key needed. Start Ollama and load the model first. Use https:// for a server on another computer.
+连接
+暂时跳过
+返回上一步
+点击“连接”会保存以上内容，并向模型发送一次简短请求，服务商可能收费。不会发送音频或截图。
+
+## your own server
+(as before, but)
+- placeholder: http://localhost:11434/v1
+- aria-label: 模型
+- 模型
+- qwen3.5:9b
+- 建议
+- 其他模型
+- No key needed. Start Ollama and load the model first. Use https:// for a server on another computer.
++ 也会查找环境变量中的密钥。
++ 重新检查
++ placeholder: https://your-server/v1
++ API 密钥
++ placeholder: 仅在你的服务器需要密钥时填写
++ 将安全保存在系统钥匙串中。
++ Any OpenAI-compatible server. A key you set is sent to this address. Use https:// for a server on another computer.
+
+## your own server, its key kept
+(as before, but)
+- 将安全保存在系统钥匙串中。
++ 已找到密钥
++ 已保存在系统钥匙串中。如需更换，直接粘贴新密钥即可。
+
+## LM Studio
+(as before, but)
+- 已找到密钥
+- 也会查找环境变量中的密钥。
+- 重新检查
+- placeholder: https://your-server/v1
+- API 密钥
+- placeholder: 仅在你的服务器需要密钥时填写
+- 已保存在系统钥匙串中。如需更换，直接粘贴新密钥即可。
+- Any OpenAI-compatible server. A key you set is sent to this address. Use https:// for a server on another computer.
++ placeholder: http://localhost:1234/v1
++ No key needed. Start the LM Studio server and load the model first. Use https:// for a server on another computer.
+
+## testing the connection
+(as before, but)
+- placeholder: http://localhost:1234/v1
+- No key needed. Start the LM Studio server and load the model first. Use https:// for a server on another computer.
++ placeholder: http://localhost:11434/v1
++ aria-label: 模型
++ 模型
++ qwen3.5:9b
++ 建议
++ 其他模型
++ No key needed. Start Ollama and load the model first. Use https:// for a server on another computer.
++ ollama/m1 已保存，正在测试连接…
+
+## connected
+(as before, but)
+- ollama/m1 已保存，正在测试连接…
+- 连接
+- 暂时跳过
++ 连接已验证：ollama/m1 正常响应。
++ 继续
+
+## not connected
+(as before, but)
+- 连接已验证：ollama/m1 正常响应。
+- 继续
++ ollama/m1 连接验证失败。已保留上方填写内容，可直接修改后重试。
++ R1
++ 重试
++ 暂时跳过
+
+## not connected, no such model
+(as before, but)
+- R1
++ 404 — 请检查模型 ID、服务地址和模型访问权限。
++ 如需下载模型，请在运行 Ollama 的电脑上执行以下命令，然后重试：
++ ollama pull m1
+
+## not tested
+(as before, but)
+- ollama/m1 连接验证失败。已保留上方填写内容，可直接修改后重试。
+- 404 — 请检查模型 ID、服务地址和模型访问权限。
+- 如需下载模型，请在运行 Ollama 的电脑上执行以下命令，然后重试：
+- ollama pull m1
++ ollama/m1 尚未完成联网验证，请先检查下方项目后重试。
++ R1
+
+## the test failed
+(as before, but)
+- ollama/m1 尚未完成联网验证，请先检查下方项目后重试。
+- R1
+- 重试
++ ollama/m1 已保存，尚未验证连接。
++ E1
++ 连接
+
+## connected, another model runs
+(as before, but)
+- ollama/m1 已保存，尚未验证连接。
+- E1
+- 连接
+- 暂时跳过
++ 连接已验证：ollama/m1 正常响应。
++ 提示：当前任务实际由 Streaming 执行，而非 ollama/m1。此处仅测试 ollama/m1；如需改用它执行任务，请到 设置 → 模型 切换任务模型。
++ 继续
+
+## ready, mac
+openSkydive
+aria-label: Step 1 of 1
+第 1/1 步 · 准备就绪
+准备就绪
+openrouter/anthropic/claude-haiku-5.5 已保存，尚未验证连接。
+先试一个任务
+在面板中选择“打开计算器，计算 12 × 7，把结果留在屏幕上”。计算器应显示 84。
+按
+⌥Space
+唤出面板，然后说话或打字下达任务。
+点击麦克风即可说话：语音在本机 Mac 上转为文字。其他语音方式在“设置 → 语音”中。
+在 Act 模式下移动鼠标或打字会暂停任务（Background 模式仅在接管鼠键的步骤暂停）。连按两次
+Esc
+随时停止。
+发送、删除或付款等风险步骤前会尽量先询问（尽力检测）。也可先用 Dry run 或 Guide 安全预览。
+任务模型为 openrouter/anthropic/claude-haiku-5.5。已选择系统听写。
+打开面板
+
+## ready, mac, cloud voice
+(as before, but)
+- 点击麦克风即可说话：语音在本机 Mac 上转为文字。其他语音方式在“设置 → 语音”中。
+- 任务模型为 openrouter/anthropic/claude-haiku-5.5。已选择系统听写。
++ 如选用 Gemini 语音，打开面板时会自动收音（可手动关闭）；其他云端语音在保持开启时生效。
++ 任务模型为 openrouter/anthropic/claude-haiku-5.5。语音使用 Gemini。
+
+## ready, mac, no voice
+(as before, but)
+- 唤出面板，然后说话或打字下达任务。
+- 如选用 Gemini 语音，打开面板时会自动收音（可手动关闭）；其他云端语音在保持开启时生效。
+- 任务模型为 openrouter/anthropic/claude-haiku-5.5。语音使用 Gemini。
++ 唤出面板，然后打字下达任务。
++ Linux 暂不支持云端实时语音与 Streaming。
++ 任务模型为 openrouter/anthropic/claude-haiku-5.5。
+
+## ready, windows
+(as before, but)
+- aria-label: Step 1 of 1
+- 第 1/1 步 · 准备就绪
+- ⌥Space
+- 唤出面板，然后打字下达任务。
+- Linux 暂不支持云端实时语音与 Streaming。
+- 任务模型为 openrouter/anthropic/claude-haiku-5.5。
++ aria-label: Step 3 of 3
++ 第 3/3 步 · 准备就绪
++ Alt+Space
++ 唤出面板，然后说话或打字下达任务。
++ 点击麦克风即可说话：系统语音识别可能会将语音发送给系统厂商。其他语音方式在“设置 → 语音”中。
++ 如需更换密钥，可从系统托盘打开“设置与密钥…”（Setup and keys…）。
++ 任务模型为 openrouter/anthropic/claude-haiku-5.5。已选择系统听写。
++ 返回上一步
+
+## ready, linux, asks before each
+(as before, but)
+- 唤出面板，然后说话或打字下达任务。
+- 点击麦克风即可说话：系统语音识别可能会将语音发送给系统厂商。其他语音方式在“设置 → 语音”中。
+- 发送、删除或付款等风险步骤前会尽量先询问（尽力检测）。也可先用 Dry run 或 Guide 安全预览。
+- 任务模型为 openrouter/anthropic/claude-haiku-5.5。已选择系统听写。
++ 唤出面板，然后打字下达任务。
++ 每次点击或按键前都会先询问。也可以先用 Dry run 或 Guide 预览步骤而不点击。
++ Linux 暂不支持云端实时语音与 Streaming。
++ 任务模型为 openrouter/anthropic/claude-haiku-5.5。
+
+## ready, nothing asks
+openSkydive
+aria-label: Step 1 of 1
+第 1/1 步 · 准备就绪
+准备就绪
+openrouter/anthropic/claude-haiku-5.5 已保存，尚未验证连接。
+先试一个任务
+在面板中选择“打开计算器，计算 12 × 7，把结果留在屏幕上”。计算器应显示 84。
+按
+⌥Space
+唤出面板，然后说话或打字下达任务。
+点击麦克风即可说话：语音在本机 Mac 上转为文字。其他语音方式在“设置 → 语音”中。
+连按两次
+Esc
+随时停止。触碰鼠键自动暂停已在 设置 → 隐私与安全 中关闭。
+风险步骤确认已在 设置 → 隐私与安全 中关闭。建议先用 Dry run 或 Guide 预览步骤。
+Linux 暂不支持云端实时语音与 Streaming。
+任务模型为 openrouter/anthropic/claude-haiku-5.5。已选择系统听写。
+打开面板
+
+## ready, connected
+openSkydive
+aria-label: Step 3 of 3
+第 3/3 步 · 准备就绪
+准备就绪
+连接已验证：ollama/m1 正常响应。
+先试一个任务
+在面板中选择“打开计算器，计算 12 × 7，把结果留在屏幕上”。计算器应显示 84。
+按
+Alt+Space
+唤出面板，然后说话或打字下达任务。
+点击麦克风即可说话：系统语音识别可能会将语音发送给系统厂商。其他语音方式在“设置 → 语音”中。
+在 Act 模式下移动鼠标或打字会暂停任务（Background 模式仅在接管鼠键的步骤暂停）。连按两次
+Esc
+随时停止。
+发送、删除或付款等风险步骤前会尽量先询问（尽力检测）。也可先用 Dry run 或 Guide 安全预览。
+Linux 暂不支持云端实时语音与 Streaming。
+如需更换密钥，可从系统托盘打开“设置与密钥…”（Setup and keys…）。
+任务模型为 ollama/m1。已选择系统听写。
+打开面板
+返回上一步
+
+## ready, not connected
+openSkydive
+aria-label: Step 3 of 3
+第 3/3 步 · 还差一步即可运行
+还差一步即可运行
+ollama/m1 连接验证失败，请检查模型和密钥后重新测试。
+去配置模型
+暂时跳过
+返回上一步
+
+## ready, nothing set up
+openSkydive
+aria-label: Step 4 of 4
+第 4/4 步 · 准备就绪
+还差一步即可运行
+当前还缺少辅助功能权限、录屏权限、任务模型，补齐后才能执行真实桌面任务。你可以点下方按钮直接补齐，或稍后从菜单栏打开“权限与密钥…”（Permissions and key…）。
+按
+⌥Space
+唤出面板，然后说话或打字下达任务。
+点击麦克风即可说话：语音在本机 Mac 上转为文字。其他语音方式在“设置 → 语音”中。
+在 Act 模式下移动鼠标或打字会暂停任务（Background 模式仅在接管鼠键的步骤暂停）。连按两次
+Esc
+随时停止。
+发送、删除或付款等风险步骤前会尽量先询问（尽力检测）。也可先用 Dry run 或 Guide 安全预览。
+Linux 暂不支持云端实时语音与 Streaming。
+完成授权
+去配置模型
+先试 Demo
+打开面板
+返回上一步
+
+## ready, linux, nothing set up
+(as before, but)
+- aria-label: Step 4 of 4
+- 第 4/4 步 · 准备就绪
+- 当前还缺少辅助功能权限、录屏权限、任务模型，补齐后才能执行真实桌面任务。你可以点下方按钮直接补齐，或稍后从菜单栏打开“权限与密钥…”（Permissions and key…）。
+- ⌥Space
+- 点击麦克风即可说话：语音在本机 Mac 上转为文字。其他语音方式在“设置 → 语音”中。
+- 完成授权
++ aria-label: Step 3 of 3
++ 第 3/3 步 · 准备就绪
++ 当前还缺少任务模型，补齐后才能执行真实桌面任务。你可以点下方按钮直接补齐，或稍后从系统托盘打开“设置与密钥…”（Setup and keys…）。
++ Alt+Space
++ 点击麦克风即可说话：系统语音识别可能会将语音发送给系统厂商。其他语音方式在“设置 → 语音”中。
++ 如需更换密钥，可从系统托盘打开“设置与密钥…”（Setup and keys…）。
+
+## ready, Demo
+openSkydive
+aria-label: Step 2 of 2
+第 2/2 步 · 准备就绪
+准备就绪
+Demo 模式已开启：只会播放固定演示，不调用模型、不联网、不操作桌面。按
+⌥Space
+唤出面板，输入任意内容即可体验。准备好密钥后在 设置 → 模型 切换真实模型。
+打开面板
+返回上一步

@@ -1,7 +1,7 @@
 // The models the person connected: the one in use, and the others with a button to switch to each.
 import { isDemoModel } from "../core/modelRef";
 import { PROVIDER_LIST } from "../core/providers";
-import { onboardingCopy, resolveUiLocale } from "../core/uiLocale";
+import { resolveUiLocale, textIn } from "../i18n";
 import { el } from "../ui/dom";
 import type { SavedModel, Settings } from "./api";
 import { realtimeInUse, tasksInUse } from "./inUse";
@@ -65,14 +65,14 @@ export function savedModels({ follow, save, switched }: SavedModelsDeps): HTMLEl
     return button;
   };
   follow((now: Settings) => {
-    const copy = onboardingCopy(resolveUiLocale(now.uiLanguage));
+    const copy = textIn(resolveUiLocale(now.uiLanguage)).onboarding;
     const mine = modelInUse(now);
     // With a live model on, the configured one waits: it is offered like the others.
     const waiting = realtimeInUse(now) === null ? [] : [mine];
     const others = [...waiting, ...now.savedModels.filter((each) => !sameModel(each, mine))];
     node.replaceChildren(
       el("h3", {}, [copy.modelInUse]),
-      el("div", { class: "saved-model on" }, [inUseTitle(now, copy.demoCard[0])]),
+      el("div", { class: "saved-model on" }, [inUseTitle(now, copy.demoCard.name)]),
       ...(others.length === 0 ? [] : [el("h3", {}, [copy.otherModels])]),
       ...others.map((model) =>
         el("div", { class: "saved-model" }, [

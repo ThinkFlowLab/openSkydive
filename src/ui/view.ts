@@ -42,7 +42,7 @@ import type { Intent } from "../core/intent";
 import { isPreviewDataUrl, type OverlayMode, type VoiceProvider, type VoiceState } from "../core/protocol";
 import { micIntent } from "../core/shortcutRouter";
 import { forInputMethod, NO_KEY_LABELS, type KeyLabels } from "../core/shortcuts";
-import { onboardingCopy, type OnboardingCopy, type UiLocale } from "../core/uiLocale";
+import { fill, textIn, type OnboardingText, type UiLocale } from "../i18n";
 import { MODES, modeInfo } from "./modes";
 import { picturesSeen, TalkLine } from "./talkLine";
 import { billedTo, CLOUD_SOURCES, speechGoes } from "./voiceChecklist";
@@ -197,7 +197,7 @@ interface FailureRecovery {
  * whether the failure happened before any desktop step ran (e.g., raw Gemini 404 before step 1), without assuming
  * every 404 is a wrong model name.
  */
-function recoveryForFailure(state: OverlayState, t: OnboardingCopy): FailureRecovery | null {
+function recoveryForFailure(state: OverlayState, t: OnboardingText): FailureRecovery | null {
   if (state.phase !== "failed") return null;
   if (state.message === PICK_APP) {
     return { button: { label: t.openPrivacy, intent: { type: "openPane", pane: "privacy" } }, hint: t.recoveryPrivacyHint };
@@ -225,7 +225,7 @@ function recoveryForFailure(state: OverlayState, t: OnboardingCopy): FailureReco
 }
 
 /** One-line control reminder that matches the effective mode and pauseOnInput setting. */
-function quickTipsText(mode: OverlayMode, pauseOnInput: boolean, t: OnboardingCopy): string {
+function quickTipsText(mode: OverlayMode, pauseOnInput: boolean, t: OnboardingText): string {
   if (!pauseOnInput) return t.quickTipsBase;
   if (mode === "act") return `${t.quickTipsBase} · ${t.quickTipsActPause}`;
   if (mode === "background") return `${t.quickTipsBase} · ${t.quickTipsBgPause}`;
@@ -1105,7 +1105,7 @@ function markOutcome(node: Element, state: OverlayState): void {
 
 function resultButtons(state: OverlayState): ButtonSpec[] {
   if (state.phase === "failed") {
-    const fix = recoveryForFailure(state, onboardingCopy(state.uiLocale));
+    const fix = recoveryForFailure(state, textIn(state.uiLocale).onboarding);
     return [...retryOf(state), ...(fix === null ? [] : [fix.button]), DISMISS];
   }
   if (canRunForReal(state)) return [RUN_FOR_REAL, DISMISS];
@@ -1687,7 +1687,7 @@ class Panel {
     const key = `${demo}:${uiLocale}`;
     if (this.shownStarterKey === key) return;
     this.shownStarterKey = key;
-    const t = onboardingCopy(uiLocale);
+    const t = textIn(uiLocale).onboarding;
     setText(this.starterLabel, t.starterLabel);
     setText(this.screenPrivacyNote, t.screenPrivacyNote);
     setShown(this.screenPrivacyNote, !demo);
@@ -1705,7 +1705,7 @@ class Panel {
     );
   }
 
-  private updateSetupBanner(state: OverlayState, demo: boolean, t: OnboardingCopy): void {
+  private updateSetupBanner(state: OverlayState, demo: boolean, t: OnboardingText): void {
     const gaps = state.setupGaps;
     const show = !demo && hasSetupGaps(gaps) && !isRunning(state.phase) && state.phase !== "confirm";
     setShown(this.setupBanner, show);
@@ -1715,10 +1715,10 @@ class Panel {
       ...(gaps.screen ? [t.missingNames.screen] : []),
     ].join(t.missingJoiner);
     const text = gaps.model && perms
-      ? t.setupNeededBoth(perms)
+      ? fill(t.setupNeededBoth, { permissions: perms })
       : gaps.model
         ? t.setupNeededModel
-        : t.setupNeededPermissions(perms);
+        : fill(t.setupNeededPermissions, { names: perms });
     setText(this.setupBannerText, text);
     setText(this.setupPermBtn, t.finishPermissions);
     setText(this.setupModelBtn, t.setUpModel);
@@ -1907,7 +1907,7 @@ class Panel {
     this.updateModes(state, steers);
     this.updateHelp(state);
     this.updateMic(state);
-    const t = onboardingCopy(state.uiLocale);
+    const t = textIn(state.uiLocale).onboarding;
     const demo = isDemoActive(state);
     setText(this.demoBannerText, state.demoForced ? t.demoForcedBanner : t.demoSavedBanner);
     setText(this.demoSwitch, t.switchRealModel);
@@ -2240,7 +2240,7 @@ class Panel {
     setText(this.answer, finished ? state.message : "");
     setText(this.detail, state.phase === "failed" ? state.detail : "");
     setShown(this.detail, state.phase === "failed" && state.detail !== "");
-    const recovery = recoveryForFailure(state, onboardingCopy(state.uiLocale));
+    const recovery = recoveryForFailure(state, textIn(state.uiLocale).onboarding);
     setText(this.recoveryHint, recovery === null ? "" : recovery.hint);
     setShown(this.recoveryHint, recovery !== null);
     this.resultButtons.update(localizedButtons(resultButtons(state), state.uiLocale), labels);

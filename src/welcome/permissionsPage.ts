@@ -1,5 +1,5 @@
 // The setup page for macOS: both permissions in one list, checked while the page is open, and a reset for a stuck switch.
-import type { OnboardingCopy } from "../core/uiLocale";
+import { fill, type OnboardingText } from "../i18n";
 import { reasonOf } from "../ui/voiceChecklist";
 import { el, setText } from "../ui/dom";
 
@@ -42,7 +42,7 @@ export const firstMissing = (granted: Permissions): Permission | null => {
 
 export interface PermissionsOptions {
   granted: Permissions;
-  copy: OnboardingCopy;
+  copy: OnboardingText;
   timer: Timer;
   /** Not now, and Back where there is a page before. */
   buttons: HTMLButtonElement[];
@@ -53,18 +53,18 @@ export interface PermissionsOptions {
   next(): void;
 }
 
-function openButton(copy: OnboardingCopy, onClick: () => void): HTMLButtonElement {
+function openButton(copy: OnboardingText, onClick: () => void): HTMLButtonElement {
   const node = el("button", { type: "button", class: "btn primary" }, [copy.openSystemSettings]);
   node.addEventListener("click", onClick);
   return node;
 }
 
 /** One permission: what it is for, and that it is on, the button that opens it, or that it comes next. */
-function permissionRow(each: Permission, granted: Permissions, copy: OnboardingCopy, openGuide: () => void): HTMLElement {
+function permissionRow(each: Permission, granted: Permissions, copy: OnboardingText, openGuide: () => void): HTMLElement {
   const state = granted[each]
     ? el("span", { class: "ok" }, [copy.permissionOn])
     : each === firstMissing(granted) ? openButton(copy, openGuide) : el("span", { class: "hint" }, [copy.permissionNext]);
-  const [name, why] = copy.permissionRows[each];
+  const { name, why } = copy.permissionRows[each];
   return el("li", { "data-permission": each }, [el("div", {}, [el("strong", {}, [name]), el("span", {}, [why])]), state]);
 }
 
@@ -92,7 +92,7 @@ export function permissionsPage(api: PermissionsApi, options: PermissionsOptions
     list.replaceChildren(...ORDER.map((each) => permissionRow(each, granted, copy, openGuide)));
     stale.replaceChildren();
     if (missing === null) return void status.replaceChildren(el("span", { class: "ok" }, [copy.doneCheck]));
-    status.replaceChildren(el("span", { class: "spinner" }), copy.waitingFor(copy.permissionRows[missing][0]));
+    status.replaceChildren(el("span", { class: "spinner" }), fill(copy.waitingFor, { name: copy.permissionRows[missing].name }));
     timer.after(STALE_MS, () => {
       if (options.isCurrent() && waitingFor === missing) stale.replaceChildren(...staleOffer(api, missing, copy));
     });
@@ -116,7 +116,7 @@ export function permissionsPage(api: PermissionsApi, options: PermissionsOptions
   return {
     nodes: [
       el("h1", {}, [copy.permissionsTitle]),
-      el("p", {}, [copy.permissionsLead(HELPER)]),
+      el("p", {}, [fill(copy.permissionsLead, { helper: HELPER })]),
       list,
       status,
       el("p", { class: "hint" }, [copy.dragHint]),
@@ -130,8 +130,8 @@ export function permissionsPage(api: PermissionsApi, options: PermissionsOptions
 }
 
 /** What the page shows when a switch may be on for another build of the helper. */
-function staleOffer(api: PermissionsApi, permission: Permission, copy: OnboardingCopy): HTMLElement[] {
-  const note = el("p", { class: "hint" }, [copy.staleNote(HELPER)]);
+function staleOffer(api: PermissionsApi, permission: Permission, copy: OnboardingText): HTMLElement[] {
+  const note = el("p", { class: "hint" }, [fill(copy.staleNote, { helper: HELPER })]);
   const error = el("p", { class: "alert", role: "alert" });
   const reset = el("button", { type: "button", class: "btn" }, [copy.resetAndAskAgain]);
   reset.addEventListener("click", () => void run());
@@ -140,7 +140,7 @@ function staleOffer(api: PermissionsApi, permission: Permission, copy: Onboardin
     error.textContent = "";
     try {
       await api.resetPermission(permission);
-      note.textContent = copy.resetDone(HELPER);
+      note.textContent = fill(copy.resetDone, { helper: HELPER });
       await api.openGuide();
     } catch (failure) {
       error.textContent = reasonOf(failure);

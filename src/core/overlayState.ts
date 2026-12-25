@@ -1,6 +1,6 @@
 import { isPreviewDataUrl, isScreenText, isTarget, type AgentEvent, type Mode, type OverlayMode, type SteerState, type VoiceProvider, type VoiceSource, type VoiceState } from "./protocol";
 import { isDemoModel } from "./modelRef";
-import { resolveUiLocale, type UiLocale } from "./uiLocale";
+import { resolveUiLocale, type UiLocale } from "../i18n";
 import type { Settings } from "../settings/api";
 import { heardWords, inSentenceCase } from "./format";
 
