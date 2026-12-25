@@ -161,5 +161,6 @@ def exchange(code: str, title: str, content: str) -> tuple[dict, dict]:
     # Its own id each time: a follow-up keeps the conversation's history, and providers refuse an id given twice.
     # Nine letters or digits: the strictest providers' rule for tool call ids.
     look_id = uuid.uuid4().hex[:9]
-    call = {"id": look_id, "name": "computer_use", "arguments": json.dumps({"title": title, "code": code})}
+    # The code first: the model writes its next call like this one, and with the title first it sent plans here more often.
+    call = {"id": look_id, "name": "computer_use", "arguments": json.dumps({"code": code, "title": title})}
     return call, {"tool_call_id": look_id, "content": content}

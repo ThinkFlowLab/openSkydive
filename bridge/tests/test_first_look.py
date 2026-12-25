@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from openskydive_bridge.first_look import choose_app, look_code, running_apps
+from openskydive_bridge.first_look import choose_app, exchange, look_code, running_apps
 from openskydive_bridge.preamble import with_preamble
 from openskydive_bridge.restart import with_apps
 
@@ -334,3 +334,10 @@ def test_a_word_that_is_also_an_app_s_name_or_its_first_word_reads_no_app(reques
 def test_an_app_named_at_a_sentence_start_or_inside_it_is_still_read(request_, app):
     apps = [("Find My", 1, ()), ("Signal", 1, ()), ("Numbers", 1, ()), ("Notes", 1, ()), ("Telegram Desktop", 1, ())]
     assert choose_app(apps, request_) == app
+
+
+def test_the_look_s_call_gives_its_code_before_its_title():
+    """The model writes its next call like the one it sees: with the title first, it sent its plan to computer_use more
+    often."""
+    call, _ = exchange("app.read()", "Read Notes", "content")
+    assert list(json.loads(call["arguments"])) == ["code", "title"]
