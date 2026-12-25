@@ -2,7 +2,9 @@
 
 import asyncio
 import json
+import random
 import threading
+from array import array
 
 import pytest
 
@@ -129,6 +131,51 @@ async def test_the_end_of_a_word_as_the_microphone_opens_is_no_quiet(tail, pause
         await answered(app, TAIL)
         assert requests(app) == [TAIL]
     await app.session.close()
+
+
+def noise(db, ms, seed=1):
+    """Noise as loud as this (dBFS)."""
+    rng = random.Random(seed)
+    return array("h", [round(rng.gauss(0, 32768 * 10 ** (db / 20))) for _ in range(16 * ms)]).tobytes()
+
+
+async def asked_again(*sounds, unheard=False):
+    """Whether a sentence is refused after these sounds, which are cut into blocks wherever they fall."""
+    app = App(spotter=FakeSpotter(TAIL), detector_factory=DeafToTails)
+    await app.voice_on(**({"voice_unheard": True} if unheard else {}))
+    pcm = b"".join(sounds)
+    await hears(app, *[pcm[at:at + 640] for at in range(0, len(pcm) - 639, 640)], *SENTENCE)
+    await app.session.close()
+    return alerts(app) == [START_MISSED_EN]
+
+
+@pytest.mark.parametrize("ms", [300, 500, 900, 1100, 1500, None])
+@pytest.mark.parametrize("db", [-50, -42])
+async def test_a_room_that_grows_quieter_once_noise_is_suppressed_is_no_end_of_a_word(ms, db):
+    """Windows' voice capture leaves the noise as it is for about a second, then takes 12 dB off it."""
+    ms = ms or 1700
+    assert not await asked_again(noise(db, ms), noise(db - 12, 1700 - ms))
+
+
+@pytest.mark.parametrize("ms", [200, 500, 1100, 1700])
+async def test_the_end_of_a_word_is_heard_in_such_a_room_too(ms):
+    assert await asked_again(noise(-28, 60), noise(-50, ms - 60), noise(-62, 1700 - ms))
+
+
+async def test_a_noise_that_comes_on_and_stays_is_no_end_of_a_word():
+    assert not await asked_again(bytes(32 * 200), noise(-38, 800))
+    assert not await asked_again(bytes(32 * 400), noise(-38, 700), noise(-50, 500))
+
+
+@pytest.mark.parametrize("offset", [0, 5, 10, 15])
+@pytest.mark.parametrize("sound, asks", [
+    (noise(-28, 20), False),  # a key
+    (noise(-28, 20) + noise(-47, 40), False),  # with its echo in the room, or in the noise suppression
+    (noise(-28, 40), True), (noise(-28, 60), True), (noise(-28, 200), True),
+])
+async def test_a_click_is_told_by_how_long_it_lasts_wherever_the_blocks_begin(offset, sound, asks):
+    room = noise(-60, 1000)
+    assert await asked_again(room[:32 * (100 + offset)], sound, room) is asks
 
 
 async def test_the_end_of_a_word_said_softly_is_no_quiet_either():
