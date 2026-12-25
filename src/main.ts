@@ -161,6 +161,7 @@ async function startBar(): Promise<void> {
     useDemo: async () => void (await tauriShell.invoke("use_demo_model")),
     declineRemote: (request) => void tauriShell.invoke("remote_declined", { request }),
     answerMode: (request, refusal) => void tauriShell.invoke("remote_mode_answered", { request, refusal }),
+    getReady: () => transport.send({ type: "get_ready" }),
     voiceOnOpen: () => voiceOnOpen(platform),
     dictationHears: () => (voice as VoiceLink).hearing,
     keepVoice: voiceKeeperOn(platform),

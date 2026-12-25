@@ -18,7 +18,9 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   the installed apps' names from the Start menu's list of apps, at that error only: names, not paths, at most about
   6000 characters, and it writes that list to no file (only `OPENSKYDIVE_BRAIN_TRACE`, a debugging switch described below, can put it in one). A name
   the model then uses in a step or an answer goes where every step and answer goes: the driver's log, the history, and
-  the voice that reads the answer out. In Private mode none of these names are read or sent. When a step is refused because its window was not read, or its element
+  the voice that reads the answer out. In Private mode none of these names are read or sent. On Windows openSkydive
+  also lists the running apps when you open its bar, before you ask for anything, so that your task starts sooner. That list stays on your computer and is
+  dropped; Private mode, a pause and a running task turn it off. When a step is refused because its window was not read, or its element
   numbers are old, openSkydive reads that window again and its accessibility text goes to the model with the error. On macOS, with Cloud voice, a closed app a spoken request
   names may be opened for that read (`OPENSKYDIVE_OPEN_FIRST=0` turns this off).
   Only the provider you select gets these requests, at the address below, with the key from the variable named beside it.

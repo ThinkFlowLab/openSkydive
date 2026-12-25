@@ -9,7 +9,8 @@ const MODEL = { provider: "openrouter", model: "anthropic/claude-haiku-5.5" };
 /** The app's commands as the windows call them, on this platform. */
 function app(platform: string, asked: string[], answer: (command: string, args: unknown) => unknown = () => undefined): void {
   mockIPC((command, args) => {
-    asked.push(command);
+    const readies = command === "send_command" && (args as { line: string }).line.includes('"get_ready"');
+    asked.push(readies ? "get_ready" : command);
     const own = answer(command, args);
     if (own !== undefined) return own;
     switch (command) {
@@ -292,11 +293,13 @@ it.each(["windows", "mac"])("on %s, starts the voice left on with its ticked pic
     }
   });
   const args = (command: string): unknown[] => calls.filter((call) => call.command === command).map((call) => call.args);
-  const lines = (): unknown[] => args("send_command").map((sent) => JSON.parse((sent as { line: string }).line));
+  const all = (): { type: string }[] => args("send_command").map((sent) => JSON.parse((sent as { line: string }).line));
+  const lines = (): unknown[] => all().filter(({ type }) => type !== "get_ready");
   await open("bar");
   await expect.poll(() => args("bar_listening").length).toBe(1);
   expect(lines()).toEqual([]);
   await emit("shortcut", "toggle");
+  await expect.poll(all).toContainEqual({ dir: "command", type: "get_ready" });
   const start = { dir: "command", type: "set_live_voice", on: true, voice_provider: "qwen", voice_screen: true, voice_screen_idle: true, voice_answers: true };
   if (platform === "mac") {
     await expect.poll(() => args("voice_start").length).toBe(1);

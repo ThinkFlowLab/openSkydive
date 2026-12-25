@@ -224,6 +224,7 @@ class Session:
             "voice_device_reopens": self._device_reopens,
             "voice_device_failed": self._device_failed,
             "voice_queue_cancel": self._voice_queue_cancel,
+            "get_ready": self._get_ready,
             "voice_queue_wait": self._voice_queue_wait,
             "voice_sound": self._voice_sound,
             "private_mode": self._private_mode,
@@ -864,14 +865,19 @@ class Session:
             warm=self._warm_driver,
         )
 
+    async def _get_ready(self, command: Command) -> None:
+        self._prepare_driver(getattr(self._agent, "get_ready", None))
+
     def _warm_driver(self) -> bool:
-        """The user starts to speak: get the driver ready, with no task going and every app shared. A failure is left
-        to the task, which connects at its own first call; it never ends the voice."""
-        warm = getattr(self._agent, "warm_driver", None)
-        if self._running() or self._arbiter.paused or not self._every_app_shown() or not callable(warm):
+        return self._prepare_driver(getattr(self._agent, "warm_driver", None))
+
+    def _prepare_driver(self, prepare: Callable[[], bool] | None) -> bool:
+        """The user opens the bar or starts to speak: get the driver ready, with no task going and every app shared. A
+        failure is left to the task, which connects at its own first call; it never ends the voice."""
+        if self._running() or self._arbiter.paused or not self._every_app_shown() or not callable(prepare):
             return False
         try:
-            return warm() is True
+            return prepare() is True
         except Exception as error:  # noqa: BLE001
             log.info("Getting the driver ready failed: %s", type(error).__name__)
             return False
