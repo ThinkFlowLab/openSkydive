@@ -115,9 +115,11 @@ def area_possible(env, system: str | None = None) -> bool:
 class JiuwenAgent(RealAgent):
     """The default agent's port, model, configuration and authorize rail, around a loop assembled here."""
 
-    def __init__(self, env, shared_wire: live_brain.MakeWire | None = None):
+    _asks_after_pause = True  # HoldRail
+
+    def __init__(self, env, shared_wire: live_brain.MakeWire | None = None, *, other_apps: bool = False):
         """``shared_wire`` makes the brain's side of a live session that the voice shares (``gemini-live``)."""
-        super().__init__(env)
+        super().__init__(env, other_apps=other_apps)
         self._shared_wire = shared_wire
         self._plans = PlanState()
         self._log_folder = folder(env)
@@ -347,11 +349,13 @@ class JiuwenAgent(RealAgent):
         from .jiuwen_tools import PlanRail
         from .real_agent import _list_apps_rail
 
+        hints = HintRail(toolkit, short_keypads=getattr(self, "_brain", None) is None)
         return [HoldRail(lambda: self._part("admitted", None)), PlanningRail(self.ledger, getattr(self, "_brain", None)), SteeringRail(self._steering), PlanRail(self._plans),
                 _list_apps_rail(lambda: self._refresher),
                 _authorize_rail(self._gated, lambda: self._offers_watch, offers_plan=True,
-                                element_check=self._element_check), HintRail(toolkit),
-                PictureRail(self.pictures), TimingRail(lambda: self._run_log), FirstLookRail(self.took_first_look)]
+                                element_check=self._element_check), hints,
+                PictureRail(self.pictures), TimingRail(lambda: self._run_log),
+                FirstLookRail(self.took_first_look, hints.screen_keys)]
 
     def _saw(self, text: str) -> None:
         """run_plan's own read: the Authorizer keeps its tree's labels, as it does a call's (gate.risky_element)."""

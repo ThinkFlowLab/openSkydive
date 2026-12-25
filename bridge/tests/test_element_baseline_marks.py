@@ -39,6 +39,18 @@ def test_the_driver_offers_it_only_with_the_patch_s_file(tmp_path, monkeypatch, 
     assert driver_patches.offers_element_baseline() is offered
 
 
+@pytest.mark.driver_patches
+def test_the_driver_offers_closed_apps_only_with_that_patch_s_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(driver_patches, "_find", lambda name: SimpleNamespace(submodule_search_locations=[tmp_path]))
+    assert not driver_patches.offers_closed_apps()
+    (tmp_path / "native" / "query").mkdir(parents=True)
+    installed = tmp_path / "native" / "query" / "closed_apps.py"
+    installed.write_text('"""x"""\nREVISION = 2\n')  # on Windows it does not list the apps of a longer name
+    assert not driver_patches.offers_closed_apps()
+    installed.write_text('"""x"""\nREVISION = 3\n')
+    assert driver_patches.offers_closed_apps() and not driver_patches.offers_element_baseline()
+
+
 @pytest.mark.parametrize("offered", [True, False])
 def test_the_driver_is_switched_on_only_where_it_has_the_patch(monkeypatch, offered):
     from openskydive_bridge.real_agent import RealAgent

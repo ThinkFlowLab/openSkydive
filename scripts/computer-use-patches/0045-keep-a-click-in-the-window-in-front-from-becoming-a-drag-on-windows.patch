@@ -1,0 +1,443 @@
+What: on Windows a double click on a file in an "Open" dialog no longer sometimes waits until the time limit. A left click
+ was two commands, one for DOWN and one for UP, about 12 ms apart. A window in front also gets the moves that Windows
+ makes for the real mouse pointer, which stays where the person left it. When the list read such a move between DOWN and
+ UP, it took the click for a drag of that file. A drag loop ignores the UP that follows and waits for the real mouse, and
+ while it runs the window does not answer the questions the driver asks before the second click.
+ For a window in front, the process that sends the messages now sends UP right after DOWN, in the same command. This
+ makes the gap as short as it can be, but cannot rule it out, so it looks for a drag loop before and after UP. If there
+ is one and no real mouse button is down, it cancels the loop with Esc, so no file is dropped, and reports
+ `execution_unknown`: the click is not confirmed and is not repeated. It says the same if the list let go of the mouse
+ before UP, because a short drag can also end by itself. That was reported as done before.
+Known limit: the checks look only at the mouse capture. A drag that ends before the first check, or takes the capture
+ after the last one, is not seen. No test showed either.
+What stays: a drag, a window behind another one, and the right and middle buttons still use two commands. No time limit
+ changed. Nothing is sent twice. The real pointer is not moved.
+Default behaviour changed: yes, see What.
+Systems: Windows only (C#); applied on macOS too, where nothing builds it.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
+Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (the Linux driver commit; its older Windows driver lacks these files).
+Upstream: TODO
+Remove when: the pinned commit sends DOWN and UP of a click in the window in front without waiting for its caller.
+Test: `tests/native/windows/DirectedInputTests.cs` (in this patch) for which clicks do this and for an unconfirmed one.
+
+diff --git a/docs/windows-directed-input.md b/docs/windows-directed-input.md
+index 81d1b37..a0768f9 100644
+--- a/docs/windows-directed-input.md
++++ b/docs/windows-directed-input.md
+@@ -123,6 +123,8 @@ stateDiagram-v2
+ 
+ 原生列表视图（`SysListView32`，例如桌面图标）的左键单击和双击不借用按键高位。它在按下的处理过程中读取该位，若仍为按下就一直等到松开才返回，而松开要等按下得到确认后才发送，两边会互相等到超时。拖动仍借用。
+ 
++目标窗口在前台时，左键单击和双击的按下与松开由发送进程在同一条命令内连续完成，中间不等调用方的下一条命令。前台窗口还会收到系统按真实光标位置生成的移动消息，而真实光标停在用户原来放的地方。若目标线程在按下与松开之间读到它，文件列表（例如“打开”对话框）会把这次点击当成从该项开始的拖动，进入 OLE 拖放循环，忽略随后的松开，并一直等待真实鼠标，期间不回答 UI Automation 查询。连续完成把这个间隔缩到最短，但不能完全排除。因此松开前后都检查捕获。若已进入拖放循环，且用户没有按着鼠标键，就向该循环发送 Esc 取消，不放下文件，并以 `execution_unknown` 报告点击未确认，不重放。短暂的拖动也可能在松开前自行结束，若两次检查之间按下时取得的捕获丢失，同样报告为未确认。这些检查只看捕获，发现不了首次检查前就已结束、或末次检查后才取得捕获的拖动。拖动、后台窗口、右键和中键仍分两条命令。
++
+ 鼠标消息及同步键表使用逻辑按钮。[异步按键查询](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getasynckeystate)使用物理按钮。定向路线在每次读取左右键的物理高位时按 `SM_SWAPBUTTON` 换算，保持同步键表、消息类型和坐标原样。SDK 不修改系统设置。中键和键盘按键无须换算。
+ 
+ 前台在另一个窗口按住同一鼠标键时，只有确认该窗口持有独立的鼠标捕获，驱动才能把它与这次后台点击或拖动分开。物理按下有时先于前台取得捕获，驱动在归属不明时短暂等待捕获开始，再读取前台、捕获和按键状态。若目标需要先收到移动消息，驱动在移动前和移动后分别核对。准备中传来的前台按下位只能在原有非前台队列仍然独立、已有的局部捕获仍属原窗口时清除。
+diff --git a/os_adapter/windows/Sources/Contracts/NativeClickProgress.cs b/os_adapter/windows/Sources/Contracts/NativeClickProgress.cs
+index fa83ab6..17450fb 100644
+--- a/os_adapter/windows/Sources/Contracts/NativeClickProgress.cs
++++ b/os_adapter/windows/Sources/Contracts/NativeClickProgress.cs
+@@ -48,9 +48,10 @@ namespace ComputerUse.Windows
+             PreparationStart = Preparation.Count;
+         }
+ 
+-        internal void BeginCall(Request r, string mechanism, int expected)
++        internal void BeginCall(Request r, string mechanism, int expected, bool alreadySent = false)
+         {
+-            r.Check();
++            // An event that has left must be counted even if time ran out.
++            if (!alreadySent) r.Check();
+             if (CallInFlight || Dispatch == "unknown")
+                 throw new Failure("execution_unknown", "the previous native input call is unresolved");
+             Mechanism = mechanism;
+diff --git a/os_adapter/windows/Sources/Control/Click/NativeWindowMessageClick.cs b/os_adapter/windows/Sources/Control/Click/NativeWindowMessageClick.cs
+index bc281d0..85cb770 100644
+--- a/os_adapter/windows/Sources/Control/Click/NativeWindowMessageClick.cs
++++ b/os_adapter/windows/Sources/Control/Click/NativeWindowMessageClick.cs
+@@ -41,10 +41,13 @@ namespace ComputerUse.Windows
+                         needsRelease = true;
+                     });
+                     op.Click.Returned(1, 1, r);
+-                    op.CheckOwnership();
+-                    receiver.Send(down + 1, 0, Timeout(r), () => {
+-                        op.CheckOwnership();
+-                        op.Click.BeginCall(r, transport, 1);
++                    // A click that is already complete may have changed the
++                    // foreground itself. Only collect its result then.
++                    bool released = PointerDelivery.WasReleased(receiver);
++                    if (!released) op.CheckOwnership();
++                    receiver.Send(down + 1, 0, released ? 1 : Timeout(r), () => {
++                        if (!released) op.CheckOwnership();
++                        op.Click.BeginCall(r, transport, 1, released);
+                         // An ambiguous UP may already have fired Click. Never send it twice.
+                         needsRelease = false;
+                         releaseInFlight = true;
+diff --git a/os_adapter/windows/Sources/Control/Directed/DirectedInputClient.cs b/os_adapter/windows/Sources/Control/Directed/DirectedInputClient.cs
+index 23f4d63..f96ed8b 100644
+--- a/os_adapter/windows/Sources/Control/Directed/DirectedInputClient.cs
++++ b/os_adapter/windows/Sources/Control/Directed/DirectedInputClient.cs
+@@ -16,6 +16,7 @@ namespace ComputerUse.Windows
+         readonly string surface;
+         bool reserved, document;
+         PointerDelivery delivery;
++        Failure releaseFailure;
+         DirectedInputPeer inputOwner, driver;
+         EventWaitHandle handoff;
+         internal bool TakenOver { get { return handoff != null && handoff.WaitOne(0); } }
+@@ -77,6 +78,7 @@ namespace ComputerUse.Windows
+             var response = Post(command, 500, request);
+             reserved = true;
+             delivery = use;
++            use.Released = false;
+             // Only a drag can request an input handoff surface. It may
+             // rely on capture established by the application during DOWN.
+             var plan = response is bool ? null : Wire.Object(response);
+@@ -245,7 +247,18 @@ namespace ComputerUse.Windows
+             {
+                 if (handoff != null) delivery.DragCommand((string)command["op"]);
+                 var result = Post(command, timeout, request);
+-                if (!Equals(result, true) && Wire.Bool(Wire.Object(result), "point")) delivery.MessagePoint(true);
++                if (!Equals(result, true))
++                {
++                    var sent = Wire.Object(result);
++                    if (Wire.Bool(sent, "point")) delivery.MessagePoint(true);
++                    if (sent.ContainsKey("released"))
++                    {
++                        delivery.Released = true;
++                        var failure = sent["failure"] == null ? null : Wire.Object(sent["failure"]);
++                        if (failure == null) reserved = false;
++                        else releaseFailure = new Failure(Wire.Str(failure, "code"), Wire.Str(failure, "detail"));
++                    }
++                }
+                 return result;
+             }
+             catch (Exception error)
+@@ -271,6 +284,12 @@ namespace ComputerUse.Windows
+         }
+         internal void Up(int timeout, Request request)
+         {
++            if (delivery != null && delivery.Released)
++            {
++                // The sender's only UP attempt. Never send a second one.
++                if (releaseFailure != null) throw releaseFailure;
++                return;
++            }
+             SendEvent(Wire.Obj("op", "up"), timeout, request);
+             if (!document && (keyReceipt == null || !keyReceipt.TemporaryPaste)) reserved = false;
+         }
+diff --git a/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs b/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
+index 492fed6..914d75e 100644
+--- a/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
++++ b/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
+@@ -923,6 +923,8 @@ namespace ComputerUse.Windows
+             var client = NativeClientPoint.Client(recipient.Handle, point);
+             var packed = NativeClientPoint.Pack(client.X, client.Y);
+             if (TakenOver) throw new InputTakenOver();
++            // Asked before DOWN too: a window behind may come forward by itself.
++            bool front = first && Native.GetForegroundWindow() == root.Handle;
+             if (first) entering(this);
+             Pointer(recipient, first ? down : end ? up : 0x200, end ? 0 : value, packed, point, timeout, limit, () => {
+                 if (first) CheckPressQueue(localEntry);
+@@ -938,6 +940,18 @@ namespace ComputerUse.Windows
+                 unacknowledged = !end;
+             });
+             pendingMouseUp = unacknowledged = false;
++            if (first && PointerDelivery.ReleaseWithPress(down, held, queueBacked: QueuedButtons, prepared: localEntry || Borrowed,
++                                                          foreground: front && Native.GetForegroundWindow() == root.Handle))
++            {
++                try { ReleaseAtOnce(timeout, limit); }
++                catch (Failure error)
++                {
++                    // Nothing was released yet: the ordinary UP repeats the
++                    // same checks and reports the reason to its own caller.
++                    if (closed) ReleaseFailure = error;
++                }
++                if (closed) return;
++            }
+             if (held && !first && !end) moved = true;
+             if (!end)
+             {
+@@ -949,6 +963,87 @@ namespace ComputerUse.Windows
+             }
+         }
+ 
++        // Set when the press command also sent UP. Its reply carries the
++        // result of both; no other command may send another UP.
++        internal bool Released { get { return closed && releasedWithPress; } }
++        internal Failure ReleaseFailure { get; private set; }
++        bool releasedWithPress;
++
++        // The window in front also gets moves at the position of the real
++        // pointer, which stays where the person left it. If the thread reads
++        // one while DOWN still waits for UP, a file list takes it for a drag
++        // away from the item. Waiting for the next command left that gap open.
++        void ReleaseAtOnce(int timeout, DirectedDeadline limit)
++        {
++            Native.GUI gui;
++            if (TakenOver || !TryQueue(out gui)) return;
++            if (StartedDrag(gui.Capture)) LostToDrag(gui.Capture);
++            if (gui.Capture != IntPtr.Zero && !Native.Inside(root.Handle, gui.Capture)) return;
++            var recipient = Captured(gui.Capture);
++            if (recipient == null)
++            {
++                recipient = original;
++                if (Hit(start).Handle != original.Handle) return;
++            }
++            var client = NativeClientPoint.Client(recipient.Handle, start);
++            var parameter = NativeClientPoint.Pack(client.X, client.Y);
++            timeout = limit.Remaining(NativeDragSession.Uptime, timeout);
++            var pressedCapture = gui.Capture;
++            if (TakenOver || !TryQueue(out gui)) return;
++            // A short drag can start and end by itself. All that is left to
++            // see is that the capture taken by DOWN is gone before UP.
++            if (gui.Capture != pressedCapture)
++            {
++                if (gui.Capture == IntPtr.Zero || StartedDrag(gui.Capture)) LostToDrag(gui.Capture);
++                return;
++            }
++            closed = pendingMouseUp = releasedWithPress = true; // UP can commit Click even on timeout
++            pressed = false;
++            Emit(recipient, up, 0, parameter, timeout);
++            pendingMouseUp = false;
++            // A drag loop that had just started also acknowledges UP, but
++            // drops it and then waits for the real mouse without end.
++            if (TryQueue(out gui) && StartedDrag(gui.Capture))
++            {
++                CancelStartedDrag(gui.Capture);
++                throw new Failure("execution_unknown", DragDetail);
++            }
++        }
++
++        // Ends the click without UP: nothing holds the press any more.
++        void LostToDrag(IntPtr window)
++        {
++            closed = releasedWithPress = true;
++            pressed = false;
++            if (StartedDrag(window)) CancelStartedDrag(window);
++            throw new Failure("execution_unknown", DragDetail);
++        }
++
++        const string DragDetail = "the application took the click for a drag; the click is not confirmed, do not replay";
++
++        bool StartedDrag(IntPtr window)
++        {
++            uint pid;
++            return window != IntPtr.Zero && Native.GetWindowThreadProcessId(window, out pid) == thread && pid == original.Pid &&
++                !Native.IsWindowVisible(window) && !Native.Inside(root.Handle, window) &&
++                Native.Class(window) == "CLIPBRDWNDCLASS";
++        }
++
++        // Escape ends an OLE drag without a drop. The person may be dragging
++        // with the real button by now; that drag is theirs and is left alone.
++        void CancelStartedDrag(IntPtr window)
++        {
++            CaptureUnknown = true;
++            Func<bool> ours = () => {
++                Native.GUI live;
++                return !TakenOver && Native.GetAsyncKeyState(1) >= 0 && Native.GetAsyncKeyState(2) >= 0 &&
++                    StartedDrag(window) && TryQueue(out live) && live.Capture == window;
++            };
++            if (!ours()) return;
++            NativeInputAccess.RequireWindow(window);
++            EscapeDrag(window, ours);
++        }
++
+         void SignalTakeover()
+         {
+             try
+@@ -1088,6 +1183,11 @@ namespace ComputerUse.Windows
+             if (!NestedOwner(window)) return;
+             NativeInputAccess.RequireWindow(window);
+             if (!NestedOwner(window)) return;
++            EscapeDrag(window, () => NestedOwner(window));
++        }
++
++        void EscapeDrag(IntPtr window, Func<bool> owned)
++        {
+             NestedCancellation = "notInvoked";
+             if (!PostMessage(window, 0x100, new IntPtr(27), new IntPtr(0x00010001))) return;
+             NestedCancellation = "possible";
+@@ -1106,7 +1206,7 @@ namespace ComputerUse.Windows
+                     CaptureUnknown = live.Capture != IntPtr.Zero;
+                     return;
+                 }
+-                if (!NestedOwner(window)) return;
++                if (!owned()) return;
+                 Thread.Sleep(4);
+             } while (NativeDragSession.Uptime < until);
+         }
+@@ -1166,6 +1266,12 @@ namespace ComputerUse.Windows
+                 if (!captureOnly && UnconfirmedHandoff) CaptureUnknown = true;
+                 if (CaptureUnknown) return;
+                 var gui = Queue();
++                if (releasedWithPress && StartedDrag(gui.Capture))
++                {
++                    // UP timed out while the drag was still being set up.
++                    CancelStartedDrag(gui.Capture);
++                    return;
++                }
+                 if (held && gui.Capture != IntPtr.Zero && !Native.Inside(root.Handle, gui.Capture))
+                 {
+                     // Do not let a live foreign capture look like a destroyed
+diff --git a/os_adapter/windows/Sources/Control/NativeWindowPointWin32.cs b/os_adapter/windows/Sources/Control/NativeWindowPointWin32.cs
+index 380c127..f9cf698 100644
+--- a/os_adapter/windows/Sources/Control/NativeWindowPointWin32.cs
++++ b/os_adapter/windows/Sources/Control/NativeWindowPointWin32.cs
+@@ -229,6 +229,12 @@ namespace ComputerUse.Windows
+ 
+             public void Send(uint message, int buttons, int timeout, Action entering)
+             {
++                if (!wheel && buttons == 0 && delivery.Released)
++                {
++                    entering();
++                    pair.Up(timeout, currentRequest);
++                    return;
++                }
+                 bool localWheel = wheel && NativeClientPoint.NeedsCapturedEntry(receiver.Handle);
+                 root.Validate();
+                 receiver.Validate();
+diff --git a/os_adapter/windows/Sources/Control/VirtualInput/PointerDelivery.cs b/os_adapter/windows/Sources/Control/VirtualInput/PointerDelivery.cs
+index 7410105..dffd6ac 100644
+--- a/os_adapter/windows/Sources/Control/VirtualInput/PointerDelivery.cs
++++ b/os_adapter/windows/Sources/Control/VirtualInput/PointerDelivery.cs
+@@ -69,6 +69,24 @@ namespace ComputerUse.Windows
+             return single && button == 0x201 && mode != "0";
+         }
+ 
++        // The sender follows DOWN with UP itself, without a round trip to
++        // its caller, when the window in front receives an ordinary click.
++        // A drag keeps its button down on purpose. The other routes have
++        // prepared the target queue and end that preparation with their UP.
++        internal static bool ReleaseWithPress(uint button, bool held, bool queueBacked, bool prepared, bool foreground)
++        {
++            return (button == 0x201 || button == 0x203) && !held && !queueBacked && !prepared && foreground;
++        }
++
++        // UP has already been sent. The click may have closed its window, so
++        // the caller must not check that window before it collects the result.
++        internal bool Released;
++        internal static bool WasReleased(object receiver)
++        {
++            var source = receiver as INativePointerDelivery;
++            return source != null && source.Delivery.Released;
++        }
++
+         bool moved, queueEdge, queueRelease, sentMove;
+         internal string NestedCancellation;
+         string point;
+diff --git a/os_adapter/windows/Sources/Runtime/Directed/DirectedInputChannel.cs b/os_adapter/windows/Sources/Runtime/Directed/DirectedInputChannel.cs
+index dda285b..2e685a9 100644
+--- a/os_adapter/windows/Sources/Runtime/Directed/DirectedInputChannel.cs
++++ b/os_adapter/windows/Sources/Runtime/Directed/DirectedInputChannel.cs
+@@ -291,6 +291,15 @@ namespace ComputerUse.Windows
+                 {
+                     slot.Acknowledged = true;
+                     slot.Borrowed = Wire.Bool(reply, "borrowed");
++                    var sent = reply["ok"] as Dictionary<string, object>;
++                    if (sent != null && sent.ContainsKey("released"))
++                    {
++                        // The sender has also sent UP. Only an unconfirmed
++                        // one still has something to cancel.
++                        slot.Releasing = true;
++                        if (sent["failure"] == null) slot.Forget();
++                        return sent;
++                    }
+                 }
+                 // Record the sender's completed step, never a guess made
+                 // from the target's state after a crash.
+diff --git a/os_adapter/windows/Sources/Runtime/Directed/DirectedInputHost.cs b/os_adapter/windows/Sources/Runtime/Directed/DirectedInputHost.cs
+index 27b38b9..26f0b2e 100644
+--- a/os_adapter/windows/Sources/Runtime/Directed/DirectedInputHost.cs
++++ b/os_adapter/windows/Sources/Runtime/Directed/DirectedInputHost.cs
+@@ -201,6 +201,14 @@ namespace ComputerUse.Windows
+                     throw;
+                 }
+                 finally { if (active != null && active.Ended) Finish(false); }
++                if (op == "press" && pair.Released)
++                {
++                    // DOWN was acknowledged. Keep a failed UP separate, so
++                    // the caller records it for that step and not for DOWN.
++                    var failure = pair.ReleaseFailure ?? cleanup;
++                    return Wire.Obj("released", true, "point", pair.PostedPoint,
++                                    "failure", failure == null ? null : Wire.Obj("code", failure.Code, "detail", failure.Message));
++                }
+                 if (cleanup != null && id == lastId) throw cleanup;
+                 if (op == "press" && pair.ModifierDelivery != null)
+                     return Wire.Obj("modifierDelivery", pair.ModifierDelivery, "posted", pair.AcceleratorPosted);
+diff --git a/tests/native/windows/DirectedInputTests.cs b/tests/native/windows/DirectedInputTests.cs
+index a702c48..c710aac 100644
+--- a/tests/native/windows/DirectedInputTests.cs
++++ b/tests/native/windows/DirectedInputTests.cs
+@@ -64,6 +64,64 @@ namespace ComputerUse.Windows
+                   "an interrupted DOWN was completed as a click or cancelled twice");
+         }
+ 
++        // One command sent DOWN and UP. Opening a file from its dialog may
++        // close the window and change the foreground before the reply.
++        static void ReleasedWithPress()
++        {
++            foreach (uint button in new uint[] { 0x201, 0x203 })
++                Check(PointerDelivery.ReleaseWithPress(button, false, false, false, true),
++                      "a click in the window in front waited for another command before UP");
++            Check(!PointerDelivery.ReleaseWithPress(0x201, true, false, false, true) &&
++                  !PointerDelivery.ReleaseWithPress(0x201, false, true, false, true) &&
++                  !PointerDelivery.ReleaseWithPress(0x201, false, false, true, true) &&
++                  !PointerDelivery.ReleaseWithPress(0x201, false, false, false, false) &&
++                  !PointerDelivery.ReleaseWithPress(0x204, false, false, false, true),
++                  "a drag, a prepared queue, a window behind or another button lost its separate UP");
++            var point = new Point();
++            point.After = message => {
++                point.Delivery.Released = message != 0x202;
++                if (message == 0x203) point.Owner = false;
++            };
++            var op = Op(point, "click", Wire.Obj("count", 2));
++            op.Click.StartAttempt();
++            NativeWindowMessageClick.Execute(op, new NativeInputContract { WindowPoint = point },
++                                             new Request(CancellationToken.None, 2000), Wire.Obj());
++            Check(point.Events.SequenceEqual(new uint[] { 0x201, 0x202, 0x203, 0x202 }) && point.Cancelled == 0,
++                  "a completed double click was reported as interrupted by its own effect");
++            // Time may run out while DOWN and UP are on their way together.
++            point = new Point();
++            op = Op(point, "click", Wire.Obj());
++            op.Click.StartAttempt();
++            using (var source = new CancellationTokenSource())
++            {
++                point.After = message => {
++                    point.Delivery.Released = message == 0x201;
++                    source.Cancel();
++                };
++                NativeWindowMessageClick.Execute(op, new NativeInputContract { WindowPoint = point },
++                                                 new Request(source.Token, 2000), Wire.Obj());
++            }
++            Check(point.Events.Count == 2 && point.Cancelled == 0 && op.Click.AcceptedEvents == 2,
++                  "a completed click was recorded as a cancelled DOWN");
++            // An unconfirmed UP is never a success, and stops the next click.
++            point = new Point();
++            point.After = message => {
++                point.Delivery.Released = message == 0x201;
++                if (message == 0x202) throw new Failure("execution_unknown", "taken for a drag");
++            };
++            op = Op(point, "click", Wire.Obj("count", 2));
++            op.Click.StartAttempt();
++            bool unknown = false;
++            try
++            {
++                NativeWindowMessageClick.Execute(op, new NativeInputContract { WindowPoint = point },
++                                                 new Request(CancellationToken.None, 2000), Wire.Obj());
++            }
++            catch (Failure error) { unknown = error.Code == "execution_unknown"; }
++            Check(unknown && point.Events.Count == 2 && point.Cancelled == 1,
++                  "a click taken for a drag was reported as done or repeated");
++        }
++
+         static void PointReceiver(bool wheel, bool element)
+         {
+             var point = new Point();
+@@ -420,6 +478,7 @@ namespace ComputerUse.Windows
+                   QueueRecipient.PointerConflict(IntPtr.Zero, true, IntPtr.Zero),
+                   "an unavailable queue dropped an addressed mouse pair, or a conflicting capture was ignored");
+             Click(0); Click(1); Click(2); Click(3); Click(5);
++            ReleasedWithPress();
+             var p = new Point();
+             p.After = message => p.Owner = false;
+             var op = Op(p, "scroll", Wire.Obj("direction", "down", "pages", 3));

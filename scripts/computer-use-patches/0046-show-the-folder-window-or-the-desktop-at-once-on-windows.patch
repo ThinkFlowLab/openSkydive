@@ -1,0 +1,304 @@
+What: on Windows a read of File Explorer shows its controls at once. The desktop, the taskbar and helper windows
+  without any area belong to the same process as the folder windows and are always there. The driver took them for
+  windows that could be meant, so a read of File Explorer with one folder window, or with only the desktop, gave a
+  list of windows and no controls ("not expanded; no unique observation window was selected"), and the model had to
+  ask again with read(window=...). Now each window that the Shell itself always shows is reported with its role:
+  "desktop" for the one that holds the desktop icons, "background" for the taskbar and for a window of the Shell's
+  process with no area. The evidence is the process, the window class, the icon view inside it and its size, never
+  a name or a title. When a read finds no single window to show, it now looks again without those windows: it shows
+  the only other window or, if there is none, the desktop. A window that an action used stays shown, but a
+  desktop that was shown only for want of another window gives way to a folder window that opens later. Two or more
+  folder windows are still the caller's choice, unless one is focused or holds the others, as before. Every window
+  is still listed.
+Default behaviour changed: yes, in the case above on Windows: the first read of File Explorer returns the controls
+  that the second one returned. Such a read still does not set where app.press_key and app.type_text without
+  window= go. The host's checks before an action are the same.
+Limits: a minimized folder window, or a small window of the Shell such as the tray's overflow, counts as a window
+  that the user opened, so it is shown rather than the desktop.
+  After an action on the desktop, later reads keep showing the desktop, as before; so they do when the desktop was
+  the only window whose controls could be read. A folder window opened then is listed and is read with
+  read(window=...).
+Systems: Windows (native C#); the shared Python code accepts one new optional field that only the Windows driver
+  sends. Without it the choice is as before.
+Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (the Linux driver commit; it leaves out 0025, whose Shell window
+  classes this patch uses).
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0041)
+Upstream: TODO
+Remove when: the pinned commit expands the only folder window, or the desktop, on a first read of File Explorer.
+Test: tests/native/windows/ShellWindowTests.cs (which role a window has) and
+  tests/regression/test_compat_d34_read_contracts.py (which window a read shows).
+
+diff --git a/computer_use_engine/interaction/query/instances/scope.py b/computer_use_engine/interaction/query/instances/scope.py
+index f2c6ae3..f74de05 100644
+--- a/computer_use_engine/interaction/query/instances/scope.py
++++ b/computer_use_engine/interaction/query/instances/scope.py
+@@ -5,6 +5,7 @@
+ 
+ from __future__ import annotations
+ 
++from dataclasses import replace
+ from typing import TYPE_CHECKING
+ 
+ from computer_use.diagnostics import local_failure
+@@ -171,25 +172,36 @@ def display_selection(controller, instance, directory):
+     if classified:
+         entries = classified
+     focused = display_host(sources, directory.get("focusedWindow"))
+-    if focused in entries:
+-        key = focused
+-    elif len(entries) == 1:
+-        key = next(iter(entries))
+-    else:
+-        roots = [key for key, item in entries.items() if item.get("parentState") == "none"]
+-        if len(roots) == 1 and all(ancestor(directory, key, roots[0]) for key in entries):
+-            # An attached panel does not turn its sole confirmed document family
+-            # into several independent App observation choices.
+-            key = roots[0]
+-        else:
+-            key = _retained_or_readable_window(instance, entries)
++    key, by_default = _observation_choice(instance, directory, entries, focused), False
++    if key is None:
++        # The Windows Shell's desktop and taskbar are always there. They do not
++        # compete with a window that the user opened; without one, the desktop
++        # is what the application shows. The provider names them, never a title.
++        opened = {key: item for key, item in entries.items() if item.get("shellRole") is None}
++        desktop = {key: item for key, item in entries.items() if item.get("shellRole") == "desktop"}
++        key, by_default = _observation_choice(instance, directory, opened or desktop, focused), not opened
+     if key is None:
+         return None
+-    return controller.reader.select_working_window(directory["application"], instance.name, directory, key)
++    selection = controller.reader.select_working_window(directory["application"], instance.name, directory, key)
++    return replace(selection, by_default=True) if by_default else selection
++
++
++def _observation_choice(instance, directory, entries, focused):
++    if focused in entries:
++        return focused
++    if len(entries) == 1:
++        return next(iter(entries))
++    roots = [key for key, item in entries.items() if item.get("parentState") == "none"]
++    if len(roots) == 1 and all(ancestor(directory, key, roots[0]) for key in entries):
++        # An attached panel does not turn its sole confirmed document family
++        # into several independent App observation choices.
++        return roots[0]
++    return _retained_or_readable_window(instance, entries)
+ 
+ 
+ def _retained_or_readable_window(instance, entries):
+-    root = instance.anchor.root if instance.anchor is not None else None
++    # A desktop shown for want of a window does not stay in front of one opened later.
++    root = instance.anchor.root if instance.anchor is not None and not instance.anchor.by_default else None
+     previous = entries.get(root.root_window) if root is not None else None
+     readable = [key for key, item in entries.items() if item.get("node") is not None]
+     if len(readable) == 1 and (previous is None or previous.get("node") is None):
+diff --git a/computer_use_engine/native/scopes.py b/computer_use_engine/native/scopes.py
+index dabcd4e..844aa50 100644
+--- a/computer_use_engine/native/scopes.py
++++ b/computer_use_engine/native/scopes.py
+@@ -110,3 +110,5 @@ class WorkingWindow:
+     application: str
+     name: str
+     root: Binding
++    # Shown only because the application had no other window; nobody chose it.
++    by_default: bool = False
+diff --git a/computer_use_engine/protocol/directory.py b/computer_use_engine/protocol/directory.py
+index cf2e5b9..77667e7 100644
+--- a/computer_use_engine/protocol/directory.py
++++ b/computer_use_engine/protocol/directory.py
+@@ -86,7 +86,10 @@ _schemas = {
+             kind=enum("surfaces"),
+             application=identity,
+             appChange=app_change.nullable().optional(),
+-            surfaces=array(obj({**_surface_fields, "windowLayoutToken": unknown().optional()}), max=512),
++            surfaces=array(obj({
++                **_surface_fields, "windowLayoutToken": unknown().optional(),
++                "shellRole": enum("desktop", "background").optional(),
++            }), max=512),
+             rootDiscoveryComplete=boolean(),
+             onlyDesktop=boolean().optional(),
+             endedWindows=array(
+diff --git a/computer_use_engine/protocol/records.py b/computer_use_engine/protocol/records.py
+index 459c25f..33d166b 100644
+--- a/computer_use_engine/protocol/records.py
++++ b/computer_use_engine/protocol/records.py
+@@ -177,6 +177,8 @@ class SurfaceInfo(TypedDict):
+         nativeWindow: Whether a native window identity was observed.
+         accessibility: Whether an accessibility root was observed.
+         windowLayoutToken: Exact window layout marker within the sampled app observer incarnation.
++        shellRole: On Windows, a window that the Shell itself always shows: "desktop" holds the desktop
++            icons, "background" is the taskbar or a window without any area.
+     """
+ 
+     window: str
+@@ -192,6 +194,7 @@ class SurfaceInfo(TypedDict):
+     nativeWindow: bool
+     accessibility: bool
+     windowLayoutToken: NotRequired[str]
++    shellRole: NotRequired[Literal["desktop", "background"]]
+ 
+ 
+ class DesktopWindowInfo(TypedDict):
+diff --git a/os_adapter/windows/Sources/Objects/NativeStore.cs b/os_adapter/windows/Sources/Objects/NativeStore.cs
+index b0e432d..0ce124d 100644
+--- a/os_adapter/windows/Sources/Objects/NativeStore.cs
++++ b/os_adapter/windows/Sources/Objects/NativeStore.cs
+@@ -460,6 +460,20 @@ namespace ComputerUse.Windows
+                    NativeShellWindows.Desktop(Native.Class(handle), Native.PID(handle), Native.PID(shell));
+         }
+ 
++        internal static string ShellRole(IntPtr handle)
++        {
++            IntPtr shell = GetShellWindow();
++            if (shell == IntPtr.Zero) return null;
++            Native.RECT box;
++            return NativeShellWindows.Role(
++                Native.Class(handle), Native.PID(handle), Native.PID(shell),
++                FindWindowEx(handle, IntPtr.Zero, "SHELLDLL_DefView", null) != IntPtr.Zero,
++                Native.GetWindowRect(handle, out box) && (box.Right <= box.Left || box.Bottom <= box.Top));
++        }
++
++        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
++        static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string name, string title);
++
+         // This application shows the desktop or the taskbar, and no folder
+         // window of any process is on the screen or in the taskbar.
+         internal static bool OnlyDesktop(IEnumerable<NativeWindowRecord> application)
+diff --git a/os_adapter/windows/Sources/Read/NativeRead.cs b/os_adapter/windows/Sources/Read/NativeRead.cs
+index 786aaf2..08489c9 100644
+--- a/os_adapter/windows/Sources/Read/NativeRead.cs
++++ b/os_adapter/windows/Sources/Read/NativeRead.cs
+@@ -1704,6 +1704,8 @@ namespace ComputerUse.Windows
+                                   : owner == IntPtr.Zero ? "none"
+                                                          : "unknown",
+                                   "modal", modal, "nativeWindow", true, "accessibility", node != null);
++                string role = NativeReadStore.ShellRole(entry.Native.Handle);
++                if (role != null) row["shellRole"] = role;
+                 var menu = NativeRootProbe.MenuContent(entry.ObservedPopupRole,
+                                                        parent == null ? null : parent.Native.Ref);
+                 if (menu != null)
+diff --git a/os_adapter/windows/Sources/Windowing/NativeShellWindows.cs b/os_adapter/windows/Sources/Windowing/NativeShellWindows.cs
+index 027fe4e..ec39fa0 100644
+--- a/os_adapter/windows/Sources/Windowing/NativeShellWindows.cs
++++ b/os_adapter/windows/Sources/Windowing/NativeShellWindows.cs
+@@ -25,6 +25,16 @@ namespace ComputerUse.Windows
+                                                   name == "Shell_TrayWnd" || name == "Shell_SecondaryTrayWnd");
+         }
+ 
++        // What a window that the Shell shows by itself is for: "desktop" holds
++        // the desktop icons (Progman, or a WorkerW behind a changing wallpaper);
++        // "background" is the taskbar, or a helper window without any area.
++        // Null: a window that the user opened, or one of another process.
++        internal static string Role(string name, uint pid, uint shell, bool icons, bool empty)
++        {
++            if (Desktop(name, pid, shell)) return icons ? "desktop" : "background";
++            return shell != 0 && pid == shell && empty && !Folder(name) ? "background" : null;
++        }
++
+         // A folder window can belong to another process than the desktop.
+         internal static bool Folder(string name)
+         {
+diff --git a/tests/native/windows/ShellWindowTests.cs b/tests/native/windows/ShellWindowTests.cs
+index 3984637..94175e1 100644
+--- a/tests/native/windows/ShellWindowTests.cs
++++ b/tests/native/windows/ShellWindowTests.cs
+@@ -18,6 +18,18 @@ namespace ComputerUse.Windows
+             Require(NativeShellWindows.Folder("CabinetWClass") && !NativeShellWindows.Desktop("CabinetWClass", 7, 7) &&
+                     !NativeShellWindows.Folder("#32770"), "only the Shell's folder window class is a folder window");
+ 
++            Role("desktop", "Progman", 7, true, false);
++            Role("desktop", "WorkerW", 7, true, false);
++            Role("background", "Progman", 7, false, false);
++            Role("background", "Shell_TrayWnd", 7, false, false);
++            Role("background", "XamlExplorerHostIslandWindow_WASDK", 7, false, true);
++            Role(null, "CabinetWClass", 7, false, false);
++            Role(null, "CabinetWClass", 7, false, true);
++            Role(null, "#32770", 7, false, false);
++            Role(null, "Progman", 8, true, false);
++            Role(null, "Notepad", 8, false, true);
++            Require(NativeShellWindows.Role("Progman", 0, 0, true, false) == null, "no Shell runs");
++
+             Expect(NativeFolderReopen.Open, 0);
+             Expect(NativeFolderReopen.Open, 0, Folder(1, false, false, true));
+             Expect(NativeFolderReopen.Open, 0, Folder(1, false, true, true));
+@@ -31,6 +43,12 @@ namespace ComputerUse.Windows
+                     "an open folder window is enough even when another one is minimized");
+         }
+ 
++        static void Role(string expected, string name, uint pid, bool icons, bool empty)
++        {
++            Require(NativeShellWindows.Role(name, pid, 7, icons, empty) == expected,
++                    name + " of process " + pid + " must be " + (expected ?? "a window that the user opened"));
++        }
++
+         static NativeFolderWindow Folder(int handle, bool visible, bool minimized, bool same)
+         {
+             return new NativeFolderWindow { Handle = new IntPtr(handle), Visible = visible, Minimized = minimized,
+diff --git a/tests/regression/test_compat_d34_read_contracts.py b/tests/regression/test_compat_d34_read_contracts.py
+index 7015228..d19a8f1 100644
+--- a/tests/regression/test_compat_d34_read_contracts.py
++++ b/tests/regression/test_compat_d34_read_contracts.py
+@@ -275,6 +275,64 @@ def test_window_reads_and_related_diffs_publish_the_confirmed_ax_focus(monkeypat
+         assert text.count("Reported AX focus in window") == int(seed == "confirmed" and focused)
+ 
+ 
++TASKBAR = {**window("taskbar", title=""), "modal": None, "shellRole": "background"}
++HELPER = {**window("helper", title=""), "shellRole": "background"}
++DESKTOP = {**window("desktop", title="Program Manager"), "modal": None, "shellRole": "desktop"}
++
++
++@pytest.mark.parametrize("windows, selected", [
++    # What File Explorer showed on the measured computers.
++    ((TASKBAR, window("folder"), DESKTOP), "folder"),
++    ((HELPER, TASKBAR, DESKTOP), "desktop"),
++    ((HELPER, TASKBAR, window("folder"), DESKTOP), "folder"),
++    # Two windows that the user can work in stay the caller's choice.
++    ((TASKBAR, window("folder"), window("other"), DESKTOP), None),
++    ((TASKBAR, HELPER), None),
++    # Without the Shell's own evidence a title proves nothing.
++    ((window("taskbar", title=""), window("folder"), window("desktop", title="Program Manager")), None),
++])
++def test_desktop_and_taskbar_are_not_competing_working_windows(windows, selected):
++    import json
++
++    from computer_use.interaction.query.instances.scope import display_selection
++    from computer_use.protocol.directory import decode_directory
++
++    current = {**directory(*windows), "platform": "windows"}
++    del current["focusedWindow"]
++    decode_directory(json.loads(json.dumps(current)))
++    controller, _, state = setup(current)
++    state.anchor = None
++    choice = display_selection(controller, state, current)
++    assert (choice.root.root_window if choice is not None else None) == selected
++
++
++def test_a_desktop_shown_by_default_gives_way_to_a_folder_window_opened_later():
++    from computer_use.interaction.query.instances.scope import display_selection
++
++    controller, _, state = setup(directory(DESKTOP, TASKBAR))
++    state.anchor = None
++
++    def shown(*windows):
++        state.anchor = display_selection(controller, state, directory(*windows))
++        return state.anchor.root.root_window if state.anchor is not None else None
++
++    assert shown(DESKTOP, TASKBAR) == "desktop"
++    assert shown(DESKTOP, TASKBAR) == "desktop"
++    # Two new windows are the caller's choice, not a reason to show the desktop again.
++    assert shown(DESKTOP, TASKBAR, window("folder"), window("other")) is None
++    assert shown(DESKTOP, TASKBAR) == "desktop"
++    assert shown(DESKTOP, TASKBAR, window("folder")) == "folder"
++
++
++def test_a_desktop_that_an_action_used_stays_when_a_folder_window_opens():
++    from computer_use.interaction.query.instances.scope import display_selection
++
++    current = directory(DESKTOP, TASKBAR, window("folder"))
++    controller, _, state = setup(current)
++    assert state.anchor.root.root_window == "desktop"
++    assert display_selection(controller, state, current).root.root_window == "desktop"
++
++
+ @pytest.mark.parametrize("focused", ["Sheet", "Other", None])
+ def test_delivered_exact_member_supplies_app_key_context(monkeypatch, focused, native_read):
+     from computer_use.interaction.read.model import AppObservation

@@ -1,2 +1,4 @@
 # git apply reads a patch as it is: the driver's files are LF in git, so the patches stay LF on Windows checkouts.
 scripts/computer-use-patches/*.patch text eol=lf
+# The screens test compares these as they are, also on Windows checkouts.
+tests/__snapshots__/*.txt text eol=lf

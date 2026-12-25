@@ -25,6 +25,7 @@ import {
   type Chosen,
   type VoicePictures,
 } from "../core/overlayState";
+import { textIn } from "../i18n";
 import { OVERLAY_UI, agentMode, isVoiceEar, parseEvent, type AgentCommand, type AgentEvent, type Mode, type OverlayMode, type VoiceEar, type VoiceOffWhy, type VoiceProvider } from "../core/protocol";
 import type { AgentTransport } from "../transport/transport";
 import type { Intent, Pane, PanelIntent } from "../core/intent";
@@ -49,7 +50,6 @@ export const VOICE_DRAFT_MS = 500;
 export const QUIET_MS = 1800;
 /** How long Cloud voice waits for that in a room that is never quiet. It then takes no sentence that may be under way. */
 export const QUIET_WAIT_MS = 10_000;
-const WAITS_FOR_QUIET = "It takes over once it is quiet. Until then dictation listens.";
 
 type LiveVoiceEvent = Extract<AgentEvent, { type: "live_voice" }>;
 
@@ -89,6 +89,8 @@ export interface ControllerDeps {
   answerMode?: (request: string, refusal: string | null) => void;
   /** Keeps the speaker button's choice for the next start. */
   saveVoiceSound?: (on: boolean) => void;
+  /** The person opened the bar, so a task may follow. */
+  getReady?: () => void;
   /** The cloud voice that starts when the person opens the bar, or null for dictation. */
   voiceOnOpen?: () => Promise<VoiceProvider | null>;
   /** What dictation hears, which has the microphone before Cloud voice does. */
@@ -373,7 +375,7 @@ export class Controller {
     this.voiceStart.sent = false;
     this.closingVoice = true;
     this.deps.transport.send({ type: "set_live_voice", on: false, why: "dictating" });
-    this.apply({ type: "ui/openingVoice", provider: opening, note: WAITS_FOR_QUIET });
+    this.apply({ type: "ui/openingVoice", provider: opening, note: textIn(this.state.uiLocale).cloudVoice.waitsForQuiet });
   }
 
   /** `heardQuiet`: nothing was being said. Without it the bridge waits for quiet itself, and a sound does not call voice back. */
@@ -467,6 +469,7 @@ export class Controller {
   private open(remote: boolean, followUp?: true): void {
     this.apply({ type: "ui/open", ...(followUp && { followUp }) });
     if (remote) return;
+    this.deps.getReady?.();
     this.reopened = this.closingVoice && this.state.liveVoice.on;
     void this.startVoice();
   }
@@ -673,7 +676,7 @@ export class Controller {
     if (provider === "gpt-live" && (continuous !== true || this.state.phase === "idle")) return;
     this.wantVoice();
     this.barVoice = null;
-    this.apply({ type: "ui/openingVoice", provider: opening, note: WAITS_FOR_QUIET });
+    this.apply({ type: "ui/openingVoice", provider: opening, note: textIn(this.state.uiLocale).cloudVoice.waitsForQuiet });
     const pictures = isVoiceEar(provider) || provider === "gpt-live";
     const command: VoiceStart = {
       type: "set_live_voice",
@@ -707,7 +710,7 @@ export class Controller {
   private takeSpoken(words: string, submit: boolean): void {
     this.apply({ type: "ui/open" });
     if (submit) this.submit(words, false);
-    else if (!this.state.typed || this.state.liveVoice.connected) this.apply({ type: "ui/draft", text: words });
+    else if (!this.state.typed) this.apply({ type: "ui/draft", text: words });
   }
 
   /** The bridge is done with a guide while the person still goes through its pointers. */

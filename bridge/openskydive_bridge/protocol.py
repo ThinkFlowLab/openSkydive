@@ -6,6 +6,7 @@ from types import MappingProxyType
 from typing import Any, Callable, Literal, Mapping
 
 from .app_notes import is_app_notes
+from .messages import says
 from .redact import scrub_tree
 
 MODES = ("act", "dry", "guide")
@@ -36,6 +37,8 @@ _REQUIRED: Mapping[str, Mapping[str, tuple]] = {
     "voice_device_failed": {},
     # Only the overlay sends it, on the user's click: drops the requests said while a task ran (``voice_queue``).
     "voice_queue_cancel": {},
+    # Only the overlay sends it, when the user opens the bar: a task may follow, so the driver gets ready.
+    "get_ready": {},
     # Only the overlay sends it: the queue's request waits (on) until the user is through the guide on screen (off).
     "voice_queue_wait": {"on": _BOOLEAN},
     # Only the overlay sends it: whether voice may be heard. Off, it still listens, and says things on screen only.
@@ -112,7 +115,9 @@ class StepAnswer:
 
 
 def encode_event(event: Event, scrub: Callable[[str], str]) -> str:
-    return _line({"dir": "event", "type": event.type, **event.fields}, scrub)
+    # A key known only by the words before it stays in a bare value: a sentence that had one goes without its code.
+    say = {name: which for name, which in says(event.fields).items() if scrub(event.fields[name]) == event.fields[name]}
+    return _line({"dir": "event", "type": event.type, **event.fields, **({"say": say} if say else {})}, scrub)
 
 
 def encode_reply(answer: StepAnswer, scrub: Callable[[str], str]) -> str:

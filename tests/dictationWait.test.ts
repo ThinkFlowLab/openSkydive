@@ -36,7 +36,11 @@ class Engine {
 let sent: AgentCommand[];
 let voice: VoiceLink;
 let bar: Controller;
-const ran = (): string[] => sent.flatMap((line) => (line.type === "start" ? [line.text] : []));
+/** What ran, once the quiet that ends a sentence is over. */
+const ran = (): string[] => {
+  vi.advanceTimersByTime(1500);
+  return sent.flatMap((line) => (line.type === "start" ? [line.text] : []));
+};
 /** The first wait is over and the recogniser listens again. */
 const listensAgain = (): void => {
   vi.advanceTimersByTime(1000);
