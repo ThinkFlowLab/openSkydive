@@ -961,7 +961,8 @@ class Session:
             await asyncio.sleep(self._watch_every)
             self._hands_off.observe()  # busy or not: input that follows on from a start is traced through
             if self._hands_count(run) and self._hands_off.user_active():
-                self._pause_for_hands("activity")
+                source = self._hands_off.activity_source() if isinstance(self._hands_off, HandsOff) else "activity"
+                self._pause_for_hands(source)
 
     async def _watch_pointer(self, run: Run) -> None:
         """Pause when you keep moving the mouse, or (where your devices can be told from the agent's) press a key or

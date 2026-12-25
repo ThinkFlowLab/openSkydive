@@ -118,6 +118,7 @@ class HandsOff:
         ``own``: your devices apart from the agent's, looked at with the pointer; None where they cannot be told.
         """
         self._idle = idle
+        self._activity_at = NEVER
         self._clock = clock
         self._slack = own_slack
         self._grace_until = float("-inf")
@@ -292,7 +293,17 @@ class HandsOff:
         last_input = self._clock() - idle
         if self._follows_start(last_input) or self._same_move(last_input):
             return False
+        self._activity_at = last_input
         return not self._agents(last_input)
+
+    def activity_source(self) -> str:
+        """Best-effort Mac event kind for the pause log only. Unknown input still pauses."""
+        if self._presses is not None:
+            for kind in (*PRESSES, "motion"):
+                age = self._since_press(kind)
+                if age is not None and abs(self._clock() - age - self._activity_at) < 0.01:
+                    return kind
+        return "activity"
 
     def _read(self) -> float | None:
         if self._idle is None:
