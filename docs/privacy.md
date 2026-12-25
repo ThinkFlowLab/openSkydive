@@ -33,6 +33,8 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   computer: on Windows when a spoken request names an app that has no open window, on Linux each time it lists the apps, in every task and also with
   `OPENSKYDIVE_OPEN_FIRST=0`. On Linux it also reads their environment, and keeps only the variable that names the menu
   entry a process was started from. The paths and that variable are not sent or logged.
+  For a Store app that Windows keeps in memory, it also reads whether Windows has suspended the process and the
+  application IDs of the windows on your virtual desktops, for this check only. They are not sent or logged.
   Only the provider you select gets these requests, at the address below, with the key from the variable named beside it.
   When the app is started with `OPENSKYDIVE_GATEWAY_URL` set (your shell profile alone does not count,
   [models](models.md)), a provider with a key is reached at that address instead:
