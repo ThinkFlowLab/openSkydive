@@ -76,11 +76,12 @@ NAMED_CLOSED_LIST = ("\nprint(" + repr(CLOSED_MARK) + ")\n"
 
 def with_closed(opening: str, app: str = "", platform: str | None = None) -> str:
     """The opening listing's code, listing the closed apps too: on macOS all of them (see CLOSED_LIST), on Linux and
-    Windows the one ``app`` names and those whose longer name holds its, if any."""
+    Windows the one ``app`` names and those whose longer name holds its, if any. Without ``app`` (the names that go
+    with a name no app answers to) every system lists what a plain list_apps gives: patch 0011 refuses an empty name."""
     if not opening.startswith(_LISTED):
         raise ValueError("the opening listing changed: list the closed apps another way")
     every, closed = ("computer.list_apps()", CLOSED_LIST)
-    if (platform or sys.platform) != "darwin":
+    if app and (platform or sys.platform) != "darwin":
         every, closed = (f"computer.list_apps(closed={app!r})", NAMED_CLOSED_LIST)
     return f"every = {every}\napps = [a for a in every if a.is_running]\n" + opening[len(_LISTED):] + closed
 
