@@ -7,7 +7,8 @@ What: on Windows the first picture of a window no longer waits for the capture h
   device on another thread, once. The read does not wait for it. The request names no window and the helper takes no
   picture, so the first picture is taken when it is asked for, with the same checks as before.
   2. A capture that comes earlier waits for the helper that is starting instead of starting a second one; cancelling
-  the capture or closing the driver ends that wait. If the preparation fails, the capture starts its own helper.
+  the capture or closing the driver ends that wait, and it counts towards the capture's own time limit. If the
+  preparation fails, the capture starts its own helper.
   Measured there, the first capture command of a new driver after listing the applications, 7 each, alternating: 793-973
   ms before (middle 850) and 540-599 ms after (middle 565). Later captures: 464-541 and 458-522 ms.
 Default behaviour changed: yes: a driver that reads applications or windows has the capture helper running (about 42 MB)
@@ -19,7 +20,7 @@ Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0052
 Upstream: TODO
 Remove when: the pinned commit starts the capture helper before the first picture is asked for.
 Test: tests/native/windows/CapturePreparationTests.cs (the first read prepares, no window or picture is asked for, the
-  first picture uses that helper, a failed preparation, cancelling and closing during one)
+  first picture uses that helper, a failed preparation, and cancelling, running out of time and closing during one)
 
 diff --git a/os_adapter/windows/Sources/Capture/NativeCapture.cs b/os_adapter/windows/Sources/Capture/NativeCapture.cs
 index 3356052..ccca607 100644
@@ -42,7 +43,7 @@ index 3356052..ccca607 100644
          {
              this.store = store;
 diff --git a/os_adapter/windows/Sources/Capture/NativeCaptureWorker.cs b/os_adapter/windows/Sources/Capture/NativeCaptureWorker.cs
-index ca99540..3ada7c1 100644
+index ca99540..db9b569 100644
 --- a/os_adapter/windows/Sources/Capture/NativeCaptureWorker.cs
 +++ b/os_adapter/windows/Sources/Capture/NativeCaptureWorker.cs
 @@ -2,6 +2,7 @@
@@ -63,7 +64,7 @@ index ca99540..3ada7c1 100644
  
          internal NativeCaptureWorker(Func<INativeWorkerProcess> create) { this.create = create; }
  
-@@ -32,48 +36,88 @@ namespace ComputerUse.Windows
+@@ -32,48 +36,94 @@ namespace ComputerUse.Windows
              }
          }
  
@@ -98,9 +99,15 @@ index ca99540..3ada7c1 100644
          internal Dictionary<string, object> Exchange(Dictionary<string, object> parameters, Request request, int budgetMs)
          {
 -            lock (gate)
-+            // Preparation may hold the helper; a cancelled request does not wait for it.
++            // Preparation may hold the helper. Waiting for it is part of the budget, so
++            // one that hangs leaves time for the next way to take the picture.
++            double deadline = Math.Min(request.Deadline, Wire.Now + budgetMs);
 +            while (!Monitor.TryEnter(gate, 20))
++            {
 +                request.Check();
++                if (Wire.Now >= deadline)
++                    throw new Failure("observation_unavailable", "capture timed out; its helper is still starting");
++            }
 +            try
              {
                  request.Check();
@@ -132,7 +139,7 @@ index ca99540..3ada7c1 100644
 -                    return result;
 -                }
 -                catch
-+                return Talk(parameters, request.Check, Math.Min(request.Deadline, Wire.Now + budgetMs));
++                return Talk(parameters, request.Check, deadline);
 +            }
 +            finally
 +            {
@@ -253,10 +260,10 @@ index 887f87a..a90cf34 100644
                          Console.Out.Flush();
 diff --git a/tests/native/windows/CapturePreparationTests.cs b/tests/native/windows/CapturePreparationTests.cs
 new file mode 100644
-index 0000000..d01db4e
+index 0000000..8e45499
 --- /dev/null
 +++ b/tests/native/windows/CapturePreparationTests.cs
-@@ -0,0 +1,169 @@
+@@ -0,0 +1,175 @@
 +// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +using System;
@@ -374,6 +381,12 @@ index 0000000..d01db4e
 +                    Check(code == "cancelled" && watch.ElapsedMilliseconds < 1000,
 +                          "a cancelled picture must not wait for the preparation");
 +                }
++                var budget = Stopwatch.StartNew();
++                string late = null;
++                try { worker.Exchange(Window(), Ask(), 200); }
++                catch (Failure error) { late = error.Code; }
++                Check(late == "observation_unavailable" && budget.ElapsedMilliseconds < 1000 && !helper.Stopped,
++                      "a picture must not wait for the preparation beyond its own budget");
 +                helper.Answer.Set();
 +                worker.Exchange(Window(), Ask(), 2500);
 +                Check(helper.Routes.Length == 2, "the preparation must still serve the next picture");
