@@ -1,7 +1,6 @@
-// The first-run window: what runs the tasks, its connection, one page per missing permission, then how to start.
+// The first-run window: what runs the tasks, its connection, the macOS permissions, then how to start.
 // Windows and Linux need no permission. There the model pages always show, and the last page says how the agent works.
-// Pages that are already done are left out, and a permission page moves on by itself once
-// the permission is turned on in System Settings.
+// Pages that are already done are left out.
 import { DEMO_MODEL, formatModelRef, isDemoModel } from "../core/modelRef";
 import { keysLabel, type Platform } from "../core/shortcuts";
 import { onboardingCopy, resolveUiLocale, type OnboardingCopy, type UiLocale } from "../core/uiLocale";
@@ -10,26 +9,16 @@ import { inUseNote, type TaskChoice } from "../settings/inUse";
 import { isReady, type ModelChoice } from "../settings/modelPicker";
 import { el } from "../ui/dom";
 import { connectPage, type ConnectApi } from "./connectPage";
+import { firstMissing, permissionsPage, type Permissions, type PermissionsApi, type Timer } from "./permissionsPage";
 import type { ModelRoute } from "./providerList";
-import { type VoiceSetupApi, type VoiceSource } from "../ui/voiceChecklist";
-
-export interface Permissions {
-  accessibility: boolean;
-  screen: boolean;
-}
+import type { VoiceSetupApi, VoiceSource } from "../ui/voiceChecklist";
 
 /** Safety and locale preferences shown in the welcome summary when known; omitted defaults match app defaults. */
 export type SafetyChoice = Partial<Pick<Settings, "pauseOnInput" | "confirmRisky" | "confirmAll" | "language">>;
 
 /** Everything the welcome window needs from the core. */
-export interface WelcomeApi extends ConnectApi {
+export interface WelcomeApi extends ConnectApi, PermissionsApi {
   platform(): Platform;
-  /** Rejects with a message a person can read when the agent is not set up. */
-  permissions(): Promise<Permissions>;
-  /** Opens System Settings at the first missing permission, with the helper's guide beside it. */
-  openGuide(): Promise<void>;
-  /** Forgets what macOS granted the helper for this permission, so it can be turned on again. */
-  resetPermission(permission: PermissionStep): Promise<void>;
   /** The model kept now, the Custom provider's address, what runs the tasks, and safety/language flags. */
   choice(): Promise<ModelChoice & TaskChoice & SafetyChoice>;
   /** Hears each time settings were saved, whichever window saved them. */
@@ -46,11 +35,6 @@ export interface WelcomeApi extends ConnectApi {
   close(openBar?: boolean): void;
 }
 
-export interface Timer {
-  every(ms: number, fn: () => void): () => void;
-  after(ms: number, fn: () => void): void;
-}
-
 export const browserTimer: Timer = {
   every: (ms, fn) => {
     const id = setInterval(fn, ms);
@@ -59,23 +43,7 @@ export const browserTimer: Timer = {
   after: (ms, fn) => void setTimeout(fn, ms),
 };
 
-/** How often a permission page asks whether the permission was turned on. */
-export const POLL_MS = 1000;
-/** How long "Done" shows before the next page. */
-export const ADVANCE_MS = 600;
-/** How long a permission page waits before it offers to reset a switch that is on but grants nothing. */
-export const STALE_MS = 15000;
-/** The helper that System Settings lists, since it is what sees and clicks. */
-const HELPER = "Jiuwen CUA";
-
-export type PermissionStep = "accessibility" | "screen";
-type Step = "start" | "connect" | PermissionStep | "ready";
-
-function permissionCopy(step: PermissionStep, copy: OnboardingCopy): { title: string; body: string; name: string } {
-  return step === "accessibility"
-    ? { title: copy.accessibilityTitle, body: copy.accessibilityBody(HELPER), name: copy.stepLabel("accessibility") }
-    : { title: copy.screenTitle, body: copy.screenBody(HELPER), name: copy.stepLabel("screen") };
-}
+type Step = "start" | "connect" | "permissions" | "ready";
 
 export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, timer: Timer = browserTimer): Promise<void> {
   const platform = api.platform();
@@ -110,8 +78,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
   let route: ModelRoute | null = null;
   const steps: Step[] = [
     ...(mac && modelReady && !isDemoModel(choice.model) ? [] : ["start" as const, "connect" as const]),
-    ...(granted.accessibility ? [] : ["accessibility" as const]),
-    ...(granted.screen ? [] : ["screen" as const]),
+    ...(firstMissing(granted) === null ? [] : ["permissions" as const]),
     "ready",
   ];
   let index = 0;
@@ -124,7 +91,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     return demo ? steps.filter((step) => step === "start" || step === "ready") : steps;
   };
   const isOpen = (step: Step): boolean => {
-    if (step === "accessibility" || step === "screen") return !granted[step];
+    if (step === "permissions") return firstMissing(granted) !== null;
     return step !== "connect" || route !== null;
   };
 
@@ -167,50 +134,19 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     ]);
   }
 
-  function permissionPage(step: PermissionStep): HTMLElement[] {
+  function permissionPage(): HTMLElement[] {
     const pageRevision = revision;
-    const t = copy();
-    const page = permissionCopy(step, t);
-    const status = el("p", { class: "status", role: "status" }, [el("span", { class: "spinner" }), t.waitingFor(page.name)]);
-    const backButtons = back();
-    const syncBack = (): void => {
-      const eligible = destination(-1) !== null;
-      for (const b of backButtons) {
-        b.hidden = !eligible;
-        b.disabled = !eligible;
-      }
-    };
-    stopPolling = timer.every(POLL_MS, () => {
-      void api
-        .permissions()
-        .then((now) => {
-          if (pageRevision !== revision) return;
-          granted = now;
-          syncBack();
-          if (!now[step] || steps[index] !== step) return;
-          stopPolling();
-          status.replaceChildren(el("span", { class: "ok" }, [t.doneCheck]));
-          timer.after(ADVANCE_MS, () => advanceFrom(pageRevision));
-        })
-        .catch(() => {});
+    const page = permissionsPage(api, {
+      granted,
+      copy: copy(),
+      timer,
+      buttons: [button(copy().notNow, "", next), ...back()],
+      isCurrent: () => pageRevision === revision,
+      read: (now) => void (granted = now),
+      next: () => advanceFrom(pageRevision),
     });
-    const stale = el("div", { class: "stale" });
-    // Once the page has moved on, `stale` is no longer on screen, so filling it shows nothing.
-    timer.after(STALE_MS, () => {
-      if (pageRevision === revision) stale.replaceChildren(...staleOffer(api, step, granted[step], t));
-    });
-    return [
-      el("h1", {}, [page.title]),
-      el("p", {}, [page.body]),
-      actions(
-        button(t.openSystemSettings, "primary", () => void api.openGuide()),
-        button(t.notNow, "", next),
-        ...backButtons,
-      ),
-      status,
-      el("p", { class: "hint" }, [t.dragHint]),
-      stale,
-    ];
+    stopPolling = page.stop;
+    return page.nodes;
   }
 
   /** Saves Demo from a page's button; `locked` wait meanwhile, and `error` says why it was refused. */
@@ -302,8 +238,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     const fixError = el("p", { class: "alert", role: "alert" });
     const fixButtons: HTMLButtonElement[] = [];
     if (missingKeys.includes("accessibility") || missingKeys.includes("screen")) {
-      const firstPerm = missingKeys.includes("accessibility") ? "accessibility" : "screen";
-      fixButtons.push(button(t.finishPermissions, "primary", () => jumpTo(firstPerm)));
+      fixButtons.push(button(t.finishPermissions, "primary", () => jumpTo("permissions")));
     }
     if (missingKeys.includes("model")) {
       fixButtons.push(button(t.setUpModel, fixButtons.length === 0 ? "primary" : "", () => jumpTo("start")));
@@ -324,8 +259,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
   const pages: Record<Step, () => HTMLElement[]> = {
     start: startPage,
     connect: modelPage,
-    accessibility: () => permissionPage("accessibility"),
-    screen: () => permissionPage("screen"),
+    permissions: permissionPage,
     ready: readyPage,
   };
 
@@ -437,29 +371,6 @@ function tipsAndInUse(
 /** The panel offers the same task under its box until a task was done. */
 const firstTask = (t: OnboardingCopy): HTMLElement =>
   el("div", { class: "first-task" }, [el("strong", {}, [t.firstTaskTitle]), el("span", {}, [t.firstTaskBody(t.starters[0])])]);
-
-/** What a permission page shows when its switch may be on for another build of the helper. */
-function staleOffer(api: WelcomeApi, step: PermissionStep, arrived: boolean, t: OnboardingCopy): HTMLElement[] {
-  if (arrived) return [];
-  const note = el("p", { class: "hint" }, [
-    `Already on? That switch may belong to another copy of ${HELPER}. Reset it, then turn it on again.`,
-  ]);
-  const error = el("p", { class: "alert", role: "alert" });
-  const reset = button(t.resetAndAskAgain, "", () => void run());
-  async function run(): Promise<void> {
-    reset.disabled = true;
-    error.textContent = "";
-    try {
-      await api.resetPermission(step);
-      note.textContent = `Reset. Drag ${HELPER} from the guide into the list, then turn it on.`;
-      await api.openGuide();
-    } catch (failure) {
-      error.textContent = failure instanceof Error ? failure.message : String(failure);
-    }
-    reset.disabled = false;
-  }
-  return [note, actions(reset), error];
-}
 
 function button(label: string, kind: string, onClick: () => void): HTMLButtonElement {
   const node = el("button", { type: "button", class: kind ? `btn ${kind}` : "btn" }, [label]);
