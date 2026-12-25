@@ -10,9 +10,9 @@ its first sound to its task, so both can be done by then.
 starts the worker and connects, and that is all: it lists no app, reads no window, takes no picture and sends no input,
 and no words or sound are given to it. The task still lists the apps itself, when it starts, under its own checks.
 
-``CONNECT_AND_LIST``, for the bar, also lists the apps once and drops the list: a driver's first listing took 0.73 s and
-each later one 0.1 s (medians of 6 and 3 on a Windows laptop, 2026-12-25). It reads the running apps' names and window
-counts, no window.
+``CONNECT_AND_LIST``, for the bar, also asks once for the running apps, and nothing uses the answer: a driver's first
+listing took 0.73 s and each later one 0.1 s (medians of 6 and 3 on a Windows laptop, 2026-12-25). The driver's log keeps
+every answer, so this asks for the apps' names alone: ``computer.list_apps()`` would add window titles.
 
 A driver that no task used within ``KEEP_S`` is let go again. Whatever fails here leaves the task as it was without it.
 """
@@ -33,7 +33,7 @@ from computer_use.interaction.query.instances.scope import connected_platform
 computer._executor.run(lambda: connected_platform(computer._controller))
 del connected_platform
 """
-CONNECT_AND_LIST = CONNECT_ONLY + "computer.list_apps()\n"
+CONNECT_AND_LIST = CONNECT_ONLY + "computer._executor.run(lambda: computer._controller.reader.directory.applications())\n"
 CONNECT_TITLE = "Get ready"
 KEEP_S = 60.0  # how long a connected worker is kept with no task
 CONNECT_S = 10.0  # how long a connection may take: it holds the driver's lock, so a stop's reset waits behind it

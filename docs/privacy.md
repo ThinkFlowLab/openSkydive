@@ -19,8 +19,8 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   6000 characters, and it writes that list to no file (only `OPENSKYDIVE_BRAIN_TRACE`, a debugging switch described below, can put it in one). A name
   the model then uses in a step or an answer goes where every step and answer goes: the driver's log, the history, and
   the voice that reads the answer out. In Private mode none of these names are read or sent. On Windows openSkydive
-  also lists the running apps when you open its bar, before you ask for anything, so that your task starts sooner. That list stays on your computer and is
-  dropped; Private mode, a pause and a running task turn it off. When a step is refused because its window was not read, or its element
+  also lists the running apps when you open its bar, before you ask for anything, so that your task starts sooner. That list has the apps' names and no window titles. It is not sent
+  anywhere, and the driver's own log, described below, keeps it. Private mode, a pause and a running task turn it off. When a step is refused because its window was not read, or its element
   numbers are old, openSkydive reads that window again and its accessibility text goes to the model with the error. On macOS, with Cloud voice, a closed app a spoken request
   names may be opened for that read (`OPENSKYDIVE_OPEN_FIRST=0` turns this off).
   Only the provider you select gets these requests, at the address below, with the key from the variable named beside it.
@@ -190,7 +190,8 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 - **The driver's own log** is a second log, kept apart from the run logs, and it also stays on your computer. The
   computer-use driver writes one JSONL file per session to `.computer-use/logs` in your user folder
   (`~/.computer-use/logs`; on Windows `%USERPROFILE%\.computer-use\logs`). It holds the code of every step. On Windows, with
-  Cloud voice on, it also gets a "Get ready" entry with its time when you start to speak and no task runs, even if no task follows; that entry holds nothing you said. Text
+  Cloud voice on, it also gets a "Get ready" entry with its time when you start to speak and no task runs, even if no task follows; that entry holds nothing you said.
+  On Windows it gets the same entry when you open the bar and no task runs, with voice on or off; that one also holds the names of the running apps. Text
   the agent types is part of that code and is kept in plain text, a password or a private message included. It
   also holds the titles and text the agent read from your windows, and the names of the apps it listed (on macOS and
   Linux the installed ones too). It holds no pictures. Private mode does not

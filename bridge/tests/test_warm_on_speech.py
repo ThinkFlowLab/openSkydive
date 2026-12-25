@@ -132,9 +132,29 @@ async def test_getting_ready_does_nothing_while_a_task_runs(cls):
     assert driver.calls == []
 
 
-def test_getting_ready_reads_no_window_and_sends_no_input():
-    for reads in ("list_windows", "read", "screenshot", "click", "press", "type", "app(", "print"):
-        assert reads not in CONNECT_AND_LIST.removeprefix(CONNECT_ONLY)
+async def test_getting_ready_in_the_driver_itself_asks_for_the_apps_without_window_titles(monkeypatch):
+    """``CONNECT_AND_LIST`` run by the installed driver's own runtime: its log keeps every answer, so no title is asked for."""
+    runtime = pytest.importorskip("computer_use_mcp.runtime", reason="needs computer-use; CI installs only .[dev,mcp]")
+    pytest.importorskip("computer_use")
+    from computer_use.interaction.read.acquisition.directory.service import NativeDirectory
+    from computer_use.native.connection import Connection
+
+    asked, sent = [], []
+
+    async def request(self, method, params, *_, **__):
+        asked.append((method, params))
+        return {"session": "s1", "platform": "windows", "capabilities": []}
+
+    async def query(self, query, *_, **__):
+        asked.append(query)
+        return {"session": "s1", "applications": []}
+
+    monkeypatch.setattr(Connection, "request", request)
+    monkeypatch.setattr(NativeDirectory, "_query", query)
+    result = await runtime.Runtime(sent.append).execute({"code": CONNECT_AND_LIST, "title": "x", "executionId": 1})
+    assert asked == [(None, {}), {"kind": "applications"}]  # no "windowSummary", which adds window titles
+    assert "Completed" in str(result) and not result.get("isError")
+    assert not any("output" in message for message in sent)
 
 
 async def test_connecting_in_the_driver_itself_sends_its_handshake_alone(monkeypatch):

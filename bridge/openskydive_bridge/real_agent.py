@@ -290,7 +290,7 @@ class RealAgent:
 
     def get_ready(self) -> bool:
         """The user opens the bar with no task going: as ``warm_driver``, and the apps are listed once, for the driver's
-        slow first listing to be over; the list is dropped. Whether it started to."""
+        slow first listing to be over; nothing uses the list. Whether it started to."""
         return self._warmth.warm(CONNECT_AND_LIST)
 
     def _build_ended(self, building: asyncio.Future) -> None:
