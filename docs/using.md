@@ -119,12 +119,12 @@ off by default and leaves your confirmation settings unchanged.
 
 On Windows, Ctrl+Shift+Space opens the panel too, until you set your own key. Use it if another app has taken Alt+Space.
 
-Each button in the overlay shows its shortcut, and says what it does when you hover over it. The pill shows only Esc Esc, because the other keys
-work only while the panel has the keyboard.
+The bar's buttons are icons with no keys printed on them. Point at one to see what it does. The box has one main button: the microphone
+while it is empty, **Run** (the arrow up) once it has words. A microphone that listens stays beside it, so that you can turn it off.
 
 A click does nothing on a button that came or moved under the pointer in the last half second, so a click on its way to
 **Stop** cannot allow a question that has just appeared. **Stop** itself takes a click at once; it ignores only the
-second click of a double-click on another button. Shortcuts do not have this wait. While a task is paused, **Pause** stays in its
+second click of a double-click on another button. Shortcuts do not have this wait. While a task is paused, **Pause** on Linux stays in its
 place, greyed out, and **Resume** is at the left of the other buttons.
 
 The arrow at the right end opens the bar and puts it back, as ⌥Space does. A task that runs goes on in the pill; one that
@@ -137,15 +137,15 @@ command, or too long for the pill, says *Needs your OK* there: press **Review** 
 While the agent thinks or works without Cloud voice, a crossed-out microphone on the pill says that nothing listens.
 The arrow beside it opens the steps, with a box to type a change.
 
-The bar shows **Pause** where your mouse does not already pause the task: in Background, Dry run and Guide, in Act with
-*Pause when I use the mouse or keyboard* off, in the demo, and always on Linux. ⌘P / Ctrl+P pauses in every mode.
+The bar shows a **Pause** button on Linux only. ⌘P / Ctrl+P in the opened bar pauses in every mode and on every system, and in Act
+so does your mouse or keyboard, unless you turned that off.
 
 A panel shortcut goes by the letter, digit or mark on the key. On a layout without Latin letters, and for a shortcut with
 ⌥ or Alt, it goes by where a US keyboard has that letter. A shortcut you changed in an earlier version stays on the key you
 pressed for it, until you set it again.
 
 Change any of them in Settings → Shortcuts: click a shortcut and press the new keys. Esc Esc is fixed. Settings →
-Shortcuts → *Show shortcuts on buttons* hides the key caps.
+Shortcuts → *Show shortcuts when you point at a button* turns the keys off there.
 
 ## Appearance
 
@@ -166,8 +166,8 @@ The bar has two sizes:
   larger than that. A few seconds after a task is done or stopped, the pill folds to a small **Done** or **Stopped**; its
   arrow opens the bar.
 - **The panel**, once you open it: every step with a tick, the full answer, earlier turns, and a box to follow up. When the
-  task ends, open the bar and click the mic to say the follow-up. **Keep listening**, the arrows beside the mic, does that
-  after each task of yours, until you turn it or the mic off; while the bar is closed nothing listens. The box says *Listening…* while dictation
+  task ends, open the bar and click the mic to say the follow-up. **Settings → Voice → Keep listening** (off by default) does that
+  with dictation after each task of yours, until you turn the mic off; while the bar is closed nothing listens. The box says *Listening…* while dictation
   listens, and a line under it why it does not. Empty the box while it listens to drop what you said. The next sentence then waits in the box for **Run**.
 
 <table>
@@ -176,7 +176,7 @@ The bar has two sizes:
     <th width="50%">Panel</th>
   </tr>
   <tr>
-    <td valign="top"><img src="../assets/appearance/pill.png" width="100%" alt="The pill during a task: the current step, Choosing PDF, a crossed-out microphone, an arrow that shows the steps, and Stop."></td>
+    <td valign="top"><img src="../assets/appearance/pill.png" width="100%" alt="The pill during a task: the current step, Choosing PDF, a crossed-out microphone, Stop, and an arrow that opens the bar."></td>
     <td valign="top"><img src="../assets/appearance/panel.png" width="100%" alt="The panel after the task: four ticked steps, the answer Saved Q3-revenue.pdf to Desktop, and a box to follow up."></td>
   </tr>
 </table>

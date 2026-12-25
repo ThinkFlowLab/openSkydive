@@ -417,7 +417,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   let installMoved: (install: Install) => void = () => {};
   api.onInstall((install) => installMoved(install));
 
-  type Switch = "showMascot" | "confirmRisky" | "confirmAll" | "pauseOnInput" | "backgroundInput" | "voiceApprovals" | "keepHistory" | "mcpEnabled" | "micOn" | "showShortcutHints" | "checkUpdates";
+  type Switch = "showMascot" | "confirmRisky" | "confirmAll" | "pauseOnInput" | "backgroundInput" | "voiceApprovals" | "keepHistory" | "mcpEnabled" | "micOn" | "keepListening" | "showShortcutHints" | "checkUpdates";
   const toggle = (named: Named, key: Switch) => {
     const input = el("input", { type: "checkbox" });
     follow((now) => (input.checked = now[key]));
@@ -427,6 +427,8 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     });
     return field(named, input);
   };
+
+  const dictationToggle = (named: Named, key: Switch) => (voice ? toggle(named, key) : unavailableToggle(named.label, voiceUnavailable()));
 
   /** A switch shown off and greyed out, which saves nothing. */
   const unavailableToggle = (label: string, why: string) => {
@@ -638,6 +640,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     },
     async voice(into) {
       into.append(voicePane.node);
+      into.append(dictationToggle(settingsText().keepListening, "keepListening"));
       follow((now) => voicePane.draw(now));
       voicePane.open();
     },
@@ -645,7 +648,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       const text = settingsText().appearance;
       into.append(
         toggle(text.mascot, "showMascot"),
-        voice ? toggle(text.mic, "micOn") : unavailableToggle(text.mic.label, voiceUnavailable()),
+        dictationToggle(text.mic, "micOn"),
       );
       into.append(await startAtLoginRow());
       const language = el("select", { name: "language" });

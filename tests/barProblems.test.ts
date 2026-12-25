@@ -78,6 +78,7 @@ it.each([".segment", ".mic", ".sound"])("keeps the keyboard in the box through a
 });
 
 it("offers no box and no Pause once a guide is explained", () => {
+  document.documentElement.dataset["platform"] = "linux"; // where Pause has a button
   bar = new WholeBar({ mode: "guide" });
   bar.do({ type: "open" }, { type: "submit", text: "How?" });
   bar.says({ type: "guide", task: "t1", n: 1, total: 1, title: "Click", shape: "circle", x: 1, y: 1, w: 9, h: 9, label: "here" });
@@ -86,6 +87,7 @@ it("offers no box and no Pause once a guide is explained", () => {
   expect(offered()).toEqual([true, true]);
   bar.done();
   expect(offered()).toEqual([false, false]);
+  delete document.documentElement.dataset["platform"];
 });
 
 it.each([

@@ -79,7 +79,8 @@
     "ollamaPull": "如需下载模型，请在运行 Ollama 的电脑上执行以下命令，然后重试：{command}",
     "readyTitle": "准备就绪",
     "firstTaskTitle": "先试一个任务",
-    "firstTaskBody": "在面板中选择“{task}”。计算器应显示 84。",
+    "firstTask": "打开计算器，计算 12 × 7，把结果留在屏幕上",
+    "firstTaskBody": "在操作条中输入“{task}”。计算器应显示 84。",
     "almostSetTitle": "还差一步即可运行",
     "missingNames": {
       "accessibility": "辅助功能权限",
@@ -138,22 +139,13 @@
     "keySaveFailed": "无法确认 {variable} 已保存，请检查系统钥匙串后重试。",
     "keyCheckRetry": "无法检查 API 密钥，请重试。",
     "starterLabel": "试试",
-    "starters": [
-      "打开计算器，计算 12 × 7，把结果留在屏幕上",
-      "列出当前打开的窗口",
-      "总结当前屏幕内容"
-    ],
     "demoStarter": "播放 4 步导出演示",
-    "screenPrivacyNote": "提示：使用云端模型执行或总结屏幕时，屏幕内容可能会发送给模型服务商。",
     "demoSavedBanner": "演示模式 · 仅播放脚本演示，不会点击或打字。",
     "demoForcedBanner": "演示模式（--demo）· 请去掉 --demo 或取消 OPENSKYDIVE_FAKE 后重启以使用真实模型。",
     "switchRealModel": "切换真实模型",
     "setupNeededModel": "尚未完成任务模型或 API 密钥配置，暂时无法运行真实任务。",
     "setupNeededPermissions": "尚缺少 macOS 权限：{names}。",
     "setupNeededBoth": "尚缺少任务模型与 macOS 权限（{permissions}）。",
-    "quickTipsBase": "Enter 执行 · 连按两次 Esc 停止",
-    "quickTipsActPause": "移动鼠标或打字可暂停",
-    "quickTipsBgPause": "接管鼠键步骤中动鼠键可暂停",
     "openModels": "打开模型设置",
     "openVoice": "打开语音设置",
     "openPermissions": "完成系统授权",
@@ -233,10 +225,6 @@
         "label": "收起",
         "help": "收起操作条。正在执行的任务会以小条显示。"
       },
-      "keep": {
-        "label": "持续听写",
-        "help": "每个任务结束后继续听写，并执行你说的内容。"
-      },
       "change": {
         "label": "修改",
         "help": "把新指令交给正在执行的任务。"
@@ -270,13 +258,11 @@
     "microphone": "麦克风",
     "mic": {
       "on": "停止监听",
+      "off": "说话",
       "onNamed": "停止监听 ({name})",
       "start": "开始监听",
       "listens": "正在监听",
-      "waits": "任务结束后才能听写",
-      "talk": "开始说话。{goes}",
-      "beforeTask": "请在任务开始前开启语音，执行期间无法开启",
-      "notSetUp": "{voice} 尚未配置"
+      "talk": "开始说话。{goes}"
     },
     "said": {
       "stopped": "已停止",
@@ -306,8 +292,8 @@
       "next": "下一步",
       "last": "完成",
       "help": "这一步已完成，继续。",
-      "of": "引导 · 第 {n}/{total} 步",
-      "step": "引导 · 第 {n} 步"
+      "of": "第 {n}/{total} 步",
+      "step": "第 {n} 步"
     },
     "ask": {
       "skip": "跳过",
@@ -343,6 +329,11 @@
       "realtime": "{model}：由实时模型决定每一步"
     },
     "placeholder": {
+      "first": {
+        "listening": "正在听… 试试“列出我的窗口”",
+        "speak": "说出或输入任务，例如“列出我的窗口”",
+        "type": "输入任务，例如“列出我的窗口”"
+      },
       "change": "输入新的指令，按回车修改任务",
       "followUp": "输入后续要求",
       "followUpListening": "正在听… 说出或输入后续要求",
@@ -708,6 +699,10 @@
       "connecting": "正在连接…",
       "connected": "连接成功，并已重新关闭。"
     },
+    "keepListening": {
+      "label": "持续听写",
+      "help": "每个任务结束后继续听写，并执行你说的内容。关闭麦克风或操作条后停止。"
+    },
     "appearance": {
       "mascot": {
         "label": "显示吉祥物",
@@ -738,8 +733,8 @@
       "panel": "面板快捷键",
       "about": "面板获得焦点时生效。点击快捷键后，按下新的组合键。",
       "hints": {
-        "label": "在按钮上显示快捷键",
-        "help": "显示面板按钮对应的快捷键。"
+        "label": "指向按钮时显示快捷键",
+        "help": "显示按钮名称时附上对应的快捷键。"
       },
       "reset": "重置",
       "notSet": "未设置（按键已被占用）",

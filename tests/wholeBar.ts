@@ -5,6 +5,7 @@ import type { Intent } from "../src/core/intent";
 import { windowEffects } from "../src/core/windowEffects";
 import { Controller, type ControllerDeps } from "../src/ui/controller";
 import { createView } from "../src/ui/view";
+import type { VoiceInfo } from "../src/ui/voice";
 
 /** The bar with its own controller and view, and a bridge and a clock that the test plays. */
 export class WholeBar {
@@ -18,11 +19,11 @@ export class WholeBar {
   private tasks = 0;
   readonly controller: Controller;
 
-  constructor(preferences: Preferences = {}, more: Partial<ControllerDeps> = {}) {
+  constructor(preferences: Preferences = {}, more: Partial<ControllerDeps> = {}, voice: VoiceInfo = { available: true, name: "Dictation" }, first = false) {
     document.body.replaceChildren(this.root);
-    localStorage.setItem("openskydive.taskDone", "true");
+    if (!first) localStorage.setItem("openskydive.taskDone", "true");
     const labels = keyLabels(defaultBindings("mac"), "mac");
-    const show = createView(this.root, (intent) => this.controller.handle(intent), () => labels, { available: true, name: "Dictation" }, async () => []);
+    const show = createView(this.root, (intent) => this.controller.handle(intent), () => labels, voice, async () => []);
     this.controller = new Controller({
       transport: { send: (command) => void this.sent.push(command), onEvent: (hear) => { this.hear = hear; return () => {}; } },
       render: (state) => {

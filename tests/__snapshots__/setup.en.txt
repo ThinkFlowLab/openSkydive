@@ -281,7 +281,7 @@ Step 1 of 1 · Ready
 You're set
 openrouter/anthropic/claude-haiku-5.5 saved. Connection not tested.
 A first task to try
-In the panel, pick “Open Calculator, calculate 12 × 7, and leave the result on screen”. Calculator should show 84.
+In the bar, type “Open Calculator, calculate 12 × 7, and leave the result on screen”. Calculator should show 84.
 Press
 ⌥Space
 , then say or type what to do.
@@ -344,7 +344,7 @@ Step 1 of 1 · Ready
 You're set
 openrouter/anthropic/claude-haiku-5.5 saved. Connection not tested.
 A first task to try
-In the panel, pick “Open Calculator, calculate 12 × 7, and leave the result on screen”. Calculator should show 84.
+In the bar, type “Open Calculator, calculate 12 × 7, and leave the result on screen”. Calculator should show 84.
 Press
 ⌥Space
 , then say or type what to do.
@@ -364,7 +364,7 @@ Step 3 of 3 · Ready
 You're set
 Connection verified. ollama/m1 replied.
 A first task to try
-In the panel, pick “Open Calculator, calculate 12 × 7, and leave the result on screen”. Calculator should show 84.
+In the bar, type “Open Calculator, calculate 12 × 7, and leave the result on screen”. Calculator should show 84.
 Press
 Alt+Space
 , then say or type what to do.

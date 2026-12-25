@@ -1608,7 +1608,7 @@ describe("shortcuts", () => {
 
   it("shows shortcuts on the overlay's buttons until switched off", async () => {
     await open("shortcuts");
-    const box = byLabel<HTMLInputElement>("Show shortcuts on buttons");
+    const box = byLabel<HTMLInputElement>("Show shortcuts when you point at a button");
     expect(box.checked).toBe(true);
     change(box, false);
     await flush();
