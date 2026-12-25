@@ -37,7 +37,10 @@ _TITLES = (
 )
 _BACKGROUND = (
     "Windows background input is on. Use only App and Element for input to the selected window. "
-    "Keep allow_foreground=False on reads. If the control cannot be operated in the background, "
+    "Keep allow_foreground=False on reads: it is an option of app.read() only and already the default, so leave it "
+    "out; computer.app() does not take it. Do not call element.focus(): in a covered window it can be refused. Use the "
+    "element's type_text or press_key directly, after element.click() if it needs the focus. "
+    "If the control cannot be operated in the background, "
     "stop and tell the user which step needs their help."
 )
 _BATCH = (
