@@ -130,6 +130,10 @@ Each patch's note says what it does in full. In short:
 - `0049-list-the-shells-own-windows-without-ui-automation-on-windows.patch`: on Windows, listing the apps finds the windows
   that EnumWindows leaves out (Start menu, notifications) with FindWindowEx, not with UI Automation's window list, which
   took more than a second on some computers, at every listing.
+- `0051-open-a-desktop-icon-that-another-window-covers-on-windows.patch`: on Windows a desktop icon opens while a window
+  covers it. Its `Invoke.Invoke` selects that icon only and posts Enter instead of using Windows' own Invoke, which fails
+  when the icon is covered. A left click or double click in a native list view puts DOWN and UP into its queue together,
+  because the list waits for UP before it answers DOWN.
 
 ## Adding a patch
 
