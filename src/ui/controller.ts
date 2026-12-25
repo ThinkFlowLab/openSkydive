@@ -89,6 +89,8 @@ export interface ControllerDeps {
   answerMode?: (request: string, refusal: string | null) => void;
   /** Keeps the speaker button's choice for the next start. */
   saveVoiceSound?: (on: boolean) => void;
+  /** The person opened the bar, so a task may follow. */
+  getReady?: () => void;
   /** The cloud voice that starts when the person opens the bar, or null for dictation. */
   voiceOnOpen?: () => Promise<VoiceProvider | null>;
   /** What dictation hears, which has the microphone before Cloud voice does. */
@@ -467,6 +469,7 @@ export class Controller {
   private open(remote: boolean, followUp?: true): void {
     this.apply({ type: "ui/open", ...(followUp && { followUp }) });
     if (remote) return;
+    this.deps.getReady?.();
     this.reopened = this.closingVoice && this.state.liveVoice.on;
     void this.startVoice();
   }

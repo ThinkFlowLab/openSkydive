@@ -33,7 +33,7 @@ from .model_config import (
     on_this_computer,
 )
 from . import driver_patches
-from .driver_warm import CONNECT_ONLY, CONNECT_TITLE, Warmth
+from .driver_warm import CONNECT_AND_LIST, CONNECT_ONLY, CONNECT_TITLE, Warmth
 from .openjiuwen_shapes import AgentFailed, Call, answer_text, as_sent, read_call
 from .first_look import choose_app, exchange, look_code, running_apps
 from . import open_first
@@ -103,7 +103,7 @@ class RealAgent:
         self._carried: tuple[str, float, tuple[dict, dict]] | None = None
         self._clock = time.monotonic
         self._worker = Worker()  # the driver's worker: reset on a pause or a stop between calls (code_loop.py)
-        self._warmth = Warmth(self._worker, lambda: self._runs > 0)  # connected as the user speaks (driver_warm.py)
+        self._warmth = Warmth(self._worker, lambda: self._runs > 0)  # connected before a task (driver_warm.py)
         self._task_going = False  # a task of several runs (JiuwenAgent's follow-ups) clears the worker at its end
         # The driver session is the ledger's: counted up at each reset of the worker (a pause, a stop and a call cut at
         # its limit all reset it through ``Worker.reset``), after which the driver numbers the elements anew. A driver
@@ -290,7 +290,12 @@ class RealAgent:
     def warm_driver(self) -> bool:
         """The user starts to speak with no task going: on Windows, start the driver's worker and connect it, for the task
         they may say (driver_warm.py). It reads nothing on screen and acts on nothing. Whether it started to."""
-        return self._warmth.warm()
+        return self._warmth.warm(CONNECT_ONLY)
+
+    def get_ready(self, allowed: Callable[[], bool] = lambda: True) -> bool:
+        """The user opens the bar with no task going: as ``warm_driver``, and the apps are listed once, for the driver's
+        slow first listing to be over; nothing uses the list. ``allowed`` says whether the apps may still be listed. Whether it started to."""
+        return self._warmth.warm(CONNECT_AND_LIST, allowed)
 
     def _build_ended(self, building: asyncio.Future) -> None:
         self._building = None
@@ -398,10 +403,10 @@ class RealAgent:
         toolkit.call = lambda name, inputs: self._limited_call(refreshed, name, inputs)
         self._warmth.use(self._connect_worker)
 
-    async def _connect_worker(self) -> Any:
-        """The driver's worker started and connected, with nothing read (driver_warm.py): not a step, and no run's."""
+    async def _connect_worker(self, code: str) -> Any:
+        """The driver's worker started and connected by one of driver_warm.py's codes: not a step, and no run's."""
         self._driver_renewed()
-        return await self._toolkit.connection.call(GATED_TOOL, {"title": CONNECT_TITLE, "code": CONNECT_ONLY})
+        return await self._toolkit.connection.call(GATED_TOOL, {"title": CONNECT_TITLE, "code": code})
 
     def _element_check(self) -> ElementCheck | None:
         """The check of what a call's elements show now (element_check), for the run going on: None between runs,
