@@ -4546,3 +4546,14 @@ def test_a_right_click_on_a_mac_checkbox_does_not_tick_it(monkeypatch):
     monkeypatch.setattr(live_brain.sys, "platform", "darwin")
     code = ask(b, history + result("c1", "Window 0\nTree: full\n3 [ ] checkbox Verified", png(524, 310))).calls[0]["args"]["code"]
     assert 'element(3).click(ClickOption(button="right"))' in code and "perform_action" not in code
+
+
+def test_a_mac_checkbox_is_pressed_also_when_the_newest_read_was_too_large_to_list(monkeypatch):
+    b = brain([[act(1, "look", app=1)], [act(2, "look", app=1)], [act(3, "click", app=1, title="Click", element=9)]])
+    history = [SYSTEM, {"role": "user", "content": "Check the box"}]
+    ask(b, history)
+    monkeypatch.setattr(live_brain.sys, "platform", "darwin")
+    history += result("c1", "Window 0\nTree: full\n9 [ ] checkbox Verified", png(524, 310))
+    ask(b, history)
+    code = ask(b, history + result("c2", "Window 0\nTree: deferred (900 elements).", png(524, 311))).calls[0]["args"]["code"]
+    assert 'element(9).perform_action("AXPress")' in code and "full=True" in code
