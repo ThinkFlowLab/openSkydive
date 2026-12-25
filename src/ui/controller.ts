@@ -710,7 +710,7 @@ export class Controller {
   private takeSpoken(words: string, submit: boolean): void {
     this.apply({ type: "ui/open" });
     if (submit) this.submit(words, false);
-    else if (!this.state.typed || this.state.liveVoice.connected) this.apply({ type: "ui/draft", text: words });
+    else if (!this.state.typed) this.apply({ type: "ui/draft", text: words });
   }
 
   /** The bridge is done with a guide while the person still goes through its pointers. */

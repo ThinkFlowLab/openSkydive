@@ -263,6 +263,7 @@ describe("the keyboard goes back", () => {
     overlay("panel");
     controller.handle({ type: "open" });
     type("and then");
+    type("");
     say({ type: "voice_request", text: "Export this", heard: "Export this", submit: false });
     expect(moves(() => say({ type: "voice_request", text: "Export this report", heard: "Export this report", submit: true }))).toEqual(["return_focus"]);
   });
