@@ -1,11 +1,13 @@
 """Cross-check numbers before a spoken request or change reaches the desktop agent."""
 
 import itertools
+import json
 import math
 import re
 import unicodedata
 from decimal import Decimal
 from difflib import SequenceMatcher
+from pathlib import Path
 from typing import NamedTuple
 
 _FIELD = re.compile(r"(?P<account>账号|帐号|账户|帐户|卡号|account|card)|"
@@ -486,13 +488,24 @@ def corrects_number(words: str) -> bool:
     return any(value.kind or len(value.digits.lstrip("-")) >= 2 for value in _values(latin))
 
 
-_YES = ("go ahead", "do it", "yes", "allow", "allow it", "approve", "confirm")
-_YES_TOO = ("yeah", "yep", "ok", "okay", "sure", "fine", "alright", "all right")  # beside a yes, never alone
-_YES_ZH = ("没问题", "可以", "确定", "允许", "同意", "确认", "批准", "確認", "確定", "允許")
-_YES_TOO_ZH = ("好", "行", "是", "对", "對")
-_BESIDE = {"please", "it", "that", "just", "then"}
+class _YesWords(NamedTuple):
+    yes: tuple[str, ...]
+    beside: tuple[str, ...]  # counts beside a yes, never alone
+    ignored: frozenset[str]
+
+
+_KATAKANA = {code: code - 0x60 for code in range(0x30A1, 0x30F7)}  # each to its hiragana: "ハイ" is "はい"
+
+
+def _yes_words(lists: dict[str, list[str]]) -> _YesWords:
+    yes, beside, ignored = (tuple(map(_plain, lists[name])) for name in _YesWords._fields)
+    return _YesWords(yes, beside, frozenset(ignored))
+
+
+_YES_IN = {language: _yes_words(lists) for language, lists in
+           json.loads(Path(__file__).with_name("spoken_yes.json").read_text(encoding="utf-8")).items()}
 _GO_ON = {"continue", "resume", "proceed", "keep", "going", "carry", "on"}
-_ENGLISH_YES = _BESIDE | _GO_ON | {word for said in (*_YES, *_YES_TOO) for word in said.split()}
+_ENGLISH_YES = _GO_ON.union(_YES_IN["en"].ignored, *(said.split() for said in _YES_IN["en"].yes + _YES_IN["en"].beside))
 _HAN = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
 
 
@@ -503,18 +516,19 @@ def is_english_yes(words: str) -> bool:
 
 
 def is_yes(words: str) -> bool:
-    """Whether the whole sentence is a clear yes to a number that was read back. Read here from the user's words and not
-    left to the voice model, which does not know that a number is being asked about: a question, a digit, a no or any
-    other word makes it no yes."""
+    """Whether the whole sentence is a clear yes, in one language, to a number that was read back. Read here from the
+    user's words and not left to the voice model, which does not know that a number is being asked about: a question, a
+    digit, a no or any other word makes it no yes."""
     text = _plain(words).replace("\u2019", "'").strip()
-    if "?" in text or re.search(r"[吗呢么嘛][\W_]*$", text) or any(ch.isdigit() for ch in text):
+    if re.search(r"[?¿؟]|[吗呢么嘛][\W_]*$", text) or any(ch.isdigit() for ch in text):
         return False
-    han = "".join(_HAN.findall(text))
-    if han:
-        if re.search(r"[^\W\d_]", _HAN.sub(" ", text)):
-            return False  # mixed languages
-        return _only(re.sub("[啊呀的哦噢]", "", han), _YES_ZH, _YES_TOO_ZH, "")
-    return _only(" ".join(w for w in re.findall(r"[a-z']+", text) if w not in _BESIDE), _YES, _YES_TOO, " ")
+    said, sep = _HAN.findall(text.translate(_KATAKANA)), ""
+    if not said:
+        said, sep = re.findall(r"(?:[^\W\d_]|')+", text), " "
+    elif re.search(r"[^\W\d_]", _HAN.sub(" ", text)):
+        return False  # mixed languages
+    return any(_only(sep.join(word for word in said if word not in language.ignored), language.yes, language.beside, sep)
+               for language in _YES_IN.values())
 
 
 def _only(text: str, yes: tuple[str, ...], beside: tuple[str, ...], sep: str) -> bool:

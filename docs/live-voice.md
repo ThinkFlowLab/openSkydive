@@ -558,10 +558,12 @@ desktop agent still uses its own model and sharing settings.
   as words the app did not say, by both the ear and the spotter, is taken as speech; the ear's other checks (a whole
   sentence for a yes, the words it quotes) still apply. An answer to "which one?" also needs more than one syllable.
 - **A yes to a number read back** counts under the same conditions as a yes to a step: loud enough, the whole sentence,
-  and nothing else heard on this computer. In doubt nothing is sent and the bar asks for it again. It ends only the pause
-  that the question made. A sentence with another number ("no, 1900") corrects it and goes with the request. Any other
-  words, a stop, a pause by your hands or the Resume button ends the offer: another request or change goes alone, and the
-  bar says what was not sent.
+  and nothing else heard on this computer. In doubt nothing is sent and the bar asks for it again. The words that are a
+  yes are in `bridge/openskydive_bridge/spoken_yes.json`, for 13 languages; "ok" alone is none. Ukrainian "так" alone is
+  none either, because in Russian it only means "so": say "так, вірно" or "підтверджую". In another language no word is
+  a yes: say "yes", or type the request. It ends only the pause that the question made. A sentence with another
+  number ("no, 1900") corrects it and goes with the request. Any other words, a stop, a pause by your hands or the
+  Resume button ends the offer: another request or change goes alone, and the bar says what was not sent.
 - **Faint speech grants nothing** (#294). If the whole sentence is very faint at the microphone, it cannot allow a
   step, go on, start or change a task; a no, a pause and a stop still work. For a request or a change, the bar says
   that it was too quiet, and the run log has the sentence's loudest level (`level_db`; it must reach -34 dBFS). Voice
