@@ -15,8 +15,7 @@ What: computer.list_apps(closed="Calculator") gives the running applications and
   surely is, the running row now has the entry's name as an alias. The proof is the driver's own launch's: the same
   application ID, or else the same program file for every process of that name; so opening the entry by that name comes
   back to the same window. An entry that tells a program what to run gives none, and so do two entries with different
-  names. When no entry has the asked name ("Google 浏览器"), the applications with a window that are listed by file name or
-  ID are looked up by that, for at most 1 s together. The row's own name stays what it was.
+  names. The row's own name stays what it was. When no entry has the asked name, nothing more is looked up.
   When a running application with a window already has the asked name, nothing is looked up: there is nothing to open.
   Beside the closed application come the other installed ones with a longer name that holds one of its names
   ("Calculator (Beta)" for "Calculator"), whether they run or not, so the host sees when the request means one of those
@@ -187,10 +186,10 @@ index 9190004..d4fe6c9 100644
          return await self._query({"kind": "applications", "windowTitle": title}, 30000)
 diff --git a/computer_use_engine/native/query/closed_apps.py b/computer_use_engine/native/query/closed_apps.py
 new file mode 100644
-index 0000000..70ca0a6
+index 0000000..ed615d3
 --- /dev/null
 +++ b/computer_use_engine/native/query/closed_apps.py
-@@ -0,0 +1,126 @@
+@@ -0,0 +1,109 @@
 +# coding: utf-8
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
@@ -212,7 +211,6 @@ index 0000000..70ca0a6
 +
 +from __future__ import annotations
 +
-+from time import monotonic
 +from typing import TYPE_CHECKING
 +
 +from computer_use.errors import ComputerUseError
@@ -229,7 +227,6 @@ index 0000000..70ca0a6
 +# The driver's lookups: by an exact name, ID or program, and by a part of the Start menu name.
 +EXACT, PART = "nativeWindowsApplicationLookup", "nativeWindowsApplicationNamePart"
 +LOOKUP_TIMEOUT_MS = 1500
-+RUNNING_LOOKUP_S = 1.0  # for all the running programs together
 +MAX_NAME = 128
 +
 +
@@ -264,12 +261,6 @@ index 0000000..70ca0a6
 +    return found["applications"] if found["session"] == session else []
 +
 +
-+def _unnamed(application: Record) -> bool:
-+    """Whether a Windows application with a window is listed by its program's name, or its ID, for want of its own."""
-+    summary = application.get("windowSummary")
-+    return (summary is None or summary["count"] > 0) and application["identifier"] in (None, application["displayName"])
-+
-+
 +def _with_entry_name(application: Record, entries: list[Record], name: str, programs) -> Record:
 +    """The running application, with its launch entry's name as an alias when just one name surely is its own."""
 +    own = [entry for entry in entries if is_entry(application, entry, programs)]
@@ -299,17 +290,8 @@ index 0000000..70ca0a6
 +    if directory["platform"] == "windows" and {EXACT, PART} <= set(native.port.connection.capabilities):
 +        session = directory["session"]
 +        installed = await _look_up(native.launchable_with, session, name.strip(), LOOKUP_TIMEOUT_MS)
-+        entries = list(installed)
-+        if not any(is_called(item, name) for item in installed):
-+            # The user may call a running application otherwise than its Start-menu entry does.
-+            until = monotonic() + RUNNING_LOOKUP_S
-+            for item in filter(_unnamed, running):
-+                left = round((until - monotonic()) * 1000)
-+                if left <= 0:
-+                    break
-+                entries += await _look_up(native.launchable, session, item["displayName"], left)
 +        programs = running_programs()
-+        running = [_with_entry_name(item, entries, name, programs) for item in running]
++        running = [_with_entry_name(item, installed, name, programs) for item in running]
 +        installed = [{**item, "closed": not may_run(item, programs)} for item in installed]
 +    called = [item for item in installed if is_called(item, name)]
 +    # With a second of the name, or one that may be running, the name does not say which one is meant.
@@ -827,10 +809,10 @@ index f3c2d72..de5e570 100644
              InvokeOpen(markSending => OpenEntry(entry, markSending), sending);
 diff --git a/tests/unit_tests/test_closed_apps_by_name.py b/tests/unit_tests/test_closed_apps_by_name.py
 new file mode 100644
-index 0000000..d787a46
+index 0000000..509ca21
 --- /dev/null
 +++ b/tests/unit_tests/test_closed_apps_by_name.py
-@@ -0,0 +1,442 @@
+@@ -0,0 +1,418 @@
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +"""``list_apps(closed=name)``: the running applications, and the closed one of exactly that name."""
@@ -1006,30 +988,21 @@ index 0000000..d787a46
 +
 +
 +class Lookup(Directory):
-+    """Lookups that find an entry by its name, its ID or its program's, or by a part of its name, as the driver does."""
++    """A lookup that finds an entry by a part of its name, as the driver does."""
 +
 +    async def launchable_with(self, part, *, timeout_ms):
 +        found = await super().launchable_with(part, timeout_ms=timeout_ms)
 +        return {**found, "applications": [
 +            each for each in self.found if part.casefold() in each["displayName"].casefold()]}
 +
-+    async def launchable(self, name, *, timeout_ms):
-+        found = await super().launchable(name, timeout_ms=timeout_ms)
-+        keys = {name.casefold(), f"{name}.exe".casefold()}
-+        return {**found, "applications": [each for each in self.found if keys & {
-+            each["displayName"].casefold(), (each["identifier"] or "").casefold(),
-+            (each["path"] or "").rpartition("\\")[2].casefold()}]}
 +
-+
-+def test_when_the_users_name_is_no_entrys_a_program_shown_by_its_file_is_looked_up(programs):
-+    """"Google 浏览器" is no Start-menu name, and a Chrome window that declares no ID is listed as "chrome"."""
++def test_when_no_entry_has_the_users_name_nothing_more_is_looked_up(programs):
++    """"谷歌浏览器" is no Start-menu name on an English Windows. Looking each window's program up took 0.5 s more
++    before the task's first read, and could find nothing to open."""
 +    programs.append(CHROME_RUNS)
-+    rows = [window("chrome"), window("Files", "Files.Id", aliases=["files"]),
-+            window("hidden", windowSummary={"count": 0, "titles": []})]
-+    directory = Lookup("windows", rows, [CHROME])
-+    assert listed(directory, "Google 浏览器") == [
-+        ("chrome", True, ("Google Chrome",)), ("Files", True, ("files",)), ("hidden", True, ())]
-+    assert [name for name, _ in directory.asked] == ["Google 浏览器", "chrome"]  # not one that has its name
++    directory = Lookup("windows", [window("chrome"), window("other")], [CHROME])
++    assert listed(directory, "谷歌浏览器") == [("chrome", True, ()), ("other", True, ())]
++    assert [name for name, _ in directory.asked] == ["谷歌浏览器"]
 +
 +
 +@pytest.mark.parametrize("name", ["Chrome", "Google Chrome"])
@@ -1046,21 +1019,6 @@ index 0000000..d787a46
 +    directory = Lookup("windows", [window("chrome", windowSummary={"count": 0, "titles": []})], [CHROME])
 +    listed(directory, "Chrome")
 +    assert directory.asked
-+
-+
-+def test_a_window_whose_name_came_too_late_is_looked_up_by_its_id():
-+    late = window(CALCULATOR["identifier"], CALCULATOR["identifier"], aliases=["ApplicationFrameHost"])
-+    directory = Lookup("windows", [late], [CALCULATOR])
-+    assert listed(directory, "计算")[0][2] == ("ApplicationFrameHost", "Calculator")
-+    assert directory.asked[1][0] == CALCULATOR["identifier"]
-+
-+
-+def test_looking_running_programs_up_ends_with_its_time(monkeypatch, programs):
-+    clock = iter([0.0, 0.0, 0.4, 5.0])
-+    monkeypatch.setattr(closed_apps, "monotonic", lambda: next(clock))
-+    directory = Lookup("windows", [window(name) for name in ("a", "b", "c", "d")])
-+    assert [name for name, *_ in listed(directory, "Notes")] == ["a", "b", "c", "d"]
-+    assert directory.asked == [("Notes", 1500), ("a", 1000), ("b", 600)]
 +
 +
 +def test_no_name_is_given_when_processes_cannot_be_listed(monkeypatch):
