@@ -57,19 +57,24 @@ FORGET_AFTER_S = 0.3  # how often a session that worked on a task looks whether 
 IN_FLIGHT_S = 0.25  # what comes this soon after a new turn began may still be the reply to the last one
 ASK_WAIT_S = 3.0  # with nothing to say, the model may send nothing back at all: a second question then ends unanswered
 SILENT_S = 1.5  # a turn of the brain's that the model has sent nothing for by then is asked again: 95 of 100 begin in 0.9 s
+SILENT_ALONE_S = 6.0
 PICTURE_SEEN_S = 1.2
 PICTURE_SENT_S = 10.0
+SPOKEN_S = 5.0
 SPEAKS_S = 0.3  # a brain's reply that has spoken this long with no call is a talk: its calls come before any speech
 
 MARK = "[DESKTOP TASK]"
 AGAIN = "Your last reply was cut and none of it was run. Decide the next step again from the latest result and picture."
 NOTE_BY_CALL = ("Stop acting for a moment and write a short progress note for yourself: which parts of the task are done (name "
-                "the items), which remain, and what the screen showed that you must remember. Call finish now with the note "
+                "the items), which remain, what you tried that did not work and must not be repeated (where you pointed, what "
+                "happened), and what the screen showed that you must remember. Call finish now with the note "
                 "as its answer. This call does not end the task. Say nothing.")
 NEW_TASK = "A new record starts here. Nothing said before it about a desktop task counts."
 GO_ON = "Go on with the task."
 TAKEN = f"Taken. Its result comes as text in the next {MARK} turn. Do not repeat the call."
 CUT = "Not run: the person spoke."
+TOO_LATE = "Not run: this call came too late, so it was dropped."
+DROPPED = "Not run, because it came too late: {names}. If that is still right, call it again now, with no words before it."
 DECIDE_S = 0.5  # the most a turn waits for the app's word on a sentence just answered
 ACCEPTED = "started"  # live_voice's answer to a request that the task was given
 AHEAD = frozenset({*ACTIONS, STEPS, PRESS})  # what the task may take from the reply to the sentence itself
@@ -130,6 +135,7 @@ class _Owed:
     spoke_at: float | None = None  # when its speech began
     replaced_at: float | None = None  # when a newer turn began before anything of this reply came
     late: list[tuple[str, str]] = field(default_factory=list)  # calls that came after the cut: (id, name)
+    drops_as: str = CUT
     over: asyncio.Event = field(default_factory=asyncio.Event)
 
     def end_early(self) -> None:
@@ -146,6 +152,7 @@ class _Owed:
         now = time.monotonic()
         self.spoke_at = self.spoke_at or now
         if not self.reply.calls and now - self.spoke_at >= SPEAKS_S:
+            self.drops_as = TOO_LATE
             self.over.set()
 
 
@@ -198,6 +205,7 @@ class _Link:
         self.leaving = self.worked = self.showing = False
         self.rules = session.rules
         self._last: _Owed | None = None
+        self.dropped: list[tuple[str, str]] = []
         self._cancelled: set[str] = set()
         self._opened = time.monotonic()
         self._reader: asyncio.Task[None] | None = None
@@ -259,8 +267,10 @@ class _Link:
                 await self.session.ear.unanswered(head.sentence)
 
     def cut_brain(self) -> None:
+        self.dropped = []
         for owed in self.owed:
             if owed.brain is not None:
+                owed.drops_as = CUT
                 owed.end_early()
 
     def forget(self, sentence: Sentence) -> None:
@@ -349,12 +359,14 @@ class _Link:
         owed.speaks(content)
         if content.get("turnComplete"):
             for call_id, name in owed.late:
-                await self.answer(call_id, name, CUT)
+                await self.answer(call_id, name, REFUSED if owed.drops_as != CUT and (name == INTENT or name in INTENTS) else owed.drops_as)
             owed.over.set()
 
     async def _brain_call(self, owed: _Owed, brain: SessionBrain, call: dict) -> None:
         if owed.over.is_set():  # the server may still cancel it: answered once the reply has ended
             owed.late.append((call["id"], call["name"]))
+            if owed.drops_as != CUT and call["name"] != INTENT and call["name"] not in INTENTS and call["id"] not in brain._names:
+                self.dropped.append((call["id"], call["name"]))
         elif call["name"] == INTENT or call["name"] in INTENTS:
             log.warning("Refused a %s call in a reply to the brain", call["name"])
             await self.answer(call["id"], call["name"], REFUSED)
@@ -648,6 +660,8 @@ class SessionBrain:
             await self._session.drop(link, "TimeoutError")  # what it still owes is unknown: neither side can go on
             raise
         self.answered, self._asked_again = True, False
+        if owed.reply.calls:
+            link.dropped = []
         reply, self.usd = replace(owed.reply, text=owed.reply.text.strip(), usd=self.usd), 0.0
         if self._noting:
             self._noting = False
@@ -674,15 +688,21 @@ class SessionBrain:
         self._linked()
         return owed
 
+    def _still_spoken(self, owed: _Owed) -> bool:
+        return self.link is not None and any(other.started for other in self.link.owed if other is not owed)
+
     async def _end_if_silent(self, owed: _Owed) -> None:
         """A turn that the model has sent nothing for after a while ends, to be asked again."""
         def answered() -> bool:
             return owed.started or owed.over.is_set() or self._gone()
 
-        await self._session.wait(answered, SILENT_S)
+        most = SILENT_ALONE_S if self._session.ear is None else SILENT_S
+        await self._session.wait(lambda: answered() or not self._still_spoken(owed), SPOKEN_S)
+        await self._session.wait(answered, most)
         if not answered():
             self._asked_again = True
-            log.info("The model sent nothing for %.1f s: asked again", SILENT_S)
+            log.info("The model sent nothing for %.1f s: asked again", most)
+            owed.drops_as = TOO_LATE
             owed.end_early()
 
     async def _turn(self) -> _Owed | None:
@@ -716,7 +736,9 @@ class SessionBrain:
         # Said once: with the same question again, it would tell the model to forget the task and window it has just read.
         fresh = [NEW_TASK] if link.worked and not self._names and not self.answered and not self._new_said else []
         self._new_said = True
-        return "\n\n".join([MARK, *fresh, *(self._texts or [GO_ON])])
+        names = " and ".join(dict.fromkeys(name for call_id, name in link.dropped if call_id not in link._cancelled))
+        dropped, link.dropped = [DROPPED.format(names=names)] if names and not self._noting else [], []
+        return "\n\n".join([MARK, *fresh, *dropped, *(self._texts or [GO_ON])])
 
     def takes(self, call: dict) -> bool:
         """Whether this call is new. One sent twice is one call; one with no id gets one, to answer it by."""
@@ -884,7 +906,9 @@ class OneSession:
         if brain.link is not None:
             for owed in brain.link.owed:
                 if owed.brain is brain:
+                    owed.drops_as = CUT
                     owed.end_early()
+            brain.link.dropped = []
             brain.link = None
         if self.hands is not brain:
             return

@@ -541,7 +541,7 @@ class TaskOutcome:
         if len(code) > 16000 or not (self.restricted or self.save_requested or self.boxes
                                      or self.digits or self.equals or self.operators or self.captions):
             return None
-        if not re.search(r'\.(?:click|perform_action|press_key|type_text)\b|\bgetattr\b', code):
+        if not re.search(r'\.(?:click|perform_action|press_key|type_text|paste)\b|\bgetattr\b', code):
             return None
         try:
             tree = ast.parse(code)
@@ -552,7 +552,7 @@ class TaskOutcome:
         if self.captions:
             for call in ast.walk(tree):
                 if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
-                        and call.func.attr == "type_text"):
+                        and call.func.attr in ("type_text", "paste")):
                     continue
                 node = call.func.value
                 if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)

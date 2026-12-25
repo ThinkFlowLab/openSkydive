@@ -17,10 +17,11 @@ import asyncio
 import threading
 import time
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
-from openskydive_bridge import authorizer
+from openskydive_bridge import authorizer, live_brain
 from openskydive_bridge.app_bindings import Bindings
 from openskydive_bridge.confirmation import STEERED_NOTE
 from openskydive_bridge.element_check import ElementCheck
@@ -278,6 +279,13 @@ FILE, SHELL = 'computer.app("Finder").point((5, 5), window=0)', 'computer.app("T
 async def test_pasted_text_is_asked_about_and_shown():
     for code in ('computer.app("Terminal").paste("rm x\\n")', 'computer.app("Terminal").element(7).paste("rm x\\n")'):
         assert await asked(code, confirm=False) == ['Run in Terminal: "rm x⏎"?']
+
+
+async def test_text_that_may_be_pasted_is_asked_about_and_shown(monkeypatch):
+    monkeypatch.setattr(live_brain.sys, "platform", "linux")
+    code = live_brain.translate("type", {"app": 1, "title": "Go on", "text": "rm тест", "enter": True}, None)["code"]
+    asks = await asked(code.replace("computer.app(1)", 'computer.app("Terminal")'), confirm=False)
+    assert len(asks) == 1 and asks[0].startswith('Run in Terminal: "rm тест"') and "\u23ce" in asks[0]
 
 
 @pytest.mark.parametrize("keys", ["cmd+v", "Ctrl+Shift+V", "shift+Insert"])
@@ -651,3 +659,64 @@ async def test_an_open_app_the_system_lists_under_another_name_is_not_asked_abou
     steps.apps = MAC
     await steps.step("Fill it in", code)
     assert len(steps.questions) == 3
+
+
+def _live(name, scoped, plain, **args):
+    from openskydive_bridge import live_brain
+
+    code = live_brain.translate(name, {"app": 1, "title": "Work", **args}, None)["code"]
+    code = code.replace(live_brain._read(0), 'app.read(view="both", window=0)') if plain else code
+    code = code.replace("import time\ntime.sleep(0.5)\n", "") if scoped else code
+    return code.replace("computer.app(1)", "computer.app('Terminal')")
+
+
+@pytest.mark.parametrize("scoped", [True, False])
+@pytest.mark.parametrize("calls", [[("type", {"text": "ls"}), ("key", {"key": "Return"})], [("type", {"text": "ls", "enter": True})],
+                                   [("type", {"element": 7, "text": "ls"}), ("key", {"element": 7, "key": "Return"})]])
+async def test_the_read_after_a_live_action_changes_no_question(calls, scoped):
+    asked_with = []
+    for plain in (True, False):
+        steps = in_terminal(scope=OneApp("Terminal") if scoped else EveryApp())
+        for name, args in calls:
+            await steps.step("Work", _live(name, scoped, plain, **args))
+        asked_with.append(list(steps.questions))
+    assert asked_with[0] == asked_with[1] != []
+
+
+@pytest.mark.parametrize("tried", [
+    "app.type_text('rm')", "text = 'rm'", "(text := 'rm')", "go()", "exec('x')", "[app.read() for a in b]", "app.read(lambda: 1)", "getattr(app, 'x')()",
+    "import os", "for a in b: app.read()", "del text", "read()"])
+@pytest.mark.parametrize("where", ["try:\n    {}\nexcept ValueError:\n    raise\n    SAY", "try:\n    app.read()\nexcept ValueError:\n    {}\n    raise\n    SAY",
+                                   "try:\n    app.read()\nexcept ValueError:\n    raise\n    SAY\nelse:\n    {}",
+                                   "try:\n    app.read()\nexcept ValueError:\n    raise\n    SAY\nfinally:\n    {}"])
+def test_code_that_may_go_two_ways_is_straight_only_when_it_just_reads(tried, where):
+    from openskydive_bridge.runs_commands import _straight
+
+    where = where.replace("SAY", "print('Window 2 has closed, so the whole app is read.')")
+    assert not _straight(where.format(tried)) and _straight(where.format("app.read()"))
+
+
+@pytest.mark.parametrize("handled", ["print(gone)", "if 'busy' in str(gone):\n        raise\n    print(gone)", "raise"])
+def test_a_try_of_the_model_s_own_does_not_let_the_enter_after_it_go_unasked(handled):
+    from openskydive_bridge.runs_commands import _straight
+
+    assert not _straight("app.type_text('ls')\ntry:\n    app.read(window=2)\nexcept ComputerUseError as gone:\n    " + handled)
+
+
+@pytest.mark.parametrize("ended, asked", [("Tree: unchanged", 1), ("Window 2 has closed, so the whole app is read.\nTree: full", 2)])
+async def test_an_enter_is_asked_about_when_the_window_with_the_agreed_text_has_closed(ended, asked):
+    from openskydive_bridge.jiuwen_agent import JiuwenAgent
+    from openskydive_bridge.live_brain import _read
+
+    steps, agent = in_terminal(), JiuwenAgent({})
+    agent._authorize = steps.authorize
+
+    async def call(name, inputs):
+        return SimpleNamespace(success=True, error=None, data={"content": f"Action [dispatched]: #1 Window 2 / key.\n{ended}"})
+
+    for act in ('app.type_text("ls")', 'app.press_key("Return")'):
+        code = f'app = computer.app("Terminal")\n{act}\n{_read(2)}'
+        assert isinstance(await screen({"title": "List", "code": code}, steps.authorize, element_check=steps._check), Call)
+        await agent._limited_call(call, "computer_use", {"title": "List", "code": code})
+        steps.authorize.step_ended("tool_result", {"result": ""})
+    assert len(steps.questions) == asked

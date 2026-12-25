@@ -42,21 +42,26 @@ import math
 import os
 import re
 import struct
+import sys
 import time
 from dataclasses import dataclass
+from difflib import SequenceMatcher
+from functools import lru_cache
 from pathlib import PurePath
 from typing import Any, Callable, Iterable, Mapping
 
-from . import code_loop, live_gemini, live_qwen, preamble
+from . import code_loop, first_look, live_gemini, live_qwen, preamble
 from .agent_choice import BRAIN_VARIABLE
 from .authorizer import INTERRUPTED
 from .brain_port import BrainWire, Reply
 from .confirmation import STEERED_NOTE
-from .element_labels import ElementLabels
+from .element_labels import ElementLabels, same_element, tree_labels
 from .id_ledger import RENUMBERED_SAID, STALE_IDS
 from .gate import needs_confirmation
 from .model_config import MODEL_VARIABLE
 from .openjiuwen_shapes import AgentFailed
+from .restart import NO_UNIQUE_MATCH, NOT_FOUND
+from .tree_lines import elements_on, shared_roles
 from .voice_numbers import in_digits
 from .voice_proxy import proxy_for
 
@@ -80,6 +85,8 @@ STEPS, PRESS = "steps", "press"
 STEPS_MOST = 40
 WATCH = "watch_and_click"
 STEP_ACTIONS = ("click", "type", "key", "drag", "scroll")
+NEW_STEPS_KEEP, OLD_STEPS_KEEP = 6000, 9000
+STEP_KEEP, OLD_STEP_KEEP, OLD_STEP_LEAST = 300, 90, 50
 RESULT_KEEP = 12000  # characters of one result's text the model is given at a time; a longer one is given in parts
 MORE_PARTS = ("[This is part {part} of {parts} of this window's elements. When what you need is not listed here, call "
               "look with this app and part={next} before you point at it with at.]")
@@ -90,6 +97,7 @@ CUT_REST = "[{left} more characters are not shown.]"
 _APP = {"type": "integer", "description": "The app's number from apps."}
 _DOUBLE = {"type": "boolean", "description": "A double-click (select a word, open an item); two single clicks are "
                                               "not one."}
+_RIGHT = {"type": "boolean", "description": "A right click, which opens the context menu of what is clicked."}
 _TITLE = {"type": "string", "description": "A short imperative title of this step, in the request's language."}
 _AT = {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2,
        "description": "[x, y] on a 0-1000 grid across the latest picture of this app (x from the left edge, y "
@@ -109,13 +117,14 @@ BRAIN_TOOLS: tuple[dict, ...] = (
                                                                      "gives it. Later looks stay on it."},
            "part": {"type": "integer", "description": "Only when a result says it is part of a window's elements: the "
                                                       "part to read."}}, ["app"]),
-    _tool("open", "Start an app that apps does not list because it is not running, by the name the system knows it "
-          "by (Notepad, Calculator, File Explorer). Then call apps: the started app gets its number there.",
+    _tool("open", "Start an app that is not running, by its name exactly as apps writes it, or, when apps does not list "
+          "it, by the name the system knows it by (Notepad, Calculator, File Explorer). You are then told "
+          "the number that the app got; if not, call apps.",
           {"app_name": {"type": "string", "description": "The app's name, such as Notepad."}, "title": _TITLE},
           ["app_name", "title"]),
     _tool("click", "Click a numbered element, or a spot of the latest picture. Then the window is read again."
           " One action: when the picture already shows the next targets too, use steps instead.",
-          {"app": _APP, "title": _TITLE, "element": _ELEMENT, "at": _AT, "double": _DOUBLE}, ["app", "title"]),
+          {"app": _APP, "title": _TITLE, "element": _ELEMENT, "at": _AT, "double": _DOUBLE, "right": _RIGHT}, ["app", "title"]),
     _tool("type", "Type text into a numbered element (or, without one, where the app's focus is). Then the "
           "window is read again. One action: when the picture already shows the next targets too, use steps instead.",
           {"app": _APP, "title": _TITLE, "text": {"type": "string"}, "element": _ELEMENT,
@@ -142,7 +151,7 @@ BRAIN_TOOLS: tuple[dict, ...] = (
           {"app": _APP, "actions": {"type": "array", "minItems": 1, "maxItems": 16, "items": {
               "type": "object", "required": ["do", "title"], "properties": {
                   "do": {"type": "string", "enum": list(STEP_ACTIONS)}, "title": _TITLE,
-                  "element": _ELEMENT, "at": _AT, "double": _DOUBLE,
+                  "element": _ELEMENT, "at": _AT, "double": _DOUBLE, "right": _RIGHT,
                   "text": {"type": "string", "description": "type: the text."},
                   "replace": {"type": "boolean"}, "enter": {"type": "boolean"},
                   "key": {"type": "string", "description": "key: a key or combination."},
@@ -168,7 +177,7 @@ BRAIN_PROMPT = (
     "How to work:\n"
     "1. You are given the running apps and, when one app has a window, a look at it. Use the app that is already "
     "open; call look to read another app, apps to list them again. When the task needs an app that apps does not "
-    "list, start it with open, then call apps for its number.\n"
+    "list, start it with open; you are told its number then, and if not, call apps.\n"
     "2. Plan from the picture. When it already shows the targets of the next several steps and none of them opens, "
     "moves or reloads anything, do them all in one steps call, in order: every key of a number or a sum on a "
     "keypad, every field of a form, every matching checkbox in view, a tool and then a colour. You get one picture "
@@ -216,9 +225,12 @@ ENDS = ("Not finished yet, one question first: is the task about a list or a pag
 # A final answer that itself says the result is off: sent back once, to be fixed before the task ends.
 ADMITS = re.compile(r"\b(?:but|however|instead|wrong|incorrect|mistake|error|failed|unable|could not|cannot)\b|"
                     r"但|却|错|未能|无法|不正确", re.I)
+_CANNOT = re.compile(r"\b(?:could not|cannot|unable)\b|未能|无法", re.I)
 MISSED = ("Not finished: your last click changed nothing in the picture, so what it was for is not done. Look at the app, do it "
           "again with an element number, and finish only when the picture shows it. If the task was done before that click, "
           "call finish again.")
+REFUSED_LAST = ("Not finished: your last action was refused and did nothing (see its result), so what it was for is not done. Look at "
+                "the app and do it another way. If the task was done without it, call finish again.")
 OFF = ("Not finished: your answer says the result is not what the task asked. Fix it now (clear or undo, then do the "
        "wrong or missing steps again) and finish with what the last picture then shows. If it cannot be done, call "
        "finish again and say why.")
@@ -226,6 +238,14 @@ UNSEEN = ("Not finished: your answer has {numbers}, but the app shows {shown}. T
           "something was entered wrong. Look at the app, clear it, enter it again and check each number. Finish only with a "
           "number that the app shows.")
 UNSEEN_MOST = 3
+NOT_IN_LIST = ("Not finished: your answer has {numbers}, which the last list of the app's controls does not have. The list can leave "
+               "things out. Compare the number with the last picture, digit by digit. If it is the same there, call finish again and "
+               "change nothing; if it is not, correct it first.")
+_APP_KEY = re.compile(r"computer\.app\('[^'\n]*'\)")
+_TREE_IS = re.compile(r"^Tree: (.*)$", re.M)
+_LEFT_OUT = re.compile(r"^[+~]?[\t ]*(?:(?:Element \d+: )?Children\b(?![^:\n]*: 0/)[^\n]*(?:partial|offsets? [1-9])|"
+                       r"(?:Window|Captured|Application)[^:\n]* tree partial:)", re.M)
+_ELEMENT_NUMBER = re.compile(r"(?:^[+~-]?[\t ]*|\| ?|\bElement )\d+(?=[ :])", re.M)
 _DIRECTION = re.compile("[\u200e\u200f]")  # the driver writes these between a display's numbers
 _GROUPS = re.compile(r"(?<=\d)[\u202f\u00a0,.'’](?=\d{3}(?!\d))")  # what may stand between a number's thousands
 REPEATED = ("Not run: this same action just failed ({error}), and nothing has changed since. Change it, or do "
@@ -236,9 +256,12 @@ NO_EFFECT = ("This picture is the same as the one before your click at a point: 
 WORKED = " Your clicks at points that did change the picture in this app before: {points}."
 UNMOVED = "This picture is the same as the one before the scroll: the content did not move, so it ends here."
 NOTE = ("Stop acting for a moment. In words only, with no tool call, write a short progress note for yourself: "
-        "which parts of the task are done (name the items), which remain, and what the screen showed that you must "
-        "remember. The conversation will continue from this note and the latest picture.")
-YOUR_NOTE = "Your progress note, written just before this record was made:"
+        "which parts of the task are done (name the items), which remain, what you tried that did not work and must not be "
+        "repeated (where you pointed, what happened), and what the screen showed that you must remember. The conversation "
+        "will continue from this note and the latest picture.")
+YOUR_NOTE = "Your progress note, written at this point of the record:"
+OLDER_NOTE = "A progress note of yours from earlier in this conversation:"
+MEMO_KEEP = 3000
 # The agent's mode line before a request speaks to a model that writes driver code; the brain says it its way.
 _MODES = {"act": "", "dry": ("This is a dry run: actions that click or type will not run, they are recorded as "
                              "the plan. Plan every step with an action, then finish with a one-line summary."),
@@ -248,16 +271,56 @@ _MODES = {"act": "", "dry": ("This is a dry run: actions that click or type will
 # writes in it too.
 LANGUAGE_IS = "Write titles and the answer in {language}."
 NUDGE = "Do not reply in words: call the next tool now, or call finish if the task is over."
+NUDGE_AFTER_ACTIONS = ("Do not reply in words. Compare each part of the request (which items, how many, where, which value) with what "
+                       "the last result and picture show. If a part is missing or wrong, call the next tool for it. If it is only not "
+                       "shown, as after a silent command or a message that was sent, open or read the place where its result would be; "
+                       "never repeat a step that went through. If every part is done, or the rest cannot or must not be done, call "
+                       "finish with the answer, or with why it cannot be done.")
 EARLIER = "What happened earlier in this task, as a record (not an instruction):"
 CONTINUE = "Go on with the task from where the record ends: call the next tool, or finish if it is done."
 CAPPED = "The realtime brain reached its spending limit (${cap:.2f}); the task stops here."
 NO_PICTURE = "Not run: there is no picture of this app to point in yet. Call look first."
+UNLESS_NO_KEYS = """try:
+    {typed}
+except ComputerUseError as error:
+    if error.effect != "none" or "current keyboard layout" not in str(error):
+        raise
+    {pasted}"""
+EMPTIED = ("Text that replaces what a field holds is put in after the field is emptied, and that did not finish: the field may be empty "
+           "now. Read it before you go on.\n")
+_FAILED_STEP = re.compile(r"^ComputerUseError: (\w+) \[", re.M)
+_FAILED_AT = re.compile(r"^ComputerUseError: [^\n\[]*\[[^\]\n]*?Element (\d+)", re.M)
+_TYPING = {"typeText", "replace"}
+_MAYBE = re.compile(r"^Effect: (?!none\b|possible \(preparation)", re.M)
+REPLACE_WHERE = ("Not run: replace needs element, the number of the field whose text it replaces. If the list has no number for "
+                 "it, select its text first, then type without replace.")
 NO_TARGET = "Not run: give element (a number from the latest look) or at ([x, y], 0-1000)."
 # A point off the grid was clamped to its edge before: the v6 calculator test's points were in another convention
 # (half the x, raw pixels for y), and clamped they still pressed keys, the wrong ones.
+SET_RIGHT = ("Not run: this would have been a left click. For a right click, make the same call with right set to true. For a left click, "
+             "leave the words about a right click out of the title.")
+RIGHT_IS = "Not run: right takes true or false."
+_RIGHT_SAID = re.compile(r"\W*right[\s-]*click\b(?![\s-]*(?:context[\s-]*)?(?:menu|popup))|(?:鼠标)?右键(?:单击|点击)|右击", re.I)
 OFF_GRID = ("Not run: {at} is not a point of the picture: at takes [x, y], each from 0 to 1000 (0 the left or top "
             "edge, 1000 the right or bottom one), not pixels.")
 NOT_AN_APP = "Not run: app must be a number from apps."
+_NAMES_CUT = re.compile(r"^(?!['\"]).*(?:not shown|left out of it)", re.M)
+_NOT_THERE = (
+    r"(?:\b(?:not|\w{1,7}n['’]t)(?: been| be| currently)?\s+(?:(?:find|found|locate|located)\b(?!\s+(?:any\s+)?(?:other|problem|issue|error))|"
+    r"(?:installed|exist|available)\b|(?:on|in) (?:this|your|the) (?:computer|system|machine|list)\b)|"
+    r"\b(?:can ?not|can['’]t|could not|couldn['’]t|unable to|failed to)(?: be)? (?:find|found|locate|located|open|opened|launch|launched|start|started)\b|"
+    r"\bno such\b|\bno (?:app|application|program) (?:called|named)\b|"
+    r"\bне\s+(?:был[аои]?\s+)?(?:наш[её]?л|найден|установлен|обнаружен|существует|(?:удалось|удаётся|смог|смогла|могу) (?:найти|открыть|запустить))\w{0,3}|"
+    r"\bнет\s+(?:такого|такой|программы|приложения|на)\b|"
+    r"(?:没有?|没能|未能?|无法)(?:找到|安装|装|打开|启动)|没有(?:名为|叫)|(?:电脑|系统)[^，。！？\n]{0,4}没有|找不到|打不开|不存在)")
+_GOES_ON = r"(?:\b(?:and|but|so|then|now|first|until|before|и|но|а|сначала|теперь|поэтому)\b|但|所以|现在|然后|后来)"
+_NEAR = rf"(?:[ \"'“”‘’«»《》]{{1,3}}(?!{_GOES_ON})[a-zа-яё'’]{{1,20}})"
+_ASKS = re.compile(r"[?？]\s*$|^\W*(?:please|if|请|如果|пожалуйста|если)", re.I)
+_JOINS = re.compile(r"\b(?:but|however|но)\W{1,3}(?:\w{1,20}\W{1,3})?$|[但却]\w{0,3}\W{0,3}$", re.I)
+_BECAUSE = re.compile(r"\b(?:because|since|потому|так как)\b|因为|[:：]\s{0,3}$", re.I)
+_NO_SUCH_APP = re.compile(r"\s*ComputerUseError[^\n]*(?:no unique match|application not found|No Windows launch entry matches|"
+                          r"No observed running window matches|multiple running instances match)")
+_APPS_IN_CODE = re.compile(r"print\(computer\.list_apps\(\)\)|computer\.list_(?:apps\(\)|windows\(app_name=\.\.\.\))")
 ALREADY_RUNNING = ("Not run: {name} is running already as app {app}; opening it again could start a second copy. "
                    "Use app {app}.")
 NOT_RUNNING = ("Not run: app {app} is not running (no window), so this would start a second copy. Use the running "
@@ -276,6 +339,11 @@ GIVEN = {"click": "That control's number was gone, so nothing was clicked. It wa
                   "(done for you):",
          "apps": "The running apps (listed for you):",
          "look": "A look at app {app} (read for you), its picture below:"}
+OPENED_AS = "The app you opened is app {app} ({name}). Use this number for it."
+NO_WINDOW_YET = "No window of it has been read yet: call look for this app before you act in it."
+OPENED_UNSURE = ("It is not certain which of these is the app you opened, or its window is not there yet. Read the list, "
+                 "call apps again if it is not in it, and call look before you act in it.")
+_OPENED_APP = re.compile(r'^(?:App: |Window \d+[^\n]*?, App: )"((?:[^"\\]|\\.)*)"', re.M)
 # A run that ended before the model was told of the look at its start: what that look showed stays here (``run_over``).
 KEPT_BACK = ("App {app}, the one in front, was read. What it shows stays on this computer while the person is still speaking. "
              "If their words so far ask for something in this app, call look. Otherwise call listen.")
@@ -294,7 +362,8 @@ RESET_DROPPED = ("Not run: the driver was reset after this action was planned (a
                  "whole look follows; decide from it.")
 REACT_MOST = 2  # relooks in a row the brain makes for a reset, before an action of the model's goes through
 # A page that draws a control anew (a list after each tick) retires the number it had, and the driver refuses that number.
-_SENT = re.compile(r"^Action \[dispatched\]", re.M)
+_SENT = re.compile(r"^Action \[(?:dispatched|verified)\]", re.M)
+_ERROR_LINE = re.compile(r"^ComputerUseError\b", re.M)
 _RETIRED = re.compile(r"^ComputerUseError: [^\n]*(?:element reference expired|the original reference was retired|"
                       r"element reference was not observed)", re.M)
 REDRAWN = ("The app drew that control anew, so its number is gone. This look is new: find the control in it, check what is "
@@ -341,14 +410,45 @@ def _names_app(wanted: str, name: str, titles: list[str]) -> bool:
     return any(t.strip().lower() == w or t.strip().lower().endswith((" - " + w, " \u2014 " + w)) for t in titles)
 
 
+_QUOTED = re.compile(r"'(?:[^'\\\n]|\\.)*'|\"(?:[^\"\\\n]|\\.)*\"")
+_RUNNING_NAME = re.compile(r"app=(\d+) '([^'\n]*)' \(running\)")
 _RUNNING_LINE = re.compile(r"app=(\d+) '([^'\n]*)' \(running\)[^\n]*?· [1-9]\d* windows?([^\n]*)")
 _DATA_URL = re.compile(r"^data:(image/[a-z0-9.+-]+);base64,(.*)$", re.S | re.I)
 _BOILER = re.compile(r",? ?Secondary Actions: (?:doDefault, )?showContextMenu|Value: ￼+,? ?|￼")
+_EMPTY_VALUE = re.compile("Value: ￼+,? ?|￼")
+_NUMBERED = re.compile(r"^([+~ ]?)(\t*)((?:[A-Za-z ]+: )?\d+ .*)$")
+_HIDDEN = re.compile(r"^(?:[A-Za-z ]+: )?\d+ (?:(?:\([* ]\)|\[[x -]\]) )?(?:alert|application|browser|button|cell|check ?box|close button|code|color well|column|"
+                     r"column header|combo box|container|date field|dialog|disclosure triangle|document|filler|grid|handle|header item|heading|image|"
+                     r"incrementor|link|list|list item|menu|menu bar|menu bar item|menu button|menu item|outline|panel|pop-?up button|popover|"
+                     r"progress indicator|radio button|row|row header|ruler|scroll area|scroll ?bar|section|separator|sheet|slider|spinner|"
+                     r"split button|split group|static text|switch|tab|tab group|table|text|text area|text field|time field|toggle button|toolbar|tree|"
+                     r"tree item|unknown|value indicator|web area|window) \((?=(?:[^()\n]*, )?hidden(?:, |\)))[^()\n]*\)(?=[ ,]|$)")
+_USUAL = re.compile(r"(\"(?:[^\"\\]|\\.?)*(?:\"|$)|Value: [^,\"|]*)|,? ?(?<!: )Secondary Actions: (?:<unavailable>|(?<=[:,] )\"(?:[^\"\\]|\\.)*\"(?= \[name: |,|  | [|>;\[(]|$)|[^|\n;>\[\]\", ]|,(?! [A-Z][A-Za-z ]*(?: \[[^\]\n]*\])?: )| (?![ >\[;|])|"
+                    r" \[name: \"(?:[^\"\\]|\\.)*\"\])*")
+_NONE_SELECTED = re.compile(r"(\"(?:[^\"\\]|\\.?)*(?:\"|$)|Value: [^,\"|]*)|,? ?Selected children: 0(?=,|$)")
+_IN_MENU = re.compile(r"^(?:[A-Za-z ]+: )?\d+ (?:menu|menu item|separator)\b(?! button)")
+_NO_RANGE = re.compile(r"^(?:[A-Za-z ]+: )?\d+ (?:button|check box|container|menu|menu item|radio button|separator|toggle button)\b")
+_RANGE = re.compile(r"(\"(?:[^\"\\]|\\.?)*(?:\"|$))|,? ?Minimum: 0\.0, Maximum: 1\.0, Small step: 0\.0(?:, Range value: 0\.0)?(?=,|$)")
+_DIFFERENCE = re.compile(r"(?m)^(?:Tree: diff\b|[+~]\t)")
+_CHOICES = re.compile(r"^(?:[A-Za-z ]+: )?\d+ (?:\(\*\) )?combo box\b")
+_BARE = re.compile(r"^\d+ (?:container|filler|panel|section|unknown|separator(?: \((?:selectable|disabled)\))?)$")
+_ELEMENTS = re.compile(r"\"(?:[^\"\\]|\\.?)*(?:\"|$)|( \| ++)(?=(?:[A-Za-z ]+: )?\d+ )")
+_INSIDE = re.compile(r"\"(?:[^\"\\]|\\.?)*(?:\"|$)|((?<! )  +| > | ?; | \[)(?=\d+(?:[ \]]|$))")
+_SHARED = re.compile(r"(?m)^\t*(?P<label>[A-Za-z][A-Za-z ]*) \[elements? (?P<numbers>\d[^\]\n]*)\]: (?P<fact>.+)$")
+_IDLE = re.compile(r"(?:(?:<unavailable>|showContextMenu|clickAncestor|[^,\[\"]* \[name: \"(?:showContextMenu|click ancestor|SetFocus|AXShowMenu|AXScroll\w*)\"\])"
+                   r"(?:, |$))+")
+_ALIKE = re.compile(r"^(\t*)(?:(?:Elements|Items) \[.*\]:$|(Outline|(?:Visual |Visible )?[Rr]ecords)\b.*:)")
+_READ_NOTES = re.compile(r"^[+~ ]?\t*(?:Element \d+: )?(?:Children: (?:total unknown|0/\d+ read); partial: |Inspect subtree: app\.element\(|"
+                         r"Reading order: starting at display line |Child coverage remains incomplete )")
 _CROP = re.compile(r"magnified crop|Point preview", re.I)
 # The driver's own advice in a result is for a model that writes code; this one does not.
 _DRIVER_ADVICE = re.compile(r"(?m)^(?:Image point for window|Preview this point|App click|Global click|"
                             r"Coordinate target|Displayed pixels|Window reference|\d+ image\(s\) attached|"
                             r"Window \d+ tree partial|Reported input window).*$")
+_NO_TREE = re.compile(r"(?m)^Tree: deferred \([^)\n]*\)\.[^\n]*(?:\n(?:page = |print\(page\)|Continue with )[^\n]*)*")
+WITHOUT_TREE = ("The window's elements are not listed here: there was too much to list. If a look at this window has not listed them "
+                "either, do not look again for them: work from the picture, with at, and with keys.")
+STILL_ASKED = "{title} (may submit)"
 _UNCONFIRMED = re.compile(r"(?m)^OUTCOME: unconfirmed\b.*$")
 
 
@@ -448,20 +548,114 @@ def picture_size(b64: str) -> tuple[int, int] | None:
     return None
 
 
+def _hides(element: str) -> bool:
+    return all(_HIDDEN.match(part) and ("(hidden)" in part or _IN_MENU.match(part)) for part in _parted(element, _INSIDE))
+
+
+def _acts(line: str) -> bool:
+    actions = line.partition("Secondary Actions: ")[2]
+    return bool(actions) and _IDLE.fullmatch(actions) is None
+
+
+def _number(element: str) -> int:
+    return int(re.search(r"\d+", element)[0])
+
+
+def _parted(line: str, joins: re.Pattern[str]) -> list[str]:
+    cuts = [found.span(1) for found in joins.finditer(line) if found[1]]
+    return [line[start:end] for start, end in zip([0, *(end for _, end in cuts)], [*(start for start, _ in cuts), len(line)])]
+
+
+def _sharing(text: str) -> set[int]:
+    numbers: set[int] = set()
+    for shared in _SHARED.finditer(text):
+        if shared["label"] in ("Children", "Selected children") or (shared["label"] == "Secondary Actions" and _IDLE.fullmatch(shared["fact"])):
+            continue
+        for part in re.split("[,;]", shared["numbers"]):
+            ends = [int(number) for number in re.findall(r"\d+", part)]
+            if ends and ends[-1] - ends[0] < 10_000:
+                numbers.update(range(ends[0], ends[-1] + 1))
+    return numbers
+
+
+def _worded(shown: str, *others: re.Pattern[str]) -> str:
+    shown = _EMPTY_VALUE.sub("", shown)
+    for pattern in (_USUAL, *others):
+        shown = pattern.sub(lambda found: found[1] or "", shown).rstrip(", ")
+    return _BOILER.sub("", shown).rstrip(", ")
+
+
+def _whole(lines: list[str]) -> list[str]:
+    out: list[str] = []
+    hidden_at: int | None = None
+    bare: list[int] = []
+    alike: int | None = None
+    choice_at: int | None = None
+    cells = {number for line in lines for number in shared_roles(line)}
+    shared = _sharing("\n".join(lines)) | cells
+    for line, below in zip(lines, [*lines[1:], ""]):
+        numbered = _NUMBERED.match(line)
+        depth = len(line) - len(line.lstrip("\t"))
+        if hidden_at is not None and depth > hidden_at:
+            continue
+        hidden_at = None
+        if (heading := _ALIKE.match(line)) is not None:
+            at = len(heading[1]) - (heading[2] is not None)
+            alike = at if alike is None else min(alike, at)
+        elif alike is not None and numbered and depth <= alike:
+            alike = None
+        bare = [d for d in bare if d < depth]
+        if numbered and choice_at is not None and depth <= choice_at:
+            choice_at = None
+        if not numbered:
+            out.append(_BOILER.sub("", line[len(bare):] if line.startswith("\t") else line).rstrip(", "))
+            continue
+        parts = _parted(numbered[3], _ELEMENTS)
+        seen = [e for e in parts if _number(e) in cells or not _hides(e)]
+        if not seen:
+            hidden_at = None if choice_at is not None else depth
+            continue
+        if any(map(_CHOICES.match, parts)):
+            choice_at = depth
+        detailed = len(below) - len(below.lstrip("\t")) > depth and not (_NUMBERED.match(below) or _ALIKE.match(below))
+        kept = [_worded(e, _NONE_SELECTED, *([_RANGE] if _NO_RANGE.match(e) else [])) for e in seen]
+        if any(alike is not None or detailed or _acts(e) or _number(e) in shared or not _BARE.match(w) for e, w in zip(seen, kept)):
+            out.append("\t" * (depth - len(bare)) + " | ".join(kept))
+        else:
+            bare.append(depth)
+    return out
+
+
 def slim(text: str, part: object = None) -> str:
-    """A result as the model reads it (``_slimmed``), at most about RESULT_KEEP characters of it: a longer tree is given
-    in parts of whole lines, and says which part this is and how to read the next (``part`` of a look)."""
-    slimmed = _slimmed(text)
+    """A result as the model reads it (``_slimmed``): a tree of more than RESULT_KEEP characters is given in parts of
+    whole lines, and says which part this is and how to read the next (``part`` of a look). What the driver wrote after
+    the tree, such as an action's error, comes first, whole, with every part, unless it is itself longer than that."""
+    return _part_of(_slimmed(text), part)
+
+
+def _part_of(slimmed: str, part: object) -> str:
     if len(slimmed) <= RESULT_KEEP:
         return slimmed
+    tree, after = _tree_and_after(slimmed)
+    if len(after) <= RESULT_KEEP:
+        slimmed, after = tree, after + "\n" if after else ""
+        if len(slimmed) <= RESULT_KEEP:
+            return after + slimmed
+    else:
+        after = ""
     parts = _in_parts(slimmed)
     if not _TREE_WHOLE.search(slimmed):  # what changed, or no tree: a look reads the window, not the rest of this
         left = len(slimmed) - len(parts[0])
-        return parts[0] + "\n" + (CUT_CHANGES if "Tree:" in slimmed else CUT_REST).format(left=left)
+        return after + parts[0] + "\n" + (CUT_CHANGES if "Tree:" in slimmed else CUT_REST).format(left=left)
     asked = int(float(str(part))) if re.fullmatch(r"\d{1,6}(\.0)?", str(part)) else 1  # 2, "2" or 2.0
     n = min(max(asked, 1), len(parts))
     note = LAST_PART if n == len(parts) else MORE_PARTS
-    return parts[n - 1] + "\n" + note.format(part=n, parts=len(parts), next=n + 1)
+    return after + parts[n - 1] + "\n" + note.format(part=n, parts=len(parts), next=n + 1)
+
+
+def _tree_and_after(slimmed: str) -> tuple[str, str]:
+    end = max((row.end() for row in _TREE_ROW.finditer(slimmed)), default=len(slimmed))
+    return slimmed[:end], slimmed[end:].strip("\n")
 
 
 def _in_parts(text: str) -> list[str]:
@@ -479,25 +673,33 @@ def _in_parts(text: str) -> list[str]:
     return [*parts, "\n".join(held)]
 
 
+@lru_cache(maxsize=256)
 def _slimmed(text: str) -> str:
-    """The whole result without what the model has no use for: a tree's hidden elements (which cannot be acted on, nor
-    their children), the browser's boilerplate and the driver's advice to code-writing models left out. Element numbers
-    are not changed; the agent and its rails get the result as it was."""
-    out: list[str] = []
-    hidden_at: int | None = None
+    """The whole result without what the model has no use for: the usual actions, the notes on the read, the browser's
+    boilerplate and the driver's advice to code-writing models left out, and in a whole tree also hidden elements and
+    unnamed ones that nothing can be done with. Element numbers are not changed; the agent and its rails get the result
+    as it was."""
     text = _UNCONFIRMED.sub("Sent. The picture below shows the window after it.", _DRIVER_ADVICE.sub("", text))
-    for line in text.splitlines():
-        depth = len(line) - len(line.lstrip("\t"))
-        if hidden_at is not None and depth > hidden_at:
-            continue
-        hidden_at = None
-        if "(hidden)" in line and re.match(r"^\t*(?:[A-Za-z ]+: )?\d+ ", line):
-            hidden_at = depth
-            continue
-        line = _BOILER.sub("", line).rstrip(", ")
-        if line.strip():
-            out.append(line)
-    return "\n".join(out)
+    text = _NO_TREE.sub(WITHOUT_TREE, text)
+    if _NO_SUCH_APP.match(text) and "Tree:" not in text:
+        text = _APPS_IN_CODE.sub("apps", text).replace("computer.app(number)", "the number")
+    lines = [line for line in text.splitlines() if not _READ_NOTES.match(line)]
+    if _DIFFERENCE.search(text):
+        lines = [_worded(line) if _NUMBERED.match(line) else _BOILER.sub("", line).rstrip(", ") for line in lines
+                 if not (line.startswith("+") and all(map(_hides, _parted(line[1:].lstrip("\t"), _ELEMENTS))))]
+    else:
+        lines = _whole(lines)
+    return "\n".join(line for line in lines if line.strip())
+
+
+def _still_in(older: str, tree: str) -> str:
+    before, now = ({n: [_TICKED.sub("", w) for w in words] for n, words in tree_labels(t).items()} for t in (older, tree))
+    lines = []
+    for line in older.split("\n"):
+        listed = list(elements_on(line))
+        same = [e for e in listed if same_element(before.get(e.number, []), now.get(e.number, []))]
+        lines += [line] if same and len(same) == len(listed) else [f"\t{e.number} {e.words}" for e in same]
+    return "\n".join(lines)
 
 
 def fingerprint(message: dict) -> str:
@@ -563,10 +765,10 @@ _WINDOW = re.compile(r"^Window (\d+)(?=[:,]|$)", re.M)
 
 # An app with several windows: the driver names those it does not show before the one it does (tests/fixtures/
 # driver-two-windows), so the first number in the text is not the picture's.
-_SHOWN = re.compile(r"^Image: [Ww]indows? (\d+)", re.M)
+_SHOWN = re.compile(r"^(?:Image: [Ww]indows? |Window references?: )(\d+)\b", re.M)
 _NOT_SHOWN = re.compile(r'^Window (\d+): ("(?:[^"\\]|\\.)*") \([^\n]*(?:not expanded|outside read scope)\)', re.M)
 # Every window number a result gives, however it words it ("Window 1: ...", "window=1", "Image: windows 0, 2").
-_ANY_WINDOW = re.compile(r"\b[Ww]indows?(?: |=)(\d+(?:, \d+)*)")
+_ANY_WINDOW = re.compile(r"\b[Ww]indows?(?: |=| references?: )(\d+(?:, \d+)*)\b")
 OTHER_WINDOWS = ("This is window {shown} of the app. Its other windows: {others}. To work in one of them, call look with its "
                  "window number: a click in this picture cannot reach it.")
 
@@ -583,15 +785,26 @@ def _other_windows(text: str) -> str:
     return "\n" + OTHER_WINDOWS.format(shown=_shown_window(text), others=others) if others else ""
 
 
+HAS_CLOSED = "Window {window} has closed, so the whole app is read."
+NOT_ITS_WINDOW = "Window {window} is not a window of this app now, so the whole app is read."
+_HAS_CLOSED = re.compile(r"^Window \d+ (?:has closed|is not a window of this app now), so the whole app is read\.$", re.M)
+
+
 def _look(window: int | None) -> str:
     return LOOK if window is None else f"app.read(view=\"both\", window={window}, full=True)"
 
 
-def _read(window: int = 0) -> str:
-    return f"app.read(view=\"both\", window={window})"
+def _read(window: int | None = 0) -> str:
+    if window is None:
+        return LOOK
+    return (f'try:\n    app.read(view="both", window={window})\nexcept ComputerUseError as gone:\n'
+            '    if "Window identity no longer exists" not in str(gone) and "working window lifetime ended" not in str(gone) '
+            'and "window does not belong to this App" not in str(gone):\n'
+            f'        raise\n    print("{NOT_ITS_WINDOW.format(window=window)}" if "window does not belong" in str(gone) else '
+            f'"{HAS_CLOSED.format(window=window)}")\n    app.read(view="both", full=True)')
 
 
-def _after(window: int = 0) -> str:
+def _after(window: int | None = 0) -> str:
     return f"import time\ntime.sleep({SETTLE})\n" + _read(window)
 
 
@@ -608,6 +821,8 @@ AFTER = _after()
 LOOK = "app.read(view=\"both\", full=True)"
 # A read's tree as the driver gives it: whole, or only what changed since the window's last read in this session.
 _TREE_WHOLE = re.compile(r"^Tree: full\b", re.M)
+_TREE_ROW = re.compile(r"^[~+ -]?(?:\t|\d+ ).*", re.M)
+_FIRST_LISTED = re.compile(r"^[ \t]*\d+ [^\n]*", re.M)
 STORED_TREE = ("The record's last read shows no whole tree. The tree of app {app}, as you got it in its latest whole read "
                "in this driver session (labels and values may have changed since; the element numbers still hold):")
 
@@ -626,7 +841,24 @@ def in_language(args: dict, chinese: bool) -> dict:
     return args
 
 
-def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = True, window: int = 0) -> dict:
+def _entering(target: str, text: str, replace: bool) -> str:
+    typed = f"{target}.type_text({_quote(text)}{', replace=True' if replace else ''})"
+    pasted = (f'{target}.type_text("", replace=True)\n' if replace else "") + f"{target}.paste({_quote(text)})"
+    if _LINES.search(text):
+        return pasted
+    return UNLESS_NO_KEYS.format(typed=typed, pasted=pasted.replace("\n", "\n    ")) if _may_lack_keys(text) else typed
+
+
+def _may_lack_keys(text: str) -> bool:
+    return sys.platform.startswith("linux") and not text.isascii()
+
+
+def _may_paste(args: dict) -> bool:
+    text = str(args.get("text") or "")
+    return _LINES.search(text) is not None or _may_lack_keys(text)
+
+
+def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = True, window: int | None = 0) -> dict:
     """An action as the agent's ``computer_use`` arguments: one app by reference, the model's title, aimed at an
     element or at pixels of ``size`` (that app's latest picture), and a read of the window to end with (not for an
     action of a group that another follows: the group's last one reads)."""
@@ -650,32 +882,33 @@ def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = 
     element = args.get("element")
     has_element = isinstance(element, int) and not isinstance(element, bool)
     if name == "click":
-        option = "ClickOption(count=2), " if args.get("double") is True else ""
+        option = 'ClickOption(button="right"), ' if is_right(args) else "ClickOption(count=2), " if args.get("double") is True else ""
         if has_element:
             act = f"app.element({element}).click({option.rstrip(', ')})"
         elif args.get("at") is not None:
             x, y = _pixel(args.get("at"), size)
-            act = f"app.click({option}at=app.point(({x}, {y}), window={window}))"
+            act = f"app.click({option}at=app.point(({x}, {y}), window={window or 0}))"
         else:
             raise Refused(NO_TARGET)
     elif name == "type":
-        replace = ", replace=True" if args.get("replace") else ""
+        if args.get("replace") and not has_element:
+            raise Refused(REPLACE_WHERE)
         target = f"app.element({element})" if has_element else "app"
-        act = f"{target}.type_text({_quote(args.get('text', ''))}{replace})"
+        act = _entering(target, str(args.get("text", "")), bool(args.get("replace")))
         if args.get("enter"):
             act += f"\n{target}.press_key(\"Return\")"
     elif name == "key":
         act = f"app.press_key({_quote(args.get('key', ''))})"
     elif name == "drag":
         (x1, y1), (x2, y2) = _pixel(args.get("from"), size), _pixel(args.get("to"), size)
-        act = f"app.drag(app.point(({x1}, {y1}), window={window}), app.point(({x2}, {y2}), window={window}), window={window})"
+        act = f"app.drag(app.point(({x1}, {y1}), window={window or 0}), app.point(({x2}, {y2}), window={window or 0}), window={window or 0})"
     elif name == "scroll":
         direction = args.get("direction") if args.get("direction") in ("up", "down", "left", "right") else "down"
         pages = min(max(float(args.get("pages") or SCROLL_PAGES), 0.2), SCROLL_MOST)
         where = ""
         if args.get("at") is not None:
             x, y = _pixel(args.get("at"), size)
-            where = f", at=app.point(({x}, {y}), window={window})"
+            where = f", at=app.point(({x}, {y}), window={window or 0})"
         act = f"app.scroll({_quote(direction)}{where}, pages={pages:g})"
     else:
         raise Refused(f"Not run: there is no tool named {name}.")
@@ -706,7 +939,7 @@ def _target(act: str) -> str | None:
 
 
 _HEAD = re.compile(r"^app = computer\.app\((\d+)\)\n")
-_ENDS_READING = re.compile(r"(?m)^app\.read\([^\n]*\)\s*\Z")  # a read on a line of its own, last (not typed text)
+_ENDS_READING = re.compile(r"(?m)^(?:    )?app\.read\([^\n]*\)\s*\Z")  # a read on a line of its own, last (not typed text)
 
 
 def _parts(acts: list[str], calls: list[dict]) -> list[list[dict]]:
@@ -730,7 +963,8 @@ def _parts(acts: list[str], calls: list[dict]) -> list[list[dict]]:
 POINTER_GAP = 0.25  # seconds between pointer actions run as one call
 _TIME_LINE = re.compile(r"(?m)^(?:import time|time\.sleep\(([\d.]+)\))\n")  # whole lines: typed text is one quoted line
 _POINT_PX = re.compile(r"app\.point\(\((-?\d+), (-?\d+)\)")
-_POINTER = re.compile(r"^app\.(?:click\((?:ClickOption\(count=2\), )?at=|drag\(|scroll\()")
+_POINTER = re.compile(r"^app\.(?:click\((?:ClickOption\((?:count=2|button=.right.)\), )?at=|drag\(|scroll\()")
+_LINES = re.compile(r"[\t\r\n\u2028\u2029]")
 _PLAIN_KEY = re.compile(r"^(?:[A-Za-z0-9]|[-+*/=.,%()]|BackSpace|Backspace|Delete|space|Space)$")
 
 
@@ -740,15 +974,21 @@ def _needs_time(call: dict) -> bool:
     return _POINTER.match(act) is not None or act.startswith("import time")
 
 
+def is_right(args: dict) -> bool:
+    return str(args.get("right")).strip().lower() in ("true", "1", "1.0")
+
+
 def ends_group(name: str, args: dict) -> bool:
     """Whether an action may change what the picture shows beyond its own target (a scroll, a drag, a wait, Enter,
     Escape, a shortcut, a read) or sends something: the actions after it in a reply were aimed at a picture that may
     no longer hold, so they are not run."""
     if name in ("apps", "look", "open", "scroll", "drag", "wait"):
         return True
+    if name == "click" and is_right(args):
+        return True
     if name == "key":
         return not _PLAIN_KEY.match(str(args.get("key") or "").strip())
-    if name == "type" and args.get("enter"):
+    if name == "type" and (args.get("enter") or _LINES.search(str(args.get("text") or ""))):
         return True
     words = str(args.get("title") or "").strip().split()
     return bool(words) and words[0].lower().strip(".,:;\"'") in RISKY_WORDS
@@ -758,8 +998,65 @@ def went_through(text: str) -> bool:
     """Whether a group's action was sent: the driver says so; a refusal, a pause, a new instruction or an error does
     not, and stops the group."""
     head = text.lstrip()[:200]
-    return ("Action [dispatched]" in text and "ComputerUseError" not in text
+    return (("Action [dispatched]" in text or "Action [verified]" in text) and "ComputerUseError" not in text
             and not head.startswith(("Not run", "Stopped", "Error")))
+
+
+_EFFECT = re.compile(r"^Effect: (\w+)", re.M)
+
+
+def _letters(name: str) -> str:
+    return "".join(re.findall(r"[^\W_]", name.casefold()))
+
+
+def _alike(name: str, other: str) -> bool:
+    short, long = sorted((name, other), key=len)
+    rest = iter(long)
+    return (short in long or name.isascii() != other.isascii() or SequenceMatcher(None, name, other).ratio() > 0.6
+            or len(short) > 3 and short[0] == long[0] and all(letter in rest for letter in short))
+
+
+def no_such_app(text: str, name: str) -> bool:
+    error = text.strip().partition("\n")[0] + " "
+    listed = [_letters(quoted) for line in text.splitlines() if line[:1] in ("'", '"')
+              for quoted in re.findall(first_look._QUOTED, line)]
+    wanted = _letters(name)
+    return bool(wanted and listed and (NOT_FOUND.search(error) or NO_UNIQUE_MATCH.search(error))
+                and not _NAMES_CUT.search(text) and not any(app and _alike(app, wanted) for app in listed))
+
+
+def says_not_there(answer: str, name: str) -> str | None:
+    words = r"\W{1,3}".join(map(re.escape, re.findall(r"\w+", name)))
+    app = rf"(?<![a-zа-яё0-9])(?:{words}|app|application|program|приложени[ея]|программ[аы]?|应用|程序|软件)(?![a-zа-яё0-9])"
+    gap = r"[ \"'“”‘’«»《》]{0,3}"
+    says = rf"(?:{app}{_NEAR}{{0,3}}?{gap}{_NOT_THERE}|{_NOT_THERE}{_NEAR}{{0,2}}?{gap}{app})(?P<tail>[^.,;:!?。，；：！？\n]{{0,80}})"
+    for found in re.finditer(says, answer, re.I):
+        rest = re.findall(r"[^.!?。！？\n]+[.!?。！？]*", answer[found.end():].lstrip(".!。！"))
+        if not re.search(_GOES_ON, found["tail"], re.I) and all(_ASKS.search(part) for part in rest if part.strip()):
+            before = answer[:found.start()]
+            last = re.split(r"[.!?。！？\n]", before)[-1]
+            return before[:len(before) - len(last)] if _BECAUSE.search(last) else _JOINS.sub("", before)
+    return None
+
+
+def _whole_list(text: str) -> bool:
+    heads = [head.strip(" .") for head in _TREE_IS.findall(text)]
+    return (any(head.startswith("full") for head in heads) and not _LEFT_OUT.search(text)
+            and all(head in ("full", "full (current UI only)", "diff", "unchanged") for head in heads))
+
+
+def did_nothing(text: str) -> bool:
+    return ("ComputerUseError" in text and set(_EFFECT.findall(text)) == {"none"}
+            and not any(sent in text for sent in ("Action [", "Launch: ", "OUTCOME: unconfirmed")))
+
+
+def window_closed(text: str) -> bool:
+    return _HAS_CLOSED.search(text) is not None
+
+
+def closed_after(text: str) -> bool:
+    closed = _HAS_CLOSED.search(text)
+    return closed is not None and went_through(text[:closed.start()])
 
 
 def cheaper(b64: str, longest: int) -> str:
@@ -950,6 +1247,11 @@ def _with_goal(message: dict, text: str, goal: str) -> dict:
 _AS_RECOGNIZED = re.compile(r"(?<=[A-Z])(?:-|, | AND )(?=[A-Z])")  # between a number's words, as people write them
 
 
+def _one_lost(number: str, other: str) -> bool:
+    short, long = sorted((number, other), key=len)
+    return long != short + "0" and any(long[:i] + long[i + 1:] == short for i in range(len(long)))
+
+
 def _long_numbers(text: str) -> list[str]:
     """The numbers of three digits or more, without what stands between their thousands."""
     return re.findall(r"\d{3,}", _GROUPS.sub("", _DIRECTION.sub("", text)))
@@ -979,6 +1281,15 @@ def _pressable(tree: str, name: str) -> list[str]:
     return list(dict.fromkeys(number for number, listed in _CONTROL_LINE.findall(tree) if _said(listed) == _said(name)))
 
 
+def _menu_lines(text: str) -> dict[int, tuple[str, str]]:
+    return {int(number): (sign, kind) for sign, number, kind in _MENU_LINE.findall(_slimmed(text))}
+
+
+def _removed(text: str) -> set[int]:
+    said = " ".join(re.findall(r"^Removed element IDs: ([\d, ]+)", text, re.M))
+    return set(map(int, re.findall(r"\d+", said) + re.findall(r"^[+~]?[\t ]*(\d+) [^\n|]*\(hidden\)", text, re.M)))
+
+
 def _operator(title: str, tree: str) -> str | None:
     """The control of the operator key that a title of one or two words names, on a keypad with an Equals key."""
     words = title.lower().split()
@@ -989,8 +1300,10 @@ def _operator(title: str, tree: str) -> str | None:
     return found[0] if len(found) == 1 else None
 
 
+_MENU_LINE = re.compile(r"(?:^|\|)([+~]?)[\t ]*(\d+) (?:\[[^\]]*\] )?((?:(?:check|radio) )?menu item|menu(?! (?:bar|button)\b))\b(?![^\n|]*\(hidden\))", re.M)
 _CONTROL_LINE = re.compile(r"(?:^|\|)[+~\t ]*(\d+) (?:\[[^\]]*\] )?(?:button|tick box|check ?box|radio button|link|tab|menu item|switch|toggle) "
                            r"(?:\([^)\n]*\) )*\"?([^,|(\n\"]+)", re.I | re.M)
+_TICKED = re.compile(r"^\[[^\]]*\] ")
 _VERB = re.compile(r"^(?:open|click|press|tap|tick|select|choose|go to|switch to)(?: on)? (?:the )?", re.I)
 # What a title may say after a control's name and still mean that control, not one row's: "Archive selected emails".
 _STILL_IT = re.compile(r"^(?: (?:the )?(?:label|button|checkbox|checkboxes|tick box|folder|tab|link|box|control)$"
@@ -1080,14 +1393,17 @@ def _task_messages(messages: list[dict]) -> list[dict]:
 
 
 def recap(messages: list[dict], names: dict[str, str], actions: Mapping[str, dict] | None = None,
-          memo: str = "") -> tuple[str, list[str]]:
+          memo: str = "", noted: int = 0, groups: Mapping[str, list[str]] | None = None) -> tuple[str, list[str]]:
     """A history the connection never saw, as one record: the request in full, earlier steps in short, the last
     result in full (slimmed) with its last picture. A new connection starts from this, not every old picture."""
     lines: list[str] = [EARLIER]
+    steps: list[int] = []
     picture: list[str] = []
     results = [i for i, m in enumerate(messages) if m.get("role") == "tool"]
     last_result = results[-1] if results else -1
     for i, m in enumerate(messages):
+        if memo and i == noted:
+            lines += [YOUR_NOTE if noted else OLDER_NOTE, memo]
         role = m.get("role")
         parts = parts_of(m.get("content"))
         text = text_of(parts)
@@ -1095,22 +1411,54 @@ def recap(messages: list[dict], names: dict[str, str], actions: Mapping[str, dic
             for call in m.get("tool_calls") or []:
                 fn = call.get("function") or {}
                 # The model's own action as it wrote it (points on its 0-1000 grid), not the code it became.
-                own = (actions or {}).get(call.get("id"))
-                shown = json.dumps(own, ensure_ascii=False) if own is not None else str(fn.get("arguments"))
-                lines.append(f"[you: {names.get(call.get('id'), fn.get('name'))}] {shown[:300]}")
+                ids = (groups or {}).get(call.get("id")) or [call.get("id")]
+                own = [_aim_first(actions[n]) for n in ids if n in (actions or {})]
+                shown = " | ".join(json.dumps(one, ensure_ascii=False) for one in own) or str(fn.get("arguments"))
+                name = str(names.get(ids[0], fn.get("name"))) + (f" and {len(ids) - 1} more" if len(ids) > 1 else "")
+                steps.append(len(lines))
+                lines.append(_cut(f"[you: {name}] {shown}", STEP_KEEP))
             if text:
                 lines.append(f"[you said] {text[:600]}")
         elif role == "tool":
+            whole = i == last_result
+            if not whole:
+                steps.append(len(lines))
             part = ((actions or {}).get(m.get("tool_call_id")) or {}).get("part")
-            lines.append(f"[result] {slim(text, part) if i == last_result else slim(text)[:300]}")
+            lines.append(f"[result] {slim(text, part)}" if whole else _cut(f"[result] {_error_first(_slimmed(text))}", STEP_KEEP))
         elif role == "user" and not _picture_message(m):
             text = request_of(text)
             lines.append(f"[user] {text[:6000]}")
         if pictures_of(parts) and i >= last_result and not _CROP.search(text):
             picture = pictures_of(parts)[-1:]
-    if memo:
+    if memo and noted >= len(messages):
         lines += [YOUR_NOTE, memo]
-    return "\n".join(lines), picture
+    return "\n".join(_shortened_steps(lines, steps)), picture
+
+
+def _cut(line: str, most: int) -> str:
+    return line if len(line) <= most else line[:most - 1] + "\u2026"
+
+
+def _aim_first(args: dict) -> dict:
+    aim = {k: args[k] for k in ("app", "element", "at", "from", "to", "key") if k in args}
+    return {**aim, **({"title": args["title"]} if "title" in args else {}), **args}
+
+
+def _error_first(said: str) -> str:
+    error = _ERROR_LINE.search(said)
+    if error is None or error.start() == 0:
+        return said
+    sent = len(_SENT.findall(said[:error.start()]))
+    return (f"{sent} sent, then " if sent else "") + f"{said[error.start():]}\n{said[:error.start()]}"
+
+
+def _shortened_steps(lines: list[str], steps: list[int]) -> list[str]:
+    old, used = list(steps), 0
+    while old and used < NEW_STEPS_KEEP:
+        used += len(lines[old.pop()])
+    most = max(OLD_STEP_LEAST, min(OLD_STEP_KEEP, OLD_STEPS_KEEP // max(1, len(old))))
+    short = set(old)
+    return [_cut(line, most) if at in short else line for at, line in enumerate(lines)]
 
 
 def _action_key(call: dict) -> str:
@@ -1167,7 +1515,7 @@ class LiveBrain:
         self._said: list[str] = []
         self._sizes: dict[int, tuple[int, int]] = {}  # app number -> its latest whole picture's size
         self._chinese = False  # whether the request is in Chinese: the brain's own titles follow it
-        self._windows: dict[int, int] = {}  # app number -> the window number its latest read named
+        self._windows: dict[int, int | None] = {}  # app number -> the window number its latest read named
         self._chosen: dict[int | None, int] = {}  # app number -> the window the model asked to look at
         self._numbers: dict[int, set[int]] = {}  # app number -> the window numbers its results gave in this driver session
         self._acting: dict[str, int] = {}  # call id -> the app it acts on
@@ -1180,8 +1528,12 @@ class LiveBrain:
         self._scrolled: set[int] = set()  # apps whose latest action was a scroll, not answered with a picture yet
         self._windowed: set[int] | None = None  # apps the last apps list showed running with a window
         self._running: dict[int, tuple[str, list[str]]] = {}  # running apps with a window: name, window titles
+        self._opened: dict[str, tuple[str, str, list[str]]] = {}
         self._warned: set[int] = set()  # apps without a window the model was told about once
+        self._reread: str | None = None
+        self._checking: str | None = None
         self._memo = ""  # the model's own progress note, written before a grown connection is closed
+        self._noted: list[str] = []
         self._clean = True
         self._queue: list[dict] = []  # the rest of a reply's group of actions, as calls, handed out one per ask
         self._handed: str | None = None  # the id of the group's action handed out last
@@ -1189,7 +1541,9 @@ class LiveBrain:
         self._unrun: dict[str, str] = {}  # call id -> why it was not run, said when the model is next asked
         self._own: set[str] = set()  # calls the brain made itself (the apps list and look at the start)
         self._members: dict[str, list[str]] = {}  # one call for several actions -> their ids, in order
+        self._groups: dict[str, list[str]] = {}
         self._fused: set[str] = set()  # such calls, ever (their picture message follows their result)
+        self._ended_by: dict[str, str] = {}
         self._parent: dict[str, str] = {}  # an action of a steps call -> that call's id (the one the model gets back)
         self._lines: dict[str, list[str]] = {}  # a steps call's id -> what its actions did so far
         self._answered: set[str] = set()  # steps calls already answered
@@ -1202,12 +1556,17 @@ class LiveBrain:
         self._scrolled_any = False  # a scroll in this task whose end no unmoved picture has shown yet
         self._ever_scrolled = False
         self._missed = False  # the latest click left the picture as it was
+        self._rest: list[dict] = []
         self._again: dict | None = None  # a click whose control was drawn anew, to be made once more by its name
+        self._acted = False
+        self._asked_anew = False
+        self._compared = False
         self._picked = 0  # clicks run so far (rows picked in a list, among others)
         self._bulk_warned = False
         self._failed: dict[str, str] = {}  # an action that failed (as the model wrote it) -> its error, until a picture
         self._objected: list[str] = []  # why a finish was sent back so far in this task
         self._request = ""  # all that the person said in this task
+        self._shown_app: int | None = None
         self._last_result = ""  # the newest result's text, which a final answer is held against
         self._labels = ElementLabels()  # what the elements showed in the trees read, as the Authorizer keeps it
         self._reacted = 0  # relooks made for a reset since an action of the model's last went through
@@ -1223,6 +1582,8 @@ class LiveBrain:
         # app -> its latest whole tree as the model read it in this driver session: a new connection starts from a
         # record and the last picture, with no numbered tree unless the record's last read had one.
         self._trees: dict[int, str] = {}
+        self._not_whole: set[int] = set()
+        self._outdated: set[int] = set()
         self._newest: dict[int, str] = {}  # app -> what its latest read listed, whole or only what changed
         # The same two as the model was given them: of a long one, only the parts it read.
         self._trees_given: dict[int, str] = {}
@@ -1325,7 +1686,7 @@ class LiveBrain:
             await self._send_new(new, opening=False)
             await self._wire.text(NOTE)
             reply = await self._reply()
-            self._memo = reply.text[:1500]
+            self._memo = _cut(reply.text, MEMO_KEEP)
         except Exception as error:  # noqa: BLE001 - the record alone still lets the task go on
             self._note({"memo_failed": type(error).__name__})
 
@@ -1351,7 +1712,7 @@ class LiveBrain:
             raise SpendCapped(CAPPED.format(cap=self.cap))
         if COMPUTER_USE not in tool_names(tools):
             raise RuntimeError("the brain needs the agent's computer_use tool")
-        rest = _task_messages(messages)
+        rest = self._rest = _task_messages(messages)
         self._request = _all_said(messages)
         self._watches = tuple(_watch_tool(fn) for fn in declared(tools) if fn["name"] == WATCH)
         request = next((m for m in rest if m.get("role") == "user" and not _picture_message(m)), None)
@@ -1361,10 +1722,10 @@ class LiveBrain:
             self._chinese = "Chinese" in named if named is not None else bool(_CJK.search(asked))
         prints = [fingerprint(m) for m in rest]
         signature = tool_names(tools)
-        renewed = self._reset_seen(rest)
+        renewed = self._reset_seen(rest) or self._list_after_open(rest)
         if renewed is not None:
             self.handed += 1
-            self._note({"new_session": True, "handed": self.handed})
+            self._note({"new_session": renewed["id"] not in self._opened, "handed": self.handed})
             return Reply(calls=[renewed])
         handed = self._hand_out(rest, prints, signature)
         if handed is not None:
@@ -1375,10 +1736,18 @@ class LiveBrain:
         grown = self._grown()
         fresh = (self._wire is None or not self._clean or signature != self._signature
                  or prints[:len(self._sent)] != self._sent or grown)
+        since = max((i for i, m in enumerate(rest, 1) if m.get("role") == "tool"), default=0)
+        self._asked_anew = any((words := _person_said(m)) is not None and not words.startswith(STEERING) for m in rest[since:])
         if grown:
             self._note({"reopen": {"context": self._context, "pictures": self._pictures}})
+            aim = self._to_look_at(rest)
             if self._clean and prints[:len(self._sent)] == self._sent:
                 await self._write_memo(rest[len(self._sent):])
+                self._noted = prints
+            if aim is not None:
+                look = self._look_first(aim)
+                self._reread = look["id"]
+                return Reply(calls=[look])
         if fresh:
             await self._open(signature)
         new = rest[len(self._sent):]
@@ -1389,7 +1758,7 @@ class LiveBrain:
         try:
             await self._send_new(new, opening=fresh)
             self._sent = prints
-            reply = await self._actions()
+            reply = await self._actions(await self._ask_to_compare(rest))
         except Exception as error:  # noqa: BLE001 - a closed connection or a reply that never came: tried again, once
             if not (_closed(error) or isinstance(error, TimeoutError)):
                 raise
@@ -1400,7 +1769,7 @@ class LiveBrain:
             await self._open(signature)
             await self._send_new(rest, opening=True)
             self._sent = prints
-            reply = await self._actions()
+            reply = await self._actions(await self._ask_to_compare(rest))
         reply.ms = int((self._clock() - started) * 1000)
         self._clean = True
         self.calls += 1
@@ -1414,6 +1783,58 @@ class LiveBrain:
     def _grown(self) -> bool:
         return self._wire is not None and (self._context > self._wire.reopen_at
                                            or self._pictures >= self._wire.pictures_at)
+
+    def _look_first(self, aim: dict) -> dict:
+        look = self._own_call("look", aim)
+        self._queue, self._handed = [], look["id"]
+        self.handed += 1
+        self._note({"handed": self.handed, "action": "look"})
+        return look
+
+    async def _ask_to_compare(self, rest: list[dict]) -> bool:
+        last = next((i for i in reversed(range(len(rest))) if rest[i].get("role") == "tool"), None)
+        if last is None or rest[last].get("tool_call_id") != self._checking or any(
+                m.get("role") == "user" and not _picture_message(m) for m in rest[last:]):
+            return False
+        await self._wire.text(NUDGE_AFTER_ACTIONS)
+        return True
+
+    def _to_look_at(self, rest: list[dict], past_lists: bool = False) -> dict | None:
+        last = next((m for m in reversed(rest) if m.get("role") == "tool"
+                     and not (past_lists and self._names.get(str(m.get("tool_call_id"))) == "apps")), {})
+        call_id, said = last.get("tool_call_id"), text_of(parts_of(last.get("content")))
+        app = self._acting.get(self._groups.get(call_id, [call_id])[-1])
+        if (app is None or call_id in (self._reread, self._checking) or _TREE_WHOLE.search(said) or "ComputerUseError" in said
+                or not said or said.lstrip().startswith(("Not run", "Stopped", "Error"))
+                or any(m.get("role") == "user" and not _picture_message(m) for m in rest[len(self._sent):])):
+            return None
+        window = _shown_window(said)
+        return {"app": app, "window": self._windows.get(app) if window is None else window}
+
+    def _with_the_look(self, history: list[dict]) -> list[dict]:
+        at = next((i for i in reversed(range(len(history))) if history[i].get("role") == "tool"), None)
+        look = None if at is None else history[at].get("tool_call_id")
+        if look is None or look not in (self._reread, self._checking):
+            return history
+        text = text_of(parts_of(history[at].get("content")))
+        self._own_given.add(look)
+        if not _TREE_WHOLE.search(text):
+            if text.lstrip().startswith("Stopped") or RENUMBERED_SAID in text:
+                return history
+            return [m for i, m in enumerate(history) if i != at and not (i > at and _picture_message(m))
+                    and not any(c.get("id") == look for c in m.get("tool_calls") or [])]
+        app = self._acting[look]
+        self._same_part(look, app, text)
+        self._trees_given.pop(app, None)
+        self._last_result = text
+        self._labels.saw(text)
+        self._note_window("look", app, text)
+        return history
+
+    def _same_part(self, call_id: str, app: int, text: str) -> None:
+        before, now = (_FIRST_LISTED.search(tree) for tree in (self._trees.get(app, ""), _slimmed(text)))
+        if before is not None and now is not None and before[0] == now[0] and self._parts.get(app) is not None:
+            self._args[call_id]["part"] = self._parts[app]
 
     async def _wait_for(self, call: dict) -> None:
         seconds = self._waits.pop(call["id"], None)
@@ -1438,6 +1859,52 @@ class LiveBrain:
             return None
         return self._look_after(last, said, redrawn) if self._reacted < REACT_MOST else None  # else the model decides
 
+    def _list_after_open(self, rest: list[dict]) -> dict | None:
+        results = [m for m in rest[len(self._sent):] if m.get("role") == "tool"]
+        last = str(results[-1].get("tool_call_id")) if results else None
+        if last is None or self._names.get(last) != "open" or self._unlisted:
+            return None
+        said = text_of(parts_of(results[-1].get("content")))
+        opened = _OPENED_APP.search(said)
+        if opened is None or "ComputerUseError" in said or said.lstrip().startswith(("Not run", "Stopped", "Error")):
+            return None
+        listed = self._own_call("apps", {})
+        shown = [m for m in rest[rest.index(results[-1]):]
+                 if m is results[-1] or _picture_message(m) and not _CROP.search(text_of(parts_of(m.get("content"))))]
+        self._opened[listed["id"]] = opened[1], said, [b64 for m in shown for b64 in pictures_of(parts_of(m.get("content")))]
+        self._handed = listed["id"]
+        return listed
+
+    def _names_opened(self, call_id: str, text: str) -> bool:
+        return (call_id in self._opened and call_id not in self._untitled and _RUNNING_NAME.search(text) is not None
+                and "ComputerUseError" not in text and not text.lstrip().startswith(("Not run", "Stopped", "Error")))
+
+    def _opened_now(self, call_id: str, text: str) -> str:
+        name, said, pictures = self._opened[call_id]
+        listed = _QUOTED.sub(lambda quoted: quoted[0] if quoted[0][0] == "'" else '""', text)
+        same = [int(app) for app, known in _RUNNING_NAME.findall(listed) if known == name]
+        sure = len(same) == 1 and same[0] in self._running
+        if sure and RENUMBERED_SAID in text:
+            self._sizes.pop(same[0], None)
+            self._looks.pop(same[0], None)
+        elif sure and said:
+            self._opened[call_id] = name, "", []
+            whole = _TREE_WHOLE.search(said) is not None
+            window = _shown_window(said)
+            known = whole or window is not None and self._windows.get(same[0]) == window
+            lists = self._trees, self._newest, self._trees_given, self._newest_given
+            for kept in (self._sizes, self._looks, self._chosen, *(() if known else lists)):
+                kept.pop(same[0], None)
+            self._note_window("open", same[0], said)
+            self._keep_tree(same[0], said)
+            size = picture_size(pictures[-1]) if pictures and known else None
+            if size is not None:
+                self._sizes[same[0]] = size
+                self._looks[same[0]] = hashlib.sha256(pictures[-1].encode()).hexdigest()
+        return "\n".join([*[RENUMBERED_SAID][:RENUMBERED_SAID in text], OPENED_AS.format(app=same[0], name=name) if sure else OPENED_UNSURE,
+                          *[NO_WINDOW_YET][:sure and self._windows.get(same[0], 0) is None],
+                          *(line[0] for line in _RUNNING_LINE.finditer(text))])
+
     def _look_after(self, last: str, said: str, redrawn: bool) -> dict | None:
         self._reacted += 1
         app = self._acting.get(last, self._app_now)
@@ -1445,8 +1912,8 @@ class LiveBrain:
 
     def _forget_renumbered(self, texts: Iterable[str]) -> None:
         if any(RENUMBERED_SAID in text for text in texts):
-            for kept in (self._trees, self._newest, self._trees_given, self._newest_given, self._parts, self._windows,
-                         self._chosen, self._numbers):
+            for kept in (self._outdated, self._trees, self._newest, self._trees_given, self._newest_given, self._parts,
+                         self._windows, self._chosen, self._numbers):
                 kept.clear()
 
     def _look_redrawn(self, app: int, last: str, said: str) -> dict:
@@ -1463,6 +1930,8 @@ class LiveBrain:
         """The click that found its element's number gone, by the element's name: the ones sent before it in the same call
         are counted off. None when it was no click by number, has no name, or is one the gate asks about."""
         members, sent = self._members.get(last, [last]), len(_SENT.findall(said))
+        if any(_may_paste(self._args.get(m, {})) for m in members):
+            return None
         if sent >= len(members) or self._names.get(members[sent]) != "click":
             return None
         args = self._args.get(members[sent], {})
@@ -1482,7 +1951,7 @@ class LiveBrain:
         if app is None or len(found) != 1 or not _TREE_WHOLE.search(tree):
             return None
         self._labels.saw(tree)
-        args = {"app": app, "title": again.get("title"), "element": int(found[0])}
+        args = {"app": app, "title": again.get("title"), "element": int(found[0]), "right": again.get("right")}
         if self._asks({"name": "click", "args": args}):
             return None
         self._acted_on.add(app)
@@ -1553,7 +2022,7 @@ class LiveBrain:
         """What an earlier task tried, and what came of it, says nothing about this one."""
         for kept in (self._banned, self._told, self._outcomes, self._sequence, self._failed, self._objected, self._no_such):
             kept.clear()
-        self._missed, self._again = False, None
+        self._missed, self._again, self._acted = False, None, False
 
     @staticmethod
     def _first_app(listing: str) -> int | None:
@@ -1589,13 +2058,21 @@ class LiveBrain:
         await self._send_new(users, opening=True)
         self._sent, self._clean = prints, True
 
-    async def _actions(self) -> Reply:
+    async def _actions(self, asked: bool = False) -> Reply:
         """The model's next actions as the agent's calls; actions that cannot be made into calls go back to it."""
         reply = await self._reply()
+        self._acted = self._acted and not self._asked_anew
+        self._compared = asked
         for _ in range(NUDGES):
             if reply.calls:
                 break
-            await self._wire.text(NUDGE)
+            aim = self._to_look_at(self._rest, past_lists=True) if self._acted else None
+            if aim is not None:
+                look = self._look_first(aim)
+                self._checking = look["id"]
+                return Reply(calls=[look], usd=reply.usd)
+            self._compared = self._acted
+            await self._wire.text(NUDGE_AFTER_ACTIONS if self._acted else NUDGE)
             reply = await self._reply()
         last_kind, same = None, 0
         for _ in range(ROUNDS_MOST):
@@ -1626,7 +2103,7 @@ class LiveBrain:
                     held = c
                     break
                 group.append(c)
-                if asks or ends_group(c["name"], c["args"]):
+                if asks or ends_group(c["name"], c["args"]) or self._windows.get(self._app_of(c), 0) is None:
                     break
             calls, refusals = [], []
             sequence = tuple(_action_key(c) for c in group)
@@ -1650,7 +2127,8 @@ class LiveBrain:
             for i, c in enumerate(group):
                 app = self._app_of(c)
                 if (c["name"] in ACTIONS and not self._ever_scrolled and self._picked >= 2 and not self._bulk_warned
-                        and "scroll" in self._last_result.lower() and BULK.search(str(c["args"].get("title") or ""))):
+                        and "scroll" in self._last_result.lower() and BULK.search(str(c["args"].get("title") or ""))
+                        and not (i == 0 and self._in_open_menu(c))):
                     self._bulk_warned = True
                     refusals.append((c, NOT_SCROLLED))
                     continue
@@ -1698,10 +2176,10 @@ class LiveBrain:
                             self._scrolled.add(app)
                             self._scrolled_any = self._ever_scrolled = True
                         elif c["name"] == "click":
-                            self._picked += 1
+                            self._picked += not is_right(c["args"])
                             self._acted_on.add(app)
                             at = c["args"].get("at")
-                            if at is not None and not isinstance(c["args"].get("element"), int):
+                            if at is not None and not isinstance(c["args"].get("element"), int) and not is_right(c["args"]):
                                 if app not in self._clicked:
                                     self._aimed[app] = []
                                 self._clicked.add(app)
@@ -1737,29 +2215,110 @@ class LiveBrain:
         # A failure, not an answer: as an answer the task ended as done, with no Retry (seen on a Mac).
         raise GaveUp(GAVE_UP)
 
+    def _actions_done(self) -> Iterable[tuple[str, str]]:
+        for m in reversed(self._rest):
+            call_id = str(m.get("tool_call_id"))
+            if m.get("role") == "user" and not _picture_message(m):
+                return
+            if m.get("role") == "tool" and (call_id in self._fused or self._names.get(call_id) in ACTIONS | {"open", WATCH}):
+                yield call_id, text_of(parts_of(m.get("content")))
+
+    def _last_did_nothing(self) -> bool:
+        return did_nothing(next(iter(self._actions_done()), ("", ""))[1])
+
+    def _besides_no_such_app(self, answer: str) -> str | None:
+        call_id, text = next(iter(self._actions_done()), ("", ""))
+        asked = str(self._args.get(call_id, {}).get("app_name") or "")
+        return says_not_there(answer, asked) if no_such_app(text, asked) else None
+
+    def _in_open_menu(self, call: dict) -> bool:
+        app = self._app_of(call)
+        if call["name"] != "click":
+            return False
+        try:
+            number = self._click_args(app, call["args"]).get("element")
+        except Refused:
+            return False
+        ids = [str(m.get("tool_call_id")) if m.get("role") == "tool" else "" for m in self._rest]
+        ids = [self._ended_by.get(call_id, call_id) for call_id in ids]
+        at = next((i for i in reversed(range(len(ids))) if ids[i] and self._names.get(ids[i]) not in ("look", "apps", "wait")), None)
+        if at is None or self._acting.get(ids[at]) != app:
+            return False
+        before: dict[int, tuple[str, str]] = {}
+        for call_id, m in zip(ids[:at], self._rest):
+            before.update(_menu_lines(text_of(parts_of(m.get("content")))) if self._acting.get(call_id) == app else {})
+        if not self._opens_a_menu(self._args.get(ids[at]) or {}, text_of(parts_of(self._rest[at].get("content"))), before):
+            return False
+        since = self._rest[at + 1:]
+        items = set(_menu_lines(text_of(parts_of(self._rest[at].get("content")))))
+        listed = bool(items)
+        for call_id, m in zip(ids[at + 1:], since):
+            text = text_of(parts_of(m.get("content")))
+            if RENUMBERED_SAID in text or text.lstrip().startswith(STALE_IDS):
+                return False
+            if self._acting.get(call_id) != app:
+                continue
+            here, whole = set(_menu_lines(text)), _TREE_WHOLE.search(text) is not None
+            items = (items | here) - _removed(text) if not whole else items & here if listed else here - before.keys()
+            listed = listed or whole or bool(items)
+        if number is not None:
+            return type(number) is int and number in items
+        return (bool(items) or not listed) and not any(m.get("role") == "user" and not _picture_message(m) for m in since)
+
+    def _opens_a_menu(self, args: dict, text: str, before: dict[int, tuple[str, str]]) -> bool:
+        number = args.get("element")
+        if is_right(args) or type(number) is not int or number not in before or not went_through(text):
+            return is_right(args) and went_through(text)
+        added = [sign for n, (sign, _) in _menu_lines(text).items() if n != number]
+        return bool(added) if before[number][1] == "menu" else "+" in added
+
     def _objection(self, answer: str) -> str | None:
         """Why this finish is sent back, each reason at most once in a task."""
         if self.calls == 0:
             return None
-        reasons = ((ENDS, self._scrolled_any),  # no picture has shown the list's end yet
-                   (OFF, ADMITS.search(answer)),
+        besides = self._besides_no_such_app(answer)
+        said = answer if besides is None else besides
+        reasons = ((REFUSED_LAST, self._last_did_nothing() and besides is None),
+                   (ENDS, self._scrolled_any),  # no picture has shown the list's end yet
+                   (OFF, ADMITS.search(_CANNOT.sub("", said) if self._compared else said)),
                    (MISSED, self._missed),
                    (CHECK, self._check and not self._objected))
         for why, applies in reasons:
             if applies and why not in self._objected:
                 self._objected.append(why)
                 return why
-        return self._not_shown(answer) if self._objected.count(UNSEEN) < UNSEEN_MOST else None
+        unseen = self._not_shown(answer) if self._objected.count(UNSEEN) < UNSEEN_MOST else None
+        if unseen is None and NOT_IN_LIST in self._objected:
+            self._objected.remove(NOT_IN_LIST)
+        return unseen
 
     def _not_shown(self, answer: str) -> str | None:
         """What to say to an answer with a number of three digits or more that neither the app nor the person gave."""
-        said, shown = _long_numbers(in_digits(_AS_RECOGNIZED.sub(" ", answer.upper()))), _long_numbers(self._last_result)
+        said, shown = _long_numbers(in_digits(_AS_RECOGNIZED.sub(" ", answer.upper()))), _long_numbers(_APP_KEY.sub("", self._last_result))
         asked = _long_numbers(self._request)  # after "=" a calculator shows the result alone
         missing = [n for n in said if n not in shown and n not in asked]
         if not missing:
             return None
+        typed = self._typed()
+        full = _TREE_WHOLE.search(self._last_result) is not None
+        tree = self._last_result if full else f"{self._last_result}\n{self._trees.get(self._shown_app, '')}"
+        whole = len(_slimmed(tree)) <= RESULT_KEEP and _whole_list(tree) and (full or self._shown_app not in self._not_whole)
+        near = _long_numbers(_ELEMENT_NUMBER.sub("", _APP_KEY.sub("", self._last_result)))
+        lost = {n for n in missing if any(_one_lost(n, m) for m in near)} if whole or not full else set()
+        wrong = [n for n in missing if n in lost or whole and n not in typed]
+        if not wrong:
+            if NOT_IN_LIST in self._objected:
+                return None
+            self._objected.append(NOT_IN_LIST)
+            return NOT_IN_LIST.format(numbers=", ".join(missing))
         self._objected.append(UNSEEN)
-        return UNSEEN.format(numbers=", ".join(missing), shown=", ".join(shown[:6]) or "no such number")
+        return UNSEEN.format(numbers=", ".join(wrong), shown=", ".join(shown[:6]) or "no such number")
+
+    def _typed(self) -> set[str]:
+        texts = [str(self._args.get(n, {}).get("text") or "") for m in self._rest if m.get("role") == "tool"
+                 and "Action [" in text_of(parts_of(m.get("content"))) for call_id in [str(m.get("tool_call_id"))]
+                 for n in self._groups.get(call_id, [call_id])]
+        return set(_long_numbers("\n".join(texts)))
 
     async def _sent_back(self, reply: Reply, finish: dict, why: str) -> Reply:
         """The model's next reply after its finish was not taken, with why."""
@@ -1813,7 +2372,7 @@ class LiveBrain:
 
     def _box_of(self, call: dict) -> tuple[int | None, int] | None:
         """The app and number of the tick box or switch that a click is for, if it is for one."""
-        if call["name"] != "click":
+        if call["name"] != "click" or is_right(call["args"]):
             return None
         app = self._app_of(call)
         try:
@@ -1821,7 +2380,8 @@ class LiveBrain:
         except Refused:
             return None  # refused again, with the reason, as it is translated
         box = re.compile(rf"(?:^|\|)[+~\t ]*{element} (?:\[[^\]]*\] )?(?:tick box|check ?box|switch|toggle)\b", re.I | re.M)
-        return (app, element) if isinstance(element, int) and self._found(app, box.search) else None
+        listed = any(box.search(kept.get(app, "")) for kept in (self._newest, self._trees))
+        return (app, element) if isinstance(element, int) and listed else None
 
     def _numbered(self, calls: list[dict]) -> list[dict]:
         """With no list of apps: each app that a call gives by name (always in open) gets a number of the brain's."""
@@ -1852,12 +2412,28 @@ class LiveBrain:
     def _click_args(self, app: int | None, args: dict) -> dict:
         """A click's arguments, by the control its title names in the app's latest read, else in its latest whole one.
         A target the model gave is changed only to a control that it was shown."""
+        if not is_right(args) and str(args.get("right") or "").strip().lower() not in ("", "false", "0", "none", "null"):
+            raise Refused(RIGHT_IS)
+        title = str(args.get("title") or "")
+        if is_right(args):
+            plain = {**args, "title": " ".join(_RIGHT_SAID.sub("Click ", title).split()), "right": None}
+            given = self._click_args(app, plain)
+            return {**given, "title": title if given["title"] == plain["title"] else given["title"], "right": True}
         missing = str(args.get("title"))
         if args.get("element") is None and args.get("at") is None and missing in self._no_such:
             raise Refused(NO_SUCH.format(name=missing, count=self._no_such[missing] or "no"))
         aimed = args.get("element") is not None or args.get("at") is not None
         titled = (_as_titled(args, tree) for tree in self._lists(app)[:2 if aimed else None])
-        return next((given for given in titled if given != args), args)
+        found = next((given for given in titled if given != args), args)
+        number = found.get("element")
+        named = type(number) is int and any(title.lower() in w.lower() for w in self._labels.words(number))
+        if _RIGHT_SAID.match(title) and not named:
+            raise Refused(SET_RIGHT)
+        if found != args or app not in self._outdated:
+            return found
+        now, *older = (self._asks({"name": "click", "args": given})
+                       for given in (args, *(_as_titled(args, kept.get(app, "")) for kept in (self._trees_given, self._trees))))
+        return {**args, "title": STILL_ASKED.format(title=missing[:90])} if any(older) and not now else args
 
     def _look_args(self, app: int | None, args: dict) -> dict:
         """A look's arguments, at the window the model chose in this app before when it names none.
@@ -1953,8 +2529,9 @@ class LiveBrain:
                 code += read
             fused = {"id": part[0]["id"] + "~g", "name": COMPUTER_USE,
                      "args": {"title": "; ".join(c["args"]["title"] for c in part), "code": code}}
-            self._members[fused["id"]] = [c["id"] for c in part]
+            self._members[fused["id"]] = self._groups[fused["id"]] = [c["id"] for c in part]
             self._fused.add(fused["id"])
+            self._ended_by[fused["id"]] = part[-1]["id"]
             out.append(fused)
         out += calls[len(body):]
         self._quiet.update(c["id"] for c in out[:-1])  # only the last call's picture is sent
@@ -2023,19 +2600,26 @@ class LiveBrain:
             while i > 0 and new[i - 1].get("role") == "user" and not _picture_message(new[i - 1]):
                 i -= 1
             history, users = self._as_given(new[:i]), new[i:]
+            history, opened = self._without_opened_list(history)
+            history = self._with_the_look(history)
             if history:
-                record, picture = recap(history, self._names, self._args, self._memo)
+                covered = len(self._noted) if [fingerprint(m) for m in new[:len(self._noted)]] == self._noted else 0
+                noted = len(self._as_given(new[:min(covered, i)]))
+                record, picture = recap(history, self._names, self._args, self._memo, noted, self._groups)
                 await self._wire.text(record + self._no_list())
                 last_id = next((m.get("tool_call_id") for m in reversed(history) if m.get("role") == "tool"), None)
                 last_app = self._acting.get(last_id)
                 last = next((text_of(parts_of(m.get("content"))) for m in reversed(history) if m.get("role") == "tool"),
                             "")
                 # The record's last result is in it in full, but may show no whole tree.
+                self._labels.saw(last)
                 stored = self._stored_tree(last_app, last, self._args.get(last_id, {}).get("part"))
                 if stored is not None:
                     await self._wire.text(stored)
                 for b64 in picture:
                     await self._picture(b64, last_app, whole=True)
+                if opened:
+                    await self._wire.text(opened)
             for m in users:
                 parts = parts_of(m.get("content"))
                 if text_of(parts):
@@ -2052,18 +2636,18 @@ class LiveBrain:
                 ours = all(c.get("id") in self._pending or c.get("id") in self._fused
                            for c in m.get("tool_calls") or []) and (m.get("tool_calls") or text_of(parts) in self._said)
                 if not ours:
-                    later.append(("text", recap([m], self._names, self._args)[0]))
+                    later.append(("text", recap([m], self._names, self._args, groups=self._groups)[0]))
                 continue
             if role == "tool" and m.get("tool_call_id") in self._members:
                 # One call for several of the model's actions: each answered, the last with the result itself.
                 members = self._members.pop(m["tool_call_id"])
                 text = text_of(parts)
-                through = went_through(text)
+                through = went_through(text) or closed_after(text)
                 for member in members[:-1]:
                     if member in self._pending:
-                        await self._result(member, "Action [dispatched]" if through else FUSED_FAILED, [])
+                        await self._result(member, "Action [dispatched]" if through else FUSED_FAILED, [], [])
                 if members[-1] in self._pending:
-                    app = await self._result(members[-1], text, pictures_of(parts)[-1:])
+                    app = await self._result(members[-1], text, pictures_of(parts)[-1:], members)
                 continue
             if role == "tool" and m.get("tool_call_id") in self._pending:
                 app = await self._result(m["tool_call_id"], text_of(parts), pictures_of(parts))
@@ -2104,18 +2688,40 @@ class LiveBrain:
             else:
                 await self._picture(*value)
 
-    async def _result(self, call_id: str, text: str, pictures: list[str]) -> int | None:
+    def _without_opened_list(self, history: list[dict]) -> tuple[list[dict], str]:
+        at = next((i for i in reversed(range(len(history))) if history[i].get("role") == "tool"), None)
+        call_id = None if at is None else history[at].get("tool_call_id")
+        text = "" if at is None else text_of(parts_of(history[at].get("content")))
+        if not self._names_opened(call_id, text):
+            return history, ""
+        self._list(text)
+        asked = next((i for i in range(at) if any(c.get("id") == call_id for c in history[i].get("tool_calls") or [])), at)
+        return [m for i, m in enumerate(history) if i not in (asked, at)], self._opened_now(call_id, text)
+
+    async def _result(self, call_id: str, text: str, pictures: list[str], group: list[str] | None = None) -> int | None:
         """One action's result for the model: its call's output (or a line of its steps call's, or the start's words),
         then its pictures unless a later action of its group reads. Returns the app its pictures belong to."""
         self._pending.pop(call_id)
-        if not self._is_kept(call_id):  # an answer is held against what the app showed
-            self._last_result = text
+        app = self._acting.get(call_id)
+        if self._check_failed(call_id, text):
+            self._own_given.add(call_id)
+            if text.lstrip().startswith("ComputerUseError"):
+                self._chosen.pop(app, None)
+            return app
+        if not self._is_kept(call_id) and call_id not in self._opened:  # an answer is held against what the app showed
+            failed_open = self._names.get(call_id) == "open" and did_nothing(text)
+            more = failed_open or call_id == self._checking and not _TREE_WHOLE.search(text)
+            self._last_result = f"{self._last_result}\n{text}" if more else text
+            self._shown_app = self._shown_app if failed_open else app
         self._labels.saw(text)
-        if text.lstrip().startswith("ComputerUseError") and call_id in self._args:
+        if text.lstrip().startswith("ComputerUseError") and call_id in self._args and not self._is_kept(call_id):
             self._failed[_action_key({"name": self._names.get(call_id), "args": self._args[call_id]})] = \
                 text.strip().splitlines()[0][:160]
-        app = self._acting.get(call_id)
         name = self._names.get(call_id)
+        if name not in ("look", "apps", "wait", "open", WATCH):
+            self._acted = went_through(text) or closed_after(text)
+        if closed_after(text) and "ComputerUseError" in text:
+            text = _UNCONFIRMED.sub("Sent.", text)
         if name == "apps":
             self._list(text)
         self._note_window(name, app, text)
@@ -2124,10 +2730,11 @@ class LiveBrain:
         if parent is not None:  # one action of a steps call: the call is answered once, at its last action
             if quiet:  # a later action of the group answers the call
                 said = "done." if went_through(text) and not _TREE_WHOLE.search(text) else (slim(text) or "(no output)")
-                self._lines.setdefault(parent, []).append(self._line(call_id, said))
+                self._lines.setdefault(parent, []).append(self._emptied([call_id] if group is None else group, text)
+                                                          + self._line(call_id, said))
                 return app
             lines = self._lines.pop(parent, []) + [self._line(call_id, slim(text) or "(no output)")]
-            await self._wire.output(parent, "\n".join(lines + self._unrun_lines(parent)))
+            await self._wire.output(parent, self._emptied([call_id] if group is None else group, text) + "\n".join(lines + self._unrun_lines(parent)))
             self._answered.add(parent)
         elif call_id in self._own:  # no call of the model's to answer: said as the start's reads
             pictures = await self._own_result(call_id, name, app, text, pictures)
@@ -2137,14 +2744,30 @@ class LiveBrain:
             await self._wire.output(call_id, GROUP_DONE)
         else:
             part = self._args.get(call_id, {}).get("part") if name == "look" else None
-            await self._wire.output(call_id, self._app_number(name, app) + (slim(text, part) or "(no output)")
-                                    + _other_windows(text))
+            await self._wire.output(call_id, self._emptied([call_id] if group is None else group, text) + self._app_number(name, app)
+                                    + (slim(text, part) or "(no output)") + _other_windows(text))
         self._keep_tree(app, text, self._args.get(call_id, {}).get("part"))
         self._kept_trees.update({app} if call_id in self._kept_ids else ())
         if not quiet:  # a quiet one's pictures (the driver's, after the action) are older than the group's last
             for b64 in pictures:
                 await self._picture(b64, app, whole=not _CROP.search(text))
         return app
+
+    def _check_failed(self, call_id: str, text: str) -> bool:
+        return (call_id == self._checking and not self._is_kept(call_id) and RENUMBERED_SAID not in text
+                and text.lstrip().startswith(("ComputerUseError", "Not run")))
+
+    def _emptied(self, call_ids: list[str], text: str) -> str:
+        fields = {args.get("element") for args in (self._args.get(c, {}) for c in call_ids) if args.get("replace") and _may_paste(args)}
+        if not fields or went_through(text) or closed_after(text) or text.lstrip().startswith("Not run"):
+            return ""
+        at = _FAILED_AT.search(text)
+        if at is not None and int(at[1]) not in fields:
+            return ""
+        failed = _FAILED_STEP.search(text)
+        if failed is not None:
+            return EMPTIED if failed[1] == "paste" or (failed[1] in _TYPING and _MAYBE.search(text)) else ""
+        return "" if "ComputerUseError" in text and not _SENT.search(text) and not _MAYBE.search(text) else EMPTIED
 
     def _pictures_to_send(self, new: list[dict], message: dict) -> list[str]:
         """Of a picture message: the last of a fused group's, and none of a look that is kept back."""
@@ -2174,9 +2797,15 @@ class LiveBrain:
         if call_id in self._kept_ids:
             await self._wire.text(KEPT_BACK.format(app=app))
             return []
+        if self._names_opened(call_id, text):
+            await self._wire.text(self._opened_now(call_id, text))
+            return pictures
         text = self._listed(call_id, text) if name == "apps" else text
+        if call_id == self._checking and _TREE_WHOLE.search(text):
+            self._same_part(call_id, app, text)
         why = (RENUMBERED + "\n" if call_id in self._renumbered else "") + (REDRAWN + "\n" if call_id in self._redrawn else "")
-        await self._wire.text(why + GIVEN[name].format(app=app) + "\n" + (slim(text) or "(no output)") + _other_windows(text)
+        await self._wire.text(why + GIVEN[name].format(app=app) + "\n"
+                              + (slim(text, self._args[call_id].get("part")) or "(no output)") + _other_windows(text)
                               + (self._no_list() if name == "apps" else ""))
         return pictures
 
@@ -2213,6 +2842,8 @@ class LiveBrain:
         if app is None:
             return
         failed, shown = text.lstrip().startswith("ComputerUseError"), _shown_window(text)
+        if _HAS_CLOSED.search(text):
+            self._chosen.pop(app, None)
         if not failed:
             self._numbers.setdefault(app, set()).update(
                 int(n) for found in _ANY_WINDOW.findall(text) for n in found.split(", "))
@@ -2220,6 +2851,8 @@ class LiveBrain:
             self._chosen.pop(app, None)  # it may have closed
         elif shown is not None and not failed:
             self._windows[app] = shown
+        elif name == "open" and _OPENED_APP.search(text) is not None and _TREE_WHOLE.search(text) is None:
+            self._windows.setdefault(app, None)
 
     def _list(self, text: str) -> None:
         """The list of apps, or that a scope refused it: a call refused for a new instruction or a pause is neither."""
@@ -2234,7 +2867,7 @@ class LiveBrain:
     def _app_number(self, name: str | None, app: int | None) -> str:
         """What the result of an open says first where the brain numbers the apps."""
         shared = self._shared_name(app) if name == "open" else None
-        return "" if shared is None else APP_NUMBER.format(app=app, name=shared) + "\n"
+        return "" if shared is None else "\n".join([APP_NUMBER.format(app=app, name=shared), *[NO_WINDOW_YET][:self._windows.get(app, 0) is None], ""])
 
     def _no_list(self) -> str:
         """What the model is told where the list of apps is refused, with the numbers given so far."""
@@ -2247,13 +2880,20 @@ class LiveBrain:
         (``_reset_seen``). It is kept uncut, for a control in a part the model has not read, and as it was given."""
         if app is None:
             return
+        if _NO_TREE.search(text):
+            self._outdated.add(app)
         if "Tree:" in text:
             self._newest[app], self._newest_given[app] = _slimmed(text), slim(text, part)
         if _TREE_WHOLE.search(text):
             if part is not None and app in self._trees_given:  # one more part: a name in two of them is in the list twice
-                self._newest_given[app] = self._trees_given[app] + "\n" + self._newest_given[app]
+                if app in self._outdated:
+                    self._newest_given[app] = _still_in(self._trees_given[app], self._newest[app]) + "\n" + self._newest_given[app]
+                else:
+                    self._newest_given[app] = self._trees_given[app] + "\n" + self._newest_given[app]
             self._trees[app], self._trees_given[app], self._parts[app] = _slimmed(text), self._newest_given[app], part
             self._kept_trees.discard(app)
+            (self._not_whole.discard if _whole_list(text) else self._not_whole.add)(app)
+            self._outdated.discard(app)
 
     def _found(self, app: int | None, find: Callable[[str], Any]) -> Any:
         """What ``find`` finds in the first of the app's lists that has it (``_lists``)."""
@@ -2262,17 +2902,18 @@ class LiveBrain:
     def _lists(self, app: int | None) -> list[str]:
         """The app's latest read, then its latest whole one (a read after an action lists only what changed): first both
         as the model was given them, then with the parts it has not read."""
-        return [kept.get(app, "") for kept in (self._newest_given, self._trees_given, self._newest, self._trees)]
+        older = ({}, {}) if app in self._outdated else (self._trees_given, self._trees)
+        return [kept.get(app, "") for kept in (self._newest_given, older[0], self._newest, older[1])]
 
     def _stored_tree(self, app: int | None, last: str, part: object = None) -> str | None:
         """For a new connection whose record ends on a result without a whole tree: the app's kept one (the model takes
         its element numbers from it; they hold for the whole driver session)."""
-        if app is None or _TREE_WHOLE.search(last) or app not in self._trees:
+        if app is None or _TREE_WHOLE.search(last) or _NO_TREE.search(last) or app not in self._trees:
             self._keep_tree(app, last, part)
             return None
-        if app in self._kept_trees:
+        if app in self._kept_trees or app in self._outdated:
             return None
-        return STORED_TREE.format(app=app) + "\n" + slim(self._trees[app], self._parts[app])
+        return STORED_TREE.format(app=app) + "\n" + _part_of(_tree_and_after(self._trees[app])[0], self._parts[app])
 
     @staticmethod
     def _prior_result(new: list[dict], picture: dict) -> str | None:
