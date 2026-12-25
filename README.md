@@ -508,6 +508,8 @@ fully on the Mac.
 
 - **Your model provider** gets your task, and the screenshots and accessibility text of the apps the agent works
   in. Outside Private mode it also gets the names of running apps, and of installed apps when an app is not found.
+  On Windows, also only outside Private mode, after a step that can open something it gets the names of up to three other apps that newly show
+  a window, each with up to two window titles.
   With Ollama or LM Studio, model calls stay on your computer, unless you enter another computer's address.
   With **Streaming** picked in Settings, Google gets these
   instead, and with **Qwen Omni (realtime)**, Alibaba Cloud does. Both get a long window's text in parts, the later ones when
