@@ -28,6 +28,7 @@ const api: WelcomeApi = {
   },
   storeKey: async () => {},
   saveModel: async () => {},
+  checkSetup: async () => [{ name: "model_reply", status: "missing", text: "Model reply: HTTP 401: invalid api key", fix: null }],
   close: () => {},
 };
 
@@ -49,7 +50,7 @@ const setup = {
   },
   /** The buttons that lead on from this page, and whether each is whole inside the window. */
   buttons: (): { label: string | null; inside: boolean }[] =>
-    [...document.querySelectorAll("button")].filter((button) => ["Save and continue", "Use Demo", "Not now", "Back"].includes(button.textContent ?? "")).map((button) => {
+    [...document.querySelectorAll("button")].filter((button) => ["Connect", "Save and continue", "Use Demo", "Not now", "Back"].includes(button.textContent ?? "")).map((button) => {
       const { top, bottom } = button.getBoundingClientRect();
       return { label: button.textContent, inside: top >= 0 && bottom <= innerHeight };
     }),

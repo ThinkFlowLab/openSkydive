@@ -50,7 +50,7 @@ class FakeApi implements WelcomeApi {
   confirmRisky = true;
   confirmAll = false;
   uiLanguage: "en" | "zh-CN" = "en";
-  checkSetup?: (online: boolean) => Promise<LocalModelStatus[]>;
+  checkSetup = async (_online: boolean): Promise<LocalModelStatus[]> => [{ name: "model_reply", status: "ok", text: "answered", fix: null }];
   /** Another window saves settings. */
   settingsChanged = (): void => {};
   watchSettings = (changed: () => void): void => void (this.settingsChanged = changed);
@@ -135,7 +135,18 @@ const button = (label: string): HTMLButtonElement => {
   if (found === undefined) throw new Error(`no button ${label} in: ${root.textContent}`);
   return found;
 };
-const modelRow = (): HTMLElement => [...root.querySelectorAll("label")].find((l) => l.querySelector(".label")?.textContent === "Model ID")!;
+const modelRow = (label = "Model ID"): HTMLElement => [...root.querySelectorAll("label")].find((l) => l.querySelector(".label")?.textContent === label)!;
+/** Picks this provider on the model page. */
+const connectTo = async (provider: string): Promise<void> => {
+  const radio = root.querySelector<HTMLInputElement>(`input[name=provider][value=${provider}]`);
+  const list = root.querySelector("select");
+  if (radio !== null) radio.click();
+  else if (list !== null) {
+    list.value = provider;
+    list.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  await flush();
+};
 const click = async (label: string): Promise<void> => {
   button(label).click();
   await flush();
@@ -274,17 +285,23 @@ describe("welcome", () => {
     expect(title()).toBe("You're set");
   });
 
-  it("saves the pasted key and the model, then moves on", async () => {
+  it("saves the pasted key and the model, tests them in the same press, then moves on", async () => {
     api.granted = { ...ALL };
+    const asked: boolean[] = [];
+    const check = api.checkSetup;
+    api.checkSetup = async (online) => (asked.push(online), check(online));
     await start();
-    root.querySelector("select")!.value = "openai";
-    root.querySelector("select")!.dispatchEvent(new Event("change"));
-    const model = modelRow();
-    model.querySelector("input")!.value = "some-model";
+    await connectTo("openai");
+    modelRow().querySelector("input")!.value = "some-model";
     root.querySelector<HTMLInputElement>("input[type=password]")!.value = "  sk-test  ";
-    await click("Save and continue");
+    expect(root.textContent).toContain("sends the model one short request. A provider may charge for it.");
+    await click("Connect");
     expect(api.stored).toEqual([["OPENAI_API_KEY", "sk-test"]]);
     expect(api.inUse).toEqual({ provider: "openai", model: "some-model" });
+    expect(asked).toEqual([true]);
+    expect(root.textContent).toContain("Connection verified. openai/some-model replied.");
+    expect([button("Connect").hidden, button("Not now").hidden, document.activeElement]).toEqual([true, true, button("Continue")]);
+    await click("Continue");
     expect(title()).toBe("You're set");
   });
 
@@ -298,7 +315,7 @@ describe("welcome", () => {
   it("stays on the page while no key is given, and names the model as missing when skipped", async () => {
     api.granted = { ...ALL };
     await start();
-    await click("Save and continue");
+    await click("Connect");
     expect(title()).toBe("Choose your model");
     await click("Not now");
     expect(title()).toBe("Almost set");
@@ -326,6 +343,15 @@ describe("welcome", () => {
     await start();
     await click("Use Demo");
     expect(api.customAddress).toBe("https://my-server/v1");
+  });
+
+  it("offers no Demo once a model is connected", async () => {
+    api.granted = { ...ALL };
+    api.keyFound = false;
+    await start();
+    await connectTo("ollama");
+    await click("Connect");
+    expect([button("Use Demo").hidden, button("Not now").hidden]).toEqual([true, true]);
   });
 
   it("says why Demo could not be chosen", async () => {
@@ -366,15 +392,9 @@ describe("welcome", () => {
     api.voice = new FakeVoiceSetup();
     api.voice.source = "gemini";
     await start();
-    if (platform === "mac") {
-      const provider = root.querySelector("select") as HTMLSelectElement;
-      provider.value = "ollama";
-      provider.dispatchEvent(new Event("change"));
-    } else {
-      (root.querySelector("input[value=ollama]") as HTMLInputElement).click();
-    }
-    (root.querySelector(".model-picker .field-row:not([hidden]) input[type=text]") as HTMLInputElement).value = "qwen3.5:9b";
-    await click("Save and continue");
+    await connectTo("ollama");
+    await click("Connect");
+    await click("Continue");
     await click("Not now");
     expect(api.inUse).toEqual({ provider: "ollama", model: "qwen3.5:9b" });
     expect(inUse()).toBe("Your tasks are set to run on Streaming: Google gets your request, window text and screenshots. Your voice is set to Gemini.");
@@ -477,7 +497,8 @@ describe.each(["windows", "linux"] as const)("setup on %s", (platform) => {
     api.keyFound = true;
     await start();
     expect(title()).toBe("Choose your model");
-    await click("Save and continue");
+    await click("Connect");
+    await click("Continue");
     expect(title()).toBe("How it works");
     expect(api.stored).toEqual([]);
     expect(root.textContent).toContain("twice to stop it");
@@ -504,7 +525,7 @@ describe.each(["windows", "linux"] as const)("setup on %s", (platform) => {
     await pick("openrouter");
     expect(key().disabled).toBe(false);
     key().value = "sk-new";
-    await click("Save and continue");
+    await click("Connect");
     expect(api.stored).toEqual([["OPENROUTER_API_KEY", "sk-new"]]);
   });
 
@@ -1109,85 +1130,130 @@ describe("getting started polish", () => {
     expect(cloudRadio.checked).toBe(true);
   });
 
-  it("highlights the recommended path on model and voice pages", async () => {
+  it("highlights the recommended choice on the voice page", async () => {
     api.granted = { ...ALL };
     api.voice = new FakeVoiceSetup();
     await start();
-    expect(root.querySelector("[data-part=recommended-note]")?.textContent).toContain("Recommended path");
     await click("Not now");
     expect(title()).toBe("Choose how you talk");
     expect(root.querySelector("[data-part=voice-optional-note]")?.textContent).toContain("Live cloud voice is optional");
     expect(root.querySelector(".recommended-badge")?.textContent).toBe("Recommended");
   });
 
-  it("separates Saved from Connection verified on Save and test, handles mixed warning rows, keeps inputs on failure, and discloses target model", async () => {
-    api.platform = () => "windows";
-    const calls: boolean[] = [];
-    let nextRows: LocalModelStatus[] = [{ name: "model", status: "ok", text: "Model: ollama/bad-model", fix: null }];
-    api.checkSetup = async (online) => {
-      calls.push(online);
-      return nextRows;
-    };
-    await start();
-    (root.querySelector("input[name=provider][value=ollama]") as HTMLInputElement).click();
-    await flush();
-    const modelInput = modelRow().querySelector("input")!;
-    modelInput.value = "bad-model";
-    await click("Save and test");
-    // Runs local check only by default and clearly names the saved model being tested.
-    expect(calls).toEqual([false]);
-    expect(root.querySelector<HTMLElement>("[data-part=verify-status]")?.dataset["connection"]).toBe("not_tested");
-    expect(root.querySelector("[data-part=verify-status]")?.textContent).toContain("connection not tested");
-    expect(root.querySelector("[data-part=verify-target]")?.textContent).toContain("ollama/bad-model");
-    expect(root.querySelector("[data-part=verify-target]")?.textContent).toContain("may incur charges");
-    // Explicit Test connection fails -> preserves typed model ID for in-place edit & retry.
-    nextRows = [{ name: "model_reply", status: "missing", text: "Model bad-model not found (404)", fix: "Check model ID" }];
-    await click("Test connection");
-    expect(calls).toEqual([false, true]);
-    expect(root.querySelector<HTMLElement>("[data-part=verify-status]")?.dataset["connection"]).toBe("failed");
-    expect(root.querySelector("[data-part=verify-status]")?.textContent).toContain("Connection check failed");
-    expect(modelInput.value).toBe("bad-model");
-    // Missing/skipped model_reply row must never report Connection verified.
-    nextRows = [
+  const verdict = (): string => root.querySelector("[data-part=verify-status]")?.textContent ?? "";
+  const retype = (text: string): void => {
+    const box = modelRow().querySelector("input")!;
+    box.value = text;
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+
+  it("says why a connection failed, keeps what was typed, and connects on a second try", async () => {
+    let rows: LocalModelStatus[] = [
       { name: "model", status: "ok", text: "Model: ollama/bad-model", fix: null },
-      { name: "model_reply", status: "warn", text: "Model reply: not tried until the model and its key are set", fix: null },
+      { name: "model_reply", status: "missing", text: "Model bad-model not found (404)", fix: "Check model ID" },
     ];
-    await click("Test connection");
-    expect(root.querySelector<HTMLElement>("[data-part=verify-status]")?.dataset["connection"]).toBe("not_tested");
-    expect(root.querySelector("[data-part=verify-status]")?.textContent).not.toContain("Connection verified");
-    // Edit in place clears old verification box; mixed warning row alongside OK model_reply still verifies!
-    modelInput.value = "qwen3.5:9b";
-    modelInput.dispatchEvent(new Event("input", { bubbles: true }));
+    api.platform = () => "windows";
+    api.checkSetup = async () => rows;
+    await start();
+    await connectTo("ollama");
+    retype("bad-model");
+    await click("Connect");
+    expect(verdict()).toBe("Connection check failed for ollama/bad-model. Edit your fields above and try again.");
+    expect(root.querySelector("[data-part=verify-status]")?.className).toBe("warn");
+    expect(root.textContent).toContain("Check the model ID, endpoint and model access.");
+    expect(root.textContent).not.toContain("Model: ollama/bad-model");
+    expect([modelRow().querySelector("input")!.value, button("Continue").hidden]).toEqual(["bad-model", true]);
+    button("Try again");
+    // A skipped request never counts as an answer.
+    rows = [{ name: "model_reply", status: "warn", text: "Model reply: not tried until the model and its key are set", fix: null }];
+    await click("Try again");
+    expect([verdict().startsWith("Connection not tested"), button("Continue").hidden]).toEqual([true, true]);
+    retype("qwen3.5:9b");
     expect(root.querySelector<HTMLElement>("[data-part=model-verify]")?.hidden).toBe(true);
-    nextRows = [
-      { name: "model", status: "ok", text: "Model: ollama/qwen3.5:9b", fix: null },
+    rows = [
       { name: "model_reply", status: "ok", text: "Model reply: ollama/qwen3.5:9b answered", fix: null },
       { name: "microphone", status: "warn", text: "Check microphone access in system settings.", fix: null },
     ];
-    await click("Save and test");
-    await click("Test connection");
-    expect(root.querySelector<HTMLElement>("[data-part=verify-status]")?.dataset["connection"]).toBe("verified");
-    expect(root.querySelector("[data-part=verify-status]")?.textContent).toContain("Connection verified");
-    expect(root.querySelector("[data-part=verify-status]")?.textContent).toContain("ollama/qwen3.5:9b");
+    await click("Connect");
+    expect(verdict()).toBe("Connection verified. ollama/qwen3.5:9b replied.");
+    expect(root.querySelector("[data-part=verify-status]")?.className).toBe("ok");
     expect(root.textContent).toContain("Check microphone access in system settings.");
     await click("Continue");
     expect(title()).toBe("How it works");
+    expect(root.textContent).toContain("Connection verified. ollama/qwen3.5:9b replied.");
   });
 
-  it("explains when the active task model differs from the saved model being tested in Welcome", async () => {
+  it("forgets a failed test once another model is saved, and says on the last page what is known of the model", async () => {
+    api.platform = () => "windows";
+    api.keyFound = true;
+    let answer: (rows: LocalModelStatus[]) => void = () => {};
+    let check = async (): Promise<LocalModelStatus[]> => [{ name: "model_reply", status: "missing", text: "HTTP 401", fix: null }];
+    api.checkSetup = () => check();
+    await start();
+    await connectTo("openai");
+    await click("Connect");
+    check = () => new Promise<LocalModelStatus[]>((resolve) => (answer = resolve));
+    await connectTo("anthropic");
+    await click("Connect");
+    await click("Not now");
+    answer([]);
+    expect(root.querySelector("h1")?.nextElementSibling?.textContent).toBe("anthropic/claude-haiku-5-5 saved. Connection not tested.");
+    expect(root.textContent).not.toContain("failed the connection check");
+  });
+
+  it("says nothing of a connection where there is no model, and in Demo", async () => {
+    api.platform = () => "windows";
+    await start();
+    await click("Not now");
+    expect(title()).toBe("Almost set");
+    expect(root.textContent).not.toMatch(/Connection (not tested|verified)/);
+    api.inUse = DEMO_MODEL;
+    await start();
+    await click("Not now");
+    expect(root.textContent).toContain("Demo is on");
+    expect(root.textContent).not.toMatch(/Connection (not tested|verified)/);
+  });
+
+  it("takes Continue away once a connected model is changed", async () => {
+    api.platform = () => "windows";
+    await start();
+    await connectTo("ollama");
+    await click("Connect");
+    expect(button("Continue").hidden).toBe(false);
+    retype("another:1b");
+    expect([button("Continue").hidden, button("Connect").hidden, button("Not now").hidden]).toEqual([true, false, false]);
+  });
+
+  it("says when another model runs the tasks than the one connected", async () => {
     api.platform = () => "windows";
     api.taskModel = "gemini-live";
-    api.checkSetup = async () => [{ name: "model", status: "ok", text: "Model: ollama/qwen3.5:9b", fix: null }];
     await start();
-    (root.querySelector("input[name=provider][value=ollama]") as HTMLInputElement).click();
-    await flush();
-    const modelInput = modelRow().querySelector("input")!;
-    modelInput.value = "qwen3.5:9b";
-    await click("Save and test");
+    await connectTo("ollama");
+    await click("Connect");
     const note = root.querySelector<HTMLElement>("[data-part=active-task-model-note]")!;
     expect(note.hidden).toBe(false);
-    expect(note.textContent).toContain("Streaming (Gemini Live)");
-    expect(note.textContent).toContain("ollama/qwen3.5:9b");
+    expect(note.textContent).toContain("tasks currently run on Streaming, not ollama/qwen3.5:9b");
+  });
+
+  it("shows no answer for a model that was changed, or a page that was left, meanwhile", async () => {
+    api.platform = () => "windows";
+    let answer: (rows: LocalModelStatus[]) => void = () => {};
+    api.checkSetup = () => new Promise<LocalModelStatus[]>((resolve) => (answer = resolve));
+    await start();
+    await connectTo("ollama");
+    await click("Connect");
+    const box = root.querySelector<HTMLElement>("[data-part=model-verify]")!;
+    expect([verdict(), box.hidden, button("Connect").disabled]).toEqual(["ollama/qwen3.5:9b saved. Testing the connection…", false, true]);
+    retype("qwen3.5:14b");
+    expect([box.hidden, button("Connect").disabled]).toEqual([true, false]);
+    answer([{ status: "missing", text: "Stale error", fix: null }]);
+    await flush();
+    expect([box.hidden, root.textContent?.includes("Stale error")]).toEqual([true, false]);
+    await click("Connect");
+    await click("Not now");
+    answer([{ name: "model_reply", status: "missing", text: "Late error", fix: null }]);
+    await flush();
+    expect(title()).toBe("How it works");
   });
 
   it("offers direct fix actions on Almost set for missing model, permissions, and Demo fallback", async () => {
@@ -1210,29 +1276,6 @@ describe("getting started polish", () => {
     await click("Try Demo first");
     expect(api.inUse).toEqual(DEMO_MODEL);
     expect(title()).toBe("You're set");
-  });
-
-  it("ignores stale checkSetup completions when inputs change or provider switches while a check is pending", async () => {
-    api.platform = () => "windows";
-    let finishCheck: (rows: LocalModelStatus[]) => void = () => {};
-    api.checkSetup = () => new Promise<LocalModelStatus[]>((resolve) => (finishCheck = resolve));
-    await start();
-    (root.querySelector("input[name=provider][value=ollama]") as HTMLInputElement).click();
-    await flush();
-    const modelInput = modelRow().querySelector("input")!;
-    modelInput.value = "qwen3.5:9b";
-    await click("Save and test");
-    const box = root.querySelector<HTMLElement>("[data-part=model-verify]")!;
-    expect(box.hidden).toBe(false);
-    expect(root.querySelector("[data-part=verify-status]")?.textContent).toContain("Checking");
-    // Edit model input before check finishes -> hides verification and cancels the pending check.
-    modelInput.value = "qwen3.5:14b";
-    modelInput.dispatchEvent(new Event("input", { bubbles: true }));
-    expect(box.hidden).toBe(true);
-    finishCheck([{ status: "missing", text: "Stale error", fix: null }]);
-    await flush();
-    expect(box.hidden).toBe(true);
-    expect(root.textContent).not.toContain("Stale error");
   });
 
   it("locks sibling Almost set buttons while Try Demo first is saving and restores them on failure", async () => {
@@ -1262,7 +1305,6 @@ describe("getting started polish", () => {
     expect(root.textContent).toContain("未配置密钥");
     expect(root.textContent).toContain("重新检查");
     expect(root.textContent).toContain("第 1/3 步 · 任务模型");
-    expect(root.textContent).toContain("推荐配置");
     await click("暂时跳过");
     expect(title()).toBe("选择交互方式");
     expect(root.querySelector(".recommended-badge")?.textContent).toBe("推荐");
@@ -1273,7 +1315,7 @@ describe("getting started polish", () => {
   });
 });
 
-it("Windows zh-CN keeps a failed connection visible through Continue and Skip until a successful retry", async () => {
+it("Windows zh-CN keeps a failed connection visible through Not now until a successful retry", async () => {
   api.platform = () => "windows";
   api.uiLanguage = "zh-CN";
   let ok = false;
@@ -1281,13 +1323,11 @@ it("Windows zh-CN keeps a failed connection visible through Continue and Skip un
     ? [{ name: "model_reply", status: ok ? "ok" : "missing", text: ok ? "OK" : "Model not found (404)", fix: null }]
     : [];
   await start();
-  root.querySelector<HTMLInputElement>("input[value=ollama]")!.click();
-  await flush();
-  root.querySelector<HTMLInputElement>("input[placeholder='填写任意模型 ID']")!.value = "bad-model";
-  await click("保存并验证");
-  await click("测试连接");
+  await connectTo("ollama");
+  modelRow("模型 ID").querySelector("input")!.value = "bad-model";
+  await click("连接");
   expect(root.textContent).toContain("请检查模型 ID");
-  await click("继续");
+  await click("暂时跳过");
   expect(root.textContent).not.toContain("准备就绪");
   expect(root.textContent).toContain("连接验证失败");
   await click("去配置模型");
@@ -1295,25 +1335,22 @@ it("Windows zh-CN keeps a failed connection visible through Continue and Skip un
   expect(root.textContent).toContain("连接验证失败");
   await click("去配置模型");
   ok = true;
-  await click("保存并验证");
-  await click("测试连接");
+  await click("连接");
   expect(root.textContent).not.toContain("请检查模型 ID");
   await click("继续");
   expect(root.textContent).toContain("连接已验证");
   expect(root.textContent).not.toContain("连接验证失败");
 });
 
-it("Windows distinguishes an untested save from an explicit verification", async () => {
+it("says that a model is saved and not tested where the check could not run", async () => {
   api.platform = () => "windows";
   api.keyFound = true;
-  api.checkSetup = async () => { throw new Error("offline"); };
+  api.checkSetup = async () => { throw new Error("Stop voice and tasks, and leave Demo and Private mode before testing connections."); };
   await start();
-  await click("Save and continue");
-  expect(root.textContent).toContain("Connection not tested");
-  await click("Back");
-  await click("Save and test");
-  await click("Test connection");
-  await click("Continue");
-  expect(root.textContent).toContain("failed the connection check");
-  expect(root.textContent).not.toContain("How it works");
+  await connectTo("openrouter");
+  await click("Connect");
+  expect(root.querySelector("[data-part=verify-status]")?.textContent).toBe("openrouter/anthropic/claude-haiku-5.5 saved. Connection not tested.");
+  expect(root.querySelector(".verify-rows")?.textContent).toContain("leave Demo and Private mode");
+  await click("Not now");
+  expect(root.textContent).toContain("saved. Connection not tested.");
 });

@@ -93,6 +93,8 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   starts the bridge with that voice saved, and when the bar starts, opens or hears of changed settings with that voice picked. It looks up the Gemini key also when no voice is picked, at that start and as you open the bar. It hands them to the bridge after you click **Use this key** or **Save key**
   in **Settings → Voice** (**Save** for Qwen), or **Save and continue** in setup, and a Gemini key you gave the app also when no voice is picked, except in Private mode. Your task model's key also works for the same company's voice.
   The bridge sees every variable the app itself was started with, whatever you pick.
+- **Connect** in setup saves the model and sends it “Reply with OK.” with its key when you click it. No audio, window text or
+  screenshot goes with it.
 - **Check setup** in **Settings → Models** looks up credentials locally. Only with **Include connection tests**
   checked can it send “Reply with OK.” to the configured task model or open and close a realtime session with
   the selected provider. It also checks the selected supported cloud voice with a session. Sessions include

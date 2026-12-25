@@ -14,7 +14,6 @@ export interface OnboardingCopy {
   close: string;
   continueBtn: string;
   saveAndContinue: string;
-  saveAndVerify: string;
   retryConnection: (model: string) => string;
   uncheckedModel: (model: string) => string;
   useDemo: string;
@@ -32,10 +31,13 @@ export interface OnboardingCopy {
   waitingFor: (name: string) => string;
   doneCheck: string;
   dragHint: string;
+  connect: string;
+  tryAgain: string;
+  connectNote: string;
+  savedTesting: (model: string) => string;
   modelTitle: string;
   modelLeadMac: string;
   modelLeadOther: string;
-  recommendedModelNote: string;
   demoHint: string;
   voiceTitle: string;
   voiceLeadNoStream: string;
@@ -72,8 +74,6 @@ export interface OnboardingCopy {
   savedLocally: (model: string) => string;
   savedNotInUse: (model: string, inUse: string, configuredName: string) => string;
   savedCheckPrompt: string;
-  testConnection: string;
-  testConnectionTarget: (model: string) => string;
   activeTaskModelDiffers: (activeLabel: string, savedModel: string) => string;
   checking: string;
   connectionVerified: string;
@@ -144,7 +144,6 @@ const EN: OnboardingCopy = {
   close: "Close",
   continueBtn: "Continue",
   saveAndContinue: "Save and continue",
-  saveAndVerify: "Save and test",
   retryConnection: (model) => `${model} failed the connection check. Review the model and key, then test again.`,
   uncheckedModel: (model) => `${model} saved. Connection not tested.`,
   useDemo: "Use Demo",
@@ -164,10 +163,13 @@ const EN: OnboardingCopy = {
   waitingFor: (name) => `Waiting for ${name}…`,
   doneCheck: "✓ Done",
   dragHint: "Not in the list? Drag the app tile from the guide into it.",
+  connect: "Connect",
+  tryAgain: "Try again",
+  connectNote: "Connect saves this and sends the model one short request. A provider may charge for it. No audio or screenshot is sent.",
+  savedTesting: (model) => `${model} saved. Testing the connection…`,
   modelTitle: "Choose your model",
   modelLeadMac: "Use a cloud provider or a model on this computer. You can change the model later in Settings → Models.",
   modelLeadOther: "openSkydive looked for keys in your environment variables and the system keychain. You can change the model later in Settings → Models.",
-  recommendedModelNote: "Recommended path: set up one task model with typing or dictation. Live cloud voice is optional and can be skipped.",
   demoHint: "No key? Demo plays a scripted task. No model runs, nothing is sent over the network, and nothing is clicked or typed.",
   voiceTitle: "Choose how you talk",
   voiceLeadNoStream: "You can change this later in Settings → Voice.",
@@ -204,8 +206,6 @@ const EN: OnboardingCopy = {
   savedLocally: (model) => `Saved ${model}. It applies from the next task.`,
   savedNotInUse: (model, inUse, configuredName) => `Saved ${model}. It is not in use yet. ${inUse} To use the saved model, pick “${configuredName}” above.`,
   savedCheckPrompt: "Saved (connection not tested). Run a live connection test to verify your key and model ID.",
-  testConnection: "Test connection",
-  testConnectionTarget: (model) => `Tests ${model} with one fixed request (may incur charges). No audio, screenshots, or voice providers are contacted.`,
   activeTaskModelDiffers: (activeLabel, savedModel) =>
     `Note: tasks currently run on ${activeLabel}, not ${savedModel}. This test checks only ${savedModel}; change the task model in Settings → Models to use it.`,
   checking: "Checking…",
@@ -279,7 +279,6 @@ const ZH: OnboardingCopy = {
   close: "关闭",
   continueBtn: "继续",
   saveAndContinue: "保存并继续",
-  saveAndVerify: "保存并验证",
   retryConnection: (model) => `${model} 连接验证失败，请检查模型和密钥后重新测试。`,
   uncheckedModel: (model) => `${model} 已保存，尚未验证连接。`,
   useDemo: "先试 Demo",
@@ -299,10 +298,13 @@ const ZH: OnboardingCopy = {
   waitingFor: (name) => `正在等待 ${name} 生效…`,
   doneCheck: "✓ 已授权",
   dragHint: "列表里没看到？把引导窗口里的应用图标拖进列表即可。",
+  connect: "连接",
+  tryAgain: "重试",
+  connectNote: "点击“连接”会保存以上内容，并向模型发送一次简短请求，服务商可能收费。不会发送音频或截图。",
+  savedTesting: (model) => `${model} 已保存，正在测试连接…`,
   modelTitle: "配置你的任务模型",
   modelLeadMac: "选择一个云端服务商或本机模型即可开始。之后可在“设置 → 模型”中修改。",
   modelLeadOther: "openSkydive 已自动检查环境变量和系统钥匙串中的密钥。之后可在“设置 → 模型”中修改。",
-  recommendedModelNote: "推荐配置：只需在下方配好一个任务模型，配合打字或系统听写即可上手；实时语音为可选项，可随时跳过。",
   demoHint: "暂时没有密钥？点“先试 Demo”可观看脚本演示：不调用模型、不联网、不会点击或打字。",
   voiceTitle: "选择交互方式",
   voiceLeadNoStream: "之后可在“设置 → 语音”中修改。",
@@ -339,8 +341,6 @@ const ZH: OnboardingCopy = {
   savedLocally: (model) => `已保存 ${model}（本地配置检查通过，尚未联网测试）。将在下一个任务生效。`,
   savedNotInUse: (model, inUse, configuredName) => `已保存 ${model}，但当前未启用。${inUse} 如需使用该模型，请在上方选择“${configuredName}”。`,
   savedCheckPrompt: "已保存（尚未联网验证）。可点击“测试连接”确认密钥与模型 ID 可正常响应。",
-  testConnection: "测试连接",
-  testConnectionTarget: (model) => `将仅向 ${model} 发送一次固定短请求（可能产生少量费用），不发送音频或截图，也不会连接其他语音服务商。`,
   activeTaskModelDiffers: (activeLabel, savedModel) =>
     `提示：当前任务实际由 ${activeLabel} 执行，而非 ${savedModel}。此处仅测试 ${savedModel}；如需改用它执行任务，请到 设置 → 模型 切换任务模型。`,
   checking: "正在检查…",

@@ -6,10 +6,11 @@
 import { DEMO_MODEL, formatModelRef, isDemoModel } from "../core/modelRef";
 import { keysLabel, type Platform } from "../core/shortcuts";
 import { onboardingCopy, resolveUiLocale, type OnboardingCopy, type UiLocale } from "../core/uiLocale";
-import { modelCheckHint, classifyModelConnection, type ModelConnectionState, type LocalModelStatus, type Settings, type TaskModel } from "../settings/api";
+import type { ModelConnectionState, Settings } from "../settings/api";
 import { inUseNote, type TaskChoice } from "../settings/inUse";
-import { createModelPicker, isReady, type ModelChoice, type ModelPickerApi } from "../settings/modelPicker";
+import { isReady, whileLocked, type ModelChoice } from "../settings/modelPicker";
 import { el, setShown, setText } from "../ui/dom";
+import { connectPage, type ConnectApi } from "./connectPage";
 import { ProviderList } from "./providerList";
 import { CLOUD_SOURCES, reasonOf, VoiceChecklist, type CloudSource, type VoiceSetupApi, type VoiceSource } from "../ui/voiceChecklist";
 
@@ -29,7 +30,7 @@ export interface StreamingApi {
 export type SafetyChoice = Partial<Pick<Settings, "pauseOnInput" | "confirmRisky" | "confirmAll" | "language">>;
 
 /** Everything the welcome window needs from the core. */
-export interface WelcomeApi extends ModelPickerApi {
+export interface WelcomeApi extends ConnectApi {
   platform(): Platform;
   /** Rejects with a message a person can read when the agent is not set up. */
   permissions(): Promise<Permissions>;
@@ -51,8 +52,6 @@ export interface WelcomeApi extends ModelPickerApi {
   voicePicked(): Promise<VoiceSource | null>;
   /** Looks again for keys in the person's environment variables. */
   recheckKeys(): Promise<void>;
-  /** Reuses Settings' setup check (`online=false` local only; `online=true` live connection probe on explicit click). */
-  checkSetup?(online: boolean): Promise<LocalModelStatus[]>;
   /** Optional explicit UI locale override (used by tests); defaults to `resolveUiLocale(choice.uiLanguage)`. */
   uiLocale?: UiLocale;
   /** Whether speech can be typed for the person without cloud voice. */
@@ -232,163 +231,42 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     const pageRevision = revision;
     const t = copy();
     const error = el("p", { class: "alert", role: "alert" });
-    const verifyBox = el("div", { class: "verify-box", "data-part": "model-verify", hidden: "" });
-    const verifyStatus = el("p", { role: "status", "data-part": "verify-status" });
-    const activeModelNote = el("p", { class: "hint warn", "data-part": "active-task-model-note", hidden: "" });
-    const verifyRows = el("div", { class: "verify-rows" });
-    const verifyTarget = el("p", { class: "hint", "data-part": "verify-target" });
-    const testBtn = button(t.testConnection, "", () => void runVerify(true));
-    const continueBtn = button(t.continueBtn, "primary", () => advanceFrom(pageRevision));
-    verifyBox.append(verifyStatus, activeModelNote, verifyRows, verifyTarget, actions(testBtn, continueBtn));
-    let verifyRev = 0;
-
-    const activeTaskModelName = (taskModel: TaskModel): string =>
-      taskModel === "gemini-live" ? "Streaming (Gemini Live)" : taskModel === "qwen-omni" ? "Qwen Omni" : formatModelRef(choice.model);
-
-    const syncVerifyTarget = (): void => {
-      const savedRef = formatModelRef(choice.model);
-      setText(verifyTarget, t.testConnectionTarget(savedRef));
-      const differs = choice.taskModel !== "configured" && !isDemoModel(choice.model);
-      setShown(activeModelNote, differs);
-      setText(activeModelNote, differs ? t.activeTaskModelDiffers(activeTaskModelName(choice.taskModel), savedRef) : "");
-    };
-
-    async function runVerify(online: boolean): Promise<void> {
-      const check = api.checkSetup;
-      if (check === undefined) return;
-      const currentVerify = ++verifyRev;
-      const modelText = formatModelRef(choice.model);
-      syncVerifyTarget();
-      testBtn.disabled = continueBtn.disabled = true;
-      verifyStatus.className = "hint";
-      verifyStatus.dataset["connection"] = "not_tested";
-      setText(verifyStatus, t.checking);
-      verifyRows.replaceChildren();
-      try {
-        const rows = await check(online);
-        if (pageRevision !== revision || currentVerify !== verifyRev) return;
-        const verdict = classifyModelConnection(rows, online);
-        verifyStatus.dataset["connection"] = verdict;
-        if (online) {
-          if (verdict !== "not_tested" || connection !== "failed") connection = verdict;
-          verifyStatus.className = verdict === "verified" ? "ok" : "warn";
-          setText(
-            verifyStatus,
-            verdict === "verified"
-              ? t.connectionVerifiedFor(modelText)
-              : verdict === "failed"
-                ? t.connectionFailedFor(modelText)
-                : t.connectionNotTestedFor(modelText),
-          );
-        } else {
-          verifyStatus.className = rows.some((row) => row.status === "missing") ? "warn" : "ok";
-          setText(verifyStatus, `${modelText} · ${t.savedCheckPrompt}`);
-        }
-        verifyRows.replaceChildren(
-          ...rows.map((row) => {
-            const { name, status, text } = row;
-            const label = status === "ok" ? t.localCheckOk : status === "missing" ? t.localCheckActionNeeded : t.localCheckWarn;
-            const hint = modelCheckHint(row, locale());
-            return el("p", { class: status === "ok" ? "ok" : "warn", ...(name === undefined ? {} : { "data-row": name }) }, [
-              `${label} · ${text}${hint}`,
-            ]);
-          }),
-        );
-      } catch (failure) {
-        if (pageRevision !== revision || currentVerify !== verifyRev) return;
-        if (online) connection = "failed";
-        verifyStatus.dataset["connection"] = "failed";
-        verifyStatus.className = "alert";
-        setText(verifyStatus, failure instanceof Error ? failure.message : String(failure));
-      } finally {
-        if (pageRevision === revision && currentVerify === verifyRev) {
-          testBtn.disabled = continueBtn.disabled = false;
-        }
-      }
-    }
-
-    const remember = (saved: ModelChoice): void => {
-      if (connection !== "failed" || formatModelRef(saved.model) !== formatModelRef(choice.model) ||
-          saved.customAddress !== choice.customAddress) connection = "not_tested";
-      choice = { ...choice, ...saved };
-      modelReady = true;
-    };
-    const chosen = (saved: ModelChoice): void => {
-      remember(saved);
-      advanceFrom(pageRevision);
-    };
-    const savedForVerify = (saved: ModelChoice): void => {
-      remember(saved);
-      verifyBox.hidden = false;
-      void runVerify(false);
-    };
     const demo = button(t.useDemo, "", () => void chooseDemo());
-    const list = mac ? {} : { chooser: new ProviderList(api, locale()) };
-    const skip = button(t.notNow, "", () => void skipped());
-    const backButtons = back();
-    const picker = createModelPicker(api, {
+    const nodes = connectPage(api, {
+      lead: mac ? t.modelLeadMac : t.modelLeadOther,
+      ...(mac ? {} : { chooser: new ProviderList(api, locale()) }),
       inUse: choice,
-      saveLabel: t.saveAndContinue,
-      ...(api.checkSetup === undefined ? {} : { secondarySave: { label: t.saveAndVerify, saved: savedForVerify } }),
-      actions: [demo, skip, ...backButtons],
-      saved: chosen,
       locale: locale(),
-      ...list,
+      copy: t,
+      skip: [demo, button(t.notNow, "", () => void leave())],
+      back: back(),
+      isCurrent: () => pageRevision === revision,
+      saved: (saved) => {
+        connection = "not_tested";
+        choice = { ...choice, ...saved };
+        modelReady = true;
+      },
+      tested: (state) => void (connection = state),
+      next: () => advanceFrom(pageRevision),
     });
-    const pickerFields = picker.querySelector("fieldset");
-    let actionBusy = false;
-    const lockModelActions = (on: boolean): void => {
-      actionBusy = on;
-      if (pickerFields !== null) pickerFields.disabled = on;
-      demo.disabled = on;
-      skip.disabled = on;
-      for (const b of backButtons) b.disabled = on;
-      testBtn.disabled = on;
-      continueBtn.disabled = on;
-    };
     async function chooseDemo(): Promise<void> {
-      if (actionBusy || pickerFields?.disabled) return;
-      lockModelActions(true);
       error.textContent = "";
       try {
-        await api.saveModel({ model: DEMO_MODEL });
-        if (pageRevision !== revision) return;
-        chosen({ ...choice, model: DEMO_MODEL });
+        await whileLocked(demo, () => api.saveModel({ model: DEMO_MODEL }));
+        choice = { ...choice, model: DEMO_MODEL };
+        advanceFrom(pageRevision);
       } catch (failure) {
-        if (pageRevision !== revision) return;
-        lockModelActions(false);
         error.textContent = failure instanceof Error ? failure.message : String(failure);
       }
     }
-    async function skipped(): Promise<void> {
-      if (actionBusy || pickerFields?.disabled) return;
-      lockModelActions(true);
-      try {
-        // The key may have been found by Check again.
-        if (!mac && !isDemoModel(choice.model)) {
-          modelReady = await api.keyStatus(choice.model.provider).then((status) => isReady(choice, status), () => modelReady);
-        }
-        if (pageRevision !== revision) return;
-        advanceFrom(pageRevision);
-      } finally {
-        if (pageRevision === revision) lockModelActions(false);
+    async function leave(): Promise<void> {
+      // The key may have been found by Check again.
+      if (!isDemoModel(choice.model)) {
+        modelReady = await api.keyStatus(choice.model.provider).then((status) => isReady(choice, status), () => modelReady);
       }
+      advanceFrom(pageRevision);
     }
-    const clearVerify = (): void => {
-      verifyRev += 1;
-      verifyBox.hidden = true;
-    };
-    picker.addEventListener("input", clearVerify);
-    picker.addEventListener("change", clearVerify);
-    return [
-      el("h1", {}, [t.modelTitle]),
-      el("p", {}, [mac ? t.modelLeadMac : t.modelLeadOther]),
-      el("p", { class: "recommended-note", "data-part": "recommended-note" }, [t.recommendedModelNote]),
-      picker,
-      verifyBox,
-      error,
-      el("p", { class: "hint" }, [t.demoHint]),
-    ];
+    return [...nodes, error, el("p", { class: "hint" }, [t.demoHint])];
   }
 
   function readyPage(): HTMLElement[] {
@@ -491,6 +369,14 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
     ready: readyPage,
   };
 
+  /** Whether the model answered; nothing where the page says that it is missing or failed, or that Demo is on. */
+  function connectionLine(): HTMLElement[] {
+    if (!modelReady || isDemoModel(choice.model) || connection === "failed") return [];
+    const model = formatModelRef(choice.model);
+    if (connection === "verified") return [el("p", { class: "ok" }, [copy().connectionVerifiedFor(model)])];
+    return [el("p", { class: "hint" }, [copy().uncheckedModel(model)])];
+  }
+
   function render(): void {
     revision += 1;
     const step = steps[index] ?? "ready";
@@ -499,14 +385,7 @@ export async function createWelcomeView(root: HTMLElement, api: WelcomeApi, time
       el("span", {}, ["openSkydive"]),
     ]);
     const content = pages[step]();
-    if (step === "ready" && modelReady && !isDemoModel(choice.model) && connection !== "failed" && api.checkSetup) {
-      const t = copy();
-      const model = formatModelRef(choice.model);
-      const verified = connection === "verified";
-      content.splice(1, 0, el("p", { class: verified ? "ok" : "hint" }, [
-        verified ? t.connectionVerifiedFor(model) : t.uncheckedModel(model),
-      ]));
-    }
+    if (step === "ready") content.splice(1, 0, ...connectionLine());
     root.replaceChildren(el("main", { class: "welcome" }, [brand, progress(step), ...content]));
     document.documentElement.scrollTop = 0;
     root.querySelector<HTMLElement>("select")?.focus();
