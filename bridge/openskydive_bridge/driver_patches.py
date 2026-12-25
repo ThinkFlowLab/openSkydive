@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 from concurrent.futures import Future
 from pathlib import Path
@@ -143,7 +144,7 @@ def _answered(python: str, answer: Future, keep: Mapping[str, list[str]] | None 
 
 def _ask(python: str) -> Mapping[str, list[str]]:
     wanted = [("computer_use_mcp", marker) for marker, _ in REQUIRED.values()]
-    wanted += [("computer_use", ELEMENT_BASELINE[0]), ("computer_use", SOURCE)]
+    wanted += [("computer_use", ELEMENT_BASELINE[0]), ("computer_use", AGREED_PASTE[0]), ("computer_use", SOURCE)]
     try:
         found = json.loads(_run(python, _ASK_FILES, json.dumps(wanted)))
         names = [PREFIX, *(f"{package}/{marker}" for package, marker in wanted)]
@@ -200,6 +201,10 @@ def _revision(path: Path) -> int:
 ELEMENT_BASELINE = ("session/element_baseline.py", 1)
 ELEMENT_BASELINE_ENV = {"COMPUTER_USE_ELEMENT_BASELINE": "1"}
 
+# Patch 0047: a Linux driver pastes several lines into a terminal only when the bridge says that the person saw exactly
+# that text and agreed. Its file in the engine package, and the lowest revision the bridge's word fits.
+AGREED_PASTE = ("session/agreed_paste.py", 1)
+
 # The driver's own switch for its library of saved app methods, which the bridge does not use. Always
 # off, whatever the environment the bridge starts in says.
 NO_SAVED_METHODS_ENV = {"COMPUTER_USE_EXPERIENCE_DISABLED": "1"}
@@ -213,14 +218,22 @@ def opened_apps_env(other_apps: bool) -> dict[str, str]:
 
 def offers_element_baseline() -> bool:
     """Whether the installed driver has patch 0009 (read from its files, not by importing it)."""
+    return _offers(*ELEMENT_BASELINE)
+
+
+def offers_agreed_paste() -> bool:
+    """Whether the installed driver has patch 0047, which only a Linux driver acts on."""
+    return sys.platform.startswith("linux") and _offers(*AGREED_PASTE)
+
+
+def _offers(marker: str, revision: int) -> bool:
     python = driver_python()
-    if python is not None and _highest(_asked(python)[f"computer_use/{ELEMENT_BASELINE[0]}"]) < ELEMENT_BASELINE[1]:
+    if python is not None and _highest(_asked(python)[f"computer_use/{marker}"]) < revision:
         return False
     try:
         spec = _find("computer_use")
     except (ImportError, ValueError):
         return False
-    marker, revision = ELEMENT_BASELINE
     folders = [Path(folder) for folder in (spec.submodule_search_locations or ())] if spec is not None else []
     return any(_revision(folder / marker) >= revision for folder in folders)
 
