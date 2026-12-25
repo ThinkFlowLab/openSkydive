@@ -474,12 +474,13 @@ class RealAgent:
             return None
         self._driver_renewed()  # a reset still to come makes the call's numbers stale before any read is spent on them
         known, saw_element, saw, _, before_dispatch = parts
+        around = getattr(authorize, "element_around", None) if sys.platform == "win32" else None
         judged = (lambda code: self._bridge_look(code, judged=True)) if self._marks() else None
         return ElementCheck(self._bridge_look, known, saw_element=saw_element, saw=saw,
                             given_back=lambda: before_dispatch(cancelled=True), mark=self._mark,
                             stale=self._outdated, names=lambda: self._bindings.names(self.session),
                             judged_look=judged, stale_note=self._outdated_note,
-                            admitted=getattr(authorize, "admitted", not_held))
+                            admitted=getattr(authorize, "admitted", not_held), around=around)
 
     async def _bridge_look(self, code: str, *, judged: bool = False, given: bool = False):
         """A read of the bridge's own on the driver connection, not a step: asked only of ``_may_look``. ``judged``:
