@@ -241,6 +241,12 @@ def test_a_step_titled_with_one_digit_does_not_press_another(title, element, lab
     assert refusal_kind(str(refused.value)) == "digit"
 
 
+def test_keys_listed_under_a_heading_are_buttons_too():
+    grouped = "1 window Pad\n\tElements [button]: 5 Seven | 6 Eight | 7 Nine | 8 One\n"
+    assert read_step({**_press(5, "Seven"), "title": "Press 1"}, grouped).element == 8
+    assert read_step({**_press(8, "One"), "title": "Press 1"}, grouped).element == 8
+
+
 def test_a_double_click_titled_with_one_digit_goes_to_that_key_too():
     assert read_step({**_press(75, "Seven"), "kind": "double_click", "title": "Press 1"}, KEYS).element == 63
 

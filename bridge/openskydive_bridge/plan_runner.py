@@ -588,16 +588,16 @@ class PlanRun:
     def _quick(self, step: Step) -> bool:
         """Whether the plan goes on at once after this click with no picture, without waiting CLICK_SETTLE.
 
-        A checked click is waited for: its check would else read the app before a dialog the click opened late, and
-        the steps after it only look at single elements. The next look then comes sooner, maybe on the way to the click's result. So only a click right before one of
+        The next look then comes sooner, maybe on the way to the click's result. So only a click right before one of
         another element: that step looks at this element again, and reads its own just before it acts
         (``_pressed_still``, ``_confirm``). A click whose element is clicked again next, which often becomes another
         button (a "Next" that turns into "Pay"), is waited for. A key, text or a point has no such look; nor has the
-        last step.
+        last step. A checked click is waited for too: else its check may read the app before a dialog that opens late,
+        and the steps after it only look at single elements.
         """
         following = self._rest[1] if len(self._rest) > 1 else None
-        return (step.expect.kind == "none" and following is not None and following.kind == "click" and following.element is not None
-                and following.element != step.element)
+        return (step.expect.kind == "none" and following is not None and following.kind == "click"
+                and following.element is not None and following.element != step.element)
 
     async def _act(self, step: Step, code: str, risky: bool, record: dict, ready=None, *,
                    quick: bool = False) -> Reply | str | Held:

@@ -75,7 +75,7 @@ def judge(halves: list[dict]) -> tuple[int, str]:
         return 1, f"{bad(after)} of {len(after)} halves wrong with the setting, {bad(before)} of {len(before)} without"
     if bad(before):
         return 2, f"no result: {bad(before)} of {len(before)} halves were wrong without the setting"
-    # The early pictures are counted as the plan asked for it; only the time shows that the driver took them.
+    # The clicks with no picture are counted as the plan asked for them; only the time shows that none was taken.
     if statistics.median(h["seconds"] for h in after) >= statistics.median(h["seconds"] for h in before):
         return 2, "no result: the clicks were no faster with the setting, so it may have had no effect"
     return 0, f"no click lost or wrong in {sum(len(h['wanted']) for h in after)} clicks with the setting"

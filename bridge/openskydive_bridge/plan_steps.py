@@ -20,6 +20,7 @@ from dataclasses import dataclass
 
 from .app_selector import DESCRIPTION as APP_DESCRIPTION
 from .app_selector import MAX_CANDIDATES, Selector, candidates, selector
+from .element_labels import tree_labels
 from .tree_lines import elements_on
 
 TOOL = "run_plan"
@@ -918,29 +919,30 @@ _DIGITS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight
 _PRESS_DIGIT = re.compile(r"(?:(?:press|click|tap|enter)(?: the)?(?: (?:key|digit|number|button))? )?([0-9])", re.I)
 
 
-def _digit(shown: str) -> int | None:
+def _digit(labels: list[str]) -> int | None:
     """The digit that is a button's whole name, in figures or in words ("button Seven, Visual label: 76"), or None."""
-    role, _, name = _name(shown.split(",")[0]).partition(" ")
-    if role != "button":
-        return None
-    return _DIGITS.index(name) if name in _DIGITS else int(name) if re.fullmatch("[0-9]", name) else None
+    for shown in labels:
+        role, _, name = _name(shown.split(",")[0]).partition(" ")
+        if role == "button" and (name in _DIGITS or re.fullmatch("[0-9]", name)):
+            return _DIGITS.index(name) if name in _DIGITS else int(name)
+    return None
 
 
 def _digit_key(title: str, element: int, label: str | None, tree: str) -> tuple[int, str | None]:
     """The key a step titled "Press 1" presses, and its label. A model often takes the first row of a keypad's tree
     (7, 8, 9) for 1, 2, 3. The title is what the user is shown, so a step on another digit's key goes to the one
     button with the title's digit; with none or several of them it is refused."""
-    wanted, shown = _PRESS_DIGIT.fullmatch(title.strip()), element_label(tree, element)
-    key = _digit(shown)
-    if wanted is None or key is None or key == int(wanted[1]):
+    wanted = _PRESS_DIGIT.fullmatch(title.strip())
+    if wanted is None:
         return element, label
-    digit = int(wanted[1])
-    keys = {e.number: e.words for line in tree.splitlines() for e in elements_on(line)
-            if _digit(e.words) == digit}
+    digit, shown = int(wanted[1]), tree_labels(tree)  # with the role a heading gives a key
+    if _digit(shown.get(element, [])) in (None, digit):
+        return element, label
+    keys = [number for number, labels in shown.items() if _digit(labels) == digit]
     if len(keys) == 1:
-        return next(iter(keys.items()))
-    raise InvalidStep(f"the step is titled {title!r} and its element is the key {shown!r}; find the key "
-                      f"{_DIGITS[digit]} ({digit}) in the tree and use the number written in front of it")
+        return keys[0], element_label(tree, keys[0])
+    raise InvalidStep(f"the step is titled {title!r} and its element is the key {element_label(tree, element)!r}; "
+                      f"find the key {_DIGITS[digit]} ({digit}) in the tree and use the number written in front of it")
 
 
 def names_elements(data: object) -> bool:
