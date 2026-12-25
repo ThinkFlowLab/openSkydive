@@ -579,9 +579,9 @@ def _hide_input(words: str, typed: list[str], runs: list[str]) -> str:
 
 
 def _joined(text: str) -> str:
-    """The text without any space, comma or point between two digits. Only to know typed input again: an app may group
-    a typed "1 368" or "1.368" its own way. It takes more for input than is, which only costs another look."""
-    return re.sub(r"(?<=\d)[\s,.](?=\d)", "", text)
+    """The text without any space, comma or point before a group of three digits. Only to know typed input again: an app
+    may group a typed "1 368" or "1.368" its own way. It can take a result for input, which only costs another look."""
+    return re.sub(r"(?<=\d)[\s,.](?=\d{3}(?!\d))", "", text)
 
 
 def check_is_input(text: str, steps, before: str | None, after: str) -> bool:
@@ -600,6 +600,7 @@ def check_is_input(text: str, steps, before: str | None, after: str) -> bool:
     number = re.fullmatch(r"\D*(\d{4,})", value)  # joined; the role may have more words ("text field 1368")
     if number and any(number[1] in source for source in sources):
         return True
+    typed, runs = [*typed, *map(_joined, typed)], [*runs, *map(_joined, runs)]  # the app may add a unit: "1 368 €"
     hidden_after = count_shown(text, after, (typed, runs))
     return hidden_after <= (0 if before is None else count_shown(text, before, (typed, runs)))
 

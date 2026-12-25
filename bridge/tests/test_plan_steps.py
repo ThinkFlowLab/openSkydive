@@ -189,6 +189,24 @@ def test_a_typed_number_the_app_groups_its_own_way_is_still_the_plan_s_input(typ
         assert check_is_input(check, [typing], "4 text field", after)
 
 
+@pytest.mark.parametrize("text, after", [
+    ("text field 1368 €", "4 text field 1_368 €"), ("text field 1_368 €", "4 text field 1_368 €"),
+    ("text field 1368%", "4 text field 1_368%"), ("text Room 2 total 1368", "4 text Room 2 total 1_368"),
+])
+@pytest.mark.parametrize("gap", ["\u202f", "\u00a0", "\u2009"], ids=["narrow no-break", "no-break", "thin"])
+def test_a_typed_number_the_app_groups_and_writes_a_unit_after_is_still_the_plan_s_input(text, after, gap):
+    typing = read_step({"kind": "type", "title": "t", "text": "1 368", "expect": {"kind": "none"}}, None)
+    text, after = text.replace("_", gap), after.replace("_", gap)
+    assert count_shown(text, after) == 1
+    assert check_is_input(text, [typing], "4 text field", after)
+
+
+@pytest.mark.parametrize("pressed, result", [("75/10=", "7.5"), ("125/100=", "1.25"), ("3.5*10=", "35")])
+def test_a_result_with_the_digits_of_what_was_typed_still_proves_the_task(pressed, result):
+    keys = [read_step({"kind": "key", "title": "t", "text": key, "expect": {"kind": "none"}}, None) for key in pressed]
+    assert not check_is_input(f"text {result}", keys, "4 text 0", f"4 text {result}")
+
+
 def test_a_result_the_plan_did_not_type_still_proves_the_task():
     keys = [read_step({"kind": "key", "title": "t", "text": key, "expect": {"kind": "none"}}, None) for key in "900+468="]
     assert not check_is_input("text 1368", keys, "4 text 0", "4 text 1\u202f368")

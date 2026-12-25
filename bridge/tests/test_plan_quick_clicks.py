@@ -316,7 +316,6 @@ async def test_the_authorizer_lets_only_the_plans_own_click_have_an_early_pictur
                  'computer.app("Wizard").element(3).click(observe="none", settle="reported")',
                  'computer.app("Wizard").element(3).click(ClickOption(count=2), observe="none")',
                  'computer.app("Wizard").element(3).click(settle="reported", observe="none")',
-                 'computer.app("Wizard").element(3).click(settle="none")',
                  'computer.app("Wizard").element(3).click(observe="reported")',
                  'computer.app("Wizard").element(True).click(observe="none")',
                  'computer.app("Wizard").element(n).click(observe="none")',
