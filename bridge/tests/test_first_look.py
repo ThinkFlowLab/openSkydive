@@ -372,3 +372,11 @@ async def test_another_conversation_is_not_told_of_numbers_it_never_had(monkeypa
     agent.ledger.renew()
     await agent.run(act("Now add 5"), "another", lambda kind, data: None, authorizing(asked, None, "Now add 5"))
     assert OLD_NUMBERS not in sent[1]
+
+
+async def test_the_default_browser_s_name_goes_to_the_model_with_the_request(monkeypatch):
+    sent = []
+    agent = agent_with(Toolkit(), sent)
+    monkeypatch.setattr(agent._refresher, "default_browser", lambda: "Microsoft Edge")
+    await run_asked(agent, "Open the browser", [])
+    assert sent[0].count("Microsoft Edge") == 1 and sent[0].endswith("Open the browser")

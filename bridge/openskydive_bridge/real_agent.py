@@ -159,7 +159,7 @@ class RealAgent:
                     self.ledger.know_apps(running_apps(listing) if listing else [])
                     if self._offers_look:
                         self._look = await self._take_first_look(listing, hint, named)
-                    query = with_apps(query, listing)
+                    query = with_apps(query, listing, self._refresher.default_browser())
                     if sys.platform == "win32" and self._look is None and self.ledger.only_old_numbers():
                         query = OLD_NUMBERS_NOTE + query
                 carried, self._carried = self._carried, None

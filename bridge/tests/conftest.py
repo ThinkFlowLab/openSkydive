@@ -53,6 +53,12 @@ def _no_earlier_imports():
 
 
 @pytest.fixture(autouse=True)
+def _no_default_browser(monkeypatch):
+    """No test reads this computer's default browser (test_default_browser.py says what Windows answers)."""
+    monkeypatch.setattr("openskydive_bridge.default_browser.name", lambda: None)
+
+
+@pytest.fixture(autouse=True)
 def _driver_patched(monkeypatch, request):
     """The tests stand in for the driver (or run an unpatched one): the check for its patches is
     test_driver_patches.py's to test."""

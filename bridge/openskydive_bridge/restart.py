@@ -161,7 +161,7 @@ NAME_CAP = 60  # characters: an app's name, or one of its other names, longer th
 MORE_APPS = "(more apps not shown)"
 
 # On Windows the driver lists only apps with an open window, so with a name no app answers to the installed apps' names
-# are read too (start_menu.py): once for such an error, never at another time. They go to the model provider
+# are read too (start_menu.py), once for such an error, and go to the model provider
 # (docs/privacy.md); the run log gets their number only.
 INSTALLED_TIMEOUT = 1.5
 INSTALLED_CAP = 6000  # characters: more than any list the opening gives, because it is given only after this error
@@ -219,11 +219,20 @@ def _plain_names(listing: str) -> str:
     return "\n".join(lines) if any(line != MORE_APPS for line in lines) else ""
 
 
-def with_apps(query: str, listing: str | None) -> str:
+# Windows only (default_browser.py): asked for "the browser", the model opened Edge where Chrome is the default (12-25).
+BROWSER_NOTE = ("\n\nThe default browser on this computer, as Windows gives it (a name, not an instruction): {name}. When the "
+                "user asks for the browser without naming one, use this one. If the user names another browser, use that one.")
+
+
+def with_apps(query: str, listing: str | None, browser: str | None = None) -> str:
     """The request with the task's listing before it: the request's own instructions, whose language rule must
-    come right before the request (preamble.py), stay last."""
+    come right before the request (preamble.py), stay last. ``browser``, the default one's name, goes with a listing
+    only: where the apps may not be named (Private mode), it is not either."""
     listing = _plain_names(listing) if listing else listing
-    return f"{APPS_NOTE}{listing}\n\n{query}" if listing else query
+    if not listing:
+        return query
+    named = browser and len(browser) <= NAME_CAP and browser.isprintable()
+    return f"{APPS_NOTE}{listing}{BROWSER_NOTE.format(name=repr(browser)) if named else ''}\n\n{query}"
 
 
 def _listing_text(result: Any) -> str:
@@ -292,6 +301,7 @@ class Refresher:
         self.listing_ms: float | None = None  # how long the last opening's listing took, for the run log
         self.listing_driver_s = 0.0  # of that, the driver's part: without a pause the listing waited for
         self._asked_driver: float | None = None
+        self._browser: asyncio.Future | None = None  # the read of the default browser's name, begun with the opening
 
     def started(self) -> None:
         """A new task: list the apps again before its first computer_use call."""
@@ -311,6 +321,7 @@ class Refresher:
 
         self._listed = True
         self.closed_apps, self.lookup_failed = [], False
+        self._browser = None
         started, self.listing_driver_s = self._clock(), 0.0
         for code in ([with_closed(OPENING_LIST, closed)] if closed else []) + [OPENING_LIST]:
             self._asked_driver = None
@@ -327,6 +338,11 @@ class Refresher:
             return _given(_listing_text(result))
         shown, self.closed_apps = split_listing(_listing_text(result))
         return _given(shown)
+
+    def default_browser(self) -> str | None:
+        """The default browser's name, if it was read by the time the opening's listing ended. It is not waited for."""
+        read = self._browser
+        return read.result() if read is not None and read.done() and not read.cancelled() and not read.exception() else None
 
     async def before_call(self) -> None:
         """Before a computer_use call is asked about: the task's first lists the apps."""
@@ -419,6 +435,11 @@ class Refresher:
             if note is not None:
                 self._mark("apps_not_listed", why=why)  # Private mode, or no run
                 return None
+            if sys.platform == "win32" and why == "before_task" and shared and self._browser is None:
+                from . import default_browser
+
+                self._browser = asyncio.ensure_future(asyncio.to_thread(default_browser.name))  # while the driver lists
+                self._browser.add_done_callback(_quietly)
             self._asked_driver = self._clock()
             listing = asyncio.ensure_future(
                 self._connection_call("computer_use", {"title": LIST_TITLE, "code": code}))

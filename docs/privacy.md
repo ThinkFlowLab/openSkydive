@@ -12,7 +12,9 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   screenshots and accessibility text from the one app you share. Code written to get past the check is not covered; see
   [what Private mode does not guarantee](private-mode.md#what-private-mode-does-not-guarantee). With Ollama or LM Studio, model calls stay on your computer, unless you enter another computer's address: they go there then.
   Outside Private mode, a task's first request also carries the names of the apps running then (each with its other
-  names and its number of open windows, not their window titles), and, when the request names one app, that app's
+  names and its number of open windows, not their window titles), on Windows the name of your default browser (so that
+  "the browser" opens that one; only the name, which openSkydive asks Windows for and writes to no log itself; to check it, it reads the Start menu's app names on
+  your computer at each task's start and sends none of the others), and, when the request names one app, that app's
   accessibility text, read before the model asks for it. When a step names an app that is not found (on Windows also when not every installed app could be checked for that name), the names of the
   running and installed apps go to the model with the error, so that it can use the right one. On Windows openSkydive reads
   the installed apps' names from the Start menu's list of apps for that error: names, not paths, at most about
