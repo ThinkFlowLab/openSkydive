@@ -21,6 +21,16 @@ type VoiceSettings = Pick<Settings, "voiceOn" | "voicePictures" | "privateMode">
 const SOURCES: VoiceSource[] = ["dictation", "gemini", "openai", "openrouter", "qwen", "gpt-live", "asr-chat"];
 /** The voices the bridge can open a session with just to see whether it opens (`voice_check.NAMES`). */
 const TESTED: VoiceSource[] = ["gemini", "openai", "openrouter", "qwen"];
+const speechGoesRu = ({ sends, maker }: CloudSource): string => `${sends === "Speech" ? "Речь" : "Текст вашей речи"} уходит в ${maker}`;
+const billingRu = (source: CloudSource): string => ({
+  gemini: "Слушает при каждом открытии панели, пока не выключите или не выберете Диктовку. Расход по вашему ключу Gemini. Скажите поверх ответа, чтобы прервать.",
+  openai: "Если оставить включённым, слушает при каждом открытии панели. Расход по вашему ключу OpenAI. Скажите поверх ответа, чтобы прервать.",
+  openrouter: "Если оставить включённым, слушает при каждом открытии панели. Расход по вашему ключу OpenRouter. Скажите поверх ответа, чтобы прервать.",
+  qwen: "Если оставить включённым, слушает при каждом открытии панели. Расход по вашему ключу DashScope. Скажите поверх ответа, чтобы прервать. Задачи без звука недоступны.",
+  "gpt-live": "Разговор: не управляет компьютером и останавливает воспроизведение и задачу, когда вы говорите. Панель спрашивает перед каждой сессией. Тариф по времени, до 60 секунд на сессию: $0.05/мин за аудио или $0.07/мин с видео.",
+  "asr-chat": "Ваша речь превращается в текст на этом компьютере. Он запускает, меняет и останавливает задачи, но не отвечает на вопросы; шаги подтверждаются нажатием.",
+}[source.id] ?? "");
+const BUSY_RU = "Голос включён или идёт задача. Остановите его на панели, чтобы менять эту страницу.";
 const BUSY = "Voice is on or a task runs. Stop it in the panel to change this page.";
 const PRIVATE = "Cloud voice is off in Private mode.";
 
@@ -94,9 +104,9 @@ export class VoicePane {
   private readonly unsaved = el("p", { class: "alert", role: "alert", "data-part": "voice-unsaved" });
   private readonly checklist: VoiceChecklist;
   private readonly test: ConnectionTest;
-  private readonly listens = new Tick("voiceOn", "Listen when the bar opens", () => this.keepListening());
-  private readonly task = new Tick("pictureTask", "Show the task's window", () => this.keepPictures());
-  private readonly idle = new Tick("pictureIdle", "Show my screen when no task runs", () => this.keepPictures());
+  private readonly listens: Tick;
+  private readonly task: Tick;
+  private readonly idle: Tick;
   private readonly cloud: HTMLElement;
   private readonly fields: HTMLFieldSetElement;
   private now: VoiceSettings = { voiceOn: null, voicePictures: {}, privateMode: false };
@@ -108,13 +118,16 @@ export class VoicePane {
 
   constructor(private readonly deps: VoicePaneDeps) {
     const dictation = deps.zh ? "系统听写" : deps.ru ? "Диктовка" : "Dictation";
+    this.listens = new Tick("voiceOn", deps.ru ? "Слушать при открытии панели" : "Listen when the bar opens", () => this.keepListening());
+    this.task = new Tick("pictureTask", deps.ru ? "Показывать окно задачи" : "Show the task's window", () => this.keepPictures());
+    this.idle = new Tick("pictureIdle", deps.ru ? "Показывать мой экран, когда задачи нет" : "Show my screen when no task runs", () => this.keepPictures());
     this.list.replaceChildren(...SOURCES.map((id) =>
       el("option", { value: id }, [id === "dictation" ? dictation : CLOUD_SOURCES[id].label])));
     this.checklist = new VoiceChecklist(deps.setup, () => this.redraw(), (source) => {
       this.saved = source;
       this.test.forget();
       this.redraw();
-    }, deps.zh);
+    }, deps.zh, deps.ru);
     this.test = new ConnectionTest((source) => deps.setup.check(source), () => this.picked, () => this.redraw());
     this.cloud = el("div", { "data-part": "voice-cloud" }, [
       this.checklist.node, this.test.node, this.listens.row, el("h3", {}, [deps.zh ? "画面共享" : deps.ru ? "Показ экрана" : "Pictures"]), this.task.row, this.idle.row,
@@ -211,13 +224,13 @@ export class VoicePane {
   private redraw(): void {
     const { source } = this;
     const why = this.now.privateMode ? (this.deps.zh ? "隐私模式下已关闭云端语音。" : this.deps.ru ? "В приватном режиме облачный голос выключен." : PRIVATE)
-      : this.isBusy ? (this.deps.zh ? "请先在面板中停止语音或任务，再修改设置。" : this.deps.ru ? "Сначала остановите голос или задачу на панели." : BUSY) : "";
+      : this.isBusy ? (this.deps.zh ? "请先在面板中停止语音或任务，再修改设置。" : this.deps.ru ? BUSY_RU : BUSY) : "";
     setText(this.locked, why);
     this.fields.disabled = why !== "";
     setShown(this.cloud, source !== null);
     if (source === null) return setText(this.goes, this.deps.dictation);
     const inUse = this.saved === source.id;
-    setText(this.goes, `${speechGoes(source)}. ${inUse ? source.billing : "Not in use yet: finish the setup below."}`);
+    setText(this.goes, this.deps.ru ? `${speechGoesRu(source)}. ${inUse ? billingRu(source) : "Пока не используется: завершите настройку ниже."}` : `${speechGoes(source)}. ${inUse ? source.billing : "Not in use yet: finish the setup below."}`);
     setShown(this.test.node, TESTED.includes(source.id));
     this.test.draw(inUse && this.checklist.keyReady);
     // GPT-Live asks before each session.
@@ -230,9 +243,9 @@ export class VoicePane {
     const { voiceOn } = this.now;
     const usable = inUse && this.checklist.ready === true;
     const on = voiceOn === null ? id === "gemini" : voiceOn;
-    this.listens.draw(inUse && on, !usable, usable
-      ? "Starts the voice each time you open the bar. Turning the voice on or off in the panel changes this too."
-      : "Finish the setup above first.");
+    this.listens.draw(inUse && on, !usable, this.deps.ru
+      ? (usable ? "Включает голос при каждом открытии панели. Включение и выключение голоса на панели тоже меняет это." : "Сначала завершите настройку выше.")
+      : (usable ? "Starts the voice each time you open the bar. Turning the voice on or off in the panel changes this too." : "Finish the setup above first."));
   }
 
   private drawPictures(source: CloudSource): void {

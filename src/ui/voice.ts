@@ -67,12 +67,14 @@ export interface VoiceInfo {
 export const VOICE_UNAVAILABLE = "Voice is not available here";
 
 /** Where dictation is turned into text, or why there is none. */
-export function dictationNote({ available, reason, onDevice }: { available: boolean; reason: string | null | undefined; onDevice: boolean | undefined }): string {
-  if (!available) return reason || VOICE_UNAVAILABLE;
+export function dictationNote({ available, reason, onDevice, ru = false }: { available: boolean; reason: string | null | undefined; onDevice: boolean | undefined; ru?: boolean }): string {
+  if (!available) return reason || (ru ? "Голос здесь недоступен" : VOICE_UNAVAILABLE);
   const where = onDevice
-    ? "They are turned into text on this Mac."
-    : "The system's speech recognition may send your audio to its maker, such as Microsoft on Windows.";
-  return `Your words appear in the box as you speak. ${where}`;
+    ? ru ? "Речь превращается в текст на этом Mac." : "They are turned into text on this Mac."
+    : ru ? "Системное распознавание речи может отправлять ваш звук его разработчику, например Microsoft в Windows."
+         : "The system's speech recognition may send your audio to its maker, such as Microsoft on Windows.";
+  return ru ? `Сказанное появляется в поле, пока вы говорите. ${where}`
+            : `Your words appear in the box as you speak. ${where}`;
 }
 
 const NOT_STARTED = "Dictation did not start. Turn the mic off and on to try again. You can type instead.";

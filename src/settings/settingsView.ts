@@ -628,7 +628,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   const makeVoicePane = () => new VoicePane({ zh: chinese(), ru: russian(), setup: api.voiceSetup, keeper: api.voiceKeeper, startsWithBar: api.platform() !== "linux",
     dictation: chinese() && voice
       ? "说话时，文字会出现在输入框中。" + (onDevice ? "语音仅在这台 Mac 上转写。" : "系统听写可能将音频发送给系统提供商，例如 Windows 上的微软。")
-      : dictationNote({ available: voice, reason: voiceWhy, onDevice }) });
+      : dictationNote({ available: voice, reason: voiceWhy, onDevice, ru: russian() }) });
 
   let voicePane = makeVoicePane();
   let displayed = resolveUiLocale(stored.now.uiLanguage);
