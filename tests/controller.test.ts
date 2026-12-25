@@ -1109,7 +1109,7 @@ describe("a task tried again", () => {
     start();
     transport.deliver(done);
     controller.handle({ type: "retry" });
-    transport.deliver({ ...done, task: "t2" });
+    transport.deliver({ type: "failed", task: "t2", reason: "no", detail: "" });
     const byKey = routeShortcut("rerun", last());
     if (byKey !== null) controller.handle(byKey);
     expect(starts()).toEqual([
@@ -1791,7 +1791,7 @@ describe("the drawers and a dry run's next step", () => {
     transport.deliver({ type: "done", task: "t1", summary: "Planned", steps: 1 });
     controller.handle({ type: "runForReal" });
     expect(transport.sent.at(-1)).toEqual({ type: "start", task: "t2", text: "Export this report", mode: "act", ui: ["confirm_picture"], retry_of: "t1" });
-    expect(last().mode).toBe("act");
+    expect([taskMode(last()), last().mode]).toEqual(["act", "dry"]);
   });
 
   it("never runs for real what is not a finished dry run", () => {
@@ -2203,7 +2203,7 @@ describe("the mode kept for the next start", () => {
     transport.deliver({ type: "step", task: "t1", n: 1, title: "Clicking Export", dry: true });
     transport.deliver({ type: "done", task: "t1", summary: "ok", steps: 1 });
     controller.handle({ type: "runForReal" });
-    expect([kept, last().mode]).toEqual([["dry"], "act"]);
+    expect([kept, last().mode]).toEqual([["dry"], "dry"]);
   });
 
   it("is still used now when it could not be saved, which the bar says", async () => {

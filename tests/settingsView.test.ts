@@ -1435,7 +1435,7 @@ describe("shortcuts", () => {
     expect(root.querySelector("[role=alert]")?.textContent).toBe("⌘P is used by Pause or resume and Microphone");
   });
 
-  it.each([["allow", "Allow a confirmation"], ["skip", "Skip a confirmation"], ["rerun", "Run again"]])(
+  it.each([["allow", "Allow a confirmation"], ["skip", "Skip a confirmation"], ["rerun", "Run a failed task again"]])(
     "refuses a key on which %s was set by its place in an earlier version",
     async (action, label) => {
       api.os = "windows";

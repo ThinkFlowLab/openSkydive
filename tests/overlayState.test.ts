@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type Chosen, followedUp, handsPause, adoptedRequest, canAllow, chosenIn, initialState, isDemoActive, partsToSee, preferencesIn, reduce, takesSteering, type OverlayInput, type OverlayState, type Sharing } from "../src/core/overlayState";
+import { type Chosen, followedUp, handsPause, adoptedRequest, canAllow, chosenIn, initialState, isDemoActive, partsToSee, preferencesIn, reduce, takesSteering, taskMode, type OverlayInput, type OverlayState, type Sharing } from "../src/core/overlayState";
 
 const run = (inputs: OverlayInput[], from: OverlayState = initialState()): OverlayState =>
   inputs.reduce(reduce, from);
@@ -734,6 +734,12 @@ describe("preferences from settings", () => {
 });
 
 describe("a task that ran before the page was loaded", () => {
+  it("that ran a plan for real clicks, and the person's mode still plans", () => {
+    const shown = reduce(initialState({ mode: "dry" }), { type: "ui/pickUp", task: "t1", text: "Export", at: 0, fromAgent: false, mode: "act" });
+    expect([taskMode(shown), shown.mode]).toEqual(["act", "dry"]);
+    expect(reduce(reduce(shown, { type: "done", task: "t1", summary: "ok", steps: 1 }), { type: "ui/dismiss" }).mode).toBe("dry");
+  });
+
   const pickUp = { type: "ui/pickUp", task: "t1", text: "Export", at: 1_000, fromAgent: true, mode: "background" } as const;
 
   it("runs on the bar as it did, without taking the keyboard", () => {

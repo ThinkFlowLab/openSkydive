@@ -39,16 +39,14 @@ Enter to run · Esc Esc to stop · Move mouse or type to pause
 - title: Keep listening: Listens again after each task, and runs what you say.
 - aria-label: Keep listening
 - Listening
-+ placeholder: Type what to do (mic is off, click the mic to turn it on)
++ placeholder: Type what to do, or click the mic to talk
 + title: Start listening
-+ Not listening. The mic is off.
 
 ## empty box, no voice here
 (as before, but)
-- placeholder: Type what to do (mic is off, click the mic to turn it on)
+- placeholder: Type what to do, or click the mic to talk
 - title: Start listening
 - K2
-- Not listening. The mic is off.
 + placeholder: Type what to do (voice is not available here)
 + title: Voice is not available here
 
@@ -94,15 +92,55 @@ Enter to run · Esc Esc to stop · Move mouse or type to pause
 + Note: cloud models may receive screen content when summarizing or acting.
 + Enter to run · Esc Esc to stop · Move mouse or type to pause
 
-## cloud voice picked
+## cloud voice hears words over typed ones
 (as before, but)
 - placeholder: Listening… say or type what to do
 - title: Stop listening (D1)
 - title: Keep listening: Listens again after each task, and runs what you say.
 - aria-label: Keep listening
 - Listening
+- Try
+- Open Calculator, calculate 12 × 7, and leave the result on screen
+- List my open windows
+- Summarize what is on my screen
+- Note: cloud models may receive screen content when summarizing or acting.
+- Enter to run · Esc Esc to stop · Move mouse or type to pause
++ Ready
++ title: Cloud voice on
++ Cloud voice: hearing you
++ title: Mute spoken replies
++ aria-label: Mute spoken replies
++ placeholder: Speak or type. Speaking interrupts.
++ title: Stop listening
++ You are saying: “open the notes”
++ Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
+
+## the mic is off over typed words
+(as before, but)
+- Ready
+- title: Cloud voice on
+- Cloud voice: hearing you
+- title: Mute spoken replies
+- aria-label: Mute spoken replies
+- placeholder: Speak or type. Speaking interrupts.
+- title: Stop listening
+- You are saying: “open the notes”
+- Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
 + placeholder: Type what to do, or click the mic to talk
++ title: Start listening
++ Not listening. The mic is off.
+
+## cloud voice picked
+(as before, but)
+- title: Start listening
+- Not listening. The mic is off.
 + title: Talk. Speech goes to Qwen
++ Try
++ Open Calculator, calculate 12 × 7, and leave the result on screen
++ List my open windows
++ Summarize what is on my screen
++ Note: cloud models may receive screen content when summarizing or acting.
++ Enter to run · Esc Esc to stop · Move mouse or type to pause
 
 ## cloud voice picked, not set up
 (as before, but)
@@ -585,7 +623,7 @@ Stop
 
 ## private mode, no app
 Failed
-placeholder: Follow up
+placeholder: Type what to do
 aria-label: What to do
 title: Start listening
 aria-label: Microphone
@@ -614,7 +652,6 @@ export the report
 0:00
 Pick the app to share
 Private mode is on. Choose the app in Settings → Privacy and safety.
-Pick the app to share in Settings → Privacy and safety.
 title: Retry: Runs the same request again.
 Retry
 Open Privacy
@@ -623,7 +660,7 @@ aria-label: Dismiss
 
 ## settings unread
 (as before, but)
-- placeholder: Follow up
+- placeholder: Type what to do
 - title: Start listening
 - Not listening. Click the mic or press K1 to talk.
 - title: export the report
@@ -631,11 +668,10 @@ aria-label: Dismiss
 - 0:00
 - Pick the app to share
 - Private mode is on. Choose the app in Settings → Privacy and safety.
-- Pick the app to share in Settings → Privacy and safety.
 - title: Retry: Runs the same request again.
 - Retry
 - Open Privacy
-+ placeholder: Listening… say or type a follow-up
++ placeholder: Listening… say or type what to do
 + title: Stop listening
 + title: Keep listening: Listens again after each task, and runs what you say.
 + aria-label: Keep listening
@@ -1012,13 +1048,6 @@ Act
 title: Collapse: Puts the panel away. The same keys open it again.
 aria-label: Collapse
 K1
-placeholder: Working…
-aria-label: What to do
-title: Dictation waits until the task ends
-aria-label: Microphone
-K2
-title: It clicks and types for you, with the app in front.
-Run
 Not listening while the task runs.
 title: export the report
 export the report
@@ -1322,7 +1351,7 @@ aria-label: Dismiss
 
 ## stopped, panel
 Stopped
-placeholder: Follow up
+placeholder: Type what to do
 aria-label: What to do
 title: Start listening
 aria-label: Microphone
@@ -1860,6 +1889,7 @@ Enter to run · Esc Esc to stop · Move mouse or type to pause
 (as before, but)
 - title: Your microphone is on. Qwen is not connected.
 - Cloud voice: reconnecting…
+- placeholder: Wait for the microphone or type
 - Cloud voice on: your microphone is on. Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
 - Try
 - Open Calculator, calculate 12 × 7, and leave the result on screen
@@ -1869,6 +1899,7 @@ Enter to run · Esc Esc to stop · Move mouse or type to pause
 - Enter to run · Esc Esc to stop · Move mouse or type to pause
 + title: Voice connection failed.
 + Voice offline
++ placeholder: Type, or speak to try the voice again
 + Voice connection failed. Review the text before pressing Run. Settings → Models → Check setup. Mic on. Speak to retry. Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
 
 ## voice did not connect
@@ -1878,7 +1909,7 @@ Enter to run · Esc Esc to stop · Move mouse or type to pause
 - Voice offline
 - title: Mute spoken replies
 - aria-label: Mute spoken replies
-- placeholder: Wait for the microphone or type
+- placeholder: Type, or speak to try the voice again
 - Voice connection failed. Review the text before pressing Run. Settings → Models → Check setup. Mic on. Speak to retry. Speech goes to Qwen, billed to your DashScope key, $0.25 so far.
 + placeholder: Listening… say or type what to do
 + title: Keep listening: Listens again after each task, and runs what you say.

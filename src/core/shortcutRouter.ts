@@ -28,6 +28,9 @@ export function micIntent(state: OverlayState): Intent | null {
   return ready && takesRequest(state.phase) ? startIntent(state, source) : null;
 }
 
+/** The warning about the settings is a failure without a request. */
+const canRerun = (state: OverlayState): boolean => state.phase === "failed" && state.request !== "";
+
 /** Turns a global shortcut into what it means right now, or `null` when it means nothing. */
 export function routeShortcut(action: string, state: OverlayState): Intent | null {
   const running = isRunning(state.phase);
@@ -54,7 +57,7 @@ export function routeShortcut(action: string, state: OverlayState): Intent | nul
     case "skip":
       return state.phase === "confirm" ? { type: "answer", allow: false } : null;
     case "rerun":
-      return state.phase === "failed" || state.phase === "done" ? { type: "retry" } : null;
+      return canRerun(state) ? { type: "retry" } : null;
     case "history":
       return { type: "toggleDrawer", drawer: "history" };
     case "settings":

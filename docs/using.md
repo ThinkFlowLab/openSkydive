@@ -16,7 +16,7 @@ in the mode you last picked. A task another agent asks for runs in the mode that
 mode while it runs. Your own mode is back when it ends. While the bar has the keyboard and its box is open or has
 words in it, another agent's task is turned down. Retry of an agent's Dry run or Guide keeps that mode; any other uses
 yours. Another agent can change your mode to Dry run or Guide with `set_mode`, but not from those to a mode that
-clicks. That change, or the one **Run it for real** makes, lasts until the app closes.
+clicks. That change lasts until the app closes. **Run it for real** runs that one task, and your mode stays Dry run.
 Background replaces the earlier *Work in the background* switch in Settings: if you had it on and have picked no mode
 since, the panel starts in Background.
 
@@ -83,7 +83,7 @@ reads it before its next step. Clicking and typing in the panel is using the mou
 usually pauses meanwhile, and goes on once it has your change. If you paused it with **Pause** or by voice, it stays
 paused until you resume it. A question open then is withdrawn and asked again
 only if still needed, and so is a guide's pointers. Words the agent did not get to before it finished come back
-to the box. Retry, a follow-up and the history keep the changes it read. Retry and Run again on a follow-up go on with
+to the box. Retry, a follow-up and the history keep the changes it read. Retry on a follow-up goes on with
 its conversation, so "now delete it" still knows what "it" is. The classic agent cannot do this and
 says so: stop it, press **Follow up** and send the change.
 
@@ -112,7 +112,7 @@ off by default and leaves your confirmation settings unchanged.
 | Microphone | ⌘D | Ctrl+D | in the panel |
 | Act / Background / Dry run / Guide | ⌘1 / ⌘2 / ⌘3 / ⌘4 | Ctrl+1 / 2 / 3 / 4 | in the panel |
 | Allow / skip a confirmation | ⌘↩ / ⌘⌫ | Ctrl+Enter / Ctrl+Backspace | in the panel |
-| Run again | ⌘R | Ctrl+R | in the panel |
+| Run a failed task again | ⌘R | Ctrl+R | in the panel |
 | History / Settings | ⌘Y / ⌘, | Ctrl+Y (Linux: Ctrl+H) / Ctrl+, | in the panel |
 
 On Windows, Ctrl+Shift+Space opens the panel too, until you set your own key. Use it if another app has taken Alt+Space.

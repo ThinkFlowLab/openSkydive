@@ -275,8 +275,8 @@ export class Controller {
         // Explicit replacement only. Stop clears the queue and the old context. Use normal submission
         // so the new request gets a fresh task ID, current sharing policy and all confirmation checks.
         this.deps.transport.send({ type: "voice_queue_cancel" });
-        this.stop();
-        this.apply({ type: "ui/open" });
+        this.sendForTask((id) => ({ type: "stop", task: id }));
+        this.apply({ type: "ui/makeWay", turns: [] });
         return this.submit(intent.text, false);
       }
       case "cancelVoiceQueue":
@@ -526,7 +526,8 @@ export class Controller {
 
   private voiceEnded(): void {
     this.waitsForGuide = false; // the bridge dropped its queue
-    if (this.barVoice !== null && this.state.micTaken && this.state.phase !== "idle") this.apply({ type: "ui/micBack" });
+    // Over a request put back in the box it stays off: a sentence heard would replace it.
+    if (this.barVoice !== null && this.state.micTaken && !this.state.typed && this.state.phase !== "idle") this.apply({ type: "ui/micBack" });
     const { reopened } = this;
     this.reopened = false;
     if (reopened) void this.startVoice();
@@ -797,28 +798,27 @@ export class Controller {
   }
 
   /** Asks for the settings first: the core may have taken up an edit of their file by hand, and the bar shows them with the task. */
-  private retry(): void {
+  private retry(as?: OverlayMode): void {
     const { settingsNow } = this.deps;
-    if (settingsNow === undefined) return this.tryAgain();
+    if (settingsNow === undefined) return this.tryAgain(as);
     const { task } = this.state;
     void settingsNow()
       .then((chosen) => this.setPreferences(chosen))
       .catch((error: unknown) => console.error("openSkydive: could not read the settings before a retry", error))
       .then(() => {
-        if (this.state.task === task && ENDED.includes(this.state.phase)) this.tryAgain();
+        if (this.state.task === task && ENDED.includes(this.state.phase)) this.tryAgain(as);
       });
   }
 
   /** Runs the task again as last asked, with the changes the agent read. A follow-up stays one, in its conversation. */
-  private tryAgain(): void {
+  private tryAgain(as?: OverlayMode): void {
     const { fromAgent, task, turns, agentsMode } = this.state; // pressing Retry does not make another agent's words the person's
     // An agent's plan stays a plan. What it asked to do goes by the person's mode, which may only plan.
-    const mode = agentsMode === undefined || clicks(agentsMode) ? undefined : agentsMode;
+    const again = fromAgent && agentsMode !== undefined && clicks(agentsMode) ? undefined : agentsMode;
+    const mode = as === undefined ? again : as;
     const request = adoptedRequest(this.state);
     const taskId = turns.length === 0 || task === null ? this.deps.newTaskId : (): string => task;
-    this.apply({ type: "ui/dismiss" });
-    this.apply({ type: "ui/open" });
-    this.apply({ type: "ui/followTurns", turns });
+    this.apply({ type: "ui/makeWay", turns });
     // The core knows whether that task was private, and then keeps this one out of History too.
     this.submit(request, false, undefined, { retry_of: task === null ? "" : task }, fromAgent, mode, taskId);
   }
@@ -837,8 +837,7 @@ export class Controller {
 
   private runForReal(): void {
     if (!canRunForReal(this.state)) return;
-    this.apply({ type: "ui/setMode", mode: "act" });
-    this.retry();
+    this.retry("act"); // the person's own mode stays Dry run
   }
 
   private tick(): void {
