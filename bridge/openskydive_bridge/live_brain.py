@@ -285,6 +285,13 @@ except ComputerUseError as error:
     {pasted}"""
 EMPTIED = ("Text that replaces what a field holds is put in after the field is emptied, and that did not finish: the field may be empty "
            "now. Read it before you go on.\n")
+NO_CLIPBOARD = ("The clipboard cannot be used now, and the same call would fail again. Enter text of several lines one line at a time, with the "
+                "key that starts a new line in this app between them (Return, or Shift+Return where Return sends). Characters that the "
+                "keyboard does not have cannot be entered now: leave them out only if the user agrees, else finish and say so.\n")
+MAY_NOT_BE_IN = "Sent, but the text may not be in the field: see the results of the actions after it."
+_CLIPBOARD_REFUSED = re.compile(r"^ComputerUseError: paste \[[^\]\n]*\]: (?![^\n]*\b(?:changed|busy|timed out|at most)\b)[^\n]*\bclipboard\b", re.I | re.M)
+_ATTEMPT = re.compile(r"^Attempt \d+: (.*)", re.M)
+_NOT_TAKEN = re.compile(r"^Action \[[^\n]*?(?:Element (\d+)[^\n]*?)?did not take the text a second time", re.M)
 _FAILED_STEP = re.compile(r"^ComputerUseError: (\w+) \[", re.M)
 _FAILED_AT = re.compile(r"^ComputerUseError: [^\n\[]*\[[^\]\n]*?Element (\d+)", re.M)
 _TYPING = {"typeText", "replace"}
@@ -2481,7 +2488,8 @@ class LiveBrain:
                 through = went_through(text) or closed_after(text)
                 for member in members[:-1]:
                     if member in self._pending:
-                        await self._result(member, "Action [dispatched]" if through else FUSED_FAILED, [], [])
+                        sent = MAY_NOT_BE_IN if self._may_not_be_in(member, text) else "Action [dispatched]"
+                        await self._result(member, sent if through else FUSED_FAILED, [], [])
                 if members[-1] in self._pending:
                     app = await self._result(members[-1], text, pictures_of(parts)[-1:], members)
                 continue
@@ -2545,7 +2553,7 @@ class LiveBrain:
                 text.strip().splitlines()[0][:160]
         name = self._names.get(call_id)
         if name not in ("look", "apps", "wait", "open", WATCH):
-            self._acted = went_through(text) or closed_after(text)
+            self._acted = went_through(text) or closed_after(text) or text == MAY_NOT_BE_IN
         if closed_after(text) and "ComputerUseError" in text:
             text = _UNCONFIRMED.sub("Sent.", text)
         if name == "apps":
@@ -2555,22 +2563,22 @@ class LiveBrain:
         parent = self._parent.get(call_id)
         if parent is not None:  # one action of a steps call: the call is answered once, at its last action
             if quiet:  # a later action of the group answers the call
-                said = "done." if went_through(text) and not _TREE_WHOLE.search(text) else (slim(text) or "(no output)")
-                self._lines.setdefault(parent, []).append(self._emptied([call_id] if group is None else group, text)
+                said = "done." if went_through(text) and not _TREE_WHOLE.search(text) and not _NOT_TAKEN.search(text) else (slim(text) or "(no output)")
+                self._lines.setdefault(parent, []).append(self._of_paste([call_id] if group is None else group, text)
                                                           + self._line(call_id, said))
                 return app
             lines = self._lines.pop(parent, []) + [self._line(call_id, slim(text) or "(no output)")]
-            await self._wire.output(parent, self._emptied([call_id] if group is None else group, text) + "\n".join(lines + self._unrun_lines(parent)))
+            await self._wire.output(parent, self._of_paste([call_id] if group is None else group, text) + "\n".join(lines + self._unrun_lines(parent)))
             self._answered.add(parent)
         elif call_id in self._own:  # no call of the model's to answer: said as the start's reads
             pictures = await self._own_result(call_id, name, app, text, pictures)
-        elif quiet and went_through(text) and not _TREE_WHOLE.search(text):
+        elif quiet and went_through(text) and not _TREE_WHOLE.search(text) and not _NOT_TAKEN.search(text):
             # A whole tree (a driver session's first read) is given to the model, not kept from it: the agent's id
             # ledger counts it as given, and its numbers are the session's.
             await self._wire.output(call_id, GROUP_DONE)
         else:
             part = self._args.get(call_id, {}).get("part") if name == "look" else None
-            await self._wire.output(call_id, self._emptied([call_id] if group is None else group, text) + self._app_number(name, app)
+            await self._wire.output(call_id, self._of_paste([call_id] if group is None else group, text) + self._app_number(name, app)
                                     + (slim(text, part) or "(no output)") + _other_windows(text))
         self._keep_tree(app, text, self._args.get(call_id, {}).get("part"))
         self._kept_trees.update({app} if call_id in self._kept_ids else ())
@@ -2583,9 +2591,22 @@ class LiveBrain:
         return (call_id == self._checking and not self._is_kept(call_id) and RENUMBERED_SAID not in text
                 and text.lstrip().startswith(("ComputerUseError", "Not run")))
 
+    def _of_paste(self, call_ids: list[str], text: str) -> str:
+        attempts = _ATTEMPT.findall(text)
+        unsent = not _MAYBE.search(text) or (attempts and all(a == "input=notDispatched; cleanup=complete." for a in attempts))
+        return self._emptied(call_ids, text) + (NO_CLIPBOARD if unsent and _CLIPBOARD_REFUSED.search(text) else "")
+
+    def _may_not_be_in(self, call_id: str, text: str) -> bool:
+        args = self._args.get(call_id, {})
+        return _may_paste(args) and any(not number or args.get("element") in (None, int(number)) for number in _NOT_TAKEN.findall(text))
+
     def _emptied(self, call_ids: list[str], text: str) -> str:
         fields = {args.get("element") for args in (self._args.get(c, {}) for c in call_ids) if args.get("replace") and _may_paste(args)}
-        if not fields or went_through(text) or closed_after(text) or text.lstrip().startswith("Not run"):
+        if not fields or closed_after(text) or text.lstrip().startswith("Not run"):
+            return ""
+        if fields & {int(number) for number in _NOT_TAKEN.findall(text) if number}:
+            return EMPTIED
+        if went_through(text):
             return ""
         at = _FAILED_AT.search(text)
         if at is not None and int(at[1]) not in fields:

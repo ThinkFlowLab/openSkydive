@@ -3134,6 +3134,101 @@ def test_a_field_is_told_as_emptied_only_when_the_group_got_to_it(on_linux, said
     assert any("the field may be empty now" in s[2] for s in sent() if s[0] == "output") is told
 
 
+REFUSED_CLIPBOARD = ("ComputerUseError: paste [Window 0 / Element 4]: Existing clipboard needs an X11 clipboard manager for durable restoration; "
+                     "paste was not started.\nEffect: none")
+NOT_TAKEN = ("Action [dispatched]: #2 Window 0 / Element 4 / paste. Paste shortcut sent. The program asked for the clipboard again and did not "
+             "take the text a second time within a second. It may be busy, and may then have pasted nothing or the earlier clipboard.")
+UNSENT = "Effect: possible\nAttempt 1: input=notDispatched; cleanup=complete.\nPreparation: nativeFocus\nAttempt 2: input=notDispatched; cleanup=complete."
+
+
+@pytest.mark.parametrize("said, told", [
+    (REFUSED_CLIPBOARD, True), (REFUSED_CLIPBOARD.replace("Effect: none", "Effect: possible (preparation or cleanup)"), True),
+    (REFUSED_CLIPBOARD.replace("Effect: none", "Effect: possible"), False), (NOT_TAKEN, False),
+    (REFUSED_CLIPBOARD.replace("Effect: none", UNSENT), True),
+    (REFUSED_CLIPBOARD.replace("Effect: none", UNSENT.replace("notDispatched", "possible", 1)), False),
+    (REFUSED_CLIPBOARD.replace("Effect: none", UNSENT.replace("complete", "unknown", 1)), False),
+    *((f"ComputerUseError: paste [Window 0 / Element 4]: {passing}\nEffect: none", False) for passing in (
+        "clipboard is busy; no paste sent", "Clipboard ownership changed; newer clipboard content was preserved.",
+        "X11 clipboard transfer timed out.", "X11 clipboard paste supports at most 64 KiB per operation.")),
+    ("ComputerUseError: paste [Window 0 / Element 4]: The selected control is not the keyboard receiver.\nEffect: none", False),
+    ("ComputerUseError: paste [Window 0 / Element 4]: Clipboard changed during preservation; paste was not started.\nEffect: none", False),
+    ("ComputerUseError: click [Window 0 / Element 4]: no clipboard\nEffect: none", False)])
+@pytest.mark.parametrize("replace", [False, True])
+@pytest.mark.parametrize("grouped", [False, True])
+def test_the_model_is_told_what_to_do_when_the_clipboard_is_refused(on_linux, said, told, replace, grouped):
+    typed = {"app": 1, "title": "Write it", "text": "one\ntwo", "element": 4, "replace": replace}
+    first = act(1, "steps", app=1, actions=[{"do": "type", **typed}]) if grouped else act(1, "type", **typed)
+    b = brain([[first], [act(2, "finish", answer="It cannot be entered")], [act(3, "finish", answer="It cannot be entered")],
+               [act(4, "finish", answer="It cannot be entered")]])
+    history = [{"role": "user", "content": "Write two lines"}]
+    call = ask(b, history).calls[0]
+    assert ask(b, history + result(call["id"], (CLEARED + "\n" if replace else "") + said)).text == "It cannot be entered"
+    answer = next(s[2] for s in sent() if s[0] == "output")
+    assert answer.count("one line at a time") == told and said.splitlines()[0] in answer
+    assert ("the field may be empty now" in answer) is (replace and "click" not in said)
+
+
+@pytest.mark.parametrize("grouped", [False, True])
+def test_a_refused_clipboard_is_told_once_when_another_action_was_to_follow(on_linux, grouped):
+    does = [{"do": "type", "text": "Анна", "element": 4, "title": "Write it"},
+            *({"do": "click", "element": n, "title": f"Tick {n}"} for n in (6, 7, 8, 9))]
+    first = ([act(1, "steps", app=1, actions=does)] if grouped else
+             [act(i, d["do"], app=1, **{k: v for k, v in d.items() if k != "do"}) for i, d in enumerate(does, 1)])
+    b = brain([first, [act(9, "look", app=1)]])
+    history = [{"role": "user", "content": "Write two lines"}]
+    ask(b, history + result(ask(b, history).calls[0]["id"], REFUSED_CLIPBOARD))
+    assert " ".join(s[2] for s in sent() if s[0] == "output").count("one line at a time") == 1
+
+
+def test_text_that_may_not_be_in_is_compared_with_the_window_after_a_wait(on_linux):
+    b = brain([[act(1, "type", app=1, text="Анна", element=4, title="Name"), act(2, "wait", app=1, seconds=1)],
+               live_brain.Reply(text="It is filled in", input_tokens=10), [act(3, "finish", answer="Done")]])
+    history = [SYSTEM, {"role": "user", "content": "Fill it in"}]
+    while (call := ask(b, history).calls) and call[0]["id"] != b._checking:
+        history += result(call[0]["id"], NOT_TAKEN)
+    assert call and call[0]["id"] == b._checking
+
+
+@pytest.mark.parametrize("then", ["", "\nComputerUseError: pressKey [Window 0 / Element 4]: refused\nEffect: none",
+                                  "\nComputerUseError: click [Window 0 / Element 6]: refused\nEffect: none",
+                                  "\nComputerUseError: read [Window 0]: the read failed\nEffect: none"])
+@pytest.mark.parametrize("element, told", [(4, True), (5, False)])
+def test_a_field_is_told_as_emptied_when_a_busy_page_may_not_have_taken_the_text(on_linux, element, told, then):
+    b = brain([[act(1, "type", app=1, text="Анна", element=4, replace=True, title="Name")], [act(2, "look", app=1)]])
+    history = [{"role": "user", "content": "Fill it in"}]
+    said = NOT_TAKEN.replace("Element 4", f"Element {element}")
+    ask(b, history + result(ask(b, history).calls[0]["id"], CLEARED + "\n" + said + then))
+    answer = next(s[2] for s in sent() if s[0] == "output")
+    assert ("the field may be empty now" in answer) is told and "did not take the text" in answer
+
+
+@pytest.mark.parametrize("grouped", [False, True])
+def test_text_that_may_not_have_been_taken_is_not_told_as_done_when_more_follows(on_linux, grouped):
+    does = [("type", {"text": "Анна", "element": 4, "replace": True, "title": "Name"}),
+            *(("click", {"element": n, "title": f"Tick {n}"}) for n in (6, 7, 8, 9))]
+    first = ([act(1, "steps", app=1, actions=[{"do": do, **more} for do, more in does])] if grouped else
+             [act(i, do, app=1, **more) for i, (do, more) in enumerate(does, 1)])
+    b = brain([first, [act(9, "look", app=1)]])
+    history = [{"role": "user", "content": "Fill it in"}]
+    history += result(ask(b, history).calls[0]["id"], CLEARED + "\n" + NOT_TAKEN)
+    ask(b, history + result(ask(b, history).calls[0]["id"], CLICKED))
+    said = " ".join(s[2] for s in sent() if s[0] == "output")
+    assert said.count("the field may be empty now") == said.count("did not take the text") == said.count(live_brain.MAY_NOT_BE_IN) == 1
+
+
+@pytest.mark.parametrize("grouped", [False, True])
+@pytest.mark.parametrize("element, at, told", [(4, " / Element 4", 1), (4, " / Element 5", 0), (4, "", 1), (None, " / Element 4", 1)])
+def test_only_the_text_that_may_not_be_in_is_told_so(on_linux, element, at, told, grouped):
+    does = [{"do": "type", "text": "Анна", "title": "Name", **({} if element is None else {"element": element})},
+            {"do": "click", "element": 6, "title": "Tick it"}, {"do": "click", "element": 7, "title": "Tick more"}]
+    first = ([act(1, "steps", app=1, actions=does)] if grouped else
+             [act(i, d["do"], app=1, **{k: v for k, v in d.items() if k != "do"}) for i, d in enumerate(does, 1)])
+    b = brain([first, [act(9, "look", app=1)]])
+    history = [{"role": "user", "content": "Fill it in"}]
+    ask(b, history + result(ask(b, history).calls[0]["id"], NOT_TAKEN.replace(" / Element 4", at) + "\n" + CLICKED))
+    assert " ".join(s[2] for s in sent() if s[0] == "output").count(live_brain.MAY_NOT_BE_IN) == told
+
+
 @pytest.mark.parametrize("more", [{"text": "one"}, {"replace": False}])
 def test_text_that_empties_no_field_first_says_nothing_of_it(more):
     b = brain([[act(1, "type", **{"app": 1, "title": "Write it", "text": "one\ntwo", "element": 4, "replace": True, **more})],
