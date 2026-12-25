@@ -187,9 +187,15 @@ The interface's words are in `src/i18n`: one JSON file per language, with the sa
 
 The bridge writes its sentences in English, in `bridge/openskydive_bridge/messages.json`, and sends each with its code
 (`Message` in `messages.py`). The pages show the translation under `bridge` in the language's file, and code compares the code,
-never the sentence. So far the reasons for a pause are there. The bridge's other words (voice alerts, failures, confirmation
-questions, the Demo's steps), the core's (setup checks, and its errors about dictation, voice setup, updates, settings, keys and
-notes) and the macOS permission prompts (`src-tauri/Info.plist`) are still in English or in the language spoken. Pages are laid out from left to right only.
+never the sentence. So far the reasons for a pause are there.
+
+The core's sentences are under `core` in the language files, in English too. `said!("core.setup.model.set", model = name)`
+(`src-tauri/src/said.rs`) makes the English sentence with its code and values, and a code that `en.json` lacks does not compile.
+The pages show it with `wordsOf` (`src/core/said.ts`). `--doctor`, logs and other agents get the English.
+
+Still in English or in the language spoken: the bridge's other words (voice alerts, failures, confirmation questions,
+the Demo's steps), the core's other sentences (Settings' own checks, its errors about dictation, voice setup, updates,
+settings, keys and notes) and the macOS permission prompts (`src-tauri/Info.plist`). Pages are laid out from left to right only.
 
 Add a new text to every language file. One you cannot translate goes into `src/i18n/untranslated.json`, under the language:
 people see it in English until someone does, and `tests/i18n.test.ts` fails on a gap that is not listed there. A word that

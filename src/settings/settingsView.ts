@@ -1,5 +1,6 @@
 import { historyDate, historyMeta, outcomeText, shownRequest } from "../core/format";
 import { DEMO_MODEL, formatModelRef, isDemoModel, type ModelRef } from "../core/modelRef";
+import { wordsOf } from "../core/said";
 import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, recordedKeys, usedBy, type Action, type Bindings, type Platform, type PressedKeys } from "../core/shortcuts";
 import { fill, listed, LOCALES, resolveUiLocale, textIn, type UiLocale, type UiText } from "../i18n";
 import { el } from "../ui/dom";
@@ -484,7 +485,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
             const label = status === "ok" ? copy.localCheckOk : status === "missing" ? copy.localCheckActionNeeded : copy.localCheckWarn;
             const hint = modelCheckHint(row, locale());
             return el("p", { class: status === "ok" ? "ok" : "warn", ...(name === undefined ? {} : { "data-row": name }) }, [
-              label + " · " + found + hint,
+              label + " · " + wordsOf(found, locale()) + hint,
             ]);
           }),
         );
@@ -507,8 +508,8 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     const line = el("div", { "data-part": "local-model" }, [el("p", { class: "hint" }, [settingsText().checking])]);
     api.localModelStatus().then(
       (found) => {
-        const parts = [el("p", { class: found.status === "ok" ? "ok" : "warn" }, [found.text])];
-        if (found.fix !== null) parts.push(el("p", { class: "hint" }, [found.fix]));
+        const parts = [el("p", { class: found.status === "ok" ? "ok" : "warn" }, [wordsOf(found.text, locale())])];
+        if (found.fix !== null) parts.push(el("p", { class: "hint" }, [wordsOf(found.fix, locale())]));
         line.replaceChildren(...parts);
       },
       (error: unknown) => line.replaceChildren(el("p", { class: "warn" }, [fill(settingsText().models.localUnchecked, { reason: messageOf(error) })])),

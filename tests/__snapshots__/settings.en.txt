@@ -1056,6 +1056,61 @@ Dictation listens again after each task, and runs what you say. It stops when yo
 + OK · fine
 + Check · hm
 
+## models, every line of the setup check
+(as before, but)
+- Action needed · HTTP 401 — Check the provider and API key.
+- Action needed · HTTP 404 — Check the model ID, endpoint and model access.
+- Action needed · 402 — Check your balance and usage limits.
+- Action needed · timed out — Check the network and endpoint, then retry.
+- OK · fine
+- Check · hm
++ Check · Model: maker/m1
++ Check · Model: maker/m1: HTTP 401
++ Check · Pick a model in Settings → Models.
++ Check · Model key: m1 needs none
++ Check · Model key: OPENAI_API_KEY found in the environment
++ Check · Model key: OPENAI_API_KEY found in the keychain
++ Check · Model key: OPENAI_API_KEY not set for this server, and m1 works without one
++ Check · Model key: OPENAI_API_KEY not found in the keychain or the environment
++ Check · Paste a key in the menu bar's Permissions and key…, or set the OPENAI_API_KEY environment variable.
++ Check · Paste a key in the tray menu's Permissions and key…, or set the OPENAI_API_KEY environment variable.
++ Check · Agent runtime: ready
++ Check · Agent runtime: HTTP 401
++ Check · not found or not working at x/python3
++ Check · Run scripts/setup-agent.ps1 in PowerShell to set up the agent.
++ Check · Run scripts/start.sh once to set up the agent.
++ Check · Reinstall openSkydive from the latest release.
++ Check · Model reply: not tried; Demo runs no model
++ Check · Model reply: not tried, the agent runtime did not start
++ Check · Model reply: not tried until the model and its key are set
++ Check · Model reply: maker/m1 answered
++ Check · Model reply: HTTP 401
+
+## models, a check with its fix
+(as before, but)
+- Check · Model: maker/m1
+- Check · Model: maker/m1: HTTP 401
+- Check · Pick a model in Settings → Models.
+- Check · Model key: m1 needs none
+- Check · Model key: OPENAI_API_KEY found in the environment
+- Check · Model key: OPENAI_API_KEY found in the keychain
+- Check · Model key: OPENAI_API_KEY not set for this server, and m1 works without one
+- Check · Model key: OPENAI_API_KEY not found in the keychain or the environment
+- Check · Paste a key in the menu bar's Permissions and key…, or set the OPENAI_API_KEY environment variable.
+- Check · Paste a key in the tray menu's Permissions and key…, or set the OPENAI_API_KEY environment variable.
+- Check · Agent runtime: ready
+- Check · Agent runtime: HTTP 401
+- Check · not found or not working at x/python3
+- Check · Run scripts/setup-agent.ps1 in PowerShell to set up the agent.
+- Check · Run scripts/start.sh once to set up the agent.
+- Check · Reinstall openSkydive from the latest release.
+- Check · Model reply: not tried; Demo runs no model
+- Check · Model reply: not tried, the agent runtime did not start
+- Check · Model reply: not tried until the model and its key are set
+- Check · Model reply: maker/m1 answered
+- Check · Model reply: HTTP 401
++ Action needed · Model: maker/m1: HTTP 404 — Pick a model in Settings → Models.
+
 ## voice, cannot dictate
 aria-label: Settings
 openSkydive

@@ -44,7 +44,7 @@ export class FakeWelcomeApi implements WelcomeApi {
   confirmRisky = true;
   confirmAll = false;
   uiLanguage: "en" | "zh-CN" = "en";
-  checkSetup = async (_online: boolean): Promise<LocalModelStatus[]> => [{ name: "model_reply", status: "ok", text: "answered", fix: null }];
+  checkSetup = async (_online: boolean): Promise<LocalModelStatus[]> => [{ name: "model_reply", status: "ok", text: "answered", fix: null, tested: true }];
   /** Another window saves settings. */
   settingsChanged = (): void => {};
   private readonly watching: (() => void)[] = [];

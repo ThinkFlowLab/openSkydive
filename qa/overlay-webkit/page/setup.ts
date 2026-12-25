@@ -21,7 +21,7 @@ const api: WelcomeApi = {
   },
   storeKey: async () => {},
   saveModel: async () => {},
-  checkSetup: async () => [{ name: "model_reply", status: "missing", text: "Model reply: HTTP 401: invalid api key", fix: null }],
+  checkSetup: async () => [{ name: "model_reply", status: "missing", text: "Model reply: HTTP 401: invalid api key", fix: null, tested: true }],
   close: () => {},
 };
 

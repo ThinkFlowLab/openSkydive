@@ -860,5 +860,38 @@
       "lmstudio": "No key needed. Start the LM Studio server and load the model first. Use https:// for a server on another computer.",
       "custom": "Any OpenAI-compatible server. A key you set is sent to this address. Use https:// for a server on another computer."
     }
+  },
+  "core": {
+    "setup": {
+      "model": {
+        "set": "Model: {model}",
+        "problem": "Model: {model}: {problem}",
+        "fix": "Pick a model in Settings → Models."
+      },
+      "key": {
+        "notNeeded": "Model key: {provider} needs none",
+        "inEnvironment": "Model key: {variable} found in the environment",
+        "inKeychain": "Model key: {variable} found in the keychain",
+        "optional": "Model key: {variable} not set for this server, and {provider} works without one",
+        "missing": "Model key: {variable} not found in the keychain or the environment",
+        "fixMenuBar": "Paste a key in the menu bar's {item}, or set the {variable} environment variable.",
+        "fixTray": "Paste a key in the tray menu's {item}, or set the {variable} environment variable."
+      },
+      "runtime": {
+        "ready": "Agent runtime: ready",
+        "problem": "Agent runtime: {problem}",
+        "notWorking": "not found or not working at {path}",
+        "fixWindows": "Run scripts/setup-agent.ps1 in PowerShell to set up the agent.",
+        "fixCheckout": "Run scripts/start.sh once to set up the agent.",
+        "fixInstalled": "Reinstall openSkydive from the latest release."
+      },
+      "reply": {
+        "demo": "Model reply: not tried; Demo runs no model",
+        "noRuntime": "Model reply: not tried, the agent runtime did not start",
+        "notReady": "Model reply: not tried until the model and its key are set",
+        "answered": "Model reply: {model} answered",
+        "failed": "Model reply: {reason}"
+      }
+    }
   }
 }

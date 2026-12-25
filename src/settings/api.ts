@@ -1,6 +1,7 @@
-import { textIn, type UiLocale } from "../i18n";
+import { textIn, type UiLocale, type UiText } from "../i18n";
 import type { OverlayState } from "../core/overlayState";
 import type { ModelRef } from "../core/modelRef";
+import { englishOf, wordsOf, type Said } from "../core/said";
 import type { OverlayMode } from "../core/protocol";
 import type { Platform } from "../core/shortcuts";
 import type { VoiceKeeper } from "../ui/controller";
@@ -104,27 +105,33 @@ export interface LocalModelStatus {
   /** Stable row identifier from `doctor::Line` (e.g. "model", "model_key", "model_reply", "realtime", "microphone", "voice"). */
   name?: string;
   status: "ok" | "warn" | "missing";
-  text: string;
+  text: Said;
   /** Where to read how to turn it on, or null when it is on. */
-  fix: string | null;
+  fix: Said | null;
+  /** Whether the check was made. */
+  tested: boolean;
 }
 
+/** What to do about a failed check of the model, by what the provider said and by the row's name. */
+function nextStep(name: string, reason: string, hints: UiText["settings"]["modelHints"]): string {
+  if (/\b402\b|insufficient[_ ]quota|balance|billing|credits|余额|额度/i.test(reason)) return hints.quota;
+  if (/\b401\b|invalid[_ ]api[_ ]key|model key was refused|unauthorized/i.test(reason) || name === "model_key") return hints.key;
+  if (/\b404\b|model.+not found|model_not_found|model isn't available/i.test(reason)) return hints.notFound;
+  return /timed? ?out|connection refused|network|dns|超时/i.test(reason) ? hints.network : "";
+}
+
+const MODEL_CHECKS: readonly string[] = ["model_reply", "realtime", "model_key"];
+
 /** Add a next step only to the relevant failed check. Retain the provider diagnostic. */
-export function modelCheckHint({ name, text: found, status, fix }: LocalModelStatus, locale: UiLocale): string {
-  const detail = fix && !found.includes(fix) ? " — " + fix : "";
-  if (status !== "missing" || (name !== "model_reply" && name !== "realtime" && name !== "model_key")) return detail;
-  const text = textIn(locale).settings.modelHints;
-  const reason = found + detail;
-  let hint = "";
-  if (/\b402\b|insufficient[_ ]quota|balance|billing|credits|余额|额度/i.test(reason))
-    hint = text.quota;
-  else if (/\b401\b|invalid[_ ]api[_ ]key|model key was refused|unauthorized/i.test(reason) || name === "model_key")
-    hint = text.key;
-  else if (/\b404\b|model.+not found|model_not_found|model isn't available/i.test(reason))
-    hint = text.notFound;
-  else if (/timed? ?out|connection refused|network|dns|超时/i.test(reason))
-    hint = text.network;
-  return hint ? detail + " — " + hint : detail;
+export function modelCheckHint({ name = "", text, status, fix }: LocalModelStatus, locale: UiLocale): string {
+  const found = englishOf(text);
+  const repair = fix === null ? "" : englishOf(fix);
+  const failed = status === "missing" && MODEL_CHECKS.includes(name);
+  const steps = [
+    fix === null || found.includes(repair) ? "" : wordsOf(fix, locale),
+    failed ? nextStep(name, `${found} ${repair}`, textIn(locale).settings.modelHints) : "",
+  ];
+  return steps.filter((step) => step !== "").map((step) => ` — ${step}`).join("");
 }
 
 /** Explicit verdict for the task model's own network probe, independent from unrelated setup warnings. */
@@ -139,9 +146,7 @@ export function classifyModelConnection(rows: readonly LocalModelStatus[], teste
   const probe = rows.find((row) => row.name === "model_reply" || row.name === "realtime");
   if (probe === undefined) return "not_tested";
   if (probe.status === "missing") return "failed";
-  if (probe.status === "warn") return "not_tested";
-  if (/\bnot (?:tried|tested)\b/i.test(probe.text)) return "not_tested";
-  return "verified";
+  return probe.status === "ok" && probe.tested === true ? "verified" : "not_tested";
 }
 
 export interface UpdateStatus {

@@ -109,7 +109,8 @@ mod tests {
     }
 
     #[test]
-    fn the_doctor_names_the_setup_item_as_the_english_menu_does() {
-        assert_eq!(native_text(UiLanguage::English).menu.welcome(), crate::permissions::SETUP_ITEM);
+    fn the_setup_item_names_the_permissions_only_where_there_are_some() {
+        let item = if cfg!(target_os = "macos") { "Permissions and key…" } else { "Setup and keys…" };
+        assert_eq!(native_text(UiLanguage::English).menu.welcome(), item);
     }
 }

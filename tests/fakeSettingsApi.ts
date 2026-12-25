@@ -152,9 +152,9 @@ export class FakeSettingsApi implements SettingsApi {
     if (this.appsError !== null) throw this.appsError;
     return this.apps;
   }
-  localModel: LocalModelStatus | Error = { status: "ok", text: "Fast local model: on (locate and watch_and_click).", fix: null };
+  localModel: LocalModelStatus | Error = { status: "ok", text: "Fast local model: on (locate and watch_and_click).", fix: null, tested: true };
   setupCalls: boolean[] = [];
-  setupRows: LocalModelStatus[] = [{ status: "missing", text: "Microphone blocked", fix: "Open system settings" }];
+  setupRows: LocalModelStatus[] = [{ status: "missing", text: "Microphone blocked", fix: "Open system settings", tested: true }];
   async checkSetup(online: boolean): Promise<LocalModelStatus[]> {
     this.setupCalls.push(online);
     return this.setupRows;
