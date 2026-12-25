@@ -1,7 +1,7 @@
 // Every screen of tests/screens.ts, drawn with the real stylesheet in one language. The driver asks what does not fit.
 import "../../../src/styles/glass.css";
 import { LOCALES, textIn } from "../../../src/i18n";
-import { SCREENS, stopGone, wordBoxes, type Tag } from "../../../tests/screens";
+import { farthest, overruns, SCREENS, stopGone, wordBoxes, type Tag } from "../../../tests/screens";
 
 // WebKit runs the timers of a page that is not on screen once a second. The screens only wait for what is next.
 const soon = new MessageChannel();
@@ -78,19 +78,8 @@ function toldOnHover(node: HTMLElement): boolean {
 function cut(node: HTMLElement): boolean {
   if (!forEyes(node) || toldOnHover(node)) return false;
   const words = wordBoxes(node);
-  return overruns(words, node) || hidden(words, node);
-}
-/** Whether words leave their own box. A box that wraps may count the space at a line's end to a word: its scrollWidth does not. */
-function overruns(words: DOMRect[], node: HTMLElement): boolean {
-  const box = node.getBoundingClientRect();
-  const fits = node.clientWidth > 0 && node.scrollWidth <= node.clientWidth;
-  return words.some((line) => line.left < box.left - 1 || (line.right > box.right + 1 && !fits));
-}
-/** How far the words reach past their box, for the report. */
-function past(node: HTMLElement): string {
-  const box = node.getBoundingClientRect();
-  const most = Math.max(...wordBoxes(node).map((line) => Math.max(box.left - line.left, line.right - box.right)));
-  return `cut (${most.toFixed(1)} px past ${box.width.toFixed(1)}, scroll ${node.scrollWidth} of ${node.clientWidth})`;
+  if (overruns(words, node.getBoundingClientRect(), node)) return true;
+  return hidden(words, node);
 }
 /** The bar's window is as large as the bar itself (src/ui/barRoom.ts); the other windows are as wide as the page. */
 const windowBox = (): DOMRect => (part === "bar" ? root.getBoundingClientRect() : new DOMRect(0, 0, document.documentElement.clientWidth, Infinity));
@@ -169,7 +158,7 @@ const screens = {
       ["hint cut", hintCut], ["two lines", wraps], ["no picture", missing],
       ["not visible", unseen], ["covered", covered],
     ];
-    return [...drawn.flatMap((node) => flaws.filter(([, has]) => has(node)).map(([flaw]) => `${flaw === "cut" ? past(node) : flaw}: ${named(node)}`)), ...overlaps(drawn), ...(stopGone(shown, root, drawn, tag) ? ["no Stop"] : []), ...errors];
+    return [...drawn.flatMap((node) => flaws.filter(([, has]) => has(node)).map(([flaw]) => `${flaw === "cut" ? `cut (${farthest(wordBoxes(node), node.getBoundingClientRect())} px past its box)` : flaw}: ${named(node)}`)), ...overlaps(drawn), ...(stopGone(shown, root, drawn, tag) ? ["no Stop"] : []), ...errors];
   },
   /** The part of the page that has something on it. */
   extent(): number[] {
