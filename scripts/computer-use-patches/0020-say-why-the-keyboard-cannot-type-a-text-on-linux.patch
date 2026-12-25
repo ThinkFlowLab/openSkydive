@@ -1,0 +1,129 @@
+What: on Linux, text the driver cannot type with the keyboard layout (Chinese, for example) was refused with "No confirmed
+route can perform this intent on the original target." The reason was dropped, so a model tried other clicks
+instead of another way to enter the text. The refusal now says that the driver cannot type some characters with the
+layout, that nothing was typed, and that paste(text) is the way to enter it. The other checks before typing give
+their reason too, for example a modifier key that is held down. The text itself is not in the message. A control that
+is not editable keeps its own refusal. Paste itself is unchanged, and may be refused for its own reasons.
+Default behaviour changed: no input is sent that was not sent before; only the reason of the refusal is new.
+Systems: Linux; it is applied on all three.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
+Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
+Upstream: TODO
+Remove when: the pinned commits have it upstream.
+
+diff --git a/os_adapter/linux/src/computer_use_linux/control/native_typed_text.py b/os_adapter/linux/src/computer_use_linux/control/native_typed_text.py
+index 6ffaa49..4237530 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/native_typed_text.py
++++ b/os_adapter/linux/src/computer_use_linux/control/native_typed_text.py
+@@ -61,7 +61,7 @@ class NativeTypedText(NativeKeyboard):
+     def inspect(self, operation, target, within, ctx, selection=None):
+         r = self.receiver(target, within, ctx, selection)
+         operation.bind(target, within, self.store)
+-        mapped, shortcut_selection = True, False
++        mapped, shortcut_selection, unmapped_reason = True, False, None
+         interfaces = r["interfaces"]
+         if operation.intent["kind"] == "replace" and "Text" not in interfaces:
+             # AT-SPI EDITABLE is an interaction declaration. A spin control
+@@ -73,7 +73,7 @@ class NativeTypedText(NativeKeyboard):
+         except Failure as error:
+             if error.code not in ("input_unavailable", "unsupported_operation"):
+                 raise
+-            mapped = False
++            mapped, unmapped_reason = False, str(error)
+         supported = mapped and r["editable"] and self.supported(r, target)
+         if r["role"] == "spin button" and "Text" not in interfaces:
+             # FOCUSED may name a scope rather than its internal editor. An
+@@ -128,6 +128,10 @@ class NativeTypedText(NativeKeyboard):
+             focusedNode=r["recipient"]["node"] if r["focused"] else None,
+             windowRoute="yes" if r["route"] else "no",
+         )
++        if unmapped_reason is not None and r["editable"]:
++            # The control is fine; this text is not. Without the reason the
++            # caller can only assume that the control accepts no input.
++            result["unavailableReason"] = unmapped_reason
+         return result
+ 
+     def prepare(self, operation, contract, foreground, ctx, preparation):
+diff --git a/os_adapter/linux/src/computer_use_linux/system/x11_text.py b/os_adapter/linux/src/computer_use_linux/system/x11_text.py
+index 48e0289..4c550b8 100644
+--- a/os_adapter/linux/src/computer_use_linux/system/x11_text.py
++++ b/os_adapter/linux/src/computer_use_linux/system/x11_text.py
+@@ -81,7 +81,8 @@ def plan_text(text, snapshot):
+         value = ord(char)
+         require(
+             value >= 32 and value != 127 and not 0xD800 <= value <= 0xDFFF and value in choices,
+-            "Text is not directly representable by the current XKB layout; use native text editing or explicit paste.",
++            "The driver cannot type some characters of this text with the current keyboard layout; nothing was "
++            "typed. Use paste(text) on the app or element instead; to replace text, select the old text first.",
+             "input_unavailable",
+         )
+         keys.append(choices.get(value))
+diff --git a/tests/regression/test_linux_unmapped_text_reason.py b/tests/regression/test_linux_unmapped_text_reason.py
+new file mode 100644
+index 0000000..ea9d88b
+--- /dev/null
++++ b/tests/regression/test_linux_unmapped_text_reason.py
+@@ -0,0 +1,63 @@
++# coding: utf-8
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++"""Text the keyboard layout cannot type is refused with the reason and a way on."""
++
++import importlib
++from types import SimpleNamespace
++from unittest.mock import Mock
++
++import pytest
++from regression.test_linux_focus_without_xtest import modules, scene
++
++__all__ = ["modules", "scene"]
++
++
++@pytest.fixture
++def typed(modules, scene):
++    text = importlib.import_module("computer_use_linux.system.x11_text")
++    symbols = {(code, False): ord(char) for code, char in enumerate("abc 123", start=10)}
++    snapshot = text.XkbSnapshot("layout", text.KeyboardState(), symbols, None)
++    scene.desktop.can_input = True
++    scene.desktop.text_preflight = lambda value: text.plan_text(value, snapshot)
++    unit = object.__new__(modules.typed.NativeTypedText)
++    unit.desktop, unit.ax, unit.store, unit.target = (
++        scene.desktop,
++        SimpleNamespace(glib=SimpleNamespace(Error=RuntimeError)),
++        scene.unit.store,
++        scene.unit.target,
++    )
++    base, state = scene.unit.receiver, dict(editable=True)
++    unit.receiver = lambda *a, **k: dict(base(), interfaces=("Text", "EditableText"), **state)
++
++    def inspect(value):
++        operation = modules.operation.NativeOperation(
++            scene.target, scene.context.deadline, {"kind": "insert", "parameters": {"text": value}}, writable=True
++        )
++        operation.bind = Mock()
++        return unit.inspect(operation, scene.target, (), scene.context)
++
++    return SimpleNamespace(inspect=inspect, state=state)
++
++
++@pytest.mark.parametrize("value", ("测试", "abc 测试"))
++def test_text_outside_the_layout_says_why_and_names_paste(typed, value):
++    result = typed.inspect(value)
++
++    assert result["primitives"][0]["supported"] == "no"
++    assert "keyboard layout" in result["unavailableReason"]
++    assert "paste(text)" in result["unavailableReason"] and "select the old text" in result["unavailableReason"]
++    assert value not in result["unavailableReason"]
++
++
++def test_text_inside_the_layout_has_no_reason(typed):
++    result = typed.inspect("abc 123")
++
++    assert result["primitives"][0]["supported"] == "yes"
++    assert "unavailableReason" not in result
++
++
++def test_a_read_only_control_is_not_blamed_on_the_layout(typed):
++    typed.state["editable"] = False
++
++    assert "unavailableReason" not in typed.inspect("测试")
