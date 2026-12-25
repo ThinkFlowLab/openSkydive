@@ -53,6 +53,8 @@ describe("a number read back", () => {
       expect(intents).toEqual([{ type: "answerNumber", id: "n3", yes: true }, { type: "answerNumber", id: "n3", yes: false }]);
       expect([button("Yes, that is right")!, button("No, that is wrong")!].map((each) => each.classList.contains("primary"))).toEqual([true, false]);
       expect(button("Resume")).toBeUndefined();
+      button("Expand")!.click();
+      expect(intents.at(-1)).toEqual({ type: "open" });
       expect(button("Stop") !== undefined).toBe(name === "over a paused task");
     });
     it(`is in the panel, ${name}`, () => {

@@ -187,7 +187,8 @@ Press **⌥Space** to open the panel and type there, and again to put it back.
 
 The box grows with your request. **Enter** runs it and **Shift+Enter** starts a new line.
 
-**History** opens your finished tasks inside the panel. Click one to see its whole request and its result. **Edit and
+**History** opens your finished tasks inside the panel. Click one to see its whole request and its result. A result
+keeps the language the interface had when the task ended. **Edit and
 run again** puts the request back in the box and turns dictation off, so that it does not replace the request. Turn it
 on again with the microphone button: it listens once the box has no text you typed or put back. If it was on before, it is on again the next
 time you open the bar. Cloud voice stays on, and a task you say to it still starts.
