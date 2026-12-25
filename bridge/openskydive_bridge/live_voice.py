@@ -95,6 +95,7 @@ from .live_port import (ANSWER, INSTRUCTIONS, INSTRUCTIONS_WITH_ANSWERS, INTENT,
                         DROPPED, START_TASK, STEER, STOP, TAKES_TEXT, LiveBackend, LiveEvent, SetupRefused,
                         as_legacy)
 from .local_words import Spotter
+from .messages import Message, sentence_of
 from .protocol import Event
 from .redact import Redactor
 from .request_language import LATIN, language_of
@@ -126,7 +127,7 @@ RESUME_WORDS = ("继续", "继续执行", "继续当前任务", "继续刚才的
 ECHO_TAIL_S = 0.5
 APP_SAID_KEPT = 2  # the app's words remembered for telling its echo: its current reply and the one before
 SLOW_SEND_S = 2.0  # speech this far behind on its way to the model: the line is slow, and the bar says so
-SLOW_NETWORK = "Slow network: your words are still on their way."
+SLOW_NETWORK = Message("voiceLink.slow")
 RECONNECT_MAX_S = 30.0  # a connection that keeps failing or dropping is retried at most this far apart
 STEADY_S = 10.0  # a connection that lived this long dropped by chance: it is reopened at once
 KEEP_TICK_S = 0.5
@@ -254,14 +255,17 @@ UNFINISHED_EN = "I may not have heard all of that. Say it again"
 # A request whose number was read back got no yes, and the user asked for something else (``_drop_number``).
 NUMBER_DROPPED_ZH, NUMBER_DROPPED_EN = "没有发送：“{words}”。", "Not sent: \u201c{words}\u201d."
 NUMBER_PAUSED_ZH, NUMBER_PAUSED_EN = "任务已暂停：说“继续”，或按 Resume", " Paused: say continue, or press Resume"
-PRIVATE_REFUSAL = "Cloud voice is off in Private mode"
-NO_VAD_MODEL = "Cloud voice needs the Silero speech model on this computer (docs/live-voice.md)"
-NO_COMMAND_MODEL = "Cloud voice needs the local command model on this computer (docs/live-voice.md)"
-CAPPED = "Cloud voice turned off: it reached ${cap:.2f} in the last hour"
+PRIVATE_REFUSAL = Message("voiceOff.private")
+NO_VAD_MODEL = Message("voiceOff.noSpeechModel")
+NO_COMMAND_MODEL = Message("voiceOff.noCommandModel")
 
 _SYLLABLE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")  # kana, Han, hangul: a sound each
 _UNSPACED = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")  # kana and Han: written without spaces between words
 _WORD = re.compile(r"[^\W\d_]+(?:'[^\W\d_]+)?")
+
+
+def capped(cap: float) -> Message:
+    return Message("voiceOff.capped", cap=f"{cap:.2f}")
 
 
 def _say_again(words: str) -> str:
@@ -788,11 +792,11 @@ class LiveVoice:
     # --- on / off: only the session calls these, for the overlay's switch ------------------------------
     def select_provider(self, name: str) -> str:
         if self.on:
-            return "" if name == self.provider else "Turn off cloud voice before switching providers"
+            return "" if name == self.provider else Message("voiceOff.switchFirst")
         if not self.providers and name == "gemini":
             return ""
         if name not in self.providers:
-            return f"Cloud voice is not configured for {name}"
+            return Message("voiceOff.notSetUpFor", provider=name)
         self.provider = name
         return ""
 
@@ -956,7 +960,7 @@ class LiveVoice:
         except Exception as error:
             log.warning("Voice input stopped: %s", type(error).__name__)
             self._hands.pause()
-            await self.turn_off("Voice input stopped. Try again.")
+            await self.turn_off(Message("voiceOff.inputStopped"))
 
     def _nothing_to_hold(self) -> bool:
         """Whether nothing runs, is on its way, waits or is still undecided, so that a pause would do nothing."""
@@ -1008,12 +1012,12 @@ class LiveVoice:
         rate = VIDEO_USD_PER_MINUTE if self._hands.screen_enabled() else MIC_USD_PER_MINUTE
         reserve = rate * PREVIEW_SECONDS / 60
         if not self._ledger.reserve(reserve, self._cap):
-            await self.turn_off(CAPPED.format(cap=self._cap))
+            await self.turn_off(capped(self._cap))
             return
         # A partial connection can cost money. Reserve the entire window before starting the HTTP request.
         self._preview_reserve = reserve
         self._mark("live_preview_reserved", usd=round(reserve, 4))
-        self._say_state("Connecting to GPT-Live…")
+        self._say_state(Message("voiceLink.connecting"))
         self._connecting = asyncio.create_task(self._open_preview(self._on_epoch))
         stopped = False
         try:
@@ -1064,7 +1068,7 @@ class LiveVoice:
                     if backend:
                         await backend.audio(pcm)  # includes silence and speech while the assistant talks
         except TimeoutError:
-            await self.turn_off("GPT-Live preview ended. Turn it on again to continue.")
+            await self.turn_off(Message("voiceOff.gptLiveOver"))
 
     def _endpoint(self, text: str) -> None:
         # No longer wait for words that sound unfinished (RFC v2: the ear's ``complete``, and the in-flight join).
@@ -1130,7 +1134,7 @@ class LiveVoice:
             if not self.on or self._on_epoch != epoch:
                 return
             if event.kind == "closed":
-                await self.turn_off("GPT-Live connection ended.")
+                await self.turn_off(Message("voiceOff.gptLiveClosed"))
             elif event.kind == "audio" and self._backend is backend:
                 self._play_audio(event.data)
             elif (event.kind == "heard" and self._backend is backend and self._detector.speaking
@@ -1145,7 +1149,7 @@ class LiveVoice:
         except Exception as error:
             self._mark("live_connect_failed", error=type(error).__name__)
             if self.on and self._on_epoch == epoch:
-                reason = str(error) if isinstance(error, SessionRefused) else "Could not connect to GPT-Live."
+                reason = sentence_of(error) if isinstance(error, SessionRefused) else Message("voiceOff.gptLiveUnreached")
                 await self.turn_off(reason)
             return
         if not self.on or self._on_epoch != epoch:
@@ -1877,7 +1881,7 @@ class LiveVoice:
         if self._ledger.hour() + 2 * self._ledger.dearest() < self._cap:
             return False
         log.warning("Cloud voice would pass its cap of $%.2f an hour", self._cap)
-        await self.turn_off(CAPPED.format(cap=self._cap))
+        await self.turn_off(capped(self._cap))
         return True
 
     async def speech_end(self) -> None:
@@ -2275,8 +2279,8 @@ class LiveVoice:
                         continue
                     if self._turn is not None:
                         self._turn.connect_failed = True
-                    detail = voice_check.why(self.provider, error) if known else "Check your voice settings."
-                    self._say_state("Voice connection failed. " + detail)
+                    detail = voice_check.why(self.provider, error) if known else Message("voiceLink.checkSettings")
+                    self._say_state(Message("voiceLink.failed", why=detail))
                     return
             if refused:
                 # It connects without the hint, so the hint was why: the user is told that cloud voice works, guessing
@@ -4025,7 +4029,7 @@ class LiveVoice:
         self._emit(Event("voice_intent", {"intent": STEER, "text": words, "heard": words, "done": done, "note": note}))
         if not done and self._hands.running() and not self._hands.paused():
             self._hands.pause()
-            self._say_state("Paused: the rest of your request did not reach the task.")
+            self._say_state(Message("voiceLink.restLost"))
         return done
 
     async def _rest_at_start(self, words: str) -> None:
@@ -4084,4 +4088,4 @@ class LiveVoice:
         self._mark("live_usage", usd=round(usd, 5), hour_usd=round(hour, 4))
         if hour >= self._cap and self.on:
             log.warning("Cloud voice reached its cap of $%.2f an hour", self._cap)
-            await self.turn_off(CAPPED.format(cap=self._cap))
+            await self.turn_off(capped(self._cap))

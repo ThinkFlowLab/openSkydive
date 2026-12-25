@@ -54,8 +54,8 @@ DEFAULT_MODE = "act"
 RECAP = 'Earlier in this task you were asked: "{request}". It ended with: "{summary}". Carry on from there.'
 PAUSED_BY_USER = Message("paused.byButton")
 DRIVING_OFF = Message("failed.notDriven")
-NO_LIVE_VOICE = "Cloud voice needs a configured provider outside Demo mode."
-RUNNING_REFUSAL = "Cloud voice is turned on before a task, not while one runs"
+NO_LIVE_VOICE = Message("voiceOff.notSetUp")
+RUNNING_REFUSAL = Message("voiceOff.taskRuns")
 # The voices under the one voice rule (``live_voice``): they start, steer, hold and answer. GPT-Live-1.2 ("gpt-live")
 # is the conversation preview and is none of them.
 # The ones that may answer a question on screen: their transcript is checked against this computer's own recognizer,
@@ -108,11 +108,9 @@ def _shown_when_refused(mode: str, run: Run) -> Callable[[str, str], None]:
 
 
 
-DEVICE_FAILED = ("Cloud voice stopped. Allow Microphone in System Settings → Privacy & Security, check audio devices, "
-                 "then turn Cloud voice on again.")
+DEVICE_FAILED = Message("voiceOff.noMicrophone")
 # Windows asks desktop apps no question: the switch for all of them in Settings decides.
-DEVICE_FAILED_WINDOWS = ("Cloud voice stopped. Turn on \"Let desktop apps access your microphone\" in Settings → Privacy & "
-                         "security → Microphone, check audio devices, then turn Cloud voice on again.")
+DEVICE_FAILED_WINDOWS = Message("voiceOff.noMicrophoneWindows")
 PLATFORM = sys.platform
 
 
@@ -123,7 +121,7 @@ def device_failure(reason: object, denied: object) -> str:
     if denied is True or not isinstance(reason, str) or not reason.strip():
         return DEVICE_FAILED_WINDOWS if PLATFORM == "win32" else DEVICE_FAILED
     text = " ".join(reason.split())[:240].rstrip(" .")
-    return f"Cloud voice stopped: {text}. Check audio devices, then turn Cloud voice on again."
+    return Message("voiceOff.deviceFailed", why=text)
 
 
 @dataclass
@@ -712,13 +710,13 @@ class Session:
         provider = command.fields.get("voice_provider", "gemini")
         if provider == "gpt-live":
             if command.fields.get("voice_continuous") is not True:
-                return "GPT-Live needs your permission to stream the microphone continuously."
+                return Message("voiceOff.gptLiveAsks")
             if self.live is None or provider not in self.live.providers:
-                return "GPT-Live needs OPENAI_API_KEY outside Demo mode."
+                return Message("voiceOff.gptLiveKey")
             if not live_openai.installed():
-                return "For the GPT-Live preview, start with scripts/start.sh --gpt-live (bridge[gpt-live])."
+                return Message("voiceOff.gptLiveExtra")
         elif "voice_continuous" in command.fields:
-            return "Continuous microphone streaming requires an explicit GPT-Live selection."
+            return Message("voiceOff.gptLiveOnly")
         if self.live is None:
             return NO_LIVE_VOICE
         return self.live.select_provider(provider) or self.live.missing_local()

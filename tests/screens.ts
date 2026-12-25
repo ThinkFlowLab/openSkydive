@@ -326,6 +326,8 @@ const BAR: [string, Screen][] = [
   ...(["panel", "pill"] as const).flatMap((view) => told("failed").map(([code, reason]): [string, Screen] => [
     `${code}, ${view}`, bar({ inputs: [...working, { ...failed("R1"), say: { reason, detail: { code: "after.mayHaveChanged", values: {} } } } as OverlayInput], more: { view } })])),
   ["nothing changed", bar({ inputs: [...sent, { ...failed("E1", "D1"), say: { detail: { code: "after.nothingChanged", values: {} } } } as OverlayInput], more: { view: "panel" } })],
+  ...told("voiceOff").map(([code, reason]): [string, Screen] => [code, bar({ inputs: [open, { ...link("qwen", false, "R1", false), say: { reason } } as OverlayInput] })]),
+  ...told("voiceLink").map(([code, reason]): [string, Screen] => [code, bar({ inputs: [open, ...cloud, { ...link("qwen", false, "R1"), say: { reason } } as OverlayInput] })]),
   ["mascot prompt", (root, tag) => createMascotView(root, { invoke: async () => undefined }, () => () => {})(reduce(initialState({ uiLocale: tag }), open))],
 ];
 
