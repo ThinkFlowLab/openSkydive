@@ -916,7 +916,7 @@ def _check_element(element: int, label: str | None, tree: str | None) -> None:
 
 
 _DIGITS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
-_PRESS_DIGIT = re.compile(r"(?:(?:press|click|tap|enter)(?: the)?(?: (?:key|digit|number|button))? )?([0-9])", re.I)
+_PRESS_DIGIT = re.compile(r"(?:press|click|tap|enter)(?: the)?(?: (?:key|digit|number|button))? ([0-9])", re.I)
 
 
 def _digit(labels: list[str]) -> int | None:
@@ -931,7 +931,8 @@ def _digit(labels: list[str]) -> int | None:
 def _digit_key(title: str, element: int, label: str | None, tree: str) -> tuple[int, str | None]:
     """The key a step titled "Press 1" presses, and its label. A model often takes the first row of a keypad's tree
     (7, 8, 9) for 1, 2, 3. The title is what the user is shown, so a step on another digit's key goes to the one
-    button with the title's digit; with none or several of them it is refused."""
+    button with the title's digit; with none or several of them it is refused. A title that is only a number changes
+    nothing: it may count the plan's steps."""
     wanted = _PRESS_DIGIT.fullmatch(title.strip())
     if wanted is None:
         return element, label

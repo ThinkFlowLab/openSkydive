@@ -222,7 +222,7 @@ KEYS = ("1 window Calculator\n\t63 button One, Visual label: 64\n\t\t64 text One
         "\t\t76 text Seven\n\t9 button 7\n\t38 button Clear, Visual label: 39\n")
 
 
-@pytest.mark.parametrize("title, element, label", [("Press 1", 75, "Seven"), ("1", 9, "7"),
+@pytest.mark.parametrize("title, element, label", [("Press 1", 75, "Seven"), ("Tap 1", 9, "7"),
                                                    ("Press the digit 1", 75, "button Seven")])
 def test_a_step_titled_with_one_digit_presses_the_one_key_with_that_digit(title, element, label):
     read = read_step({**_press(element, label), "title": title}, KEYS)
@@ -278,6 +278,12 @@ def test_a_label_that_is_not_its_element_s_is_refused_whatever_the_title_says(la
                                                    ("Press 12", 63, "One"), ("Clear 1 entry", 75, "Seven")])
 def test_a_title_that_names_the_key_or_no_single_digit_is_let_through(title, element, label):
     assert read_step({**_press(element, label), "title": title}, KEYS).element == element
+
+
+def test_a_title_that_is_only_a_number_is_a_step_s_place_in_the_plan_and_changes_no_key():
+    # Steps titled "1", "2", "3" on a PIN pad whose element and label agree on another digit.
+    read = read_step({**_press(9, "7"), "title": "1"}, KEYS)
+    assert read.element == 9 and not read.corrected
 
 
 def test_an_icon_two_buttons_claim_is_refused():
