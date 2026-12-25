@@ -89,6 +89,9 @@ Each patch's note says what it does in full. In short:
   a window.
 - `0041-keep-pasted-text-until-the-control-has-it-on-linux.patch`: on Linux, pasted text stays on the clipboard
   until the target control reports inserted text, for 1 s at most, so Chrome no longer pastes nothing.
+- `0046-show-the-folder-window-or-the-desktop-at-once-on-windows.patch`: on Windows a read of File Explorer shows the
+  controls of its only open window, or of the desktop when there is none, instead of a list of windows. The desktop
+  and the taskbar no longer count as windows that could be meant.
 
 ## Adding a patch
 
