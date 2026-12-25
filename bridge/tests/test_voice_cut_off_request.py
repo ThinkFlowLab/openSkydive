@@ -581,6 +581,7 @@ async def test_what_is_said_after_the_microphone_was_gone_is_not_the_rest(talk):
     await talk.cut()
     before = len(talk.alerts())
     await talk.app.live._hear_anew()
+    await talk.quiet_until(12.1)
     assert talk.app.live._half is None and [FIRST in text for text in talk.alerts()[before:]] == [True]
     await talk.says(15.0, 16.0, REST, intent("change", REST, complete=True))
     assert WHOLE not in talk.started()
@@ -589,3 +590,46 @@ async def test_what_is_said_after_the_microphone_was_gone_is_not_the_rest(talk):
 async def test_a_microphone_that_was_gone_says_nothing_of_a_wait_when_there_is_none(talk):
     await talk.app.live._hear_anew()
     assert talk.alerts() == []
+
+
+async def test_a_rest_said_in_full_before_the_microphone_was_gone_still_joins(talk):
+    await talk.cut()
+    await talk.begins(13.0)
+    await talk.app.backend.says(LiveEvent("heard", text=REST))
+    talk.clock.now = 14.0
+    await talk.app.live.speech_end()
+    await talk.app.live._hear_anew()
+    await talk.app.backend.says(intent("change", REST, complete=True), DONE)
+    assert talk.started() == [WHOLE]
+
+
+@pytest.mark.parametrize("reply", [[intent("change", REST, complete=True)], [intent("unclear", REST, complete=True)]])
+async def test_a_first_half_decided_after_the_microphone_was_gone_waits_for_no_rest(talk, reply):
+    await talk.begins(10.0)
+    await talk.app.backend.says(LiveEvent("heard", text=FIRST))
+    talk.clock.now = 12.0
+    await talk.app.live.speech_end()
+    await talk.app.live._hear_anew()
+    await talk.app.backend.says(intent("request", FIRST, complete=False), DONE)
+    await talk.says(12.8, 14.0, REST, *reply)
+    assert WHOLE not in talk.started()
+    await talk.quiet_until(14.1)
+    assert talk.app.live._half is None and "Go on, I am waiting for the rest" not in talk.alerts()
+
+
+async def test_a_half_kept_after_the_microphone_was_gone_is_asked_for_at_once(talk):
+    await talk.begins(10.0)
+    await talk.app.backend.says(LiveEvent("heard", text=FIRST))
+    talk.clock.now = 12.0
+    await talk.app.live.speech_end()
+    await talk.app.live._hear_anew()
+    await talk.app.backend.says(intent("request", FIRST, complete=False), DONE)
+    await talk.quiet_until(12.1)
+    assert ["Say all of it again" in text for text in talk.alerts()] == [True]
+
+
+async def test_a_request_begun_after_the_microphone_was_gone_waits_for_its_rest_as_ever(talk):
+    await talk.app.live._hear_anew()
+    await talk.cut(15.0, 17.0)
+    await talk.says(18.0, 19.0, REST, intent("change", REST, complete=True))
+    assert talk.started() == [WHOLE]

@@ -696,6 +696,7 @@ class LiveVoice:
         self._deferred: list[tuple[int, int, str, str]] = []
         self._half: _Half | None = None
         self._half_task: asyncio.Task | None = None
+        self._before_gap = 0  # the last sentence begun before the microphone was gone: what comes later is no rest of it
         # When a request was last sent to start, until that task begins (``forget``): another one waits behind it.
         self._started_at: float | None = None
         # The queue waits behind a request that has not begun (not behind a running task): only then may
@@ -925,7 +926,7 @@ class LiveVoice:
 
     async def _hear_anew(self) -> None:
         """What is heard from here on is not the rest of what came before the gap."""
-        self._ask_for_whole(self._half)
+        self._before_gap = self._turns
         turn = self._turn
         speaking = turn is not None and not turn.spoken
         self._mark("live_device_reopens", speaking=speaking)
@@ -3865,16 +3866,22 @@ class LiveVoice:
         turn.one_hearing |= half.one_hearing
         return heard if says_again(heard, half.words) else whole(half.words, heard)
 
+    def _half_before(self, turn: "_Turn") -> _Half | None:
+        """The request that waits, unless words may have been lost between it and this sentence."""
+        half = self._half
+        return None if half is not None and half.n <= self._before_gap < turn.n else half
+
     def _rest_of_half(self, turn: "_Turn", heard: str) -> tuple[_Half | None, str]:
         """The request that waits for this sentence, and all that was said of it."""
-        half = self._half
+        half = self._half_before(turn)
         return (None, heard) if half is None or self._echo(turn) else (half, self._with_half(turn, half, heard))
 
     def _quoted(self, turn: "_Turn", evidence: str, heard: str) -> bool:
         """Whether the ear quotes what was said: this sentence, or it together with the piece before it."""
-        if vd.grounded(evidence, heard) or self._half is None:
+        half = self._half_before(turn)
+        if vd.grounded(evidence, heard) or half is None:
             return vd.grounded(evidence, heard)
-        return vd.grounded(evidence, whole(self._half.words, heard)) and not vd.grounded(evidence, self._half.words)
+        return vd.grounded(evidence, whole(half.words, heard)) and not vd.grounded(evidence, half.words)
 
     async def _not_placed(self, turn: "_Turn", event: LiveEvent, heard: str, evidence: str) -> None:
         """Words the ear could not place, no task running: never silence (Windows test, 2026-12-22)."""
@@ -3898,7 +3905,7 @@ class LiveVoice:
     def _is_rest_unplaced(self, turn: "_Turn", heard: str) -> bool:
         """Whether words the ear took for no request are the rest of one: said right after it, and heard without doubt.
         In doubt they are left out, and the user says them again."""
-        half = self._half
+        half = self._half_before(turn)
         if half is None or turn.began - half.ended > JOIN_GAP_S or turn.n in self._incomplete:
             return False
         unchecked = (turn.one_hearing or half.one_hearing) and needs_checking(whole(half.words, heard))
@@ -3920,7 +3927,7 @@ class LiveVoice:
     def _keep_half(self, turn: "_Turn", words: str) -> None:
         self._half = _Half(turn.n, turn.ended, self._task_epoch, words, until=turn.ended + HALF_WAIT_S,
                            one_hearing=turn.one_hearing)
-        if self._turn is None or self._turn is turn:  # else the rest may be being said already
+        if turn.n > self._before_gap and (self._turn is None or self._turn is turn):  # else the rest may be being said already
             self._show_half(self._half)
         if self._half_task is None or self._half_task.done():
             self._half_task = asyncio.create_task(self._wait_for_rest())
@@ -3930,9 +3937,7 @@ class LiveVoice:
         self._request(half.words, half.words, submit=False)
         self._alert(GO_ON_ZH if _SYLLABLE.search(half.words) else GO_ON_EN)
 
-    def _ask_for_whole(self, half: _Half | None) -> None:
-        if half is None:
-            return
+    def _ask_for_whole(self, half: _Half) -> None:
         self._drop_half()
         self._alert(f"{SAY_ALL_ZH if _SYLLABLE.search(half.words) else SAY_ALL_EN}: \u201c{half.words}\u201d")
 
@@ -3942,10 +3947,10 @@ class LiveVoice:
             now = self._clock()
             if self._turn is not None or self._pending:
                 half.until = max(half.until, now + JOIN_GAP_S)
+            elif now >= half.until or half.n <= self._before_gap:
+                self._ask_for_whole(half)
             elif not half.shown:
                 self._show_half(half)
-            elif now >= half.until:
-                self._ask_for_whole(half)
             await asyncio.sleep(HALF_TICK_S)
 
     async def _steer_rest(self, words: str) -> bool:
