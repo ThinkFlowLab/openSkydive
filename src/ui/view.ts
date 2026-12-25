@@ -171,6 +171,17 @@ const FOLLOW_UP: ButtonSpec = { label: "Follow up", intent: { type: "open" }, ke
 const FOLLOW_UP_STOPPED: ButtonSpec = { label: "Follow up", intent: { type: "open", followUp: true }, help: "Go on from the stopped task." };
 
 // Translate only built-in controls. Confirmation wording supplied by the agent stays intact.
+const ruButtons = new Map<ButtonSpec, [label: string, help: string]>([
+  [PAUSE, ["Пауза", "Останавливает задачу до нажатия «Продолжить»."]], [PAUSED, ["Пауза", "Задача на паузе."]],
+  [STOP, ["Стоп", "Заканчивает задачу сразу. Клавиша работает в любом приложении."]],
+  [RESUME, ["Продолжить", "Продолжает с места паузы."]], [DISMISS, ["Убрать", "Закрывает это. Завершённая задача остаётся в Истории."]],
+  [RETRY, ["Повторить", "Выполняет тот же запрос снова."]], [RUN_FOR_REAL, ["Выполнить по-настоящему", "Делает тот же запрос в режиме Действия."]],
+  [FOLLOW_UP, ["Продолжить разговор", "Спросите ещё. Он помнит эту задачу."]],
+  [FOLLOW_UP_STOPPED, ["Продолжить разговор", "Идти дальше от остановленной задачи."]],
+  [EXPAND, ["Развернуть", "Показывает результат и принимает следующее указание."]],
+  [SHOW_STEPS, ["Показать шаги", "Что уже сделано, и поле для изменения задачи."]],
+  [UNFOLD, ["Показать продолжение", "Позволяет идти дальше от остановленной задачи."]],
+]);
 const zhButtons = new Map<ButtonSpec, [label: string, help: string]>([
   [PAUSE, ["暂停", "暂停任务，直到你点击继续。"]], [PAUSED, ["暂停", "任务已暂停。"]], [STOP, ["停止", "立即结束任务，快捷键在任何应用中都有效。"]],
   [RESUME, ["继续", "从暂停处继续。"]], [DISMISS, ["关闭", "关闭提示，已完成的任务保留在历史中。"]], [RETRY, ["重试", "再次执行同一请求。"]],
@@ -180,10 +191,11 @@ const zhButtons = new Map<ButtonSpec, [label: string, help: string]>([
 ]);
 
 function localizedButtons(buttons: ButtonSpec[], locale: UiLocale): ButtonSpec[] {
-  if (locale !== "zh-CN") return buttons;
+  const table = locale === "zh-CN" ? zhButtons : locale === "ru" ? ruButtons : undefined;
+  if (table === undefined) return buttons;
   return buttons.map((spec) => {
-    const zh = zhButtons.get(spec);
-    return zh === undefined ? spec : { ...spec, label: zh[0], help: zh[1] };
+    const hit = table.get(spec);
+    return hit === undefined ? spec : { ...spec, label: hit[0], help: hit[1] };
   });
 }
 
@@ -275,6 +287,11 @@ const TONES: Record<Phase, Tone> = {
 const STATUS_ZH: Record<Phase, string> = {
   idle: "", prompt: "准备就绪", thinking: "思考中", working: "执行中", guiding: "引导中",
   paused: "已暂停", confirm: "等待确认", undone: "已撤销", done: "已完成", failed: "失败", stopped: "已停止",
+};
+
+const STATUS_RU: Record<Phase, string> = {
+  idle: "", prompt: "Готова", thinking: "Думает", working: "Работает", guiding: "Подсказка",
+  paused: "Пауза", confirm: "Ждёт вас", undone: "Отменено", done: "Готово", failed: "Ошибка", stopped: "Остановлено",
 };
 
 const STATUS: Record<Phase, string> = {
@@ -773,17 +790,17 @@ function isLastGuide(state: OverlayState): boolean {
 }
 
 const guideButton = (state: OverlayState): ButtonSpec => ({
-  label: isLastGuide(state) ? "Done" : "Next",
+  label: isLastGuide(state) ? (state.uiLocale === "ru" ? "Готово" : "Done") : state.uiLocale === "ru" ? "Дальше" : "Next",
   intent: { type: "guideNext" },
   primary: true,
-  help: state.uiLocale === "zh-CN" ? "这一步已完成，继续。" : "You did this one: go on.",
+  help: state.uiLocale === "zh-CN" ? "这一步已完成，继续。" : state.uiLocale === "ru" ? "Этот шаг сделан — продолжайте." : "You did this one: go on.",
 });
 
 /** Allow works only when the question may be allowed now; one without a picture shows it greyed out until then. */
 function answerButtons(state: OverlayState): ButtonSpec[] {
   const { confirm } = state;
   if (confirm === null) return [];
-  const skip: ButtonSpec = { label: state.uiLocale === "zh-CN" ? "跳过" : "Skip", intent: { type: "answer", allow: false }, key: "skip", answers: confirm.id };
+  const skip: ButtonSpec = { label: state.uiLocale === "zh-CN" ? "跳过" : state.uiLocale === "ru" ? "Пропустить" : "Skip", intent: { type: "answer", allow: false }, key: "skip", answers: confirm.id };
   const off = !canAllow(state);
   if (off && confirm.picture !== "none") return [skip];
   return [{ label: confirm.allow, intent: { type: "answer", allow: true }, primary: true, key: "allow", answers: confirm.id, off }, skip];
@@ -1020,7 +1037,7 @@ function pillLine(state: OverlayState): PillLine {
     return state.phase === "confirm" ? { ...line, meta: alertText(state.voiceAlert) } : { ...line, title: alertText(state.voiceAlert), meta: "" };
   }
   if (state.phase === "paused" && state.voiceNext !== null) {
-    return { ...line, meta: state.uiLocale === "zh-CN" ? "新指令正在排队，展开面板查看" : "Request queued. Open the panel for options." };
+    return { ...line, meta: state.uiLocale === "zh-CN" ? "新指令正在排队，展开面板查看" : state.uiLocale === "ru" ? "Новое указание в очереди. Разверните панель для вариантов." : "Request queued. Open the panel for options." };
   }
   // The panel says which one waits.
   if (guideFinished(state) && state.voiceNext !== null) return { ...line, meta: "Request waits for Done" };
@@ -1039,7 +1056,7 @@ function phaseLine(state: OverlayState): PillLine {
       return {
         title: orWordsSaid(state, state.step?.title ?? "Working"),
         meta: "",
-        tag: state.step?.dry === true ? "Dry run" : "",
+        tag: state.step?.dry === true ? (state.uiLocale === "ru" ? "Пробный" : "Dry run") : "",
         buttons: [SHOW_STEPS, ...pauseWith(state, PAUSE), STOP],
       };
     case "guiding":
@@ -1088,7 +1105,7 @@ const folded = (state: OverlayState): boolean =>
 
 function foldedLine(state: OverlayState): PillLine {
   const zh = state.uiLocale === "zh-CN";
-  return { title: (zh ? STATUS_ZH : STATUS)[state.phase], hover: state.message, meta: "", tag: "", buttons: [state.phase === "done" ? EXPAND : UNFOLD] };
+  return { title: (zh ? STATUS_ZH : state.uiLocale === "ru" ? STATUS_RU : STATUS)[state.phase], hover: state.message, meta: "", tag: "", buttons: [state.phase === "done" ? EXPAND : UNFOLD] };
 }
 
 type PillSize = "chip" | "short" | "wide";
@@ -1325,6 +1342,14 @@ function placeholder(state: OverlayState, voice: boolean, listening: boolean): s
     if (!state.micOn) return "输入任务，或点击麦克风开启语音";
     return listening ? "正在听… 说出或输入任务" : "输入任务";
   }
+  if (state.uiLocale === "ru") {
+    if (isRunning(state.phase)) return takesSteering(state) ? "Напишите новое указание и нажмите Enter" : "Работает…";
+    if (state.phase !== "prompt" || state.turns.length > 0) return listening ? "Слушаю… скажите или напишите продолжение" : "Продолжение";
+    if (!listening && picksCloud(state)) return state.talk.ready ? "Напишите задачу или нажмите микрофон, чтобы говорить" : "Напишите задачу";
+    if (!voice) return "Напишите задачу (голос недоступен)";
+    if (!state.micOn) return "Напишите задачу или нажмите микрофон, чтобы включить голос";
+    return listening ? "Слушаю… скажите или напишите задачу" : "Напишите задачу";
+  }
   if (isRunning(state.phase)) return takesSteering(state) ? "Change course: type and press Enter" : "Working…";
   if (state.phase !== "prompt" || state.turns.length > 0) return listening ? "Listening… say or type a follow-up" : "Follow up";
   return firstWords(state, voice, listening);
@@ -1348,6 +1373,12 @@ function dictationLine(state: OverlayState, voice: VoiceInfo, labels: KeyLabels)
     }
     return "";
   }
+  if (state.uiLocale === "ru") {
+    if (!state.micOn) return "Не слушаю. Микрофон выключен.";
+    if (state.typed) return "Не слушаю, пока в поле есть набранный текст.";
+    if (awaitsInvite(state)) return `Не слушаю. Нажмите микрофон${pressToTalk(state, labels)}, чтобы говорить.`;
+    return "";
+  }
   if (!state.micOn) return "Not listening. The mic is off.";
   if (state.typed) return "Not listening while the box has text you typed.";
   if (awaitsInvite(state)) return `Not listening. Click the mic${pressToTalk(state, labels)} to talk.`;
@@ -1360,7 +1391,7 @@ function dictationLine(state: OverlayState, voice: VoiceInfo, labels: KeyLabels)
  */
 function voiceLine(state: OverlayState, voice: VoiceInfo, labels: KeyLabels): string {
   if (isRunning(state.phase))
-    return state.micOn && mayListen(state, voice) ? (state.uiLocale === "zh-CN" ? "任务执行期间暂停监听。" : "Not listening while the task runs.") : "";
+    return state.micOn && mayListen(state, voice) ? (state.uiLocale === "zh-CN" ? "任务执行期间暂停监听。" : state.uiLocale === "ru" ? "Не слушаю, пока идёт задача." : "Not listening while the task runs.") : "";
   const line = dictationLine(state, voice, labels);
   return awaitsInvite(state) && line !== "" ? line : (voice.stopped ?? voice.held ?? line);
 }
@@ -1389,12 +1420,12 @@ export function stepLines(state: OverlayState): StepLine[] {
 
 /** What the empty input says while Cloud voice is on or starting. */
 function cloudPlaceholder({ liveVoice, voiceSound, uiLocale }: OverlayState): string {
-  if (uiLocale === "zh-CN") {
-    if (!liveVoice.listening) return liveVoice.opening === "gpt-live" ? "等待 GPT-Live 连接，或直接输入" : "等待麦克风开启，或直接输入";
-    if (liveVoice.provider === "gpt-live") return liveVoice.connected ? "与 GPT-Live 对话，输入文字操作电脑" : "等待 GPT-Live 连接";
-    if (!liveVoice.activity) return "等待麦克风开启，或直接输入";
+  if (uiLocale === "ru") {
+    if (!liveVoice.listening) return liveVoice.opening === "gpt-live" ? "Жду подключения GPT-Live, или напишите" : "Жду включения микрофона, или напишите";
+    if (liveVoice.provider === "gpt-live") return liveVoice.connected ? "Говорите с GPT-Live; текстом тоже можно" : "Жду подключения GPT-Live";
+    if (!liveVoice.activity) return "Жду включения микрофона, или напишите";
     if (liveVoice.activity.state === "hearing" && liveVoice.activity.text) return liveVoice.activity.text;
-    return voiceSound ? "说出或输入任务。说话可打断回复。" : "说出或输入任务。回复已静音。";
+    return voiceSound ? "Скажите или напишите задачу. Речь прерывает ответ." : "Скажите или напишите задачу. Ответ беззвучный.";
   }
   if (!liveVoice.listening)
     return liveVoice.opening === "gpt-live" ? "Wait for GPT-Live to connect or type" : "Wait for the microphone or type";
@@ -1749,13 +1780,13 @@ class Panel {
 
   update(state: OverlayState, labels: KeyLabels): void {
     setAttr(this.dot, "data-tone", TONES[state.phase]);
-    setText(this.status, (state.uiLocale === "zh-CN" ? STATUS_ZH : STATUS)[state.phase]);
+    setText(this.status, (state.uiLocale === "zh-CN" ? STATUS_ZH : state.uiLocale === "ru" ? STATUS_RU : STATUS)[state.phase]);
     // Before a task the box says it all; Cloud voice always says that it is on.
     setShown(this.head, state.phase !== "prompt" || voiceActive(state));
     const running = isRunning(state.phase);
     setAttr(this.node, "data-running", running ? "true" : null);
     setShown(this.tools, !running);
-    setText(this.runMode, modeInfo(taskMode(state), state.uiLocale === "zh-CN").label);
+    setText(this.runMode, modeInfo(taskMode(state), state.uiLocale === "zh-CN", state.uiLocale === "ru").label);
     setShown(this.runMode, running);
     setShown(this.collapseRunning, running);
     // A mic that cannot listen carries no key cap.
@@ -1853,15 +1884,17 @@ class Panel {
     // While a task runs, the mode it runs in; after that, the one the person's next request runs in.
     const shown = isRunning(state.phase) ? taskMode(state) : state.mode;
     const zh = state.uiLocale === "zh-CN";
-    setAttr(this.input, "aria-label", zh ? "任务指令" : "What to do");
+    const ruL = state.uiLocale === "ru";
+    setAttr(this.input, "aria-label", zh ? "任务指令" : ruL ? "Что сделать" : "What to do");
+    setAttr(this.mic, "aria-label", ruL ? "Микрофон" : "Microphone");
     for (const [mode, button] of this.modes) {
-      const info = modeInfo(mode, zh);
+      const info = modeInfo(mode, zh, ruL);
       setText(button.firstElementChild!, info.label);
       setAttr(button, "title", info.more ? `${info.hint} ${info.more}` : info.hint);
       setAttr(button, "aria-pressed", String(mode === shown));
       button.disabled = isRunning(state.phase);
     }
-    const { hint, run } = modeInfo(shown, zh);
+    const { hint, run } = modeInfo(shown, zh, ruL);
     const change = PANEL_HELP[state.uiLocale].change;
     const [label, does] = steers ? change : [run, hint];
     setText(this.run, label);
@@ -1880,7 +1913,9 @@ class Panel {
     updateBadge(this.badge, state, false);
     const voiceSound = state.uiLocale === "zh-CN"
       ? (state.voiceSound ? "关闭语音播报" : "开启语音播报")
-      : (state.voiceSound ? "Mute spoken replies" : "Turn spoken replies on");
+      : state.uiLocale === "ru"
+        ? (state.voiceSound ? "Выключить голосовые ответы" : "Включить голосовые ответы")
+        : (state.voiceSound ? "Mute spoken replies" : "Turn spoken replies on");
     setAttr(this.sound, "aria-label", voiceSound);
     setAttr(this.sound, "title", voiceSound);
     setAttr(this.sound, "data-muted", String(!state.voiceSound));
@@ -1892,11 +1927,12 @@ class Panel {
     setShown(this.cloudStatus, line !== "");
     const next = state.liveVoice.on ? state.voiceNext : null;
     const zh = state.uiLocale === "zh-CN";
+    const ru = state.uiLocale === "ru";
     const paused = state.phase === "paused";
-    const prefix = paused ? (zh ? "当前任务已暂停，等待执行：" : "Paused. Queued: ") : (zh ? "下一条：" : "Next: ");
+    const prefix = paused ? (zh ? "当前任务已暂停，等待执行：" : ru ? "Текущая задача на паузе, в очереди: " : "Paused. Queued: ") : (zh ? "下一条：" : ru ? "Дальше: " : "Next: ");
     setText(this.cloudNextText, next === null ? "" : `${prefix}${paused ? next.text : inSentenceCase(next.text)}${next.count > 1 ? ` (+${next.count - 1})` : ""}`);
     setShown(this.replaceNext, replaceableVoiceRequest(state));
-    setText(this.replaceNext, zh ? "停止当前任务并执行这条" : "Stop current task and run this");
+    setText(this.replaceNext, zh ? "停止当前任务并执行这条" : ru ? "Остановить текущую задачу и выполнить эту" : "Stop current task and run this");
     setShown(this.cloudNext, next !== null);
   }
 

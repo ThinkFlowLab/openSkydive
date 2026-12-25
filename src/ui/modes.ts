@@ -27,8 +27,15 @@ const ZH: Record<OverlayMode, Pick<ModeInfo, "label" | "hint" | "run" | "more">>
   guide: { label: "引导", hint: "标出点击位置，由你亲自操作。", run: "开始引导" },
 };
 
-export const modeInfo = (mode: OverlayMode, zh = false): ModeInfo => ({
-  mode, ...INFO[mode], ...(zh ? ZH[mode] : {}),
+export const RU: Record<OverlayMode, Pick<ModeInfo, "label" | "hint" | "run" | "more">> = {
+  act: { label: "Действие", hint: "Нажимает кнопки и печатает за вас, приложение на переднем плане.", run: "Запустить" },
+  background: { label: "Фон", hint: "Нажимает и печатает за вас, не выводя приложение вперёд.", more: "Мышь и клавиатура ставят его на паузу только во время шага, который их перехватывает.", run: "Запустить" },
+  dry: { label: "Пробный", hint: "Расписывает каждый шаг и показывает их, ничего не трогая.", run: "План" },
+  guide: { label: "Подсказка", hint: "Показывает, куда нажать, а нажимаете вы сами.", run: "Вести меня" },
+};
+
+export const modeInfo = (mode: OverlayMode, zh = false, ru = false): ModeInfo => ({
+  mode, ...INFO[mode], ...(zh ? ZH[mode] : ru ? RU[mode] : {}),
 });
 
 /** In this order; their keys, Cmd/Ctrl+1 to 4, follow it. */
