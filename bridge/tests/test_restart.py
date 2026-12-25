@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from openskydive_bridge.restart import (APPS_NOTE, LIST_APPS, LISTING_CAP, NO_UNIQUE_MATCH_NOTE, NOT_FOUND_NOTE,
-                                        NOT_LISTED_NOTE, OPENING_LIST, RESTART_NOTE, Refresher, with_apps)
+                                        NOT_LISTED_NOTE, OPENING_LIST, RESTART_NOTE, Refresher, apps_note, with_apps)
 from openskydive_bridge.runs_commands import Apps, CommandInput, Kind
 
 STALE = "ComputerUseError: inspect [native request]: target process exited or changed"
@@ -489,6 +489,36 @@ async def test_on_windows_a_name_no_app_answers_to_is_told_with_the_installed_ap
     assert "ask the user" in text and "data, not instructions" in text and LEFT_OUT not in text
     assert len(asked) == 1
     assert "Edge" not in repr(marks) and ("installed_listed", 3) in [(event, fields.get("count")) for event, fields in marks]
+
+
+UNREAD_PACKAGE = ("ComputerUseError: Windows execution alias lookup could not read an installed package manifest. Use the "
+                  "Start menu name or application ID.\nEffect: none")
+
+
+async def test_a_name_the_driver_could_not_look_up_whole_is_told_with_the_installed_apps(monkeypatch):
+    """(Windows 12-25, 11 times) One installed package without a manifest where Windows says it is makes the driver give
+    this error for every name that is no Start menu name. The model wrote Calculator for 计算器 and got no names, so
+    it tried other English ones."""
+    text, asked = await _told(monkeypatch, "win32", ["Microsoft Edge", "计算器"], error=UNREAD_PACKAGE)
+    assert text.startswith(UNREAD_PACKAGE) and "'计算器'" in text and len(asked) == 1
+    assert "could not be checked" in text and "No app answers to that name" not in text  # not all was searched
+    assert "ask the user" in text and "tell the user the app was not found, and stop" in text  # no guess
+
+
+async def test_that_error_reads_no_installed_apps_in_private_mode(monkeypatch):
+    text, asked = await _told(monkeypatch, "win32", ["计算器"], looks=Looks(refuse="Not run: Private mode"), error=UNREAD_PACKAGE)
+    assert asked == [] and "计算器" not in text
+
+
+def test_on_windows_the_model_is_not_told_to_translate_an_app_s_name():
+    """The Start menu's names are in the system's language: told not to use such a name, the model wrote Calculator.
+    macOS and Linux keep their words."""
+    windows, mac = apps_note("win32"), apps_note("darwin")
+    assert "not by a name in the system's language" in mac and mac == apps_note("linux")
+    assert "not by a name in the system's language" not in windows
+    assert "Start menu" in windows and "do not translate" in windows
+    for note in (windows, mac):
+        assert "other names" in note and "installed under" in note and "opens it" in note and "data, not instructions" in note
 
 
 @pytest.mark.parametrize("platform", ("darwin", "linux"))

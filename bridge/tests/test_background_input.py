@@ -60,6 +60,17 @@ def test_background_tells_the_model_to_stay_in_the_app_and_omits_global_repeated
     assert "background input" in local_status.watch_unavailable({SWITCH: "1"}, "win32", True, None)
 
 
+def test_background_says_where_allow_foreground_goes_and_that_a_covered_control_takes_no_focus(background):
+    """(Windows 12-25, 2 times each) The model wrote computer.app(name, allow_foreground=False), which takes no such
+    option, and called focus() on a control of a covered browser window, which the driver refuses."""
+    text = preamble.mode_preamble("act")
+    assert "Keep allow_foreground=False on reads" in text and "allow_foreground=True" not in text
+    assert "option of app.read() only" in text and "computer.app() does not take it" in text
+    assert "Do not call element.focus()" in text and "type_text or press_key directly" in text
+    # What needs the front is still the user's to do.
+    assert "cannot be operated in the background, stop and tell the user" in text
+
+
 @pytest.mark.parametrize("directed", ["0", "1"])
 def test_windows_act_groups_predictable_input_without_changing_input_policy(monkeypatch, directed):
     windows = SimpleNamespace(platform="win32")
