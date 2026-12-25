@@ -84,6 +84,7 @@ from .plan_steps import (
     none_on_screen,
     numbered,
     other_window,
+    element_label,
     element_read_code,
     on_screen_code,
     seen_instead,
@@ -94,6 +95,7 @@ from .plan_steps import (
     unusable,
     window_state,
     without_focus,
+    without_own_number,
 )
 from .tree_changes import changed_lines
 
@@ -741,7 +743,8 @@ class PlanRun:
         text = step.expect.text
         if step.kind != "click" or step.expect.kind != "tree_text" or not text:
             return
-        if is_toggle(self._tree, step.element) and any(_shows_state(text, words) for words in seen):
+        if is_toggle(self._tree, step.element) and any(
+                _shows_state(without_own_number(text, step.element, words) or text, words) for words in seen):
             record.update(result="not run", check="already_set")
             raise _Stop(f"not run: element {step.element} already shows {text!r}, and a click would change it. If that "
                         "is the state you want, go on without this step")
@@ -1020,9 +1023,10 @@ class PlanRun:
                 return False, f"{odd}, which this step did not expect"
             if odd is not None:
                 self._dialog = odd
-            if expect.kind == "tree_text" and _shows_new(expect.text, before, tree):
+            held = _held_text(step, before, tree) if expect.kind == "tree_text" else None
+            if held is not None:
                 if self._done and len(self._rest) == 1:  # the last step, which may end the task
-                    self._input_only = check_is_input(expect.text, self._ran, before, tree)
+                    self._input_only = check_is_input(held, self._ran, before, tree)
                 return True, f"the app shows {expect.text!r}"
             if expect.kind == "screen_change" and before is not None and _changed(before, tree):
                 self._screen_changed = True
@@ -1198,6 +1202,21 @@ def _shows_new(text: str, before: str | None, after: str) -> bool:
     """Whether a tree shows the text more often than the tree before the step did: text that was
     already there (a key's own label, the window's name) proves nothing about the step."""
     return count_shown(text, after) > (0 if before is None else count_shown(text, before))
+
+
+def _held_text(step: Step, before: str | None, after: str) -> str | None:
+    """The text a step's tree_text check found new in the tree, or None. That is the check's text, or, when it was
+    copied with the number of the step's own element, the words after the number. Those must be on that element now
+    and not before the step, besides showing more often in the tree."""
+    text = step.expect.text
+    if _shows_new(text, before, after):
+        return text
+    if before is None or step.element is None:
+        return None
+    rest = without_own_number(text, step.element, element_label(after, step.element))
+    if rest is None or without_own_number(text, step.element, element_label(before, step.element)) is not None:
+        return None
+    return rest if _shows_new(rest, before, after) else None
 
 
 def _declared(step: Step, now: list[str], risky: bool) -> bool:
