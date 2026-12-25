@@ -28,14 +28,18 @@ export const stopGone = (name: string, root: HTMLElement, drawn: HTMLElement[], 
   name !== NO_STOP && isRunning(root.dataset["phase"] as Phase) && !drawn.some((node) => node.matches("button") && node.getAttribute("aria-label") === textIn(tag).bar.buttons.stop.label);
 
 /** Where each word of the node is, for a page with a layout: without the space a line that wraps may end in, which hangs over the edge. */
-export const wordBoxes = (node: Element): DOMRect[] =>
-  [...node.childNodes].filter((child) => child instanceof Text).flatMap((text) =>
+export const wordBoxes = (node: Element): DOMRect[] => {
+  const space = 0.3 * parseFloat(getComputedStyle(node).fontSize);
+  return [...node.childNodes].filter((child) => child instanceof Text).flatMap((text) =>
     [...text.data.matchAll(/\S+/g)].flatMap(({ index, 0: word }) => {
       const range = document.createRange();
       range.setStart(text, index);
       range.setEnd(text, index + word.length);
-      return [...range.getClientRects()];
+      // Some versions of WebKit count that space to the word before it.
+      const hangs = /\s/.test(text.data.charAt(index + word.length)) ? space : 0;
+      return [...range.getClientRects()].map(({ x, y, width, height }) => new DOMRect(x, y, Math.max(0, width - hangs), height));
     }));
+};
 
 const ATTRIBUTES = ["placeholder", "title", "aria-label", "alt", "data-dry"]; // the stylesheet writes data-dry
 
