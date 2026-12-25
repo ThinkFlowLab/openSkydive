@@ -16,8 +16,8 @@ Default behaviour changed: yes, on Linux. In a window that changes by itself an 
   after 350 ms at most. In a quiet GTK 4 or Qt window the wait was that long already.
 Not covered: an application that shows the result later than 350 ms after the action; the first change of a slow clock
   that falls into the wait of an application that takes its time, after its button can have acted. That one is taken for
-  the answer, and so is a change reported in the few milliseconds between the last check before the action and the
-  action itself: the wait can be over too soon, and the read of patch 0034 left out.
+  the answer, and so is a late change from the action before, one the driver took in late, and a change reported in the
+  few milliseconds between the last check before the action and the action itself: the wait can be over too soon, and the read of patch 0034 left out.
 Systems: Linux only (os_adapter/linux); applied on all three.
 Depends on: patches 0032 and 0034. After patch 0041, whose test makes the object that hears the events by hand: it now also gets
   the key function that the real one always has.
