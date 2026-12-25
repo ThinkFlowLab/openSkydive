@@ -152,11 +152,17 @@ pub enum UiLanguage {
     English,
 }
 
+/// The oldest saved model goes when one more is connected.
+const MAX_SAVED_MODELS: usize = 20;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     pub ui_language: UiLanguage,
     pub model: ModelRef,
+    /// The models the person connected, the newest last, to switch between; Demo is never one (`with_model_listed`).
+    #[serde(deserialize_with = "known_models")]
+    pub saved_models: Vec<ModelRef>,
     /// The Custom provider's server; none until one is entered. Kept while another provider is in use.
     pub custom_address: Option<String>,
     /// Where the servers that need no key run, by provider id; a provider without an entry uses its listed address.
@@ -227,6 +233,15 @@ where
 }
 
 /// Like `known_or_default`, entry by entry: one that cannot be read is left out, and the others stay.
+fn known_models<'de, D>(deserializer: D) -> Result<Vec<ModelRef>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let read: Vec<serde_json::Value> = known_or_default(deserializer)?;
+    Ok(read.into_iter().filter_map(|model| serde_json::from_value(model).ok()).collect())
+}
+
+/// Like `known_models`, for the addresses.
 fn known_addresses<'de, D>(deserializer: D) -> Result<BTreeMap<String, String>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -297,6 +312,7 @@ impl Default for Settings {
                 provider: "openrouter".into(),
                 model: "qwen/qwen4-35b-a3b".into(),
             },
+            saved_models: Vec::new(),
             custom_address: None,
             server_addresses: BTreeMap::new(),
             qwen_workspace: None,
@@ -396,6 +412,21 @@ impl Settings {
             voice_pictures: before.voice_pictures.clone(),
             ..self
         }
+    }
+
+    /// These settings with the model in use among the saved ones, and the one used before it where the file is from before
+    /// the list. Only a model that is `ready` is added: the suggestion of a new installation was never connected.
+    pub fn with_model_listed(mut self, before: &Settings, ready: impl Fn(&Settings) -> bool) -> Self {
+        let now = self.clone();
+        let replaced = before.saved_models.is_empty() && before.model != now.model;
+        for each in [replaced.then_some(before), Some(&now)].into_iter().flatten() {
+            if !each.model.is_demo() && !self.saved_models.contains(&each.model) && ready(each) {
+                self.saved_models.push(each.model.clone());
+            }
+        }
+        let extra = self.saved_models.len().saturating_sub(MAX_SAVED_MODELS);
+        self.saved_models.drain(..extra);
+        self
     }
 
     /// These settings without the voice choices that end with a change from `before`: Private mode forgets the pictures
@@ -946,11 +977,57 @@ mod tests {
         assert!(ollama(None).restarts_bridge(&moved));
         store.save(&moved).unwrap();
         assert_eq!(store.load(), moved);
-        fs::write(&store.path, r#"{"model":{"provider":"ollama","model":"m"},"serverAddresses":7,"micOn":false}"#).unwrap();
         fs::write(&store.path, r#"{"serverAddresses":{"ollama":"http://gpu/v1","lmstudio":7}}"#).unwrap();
         assert_eq!(store.load().server_addresses, [("ollama".to_string(), "http://gpu/v1".to_string())].into());
         fs::write(&store.path, r#"{"model":{"provider":"ollama","model":"m"},"serverAddresses":7,"micOn":false}"#).unwrap();
         assert_eq!((store.load().server_addresses.len(), store.load().model.provider.as_str(), store.load().mic_on), (0, "ollama", false));
+    }
+
+    #[test]
+    fn each_connected_model_stays_in_the_list_and_demo_and_an_unused_suggestion_do_not() {
+        let model = |text: &str| ModelRef::parse(text).unwrap();
+        let using = |text: &str, saved: &[&str]| Settings {
+            model: model(text),
+            saved_models: saved.iter().map(|each| model(each)).collect(),
+            ..Settings::default()
+        };
+        let listed = |after: Settings, before: &Settings| -> Vec<String> {
+            after.with_model_listed(before, |_| true).saved_models.iter().map(ToString::to_string).collect()
+        };
+        let with_key_for = |ready: &'static str, after: Settings, before: Settings| -> Vec<String> {
+            let listed = after.with_model_listed(&before, |each| each.model.provider == ready);
+            listed.saved_models.iter().map(ToString::to_string).collect()
+        };
+        let suggestion = Settings::default().model.to_string();
+        assert_eq!(with_key_for("ollama", using("ollama/a", &[]), Settings::default()), ["ollama/a"], "a suggestion that was never connected");
+        assert_eq!(with_key_for("ollama", Settings::default(), Settings::default()), [""; 0], "a save before any model was connected");
+        assert_eq!(with_key_for("openrouter", using("openrouter/b", &[]), Settings::default()), [suggestion, "openrouter/b".into()], "the suggestion in real use");
+        assert_eq!(listed(using("ollama/a", &[]), &using("openai/old", &[])), ["openai/old", "ollama/a"]);
+        assert_eq!(listed(using("ollama/a", &["ollama/a", "openai/b"]), &using("openai/b", &["ollama/a", "openai/b"])), ["ollama/a", "openai/b"]);
+        assert_eq!(listed(using("ollama/a", &["ollama/a"]), &using("ollama/a", &["ollama/a", "openai/b"])), ["ollama/a"], "a removed one stays away");
+        assert_eq!(listed(using("ollama/a", &["ollama/a"]), &using("openai/b", &["ollama/a"])), ["ollama/a"], "only a file from before the list");
+        let demo = Settings { model: ModelRef::demo(), ..using("ollama/a", &["ollama/a"]) };
+        assert_eq!(listed(demo.clone(), &using("ollama/a", &["ollama/a"])), ["ollama/a"]);
+        assert_eq!(listed(using("ollama/a", &[]), &Settings { saved_models: Vec::new(), ..demo }), ["ollama/a"]);
+        let many: Vec<String> = (0..20).map(|n| format!("ollama/m{n}")).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        let kept = listed(using("ollama/new", &many), &using("ollama/m1", &many));
+        assert_eq!((kept.len(), kept[0].as_str(), kept[19].as_str()), (20, "ollama/m1", "ollama/new"));
+    }
+
+    #[test]
+    fn a_settings_file_from_before_the_saved_models_loads_as_it_was() {
+        let (_dir, store) = store();
+        store.save(&Settings::default()).unwrap();
+        fs::write(&store.path, r#"{"model":{"provider":"openai","model":"m"},"keepHistory":false}"#).unwrap();
+        let old = store.load();
+        assert_eq!((old.model.to_string(), old.saved_models.len(), old.keep_history), ("openai/m".into(), 0, false));
+        let next = old.clone().with_model_listed(&old, |_| true);
+        store.save(&next).unwrap();
+        assert_eq!(store.load(), next);
+        fs::write(&store.path, r#"{"savedModels":[{"provider":"openai","model":"m"},{"provider":7},"x"]}"#).unwrap();
+        assert_eq!(store.load().saved_models, old.saved_models.iter().cloned().chain([old.model.clone()]).collect::<Vec<_>>());
+        assert!(!old.restarts_bridge(&next), "a longer list needs no new bridge");
     }
 
     #[test]

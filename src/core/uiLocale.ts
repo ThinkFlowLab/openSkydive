@@ -53,6 +53,14 @@ export interface OnboardingCopy {
   goesTo: (name: string) => string;
   goesToAddress: string;
   ollamaPull: string;
+  modelInUse: string;
+  otherModels: string;
+  useModel: string;
+  removeModel: string;
+  addModel: string;
+  liveModels: string;
+  clickHelper: string;
+  checkWholeSetup: string;
   readyTitle: string;
   firstTaskTitle: string;
   firstTaskBody: (task: string) => string;
@@ -189,6 +197,14 @@ const EN: OnboardingCopy = {
   environmentKeys: "Keys in your environment variables are found too.",
   goesTo: (name) => `Tasks and screen content go to ${name}.`,
   goesToAddress: "Tasks and screen content go to the server at this address.",
+  modelInUse: "In use",
+  otherModels: "Your other models",
+  useModel: "Use",
+  removeModel: "Remove",
+  addModel: "Add a model or change a key",
+  liveModels: "Live models (experimental)",
+  clickHelper: "Click helper on this computer (fast local model)",
+  checkWholeSetup: "Check the whole setup",
   ollamaPull: "To download the model, run this where Ollama runs, then try again: ",
   readyTitle: "You're set",
   firstTaskTitle: "A first task to try",
@@ -213,7 +229,7 @@ const EN: OnboardingCopy = {
   otherVoiceNote: "If Gemini is your voice, it listens whenever you open the bar, unless you turn it off. Other cloud voices do once you leave them on.",
   trayKeyNote: "To change a key, open Setup and keys… from the tray icon.",
   savedLocally: (model) => `Saved ${model}. It applies from the next task.`,
-  savedNotInUse: (model, inUse, configuredName) => `Saved ${model}. It is not in use yet. ${inUse} To use the saved model, pick “${configuredName}” above.`,
+  savedNotInUse: (model, inUse, configuredName) => `Saved ${model}. It is not in use yet. ${inUse} To use the saved model, pick “${configuredName}” under Live models.`,
   savedCheckPrompt: "Saved (connection not tested). Run a live connection test to verify your key and model ID.",
   activeTaskModelDiffers: (activeLabel, savedModel) =>
     `Note: tasks currently run on ${activeLabel}, not ${savedModel}. This test checks only ${savedModel}; change the task model in Settings → Models to use it.`,
@@ -329,6 +345,14 @@ const ZH: OnboardingCopy = {
   environmentKeys: "也会查找环境变量中的密钥。",
   goesTo: (name) => `任务和屏幕内容会发送给 ${name}。`,
   goesToAddress: "任务和屏幕内容会发送到该地址的服务器。",
+  modelInUse: "正在使用",
+  otherModels: "其他已连接的模型",
+  useModel: "使用",
+  removeModel: "移除",
+  addModel: "添加模型或更换密钥",
+  liveModels: "实时模型（实验）",
+  clickHelper: "本机点击助手（快速本地模型）",
+  checkWholeSetup: "检查全部配置",
   ollamaPull: "如需下载模型，请在运行 Ollama 的电脑上执行以下命令，然后重试：",
   readyTitle: "准备就绪",
   firstTaskTitle: "先试一个任务",
@@ -353,7 +377,7 @@ const ZH: OnboardingCopy = {
   otherVoiceNote: "如选用 Gemini 语音，打开面板时会自动收音（可手动关闭）；其他云端语音在保持开启时生效。",
   trayKeyNote: "如需更换密钥，可从系统托盘打开“设置与密钥…”（Setup and keys…）。",
   savedLocally: (model) => `已保存 ${model}（本地配置检查通过，尚未联网测试）。将在下一个任务生效。`,
-  savedNotInUse: (model, inUse, configuredName) => `已保存 ${model}，但当前未启用。${inUse} 如需使用该模型，请在上方选择“${configuredName}”。`,
+  savedNotInUse: (model, inUse, configuredName) => `已保存 ${model}，但当前未启用。${inUse} 如需使用该模型，请在“实时模型”中选择“${configuredName}”。`,
   savedCheckPrompt: "已保存（尚未联网验证）。可点击“测试连接”确认密钥与模型 ID 可正常响应。",
   activeTaskModelDiffers: (activeLabel, savedModel) =>
     `提示：当前任务实际由 ${activeLabel} 执行，而非 ${savedModel}。此处仅测试 ${savedModel}；如需改用它执行任务，请到 设置 → 模型 切换任务模型。`,
