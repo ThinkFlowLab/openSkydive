@@ -19,6 +19,7 @@ from concurrent.futures import Future
 from pathlib import Path
 from typing import Mapping
 
+from .messages import Message
 from .openjiuwen_shapes import AgentFailed
 
 _LOG = logging.getLogger(__name__)
@@ -30,16 +31,7 @@ _REVISION = re.compile(r"^REVISION = (\d+)$", re.MULTILINE)
 
 _find = importlib.util.find_spec  # where the driver's package is, without importing it (tests stand in for it)
 
-UNPATCHED = ("The computer-use driver installed here lacks openSkydive's patch {names}, or has an older version of "
-             "it. The driver needs compatible worker cleanup. Run scripts\\setup-agent.ps1 on Windows, "
-             "or scripts/setup-agent.sh on macOS and Linux.")
-
-
 DRIVER_PYTHON = "OPENSKYDIVE_DRIVER_PYTHON"
-UNREADABLE = "The driver's Python in OPENSKYDIVE_DRIVER_PYTHON could not be asked for its driver: {why}"
-UNPATCHED_ELSEWHERE = ("The computer-use driver in the Python that OPENSKYDIVE_DRIVER_PYTHON names lacks openSkydive's patch "
-                       "{names}, or has an older version of it. openSkydive's setup does not change that Python: install "
-                       "a driver with the patches of scripts/computer-use-patches there, or unset OPENSKYDIVE_DRIVER_PYTHON.")
 SOURCE = "client/computer.py"
 PREFIX = "prefix"
 _WORKER = " -m computer_use_mcp"
@@ -95,7 +87,7 @@ def _unreadable(error: Exception) -> str:
     said = said.decode(errors="replace") if isinstance(said, bytes) else said
     _LOG.warning("The driver's Python could not be asked: %s %s", type(error).__name__,
                  Redactor.from_env(os.environ).scrub(said).strip()[-_SAID_MOST:])
-    return UNREADABLE.format(why=type(error).__name__)
+    return Message("failed.driverUnreadable", why=type(error).__name__)
 
 
 def _of_the_desktop() -> dict[str, str]:
@@ -251,4 +243,4 @@ def require() -> None:
     """Raise AgentFailed, saying which patch and what to do, when the installed driver lacks one."""
     gone = missing()
     if gone:
-        raise AgentFailed((UNPATCHED if driver_python() is None else UNPATCHED_ELSEWHERE).format(names=", ".join(gone)))
+        raise AgentFailed(Message("failed.unpatched" if driver_python() is None else "failed.unpatchedElsewhere", names=", ".join(gone)))

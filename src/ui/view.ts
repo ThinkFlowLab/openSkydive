@@ -46,7 +46,8 @@ import { micIntent } from "../core/shortcutRouter";
 import { forInputMethod, NO_KEY_LABELS, type KeyLabels } from "../core/shortcuts";
 import { counted, fill, listed, textIn, type OnboardingText, type UiLocale, type UiText } from "../i18n";
 import { MODES, modeText } from "./modes";
-import { messageWords, ownWords } from "./ownWords";
+import { wordsOf } from "../core/bridgeWords";
+import { bridgeTextOf, messageWords, ownWords, saidWords } from "./ownWords";
 import { picturesSeen, TalkLine } from "./talkLine";
 import { CLOUD_SOURCES, makerOf, speechGoes, voiceName, type CloudSource } from "./voiceChecklist";
 import type { VoiceInfo } from "./voice";
@@ -185,8 +186,23 @@ interface FailureRecovery {
   hint: string;
 }
 
+/** The bridge's failures (messages.json) that a change in Settings → Models can mend. */
+const MODEL_FAILURES: ReadonlySet<string> = new Set([
+  "busy", "contextFull", "gatewayUnsure", "gaveUp", "keyRefused", "keyRefusedMac", "localNoModel", "localNotRunning", "localOnly",
+  "localRefused", "localRefusedSaid", "localStopped", "localStoppedSaid", "modelRefused", "noAddress", "noCredits", "noCreditsAt",
+  "noGeminiKey", "notAvailable", "notAvailableSaid", "notOffered", "notOfferedSaid", "privateMode", "reasoningRefused", "setKey",
+  "thinkingRefused", "tooLarge", "unknownProvider",
+].map((key) => `failed.${key}`));
+
+/** The code of the bridge's failure; "" for anyone else's words, and for a code this page does not know. */
+const failureCode = (state: OverlayState): string => (bridgeTextOf(state, "message") === null ? "" : sayOf(state, "message")!.code);
+
+/** The words that say what failed, where no code does. */
+const failureWords = (state: OverlayState): string => (failureCode(state) === "" ? `${state.message} ${state.detail}` : "");
+
 /**
- * Maps a task failure to the most direct recovery destination and neutral hint, considering both error keywords and
+ * Maps a task failure to the most direct recovery destination and neutral hint: by the bridge's code, and for a provider's
+ * own words considering both error keywords and
  * whether the failure happened before any desktop step ran (e.g., raw Gemini 404 before step 1), without assuming
  * every 404 is a wrong model name.
  */
@@ -195,7 +211,7 @@ function recoveryForFailure(state: OverlayState, t: OnboardingText): FailureReco
   if (state.message === PICK_APP) {
     return { button: { label: t.openPrivacy, intent: { type: "openPane", pane: "privacy" } }, hint: "" }; // the failure's own detail says it
   }
-  const text = `${state.message} ${state.detail}`;
+  const text = failureWords(state);
   if (/\b(accessibility|screen recording|screen capture|not trusted|tcc)\b|辅助功能|录屏/i.test(text)) {
     return { button: { label: t.openPermissions, intent: { type: "openWelcome" } }, hint: t.recoveryPermissionsHint };
   }
@@ -211,7 +227,7 @@ function recoveryForFailure(state: OverlayState, t: OnboardingText): FailureReco
     /(?:\b(?:http|error\s+code|status(?:\s+code)?)\s*[:=]?\s*(?:401|403|404)\b|\b(?:401|403|404)\s+(?:unauthorized|forbidden|not\s+found)\b|['"]code['"]\s*:\s*(?:401|403|404)\b)/i.test(
       text,
     );
-  if (modelLike || preStepHttp) {
+  if (MODEL_FAILURES.has(failureCode(state)) || modelLike || preStepHttp) {
     return { button: { label: t.openModels, intent: { type: "openPane", pane: "models" } }, hint: t.recoveryModelsHint };
   }
   return null;
@@ -739,9 +755,12 @@ export function taskModelLabel(state: Pick<OverlayState, "taskModel" | "uiLocale
 
 const cloudText = ({ uiLocale }: OverlayState): UiText["cloudVoice"] => textIn(uiLocale).cloudVoice;
 
+/** What stands on the bar for a few seconds. */
+const alertWords = (state: OverlayState): string => bridgeTextOf(state, "alert") ?? alertText(state.voiceAlert);
+
 /** What voice could not pass on, first on the open panel's line; the pill has it as its title. */
 function lostWords(state: OverlayState): string {
-  const words = alertText(state.voiceAlert);
+  const words = alertWords(state);
   return words === "" || /[.!?。！？]$/.test(words) ? words : fill(cloudText(state).sentence, { words });
 }
 
@@ -904,10 +923,10 @@ function pillLine(state: OverlayState): PillLine {
     return state.phase === "confirm" ? { ...line, meta: state.handsNotice } : { ...line, title: state.handsNotice, meta: "" };
   }
   // The pill cannot be clicked while the bar lets clicks through: it offers no buttons, only the stop key.
-  if (state.hands !== null) return { title: ownWords(HANDS_BUSY, state.uiLocale), meta: alertText(state.voiceAlert), tag: "", buttons: [] };
+  if (state.hands !== null) return { title: ownWords(HANDS_BUSY, state.uiLocale), meta: alertWords(state), tag: "", buttons: [] };
   // What voice could not pass on stays in sight for a few seconds; the line keeps its buttons (Resume, Stop).
   if (state.voiceAlert !== "") {
-    return state.phase === "confirm" ? { ...line, meta: alertText(state.voiceAlert) } : { ...line, title: alertText(state.voiceAlert), meta: "" };
+    return state.phase === "confirm" ? { ...line, meta: alertWords(state) } : { ...line, title: alertWords(state), meta: "" };
   }
   if (state.phase === "paused" && state.voiceNext !== null) {
     return { ...line, meta: barText(state).line.queued };
@@ -943,7 +962,7 @@ function phaseLine(state: OverlayState): PillLine {
     case "done":
       return { title: firstLine(messageWords(state)), meta: "", tag: "", buttons: [...(canRunForReal(state) ? [own(state, "runForReal")] : []), own(state, "dismiss"), own(state, "expand")] };
     case "failed":
-      return { title: firstLine(messageWords(state)), meta: ownWords(state.detail, state.uiLocale), tag: "", buttons: failedButtons(state) };
+      return { title: firstLine(messageWords(state)), meta: saidWords(state, "detail"), tag: "", buttons: failedButtons(state) };
     case "stopped":
       return { title: messageWords(state), meta: "", tag: "", buttons: stoppedButtons(state) };
   }
@@ -1935,7 +1954,7 @@ class Panel {
           this.more[i] = more;
           return el("li", {}, [
             el("span", { class: "turn-request", "data-part": "turn-request" }, [shownRequest(turn.request, state.uiLocale)]),
-            el("span", { class: "turn-summary" }, [ownWords(turn.summary, state.uiLocale)]),
+            el("span", { class: "turn-summary" }, [ownWords(wordsOf(turn, "summary", state.uiLocale), state.uiLocale)]),
           ]);
         }),
       );
@@ -2188,7 +2207,7 @@ class Panel {
     setShown(this.result, finished);
     markOutcome(this.result, state);
     setText(this.answer, finished ? messageWords(state) : "");
-    setText(this.detail, state.phase === "failed" ? ownWords(state.detail, state.uiLocale) : "");
+    setText(this.detail, state.phase === "failed" ? saidWords(state, "detail") : "");
     setShown(this.detail, state.phase === "failed" && state.detail !== "");
     const recovery = recoveryForFailure(state, textIn(state.uiLocale).onboarding);
     const hint = recovery === null ? "" : recovery.hint;

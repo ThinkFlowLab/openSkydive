@@ -2,6 +2,7 @@
 
 import copy
 import json
+from pathlib import Path
 
 import pytest
 
@@ -9,7 +10,7 @@ from openskydive_bridge import protocol
 from openskydive_bridge.arbiter import Arbiter, pause_button, user_input, voice_pause, voice_soft_hold
 from openskydive_bridge.authorizer import YOU_MOVED
 from openskydive_bridge.mapping import EventMapper
-from openskydive_bridge.messages import Message
+from openskydive_bridge.messages import Message, sentence_of
 from openskydive_bridge.redact import Redactor
 from openskydive_bridge.session import PAUSED_BY_USER, YOU_MOVED_WHILE_VOICE
 
@@ -73,3 +74,33 @@ def test_every_pause_of_a_run_says_which_it_is(signal, code):
 def test_the_agents_own_wait_says_so_too():
     [event] = EventMapper("t1").map("desktop_paused", {})
     assert line(event.fields)["say"]["reason"]["code"] == "paused.whileYouWork"
+
+
+def test_a_message_in_another_goes_with_its_own_code():
+    inner = Message("paused.clickedUnasked", text="x")
+    sent = line({"task": "t1", "reason": Message("failed.modelRefused", said=inner)})
+    assert sent["say"]["reason"]["values"] == {"said": {"code": "paused.clickedUnasked", "values": {"text": "x"}}}
+    assert str(inner) in sent["reason"]
+
+
+def test_a_message_can_be_said_in_the_language_spoken_and_keeps_its_code():
+    said = Message("paused.clickedUnasked", text="x").worded("任务已暂停")
+    assert (said, said.code, said.values) == ("任务已暂停", "paused.clickedUnasked", {"text": "x"})
+    for twin in (copy.copy(said), copy.deepcopy(said)):
+        assert (twin, twin.code, twin.values) == (said, said.code, said.values)
+
+
+def test_an_error_made_with_a_message_gives_it_back_and_any_other_gives_its_text():
+    asked = Message("paused.byButton")
+    assert sentence_of(ValueError(asked)) is asked
+    assert [sentence_of(error) for error in (ValueError("no"), ValueError(), OSError(2, "gone"))] == ["no", "", "[Errno 2] gone"]
+
+
+def message_in(say):
+    return Message(say["code"], **{name: message_in(value) if isinstance(value, dict) else value for name, value in say["values"].items()})
+
+
+def test_the_examples_of_the_protocol_say_what_their_codes_mean():
+    fixtures = (Path(__file__).parents[2] / "protocol" / "fixtures.jsonl").read_text(encoding="utf-8").splitlines()
+    coded = [(event[field], say) for event in map(json.loads, fixtures) for field, say in event.get("say", {}).items()]
+    assert coded and all(message_in(say) == text for text, say in coded)

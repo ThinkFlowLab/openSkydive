@@ -8,11 +8,12 @@ from .hands import READY_TIMEOUT as HANDS_TIMEOUT, HandsHold
 from .hands_off import may_drag
 from .keys import READY_TIMEOUT, KeyHold
 from .mapping import MAY_HAVE_CHANGED, EventMapper
+from .messages import Message
 from .pointer import Box, Pointer, point_in
 from .protocol import Event
 from .request_language import LATIN, language_of
 
-NOTHING_CHANGED = "nothing changed"
+NOTHING_CHANGED = Message("after.nothingChanged")
 # The agent's events that say a tool call is over, whichever way it went.
 CALL_ENDED = ("tool_result", "tool_error", "tool_cancelled")
 
