@@ -159,7 +159,8 @@ deleting, paying, buying, publishing.
 
 The interface's words are in `src/i18n`: one JSON file per language, with the same keys. `en.json` is the original.
 
-1. Copy `src/i18n/en.json` to `src/i18n/<tag>.json` and translate the values. Keep each `{placeholder}`; it may move within
+1. Copy `src/i18n/en.json` to `src/i18n/<tag>.json`, add the bridge's sentences
+   (`bridge/openskydive_bridge/messages.json`) under `bridge`, and translate the values. Keep each `{placeholder}`; it may move within
    its text. Where English has `one` and `other` forms, add the forms your language needs (`few`, `many`).
    The app's own checks of a spoken answer know English and Chinese only: where a text tells people to say “yes”, “no” or
    “continue”, keep that word as it is.
@@ -170,14 +171,16 @@ The interface's words are in `src/i18n`: one JSON file per language, with the sa
    form that is missing or still English. `SCREENS_TO=<a folder> npx vitest run tests/screens.test.ts` then writes what every
    screen says in your language to that folder, to read through.
 
-Three kinds of words are not in these files yet: the bridge's (voice alerts, reasons for a pause, confirmation questions), the
-core's (setup checks, dictation and update errors) and the macOS permission prompts (`src-tauri/Info.plist`). They appear in
-English or in the language spoken. Pages are laid out from left to right only.
+The bridge writes its sentences in English, in `bridge/openskydive_bridge/messages.json`, and sends each with its code
+(`Message` in `messages.py`). The pages show the translation under `bridge` in the language's file, and code compares the code,
+never the sentence. So far the reasons for a pause are there. The bridge's other words (voice alerts, failures, confirmation
+questions, the Demo's steps), the core's (setup checks, and its errors about dictation, voice setup, updates, settings, keys and
+notes) and the macOS permission prompts (`src-tauri/Info.plist`) are still in English or in the language spoken. Pages are laid out from left to right only.
 
 Add a new text to every language file. One you cannot translate goes into `src/i18n/untranslated.json`, under the language:
 people see it in English until someone does, and `tests/i18n.test.ts` fails on a gap that is not listed there. A word that
 is the same in your language as in English, such as “Pause” in German, goes there too. When you
-change what an English text says, translate it again or list it. `tests/hardcoded.test.ts` fails when a screen in
+change what an English text says, translate it again, or delete the old translations and list the text. `tests/hardcoded.test.ts` fails when a screen in
 `tests/screens.ts` shows one that is not from the files, or when no screen there shows a text of the files.
 
 ### Add a model provider

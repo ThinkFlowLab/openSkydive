@@ -353,12 +353,57 @@ aria-label: Pause
 title: Stop: Ends the task at once. Its key works in any app.
 Stop
 
+## paused: Holding…
+Paused
+Act
+title: Collapse: Puts the panel away. The same keys open it again.
+aria-label: Collapse
+K1
+placeholder: Change course: type and press Enter
+aria-label: What to do
+title: Dictation waits until the task ends
+aria-label: Microphone
+K2
+title: Gives the running task your change.
+Change
+Not listening while the task runs.
+title: export the report
+export the report
+0:00
+title: Stop: Ends the task at once. Its key works in any app.
+Stop
+step 1
+step 2
+Holding…
+title: Resume: Goes on from where it paused.
+Resume
+
+## paused: Waiting until you stop using the mouse and keyboard
+(as before, but)
+- Holding…
++ Waiting until you stop using the mouse and keyboard
+
+## paused: Paused: you used the mouse or keyboard while voice held the task. Say 继续 or press Resume
+(as before, but)
+- Waiting until you stop using the mouse and keyboard
++ Paused: you used the mouse or keyboard while voice held the task. Say 继续 or press Resume
+
+## paused over a click nobody was asked about
+title: Paused: a step may have clicked 'E1' (text on the screen), which you were not asked about. Look at the app, then resume or stop.
+Paused: a step may have clicked 'E1' (text on the screen), which you were not asked about. Look at the app, then resume or stop.
+title: Resume: Goes on from where it paused.
+Resume
+title: Show steps: What was done so far, and a box to change the task.
+aria-label: Show steps
+title: Stop: Ends the task at once. Its key works in any app.
+Stop
+
 ## paused by hand
 (as before, but)
-- title: Paused
-- title: Pause: Holds the task until you resume it.
-- aria-label: Pause
+- title: Paused: a step may have clicked 'E1' (text on the screen), which you were not asked about. Look at the app, then resume or stop.
+- Paused: a step may have clicked 'E1' (text on the screen), which you were not asked about. Look at the app, then resume or stop.
 + title: Paused: you used the mouse or keyboard
++ Paused
 
 ## nothing asked yet
 title: Thinking

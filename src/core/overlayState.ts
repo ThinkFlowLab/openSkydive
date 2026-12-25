@@ -1,4 +1,4 @@
-import { isPreviewDataUrl, isScreenText, isTarget, type AgentEvent, type Mode, type OverlayMode, type SteerState, type VoiceProvider, type VoiceSource, type VoiceState } from "./protocol";
+import { isPreviewDataUrl, isScreenText, isTarget, type AgentEvent, type Mode, type OverlayMode, type SteerState, type VoiceProvider, type VoiceSource, type VoiceState, type Say } from "./protocol";
 import { isDemoModel } from "./modelRef";
 import { fill, resolveUiLocale, textIn, type UiLocale } from "../i18n";
 import type { Settings } from "../settings/api";
@@ -206,6 +206,9 @@ export interface Talk {
 
 export const DICTATION: Talk = { source: "dictation", ready: true, startsWithBar: false };
 
+/** The texts of the state that the bridge may have written. */
+export type SaidText = "message";
+
 export interface OverlayState {
   phase: Phase;
   /** The person's mode: what their next task runs in. */
@@ -254,6 +257,8 @@ export interface OverlayState {
   confirm: ConfirmRequest | null;
   /** The one line the pill shows for paused, undone, done, failed and stopped. */
   message: string;
+  /** Which of the bridge's sentences a text of this state is, by that text's name, for as long as the text is the same. */
+  said: Partial<Record<SaidText, { text: string; say: Say }>>;
   /** True for the first seconds after a task ends: the bar shows how it ended more strongly, then settles. */
   fresh: boolean;
   detail: string;
@@ -486,6 +491,7 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     guideIndex: 0,
     confirm: null,
     message: "",
+    said: {},
     fresh: false,
     detail: "",
     startedAt: null,
@@ -1093,6 +1099,18 @@ function reduceHeard(state: OverlayState, event: Extract<AgentEvent, { type: "he
   return takesDictation(state) ? { ...state, draft: event.text, heard: event.text } : state;
 }
 
+/** `says` are the event's codes; `field` is the event's field that `text` comes from. */
+function withSaid({ said }: OverlayState, name: SaidText, text: string, says: AgentEvent["say"], field: string): OverlayState["said"] {
+  const say = says?.[field];
+  return say === undefined ? said : { ...said, [name]: { text, say } };
+}
+
+/** Which of the bridge's sentences this text is; null for anyone else's words. */
+export function sayOf(state: OverlayState, name: SaidText): Say | null {
+  const known = state.said[name];
+  return known !== undefined && known.text === state[name] ? known.say : null;
+}
+
 function reduceTaskEvent(
   state: OverlayState,
   event: Exclude<AgentEvent, { type: "heard" | "hands" | "live_voice" | "voice_intent" | "voice_request" | "voice_steer" | "voice_answer" | "voice_cut" | "voice_ready" | "voice_listening" | "voice_activity" | "voice_audio" | "voice_queue" | "voice_alert" | "helper_ended" }>,
@@ -1130,6 +1148,7 @@ function reduceTaskEvent(
         ...state,
         phase: "paused",
         message: event.reason,
+        said: withSaid(state, "message", event.reason, event.say, "reason"),
         resumable: event.resumable,
         resumeTo: state.phase === "paused" ? state.resumeTo : state.phase,
       };

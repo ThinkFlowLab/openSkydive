@@ -27,7 +27,16 @@ export const isVoiceEar = (provider: unknown): provider is VoiceEar => VOICE_EAR
 /** How the person talks. Mirrors `VoiceSource` in src-tauri/src/settings.rs. */
 export type VoiceSource = "dictation" | VoiceProvider;
 
-export type AgentEvent =
+/** Which of the bridge's own sentences a text is (bridge/openskydive_bridge/messages.json), and what stands in it. */
+export interface Say {
+  code: string;
+  values: Record<string, string | number>;
+}
+
+/** `say` names, by field, the texts that a page can show in the interface's language. The field itself is in English. */
+export type AgentEvent = EventBody & { say?: Record<string, Say> };
+
+type EventBody =
   | { type: "heard"; task: string; text: string; final: boolean }
   | { type: "thinking"; task: string }
   | { type: "step"; task: string; n: number; title: string; dry: boolean }
@@ -292,6 +301,17 @@ export function isTarget(value: unknown): value is string {
 /** Events whose `state` must be a word this overlay knows. */
 const KNOWN_STATES: Partial<Record<string, readonly unknown[]>> = { steer: STEER_STATES, voice_activity: VOICE_STATES };
 
+const isSay = (value: unknown): value is Say =>
+  isRecord(value) && typeof value["code"] === "string" && isRecord(value["values"]) &&
+  Object.values(value["values"]).every((each) => typeof each === "string" || typeof each === "number");
+
+/** Keeps the codes of the texts this event has, where they are as they should be. */
+function keepSays(sent: unknown, event: Record<string, unknown>): void {
+  if (!isRecord(sent)) return;
+  const known = Object.entries(sent).filter((entry): entry is [string, Say] => typeof event[entry[0]] === "string" && isSay(entry[1]));
+  if (known.length > 0) event["say"] = Object.fromEntries(known.map(([field, { code, values }]) => [field, { code, values }]));
+}
+
 /** Reads one line from the bridge. Anything that is not a well-formed event is `null`. */
 export function parseEvent(line: string): AgentEvent | null {
   const json = parseJson(line);
@@ -321,6 +341,7 @@ export function parseEvent(line: string): AgentEvent | null {
     if (isTarget(json["target"])) event["target"] = json["target"];
     if ("whole" in json) event["whole"] = json["whole"] !== false;
   }
+  keepSays(json["say"], event);
   if (event["type"] === "live_voice" && json["loading"] === true) event["loading"] = true;
   const known = KNOWN_STATES[event["type"] as string];
   if (known && !known.includes(event["state"])) return null;

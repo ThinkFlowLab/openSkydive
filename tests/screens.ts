@@ -8,6 +8,7 @@ import { createMascotView } from "../src/ui/mascotView";
 import { createView, type Seeing } from "../src/ui/view";
 import type { VoiceInfo } from "../src/ui/voice";
 import { createWelcomeView } from "../src/welcome/welcomeView";
+import { asBridge } from "./asBridge";
 import { FakeSettingsApi } from "./fakeSettingsApi";
 import { FakeVoiceSetup } from "./fakeVoiceSetup";
 import { FakeWelcomeApi } from "./fakeWelcomeApi";
@@ -80,7 +81,7 @@ const failed = (reason: string, detail = ""): OverlayInput => ({ type: "failed",
 const guide = (n: number, total: number): OverlayInput =>
   ({ type: "guide", task: "t1", n, total, title: `mark ${n}`, shape: "none", x: 0, y: 0, w: 0, h: 0, label: `mark ${n}` });
 const ask = (extra: object = {}): OverlayInput => ({ type: "confirm", task: "t1", id: "c1", question: "send it?", allow: "send", ...extra }) as OverlayInput;
-const paused = (reason: string, resumable = true): OverlayInput => ({ type: "paused", task: "t1", reason, resumable });
+const paused = (reason: string, resumable = true): OverlayInput => (asBridge({ type: "paused", task: "t1", reason, resumable }));
 const talk = (source: VoiceSource, ready = true): Partial<OverlayState> => ({ talk: { source, ready } }) as Partial<OverlayState>;
 const link = (provider: VoiceProvider, connected = true, reason = "", on = true): OverlayInput =>
   ({ type: "live_voice", voice_provider: provider, on, connected, spent_usd: 0.25, reason });
@@ -142,6 +143,9 @@ const BAR: [string, Screen][] = [
   ["question, all steps", bar({ inputs: [...working, ask()], more: { view: "panel" }, after: (root) => root.querySelector<HTMLElement>("[data-part=steps-more]")?.click() })],
   ["one step more than the last", bar({ inputs: [...working, ask()], more: { view: "panel", steps: [{ n: 1, title: "step 1", dry: false }, { n: 2, title: "step 2", dry: false }] } })],
   ["paused where the mouse pauses nothing", bar({ start: { pauseOnInput: false }, inputs: [...working, paused("Paused")], more: { view: "pill" } })],
+  ...["Holding…", "Waiting until you stop using the mouse and keyboard", "Paused: you used the mouse or keyboard while voice held the task. Say 继续 or press Resume"]
+    .map((reason): [string, Screen] => [`paused: ${reason}`, bar({ inputs: [...working, paused(reason)], more: { view: "panel" } })]),
+  ["paused over a click nobody was asked about", bar({ inputs: [...working, { type: "paused", task: "t1", reason: "R1", resumable: true, say: { reason: { code: "paused.clickedUnasked", values: { text: "'E1'" } } } }] })],
   ["paused by hand", bar({ inputs: [...working, paused("Paused: you used the mouse or keyboard")], more: { view: "pill" } })],
   ["nothing asked yet", bar({ inputs: sent, more: { request: "", view: "pill" } })],
   ["not listening, no key", bar({ inputs: [open], more: { invited: false, micAtOpen: false }, keys: NO_KEY_LABELS })],

@@ -11,6 +11,7 @@ import {
   blocksDictation,
   canAllow,
   canRunForReal,
+  sayOf,
   replaceableVoiceRequest,
   drawnInFull,
   followedUp,
@@ -44,7 +45,7 @@ import { micIntent } from "../core/shortcutRouter";
 import { forInputMethod, NO_KEY_LABELS, type KeyLabels } from "../core/shortcuts";
 import { counted, fill, listed, textIn, type OnboardingText, type UiLocale, type UiText } from "../i18n";
 import { MODES, modeText } from "./modes";
-import { ownWords } from "./ownWords";
+import { messageWords, ownWords } from "./ownWords";
 import { picturesSeen, TalkLine } from "./talkLine";
 import { CLOUD_SOURCES, makerOf, speechGoes, voiceName, type CloudSource } from "./voiceChecklist";
 import type { VoiceInfo } from "./voice";
@@ -861,10 +862,6 @@ const pauseWith = (state: OverlayState, pause: ButtonSpec): ButtonSpec[] =>
 
 // ---- the pill ---------------------------------------------------------------------------------
 
-// The reasons of the bridge's own voice holds, word for word (arbiter.py).
-export const SPEAKING_HOLD = "Holding…";
-export const VOICE_PAUSE = "Paused by voice";
-
 /** The sentence being said so far; "" when none is, or no word was heard yet. */
 const wordsSaid = ({ liveVoice: { activity } }: OverlayState): string => (activity?.state === "hearing" ? heardWords(activity.text) : "");
 
@@ -891,10 +888,12 @@ function thinkingLine(state: OverlayState): string {
 
 /** Why the task is paused. A hold by voice shows the words being heard, and then how to go on. */
 function pausedLine(state: OverlayState): string {
-  const { message, liveVoice: { activity } } = state;
-  if (message === SPEAKING_HOLD) return orWordsSaid(state, message);
+  const { liveVoice: { activity } } = state;
+  const words = messageWords(state);
+  const code = pauseCode(state);
+  if (code === "paused.speaking") return orWordsSaid(state, words);
   // Until the sentence is decided, neither way to go on is certain.
-  if (message !== VOICE_PAUSE || activity === undefined || activity.state === "thinking") return message;
+  if (code !== "paused.byVoice" || activity === undefined || activity.state === "thinking") return words;
   return orWordsSaid(state, activity.resumes ? barText(state).line.pausedMayGoOn : barText(state).line.pausedByVoice);
 }
 
@@ -964,30 +963,27 @@ function phaseLine(state: OverlayState): PillLine {
     case "undone":
       return { title: state.message, meta: barText(state).line.undone, tag: "", buttons: [own(state, "showSteps"), own(state, "stop")] };
     case "done":
-      return { title: firstLine(ownWords(state.message, state.uiLocale)), meta: "", tag: "", buttons: [...(canRunForReal(state) ? [own(state, "runForReal")] : []), own(state, "followUp"), own(state, "dismiss")] };
+      return { title: firstLine(messageWords(state)), meta: "", tag: "", buttons: [...(canRunForReal(state) ? [own(state, "runForReal")] : []), own(state, "followUp"), own(state, "dismiss")] };
     case "failed":
-      return { title: firstLine(ownWords(state.message, state.uiLocale)), meta: ownWords(state.detail, state.uiLocale), tag: "", buttons: failedButtons(state) };
+      return { title: firstLine(messageWords(state)), meta: ownWords(state.detail, state.uiLocale), tag: "", buttons: failedButtons(state) };
     case "stopped":
-      return { title: ownWords(state.message, state.uiLocale), meta: "", tag: "", buttons: stoppedButtons(state) };
+      return { title: messageWords(state), meta: "", tag: "", buttons: stoppedButtons(state) };
   }
 }
 
-const HANDS_PAUSED = "Paused: you used the mouse or keyboard";
 /**
- * What the bridge says of a pause that the person made just now, by hand or aloud. The pill keeps its size for these:
- * the hand that made one may be on its way to Stop.
+ * The pauses that the person made just now, by hand or aloud. The pill keeps its size for these: the hand that made one
+ * may be on its way to Stop.
  */
 const PLAIN_PAUSES: readonly string[] = [
-  "Paused",
-  HANDS_PAUSED,
-  `${HANDS_PAUSED} while voice held the task. Say 继续 or press Resume`,
-  "Waiting until you stop using the mouse and keyboard",
-  VOICE_PAUSE,
-  SPEAKING_HOLD,
+  "paused.byButton", "paused.byHands", "paused.byHandsDuringVoice", "paused.whileYouWork", "paused.byVoice", "paused.speaking",
 ];
 
-/** A pause that says something to act on, such as a step that may have clicked Delete. */
-const warnsOnPause = (state: OverlayState): boolean => state.phase === "paused" && !PLAIN_PAUSES.includes(state.message);
+/** Which of the bridge's reasons for a pause the bar shows; "" for one it does not know. */
+const pauseCode = (state: OverlayState): string => sayOf(state, "message")?.code ?? "";
+
+/** A pause that says something to act on, such as a step that may have clicked Delete; so does one this page does not know. */
+const warnsOnPause = (state: OverlayState): boolean => state.phase === "paused" && !PLAIN_PAUSES.includes(pauseCode(state));
 
 /** What must be read shows in full, on more lines if it needs them; so does a plan with its button to run it. */
 const showsInFull = (state: OverlayState): boolean =>
@@ -1000,7 +996,7 @@ const folded = (state: OverlayState): boolean =>
 const statusText = (state: OverlayState): string => (state.phase === "idle" ? "" : barText(state).status[state.phase]);
 
 function foldedLine(state: OverlayState): PillLine {
-  return { title: statusText(state), hover: ownWords(state.message, state.uiLocale), meta: "", tag: "", buttons: [own(state, state.phase === "done" ? "expand" : "unfold")] };
+  return { title: statusText(state), hover: messageWords(state), meta: "", tag: "", buttons: [own(state, state.phase === "done" ? "expand" : "unfold")] };
 }
 
 type PillSize = "chip" | "short" | "wide";
@@ -1075,7 +1071,7 @@ function shownLine(state: OverlayState, size: PillSize): PillLine {
   if (size === "chip") return foldedLine(state);
   const line = withSharing(pillLine(state), state);
   // Its room is the running task's, so that Stop stays where it is.
-  if (size === "short" && state.phase === "paused" && state.message === HANDS_PAUSED) return { ...line, title: barText(state).line.paused, hover: line.title };
+  if (size === "short" && state.phase === "paused" && pauseCode(state) === "paused.byHands") return { ...line, title: barText(state).line.paused, hover: line.title };
   const words = dictated(state);
   return words === "" ? line : { ...line, title: quoted(words) };
 }
@@ -2139,7 +2135,7 @@ class Panel {
     const finished = ENDED.includes(state.phase) || state.phase === "undone";
     setShown(this.result, finished);
     markOutcome(this.result, state);
-    setText(this.answer, finished ? ownWords(state.message, state.uiLocale) : "");
+    setText(this.answer, finished ? messageWords(state) : "");
     setText(this.detail, state.phase === "failed" ? ownWords(state.detail, state.uiLocale) : "");
     setShown(this.detail, state.phase === "failed" && state.detail !== "");
     const recovery = recoveryForFailure(state, textIn(state.uiLocale).onboarding);

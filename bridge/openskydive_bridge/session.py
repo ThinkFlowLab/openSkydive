@@ -23,6 +23,7 @@ from .driver import NO_TASK, Driver, Driving
 from .foreground import Foreground, Shower
 from .gate import Gate
 from .languages import language as picked_language
+from .messages import Message
 from .preamble import with_preamble
 from .hands import READY_TIMEOUT as HANDS_TIMEOUT
 from .keys import READY_TIMEOUT
@@ -51,7 +52,7 @@ WATCH_EVERY = 0.25  # how often to look for your mouse and keyboard while the ag
 APP_INPUT_TAKES_OVER = sys.platform.startswith("linux")
 DEFAULT_MODE = "act"
 RECAP = 'Earlier in this task you were asked: "{request}". It ended with: "{summary}". Carry on from there.'
-PAUSED_BY_USER = "Paused"
+PAUSED_BY_USER = Message("paused.byButton")
 DRIVING_OFF = "This bridge cannot be driven by another agent"
 NO_LIVE_VOICE = "Cloud voice needs a configured provider outside Demo mode."
 RUNNING_REFUSAL = "Cloud voice is turned on before a task, not while one runs"
@@ -62,7 +63,7 @@ RUNNING_REFUSAL = "Cloud voice is turned on before a task, not while one runs"
 ANSWERING_EARS = ("qwen", "gemini", "openai", "openrouter")
 EARS = (*ANSWERING_EARS, "asr-chat")
 # The pause your hands made while voice held the task (you spoke, or said 停): yours, so voice cannot let it go.
-YOU_MOVED_WHILE_VOICE = "Paused: you used the mouse or keyboard while voice held the task. Say 继续 or press Resume"
+YOU_MOVED_WHILE_VOICE = Message("paused.byHandsDuringVoice")
 VOICE_STEER_WAIT_S = 3.0  # how long a spoken change waits for the app to send it on
 VOICE_ANSWER_WAIT_S = 2.0  # how long a spoken answer waits for the overlay to answer the question with it
 
