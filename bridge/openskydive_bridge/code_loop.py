@@ -474,20 +474,20 @@ def plan_limit_note(seconds: float, was_reset: bool = True, code: str = "") -> s
             + _type_hint(code) + " The rest of the plan did not run: send it again from this step, in a new plan.")
 
 
-# The model reads the note of a paused call only once nothing holds the run (jiuwen_rails.HoldRail), so the note says
-# so. Told only of the pause, the model took the task for still paused and ended it, waiting to be told to go on.
+# For an agent whose model reads the note only once nothing holds the run (``limited``'s ``after_pause``). Told only of
+# the pause, the model took the task for still paused and ended it, waiting to be told to go on.
 PAUSE_OVER = "That pause is over: the task goes on now. "
 
 
-def plan_paused_note(was_reset: bool = True, code: str = "") -> str:
-    return ("Stopped: the user paused the task while this run_plan step ran. " + PAUSE_OVER
-            + (RESET_SAID if was_reset else NOT_RESET_SAID)
-            + _type_hint(code) + " Then send the rest of the plan again from this step.")
+def plan_paused_note(was_reset: bool = True, code: str = "", after_pause: bool = False) -> str:
+    return ("Stopped: the user paused the task while this run_plan step ran. " + (PAUSE_OVER if after_pause else "")
+            + (RESET_SAID if was_reset else NOT_RESET_SAID) + _type_hint(code)
+            + (" Then" if after_pause else " Once the task goes on,") + " send the rest of the plan again from this step.")
 
 
-def paused_note(was_reset: bool = True) -> str:
-    return ("Stopped: the user paused the task while this call ran. " + PAUSE_OVER
-            + (RESET_SAID if was_reset else NOT_RESET_SAID))
+def paused_note(was_reset: bool = True, after_pause: bool = False) -> str:
+    return ("Stopped: the user paused the task while this call ran. " + (PAUSE_OVER if after_pause else "")
+            + (RESET_SAID if was_reset else NOT_RESET_SAID) + ("" if after_pause else " Do so once the task goes on."))
 
 
 PAUSED_NOTE = paused_note()
@@ -537,13 +537,14 @@ def _names_in(worker: "Worker | None") -> KeptNames:
 async def limited(start: Callable[[], Awaitable[Any]], code: str, held: Callable[[], Awaitable[Any]] | None,
                   *, offers_watch: bool = False, reset: Callable[[], Awaitable[Any]] | None = None,
                   plan_step: bool = False, worker: "Worker | None" = None,
-                  before_dispatch: Callable[..., str | None] | None = None) -> Any:
+                  before_dispatch: Callable[..., str | None] | None = None, after_pause: bool = False) -> Any:
     """The call's own result, or a ``Cut`` when it ran past its limit or ``held()`` came first.
 
     ``held`` waits for the run's next pause or stop (``Authorizer.held``, which says which: "pause" or "stop");
     None where nothing can pause the run. ``reset`` makes the driver kill the worker running the call; it is asked
     for when a dispatched call is cancelled here, including on stop. With a worker, check the authorization
     after it is ready, and use its reset. ``plan_step``: the call is a run_plan step, and its notes say so.
+    ``after_pause``: who reads the note of a paused call reads it only after that pause, so the note says it is over.
     """
     kept = _names_in(worker)
     limit = INPUT_CALL_LIMIT if kept_may_send(code, kept) else READ_CALL_LIMIT
@@ -593,7 +594,7 @@ async def limited(start: Callable[[], Awaitable[Any]], code: str, held: Callable
     if hold is not None and hold in done:
         if hold.result() == "stop":
             return Cut(STOPPED_NOTE)
-        return Cut(plan_paused_note(was_reset, code) if plan_step else paused_note(was_reset))
+        return Cut(plan_paused_note(was_reset, code, after_pause) if plan_step else paused_note(was_reset, after_pause))
     return Cut(plan_limit_note(limit, was_reset, code) if plan_step else limit_note(limit, offers_watch, was_reset))
 
 

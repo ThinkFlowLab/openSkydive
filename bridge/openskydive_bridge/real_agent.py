@@ -76,6 +76,8 @@ class RealAgent:
     # The texts of the id ledger (id_ledger.py), which every brain's calls go through here.
     STALE_IDS = STALE_IDS
     RENUMBERED_SAID = RENUMBERED_SAID
+    # Whether the model is asked again only once a pause is over: what a call cut by a pause may then say of it.
+    _asks_after_pause = False
 
     def __init__(self, env: Mapping[str, str]):
         self._env = env
@@ -500,7 +502,8 @@ class RealAgent:
             outcome = await limited(lambda: call(name, inputs),
                                     code if isinstance(code, str) else "", getattr(self._authorize, "held", None),
                                     offers_watch=self._offers_watch, plan_step=plan_step,
-                                    worker=self._worker, before_dispatch=check_step)
+                                    worker=self._worker, before_dispatch=check_step,
+                                    after_pause=self._asks_after_pause)
         finally:
             ran = getattr(self._authorize, "code_ran", None)
             if ran is not None and isinstance(code, str):
@@ -569,7 +572,8 @@ class RealAgent:
         self._driver_renewed()
         session = self.session
         try:
-            reply = await limited(read, look, getattr(self._authorize, "held", None), worker=self._worker)
+            reply = await limited(read, look, getattr(self._authorize, "held", None), worker=self._worker,
+                                  after_pause=self._asks_after_pause)
         except Exception as error:  # noqa: BLE001 - the refusal stands without it, as before
             _LOG.info("Reading the window again failed: %s", type(error).__name__)
             return ""

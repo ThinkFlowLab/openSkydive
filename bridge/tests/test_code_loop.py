@@ -599,7 +599,20 @@ async def test_a_cut_run_plan_step_is_told_as_a_step_and_keeps_the_model_on_run_
     out = await running
     assert out.note.startswith("Stopped: the user paused the task while this run_plan step ran.")
     assert "send the rest of the plan again from this step" in out.note
-    assert "That pause is over: the task goes on now." in out.note  # read only after Resume (HoldRail)
+
+
+@pytest.mark.parametrize("plan_step", [False, True])
+@pytest.mark.parametrize("after_pause", [False, True])
+async def test_only_a_note_read_after_the_pause_says_that_it_is_over(plan_step, after_pause):
+    """An agent that may read the note while the task is still paused is not told that the task goes on now."""
+    arbiter = Arbiter()
+    running = asyncio.ensure_future(limited(Calls(5), BLIND, arbiter.held, reset=Resets(), plan_step=plan_step,
+                                            after_pause=after_pause))
+    await asyncio.sleep(0.02)
+    arbiter.signal(pause_button("Paused"))
+    note = (await running).note
+    assert ("That pause is over: the task goes on now." in note) is after_pause
+    assert ("nce the task goes on" in note) is not after_pause
 
 
 # --- Repro: the counter's paid button (desktop 12-19) -------------------------------------------------------
