@@ -15,7 +15,7 @@ use crate::mcp_mode::after_flag;
 use crate::model_ref::ModelRef;
 use crate::permissions::{self, tcc_services, Permission, Permissions, HELPER_BUNDLE};
 use crate::providers::required_variable;
-use crate::said::Said;
+use crate::said::{self, Said};
 
 const FLAG: &str = "--doctor";
 const PING: &str = "--ping";
@@ -92,7 +92,7 @@ pub enum Desktop {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Ping {
     pub ok: bool,
-    pub reason: String,
+    pub reason: Said,
 }
 
 /// Whether the agent would offer the local model's tools here (the bridge's `local_status`), with no user's
@@ -105,16 +105,16 @@ pub struct LocalModel {
     pub locate: bool,
     pub watch_and_click: bool,
     /// Why the first tool missing is not offered.
-    pub reason: Option<String>,
+    pub reason: Option<Said>,
     /// What the area mode does without the screen stream, and why there is none.
-    pub stream: Option<String>,
+    pub stream: Option<Said>,
 }
 
 /// What the bridge's Python found: each field is a problem in plain words, or none.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Probe {
-    pub runtime: Option<String>,
-    pub model: Option<String>,
+    pub runtime: Option<Said>,
+    pub model: Option<Said>,
     pub ping: Option<Ping>,
     /// None from a bridge that does not report it, or when its code did not load.
     #[serde(default)]
@@ -229,7 +229,7 @@ fn desktop_lines(desktop: &Desktop) -> Vec<Line> {
 
 fn model_line(model: &ModelRef, probe: &Result<Probe, Said>) -> Line {
     let model = model.to_string();
-    match probe.as_ref().ok().and_then(|p| p.model.as_deref()) {
+    match probe.as_ref().ok().and_then(|p| p.model.clone()) {
         Some(problem) => line(
             "model",
             Status::Missing,
@@ -263,7 +263,7 @@ fn key_line(provider: &str, key: Option<(&str, Option<KeySource>)>) -> Line {
 fn runtime_line(probe: &Result<Probe, Said>, checkout: bool, desktop: &Desktop) -> Line {
     let problem = match probe {
         Err(error) => Some(error.clone()),
-        Ok(found) => found.runtime.as_deref().map(Said::from),
+        Ok(found) => found.runtime.clone(),
     };
     let Some(problem) = problem else {
         return line("agent_runtime", Status::Ok, said!("core.setup.runtime.ready"), None);
@@ -289,8 +289,8 @@ fn ping_line(model: &ModelRef, probe: &Result<Probe, Said>) -> Line {
             line("model_reply", Status::Ok, said!("core.setup.reply.answered", model = model.to_string()), None)
         }
         Ok(Some(ping)) => {
-            let reason = ping.reason.as_str();
-            line("model_reply", Status::Missing, said!("core.setup.reply.failed", reason = reason), Some(reason.into()))
+            let reason = ping.reason.clone();
+            line("model_reply", Status::Missing, said!("core.setup.reply.failed", reason = reason.clone()), Some(reason))
         }
     }
 }
@@ -301,8 +301,8 @@ pub fn local_model_line(probe: &Result<Probe, Said>, checkout: bool) -> Line {
     let Some(found) = probe.as_ref().ok().and_then(|p| p.local_model.as_ref()) else {
         return untested(NAME, Status::Warn, said!("core.setup.localModel.noRuntime"), None);
     };
-    let given = found.reason.as_deref();
-    let reason = given.map_or_else(|| said!("core.setup.localModel.noReason"), Said::from);
+    let given = found.reason.as_ref().map(Said::english);
+    let reason = found.reason.clone().unwrap_or_else(|| said!("core.setup.localModel.noReason"));
     // The bridge's reasons name a checkout's commands (bridge/.venv, scripts/…), which an installed app has not.
     let names_checkout = given.is_some_and(|reason| reason.contains("bridge/.venv") || reason.contains("scripts/"));
     let fix = Some(if checkout {
@@ -315,7 +315,7 @@ pub fn local_model_line(probe: &Result<Probe, Said>, checkout: bool) -> Line {
     if !found.agent {
         return line(NAME, Status::Warn, said!("core.setup.localModel.notUsed", reason = reason), fix);
     }
-    match (found.locate, found.watch_and_click, found.stream.as_deref()) {
+    match (found.locate, found.watch_and_click, found.stream.clone()) {
         (true, true, None) => line(NAME, Status::Ok, said!("core.setup.localModel.on"), None),
         (true, true, Some(effect)) => line(NAME, Status::Ok, said!("core.setup.localModel.onWith", effect = effect), None),
         (true, false, _) => line(NAME, Status::Warn, said!("core.setup.localModel.locateOnly", reason = reason), fix),
@@ -383,7 +383,7 @@ pub fn json_report(lines: &[Line]) -> (String, bool) {
 
 /// The probe's JSON line, among whatever else the runtime printed.
 pub fn parse_probe(output: &str) -> Option<Probe> {
-    output.lines().rev().find_map(|line| serde_json::from_str(line).ok())
+    output.lines().rev().find_map(said::read)
 }
 
 fn desktop(bridge_dir: &Path) -> Desktop {

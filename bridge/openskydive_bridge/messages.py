@@ -64,6 +64,13 @@ def says(fields: Mapping[str, object]) -> dict[str, dict[str, object]]:
     return {name: text.say for name, text in fields.items() if isinstance(text, Message)}
 
 
+def with_says(fields: Mapping[str, object], scrub: Callable[[str], str]) -> dict[str, object]:
+    """The fields of a line, and which sentences they are. A key known only by the words before it stays in a bare value: a
+    sentence that had one goes without its code."""
+    say = {name: which for name, which in says(fields).items() if scrub(str(fields[name])) == fields[name]}
+    return {**fields, "say": say} if say else dict(fields)
+
+
 def sentence_of(error: BaseException) -> str:
     """What the error says; still a message when it was made with one."""
     return error.args[0] if error.args and isinstance(error.args[0], Message) else str(error)

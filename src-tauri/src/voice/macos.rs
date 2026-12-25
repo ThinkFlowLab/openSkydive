@@ -79,7 +79,7 @@ impl MacVoice {
             return Status::unavailable(denied_speech());
         }
         if wav_file().is_none() && mic_permission() == AVAudioApplicationRecordPermission::Denied {
-            return Status::unavailable(said!("core.microphone.off"));
+            return Status::unavailable(super::denied_mic());
         }
         Status::available()
     }
@@ -154,7 +154,7 @@ pub(crate) fn microphone_check() -> crate::doctor::Line {
     use crate::doctor::{line, untested, Status};
     match mic_permission() {
         AVAudioApplicationRecordPermission::Granted => line("microphone", Status::Ok, said!("core.microphone.granted"), None),
-        AVAudioApplicationRecordPermission::Denied => line("microphone", Status::Missing, said!("core.microphone.off"), None),
+        AVAudioApplicationRecordPermission::Denied => line("microphone", Status::Missing, super::denied_mic(), None),
         _ => untested("microphone", Status::Warn, said!("core.microphone.notAsked"), None),
     }
 }
@@ -198,7 +198,7 @@ fn ask_mic() -> Result<(), Said> {
             let _ = rx.recv_timeout(ASK_TIMEOUT);
         }
         if mic_permission() != AVAudioApplicationRecordPermission::Granted {
-            return Err(said!("core.microphone.off"));
+            return Err(super::denied_mic());
         }
     }
     Ok(())
@@ -485,10 +485,10 @@ impl Session {
 
 /// Runs `audio`. AVAudioEngine raises an exception for a format it cannot use, as while headphones go on or off; in Rust
 /// that ends the app unless it is caught.
-fn without_exceptions(audio: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+fn without_exceptions(audio: impl FnOnce() -> Result<(), Said>) -> Result<(), Said> {
     exception::catch(AssertUnwindSafe(audio)).unwrap_or_else(|raised| {
-        let why = raised.map_or_else(|| "no reason given".into(), |raised| raised.to_string());
-        Err(format!("The audio device could not be used: {why}"))
+        let why = raised.map_or_else(|| said!("core.setup.localModel.noReason"), |raised| raised.to_string().into());
+        Err(said!("core.device.unusable", error = why))
     })
 }
 
@@ -500,7 +500,7 @@ pub(super) fn guarded_duplex(
     generation: &AtomicU64,
     stopped: &AtomicBool,
     overflow: &AtomicBool,
-) -> Result<(), String> {
+) -> Result<(), Said> {
     without_exceptions(|| duplex(sink, output, generation, stopped, overflow))
 }
 
@@ -512,12 +512,12 @@ fn duplex(
     generation: &AtomicU64,
     stopped: &AtomicBool,
     overflow: &AtomicBool,
-) -> Result<(), String> {
+) -> Result<(), Said> {
     use objc2_avf_audio::AVAudioPlayerNode;
     if stopped.load(Ordering::Acquire) {
         return Ok(());
     }
-    ask_mic().map_err(|denied| denied.to_string())?;
+    ask_mic()?;
     if stopped.load(Ordering::Acquire) {
         return Ok(());
     }
@@ -527,7 +527,7 @@ fn duplex(
         let input = engine.inputNode();
         input
             .setVoiceProcessingEnabled_error(true)
-            .map_err(|_| "Echo cancellation unavailable")?;
+            .map_err(|_| said!("core.device.noEcho"))?;
         let player = AVAudioPlayerNode::new();
         let format = AVAudioFormat::initWithCommonFormat_sampleRate_channels_interleaved(
             AVAudioFormat::alloc(),
@@ -536,7 +536,7 @@ fn duplex(
             1,
             false,
         )
-        .ok_or("No voice playback format")?;
+        .ok_or_else(|| said!("core.device.noFormat"))?;
         engine.attachNode(&player);
         // VoiceProcessingIO requires matching client formats. Let the mixer convert the
         // 24 kHz reply instead of letting the player set the device's output rate.
@@ -547,7 +547,7 @@ fn duplex(
         if stopped.load(Ordering::Acquire) {
             return Ok(());
         }
-        install_input(&engine, sink).map_err(|error| format!("Echo cancellation could not start. {error}"))?;
+        install_input(&engine, sink).map_err(|why| said!("core.device.echoNotStarted", why = why))?;
         let scheduled = Arc::new(AtomicU32::new(0));
         let mut current = 0;
         while !stopped.load(Ordering::Acquire) && !overflow.load(Ordering::Acquire) && engine.isRunning() {
@@ -603,9 +603,9 @@ fn duplex(
     if stopped.load(Ordering::Acquire) {
         Ok(())
     } else if overflow.load(Ordering::Acquire) {
-        Err("The microphone sent audio faster than it could be passed on.".into())
+        Err(said!("core.device.overflow"))
     } else {
-        Err("The audio device stopped (it may have been unplugged or taken by another app).".into())
+        Err(said!("core.device.stopped"))
     }
 }
 
@@ -620,7 +620,7 @@ mod tests {
             Ok(())
         };
         let error = without_exceptions(raises).unwrap_err();
-        assert!(error.starts_with("The audio device could not be used: ") && error.contains("out of bounds"), "{error}");
+        assert!(error.english().starts_with("The audio device could not be used: ") && error.english().contains("out of bounds"), "{error}");
         assert_eq!(without_exceptions(|| Ok(())), Ok(()));
         assert_eq!(without_exceptions(|| Err("No speaker".into())), Err("No speaker".into()));
     }

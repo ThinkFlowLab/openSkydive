@@ -1057,6 +1057,30 @@
       "stuckClicks": "the bar may not take clicks ({error})",
       "stuckEsc": "Esc may still be held ({error})",
       "stuckBoth": "{first}; {second}"
+    },
+    "device": {
+      "overflow": "The microphone sent audio faster than it could be passed on.",
+      "stopped": "The audio device stopped (it may have been unplugged or taken by another app).",
+      "unusable": "The audio device could not be used: {error}",
+      "noEcho": "Echo cancellation unavailable",
+      "echoNotStarted": "Echo cancellation could not start. {why}",
+      "noFormat": "No voice playback format",
+      "none": "Audio unavailable",
+      "changed": "The default audio device changed.",
+      "notFound": "{what}: no device was found.",
+      "gone": "{what}: the device went away (it may have been unplugged).",
+      "inUse": "{what}: another app is using the device exclusively.",
+      "failed": "{what}: {error} ({code}).",
+      "notActive": "{what}: the default device is not active.",
+      "micStart": "The microphone did not start",
+      "micStopped": "The microphone stopped",
+      "speakerStart": "The speaker did not start",
+      "speakerStopped": "The speaker stopped",
+      "audioStart": "Audio could not start",
+      "noSpeaker": "No speaker",
+      "noMicrophone": "No microphone",
+      "echoStart": "Echo cancellation could not start",
+      "settingsUnread": "The voice capture settings could not be read"
     }
   }
 }

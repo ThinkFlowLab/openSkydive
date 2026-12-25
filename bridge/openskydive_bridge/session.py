@@ -121,6 +121,7 @@ def device_failure(reason: object, denied: object) -> str:
     if denied is True or not isinstance(reason, str) or not reason.strip():
         return DEVICE_FAILED_WINDOWS if PLATFORM == "win32" else DEVICE_FAILED
     text = " ".join(reason.split())[:240].rstrip(" .")
+    text = reason.worded(text) if isinstance(reason, Message) else text
     return Message("voiceOff.deviceFailed", why=text)
 
 
@@ -682,7 +683,7 @@ class Session:
 
     async def _device_failed(self, command: Command) -> None:
         if self.live is not None and self.live.on:
-            await self.live.turn_off(device_failure(command.fields.get("reason"), command.fields.get("denied")))
+            await self.live.turn_off(device_failure(command.said("reason"), command.fields.get("denied")))
 
     async def _private_mode(self, command: Command) -> None:
         """The app's core says Private mode was chosen or left while this bridge runs: cloud voice goes off at once,

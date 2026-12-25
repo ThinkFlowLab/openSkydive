@@ -2920,7 +2920,7 @@ mod tests {
     #[test]
     fn setup_counts_the_speech_models_as_missing_only_when_a_download_would_help() {
         let row = |missing_bytes, problem: Option<&str>| {
-            speech_models_line(Some(voice_setup::Models { missing_bytes, problem: problem.map(String::from) })).text
+            speech_models_line(Some(voice_setup::Models { missing_bytes, problem: problem.map(Said::from) })).text
         };
         assert_eq!([row(0, None), row(1, None), row(1, Some("p"))].map(|text| text.code().unwrap().rsplit('.').next().unwrap().to_string()), ["installed", "missing", "missing"]);
         assert_eq!([row(0, Some("p")), speech_models_line(None).text].map(|text| text.code().map(String::from)), [Some("core.setup.speechModels.unknown".into()), Some("core.setup.speechModels.unknown".into())]);

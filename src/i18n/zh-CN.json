@@ -1158,6 +1158,15 @@
       "withheld": "openSkydive 无法继续：computer-use 辅助程序没有确认已重新启动，因此这次运行的某一步可能已经点击。请重新开始任务。如果再次出现此消息，请退出并重新启动 openSkydive。",
       "privateNow": "未执行：发送快捷键前隐私模式已开启。",
       "lateCheck": "未执行：发送快捷键前确认目标窗口超时。"
+    },
+    "setup": {
+      "unreached": "无法连接 {address}：{why}",
+      "noChatAnswer": "{address} 没有返回对话回复：{answer}",
+      "helperUnusable": "助手的本机程序无法使用：{why}",
+      "noVoiceModel": "已设置 {variable}，但该路径下没有语音模型。",
+      "noVoicePackages": "未安装 Python 包：{names}。请参阅 docs/live-voice.md。",
+      "notTheFile": "GitHub 返回的文件与预期不符，因此未保留。请重试。",
+      "downloading": "语音模型正在下载。"
     }
   },
   "core": {
@@ -1356,6 +1365,30 @@
       "stuckClicks": "面板可能无法点击（{error}）",
       "stuckEsc": "Esc 键可能仍被占用（{error}）",
       "stuckBoth": "{first}；{second}"
+    },
+    "device": {
+      "overflow": "麦克风发送音频的速度超过了传送速度。",
+      "stopped": "音频设备已停止（可能已拔出或被其他应用占用）。",
+      "unusable": "无法使用音频设备：{error}",
+      "noEcho": "回声消除不可用",
+      "echoNotStarted": "回声消除无法启动。{why}",
+      "noFormat": "没有可用的语音播放格式",
+      "none": "音频不可用",
+      "changed": "默认音频设备已更改。",
+      "notFound": "{what}：未找到设备。",
+      "gone": "{what}：设备已断开（可能已拔出）。",
+      "inUse": "{what}：其他应用正在独占该设备。",
+      "failed": "{what}：{error}（{code}）。",
+      "notActive": "{what}：默认设备未启用。",
+      "micStart": "麦克风未能启动",
+      "micStopped": "麦克风已停止",
+      "speakerStart": "扬声器未能启动",
+      "speakerStopped": "扬声器已停止",
+      "audioStart": "音频无法启动",
+      "noSpeaker": "没有扬声器",
+      "noMicrophone": "没有麦克风",
+      "echoStart": "回声消除无法启动",
+      "settingsUnread": "无法读取语音采集设置"
     }
   }
 }

@@ -12,7 +12,7 @@ use crate::backend::{pump, Invocation};
 use crate::keys::{self, key_variable, KeyVault};
 use crate::login_env;
 use crate::brain::Brain;
-use crate::said::Said;
+use crate::said::{self, Said};
 use crate::settings::{Settings, VoiceSource};
 use crate::update::hide_console;
 
@@ -153,7 +153,7 @@ pub fn key(
 /// What a connection check prints.
 #[derive(Deserialize)]
 struct Checked {
-    problem: Option<String>,
+    problem: Option<Said>,
 }
 
 /// Opens one session with this voice and closes it; the error says why none opened. Only a key that voice may use
@@ -178,8 +178,8 @@ pub(crate) fn check_session(bridge_dir: &Path, provider: &str, env: Vec<(String,
     let mut command = invocation.command();
     hide_console(&mut command);
     let output = login_env::output_within(command, CHECK_TIMEOUT).ok_or_else(no_answer)?;
-    let checked = output.lines().rev().find_map(|line| serde_json::from_str::<Checked>(line).ok()).ok_or_else(no_answer)?;
-    checked.problem.map_or(Ok(()), |problem| Err(problem.into()))
+    let checked = output.lines().rev().find_map(said::read::<Checked>).ok_or_else(no_answer)?;
+    checked.problem.map_or(Ok(()), Err)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -187,7 +187,7 @@ pub(crate) fn check_session(bridge_dir: &Path, provider: &str, env: Vec<(String,
 pub struct Models {
     pub missing_bytes: u64,
     /// What a download cannot fix, in words for the person.
-    pub problem: Option<String>,
+    pub problem: Option<Said>,
 }
 
 /// Which models are missing, as the bridge's Python sees it.
@@ -196,7 +196,7 @@ pub fn models(bridge_dir: &Path) -> Result<Models, Said> {
     output
         .lines()
         .rev()
-        .find_map(|line| serde_json::from_str(line).ok())
+        .find_map(said::read)
         .ok_or_else(no_answer)
 }
 
@@ -211,7 +211,7 @@ pub struct Progress {
 #[serde(untagged)]
 enum Printed {
     Progress(Progress),
-    Failed { error: String },
+    Failed { error: Said },
     Finished { ok: bool },
 }
 
@@ -227,11 +227,11 @@ pub fn download(bridge_dir: &Path, on_progress: impl Fn(Progress)) -> Result<(),
     let ended = Mutex::new(Err(said!("core.voice.cutShort")));
     pump(
         output,
-        |line| match serde_json::from_str(&line) {
-            Ok(Printed::Progress(progress)) => on_progress(progress),
-            Ok(Printed::Failed { error }) => *ended.lock().unwrap() = Err(said!("core.voice.failed", error = error)),
-            Ok(Printed::Finished { ok: true }) => *ended.lock().unwrap() = Ok(()),
-            Ok(Printed::Finished { ok: false }) | Err(_) => {}
+        |line| match said::read(&line) {
+            Some(Printed::Progress(progress)) => on_progress(progress),
+            Some(Printed::Failed { error }) => *ended.lock().unwrap() = Err(said!("core.voice.failed", error = error)),
+            Some(Printed::Finished { ok: true }) => *ended.lock().unwrap() = Ok(()),
+            Some(Printed::Finished { ok: false }) | None => {}
         },
         || {},
     );

@@ -1255,6 +1255,35 @@ Dictation listens again after each task, and runs what you say. It stops when yo
 + Check · x/y is not an address: HTTP 401
 + Check · The update is installed, but openSkydive could not start it: HTTP 401. Quit and open it again.
 + Check · No update is available.
++ Check · The microphone sent audio faster than it could be passed on.
++ Check · The audio device stopped (it may have been unplugged or taken by another app).
++ Check · The audio device could not be used: HTTP 401
++ Check · Echo cancellation unavailable
++ Check · Echo cancellation could not start. No microphone was found.
++ Check · No voice playback format
++ Check · Audio unavailable
++ Check · The default audio device changed.
++ Check · The speaker did not start: no device was found.
++ Check · The speaker did not start: the device went away (it may have been unplugged).
++ Check · The speaker did not start: another app is using the device exclusively.
++ Check · The speaker did not start: HTTP 401 (0x80040154).
++ Check · The speaker did not start: the default device is not active.
++ Check · The microphone did not start
++ Check · The microphone stopped
++ Check · The speaker did not start
++ Check · The speaker stopped
++ Check · Audio could not start
++ Check · No speaker
++ Check · No microphone
++ Check · Echo cancellation could not start
++ Check · The voice capture settings could not be read
++ Check · Couldn't reach E1: E1
++ Check · E1 did not send a chat answer: E1
++ Check · The agent's native helper is not usable: E1
++ Check · E1 is set, but there is no speech model at its path.
++ Check · Python packages are not installed: E1. See docs/live-voice.md.
++ Check · What GitHub sent is not the expected file, so it was not kept. Try again.
++ Check · The speech models are already downloading.
 
 ## models, a check with its fix
 aria-label: Settings

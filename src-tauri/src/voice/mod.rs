@@ -112,12 +112,15 @@ impl Status {
     }
 }
 
-/// The microphone permission is off: the only device failure whose text points to System Settings.
-#[cfg(not(windows))]
-pub(crate) const DENIED_MIC: &str = english!("core.microphone.off");
-/// Windows asks no question for desktop apps: the privacy switch alone decides, and the capture is refused.
-#[cfg(windows)]
-pub(crate) const DENIED_MIC: &str = english!("core.microphone.offOnWindows");
+/// The microphone permission is off: the only device failure whose text points to System Settings. Windows asks no question
+/// for desktop apps: the privacy switch alone decides, and the capture is refused.
+pub(crate) fn denied_mic() -> Said {
+    if cfg!(windows) {
+        said!("core.microphone.offOnWindows")
+    } else {
+        said!("core.microphone.off")
+    }
+}
 
 /// How long without new words ends a sentence when the recogniser has not said it is final.
 pub const QUIET: Duration = Duration::from_millis(1500);

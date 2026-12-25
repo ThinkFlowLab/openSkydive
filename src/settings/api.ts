@@ -1,7 +1,7 @@
 import { textIn, type UiLocale, type UiText } from "../i18n";
 import type { OverlayState } from "../core/overlayState";
 import type { ModelRef } from "../core/modelRef";
-import { englishOf, wordsOf, type Said } from "../core/said";
+import { codesOf, englishOf, wordsOf, type Said } from "../core/said";
 import type { OverlayMode } from "../core/protocol";
 import type { Platform } from "../core/shortcuts";
 import type { VoiceKeeper } from "../ui/controller";
@@ -112,24 +112,43 @@ export interface LocalModelStatus {
   tested: boolean;
 }
 
-/** What to do about a failed check of the model, by what the provider said and by the row's name. */
-function nextStep(name: string, reason: string, hints: UiText["settings"]["modelHints"]): string {
-  if (/\b402\b|insufficient[_ ]quota|balance|billing|credits|余额|额度/i.test(reason)) return hints.quota;
-  if (/\b401\b|invalid[_ ]api[_ ]key|model key was refused|unauthorized/i.test(reason) || name === "model_key") return hints.key;
-  if (/\b404\b|model.+not found|model_not_found|model isn't available/i.test(reason)) return hints.notFound;
-  return /timed? ?out|connection refused|network|dns|超时/i.test(reason) ? hints.network : "";
+type Hints = UiText["settings"]["modelHints"];
+/** What to do about the bridge's own sentences (messages.json). */
+const STEPS: ReadonlyMap<string, keyof Hints> = new Map(Object.entries({
+  quota: ["failed.noCredits", "failed.noCreditsAt", "voiceLink.noCredit", "voiceLink.openaiNoCredit", "voiceLink.openrouterNoCredit", "voiceLink.qwenNoCredit", "voiceLink.geminiLimited"],
+  key: ["failed.keyRefused", "failed.keyRefusedMac"],
+  notFound: ["failed.notAvailable", "failed.notAvailableSaid", "failed.notOffered", "failed.notOfferedSaid"],
+  network: ["setup.unreached", "voiceLink.late", "voiceLink.lateProxy", "voiceLink.unreached", "voiceLink.unreachedProxy", "voiceLink.unreachedRegion", "voiceLink.unreachedRegionProxy"],
+} satisfies Record<keyof Hints, string[]>).flatMap(([step, codes]) => codes.map((code): [string, keyof Hints] => [code, step as keyof Hints])));
+
+/** The same for a provider's own words, which have no code. */
+function stepIn(words: string): keyof Hints | undefined {
+  if (/\b402\b|insufficient[_ ]quota|balance|billing|credits|余额|额度/i.test(words)) return "quota";
+  if (/\b401\b|invalid[_ ]api[_ ]key|unauthorized/i.test(words)) return "key";
+  if (/\b404\b|model.+not found|model_not_found/i.test(words)) return "notFound";
+  return /timed? ?out|connection refused|network|dns|超时/i.test(words) ? "network" : undefined;
+}
+
+/** What to do next about a failed check of the model. */
+function nextStep({ name, text, fix }: LocalModelStatus, hints: Hints): string {
+  const told = [text, ...(fix === null ? [] : [fix])];
+  const coded = told.flatMap(codesOf).map((code) => STEPS.get(code)).find((step) => step !== undefined);
+  const said = coded ?? stepIn(told.map(englishOf).join(" "));
+  const step = name === "model_key" && said !== "quota" ? "key" : said;
+  return step === undefined ? "" : hints[step];
 }
 
 const MODEL_CHECKS: readonly string[] = ["model_reply", "realtime", "model_key"];
 
 /** Add a next step only to the relevant failed check. Retain the provider diagnostic. */
-export function modelCheckHint({ name = "", text, status, fix }: LocalModelStatus, locale: UiLocale): string {
+export function modelCheckHint(row: LocalModelStatus, locale: UiLocale): string {
+  const { name = "", text, status, fix } = row;
   const found = englishOf(text);
   const repair = fix === null ? "" : englishOf(fix);
   const failed = status === "missing" && MODEL_CHECKS.includes(name);
   const steps = [
     fix === null || found.includes(repair) ? "" : wordsOf(fix, locale),
-    failed ? nextStep(name, `${found} ${repair}`, textIn(locale).settings.modelHints) : "",
+    failed ? nextStep(row, textIn(locale).settings.modelHints) : "",
   ];
   return steps.filter((step) => step !== "").map((step) => ` — ${step}`).join("");
 }

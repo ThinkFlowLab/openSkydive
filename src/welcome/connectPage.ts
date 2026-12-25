@@ -1,6 +1,6 @@
 // The setup page that connects a model: one button saves what was entered and sends the model one short request.
 import { formatModelRef } from "../core/modelRef";
-import { englishOf, reasonOf, wordsOf } from "../core/said";
+import { codesOf, englishOf, reasonOf, wordsOf } from "../core/said";
 import { fill, fillParts, type OnboardingText, type UiLocale } from "../i18n";
 import { classifyModelConnection, modelCheckHint, type LocalModelStatus, type ModelConnectionState } from "../settings/api";
 import { realtimeInUse, type TaskChoice } from "../settings/inUse";
@@ -30,7 +30,9 @@ export interface ConnectOptions {
   next(): void;
 }
 
-const isUnknownModel = ({ name, text }: LocalModelStatus): boolean => name === "model_reply" && /\b404\b|not found/i.test(englishOf(text));
+const NO_SUCH_MODEL: readonly string[] = ["failed.notAvailable", "failed.notAvailableSaid", "failed.notOffered", "failed.notOfferedSaid"];
+const isUnknownModel = ({ name, text }: LocalModelStatus): boolean =>
+  name === "model_reply" && (codesOf(text).some((code) => NO_SUCH_MODEL.includes(code)) || /\b404\b|not found/i.test(englishOf(text)));
 
 /** What came of Connect, between the fields and the buttons. */
 function resultBox({ copy, locale }: ConnectOptions) {

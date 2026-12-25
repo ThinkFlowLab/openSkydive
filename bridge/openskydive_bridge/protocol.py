@@ -6,7 +6,7 @@ from types import MappingProxyType
 from typing import Any, Callable, Literal, Mapping
 
 from .app_notes import is_app_notes
-from .messages import heard, says
+from .messages import heard, with_says
 from .redact import scrub_tree
 
 MODES = ("act", "dry", "guide")
@@ -121,9 +121,7 @@ class StepAnswer:
 
 
 def encode_event(event: Event, scrub: Callable[[str], str]) -> str:
-    # A key known only by the words before it stays in a bare value: a sentence that had one goes without its code.
-    say = {name: which for name, which in says(event.fields).items() if scrub(event.fields[name]) == event.fields[name]}
-    return _line({"dir": "event", "type": event.type, **event.fields, **({"say": say} if say else {})}, scrub)
+    return _line({"dir": "event", "type": event.type, **with_says(event.fields, scrub)}, scrub)
 
 
 def encode_reply(answer: StepAnswer, scrub: Callable[[str], str]) -> str:
