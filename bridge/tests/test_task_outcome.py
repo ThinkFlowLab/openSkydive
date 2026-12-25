@@ -951,6 +951,17 @@ async def test_text_typed_as_the_form_closed_is_judged_by_what_a_look_shows(monk
     assert (await streamed(monkeypatch, NAMED, Desk(), LOOK, [MORE, CONFIRM], LOOK))[0] == "failed"
 
 
+@pytest.mark.parametrize("request_text, good, bad", [("勾选加急", "9 [x] checkbox 加急", "9 [ ] checkbox 加急"),
+                                                     ("把“Name”改为“Bob”", "8 text field Name, Value: Bob", "8 text field Name, Value: Ann")])
+def test_what_is_later_shown_as_wrong_is_no_longer_kept(request_text, good, bad):
+    closed = f'{live_brain.HAS_CLOSED.format(window=2)}\nApp: "Form".\nTree: full\nWindow 0: "List"; window=0\n1 text Menu'
+    check = TaskOutcome(request_text)
+    for step, shown in ("button OK", good), ("button OK", closed), ("button Edit", bad), ("button Reset", good), ("button Cancel", closed):
+        check.refusal("app.element(4).click()", step)
+        check.saw(shown if shown is closed else f'Window 0, App: "Form".\nTree: full\n{shown}')
+    assert check.failure() is not None
+
+
 def test_a_dialog_that_is_cancelled_does_not_touch_another_app():
     form = 'Window 0, App: "Form".\nTree: full\n9 [x] checkbox 加急'
     check = TaskOutcome("勾选加急")
