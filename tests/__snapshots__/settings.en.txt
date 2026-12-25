@@ -1284,6 +1284,41 @@ Dictation listens again after each task, and runs what you say. It stops when yo
 + Check · Python packages are not installed: E1. See docs/live-voice.md.
 + Check · What GitHub sent is not the expected file, so it was not kept. Try again.
 + Check · The speech models are already downloading.
++ Check · turned off with E1
++ Check · E1=E1: use auto, mlx or torch
++ Check · no local model backend: E1
++ Check · E1; E1
++ Check · MLX needs Apple silicon, not E1
++ Check · MLX is not installed (E1 missing)
++ Check · PyTorch is not installed (E1 missing); how to add it: E1
++ Check · PyTorch is not installed (E1 missing), and no GPU for it was found (E1); how to add it: E1
++ Check · no nvidia-smi; on the CPU a frame takes about 1.9 s, so it is used only with E1
++ Check · PyTorch found no GPU (E1)
++ Check · the PyTorch backend needs transformers E1 or later before E1 (E1 is installed)
++ Check · the PyTorch backend needs transformers E1 or later before E1 (no version is installed)
++ Check · the model's files are not on this machine (missing E1 in E1); download them (about 4.5 GB) as docs/local-model.md says: E1
++ Check · E1 in E1 are not the pinned revision E1 of E1
++ Check · repeated clicks need global mouse input, disabled by background input
++ Check · the driver has no text recognition here
++ Check · the driver has no text recognition here, and RapidOCR is not installed (E1); install it with E1
++ Check · RapidOCR is not installed (E1); install it with E1
++ Check · the driver's own text recognition is used here
++ Check · on the CPU a picture is about 2 s old before the model answers
++ Check · the desktop's idle time cannot be read here
++ Check · the classic agent is chosen (E1); only the default agent, E1, uses the local model
++ Check · the area mode (region) does not run: E1
++ Check · the area mode reads the window every cycle, more slowly: E1
++ Check · the screen stream is offered on macOS, on Linux under X11 and on Windows only
++ Check · the screen stream is offered on X11 only, and this is E1
++ Check · a Wayland session: which app is in front cannot be read there
++ Check · no X11 display (DISPLAY is not set)
++ Check · the app's screen stream helper is missing (E1)
++ Check · the screen stream helper is not built (E1); run E1
++ Check · the screen stream helper at E1 cannot be used: a program that is not this app's helper runs from there; it is replaced once it has exited
++ Check · the screen stream helper copied to E1 cannot be used: E1
++ Check · it changed after it was copied
++ Check · its signature does not verify as E1: E1
++ Check · could not copy the screen stream helper to E1: E1
 
 ## models, a check with its fix
 aria-label: Settings

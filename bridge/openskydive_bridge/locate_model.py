@@ -32,10 +32,12 @@ import sys
 import threading
 import time
 from dataclasses import dataclass, field
+from functools import reduce
 from pathlib import Path
 from typing import Any, Callable, Mapping, Protocol
 
 from . import locate_weights
+from .messages import Message
 from .locate_weights import MANIFEST, REPO, REVISION, WEIGHTS_FILE, Pinned, WeightsError, hub_cache  # noqa: F401
 
 SWITCH = "OPENSKYDIVE_LOCATE"
@@ -158,8 +160,8 @@ def _why_not_transformers(text: str | None) -> str | None:
     found = release(text)
     if found is not None and low <= found < high:
         return None
-    return (f"the PyTorch backend needs transformers {'.'.join(map(str, low))} or later before {high[0]} "
-            f"({text or 'no version'} is installed)")
+    needs = {"low": ".".join(map(str, low)), "high": high[0]}
+    return Message("local.transformers", version=text, **needs) if text else Message("local.noTransformers", **needs)
 
 
 def gpu_present(system: str = sys.platform, machine: str | None = None,
@@ -179,8 +181,7 @@ def gpu_present(system: str = sys.platform, machine: str | None = None,
     return system == "win32" and bool(folder) and (Path(folder) / "NVIDIA Corporation" / "NVSMI" / "nvidia-smi.exe").is_file()
 
 
-CPU_BY_NAME = ("no nvidia-smi; on the CPU a frame takes about 1.9 s, so it is used only with "
-               "OPENSKYDIVE_LOCATE_DEVICE=cpu")
+CPU_BY_NAME = Message("local.cpuByName", setting="OPENSKYDIVE_LOCATE_DEVICE=cpu")
 
 
 def _why_not(kind: str, system: str, machine: str, installed: Callable[[str], bool],
@@ -189,20 +190,19 @@ def _why_not(kind: str, system: str, machine: str, installed: Callable[[str], bo
     name; asked before it is installed too, so that nobody downloads gigabytes to be told so afterwards."""
     if kind == "mlx":
         if system != "darwin" or machine != "arm64":
-            return f"MLX needs Apple silicon, not {system}/{machine}"
+            return Message("local.mlxElsewhere", system=f"{system}/{machine}")
         needed = {"mlx": "mlx", "mlx_vlm": "mlx-vlm", "numpy": "numpy", "PIL": "Pillow"}
         missing = [package for module, package in needed.items() if not installed(module)]
-        return f"MLX is not installed ({', '.join(missing)} missing)" if missing else None
+        return Message("local.mlxMissing", names=", ".join(missing)) if missing else None
     # torchvision: transformers' Qwen2-VL processor will not load without it (its video part needs it).
     needed = {"torch": "torch", "torchvision": "torchvision", "transformers": "transformers",
               "safetensors": "safetensors", "numpy": "numpy", "PIL": "Pillow"}
     missing = [package for module, package in needed.items() if not installed(module)]
     if missing:
-        without = "" if runs() else f", and no GPU for it was found ({CPU_BY_NAME})"
-        return (f"PyTorch is not installed ({', '.join(missing)} missing){without}; "
-                f"how to add it: {locate_weights.GUIDE}")
+        lacks = {"names": ", ".join(missing), "guide": locate_weights.GUIDE}
+        return Message("local.torchMissing", **lacks) if runs() else Message("local.torchMissingNoGpu", why=CPU_BY_NAME, **lacks)
     return _why_not_transformers(version("transformers")) or (
-        None if runs() else f"PyTorch found no GPU ({CPU_BY_NAME})")
+        None if runs() else Message("local.noGpu", why=CPU_BY_NAME))
 
 
 def choose(
@@ -217,10 +217,10 @@ def choose(
 ) -> Backend | Unavailable:
     """The backend this machine can run, not yet loaded, or why there is none."""
     if (env.get(SWITCH) or "").strip().lower() in ("off", "0", "false", "no"):
-        return Unavailable(f"turned off with {SWITCH}")
+        return Unavailable(Message("local.switchedOff", variable=SWITCH))
     wanted = (env.get(CHOICE) or "auto").strip().lower()
     if wanted not in ("auto", "mlx", "torch"):
-        return Unavailable(f"{CHOICE}={wanted}: use auto, mlx or torch")
+        return Unavailable(Message("local.badChoice", variable=CHOICE, value=wanted))
     machine = machine if machine is not None else platform.machine()
     reasons = []
 
@@ -236,7 +236,7 @@ def choose(
         if isinstance(folder, Unavailable):
             return folder
         return OnFirstUse(f"gui-actor-2b-{kind}", lambda kind=kind: _load(kind, folder, env, manifest))
-    return Unavailable("no local model backend: " + "; ".join(reasons))
+    return Unavailable(Message("local.noBackend", why=reduce(lambda first, second: Message("local.both", first=first, second=second), reasons)))
 
 
 def _load(kind: str, folder: Path, env: Mapping[str, str], manifest: Mapping[str, Pinned]) -> Backend:
