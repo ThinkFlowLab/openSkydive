@@ -38,11 +38,11 @@ from .hands_off import POINTER_EVERY, HandsOff
 from .task_outcome import TaskOutcome
 from .textedit_save import TextEditSave
 from .pointer import Box
-from .run import CALL_ENDED, Run
+from .run import CALL_ENDED, NOTHING_CHANGED, Run
 from .runs_commands import Reader
 
 TARGET_READ_TIMEOUT_S = 0.3  # the most that an instant start waits for the active target window
-BRAIN_PRIVATE = "Private mode is on, so the realtime model stopped. Run the task again: your own model runs it."
+BRAIN_PRIVATE = Message("failed.privateMode")
 
 log = logging.getLogger(__name__)
 
@@ -53,7 +53,7 @@ APP_INPUT_TAKES_OVER = sys.platform.startswith("linux")
 DEFAULT_MODE = "act"
 RECAP = 'Earlier in this task you were asked: "{request}". It ended with: "{summary}". Carry on from there.'
 PAUSED_BY_USER = Message("paused.byButton")
-DRIVING_OFF = "This bridge cannot be driven by another agent"
+DRIVING_OFF = Message("failed.notDriven")
 NO_LIVE_VOICE = "Cloud voice needs a configured provider outside Demo mode."
 RUNNING_REFUSAL = "Cloud voice is turned on before a task, not while one runs"
 # The voices under the one voice rule (``live_voice``): they start, steer, hold and answer. GPT-Live-1.2 ("gpt-live")
@@ -581,7 +581,7 @@ class Session:
         """Start a task whose steps come from another agent, one step command at a time."""
         self._clear_instant_cache()
         if self._driving is None:
-            self._emit(Event("failed", {"task": command.task, "reason": DRIVING_OFF, "detail": "nothing changed"}))
+            self._emit(Event("failed", {"task": command.task, "reason": DRIVING_OFF, "detail": NOTHING_CHANGED}))
             return
         self._take_mode(command)
         self._conversations[command.task] = uuid4().hex
@@ -1024,7 +1024,7 @@ class Session:
         if self._nobody_sees_it:
             return  # nobody would see the run: it does not begin
         if self._brain_stopped and not isinstance(agent, Driver):
-            self._emit(Event("failed", {"task": task, "reason": BRAIN_PRIVATE, "detail": "nothing changed"}))
+            self._emit(Event("failed", {"task": task, "reason": BRAIN_PRIVATE, "detail": NOTHING_CHANGED}))
             return
         self._driver = agent if isinstance(agent, Driver) else None
         self._instant_agent = agent if isinstance(agent, InstantAgent) else None

@@ -9,6 +9,7 @@ import threading
 from typing import Awaitable, Callable, Protocol
 
 from . import driver_patches
+from .messages import Message
 from .protocol import Command, parse_command
 
 log = logging.getLogger(__name__)
@@ -19,7 +20,7 @@ CLOSE_SECONDS = 3.0
 # reset (code_loop.RESET_WAIT) and the agent's abort (jiuwen_agent.ABORT_WAIT). The driver's end of a turn (``activity_turn``)
 # has none, so a driver that does not answer it ends here.
 LET_GO_SECONDS = 10.0
-NOT_LET_GO = "The last task did not end, so openSkydive ended its helper"
+NOT_LET_GO = Message("failed.helperEnded")
 # How long what the bridge started may take to end after it: longer than the 5 s the driver allows its own clean-up.
 ORPHAN_SECONDS = 6
 

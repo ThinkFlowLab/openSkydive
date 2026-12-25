@@ -1,6 +1,6 @@
-import { GUIDE_FINISHED, HANDS_BUSY, PICK_APP, PICK_APP_DETAIL, sayOf, SETTINGS_UNREAD, STOPPED, STOPPED_WITH_VOICE, VOICE_LOST, VOICE_NOT_CONNECTED, type OverlayState } from "../core/overlayState";
-import type { Say } from "../core/protocol";
-import { fill, textIn, type UiLocale, type UiText } from "../i18n";
+import { GUIDE_FINISHED, HANDS_BUSY, PICK_APP, PICK_APP_DETAIL, sayOf, SETTINGS_UNREAD, STOPPED, STOPPED_WITH_VOICE, textOf, VOICE_LOST, VOICE_NOT_CONNECTED, type OverlayState, type SaidText } from "../core/overlayState";
+import { bridgeWords } from "../core/bridgeWords";
+import { textIn, type UiLocale, type UiText } from "../i18n";
 
 /** The words the bar itself puts in its state, where code compares them and an agent may read them. */
 const OWN: ReadonlyMap<string, keyof UiText["bar"]["said"]> = new Map([
@@ -15,19 +15,16 @@ const OWN: ReadonlyMap<string, keyof UiText["bar"]["said"]> = new Map([
   [HANDS_BUSY, "handsBusy"],
 ] as const);
 
-/** The bridge's sentence in the interface's language; null when this page does not know it or a value is missing. */
-export function bridgeWords({ code, values }: Say, locale: UiLocale): string | null {
-  const found = code.split(".").reduce<unknown>((node, key) => (typeof node === "object" && node !== null && Object.hasOwn(node, key) ? (node as Record<string, unknown>)[key] : null), textIn(locale).bridge);
-  if (typeof found !== "string") return null;
-  const needs = [...found.matchAll(/\{(\w+)\}/g)].every(([, name]) => Object.hasOwn(values, name!));
-  return needs ? fill(found, values) : null;
+/** A text of the state as shown; null when it is none of the bridge's sentences that this page knows. */
+export function bridgeTextOf(state: OverlayState, name: SaidText): string | null {
+  const say = sayOf(state, name);
+  return say === null ? null : bridgeWords(say, state.uiLocale);
 }
 
+export const saidWords = (state: OverlayState, name: SaidText): string => bridgeTextOf(state, name) ?? ownWords(textOf(state, name), state.uiLocale);
+
 /** What the state's message says, as shown. */
-export function messageWords(state: OverlayState): string {
-  const say = sayOf(state, "message");
-  return (say === null ? null : bridgeWords(say, state.uiLocale)) ?? ownWords(state.message, state.uiLocale);
-}
+export const messageWords = (state: OverlayState): string => saidWords(state, "message");
 
 /** `words` as shown: the bar's own in the interface's language, and anyone else's as they came. */
 export function ownWords(words: string, locale: UiLocale): string {

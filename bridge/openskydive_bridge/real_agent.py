@@ -34,6 +34,7 @@ from .model_config import (
     on_this_computer,
 )
 from . import driver_patches
+from .messages import Message
 from .driver_warm import CONNECT_AND_LIST, CONNECT_ONLY, CONNECT_TITLE, Warmth
 from .openjiuwen_shapes import AgentFailed, Call, answer_text, argument_names, as_sent, read_call
 from .first_look import exchange, look_code, named_apps, running_apps
@@ -44,7 +45,7 @@ from .screenshot_budget import ScreenshotBudget
 GATED_TOOL = "computer_use"
 RESET_TOOL = "computer_use_reset"  # the driver's own tool: kills the worker running code
 KEYLESS = "not-needed"
-NOT_INSTALLED = "The computer-use agent is not installed"
+NOT_INSTALLED = Message("failed.notInstalled")
 # With no outputs of its own, openJiuwen's records reach only the root logger and the scrubbed stderr.
 OPENJIUWEN_LOGS = {"output": [], "interface_output": [], "performance_output": []}
 NO_RUN = "Not run: no task is running."
@@ -719,8 +720,7 @@ def _keep_to_the_gateway(client, here: bool) -> None:
     names = ("_build_async_anthropic_client", "_build_async_openai_client")
     name = next((name for name in names if hasattr(client, name)), None)
     if name is None:
-        raise AgentFailed("The installed openJiuwen makes its model connection in a way openSkydive does not know, so "
-                          "the key could leave your gateway. Unset OPENSKYDIVE_GATEWAY_URL, or run the setup again.")
+        raise AgentFailed(Message("failed.gatewayUnsure"))
     build = getattr(client, name)
 
     def built(*args, **kwargs):

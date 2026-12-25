@@ -9,13 +9,11 @@ import re
 import sys
 from collections.abc import Iterator
 
+from .messages import Message, sentence_of
 from .redact import Redactor
 
-PLAIN_FAILURE = "The agent stopped unexpectedly"
-CONTEXT_FULL = ("The task's conversation grew longer than the model can read at once. Start a new task for the rest, or "
-                "choose a model with a larger context window in Settings → Models.")
-NOT_AVAILABLE = "That model isn't available. Pick another in Settings → Models."
-NOT_OFFERED = "The provider doesn't offer that model, or its address is wrong (404). Check both in Settings → Models."
+PLAIN_FAILURE = Message("failed.agentStopped")
+CONTEXT_FULL = Message("failed.contextFull")
 SAID_KEEP = 300  # characters of a provider's explanation that are shown
 _ADDRESS = re.compile(r"https?://\S+?(?=[\s,;)]|$)")
 _HTTP_413 = re.compile(
@@ -33,14 +31,13 @@ def _status(code: int) -> str:
 _KNOWN = (
     (
         re.compile(_status(402) + r"|more credits|insufficient (credits|funds|balance)|payment required", re.I),
-        "Your model account is out of credits.",
+        Message("failed.noCredits"),
     ),
     (
         re.compile(_status(401) + r"|no auth credentials|user not found|invalid.{0,20}api key|incorrect api key|unauthori[sz]ed", re.I),
-        "The model key was refused. Paste a new one from "
-        + ("the menu bar: Permissions and key…" if sys.platform == "darwin" else "the tray icon: Setup and keys…"),
+        Message("failed.keyRefusedMac" if sys.platform == "darwin" else "failed.keyRefused"),
     ),
-    (re.compile(_status(429) + r"|rate.?limit|too many tokens.{0,40}(wait|per (minute|hour|day))", re.I), "The model is busy right now. Try again in a moment."),
+    (re.compile(_status(429) + r"|rate.?limit|too many tokens.{0,40}(wait|per (minute|hour|day))", re.I), Message("failed.busy")),
     # The conversation outgrew the model's window (docs/jiuwen-agent.md): providers say it in their own words, often
     # inside a plain "400 Bad Request" whose text is only the URL. The phrases are openJiuwen's own overflow test's and a
     # few more. HintRail shortens the conversation for them, so none may fit an error that this does not help.
@@ -53,26 +50,24 @@ _KNOWN = (
     ),
     (
         re.compile(r"\b404\b.{0,40}(model|endpoint)|no endpoints found|model.{0,20}not (found|exist)", re.I),
-        NOT_AVAILABLE,
+        Message("failed.notAvailable"),
     ),
     # The texts can have only the status and the address of the model call: Google answers so for a model it does not
     # offer to this key (issue 336), and a custom server for a wrong address.
     (
         re.compile(r"\b404 not found\b.{0,20}https?://\S+/(chat/completions|messages|responses)\b", re.I),
-        NOT_OFFERED,
+        Message("failed.notOffered"),
     ),
     # A model that checks thinking blocks, without that setting: its name was not recognised.
     (
         re.compile(r"signature.{0,40}thinking.{0,80}bound to a different conversation", re.I | re.S),
-        "The model refused its earlier reasoning because openSkydive trims old screenshots. Choose the model "
-        "by its full name, such as claude-sonnet-5-5, in Settings → Models.",
+        Message("failed.reasoningRefused"),
     ),
     # The setting that lets Anthropic drop outdated thinking (model_config.DROP_OUTDATED_THINKING) was refused:
     # its beta was withdrawn or renamed.
     (
         re.compile(r"thinking-binding-controls|block_binding|prefix_mismatch_behavior.{0,40}(not permitted|invalid|unknown)", re.I),
-        "Anthropic refused openSkydive's thinking setting (beta thinking-binding-controls-2026-08-01), so "
-        "openSkydive needs an update. Until then, choose another provider in Settings → Models.",
+        Message("failed.thinkingRefused"),
     ),
 )
 
@@ -134,23 +129,27 @@ def _most_specific(messages: list[str], said: str) -> str:
     return line if said in " ".join(line.split()) else said
 
 
+def _in_detail(reason: Message, text: str, said: str) -> Message:
+    """The reason with what the error adds to it: where to buy credits, or the provider's explanation."""
+    if reason.code == "failed.noCredits" and (address := _ADDRESS.search(text)):
+        return Message("failed.noCreditsAt", address=address.group(0))
+    if reason.code in ("failed.notAvailable", "failed.notOffered") and said:
+        return Message(f"{reason.code}Said", said=said)
+    return reason
+
+
 def reason_for(error: BaseException) -> str:
     if is_payload_too_large(error):
-        return ("The model request was too large (HTTP 413). Start a new task for the remaining steps "
-                "or choose a provider that accepts larger requests in Settings → Models.")
+        return Message("failed.tooLarge")
     said = _said(error)
     messages = [str(cause) for cause in _causes(error)]
     for pattern, reason in _KNOWN:
         for text in messages:
             if pattern.search(text):
-                if "out of credits" in reason:
-                    address = _ADDRESS.search(text)
-                    if address:
-                        return f"{reason} Add some at {address.group(0)}"
-                if reason in (NOT_AVAILABLE, NOT_OFFERED) and said:
-                    return f"{reason} The provider says: {said}"
-                return reason
-    return _most_specific(messages, said)
+                return _in_detail(reason, text, said)
+    # The bridge's own sentence says what to do; what a library said below it does not.
+    own = (words for words in map(sentence_of, _causes(error)) if isinstance(words, Message))
+    return next(own, None) or _most_specific(messages, said)
 
 
 def is_context_full(error: BaseException) -> bool:

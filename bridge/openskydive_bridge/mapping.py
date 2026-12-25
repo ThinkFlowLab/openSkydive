@@ -8,7 +8,7 @@ from .protocol import Event
 MAX_TITLE = 160  # the pill cuts a title to its width itself; the panel shows it whole
 PLAIN_TITLE = "Working"
 USER_ACTIVE = Message("paused.whileYouWork")
-MAY_HAVE_CHANGED = "something may have changed; check the app"
+MAY_HAVE_CHANGED = Message("after.mayHaveChanged")
 UNKNOWN_TOTAL = 0
 NO_SHAPE = "none"
 GUIDE_RADIUS = 36  # the circle drawn around a spot to click, in screen points
@@ -77,8 +77,8 @@ class EventMapper:
         return [self._event("thinking")]
 
     def _tool_error(self, data: Mapping[str, Any]) -> list[Event]:
-        reason = str(data.get("error") or "The tool stopped responding")
-        return [self._event("failed", reason=reason, detail=MAY_HAVE_CHANGED)]
+        reason = data.get("error") or Message("failed.toolStopped")
+        return [self._event("failed", reason=reason if isinstance(reason, Message) else str(reason), detail=MAY_HAVE_CHANGED)]
 
     def _desktop_paused(self, data: Mapping[str, Any]) -> list[Event]:
         # The agent ends this wait itself once the desktop is idle; the overlay cannot resume it.

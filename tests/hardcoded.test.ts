@@ -51,7 +51,7 @@ const SCENARIO: readonly RegExp[] = [
   /^(https?:\/\/(localhost:\d+|a\.test)\/v1|nowhere)$/, // their servers
   /^(settings-unreadable\.json|Permission denied \(os error 13\)|HTTP 40[14]|de-DE|fine|hm|refused|skipped|timed out|microphone|not trusted|the runtime did not answer|The disk is full|Voice connection failed\.|Couldn't check permissions: .*|Fast local model: on .*)$/,
   // ponytail: the bridge writes these in English or the language spoken. They need the bridge to say what happened, not how to say it.
-  /^('E1'|Didn't catch that: .*|已听到“改成蓝色”，指令未执行。.*)$/,
+  /^('?E1'?|Didn't catch that: .*|已听到“改成蓝色”，指令未执行。.*)$/,
 ];
 /** What no screen here shows, and why. */
 const SHOWN_ELSEWHERE: readonly string[] = [

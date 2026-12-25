@@ -48,13 +48,16 @@ const tag: Tag = LOCALES.find(([listed]) => listed === language)?.[0] ?? "en";
 
 const wordsOf = (node: Element): string => [...node.childNodes].map((child) => (child instanceof Text ? child.data : "")).join("").trim();
 const hides = (overflow: string): boolean => overflow === "hidden" || overflow === "clip";
-/** Where the node's own words are, line by line. */
+/** Where the node's own words are, line by line; word by word where spaces are kept, since a space at the end of a line hangs out of its box. */
 function lines(node: Element): DOMRect[] {
-  return [...node.childNodes].filter((child) => child instanceof Text && child.data.trim() !== "").flatMap((text) => {
-    const range = document.createRange();
-    range.selectNodeContents(text);
-    return [...range.getClientRects()];
-  });
+  const piece = getComputedStyle(node).whiteSpace === "pre-wrap" ? /\S+/g : /[^]+/g;
+  return [...node.childNodes].filter((child): child is Text => child instanceof Text && child.data.trim() !== "").flatMap((text) =>
+    [...text.data.matchAll(piece)].flatMap(({ 0: words, index }) => {
+      const range = document.createRange();
+      range.setStart(text, index);
+      range.setEnd(text, index + words.length);
+      return [...range.getClientRects()];
+    }));
 }
 const besides = (line: DOMRect, box: DOMRect): boolean => line.left < box.left - 1 || line.right > box.right + 1;
 const beyond = (line: DOMRect, box: DOMRect): boolean => line.top < box.top - 3 || line.bottom > box.bottom + 3;
@@ -99,7 +102,8 @@ const forEyes = (node: HTMLElement): boolean => getComputedStyle(node).clipPath 
 /** Whether a control or words cannot be seen. The input of a switch or a choice is drawn by its label. */
 function unseen(node: HTMLElement): boolean {
   if (!forEyes(node) || node.matches("label input") || !(isControl(node) || wordsOf(node) !== "")) return false;
-  return getComputedStyle(node).visibility !== "visible" || opacity(node) < 0.2 || small(node.getBoundingClientRect()) || lines(node).some(small);
+  const words = lines(node); // an older WebKit counts the break of a wrapped line as a line without width
+  return getComputedStyle(node).visibility !== "visible" || opacity(node) < 0.2 || small(node.getBoundingClientRect()) || (words.length > 0 && words.every(small));
 }
 /** Whether something else would get a click on the middle of this control. Only the part of the page in the window can be asked. */
 function covered(node: HTMLElement): boolean {

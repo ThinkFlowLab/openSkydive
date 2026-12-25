@@ -1,11 +1,16 @@
 """A stand-in model server for tests that run the real agent."""
 
 import json
+import re
+import sys
 import threading
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
+
+from openskydive_bridge.messages import Message
+from openskydive_bridge.protocol import Event
 
 ANSWER = {
     "id": "stand-in",
@@ -74,3 +79,31 @@ def _driver_without_quick_options(monkeypatch):
 
     monkeypatch.setattr(driver_options, "supported", lambda: False)
     monkeypatch.setattr(driver_options, "element_click_supported", lambda option: False)  # patches 0013, 0027
+
+
+# The fields of an event that a person reads, where the bridge writes the words itself. Tests make pauses with words of
+# their own, so test_messages.py looks at each of those.
+READ = {"failed": ("reason", "detail"), "helper_ended": ("reason",)}
+# What the tests' stand-ins for a provider, a driver or a model say there: such words have no code.
+OTHERS = re.compile(r"helper crashed|TimeoutError|The window closed|model down|the model failed|driver exited|"
+                    r"NameError: \S+|Model refused|broken|The driver went away|The other agent left\.|"
+                    r"Couldn't find Export in Ledger|No model")
+
+
+@pytest.fixture(autouse=True)
+def _own_sentences_have_codes(monkeypatch):
+    """Whatever a test makes the bridge do: a sentence of its own that a person reads goes out with its code."""
+    bare: list[str] = []
+    made = Event.__init__
+
+    def note(event: Event, kind: str, fields: dict = {}) -> None:  # noqa: B006 - only read
+        made(event, kind, fields)
+        if not sys._getframe(1).f_globals["__name__"].startswith("openskydive_bridge."):
+            return  # an event a test makes itself
+        texts = [(name, fields.get(name)) for name in READ.get(kind, ())]
+        bare.extend(f"{kind}.{name}: {text}" for name, text in texts
+                    if text and not isinstance(text, Message) and not OTHERS.fullmatch(text))
+
+    monkeypatch.setattr(Event, "__init__", note)
+    yield
+    assert bare == []

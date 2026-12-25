@@ -53,6 +53,7 @@ export type View = "pill" | "panel";
 export interface Turn {
   request: string;
   summary: string;
+  say?: AgentEvent["say"];
 }
 
 /** What the agent may see: every app, the one app Private mode shares, or nothing until one is picked. */
@@ -196,7 +197,13 @@ export interface Talk {
 export const DICTATION: Talk = { source: "dictation", ready: true, startsWithBar: false };
 
 /** The texts of the state that the bridge may have written. */
-export type SaidText = "message";
+const SAID_TEXTS = {
+  message: (state: OverlayState): string => state.message,
+  detail: (state: OverlayState): string => state.detail,
+  alert: (state: OverlayState): string => state.voiceAlert,
+};
+export type SaidText = keyof typeof SAID_TEXTS;
+export const textOf = (state: OverlayState, name: SaidText): string => SAID_TEXTS[name](state);
 
 export interface OverlayState {
   phase: Phase;
@@ -670,7 +677,7 @@ function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submi
   const { sharing } = state;
   // After a stop the task is gone, and Follow up keeps its turns: the follow-up runs as a new task, so nothing the
   // stopped one still says can reach it.
-  const turns = state.task === null ? state.turns : [...state.turns, { request: adoptedRequest(state), summary: state.message }];
+  const turns = state.task === null ? state.turns : [...state.turns, { request: adoptedRequest(state), summary: state.message, ...saysOf(state, "message", "summary") }];
   const fromAgent = action.fromAgent === true || (state.fromAgent && turns.length > 0);
   if (sharing.kind === "unpicked") {
     return { ...toIdle(state), phase: "failed", request: text, message: PICK_APP, detail: PICK_APP_DETAIL, turns, fromAgent, agentsMode: action.agentsMode };
@@ -881,7 +888,7 @@ function newTask(state: OverlayState): OverlayState {
 function endedConversation(state: OverlayState): Earlier | null {
   if (state.phase !== "done" && state.phase !== "failed") return state.earlier;
   // A request Private mode held back never became a task.
-  const last = state.task === null ? [] : [{ request: adoptedRequest(state), summary: state.message }];
+  const last = state.task === null ? [] : [{ request: adoptedRequest(state), summary: state.message, ...saysOf(state, "message", "summary") }];
   const turns = [...state.turns, ...last];
   return { turns, as: state.phase, fromAgent: state.fromAgent, mode: taskMode(state) };
 }
@@ -1130,17 +1137,26 @@ function reduceHeard(state: OverlayState, event: Extract<AgentEvent, { type: "he
   return takesDictation(state) ? { ...state, draft: event.text, heard: event.text } : state;
 }
 
-/** `says` are the event's codes; `field` is the event's field that `text` comes from. */
-function withSaid({ said }: OverlayState, name: SaidText, text: string, says: AgentEvent["say"], field: string): OverlayState["said"] {
-  const say = says?.[field];
-  return say === undefined ? said : { ...said, [name]: { text, say } };
+/** Notes which of the bridge's sentences the texts of `next` are: each that is the named field of the event. */
+function withSaid<Field extends string>(next: OverlayState, event: Record<Field, string> & Pick<AgentEvent, "say">, fields: Partial<Record<SaidText, Field>>): OverlayState {
+  const known = (Object.entries(fields) as [SaidText, Field][]).flatMap(([name, field]) => {
+    const say = event.say?.[field];
+    return say === undefined || textOf(next, name) !== event[field] ? [] : [[name, { text: event[field], say }]];
+  });
+  return known.length === 0 ? next : { ...next, said: { ...next.said, ...Object.fromEntries(known) } };
 }
 
 /** Which of the bridge's sentences this text is; null for anyone else's words. */
 export function sayOf(state: OverlayState, name: SaidText): Say | null {
   const known = state.said[name];
-  return known !== undefined && known.text === state[name] ? known.say : null;
+  return known !== undefined && known.text === textOf(state, name) ? known.say : null;
 }
+
+/** The same for a text that is kept as `field` of something else. */
+const saysOf = (state: OverlayState, name: SaidText, field: string): Pick<Turn, "say"> => {
+  const say = sayOf(state, name);
+  return say === null ? {} : { say: { [field]: say } };
+};
 
 function reduceTaskEvent(
   state: OverlayState,
@@ -1173,14 +1189,13 @@ function reduceTaskEvent(
       return { ...state, phase: "confirm", confirm };
     }
     case "paused":
-      return {
+      return withSaid({
         ...state,
         phase: "paused",
         message: event.reason,
-        said: withSaid(state, "message", event.reason, event.say, "reason"),
         resumable: event.resumable,
         resumeTo: state.phase === "paused" ? state.resumeTo : state.phase,
-      };
+      }, event, { message: "reason" });
     case "resumed":
       return state.phase === "paused" ? { ...state, phase: state.resumeTo, message: "" } : state;
     case "keys":
@@ -1193,7 +1208,7 @@ function reduceTaskEvent(
     case "done":
       return finish(state, event.summary);
     case "failed":
-      return ended({ ...state, phase: "failed", message: event.reason, detail: event.detail });
+      return withSaid(ended({ ...state, phase: "failed", message: event.reason, detail: event.detail }), event, { message: "reason", detail: "detail" });
     case "stopped":
       return stopped(state);
   }
@@ -1261,7 +1276,7 @@ function reduceActivity(state: OverlayState, { state: now, text, resumes }: Extr
 export const alertIn = (event: AgentEvent): string | null => (event.type === "helper_ended" ? event.reason : event.type === "voice_alert" ? event.text : null);
 
 function reduceAlert(state: OverlayState, event: Extract<AgentEvent, { type: "helper_ended" | "voice_alert" }>): OverlayState {
-  if (event.type === "helper_ended") return { ...state, voiceAlert: event.reason, earlyYes: false };
+  if (event.type === "helper_ended") return withSaid({ ...state, voiceAlert: event.reason, earlyYes: false }, event, { alert: "reason" });
   return state.liveVoice.on && event.text !== "" ? { ...state, voiceAlert: event.text, earlyYes: false } : state;
 }
 

@@ -2574,5 +2574,807 @@ aria-label: openSkydive: mark 1
 ## mascot guiding, nothing named
 aria-label: openSkydive: Guiding
 
+## failed.agentStopped, panel
+Failed
+title: export the report
+↳ export the report
+title: Starts fresh. The last task is not passed on.
+New task
+placeholder: Follow up
+aria-label: What to do
+title: Start listening
+aria-label: Microphone
+data-chip: Talk · K2
+aria-label: Mode
+title: It clicks and types for you, with the app in front.
+data-chip: Act
+Act
+title: It clicks and types for you, without bringing the app to the front. Your mouse and keyboard pause it only during a step that takes them over.
+data-chip: Background
+Background
+title: It plans every step and shows them, but touches nothing.
+data-chip: Dry run
+Dry run
+title: It points at where to click, and you do the clicking.
+data-chip: Guide
+Guide
+title: History: Your finished tasks. Open one to see it or run it again.
+aria-label: History
+data-chip: History
+title: Settings: Models, voice, privacy and shortcuts.
+aria-label: Settings
+data-chip: Settings
+Not listening. Click the mic or press K1 to talk.
+title: export the report
+export the report
+0:00
+step 1
+step 2
+The agent stopped unexpectedly
+title: Retry: Runs the same request again.
+aria-label: Retry
+data-chip: Retry
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
+data-chip: Collapse · K1
+
+## failed.agentFailed, panel
+(as before, but)
+- The agent stopped unexpectedly
++ The agent could not finish
+
+## failed.toolStopped, panel
+(as before, but)
+- The agent could not finish
++ The tool stopped responding
+
+## failed.notInstalled, panel
+(as before, but)
+- The tool stopped responding
++ The computer-use agent is not installed
+
+## failed.helperEnded, panel
+(as before, but)
+- The computer-use agent is not installed
++ The last task did not end, so openSkydive ended its helper
+
+## failed.notDriven, panel
+(as before, but)
+- The last task did not end, so openSkydive ended its helper
++ This bridge cannot be driven by another agent
+
+## failed.privateMode, panel
+(as before, but)
+- This bridge cannot be driven by another agent
++ Private mode is on, so the realtime model stopped. Run the task again: your own model runs it.
++ Check your provider, model ID, server address, or API key in Settings → Models.
++ Open Models
+
+## failed.noCredits, panel
+(as before, but)
+- Private mode is on, so the realtime model stopped. Run the task again: your own model runs it.
++ Your model account is out of credits.
+
+## failed.noCreditsAt, panel
+(as before, but)
+- Your model account is out of credits.
++ Your model account is out of credits. Add some at E1
+
+## failed.keyRefusedMac, panel
+(as before, but)
+- Your model account is out of credits. Add some at E1
++ The model key was refused. Paste a new one from the menu bar: Permissions and key…
+
+## failed.keyRefused, panel
+(as before, but)
+- The model key was refused. Paste a new one from the menu bar: Permissions and key…
++ The model key was refused. Paste a new one from the tray icon: Setup and keys…
+
+## failed.busy, panel
+(as before, but)
+- The model key was refused. Paste a new one from the tray icon: Setup and keys…
++ The model is busy right now. Try again in a moment.
+
+## failed.contextFull, panel
+(as before, but)
+- The model is busy right now. Try again in a moment.
++ The task's conversation grew longer than the model can read at once. Start a new task for the rest, or choose a model with a larger context window in Settings → Models.
+
+## failed.notAvailable, panel
+(as before, but)
+- The task's conversation grew longer than the model can read at once. Start a new task for the rest, or choose a model with a larger context window in Settings → Models.
++ That model isn't available. Pick another in Settings → Models.
+
+## failed.notAvailableSaid, panel
+(as before, but)
+- That model isn't available. Pick another in Settings → Models.
++ That model isn't available. Pick another in Settings → Models. The provider says: E1
+
+## failed.notOffered, panel
+(as before, but)
+- That model isn't available. Pick another in Settings → Models. The provider says: E1
++ The provider doesn't offer that model, or its address is wrong (404). Check both in Settings → Models.
+
+## failed.notOfferedSaid, panel
+(as before, but)
+- The provider doesn't offer that model, or its address is wrong (404). Check both in Settings → Models.
++ The provider doesn't offer that model, or its address is wrong (404). Check both in Settings → Models. The provider says: E1
+
+## failed.reasoningRefused, panel
+(as before, but)
+- The provider doesn't offer that model, or its address is wrong (404). Check both in Settings → Models. The provider says: E1
++ The model refused its earlier reasoning because openSkydive trims old screenshots. Choose the model by its full name, such as claude-sonnet-5-5, in Settings → Models.
+
+## failed.thinkingRefused, panel
+(as before, but)
+- The model refused its earlier reasoning because openSkydive trims old screenshots. Choose the model by its full name, such as claude-sonnet-5-5, in Settings → Models.
++ Anthropic refused openSkydive's thinking setting (beta thinking-binding-controls-2026-08-01), so openSkydive needs an update. Until then, choose another provider in Settings → Models.
+
+## failed.tooLarge, panel
+(as before, but)
+- Anthropic refused openSkydive's thinking setting (beta thinking-binding-controls-2026-08-01), so openSkydive needs an update. Until then, choose another provider in Settings → Models.
++ The model request was too large (HTTP 413). Start a new task for the remaining steps or choose a provider that accepts larger requests in Settings → Models.
+
+## failed.modelRefused, panel
+(as before, but)
+- The model request was too large (HTTP 413). Start a new task for the remaining steps or choose a provider that accepts larger requests in Settings → Models.
++ the model refused: E1
+
+## failed.brainCapped, panel
+(as before, but)
+- the model refused: E1
+- Check your provider, model ID, server address, or API key in Settings → Models.
+- Open Models
++ The realtime brain reached its spending limit ($E1); the task stops here.
+
+## failed.gaveUp, panel
+(as before, but)
+- The realtime brain reached its spending limit ($E1); the task stops here.
++ Stopped: the model's actions could not be carried out.
++ Check your provider, model ID, server address, or API key in Settings → Models.
++ Open Models
+
+## failed.noGeminiKey, panel
+(as before, but)
+- Stopped: the model's actions could not be carried out.
++ Streaming needs a Gemini API key. Add it in Settings → Models, or pick another mode there.
+
+## failed.noRegion, panel
+(as before, but)
+- Streaming needs a Gemini API key. Add it in Settings → Models, or pick another mode there.
+- Check your provider, model ID, server address, or API key in Settings → Models.
+- Open Models
++ Set DASHSCOPE_REGION to a priced region
+
+## failed.noDashscopeKey, panel
+(as before, but)
+- Set DASHSCOPE_REGION to a priced region
++ Missing DashScope credential
+
+## failed.unknownAgent, panel
+(as before, but)
+- Missing DashScope credential
++ E1=E1 is not an agent: set it to E1 for the classic agent, or to E1, 'default' or nothing for the default one
+
+## failed.unknownBrain, panel
+(as before, but)
+- E1=E1 is not an agent: set it to E1 for the classic agent, or to E1, 'default' or nothing for the default one
++ E1=E1 is not a brain: set it to E1, or leave it unset
+
+## failed.unknownProvider, panel
+(as before, but)
+- E1=E1 is not a brain: set it to E1, or leave it unset
++ Unknown provider E1. Choose one of: E1.
++ Check your provider, model ID, server address, or API key in Settings → Models.
++ Open Models
+
+## failed.setKey, panel
+(as before, but)
+- Unknown provider E1. Choose one of: E1.
++ Set E1 to use the E1 provider.
+
+## failed.noAddress, panel
+(as before, but)
+- Set E1 to use the E1 provider.
++ Enter the server's address in Settings → Models, or set E1.
+
+## failed.badAddress, panel
+(as before, but)
+- Enter the server's address in Settings → Models, or set E1.
+- Check your provider, model ID, server address, or API key in Settings → Models.
+- Open Models
++ E1 must be a E1:// address, or E1:// on this computer, without a user name, a query (?) or a fragment (#). A port must be a number from 0 to 65535.
+
+## failed.badKeyCharacter, panel
+(as before, but)
+- E1 must be a E1:// address, or E1:// on this computer, without a user name, a query (?) or a fragment (#). A port must be a number from 0 to 65535.
++ E1 contains a character that a key cannot have.
+
+## failed.gatewayUnsure, panel
+(as before, but)
+- E1 contains a character that a key cannot have.
++ The installed openJiuwen makes its model connection in a way openSkydive does not know, so the key could leave your gateway. Unset OPENSKYDIVE_GATEWAY_URL, or run the setup again.
++ Check your provider, model ID, server address, or API key in Settings → Models.
++ Open Models
+
+## failed.localOnly, panel
+(as before, but)
+- The installed openJiuwen makes its model connection in a way openSkydive does not know, so the key could leave your gateway. Unset OPENSKYDIVE_GATEWAY_URL, or run the setup again.
++ E1 must be the address of a model server on this computer, such as http://127.0.0.1:18094/v1: with this option, pictures and window text stay on this computer.
+
+## failed.localNoModel, panel
+(as before, but)
+- E1 must be the address of a model server on this computer, such as http://127.0.0.1:18094/v1: with this option, pictures and window text stay on this computer.
++ Set E1 to the model's name on the local server (mlx-vlm: the weights folder).
+
+## failed.localNotRunning, panel
+(as before, but)
+- Set E1 to the model's name on the local server (mlx-vlm: the weights folder).
++ No model server answers at E1. Start it, wait until it has loaded the model, then try again; or correct E1.
+
+## failed.localRefused, panel
+(as before, but)
+- No model server answers at E1. Start it, wait until it has loaded the model, then try again; or correct E1.
++ The local model server refused the request (E1).
+
+## failed.localRefusedSaid, panel
+(as before, but)
+- The local model server refused the request (E1).
++ The local model server refused the request (E1). E1
+
+## failed.localStopped, panel
+(as before, but)
+- The local model server refused the request (E1). E1
++ The local model server stopped before its answer was complete.
+
+## failed.localStoppedSaid, panel
+(as before, but)
+- The local model server stopped before its answer was complete.
++ The local model server stopped before its answer was complete. E1
+
+## failed.unpatched, panel
+(as before, but)
+- The local model server stopped before its answer was complete. E1
+- Check your provider, model ID, server address, or API key in Settings → Models.
+- Open Models
++ The computer-use driver installed here lacks openSkydive's patch E1, or has an older version of it. The driver needs compatible worker cleanup. Run scripts\setup-agent.ps1 on Windows, or scripts/setup-agent.sh on macOS and Linux.
+
+## failed.unpatchedElsewhere, panel
+(as before, but)
+- The computer-use driver installed here lacks openSkydive's patch E1, or has an older version of it. The driver needs compatible worker cleanup. Run scripts\setup-agent.ps1 on Windows, or scripts/setup-agent.sh on macOS and Linux.
++ The computer-use driver in the Python that OPENSKYDIVE_DRIVER_PYTHON names lacks openSkydive's patch E1, or has an older version of it. openSkydive's setup does not change that Python: install a driver with the patches of scripts/computer-use-patches there, or unset OPENSKYDIVE_DRIVER_PYTHON.
+
+## failed.driverUnreadable, panel
+(as before, but)
+- The computer-use driver in the Python that OPENSKYDIVE_DRIVER_PYTHON names lacks openSkydive's patch E1, or has an older version of it. openSkydive's setup does not change that Python: install a driver with the patches of scripts/computer-use-patches there, or unset OPENSKYDIVE_DRIVER_PYTHON.
++ The driver's Python in OPENSKYDIVE_DRIVER_PYTHON could not be asked for its driver: E1
+
+## failed.instantUnsure, panel
+(as before, but)
+- The driver's Python in OPENSKYDIVE_DRIVER_PYTHON could not be asked for its driver: E1
++ Timed out after sending input; the action may or may not have run.
+
+## failed.instantFailed, panel
+(as before, but)
+- Timed out after sending input; the action may or may not have run.
++ The instant desktop action failed.
+
+## failed.wechatEmpty, panel
+(as before, but)
+- The instant desktop action failed.
++ The WeChat message box is empty. Check the recipient and draft.
+
+## failed.wechatNotSent, panel
+(as before, but)
+- The WeChat message box is empty. Check the recipient and draft.
++ WeChat reported a failed send. Check the conversation.
+
+## failed.noSdk, panel
+(as before, but)
+- WeChat reported a failed send. Check the conversation.
++ Select an SDK before creating the project.
+
+## failed.blockedSave, panel
+(as before, but)
+- Select an SDK before creating the project.
++ An unrequested save was blocked. Check the edited text.
+
+## failed.blockedSubmit, panel
+(as before, but)
+- An unrequested save was blocked. Check the edited text.
++ An unrequested submit was blocked. Check the edited text.
+
+## failed.blockedSend, panel
+(as before, but)
+- An unrequested submit was blocked. Check the edited text.
++ An unrequested send was blocked. Check the edited text.
+
+## failed.blockedOverwrite, panel
+(as before, but)
+- An unrequested send was blocked. Check the edited text.
++ An unrequested overwrite was blocked. Check the edited text.
+
+## failed.sumUnchecked, panel
+(as before, but)
+- An unrequested overwrite was blocked. Check the edited text.
++ Could not verify the calculation and its result in the calculator.
+
+## failed.formUnchecked, panel
+(as before, but)
+- Could not verify the calculation and its result in the calculator.
++ Could not verify that every field and option is set as you asked.
+
+## failed.saveDenied, panel
+(as before, but)
+- Could not verify that every field and option is set as you asked.
++ TextEdit denied permission to save here. Please choose a writable folder.
+
+## failed.savePlace, panel
+(as before, but)
+- TextEdit denied permission to save here. Please choose a writable folder.
++ Could not verify the save location. Check the folder, filename and extension.
+
+## failed.saveText, panel
+(as before, but)
+- Could not verify the save location. Check the folder, filename and extension.
++ Could not verify the exact text. Check the content and capitalization.
+
+## failed.agentStopped, pill
+title: The agent stopped unexpectedly
+The agent stopped unexpectedly
+title: something may have changed; check the app
+something may have changed; check the app
+title: Retry: Runs the same request again.
+aria-label: Retry
+data-chip: Retry
+title: Dismiss: Closes this. A finished task stays in History.
+aria-label: Dismiss
+data-chip: Dismiss
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
+data-chip: Expand · K1
+
+## failed.agentFailed, pill
+(as before, but)
+- title: The agent stopped unexpectedly
+- The agent stopped unexpectedly
++ title: The agent could not finish
++ The agent could not finish
+
+## failed.toolStopped, pill
+(as before, but)
+- title: The agent could not finish
+- The agent could not finish
++ title: The tool stopped responding
++ The tool stopped responding
+
+## failed.notInstalled, pill
+(as before, but)
+- title: The tool stopped responding
+- The tool stopped responding
++ title: The computer-use agent is not installed
++ The computer-use agent is not installed
+
+## failed.helperEnded, pill
+(as before, but)
+- title: The computer-use agent is not installed
+- The computer-use agent is not installed
++ title: The last task did not end, so openSkydive ended its helper
++ The last task did not end, so openSkydive ended its helper
+
+## failed.notDriven, pill
+(as before, but)
+- title: The last task did not end, so openSkydive ended its helper
+- The last task did not end, so openSkydive ended its helper
++ title: This bridge cannot be driven by another agent
++ This bridge cannot be driven by another agent
+
+## failed.privateMode, pill
+(as before, but)
+- title: This bridge cannot be driven by another agent
+- This bridge cannot be driven by another agent
++ title: Private mode is on, so the realtime model stopped. Run the task again: your own model runs it.
++ Private mode is on, so the realtime model stopped. Run the task again: your own model runs it.
+
+## failed.noCredits, pill
+(as before, but)
+- title: Private mode is on, so the realtime model stopped. Run the task again: your own model runs it.
+- Private mode is on, so the realtime model stopped. Run the task again: your own model runs it.
++ title: Your model account is out of credits.
++ Your model account is out of credits.
+
+## failed.noCreditsAt, pill
+(as before, but)
+- title: Your model account is out of credits.
+- Your model account is out of credits.
++ title: Your model account is out of credits. Add some at E1
++ Your model account is out of credits. Add some at E1
+
+## failed.keyRefusedMac, pill
+(as before, but)
+- title: Your model account is out of credits. Add some at E1
+- Your model account is out of credits. Add some at E1
++ title: The model key was refused. Paste a new one from the menu bar: Permissions and key…
++ The model key was refused. Paste a new one from the menu bar: Permissions and key…
+
+## failed.keyRefused, pill
+(as before, but)
+- title: The model key was refused. Paste a new one from the menu bar: Permissions and key…
+- The model key was refused. Paste a new one from the menu bar: Permissions and key…
++ title: The model key was refused. Paste a new one from the tray icon: Setup and keys…
++ The model key was refused. Paste a new one from the tray icon: Setup and keys…
+
+## failed.busy, pill
+(as before, but)
+- title: The model key was refused. Paste a new one from the tray icon: Setup and keys…
+- The model key was refused. Paste a new one from the tray icon: Setup and keys…
++ title: The model is busy right now. Try again in a moment.
++ The model is busy right now. Try again in a moment.
+
+## failed.contextFull, pill
+(as before, but)
+- title: The model is busy right now. Try again in a moment.
+- The model is busy right now. Try again in a moment.
++ title: The task's conversation grew longer than the model can read at once. Start a new task for the rest, or choose a model with a larger context window in Settings → Models.
++ The task's conversation grew longer than the model can read at once. Start a new task for the rest, or choose a model with a larger context window in Settings → Models.
+
+## failed.notAvailable, pill
+(as before, but)
+- title: The task's conversation grew longer than the model can read at once. Start a new task for the rest, or choose a model with a larger context window in Settings → Models.
+- The task's conversation grew longer than the model can read at once. Start a new task for the rest, or choose a model with a larger context window in Settings → Models.
++ title: That model isn't available. Pick another in Settings → Models.
++ That model isn't available. Pick another in Settings → Models.
+
+## failed.notAvailableSaid, pill
+(as before, but)
+- title: That model isn't available. Pick another in Settings → Models.
+- That model isn't available. Pick another in Settings → Models.
++ title: That model isn't available. Pick another in Settings → Models. The provider says: E1
++ That model isn't available. Pick another in Settings → Models. The provider says: E1
+
+## failed.notOffered, pill
+(as before, but)
+- title: That model isn't available. Pick another in Settings → Models. The provider says: E1
+- That model isn't available. Pick another in Settings → Models. The provider says: E1
++ title: The provider doesn't offer that model, or its address is wrong (404). Check both in Settings → Models.
++ The provider doesn't offer that model, or its address is wrong (404). Check both in Settings → Models.
+
+## failed.notOfferedSaid, pill
+(as before, but)
+- title: The provider doesn't offer that model, or its address is wrong (404). Check both in Settings → Models.
+- The provider doesn't offer that model, or its address is wrong (404). Check both in Settings → Models.
++ title: The provider doesn't offer that model, or its address is wrong (404). Check both in Settings → Models. The provider says: E1
++ The provider doesn't offer that model, or its address is wrong (404). Check both in Settings → Models. The provider says: E1
+
+## failed.reasoningRefused, pill
+(as before, but)
+- title: The provider doesn't offer that model, or its address is wrong (404). Check both in Settings → Models. The provider says: E1
+- The provider doesn't offer that model, or its address is wrong (404). Check both in Settings → Models. The provider says: E1
++ title: The model refused its earlier reasoning because openSkydive trims old screenshots. Choose the model by its full name, such as claude-sonnet-5-5, in Settings → Models.
++ The model refused its earlier reasoning because openSkydive trims old screenshots. Choose the model by its full name, such as claude-sonnet-5-5, in Settings → Models.
+
+## failed.thinkingRefused, pill
+(as before, but)
+- title: The model refused its earlier reasoning because openSkydive trims old screenshots. Choose the model by its full name, such as claude-sonnet-5-5, in Settings → Models.
+- The model refused its earlier reasoning because openSkydive trims old screenshots. Choose the model by its full name, such as claude-sonnet-5-5, in Settings → Models.
++ title: Anthropic refused openSkydive's thinking setting (beta thinking-binding-controls-2026-08-01), so openSkydive needs an update. Until then, choose another provider in Settings → Models.
++ Anthropic refused openSkydive's thinking setting (beta thinking-binding-controls-2026-08-01), so openSkydive needs an update. Until then, choose another provider in Settings → Models.
+
+## failed.tooLarge, pill
+(as before, but)
+- title: Anthropic refused openSkydive's thinking setting (beta thinking-binding-controls-2026-08-01), so openSkydive needs an update. Until then, choose another provider in Settings → Models.
+- Anthropic refused openSkydive's thinking setting (beta thinking-binding-controls-2026-08-01), so openSkydive needs an update. Until then, choose another provider in Settings → Models.
++ title: The model request was too large (HTTP 413). Start a new task for the remaining steps or choose a provider that accepts larger requests in Settings → Models.
++ The model request was too large (HTTP 413). Start a new task for the remaining steps or choose a provider that accepts larger requests in Settings → Models.
+
+## failed.modelRefused, pill
+(as before, but)
+- title: The model request was too large (HTTP 413). Start a new task for the remaining steps or choose a provider that accepts larger requests in Settings → Models.
+- The model request was too large (HTTP 413). Start a new task for the remaining steps or choose a provider that accepts larger requests in Settings → Models.
++ title: the model refused: E1
++ the model refused: E1
+
+## failed.brainCapped, pill
+(as before, but)
+- title: the model refused: E1
+- the model refused: E1
++ title: The realtime brain reached its spending limit ($E1); the task stops here.
++ The realtime brain reached its spending limit ($E1); the task stops here.
+
+## failed.gaveUp, pill
+(as before, but)
+- title: The realtime brain reached its spending limit ($E1); the task stops here.
+- The realtime brain reached its spending limit ($E1); the task stops here.
++ title: Stopped: the model's actions could not be carried out.
++ Stopped: the model's actions could not be carried out.
+
+## failed.noGeminiKey, pill
+(as before, but)
+- title: Stopped: the model's actions could not be carried out.
+- Stopped: the model's actions could not be carried out.
++ title: Streaming needs a Gemini API key. Add it in Settings → Models, or pick another mode there.
++ Streaming needs a Gemini API key. Add it in Settings → Models, or pick another mode there.
+
+## failed.noRegion, pill
+(as before, but)
+- title: Streaming needs a Gemini API key. Add it in Settings → Models, or pick another mode there.
+- Streaming needs a Gemini API key. Add it in Settings → Models, or pick another mode there.
++ title: Set DASHSCOPE_REGION to a priced region
++ Set DASHSCOPE_REGION to a priced region
+
+## failed.noDashscopeKey, pill
+(as before, but)
+- title: Set DASHSCOPE_REGION to a priced region
+- Set DASHSCOPE_REGION to a priced region
++ title: Missing DashScope credential
++ Missing DashScope credential
+
+## failed.unknownAgent, pill
+(as before, but)
+- title: Missing DashScope credential
+- Missing DashScope credential
++ title: E1=E1 is not an agent: set it to E1 for the classic agent, or to E1, 'default' or nothing for the default one
++ E1=E1 is not an agent: set it to E1 for the classic agent, or to E1, 'default' or nothing for the default one
+
+## failed.unknownBrain, pill
+(as before, but)
+- title: E1=E1 is not an agent: set it to E1 for the classic agent, or to E1, 'default' or nothing for the default one
+- E1=E1 is not an agent: set it to E1 for the classic agent, or to E1, 'default' or nothing for the default one
++ title: E1=E1 is not a brain: set it to E1, or leave it unset
++ E1=E1 is not a brain: set it to E1, or leave it unset
+
+## failed.unknownProvider, pill
+(as before, but)
+- title: E1=E1 is not a brain: set it to E1, or leave it unset
+- E1=E1 is not a brain: set it to E1, or leave it unset
++ title: Unknown provider E1. Choose one of: E1.
++ Unknown provider E1. Choose one of: E1.
+
+## failed.setKey, pill
+(as before, but)
+- title: Unknown provider E1. Choose one of: E1.
+- Unknown provider E1. Choose one of: E1.
++ title: Set E1 to use the E1 provider.
++ Set E1 to use the E1 provider.
+
+## failed.noAddress, pill
+(as before, but)
+- title: Set E1 to use the E1 provider.
+- Set E1 to use the E1 provider.
++ title: Enter the server's address in Settings → Models, or set E1.
++ Enter the server's address in Settings → Models, or set E1.
+
+## failed.badAddress, pill
+(as before, but)
+- title: Enter the server's address in Settings → Models, or set E1.
+- Enter the server's address in Settings → Models, or set E1.
++ title: E1 must be a E1:// address, or E1:// on this computer, without a user name, a query (?) or a fragment (#). A port must be a number from 0 to 65535.
++ E1 must be a E1:// address, or E1:// on this computer, without a user name, a query (?) or a fragment (#). A port must be a number from 0 to 65535.
+
+## failed.badKeyCharacter, pill
+(as before, but)
+- title: E1 must be a E1:// address, or E1:// on this computer, without a user name, a query (?) or a fragment (#). A port must be a number from 0 to 65535.
+- E1 must be a E1:// address, or E1:// on this computer, without a user name, a query (?) or a fragment (#). A port must be a number from 0 to 65535.
++ title: E1 contains a character that a key cannot have.
++ E1 contains a character that a key cannot have.
+
+## failed.gatewayUnsure, pill
+(as before, but)
+- title: E1 contains a character that a key cannot have.
+- E1 contains a character that a key cannot have.
++ title: The installed openJiuwen makes its model connection in a way openSkydive does not know, so the key could leave your gateway. Unset OPENSKYDIVE_GATEWAY_URL, or run the setup again.
++ The installed openJiuwen makes its model connection in a way openSkydive does not know, so the key could leave your gateway. Unset OPENSKYDIVE_GATEWAY_URL, or run the setup again.
+
+## failed.localOnly, pill
+(as before, but)
+- title: The installed openJiuwen makes its model connection in a way openSkydive does not know, so the key could leave your gateway. Unset OPENSKYDIVE_GATEWAY_URL, or run the setup again.
+- The installed openJiuwen makes its model connection in a way openSkydive does not know, so the key could leave your gateway. Unset OPENSKYDIVE_GATEWAY_URL, or run the setup again.
++ title: E1 must be the address of a model server on this computer, such as http://127.0.0.1:18094/v1: with this option, pictures and window text stay on this computer.
++ E1 must be the address of a model server on this computer, such as http://127.0.0.1:18094/v1: with this option, pictures and window text stay on this computer.
+
+## failed.localNoModel, pill
+(as before, but)
+- title: E1 must be the address of a model server on this computer, such as http://127.0.0.1:18094/v1: with this option, pictures and window text stay on this computer.
+- E1 must be the address of a model server on this computer, such as http://127.0.0.1:18094/v1: with this option, pictures and window text stay on this computer.
++ title: Set E1 to the model's name on the local server (mlx-vlm: the weights folder).
++ Set E1 to the model's name on the local server (mlx-vlm: the weights folder).
+
+## failed.localNotRunning, pill
+(as before, but)
+- title: Set E1 to the model's name on the local server (mlx-vlm: the weights folder).
+- Set E1 to the model's name on the local server (mlx-vlm: the weights folder).
++ title: No model server answers at E1. Start it, wait until it has loaded the model, then try again; or correct E1.
++ No model server answers at E1. Start it, wait until it has loaded the model, then try again; or correct E1.
+
+## failed.localRefused, pill
+(as before, but)
+- title: No model server answers at E1. Start it, wait until it has loaded the model, then try again; or correct E1.
+- No model server answers at E1. Start it, wait until it has loaded the model, then try again; or correct E1.
++ title: The local model server refused the request (E1).
++ The local model server refused the request (E1).
+
+## failed.localRefusedSaid, pill
+(as before, but)
+- title: The local model server refused the request (E1).
+- The local model server refused the request (E1).
++ title: The local model server refused the request (E1). E1
++ The local model server refused the request (E1). E1
+
+## failed.localStopped, pill
+(as before, but)
+- title: The local model server refused the request (E1). E1
+- The local model server refused the request (E1). E1
++ title: The local model server stopped before its answer was complete.
++ The local model server stopped before its answer was complete.
+
+## failed.localStoppedSaid, pill
+(as before, but)
+- title: The local model server stopped before its answer was complete.
+- The local model server stopped before its answer was complete.
++ title: The local model server stopped before its answer was complete. E1
++ The local model server stopped before its answer was complete. E1
+
+## failed.unpatched, pill
+(as before, but)
+- title: The local model server stopped before its answer was complete. E1
+- The local model server stopped before its answer was complete. E1
++ title: The computer-use driver installed here lacks openSkydive's patch E1, or has an older version of it. The driver needs compatible worker cleanup. Run scripts\setup-agent.ps1 on Windows, or scripts/setup-agent.sh on macOS and Linux.
++ The computer-use driver installed here lacks openSkydive's patch E1, or has an older version of it. The driver needs compatible worker cleanup. Run scripts\setup-agent.ps1 on Windows, or scripts/setup-agent.sh on macOS and Linux.
+
+## failed.unpatchedElsewhere, pill
+(as before, but)
+- title: The computer-use driver installed here lacks openSkydive's patch E1, or has an older version of it. The driver needs compatible worker cleanup. Run scripts\setup-agent.ps1 on Windows, or scripts/setup-agent.sh on macOS and Linux.
+- The computer-use driver installed here lacks openSkydive's patch E1, or has an older version of it. The driver needs compatible worker cleanup. Run scripts\setup-agent.ps1 on Windows, or scripts/setup-agent.sh on macOS and Linux.
++ title: The computer-use driver in the Python that OPENSKYDIVE_DRIVER_PYTHON names lacks openSkydive's patch E1, or has an older version of it. openSkydive's setup does not change that Python: install a driver with the patches of scripts/computer-use-patches there, or unset OPENSKYDIVE_DRIVER_PYTHON.
++ The computer-use driver in the Python that OPENSKYDIVE_DRIVER_PYTHON names lacks openSkydive's patch E1, or has an older version of it. openSkydive's setup does not change that Python: install a driver with the patches of scripts/computer-use-patches there, or unset OPENSKYDIVE_DRIVER_PYTHON.
+
+## failed.driverUnreadable, pill
+(as before, but)
+- title: The computer-use driver in the Python that OPENSKYDIVE_DRIVER_PYTHON names lacks openSkydive's patch E1, or has an older version of it. openSkydive's setup does not change that Python: install a driver with the patches of scripts/computer-use-patches there, or unset OPENSKYDIVE_DRIVER_PYTHON.
+- The computer-use driver in the Python that OPENSKYDIVE_DRIVER_PYTHON names lacks openSkydive's patch E1, or has an older version of it. openSkydive's setup does not change that Python: install a driver with the patches of scripts/computer-use-patches there, or unset OPENSKYDIVE_DRIVER_PYTHON.
++ title: The driver's Python in OPENSKYDIVE_DRIVER_PYTHON could not be asked for its driver: E1
++ The driver's Python in OPENSKYDIVE_DRIVER_PYTHON could not be asked for its driver: E1
+
+## failed.instantUnsure, pill
+(as before, but)
+- title: The driver's Python in OPENSKYDIVE_DRIVER_PYTHON could not be asked for its driver: E1
+- The driver's Python in OPENSKYDIVE_DRIVER_PYTHON could not be asked for its driver: E1
++ title: Timed out after sending input; the action may or may not have run.
++ Timed out after sending input; the action may or may not have run.
+
+## failed.instantFailed, pill
+(as before, but)
+- title: Timed out after sending input; the action may or may not have run.
+- Timed out after sending input; the action may or may not have run.
++ title: The instant desktop action failed.
++ The instant desktop action failed.
+
+## failed.wechatEmpty, pill
+(as before, but)
+- title: The instant desktop action failed.
+- The instant desktop action failed.
++ title: The WeChat message box is empty. Check the recipient and draft.
++ The WeChat message box is empty. Check the recipient and draft.
+
+## failed.wechatNotSent, pill
+(as before, but)
+- title: The WeChat message box is empty. Check the recipient and draft.
+- The WeChat message box is empty. Check the recipient and draft.
++ title: WeChat reported a failed send. Check the conversation.
++ WeChat reported a failed send. Check the conversation.
+
+## failed.noSdk, pill
+(as before, but)
+- title: WeChat reported a failed send. Check the conversation.
+- WeChat reported a failed send. Check the conversation.
++ title: Select an SDK before creating the project.
++ Select an SDK before creating the project.
+
+## failed.blockedSave, pill
+(as before, but)
+- title: Select an SDK before creating the project.
+- Select an SDK before creating the project.
++ title: An unrequested save was blocked. Check the edited text.
++ An unrequested save was blocked. Check the edited text.
+
+## failed.blockedSubmit, pill
+(as before, but)
+- title: An unrequested save was blocked. Check the edited text.
+- An unrequested save was blocked. Check the edited text.
++ title: An unrequested submit was blocked. Check the edited text.
++ An unrequested submit was blocked. Check the edited text.
+
+## failed.blockedSend, pill
+(as before, but)
+- title: An unrequested submit was blocked. Check the edited text.
+- An unrequested submit was blocked. Check the edited text.
++ title: An unrequested send was blocked. Check the edited text.
++ An unrequested send was blocked. Check the edited text.
+
+## failed.blockedOverwrite, pill
+(as before, but)
+- title: An unrequested send was blocked. Check the edited text.
+- An unrequested send was blocked. Check the edited text.
++ title: An unrequested overwrite was blocked. Check the edited text.
++ An unrequested overwrite was blocked. Check the edited text.
+
+## failed.sumUnchecked, pill
+(as before, but)
+- title: An unrequested overwrite was blocked. Check the edited text.
+- An unrequested overwrite was blocked. Check the edited text.
++ title: Could not verify the calculation and its result in the calculator.
++ Could not verify the calculation and its result in the calculator.
+
+## failed.formUnchecked, pill
+(as before, but)
+- title: Could not verify the calculation and its result in the calculator.
+- Could not verify the calculation and its result in the calculator.
++ title: Could not verify that every field and option is set as you asked.
++ Could not verify that every field and option is set as you asked.
+
+## failed.saveDenied, pill
+(as before, but)
+- title: Could not verify that every field and option is set as you asked.
+- Could not verify that every field and option is set as you asked.
++ title: TextEdit denied permission to save here. Please choose a writable folder.
++ TextEdit denied permission to save here. Please choose a writable folder.
+
+## failed.savePlace, pill
+(as before, but)
+- title: TextEdit denied permission to save here. Please choose a writable folder.
+- TextEdit denied permission to save here. Please choose a writable folder.
++ title: Could not verify the save location. Check the folder, filename and extension.
++ Could not verify the save location. Check the folder, filename and extension.
+
+## failed.saveText, pill
+(as before, but)
+- title: Could not verify the save location. Check the folder, filename and extension.
+- Could not verify the save location. Check the folder, filename and extension.
++ title: Could not verify the exact text. Check the content and capitalization.
++ Could not verify the exact text. Check the content and capitalization.
+
+## nothing changed
+Failed
+title: export the report
+↳ export the report
+title: Starts fresh. The last task is not passed on.
+New task
+placeholder: Follow up
+aria-label: What to do
+title: Start listening
+aria-label: Microphone
+data-chip: Talk · K2
+aria-label: Mode
+title: It clicks and types for you, with the app in front.
+data-chip: Act
+Act
+title: It clicks and types for you, without bringing the app to the front. Your mouse and keyboard pause it only during a step that takes them over.
+data-chip: Background
+Background
+title: It plans every step and shows them, but touches nothing.
+data-chip: Dry run
+Dry run
+title: It points at where to click, and you do the clicking.
+data-chip: Guide
+Guide
+title: History: Your finished tasks. Open one to see it or run it again.
+aria-label: History
+data-chip: History
+title: Settings: Models, voice, privacy and shortcuts.
+aria-label: Settings
+data-chip: Settings
+Not listening. Click the mic or press K1 to talk.
+title: export the report
+export the report
+0:00
+E1
+nothing changed
+title: Retry: Runs the same request again.
+aria-label: Retry
+data-chip: Retry
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
+data-chip: Collapse · K1
+
 ## mascot prompt
 aria-label: openSkydive: Listening

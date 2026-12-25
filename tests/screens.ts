@@ -1,6 +1,7 @@
+import messages from "../bridge/openskydive_bridge/messages.json";
 import { fill, LOCALES, textIn } from "../src/i18n";
 import { initialState, isRunning, reduce, type OverlayInput, type OverlayState, type Phase, type Preferences } from "../src/core/overlayState";
-import type { VoiceProvider, VoiceSource } from "../src/core/protocol";
+import type { Say, VoiceProvider, VoiceSource } from "../src/core/protocol";
 import { readable, wordsOf, type Said } from "../src/core/said";
 import { defaultBindings, NO_KEY_LABELS } from "../src/core/shortcuts";
 import type { BrainId, BrainStatus, HistoryItem, LocalModelStatus, Settings } from "../src/settings/api";
@@ -149,6 +150,10 @@ const pictures = (provider: VoiceProvider): OverlayInput =>
 const steer: OverlayInput = { type: "ui/steer", text: "as a pdf" };
 const steered = (state: "taken" | "read" | "not_taken"): OverlayInput => ({ type: "steer", task: "t1", state });
 const FAILED_LINK = "Voice connection failed.";
+
+/** Every sentence of the bridge in this group, by its code, with a word for each value. */
+const told = (group: keyof typeof messages): [string, Say][] =>
+  Object.entries(messages[group]).map(([key, text]) => [`${group}.${key}`, { code: `${group}.${key}`, values: Object.fromEntries([...text.matchAll(/\{(\w+)\}/g)].map(([, name]) => [name, "E1"])) }]);
 
 /** A page whose question is further down than can be seen. */
 const BELOW: Seeing = {
@@ -318,6 +323,9 @@ const BAR: [string, Screen][] = [
       createMascotView(root, { invoke: async () => undefined }, () => () => {})(name === "working" ? { ...state, phase: "working" } : name.endsWith("named") ? { ...state, phase: "guiding" } : state);
     },
   ]),
+  ...(["panel", "pill"] as const).flatMap((view) => told("failed").map(([code, reason]): [string, Screen] => [
+    `${code}, ${view}`, bar({ inputs: [...working, { ...failed("R1"), say: { reason, detail: { code: "after.mayHaveChanged", values: {} } } } as OverlayInput], more: { view } })])),
+  ["nothing changed", bar({ inputs: [...sent, { ...failed("E1", "D1"), say: { detail: { code: "after.nothingChanged", values: {} } } } as OverlayInput], more: { view: "panel" } })],
   ["mascot prompt", (root, tag) => createMascotView(root, { invoke: async () => undefined }, () => () => {})(reduce(initialState({ uiLocale: tag }), open))],
 ];
 
