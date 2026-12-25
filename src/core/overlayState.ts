@@ -1,6 +1,6 @@
 import { isPreviewDataUrl, isScreenText, isTarget, type AgentEvent, type Mode, type OverlayMode, type SteerState, type VoiceProvider, type VoiceSource, type VoiceState } from "./protocol";
 import { isDemoModel } from "./modelRef";
-import { resolveUiLocale, type UiLocale } from "../i18n";
+import { fill, resolveUiLocale, textIn, type UiLocale } from "../i18n";
 import type { Settings } from "../settings/api";
 import { heardWords, inSentenceCase } from "./format";
 
@@ -109,6 +109,7 @@ export function chosenIn(settings: Pick<Settings, "micOn" | "defaultView" | "pri
 }
 
 export const PICK_APP = "Pick the app to share";
+export const PICK_APP_DETAIL = "Private mode is on. Choose the app in Settings → Privacy and safety.";
 export const SETTINGS_UNREAD = "Your settings could not be read";
 
 /**
@@ -153,14 +154,11 @@ export interface ConfirmRequest {
   unseenYes: number;
 }
 
-/** How the bar's answer to a too early yes begins; no notice of the bridge does. */
-const NOT_ALLOWED = "Not allowed";
-
 /** What a spoken yes gets that came too early: what to do, naming the question's own allow button. */
-export const unseenYes = ({ allow, picture }: ConfirmRequest): string =>
-  picture === "missing"
-    ? `${NOT_ALLOWED}: the question's picture cannot be shown. Say no or press Skip`
-    : `${NOT_ALLOWED} yet: the whole question was not in view. Read it, then say yes again or press ${allow || "Allow"}`;
+export function unseenYes({ allow, picture }: ConfirmRequest, locale: UiLocale): string {
+  const { ask } = textIn(locale).bar;
+  return picture === "missing" ? ask.earlyYesNoPicture : fill(ask.earlyYes, { allow: allow || ask.allow });
+}
 
 /** Only an unambiguous, local request may replace a paused task on an explicit click. */
 export function replaceableVoiceRequest(state: OverlayState): boolean {
@@ -304,6 +302,8 @@ export interface OverlayState {
   liveVoice: LiveVoice;
   /** What voice could not pass on, shown on the pill for a few seconds over other voice and task lines; "" when none. */
   voiceAlert: string;
+  /** `voiceAlert` answers a yes that came too early, so it goes with its question. */
+  earlyYes: boolean;
   /** The request said while a task ran, which starts when the task ends by itself; `null` when none waits. */
   voiceNext: { text: string; count: number } | null;
   /** The model this task's run asks, as the bridge said when the run began; `null` until it says. */
@@ -498,6 +498,7 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     handsNotice: "",
     liveVoice: LIVE_VOICE_OFF,
     voiceAlert: "",
+    earlyYes: false,
     voiceNext: null,
     taskModel: null,
     demo: false,
@@ -544,6 +545,7 @@ const toIdle = (state: OverlayState): OverlayState => ({
   micTaken: state.micTaken,
   liveVoice: { ...state.liveVoice, listening: false },
   voiceAlert: state.voiceAlert,
+  earlyYes: state.earlyYes,
   voiceNext: state.voiceNext,
   continuous: state.continuous,
   draft: state.typed ? state.draft : "",
@@ -676,8 +678,7 @@ function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submi
   const turns = state.task === null ? state.turns : [...state.turns, { request: adoptedRequest(state), summary: state.message }];
   const fromAgent = action.fromAgent === true || (state.fromAgent && turns.length > 0);
   if (sharing.kind === "unpicked") {
-    const detail = "Private mode is on. Choose the app in Settings → Privacy and safety.";
-    return { ...toIdle(state), phase: "failed", request: text, message: PICK_APP, detail, turns, fromAgent, agentsMode: action.agentsMode };
+    return { ...toIdle(state), phase: "failed", request: text, message: PICK_APP, detail: PICK_APP_DETAIL, turns, fromAgent, agentsMode: action.agentsMode };
   }
   return {
     ...afterSending(state, text),
@@ -791,7 +792,7 @@ function nextGuide(state: OverlayState): OverlayState {
   return guideComplete(state) ? endGuide(state) : state;
 }
 
-const GUIDE_FINISHED = "Guide finished";
+export const GUIDE_FINISHED = "Guide finished";
 
 const endGuide = (state: OverlayState): OverlayState =>
   ended({ ...state, phase: "done", guides: [], guideIndex: 0, message: state.message || GUIDE_FINISHED });
@@ -933,7 +934,7 @@ function tooEarlyYes(state: OverlayState): OverlayState {
   const { confirm, view, phase } = state;
   if (confirm === null || phase !== "confirm") return state;
   const returnTo = view === "panel" ? confirm.returnTo : view;
-  return { ...state, view: "panel", voiceAlert: unseenYes(confirm), confirm: { ...confirm, returnTo, unseenYes: confirm.unseenYes + 1 } };
+  return { ...state, view: "panel", voiceAlert: unseenYes(confirm, state.uiLocale), earlyYes: true, confirm: { ...confirm, returnTo, unseenYes: confirm.unseenYes + 1 } };
 }
 
 const MIC_ACTIONS: readonly string[] = ["ui/listen", "ui/heldWords", "ui/toggleMic", "ui/micBack", "ui/micStopped", "ui/micWanted"] satisfies MicAction["type"][];
@@ -1180,9 +1181,9 @@ function closeDrawer(state: OverlayState): OverlayState {
 
 /** "Say yes again" is true only while its question is asked: not once it was answered, withdrawn, replaced or paused on. */
 function dropStaleYes(state: OverlayState): OverlayState {
-  const { confirm, phase, voiceAlert } = state;
+  const { confirm, phase, earlyYes } = state;
   const asks = phase === "confirm" && confirm !== null && confirm.unseenYes > 0;
-  return asks || !voiceAlert.startsWith(NOT_ALLOWED) ? state : { ...state, voiceAlert: "" };
+  return asks || !earlyYes ? state : { ...state, voiceAlert: "", earlyYes: false };
 }
 
 const letGoOfMic = (state: OverlayState): OverlayState =>
@@ -1214,8 +1215,8 @@ function reduceActivity(state: OverlayState, { state: now, text, resumes }: Extr
 export const alertIn = (event: AgentEvent): string | null => (event.type === "helper_ended" ? event.reason : event.type === "voice_alert" ? event.text : null);
 
 function reduceAlert(state: OverlayState, event: Extract<AgentEvent, { type: "helper_ended" | "voice_alert" }>): OverlayState {
-  if (event.type === "helper_ended") return { ...state, voiceAlert: event.reason };
-  return state.liveVoice.on && event.text !== "" ? { ...state, voiceAlert: event.text } : state;
+  if (event.type === "helper_ended") return { ...state, voiceAlert: event.reason, earlyYes: false };
+  return state.liveVoice.on && event.text !== "" ? { ...state, voiceAlert: event.text, earlyYes: false } : state;
 }
 
 const QWEN_RECOVERY_NOTES = new Set([
@@ -1235,7 +1236,7 @@ export function reduce(state: OverlayState, input: OverlayInput): OverlayState {
   }
   if (input.type === "helper_ended" || input.type === "voice_alert") return reduceAlert(state, input);
   if (input.type === "voice_intent") {
-    const liveVoice = { ...state.liveVoice, note: intentNote(input) };
+    const liveVoice = { ...state.liveVoice, note: intentNote(input, state.uiLocale) };
     // A lost instruction can be reviewed and sent manually. Never turn a transcript into a command.
     if (input.intent === "pause" && input.done && input.heard.trim() && state.phase === "paused" &&
         liveVoice.on && state.sharing.kind === "all" && !state.confirm && !state.draft && !state.fromAgent &&
@@ -1243,7 +1244,7 @@ export function reduce(state: OverlayState, input: OverlayInput): OverlayState {
         (input.note === "没听清，任务已暂停，请再说一遍" || input.note === "Didn't catch that: paused. Repeat the instruction or press Resume." ||
           (liveVoice.provider === "qwen" && QWEN_RECOVERY_NOTES.has(input.note))) &&
         state.voiceAlert === `${input.note}: “${input.heard}”`) {
-      const note = state.uiLocale === "zh-CN" ? "改令未送达，请核对输入框中的内容后再提交。" : "Change not delivered. Review the draft before sending.";
+      const note = textIn(state.uiLocale).bar.change.lost;
       return { ...state, liveVoice: { ...liveVoice, note }, ...giveBack(state, input.heard) };
     }
     return { ...state, liveVoice };
@@ -1272,9 +1273,9 @@ function closeStaleConfirm(before: ConfirmRequest | null, state: OverlayState): 
 }
 
 // What the app says when the agent goes away with voice on: VOICE_LOST in src-tauri/src/agent.rs, word for word.
-const VOICE_LOST = "Voice stopped with the agent. Turn Cloud voice on again.";
+export const VOICE_LOST = "Voice stopped with the agent. Turn Cloud voice on again.";
 /** What the bar says when the voice that started with it did not connect. */
-const VOICE_NOT_CONNECTED = "Cloud voice could not connect, so it is off.";
+export const VOICE_NOT_CONNECTED = "Cloud voice could not connect, so it is off.";
 
 /** The bridge started after voice was lost says "off" without a reason: the loss stays readable. */
 function voiceNote(before: LiveVoice, event: Extract<AgentEvent, { type: "live_voice" }>): string {
@@ -1308,10 +1309,11 @@ function reduceLiveVoice(state: OverlayState, event: Extract<AgentEvent, { type:
 }
 
 /** What was heard and done, as the bar shows it: the user's words, then what voice did with them. */
-function intentNote(event: Extract<AgentEvent, { type: "voice_intent" }>): string {
-  const heard = event.heard === "" ? "" : `Heard "${heardWords(event.heard)}": `;
-  if (event.intent === "cancel_next") return `${heard}next request cancelled`;
+function intentNote(event: Extract<AgentEvent, { type: "voice_intent" }>, locale: UiLocale): string {
+  const text = textIn(locale).cloudVoice;
+  const heard = (outcome: string): string => (event.heard === "" ? outcome : fill(text.heard, { words: heardWords(event.heard), outcome }));
+  if (event.intent === "cancel_next") return heard(text.cancelledNext);
   const what =
     event.intent === "answer" && event.done ? event.note || event.intent : event.text === "" ? event.intent : `${event.intent} "${inSentenceCase(event.text)}"`;
-  return `${heard}${what}${event.done ? "" : ` (not done: ${event.note})`}`;
+  return heard(event.done ? what : fill(text.notDone, { outcome: what, reason: event.note }));
 }

@@ -4,7 +4,7 @@ import { ACTIONS, findClashes, isGlobal, keysLabel, keysOf, recordedKeys, usedBy
 import { fill, LOCALES, resolveUiLocale, textIn } from "../i18n";
 import { el } from "../ui/dom";
 import { repositoryLink } from "../ui/starPrompt";
-import { dictationNote, VOICE_UNAVAILABLE } from "../ui/voice";
+import { dictationNote } from "../ui/voice";
 import type { View } from "../core/overlayState";
 import { modelCheckHint, classifyModelConnection, type Appearance, type HistoryItem, type Install, type Language, type Settings, type SettingsApi, type UpdateStatus } from "./api";
 import { Drafts, hasUnsaved } from "./drafts";
@@ -493,7 +493,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     input.disabled = true;
     return field(label, input, why);
   };
-  const voiceUnavailable = voiceWhy ?? `${VOICE_UNAVAILABLE}.`;
+  const voiceUnavailable = voiceWhy ?? `${textIn(resolveUiLocale(stored.now.uiLanguage)).dictation.unavailable}.`;
 
   const setupCheck = (): HTMLElement => {
     const zh = chinese();
@@ -615,10 +615,10 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   };
 
   // Cloud voice does not start with the bar on Linux (`voiceOnOpen` in main.ts).
-  const makeVoicePane = () => new VoicePane({ zh: chinese(), setup: api.voiceSetup, keeper: api.voiceKeeper, startsWithBar: api.platform() !== "linux",
+  const makeVoicePane = () => new VoicePane({ zh: chinese(), locale: resolveUiLocale(stored.now.uiLanguage), setup: api.voiceSetup, keeper: api.voiceKeeper, startsWithBar: api.platform() !== "linux",
     dictation: chinese() && voice
       ? "说话时，文字会出现在输入框中。" + (onDevice ? "语音仅在这台 Mac 上转写。" : "系统听写可能将音频发送给系统提供商，例如 Windows 上的微软。")
-      : dictationNote({ available: voice, reason: voiceWhy, onDevice }) });
+      : dictationNote({ available: voice, reason: voiceWhy, onDevice }, textIn(resolveUiLocale(stored.now.uiLanguage)).dictation) });
 
   let voicePane = makeVoicePane();
   let displayed = resolveUiLocale(stored.now.uiLanguage);
@@ -821,7 +821,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
             el("li", { "data-outcome": entry.outcome }, [
               el("span", { class: "request" }, [inSentenceCase(entry.request)]),
               el("span", { class: "summary" }, [entry.summary || entry.outcome]),
-              el("span", { class: "meta" }, [historyMeta(entry.steps, entry.durationMs, zh)]),
+              el("span", { class: "meta" }, [historyMeta(entry.steps, entry.durationMs, displayed)]),
               el("span", { class: "when" }, [new Date(entry.atMs).toLocaleString()]),
             ]),
           ),
@@ -842,7 +842,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       into.append(
         update.line,
         toggle(zh ? "检查更新" : "Check for updates", "checkUpdates", zh ? "每天向 GitHub 查询一次最新版本。仅在你点击后安装。" : "Asks GitHub once a day for the latest release. Nothing is installed until you click."),
-        repositoryLink(() => api.openRepository()),
+        repositoryLink(() => api.openRepository(), displayed),
       );
     },
   };

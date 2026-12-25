@@ -1,4 +1,5 @@
 import { clicks, isRunning, taskMode, type OverlayState } from "../core/overlayState";
+import { textIn, type UiLocale } from "../i18n";
 import { el } from "./dom";
 
 const KEY = "openskydive.starPrompt";
@@ -14,8 +15,8 @@ function save(value: string): boolean {
   }
 }
 
-export function repositoryLink(open: () => Promise<void>): HTMLElement {
-  const button = el("button", { type: "button", class: "btn" }, ["Star on GitHub"]);
+export function repositoryLink(open: () => Promise<void>, locale: UiLocale): HTMLElement {
+  const button = el("button", { type: "button", class: "btn" }, [textIn(locale).bar.star.open]);
   const row = el("div", { class: "actions" }, [button]);
   button.onclick = async () => {
     save("shown");
@@ -53,20 +54,24 @@ export function starPrompt(open: (() => Promise<void>) | undefined) {
   const node = el("div", { class: "star-prompt" });
   if (!open) return { node, update: () => {} };
   const hide = () => { if (node.firstChild) node.replaceChildren(); };
-  const link = repositoryLink(async () => {
-    await open();
-    hide();
-  });
-  for (const label of ["Already starred", "Hide"]) {
-    const button = el("button", { type: "button", class: "btn" }, [label]);
-    button.onclick = hide;
-    link.append(button);
-  }
+  const ask = (locale: UiLocale): (string | HTMLElement)[] => {
+    const { star } = textIn(locale).bar;
+    const link = repositoryLink(async () => {
+      await open();
+      hide();
+    }, locale);
+    for (const label of [star.already, star.hide]) {
+      const button = el("button", { type: "button", class: "btn" }, [label]);
+      button.onclick = hide;
+      link.append(button);
+    }
+    return [star.ask, link];
+  };
   const due = trackCompletions();
   function update(state: OverlayState): void {
     const ready = due(state);
     if (state.view !== "panel" || state.phase !== "done") return hide();
-    if (ready) node.append("Enjoying openSkydive?", link);
+    if (ready) node.append(...ask(state.uiLocale));
   }
   return { node, update };
 }

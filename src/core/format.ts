@@ -1,3 +1,5 @@
+import { counted, textIn, type UiLocale } from "../i18n";
+
 /** Minutes and seconds, as shown in the pill: 7000 ms is "0:07". */
 export function elapsed(ms: number): string {
   const seconds = Math.floor(Math.max(0, ms) / 1000);
@@ -43,19 +45,20 @@ const DAY_MS = 86_400_000;
 const dayStart = (ms: number): number => Date.parse(new Date(ms).toDateString());
 
 /** When a task ended, as short as it can be said: the time today, then the day, then the date. */
-export function historyWhen(atMs: number, now: number, zh = false): string {
+export function historyWhen(atMs: number, now: number, locale: UiLocale = "en"): string {
   const at = new Date(atMs);
   // Rounded: a day with a clock change is 23 or 25 hours long.
   const days = Math.round((dayStart(now) - dayStart(atMs)) / DAY_MS);
+  const tag = locale === "en" ? "en-US" : locale;
   if (days <= 0) return at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  if (days === 1) return zh ? "昨天" : "Yesterday";
-  if (days < 7) return at.toLocaleDateString(zh ? "zh-CN" : "en-US", { weekday: "long" });
+  if (days === 1) return textIn(locale).history.yesterday;
+  if (days < 7) return at.toLocaleDateString(tag, { weekday: "long" });
   const year = at.getFullYear() === new Date(now).getFullYear() ? {} : { year: "numeric" as const };
-  return at.toLocaleDateString(zh ? "zh-CN" : "en-US", { month: "short", day: "numeric", ...year });
+  return at.toLocaleDateString(tag, { month: "short", day: "numeric", ...year });
 }
 
 /** The quiet detail under a History entry. Entries written before durations were kept have none to show. */
-export function historyMeta(steps: number, durationMs?: number | null, zh = false): string {
-  const counted = zh ? `${steps} 步` : steps === 1 ? "1 step" : `${steps} steps`;
-  return durationMs === undefined || durationMs === null ? counted : `${counted} · ${duration(durationMs)}`;
+export function historyMeta(steps: number, durationMs?: number | null, locale: UiLocale = "en"): string {
+  const taken = counted(textIn(locale).history.steps, steps, locale);
+  return durationMs === undefined || durationMs === null ? taken : `${taken} · ${duration(durationMs)}`;
 }

@@ -179,5 +179,423 @@
     "recoveryVoiceHint": "请到 设置 → 语音 检查麦克风权限或语音配置。",
     "recoveryPermissionsHint": "请打开引导向导完成辅助功能和录屏权限授权。",
     "recoveryPrivacyHint": "请到 设置 → 隐私与安全 选择允许操作的应用。"
+  },
+  "bar": {
+    "status": {
+      "prompt": "准备就绪",
+      "thinking": "思考中",
+      "working": "执行中",
+      "guiding": "引导中",
+      "paused": "已暂停",
+      "confirm": "等待确认",
+      "undone": "已撤销",
+      "done": "已完成",
+      "failed": "失败",
+      "stopped": "已停止"
+    },
+    "buttons": {
+      "expand": {
+        "label": "展开",
+        "help": "查看结果并提出后续要求。"
+      },
+      "showSteps": {
+        "label": "查看步骤",
+        "help": "查看已完成的步骤，并可修改任务。"
+      },
+      "unfold": {
+        "label": "显示追问",
+        "help": "可从已停止的任务继续。"
+      },
+      "pause": {
+        "label": "暂停",
+        "help": "暂停任务，直到你点击继续。"
+      },
+      "paused": {
+        "label": "暂停",
+        "help": "任务已暂停。"
+      },
+      "stop": {
+        "label": "停止",
+        "help": "立即结束任务，快捷键在任何应用中都有效。"
+      },
+      "resume": {
+        "label": "继续",
+        "help": "从暂停处继续。"
+      },
+      "dismiss": {
+        "label": "关闭",
+        "help": "关闭提示，已完成的任务保留在历史中。"
+      },
+      "retry": {
+        "label": "重试",
+        "help": "再次执行同一请求。"
+      },
+      "runForReal": {
+        "label": "实际执行",
+        "help": "在前台执行模式下执行同一请求。"
+      },
+      "followUp": {
+        "label": "追问",
+        "help": "继续提出要求，会记住此任务。"
+      },
+      "followUpStopped": {
+        "label": "追问",
+        "help": "从已停止的任务继续。"
+      }
+    },
+    "panel": {
+      "history": {
+        "label": "历史",
+        "help": "已完成的任务，可再次查看或执行。"
+      },
+      "settings": {
+        "label": "设置",
+        "help": "模型、语音、隐私和快捷键。"
+      },
+      "collapse": {
+        "label": "收起",
+        "help": "收起面板，同一快捷键可再次打开。"
+      },
+      "keep": {
+        "label": "持续听写",
+        "help": "每个任务结束后继续听写，并执行你说的内容。"
+      },
+      "change": {
+        "label": "修改",
+        "help": "把新指令交给正在执行的任务。"
+      }
+    },
+    "modes": {
+      "act": {
+        "label": "前台执行",
+        "hint": "将应用切到前台，自动点击和输入。",
+        "run": "执行"
+      },
+      "background": {
+        "label": "后台执行",
+        "hint": "在后台操作应用，无需切换到前台。",
+        "more": "仅当某一步接管键鼠时，使用键鼠才会暂停任务。",
+        "run": "执行"
+      },
+      "dry": {
+        "label": "预演",
+        "hint": "只列出操作步骤，不实际操作电脑。",
+        "run": "生成计划"
+      },
+      "guide": {
+        "label": "引导",
+        "hint": "标出点击位置，由你亲自操作。",
+        "run": "开始引导"
+      }
+    },
+    "modeRow": "Mode",
+    "box": "任务指令",
+    "microphone": "Microphone",
+    "mic": {
+      "on": "停止监听",
+      "onNamed": "停止监听 ({name})",
+      "off": "说出后续要求",
+      "start": "开始监听",
+      "listens": "正在监听",
+      "waits": "Dictation waits until the task ends",
+      "talk": "Talk. {goes}",
+      "beforeTask": "Voice is turned on before a task, not while one runs",
+      "notSetUp": "{voice} is not set up yet"
+    },
+    "said": {
+      "stopped": "Stopped",
+      "stoppedWithVoice": "Stopped. Cloud voice is off",
+      "guideFinished": "Guide finished",
+      "pickApp": "Pick the app to share",
+      "pickAppDetail": "Private mode is on. Choose the app in Settings → Privacy and safety.",
+      "settingsUnread": "Your settings could not be read",
+      "voiceLost": "Voice stopped with the agent. Turn Cloud voice on again.",
+      "voiceNotConnected": "Cloud voice could not connect, so it is off.",
+      "handsBusy": "Clicking in the area: press Esc to stop (moving the mouse also stops it)"
+    },
+    "line": {
+      "thinking": "Thinking",
+      "thinkingOf": "Thinking: {request}",
+      "working": "Working",
+      "dryRun": "Dry run",
+      "paused": "Paused",
+      "undone": "Undone",
+      "sharing": "Sharing: {app}",
+      "pausedMayGoOn": "Paused. Say “continue” or press Resume",
+      "pausedByVoice": "Paused. Repeat your change, or Resume",
+      "queued": "新指令正在排队，展开面板查看",
+      "waitsForDone": "Request waits for Done"
+    },
+    "guide": {
+      "next": "Next",
+      "last": "Done",
+      "help": "这一步已完成，继续。",
+      "of": "Guide · {n} of {total}",
+      "step": "Guide · step {n}"
+    },
+    "ask": {
+      "skip": "跳过",
+      "allow": "Allow",
+      "openToReview": "Open the panel to review",
+      "pictureAlt": "The area the clicks are limited to",
+      "pictureMissing": "No picture of the area could be shown, so this cannot be allowed.",
+      "from": "openSkydive",
+      "screenText": "Text in the area, as read from your window",
+      "target": "The assistant describes it as",
+      "scroll": {
+        "up": "Scroll up to see the whole question; {allow} appears once you have.",
+        "down": "Scroll down to see the whole question; {allow} appears once you have.",
+        "any": "Scroll to see the whole question; {allow} appears once you have."
+      },
+      "turnOn": {
+        "up": "Scroll up to turn on {allow}.",
+        "down": "Scroll to the end to turn on {allow}.",
+        "any": "See the whole question to turn on {allow}."
+      },
+      "showRest": "Show the rest",
+      "showAll": "Show all",
+      "showLess": "Show less",
+      "allSteps": {
+        "one": "Show all {count} steps",
+        "other": "Show all {count} steps"
+      },
+      "earlyYes": "Not allowed yet: the whole question was not in view. Read it, then say yes again or press {allow}",
+      "earlyYesNoPicture": "Not allowed: the question's picture cannot be shown. Say no or press Skip"
+    },
+    "model": {
+      "gemini": "Streaming · Gemini Live",
+      "qwen": "Qwen Omni · realtime",
+      "realtime": "{model}: a realtime model decides each step"
+    },
+    "placeholder": {
+      "change": "输入新的指令，按回车修改任务",
+      "working": "执行中…",
+      "followUp": "输入后续要求",
+      "followUpListening": "正在听… 说出或输入后续要求",
+      "cloud": "输入任务，或点击麦克风说话",
+      "noVoice": "输入任务（语音不可用）",
+      "micOff": "输入任务，或点击麦克风开启语音",
+      "listening": "正在听… 说出或输入任务",
+      "typing": "输入任务",
+      "waitsForGptLive": "等待 GPT-Live 连接，或直接输入",
+      "waitsForMic": "等待麦克风开启，或直接输入",
+      "gptLive": "与 GPT-Live 对话，输入文字操作电脑",
+      "gptLiveConnecting": "等待 GPT-Live 连接",
+      "speak": "说出或输入任务。说话可打断回复。",
+      "speakMuted": "说出或输入任务。回复已静音。"
+    },
+    "notListening": {
+      "short": "未在监听",
+      "why": "任务执行期间不监听。查看步骤后可输入修改。",
+      "micOff": "麦克风已关闭，未在监听。",
+      "typed": "输入框内有手动输入的文字，已暂停监听。",
+      "click": "未在监听。点击麦克风开始说话。",
+      "clickOrPress": "未在监听。点击麦克风或按 {key}开始说话。",
+      "running": "任务执行期间暂停监听。"
+    },
+    "change": {
+      "notTaken": "The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: stop the task, press Follow up and run them, or send them once it ends.",
+      "notTakenAgent": "The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: stop the task and run them, or send them once it ends.",
+      "ended": "The task ended before your change reached it. Press Enter to send it as a follow-up.",
+      "sending": "Sending your change…",
+      "takenPaused": "Got it. The agent reads this once it goes on.",
+      "taken": "Got it. The agent changes course before its next step.",
+      "read": "The agent has your change.",
+      "asStep": "New instruction: {request}",
+      "lost": "改令未送达，请核对输入框中的内容后再提交。"
+    },
+    "following": {
+      "on": "追问：{request}",
+      "newTask": "新任务",
+      "newTaskHelp": "重新开始，不带上一个任务的内容"
+    },
+    "queue": {
+      "paused": "当前任务已暂停，等待执行：{request}",
+      "next": "下一条：{request}",
+      "replace": "停止当前任务并执行这条",
+      "cancel": "Cancel next request"
+    },
+    "sound": {
+      "mute": "关闭语音播报",
+      "unmute": "开启语音播报"
+    },
+    "unsaved": "Your choice was not saved: {reason}",
+    "gptLiveAsks": {
+      "none": "在你停止前，所有麦克风音频（包括停顿和简短指令）都会发送给 OpenAI。",
+      "task": "在你停止前，所有麦克风音频（包括停顿和简短指令）都会发送给 OpenAI。还会发送任务窗口的画面，每秒最多一张。",
+      "idle": "在你停止前，所有麦克风音频（包括停顿和简短指令）都会发送给 OpenAI。还会发送无任务时的整个屏幕的画面，每秒最多一张。",
+      "both": "在你停止前，所有麦克风音频（包括停顿和简短指令）都会发送给 OpenAI。还会发送任务窗口和无任务时的整个屏幕的画面，每秒最多一张。"
+    },
+    "gptLiveAgree": "同意并开始",
+    "cancel": "取消",
+    "voiceNotSetUp": "{voice} 尚未配置。",
+    "setUp": "前往设置",
+    "mascot": {
+      "ready": "openSkydive: ready. Click to open.",
+      "now": "openSkydive: {line}",
+      "listening": "Listening",
+      "thinking": "Thinking",
+      "working": "Working",
+      "guiding": "Guiding"
+    },
+    "star": {
+      "ask": "Enjoying openSkydive?",
+      "open": "Star on GitHub",
+      "already": "Already starred",
+      "hide": "Hide"
+    }
+  },
+  "history": {
+    "title": "历史",
+    "empty": "暂无已结束的任务。",
+    "unread": "The history could not be read: {reason}",
+    "reuse": "编辑并重新执行",
+    "yesterday": "昨天",
+    "steps": {
+      "one": "{count} 步",
+      "other": "{count} 步"
+    }
+  },
+  "cloudVoice": {
+    "on": "云端语音已开启",
+    "starting": "正在启动语音…",
+    "offline": "语音离线",
+    "gptLive": "OpenAI · live mic",
+    "connecting": "正在连接…",
+    "reconnecting": "正在重新连接…",
+    "unconnected": "麦克风已开启，{voice} 未连接。",
+    "listening": "正在听",
+    "hearing": "听到你说话",
+    "speaking": "正在说话",
+    "waitingFor": "等待 {voice} 回复…",
+    "waiting": "等待回复…",
+    "inFull": "云端语音：{words}",
+    "opening": "Starting cloud voice with {maker}.",
+    "waitsForQuiet": "It takes over once it is quiet. Until then dictation listens.",
+    "waitsForAccess": "Please wait for microphone access. Allow it in System Settings if prompted.",
+    "micOn": "Cloud voice on: your microphone is on.",
+    "review": "Review the text before pressing Run.",
+    "checkSetup": "Settings → Models → Check setup.",
+    "retry": "Mic on. Speak to retry.",
+    "billedSoFar": "{goes}, billed to your {keyName} key, {amount} so far.",
+    "soFar": "{goes}, {amount} so far.",
+    "gptLiveOff": "Turning off cloud voice for Private mode.",
+    "gptLiveAccess": "Waiting for microphone access.",
+    "gptLiveOn": "OpenAI receives all microphone audio.",
+    "gptLiveMicOn": "Microphone on. {note}",
+    "gptLiveConnecting": "Connecting to OpenAI…",
+    "gptLiveBudget": "{amount} reserved in your voice budget.",
+    "picturesToo": {
+      "task": "Pictures of the task's window go too.",
+      "idle": "Pictures of your whole screen while no task runs go too.",
+      "both": "Pictures of the task's window and your whole screen while no task runs go too."
+    },
+    "goes": {
+      "speech": "Speech goes to {maker}",
+      "text": "The text of your speech goes to {maker}"
+    },
+    "heard": "Heard \"{words}\": {outcome}",
+    "cancelledNext": "next request cancelled",
+    "notDone": "{outcome} (not done: {reason})",
+    "pictures": {
+      "task": "With each sentence you say while a task runs, one small picture of the task's window goes to {maker}.",
+      "idle": "With each sentence you say while no task runs, one picture of your whole screen goes to {maker}.",
+      "taskStream": "While a task runs, send {maker} up to 1 frame per second of the task’s window.",
+      "idleStream": "While no task runs, send {maker} up to 1 frame per second of your whole screen."
+    },
+    "sources": {
+      "gemini": {
+        "maker": "Gemini",
+        "billing": "It listens whenever you open the bar, unless you turn it off or pick Dictation. Billed to your Gemini key. Speak over a reply to interrupt."
+      },
+      "openai": {
+        "maker": "OpenAI",
+        "billing": "Left on, it listens whenever you open the bar. Billed to your OpenAI key. Speak over a reply to interrupt."
+      },
+      "openrouter": {
+        "maker": "OpenRouter and OpenAI",
+        "billing": "Left on, it listens whenever you open the bar. Billed to your OpenRouter key. Speak over a reply to interrupt."
+      },
+      "qwen": {
+        "maker": "Qwen",
+        "billing": "Left on, it listens whenever you open the bar. Billed to your DashScope key. Speak over a reply to interrupt. Silent screen tasks are unavailable."
+      },
+      "gpt-live": {
+        "maker": "OpenAI",
+        "billing": "A conversation: it cannot control your desktop, and stops playback and pauses a running task when you speak. The panel asks before each session. Billed by time, up to 60 seconds per session: $0.05/min for audio or $0.07/min with video."
+      },
+      "asr-chat": {
+        "maker": "your chat server",
+        "billing": "Your speech becomes text on this computer. It starts, changes and stops tasks, but does not answer questions, and steps are approved by clicking."
+      }
+    }
+  },
+  "voiceSetup": {
+    "checking": "正在检查云端语音配置…",
+    "left": {
+      "one": "云端语音未开启，还需配置 {count} 项",
+      "other": "云端语音未开启，还需配置 {count} 项"
+    },
+    "unknown": "无法完成云端语音检查",
+    "ready": "云端语音已就绪",
+    "demo": "演示模式不支持云端语音，请到设置中的模型页切换模型。",
+    "keyAdded": "已配置 {keyName} 密钥",
+    "changeKey": "更换",
+    "keyFound": "本机已检测到 {variables}，使用时由 {keyName} 账户付费。",
+    "useKey": "使用此密钥",
+    "serverReady": "Your chat server is set up",
+    "serverMissing": "Set your chat server up with the OPENSKYDIVE_LIVE variables in docs/live-voice.md, then start openSkydive again.",
+    "serverFound": "Found your chat server's variables on this computer.",
+    "useServer": "Use this server",
+    "save": "保存",
+    "keyLabel": "{keyName} key",
+    "pasteKey": "粘贴 {keyName} 密钥",
+    "needsKey": "请填写 {keyName} 密钥。密钥保存在系统钥匙串中，环境变量优先。",
+    "needsKeyFrom": "请填写 {keyName} 密钥。申请地址为 {page}。密钥保存在系统钥匙串中，环境变量优先。",
+    "saveKey": "保存密钥",
+    "downloading": "正在下载语音模型 {percent}%",
+    "modelsHere": "本地语音模型已安装",
+    "needsModels": "需从 GitHub 下载 {size} MB 本地语音模型，以便离线识别停止指令。",
+    "download": "下载",
+    "workspace": {
+      "about": "Qwen tasks and voice share this workspace. The key is kept in the system keychain. A key set in your shell wins over it.",
+      "key": "DashScope key",
+      "pasteKey": "Paste your DashScope key",
+      "replaceKey": "Key found. Paste a new one to replace it",
+      "region": "Region",
+      "pickRegion": "Pick a region…",
+      "beijing": "China (Beijing)",
+      "singapore": "Singapore",
+      "id": "Workspace ID",
+      "fromEnvironment": "Use workspace from environment",
+      "keyGap": "Paste your DashScope key.",
+      "regionGap": "Pick a region."
+    }
+  },
+  "dictation": {
+    "unavailable": "Voice is not available here",
+    "name": "Mac dictation",
+    "onDevice": "Your words appear in the box as you speak. They are turned into text on this Mac.",
+    "bySystem": "Your words appear in the box as you speak. The system's speech recognition may send your audio to its maker, such as Microsoft on Windows.",
+    "notStarted": "Dictation did not start. Turn the mic off and on to try again. You can type instead.",
+    "held": "Heard “{words}”. That is short for a task: press Run to run it, or say or type more.",
+    "cut": "Heard “{words}”. Cloud voice ended just before, so its start may be missing. Say it again, or press Run if it is all there.",
+    "erased": "Heard “{words}”. You erased words just before, so its start may be missing. Say it again, or press Run if it is all there.",
+    "deaf": "Heard “{words}”. Dictation did not listen just before, so its start may be missing. Say it again, or press Run if it is all there.",
+    "paused": "Heard “{words}”. You paused in it for a while: press Run if it is all there, or erase what is not.",
+    "doubt": "Heard “{words}”. The last words may be wrong: press Run if it is right, or change it.",
+    "stopped": "Heard “{words}”. Dictation stopped before it ran: press Run to run it.",
+    "waits": "Runs in a moment. To add to it, keep talking.",
+    "tryAgain": "{reason} Turn the mic off and on, or reopen the bar, to try again. You can type instead.",
+    "tryingAgain": "{reason} Not listening, trying again…",
+    "keepsStopping": "Dictation keeps stopping.",
+    "errors": {
+      "not-allowed": "Dictation may not use the microphone. On Windows, turn on “Let desktop apps access your microphone” in Settings → Privacy & security → Microphone, and allow the microphone if openSkydive asks for it.",
+      "service-not-allowed": "The speech service of this system refused dictation.",
+      "language-not-supported": "Dictation does not know this language. Pick another one under My language in Settings.",
+      "network": "Dictation could not reach its speech service. Check the internet connection.",
+      "audio-capture": "Dictation could not open a microphone. Check that one is connected. On Windows, turn on “Let desktop apps access your microphone” in Settings → Privacy & security → Microphone."
+    },
+    "windowsUnavailable": "Windows dictation service unavailable. Type or choose Cloud Voice in Settings."
   }
 }

@@ -179,5 +179,423 @@
     "recoveryVoiceHint": "Check your microphone access or voice setup in Settings → Voice.",
     "recoveryPermissionsHint": "Grant Accessibility and Screen Recording in the setup wizard.",
     "recoveryPrivacyHint": "Pick the app to share in Settings → Privacy and safety."
+  },
+  "bar": {
+    "status": {
+      "prompt": "Ready",
+      "thinking": "Thinking",
+      "working": "Working",
+      "guiding": "Guide",
+      "paused": "Paused",
+      "confirm": "Waiting for you",
+      "undone": "Undone",
+      "done": "Done",
+      "failed": "Failed",
+      "stopped": "Stopped"
+    },
+    "buttons": {
+      "expand": {
+        "label": "Expand",
+        "help": "Shows the result, and takes what you ask next."
+      },
+      "showSteps": {
+        "label": "Show steps",
+        "help": "What was done so far, and a box to change the task."
+      },
+      "unfold": {
+        "label": "Show Follow up",
+        "help": "Lets you go on from the stopped task."
+      },
+      "pause": {
+        "label": "Pause",
+        "help": "Holds the task until you resume it."
+      },
+      "paused": {
+        "label": "Pause",
+        "help": "Holds the task until you resume it."
+      },
+      "stop": {
+        "label": "Stop",
+        "help": "Ends the task at once. Its key works in any app."
+      },
+      "resume": {
+        "label": "Resume",
+        "help": "Goes on from where it paused."
+      },
+      "dismiss": {
+        "label": "Dismiss",
+        "help": "Closes this. A finished task stays in History."
+      },
+      "retry": {
+        "label": "Retry",
+        "help": "Runs the same request again."
+      },
+      "runForReal": {
+        "label": "Run it for real",
+        "help": "Does the same request in Act mode."
+      },
+      "followUp": {
+        "label": "Follow up",
+        "help": "Ask for more. It remembers this task."
+      },
+      "followUpStopped": {
+        "label": "Follow up",
+        "help": "Go on from the stopped task."
+      }
+    },
+    "panel": {
+      "history": {
+        "label": "History",
+        "help": "Your finished tasks. Open one to see it or run it again."
+      },
+      "settings": {
+        "label": "Settings",
+        "help": "Models, voice, privacy and shortcuts."
+      },
+      "collapse": {
+        "label": "Collapse",
+        "help": "Puts the panel away. The same keys open it again."
+      },
+      "keep": {
+        "label": "Keep listening",
+        "help": "Listens again after each task, and runs what you say."
+      },
+      "change": {
+        "label": "Change",
+        "help": "Gives the running task your change."
+      }
+    },
+    "modes": {
+      "act": {
+        "label": "Act",
+        "hint": "It clicks and types for you, with the app in front.",
+        "run": "Run"
+      },
+      "background": {
+        "label": "Background",
+        "hint": "It clicks and types for you, without bringing the app to the front.",
+        "more": "Your mouse and keyboard pause it only during a step that takes them over.",
+        "run": "Run"
+      },
+      "dry": {
+        "label": "Dry run",
+        "hint": "It plans every step and shows them, but touches nothing.",
+        "run": "Plan"
+      },
+      "guide": {
+        "label": "Guide",
+        "hint": "It points at where to click, and you do the clicking.",
+        "run": "Guide me"
+      }
+    },
+    "modeRow": "Mode",
+    "box": "What to do",
+    "microphone": "Microphone",
+    "mic": {
+      "on": "Stop listening",
+      "onNamed": "Stop listening ({name})",
+      "off": "Say what’s next",
+      "start": "Start listening",
+      "listens": "Listening",
+      "waits": "Dictation waits until the task ends",
+      "talk": "Talk. {goes}",
+      "beforeTask": "Voice is turned on before a task, not while one runs",
+      "notSetUp": "{voice} is not set up yet"
+    },
+    "said": {
+      "stopped": "Stopped",
+      "stoppedWithVoice": "Stopped. Cloud voice is off",
+      "guideFinished": "Guide finished",
+      "pickApp": "Pick the app to share",
+      "pickAppDetail": "Private mode is on. Choose the app in Settings → Privacy and safety.",
+      "settingsUnread": "Your settings could not be read",
+      "voiceLost": "Voice stopped with the agent. Turn Cloud voice on again.",
+      "voiceNotConnected": "Cloud voice could not connect, so it is off.",
+      "handsBusy": "Clicking in the area: press Esc to stop (moving the mouse also stops it)"
+    },
+    "line": {
+      "thinking": "Thinking",
+      "thinkingOf": "Thinking: {request}",
+      "working": "Working",
+      "dryRun": "Dry run",
+      "paused": "Paused",
+      "undone": "Undone",
+      "sharing": "Sharing: {app}",
+      "pausedMayGoOn": "Paused. Say “continue” or press Resume",
+      "pausedByVoice": "Paused. Repeat your change, or Resume",
+      "queued": "Request queued. Open the panel for options.",
+      "waitsForDone": "Request waits for Done"
+    },
+    "guide": {
+      "next": "Next",
+      "last": "Done",
+      "help": "You did this one: go on.",
+      "of": "Guide · {n} of {total}",
+      "step": "Guide · step {n}"
+    },
+    "ask": {
+      "skip": "Skip",
+      "allow": "Allow",
+      "openToReview": "Open the panel to review",
+      "pictureAlt": "The area the clicks are limited to",
+      "pictureMissing": "No picture of the area could be shown, so this cannot be allowed.",
+      "from": "openSkydive",
+      "screenText": "Text in the area, as read from your window",
+      "target": "The assistant describes it as",
+      "scroll": {
+        "up": "Scroll up to see the whole question; {allow} appears once you have.",
+        "down": "Scroll down to see the whole question; {allow} appears once you have.",
+        "any": "Scroll to see the whole question; {allow} appears once you have."
+      },
+      "turnOn": {
+        "up": "Scroll up to turn on {allow}.",
+        "down": "Scroll to the end to turn on {allow}.",
+        "any": "See the whole question to turn on {allow}."
+      },
+      "showRest": "Show the rest",
+      "showAll": "Show all",
+      "showLess": "Show less",
+      "allSteps": {
+        "one": "Show all {count} steps",
+        "other": "Show all {count} steps"
+      },
+      "earlyYes": "Not allowed yet: the whole question was not in view. Read it, then say yes again or press {allow}",
+      "earlyYesNoPicture": "Not allowed: the question's picture cannot be shown. Say no or press Skip"
+    },
+    "model": {
+      "gemini": "Streaming · Gemini Live",
+      "qwen": "Qwen Omni · realtime",
+      "realtime": "{model}: a realtime model decides each step"
+    },
+    "placeholder": {
+      "change": "Change course: type and press Enter",
+      "working": "Working…",
+      "followUp": "Follow up",
+      "followUpListening": "Listening… say or type a follow-up",
+      "cloud": "Type what to do, or click the mic to talk",
+      "noVoice": "Type what to do (voice is not available here)",
+      "micOff": "Type what to do (mic is off, click the mic to turn it on)",
+      "listening": "Listening… say or type what to do",
+      "typing": "Type what to do",
+      "waitsForGptLive": "Wait for GPT-Live to connect or type",
+      "waitsForMic": "Wait for the microphone or type",
+      "gptLive": "Talk to GPT-Live. Type to control the desktop.",
+      "gptLiveConnecting": "Wait for GPT-Live to connect",
+      "speak": "Speak or type. Speak over a reply to interrupt.",
+      "speakMuted": "Speak or type. Replies are muted."
+    },
+    "notListening": {
+      "short": "Not listening",
+      "why": "Not listening while this task runs. Show the steps to type a change.",
+      "micOff": "Not listening. The mic is off.",
+      "typed": "Not listening while the box has text you typed.",
+      "click": "Not listening. Click the mic to talk.",
+      "clickOrPress": "Not listening. Click the mic or press {key} to talk.",
+      "running": "Not listening while the task runs."
+    },
+    "change": {
+      "notTaken": "The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: stop the task, press Follow up and run them, or send them once it ends.",
+      "notTakenAgent": "The agent didn't take this change: it can't change course while it works, or it was finishing. Your words are back in the box: stop the task and run them, or send them once it ends.",
+      "ended": "The task ended before your change reached it. Press Enter to send it as a follow-up.",
+      "sending": "Sending your change…",
+      "takenPaused": "Got it. The agent reads this once it goes on.",
+      "taken": "Got it. The agent changes course before its next step.",
+      "read": "The agent has your change.",
+      "asStep": "New instruction: {request}",
+      "lost": "Change not delivered. Review the draft before sending."
+    },
+    "following": {
+      "on": "Following up on: {request}",
+      "newTask": "New task",
+      "newTaskHelp": "Starts fresh. The last task is not passed on."
+    },
+    "queue": {
+      "paused": "Paused. Queued: {request}",
+      "next": "Next: {request}",
+      "replace": "Stop current task and run this",
+      "cancel": "Cancel next request"
+    },
+    "sound": {
+      "mute": "Mute spoken replies",
+      "unmute": "Turn spoken replies on"
+    },
+    "unsaved": "Your choice was not saved: {reason}",
+    "gptLiveAsks": {
+      "none": "All microphone audio goes to OpenAI until you stop it, with pauses and short commands.",
+      "task": "All microphone audio goes to OpenAI until you stop it, with pauses and short commands. So does up to 1 picture per second of the task's window.",
+      "idle": "All microphone audio goes to OpenAI until you stop it, with pauses and short commands. So does up to 1 picture per second of your whole screen while no task runs.",
+      "both": "All microphone audio goes to OpenAI until you stop it, with pauses and short commands. So does up to 1 picture per second of the task's window and your whole screen while no task runs."
+    },
+    "gptLiveAgree": "Agree and start",
+    "cancel": "Cancel",
+    "voiceNotSetUp": "{voice} is not set up yet.",
+    "setUp": "Set up in Settings",
+    "mascot": {
+      "ready": "openSkydive: ready. Click to open.",
+      "now": "openSkydive: {line}",
+      "listening": "Listening",
+      "thinking": "Thinking",
+      "working": "Working",
+      "guiding": "Guiding"
+    },
+    "star": {
+      "ask": "Enjoying openSkydive?",
+      "open": "Star on GitHub",
+      "already": "Already starred",
+      "hide": "Hide"
+    }
+  },
+  "history": {
+    "title": "History",
+    "empty": "No finished tasks yet.",
+    "unread": "The history could not be read: {reason}",
+    "reuse": "Edit and run again",
+    "yesterday": "Yesterday",
+    "steps": {
+      "one": "{count} step",
+      "other": "{count} steps"
+    }
+  },
+  "cloudVoice": {
+    "on": "Cloud voice on",
+    "starting": "Starting voice…",
+    "offline": "Voice offline",
+    "gptLive": "OpenAI · live mic",
+    "connecting": "Connecting…",
+    "reconnecting": "Reconnecting…",
+    "unconnected": "Your microphone is on. {voice} is not connected.",
+    "listening": "Listening",
+    "hearing": "Hearing you",
+    "speaking": "Speaking",
+    "waitingFor": "Waiting for {voice}…",
+    "waiting": "Waiting for a reply…",
+    "inFull": "Cloud voice: {words}",
+    "opening": "Starting cloud voice with {maker}.",
+    "waitsForQuiet": "It takes over once it is quiet. Until then dictation listens.",
+    "waitsForAccess": "Please wait for microphone access. Allow it in System Settings if prompted.",
+    "micOn": "Cloud voice on: your microphone is on.",
+    "review": "Review the text before pressing Run.",
+    "checkSetup": "Settings → Models → Check setup.",
+    "retry": "Mic on. Speak to retry.",
+    "billedSoFar": "{goes}, billed to your {keyName} key, {amount} so far.",
+    "soFar": "{goes}, {amount} so far.",
+    "gptLiveOff": "Turning off cloud voice for Private mode.",
+    "gptLiveAccess": "Waiting for microphone access.",
+    "gptLiveOn": "OpenAI receives all microphone audio.",
+    "gptLiveMicOn": "Microphone on. {note}",
+    "gptLiveConnecting": "Connecting to OpenAI…",
+    "gptLiveBudget": "{amount} reserved in your voice budget.",
+    "picturesToo": {
+      "task": "Pictures of the task's window go too.",
+      "idle": "Pictures of your whole screen while no task runs go too.",
+      "both": "Pictures of the task's window and your whole screen while no task runs go too."
+    },
+    "goes": {
+      "speech": "Speech goes to {maker}",
+      "text": "The text of your speech goes to {maker}"
+    },
+    "heard": "Heard \"{words}\": {outcome}",
+    "cancelledNext": "next request cancelled",
+    "notDone": "{outcome} (not done: {reason})",
+    "pictures": {
+      "task": "With each sentence you say while a task runs, one small picture of the task's window goes to {maker}.",
+      "idle": "With each sentence you say while no task runs, one picture of your whole screen goes to {maker}.",
+      "taskStream": "While a task runs, send {maker} up to 1 frame per second of the task’s window.",
+      "idleStream": "While no task runs, send {maker} up to 1 frame per second of your whole screen."
+    },
+    "sources": {
+      "gemini": {
+        "maker": "Gemini",
+        "billing": "It listens whenever you open the bar, unless you turn it off or pick Dictation. Billed to your Gemini key. Speak over a reply to interrupt."
+      },
+      "openai": {
+        "maker": "OpenAI",
+        "billing": "Left on, it listens whenever you open the bar. Billed to your OpenAI key. Speak over a reply to interrupt."
+      },
+      "openrouter": {
+        "maker": "OpenRouter and OpenAI",
+        "billing": "Left on, it listens whenever you open the bar. Billed to your OpenRouter key. Speak over a reply to interrupt."
+      },
+      "qwen": {
+        "maker": "Qwen",
+        "billing": "Left on, it listens whenever you open the bar. Billed to your DashScope key. Speak over a reply to interrupt. Silent screen tasks are unavailable."
+      },
+      "gpt-live": {
+        "maker": "OpenAI",
+        "billing": "A conversation: it cannot control your desktop, and stops playback and pauses a running task when you speak. The panel asks before each session. Billed by time, up to 60 seconds per session: $0.05/min for audio or $0.07/min with video."
+      },
+      "asr-chat": {
+        "maker": "your chat server",
+        "billing": "Your speech becomes text on this computer. It starts, changes and stops tasks, but does not answer questions, and steps are approved by clicking."
+      }
+    }
+  },
+  "voiceSetup": {
+    "checking": "Checking what cloud voice needs",
+    "left": {
+      "one": "Cloud voice is off. {count} thing left to set up",
+      "other": "Cloud voice is off. {count} things left to set up"
+    },
+    "unknown": "Couldn't check all that cloud voice needs",
+    "ready": "Cloud voice is ready",
+    "demo": "Cloud voice does not work with the Demo model. Pick another in Settings → Models.",
+    "keyAdded": "{keyName} key added",
+    "changeKey": "Change",
+    "keyFound": "Found {variables} on this computer. Your {keyName} account is billed for its use.",
+    "useKey": "Use this key",
+    "serverReady": "Your chat server is set up",
+    "serverMissing": "Set your chat server up with the OPENSKYDIVE_LIVE variables in docs/live-voice.md, then start openSkydive again.",
+    "serverFound": "Found your chat server's variables on this computer.",
+    "useServer": "Use this server",
+    "save": "Save",
+    "keyLabel": "{keyName} key",
+    "pasteKey": "Paste your {keyName} key",
+    "needsKey": "Needs your {keyName} key. It is kept in the system keychain. A key set in your shell wins over it.",
+    "needsKeyFrom": "Needs your {keyName} key. Get one at {page}. It is kept in the system keychain. A key set in your shell wins over it.",
+    "saveKey": "Save key",
+    "downloading": "Downloading the speech models: {percent}%",
+    "modelsHere": "Speech models are on this computer",
+    "needsModels": "Needs local speech models, {size} MB from GitHub. They hear “stop” without the cloud.",
+    "download": "Download",
+    "workspace": {
+      "about": "Qwen tasks and voice share this workspace. The key is kept in the system keychain. A key set in your shell wins over it.",
+      "key": "DashScope key",
+      "pasteKey": "Paste your DashScope key",
+      "replaceKey": "Key found. Paste a new one to replace it",
+      "region": "Region",
+      "pickRegion": "Pick a region…",
+      "beijing": "China (Beijing)",
+      "singapore": "Singapore",
+      "id": "Workspace ID",
+      "fromEnvironment": "Use workspace from environment",
+      "keyGap": "Paste your DashScope key.",
+      "regionGap": "Pick a region."
+    }
+  },
+  "dictation": {
+    "unavailable": "Voice is not available here",
+    "name": "Mac dictation",
+    "onDevice": "Your words appear in the box as you speak. They are turned into text on this Mac.",
+    "bySystem": "Your words appear in the box as you speak. The system's speech recognition may send your audio to its maker, such as Microsoft on Windows.",
+    "notStarted": "Dictation did not start. Turn the mic off and on to try again. You can type instead.",
+    "held": "Heard “{words}”. That is short for a task: press Run to run it, or say or type more.",
+    "cut": "Heard “{words}”. Cloud voice ended just before, so its start may be missing. Say it again, or press Run if it is all there.",
+    "erased": "Heard “{words}”. You erased words just before, so its start may be missing. Say it again, or press Run if it is all there.",
+    "deaf": "Heard “{words}”. Dictation did not listen just before, so its start may be missing. Say it again, or press Run if it is all there.",
+    "paused": "Heard “{words}”. You paused in it for a while: press Run if it is all there, or erase what is not.",
+    "doubt": "Heard “{words}”. The last words may be wrong: press Run if it is right, or change it.",
+    "stopped": "Heard “{words}”. Dictation stopped before it ran: press Run to run it.",
+    "waits": "Runs in a moment. To add to it, keep talking.",
+    "tryAgain": "{reason} Turn the mic off and on, or reopen the bar, to try again. You can type instead.",
+    "tryingAgain": "{reason} Not listening, trying again…",
+    "keepsStopping": "Dictation keeps stopping.",
+    "errors": {
+      "not-allowed": "Dictation may not use the microphone. On Windows, turn on “Let desktop apps access your microphone” in Settings → Privacy & security → Microphone, and allow the microphone if openSkydive asks for it.",
+      "service-not-allowed": "The speech service of this system refused dictation.",
+      "language-not-supported": "Dictation does not know this language. Pick another one under My language in Settings.",
+      "network": "Dictation could not reach its speech service. Check the internet connection.",
+      "audio-capture": "Dictation could not open a microphone. Check that one is connected. On Windows, turn on “Let desktop apps access your microphone” in Settings → Privacy & security → Microphone."
+    },
+    "windowsUnavailable": "Windows dictation service unavailable. Type or choose Cloud Voice in Settings."
   }
 }

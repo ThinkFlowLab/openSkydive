@@ -453,6 +453,11 @@ describe("guide", () => {
     expect(text("[data-part=meta]")).toBe("Guide · 1 of 2");
   });
 
+  it("counts a single pointer too", () => {
+    show(state([...started, { ...mark(1, "Click Export, top right"), total: 1 } as OverlayInput]));
+    expect(text("[data-part=meta]")).toBe("Guide · 1 of 1");
+  });
+
   it("offers Next, then Done on the last pointer", () => {
     show(state(guiding));
     button("Next").click();
@@ -3279,6 +3284,9 @@ describe("the microphone in the panel", () => {
       { type: "live_voice", voice_provider: "gpt-live", on: true, connected: true, spent_usd: 0.07, reason: "" }, { type: "voice_listening" }]));
     expect(text("[data-part=cloud-note]")).toBe("GPT-Live · OpenAI receives all microphone audio. $0.07 reserved in your voice budget.");
     expect(text("[data-part=cloud-badge]")).toBe("OpenAI · live mic");
+    show(state([open, talk("gpt-live"),
+      { type: "live_voice", voice_provider: "gpt-live", on: true, connected: true, spent_usd: 0, reason: "" }, { type: "voice_listening" }]));
+    expect(text("[data-part=cloud-note]")).toBe("GPT-Live · OpenAI receives all microphone audio.");
   });
 
   it("names the pictures OpenAI gets during GPT-Live too", () => {

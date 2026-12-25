@@ -4,7 +4,7 @@ import { isDemoModel, type ModelRef } from "../core/modelRef";
 import { PROVIDER_LIST, type ProviderInfo } from "../core/providers";
 import type { Platform } from "../core/shortcuts";
 import { el, setShown, setText } from "../ui/dom";
-import { CLOUD_SOURCES, QWEN_KEY, reasonOf, workspaceFields, type QwenWorkspace } from "../ui/voiceChecklist";
+import { CLOUD_SOURCES, makerOf, QWEN_KEY, reasonOf, workspaceFields, type QwenWorkspace } from "../ui/voiceChecklist";
 import type { BrainId, BrainStatus, Settings, SettingsApi, TaskModel } from "./api";
 import { inUseNote, taskModelInUse, type ReadVoice } from "./inUse";
 
@@ -81,7 +81,7 @@ function noteFor(settings: Settings): string {
     case "dictation":
       return "Typed tasks work now. To talk to it, pick Gemini under Voice.";
     default:
-      return `Your voice goes to ${CLOUD_SOURCES[settings.voiceSource].maker} and your tasks to Google. To use one session for both, pick Gemini under Voice.`;
+      return `Your voice goes to ${makerOf(CLOUD_SOURCES[settings.voiceSource], "en")} and your tasks to Google. To use one session for both, pick Gemini under Voice.`;
   }
 }
 
@@ -213,7 +213,7 @@ export async function createTaskModes({ api, dictates, keyStored, settings, pick
     const current = settings().qwenWorkspace;
     const gaps = brains["qwen-omni"].missing;
     const fromEnv = !current && gaps.every((name) => name === QWEN_KEY);
-    const boxes = workspaceFields(current, gaps.includes(QWEN_KEY), "Save Qwen setup", store,
+    const boxes = workspaceFields(current, gaps.includes(QWEN_KEY), "Save Qwen setup", resolveUiLocale(settings().uiLanguage), store,
       fromEnv ? (key) => store(null, key) : undefined);
     fields.replaceChildren(el("div", { class: "voice-item" }, boxes));
     setShown(change, false);

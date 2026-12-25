@@ -3,10 +3,12 @@ import type { VoiceEar, VoiceProvider } from "../core/protocol";
 import type { VoiceKeeper } from "../ui/controller";
 import { el, setShown, setText } from "../ui/dom";
 import { CLOUD_SOURCES, pictureHints, reasonOf, speechGoes, VoiceChecklist, type CloudSource, type VoiceSetupApi, type VoiceSource } from "../ui/voiceChecklist";
+import { textIn, type UiLocale } from "../i18n";
 import type { Settings } from "./api";
 
 export interface VoicePaneDeps {
   zh?: boolean;
+  locale: UiLocale;
   setup: VoiceSetupApi;
   keeper: VoiceKeeper;
   /** Whether a voice can start as the bar opens on this system. */
@@ -113,7 +115,7 @@ export class VoicePane {
       this.saved = source;
       this.test.forget();
       this.redraw();
-    }, deps.zh);
+    }, deps.locale);
     this.test = new ConnectionTest((source) => deps.setup.check(source), () => this.picked, () => this.redraw());
     this.cloud = el("div", { "data-part": "voice-cloud" }, [
       this.checklist.node, this.test.node, this.listens.row, el("h3", {}, [deps.zh ? "画面共享" : "Pictures"]), this.task.row, this.idle.row,
@@ -216,7 +218,7 @@ export class VoicePane {
     setShown(this.cloud, source !== null);
     if (source === null) return setText(this.goes, this.deps.dictation);
     const inUse = this.saved === source.id;
-    setText(this.goes, `${speechGoes(source)}. ${inUse ? source.billing : "Not in use yet: finish the setup below."}`);
+    setText(this.goes, `${speechGoes(source, this.deps.locale)}. ${inUse ? textIn(this.deps.locale).cloudVoice.sources[source.id].billing : "Not in use yet: finish the setup below."}`);
     setShown(this.test.node, TESTED.includes(source.id));
     this.test.draw(inUse && this.checklist.keyReady);
     // GPT-Live asks before each session.
@@ -235,7 +237,7 @@ export class VoicePane {
   }
 
   private drawPictures(source: CloudSource): void {
-    const hints = pictureHints(source);
+    const hints = pictureHints(source, this.deps.locale);
     const { task, idle } = { task: false, idle: false, ...this.now.voicePictures[source.id] };
     this.task.draw(task, false, hints.task);
     this.idle.draw(idle, false, hints.idle);
