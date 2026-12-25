@@ -17,7 +17,7 @@ from openskydive_bridge.scope import EveryApp
 from openskydive_bridge.window_frames import DeliveredFrames
 
 from .test_always_ask import authorizer_for
-from .test_plan_runner import Calculator, plan, press, runner
+from .test_plan_runner import Calculator, Watch, plan, press, runner
 
 QUICK = 'computer.app("Wizard").element(3).click(settle="reported")'
 PLAIN = 'computer.app("Wizard").element(3).click()'
@@ -50,6 +50,29 @@ async def test_only_an_unchecked_click_before_another_click_by_number_is_quick()
     assert outcome.complete, outcome.text
     assert desktop.quick == [True, True, False] and desktop.display == "789"
     assert [record.get("quick") for record in outcome.records] == [True, True, None]
+
+
+async def test_a_pause_or_a_new_instruction_during_a_quick_click_is_seen_before_the_next_one():
+    """A touch of the mouse or keyboard pauses the run (hands_off.py), here while the first quick click is under way.
+    The next click knows of the pause (PlanRun._after_pause), as after any other step."""
+    for what in ("pause", "instruction"):
+        desktop, watch = QuickCalculator(), Watch()
+        act = desktop.act
+
+        async def touched(title, code, *, act=act, watch=watch, what=what, **options):
+            reply = await act(title, code, **options)
+            if what == "pause":
+                watch.pauses = watch.pauses or 1
+            else:
+                watch.instruction = True
+            return reply
+
+        desktop.act = touched
+        outcome = await runner(desktop, watch=watch)(plan(press(9, "7"), press(10, "8"), press(11, "9", "789")))
+        if what == "instruction":
+            assert desktop.quick == [True] and not outcome.complete, outcome.text
+        else:
+            assert outcome.complete and [bool(r.get("held")) for r in outcome.records] == [False, True, False]
 
 
 async def test_a_step_with_a_check_and_the_last_step_keep_the_whole_wait():

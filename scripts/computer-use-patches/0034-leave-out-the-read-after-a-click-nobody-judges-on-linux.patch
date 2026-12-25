@@ -1,5 +1,5 @@
 What: on Linux, `Element.click(settle="reported")` is answered without reading the window after it, when the click was
-  sent as the control's own action (AT-SPI do_action).
+  sent as the control's own action (AT-SPI do_action) and the application has reported a change after it.
   The driver ends every input with an observation of the window. On Linux that is a tree of all its controls, asked of the
   application over AT-SPI: a median 931 ms after a click in GNOME Calculator and 253 ms after one on a web page, more
   than everything else in the click together (15 and 12 clicks, driver commit below with patches 0002-0026).
@@ -10,59 +10,141 @@ What: on Linux, `Element.click(settle="reported")` is answered without reading t
   Linux has no such wait; the time goes into the read itself.
   The read did one more thing: it gave the application time to act (a GTK 4 button acts 250 ms after do_action has
   returned, and drops a second click that comes before that). Patch 0032 waits for that by itself, after an action
-  only. So a click sent by the mouse, which nothing waits for, is still followed by the read.
-  That wait ends when the application has reported a change and is quiet for 30 ms, and after 350 ms at the latest. Where
-  the action shows later than that, it ends before. The read, being slow, mostly covered that; now the next step may see
-  its element as it was. Patch 0044 keeps a clock or a progress bar in the window from ending the wait early.
+  only, for 350 ms at most. The driver's Linux side now tells whether a change was reported in that time
+  (`applicationAnswered` in its receipt, for the driver itself; it is not in what a caller is given). When none was, the window is
+  read as before: the application may be slow, and the read gives it the time it had. So is it after a click by the
+  mouse, which nothing waits for. Patch 0044 keeps a clock or a progress bar from being taken for the change.
+  What stays: an application that shows one thing at once ("Working...") and changes the next control, or opens a dialog,
+  later. The read, being slow, often covered that by chance; without it the next step may see its element as it was.
   A click that failed, or whose result is not known, is still followed by the read: what the window shows then is part of
   the error.
 Default behaviour changed: no. Without the option every input is followed by the same observation as before. What is
   checked before a click is the same with the option, and so is the click.
 Systems: Linux. Applied on all three; Windows and macOS run the code they ran before.
-Depends on: patch 0013 (`settle_reported_requested`) and patches 0032 and 0044 (the wait for the answer to an action).
-  Do not apply this patch without both: the next step would look at, and could click, a window that has not yet acted.
+Depends on: patch 0013 (`settle_reported_requested`), patch 0032 (the wait for the answer to an action) and patch 0044,
+  which makes that wait tell what it heard. Without 0044 nothing is told and the window is read after every click.
 Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0026)
 Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
 Upstream: TODO
 Remove when: the pinned commit lets a caller leave out the observation after one input.
 Test: tests/unit_tests/test_click_reported_linux.py. The time saved needs a Linux desktop.
 
+diff --git a/computer_use_engine/interaction/write/progress.py b/computer_use_engine/interaction/write/progress.py
+index 2c727f6..c41226a 100644
+--- a/computer_use_engine/interaction/write/progress.py
++++ b/computer_use_engine/interaction/write/progress.py
+@@ -584,4 +584,6 @@ def classify_write_progress(outcome: AttemptOutcome, progress: ProgressView) ->
+     if step.observe_window_layout:
+         receipt["observeWindowLayout"] = True
++    if step.application_answered and intent.kind == "click":
++        receipt["applicationAnswered"] = True  # Internal, like observeWindowLayout.
+     if intent.kind == "launch":
+         if step.application is None:
 diff --git a/computer_use_engine/interaction/write/request/observation.py b/computer_use_engine/interaction/write/request/observation.py
-index 540defe..2e1bacd 100644
+index 15978b6..64491a4 100644
 --- a/computer_use_engine/interaction/write/request/observation.py
 +++ b/computer_use_engine/interaction/write/request/observation.py
-@@ -29,2 +29,3 @@ from computer_use.pipeline import Contract, Effect
+@@ -28,4 +28,5 @@ from computer_use.native.scopes import FixedWindowInvalidated, FixedWindowUnconf
+ from computer_use.pipeline import Contract, Effect
  from computer_use.pipeline.core import Node
 +from computer_use.session.capture_options import settle_reported_requested
  from computer_use.session.interfaces import WindowIdentity
-@@ -69,2 +70,9 @@ def selection_target(request, before_tree, before_target) -> Binding | None:
+ from computer_use.session.observation_data import observation_data
+@@ -218,4 +219,5 @@ class WriteWithObservation(Node[ExecuteAction, ObservedAction]):
+         observation_intent = receipt.pop("observationIntent", None)
+         observation_target = receipt.pop("observationTarget", None)
++        answered = receipt.pop("applicationAnswered", False)
+         dispatched_family_action = related is not None and window_family_only and (receipt["status"] == "dispatched")
+         closing_window = dispatched_family_action and observation_intent == "closeWindow"
+@@ -252,4 +254,5 @@ class WriteWithObservation(Node[ExecuteAction, ObservedAction]):
+             session_identity,
+             related,
++            answered,
+         )
  
-+def _waited_for_answer(receipt) -> bool:
-+    """Whether the last input of this click was the control's own action on Linux: the native side returns from that
-+    one when the application has reported a change and is quiet, or at its limit (NativeActionPipeline)."""
-+    attempts = ((receipt or {}).get("impact") or {}).get("attempts") or ()
-+    return bool(attempts) and (attempts[-1]["route"], attempts[-1]["dispatch"]) == ("linux.atspi.action", "dispatched")
-+
-+
- class WriteWithObservation(Node[ExecuteAction, ObservedAction]):
-@@ -275,2 +283,11 @@ class WriteWithObservation(Node[ExecuteAction, ObservedAction]):
+@@ -261,4 +264,5 @@ class WriteWithObservation(Node[ExecuteAction, ObservedAction]):
+         session_identity: tuple[int, str] | None,
+         related: RelatedRead | None = None,
++        answered: bool = False,
+     ) -> ObservedAction:
+         """Publish a bounded related read for a completed or uncertain write.
+@@ -281,4 +285,13 @@ class WriteWithObservation(Node[ExecuteAction, ObservedAction]):
+         strict_window = getattr(owner, "_strict_window", False)
          related_owner = owner if strict_window else getattr(owner, "_app", owner)
 +        if (
-+            settle_reported_requested() and request.intent.kind == "click"
-+            and getattr(self.controller.port, "platform", None) == "linux" and _waited_for_answer(outcome.receipt)
++            answered and settle_reported_requested() and request.intent.kind == "click"
++            and getattr(self.controller.port, "platform", None) == "linux"
 +        ):
 +            # Windows takes its picture early for such a click. Here the read is a tree of the whole window, asked of
 +            # the application control by control, and its caller reads what it needs itself before it acts again. The
-+            # read also gave the application time to act: only a click that was waited for goes without it. One by
-+            # the mouse, or one that failed, is still read after.
++            # read also gives the application time to act: only a click whose application has already reported a change
++            # goes without it. After any other one (no change reported, by the mouse, failed) the window is read.
 +            return replace(outcome, observation_status="not_requested")
          view = "tree"
+         if getattr(self.controller.port, "platform", None) == "windows" and request.intent.kind != "closeWindow":
+diff --git a/computer_use_engine/native/contracts.py b/computer_use_engine/native/contracts.py
+index 084aded..be173ec 100644
+--- a/computer_use_engine/native/contracts.py
++++ b/computer_use_engine/native/contracts.py
+@@ -704,4 +704,6 @@ class StepResult:
+     app_change_input_baseline: Mapping[str, str] | None = None
+     satisfied_intent: str | None = None
++    # The application reported a change after the input and is quiet again (Linux, a control's own action).
++    application_answered: bool = False
+     observe_window_layout: bool = False
+     observation_intent: Literal["openMenu", "closeWindow"] | None = None
+diff --git a/computer_use_engine/native/transport.py b/computer_use_engine/native/transport.py
+index 20972b5..49b4e05 100644
+--- a/computer_use_engine/native/transport.py
++++ b/computer_use_engine/native/transport.py
+@@ -259,4 +259,5 @@ def decode_step_result(value, *, platform=None):
+         value["errorCode"], value["retryReason"], value["context"], value.get("application"),
+         decode_click_receipt(value.get("click")), impact,
+-        value.get("appChangeInputBaseline"), value.get("satisfiedIntent"), value.get("observeWindowLayout", False),
++        value.get("appChangeInputBaseline"), value.get("satisfiedIntent"),
++        value.get("applicationAnswered", False), value.get("observeWindowLayout", False),
+         value.get("observationIntent"), local_activity_only,
+diff --git a/computer_use_engine/protocol/execution.py b/computer_use_engine/protocol/execution.py
+index acac9ac..e9799e0 100644
+--- a/computer_use_engine/protocol/execution.py
++++ b/computer_use_engine/protocol/execution.py
+@@ -822,4 +822,5 @@ _schemas = {
+             satisfiedIntent=enum("openMenu", "windowAlreadyFront").optional(),
+             observationIntent=enum("openMenu", "closeWindow").optional(),
++            applicationAnswered=boolean().optional(),
+             observeWindowLayout=boolean().optional(),
+             application=_application.optional(),
+diff --git a/os_adapter/linux/src/computer_use_linux/control/action/pipeline.py b/os_adapter/linux/src/computer_use_linux/control/action/pipeline.py
+index 188ac69..091be6c 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/action/pipeline.py
++++ b/os_adapter/linux/src/computer_use_linux/control/action/pipeline.py
+@@ -25,5 +25,5 @@ class NativeActionPipeline:
+         with measure("resolveActionTarget"):
+             contract, selected, target, within = resolve_native_target(operation, command)
+-        dispatch, error_code = "notDispatched", None
++        dispatch, error_code, answered = "notDispatched", None, None
+         detail = "Native action was not dispatched."
+         try:
+@@ -40,5 +40,5 @@ class NativeActionPipeline:
+                 dispatch = "dispatched"
+                 detail = "Native action " + selected["name"] + " accepted; read to verify its effect."
+-                self.ax.wait_for_answer(obj, sent, ctx)
++                answered = self.ax.wait_for_answer(obj, sent, ctx)
+                 ctx.check()
+         except (Failure, self.ax.glib.Error) as error:
+@@ -54,4 +54,6 @@ class NativeActionPipeline:
+             self.ax.answers = None
+         receipt = build_dispatch_receipt(target, dispatch, detail, error_code)
++        if answered and error_code is None:
++            receipt["applicationAnswered"] = True
+         if click_ledger is not None and dispatch == "notDispatched" and error_code in (
+             "input_unavailable", "unsupported_operation", "observation_incomplete",
 diff --git a/tests/unit_tests/test_click_reported_linux.py b/tests/unit_tests/test_click_reported_linux.py
 new file mode 100644
-index 0000000..e0b4c56
+index 0000000..448f6aa
 --- /dev/null
 +++ b/tests/unit_tests/test_click_reported_linux.py
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,103 @@
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +"""On Linux a click asked with settle="reported" leaves out only the read of the window after it."""
@@ -71,26 +153,24 @@ index 0000000..e0b4c56
 +
 +import asyncio
 +from contextlib import nullcontext
-+from pathlib import Path
++from dataclasses import replace
 +from types import SimpleNamespace
 +
 +import pytest
++from computer_use.interaction.write.model import AttemptOutcome
++from computer_use.interaction.write.progress import WriteRunState, classify_write_progress
 +from computer_use.interaction.write.request.model import ObservedAction
 +from computer_use.interaction.write.request.observation import WriteWithObservation
++from computer_use.native.contracts import Intent, UnitCommand
++from computer_use.native.transport import decode_step_result
++from computer_use.protocol.execution import decode_execution_result
 +from computer_use.session.capture_options import settle_reported_scope
++from fixtures.directed_click_offers import button_facts
 +
-+ACTION, MOUSE = "linux.atspi.action", "linux.x11.xtest"
-+
-+
-+def _sent(*attempts):
-+    return {"status": "dispatched", "detail": "sent",
-+            "impact": {"attempts": tuple({"route": route, "dispatch": how} for route, how in attempts)}}
++SENT = {"status": "dispatched", "detail": "sent"}
 +
 +
-+SENT = _sent((ACTION, "dispatched"))
-+
-+
-+def _observe(platform="linux", kind="click", reported=True, receipt=SENT):
++def _observe(platform="linux", kind="click", reported=True, answered=True):
 +    """The answer after an input, and whether the original read began (its first step is to ask for the session)."""
 +    began = []
 +
@@ -105,7 +185,7 @@ index 0000000..e0b4c56
 +
 +    async def run():
 +        with settle_reported_scope() if reported else nullcontext():
-+            return await WriteWithObservation.observe(node, request, ObservedAction(receipt), "progress", None)
++            return await WriteWithObservation.observe(node, request, ObservedAction(SENT), "progress", None, answered=answered)
 +
 +    return asyncio.run(run()), bool(began)
 +
@@ -120,19 +200,51 @@ index 0000000..e0b4c56
 +@pytest.mark.parametrize("other", [
 +    {"reported": False},  # the default click
 +    {"kind": "key"}, {"kind": "type_text"},  # other input
-+    {"receipt": None},  # a click that failed: what the window shows now is part of the error
 +    {"platform": "windows"}, {"platform": "macos"},
-+    # Not waited for: the read is what gives the application time to act.
-+    {"receipt": _sent((MOUSE, "dispatched"))}, {"receipt": _sent((ACTION, "notDispatched"), (MOUSE, "dispatched"))},
-+    {"receipt": _sent((ACTION, "unknown"))}, {"receipt": _sent()}, {"receipt": {"status": "dispatched"}},
++    {"answered": False},  # no change reported, by the mouse, or failed: the read gives the application time to act
 +])
 +def test_everything_else_is_still_read_after(other):
 +    outcome, read = _observe(**other)
 +    assert read and outcome.observation_status != "not_requested"
 +
 +
-+def test_the_linux_side_waits_for_the_answer_to_an_action():
-+    """What the read is left out for: without that wait a GTK 4 button acts 250 ms after the click was answered."""
-+    pipeline = Path(__file__).resolve().parents[2] / "os_adapter/linux/src/computer_use_linux/control/action/pipeline.py"
-+    sent = pipeline.read_text(encoding="utf-8").partition("send_native_unit(obj")[2]
-+    assert "self.ax.wait_for_answer(obj, sent, ctx)" in sent
++@pytest.mark.parametrize("fields, kind, answered", [
++    ({"applicationAnswered": True}, "click", True), ({}, "click", False), ({"applicationAnswered": True}, "action", False),
++])
++def test_what_the_linux_side_heard_is_told_to_the_click(fields, kind, answered):
++    """The way of the native receipt: its schema, the step, and the decision that the click is complete."""
++    base = button_facts()
++    press = replace(base.primitives[0], unit="native_action", click=None)
++    facts = replace(base, platform="linux", primitives=(press,))
++    target = {"session": "s", "instance": "app", "rootWindow": "root", "surface": "win", "node": "button",
++              "capture": None}
++    step = decode_step_result(decode_execution_result("execute", dict(
++        target=target, dispatch="dispatched", detail="sent", preparation=[], confirmation="unavailable",
++        cleanup="complete", errorCode=None, retryReason=None, context=None, **fields)), platform="linux")
++    intent = Intent(kind, {})
++    resolved = SimpleNamespace(
++        target=SimpleNamespace(facts=facts), bound=SimpleNamespace(spec=SimpleNamespace(intent=intent)))
++    decision = classify_write_progress(
++        AttemptOutcome(resolved, UnitCommand(press, facts.binding, intent), step), WriteRunState().view())
++    assert decision.kind == "complete" and decision.receipt.get("applicationAnswered", False) is answered
++
++
++@pytest.mark.parametrize("answered", [True, False])
++def test_the_click_passes_it_on_and_the_caller_never_sees_it(answered):
++    receipt = dict(SENT, **({"applicationAnswered": True} if answered else {}))
++    seen = []
++
++    async def body(*_):
++        return receipt
++
++    async def observe(request, outcome, progress, session, related, heard):
++        seen.append((dict(outcome.receipt), heard))
++        return outcome
++
++    controller = SimpleNamespace(transport=SimpleNamespace(session_identity=None))
++    node = SimpleNamespace(controller=controller, body=SimpleNamespace(arun=body), observe=observe)
++    request = SimpleNamespace(
++        owner=SimpleNamespace(), intent=SimpleNamespace(kind="click", global_input=False),
++        target=SimpleNamespace(root_window="root", surface="win", instance="app"))
++    asyncio.run(WriteWithObservation.run_observed(node, request, None))
++    assert seen == [(SENT, answered)]

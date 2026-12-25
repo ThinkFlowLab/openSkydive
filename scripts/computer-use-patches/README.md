@@ -77,10 +77,11 @@ Each patch's note says what it does in full. In short:
 - `0033-type-text-through-the-queue-of-a-window-without-a-text-field-on-windows.patch`: on Windows text typed into a
   window without a text field, such as a calculator, goes through the window's message queue, where the window looks
   for it, and the receipt says when no text of the window changed.
-- `0034-leave-out-the-read-after-a-click-nobody-judges-on-linux.patch`: on Linux a click with
-  `settle="reported"` (0013) that was sent as the control's own action is answered without reading the whole window after
-  it; it needs 0032, which waits for the application instead. run_plan gives the option for a click that has no check and
-  is followed by a click on another numbered element, which it reads again itself.
+- `0034-leave-out-the-read-after-a-click-nobody-judges-on-linux.patch`: on Linux a click with `settle="reported"` (0013)
+  that was sent as the control's own action is answered without reading the whole window after it, when the application
+  has reported a change while 0032 waited for one. With no change reported the window is read as before. 0044 makes that
+  wait tell what it heard; without it the window is always read. run_plan gives the option for a click that has no check
+  and is followed by a click on another numbered element, which it reads again itself.
 - `0035-ask-about-the-mouse-only-when-it-is-needed-on-linux.patch`: on Linux a click on an element whose own action is
   ready no longer asks the application where the mouse would have to click; that was never used.
 - `0037-write-repeated-read-records-once-on-linux.patch`: on Linux a reply holds each repeated read record once. What a
