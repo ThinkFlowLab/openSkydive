@@ -421,12 +421,17 @@ def _one_form(words: str) -> str:
     return _NUMBER_VALUE.sub(lambda m: f'Value: "{m[1] or m[2]}"', words)
 
 
-_GROUPED = re.compile(r"(?<![\d.,])\d{1,3}(?:,\d{3})+(?![\d,])")
+# Digits in groups of three, all parted by the same mark: a comma, or the no-break, narrow no-break or thin space of
+# other region formats. An ordinary space also parts two numbers, and a point is a decimal mark: neither counts.
+# With such a space beside another digit, or a decimal part after the spaces, the text stays as it is.
+_GAPS = "\u00a0\u202f\u2009"
+_GROUPED = re.compile(
+    rf"(?<![\d.,])(?<!\d[{_GAPS}])\d{{1,3}}(?:(?:,\d{{3}})+|([{_GAPS}])\d{{3}}(?:\1\d{{3}})*(?!\.\d))(?![\d,]|[{_GAPS}]\d)")
 
 
 def _ungrouped(text: str) -> str:
-    """The text with each number written without the commas between its groups of three digits."""
-    return _GROUPED.sub(lambda m: m[0].replace(",", ""), text)
+    """The text with each number written without the marks between its groups of three digits."""
+    return _GROUPED.sub(lambda m: m[0].replace(m[1] or ",", ""), text)
 
 
 _QUOTED_WHOLE_NUMBER = re.compile(r'"([-−]?\d{4,})(?:"|\Z)')  # a check may leave the last quote out
@@ -441,7 +446,7 @@ def _plain_numbers(text: str) -> str:
 def count_shown(text: str, tree: str, entered: tuple[list[str], list[str]] | None = None) -> int:
     """How often the tree's words show this text, as a whole token where it starts or ends with a letter
     or a digit: "5" is not in "59". A number given as a control's value is the whole value, in either form
-    the driver writes it; a number of four digits or more counts with its groups parted by commas or not, as apps
+    the driver writes it; a number of four digits or more counts with its groups parted (``_GROUPED``) or not, as apps
     write 1368 both ways, except where the text names a ``Value:``; where the comma is the decimal mark, 1,368 counts
     as 1368 too. The driver's focus mark counts only for a text that has it. With ``entered`` (typed texts, runs of
     pressed keys), only outside what those put on screen."""

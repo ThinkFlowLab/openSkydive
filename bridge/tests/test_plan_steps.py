@@ -140,7 +140,35 @@ def test_a_number_is_found_with_its_digits_grouped_or_not(text, shown, times):
     assert count_shown(text, shown) == times
 
 
-@pytest.mark.parametrize("typed, shown", [("1368", "1,368"), ("1,368", "1368")])
+@pytest.mark.parametrize("gap", ["\u202f", "\u00a0", "\u2009"], ids=["narrow no-break", "no-break", "thin"])
+@pytest.mark.parametrize("text, shown, times", [
+    ("text 1368", "4 text \u200e1_368", 1), ("1368", "4 text 1_368", 1), ("text 1_368", "4 text 1368", 1),
+    ("text 1_368", '4 text "1,368"', 1), ("text 12345678901234", "4 text 12_345_678_901_234", 1),
+    ("text -1368", "4 text -1_368", 1), ("text 1368", "4 text -1_368", 0),
+    ("text 1368", "4 text 1_369", 0), ("1368", "4 text 11_368", 0),
+    ("136", "4 text 1_36", 0), ("1368", "4 text 13_68", 0), ("1368", "4 text 1_36_8", 0), ("1368", "4 text 1_3685", 0),
+    # numbers side by side, or groups of two kinds, are not one number
+    ("1368", "4 text 1_368_5", 0), ("51368", "4 text 5_1_368", 0), ("34567", "4 text 12_34_567", 0),
+    ("1234567", "4 text 1234_567", 0), ("1368500", "4 text 1,368_500", 0), ("1368500", "4 text 1_368,500", 0),
+    ("368500", "4 text 1_368,500", 0), ("1368", "4 text 1,368_500", 0),
+    # a decimal part
+    ("1368", "4 text 1_368,5", 0), ("1368", "4 text 1_368.5", 0), ("14159", "4 text 3,14_159", 0),
+    ("14159", "4 text 3.14_159", 0),
+    ("368", "4 text 1_368", 1),  # a short number is looked for as it stands
+])
+def test_a_number_is_found_with_a_narrow_or_fixed_space_between_its_groups(text, shown, times, gap):
+    assert count_shown(text.replace("_", gap), shown.replace("_", gap)) == times
+
+
+@pytest.mark.parametrize("shown", ["1 368", "1.368", "1\u202f368\u00a0500", "1\n368", "1\t368"])
+def test_an_ordinary_space_a_point_or_mixed_spaces_do_not_group_a_number(shown):
+    assert count_shown("1368", f"4 text {shown}") == 0
+    assert count_shown("1368500", f"4 text {shown}") == 0
+
+
+@pytest.mark.parametrize("typed, shown", [
+    ("1368", "1,368"), ("1,368", "1368"), ("1368", "1\u202f368"), ("1368", "1\u00a0368"), ("1368", "1\u2009368"),
+])
 def test_a_typed_number_shown_back_with_its_digits_grouped_is_still_the_plan_s_input(typed, shown):
     typing = read_step({"kind": "type", "title": "t", "text": typed, "expect": {"kind": "none"}}, None)
     for text in (typed, shown):
@@ -150,7 +178,8 @@ def test_a_typed_number_shown_back_with_its_digits_grouped_is_still_the_plan_s_i
 
 @pytest.mark.parametrize("text, after", [
     ("text field 1,368", "4 text field 1,368"), ("text field 1368", "4 text field 1368"),
-    ("text field 1368", '4 text field "1,368"'),
+    ("text field 1368", '4 text field "1,368"'), ("text field 1368", "4 text field 1\u202f368"),
+    ("text field 1\u202f368", "4 text field 1\u202f368"),
 ])
 def test_a_number_pressed_key_by_key_with_its_comma_is_still_the_plan_s_input(text, after):
     keys = [read_step({"kind": "key", "title": "t", "text": key, "expect": {"kind": "none"}}, None) for key in "1,368"]
