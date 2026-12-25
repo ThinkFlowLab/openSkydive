@@ -574,3 +574,18 @@ async def test_the_full_instruction_repeated_after_two_hearings_differed_stands_
     again = "Send 50 dollars to Anna"
     await talk.says(15.0, 17.0, again, intent("request", again, complete=True), local_words=again.upper())
     assert talk.started() == [again]
+
+
+async def test_what_is_said_after_the_microphone_was_gone_is_not_the_rest(talk):
+    # Words said in the gap ("do not") are lost: the half and what follows them are no one request.
+    await talk.cut()
+    before = len(talk.alerts())
+    await talk.app.live._hear_anew()
+    assert talk.app.live._half is None and [FIRST in text for text in talk.alerts()[before:]] == [True]
+    await talk.says(15.0, 16.0, REST, intent("change", REST, complete=True))
+    assert WHOLE not in talk.started()
+
+
+async def test_a_microphone_that_was_gone_says_nothing_of_a_wait_when_there_is_none(talk):
+    await talk.app.live._hear_anew()
+    assert talk.alerts() == []

@@ -172,7 +172,8 @@ Every change to cloud voice is checked against this rule.
   neither join only within 1.5 s, and only if they were heard without doubt. Words left out are asked for again; the next
   request or change completes the request without them. After 4 s without a rest the request is
   forgotten, and the bar asks you to say all of it again. What you say after that is a new request, also if it is
-  only the second half. A stop, a pause, "算了" or another task ends the wait too. The
+  only the second half. A stop, a pause, "算了", another task or a
+  microphone that was gone for a moment ends the wait too. The
   words stay in the box, and **Run** starts what is in it. Known limits: the ear cannot tell a cut-off request that
   sounds whole ("打开计算器帮我算一下"). One cut off while a task runs, or behind a request that waits, is queued as it is, and
   one decided just after a task ended starts as it is. A new request said within the 4 s is taken for the rest.

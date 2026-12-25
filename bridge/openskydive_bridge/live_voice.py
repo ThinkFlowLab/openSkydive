@@ -925,6 +925,7 @@ class LiveVoice:
 
     async def _hear_anew(self) -> None:
         """What is heard from here on is not the rest of what came before the gap."""
+        self._ask_for_whole(self._half)
         turn = self._turn
         speaking = turn is not None and not turn.spoken
         self._mark("live_device_reopens", speaking=speaking)
@@ -3929,6 +3930,12 @@ class LiveVoice:
         self._request(half.words, half.words, submit=False)
         self._alert(GO_ON_ZH if _SYLLABLE.search(half.words) else GO_ON_EN)
 
+    def _ask_for_whole(self, half: _Half | None) -> None:
+        if half is None:
+            return
+        self._drop_half()
+        self._alert(f"{SAY_ALL_ZH if _SYLLABLE.search(half.words) else SAY_ALL_EN}: \u201c{half.words}\u201d")
+
     async def _wait_for_rest(self) -> None:
         """Forgets the half once nobody has said its rest, and says so. Not while a sentence is said or decided."""
         while (half := self._half) is not None:
@@ -3938,8 +3945,7 @@ class LiveVoice:
             elif not half.shown:
                 self._show_half(half)
             elif now >= half.until:
-                self._drop_half()
-                self._alert(f"{SAY_ALL_ZH if _SYLLABLE.search(half.words) else SAY_ALL_EN}: \u201c{half.words}\u201d")
+                self._ask_for_whole(half)
             await asyncio.sleep(HALF_TICK_S)
 
     async def _steer_rest(self, words: str) -> bool:
