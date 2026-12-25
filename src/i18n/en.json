@@ -1046,6 +1046,17 @@
       "noAddress": "{address} is not an address: {error}",
       "notReopened": "The update is installed, but openSkydive could not start it: {error}. Quit and open it again.",
       "none": "No update is available."
+    },
+    "task": {
+      "seesLess": "You changed what the agent may see, so this task was ended.",
+      "callerLeft": "The agent that asked for this task left or gave it up, so it was ended.",
+      "updating": "openSkydive is installing an update",
+      "notStarted": "Couldn't start the agent: {error}",
+      "notReached": "Couldn't reach the agent: {error}",
+      "stuck": "openSkydive could not be made clickable again: {message}. Restart it if it stays so.",
+      "stuckClicks": "the bar may not take clicks ({error})",
+      "stuckEsc": "Esc may still be held ({error})",
+      "stuckBoth": "{first}; {second}"
     }
   }
 }

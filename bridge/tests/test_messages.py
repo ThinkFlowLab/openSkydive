@@ -103,5 +103,28 @@ def message_in(say):
 
 def test_the_examples_of_the_protocol_say_what_their_codes_mean():
     fixtures = (Path(__file__).parents[2] / "protocol" / "fixtures.jsonl").read_text(encoding="utf-8").splitlines()
-    coded = [(event[field], say) for event in map(json.loads, fixtures) for field, say in event.get("say", {}).items()]
+    coded = [(event[field], say) for event in map(json.loads, fixtures) for field, say in event.get("say", {}).items()
+             if not say["code"].startswith(("core.", "bar."))]  # those are the app's (src/i18n)
     assert coded and all(message_in(say) == text for text, say in coded if not re.search("[\u4e00-\u9fff]", text))  # those are as spoken
+
+
+@pytest.mark.parametrize(("say", "kept"), [
+    ({"reason": {"code": "core.task.callerLeft", "values": {}}}, True), (None, False), ("x", False), ({"reason": {"code": 5, "values": {}}}, False),
+    ({"reason": {"code": "core.task.callerLeft"}}, False), ({"reason": None}, False), ({}, False),
+])
+def test_a_task_the_app_ends_says_so_in_the_apps_sentence_and_with_its_code(say, kept):
+    stop = {"dir": "command", "type": "stop", "task": "t1", "reason": "The agent left."} | ({} if say is None else {"say": say})
+    said = protocol.parse_command(json.dumps(stop)).said("reason")
+    sent = line({"task": "t1", "reason": said, "resumable": True})
+    assert sent["reason"] == "The agent left." and sent.get("say") == (say if kept else None)
+
+
+def test_a_command_without_the_text_says_nothing():
+    assert protocol.parse_command('{"dir":"command","type":"stop","task":"t1"}').said("reason") is None
+
+
+def test_a_sentence_within_another_leaves_its_full_stop_to_the_mark_that_follows():
+    busy = Message("failed.busy")
+    assert Message("ask.question", step=busy) == "The model is busy right now. Try again in a moment?"
+    assert Message("voiceOff.deviceFailed", why=busy) == ("Cloud voice stopped: The model is busy right now. Try again in a moment. "
+                                                         "Check audio devices, then turn Cloud voice on again.")

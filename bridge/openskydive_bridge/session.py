@@ -612,7 +612,7 @@ class Session:
         if "task" in command.fields and self._running() and self._run.task != command.task:
             return
         self._clear_instant_cache()
-        reason = command.fields.get("reason")
+        reason = command.said("reason")
         await self._end_run(Run.stopped if reason is None else lambda run: run.incomplete(reason))
         # With no task going too: what an earlier task's code left running in the driver's worker ends.
         clear = getattr(self._agent, "clear", None)

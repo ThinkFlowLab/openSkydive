@@ -1345,6 +1345,17 @@
       "noAddress": "{address} 不是有效地址：{error}",
       "notReopened": "更新已安装，但 openSkydive 无法启动：{error}。请退出后重新打开。",
       "none": "没有可用更新。"
+    },
+    "task": {
+      "seesLess": "你更改了助手可以查看的内容，因此此任务已结束。",
+      "callerLeft": "发起此任务的智能体已离开或放弃任务，因此任务已结束。",
+      "updating": "openSkydive 正在安装更新",
+      "notStarted": "无法启动助手：{error}",
+      "notReached": "无法连接助手：{error}",
+      "stuck": "无法恢复 openSkydive 的点击：{message}。如果一直如此，请重新启动。",
+      "stuckClicks": "面板可能无法点击（{error}）",
+      "stuckEsc": "Esc 键可能仍被占用（{error}）",
+      "stuckBoth": "{first}；{second}"
     }
   }
 }

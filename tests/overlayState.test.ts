@@ -1158,7 +1158,7 @@ describe("the request cloud voice queued", () => {
   it("keeps why voice ended when the next bridge says that voice is off", () => {
     const off = { type: "live_voice", on: false, connected: false, spent_usd: 0 } as const;
     const lost = "Voice stopped with the agent. Turn Cloud voice on again.";
-    const ended = run([voiceOn, { ...off, reason: lost }]);
+    const ended = run([voiceOn, { ...off, reason: lost, say: { reason: { code: "bar.said.voiceLost", values: {} } } }]);
     expect(reduce(ended, { ...off, reason: "" }).liveVoice.note).toBe(lost);
     expect(reduce(ended, { ...off, reason: "Not available." }).liveVoice.note).toBe("Not available.");
     expect(reduce(ended, voiceOn).liveVoice.note).toBe("");

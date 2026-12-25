@@ -645,11 +645,332 @@ data-chip: Collapse · K1
 + Voice stopped with the agent. Turn Cloud voice on again.
 + Listening
 
+## the core ended the task, seesLess, pill
+title: You changed what the agent may see, so this task was ended.
+You changed what the agent may see, so this task was ended.
+title: Retry: Runs the same request again.
+aria-label: Retry
+data-chip: Retry
+title: Dismiss: Closes this. A finished task stays in History.
+aria-label: Dismiss
+data-chip: Dismiss
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
+data-chip: Expand · K1
+
+## the core ended the task, seesLess, panel
+Failed
+title: export the report
+↳ export the report
+title: Starts fresh. The last task is not passed on.
+New task
+placeholder: Follow up
+aria-label: What to do
+title: Start listening
+aria-label: Microphone
+data-chip: Talk · K2
+aria-label: Mode
+title: It clicks and types for you, with the app in front.
+data-chip: Act
+Act
+title: It clicks and types for you, without bringing the app to the front. Your mouse and keyboard pause it only during a step that takes them over.
+data-chip: Background
+Background
+title: It plans every step and shows them, but touches nothing.
+data-chip: Dry run
+Dry run
+title: It points at where to click, and you do the clicking.
+data-chip: Guide
+Guide
+title: History: Your finished tasks. Open one to see it or run it again.
+aria-label: History
+data-chip: History
+title: Settings: Models, voice, privacy and shortcuts.
+aria-label: Settings
+data-chip: Settings
+Not listening. Click the mic or press K1 to talk.
+title: export the report
+export the report
+0:00
+step 1
+step 2
+You changed what the agent may see, so this task was ended.
+title: Retry: Runs the same request again.
+aria-label: Retry
+data-chip: Retry
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
+data-chip: Collapse · K1
+
+## the core ended the task, callerLeft, pill
+title: The agent that asked for this task left or gave it up, so it was ended.
+The agent that asked for this task left or gave it up, so it was ended.
+title: Retry: Runs the same request again.
+aria-label: Retry
+data-chip: Retry
+title: Dismiss: Closes this. A finished task stays in History.
+aria-label: Dismiss
+data-chip: Dismiss
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
+data-chip: Expand · K1
+
+## the core ended the task, callerLeft, panel
+Failed
+title: export the report
+↳ export the report
+title: Starts fresh. The last task is not passed on.
+New task
+placeholder: Follow up
+aria-label: What to do
+title: Start listening
+aria-label: Microphone
+data-chip: Talk · K2
+aria-label: Mode
+title: It clicks and types for you, with the app in front.
+data-chip: Act
+Act
+title: It clicks and types for you, without bringing the app to the front. Your mouse and keyboard pause it only during a step that takes them over.
+data-chip: Background
+Background
+title: It plans every step and shows them, but touches nothing.
+data-chip: Dry run
+Dry run
+title: It points at where to click, and you do the clicking.
+data-chip: Guide
+Guide
+title: History: Your finished tasks. Open one to see it or run it again.
+aria-label: History
+data-chip: History
+title: Settings: Models, voice, privacy and shortcuts.
+aria-label: Settings
+data-chip: Settings
+Not listening. Click the mic or press K1 to talk.
+title: export the report
+export the report
+0:00
+step 1
+step 2
+The agent that asked for this task left or gave it up, so it was ended.
+title: Retry: Runs the same request again.
+aria-label: Retry
+data-chip: Retry
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
+data-chip: Collapse · K1
+
+## the core ended the task, updating, pill
+title: openSkydive is installing an update
+openSkydive is installing an update
+title: Retry: Runs the same request again.
+aria-label: Retry
+data-chip: Retry
+title: Dismiss: Closes this. A finished task stays in History.
+aria-label: Dismiss
+data-chip: Dismiss
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
+data-chip: Expand · K1
+
+## the core ended the task, updating, panel
+Failed
+title: export the report
+↳ export the report
+title: Starts fresh. The last task is not passed on.
+New task
+placeholder: Follow up
+aria-label: What to do
+title: Start listening
+aria-label: Microphone
+data-chip: Talk · K2
+aria-label: Mode
+title: It clicks and types for you, with the app in front.
+data-chip: Act
+Act
+title: It clicks and types for you, without bringing the app to the front. Your mouse and keyboard pause it only during a step that takes them over.
+data-chip: Background
+Background
+title: It plans every step and shows them, but touches nothing.
+data-chip: Dry run
+Dry run
+title: It points at where to click, and you do the clicking.
+data-chip: Guide
+Guide
+title: History: Your finished tasks. Open one to see it or run it again.
+aria-label: History
+data-chip: History
+title: Settings: Models, voice, privacy and shortcuts.
+aria-label: Settings
+data-chip: Settings
+Not listening. Click the mic or press K1 to talk.
+title: export the report
+export the report
+0:00
+step 1
+step 2
+openSkydive is installing an update
+title: Retry: Runs the same request again.
+aria-label: Retry
+data-chip: Retry
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
+data-chip: Collapse · K1
+
+## the core ended the task, notStarted, pill
+title: Couldn't start the agent: HTTP 401
+Couldn't start the agent: HTTP 401
+title: Retry: Runs the same request again.
+aria-label: Retry
+data-chip: Retry
+title: Dismiss: Closes this. A finished task stays in History.
+aria-label: Dismiss
+data-chip: Dismiss
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
+data-chip: Expand · K1
+
+## the core ended the task, notStarted, panel
+Failed
+title: export the report
+↳ export the report
+title: Starts fresh. The last task is not passed on.
+New task
+placeholder: Follow up
+aria-label: What to do
+title: Start listening
+aria-label: Microphone
+data-chip: Talk · K2
+aria-label: Mode
+title: It clicks and types for you, with the app in front.
+data-chip: Act
+Act
+title: It clicks and types for you, without bringing the app to the front. Your mouse and keyboard pause it only during a step that takes them over.
+data-chip: Background
+Background
+title: It plans every step and shows them, but touches nothing.
+data-chip: Dry run
+Dry run
+title: It points at where to click, and you do the clicking.
+data-chip: Guide
+Guide
+title: History: Your finished tasks. Open one to see it or run it again.
+aria-label: History
+data-chip: History
+title: Settings: Models, voice, privacy and shortcuts.
+aria-label: Settings
+data-chip: Settings
+Not listening. Click the mic or press K1 to talk.
+title: export the report
+export the report
+0:00
+step 1
+step 2
+Couldn't start the agent: HTTP 401
+title: Retry: Runs the same request again.
+aria-label: Retry
+data-chip: Retry
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
+data-chip: Collapse · K1
+
+## the core ended the task, notReached, pill
+title: Couldn't reach the agent: HTTP 401
+Couldn't reach the agent: HTTP 401
+title: Retry: Runs the same request again.
+aria-label: Retry
+data-chip: Retry
+title: Dismiss: Closes this. A finished task stays in History.
+aria-label: Dismiss
+data-chip: Dismiss
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
+data-chip: Expand · K1
+
+## the core ended the task, notReached, panel
+Failed
+title: export the report
+↳ export the report
+title: Starts fresh. The last task is not passed on.
+New task
+placeholder: Follow up
+aria-label: What to do
+title: Start listening
+aria-label: Microphone
+data-chip: Talk · K2
+aria-label: Mode
+title: It clicks and types for you, with the app in front.
+data-chip: Act
+Act
+title: It clicks and types for you, without bringing the app to the front. Your mouse and keyboard pause it only during a step that takes them over.
+data-chip: Background
+Background
+title: It plans every step and shows them, but touches nothing.
+data-chip: Dry run
+Dry run
+title: It points at where to click, and you do the clicking.
+data-chip: Guide
+Guide
+title: History: Your finished tasks. Open one to see it or run it again.
+aria-label: History
+data-chip: History
+title: Settings: Models, voice, privacy and shortcuts.
+aria-label: Settings
+data-chip: Settings
+Not listening. Click the mic or press K1 to talk.
+title: export the report
+export the report
+0:00
+step 1
+step 2
+Couldn't reach the agent: HTTP 401
+title: Retry: Runs the same request again.
+aria-label: Retry
+data-chip: Retry
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
+data-chip: Collapse · K1
+
+## the bar stays unclickable
+title: openSkydive could not be made clickable again: the bar may not take clicks (HTTP 401); Esc may still be held (HTTP 401). Restart it if it stays so.
+openSkydive could not be made clickable again: the bar may not take clicks (HTTP 401); Esc may still be held (HTTP 401). Restart it if it stays so.
+title: Stop: Ends the task at once. Its key works in any app.
+aria-label: Stop
+data-chip: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
+data-chip: Expand · K1
+
 ## history, empty
-(as before, but)
-- Voice stopped with the agent. Turn Cloud voice on again.
-+ aria-label: History
-+ No finished tasks yet.
+placeholder: Listening… try “list my windows”
+aria-label: What to do
+title: Stop listening
+aria-label: Microphone
+data-chip: Stop listening · K2
+aria-label: Mode
+title: It clicks and types for you, with the app in front.
+data-chip: Act
+Act
+title: It clicks and types for you, without bringing the app to the front. Your mouse and keyboard pause it only during a step that takes them over.
+data-chip: Background
+Background
+title: It plans every step and shows them, but touches nothing.
+data-chip: Dry run
+Dry run
+title: It points at where to click, and you do the clicking.
+data-chip: Guide
+Guide
+title: History: Your finished tasks. Open one to see it or run it again.
+aria-label: History
+data-chip: History
+title: Settings: Models, voice, privacy and shortcuts.
+aria-label: Settings
+data-chip: Settings
+Listening
+aria-label: History
+No finished tasks yet.
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
+data-chip: Collapse · K1
 
 ## the recognizer missed a change
 title: Cloud voice on

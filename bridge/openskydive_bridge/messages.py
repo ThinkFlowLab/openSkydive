@@ -42,12 +42,20 @@ class Message(str):
         return {"code": self.code, "values": values}
 
 
+def heard(text: str, say: object) -> str:
+    """The app's text as it came: a message, with its code among the pages' own texts (src/i18n), when ``say`` has one."""
+    match say:
+        case {"code": str(code), "values": dict(values)}:
+            return Message._made(text, code, values)
+    return text
+
+
 def _fitted(value: str | int, place: re.Match[str]) -> str:
-    """A sentence in another goes on in lower case after a word, and leaves its full stop to a question mark. The pages do
-    the same (bridgeWords.ts)."""
+    """A sentence in another goes on in lower case after a word, and leaves its full stop to a question mark or another full
+    stop. The pages do the same (bridgeWords.ts)."""
     if not isinstance(value, Message):
         return str(value)
-    text = value.rstrip(".") if place.string[place.end():place.end() + 1] == "?" else str(value)
+    text = value.rstrip(".") if place.string[place.end():place.end() + 1] in ("?", ".") else str(value)
     return text[:1].lower() + text[1:] if re.search(r"[^\W\d_] $", place.string[:place.start()]) else text
 
 

@@ -20,7 +20,6 @@ import {
   guideComplete,
   handsPause,
   guideFinished,
-  HANDS_BUSY,
   hasSetupGaps,
   isDemoActive,
   isRunning,
@@ -923,10 +922,11 @@ function pillLine(state: OverlayState): PillLine {
   // A failed restore is shown over everything, the bar may not take clicks; but a question keeps its title, the
   // notice going under it.
   if (state.handsNotice !== "") {
-    return state.phase === "confirm" ? { ...line, meta: state.handsNotice } : { ...line, title: state.handsNotice, meta: "" };
+    const notice = saidWords(state, "handsNotice");
+    return state.phase === "confirm" ? { ...line, meta: notice } : { ...line, title: notice, meta: "" };
   }
   // The pill cannot be clicked while the bar lets clicks through: it offers no buttons, only the stop key.
-  if (state.hands !== null) return { title: ownWords(HANDS_BUSY, state.uiLocale), meta: alertWords(state), tag: "", buttons: [] };
+  if (state.hands !== null) return { title: barText(state).said.handsBusy, meta: alertWords(state), tag: "", buttons: [] };
   // What voice could not pass on stays in sight for a few seconds; the line keeps its buttons (Resume, Stop).
   if (state.voiceAlert !== "") {
     return state.phase === "confirm" ? { ...line, meta: alertWords(state) } : { ...line, title: alertWords(state), meta: "" };

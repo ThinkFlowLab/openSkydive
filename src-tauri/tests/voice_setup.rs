@@ -168,14 +168,14 @@ fn a_connection_check_says_what_the_bridge_found() {
 fn a_connection_check_sends_no_key_the_voice_may_not_use() {
     let dir = runtime("voice_check openai", "{\"problem\": null}", 0);
     let check = |settings: &Settings, shell: &dyn Fn(&str) -> Option<String>| {
-        check_connection(dir.path(), VoiceSource::OpenAi, settings, shell, &Vault(&[])).map_err(|why| why.code())
+        check_connection(dir.path(), VoiceSource::OpenAi, settings, shell, &Vault(&[])).map_err(|why| why.code().map(String::from))
     };
-    let refused = Err(Some("core.voice.setUpFirst"));
+    let refused = Err(Some("core.voice.setUpFirst".to_string()));
     assert_eq!(check(&picked(VoiceSource::Gemini), &everything), refused);
     assert_eq!(check(&picked(VoiceSource::OpenAi), &nothing), refused);
     // Its own voice is picked and has its key, but another one is asked about.
     let other = check_connection(dir.path(), VoiceSource::Gemini, &picked(VoiceSource::OpenAi), &everything, &Vault(&[]));
-    assert_eq!(other.map_err(|why| why.code()), refused);
+    assert_eq!(other.map_err(|why| why.code().map(String::from)), refused);
     assert_eq!(check(&Settings { private_mode: true, ..picked(VoiceSource::OpenAi) }, &everything), refused);
 }
 
@@ -206,13 +206,13 @@ fn a_download_tells_its_progress_and_how_it_ended() {
     let run = |lines: &str, code| {
         let seen = Mutex::new(vec![]);
         let ended = download(runtime("voice_models --download", lines, code).path(), |p| seen.lock().unwrap().push((p.done, p.total)));
-        (seen.into_inner().unwrap(), ended.map_err(|why| (why.code().unwrap(), why.to_string())))
+        (seen.into_inner().unwrap(), ended.map_err(|why| (why.code().unwrap().to_string(), why.to_string())))
     };
     assert_eq!(run("{\"done\": 1, \"total\": 2}\n{\"ok\": true}", 0), (vec![(1, 2)], Ok(())));
     let failed = run("{\"done\": 1, \"total\": 2}\n{\"error\": \"disk full\"}", 1);
-    assert_eq!(failed, (vec![(1, 2)], Err(("core.voice.failed", "Couldn't download the models: disk full".into()))));
+    assert_eq!(failed, (vec![(1, 2)], Err(("core.voice.failed".into(), "Couldn't download the models: disk full".into()))));
     let cut = run("{\"done\": 1, \"total\": 2}", 0);
-    assert_eq!(cut.1, Err(("core.voice.cutShort", "The download stopped before it finished. Try again.".into())));
+    assert_eq!(cut.1, Err(("core.voice.cutShort".into(), "The download stopped before it finished. Try again.".into())));
 }
 
 fn google() -> Settings {

@@ -1,4 +1,4 @@
-import { GUIDE_FINISHED, HANDS_BUSY, PICK_APP, PICK_APP_DETAIL, sayOf, SETTINGS_UNREAD, STOPPED, STOPPED_WITH_VOICE, textOf, VOICE_LOST, VOICE_NOT_CONNECTED, type GuideMark, type OverlayState, type SaidText, type StepRecord } from "../core/overlayState";
+import { GUIDE_FINISHED, PICK_APP, PICK_APP_DETAIL, sayOf, SETTINGS_UNREAD, STOPPED, STOPPED_WITH_VOICE, textOf, type GuideMark, type OverlayState, type SaidText, type StepRecord } from "../core/overlayState";
 import { bridgeWords, wordsOf } from "../core/bridgeWords";
 import { textIn, type UiLocale, type UiText } from "../i18n";
 
@@ -10,12 +10,9 @@ const OWN: ReadonlyMap<string, keyof UiText["bar"]["said"]> = new Map([
   [PICK_APP, "pickApp"],
   [PICK_APP_DETAIL, "pickAppDetail"],
   [SETTINGS_UNREAD, "settingsUnread"],
-  [VOICE_LOST, "voiceLost"],
-  [VOICE_NOT_CONNECTED, "voiceNotConnected"],
-  [HANDS_BUSY, "handsBusy"],
 ] as const);
 
-/** A text of the state as shown; null when it is none of the bridge's sentences that this page knows. */
+/** A text of the state as shown; null when it is no sentence that this page knows. */
 export function bridgeTextOf(state: OverlayState, name: SaidText): string | null {
   const say = sayOf(state, name);
   return say === null ? null : bridgeWords(say, state.uiLocale);
