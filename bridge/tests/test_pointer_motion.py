@@ -464,7 +464,8 @@ def test_moving_the_mouse_while_it_pauses_nothing_does_not_count_afterwards():
             looks.append(since())
             return len(looks) != WAVE_MOVED
 
-        def pause():
+        def pause(source):
+            assert source == "pointer_motion"
             paused.append(since())
             run.ended = True
 
