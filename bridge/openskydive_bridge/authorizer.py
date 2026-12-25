@@ -37,6 +37,7 @@ from .hands_off import OWN_SLACK, HandsOff, may_drag
 from .kept_names import KeptNames, StoredStep
 from .task_outcome import TaskOutcome, app_blocker
 from .textedit_save import TextEditSave
+from .press_check import Judge, PressCheck
 from .redact import Redactor
 from .run import Run
 from .runs_commands import UNREAD, CommandInput, Found, Reader
@@ -415,6 +416,7 @@ class Authorizer:
         acts_on_apps: bool = False,
         bar: bool = False,
         runs_commands: Reader | None = None,
+        asks_first: bool = False,
     ):
         """``pictures``: the overlay that asks shows a question's picture, and allows nothing without it.
         ``scrub``: what every line sent goes through (by default the bridge's own, ``sent_scrub``).
@@ -422,7 +424,9 @@ class Authorizer:
         ``app_input_takes_over``: the driver may use them for any input to an app, unsaid; in Background mode every
         input step then counts as taking over.
         ``runs_commands``: reads which apps run their input as commands (runs_commands.py); such input is asked about
-        each time, with the command in the question, also with confirmations off. None: nothing is read (tests, --fake)."""
+        each time, with the command in the question, also with confirmations off. None: nothing is read (tests, --fake).
+        ``asks_first``: the user is asked before risky steps, so a press the gate lets through may be checked once more
+        (``judge_presses``)."""
         self.pictures = pictures
         # The session's word that this run acts on the user's apps (Act mode): only then may the bridge open an app
         # before the model's first call (open_first.py). A dry run or a guide does nothing to an app itself.
@@ -475,6 +479,8 @@ class Authorizer:
         self._shown: str | None = None  # the app last brought forward, its name with case ignored
         self._commands = (CommandInput(runs_commands, self.scrub, self._labels.words)
                           if runs_commands is not None else None)
+        self._asks_first = asks_first
+        self._presses: PressCheck | None = None
 
     async def __call__(
         self,
@@ -587,17 +593,34 @@ class Authorizer:
             self._user_app = self._front()
         if keys and not aimed_here and not self._aimed:
             return self._keys_not_run(self._front())
-        asked = decision is Decision.CONFIRM
-        if asked and self._labels.in_menu(code, numbers.exact):
-            return MENU_CLOSES  # answering the card closes the menu: the item would be pressed on a menu gone
-        # A pause while the question is open invalidates the action, even if a
+        # A pause while the model or the user is asked invalidates the action, even if a
         # yes and a quick resume both arrive before the waiting task wakes.
         asked_at = self.holds
+        press = None
+        if self._presses is not None and decision is Decision.ALLOW and not agreed:
+            press = await self._presses.check(code, self._app_name, withdrawn)
+            if self._confirmations.withdrawals != withdrawn:
+                return STEERED_NOTE
+            if asked_at != self.holds:
+                return INTERRUPTED
+            if press is not None:
+                decision = Decision.CONFIRM
+        asked = decision is Decision.CONFIRM
+        if asked and self._labels.in_menu(code, numbers.exact):
+            if press is not None:
+                self._presses.refused(withdrawn)
+            return MENU_CLOSES  # answering the card closes the menu: the item would be pressed on a menu gone
         question = title if command is None else self._command_question(title, command, shown)
         if command is not None:
             shown = {**(shown or {}), "whole": True}  # the overlay allows it only once all of it was on screen
+        if press is not None:
+            question = press.question(title)
         if asked and not await self._ask(question, taking_over, keys and not aimed_here, shown):
+            if press is not None:
+                self._presses.refused(withdrawn)
             return NOT_RUN[self._gate.mode]
+        if asked and self._presses is not None:
+            self._presses.agreed()
         await self._arbiter.admit()
         if asked and asked_at != self.holds:
             return STEERED_NOTE if self._confirmations.withdrawals != withdrawn else INTERRUPTED
@@ -637,6 +660,8 @@ class Authorizer:
         self._on_allowed(title, code)
         if reading is not None:
             self._commands.allowed(reading, command, self._moment)
+        if self._presses is not None:
+            self._presses.allowed(code)
         self._listing = _lists_apps(code)
         if repeat is not None:
             if always_ask:
@@ -684,6 +709,8 @@ class Authorizer:
         """This code ended in the driver's worker; ``whole``: it ran to its end, with no failure and no cut."""
         if self._commands is not None:
             self._commands.ran(code, whole)
+        if self._presses is not None:
+            self._presses.ran(code, whole)
 
     async def _make_way(self, code: str, shared_mouse: bool, repeat: Agreement | None) -> None:
         """The app lets go of Esc for a step that presses it, and lets the step's clicks through its bar."""
@@ -722,6 +749,15 @@ class Authorizer:
         self._kept = kept
         if self._commands is not None:
             self._commands.left_before(kept.may_send)
+        if self._presses is not None:
+            self._presses.left_before(kept.may_send)
+
+    def judge_presses(self, judge: Judge, mark: Callable[..., None]) -> None:
+        """The agent's model may be asked about a press the gate lets through (press_check.py); ``mark`` logs each
+        check, without the button's words. Not when the user is asked about nothing, or about every step."""
+        if self._asks_first and self._presses is None:
+            self._presses = PressCheck(judge, mark)
+            self._presses.left_before(self._kept.may_send)
 
     def _refused(self, outcome: TaskOutcome, title: str, code: str) -> str | None:
         """What the check says of a step, and, when it may use stored input, of each step that stored some under other words."""
@@ -753,6 +789,8 @@ class Authorizer:
         header, would empty what they know of the app (a Calculator's keys), nor to whether it is an item of a context
         menu (MENU_CLOSES), which a read of the element alone does not show."""
         self._labels.saw(result, element=True)
+        if self._presses is not None:
+            self._presses.saw_element(result_text(result))
 
     async def asks(self, title: str, code: str) -> bool:
         """Whether this step would open a question."""
@@ -770,6 +808,8 @@ class Authorizer:
             self.app_blocker = app_blocker(self.app_request, result)
         if self._commands is not None:
             self._commands.saw(result_text(result))
+        if self._presses is not None:
+            self._presses.saw(result_text(result))
         if self.outcome:
             self.outcome.saw(result)
         if self.save is not None:

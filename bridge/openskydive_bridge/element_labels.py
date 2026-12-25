@@ -412,7 +412,13 @@ def without_element_reads(text: str) -> str:
     section heading, or the next such read. What is left is what shows whole windows; a result can hold both
     (``print(app.element(26).read())`` and then a click's observation). Page text that only looks like such a head
     (indented, or with no "Tree: " line after it) cuts nothing."""
+    return apart_from_element_reads(text)[0]
+
+
+def apart_from_element_reads(text: str) -> tuple[str, str]:
+    """What ``without_element_reads`` keeps, and what it leaves out."""
     kept: list[str] = []
+    reads: list[str] = []
     inside = False
     lines = text.splitlines()
     for index, line in enumerate(lines):
@@ -420,9 +426,8 @@ def without_element_reads(text: str) -> str:
             inside = True
         elif _HEADER_START.match(line) or _PART.match(line):
             inside = False
-        if not inside:
-            kept.append(line)
-    return "\n".join(kept)
+        (reads if inside else kept).append(line)
+    return "\n".join(kept), "\n".join(reads)
 
 
 def result_text(result: Any) -> str:

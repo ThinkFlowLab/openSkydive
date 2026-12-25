@@ -11,6 +11,10 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   agent works in. In [Private mode](private-mode.md), only steps that pass the check run. Those steps read
   screenshots and accessibility text from the one app you share. Code written to get past the check is not covered; see
   [what Private mode does not guarantee](private-mode.md#what-private-mode-does-not-guarantee). With Ollama or LM Studio, model calls stay on your computer, unless you enter another computer's address: they go there then.
+  With the default model on OpenRouter and *Ask before sending, deleting or paying* on, some button presses send one
+  more small request to the same provider first: the app's name, the window's title, its text as last read (up to
+  24,000 characters, without the value of a password field) and the button. The run log keeps only the result, the
+  time, how many buttons and how many tokens.
   Outside Private mode, a task's first request also carries the names of the apps running then (each with its other
   names and its number of open windows, not their window titles), and, when the request names one app, that app's
   accessibility text, read before the model asks for it. When a step names an app that is not found, the names of the
