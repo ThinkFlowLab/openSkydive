@@ -296,8 +296,8 @@ NO_CLIPBOARD = ("The clipboard cannot be used now, and the same call would fail 
 ENTER_LATER = "Enter was not pressed: this system does not say whether a paste went in. Press it when the picture shows the text.\n"
 LOOK_FIRST = ("The text may not be in, or something copied earlier may be there instead. Nothing after it was done, not even Enter. Look at "
               "the field first: the same text sent again could be there twice.\n")
-_CLIPBOARD_REFUSED = re.compile(r"^ComputerUseError: paste \[[^\]\n]*\]: (?![^\n]*\b(?:changed|busy|timed out|at most|NUL)\b)[^\n]*\bclipboard\b", re.I | re.M)
-_UNSENT = re.compile(r"^ComputerUseError: paste \[[^\]\n]*\]: [^\n]*(?:paste was not started|nothing was sent|no (?:paste|further key)(?: was)? sent"
+_CLIPBOARD_REFUSED = re.compile(r"^ComputerUseError: paste \[[^\]\n]*\]: (?![^\n]*\b(?:changed|busy|timed out|at most|NUL)\b)[^\n]*\bclipboard\b(?! or held-input)", re.I | re.M)
+_UNSENT = re.compile(r"^ComputerUseError: paste \[[^\]\n]*\]: [^\n]*(?:paste was not (?:started|sent)|nothing was sent|connection is unavailable|no (?:paste|further key)(?: was)? sent"
                      r"|unsupported targets|cannot be safely preserved|could not be preserved|preservation budget|no (?:safely )?preservable)", re.I | re.M)
 _NOT_TAKEN = re.compile(rf"^ComputerUseError: [^\n]*{NOT_CONFIRMED}", re.M)
 _FAILED_STEP = re.compile(r"^ComputerUseError: (\w+) \[", re.M)
@@ -1318,7 +1318,7 @@ def recap(messages: list[dict], names: dict[str, str], actions: Mapping[str, dic
                 fn = call.get("function") or {}
                 # The model's own action as it wrote it (points on its 0-1000 grid), not the code it became.
                 ids = (groups or {}).get(call.get("id")) or [call.get("id")]
-                own = [_aim_first(actions[n]) for n in ids if n in (actions or {})]
+                own = [_aim_first({**actions[n], "enter": False} if _enter_waits(actions[n]) else actions[n]) for n in ids if n in (actions or {})]
                 shown = " | ".join(json.dumps(one, ensure_ascii=False) for one in own) or str(fn.get("arguments"))
                 name = str(names.get(ids[0], fn.get("name"))) + (f" and {len(ids) - 1} more" if len(ids) > 1 else "")
                 steps.append(len(lines))
@@ -2625,7 +2625,8 @@ class LiveBrain:
 
     def _of_paste(self, call_ids: list[str], text: str) -> str:
         told = LOOK_FIRST if _paste_unsure(text) else NO_CLIPBOARD if _CLIPBOARD_REFUSED.search(text) else ""
-        if went_through(text) and any(self._names.get(c) == "type" and _enter_waits(self._args.get(c, {})) for c in call_ids):
+        failed = _FAILED_STEP.search(text)
+        if (went_through(text) or failed is not None and failed[1] == "read") and any(self._names.get(c) == "type" and _enter_waits(self._args.get(c, {})) for c in call_ids):
             told += ENTER_LATER
         return self._emptied(call_ids, text) + told
 

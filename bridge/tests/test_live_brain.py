@@ -3222,6 +3222,8 @@ NOT_TAKEN = (f"Action [dispatched]: #2 Window 0 / Element 4 / paste. {WENT_IN}{A
         "Clipboard text cannot contain NUL.", "X11 clipboard transfer timed out.", "X11 clipboard paste supports at most 64 KiB per operation.")),
     ("ComputerUseError: paste [Window 0 / Element 4]: The selected control is not the keyboard receiver.\nEffect: none", False),
     ("ComputerUseError: paste [Window 0 / Element 4]: Clipboard changed during preservation; paste was not started.\nEffect: none", False),
+    ("ComputerUseError: paste [Window 0 / Element 4]: The program does not answer, so nothing was sent. Clipboard or held-input cleanup could "
+     "not be confirmed; reconnect before more input.\nEffect: none", False),
     ("ComputerUseError: click [Window 0 / Element 4]: no clipboard\nEffect: none", False)])
 @pytest.mark.parametrize("replace", [False, True])
 @pytest.mark.parametrize("grouped", [False, True])
@@ -3268,6 +3270,9 @@ def test_text_that_may_not_be_in_is_compared_with_the_window_after_a_wait(on_lin
      "it answers.\nEffect: none", False),
     ("ComputerUseError: paste [Window 0 / Element 4]: The program does not answer, so nothing was sent. Read its window and paste again once "
      "it answers.\nEffect: possible", False),
+    ("ComputerUseError: paste [Window 0 / Element 4]: The selected control is not the keyboard receiver.\nEffect: none", False),
+    ("ComputerUseError: paste [Window 0 / Element 4]: The field cannot be edited now; paste was not sent.\nEffect: possible", False),
+    ("ComputerUseError: paste [Window 0 / Element 4]: Clipboard connection is unavailable or already leased.\nEffect: possible", False),
     (REFUSED_CLIPBOARD.replace("Effect: none", "Effect: possible"), False), (REFUSED_CLIPBOARD, False),
     ("ComputerUseError: pressKey [Window 0 / Element 4]: no answer\nEffect: possible", False)])
 @pytest.mark.parametrize("replace", [False, True])
@@ -3345,6 +3350,28 @@ def test_enter_after_pasted_lines_waits_for_the_picture_on_a_mac(monkeypatch, pl
     ask(b, history + result(b._handed, CLEARED))
     assert (live_brain.ENTER_LATER in next(s[2] for s in sent() if s[0] == "output")) is waits
     assert 'press_key("Return")' in live_brain.translate("type", {**typed, "text": "one"}, None)["code"]
+
+
+@pytest.mark.parametrize("said, told", [
+    (CLEARED + "\nComputerUseError: read [Window 0]: The window is busy.\nEffect: none", True),
+    ("ComputerUseError: paste [Window 0 / Element 4]: no\nEffect: none", False), ("ComputerUseError: focus [Window 0 / Element 4]: no\nEffect: none", False),
+    ("Not run: the person said no.", False)])
+def test_enter_is_told_as_not_pressed_whenever_the_paste_was_made(monkeypatch, said, told):
+    b = brain([[act(1, "type", app=1, title="Write it", text="one\ntwo", element=4, enter=True)], [act(2, "look", app=1)]])
+    history = [{"role": "user", "content": "Write two lines"}]
+    monkeypatch.setattr(live_brain.sys, "platform", "darwin")
+    ask(b, history + result(ask(b, history).calls[0]["id"], said))
+    assert (live_brain.ENTER_LATER in next(s[2] for s in sent() if s[0] == "output")) is told
+
+
+@pytest.mark.parametrize("platform, text, pressed", [("darwin", "one\ntwo", False), ("darwin", "one", True), ("win32", "one\ntwo", True)])
+def test_the_record_of_a_paste_says_whether_enter_was_pressed(monkeypatch, platform, text, pressed):
+    monkeypatch.setattr(live_brain.sys, "platform", platform)
+    call = {"id": "c1", "type": "function", "function": {"name": "computer_use", "arguments": "{}"}}
+    record, _ = live_brain.recap([{"role": "user", "content": "Write it"}, {"role": "assistant", "content": "", "tool_calls": [call]},
+                                  {"role": "tool", "tool_call_id": "c1", "content": CLEARED}], {"c1": "type"},
+                                 {"c1": {"app": 1, "title": "Write it", "text": text, "element": 4, "enter": True}})
+    assert ('"enter": true' in record) is pressed and ('"enter": false' in record) is not pressed
 
 
 @pytest.mark.parametrize("more", [{"text": "one"}, {"replace": False}])
