@@ -67,8 +67,9 @@ pass or be skipped before a pull request can merge:
 `linux-remote-start` also exercises [takeover, typing interruption, payment consent and Esc Esc](qa/live/README.md#linux-safety-checks)
 in isolated Xvfb sessions. These checks use scripted replies.
 
-`overlay-macos` also runs `qa/overlay-webkit/run.sh`: the bar's picture questions in Apple's WebKit, in a page
-that is never on screen (no model, no input). Run it yourself on a Mac when you change `src/ui/view.ts`.
+`overlay-macos` also runs `qa/overlay-webkit/run.sh`: the bar's picture questions, and every screen in every interface
+language, in Apple's WebKit, in a page that is never on screen (no model, no input). It fails when words are cut off or a
+button leaves its window. Run it yourself on a Mac when you change a page, its styles or its text.
 
 `driver-patches` also checks that the patches in `scripts/computer-use-patches` apply to the pinned computer-use
 commit, on Ubuntu and Windows (see that folder's README.md).
@@ -82,6 +83,14 @@ pull request is merged, the checks on a pull request from a fork start after a m
 
 `scripts/test-live.sh` runs the real agent and model in Dry run. It needs `OPENROUTER_API_KEY`, the macOS
 permissions and a few cents of credit. It is optional; say in the pull request whether you ran it.
+
+Two scripts do small real tasks on a Mac. They use the mouse and paid model calls, so CI does not run them
+([how to run them](qa/live/README.md)). Run them before a release, and when a change touches what they cover:
+
+- `qa/live/run.py`: how the agent sees, clicks and types. It runs the classic agent; `--agents jiuwen` runs the default one.
+- `qa/live/e2e.py`: a task typed into the real app, and pausing and resuming it, with the default agent.
+
+Neither covers Stop or the questions the agent asks. Try those by hand.
 
 ## Record clips and change the logo
 
@@ -169,7 +178,8 @@ The interface's words are in `src/i18n`: one JSON file per language, with the sa
    for the menus and window titles.
 4. Run `npx vitest run tests/i18n.test.ts` and `cargo test --lib` in `src-tauri`: they name each text or plural
    form that is missing or still English. `SCREENS_TO=<a folder> npx vitest run tests/screens.test.ts` then writes what every
-   screen says in your language to that folder, to read through.
+   screen says in your language to that folder, to read through. On a Mac, `qa/overlay-webkit/run.sh dist/screens --no-window --gallery`
+   also shows whether all of it fits, and saves a picture of every screen.
 
 The bridge writes its sentences in English, in `bridge/openskydive_bridge/messages.json`, and sends each with its code
 (`Message` in `messages.py`). The pages show the translation under `bridge` in the language's file, and code compares the code,

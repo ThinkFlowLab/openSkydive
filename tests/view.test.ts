@@ -470,6 +470,13 @@ describe("guide", () => {
   });
 });
 
+it("says the whole note beside the title on hover, where the pill has to cut it", () => {
+  show({ ...state([...started, { type: "live_voice", on: true, connected: true, spent_usd: 0, reason: "" }, { type: "paused", task: "t1", reason: "Paused", resumable: true }, { type: "voice_queue", text: "next one", count: 1 }]), view: "pill" });
+  const note = root.querySelector<HTMLElement>("[data-part=meta]");
+  expect(note?.textContent).toBe("Request queued. Open the panel for options.");
+  expect(note?.title).toBe(note?.textContent);
+});
+
 describe("guide steps from a live agent, whose count is not known", () => {
   const live = (n: number, title: string): OverlayInput => ({
     type: "guide", task: "t1", n, total: 0, title, shape: "none", x: 0, y: 0, w: 0, h: 0, label: title,
@@ -2803,7 +2810,7 @@ describe("what cloud voice does now", () => {
     show(state([...open, activity("hearing", "open the calc")]));
     expect(root.querySelector("textarea")?.placeholder).toBe("open the calc");
     show(state([...open, activity("hearing", "open the calc"), activity("thinking")]));
-    expect(root.querySelector("textarea")?.placeholder).toBe("Speak or type. Speak over a reply to interrupt.");
+    expect(root.querySelector("textarea")?.placeholder).toBe("Speak or type. Speaking interrupts.");
   });
 
   it("shows the recognizer's capitals as a sentence, in the box, on the bar and in the panel", () => {
@@ -3505,7 +3512,7 @@ describe("the speaker button", () => {
     show(on);
     expect(button().getAttribute("aria-label")).toBe("Mute spoken replies");
     expect(button().dataset["muted"]).toBe("false");
-    expect(root.querySelector<HTMLInputElement>("[data-part=input]")!.placeholder).toContain("Speak over a reply");
+    expect(root.querySelector<HTMLInputElement>("[data-part=input]")!.placeholder).toContain("Speaking interrupts");
     button().click();
     expect(intents.at(-1)).toEqual({ type: "toggleVoiceSound" });
     show(reduce(on, { type: "ui/toggleVoiceSound" }));

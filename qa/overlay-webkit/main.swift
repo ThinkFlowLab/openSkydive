@@ -16,6 +16,7 @@ guard args.count >= 3 else {
 let pageDir = URL(fileURLWithPath: args[1], isDirectory: true)
 let shotDir = URL(fileURLWithPath: args[2], isDirectory: true)
 let useWindow = !args.contains("--no-window")
+let gallery = args.contains("--gallery")
 try? FileManager.default.createDirectory(at: shotDir, withIntermediateDirectories: true)
 
 /// Serves the built page from disk under qa://app/, so no server runs and the page has one origin.
@@ -30,7 +31,7 @@ final class PageScheme: NSObject, WKURLSchemeHandler {
             task.didFailWithError(NSError(domain: "qa", code: 404))
             return
         }
-        let mime = ["html": "text/html", "js": "text/javascript", "css": "text/css", "png": "image/png"][file.pathExtension] ?? "application/octet-stream"
+        let mime = ["html": "text/html", "js": "text/javascript", "css": "text/css", "png": "image/png", "svg": "image/svg+xml"][file.pathExtension] ?? "application/octet-stream"
         task.didReceive(HTTPURLResponse(url: task.request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
                                         headerFields: ["Content-Type": mime, "Content-Length": "\(data.count)"])!)
         task.didReceive(data)
@@ -284,6 +285,51 @@ return c.toDataURL('image/png');
     print("[\(ok ? "PASS" : "FAIL")] \(step): its buttons inside the window after the wheel (before \(before), after \(after))")
 }
 
+/// Draws every screen of one part of the app in a window of its real width, and judges that all its words can be read.
+/// `language`: a tag of src/i18n/locales.json, or "long" for English stretched by about 40 %.
+@MainActor func everyScreen(_ part: String, language: String, width: Int, height: Int) async {
+    let page = WKWebView(frame: NSRect(x: 0, y: 0, width: width, height: height), configuration: config)
+    page.navigationDelegate = loaded
+    await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+        loaded.done = cont
+        page.load(URLRequest(url: URL(string: "qa://app/screens.html?part=\(part)&language=\(language)")!))
+    }
+    let step = "10-\(part)-\(language)"
+    let answer = try? await page.callAsyncJavaScript("""
+    for (let i = 0; i < 100 && !window.screens; i++) await new Promise(r => setTimeout(r, 20));
+    const wrong = []; let looked = 0;
+    for (const name of screens.names()) {
+      await screens.draw(name);
+      looked += screens.looked();
+      wrong.push(...screens.misfits().map((what) => `${name} | ${what}`));
+    }
+    return [screens.names().length, looked, ...wrong];
+    """, arguments: [:], in: nil, contentWorld: .page)
+    let found = answer as? [Any] ?? []
+    let wrong = found.dropFirst(2).compactMap { $0 as? String }
+    let ok = found.count == 2 && (found[0] as? Int ?? 0) > 20 && (found[1] as? Int ?? 0) > 200
+    if !ok { failures += 1 }
+    print("[\(ok ? "PASS" : "FAIL")] \(step): \(found.prefix(2)) screens and boxes with words, \(wrong.count) not whole")
+    for each in wrong { print("    \(each)") }
+    if gallery && !(part == "settings" && width < 860) { await pictures(of: page, part: part, language: language) }
+}
+
+/// Pictures of every screen for a person to look at, with `--gallery`. They are never compared: fonts differ between systems.
+/// Printed, because a snapshot of a page that is not on screen shows only its background.
+@MainActor func pictures(of page: WKWebView, part: String, language: String) async {
+    let names = (try? await page.callAsyncJavaScript("return screens.names();", arguments: [:], in: nil, contentWorld: .page)) as? [String] ?? []
+    for (at, name) in names.enumerated() {
+        let extent = (try? await page.callAsyncJavaScript("await screens.draw(name); return screens.extent();", arguments: ["name": name], in: nil, contentWorld: .page)) as? [Double] ?? []
+        let area = WKPDFConfiguration()
+        guard extent.count == 4 else { print("    no size for \(name)"); continue }
+        area.rect = CGRect(x: extent[0], y: extent[1], width: extent[2], height: extent[3])
+        guard let pdf = try? await page.pdf(configuration: area), let image = NSImage(data: pdf), let tiff = image.tiffRepresentation,
+              let picture = NSBitmapImageRep(data: tiff)?.representation(using: .jpeg, properties: [.compressionFactor: 0.7]) else { print("    no picture of \(name)"); continue }
+        try? picture.write(to: shotDir.appendingPathComponent("\(part)-\(String(format: "%03d", at))-\(language).jpg"))
+    }
+    try? JSONSerialization.data(withJSONObject: names).write(to: shotDir.appendingPathComponent("\(part).json"))
+}
+
 /// Judges that nothing of the question or the failure on screen is out of view in a window 700 px wide.
 @MainActor func inView(_ step: String, alsoOk: Bool = true, note: String = "") async {
     let out = await json("return qa.outOfView(700)")
@@ -505,6 +551,17 @@ return c.toDataURL('image/png');
     // 9. Setup at its window's height on each system (src-tauri/src/app.rs, `show_welcome`), on pages taller than it.
     await setupPage("9a-setup-windows-refused-key", platform: "windows", height: 680, open: "refused")
     await setupPage("9b-setup-mac-refused-key", platform: "mac", height: 680, open: "refused")
+
+    // 10. Every screen in every interface language and in a long made-up one, at its window's width (src-tauri/src/app.rs).
+    let listed = URL(fileURLWithPath: #filePath).appendingPathComponent("../../../src/i18n/locales.json").standardized
+    let languages = (try? JSONSerialization.jsonObject(with: Data(contentsOf: listed)) as? [String: String])?.keys.sorted() ?? []
+    if languages.isEmpty { failures += 1; print("[FAIL] 10: no languages in \(listed.path)") }
+    for language in languages + ["long"] {
+        await everyScreen("bar", language: language, width: 720, height: 900)
+        await everyScreen("settings", language: language, width: 860, height: 620)
+        await everyScreen("settings", language: language, width: 720, height: 520)
+        await everyScreen("setup", language: language, width: 520, height: 680)
+    }
 
     print("timing log:")
     for line in (await js("return qa.log") as? [String]) ?? [] { print("    \(line)") }

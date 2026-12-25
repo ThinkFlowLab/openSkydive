@@ -1,4 +1,4 @@
-import { LOCALES, textIn } from "../src/i18n";
+import { fill, LOCALES, textIn } from "../src/i18n";
 import { initialState, reduce, type OverlayInput, type OverlayState, type Preferences } from "../src/core/overlayState";
 import type { VoiceProvider, VoiceSource } from "../src/core/protocol";
 import { defaultBindings, NO_KEY_LABELS } from "../src/core/shortcuts";
@@ -17,7 +17,8 @@ import { FakeWelcomeApi } from "./fakeWelcomeApi";
 export type Tag = NonNullable<Settings["uiLanguage"]>;
 export type Screen = (root: HTMLElement, tag: Tag) => Promise<void> | void;
 
-export const NOW = Date.parse("2026-03-20T12:00:00Z");
+/** Noon where the computer is, so that the days of the history are the same in every time zone. */
+export const NOW = new Date(2026, 2, 20, 12).getTime();
 const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 const ATTRIBUTES = ["placeholder", "title", "aria-label", "alt", "data-dry"]; // the stylesheet writes data-dry
 
@@ -231,6 +232,8 @@ const BAR: [string, Screen][] = [
   ...pillAndPanel("request waiting, paused", { inputs: [...working, ...cloud, paused("Paused"), { type: "voice_queue", text: "next one", count: 1 }] }),
   ["paused by voice", bar({ inputs: [...working, ...cloud, paused("Paused by voice"), activity("listening")], more: { view: "pill" } })],
   ["paused by voice, may go on", bar({ inputs: [...working, ...cloud, paused("Paused by voice"), activity("listening", "", true)], more: { view: "pill" } })],
+  ...(["held", "cut", "erased", "deaf", "paused", "doubt", "stopped", "waits"] as const).map((why): [string, Screen] => [`dictation, ${why}`, (root, tag) =>
+    bar({ inputs: [open], voice: { available: true, held: fill(textIn(tag).dictation[why], { words: "sort it" }) } })(root, tag)]),
   ["voice picked, task runs", bar({ inputs: working, more: { ...talk("qwen"), view: "panel" } })],
   ["star prompt", async (root, tag) => {
     localStorage.setItem("openskydive.starPrompt", "2");
@@ -422,7 +425,7 @@ const SETTINGS: [string, Screen][] = [
   ["updates, found, can install", page({ pane: "updates", set: (api) => (api.update = { ...api.update, canInstall: true, available: { version: "9.9.9", url: "u" } }) })],
   ["updates, not yet", page({ pane: "updates", set: (api) => (api.update = { ...api.update, lastCheck: "notYet" }) })],
   ["updates, checking", page({ pane: "updates", set: (api) => (api.checkForUpdate = () => new Promise(() => {})), after: pressNamed((text) => text.settings.updates.checkNow) })],
-  ["updates, failed", page({ pane: "updates", set: (api) => (api.update = { ...api.update, lastCheck: { failed: "E1" } }) })],
+  ["updates, check failed", page({ pane: "updates", set: (api) => (api.update = { ...api.update, lastCheck: { failed: "E1" } }) })],
   ...([{ state: "downloading", percent: 40 }, { state: "downloading", percent: null }, { state: "ready", why: "W1" }, { state: "installing" }, { state: "failed", why: "W2" }] as const).map((install): [string, Screen] => [
     `updates, ${install.state}${"percent" in install && install.percent === null ? ", just begun" : ""}`, page({ pane: "updates", set: (api) => (api.update = { ...api.update, canInstall: true, available: { version: "9.9.9", url: "u" }, install }) }),
   ]),

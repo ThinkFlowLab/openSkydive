@@ -380,7 +380,7 @@
       "micOff": "麦克风已关闭，未在监听。",
       "typed": "输入框内有手动输入的文字，已暂停监听。",
       "click": "未在监听。点击麦克风开始说话。",
-      "clickOrPress": "未在监听。点击麦克风或按 {key}开始说话。",
+      "clickOrPress": "未在监听。点击麦克风或按 {key} 开始说话。",
       "running": "任务执行期间暂停监听。"
     },
     "change": {
@@ -494,7 +494,7 @@
     },
     "goes": {
       "speech": "语音会发送给 {maker}",
-      "text": "语音转成的文字会发送给 {maker}"
+      "text": "语音转成的文字会发送给{maker}"
     },
     "heard": "听到“{words}”：{outcome}",
     "cancelledNext": "已取消下一条请求",
