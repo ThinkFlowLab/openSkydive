@@ -9,7 +9,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::backend::Invocation;
-use crate::keys::{self, key_variable, KeySource, SystemVault};
+use crate::keys::{self, key_variable, KeySource, KeyVault};
 use crate::login_env;
 use crate::mcp_mode::after_flag;
 use crate::model_ref::ModelRef;
@@ -462,11 +462,12 @@ pub(crate) fn inspect(
     bridge_dir: &Path,
     model: &ModelRef,
     address: Option<(String, String)>,
+    vault: &dyn KeyVault,
     asked: Options,
     background: bool,
 ) -> Vec<Line> {
     let variable = key_variable(&model.provider);
-    let found = variable.and_then(|name| keys::locate_key(name, &login_env::lookup, &SystemVault));
+    let found = variable.and_then(|name| keys::locate_key(name, &login_env::lookup, vault));
     let facts = Facts {
         desktop: desktop(bridge_dir),
         model: model.clone(),
@@ -493,10 +494,11 @@ pub fn check(
     bridge_dir: &Path,
     model: &ModelRef,
     address: Option<(String, String)>,
+    vault: &dyn KeyVault,
     asked: Options,
     background: bool,
 ) -> i32 {
-    let checks = inspect(bridge_dir, model, address, asked, background);
+    let checks = inspect(bridge_dir, model, address, vault, asked, background);
     let (text, healthy) = if asked.json { json_report(&checks) } else { report(&checks, asked.ping) };
     print!("{text}");
     if healthy {

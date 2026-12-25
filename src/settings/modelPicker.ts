@@ -22,9 +22,10 @@ export function changed(now: ModelChoice, { server, ...change }: ModelChange): M
 }
 
 export interface ModelPickerApi {
-  keyStatus(provider: string): Promise<KeyStatus>;
+  /** `server` is a custom server's address: the keychain has a key for each. */
+  keyStatus(provider: string, server?: string): Promise<KeyStatus>;
   /** Keeps the key in the system keychain. It is never written to a file. */
-  storeKey(variable: string, key: string): Promise<void>;
+  storeKey(variable: string, key: string, server?: string): Promise<void>;
   /** Rejects with a message a person can read. */
   saveModel(change: ModelChange): Promise<void>;
   /** Opens a listed provider's API key page in the default browser. */
@@ -220,6 +221,7 @@ class ModelPicker {
       this.show();
     };
     this.select.addEventListener("change", () => pick(this.select.value));
+    this.address.addEventListener("change", () => this.check());
     options.chooser?.onPick(pick);
     options.chooser?.onRecheck(() => this.check());
     this.form.addEventListener("submit", (event) => {
@@ -258,16 +260,22 @@ class ModelPicker {
     for (const box of [this.address, this.model.input]) box.defaultValue = box.value;
   }
 
-  /** Checks the picked provider's key. A late answer for a provider picked earlier is not shown. */
+  /** Checks the picked provider's key. A late answer for a provider or an address from before is not shown. */
   private check(): void {
     const asked = this.provider;
     this.note.textContent = "";
     this.key.disabled = false;
     this.key.placeholder = asked.keyOptional ? this.copy.keyOptionalPlaceholder : this.copy.keyPastePlaceholder(asked.name);
-    this.checking = this.api.keyStatus(asked.id).catch(() => null);
-    void this.checking.then((status) => {
-      if (this.provider === asked) this.showKey(status);
+    const checking = this.api.keyStatus(asked.id, this.server()).catch(() => null);
+    this.checking = checking;
+    void checking.then((status) => {
+      if (this.checking === checking) this.showKey(status);
     });
+  }
+
+  /** The custom server that a key is for: what the box says, empty for the shell's address. */
+  private server(): string | undefined {
+    return this.provider.address === null ? this.address.value.trim() : undefined;
   }
 
   private showKey(status: KeyStatus | null): void {
@@ -362,7 +370,7 @@ class ModelPicker {
 
   private async storeKey(variable: string, pasted: string): Promise<void> {
     try {
-      await this.api.storeKey(variable, pasted);
+      await this.api.storeKey(variable, pasted, this.server());
     } catch {
       throw new Refused(this.copy.keySaveFailed(variable), this.key);
     }

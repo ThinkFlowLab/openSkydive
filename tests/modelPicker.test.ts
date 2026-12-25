@@ -15,13 +15,13 @@ class FakeApi implements ModelPickerApi {
   failStatus = false;
   failStore = false;
   failModel: string | null = null;
-  keyStatus = async (provider: string): Promise<KeyStatus> => {
+  keyStatus: ModelPickerApi["keyStatus"] = async (provider) => {
     if (this.failStatus) throw new Error("unavailable");
     const variable = PROVIDER_LIST.find((listed) => listed.id === provider)?.keyVariable ?? null;
     const saved = variable !== null && this.found.has(variable);
     return { variable, found: variable === null || saved, source: saved ? "keychain" : null, addressFound: this.addressFound };
   };
-  storeKey = async (variable: string, key: string): Promise<void> => {
+  storeKey: ModelPickerApi["storeKey"] = async (variable, key) => {
     if (this.failStore) throw new Error(`backend said ${key}`);
     this.writes.push(`key ${variable}=${key}`);
     this.found.add(variable);
@@ -238,6 +238,29 @@ describe("model picker", () => {
     expect(changed(now, { model, server: api.server! })).toEqual({
       ...now, model, serverAddresses: { lmstudio: "http://moved/v1", ollama: "http://gpu:11434/v1" },
     });
+  });
+
+  it("asks for and stores a custom server's key by its address", async () => {
+    const asked: [string, string | undefined][] = [];
+    const status = api.keyStatus;
+    api.keyStatus = async (provider, server) => (asked.push([provider, server]), { ...(await status(provider)), found: server === "https://server-a/v1", source: server === "https://server-a/v1" ? "keychain" : null });
+    const stored: (string | undefined)[] = [];
+    api.storeKey = async (_variable, _key, server) => void stored.push(server);
+    await open({ provider: "custom", model: "m" }, "https://server-a/v1");
+    expect(root.textContent).toContain("OPENSKYDIVE_API_KEY is set.");
+    control("Address").value = " https://server-b/v1 ";
+    control("Address").dispatchEvent(new Event("change", { bubbles: true }));
+    await flush();
+    // The key for server-a is not the one for server-b.
+    expect(root.textContent).not.toContain("OPENSKYDIVE_API_KEY is set.");
+    expect(asked).toEqual([["custom", "https://server-a/v1"], ["custom", "https://server-b/v1"]]);
+    control("API key").value = "sk-b";
+    await save();
+    expect(stored).toEqual(["https://server-b/v1"]);
+    await pick("openai");
+    control("API key").value = "sk-openai";
+    await save();
+    expect([asked.at(-1), stored.at(-1)]).toEqual([["openai", undefined], undefined]);
   });
 
   it("does not save a custom server without an address", async () => {

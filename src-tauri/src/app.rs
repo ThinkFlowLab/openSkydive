@@ -27,7 +27,7 @@ use crate::doctor::Options;
 use crate::hands::{self, Hands, Received};
 use crate::history::{History, HistoryEntry};
 use crate::key_hold::{self, KeyLine};
-use crate::keys::{self, key_variable, KeyVault, SystemVault};
+use crate::keys::{self, key_variable, KeyVault, ServerVault, SystemVault};
 use crate::layout::{
     area_of, bar_origin, bar_room, clamp_size, dragged, first_stop, mascot_area, mascot_origin, mascot_shows,
     moved_to, popover_origin, spot_of, spot_origin, Area, Drag, MascotAway, Placement, Spot, ToldRoom,
@@ -196,7 +196,7 @@ fn bridge_invocation(app: &AppHandle) -> Invocation {
         && !invocation.args.iter().any(|arg| arg == "--fake")
         && task_key != Some("OPENAI_API_KEY");
     for name in task_key.into_iter().chain(preview.then_some("OPENAI_API_KEY")) {
-        if let Some(value) = keys::find_key(name, &login_env::lookup, &SystemVault) {
+        if let Some(value) = keys::find_key(name, &login_env::lookup, &server_vault(&settings, None)) {
             invocation.env.push((name.into(), value));
         }
     }
@@ -227,6 +227,11 @@ fn has_what_it_needs(settings: &Settings, invocation: &Invocation) -> bool {
         Some(brain) => brain.needs().iter().all(|needed| given(needed)),
         None => required_variable(&settings.model.provider).is_none_or(given),
     }
+}
+
+/// The system keychain as the custom server at `address` sees it, or the one in use (`Settings::server_address`).
+fn server_vault<'a>(settings: &'a Settings, address: Option<&'a str>) -> ServerVault<'a> {
+    ServerVault { vault: &SystemVault, settings, shell: &login_env::lookup, address }
 }
 
 /// Finds a variable as a model's key is found: the environment, the login shell, then the keychain.
@@ -990,7 +995,7 @@ fn keep_settings(app: AppHandle, core: tauri::State<'_, Core>, settings: Setting
     }
     let before = core.store.load();
     settings.check_since(&before)?;
-    let settings = settings.with_voice_consent_since(&before).with_model_listed(&before, |each| own_model_is_ready(each, &login_env::lookup, &SystemVault));
+    let settings = settings.with_voice_consent_since(&before).with_unnamed_key_kept(&before).with_model_listed(&before, |each| own_model_is_ready(each, &login_env::lookup, &SystemVault));
     crate::brain::check(&before, &settings, cfg!(target_os = "linux"), &key_lookup(&login_env::lookup, &SystemVault))?;
     core.store.save(&settings).map_err(|e| e.to_string())?;
     put_into_effect(&app, &core, &settings);
@@ -1254,10 +1259,11 @@ fn clear_history(core: tauri::State<'_, Core>) -> Result<(), String> {
 }
 
 /// Whether this provider's key was found, chosen in Settings or not. Async, so a slow login shell never holds up the
-/// main thread.
+/// main thread. `server` is a custom server's address, as `Settings::server_address` takes it.
 #[tauri::command]
-async fn key_status(provider: String) -> KeyStatus {
-    key_status_of(&provider, &login_env::lookup, &SystemVault)
+async fn key_status(app: AppHandle, provider: String, server: Option<String>) -> KeyStatus {
+    let settings = app.state::<Core>().store.load();
+    key_status_of(&provider, &login_env::lookup, &server_vault(&settings, server.as_deref()))
 }
 
 /// Names only, never a value.
@@ -1311,8 +1317,9 @@ async fn brain_status(app: AppHandle) -> BTreeMap<&'static str, crate::brain::St
 }
 
 #[tauri::command]
-fn store_key(app: AppHandle, core: tauri::State<'_, Core>, variable: String, key: String) -> Result<(), String> {
-    keys::store_key(&SystemVault, &variable, &key)?;
+fn store_key(app: AppHandle, core: tauri::State<'_, Core>, variable: String, key: String, server: Option<String>) -> Result<(), String> {
+    let settings = core.store.load();
+    keys::store_key(&server_vault(&settings, server.as_deref()), &variable, &key)?;
     core.agent.restart();
     start_bridge(&app);
     // The windows read which voice is set up when they hear of changed settings, and a key can complete it.
@@ -1421,7 +1428,7 @@ async fn check_model_setup(app: AppHandle, window: WebviewWindow, online: bool) 
 fn model_setup_lines(dir: &std::path::Path, settings: &Settings, online: impl Fn() -> bool) -> Vec<crate::doctor::Line> {
     let demo = settings.model.is_demo() || demo_from_env();
     model_setup_lines_with(settings, demo, &login_env::lookup, online, |model, address, ping, bg| {
-        crate::doctor::inspect(dir, model, address, Options { ping, json: false }, bg)
+        crate::doctor::inspect(dir, model, address, &server_vault(settings, None), Options { ping, ..Options::default() }, bg)
     })
 }
 
@@ -1451,6 +1458,7 @@ fn setup_lines(dir: &std::path::Path, settings: &Settings, online: impl Fn() -> 
         dir,
         if brain.is_some() || demo { &runtime_only } else { &settings.model },
         if brain.is_some() || demo { None } else { settings.address_env(&login_env::lookup) },
+        &server_vault(settings, None),
         Options { ping: brain.is_none() && online(), json: false },
         background_input(settings, demo),
     );
@@ -2549,6 +2557,7 @@ fn check_setup_if_asked(context: &tauri::Context) {
         &bridge_dir(resources.ok()),
         &settings.model,
         settings.address_env(&login_env::lookup),
+        &server_vault(&settings, None),
         asked,
         background,
     ));
@@ -2688,6 +2697,7 @@ pub fn run() {
             app.manage(crate::voice::Voice::default());
             let store = FileStore::new(config.join("settings.json"));
             store.move_work_in_background();
+            store.note_unnamed_entry(&login_env::lookup);
             let in_force = InForce::new(store.load());
             app.manage(Core {
                 agent,

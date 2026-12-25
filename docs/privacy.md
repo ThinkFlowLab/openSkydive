@@ -38,8 +38,11 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
 
   OpenRouter passes a request on to a company that runs the model you chose. For the default, `qwen/qwen4-35b-a3b`, openSkydive names
   the companies to try first (PrimeIntellect at its standard tier, Inworld, DeepInfra). `OPENSKYDIVE_HOSTS` names others, or `default` none.
-- **A custom server** receives the same model requests, and `OPENSKYDIVE_API_KEY` if it is set, at the address you enter.
-  The address is kept in `settings.json` on your computer.
+- **A custom server** receives the same model requests, and its key if you gave one, at the address you enter. A key
+  you save is kept in the keychain for that address and goes to no other. `OPENSKYDIVE_API_KEY` in your environment
+  goes to whichever custom server is in use. Each address is kept with its model in `settings.json` on your computer.
+  A key saved by an earlier version stays with the server that was in use when this version first started. If
+  `settings.json` was deleted, the app cannot tell whose key it was: enter it again.
 - **The Qwen brain** is off by default. Only **Settings → Models → How tasks run → Another realtime model → Qwen Omni (realtime)** turns
   it on in the app, never another agent, a shortcut or something said; it cannot be picked without the DashScope
   variables below, and it is never used in Private mode, where your configured model runs, or in Demo. A change applies from the

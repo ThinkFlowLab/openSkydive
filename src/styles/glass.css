@@ -638,7 +638,8 @@ body {
 .saved-model { display: flex; align-items: center; gap: 8px; margin: 6px 0; padding: 9px 12px; font-size: 13px; background: #fff; border: 1px solid #cfd3da; border-radius: 9px; }
 .saved-model .btn { flex: none; margin: 0; }
 .saved-model.on { border-color: #1f6feb; }
-.saved-model strong { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.saved-model > div { flex: 1; display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.saved-model strong { font-weight: 600; }
 .alert { color: #b42318; font-weight: 500; scroll-margin: 16px; }
 .ok { color: #1a7f37; }
 .warn { color: #9a6700; }

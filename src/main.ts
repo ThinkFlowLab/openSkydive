@@ -289,10 +289,10 @@ async function startWelcome(): Promise<void> {
       }
     },
     choice: async () => (await tauriShell.invoke("get_settings")) as Settings,
-    keyStatus: async (provider) => (await tauriShell.invoke("key_status", { provider })) as KeyStatus,
-    storeKey: async (variable, key) => {
+    keyStatus: async (provider, server) => (await tauriShell.invoke("key_status", { provider, server })) as KeyStatus,
+    storeKey: async (variable, key, server) => {
       try {
-        await tauriShell.invoke("store_key", { variable, key });
+        await tauriShell.invoke("store_key", { variable, key, server });
       } catch (error) {
         throw new Error(String(error));
       }

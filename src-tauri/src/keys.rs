@@ -2,6 +2,7 @@
 //! Keys are never written to a file of ours.
 
 use crate::providers::{self, PROVIDERS};
+use crate::settings::Settings;
 
 pub const SERVICE: &str = "dev.thinkflowlab.openskydive";
 
@@ -11,6 +12,49 @@ const QWEN_KEY: &str = "DASHSCOPE_API_KEY";
 pub trait KeyVault: Send + Sync {
     fn get(&self, variable: &str) -> Option<String>;
     fn set(&self, variable: &str, key: &str) -> Result<(), String>;
+}
+
+/// The key of a custom server, which goes to an address the person enters: the keychain has one for each address.
+pub const SERVER_KEY: &str = "OPENSKYDIVE_API_KEY";
+
+/// The keychain as one custom server sees it, so that no server gets the key of another. Other keys pass through.
+pub struct ServerVault<'a> {
+    pub vault: &'a dyn KeyVault,
+    pub settings: &'a Settings,
+    pub shell: &'a (dyn Fn(&str) -> Option<String> + Sync),
+    /// As `Settings::server_address` takes it.
+    pub address: Option<&'a str>,
+}
+
+impl ServerVault<'_> {
+    fn address(&self) -> String {
+        self.settings.server_address(self.address, self.shell)
+    }
+}
+
+impl KeyVault for ServerVault<'_> {
+    fn get(&self, variable: &str) -> Option<String> {
+        if variable != SERVER_KEY {
+            return self.vault.get(variable);
+        }
+        let address = self.address();
+        let named = self.vault.get(&format!("{SERVER_KEY}@{address}"));
+        if self.settings.has_unnamed_entry(&address) {
+            return named.or_else(|| self.vault.get(variable));
+        }
+        named
+    }
+
+    fn set(&self, variable: &str, key: &str) -> Result<(), String> {
+        if variable != SERVER_KEY {
+            return self.vault.set(variable, key);
+        }
+        let address = self.address();
+        if address.is_empty() {
+            return Err("Enter the server's address before its key.".into());
+        }
+        self.vault.set(&format!("{SERVER_KEY}@{address}"), key)
+    }
 }
 
 /// The variable that holds each provider's key. Providers that run locally need none.
