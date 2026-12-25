@@ -47,8 +47,7 @@ repository or install developer tools.** After installing, follow [Quick start](
   <a href="https://github.com/ThinkFlowLab/openSkydive/releases/latest/download/openSkydive-Linux.deb"><img src="brand/download-linux.svg" width="260" alt="Download openSkydive for Linux x64 (.deb)"></a>
 </p>
 
-**Install and open the app.** You can [verify the download](#verify-the-download) first. Updating? Finish any running task, quit openSkydive from its menu and
-replace the old app. Keep your settings and saved keys. Back up any local builds first.
+**Install and open the app.** You can [verify the download](#verify-the-download) first.
 
 | System | Install and launch |
 | --- | --- |
@@ -57,6 +56,9 @@ replace the old app. Keep your settings and saved keys. Back up any local builds
 | Linux x64, Debian or Ubuntu | Use an X11 desktop with system Python 3.11–3.14. Run `sudo apt install ./openSkydive-Linux.deb`, then launch `/usr/bin/openskydive` as your regular user. [Linux requirements](docs/linux.md) |
 
 The Mac build has no Apple notarization and the Windows installer is unsigned. Keep system protections enabled.
+
+**Already installed?** On Apple silicon Macs and Windows x64, choose **Settings → Updates → Install and restart**.
+On Linux, or from 0.3.1 or earlier, [update by hand](#update-by-hand). No such button? See [Updates](docs/install.md#updates).
 
 <a id="verify-the-download"></a>
 <details>
@@ -76,13 +78,16 @@ If your file is missing or the hash differs, stop and download both files again.
 
 </details>
 
+<a id="update-by-hand"></a>
 <details>
-<summary><b>Upgrading from 0.3.1 or earlier</b></summary>
+<summary><b>Update by hand (Linux, or from 0.3.1 or earlier)</b></summary>
 
-Install the first release that includes `latest.json` (or a later signed
-release) manually. On Apple silicon Macs, copy the app to Applications and grant Jiuwen CUA its permissions again.
-For subsequent signed updates on Apple silicon and Windows x64, choose **Settings → Updates → Install and restart**.
-**Download** remains available for a manual install, including on Linux.
+Finish any running task and quit openSkydive from its menu. If you built the old app yourself, back it up. Then install
+the latest release over the old app, as in the table above. Keep your settings and saved keys.
+On a Mac, grant Jiuwen CUA its permissions again when you come from 0.3.1 or earlier.
+
+Did you download 0.3.2 for Mac on 25 December 2026, before the signed build replaced it? Download the DMG again,
+install it over the old app and grant the permissions again.
 
 </details>
 
@@ -331,12 +336,33 @@ Clone the repository with `git clone https://github.com/ThinkFlowLab/openSkydive
 
 - **macOS** — Run `scripts/start.sh`.
 - **Debian or Ubuntu (X11)** — Run `sudo apt install $(cat scripts/linux-packages.txt)`, then `scripts/start.sh`.
-- **Windows x64** — Install the Visual Studio C++ Build Tools and .NET Framework 4.8. In PowerShell, run
-  `.\scripts\build-exe.ps1 -Install` to build and install for the current user. [Windows build details](docs/install.md#windows)
+- **Windows x64** — Install the Visual Studio C++ Build Tools and .NET Framework 4.8. To run from the checkout,
+  open PowerShell in the repository root and run each command in order. Wait for `Done.` from the first command
+  before continuing.
 
-The first launch sets up the agent. Follow [Quick start](#quick-start). To check a Mac or Linux checkout, run
-`cargo run --manifest-path src-tauri/Cargo.toml --quiet -- --doctor --json` from the repository root.
-On Windows, use the [installed app check](#check-your-setup).
+  ```powershell
+  .\scripts\setup-agent.ps1
+  npm ci
+  npx tauri dev
+  ```
+
+  If the welcome window says **Agent runtime: not found** and shows `bridge\runtime\python.exe`, run
+  `.\scripts\setup-agent.ps1` again, then choose **Try again**. The script creates `bridge\.venv` and builds
+  the Windows driver. Run it again after a driver update.
+
+  To build and install the app for the current user instead, run `.\scripts\build-exe.ps1 -Install`.
+  [Windows build details](docs/install.md#windows)
+
+On first launch, follow [Quick start](#quick-start).
+
+To check a source checkout on macOS, Linux or Windows, run this command from the repository root after setting
+up the agent. On Windows, stop `npx tauri dev` first so Cargo can rebuild the executable if needed.
+
+```sh
+cargo run --manifest-path src-tauri/Cargo.toml --quiet -- --doctor --json
+```
+
+This checks the local setup without calling a model. For an installed app, see [Check your setup](#check-your-setup).
 
 ## Guides
 
@@ -402,12 +428,6 @@ Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgp
   each one in full and puts its request back in the box to edit.
 - **[Windows direct input](docs/using.md#windows-direct-input-to-controls-preview) (preview).** The agent can click and
   type in supported controls behind other windows.
-
-## Coming soon
-
-- **vLLM-Omni support.** Serve omni-modal models (speech, images and text in one model) with
-  [vLLM-Omni](https://github.com/vllm-project/vllm-omni) and point openSkydive at them.
-- **Local inference.** A model that runs inside openSkydive, with no key, no network and no separate server.
 
 ## How it works
 
