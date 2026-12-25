@@ -18,8 +18,8 @@ LINE = ("\t\t9 button Memory clear | 15 button Memory recall\n"
         "\t\t28 button Divide | 34 button Percentage\n"
         "\t\t30 button Subtract\n"
         "\t\t36 button Equals\n"
-        '\t\ton-screen keys, typed all at once with app.type_text("...", window=0): 7, 8, 9, 4, 5, 6, 1, 2, 3, 0 '
-        "(read again to click one)")
+        '\t\ton-screen keys, typed all at once with app.type_text("...", window=0) as the characters of a keyboard, '
+        "such as + - * / =, not as these button names: 7, 8, 9, 4, 5, 6, 1, 2, 3, 0 (read again to click one)")
 SHORT = HEAD + "\t8 dialog\n" + LINE + TAIL
 NOT_SHOWN = ("Action [dispatched]: win32calc / insert. Dispatched the characters, but the window may not have taken "
              "them. No text in the window changed. Read it before typing again.\n\n")
