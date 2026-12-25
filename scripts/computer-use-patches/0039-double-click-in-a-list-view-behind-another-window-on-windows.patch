@@ -1,0 +1,84 @@
+What: on Windows a click or double click in a native list view, such as a desktop icon, works while another window is
+ in front. For a window in the background the driver marks the mouse button as pressed in that window's own key table
+ while it sends DOWN. A native list view (SysListView32) reads that mark while it handles DOWN and returns only when
+ the button is up. The driver sends UP only after DOWN has returned, so both waited until the 500 ms budget was over
+ and the click failed as not confirmed. The failed press also made the next double click on the desktop fail.
+ A left click in such a list no longer sets the mark; the messages still say which button is down. The driver already does
+ this for an edit field with selected text.
+ Measured with Notepad in front, on an icon of the desktop: before, DOWN did not return within 500 ms and nothing
+ opened; after, the folder opens.
+What stays: a drag, a held button and the other mouse buttons still set the mark, and other controls keep what they
+ had. Nothing is sent twice.
+Default behaviour changed: yes, see What.
+Systems: Windows only (C#); applied on macOS too, where nothing builds it.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
+Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (the Linux driver commit; its older Windows driver lacks these files).
+Upstream: TODO
+Remove when: the pinned commit opens a desktop icon with a double click while another window is in front.
+Test: `tests/native/windows/IntentTests.cs` (in this patch) for which windows count as a list view.
+
+diff --git a/docs/windows-directed-input.md b/docs/windows-directed-input.md
+index e578d7e..02ecd8c 100644
+--- a/docs/windows-directed-input.md
++++ b/docs/windows-directed-input.md
+@@ -121,6 +121,8 @@ stateDiagram-v2
+ 
+ [DirectedQueueState](../os_adapter/windows/Sources/Control/Directed/DirectedQueueState.cs) 在 SDK 自己的无窗口线程上短时关联非前台输入队列。先检查活跃窗口、线程、捕获、物理按键和冲突，成功后再读当前键表。只调整本次操作涉及的高位。[同步状态投影](../os_adapter/windows/Sources/Control/VirtualInput/QueueModifiers.cs)按本次操作设置 Shift、Ctrl、Alt 和 Win，清除不需要的修饰位。前三种修饰键同时置通用位和左键位，Win 使用左键位。清掉对应右键高位，保留切换位和无关键位。无修饰点击、移动和滚轮需要中性修饰状态。不会释放用户在前台按住的键。松开前先清主键，完成后再清借用的修饰位并解除关联。不会恢复一份过期的整表快照。原生编辑框已有非空选区时，设置鼠标高位可能导致按下等待真实拖动，因此该路径只使用定向消息携带的按钮掩码。
+ 
++原生列表视图（`SysListView32`，例如桌面图标）的左键单击和双击不借用按键高位。它在按下的处理过程中读取该位，若仍为按下就一直等到松开才返回，而松开要等按下得到确认后才发送，两边会互相等到超时。拖动仍借用。
++
+ 鼠标消息及同步键表使用逻辑按钮。[异步按键查询](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getasynckeystate)使用物理按钮。定向路线在每次读取左右键的物理高位时按 `SM_SWAPBUTTON` 换算，保持同步键表、消息类型和坐标原样。SDK 不修改系统设置。中键和键盘按键无须换算。
+ 
+ 前台在另一个窗口按住同一鼠标键时，只有确认该窗口持有独立的鼠标捕获，驱动才能把它与这次后台点击或拖动分开。物理按下有时先于前台取得捕获，驱动在归属不明时短暂等待捕获开始，再读取前台、捕获和按键状态。若目标需要先收到移动消息，驱动在移动前和移动后分别核对。准备中传来的前台按下位只能在原有非前台队列仍然独立、已有的局部捕获仍属原窗口时清除。
+diff --git a/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs b/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
+index 76b4546..aff86a6 100644
+--- a/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
++++ b/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
+@@ -648,9 +648,12 @@ namespace ComputerUse.Windows
+             // With a non-empty native edit selection, a pressed queue bit can
+             // make DOWN wait for a real drag before returning. Preserve the
+             // WM_* button mask and let the edit manage its capture instead.
++            // A native list view does the same on every item, selected or not:
++            // with the bit set, DOWN returns only after UP, which is not sent yet.
+             try
+             {
+                 var family = NativeCharacterWin32.ClassEvidence(original.Handle, request);
++                if (!held && family.ListView) return true;
+                 if (!family.Edit && !family.RichEdit20) return false;
+                 var selected = NativeSelectionInsertWin32.Selection(original.Handle, request);
+                 return selected.Start != selected.End;
+diff --git a/os_adapter/windows/Sources/Control/Keyboard/CharacterDispatch/ClassFamily.cs b/os_adapter/windows/Sources/Control/Keyboard/CharacterDispatch/ClassFamily.cs
+index 6403acc..2f4533b 100644
+--- a/os_adapter/windows/Sources/Control/Keyboard/CharacterDispatch/ClassFamily.cs
++++ b/os_adapter/windows/Sources/Control/Keyboard/CharacterDispatch/ClassFamily.cs
+@@ -17,6 +17,13 @@ namespace ComputerUse.Windows
+         {
+             get { return StandardClassIndex == 65536 + 4 || StandardClassIndex == 0 && SystemEdit; }
+         }
++        internal bool ListView
++        {
++            get {
++                return StandardClassIndex == 65536 + 19 || StandardClassIndex == 0 &&
++                       String.Equals(RealClass, "SysListView32", StringComparison.OrdinalIgnoreCase);
++            }
++        }
+         internal bool DocumentCommands { get { return ScintillaInput.Matches(this); } }
+         internal bool PreferPasteMessage(bool shared)
+         {
+diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
+index bcedbfd..e39faca 100644
+--- a/tests/native/windows/IntentTests.cs
++++ b/tests/native/windows/IntentTests.cs
+@@ -1385,6 +1385,12 @@ namespace ComputerUse.Windows
+                     !host.PreferPasteMessage(false) && editor.PreferPasteMessage(false) &&
+                     !editor.PreferPasteMessage(true),
+                     "A dedicated document editor supports WM_PASTE independently of its host's shortcut handling");
++            Require(new NativeCharacterClassEvidence { NativeClass = "WindowsForms10.SysListView32.app.0", RealClass = "SysListView32" }.ListView &&
++                    new NativeCharacterClassEvidence { NativeClass = "Host", RealClass = "Host", StandardClassIndex = 65536 + 19 }.ListView &&
++                    !new NativeCharacterClassEvidence { NativeClass = "SysListView32", RealClass = "Host" }.ListView &&
++                    !new NativeCharacterClassEvidence { NativeClass = "SysListView32", RealClass = "SysListView32", StandardClassIndex = 65536 + 4 }.ListView &&
++                    !standard.ListView,
++                    "A list view is known by its native protocol or real class, not by its registered name");
+             Require(NativeCharacterClasses.Resolve(standard).Family != null &&
+                     NativeSelectionInsertMechanism.Resolve(standard, 0, false) != null,
+                     "A standard Edit may use its native protocol independent of the UIA provider and display label");
