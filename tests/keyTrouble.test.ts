@@ -47,6 +47,13 @@ describe("the bar", () => {
     expect(part("key-trouble-fix").hidden).toBe(true);
   });
 
+  it("says it beside the app that is shared and the dry run, not in their place", () => {
+    draw(escTaken, [open, { type: "ui/submit", task: "t1", text: "Export", at: 0 }, { type: "step", task: "t1", n: 1, title: "Export", dry: true }]);
+    expect(part("tag").textContent).toBe("Dry run · Esc Esc is off");
+    show({ ...working.reduce(reduce, initialState({ keyTrouble: escTaken })), shared: "Mail" });
+    expect(part("tag").textContent).toBe("Sharing: Mail · Esc Esc is off");
+  });
+
   it("says nothing with all keys in place, over a question, or of Esc with no task", () => {
     draw({ open: null, stop: false }, [open]);
     expect(part("key-trouble").hidden).toBe(true);

@@ -303,10 +303,8 @@ async function startWelcome(): Promise<void> {
     },
     openKeyPage,
     watchSettings: (changed) => void listenJson("settings-changed", changed),
-    openShortcut: async () => {
-      const trouble = (await tauriShell.invoke("key_trouble")) as KeyTrouble | null;
-      return trouble?.open?.instead ?? ((await tauriShell.invoke("get_bindings")) as Record<string, string>)["toggle"] ?? "Alt+Space";
-    },
+    openShortcut: async () => ((await tauriShell.invoke("get_bindings")) as Record<string, string>)["toggle"] ?? "Alt+Space",
+    openKeyTrouble: async () => ((await tauriShell.invoke("key_trouble")) as KeyTrouble | null)?.open ?? null,
     voice: voiceSetupOn(platform),
     recheckKeys: async () => void (await tauriShell.invoke("recheck_keys")),
     checkSetup: (online) => readable(tauriShell.invoke("check_model_setup", { online }) as Promise<LocalModelStatus[]>),

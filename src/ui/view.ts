@@ -945,10 +945,11 @@ function withSharing(line: PillLine, state: OverlayState): PillLine {
 /** Whether a task runs that Esc Esc cannot stop. While clicks go through the bar, Esc is held or that mode does not start. */
 const escLost = (state: OverlayState): boolean => state.keyTrouble.stop && isRunning(state.phase) && state.hands === null;
 
-/** Beside the pill's words, but not beside a question. */
+/** Beside the pill's words and its other tag, but not beside a question. */
 const showsEscLost = (state: OverlayState): boolean => escLost(state) && state.phase !== "confirm";
 
-const withEscLost = (line: PillLine, state: OverlayState): PillLine => (showsEscLost(state) ? { ...line, tag: barText(state).keyTrouble.stopShort } : line);
+const withEscLost = (line: PillLine, state: OverlayState): PillLine =>
+  showsEscLost(state) ? { ...line, tag: [line.tag, barText(state).keyTrouble.stopShort].filter((tag) => tag !== "").join(" · ") } : line;
 
 /** What the panel says of a global key that does not work, where that matters: Esc while a task runs, the open key before and after. */
 function keyTroubleLine(state: OverlayState): string {
@@ -1124,7 +1125,7 @@ const dictated = (state: OverlayState): string =>
 /** What the pill of this size says. */
 function shownLine(state: OverlayState, size: PillSize): PillLine {
   if (size === "chip") return foldedLine(state);
-  const line = withSharing(withEscLost(pillLine(state), state), state);
+  const line = withEscLost(withSharing(pillLine(state), state), state);
   // Its room is the running task's, so that Stop stays where it is.
   if (size === "short" && state.phase === "paused" && pauseCode(state) === "paused.byHands") return { ...line, title: barText(state).line.paused, hover: line.title };
   const words = dictated(state);

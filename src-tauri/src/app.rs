@@ -753,6 +753,7 @@ impl hands::Host for HandsHost<'_> {
         if !registry.is_registered(shortcut) {
             registry.register(shortcut).map_err(|e| e.to_string())?;
         }
+        note_key_trouble(self.0, |trouble| trouble.stop = false); // it may stay held for the task afterwards
         core.bound.lock().unwrap().insert(shortcut.id(), "escape".into());
         core.hands_esc.store(true, Ordering::SeqCst);
         Ok(())
