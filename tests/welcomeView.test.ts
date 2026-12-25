@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from "vitest";
-import { createWelcomeView, STALE_MS, type Permissions, type WelcomeApi } from "../src/welcome/welcomeView";
+import { STALE_MS, type Permissions } from "../src/welcome/permissionsPage";
+import { createWelcomeView, type WelcomeApi } from "../src/welcome/welcomeView";
 import { DEMO_MODEL, type ModelRef } from "../src/core/modelRef";
 import { PROVIDER_LIST } from "../src/core/providers";
 import type { Platform } from "../src/core/shortcuts";
@@ -154,27 +155,26 @@ const demoCard = async (): Promise<void> => {
 };
 const START = "What should run your tasks?";
 const CONNECT = "Connect a cloud model";
+const PERMISSIONS = "Let openSkydive see and click";
 
 describe("the first page", () => {
   it("asks what runs the tasks, then connects it, then asks for the permissions", async () => {
     await start();
-    expect([title(), root.querySelector(".progress")?.textContent]).toEqual([START, "Step 1 of 5 · Choose"]);
+    expect([title(), root.querySelector(".progress")?.textContent]).toEqual([START, "Step 1 of 4 · Choose"]);
     await connectTo("openai");
-    expect([title(), root.querySelector(".progress")?.textContent]).toEqual([CONNECT, "Step 2 of 5 · Connect"]);
-    expect(root.querySelector(".progress")?.getAttribute("aria-label")).toBe("Step 2 of 5");
-    expect([...root.querySelectorAll(".step-mark")].map((each) => each.className)).toEqual(["step-mark done", "step-mark on", "step-mark", "step-mark", "step-mark"]);
+    expect([title(), root.querySelector(".progress")?.textContent]).toEqual([CONNECT, "Step 2 of 4 · Connect"]);
+    expect(root.querySelector(".progress")?.getAttribute("aria-label")).toBe("Step 2 of 4");
+    expect([...root.querySelectorAll(".step-mark")].map((each) => each.className)).toEqual(["step-mark done", "step-mark on", "step-mark", "step-mark"]);
     root.querySelector<HTMLInputElement>("input[type=password]")!.value = "sk-test";
     await click("Connect");
     await click("Continue");
-    expect(title()).toBe("Let openSkydive use your apps");
-    await click("Not now");
-    expect(title()).toBe("Let openSkydive see your screen");
+    expect(title()).toBe(PERMISSIONS);
   });
 
   it("leaves the model out on Not now, and goes back to the first page", async () => {
     await start();
     await click("Not now");
-    expect(title()).toBe("Let openSkydive use your apps");
+    expect(title()).toBe("Let openSkydive see and click");
     await click("Back");
     expect(title()).toBe(START);
   });
@@ -233,10 +233,10 @@ describe("the first page", () => {
     await start();
     expect(root.textContent).toContain("Step 1 of 2");
     await connectTo("ollama");
-    expect(root.textContent).toContain("Step 2 of 5");
+    expect(root.textContent).toContain("Step 2 of 4");
     await click("Connect");
     await click("Continue");
-    expect([api.inUse.provider, title()]).toEqual(["ollama", "Let openSkydive use your apps"]);
+    expect([api.inUse.provider, title()]).toEqual(["ollama", "Let openSkydive see and click"]);
   });
 
   it("stays on Demo when its Connect page is left", async () => {
@@ -257,7 +257,6 @@ describe("the first page", () => {
     await connectTo("ollama");
     await click("Connect");
     await click("Continue");
-    await click("Not now");
     await click("Not now");
     expect(root.textContent).toContain("until it has Accessibility and Screen Recording.");
   });
@@ -328,14 +327,49 @@ describe("welcome", () => {
     expect(api.guides).toBe(1);
   });
 
-  it("moves on by itself once the permission is turned on", async () => {
-    await start();
-    expect(root.textContent).toContain("Waiting for Accessibility");
-    api.granted.accessibility = true;
+  const rows = (): (string | null)[] => [...root.querySelectorAll("[data-permission]")].map((each) => each.lastElementChild!.textContent);
+  const allow = async (permission: "accessibility" | "screen"): Promise<void> => {
+    api.granted[permission] = true;
     await timer.advance(1000);
+  };
+
+  it("lists both, opens System Settings for the one that is off, and moves on by itself once both are on", async () => {
+    await start();
+    expect(rows()).toEqual(["Open System Settings", "Next"]);
+    expect(root.textContent).toContain("Waiting for Accessibility");
+    await allow("accessibility");
+    expect(rows()).toEqual(["On", "Open System Settings"]);
+    expect(root.textContent).toContain("Waiting for Screen Recording");
+    await allow("screen");
+    expect(rows()).toEqual(["On", "On"]);
     expect(root.textContent).toContain("Done");
     await timer.advance(600);
-    expect(title()).toBe("Let openSkydive see your screen");
+    expect(title()).toBe("You're set");
+  });
+
+  it("asks for Accessibility again where only Screen Recording is on", async () => {
+    api.granted.screen = true;
+    await start();
+    expect(rows()).toEqual(["Open System Settings", "On"]);
+  });
+
+  it("says why the guide could not open, or the permissions could not be read, until they can be", async () => {
+    await start();
+    api.openGuide = async () => Promise.reject(new Error("The helper is missing"));
+    await click("Open System Settings");
+    const alert = (): string => [...root.querySelectorAll(".welcome > .alert")].map((each) => each.textContent).join("");
+    expect(alert()).toBe("The helper is missing");
+    await timer.advance(3000);
+    expect(alert()).toBe("The helper is missing");
+    api.openGuide = async () => {};
+    await click("Open System Settings");
+    expect(alert()).toBe("");
+    api.failCheck = true;
+    await timer.advance(1000);
+    expect(alert()).toContain("scripts/start.sh");
+    api.failCheck = false;
+    await timer.advance(1000);
+    expect(alert()).toBe("");
   });
 
   it("offers a reset when the permission still does not arrive", async () => {
@@ -346,13 +380,16 @@ describe("welcome", () => {
     button("Reset and ask again");
   });
 
-  it("does not offer a reset once the permission arrives", async () => {
+  it("offers a reset for Screen Recording only after its own wait", async () => {
     await start();
-    api.granted.accessibility = true;
-    await timer.advance(1000);
-    await timer.advance(STALE_MS);
-    expect(title()).toBe("Let openSkydive see your screen");
+    await timer.advance(5000);
+    await allow("accessibility");
+    // The wait for Screen Recording begins only now.
+    await timer.advance(STALE_MS - 1000);
     expect(root.textContent).not.toContain("Reset and ask again");
+    await timer.advance(1000);
+    await click("Reset and ask again");
+    expect(api.resets).toEqual(["screen"]);
   });
 
   it("resets the permission of its own page and opens System Settings again", async () => {
@@ -370,7 +407,7 @@ describe("welcome", () => {
     await timer.advance(STALE_MS - 1000);
     api.granted.accessibility = true;
     await timer.advance(1000);
-    expect(root.textContent).toContain("Done");
+    expect(rows()).toEqual(["On", "Open System Settings"]);
     expect(root.textContent).not.toContain("Reset and ask again");
   });
 
@@ -407,10 +444,9 @@ describe("welcome", () => {
     await start();
     await timer.advance(STALE_MS);
     await click("Reset and ask again");
-    api.granted.accessibility = true;
-    await timer.advance(1000);
-    await timer.advance(600);
-    expect(title()).toBe("Let openSkydive see your screen");
+    await allow("accessibility");
+    expect(rows()).toEqual(["On", "Open System Settings"]);
+    expect(root.textContent).not.toContain("Reset and ask again");
   });
   });
 
@@ -430,7 +466,7 @@ describe("welcome", () => {
     api.granted = { accessibility: true, screen: false };
     api.keyFound = true;
     await start();
-    expect(title()).toBe("Let openSkydive see your screen");
+    expect(title()).toBe(PERMISSIONS);
     expect(root.textContent).toContain("Step 1 of 2");
   });
 
@@ -827,25 +863,6 @@ describe("the voice after setup", () => {
 });
 
 describe("getting started polish", () => {
-  it("labels each step clearly, lets Mac users go back to skipped steps, and skips already-granted permissions", async () => {
-    await start();
-    await click("Not now");
-    expect(root.textContent).toContain("Step 3 of 5 · Accessibility");
-    // Grant Accessibility: wizard auto-advances to Screen Recording.
-    api.granted.accessibility = true;
-    await timer.advance(1600);
-    expect(title()).toBe("Let openSkydive see your screen");
-    expect(root.textContent).toContain("Step 4 of 5 · Screen Recording");
-    await click("Not now");
-    expect(title()).toBe("Almost set");
-    expect(root.textContent).toContain("Step 5 of 5 · Ready");
-    await click("Back");
-    expect(title()).toBe("Let openSkydive see your screen");
-    // Accessibility is granted, so Back leads past it.
-    await click("Back");
-    expect(title()).toBe(START);
-  });
-
   it("opens the bar when clicking Start, and shows quick-start safety tips on Mac", async () => {
     api.granted = { ...ALL };
     api.keyFound = true;
@@ -884,23 +901,6 @@ describe("getting started polish", () => {
     await click("Close");
     expect(api.closed).toBe(true);
     expect(api.openedBar).toBeUndefined();
-  });
-
-  it("keeps polling Screen Recording and hides Back when Accessibility is granted while on Screen Recording", async () => {
-    api.keyFound = true;
-    await start();
-    await click("Not now");
-    expect(title()).toBe("Let openSkydive see your screen");
-    const backBtn = button("Back");
-    api.granted.accessibility = true;
-    await timer.advance(1100);
-    // Back is now ineligible and hidden/disabled; even if triggered, polling must keep running.
-    expect(backBtn.hidden || backBtn.disabled).toBe(true);
-    backBtn.click();
-    await flush();
-    api.granted.screen = true;
-    await timer.advance(3000);
-    expect(title()).toBe("You're set");
   });
 
   it.each(["windows", "linux"] as const)("matches %s safety summary to disabled pauseOnInput, disabled confirmRisky, and confirmAll", async (platform) => {
@@ -1043,16 +1043,17 @@ describe("getting started polish", () => {
     await start();
     await click("Not now");
     await click("Not now");
-    await click("Not now");
-    expect(title()).toBe("Almost set");
-    // Finish permissions jumps straight to Accessibility.
+    expect([title(), root.querySelector(".progress")?.textContent]).toEqual(["Almost set", "Step 4 of 4 · Ready"]);
+    expect(root.textContent).toContain("until it has Accessibility and Screen Recording and a model");
+    expect(root.textContent).not.toContain("A first task to try");
     await click("Finish permissions");
-    expect(title()).toBe("Let openSkydive use your apps");
+    expect(title()).toBe(PERMISSIONS);
+    await click("Back");
+    expect(title()).toBe(START);
     await click("Not now");
     await click("Not now");
     await click("Set up model");
     expect(title()).toBe(START);
-    await click("Not now");
     await click("Not now");
     await click("Not now");
     // Try Demo first saves DEMO_MODEL and renders You're set.

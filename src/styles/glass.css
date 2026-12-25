@@ -718,6 +718,10 @@ body {
 .welcome .alert { color: #b42318; }
 .welcome p.ok { color: #1a7f37; }
 .welcome p.warn { color: #9a6700; }
+.welcome .permissions { list-style: none; margin: 10px 0 4px; padding: 0; display: grid; gap: 8px; }
+.welcome .permissions li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 54px; padding: 8px 14px; font-size: 13px; background: #fff; border: 1px solid #cfd3da; border-radius: 10px; }
+.welcome .permissions li > div { display: grid; gap: 2px; color: #3d4250; }
+.welcome .permissions strong { color: #1c1e24; }
 .welcome .first-task { display: grid; gap: 3px; margin: 8px 0; padding: 12px 14px; font-size: 13px; line-height: 1.45; color: #3d4250; background: #fff; border: 1px solid #cfd3da; border-radius: 10px; }
 .welcome .first-task strong { color: #1c1e24; }
 .welcome .status { display: flex; align-items: center; gap: 8px; color: #6b7080; }

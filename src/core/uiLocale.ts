@@ -6,7 +6,7 @@ export function resolveUiLocale(language?: UiLocale | null): UiLocale {
 }
 
 export interface OnboardingCopy {
-  stepLabel: (step: "start" | "connect" | "accessibility" | "screen" | "ready") => string;
+  stepLabel: (step: "start" | "connect" | "permissions" | "ready") => string;
   stepProgress: (current: number, total: number, label: string) => string;
   back: string;
   notNow: string;
@@ -22,10 +22,13 @@ export interface OnboardingCopy {
   openSystemSettings: string;
   resetAndAskAgain: string;
   welcomeErrorTitle: string;
-  accessibilityTitle: string;
-  accessibilityBody: (helper: string) => string;
-  screenTitle: string;
-  screenBody: (helper: string) => string;
+  permissionsTitle: string;
+  permissionsLead: (helper: string) => string;
+  permissionRows: Record<"accessibility" | "screen", readonly [name: string, why: string]>;
+  permissionOn: string;
+  permissionNext: string;
+  staleNote: (helper: string) => string;
+  resetDone: (helper: string) => string;
   waitingFor: (name: string) => string;
   doneCheck: string;
   dragHint: string;
@@ -136,7 +139,7 @@ export interface OnboardingCopy {
 }
 
 const EN: OnboardingCopy = {
-  stepLabel: (step) => ({ start: "Choose", connect: "Connect", accessibility: "Accessibility", screen: "Screen Recording", ready: "Ready" })[step],
+  stepLabel: (step) => ({ start: "Choose", connect: "Connect", permissions: "Permissions", ready: "Ready" })[step],
   stepProgress: (current, total, label) => `Step ${current} of ${total} · ${label}`,
   back: "Back",
   notNow: "Not now",
@@ -152,12 +155,16 @@ const EN: OnboardingCopy = {
   openSystemSettings: "Open System Settings",
   resetAndAskAgain: "Reset and ask again",
   welcomeErrorTitle: "Finish setting up",
-  accessibilityTitle: "Let openSkydive use your apps",
-  accessibilityBody: (helper) =>
-    `Accessibility lets the agent click and type for you. In the list that opens, turn on ${helper}: it is the helper openSkydive works through.`,
-  screenTitle: "Let openSkydive see your screen",
-  screenBody: (helper) =>
-    `Screen Recording lets the agent see what it is doing. Turn on ${helper} in the list, as before.`,
+  permissionsTitle: "Let openSkydive see and click",
+  permissionsLead: (helper) => `In System Settings, turn on ${helper} in both lists. It is the helper openSkydive works through.`,
+  permissionRows: {
+    accessibility: ["Accessibility", "Click and type for you"],
+    screen: ["Screen Recording", "See the app it works in"],
+  },
+  permissionOn: "On",
+  permissionNext: "Next",
+  staleNote: (helper) => `Already on? That switch may belong to another copy of ${helper}. Reset it, then turn it on again.`,
+  resetDone: (helper) => `Reset. Drag ${helper} from the guide into the list, then turn it on.`,
   waitingFor: (name) => `Waiting for ${name}…`,
   doneCheck: "✓ Done",
   dragHint: "Not in the list? Drag the app tile from the guide into it.",
@@ -271,7 +278,7 @@ const EN: OnboardingCopy = {
 };
 
 const ZH: OnboardingCopy = {
-  stepLabel: (step) => ({ start: "选择", connect: "连接", accessibility: "辅助功能", screen: "录屏权限", ready: "准备就绪" })[step],
+  stepLabel: (step) => ({ start: "选择", connect: "连接", permissions: "系统权限", ready: "准备就绪" })[step],
   stepProgress: (current, total, label) => `第 ${current}/${total} 步 · ${label}`,
   back: "返回上一步",
   notNow: "暂时跳过",
@@ -287,12 +294,16 @@ const ZH: OnboardingCopy = {
   openSystemSettings: "打开系统设置",
   resetAndAskAgain: "重置并重新请求",
   welcomeErrorTitle: "完成初始化设置",
-  accessibilityTitle: "允许 openSkydive 控制应用",
-  accessibilityBody: (helper) =>
-    `“辅助功能”权限让智能体替你点击和打字。请在打开的列表中开启 ${helper}（openSkydive 通过该助手执行操作）。`,
-  screenTitle: "允许 openSkydive 查看屏幕",
-  screenBody: (helper) =>
-    `“录屏与系统录音”权限让智能体看到当前界面。请在列表中同样开启 ${helper}。`,
+  permissionsTitle: "允许 openSkydive 查看和点击",
+  permissionsLead: (helper) => `请在系统设置的两个列表中都开启 ${helper}。openSkydive 通过这个助手执行操作。`,
+  permissionRows: {
+    accessibility: ["辅助功能", "替你点击和打字"],
+    screen: ["录屏与系统录音", "查看正在操作的应用"],
+  },
+  permissionOn: "已开启",
+  permissionNext: "下一步",
+  staleNote: (helper) => `已经开启了？这个开关可能属于另一份 ${helper}。请先重置，再重新开启。`,
+  resetDone: (helper) => `已重置。把引导窗口里的 ${helper} 拖进列表，然后开启。`,
   waitingFor: (name) => `正在等待 ${name} 生效…`,
   doneCheck: "✓ 已授权",
   dragHint: "列表里没看到？把引导窗口里的应用图标拖进列表即可。",
