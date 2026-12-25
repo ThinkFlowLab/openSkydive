@@ -961,3 +961,31 @@ def test_only_a_step_that_cancels_counts_as_one(labels, code, cancels):
     check.refusal(code, labels)
     check.refusal("app.read()", "button 取消")
     assert check._cancelled is cancels
+
+
+KEYS_SHOWN = ("Window 0, App: \"Calc\"; computer.app('application:1a').read(window=0).\nTree: full\n0 window Calculator\n\t2 dialog\n"
+          + "\n".join(f"\t\t{number} button {name}" for number, name in enumerate((*"0123456789", "Add", "Equals"), 10)))
+
+
+class Keypad(Desk):
+    def __init__(self):
+        super().__init__()
+        self.pressed = []
+
+    def read(self, view="both", window=None, full=False):
+        self.said.append(KEYS_SHOWN)
+
+    def element(self, number):
+        def click(*_):
+            self.pressed.append(number)
+            self.said.append(f"Action [dispatched]: #1 Window 0 / Element {number} / click.")
+
+        return SimpleNamespace(click=click)
+
+
+@pytest.mark.parametrize("looks", [0, 1])
+async def test_the_live_model_can_press_a_keypads_keys_by_name(monkeypatch, looks):
+    desk = Keypad()
+    press = ("press", {"names": ["1", "Add", "2", "Equals"], "title": "Add them"})
+    await streamed(monkeypatch, "Add 1 and 2 in Calc", desk, *[LOOK] * looks, press)
+    assert desk.pressed == [11, 20, 12, 21]
