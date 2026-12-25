@@ -331,6 +331,7 @@ class ButtonRow {
       return kept === undefined ? this.draw(spec, key, hintOf(spec, labels), now) : Object.assign(kept, now);
     });
     this.place(before);
+    this.settle();
   }
 
   /** Looks where the row is now, once the page around it is drawn: if it moved, its buttons came there just now. */
@@ -342,6 +343,12 @@ class ButtonRow {
     if (Math.hypot(at.x - this.at.x, at.y - this.at.y) < 2) return;
     this.at = at;
     for (const button of this.placed) button.since = this.aim.now();
+    this.settle();
+  }
+
+  /** Greys the buttons that take no click yet. */
+  private settle(): void {
+    for (const button of this.placed) this.aim.settle(button.node, () => button.since);
   }
 
   /** Where each button is: it stays there while it and all between it and the fixed end stay the same. */
@@ -353,6 +360,7 @@ class ButtonRow {
   private draw(spec: ButtonSpec, key: string, hint: string, now: Pick<PlacedButton, "spot" | "since">): PlacedButton {
     const send: Emit = (intent) => {
       if (this.aim.meantFor(button.since)) this.emit(intent);
+      else this.aim.missed(button.node);
     };
     const button: PlacedButton = { key, node: buttonFor(spec, send, hint), ...now };
     return button;
@@ -2326,7 +2334,7 @@ export function createView(
   let pill: Pill | null = null;
   let panel: Panel | null = null;
   let focused = false;
-  const aim = new Aim(root, () => seeing.now());
+  const aim = new Aim(root, () => seeing.now(), (ms, run) => seeing.after(ms, run));
   const put = (node: HTMLElement): void => {
     if (root.firstChild === node) return;
     if (root.firstChild !== null) aim.swapped();

@@ -132,7 +132,8 @@ button does. The box has one main button: the microphone
 while it is empty, **Run** (the arrow up) once it has words. A microphone that listens stays beside it, so that you can turn it off.
 
 A click does nothing on a button that came or moved under the pointer in the last half second, so a click on its way to
-**Stop** cannot allow a question that has just appeared. **Stop** itself takes a click at once; it ignores only the
+**Stop** cannot allow a question that has just appeared. The button is greyed out for that half second, and shakes with a
+yellow edge if you click it too early: click again. **Stop** itself takes a click at once; it ignores only the
 second click of a double-click on another button. Shortcuts do not have this wait. While a task is paused, **Pause** on Linux stays in its
 place, greyed out, and **Resume** is at the left of the other buttons.
 
