@@ -312,9 +312,9 @@ function forTasksOnly(api: WelcomeApi): ConnectApi {
   }
   return {
     ...api,
-    storeKey: async (variable, key) => {
+    storeKey: async (variable, key, server) => {
       if (variable === "GEMINI_API_KEY") await keepDictation();
-      await api.storeKey(variable, key);
+      await api.storeKey(variable, key, server);
     },
     saveModel: async (change) => {
       if (change.model.provider === "google") await keepDictation();

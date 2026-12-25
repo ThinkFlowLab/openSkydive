@@ -680,6 +680,34 @@ describe("models", () => {
       expect(names()[0]).toBe("OpenRouter · qwen/qwen4-35b-a3b");
     });
 
+    it("goes back to a custom model on its own server, and shows which server each one is on", async () => {
+      const custom = (model: string, address?: string) => ({ provider: "custom", model, ...(address === undefined ? {} : { address }) });
+      api.settings = {
+        ...api.settings,
+        model: { provider: "custom", model: "model-b" },
+        customAddress: "https://server-b/v1",
+        savedModels: [custom("model-a", "https://server-a/v1"), custom("model-b", "https://server-a/v1"), custom("model-b", "https://server-b/v1"), custom("model-c")],
+      };
+      await open("models");
+      const servers = (): (string | null)[] => [...root.querySelectorAll(".saved-model .hint")].map((each) => each.textContent);
+      expect(servers()).toEqual(["https://server-b/v1", "https://server-a/v1", "https://server-a/v1", "OPENSKYDIVE_API_BASE"]);
+      await press("Use Custom server · model-a (https://server-a/v1)");
+      expect(api.saved.at(-1)).toMatchObject({ model: { provider: "custom", model: "model-a" }, customAddress: "https://server-a/v1" });
+      expect(names()[0]).toBe("Custom server · model-a");
+      await press("Use Custom server · model-c (OPENSKYDIVE_API_BASE)");
+      expect(api.saved.at(-1)).toMatchObject({ model: { provider: "custom", model: "model-c" }, customAddress: null });
+      await press("Remove Custom server · model-b (https://server-a/v1)");
+      expect(api.saved.at(-1)?.savedModels).toEqual([custom("model-a", "https://server-a/v1"), custom("model-b", "https://server-b/v1"), custom("model-c")]);
+    });
+
+    it("leaves the custom server's address alone for a listed provider", async () => {
+      api.settings.customAddress = "https://server-a/v1";
+      await open("models");
+      await press("Use Ollama · qwen3.5:9b");
+      expect(api.saved.at(-1)).toMatchObject({ model: OLLAMA, customAddress: "https://server-a/v1" });
+      expect(names()).toEqual(["Ollama · qwen3.5:9b", "OpenRouter · qwen/qwen4-35b-a3b", "Anthropic · claude-haiku-5-5"]);
+    });
+
     it("leaves a live model that waits in Private mode as it was", async () => {
       api.settings = { ...api.settings, taskModel: "gemini-live", privateMode: true };
       await open("models");

@@ -7,7 +7,7 @@ import type { ProviderChooser } from "../settings/modelPicker";
 import { el, setShown, setText } from "../ui/dom";
 
 export interface ProviderListApi {
-  keyStatus(provider: string): Promise<KeyStatus>;
+  keyStatus(provider: string, server?: string): Promise<KeyStatus>;
   /** Looks again for keys in the person's environment variables. */
   recheckKeys(): Promise<void>;
 }
