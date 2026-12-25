@@ -205,6 +205,12 @@ ELEMENT_BASELINE_ENV = {"COMPUTER_USE_ELEMENT_BASELINE": "1"}
 NO_SAVED_METHODS_ENV = {"COMPUTER_USE_EXPERIENCE_DISABLED": "1"}
 
 
+def opened_apps_env(other_apps: bool) -> dict[str, str]:
+    """Patch 0040's switch: on Windows an action's result names the other apps that newly show a window. Always given,
+    so that an app shared alone (Private mode) keeps it off, whatever the environment the bridge starts in says."""
+    return {"COMPUTER_USE_REPORT_OPENED_APPS": "1" if other_apps else "0"}
+
+
 def offers_element_baseline() -> bool:
     """Whether the installed driver has patch 0009 (read from its files, not by importing it)."""
     python = driver_python()

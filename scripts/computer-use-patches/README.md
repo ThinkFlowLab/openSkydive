@@ -56,6 +56,8 @@ Each patch's note says what it does in full. In short:
   so a model need not guess a sleep while a page loads. Only the read it returns is shown to the model. The search it
   just typed does not count as a result (unless `until_text` is all of it), though the window title, the tab, the
   address and the search box all show it.
+- `0020-say-why-the-keyboard-cannot-type-a-text-on-linux.patch`: on Linux, text that cannot be typed with the keyboard
+  layout is refused with that reason and a pointer to `paste(text)`, not with "No confirmed route".
 - `0021-find-and-place-the-controls-of-gtk4-windows.patch`: on Linux with X11, the controls of a GTK4 window are found
   wherever the window stands, not only in the top left corner. Pointer input is refused where GTK4 reports a
   wrong place or something hidden is in the way: in a popover, scrolled out of view, on a page that is not shown.
@@ -63,7 +65,8 @@ Each patch's note says what it does in full. In short:
   looked up by name, the search runs again within its own `timeout_ms` and then fails with `stale_target`, instead of
   returning the renamed control to be clicked.
 - `0025-open-a-folder-window-when-only-the-desktop-is-there-on-windows.patch`: on Windows `app.reopen()` for File
-  Explorer opens one folder window at This PC when only the desktop and the taskbar are there, and the lists say so.
+  Explorer opens one folder window at This PC when only the desktop and the taskbar are there. The lists
+  say so and name the action that opens an item on the desktop.
 - `0026-handle-repeated-records-once-on-windows.patch`: on Windows a read handles the records that almost every element
   repeats (absent fields, empty relations) once, not at every element. The reply is the same.
 - `0027-click-an-element-without-the-picture-after-it-on-windows.patch`: `Element.click(observe="none")` leaves out the
@@ -83,6 +86,10 @@ Each patch's note says what it does in full. In short:
   only be opened (a row in Settings) opens it. Such a window ignores mouse button messages, and the receipt says so.
 - `0039-double-click-in-a-list-view-behind-another-window-on-windows.patch`: on Windows a click or double click in a
   native list view, such as a desktop icon, no longer waits for itself while another window is in front.
+- `0040-say-what-opening-or-selecting-an-item-did-on-windows.patch`: on Windows a click that was sent as a selection of
+  a list item says so and how to open it, a refused short action name comes with the full names, and, only where the host sets
+  `COMPUTER_USE_REPORT_OPENED_APPS=1`, an action that can open something names the other applications that newly show
+  a window.
 - `0041-keep-pasted-text-until-the-control-has-it-on-linux.patch`: on Linux, pasted text stays on the clipboard
   until the target control reports inserted text, for 1 s at most, so Chrome no longer pastes nothing.
 

@@ -18,7 +18,10 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   the installed apps' names from the Start menu's list of apps, at that error only: names, not paths, at most about
   6000 characters, and it writes that list to no file (only `OPENSKYDIVE_BRAIN_TRACE`, a debugging switch described below, can put it in one). A name
   the model then uses in a step or an answer goes where every step and answer goes: the driver's log, the history, and
-  the voice that reads the answer out. In Private mode none of these names are read or sent. On Windows openSkydive
+  the voice that reads the answer out. On Windows, after each action that can open something (a named action
+  or a double click), the names of at most three other apps that newly show a window go to the model with the result, each
+  with up to two of its window titles (which can be titles of windows it already had open), so that it does not open the same file again. That line is also in the driver's own log, described below. In Private mode none of these names are read or sent.
+   On Windows openSkydive
   also lists the running apps when you open its bar, before you ask for anything, so that your task starts sooner. That list has the apps' names, app and process identifiers, and how many windows each has, but no window titles. It is not sent
   anywhere, and the driver's own log, described below, keeps it. Private mode, a pause and a running task turn it off. When a step is refused because its window was not read, or its element
   numbers are old, openSkydive reads that window again and its accessibility text goes to the model with the error. On macOS, with Cloud voice, a closed app a spoken request
@@ -198,7 +201,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   Cloud voice on, it also gets a "Get ready" entry with its time when you start to speak and no task runs, even if no task follows; that entry holds nothing you said.
   On Windows it gets the same entry when you open the bar and no task runs, with voice on or off; that one also holds that list of the running apps, without window titles. Text
   the agent types is part of that code and is kept in plain text, a password or a private message included. It
-  also holds the titles and text the agent read from your windows, and the names of the apps it listed (on macOS and
+  also holds the titles and text the agent read from your windows, the names and window titles of other apps that newly showed a window on Windows, and the names of the apps it listed (on macOS and
   Linux the installed ones too). It holds no pictures. Private mode does not
   turn it off, and openSkydive has no setting for it. On macOS and Linux other users of the computer cannot read
   the files: the driver creates the folder with mode `0700` and each file with mode `0600`. On Windows they have
