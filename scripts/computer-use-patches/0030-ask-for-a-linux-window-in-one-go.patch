@@ -16,11 +16,14 @@ What: on Linux, reading a window asks the application for the facts of up to 32 
   do, GTK 4 and Qt 6.4 do not) is asked there; one that does not answer that within 0.5 s, or names anything but a
   unix socket, is asked through the bus. Every property is a question of its own: GetAll, which asks for all of an
   interface at once, ends a Qt 6.4.2 application, so it is never sent (a test checks that). The same arguments are
-  built once, and no call has a timer of its own. Measured with this patch and 0032 against the pinned driver with the
-  other patches (clicks by number, a container, no model), the read alone, mean: Chrome, page of 163 controls, 24
-  clicks each: 307 ms and 305, so no gain there; GNOME Calculator, 15 clicks each: 982 ms to 511. Median of the reads
-  of a small window of some 130 controls: Qt 6.4.2 712 ms to 522, GTK 3 263 ms and 285. Read again with and without
-  this patch's questions, all controls came back the same (calculator, page, Qt and GTK 3).
+  built once, and no call has a timer of its own. What a role or an interface is called stays the same while the
+  application runs, so those answers are kept from one read to the next (4096 at most, then forgotten); whether a
+  control is a password field is still asked every time. Measured with this patch, 0032 and 0037 against the pinned
+  driver with the other patches (clicks by number, a container, no model, old and new in turn), the read alone, mean:
+  GNOME Calculator, 30 clicks each: 988 ms to 459; Chrome, page of 163 controls, 36 clicks each: 295 ms to 261. Median
+  of the reads of a small window of some 130 controls, two runs each: Qt 6.4.2 886 and 922 ms to 446 and 485, GTK 3
+  256 and 265 ms to 254 and 250, so no gain there. Read again with and without this patch's questions, all controls
+  came back the same (calculator, page, Qt and GTK 3).
 Default behaviour changed: no. The same content is returned, sooner. Nothing is clicked, typed or focused. Facts of up
   to 32 controls are now asked together, so a control that changes later in the same read (5 s at most) can be
   reported as it was. Checks before an action still ask at that moment. An application that hangs is given up up to
@@ -244,7 +247,7 @@ index 7ed4f41..5a52d0b 100644
              return states
          except self.glib.Error as error:
 diff --git a/os_adapter/linux/src/computer_use_linux/read/native_facts.py b/os_adapter/linux/src/computer_use_linux/read/native_facts.py
-index 407b5d3..b23fc5c 100644
+index 407b5d3..67f2ca2 100644
 --- a/os_adapter/linux/src/computer_use_linux/read/native_facts.py
 +++ b/os_adapter/linux/src/computer_use_linux/read/native_facts.py
 @@ -14,6 +14,7 @@ from typing import Any, NamedTuple
@@ -255,15 +258,16 @@ index 407b5d3..b23fc5c 100644
  
  RELATIONS = ("children", "parent", "labelled-by", "label-for", "TableCell.table")
  # Ownership links are observable but are not traversal edges. In particular a
-@@ -105,6 +106,7 @@ class NativeFacts:
+@@ -105,6 +106,8 @@ class NativeFacts:
      def __init__(self, ax, store, session):
          self.ax, self.store, self.session = ax, store, session
          self.until = 0
 +        self.ahead = None  # only while one window is collected
++        self.wordings = {}  # see ReadAhead.learn
  
      def check(self):
          self.ax.ctx.check()
-@@ -116,8 +118,30 @@ class NativeFacts:
+@@ -116,8 +119,30 @@ class NativeFacts:
          fn = getattr(getattr(self.ax.atspi, interface, None), method, None)
          if fn is None:
              raise FieldUnavailable("unsupported", "This AT-SPI library does not expose " + method + ".")
@@ -294,7 +298,7 @@ index 407b5d3..b23fc5c 100644
      def cached(self, cache, name, read):
          if name not in cache:
              try:
-@@ -153,6 +177,12 @@ class NativeFacts:
+@@ -153,6 +178,12 @@ class NativeFacts:
              raise FieldUnavailable("unsupported", "Protected text is not captured.")
  
          def read():
@@ -307,7 +311,7 @@ index 407b5d3..b23fc5c 100644
              count = self.call("Text", "get_character_count", obj)
              # Exact types preserve scalar validation and identity contracts.
              # pylint: disable-next=unidiomatic-typecheck
-@@ -318,7 +348,7 @@ class NativeFacts:
+@@ -318,7 +349,7 @@ class NativeFacts:
          fields = list(fields)
          try:
              self.check()
@@ -316,11 +320,13 @@ index 407b5d3..b23fc5c 100644
              if states is not None:
                  cache["states"] = states
          except (FieldUnavailable, Failure, self.ax.glib.Error) as error:
-@@ -709,6 +739,13 @@ class NativeFacts:
+@@ -709,6 +740,15 @@ class NativeFacts:
              )
  
      def collect(self, target, query, ctx):
-+        self.ahead = ReadAhead(self.ax, query["fields"])
++        if len(self.wordings) > 4096:
++            self.wordings.clear()
++        self.ahead = ReadAhead(self.ax, query["fields"], self.wordings)
 +        try:
 +            return self._collect(target, query, ctx)
 +        finally:
@@ -330,7 +336,7 @@ index 407b5d3..b23fc5c 100644
          start = int(now())
          self.until = min(time.monotonic() + 5, ctx.deadline - 0.1)
          root = self.store.get(target["node"], target["surface"])
-@@ -744,6 +781,7 @@ class NativeFacts:
+@@ -744,6 +784,7 @@ class NativeFacts:
                      continue
                  node = self.store.get(ref, target["surface"])
                  seen.add(ref)
@@ -340,10 +346,10 @@ index 407b5d3..b23fc5c 100644
                  wire_size += len(json.dumps(collected, ensure_ascii=True))
 diff --git a/os_adapter/linux/src/computer_use_linux/read/native_read_ahead.py b/os_adapter/linux/src/computer_use_linux/read/native_read_ahead.py
 new file mode 100644
-index 0000000..39a2f50
+index 0000000..93a69d8
 --- /dev/null
 +++ b/os_adapter/linux/src/computer_use_linux/read/native_read_ahead.py
-@@ -0,0 +1,313 @@
+@@ -0,0 +1,319 @@
 +# coding: utf-8
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
@@ -424,10 +430,11 @@ index 0000000..39a2f50
 +
 +
 +class ReadAhead:
-+    def __init__(self, ax, fields):
++    def __init__(self, ax, fields, wordings=None):
 +        self.ax, self.fields = ax, frozenset(fields)
 +        self.answers, self.objects, self.addresses, self.asked = {}, {}, {}, set()
-+        self.interface_lists, self.role_names = {}, {}
++        # By application (its bus name lasts as long as its process): what libatspi calls a list of interfaces or a role.
++        self.wordings = {} if wordings is None else wordings
 +        self.usable, self.until = callable(getattr(ax, "ask_together", None)), 0
 +
 +    def take(self, interface, method, obj, args):
@@ -576,7 +583,7 @@ index 0000000..39a2f50
 +        name = self.answer(key, "Accessible", "get_role_name")
 +        return "Text" in interfaces and name is not None and name != "password text"
 +
-+    def learn(self, known, reply, member, method, obj):
++    def learn(self, reply, member, method, obj):
 +        """libatspi's own wording for a reply, asked for once per different reply.
 +
 +        The control may have changed since that reply. The wording is shared
@@ -584,7 +591,8 @@ index 0000000..39a2f50
 +        application that fails here is not asked ahead again in this read:
 +        each further control could wait just as long.
 +        """
-+        key = tuple(reply) if isinstance(reply, list) else reply
++        known = self.wordings
++        key = self.wording_key(reply, method, obj)
 +        if key not in known:
 +            if not self.usable or time.monotonic() >= self.until:
 +                return None
@@ -599,25 +607,29 @@ index 0000000..39a2f50
 +            known[key] = wording
 +        return known[key]
 +
++    def wording_key(self, reply, method, obj):
++        bus, _ = self.addresses[self.ax.native_key(obj)]
++        return bus, method, tuple(reply) if isinstance(reply, list) else reply
++
 +    def role_name(self, obj, role):
 +        # An extended role has no fixed name. The name of a protected text
 +        # decides whether it is read, so it never comes from another control.
 +        if role in (getattr(self.ax.atspi.Role, name, None) for name in ("EXTENDED", "PASSWORD_TEXT")):
 +            return None
-+        name = self.learn(self.role_names, int(role), "GetRole", "get_role_name", obj)
++        name = self.learn(int(role), "GetRole", "get_role_name", obj)
 +        return name if isinstance(name, str) else None
 +
 +    def interfaces(self, obj, value):
 +        if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
 +            return NOTHING
-+        names = self.learn(self.interface_lists, value, "GetInterfaces", "get_interfaces", obj)
++        names = self.learn(value, "GetInterfaces", "get_interfaces", obj)
 +        if names is None:
 +            return NOTHING
 +        # libatspi asks for this reply once per interface. It leaves an interface
 +        # out, without an error, when that reply is late. Such a list is not used.
 +        replied = {item.rpartition(".")[2] for item in value if item.startswith("org.a11y.atspi.")}
 +        if not replied & NAMED_INTERFACES <= set(names):
-+            del self.interface_lists[tuple(value)]
++            del self.wordings[self.wording_key(value, "get_interfaces", obj)]
 +            return NOTHING
 +        return names
 +
@@ -659,10 +671,10 @@ index 0000000..39a2f50
 +        return Extents(*value) if valid else NOTHING
 diff --git a/tests/regression/test_linux_read_ahead.py b/tests/regression/test_linux_read_ahead.py
 new file mode 100644
-index 0000000..2fe3233
+index 0000000..8fe4578
 --- /dev/null
 +++ b/tests/regression/test_linux_read_ahead.py
-@@ -0,0 +1,774 @@
+@@ -0,0 +1,799 @@
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +"""A whole-window read asks for many facts at once and reports the same facts as before."""
@@ -1194,6 +1206,31 @@ index 0000000..2fe3233
 +    app.interfaces = lambda node: ["Accessible"]
 +    read(driver, app)
 +    assert (len([n for n, _ in app.asked if n == "get_interfaces"]) == 1) == shared
++
++
++def read_again(driver, app, facts):
++    app.asked = []
++    root = facts.store.keep("w", app.nodes["/0"])
++    result = facts.collect(dict(node=root, surface="w"), dict(fields=FIELDS, maxNodes=2000, maxDepth=64,
++                                                              followRelations=[]), facts.ax.ctx)
++    return result["nodes"], Counter(name for name, _ in app.asked)
++
++
++def test_a_wording_is_asked_for_once_while_the_application_runs(driver):
++    app = window(6)
++    app.add("/secret", app.nodes["/0"], role=40, text="hidden")
++    ax = accessibility(driver, app, True)
++    facts = driver.facts.NativeFacts(ax, driver.store.NativeStore(ax), "s")
++    first, asked = read_again(driver, app, facts)
++    second, later = read_again(driver, app, facts)
++    assert [n["values"] for n in first] == [n["values"] for n in second]
++    assert asked["get_interfaces"] > later["get_interfaces"] == 0
++    # Only the password box is asked again: its role decides whether its text is read.
++    assert [path for name, path in app.asked if name == "get_role_name"] == ["/secret"]
++    # Another process has a bus name of its own, and nothing known about the first one holds for it.
++    app.bus_name = ":1.8"
++    _, fresh = read_again(driver, app, facts)
++    assert fresh["get_interfaces"] == asked["get_interfaces"]
 +
 +
 +@pytest.mark.parametrize("hangs_at", ["get_role_name", "get_interfaces"])
