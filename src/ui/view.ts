@@ -252,6 +252,7 @@ function markButton(button: HTMLButtonElement, spec: ButtonSpec): void {
     setAttr(button, "aria-pressed", String(spec.listens));
   }
   setAttr(button, "data-at-once", spec.atOnce === true ? "true" : null);
+  setAttr(button, "data-retries", type === "retry" ? "true" : null);
   setAttr(button, "data-pauses", type === "pause" && !button.disabled ? "true" : null);
   setAttr(button, "data-aside", spec.listens !== undefined || type === "stop" || type === "dismiss" || spec.icon === "expand" ? "true" : null);
   button.classList.toggle("fold", spec.icon === "expand");
@@ -1231,14 +1232,11 @@ function placeholder(state: OverlayState, voice: boolean, listening: boolean): s
 /** Whether the box has words, and the agent has answered for the change before them. */
 const canSend = (state: OverlayState): boolean => state.draft.trim() !== "" && state.steering?.state !== "sending";
 
-/** The empty box of a first request says by itself how to turn the microphone on. */
-const boxInvitesToTalk = (state: OverlayState): boolean => followedUp(state) === "" && state.draft === "";
-
 /** Why dictation does not listen and how to talk; "" while it listens, which the box and the microphone show. */
 function dictationLine(state: OverlayState, voice: VoiceInfo, labels: KeyLabels): string {
   if (!takesRequest(state.phase) || !mayListen(state, voice)) return "";
   const text = barText(state).notListening;
-  if (!state.micOn) return boxInvitesToTalk(state) ? "" : text.micOff;
+  if (!state.micOn) return ""; // its button shows that
   if (state.typed) return text.typed;
   if (!awaitsInvite(state)) return "";
   // The mic's own key reaches only a panel with the keyboard.
