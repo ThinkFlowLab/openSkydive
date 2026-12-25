@@ -345,6 +345,8 @@ const BAR: [string, Screen][] = [
   ...told("allow").map(([code, allow]): [string, Screen] => [code, bar({ inputs: [...working, ask({ say: { allow } })], more: { view: "pill" } })]),
   ["question about an area", bar({ inputs: [...working, ask({ preview: PNG, screen_text: ["row"], target: "the row", say: { question: AREA, allow: { code: "allow.takeOver", values: {} } } }), { type: "ui/pictureShown", id: "c1" }] })],
   ["question about a command", bar({ inputs: [...working, ask({ whole: true, say: { question: COMMAND, allow: { code: "allow.takeOver", values: {} } } })] })],
+  ...told("step").map(([code, title]): [string, Screen] => [code, bar({ inputs: [...sent, { ...step(1), say: { title } } as OverlayInput], more: { view: "pill" } })]),
+  ...told("done").map(([code, summary]): [string, Screen] => [code, bar({ inputs: [...working, { ...done, say: { summary } } as OverlayInput], more: { view: "panel" } })]),
   ["mascot prompt", (root, tag) => createMascotView(root, { invoke: async () => undefined }, () => () => {})(reduce(initialState({ uiLocale: tag }), open))],
 ];
 

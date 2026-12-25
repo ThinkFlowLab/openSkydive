@@ -5,14 +5,15 @@ from contextlib import AbstractAsyncContextManager, nullcontext
 from typing import Any, Mapping, Sequence
 
 from .agent_port import Authorize, OnEvent
+from .messages import Message
 
 TOOL = "computer_use"
 
 DEMO_SCRIPT: tuple[tuple[str, str], ...] = (
-    ("Reading the window", "app.read()"),
-    ("Opening the File menu", "app.element(2).click()"),
-    ("Clicking Export", "app.element(7).click()"),
-    ("Checking the saved file", "app.read()"),
+    (Message("step.demoRead"), "app.read()"),
+    (Message("step.demoMenu"), "app.element(2).click()"),
+    (Message("step.demoExport"), "app.element(7).click()"),
+    (Message("step.demoCheck"), "app.read()"),
 )
 
 
@@ -33,7 +34,7 @@ class FakeAgent:
             on_event("tool_result", {"name": TOOL, "result": {}})
             made += 1
         total = len(self._script)
-        return f"Finished all {total} steps" if made == total else f"Finished {made} of {total} steps"
+        return Message("done.allSteps", total=total) if made == total else Message("done.someSteps", made=made, total=total)
 
     async def close(self) -> None:
         """Nothing to let go of."""

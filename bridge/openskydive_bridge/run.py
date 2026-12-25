@@ -18,8 +18,8 @@ NOTHING_CHANGED = Message("after.nothingChanged")
 CALL_ENDED = ("tool_result", "tool_error", "tool_cancelled")
 
 # After the title of a guide step whose spot is on a display that shows no circle.
-_OTHER_SCREEN = {LATIN: " (on your other screen)", "Chinese": "（在另一块屏幕上）", "Japanese": "（別の画面）",
-                 "Korean": " (다른 화면)"}
+_OTHER_SCREEN = {language: Message("step.onOtherScreen", title="").worded(note) for language, note in (
+    (LATIN, " (on your other screen)"), ("Chinese", "（在另一块屏幕上）"), ("Japanese", "（別の画面）"), ("Korean", " (다른 화면)"))}
 
 
 class Run:

@@ -6,7 +6,11 @@ from .messages import Message
 from .protocol import Event
 
 MAX_TITLE = 160  # the pill cuts a title to its width itself; the panel shows it whole
-PLAIN_TITLE = "Working"
+PLAIN_TITLE = Message("step.working")
+# The realtime brain's own step titles (the model writes its own in the request's language), and the same in Chinese for a
+# Chinese request. They come back from the agent as JSON, so they are known by their text.
+OWN_TITLES_ZH = {Message("step.listApps"): "列出正在运行的应用", Message("step.look"): "查看窗口", Message("step.wait"): "等待应用"}
+_OWN_TITLES = {text: own.worded(text) for own, chinese in OWN_TITLES_ZH.items() for text in (str(own), chinese)}
 USER_ACTIVE = Message("paused.whileYouWork")
 MAY_HAVE_CHANGED = Message("after.mayHaveChanged")
 UNKNOWN_TOTAL = 0
@@ -17,7 +21,11 @@ GUIDE_FIELDS = ("n", "total", "title", "shape", "x", "y", "w", "h", "label")
 
 def fit_title(title: Any, most: int = MAX_TITLE) -> str:
     """A title short enough for the pill; a missing one becomes a plain word."""
+    if isinstance(title, Message) and len(title) <= most:
+        return title
     text = " ".join(title.split()) if isinstance(title, str) else ""
+    if text in _OWN_TITLES:
+        return _OWN_TITLES[text]
     if not text:
         return PLAIN_TITLE
     if len(text) <= most:
@@ -51,9 +59,12 @@ class EventMapper:
 
     def guide_step(self, title: Any, at: tuple[float, float] | None = None, note: str = "") -> Event:
         """A step the user is shown how to do themselves, circled at `at` on screen when that is known. `note` ends the
-        title and is never cut."""
+        title and is never cut; one that is a message is told with the title as its value."""
         self._guided += 1
-        shown = fit_title(title, MAX_TITLE - len(note)) + note
+        fitted = fit_title(title, MAX_TITLE - len(note))
+        shown = fitted + note if note else fitted
+        if isinstance(note, Message):
+            shown = Message(note.code, title=fitted).worded(shown)
         if at is None:
             place = {"shape": NO_SHAPE, "x": 0, "y": 0, "w": 0, "h": 0}
         else:

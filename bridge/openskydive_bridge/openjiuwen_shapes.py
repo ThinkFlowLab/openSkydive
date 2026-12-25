@@ -6,7 +6,7 @@ from typing import Any, Mapping
 
 from .messages import Message
 
-PLAIN_ANSWER = "Done"
+PLAIN_ANSWER = Message("done.done")
 PLAIN_FAILURE = Message("failed.agentFailed")
 
 

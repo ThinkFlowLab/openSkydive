@@ -25,10 +25,10 @@ const needed = (tag: UiLocale): string[] => {
   return [...Object.keys(english).filter((key) => !isPlural(key)), ...plural].sort();
 };
 
-/** Names, which are the same in every language. */
+/** Names and what only joins two texts, which are the same in every language. */
 const NAMES = [
   "bar.ask.from", "cloudVoice.sources.gemini.maker", "cloudVoice.sources.openai.maker", "cloudVoice.sources.gpt-live.maker",
-  "cloudVoice.sources.qwen.maker", "settings.realtime.gemini-live.maker",
+  "cloudVoice.sources.qwen.maker", "settings.realtime.gemini-live.maker", "bridge.done.and",
 ];
 
 /** The spoken answers that the bridge checks itself (voice_numbers.py), by the texts that tell people to say them. */

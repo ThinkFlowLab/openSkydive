@@ -1,4 +1,4 @@
-import { GUIDE_FINISHED, HANDS_BUSY, PICK_APP, PICK_APP_DETAIL, sayOf, SETTINGS_UNREAD, STOPPED, STOPPED_WITH_VOICE, textOf, VOICE_LOST, VOICE_NOT_CONNECTED, type OverlayState, type SaidText } from "../core/overlayState";
+import { GUIDE_FINISHED, HANDS_BUSY, PICK_APP, PICK_APP_DETAIL, sayOf, SETTINGS_UNREAD, STOPPED, STOPPED_WITH_VOICE, textOf, VOICE_LOST, VOICE_NOT_CONNECTED, type GuideMark, type OverlayState, type SaidText, type StepRecord } from "../core/overlayState";
 import { bridgeWords, wordsOf } from "../core/bridgeWords";
 import { textIn, type UiLocale, type UiText } from "../i18n";
 
@@ -27,6 +27,9 @@ export const saidWords = (state: OverlayState, name: SaidText): string => bridge
 export const messageWords = (state: OverlayState): string => saidWords(state, "message");
 
 export const questionOf = ({ confirm, uiLocale }: OverlayState): string => (confirm === null ? "" : wordsOf(confirm, "question", uiLocale));
+
+/** The title of a step or a mark; the model's own as it came. */
+export const titleOf = (step: StepRecord | GuideMark, locale: UiLocale): string => wordsOf(step, "title", locale);
 
 /** `words` as shown: the bar's own in the interface's language, and anyone else's as they came. */
 export function ownWords(words: string, locale: UiLocale): string {
