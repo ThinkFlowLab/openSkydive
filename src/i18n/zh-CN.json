@@ -169,7 +169,6 @@
       "guiding": "引导中",
       "paused": "已暂停",
       "confirm": "等待确认",
-      "undone": "已撤销",
       "done": "已完成",
       "failed": "失败",
       "stopped": "已停止"
@@ -282,7 +281,6 @@
       "working": "执行中",
       "dryRun": "预演",
       "paused": "已暂停",
-      "undone": "已撤销",
       "sharing": "共享应用：{app}",
       "pausedMayGoOn": "已暂停。说“继续”或点击继续",
       "pausedByVoice": "已暂停。请重说改动，或点击继续",

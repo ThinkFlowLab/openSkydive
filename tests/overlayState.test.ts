@@ -175,10 +175,6 @@ describe("pause, confirm and undo", () => {
     expect(state).toMatchObject({ phase: "thinking", confirm: null });
   });
 
-  it("says what was undone", () => {
-    const state = reduce(working(), { type: "undone", task: "t1", summary: "Moved 3 files back to Downloads" });
-    expect(state).toMatchObject({ phase: "undone", message: "Moved 3 files back to Downloads" });
-  });
 });
 
 describe("a question that holds a command", () => {
@@ -398,7 +394,6 @@ describe("a question's picture", () => {
     ["the task fails", { type: "failed", task: "t1", reason: "The window closed", detail: "" }],
     ["the agent moves on without an answer", { type: "thinking", task: "t1" }],
     ["a step comes", { type: "step", task: "t1", n: 2, title: "Clicking", dry: false }],
-    ["an undo comes", { type: "undone", task: "t1", summary: "Undid it" }],
   ])("is let go when %s", (_name, input) => {
     const state = reduce(asked(), input);
     expect(state.confirm).toBeNull();

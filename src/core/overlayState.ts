@@ -12,7 +12,6 @@ export type Phase =
   | "guiding"
   | "paused"
   | "confirm"
-  | "undone"
   | "done"
   | "failed"
   /** Stopped by the person or the core: says so for a few seconds, then the bar goes away. */
@@ -247,7 +246,7 @@ export interface OverlayState {
   guides: GuideMark[];
   guideIndex: number;
   confirm: ConfirmRequest | null;
-  /** The one line the pill shows for paused, undone, done, failed and stopped. */
+  /** The one line the pill shows for paused, done, failed and stopped. */
   message: string;
   /** Which of the bridge's sentences a text of this state is, by that text's name, for as long as the text is the same. */
   said: Partial<Record<SaidText, { text: string; say: Say }>>;
@@ -448,7 +447,7 @@ export type UiAction =
 
 export type OverlayInput = AgentEvent | UiAction;
 
-const RUNNING: readonly Phase[] = ["thinking", "working", "guiding", "paused", "confirm", "undone"];
+const RUNNING: readonly Phase[] = ["thinking", "working", "guiding", "paused", "confirm"];
 
 export const isRunning = (phase: Phase): boolean => RUNNING.includes(phase);
 
@@ -1191,8 +1190,6 @@ function reduceTaskEvent(
       return steered(state, event.state);
     case "task_model":
       return { ...state, taskModel: { model: event.model, brain: event.brain } };
-    case "undone":
-      return { ...state, phase: "undone", message: event.summary };
     case "done":
       return finish(state, event.summary);
     case "failed":

@@ -169,7 +169,6 @@
       "guiding": "Guide",
       "paused": "Paused",
       "confirm": "Waiting for you",
-      "undone": "Undone",
       "done": "Done",
       "failed": "Failed",
       "stopped": "Stopped"
@@ -282,7 +281,6 @@
       "working": "Working",
       "dryRun": "Dry run",
       "paused": "Paused",
-      "undone": "Undone",
       "sharing": "Sharing: {app}",
       "pausedMayGoOn": "Paused. Say “continue” or press Resume",
       "pausedByVoice": "Paused. Repeat your change, or Resume",

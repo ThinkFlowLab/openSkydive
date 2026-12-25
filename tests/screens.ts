@@ -212,7 +212,6 @@ const BAR: [string, Screen][] = [
   ["guide with a request waiting", bar({ inputs: [...sent, ...cloud, guide(1, 1), done, { type: "voice_queue", text: "next one", count: 1 }], more: { view: "pill" } })],
   ["guide finished", bar({ inputs: [...sent, guide(1, 1), { ...done, summary: "" } as OverlayInput, { type: "ui/guideNext" }], more: { view: "panel" } })],
   ...pillAndPanel("paused", { inputs: [...working, paused("Paused")] }),
-  ...pillAndPanel("undone", { inputs: [...working, { type: "undone", task: "t1", summary: "put back" }] }),
   ...pillAndPanel("question", { inputs: [...working, ask()] }),
   ["question collapsed", bar({ inputs: [...working, ask({ whole: true })], more: { view: "pill" } })],
   ["question with a picture", bar({ inputs: [...working, ask({ preview: PNG, screen_text: ["row"], target: "the row" }), open] })],

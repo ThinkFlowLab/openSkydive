@@ -10,7 +10,7 @@ export interface Marks {
   ink: boolean;
 }
 
-const AMBER: readonly Phase[] = ["paused", "confirm", "undone"];
+const AMBER: readonly Phase[] = ["paused", "confirm"];
 
 export function ringFor(state: OverlayState): Ring {
   if (AMBER.includes(state.phase)) return "amber";

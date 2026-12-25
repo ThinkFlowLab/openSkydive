@@ -86,7 +86,6 @@ type EventBody =
    * bar could not be made clickable again.
    */
   | { type: "hands"; task: string; state: HandsState; agreement: string; until_ms?: number; notice?: string }
-  | { type: "undone"; task: string; summary: string }
   | { type: "done"; task: string; summary: string; steps: number }
   | { type: "failed"; task: string; reason: string; detail: string }
   | { type: "stopped"; task: string }
@@ -229,7 +228,6 @@ const EVENT_FIELDS: Record<EventType, Record<string, FieldKind>> = {
   keys: { task: "string", active: "boolean" },
   pointer: { task: "string", active: "boolean" },
   hands: { task: "string", state: "string", agreement: "string" },
-  undone: { task: "string", summary: "string" },
   done: { task: "string", summary: "string", steps: "number" },
   failed: { task: "string", reason: "string", detail: "string" },
   stopped: { task: "string" },
