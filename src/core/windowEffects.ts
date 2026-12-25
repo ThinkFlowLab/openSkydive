@@ -25,7 +25,8 @@ export type WindowEffect =
 function outcomeOf(prev: OverlayState, next: OverlayState): HistoryRecord["outcome"] | null {
   if (!isRunning(prev.phase)) return null;
   if (next.phase === "done" || next.phase === "failed") return next.phase;
-  if (next.phase === "stopped" || next.phase === "idle") return "stopped";
+  // "prompt": another request takes its place at once.
+  if (next.phase === "stopped" || next.phase === "idle" || next.phase === "prompt") return "stopped";
   return null;
 }
 

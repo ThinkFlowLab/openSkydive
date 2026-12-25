@@ -22,6 +22,6 @@ it("the desktop bar takes a changed microphone switch from Settings without a re
   await expect.poll(() => listeners.has("shortcut")).toBe(true);
   listeners.get("settings-changed")?.({ payload: { ...settings, micOn: false } });
   listeners.get("shortcut")?.({ payload: "toggle" });
-  await expect.poll(() => document.body.textContent).toContain("The mic is off");
+  await expect.poll(() => document.querySelector("textarea")?.placeholder).toBe("Type what to do, or click the mic to talk");
   expect(called.filter((what) => what === "voice_start" || what.includes("set_live_voice"))).toEqual([]);
 });

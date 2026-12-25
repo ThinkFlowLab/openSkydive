@@ -197,7 +197,7 @@ interface FailureRecovery {
 function recoveryForFailure(state: OverlayState, t: OnboardingText): FailureRecovery | null {
   if (state.phase !== "failed") return null;
   if (state.message === PICK_APP) {
-    return { button: { label: t.openPrivacy, intent: { type: "openPane", pane: "privacy" } }, hint: t.recoveryPrivacyHint };
+    return { button: { label: t.openPrivacy, intent: { type: "openPane", pane: "privacy" } }, hint: "" }; // the failure's own detail says it
   }
   const text = `${state.message} ${state.detail}`;
   if (/\b(accessibility|screen recording|screen capture|not trusted|tcc)\b|辅助功能|录屏/i.test(text)) {
@@ -1211,19 +1211,25 @@ const mayListen = (state: OverlayState, voice: VoiceInfo): boolean =>
 /** What the empty box says while dictation, or no voice, is the one in use. */
 function placeholder(state: OverlayState, voice: boolean, listening: boolean): string {
   const text = barText(state).placeholder;
-  if (isRunning(state.phase)) return takesSteering(state) ? text.change : text.working;
-  if (state.phase !== "prompt" || state.turns.length > 0) return listening ? text.followUpListening : text.followUp;
+  if (isRunning(state.phase)) return text.change;
+  if (followedUp(state) !== "") return listening ? text.followUpListening : text.followUp;
   if (listening) return text.listening;
   if (picksCloud(state)) return state.talk.ready ? text.cloud : text.typing;
   if (!voice) return text.noVoice;
-  return state.micOn ? text.typing : text.micOff;
+  return state.micOn ? text.typing : text.cloud;
 }
+
+/** Whether the box has words, and the agent has answered for the change before them. */
+const canSend = (state: OverlayState): boolean => state.draft.trim() !== "" && state.steering?.state !== "sending";
+
+/** The empty box of a first request says by itself how to turn the microphone on. */
+const boxInvitesToTalk = (state: OverlayState): boolean => followedUp(state) === "" && state.draft === "";
 
 /** Why dictation does not listen and how to talk; "" while it listens, which the box and the microphone show. */
 function dictationLine(state: OverlayState, voice: VoiceInfo, labels: KeyLabels): string {
   if (!takesRequest(state.phase) || !mayListen(state, voice)) return "";
   const text = barText(state).notListening;
-  if (!state.micOn) return text.micOff;
+  if (!state.micOn) return boxInvitesToTalk(state) ? "" : text.micOff;
   if (state.typed) return text.typed;
   if (!awaitsInvite(state)) return "";
   // The mic's own key reaches only a panel with the keyboard.
@@ -1270,9 +1276,14 @@ function cloudPlaceholder(state: OverlayState): string {
   const text = barText(state).placeholder;
   if (!liveVoice.listening) return liveVoice.opening === "gpt-live" ? text.waitsForGptLive : text.waitsForMic;
   if (liveVoice.provider === "gpt-live") return liveVoice.connected ? text.gptLive : text.gptLiveConnecting;
+  if (liveVoice.failure !== undefined) return text.speakToRetry;
   if (liveVoice.activity === undefined) return text.waitsForMic; // told once a sentence would be taken
-  if (liveVoice.activity.state === "hearing" && liveVoice.activity.text !== "") return heardWords(liveVoice.activity.text);
   return voiceSound ? text.speak : text.speakMuted;
+}
+
+/** A press on these leaves the keyboard in the box. */
+function keepKeyboard(event: MouseEvent): void {
+  if (event.target instanceof Element && event.target.closest(".tools, .mics, .sound") !== null) event.preventDefault();
 }
 
 /** The whole task: the input on top, then the conversation so far, the steps and the answer. */
@@ -1286,6 +1297,10 @@ class Panel {
   private readonly following = el("span", { class: "following-text", "data-part": "following" });
   private readonly newTask = el("button", { type: "button", class: "btn", "data-part": "new-task" });
   private readonly followingRow = el("div", { class: "following" }, [this.following, this.newTask]);
+  /** The words being said, over the empty box, and under one with words of its own. */
+  private readonly heard = el("div", { class: "heard", "data-part": "heard" });
+  private readonly saying = el("p", { class: "saying", "data-part": "saying" });
+  private readonly askRow: HTMLElement;
   private readonly mic: HTMLButtonElement;
   private readonly badge = cloudBadge();
   private readonly sound: HTMLButtonElement;
@@ -1422,7 +1437,7 @@ class Panel {
         event.preventDefault();
         emit({ type: "submit", text: this.input.value });
       }
-      if (event.key === "Escape") emit({ type: "close" });
+      if (event.key === "Escape") this.pressEscape(emit);
     });
     this.mic = el("button", { type: "button", class: "btn icon mic" }, [icon("mic"), icon("wave")]);
     this.mic.addEventListener("click", () => this.pressMic(emit));
@@ -1550,7 +1565,8 @@ class Panel {
     this.node = el("div", { class: "glass panel", "data-part": "panel" }, [
       this.head,
       this.followingRow,
-      el("div", { class: "ask-row" }, [this.input, el("span", { class: "mics" }, [this.mic, this.keep]), this.run]),
+      this.askRow = el("div", { class: "ask-row" }, [el("div", { class: "box" }, [this.input, this.heard]), el("span", { class: "mics" }, [this.mic, this.keep]), this.run]),
+      this.saying,
       this.tools = el("div", { class: "tools" }, [
         this.modeRow = el("div", { class: "modes", role: "group" }, segments),
         el("span", { class: "gap" }),
@@ -1571,6 +1587,13 @@ class Panel {
       body,
       this.askFoot,
     ]);
+    this.node.addEventListener("mousedown", keepKeyboard);
+  }
+
+  /** What lies over the task closes before the bar does. */
+  private pressEscape(emit: Emit): void {
+    const drawer = this.last === null ? null : this.last.drawer;
+    emit(drawer === null ? { type: "close" } : { type: "toggleDrawer", drawer });
   }
 
   private fillStarters(demo: boolean, uiLocale: UiLocale): void {
@@ -1792,8 +1815,9 @@ class Panel {
     setAttr(this.input, "placeholder", cloud ? cloudPlaceholder(state) : placeholder(state, voice, this.dictates(state)));
     const typing = takes || steers;
     if (this.input.disabled === typing) this.input.disabled = !typing;
-    const runs = typing && state.draft.trim() !== "";
+    const runs = typing && canSend(state);
     if (this.run.disabled === runs) this.run.disabled = !runs;
+    this.updateHeard(state, typing);
     this.updateModes(state, steers);
     this.updateHelp(state);
     this.updateMic(state);
@@ -1812,6 +1836,18 @@ class Panel {
     setText(this.voiceNote, note);
     setShown(this.voiceNote, note !== "");
     if (this.input.value !== state.draft) this.setInput(state.draft);
+  }
+
+  private updateHeard(state: OverlayState, typing: boolean): void {
+    const words = wordsSaid(state);
+    const inBox = words !== "" && typing && state.draft === "";
+    setText(this.heard, inBox ? words : "");
+    setShown(this.heard, inBox);
+    setAttr(this.input, "data-under", inBox ? "true" : null);
+    if (inBox) this.heard.scrollTop = this.heard.scrollHeight;
+    setText(this.saying, fill(barText(state).saying, { words }));
+    setShown(this.saying, words !== "" && !inBox);
+    setShown(this.askRow, !guideFinished(state));
   }
 
   /** Examples and tips, before the first task and over an empty box. */
@@ -1958,7 +1994,7 @@ class Panel {
     setAttr(this.model, "title", model.title || null);
     setAttr(this.model, "data-brain", String(state.taskModel?.brain === true));
     setShown(this.model, model.text !== "");
-    const controls = running ? [...(state.phase === "paused" ? [] : pauseWith(state, own(state, "pause"))), own(state, "stop")] : [];
+    const controls = running ? [...(state.phase === "paused" || guideFinished(state) ? [] : pauseWith(state, own(state, "pause"))), own(state, "stop")] : [];
     this.nowButtons.update(controls, labels);
     this.updateSteps(state, running);
     this.updateAsk(state, labels);
@@ -2140,8 +2176,9 @@ class Panel {
     setText(this.detail, state.phase === "failed" ? ownWords(state.detail, state.uiLocale) : "");
     setShown(this.detail, state.phase === "failed" && state.detail !== "");
     const recovery = recoveryForFailure(state, textIn(state.uiLocale).onboarding);
-    setText(this.recoveryHint, recovery === null ? "" : recovery.hint);
-    setShown(this.recoveryHint, recovery !== null);
+    const hint = recovery === null ? "" : recovery.hint;
+    setText(this.recoveryHint, hint);
+    setShown(this.recoveryHint, hint !== "");
     this.resultButtons.update(resultButtons(state), labels);
   }
 }

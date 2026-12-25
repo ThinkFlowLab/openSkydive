@@ -185,7 +185,7 @@ Allow a confirmation
 ⌘↩
 Skip a confirmation
 ⌘⌫
-Run again
+Run a failed task again
 ⌘R
 History
 ⌘Y
@@ -1661,7 +1661,7 @@ Allow a confirmation
 ⌘↩
 Skip a confirmation
 ⌘⌫
-Run again
+Run a failed task again
 ⌘R
 History
 ⌘Y

@@ -264,7 +264,7 @@ describe("VoiceLink", () => {
 
   it("goes off with the microphone when a past request is put back", () => {
     const over = { ...state([...keep, task(1), ended.done]), micTaken: true };
-    expect(reduce(over, { type: "ui/reuse", text: "export that" })).toMatchObject({ micOn: false, continuous: false, micTaken: false });
+    expect(reduce(over, { type: "ui/reuse", text: "export that" })).toMatchObject({ micOn: false, continuous: false, micTaken: true });
   });
 
   it("leaves no half a sentence unseen when the microphone goes off on the pill, and keeps it in the panel's box", () => {

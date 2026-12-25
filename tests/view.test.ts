@@ -14,7 +14,7 @@ let root: HTMLElement;
 let intents: Intent[];
 let show: (state: OverlayState) => void;
 
-const MIC_OFF = "Type what to do (mic is off, click the mic to turn it on)";
+const MIC_OFF = "Type what to do, or click the mic to talk";
 new Date(0).toLocaleString(); // The first call loads the locale's data: on a slow Windows runner that is longer than a test may take.
 
 const state = (inputs: OverlayInput[]): OverlayState => inputs.reduce(reduce, initialState());
@@ -2808,14 +2808,14 @@ describe("what cloud voice does now", () => {
 
   it("shows the words in the empty box as they are heard", () => {
     show(state([...open, activity("hearing", "open the calc")]));
-    expect(root.querySelector("textarea")?.placeholder).toBe("open the calc");
+    expect(text("[data-part=heard]")).toBe("open the calc");
     show(state([...open, activity("hearing", "open the calc"), activity("thinking")]));
     expect(root.querySelector("textarea")?.placeholder).toBe("Speak or type. Speaking interrupts.");
   });
 
   it("shows the recognizer's capitals as a sentence, in the box, on the bar and in the panel", () => {
     show(state([...open, activity("hearing", "OPEN THE CALCULATOR")]));
-    expect(root.querySelector("textarea")?.placeholder).toBe("Open the calculator");
+    expect(text("[data-part=heard]")).toBe("Open the calculator");
     show(state([...working, paused("Holding…"), activity("hearing", "NO THE OTHER ONE")]));
     expect(title()).toBe("“No the other one”");
     show(state([{ type: "ui/open" }, { type: "ui/submit", task: "t1", text: "GO TO MY CALENDAR", at: 0 }, { type: "thinking", task: "t1" }, { type: "ui/open" }]));
@@ -3580,7 +3580,7 @@ describe("first-use onboarding in the panel", () => {
   it.each<[string, Partial<OverlayState>, string, string]>([
     ["a first task", {}, "正在听… 说出或输入任务", "Listening… say or type what to do"],
     ["a follow-up", { turns: [{ request: "Export", summary: "ok" }] }, "正在听… 说出或输入后续要求", "Listening… say or type a follow-up"],
-    ["a first task with the mic off", { micOn: false }, "输入任务，或点击麦克风开启语音", "Type what to do (mic is off, click the mic to turn it on)"],
+    ["a first task with the mic off", { micOn: false }, "输入任务，或点击麦克风说话", "Type what to do, or click the mic to talk"],
     ["a follow-up with the mic off", { micOn: false, turns: [{ request: "Export", summary: "ok" }] }, "输入后续要求", "Follow up"],
   ])("says in the box, in both languages, how to give %s", (_, more, zh, en) => {
     const placeholder = (): string | undefined => root.querySelector("textarea")?.placeholder;

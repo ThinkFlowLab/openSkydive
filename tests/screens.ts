@@ -119,6 +119,8 @@ const BAR: [string, Screen][] = [
   ["empty box, not listening, keyboard on it", bar({ inputs: [open], more: { invited: false, micAtOpen: false, focused: true } })],
   ["typed words", bar({ inputs: [open, { type: "ui/typed", text: "sort it" }] })],
   ["dictation by name", bar({ inputs: [open], voice: { available: true, name: "D1" } })],
+  ["cloud voice hears words over typed ones", bar({ inputs: [open, ...cloud, { type: "ui/typed", text: "sort it" }, activity("hearing", "open the notes")] })],
+  ["the mic is off over typed words", bar({ inputs: [open, { type: "ui/toggleMic" }, { type: "ui/typed", text: "sort it" }] })],
   ["cloud voice picked", bar({ inputs: [open], more: talk("qwen") })],
   ["cloud voice picked, not set up", bar({ inputs: [open], more: talk("qwen", false) })],
   ["GPT-Live asks", bar({ inputs: [open, pictures("gpt-live")], more: { ...talk("gpt-live"), asksGptLive: true } })],

@@ -413,8 +413,8 @@ export type UiAction =
   | { type: "ui/toggleContinuous" }
   | { type: "ui/close" }
   | { type: "ui/submit"; task: string; text: string; at: number; fromAgent?: boolean; agentsMode?: OverlayMode | undefined }
-  /** The next request goes on after these turns: a follow-up is tried again. */
-  | { type: "ui/followTurns"; turns: Turn[] }
+  /** The box takes a task's place for a request that starts at once, after these turns; Cloud voice stays on. */
+  | { type: "ui/makeWay"; turns: Turn[] }
   /** A task that ran before this page was loaded; `mode` is absent for a follow-up, which has none of its own. */
   | { type: "ui/pickUp"; task: string; text: string; at: number; fromAgent: boolean; mode?: OverlayMode }
   /** A new instruction for the task that runs, typed while it works. */
@@ -707,7 +707,9 @@ function submit(state: OverlayState, action: Extract<UiAction, { type: "ui/submi
 function pickUp(state: OverlayState, { task, text, at, fromAgent, mode = state.mode }: Extract<UiAction, { type: "ui/pickUp" }>): OverlayState {
   if (state.task !== null) return state;
   const shared = state.sharing.kind === "app" ? state.sharing.app : null;
-  const modes = fromAgent ? { agentsMode: mode } : { mode };
+  // A plan that the person ran for real clicks, and their own mode still does not.
+  const itsOwn = fromAgent || (clicks(mode) && !clicks(state.mode));
+  const modes = itsOwn ? { agentsMode: mode } : { mode };
   return { ...toIdle(state), phase: "thinking", ...modes, inputPauses: state.pauseOnInput, task, request: text, startedAt: at, fromAgent, shared };
 }
 
@@ -824,7 +826,7 @@ function reuse(state: OverlayState, text: string): OverlayState {
   if (isRunning(state.phase)) return state;
   // The microphone is off: a sentence heard would replace the request and run.
   const box = { draft: boxed(text), typed: true };
-  return { ...toIdle(state), ...box, liveVoice: state.liveVoice, micOn: false, continuous: false, micTaken: false, phase: "prompt", view: "panel", focused: true };
+  return { ...toIdle(state), ...box, liveVoice: state.liveVoice, micOn: false, continuous: false, micTaken: state.micOn || state.micTaken, phase: "prompt", view: "panel", focused: true };
 }
 
 function open(state: OverlayState, followUp: boolean): OverlayState {
@@ -842,6 +844,9 @@ function open(state: OverlayState, followUp: boolean): OverlayState {
   // Opened while the task runs, it is to watch or steer: dictation waits for an opening after the end.
   return { ...state, ...opened, invited: takesRequest(state.phase) };
 }
+
+const makeWay = (state: OverlayState, turns: Turn[]): OverlayState =>
+  ({ ...toIdle(state), liveVoice: state.liveVoice, turns, voiceNext: null, phase: "prompt", view: "panel" });
 
 /** The task the next request in the box goes on from, in the person's words; "" when it starts one of its own. */
 export function followedUp(state: OverlayState): string {
@@ -910,8 +915,8 @@ function reduceKeptChoice(state: OverlayState, action: KeptChoice | AskAction): 
   }
 }
 
-type Work = Extract<UiAction, { type: "ui/submit" | "ui/newTask" | "ui/unfold" | "ui/followTurns" | "ui/pickUp" | "ui/steer" }>;
-const isWork = (action: Work | KeptChoice | AskAction): action is Work => ["ui/submit", "ui/newTask", "ui/unfold", "ui/followTurns", "ui/pickUp", "ui/steer"].includes(action.type);
+type Work = Extract<UiAction, { type: "ui/submit" | "ui/newTask" | "ui/unfold" | "ui/makeWay" | "ui/pickUp" | "ui/steer" }>;
+const isWork = (action: Work | KeptChoice | AskAction): action is Work => ["ui/submit", "ui/newTask", "ui/unfold", "ui/makeWay", "ui/pickUp", "ui/steer"].includes(action.type);
 const isGuideAction = (action: UiAction): action is GuideAction => ["ui/guideNext", "ui/endGuide"].includes(action.type);
 
 /** What gives the bar a task or the task new words, or brings a stopped one's Follow up back. */
@@ -923,8 +928,8 @@ function reduceWork(state: OverlayState, action: Work): OverlayState {
       return newTask(state);
     case "ui/unfold":
       return state.phase === "stopped" ? { ...state, fresh: true } : state;
-    case "ui/followTurns":
-      return { ...state, turns: action.turns };
+    case "ui/makeWay":
+      return makeWay(state, action.turns);
     case "ui/pickUp":
       return pickUp(state, action);
     case "ui/steer":
@@ -1017,12 +1022,20 @@ function reduceUi(state: OverlayState, action: Exclude<UiAction, MicAction | Gui
     case "ui/voiceAlertExpired":
       return state.voiceAlert === action.text && action.text !== "" ? { ...state, voiceAlert: "" } : state;
     case "ui/tick":
-      return isRunning(state.phase) && state.startedAt !== null
-        ? { ...state, elapsedMs: Math.max(0, action.at - state.startedAt) }
-        : state;
+      return tick(state, action.at);
     default:
       return isWork(action) ? reduceWork(state, action) : reduceKeptChoice(state, action);
   }
+}
+
+/** Whether the agent waits for the person: paused, asked, or done with a guide they still go through. */
+const waitsForPerson = (state: OverlayState): boolean => state.phase === "paused" || state.phase === "confirm" || guideFinished(state);
+
+/** The time a task takes; none passes while it waits for the person. */
+function tick(state: OverlayState, at: number): OverlayState {
+  if (!isRunning(state.phase) || state.startedAt === null) return state;
+  if (waitsForPerson(state)) return { ...state, startedAt: at - state.elapsedMs };
+  return { ...state, elapsedMs: Math.max(0, at - state.startedAt) };
 }
 
 /** The person collapsed the panel a question opened: from then on the view is theirs, kept once it is answered. */
