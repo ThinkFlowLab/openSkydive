@@ -125,6 +125,9 @@ Each patch's note says what it does in full. In short:
 - `0048-select-the-old-text-of-an-address-bar-before-replacing-it-on-windows.patch`: on Windows, replacing the text of an
   editor that shares its window with other controls, such as Chrome's address bar, selects the old text through the
   editor and checks it. If the old text is known to be unselected, nothing is typed and the action fails.
+- `0052-take-window-pictures-from-the-compositor-on-windows.patch`: on Windows 10 a picture of a window no longer fails in the
+  compositor first because of the window's invisible borders. It shows the visible window only, and points on it map to the
+  pixels they show. A window that changes size is still refused. The desktop goes straight to PrintWindow.
 
 ## Adding a patch
 
