@@ -51,8 +51,6 @@ Each patch's note says what it does in full. In short:
   name on Linux and Windows, for the bridge to open the app a spoken request names before the model's first call. On
   Windows a running app that is listed by its file (win32calc) then also has the name of its Start-menu entry.
   Installed apps with a longer name that holds that one come with it, so that the bridge does not open the wrong one.
-  A Store app that Windows keeps suspended after it was closed (Calculator) counts as closed, unless it has a window
-  on any virtual desktop.
 - `0012-wait-for-a-linux-app-s-elements-after-opening-it.patch`: on Linux, opening an app and reading it in one call
   waits up to 1.5 s for the window's elements, which come a little after the window. That read was often empty.
 - `0013-let-a-click-end-the-wait-on-the-windows-report-on-windows.patch`: `Element.click(settle="reported")`. On
@@ -130,6 +128,8 @@ Each patch's note says what it does in full. In short:
 - `0049-list-the-shells-own-windows-without-ui-automation-on-windows.patch`: on Windows, listing the apps finds the windows
   that EnumWindows leaves out (Start menu, notifications) with FindWindowEx, not with UI Automation's window list, which
   took more than a second on some computers, at every listing.
+- `0050-tell-a-closed-store-app-that-windows-keeps-suspended.patch`: on Windows, 0011's `closed=name` also finds a Store
+  app that Windows keeps suspended after it was closed (Calculator), unless it has a window on any virtual desktop.
 - `0051-open-a-desktop-icon-that-another-window-covers-on-windows.patch`: on Windows a desktop icon opens while a window
   covers it. Its `Invoke.Invoke` selects that icon only and posts Enter instead of using Windows' own Invoke, which fails
   when the icon is covered. A left click or double click in a native list view puts DOWN and UP into its queue together,

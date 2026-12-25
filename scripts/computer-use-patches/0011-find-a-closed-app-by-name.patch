@@ -10,12 +10,6 @@ What: computer.list_apps(closed="Calculator") gives the running applications and
   no process, with or without a window, can be its own: none of its file's name, none from its program's folder (outside
   the Windows folder) and none of its package. An entry with neither a program nor a package, or an unreadable process
   list, gives none. The processes' names, paths and package IDs are read in Python (kernel32) and go no further.
-  Windows keeps a Store app (Calculator) in memory after it is closed, suspended, sometimes for days, with a RuntimeBroker of
-  its package beside it. Such an application is closed all the same: a process of its package does not count when Windows
-  has suspended it (NtQueryInformationProcess, IsFrozen) or when it is Windows' own RuntimeBroker, and the package has no
-  window on any virtual desktop. The last is asked for because a minimized Store app is suspended too, and the directory
-  does not list a window on another desktop; the empty frame a closed one leaves behind is on none (IVirtualDesktopManager).
-  A suspension that cannot be read counts as at work, and windows that cannot be read within 0.5 s count as open.
   Windows lists a running program whose window declares no application ID by its file's name: "win32calc" for the
   classic Calculator, "chrome" for Google Chrome. When the lookup finds the launch entry that a running application
   surely is, the running row now has the entry's name as an alias. The proof is the driver's own launch's: the same
@@ -84,10 +78,10 @@ index 0000000..9b93588
 +
 +    return list_apps
 diff --git a/computer_use_engine/client/computer.py b/computer_use_engine/client/computer.py
-index 6c0347a..626ea55 100644
+index 5a3c199..beb78e5 100644
 --- a/computer_use_engine/client/computer.py
 +++ b/computer_use_engine/client/computer.py
-@@ -49,6 +49,7 @@ from ..visual.index import build_visual_index, visual_frame_id
+@@ -48,6 +48,7 @@ from ..visual.index import build_visual_index, visual_frame_id
  from ..visual.model import VisualIndex, VisualRef
  from ..visual.render import render_marks
  from . import parameters
@@ -95,7 +89,7 @@ index 6c0347a..626ea55 100644
  from .execution import on_session, session_executor, synchronous
  from .handles import handle_created
  from .host import global_input_allowed
-@@ -267,6 +268,8 @@ class Computer:
+@@ -250,6 +251,8 @@ class Computer:
          point = self._input_point(target if target is not None else at)
          return self._global_input("scroll", {"direction": direction, "pages": pages}, (point,))
  
@@ -105,10 +99,10 @@ index 6c0347a..626ea55 100644
      def drag(self, start, end):
          points = self._input_point(start), self._input_point(end)
 diff --git a/computer_use_engine/interaction/agent/pipeline.py b/computer_use_engine/interaction/agent/pipeline.py
-index 606505c..b735cd5 100644
+index 56b9c1f..bd5a33b 100644
 --- a/computer_use_engine/interaction/agent/pipeline.py
 +++ b/computer_use_engine/interaction/agent/pipeline.py
-@@ -136,8 +136,8 @@ class AgentInterfacePipeline:
+@@ -132,8 +132,8 @@ class AgentInterfacePipeline:
              state.running = RunningApplication(entry.selector, entry.display_name, entry.session)
          return dict(selector=entry.selector, _nativeState=state, _identifier=entry.identifier)
  
@@ -119,7 +113,7 @@ index 606505c..b735cd5 100644
  
      async def list_windows(self, app_name: str) -> WindowCatalogue:
          catalogue = await self._window_catalogue(app_name)
-@@ -1075,7 +1075,7 @@ class AgentDispatch(Node["InterfaceRequest", "AgentResult"]):
+@@ -982,7 +982,7 @@ class AgentDispatch(Node["InterfaceRequest", "AgentResult"]):
          if isinstance(request, ObserveText):
              return await api.read_text(owner, request.snapshot, request.cursor, request.length)
          if isinstance(request, DiscoverApps):
@@ -192,7 +186,7 @@ index 9190004..d4fe6c9 100644
          return await self._query({"kind": "applications", "windowTitle": title}, 30000)
 diff --git a/computer_use_engine/native/query/closed_apps.py b/computer_use_engine/native/query/closed_apps.py
 new file mode 100644
-index 0000000..9aca5b6
+index 0000000..ed615d3
 --- /dev/null
 +++ b/computer_use_engine/native/query/closed_apps.py
 @@ -0,0 +1,109 @@
@@ -228,7 +222,7 @@ index 0000000..9aca5b6
 +    from computer_use.protocol.records import Record
 +
 +# A host reads this line to see whether list_apps takes closed=. Raise it when what closed= gives changes.
-+REVISION = 5
++REVISION = 4
 +
 +# The driver's lookups: by an exact name, ID or program, and by a part of the Start menu name.
 +EXACT, PART = "nativeWindowsApplicationLookup", "nativeWindowsApplicationNamePart"
@@ -305,167 +299,12 @@ index 0000000..9aca5b6
 +        return running
 +    longer = [item for item in installed if item is not called[0] and _has_longer_name(item, _names(called[0]))]
 +    return running + called + longer
-diff --git a/computer_use_engine/native/query/windows_desktops.py b/computer_use_engine/native/query/windows_desktops.py
-new file mode 100644
-index 0000000..3225468
---- /dev/null
-+++ b/computer_use_engine/native/query/windows_desktops.py
-@@ -0,0 +1,149 @@
-+# coding: utf-8
-+# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-+
-+"""The applications that have a window on one of the user's virtual desktops, minimized ones too.
-+
-+The directory leaves out a window that Windows hides (cloaks). It hides those on
-+another virtual desktop, and also the empty frame that a closed Store app leaves
-+behind. Only the first has a desktop. Nothing is changed here.
-+"""
-+
-+from __future__ import annotations
-+
-+import ctypes
-+import threading
-+import uuid
-+
-+ANSWER_WITHIN_S = 0.5  # Explorer keeps the desktops, and may be busy
-+NOT_ON_A_DESKTOP = 0x8002802B  # TYPE_E_ELEMENTNOTFOUND: a taskbar or another window that no desktop holds
-+FRAME = "ApplicationFrameWindow"  # a Store app's window, which belongs to a process of Windows
-+
-+
-+class _Guid(ctypes.Structure):
-+    _fields_ = [("bytes", ctypes.c_ubyte * 16)]
-+
-+
-+class _Key(ctypes.Structure):
-+    _fields_ = [("format", _Guid), ("number", ctypes.c_uint32)]
-+
-+
-+class _Variant(ctypes.Structure):
-+    _fields_ = [("kind", ctypes.c_ushort), ("reserved", ctypes.c_ushort * 3),
-+                ("text", ctypes.c_wchar_p), ("more", ctypes.c_void_p)]
-+
-+
-+def _guid(text):
-+    return _Guid.from_buffer_copy(uuid.UUID(text).bytes_le)
-+
-+
-+def _call(pointer, slot, types, *arguments):
-+    """One method of a COM object: its result code, as a signed number."""
-+    table = ctypes.cast(pointer, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p)))[0]
-+    return ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, *types)(table[slot])(pointer, *arguments)
-+
-+
-+class _Windows:
-+    """What Windows tells about the top-level windows. For the thread that made it."""
-+
-+    def __init__(self):
-+        self.user = ctypes.WinDLL("user32")
-+        self.shell = ctypes.WinDLL("shell32")
-+        self.kernel = ctypes.WinDLL("kernel32")
-+        self.kernel.OpenProcess.restype = ctypes.c_void_p
-+        self.ole = ctypes.WinDLL("ole32")
-+        self.ole.CoInitializeEx(None, 0)
-+        self.manager = ctypes.c_void_p()
-+        if self.ole.CoCreateInstance(ctypes.byref(_guid("aa509086-5ca9-4c25-8f95-589d3c07b48a")), None, 5,
-+                                     ctypes.byref(_guid("a5cd92ff-29be-454c-8d04-d82879fb3f1b")),
-+                                     ctypes.byref(self.manager)):
-+            self.ole.CoUninitialize()
-+            raise OSError("no virtual desktop manager")
-+
-+    def close(self):
-+        _call(self.manager, 2, ())
-+        self.ole.CoUninitialize()
-+
-+    def visible(self):
-+        found = []
-+        visit = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(
-+            lambda window, _: found.append(window) or 1)
-+        if not self.user.EnumWindows(visit, None):
-+            raise OSError("the windows could not be listed")
-+        return [window for window in found if self.user.IsWindowVisible(ctypes.c_void_p(window))]
-+
-+    def on_a_desktop(self, window):
-+        """Whether a virtual desktop holds this window; yes when that cannot be told."""
-+        desktop = _Guid()
-+        code = _call(self.manager, 4, (ctypes.c_void_p, ctypes.POINTER(_Guid)), window, ctypes.byref(desktop))
-+        return any(desktop.bytes) if code == 0 else code & 0xFFFFFFFF != NOT_ON_A_DESKTOP
-+
-+    def is_frame(self, window):
-+        name = ctypes.create_unicode_buffer(256)
-+        # An unreadable class can be a frame's.
-+        return not self.user.GetClassNameW(ctypes.c_void_p(window), name, 256) or name.value == FRAME
-+
-+    def identifier(self, window):
-+        """The application ID the window declares, or its process has."""
-+        return self._declared(window) or self._of_process(window)
-+
-+    def _declared(self, window):
-+        store, value = ctypes.c_void_p(), _Variant()
-+        if self.shell.SHGetPropertyStoreForWindow(ctypes.c_void_p(window), ctypes.byref(
-+                _guid("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99")), ctypes.byref(store)):
-+            return None
-+        try:
-+            key = _Key(_guid("9f4c2855-9f79-4b39-a8d0-e1d42de1d5f3"), 5)  # PKEY_AppUserModel_ID
-+            code = _call(store, 5, (ctypes.POINTER(_Key), ctypes.POINTER(_Variant)), ctypes.byref(key),
-+                         ctypes.byref(value))
-+            return value.text if code == 0 and value.kind == 31 else None  # VT_LPWSTR
-+        finally:
-+            self.ole.PropVariantClear(ctypes.byref(value))
-+            _call(store, 2, ())
-+
-+    def _of_process(self, window):
-+        process = ctypes.c_uint32()
-+        self.user.GetWindowThreadProcessId(ctypes.c_void_p(window), ctypes.byref(process))
-+        handle = self.kernel.OpenProcess(0x1000, False, process)  # PROCESS_QUERY_LIMITED_INFORMATION
-+        if not handle:
-+            return None
-+        try:
-+            text, size = ctypes.create_unicode_buffer(1024), ctypes.c_uint32(1024)
-+            code = self.kernel.GetApplicationUserModelId(ctypes.c_void_p(handle), ctypes.byref(size), text)
-+            return text.value if code == 0 else None
-+        finally:
-+            self.kernel.CloseHandle(ctypes.c_void_p(handle))
-+
-+
-+def identifiers_of(windows) -> set[str] | None:
-+    """The application IDs of the windows on a desktop; None when a Store app's window there does not tell its own."""
-+    found = set()
-+    for window in windows.visible():
-+        if not windows.on_a_desktop(window):
-+            continue
-+        identifier = windows.identifier(window)
-+        if identifier:
-+            found.add(identifier)
-+        elif windows.is_frame(window):
-+            return None
-+    return found
-+
-+
-+def identifiers_on_desktops() -> set[str] | None:
-+    """The application IDs that have a window on any virtual desktop, or None when that cannot be told in time."""
-+    answers = []
-+
-+    def ask():
-+        try:
-+            windows = _Windows()
-+            try:
-+                answers.append(identifiers_of(windows))
-+            finally:
-+                windows.close()
-+        except (AttributeError, OSError, ValueError):
-+            pass
-+
-+    # A thread of its own: COM is set up for this question only, and a hung Explorer does not hold up the caller.
-+    asking = threading.Thread(target=ask, name="virtual-desktops", daemon=True)
-+    asking.start()
-+    asking.join(ANSWER_WITHIN_S)
-+    return answers[0] if answers else None
 diff --git a/computer_use_engine/native/query/windows_programs.py b/computer_use_engine/native/query/windows_programs.py
 new file mode 100644
-index 0000000..4f43502
+index 0000000..e354192
 --- /dev/null
 +++ b/computer_use_engine/native/query/windows_programs.py
-@@ -0,0 +1,201 @@
+@@ -0,0 +1,154 @@
 +# coding: utf-8
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
@@ -483,29 +322,16 @@ index 0000000..4f43502
 +import os
 +from typing import TYPE_CHECKING, NamedTuple
 +
-+from computer_use.native.query.windows_desktops import identifiers_on_desktops
-+
 +if TYPE_CHECKING:
 +    from computer_use.protocol.records import Record
 +
 +
 +class Program(NamedTuple):
-+    """One process: its file's name, its path and application ID where Windows tells them, and for a package's
-+    process whether Windows has suspended it."""
++    """One process: its file's name, and its path and application ID where Windows tells them."""
 +
 +    name: str
 +    path: str | None = None
 +    identifier: str | None = None
-+    suspended: bool = False
-+
-+
-+class _ProcessFacts(ctypes.Structure):
-+    """PROCESS_EXTENDED_BASIC_INFORMATION; the six fields between are not used."""
-+
-+    _fields_ = [("size", ctypes.c_size_t), ("basic", ctypes.c_size_t * 6), ("flags", ctypes.c_uint32)]
-+
-+
-+FROZEN = 0x10  # its IsFrozen flag: every thread is suspended by Windows
 +
 +
 +class _ProcessEntry(ctypes.Structure):
@@ -542,16 +368,6 @@ index 0000000..4f43502
 +    return kernel
 +
 +
-+def _suspended(handle):
-+    """Whether Windows has suspended this process, as it does with a Store app that was closed; no when not told."""
-+    facts = _ProcessFacts()
-+    facts.size = ctypes.sizeof(facts)
-+    query = ctypes.WinDLL("ntdll").NtQueryInformationProcess
-+    query.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p]
-+    query.restype = ctypes.c_long
-+    return query(handle, 0, ctypes.byref(facts), facts.size, None) == 0 and bool(facts.flags & FROZEN)
-+
-+
 +def _program(kernel, process, name):
 +    handle = kernel.OpenProcess(0x1000, False, process)  # PROCESS_QUERY_LIMITED_INFORMATION
 +    if not handle:
@@ -561,8 +377,7 @@ index 0000000..4f43502
 +        found = kernel.QueryFullProcessImageNameW(handle, 0, path, ctypes.byref(length))
 +        identifier, size = ctypes.create_unicode_buffer(1024), ctypes.c_uint32(1024)
 +        packaged = kernel.GetApplicationUserModelId(handle, ctypes.byref(size), identifier) == 0
-+        return Program(name, path.value if found else None, identifier.value if packaged else None,
-+                       packaged and _suspended(handle))
++        return Program(name, path.value if found else None, identifier.value if packaged else None)
 +    finally:
 +        kernel.CloseHandle(handle)
 +
@@ -600,10 +415,8 @@ index 0000000..4f43502
 +        return True
 +    identifier = (application["identifier"] or "").casefold()
 +    family, packaged, _ = identifier.partition("!")
-+    if packaged:
-+        own = [program for program in programs if _family(program.identifier) == family]
-+        if any(_is_awake(program) for program in own) or own and _has_window(family):
-+            return True
++    if packaged and any((program.identifier or "").casefold().partition("!")[0] == family for program in programs):
++        return True
 +    if not application["path"]:
 +        return not packaged  # neither a program nor a package to look for
 +    path = ntpath.normpath(application["path"]).casefold()
@@ -618,27 +431,6 @@ index 0000000..4f43502
 +        return ntpath.basename(identifier) != name
 +    # A launcher (Update.exe, chrome_proxy.exe) runs another program of its folder.
 +    return any(program.path and _inside(ntpath.normpath(program.path).casefold(), folder) for program in programs)
-+
-+
-+def _family(identifier: str | None) -> str:
-+    return (identifier or "").casefold().partition("!")[0]
-+
-+
-+def _has_window(family: str) -> bool:
-+    """Whether a package has a window on a virtual desktop; also when that cannot be told. A minimized Store app is
-+    suspended as a closed one is, and the directory does not list a window on another desktop."""
-+    identifiers = identifiers_on_desktops()
-+    return identifiers is None or family in map(_family, identifiers)
-+
-+
-+def _is_awake(program: Program) -> bool:
-+    """Whether a package's process is at work, with or without a window.
-+
-+    Windows keeps a closed Store app (Calculator) in memory, suspended, for days. Starting it again wakes that one
-+    and does not make a second. RuntimeBroker is Windows' own, answers for a package's permissions and stays with it.
-+    """
-+    broker = ntpath.join(os.environ.get("SYSTEMROOT") or "C:\\Windows", "System32", "RuntimeBroker.exe")
-+    return not program.suspended and ntpath.normpath(program.path or "").casefold() != broker.casefold()
 +
 +
 +def is_entry(running: Record, application: Record, programs: list[Program] | None) -> bool:
@@ -699,33 +491,21 @@ diff --git a/computer_use_engine/protocol/directory.py b/computer_use_engine/pro
 index 5680529..dfdf820 100644
 --- a/computer_use_engine/protocol/directory.py
 +++ b/computer_use_engine/protocol/directory.py
-@@ -16,6 +16,7 @@ _application = obj(
-         isRunning=boolean(),
-         path=string().nullable(),
+@@ -18,2 +18,3 @@ _application = obj(
          identifier=string().nullable(),
 +        closed=boolean().optional(),
          aliases=array(identity, max=16).optional(),
-         matchKeys=array(identity, max=64).optional(),
-         windowSummary=obj({"count": count, "titles": array(identity, max=2)}).optional(),
-@@ -73,6 +74,7 @@ _schemas = {
-             path=identity.optional(),
-             installation=identity.optional(),
+@@ -75,2 +76,3 @@ _schemas = {
              launchSelector=identity.optional(),
 +            launchNamePart=identity.optional(),
              endedApplications=array(identity, max=4096).optional(),
-             nativeProcessNames=array(obj({"application": identity.nullable(), "name": identity}), max=512).optional(),
-             windowTitle=obj({"title": identity, "complete": boolean()}).optional(),
-@@ -185,8 +187,9 @@ def decode_directory(value):
-             if not native_metadata or item["selector"] in foreground and item["appIsForeground"] is not True:
-                 raise ValueError("protocol: window catalogue requires native metadata for the exact instance")
+@@ -187,4 +189,5 @@ def decode_directory(value):
      elif result["kind"] == "applications":
 -        if "launchSelector" in result:
 +        if "launchSelector" in result or "launchNamePart" in result:
              mixed_scope = any(key in result for key in ("path", "installation", "scope", "windowTitle"))
 +            mixed_scope = mixed_scope or {"launchSelector", "launchNamePart"} <= set(result)
              invalid_candidate = any(
-                 item["isRunning"] or not (item["identifier"] or item["path"]) for item in result["applications"]
-             )
 diff --git a/computer_use_engine/protocol/execution.py b/computer_use_engine/protocol/execution.py
 index 382eef0..3493eaf 100644
 --- a/computer_use_engine/protocol/execution.py
@@ -916,24 +696,16 @@ diff --git a/os_adapter/windows/Sources/Contracts/NativeQuerySchema.cs b/os_adap
 index 392e016..71bc58e 100644
 --- a/os_adapter/windows/Sources/Contracts/NativeQuerySchema.cs
 +++ b/os_adapter/windows/Sources/Contracts/NativeQuerySchema.cs
-@@ -43,7 +43,7 @@ namespace ComputerUse.Windows
-                 Wire.Str(query, "appName");
-                 break;
+@@ -45,3 +45,3 @@ namespace ComputerUse.Windows
              case "applications":
 -                Wire.Keys(query, "kind", "windowTitle,launchSelector,installation,windowSummary");
 +                Wire.Keys(query, "kind", "windowTitle,launchSelector,launchNamePart,installation,windowSummary");
                  if (query.Count > 2)
-                     throw new Failure("invalid_request", "applications discovery accepts one scope");
-                 if (query.ContainsKey("windowTitle") && Wire.Str(query, "windowTitle").Length > 4094)
-@@ -52,6 +52,8 @@ namespace ComputerUse.Windows
-                     throw new Failure("invalid_request", "windowSummary must be true when requested");
-                 if (query.ContainsKey("launchSelector"))
+@@ -54,2 +54,4 @@ namespace ComputerUse.Windows
                      Wire.Str(query, "launchSelector");
 +                if (query.ContainsKey("launchNamePart"))
 +                    Wire.Str(query, "launchNamePart");
                  if (query.ContainsKey("installation"))
-                     Wire.Str(query, "installation");
-                 break;
 diff --git a/os_adapter/windows/Sources/Read/Query/Pipeline.cs b/os_adapter/windows/Sources/Read/Query/Pipeline.cs
 index 792fc69..8176987 100644
 --- a/os_adapter/windows/Sources/Read/Query/Pipeline.cs
@@ -1037,10 +809,10 @@ index f3c2d72..de5e570 100644
              InvokeOpen(markSending => OpenEntry(entry, markSending), sending);
 diff --git a/tests/unit_tests/test_closed_apps_by_name.py b/tests/unit_tests/test_closed_apps_by_name.py
 new file mode 100644
-index 0000000..d2c8e5a
+index 0000000..509ca21
 --- /dev/null
 +++ b/tests/unit_tests/test_closed_apps_by_name.py
-@@ -0,0 +1,500 @@
+@@ -0,0 +1,418 @@
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +"""``list_apps(closed=name)``: the running applications, and the closed one of exactly that name."""
@@ -1048,7 +820,6 @@ index 0000000..d2c8e5a
 +import asyncio
 +import io
 +import sys
-+import threading
 +from pathlib import Path
 +from types import SimpleNamespace
 +
@@ -1062,7 +833,7 @@ index 0000000..d2c8e5a
 +from computer_use.interaction.agent.requests import DiscoverApps  # noqa: E402
 +from computer_use.interaction.query.instances.pipeline import ApplicationDiscoveryPipeline  # noqa: E402
 +from computer_use.native.lifecycle import NativeClaimDeadline  # noqa: E402
-+from computer_use.native.query import closed_apps, windows_desktops, windows_programs  # noqa: E402
++from computer_use.native.query import closed_apps, windows_programs  # noqa: E402
 +from computer_use.native.query.windows_programs import Program, may_run  # noqa: E402
 +from computer_use.protocol.directory import decode_directory  # noqa: E402
 +from computer_use.protocol.execution import decode_inspect_query  # noqa: E402
@@ -1111,7 +882,6 @@ index 0000000..d2c8e5a
 +    """What runs on the Windows computer of these tests."""
 +    running = [Program("explorer.exe", r"C:\Windows\explorer.exe")]
 +    monkeypatch.setattr(closed_apps, "running_programs", lambda: running)
-+    monkeypatch.setattr(windows_programs, "identifiers_on_desktops", set)
 +    monkeypatch.setenv("SYSTEMROOT", r"C:\Windows")
 +    return running
 +
@@ -1137,86 +907,6 @@ index 0000000..d2c8e5a
 +    assert names(Directory("windows", [], [application]), name) == [(name, False)]
 +    programs.append(program)
 +    assert names(Directory("windows", [], [application]), name) == []
-+
-+
-+BROKER = Program("RuntimeBroker.exe", r"C:\Windows\System32\RuntimeBroker.exe",
-+                 "Microsoft.WindowsCalculator_8wekyb3d8bbwe!runtimebroker07f4358a")
-+
-+
-+def test_a_store_app_that_windows_keeps_suspended_after_it_was_closed_is_closed(programs):
-+    awake = Program("CalculatorApp.exe", r"C:\x\CalculatorApp.exe", CALCULATOR["identifier"])
-+    programs += [awake._replace(suspended=True), BROKER]
-+    directory = Directory("windows", [], [CALCULATOR])
-+    assert names(directory, "Calculator") == [("Calculator", False)]
-+    programs.append(awake)  # one more of its processes, at work without a window
-+    assert names(directory, "Calculator") == []
-+
-+
-+def test_a_suspended_store_app_with_a_window_is_open(programs):
-+    programs += [Program("CalculatorApp.exe", None, CALCULATOR["identifier"], True), BROKER]
-+    directory = Directory("windows", [window("Calculator", CALCULATOR["identifier"])], [CALCULATOR])
-+    assert names(directory, "Calculator") == [("Calculator", True)] and not directory.asked  # minimized
-+
-+
-+@pytest.mark.parametrize("on_desktops", [{CALCULATOR["identifier"].upper()}, None])
-+def test_a_suspended_store_app_on_another_desktop_or_with_unknown_windows_is_not_closed(
-+        programs, monkeypatch, on_desktops):
-+    # The directory lists no window there. None: Windows did not say which applications have one.
-+    programs += [Program("CalculatorApp.exe", None, CALCULATOR["identifier"], True), BROKER]
-+    monkeypatch.setattr(windows_programs, "identifiers_on_desktops", lambda: on_desktops)
-+    assert names(Directory("windows", [], [CALCULATOR]), "Calculator") == []
-+
-+
-+def test_a_suspended_store_app_listed_under_another_name_is_not_also_closed(programs, monkeypatch):
-+    programs += [Program("CalculatorApp.exe", None, CALCULATOR["identifier"], True), BROKER]
-+    monkeypatch.setattr(windows_programs, "identifiers_on_desktops", lambda: {CALCULATOR["identifier"]})
-+    directory = Directory("windows", [window("计算器", CALCULATOR["identifier"])], [CALCULATOR])
-+    assert names(directory, "Calculator") == [("计算器", True)]
-+
-+
-+def test_a_store_app_whose_state_or_broker_cannot_be_read_may_run():
-+    unread = Program("CalculatorApp.exe", None, CALCULATOR["identifier"])
-+    assert may_run(CALCULATOR, [unread])
-+    assert may_run(CALCULATOR, [Program("RuntimeBroker.exe", None, CALCULATOR["identifier"])])
-+    assert may_run(CALCULATOR, [BROKER._replace(path=r"C:\x\RuntimeBroker.exe")])
-+
-+
-+class DesktopWindows:
-+    """Windows as (on a desktop, application ID, a Store app's frame)."""
-+
-+    def __init__(self, *rows):
-+        self.rows = rows
-+
-+    def visible(self):
-+        return self.rows
-+
-+    on_a_desktop = staticmethod(lambda row: row[0])
-+    identifier = staticmethod(lambda row: row[1])
-+    is_frame = staticmethod(lambda row: row[2])
-+
-+
-+def test_only_a_window_that_a_desktop_holds_makes_its_application_open():
-+    closed_frame, elsewhere = (False, "Calculator!App", True), (True, "Photos!App", True)
-+    assert windows_desktops.identifiers_of(DesktopWindows(closed_frame, elsewhere, (True, None, False))) == {"Photos!App"}
-+    assert windows_desktops.identifiers_of(DesktopWindows(elsewhere, (True, None, True))) is None
-+
-+
-+def test_desktops_that_are_not_told_in_time_or_at_all_are_unknown(monkeypatch):
-+    let_go = threading.Event()
-+    monkeypatch.setattr(windows_desktops, "ANSWER_WITHIN_S", 0.01)
-+    monkeypatch.setattr(windows_desktops, "_Windows", lambda: let_go.wait(5) and DesktopWindows())
-+    assert windows_desktops.identifiers_on_desktops() is None
-+    let_go.set()
-+    monkeypatch.setattr(windows_desktops, "_Windows", lambda: (_ for _ in ()).throw(OSError()))
-+    assert windows_desktops.identifiers_on_desktops() is None
-+
-+
-+@pytest.mark.parametrize("program", [
-+    Program("OneDrive.exe", r"C:\x\OneDrive.exe"), Program("OneDrive.exe"),
-+    Program("Helper.exe", r"C:\x\Helper.exe")])
-+def test_a_program_in_the_notification_area_is_still_not_started_again(programs, program):
-+    programs.append(program)
-+    assert names(Directory("windows", [], [start_entry("OneDrive", r"C:\x\OneDrive.exe", "OneDrive")]), "OneDrive") == []
 +
 +
 +@pytest.mark.parametrize("application", [
