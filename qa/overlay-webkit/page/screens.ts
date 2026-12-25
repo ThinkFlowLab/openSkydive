@@ -77,7 +77,7 @@ function toldOnHover(node: HTMLElement): boolean {
 }
 /** Whether the node's words run over what is beside it, or a box hides part of them. */
 function cut(node: HTMLElement): boolean {
-  if (getComputedStyle(node).clipPath !== "none" || toldOnHover(node)) return false; // clipped: for a screen reader only
+  if (!forEyes(node) || toldOnHover(node)) return false;
   const words = lines(node);
   return words.some((line) => besides(line, node.getBoundingClientRect())) || hidden(words, node);
 }
@@ -93,9 +93,14 @@ function outside(node: HTMLElement): boolean {
 const wraps = (node: HTMLElement): boolean => node.closest(".btn, .segment") !== null && new Set(lines(node).map((line) => Math.round(line.top))).size > 1;
 const missing = (node: HTMLElement): boolean => node instanceof HTMLImageElement && node.complete && node.naturalWidth === 0;
 const isControl = (node: Element): boolean => node.matches("button, input, select, textarea");
-const faded = (node: HTMLElement | null): boolean => node !== null && (getComputedStyle(node).opacity === "0" || faded(node.parentElement));
-/** Whether a control cannot be seen. The input of a switch or a choice is drawn by its label. */
-const unseen = (node: HTMLElement): boolean => isControl(node) && !node.matches("label input") && (getComputedStyle(node).visibility !== "visible" || faded(node));
+const opacity = (node: HTMLElement | null): number => (node === null ? 1 : Number(getComputedStyle(node).opacity) * opacity(node.parentElement));
+const small = ({ width, height }: DOMRect): boolean => width < 2 || height < 2;
+const forEyes = (node: HTMLElement): boolean => getComputedStyle(node).clipPath === "none"; // clipped: for a screen reader only
+/** Whether a control or words cannot be seen. The input of a switch or a choice is drawn by its label. */
+function unseen(node: HTMLElement): boolean {
+  if (!forEyes(node) || node.matches("label input") || !(isControl(node) || wordsOf(node) !== "")) return false;
+  return getComputedStyle(node).visibility !== "visible" || opacity(node) < 0.2 || small(node.getBoundingClientRect()) || lines(node).some(small);
+}
 /** Whether something else would get a click on the middle of this control. Only the part of the page in the window can be asked. */
 function covered(node: HTMLElement): boolean {
   const { left, top, width, height } = seen(node.getBoundingClientRect(), node.parentElement);
@@ -121,7 +126,7 @@ function seen(area: DOMRect, box: HTMLElement | null): DOMRect {
 }
 /** The words and buttons that lie on other words or on a button. */
 function overlaps(drawn: HTMLElement[]): string[] {
-  const areas = drawn.filter((node) => getComputedStyle(node).clipPath === "none" && getComputedStyle(node).opacity !== "0")
+  const areas = drawn.filter((node) => forEyes(node) && getComputedStyle(node).opacity !== "0")
     .map((node) => ({ node, words: lines(node).map((line) => seen(line, node)), box: isControl(node) ? [seen(node.getBoundingClientRect(), node)] : [] }));
   return areas.flatMap(({ node, words, box }) => areas
     .filter((other) => !other.node.contains(node) && !node.contains(other.node) && [...other.box, ...other.words].some((area) => [...words, ...box].some((own) => crossing(own, area))))

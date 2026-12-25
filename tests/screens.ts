@@ -1,4 +1,4 @@
-import { LOCALES, textIn } from "../src/i18n";
+import { fill, LOCALES, textIn } from "../src/i18n";
 import { initialState, reduce, type OverlayInput, type OverlayState, type Preferences } from "../src/core/overlayState";
 import type { VoiceProvider, VoiceSource } from "../src/core/protocol";
 import { defaultBindings, NO_KEY_LABELS } from "../src/core/shortcuts";
@@ -232,6 +232,8 @@ const BAR: [string, Screen][] = [
   ...pillAndPanel("request waiting, paused", { inputs: [...working, ...cloud, paused("Paused"), { type: "voice_queue", text: "next one", count: 1 }] }),
   ["paused by voice", bar({ inputs: [...working, ...cloud, paused("Paused by voice"), activity("listening")], more: { view: "pill" } })],
   ["paused by voice, may go on", bar({ inputs: [...working, ...cloud, paused("Paused by voice"), activity("listening", "", true)], more: { view: "pill" } })],
+  ...(["held", "cut", "erased", "deaf", "paused", "doubt", "stopped", "waits"] as const).map((why): [string, Screen] => [`dictation, ${why}`, (root, tag) =>
+    bar({ inputs: [open], voice: { available: true, held: fill(textIn(tag).dictation[why], { words: "sort it" }) } })(root, tag)]),
   ["voice picked, task runs", bar({ inputs: working, more: { ...talk("qwen"), view: "panel" } })],
   ["star prompt", async (root, tag) => {
     localStorage.setItem("openskydive.starPrompt", "2");

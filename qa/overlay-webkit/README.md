@@ -46,12 +46,13 @@ Step 10 draws each screen of the bar, Settings and setup at its window's width, 
 - when words are cut off with no tooltip that has them, or only a sliver of them is left. A button's own words are cut only
   where its tooltip is exactly those words, as for a long answer;
 - when words or buttons lie on each other, or something covers the middle of a button;
-- when a button cannot be seen, and when a task runs on the bar with no Stop on it;
+- when a button or words cannot be seen (hidden, almost transparent or without size), and when a task runs on the bar with no Stop on it;
 - when a button or words leave the window. For the bar, that is the bar itself, on all four sides;
 - when a button breaks into two lines, when the hint in a box does not fit, and when a picture is missing;
 - when the page reports an error.
 
-It judges only what can be measured, on the screens there are: long words being said, which the box cuts at their end, are on
+It does not see words in the colour of what is under them, or a layer that lets clicks through. It judges only what can be
+measured, on the screens there are: long words being said, which the box cuts at their end, are on
 none. For the rest, `--gallery` as the third argument saves a picture of every screen in each
 language to `shots/`, for a person to look at. No picture is ever compared: fonts differ between systems. They are printed to
 PDF first, which shows half-transparent areas as solid.
