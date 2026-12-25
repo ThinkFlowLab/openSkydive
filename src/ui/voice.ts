@@ -60,7 +60,7 @@ export interface VoiceInfo {
   readonly name?: string | undefined;
   readonly reason?: string | null;
   readonly stopped?: string | null;
-  /** A spoken task too short to run on its own, kept in the entry: what to do with it. */
+  /** Why dictated words are in the entry and do not run now, and what the person can do. */
   readonly held?: string | null;
   /** True where speech is turned into text on this computer only; the web view's recogniser may send it to its maker. */
   readonly onDevice?: boolean | undefined;
@@ -127,6 +127,10 @@ export const deafNote = (text: string): string =>
 export const pausedNote = (text: string): string =>
   `Heard \u201c${text}\u201d. You paused in it for a while: press Run if it is all there, or erase what is not.`;
 
+/** For a finished request to which words were added that never got a final result. */
+export const doubtNote = (text: string): string =>
+  `Heard \u201c${text}\u201d. The last words may be wrong: press Run if it is right, or change it.`;
+
 /** For a request that was about to run when dictation stopped by itself. */
 export const stoppedNote = (text: string): string =>
   `Heard \u201c${text}\u201d. Dictation stopped before it ran: press Run to run it.`;
@@ -145,6 +149,8 @@ const SURE_WORDS_MS = 4000;
 const END_MS = 1500;
 /** The longest wait after the last new word while something is heard that gives no words. */
 const NOISE_END_MS = 4000;
+/** The final result comes after the sound has ended: some 20 ms in Chrome, with room for a slow service. */
+const LAST_WORDS_MS = 700;
 
 /** What dictation last put in the box, and whether more of that sentence may come. */
 interface Sentence {
@@ -154,8 +160,11 @@ interface Sentence {
   before: string;
   /** What is heard next is the rest of it, and lacks its words. */
   paused: boolean;
-  /** When its last new word came. */
+  /** The finished request that these words were added to while it waited to run, or "". */
+  finished: string;
+  /** When its last new word came, and the last one of the words before the pause. */
   at: number;
+  lastKept: number;
 }
 
 const UNSPACED = "[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}]";
@@ -193,6 +202,7 @@ export class VoiceLink {
   private hears: Hearing = "nothing";
   /** Runs a finished sentence unless the person goes on with it. */
   private runs: ReturnType<typeof setTimeout> | undefined;
+  private soundEnded = 0;
 
   constructor(
     private readonly source: SpeechSource,
@@ -207,7 +217,7 @@ export class VoiceLink {
     return this.sentence?.open && this.sentence.text.trim() !== "" ? "words" : this.hears;
   }
 
-  /** The note for a spoken task kept in the entry, or null. */
+  /** The note for dictated words that are in the entry and do not run now, or null. */
   get held(): string | null {
     return this.note;
   }
@@ -247,7 +257,7 @@ export class VoiceLink {
   private dropErased(state: OverlayState): void {
     const { sentence } = this;
     // The app cleared the box, as for a card of its own.
-    if (sentence !== null && state.heard === "") return this.forget();
+    if (sentence !== null && state.heard === "") return this.cleared();
     // Only an edit changes the draft and leaves `heard`.
     if (sentence === null || state.heard !== sentence.text || state.draft === sentence.text) return;
     const goesOn = sentence.open && this.runs === undefined;
@@ -258,13 +268,19 @@ export class VoiceLink {
     this.lacksStart = erasedNote;
   }
 
+  private cleared(): void {
+    this.note = null;
+    if (this.lacksStart === pausedNote) this.lacksStart = null;
+    this.forget();
+  }
+
   private hearsAtFirst(listens: boolean): Hearing {
     return listens && this.source.tellsSound === true ? "opening" : "nothing";
   }
 
   private ended(reason: string): void {
     const { sentence } = this;
-    const waiting = this.runs === undefined ? null : sentence;
+    const waiting = this.runs === undefined && sentence?.finished === "" ? null : sentence;
     this.forget();
     if (sentence !== null) this.sentence = { ...sentence, open: false, paused: false };
     this.lacksStart = deafNote;
@@ -276,13 +292,33 @@ export class VoiceLink {
   }
 
   private onSound(on: boolean | null): void {
+    if (this.hears === "sound") this.soundEnded = Date.now();
     this.hears = on === null ? "nothing" : on ? "sound" : "quiet";
-    if (this.runs !== undefined) this.runInQuiet();
+    if (this.runs !== undefined && on !== null) this.runInQuiet();
     this.sink.sound?.();
   }
 
   private paused(): void {
-    if (this.sentence?.open) this.sentence.paused = true;
+    const { sentence } = this;
+    if (!sentence?.open) return;
+    sentence.paused = true;
+    if (sentence.finished !== "") this.doubt(sentence);
+  }
+
+  /** Words added to a finished request got no final result: together they wait for Run, or for more words. */
+  private doubt(sentence: Sentence): void {
+    sentence.finished = "";
+    this.note = doubtNote(sentence.text);
+    this.sink.held?.(sentence.text);
+  }
+
+  /** A result without words. An interim one takes back what this run heard; a final one leaves it in doubt. */
+  private noWords(final: boolean): void {
+    const { sentence } = this;
+    if (sentence === null || !sentence.open || sentence.paused) return;
+    if (final) this.paused();
+    else if (sentence.finished !== "") this.finish(sentence.finished, sentence.at);
+    else this.show(sentence.before, sentence.before, sentence.lastKept);
   }
 
   /** The words of this sentence that the recognizer does not repeat. */
@@ -294,12 +330,12 @@ export class VoiceLink {
 
   private onText(text: string, final: boolean): void {
     const rest = text.trim();
-    if (rest === "" && (final || this.runs !== undefined)) return;
+    if (rest === "") return this.noWords(final);
     this.note = null;
     const before = this.wordsBefore();
     if (before !== "" && this.waitedLong()) this.lacksStart ??= pausedNote;
     if (final) this.ends(joined(before, rest));
-    else this.show(before === "" ? text : beginsWith(before, rest) ? before : joined(before, rest), before);
+    else this.show(before === "" ? text : beginsWith(before, rest) ? before : joined(before, rest), before, Date.now());
   }
 
   private ends(said: string): void {
@@ -310,7 +346,7 @@ export class VoiceLink {
     if (lacksStart === null && !tooShortToRun(said)) return this.finish(said, at);
     this.note = lacksStart === null ? heldNote(said) : lacksStart(said);
     // The note on a short task asks for more; the others ask for the whole sentence again.
-    this.keep({ text: said, open: false, before: "", paused: lacksStart === null, at });
+    this.keep({ text: said, open: false, before: "", paused: lacksStart === null, finished: "", at, lastKept: at });
     this.sink.held?.(said);
   }
 
@@ -323,7 +359,7 @@ export class VoiceLink {
   private finish(said: string, at: number): void {
     if (this.source.finishesEarly !== true) return this.sink.submit(said);
     this.note = WAIT_NOTE;
-    this.keep({ text: said, open: true, before: "", paused: true, at });
+    this.keep({ text: said, open: true, before: "", paused: true, finished: "", at, lastKept: at });
     // Drawing the bar may have ended the session.
     if (this.sentence !== null) this.runInQuiet();
   }
@@ -332,7 +368,9 @@ export class VoiceLink {
     clearTimeout(this.runs);
     const { sentence } = this;
     if (sentence === null) return;
-    const wait = sentence.at + (this.hears === "sound" ? NOISE_END_MS : END_MS) - Date.now();
+    const latest = sentence.at + NOISE_END_MS;
+    const end = this.hears === "sound" ? latest : Math.min(latest, Math.max(sentence.at + END_MS, this.soundEnded + LAST_WORDS_MS));
+    const wait = end - Date.now();
     if (wait > 0) return void (this.runs = setTimeout(() => this.runInQuiet(), wait));
     this.note = null;
     this.forget();
@@ -345,9 +383,12 @@ export class VoiceLink {
     this.sentence = null;
   }
 
-  private show(text: string, before: string): void {
+  private show(text: string, before: string, at: number): void {
+    const { sentence } = this;
+    const finished = sentence === null ? "" : this.runs === undefined ? sentence.finished : sentence.text;
+    const lastKept = sentence === null ? at : sentence.paused ? sentence.at : sentence.lastKept;
     this.forget();
-    this.keep({ text, open: true, before, paused: false, at: Date.now() });
+    this.keep({ text, open: true, before, paused: false, finished, at, lastKept });
   }
 
   private keep(sentence: Sentence): void {

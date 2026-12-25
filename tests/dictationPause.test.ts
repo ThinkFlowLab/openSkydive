@@ -303,7 +303,7 @@ it("waits for words while there is sound, up to four seconds", () => {
   expect(ran()).toEqual(["open the first note"]);
 });
 
-it("runs as soon as a sound without words is over", () => {
+it("leaves the last words of a sound time to arrive, and then runs", () => {
   finishes("open the first note");
   engine.onsoundstart?.();
   vi.advanceTimersByTime(1499);
@@ -312,6 +312,9 @@ it("runs as soon as a sound without words is over", () => {
   engine.onsoundstart?.();
   vi.advanceTimersByTime(500);
   engine.onsoundend?.();
+  vi.advanceTimersByTime(699);
+  expect(ran()).toEqual([]);
+  vi.advanceTimersByTime(1);
   expect(ran()).toEqual(["open the first note"]);
 });
 
@@ -361,4 +364,136 @@ it("keeps the words when listening starts over in another language", () => {
   finishes("open the first note");
   voice.relisten(bar.current);
   expect([box(), ranInQuiet()]).toEqual(["open the first note", []]);
+});
+
+// Review of 2026-12-25: a sound while a finished request waits.
+it("runs a finished request once the recognizer takes back what it heard after it", () => {
+  finishes("open the first note");
+  vi.advanceTimersByTime(500);
+  engine.hears("uh");
+  expect(box()).toBe("open the first note uh");
+  engine.hears("");
+  expect(box()).toBe("open the first note");
+  expect(ranInQuiet()).toEqual(["open the first note"]);
+});
+
+it.each<[string, () => void]>([
+  ["its run ends", () => {}],
+  ["an empty final result comes", () => engine.hears("", true)],
+])("keeps words added to a finished request in doubt when %s: it waits for Run, and the person can go on", (_, ends) => {
+  finishes("open the first note");
+  engine.hears("uh");
+  ends();
+  engine.onend?.();
+  engine.onstart?.();
+  expect([ranInQuiet(), box()]).toEqual([[], "open the first note uh"]);
+  expect(voice.held).toContain("last words");
+  engine.hears("and the second", true);
+  expect(ranInQuiet()).toEqual(["open the first note uh and the second"]);
+});
+
+it("does not run the first half between the end of a short second one and its words", () => {
+  finishes("open calculator and multiply by");
+  vi.advanceTimersByTime(1000);
+  engine.onsoundstart?.();
+  vi.advanceTimersByTime(700);
+  engine.onsoundend?.();
+  vi.advanceTimersByTime(500);
+  engine.hears("seven", true);
+  expect(ranInQuiet()).toEqual(["open calculator and multiply by seven"]);
+});
+
+it("keeps a request with a note when the recognizer fails while something is heard", () => {
+  finishes("open the first note");
+  engine.onsoundstart?.();
+  vi.advanceTimersByTime(2000);
+  engine.onerror?.({ error: "aborted" });
+  expect(ran()).toEqual([]);
+});
+
+it("lets the note go with the words that the app clears", async () => {
+  finishes("open the first note");
+  unread = "settings.json";
+  await bar.tellUnreadSettings();
+  expect([box(), voice.held, ranInQuiet()]).toEqual(["", null, []]);
+});
+
+it("does not hold the next request for a pause in words that the app cleared", async () => {
+  engine.hears("Open Calculator and");
+  engine.pauses(5000);
+  engine.hears("twelve");
+  unread = "settings.json";
+  await bar.tellUnreadSettings();
+  engine.hears("open the first note", true);
+  expect(ranInQuiet()).toEqual(["open the first note"]);
+});
+
+it("keeps the note of a word that asked for more through an empty result", () => {
+  engine.hears("Open", true);
+  engine.hears("");
+  expect([box(), voice.held]).toEqual(["Open", expect.stringContaining("say or type more")]);
+});
+
+it.each([false, true])("runs a waiting request after one empty result (final: %s)", (final) => {
+  finishes("open the first note");
+  engine.hears("", final);
+  expect(ranInQuiet()).toEqual(["open the first note"]);
+});
+
+it("does not run words without a final result because a sound ends", () => {
+  engine.hears("open the first note");
+  engine.onsoundstart?.();
+  vi.advanceTimersByTime(5000);
+  engine.onsoundend?.();
+  vi.advanceTimersByTime(5000);
+  expect([ran(), box()]).toEqual([[], "open the first note"]);
+});
+
+it("runs four seconds after the last word at the latest", () => {
+  finishes("open the first note");
+  engine.onsoundstart?.();
+  vi.advanceTimersByTime(3999);
+  engine.onsoundend?.();
+  expect(ran()).toEqual([]);
+  vi.advanceTimersByTime(1);
+  expect(ran()).toEqual(["open the first note"]);
+});
+
+it("does not count an empty result as a new word", () => {
+  engine.hears("Open Calculator and");
+  engine.pauses(9000);
+  engine.hears("");
+  engine.hears("open the first note", true);
+  expect(ranInQuiet()).toEqual([]);
+  expect(voice.held).toContain("You paused");
+});
+
+it("lets words grow too old through empty results", () => {
+  engine.hears("Open Calculator and");
+  for (let pause = 0; pause < 2; pause++) {
+    engine.pauses(9000);
+    engine.hears("");
+  }
+  engine.hears("open the first note", true);
+  expect(ranInQuiet()).toEqual(["open the first note"]);
+});
+
+it("counts the age of kept words from the last one that stayed", () => {
+  engine.hears("Open Calculator and");
+  engine.pauses(3000);
+  engine.hears("uh");
+  vi.advanceTimersByTime(3000);
+  engine.hears("");
+  engine.pauses(1500);
+  engine.hears("multiply", true);
+  expect([box(), ranInQuiet()]).toEqual(["Open Calculator and multiply", []]);
+});
+
+it("says that a request was not run when dictation stops with words added in doubt", () => {
+  finishes("open the first note");
+  engine.hears("uh");
+  engine.onerror?.({ error: "network" });
+  engine.onend?.();
+  expect([ranInQuiet(), box()]).toEqual([[], "open the first note uh"]);
+  expect(voice.held).toContain("press Run");
 });
