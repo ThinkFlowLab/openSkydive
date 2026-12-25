@@ -3068,6 +3068,8 @@ def test_the_drivers_own_error_carries_what_the_bridge_reads(on_linux):
 
 
 def test_the_words_the_bridge_looks_for_are_the_linux_drivers():
+    errors = pytest.importorskip("computer_use.errors")
+    receipts = pytest.importorskip("computer_use_mcp.receipts")
     package = importlib.util.find_spec("computer_use")
     linux = package and Path(package.origin).parents[1] / "os_adapter/linux/src/computer_use_linux"
     if not linux or not linux.is_dir():
@@ -3077,8 +3079,14 @@ def test_the_words_the_bridge_looks_for_are_the_linux_drivers():
     assert WENT_IN in said and WENT_IN.endswith(live_brain.TAKEN)
     assert "Paste shortcut was sent, but target clipboard consumption was not confirmed." in said
     refused = [words for words in said if words.endswith("paste was not started.") and "changed" not in words]
-    assert refused and all(live_brain._CLIPBOARD_REFUSED.search(f"ComputerUseError: paste [Window 0]: {words}") for words in refused)
-    assert "Clipboard text cannot contain NUL." in said
+    before = {"Existing clipboard has unsupported targets.", "Clipboard target cannot be safely preserved: ", "Clipboard exceeds the preservation budget.",
+              "Existing clipboard format could not be preserved.", "Clipboard format has no preservable value.",
+              "Existing clipboard has no safely preservable data."}
+    assert refused and before < said and "Clipboard text cannot contain NUL." in said
+    for words in (*refused, *before):
+        told = receipts.failure_text(errors.ComputerUseError(
+            dict(code="input_unavailable", effect="possible", target="Window 0 / Element 4", detail=words), method="paste"))
+        assert "Effect: possible" in told and live_brain._CLIPBOARD_REFUSED.search(told) and not live_brain._paste_unsure(told)
 
 
 @pytest.mark.parametrize("said, effect", [
@@ -3204,15 +3212,11 @@ REFUSED_CLIPBOARD = ("ComputerUseError: paste [Window 0 / Element 4]: Existing c
                      "paste was not started.\nEffect: none")
 NOT_TAKEN = (f"Action [dispatched]: #2 Window 0 / Element 4 / paste. {WENT_IN}{ASKED_AGAIN}\n"
              f"ComputerUseError: [Element 4]: {live_brain.NOT_CONFIRMED}\nEffect: possible")
-UNSENT = "Effect: possible\nAttempt 1: input=notDispatched; cleanup=complete.\nPreparation: nativeFocus\nAttempt 2: input=notDispatched; cleanup=complete."
 
 
 @pytest.mark.parametrize("said, told", [
     (REFUSED_CLIPBOARD, True), (REFUSED_CLIPBOARD.replace("Effect: none", "Effect: possible (preparation or cleanup)"), True),
-    (REFUSED_CLIPBOARD.replace("Effect: none", "Effect: possible"), False), (NOT_TAKEN, False),
-    (REFUSED_CLIPBOARD.replace("Effect: none", UNSENT), True),
-    (REFUSED_CLIPBOARD.replace("Effect: none", UNSENT.replace("notDispatched", "possible", 1)), False),
-    (REFUSED_CLIPBOARD.replace("Effect: none", UNSENT.replace("complete", "unknown", 1)), False),
+    (REFUSED_CLIPBOARD.replace("Effect: none", "Effect: possible"), True), (NOT_TAKEN, False),
     *((f"ComputerUseError: paste [Window 0 / Element 4]: {passing}\nEffect: none", False) for passing in (
         "clipboard is busy; no paste sent", "Clipboard ownership changed; newer clipboard content was preserved.",
         "Clipboard text cannot contain NUL.", "X11 clipboard transfer timed out.", "X11 clipboard paste supports at most 64 KiB per operation.")),
@@ -3259,10 +3263,12 @@ def test_text_that_may_not_be_in_is_compared_with_the_window_after_a_wait(on_lin
     (NOT_TAKEN, True), (NOT_TAKEN.replace("[Element 4]", "[paste]"), True),
     ("ComputerUseError: paste [Window 0 / Element 4]: Paste shortcut was sent, but target clipboard consumption was not confirmed.\nEffect: possible", True),
     ("ComputerUseError: paste [Window 0 / Element 4]: X server rejected a clipboard transfer.\nEffect: possible\n"
-     "Attempt 1: input=dispatched; cleanup=unknown.", True),
+     "Scope cleanup: unknown.", True),
     ("ComputerUseError: paste [Window 0 / Element 4]: The program does not answer, so nothing was sent. Read its window and paste again once "
      "it answers.\nEffect: none", False),
-    (REFUSED_CLIPBOARD.replace("Effect: none", UNSENT), False), (REFUSED_CLIPBOARD, False),
+    ("ComputerUseError: paste [Window 0 / Element 4]: The program does not answer, so nothing was sent. Read its window and paste again once "
+     "it answers.\nEffect: possible", False),
+    (REFUSED_CLIPBOARD.replace("Effect: none", "Effect: possible"), False), (REFUSED_CLIPBOARD, False),
     ("ComputerUseError: pressKey [Window 0 / Element 4]: no answer\nEffect: possible", False)])
 @pytest.mark.parametrize("replace", [False, True])
 @pytest.mark.parametrize("grouped", [False, True])
@@ -3313,6 +3319,32 @@ def test_an_action_after_a_failed_paste_may_be_made_on_its_own(on_linux):
     b = brain([[act(1, "type", app=1, text="Анна", element=4, title="Name"), click], [{**click, "id": "c3"}]])
     history = [{"role": "user", "content": "Fill it in"}]
     assert ask(b, history + result(ask(b, history).calls[0]["id"], REFUSED_CLIPBOARD)).calls[0]["id"] == "c3"
+
+
+@pytest.mark.parametrize("first, second, at, blocked", [
+    (None, None, None, [1, 2]), (None, 5, 5, [2]), (4, 5, 5, [2]), (4, 5, 4, [1]), (4, None, None, [2])])
+def test_only_the_paste_that_may_have_failed_is_not_made_again(on_linux, first, second, at, blocked):
+    typed = [{"app": 1, "title": "Name", "text": text, **({} if n is None else {"element": n})} for text, n in (("Анна", first), ("Борис", second))]
+    b = brain([[act(1, "type", **typed[0]), act(2, "type", **typed[1])], [act(3, "look", app=1)]])
+    history = [{"role": "user", "content": "Fill it in"}]
+    said = NOT_TAKEN.replace("[Element 4]", "[paste]" if at is None else f"[Element {at}]")
+    ask(b, history + result(ask(b, history).calls[0]["id"], said))
+    assert set(b._failed) == {live_brain._action_key({"name": "type", "args": typed[n - 1]}) for n in blocked}
+
+
+@pytest.mark.parametrize("platform, waits", [("darwin", True), ("win32", False)])
+@pytest.mark.parametrize("grouped", [False, True])
+def test_enter_after_pasted_lines_waits_for_the_picture_on_a_mac(monkeypatch, platform, waits, grouped):
+    typed = {"app": 1, "title": "Write it", "text": "one\ntwo", "element": 4, "enter": True}
+    b = brain([[act(1, "steps", app=1, actions=[{"do": "type", **typed}]) if grouped else act(1, "type", **typed)], [act(2, "look", app=1)]])
+    history = [{"role": "user", "content": "Write two lines"}]
+    ask(b, history)
+    monkeypatch.setattr(live_brain.sys, "platform", platform)
+    code = live_brain.translate("type", typed, None)["code"]
+    assert "paste(" in code and ('press_key("Return")' in code) is not waits
+    ask(b, history + result(b._handed, CLEARED))
+    assert (live_brain.ENTER_LATER in next(s[2] for s in sent() if s[0] == "output")) is waits
+    assert 'press_key("Return")' in live_brain.translate("type", {**typed, "text": "one"}, None)["code"]
 
 
 @pytest.mark.parametrize("more", [{"text": "one"}, {"replace": False}])

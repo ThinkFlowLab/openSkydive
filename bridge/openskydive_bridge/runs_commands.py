@@ -393,8 +393,18 @@ def _straight(code: str) -> bool:
     except (SyntaxError, ValueError):
         return False
     repeats = (ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
-    return (all(isinstance(line, (ast.Expr, ast.Assign, ast.AnnAssign)) or _only_reads(line) for line in tree.body)
+    return (all(isinstance(line, (ast.Expr, ast.Assign, ast.AnnAssign)) or _only_reads(line) or _only_stops(line) for line in tree.body)
             and not any(isinstance(node, repeats) for node in ast.walk(tree)))
+
+
+def _only_stops(line: ast.stmt) -> bool:
+    match line:
+        case ast.If(test=ast.UnaryOp(op=ast.Not(), operand=ast.Call(
+                        func=ast.Attribute(value=ast.Attribute(value=ast.Name(), attr="detail"), attr="endswith"), args=[ast.Constant()], keywords=[])),
+                    body=[ast.Raise(exc=ast.Call(func=ast.Name(id="ComputerUseError"), args=[ast.Call(
+                        func=ast.Name(id="dict"), args=[], keywords=said)], keywords=[]), cause=None)], orelse=[]):
+            return all(isinstance(word.value, ast.Constant) for word in said)
+    return False
 
 
 CLOSED_SAID = " so the whole app is read."

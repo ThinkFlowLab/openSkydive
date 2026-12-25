@@ -293,10 +293,12 @@ EMPTIED = ("Text that replaces what a field holds is put in after the field is e
 NO_CLIPBOARD = ("The clipboard cannot be used now, and the same call would fail again. Enter text of several lines one line at a time, with the "
                 "key that starts a new line in this app between them (Return, or Shift+Return where Return sends). Characters that the "
                 "keyboard does not have cannot be entered now: leave them out only if the user agrees, else finish and say so.\n")
+ENTER_LATER = "Enter was not pressed: this system does not say whether a paste went in. Press it when the picture shows the text.\n"
 LOOK_FIRST = ("The text may not be in, or something copied earlier may be there instead. Nothing after it was done, not even Enter. Look at "
               "the field first: the same text sent again could be there twice.\n")
 _CLIPBOARD_REFUSED = re.compile(r"^ComputerUseError: paste \[[^\]\n]*\]: (?![^\n]*\b(?:changed|busy|timed out|at most|NUL)\b)[^\n]*\bclipboard\b", re.I | re.M)
-_ATTEMPT = re.compile(r"^Attempt \d+: (.*)", re.M)
+_UNSENT = re.compile(r"^ComputerUseError: paste \[[^\]\n]*\]: [^\n]*(?:paste was not started|nothing was sent|no (?:paste|further key)(?: was)? sent"
+                     r"|unsupported targets|cannot be safely preserved|could not be preserved|preservation budget|no (?:safely )?preservable)", re.I | re.M)
 _NOT_TAKEN = re.compile(rf"^ComputerUseError: [^\n]*{NOT_CONFIRMED}", re.M)
 _FAILED_STEP = re.compile(r"^ComputerUseError: (\w+) \[", re.M)
 _FAILED_AT = re.compile(r"^ComputerUseError: [^\n\[]*\[[^\]\n]*?Element (\d+)", re.M)
@@ -739,6 +741,10 @@ def _may_paste(args: dict) -> bool:
     return _LINES.search(text) is not None or _may_lack_keys(text)
 
 
+def _enter_waits(args: dict) -> bool:
+    return sys.platform == "darwin" and bool(args.get("enter")) and _may_paste(args)
+
+
 def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = True, window: int = 0,
               *, mac_box: bool = False) -> dict:
     """An action as the agent's ``computer_use`` arguments: one app by reference, the model's title, aimed at an
@@ -779,7 +785,7 @@ def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = 
             raise Refused(REPLACE_WHERE)
         target = f"app.element({element})" if has_element else "app"
         act = _entering(target, str(args.get("text", "")), bool(args.get("replace")), element if has_element else None)
-        if args.get("enter"):
+        if args.get("enter") and not _enter_waits(args):
             act += f"\n{target}.press_key(\"Return\")"
     elif name == "key":
         act = f"app.press_key({_quote(args.get('key', ''))})"
@@ -942,9 +948,8 @@ def window_closed(text: str) -> bool:
 def _paste_unsure(text: str) -> bool:
     if _NOT_TAKEN.search(text):
         return True
-    failed, attempts = _FAILED_STEP.search(text), _ATTEMPT.findall(text)
-    unsent = not _MAYBE.search(text) or (attempts and all(a == "input=notDispatched; cleanup=complete." for a in attempts))
-    return failed is not None and failed[1] == "paste" and not unsent
+    failed = _FAILED_STEP.search(text)
+    return failed is not None and failed[1] == "paste" and _MAYBE.search(text) is not None and not _UNSENT.search(text)
 
 
 def closed_after(text: str) -> bool:
@@ -2565,8 +2570,7 @@ class LiveBrain:
             self._last_result = f"{self._last_result}\n{text}" if more else text
             self._shown_app = self._shown_app if failed_open else app
         self._labels.saw(text)
-        failed = self._failed_call(group or [call_id], text)
-        if failed in self._args and not self._is_kept(call_id):
+        for failed in [] if self._is_kept(call_id) else self._failed_calls(group or [call_id], text):
             self._failed[_action_key({"name": self._names.get(failed), "args": self._args[failed]})] = \
                 text[_ERROR_LINE.search(text).start():].splitlines()[0][:160]
         name = self._names.get(call_id)
@@ -2610,15 +2614,19 @@ class LiveBrain:
         return (call_id == self._checking and not self._is_kept(call_id) and RENUMBERED_SAID not in text
                 and text.lstrip().startswith(("ComputerUseError", "Not run")))
 
-    def _failed_call(self, call_ids: list[str], text: str) -> str | None:
+    def _failed_calls(self, call_ids: list[str], text: str) -> list[str]:
         step, at = _FAILED_STEP.search(text), _FAILED_AT.search(text)
+        call_ids = [c for c in call_ids if c in self._args]
         if _NOT_TAKEN.search(text) or step is not None and step[1] == "paste":
-            return next((c for c in call_ids if _may_paste(args := self._args.get(c, {}))
-                         and (at is None or args.get("element") in (None, int(at[1])))), None)
-        return call_ids[-1] if text.lstrip().startswith("ComputerUseError") else None
+            pastes = [c for c in call_ids if _may_paste(self._args[c])]
+            return ([c for c in pastes if at is not None and self._args[c].get("element") == int(at[1])]
+                    or [c for c in pastes if self._args[c].get("element") is None])
+        return call_ids[-1:] if text.lstrip().startswith("ComputerUseError") else []
 
     def _of_paste(self, call_ids: list[str], text: str) -> str:
         told = LOOK_FIRST if _paste_unsure(text) else NO_CLIPBOARD if _CLIPBOARD_REFUSED.search(text) else ""
+        if went_through(text) and any(self._names.get(c) == "type" and _enter_waits(self._args.get(c, {})) for c in call_ids):
+            told += ENTER_LATER
         return self._emptied(call_ids, text) + told
 
     def _emptied(self, call_ids: list[str], text: str) -> str:
