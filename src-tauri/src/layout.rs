@@ -183,11 +183,15 @@ pub struct Chip {
     pub height: f64,
 }
 
-/// Where the chip's window goes: on the bar's screen, and above the bar where there is no room under it.
+/// Where the chip's window goes: on the bar's screen, below its button, and above the bar where there is no room under it.
+/// A chip meant for beside the bar goes above it at the screen's edge, or it would lie on the button it names.
 pub fn chip_placement(bar: Placement, chip: &Chip, area: Area) -> Placement {
-    let x = (bar.0 + chip.x).min(area.x + area.w - chip.width).max(area.x);
-    let below = bar.1 + chip.y;
-    let y = if below + chip.height > area.y + area.h { bar.1 - CHIP_GAP - chip.height } else { below };
+    let right = area.x + area.w - chip.width;
+    let x = (bar.0 + chip.x).min(right).max(area.x);
+    let above = bar.1 - CHIP_GAP - chip.height;
+    let squeezed = chip.x >= bar.2 && bar.0 + chip.x > right;
+    let below = bar.1 + if squeezed { bar.3 + CHIP_GAP } else { chip.y };
+    let y = if below + chip.height > area.y + area.h || (squeezed && above >= area.y) { above } else { below };
     (x - CHIP_MARGIN, y - CHIP_MARGIN, chip.width + 2.0 * CHIP_MARGIN, chip.height + 2.0 * CHIP_MARGIN)
 }
 
@@ -350,6 +354,20 @@ mod tests {
         assert_eq!(chip_placement((SCREEN.x, 100.0, 400.0, 48.0), &chip(-20.0, 46.0), SCREEN), at(SCREEN.x, 146.0));
         assert_eq!(chip_placement((400.0, bottom - 70.0, 400.0, 48.0), &chip(300.0, 46.0), SCREEN), at(700.0, bottom - 24.0));
         assert_eq!(chip_placement((400.0, bottom - 48.0, 400.0, 48.0), &chip(300.0, 46.0), SCREEN), at(700.0, bottom - 78.0));
+    }
+
+    #[test]
+    fn a_chip_beside_the_bar_leaves_it_at_the_screens_edge_and_never_covers_its_button() {
+        let (right, bottom) = (SCREEN.x + SCREEN.w, SCREEN.y + SCREEN.h);
+        let beside = |from_right: f64, top: f64, tall: f64| {
+            let (x, y, ..) = chip_placement((right - 400.0 - from_right, top, 400.0, tall), &Chip { text: "Expand".into(), x: 400.0, y: 13.0, width: 90.0, height: 24.0 }, SCREEN);
+            (x + CHIP_MARGIN, y + CHIP_MARGIN)
+        };
+        assert_eq!(beside(90.0, 100.0, 200.0), (right - 90.0, 113.0), "just room beside it");
+        assert_eq!(beside(89.0, 100.0, 200.0), (right - 90.0, 70.0), "above it");
+        assert_eq!(beside(0.0, SCREEN.y + 30.0, 200.0), (right - 90.0, SCREEN.y), "just room above it");
+        assert_eq!(beside(0.0, SCREEN.y + 29.0, 200.0), (right - 90.0, SCREEN.y + 235.0), "below all of it");
+        assert_eq!(beside(0.0, bottom - 60.0, 60.0), (right - 90.0, bottom - 90.0));
     }
 
     #[test]

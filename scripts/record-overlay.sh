@@ -2,7 +2,6 @@
 # Records the bar while the demo agent runs a task and a follow-up, then measures the frames.
 # Development only. It uses its own settings folder, so your settings are not touched.
 #   scripts/record-overlay.sh [out-dir] [seconds]
-# OPENSKYDIVE_RECORD_VIEW=panel records the panel instead of the pill.
 # Quit any running openSkydive first. The app that runs this needs Screen Recording permission.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -17,9 +16,8 @@ if lsof -nP -iTCP:1420 -sTCP:LISTEN >/dev/null 2>&1; then
   exit 1
 fi
 rm -rf "$OUT" && mkdir -p "$HOME_DIR" "$OUT/frames"
-VIEW="${OPENSKYDIVE_RECORD_VIEW:-pill}"
 cat > "$HOME_DIR/settings.json" <<JSON
-{"appearance": "pill", "showMascot": false, "defaultView": "$VIEW", "micOn": false, "mcpEnabled": true, "keepHistory": false, "shortcuts": {}}
+{"showMascot": false, "micOn": false, "mcpEnabled": true, "keepHistory": false, "shortcuts": {}}
 JSON
 
 # OPENSKYDIVE_RECORD_REAL=1 uses the real agent (and your model key) instead of the demo.

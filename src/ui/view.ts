@@ -1893,7 +1893,8 @@ class Panel {
   /** One main button: the microphone over an empty box, Run over words. A microphone that is on never hides. */
   private updateMain(state: OverlayState): void {
     const words = state.draft.trim() !== "";
-    const mic = !this.mic.disabled && (!words || this.mic.getAttribute("aria-pressed") === "true");
+    const wanted = takesDictation(state) || this.mic.getAttribute("aria-pressed") === "true"; // also while it connects again
+    const mic = !this.mic.disabled && (!words || wanted);
     setShown(this.mic, mic);
     setShown(this.run, words || (this.mic.disabled && !isRunning(state.phase)));
   }
