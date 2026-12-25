@@ -1277,6 +1277,13 @@ Dictation listens again after each task, and runs what you say. It stops when yo
 + Check · No microphone
 + Check · Echo cancellation could not start
 + Check · The voice capture settings could not be read
++ Check · Couldn't reach E1: E1
++ Check · E1 did not send a chat answer: E1
++ Check · The agent's native helper is not usable: E1
++ Check · E1 is set, but there is no speech model at its path.
++ Check · Python packages are not installed: E1. See docs/live-voice.md.
++ Check · What GitHub sent is not the expected file, so it was not kept. Try again.
++ Check · The speech models are already downloading.
 
 ## models, a check with its fix
 aria-label: Settings

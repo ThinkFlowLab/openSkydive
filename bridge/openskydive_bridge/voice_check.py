@@ -13,7 +13,7 @@ from collections.abc import Iterator, Mapping
 from urllib.request import getproxies
 
 from .live_port import INSTRUCTIONS, LiveEvent, ServerError
-from .messages import Message, sentence_of
+from .messages import Message, sentence_of, with_says
 from .model_config import ConfigError
 from .realtime_backend import create_backend
 from .voice_refusal import NO_CREDIT, TOO_MANY, refusal
@@ -138,7 +138,7 @@ def why(provider: str, error: Exception) -> str:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="python -m openskydive_bridge.voice_check")
     parser.add_argument("provider", choices=[*sorted(NAMES), "qwen-omni"])
-    print(json.dumps({"problem": asyncio.run(problem(parser.parse_args(argv).provider, os.environ))}))
+    print(json.dumps(with_says({"problem": asyncio.run(problem(parser.parse_args(argv).provider, os.environ))}, str)))
     return 0
 
 

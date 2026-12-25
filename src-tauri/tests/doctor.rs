@@ -345,7 +345,7 @@ fn a_ping_reports_the_answer_or_the_plain_reason_it_failed() {
         probe: Ok(Probe {
             ping: Some(Ping {
                 ok: true,
-                reason: String::new(),
+                reason: "".into(),
             }),
             ..clean()
         }),
@@ -395,7 +395,7 @@ fn the_probe_line_is_found_among_other_output() {
         Some(Probe {
             ping: Some(Ping {
                 ok: true,
-                reason: String::new()
+                reason: "".into()
             }),
             local_model: None,
             ..clean()
@@ -668,7 +668,7 @@ fn every_setup() -> Vec<Facts> {
         without_runtime(Desktop::Windows, false),
         Facts { model: ModelRef::demo(), key: None, ..probed(|_| {}) },
         probed(|probe| probe.model = Some("Pick {model} again.".into())),
-        probed(|probe| probe.ping = Some(Ping { ok: true, reason: String::new() })),
+        probed(|probe| probe.ping = Some(Ping { ok: true, reason: "".into() })),
         probed(|probe| probe.ping = Some(Ping { ok: false, reason: "HTTP 401".into() })),
         probed(|probe| probe.local_model = Some(LocalModel { stream: Some("no area mode".into()), ..on() })),
         probed(|probe| probe.local_model = Some(LocalModel { watch_and_click: false, reason: Some("run scripts/x".into()), ..on() })),
@@ -721,4 +721,29 @@ fn a_check_says_whether_it_was_made_whatever_its_status() {
         Facts { probe: Ok(Probe { ping, ..clean() }), ping_asked: true, ..facts() }
     };
     assert_eq!((reply(&answered(true)), reply(&answered(false))), ((Status::Ok, true), (Status::Missing, true)));
+}
+
+#[test]
+fn the_codes_of_the_bridge_go_on_to_the_page_and_change_nothing_that_is_printed() {
+    let say = |code: &str| serde_json::json!({ "code": code, "values": {} });
+    let plain = serde_json::json!({
+        "runtime": "r", "model": "m", "ping": { "ok": false, "reason": "p" },
+        "local_model": { "agent": true, "locate": true, "watch_and_click": false, "reason": "l", "stream": null },
+    });
+    let mut coded = plain.clone();
+    coded["say"] = serde_json::json!({ "runtime": say("failed.unpatched"), "model": say("failed.setKey") });
+    coded["ping"]["say"] = serde_json::json!({ "reason": say("failed.notAvailable") });
+    coded["local_model"]["say"] = serde_json::json!({ "reason": say("setup.onCpu") });
+    let checks = |line: &serde_json::Value| lines(&Facts { probe: Ok(parse_probe(&format!("noise\n{line}\n")).unwrap()), ping_asked: true, ..facts() });
+    let (old, new) = (checks(&plain), checks(&coded));
+    assert_eq!((report(&old, true), json_report(&old)), (report(&new, true), json_report(&new)));
+    let codes = |name: &str, value: &str| {
+        let row = serde_json::json!(new.iter().find(|line| line.name == name).unwrap());
+        row["text"]["say"]["values"][value]["say"]["code"].clone()
+    };
+    assert_eq!(codes("agent_runtime", "problem"), "failed.unpatched");
+    assert_eq!(codes("model", "problem"), "failed.setKey");
+    assert_eq!(codes("model_reply", "reason"), "failed.notAvailable");
+    assert_eq!(codes("local_model", "reason"), "setup.onCpu");
+    assert_eq!(new.last().unwrap().fix.as_ref().and_then(Said::code), Some("failed.notAvailable"));
 }

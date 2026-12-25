@@ -193,15 +193,15 @@ spoken (`worded`), with the code of the same sentence for the page. The model's 
 
 The core's sentences are under `core` in the language files, in English too. `said!("core.setup.model.set", model = name)`
 (`src-tauri/src/said.rs`) makes the English sentence with its code and values, and a code that `en.json` lacks does not compile.
-The pages show it with `wordsOf` (`src/core/said.ts`). In an event, `say` names the code of
-each field beside the English (`Said::put`). `--doctor`, logs and other agents get the English.
+The pages show it with `wordsOf` (`src/core/said.ts`). In an event, and in what the bridge's Python prints for the core, `say` names
+the code of each field beside the English (`Said::put`, `with_says`). `--doctor`, logs and other agents get the English.
 
 macOS asks for the microphone and speech recognition with the text in `src-tauri/macos/<tag>.lproj/InfoPlist.strings`, in the
 language of the system, or the one picked for openSkydive in System Settings. English is in `src-tauri/Info.plist`. Add the folder for
 your language to `src-tauri/tauri.macos.conf.json`; `cargo test --lib` names one that is missing.
 
-Still in English: the bridge's setup checks (doctor, Test connection), and what the core tells other agents
-(`remote.rs`), as `--doctor` and MCP stay in English. Pages are laid out from left to right only.
+Still in English: why the fast local model is not offered, the parts of the agent that do not load, and what the core
+tells other agents (`remote.rs`), as `--doctor` and MCP stay in English. Pages are laid out from left to right only.
 
 Add a new text to every language file. One you cannot translate goes into `src/i18n/untranslated.json`, under the language:
 people see it in English until someone does, and `tests/i18n.test.ts` fails on a gap that is not listed there. A word that

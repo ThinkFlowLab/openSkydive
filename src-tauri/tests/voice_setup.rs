@@ -161,6 +161,8 @@ fn a_connection_check_says_what_the_bridge_found() {
     assert_eq!(check("a warning\n{\"problem\": null}"), Ok(()));
     assert_eq!(check("{\"problem\": \"OpenAI refused the key.\"}"), Err("OpenAI refused the key.".into()));
     assert_eq!(check("a warning"), Err(no_answer()));
+    let coded = check(r#"{"problem": "x", "say": {"problem": {"code": "voiceLink.badKey", "values": {}}}}"#).unwrap_err();
+    assert_eq!((coded.english(), coded.code()), ("x", Some("voiceLink.badKey")));
 }
 
 #[cfg(unix)]

@@ -14,6 +14,13 @@ export const wordsOf = (said: Said, locale: UiLocale): string => (typeof said ==
 /** The same for a reason that there may be none of. */
 export const wordsIfAny = (said: Said | null, locale: UiLocale): string | null => (said === null ? null : wordsOf(said, locale));
 
+/** The code of the sentence and of each one within it. */
+export function codesOf(said: Said): string[] {
+  if (typeof said === "string") return [];
+  const within = Object.values(said.say.values).flatMap((value) => (typeof value !== "object" ? [] : codesOf("text" in value ? value : { text: "", say: value })));
+  return [said.say.code, ...within];
+}
+
 const isSaid = (told: unknown): told is Said => {
   const { text, say } = Object(told) as { text?: unknown; say?: { code?: unknown; values?: unknown } | null };
   return typeof told === "string" || (typeof text === "string" && typeof say?.code === "string" && typeof say.values === "object" && say.values !== null);

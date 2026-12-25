@@ -4,7 +4,8 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 include!(concat!(env!("OUT_DIR"), "/english.rs"));
@@ -16,7 +17,7 @@ macro_rules! said {
     };
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Said {
     /// A sentence with its code and values: the core's, or one of the bridge's as it sent it.
@@ -61,6 +62,17 @@ impl Said {
             None => Said::Theirs(text),
         })
     }
+}
+
+/// What the bridge's Python printed on one line. A text that `say` names beside it is read with its code (`Said::field`).
+pub fn read<T: DeserializeOwned>(line: &str) -> Option<T> {
+    serde_json::from_value(coded(serde_json::from_str(line).ok()?)).ok()
+}
+
+fn coded(line: Value) -> Value {
+    let Value::Object(fields) = &line else { return line };
+    let read = |name: &String, field: &Value| Said::field(&line, name).map_or_else(|| coded(field.clone()), |said| json!(said));
+    fields.iter().map(|(name, field)| (name.clone(), read(name, field))).collect()
 }
 
 /// `english` with each `{name}` replaced by its value, as `fill` does for the pages.

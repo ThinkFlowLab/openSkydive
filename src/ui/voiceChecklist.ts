@@ -1,6 +1,6 @@
 import type { VoiceProvider, VoiceSource } from "../core/protocol";
 import { PROVIDER_LIST, type ProviderInfo } from "../core/providers";
-import { reasonOf } from "../core/said";
+import { reasonOf, wordsOf, type Said } from "../core/said";
 import { counted, fill, textIn, type UiLocale, type UiText } from "../i18n";
 import { el, setShown, setText } from "./dom";
 
@@ -24,7 +24,7 @@ export interface QwenWorkspace {
 export interface VoiceModels {
   missingBytes: number;
   /** What a download cannot fix. */
-  problem: string | null;
+  problem: Said | null;
 }
 
 /** What setting up cloud voice needs from the core. Every call rejects with a message a person can read. */
@@ -324,7 +324,7 @@ export class VoiceChecklist {
     if (this.models === null) return [];
     if ("failed" in this.models) return [this.models.failed];
     const { missingBytes, problem } = this.models.is;
-    if (problem !== null) return [problem];
+    if (problem !== null) return [wordsOf(problem, this.locale)];
     if (missingBytes === 0) return [this.text.modelsHere];
     const size = Math.round(missingBytes / 1e6);
     return [fill(this.text.needsModels, { size }), action(this.text.download, () => void this.download())];

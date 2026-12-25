@@ -471,7 +471,7 @@ const SETTINGS: [string, Screen][] = [
   ["models, every line of the setup check", page({ pane: "models", set: (api) => (api.setupRows = everyOne("core.setup", "core.microphone").map((said) => row("a", "warn", said))), after: pressNamed(CHECK) })],
   ["models, every other sentence of the core", page({
     pane: "models",
-    set: (api) => (api.setupRows = everyOne("core.checks", "core.permissions", "core.apps", "core.open", "core.keys", "core.notes", "core.settings", "core.dictation", "core.voice", "core.update", "core.device").map((said) => row("a", "warn", said))),
+    set: (api) => (api.setupRows = everyOne("core.checks", "core.permissions", "core.apps", "core.open", "core.keys", "core.notes", "core.settings", "core.dictation", "core.voice", "core.update", "core.device").concat(told("setup").map(([, say]) => ({ text: "R1", say }))).map((said) => row("a", "warn", said))),
     after: pressNamed(CHECK),
   })],
   ["models, a check with its fix", page({
