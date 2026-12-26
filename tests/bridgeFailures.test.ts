@@ -16,7 +16,7 @@ const MODELS = [
   "noGeminiKey", "notAvailable", "notAvailableSaid", "notOffered", "notOfferedSaid", "privateMode", "reasoningRefused", "setKey",
   "thinkingRefused", "tooLarge", "unknownProvider",
 ];
-const VALUES = Object.fromEntries("address said cap variable value classic standard known provider secure plain place status step names why".split(" ").map((name) => [name, "E1"]));
+const VALUES = Object.fromEntries("address said cap variable value classic standard known provider secure plain place status step names why model what".split(" ").map((name) => [name, "E1"]));
 const failed = (code: string, reason = "in English"): AgentEvent =>
   ({ type: "failed", task: "t1", reason, detail: "nothing changed", say: { reason: { code, values: VALUES }, detail: { code: "after.nothingChanged", values: {} } } });
 const task: OverlayInput[] = [{ type: "ui/open" }, { type: "ui/submit", task: "t1", text: "export", at: 0 }];
@@ -45,6 +45,16 @@ describe("a failure the bridge gives a code", () => {
     expect(part("answer")).toBe(own.replace(/\{\w+\}/g, "E1"));
     expect(part("detail")).toBe("没有任何改动");
     expect(opened()).toEqual(MODELS.includes(key) ? [{ type: "openPane", pane: "models" }] : []);
+  });
+
+  it.each([
+    ["chatgpt.signInAgain", true], ["chatgpt.notAccepted", true], ["chatgpt.limit", true], ["chatgpt.notEligible", true], ["chatgpt.notAllowed", true],
+    ["chatgpt.planOff", true], ["chatgpt.unsupported", true], ["core.chatgpt.signedOut", true], ["core.chatgpt.planOff", true], ["core.chatgpt.damaged", true],
+    ["core.chatgpt.keychainRefused", true], ["core.chatgpt.keychain", true], ["chatgpt.unreached", false], ["chatgpt.unavailable", false], ["chatgpt.brokeOff", false],
+  ])("%s of a ChatGPT plan opens the page with the sign-in: %s, and says nothing about a key", (code, opens) => {
+    show(after([...task, failed(code)]));
+    expect(root.textContent).not.toContain(zhCN.onboarding.recoveryModelsHint);
+    expect(opened()).toEqual(opens ? [{ type: "openPane", pane: "models" }] : []);
   });
 
   it("is judged by its code, whatever words stand in it", () => {

@@ -34,6 +34,7 @@ from .voice_screen import LatestPicture
 from . import driver_options, driver_patches, live_brain
 from .confirmation import STEERED_NOTE
 from .openjiuwen_shapes import AgentFailed
+from .plan_access import PlanAccess
 from .plan_runner import HELD, Held, PlanState, Reply
 from .plan_steps import PROMPT_SECTION, is_element_read
 from .real_agent import BASELINE, NOT_INSTALLED, RealAgent, _authorize_rail, send_openjiuwen_logs_to_root
@@ -117,9 +118,10 @@ class JiuwenAgent(RealAgent):
 
     _asks_after_pause = True  # HoldRail
 
-    def __init__(self, env, shared_wire: live_brain.MakeWire | None = None, *, other_apps: bool = False):
+    def __init__(self, env, shared_wire: live_brain.MakeWire | None = None, *, other_apps: bool = False,
+                 plan_access: PlanAccess | None = None):
         """``shared_wire`` makes the brain's side of a live session that the voice shares (``gemini-live``)."""
-        super().__init__(env, other_apps=other_apps)
+        super().__init__(env, other_apps=other_apps, plan_access=plan_access)
         self._shared_wire = shared_wire
         self._plans = PlanState()
         self._log_folder = folder(env)

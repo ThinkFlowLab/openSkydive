@@ -14,6 +14,7 @@ Outcome = Literal["ran", "not_run", "stopped", "failed", "no_task"]
 
 _STRING = (str,)
 _BOOLEAN = (bool,)
+_NUMBER = (int,)
 _REQUIRED: Mapping[str, Mapping[str, tuple]] = {
     "start": {"task": _STRING, "text": _STRING, "mode": _STRING},
     "follow_up": {"task": _STRING, "text": _STRING},
@@ -23,6 +24,8 @@ _REQUIRED: Mapping[str, Mapping[str, tuple]] = {
     "answer": {"task": _STRING, "id": _STRING, "allow": _BOOLEAN},
     "set_mode": {"mode": _STRING},
     "keys_ready": {"task": _STRING},
+    # Only the core sends it, for ``model_access_wanted``: a ChatGPT token and its end, or why there is none.
+    "model_access": {"id": _STRING, "token": _STRING, "expires_at": _NUMBER, "problem": _STRING},
     "pointer_ready": {"task": _STRING},
     "hands_ready": {"task": _STRING, "agreement": _STRING, "ok": _BOOLEAN},
     "drive": {"task": _STRING, "text": _STRING, "mode": _STRING},

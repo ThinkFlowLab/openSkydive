@@ -8,6 +8,7 @@ import pytest
 
 from openskydive_bridge import __main__ as bridge
 from openskydive_bridge.fake_agent import DemoDesktop
+from openskydive_bridge.plan_access import PlanAccess
 from openskydive_bridge.redact import Redactor
 
 from .test_build_off_loop import AGENTS, BUILD, TICK, _run
@@ -21,7 +22,7 @@ class Bridge:
         self.agent = agent
         self.pipe = Pipe()
         self.out = io.StringIO()
-        monkeypatch.setattr(bridge, "_agent", lambda args, session: agent)
+        monkeypatch.setattr(bridge, "_agent", lambda args, session, plan_access: agent if isinstance(plan_access, PlanAccess) else None)
         monkeypatch.setattr(bridge, "_desktop", lambda args: DemoDesktop(step_delay=0))
         monkeypatch.setattr(bridge, "stdin_reader", lambda on_end: self.pipe.read_line)
         monkeypatch.setattr(bridge, "claim_stdout", lambda: self.out)

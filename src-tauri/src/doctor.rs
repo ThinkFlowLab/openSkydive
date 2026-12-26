@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::backend::Invocation;
 use crate::keys::{key_variable, KeySource, ServerVault};
 use crate::login_env;
+use crate::chatgpt::{self, Plan};
 use crate::mcp_mode::after_flag;
 use crate::model_ref::ModelRef;
 use crate::permissions::{self, tcc_services, Permission, Permissions, HELPER_BUNDLE};
@@ -127,6 +128,8 @@ pub struct Facts {
     pub model: ModelRef,
     /// The variable the provider's key lives in, and where it was found.
     pub key: Option<(&'static str, Option<KeySource>)>,
+    /// For a ChatGPT plan, which has no key: that it can be used, or why not.
+    pub plan: Option<Result<(), Said>>,
     /// The probe's answer, or why it could not run.
     pub probe: Result<Probe, Said>,
     pub ping_asked: bool,
@@ -260,6 +263,17 @@ fn key_line(provider: &str, key: Option<(&str, Option<KeySource>)>) -> Line {
     }
 }
 
+fn plan_line(plan: &Result<(), Said>) -> Line {
+    match plan {
+        Ok(()) => line("model_key", Status::Ok, said!("core.setup.plan.ready"), None),
+        Err(why) => {
+            let helps = matches!(why.code(), Some("core.chatgpt.signedOut" | "core.chatgpt.planOff" | "core.chatgpt.damaged" | "chatgpt.signInAgain"));
+            let fix = if helps { said!("core.setup.plan.fix", item = setup_item()) } else { why.clone() };
+            line("model_key", Status::Missing, said!("core.setup.plan.problem", why = why.clone()), Some(fix))
+        }
+    }
+}
+
 fn runtime_line(probe: &Result<Probe, Said>, checkout: bool, desktop: &Desktop) -> Line {
     let problem = match probe {
         Err(error) => Some(error.clone()),
@@ -327,7 +341,7 @@ pub fn local_model_line(probe: &Result<Probe, Said>, checkout: bool) -> Line {
 pub fn lines(facts: &Facts) -> Vec<Line> {
     let mut lines = desktop_lines(&facts.desktop);
     lines.push(model_line(&facts.model, &facts.probe));
-    lines.push(key_line(&facts.model.provider, facts.key));
+    lines.push(facts.plan.as_ref().map_or_else(|| key_line(&facts.model.provider, facts.key), plan_line));
     lines.push(runtime_line(&facts.probe, facts.checkout, &facts.desktop));
     lines.push(local_model_line(&facts.probe, facts.checkout));
     if facts.ping_asked {
@@ -436,21 +450,31 @@ fn background_input_reaches_the_windows_tool_probe() {
     assert_eq!(option(false, true), None);
 }
 
+/// The token for the one request, when the plan can be used and a request was asked for. Without one, only the keychain is read.
+fn plan_token(plan: &Plan, model: &ModelRef, ping: bool) -> Option<Result<Option<(String, String)>, Said>> {
+    let given = |access: chatgpt::Access| Some((chatgpt::TOKEN_VARIABLE.into(), access.token));
+    (model.provider == chatgpt::PROVIDER).then(|| if ping { plan.token().map(given) } else { plan.check().map(|()| None) })
+}
+
 /// Checks the setup for `model` for both Settings and the command-line report.
 pub(crate) fn inspect(
     bridge_dir: &Path,
     model: &ModelRef,
     address: Option<(String, String)>,
     vault: &ServerVault,
+    plan: &Plan,
     asked: Options,
     background: bool,
 ) -> Vec<Line> {
     let variable = key_variable(&model.provider);
     let found = variable.and_then(|name| vault.locate(name));
+    let plan = plan_token(plan, model, asked.ping);
+    let token = plan.clone().and_then(Result::ok).flatten();
     let facts = Facts {
         desktop: desktop(bridge_dir),
         model: model.clone(),
         key: variable.map(|name| (name, found.map(|(_, source)| source))),
+        plan: plan.map(|token| token.map(|_| ())),
         probe: probe(
             bridge_dir,
             model,
@@ -458,6 +482,7 @@ pub(crate) fn inspect(
                 .and_then(|name| vault.given(name))
                 .into_iter()
                 .chain(address)
+                .chain(token)
                 .collect(),
             asked,
             background,
@@ -473,10 +498,11 @@ pub fn check(
     model: &ModelRef,
     address: Option<(String, String)>,
     vault: &ServerVault,
+    plan: &Plan,
     asked: Options,
     background: bool,
 ) -> i32 {
-    let checks = inspect(bridge_dir, model, address, vault, asked, background);
+    let checks = inspect(bridge_dir, model, address, vault, plan, asked, background);
     let (text, healthy) = if asked.json { json_report(&checks) } else { report(&checks, asked.ping) };
     print!("{text}");
     if healthy {

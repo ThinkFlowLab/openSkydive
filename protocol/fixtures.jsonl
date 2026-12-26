@@ -112,3 +112,7 @@
 {"dir":"command","type":"set_live_voice","on":true,"voice_provider":"openai","voice_screen":true,"voice_screen_idle":true,"voice_answers":true,"language":"zh-CN"}
 {"dir":"command","type":"set_live_voice","on":true,"voice_provider":"asr-chat","voice_screen":true,"voice_answers":true}
 {"dir":"event","type":"live_voice","on":true,"connected":true,"spent_usd":0.0005,"reason":"","voice_provider":"asr-chat"}
+{"dir":"event","type":"model_access_wanted","id":"a1","refused":0}
+{"dir":"event","type":"model_access_wanted","id":"a2","refused":1790036132}
+{"dir":"command","type":"model_access","id":"a1","token":"fake-access-token","expires_at":1790036132,"problem":""}
+{"dir":"command","type":"model_access","id":"a2","token":"","expires_at":0,"problem":"Your ChatGPT sign-in has ended. Sign in again in Settings → Models.","say":{"problem":{"code":"chatgpt.signInAgain","values":{}}}}

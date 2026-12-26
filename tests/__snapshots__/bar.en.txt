@@ -373,7 +373,7 @@ data-chip: History
 title: Settings: Models, voice, privacy and shortcuts.
 aria-label: Settings
 data-chip: Settings
-Missing a task model or API key for real tasks.
+Missing a task model, an API key or a ChatGPT sign-in for real tasks.
 Set up model
 Try Demo first
 Listening
@@ -383,7 +383,7 @@ data-chip: Collapse · K1
 
 ## permission gap
 (as before, but)
-- Missing a task model or API key for real tasks.
+- Missing a task model, an API key or a ChatGPT sign-in for real tasks.
 - Set up model
 - Try Demo first
 + Missing macOS permission: Accessibility.

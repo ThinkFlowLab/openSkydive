@@ -33,8 +33,8 @@ def runtime(reason: str | None) -> doctor.Importer:
     modules = {"computer_use.paths": paths, log_config.__name__: log_config}
     for module_name, name in doctor.JIUWEN_BUILD:
         setattr(modules.setdefault(module_name, ModuleType(module_name)), name, object())
-    module_name, class_name = doctor.GEMINI_BASE
-    base = type(class_name, (), {method: lambda self: None for method in doctor.GEMINI_OVERRIDES})
+    module_name, class_name = doctor.OPENAI_BASE
+    base = type(class_name, (), {method: lambda self: None for methods in doctor.OVERRIDES.values() for method in methods})
     setattr(modules.setdefault(module_name, ModuleType(module_name)), class_name, base)
     return lambda name: modules[name] if name in modules else ModuleType(name)
 
@@ -201,31 +201,34 @@ def test_the_names_checked_are_the_ones_the_jiuwen_agent_imports_from_openjiuwen
     assert imported == set(doctor.JIUWEN_BUILD)
 
 
-def test_a_method_the_gemini_client_overrides_that_a_release_renamed_is_named() -> None:
+@pytest.mark.parametrize(("method", "client"), [("_parse_stream_chunk", "Gemini"), ("_resolved_api_key", "ChatGPT")])
+def test_a_method_a_client_overrides_that_a_release_renamed_is_named(method: str, client: str) -> None:
     """Without it the Gemini client would leave Google's thought signatures unsent, and Google refuses every task
     after its first tool call (issue 240). The check names the method instead."""
-    module_name, class_name = doctor.GEMINI_BASE
+    module_name, class_name = doctor.OPENAI_BASE
     renamed = ModuleType(module_name)
-    setattr(renamed, class_name, type(class_name, (), {"_parse_response": lambda self: None,
-                                                       "_build_request_params": lambda self: None}))
+    known = {name: lambda self: None for methods in doctor.OVERRIDES.values() for name in methods if name != method}
+    setattr(renamed, class_name, type(class_name, (), known))
 
     def load(name: str) -> ModuleType:
         return renamed if name == module_name else READY(name)
 
     assert doctor.runtime_problem(load) == (
-        "ImportError: openJiuwen's OpenAIModelClient has no _parse_stream_chunk, which the Gemini client overrides "
-        "(in openjiuwen.core.foundation.llm.OpenAIModelClient._parse_stream_chunk)")
+        f"ImportError: openJiuwen's OpenAIModelClient has no {method}, which the {client} client overrides "
+        f"(in openjiuwen.core.foundation.llm.OpenAIModelClient.{method})")
 
 
-def test_the_methods_checked_are_the_ones_the_gemini_client_overrides() -> None:
+def test_the_methods_checked_are_the_ones_the_clients_override() -> None:
     pytest.importorskip("openjiuwen")
+    from openskydive_bridge.chatgpt_client import ChatGPTClient
     from openskydive_bridge.gemini_client import GeminiOpenAIClient
 
-    module_name, class_name = doctor.GEMINI_BASE
+    module_name, class_name = doctor.OPENAI_BASE
     base = getattr(importlib.import_module(module_name), class_name)
-    overridden = {name for name, value in vars(GeminiOpenAIClient).items()
-                  if callable(value) and name in vars(base) and not name.startswith("__")}
-    assert overridden == set(doctor.GEMINI_OVERRIDES)
+    for name, client in (("Gemini", GeminiOpenAIClient), ("ChatGPT", ChatGPTClient)):
+        overridden = {method for method, value in vars(client).items()
+                      if callable(value) and method in vars(base) and not method.startswith("__")}
+        assert overridden == set(doctor.OVERRIDES[name])
 
 
 def test_openjiuwen_logs_go_to_the_root_logger_before_the_agent_loads() -> None:
@@ -464,6 +467,70 @@ def test_a_chat_completions_answer_from_provider_anthropic_fails_the_ping() -> N
     _, send = answers(ANSWER)
     result = probe(True, ANTHROPIC, READY, send)
     assert result.ping is not None and not result.ping.ok
+
+
+PLAN = {"OPENSKYDIVE_PROVIDER": "chatgpt", "OPENSKYDIVE_MODEL": "gpt-6.1-terra", "OPENAI_API_KEY": "sk-billed-by-the-call"}
+WITH_TOKEN = {**PLAN, "OPENSKYDIVE_CHATGPT_TOKEN": "c7-41d9e8b2f06a35"}
+STREAMED = b'event: response.created\ndata: {"type": "response.created"}\n\nevent: response.completed\ndata: {"type": "response.completed"}\n\n'
+
+
+def test_a_chatgpt_plan_is_pinged_with_the_apps_token_and_never_with_a_key() -> None:
+    pytest.importorskip("openjiuwen")
+    sent, send = answers(STREAMED)
+    assert probe(True, WITH_TOKEN, READY, send).ping == Ping(ok=True, reason="")
+    [request] = sent
+    assert request.full_url == "https://api.openai.com/v1/responses" and request.get_header("Authorization") == "Bearer c7-41d9e8b2f06a35"
+    body = json.loads(request.data)
+    assert body["model"] == "gpt-6.1-terra" and set(body) == {"model", "instructions", "input", "store", "stream"}
+    assert body["store"] is False and body["stream"] is True
+
+
+@pytest.mark.parametrize("env", [PLAN, {**PLAN, "OPENSKYDIVE_CHATGPT_TOKEN": " "}])
+def test_a_plan_without_a_token_is_not_pinged(env: dict[str, str]) -> None:
+    assert probe(True, env, READY, never).ping is None  # the app's own check says why there is none
+
+
+@pytest.mark.parametrize(("status", "code", "told"), [
+    (429, "subscription_sharing_usage_limit_exceeded", "chatgpt.limit"), (403, "subscription_sharing_user_not_eligible", "chatgpt.notEligible"),
+    (401, "", "chatgpt.notAccepted"), (404, "model_not_found", "failed.notAvailableSaid"),
+])
+def test_a_refused_ping_of_a_plan_says_the_plans_reason(status: int, code: str, told: str) -> None:
+    pytest.importorskip("openjiuwen")
+    refused = doctor._refused(status, json.dumps({"error": {"code": code, "message": "The model gpt-9 does not exist."}}))
+    result = probe(True, WITH_TOKEN, READY, fails(refused))
+    assert result.ping is not None and not result.ping.ok and result.ping.reason.code == told
+
+
+@pytest.mark.parametrize("event", [{"type": "response.failed", "response": {"error": {"code": "subscription_sharing_usage_limit_exceeded"}}},
+                                   {"type": "error", "code": "subscription_sharing_usage_limit_exceeded"}])
+def test_a_ping_that_openai_ends_in_its_answer_says_why(event: dict[str, object]) -> None:
+    pytest.importorskip("openjiuwen")
+    _, send = answers(b'data: {"type": "response.created"}\n\ndata: ' + json.dumps(event).encode() + b"\n\n")
+    result = probe(True, WITH_TOKEN, READY, send)
+    assert result.ping is not None and not result.ping.ok and result.ping.reason.code == "chatgpt.limit"
+
+
+@pytest.mark.parametrize("answer", [ANSWER, b'data: {"type": "response.created"}\n\n', b"<html>proxy login</html>"])
+def test_any_other_answer_from_a_plan_fails_the_ping(answer: bytes) -> None:
+    pytest.importorskip("openjiuwen")
+    _, send = answers(answer)
+    result = probe(True, WITH_TOKEN, READY, send)
+    assert result.ping is not None and not result.ping.ok
+
+
+def test_a_plan_whose_address_cannot_be_reached_says_so() -> None:
+    pytest.importorskip("openjiuwen")
+    result = probe(True, WITH_TOKEN, READY, fails(OSError("no route")))
+    assert result.ping is not None and not result.ping.ok and result.ping.reason.code == "setup.unreached"
+
+
+def test_a_plan_is_not_pinged_where_the_agents_runtime_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "openskydive_bridge.chatgpt_client", None)
+    assert probe(True, WITH_TOKEN, missing("computer_use_agent"), never).ping is None
+
+
+def test_the_plans_token_is_in_no_text() -> None:
+    assert Redactor.from_env(WITH_TOKEN).scrub("got c7-41d9e8b2f06a35") == "got [redacted]"
 
 
 def test_ping_contacts_only_the_saved_provider_endpoint_even_with_other_provider_keys_set() -> None:

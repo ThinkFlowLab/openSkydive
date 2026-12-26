@@ -16,7 +16,7 @@ const hasModels = async (setup: Reads, source: VoiceSource): Promise<boolean> =>
 /** Whether the voice has its key and models; `demo` where no cloud voice runs. */
 async function readiness(setup: Reads, source: VoiceSource): Promise<"ready" | "unset" | "demo" | "unknown"> {
   try {
-    const key = await setup.key(source);
+    const key = await setup.key(source, false);
     if (key.demo) return "demo";
     return key.state === "ready" && (await hasModels(setup, source)) ? "ready" : "unset";
   } catch {
