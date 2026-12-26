@@ -218,6 +218,8 @@
     "stepRuns": "{step} — {question}",
     "overwrite": "Overwrite existing content",
     "overwriteAt": "Overwrite existing content {place}",
+    "replaces": "Answer the question that {where} shows about saving, which may replace a file",
+    "replacesFile": "Answer the question that {where} shows about saving as {file}, which may replace a file",
     "named": "{action} ({step})",
     "both": "{first} and {second}",
     "clickSame": "Click {target} in {app} at ({x}, {y}), where the picture shows {shown}, up to {most} times within {seconds} s. This is the local model's best candidate (it gives one even when the target is not there). It clicks only this control, in this place, and stops when it changes or you use the mouse or keyboard",

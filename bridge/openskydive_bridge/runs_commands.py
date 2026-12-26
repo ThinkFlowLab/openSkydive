@@ -33,7 +33,7 @@ import unicodedata
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from functools import reduce
-from typing import Callable, Iterable, Mapping
+from typing import Callable, Collection, Iterable, Mapping
 
 from .app_names import AppNames
 from .messages import Message
@@ -78,6 +78,10 @@ class Apps:
     files: frozenset[str] = frozenset()  # file managers (Windows), where a key may take a file away or open one
     naming: frozenset[str] = frozenset()  # the windows, by title, where a file's name is open for typing: Enter ends that
     all_naming: bool = False  # so has every folder window
+    # Apps with a question open over the system's dialog that saves or opens a file, such as whether to replace one (Windows):
+    # whatever is sent to such an app may answer it. Each with the name in that dialog, "" where it cannot be read.
+    answering: Mapping[str, str] = field(default_factory=dict)
+    choosing: frozenset[str] = frozenset()  # apps with such a dialog open: an Enter or a click there may open that question
     others: frozenset[str] = frozenset()  # names of apps known to be none of these
     whole: bool = True  # False: read for one step (``of``), so an open app may be in no set, and ``open`` may be missed
     # The titles of all open windows, where the reader sees them, each with a name for the process that has it. That name is
@@ -101,7 +105,9 @@ Reader = Callable[[], Apps]
 cannot be so for all apps at once has ``of(names, front)`` too: what one step needs, of the apps it names."""
 
 _ENTER = frozenset({"enter", "return"})
+_ESCAPE = frozenset({"escape", "esc"})
 NOT_SHOWN = Message("ask.hidden")
+_SAVES = frozenset({chord("ctrl+s"), chord("ctrl+shift+s"), chord("f12")})  # they may open the dialog that asks for a file's name
 # Shortcuts that paste: the question says that it does not show the clipboard's text (which is not read for it).
 _PASTES = frozenset({frozenset({"super", "v"}), frozenset({"ctrl", "v"}), frozenset({"ctrl", "shift", "v"}),
                      frozenset({"shift", "insert"})})
@@ -125,6 +131,9 @@ _TO_THE_ADDRESS = frozenset({chord("ctrl+l")})
 MAY_HAVE_MOVED = ("Not run: a click or a shortcut in this call may move the keyboard to a place that runs what is "
                   "typed as a command, so openSkydive cannot tell where the text would go. Send the click or shortcut "
                   "in a call of its own, then type in the next call.")
+MAY_ASK = ("Not run: input earlier in this call may open a question, such as whether to replace a file, and what comes after "
+           "it could answer that unseen. End the call with the Enter or click that saves, read the app, and go on in the next "
+           "call.")
 NOT_NAMED = ("Not run: this call does not show which app gets its input, and that may be one that runs it as a "
              "command. Write the app in this call, as in computer.app(\"its name\").type_text(...), and a place as a "
              "point or an element of that app.")
@@ -319,6 +328,10 @@ class CommandInput:
                  or opens and site.method in TYPES and site not in opens]
         # Before any question: what it says would leave out where the unclear input goes.
         why = next((why for site in reading.sites if not opens and (why := self._unclear(site, reading, apps))), None)
+        why = why or next((MAY_ASK for site in reading.sites if self._after_a_save(site, reading, apps)), None)
+        answers = [site for site in reading.sites if self._may_answer(site, reading, apps)] if not why else []
+        if answers and answers != sites:  # the same input may do both where an app that runs commands shows such a question
+            return MAY_ASK if sites else self._replaces(answers, reading, apps)
         if why or not sites:
             return why
         if self._typed is not None and self._typed[1] == moment and self._only_enter(reading, sites, self._typed[0]):
@@ -421,7 +434,7 @@ class CommandInput:
         if site.method in HARMLESS or site.method == "click" and self._only_focus(site):
             return None
         targets = self._targets(site, reading)
-        if UNNAMED in targets or apps.open and (UNKNOWN in targets or FRONT in targets and not apps.front_known):
+        if UNNAMED in targets or (apps.open or apps.answering) and (UNKNOWN in targets or FRONT in targets and not apps.front_known):
             return NOT_NAMED
         if any(self._kind(app, apps) is Kind.UNLISTED for app in targets):
             return NOT_OPEN
@@ -445,6 +458,56 @@ class CommandInput:
         moved = (FRONT in site.apps and any(self._switches(other, apps) for other in before)
                  or any(self._kind(app, apps) is Kind.HOST for app in targets) and any(map(self._may_open, before)))
         return MAY_HAVE_MOVED if moved else None
+
+    def _may_answer(self, site: Site, reading: Reading, apps: Apps) -> bool:
+        """Whether this may answer a question about replacing a file: anything sent to an app that shows one, whatever its
+        buttons say, as the app takes no other input then. Escape only takes the question back."""
+        if not apps.answering or site.method in HARMLESS or site.method == "press_key" and site.text is not None and (
+                chord(site.text) <= _ESCAPE):
+            return False
+        return self._to_any(site, reading, apps, apps.answering)
+
+    def _to_any(self, site: Site, reading: Reading, apps: Apps, of: Collection[str]) -> bool:
+        """Whether this may go to one of these apps. One that cannot be told may be any."""
+        def one(app: object) -> bool:
+            if app == FRONT:
+                return not apps.front_known or plain(apps.front_name) in of
+            if not isinstance(app, App):
+                return True
+            known = self._known_as(app, apps)
+            return any(name in of for name in known) or _kind(app, apps) is Kind.UNLISTED and not known & (
+                self._process.get(plain(app.selector)) or apps.windows.keys())
+        return any(map(one, self._targets(site, reading)))
+
+    def _after_a_save(self, site: Site, reading: Reading, apps: Apps) -> bool:
+        """Whether something before this, in the same call, may have opened that question: an Enter or a click in the
+        dialog that saves, which is open or which a shortcut of this call opens."""
+        if site.method in HARMLESS:
+            return False
+        targets, before = self._targets(site, reading), _before(site, reading) + ([] if reading.ordered else [site])
+        return any(self._may_press(other)
+                   and targets & self._targets(other, reading)
+                   and (apps.choosing and self._to_any(other, reading, apps, apps.choosing)
+                        or any(one.method == "press_key" and one.text is not None and chord(one.text) in _SAVES
+                               for one in _before(other, reading)))
+                   for other in before)
+
+    def _may_press(self, site: Site) -> bool:
+        """Whether this may press the button that saves."""
+        if site.method == "press_key" and site.text is not None and ("alt" in chord(site.text) or chord(site.text) == {"space"}):
+            return True
+        return _enters(site) or site.method in POINTS and not (site.method == "click" and self._only_focus(site))
+
+    def _replaces(self, sites: list[Site], reading: Reading, apps: Apps) -> Found:
+        """The question about input that may answer another one. It keeps the step's title, which says how."""
+        named = {app for site in sites for app in self._targets(site, reading)}
+        app = next(iter(named)) if len(named) == 1 else None
+        where = self._fit(app.selector if isinstance(app, App) else apps.front_name or "?")
+        files = {apps.answering[name] for name in apps.answering if name in (
+            self._known_as(app, apps) if isinstance(app, App) else {plain(apps.front_name)})} - {""}
+        question = (Message("ask.replacesFile", where=where, file=self._fit(next(iter(files)))) if len(files) == 1
+                    else Message("ask.replaces", where=where))
+        return Found(question, where, sites, more=True)
 
     def _switches(self, site: Site, apps: Apps) -> bool:
         """Another app may be in front after it: a shortcut for that, a key the code does not show, or a click on a
