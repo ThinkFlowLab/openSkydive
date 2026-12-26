@@ -11,7 +11,7 @@ from openskydive_bridge.arbiter import voice_pause
 from openskydive_bridge.languages import language
 from openskydive_bridge.live_gemini import GeminiLive
 from openskydive_bridge.live_port import LiveEvent
-from openskydive_bridge.live_voice import UNFINISHED_EN, UNFINISHED_ZH, VOICE_CANNOT_RESUME
+from openskydive_bridge.live_voice import ANSWER_SLOW_EN, ANSWER_SLOW_ZH, UNFINISHED_EN, UNFINISHED_ZH, VOICE_CANNOT_RESUME
 from openskydive_bridge.voice_decide import (ANSWER, DEFAULT, RESUME, Heard, State, accounts_for, decide, heard_out,
                                              recognizer_knows)
 
@@ -78,7 +78,8 @@ async def test_the_first_words_of_a_longer_sentence_allow_nothing_however_late_t
     await gemini.receive(WORDS(rest))
     await asyncio.sleep(0.05)
     assert allowed(app) == [] and app.of("done") == []
-    why = UNFINISHED_ZH if first == "可以" else UNFINISHED_EN
+    zh, en = (ANSWER_SLOW_ZH, ANSWER_SLOW_EN) if local else (UNFINISHED_ZH, UNFINISHED_EN)  # heard here too: only too long
+    why = zh if first == "可以" else en
     assert app.of("voice_intent")[-1].fields["note"] == why and app.of("voice_alert")[-1].fields["text"] == why
     await app.session.close()
 

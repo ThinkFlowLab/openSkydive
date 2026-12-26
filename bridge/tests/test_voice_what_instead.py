@@ -98,11 +98,11 @@ async def a_stopped_task(app):
 
 
 async def a_task_long_ago(app):
+    app.live._clock = lambda: 1000.0  # noqa: SLF001 - whole seconds: with others, 300 s later can count as a little less
     await app.voice_on()
     await app.start()
     await ended(app)
-    at = app.live._ended_at + 300  # noqa: SLF001
-    app.live._clock = lambda: at  # noqa: SLF001
+    app.live._clock = lambda: 1300.0  # noqa: SLF001
 
 
 @pytest.mark.parametrize("before", [no_task, a_stopped_task, a_task_long_ago])

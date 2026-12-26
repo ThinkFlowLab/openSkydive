@@ -120,10 +120,14 @@ _IN_FILES = _OPENS_NOTHING - {chord("ctrl+z"), chord("cmd+z")} | {chord(key) for
     "escape", "esc", "tab", "shift+tab", "backspace", "f5", "ctrl+n", "ctrl+t",
     *(before + key for before in ("", "shift+", "ctrl+") for key in ("left", "right", "up", "down", "home", "end",
                                                                      "pageup", "pagedown", "page_up", "page_down")))}
+# Puts the cursor into an address bar. It starts nothing itself: what is typed there is asked about, in a step of its own.
+_TO_THE_ADDRESS = frozenset({chord("ctrl+l")})
 # For the model, in place of a question: what is unclear here is how the call is written, which only it can change.
 MAY_HAVE_MOVED = ("Not run: a click or a shortcut in this call may move the keyboard to a place that runs what is "
                   "typed as a command, so openSkydive cannot tell where the text would go. Send the click or shortcut "
                   "in a call of its own, then type in the next call.")
+NAME_LEFT = ("Not run: something in this call may move the keyboard between a file's name and its Enter, so openSkydive cannot "
+             "tell where the Enter would go. End the call once the name is typed, then send the Enter in the next call.")
 NOT_NAMED = ("Not run: this call does not show which app gets its input, and that may be one that runs it as a "
              "command. Write the app in this call, as in computer.app(\"its name\").type_text(...), and a place as a "
              "point or an element of that app.")
@@ -371,7 +375,7 @@ class CommandInput:
         if Kind.COMMANDS in kinds:
             return site.method != "click" or not self._only_focus(site)
         line = site.method in TYPES and Kind.LAUNCHER in kinds
-        if line and site.method == "press_key" and site.text is not None and chord(site.text) in _NAMES_A_FILE:
+        if line and site.method == "press_key" and site.text is not None and chord(site.text) in _NAMES_A_FILE | _TO_THE_ADDRESS:
             line = False  # no line starts from it
         return line or self._acts_on_files(site, reading, apps)
 
@@ -383,7 +387,7 @@ class CommandInput:
             key, enters = site.method == "press_key", _enters(site)
             if enters and self._ends_a_name(site, reading, apps):
                 return False
-            if not enters and (not key or len(site.text.strip()) == 1 or chord(site.text) in _IN_FILES):
+            if not enters and (not key or len(site.text.strip()) == 1 or chord(site.text) in _IN_FILES | _TO_THE_ADDRESS):
                 return False
         return self._to_files(self._targets(site, reading), apps, any)
 
@@ -427,8 +431,8 @@ class CommandInput:
         if site.method not in TYPES:
             return None
         since = self._name_since(site, reading, apps) if _enters(site) and self._to_files(targets, apps, any) else None
-        if since is not None and any(since < place < site.place for place in reading.refocus):
-            return MAY_HAVE_MOVED  # the Enter would not go to the name; in a step of its own it is seen where it goes
+        if since is not None and any(since <= after < site.place and apps != site.apps for after, apps in reading.refocus):
+            return NAME_LEFT  # the Enter would not go to the name; in a step of its own it is seen where it goes
         before = _before(site, reading)
         if reading.ordered and self._to_files(targets, apps, all):
             # The key that opens a file's name puts the keyboard there, wherever a click before it was.

@@ -877,6 +877,7 @@ class Session:
             picture=self._voice_picture,
             progress=progress,
             question=self._open_question,
+            question_words=self._question_words,
             answer=answer,
             asking=lambda: self._running() and self._confirmations.waiting,
             soft_held=lambda: self._running() and self._arbiter.holder == VOICE_SOFT,
@@ -913,6 +914,10 @@ class Session:
                 or self._confirmations.pending(asked[1]) is None or not self._every_app_shown()):
             return None
         return asked[1], asked[2] if self._voice_screen else ""
+
+    def _question_words(self) -> str:
+        """The words of the question on screen, for this machine alone: to tell that the user only says them back."""
+        return self._asked[2] if self._open_question() is not None else ""
 
     def _every_app_shown(self) -> bool:
         return not self._private and not isinstance(self._scope, OneApp)

@@ -1789,7 +1789,9 @@ class Panel {
   private bringIntoView(state: OverlayState): void {
     const { phase, confirm, task } = state;
     if (phase === "confirm" && confirm !== null) {
-      const show = confirm.unseenYes > 0 ? () => this.showMore() : () => this.scrollTo(this.ask);
+      // A panel that just opened shows it from where it begins: paging on at once would pass over its first page unseen.
+      const more = confirm.unseenYes > 0 && this.broughtFor !== "";
+      const show = more ? () => this.showMore() : () => this.scrollTo(this.ask);
       this.bringOnce(`${confirm.id} ${confirm.picture} ${confirm.unseenYes}`, show);
     } else if (phase === "failed") this.bringOnce(`failed ${task}`, () => this.scrollTo(this.result));
     else this.broughtFor = "";

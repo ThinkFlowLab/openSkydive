@@ -14,7 +14,7 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   Outside Private mode, a task's first request also carries the names of the apps running then (each with its other
   names and its number of open windows, not their window titles), on Windows the name of your default browser (so that
   "the browser" opens that one; only the name, which openSkydive asks Windows for at each task's start and writes to no log itself), and, when the request names one app, that app's
-  accessibility text, read before the model asks for it. When a step names an app that is not found (on Windows also when not every installed app could be checked for that name), the names of the
+  accessibility text, read before the model asks for it. When a step names an app that is not found (on Windows also when not every installed app could be checked for that name), or gives an app number that the driver does not have now, the names of the
   running and installed apps go to the model with the error, so that it can use the right one. On Windows openSkydive reads
   the installed apps' names from the Start menu's list of apps for that error: names, not paths, at most about
   6000 characters, and it writes that list to no file (only `OPENSKYDIVE_BRAIN_TRACE`, a debugging switch described below, can put it in one). A name

@@ -1,4 +1,4 @@
-import { isPreviewDataUrl, isScreenText, isTarget, type AgentEvent, type Mode, type OverlayMode, type SteerState, type VoiceProvider, type VoiceSource, type VoiceState, type Say } from "./protocol";
+import { isPreviewDataUrl, isScreenText, isTarget, isVoiceEar, type AgentEvent, type Mode, type OverlayMode, type SteerState, type VoiceProvider, type VoiceSource, type VoiceState, type Say } from "./protocol";
 import { isDemoModel } from "./modelRef";
 import { wordsOf } from "./bridgeWords";
 import { fill, resolveUiLocale, textIn, type UiLocale } from "../i18n";
@@ -146,6 +146,8 @@ export interface ConfirmRequest {
   returnTo: View | null;
   /** The pill has no room for the whole of it, or it holds a command to be run (`whole`), which is read in the panel. */
   tall: boolean;
+  /** The person made the bar small on it: only a yes, or they, open it again. */
+  folded: boolean;
   /** How many spoken yeses came before the whole question was in view: each brings more of it there. */
   unseenYes: number;
 }
@@ -922,7 +924,8 @@ function close(state: OverlayState): OverlayState {
   // Words heard so far go, as in a closed prompt.
   const draft = withoutHeard(state);
   if (state.view === "panel" && !isRunning(state.phase)) return { ...toIdle(state), draft };
-  return { ...state, view: "pill", focused: false, invited: false, draft };
+  const confirm = state.confirm === null ? null : { ...state.confirm, folded: true };
+  return { ...state, view: "pill", focused: false, invited: false, draft, confirm };
 }
 
 function settled(state: OverlayState): OverlayState {
@@ -995,10 +998,17 @@ function reduceWork(state: OverlayState, action: Work): OverlayState {
 const reduceAsk = (state: OverlayState, action: AskAction): OverlayState =>
   action.type === "ui/tallQuestion" ? tallQuestion(state, action.id) : tooEarlyYes(state);
 
-/** A spoken yes to a question that may not be allowed yet: the panel opens on it, and the bar says what to do. */
+/**
+ * A spoken yes that is not taken: the panel opens on a question that was not all seen, and the bar says what to do. One
+ * waits for a pause to end, or for a new instruction on its way, which may withdraw the question.
+ */
 function tooEarlyYes(state: OverlayState): OverlayState {
   const { confirm, view, phase } = state;
-  if (confirm === null || phase !== "confirm") return state;
+  const { ask } = textIn(state.uiLocale).bar;
+  if (confirm === null) return state;
+  if (phase === "paused") return { ...state, voiceAlert: ask.yesPaused, earlyYes: false };
+  if (phase !== "confirm") return state;
+  if (canAllow(state)) return { ...state, voiceAlert: ask.yesBehindWords, earlyYes: false };
   const returnTo = view === "panel" ? confirm.returnTo : view;
   return { ...state, view: "panel", voiceAlert: unseenYes(confirm, state.uiLocale), earlyYes: true, confirm: { ...confirm, returnTo, unseenYes: confirm.unseenYes + 1 } };
 }
@@ -1067,6 +1077,9 @@ function reduceUi(state: OverlayState, action: Exclude<UiAction, MicAction | Gui
     case "ui/reuse":
       return reuse(state, action.text);
     case "ui/answer":
+      // A no counts in a pause too: the step does not run, and the pause stays.
+      if (!action.allow && state.phase === "paused" && state.resumeTo === "confirm")
+        return { ...state, resumeTo: "thinking", confirm: null, ...viewAfterQuestion(state, state.confirm) };
       if (state.phase !== "confirm" || (action.allow && !canAllow(state))) return state;
       return { ...state, phase: "thinking", confirm: null, ...viewAfterQuestion(state, state.confirm) };
     case "ui/pictureShown":
@@ -1112,7 +1125,22 @@ function pictureDrawn(state: OverlayState, id: string, picture: "shown" | "missi
 function tallQuestion(state: OverlayState, id: string): OverlayState {
   const { confirm, view } = state;
   if (confirm === null || confirm.id !== id || view === "panel") return state;
-  return { ...state, confirm: { ...confirm, tall: true } };
+  return shownToAnswer({ ...state, confirm: { ...confirm, tall: true } });
+}
+
+/** Whether the open question may be answered aloud: the bridge offers it to the voice under the same terms. */
+const answeredAloud = ({ liveVoice, voiceApprovals, sharing }: OverlayState): boolean =>
+  liveVoice.on && isVoiceEar(liveVoice.provider) && voiceApprovals && sharing.kind === "all";
+
+/**
+ * A question that may be allowed in the panel alone opens there when the person may answer it aloud: they may never touch
+ * the bar, and a yes to a question on the pill could not count. It takes no keyboard, and goes back once answered. One that
+ * they made small stays so.
+ */
+function shownToAnswer(state: OverlayState): OverlayState {
+  const { confirm, view } = state;
+  if (confirm === null || view === "panel" || confirm.folded || !panelOnly(confirm) || !answeredAloud(state)) return state;
+  return { ...state, view: "panel", confirm: { ...confirm, returnTo: view } };
 }
 
 /** A part counts as seen only for the open question, while the panel shows it, with its picture drawn if it has one. */
@@ -1155,6 +1183,7 @@ function confirmOf(event: Extract<AgentEvent, { type: "confirm" }>): ConfirmRequ
     returnTo: null,
     tall: whole,
     unseenYes: 0,
+    folded: false,
   };
 }
 
@@ -1211,7 +1240,7 @@ function reduceTaskEvent(
     case "confirm": {
       // One that follows another in a panel opened for that goes back to the same view.
       const confirm = { ...confirmOf(event), returnTo: state.confirm === null ? null : state.confirm.returnTo };
-      return { ...state, phase: "confirm", confirm };
+      return shownToAnswer({ ...state, phase: "confirm", confirm });
     }
     case "paused":
       return withSaid({
