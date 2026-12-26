@@ -13,7 +13,7 @@ from .controls import Control, controls
 from .driver_options import unseen_click
 from .element_check import LOOK_TITLE
 from .element_labels import result_text
-from .instant import APP_PREFIX, MARKER_SENT, InstantStep, not_done
+from .instant import APP_PREFIX, MARKER_PRESSED, MARKER_SENT, InstantStep, not_done
 from .instant_agent import InstantAgent, WindowNotFound
 from .messages import Message
 from .openjiuwen_shapes import AgentFailed
@@ -57,9 +57,7 @@ class AimedAgent(InstantAgent):
         return self._click(step, command, found)
 
     def _is_for_the_agent(self, why: str) -> bool:
-        lines = why.splitlines()  # "none": the driver sent nothing, because it found no sure way to press this control
-        return (why in (MENU_CLOSES, WRITE_THE_NUMBER) or self._authorize.not_done() is not None
-                or "Effect: none" in lines and "Effect: possible" not in lines)
+        return why in (MENU_CLOSES, WRITE_THE_NUMBER) or self._authorize.not_done() is not None
 
     def _worded(self, code: str, chinese: str, zh: bool) -> Message:
         message = Message(code, name=self._control.name)
@@ -75,7 +73,7 @@ class AimedAgent(InstantAgent):
         app = json.dumps(self._app)
         return replace(
             step, title=title, verified_summary=done, sent_summary=sent, dry_summary=dry, skipped_summary=skipped,
-            code=f"computer.app({app}).element({control.number}).{press}\nprint({json.dumps(MARKER_SENT)})",
+            code=f"computer.app({app}).element({control.number}).{press}\nprint({json.dumps(MARKER_PRESSED)})\nprint({json.dumps(MARKER_SENT)})",
             skip_postwrite_observe=bool(quick))
 
     async def _still_there(self) -> str | None:

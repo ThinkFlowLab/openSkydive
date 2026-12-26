@@ -37,6 +37,8 @@ from .hands_off import OWN_SLACK, HandsOff, may_drag
 from .kept_names import KeptNames, StoredStep
 from .task_outcome import TaskOutcome, app_blocker
 from .textedit_save import TextEditSave
+from .undo_log import UndoLog
+from .quoted_text import unquoted
 from .redact import Redactor
 from .run import Run
 from .app_bindings import bound_apps
@@ -100,9 +102,9 @@ def _apps_in(text: str) -> dict[int, tuple[str, tuple[str, ...], int | None]]:
     """The apps an app list shows, by number: name, window titles, and how many windows (None: not said)."""
     listed: dict[int, tuple[str, tuple[str, ...], int | None]] = {}
     for number, name, count, titles in _LISTED.findall(text):
-        name = _unquoted(name)
+        name = unquoted(name)
         if name and int(number) not in listed:
-            shown = tuple(t for t in (_unquoted(q) for q in _TITLE.findall(titles)) if t)
+            shown = tuple(t for t in (unquoted(q) for q in _TITLE.findall(titles)) if t)
             listed[int(number)] = (name, shown, int(count) if count else None)
     return listed
 
@@ -130,14 +132,6 @@ def _lists_apps(code: str) -> bool:
         return False
     return any(isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                and node.func.attr == "list_apps" for node in ast.walk(tree))
-
-
-def _unquoted(text: str) -> str | None:
-    try:
-        value = ast.literal_eval(text)
-    except (ValueError, SyntaxError):
-        return None
-    return value if isinstance(value, str) else None
 
 
 NOT_RUN = {
@@ -486,12 +480,14 @@ class Authorizer:
         self._aimed = False  # a global click or drag of the agent's has said where keys go
         self._keys_go_to: int | None = None  # in front when that click or drag ended (macOS)
         self._step: str | None = None  # the code of the step that took over and is running
+        self._real_keys = False  # the step that runs may press one chord on the person's keyboard (``real_keys_next``)
         self._takeover_until = float("-inf")  # the end of the tail after the last takeover step (TAKEOVER_TAIL_S)
         self._step_repeats = False  # that step is a click of repeated clicking the user agreed to
         # Global input that the gate does not see, used by a step or to be expected here: every later input step counts.
         self._missed = hands_only_taking_over and app_input_takes_over
         self.outcome: TaskOutcome | None = None
         self.save: TextEditSave | None = None
+        self.undo: UndoLog | None = None  # where this run's typing is kept for an undo; set by the session
         # The user's own words for this task, as typed or said, without what the session puts around them: the
         # agent's first look (first_look.py) names the app from them. Set by the session; "" when there are none.
         self.asked_for = ""
@@ -691,6 +687,7 @@ class Authorizer:
         if note := self.before_dispatch():
             return note
         self._step = code if taking_over or continuing else None
+        self._real_keys = False
         self._step_repeats = agreed
         self._drags |= drags_held(code) if taking_over else set()
         self._kept.allow(StoredStep(code, self._labels.of(code), self.outcome))
@@ -738,6 +735,10 @@ class Authorizer:
     def _app_name(self, number: int) -> str | None:
         listed = self._apps.listed.get(number)
         return listed[0] if listed is not None else None
+
+    def app_is(self, number: int, name: str) -> None:
+        """The driver's number for an app that an earlier task of the bridge's own found, for a step that says only the number."""
+        self._apps.listed = {**self._apps.listed, number: (name, (), None)}
 
     def _apps_of(self, code: str, names: dict | None) -> set[str] | None:
         """The names of the apps this step binds, or None where one is not known."""
@@ -1046,6 +1047,13 @@ class Authorizer:
             return None  # in Private mode, by its name only the shared app
         return name, titles
 
+    def app_name_of(self, code: str) -> str | None:
+        """The name of the app the code binds first, by which another driver process finds it too."""
+        app = self._app_of(code)
+        if app is None or self._apps.unsure(app[0]):
+            return None
+        return self._apps.of(app[0]) or app[0]  # an id of the driver's stands for the app only in its own process
+
     async def _show_app(self, code: str) -> None:
         """Bring the app this step binds forward, unless it is the one last brought forward (see the class).
 
@@ -1158,6 +1166,11 @@ class Authorizer:
         """How many times this run has been held so far (paused, or stopped): work can tell it was."""
         return self._arbiter.epoch
 
+    @property
+    def free(self) -> bool:
+        """Whether nothing holds the run now: no pause, no stop, and nobody speaking to it."""
+        return self._arbiter.free
+
     def step_ended(self, kind: str, data: Mapping[str, Any]) -> None:
         """A step is over: read where it left the front app, and note global input nobody asked about."""
         code, self._step = self._step, None
@@ -1172,8 +1185,7 @@ class Authorizer:
             return
         used = kind == "tool_result" and used_global_input(data.get("result"))
         if used and code is None:
-            log.warning("A step used the mouse and keyboard but was not recognised as doing so before it ran")
-            self._missed = True
+            self._used_unannounced()
         self._noted_now()  # an earlier read still going is applied first, in order
         if code is not None:  # a step the gate missed may have left the user's own choice in front: not noted
             if self._foreground is None or self._give_back_after_step or not self._step_repeats:
@@ -1286,6 +1298,20 @@ class Authorizer:
                 return True
             await asyncio.sleep(0.05)
         return self._front() == app
+
+    async def real_keys_next(self) -> None:
+        """The step just allowed is a command of the person's that presses its one chord on their keyboard (Instant, on
+        Windows). The driver does that only in the window in front, which a browser is not while the bar has the keyboard."""
+        self._real_keys = True
+        await self._bar_let_go()
+
+    def _used_unannounced(self) -> None:
+        """A step used the mouse or keyboard and the gate had not seen that it would."""
+        if self._real_keys:
+            self._real_keys = False
+            return
+        log.warning("A step used the mouse and keyboard but was not recognised as doing so before it ran")
+        self._missed = True
 
     async def _bar_let_go(self) -> bool:
         """Whether openSkydive's bar is not in front, within BRING_LIMIT: it gives the keyboard back only after the

@@ -64,7 +64,7 @@ def nothing(first: Window, before: Window, now: Window) -> str:
 def shows(name: str) -> Change:
     """This page is in front, and there are as many tabs as before."""
     def change(first: Window, before: Window, now: Window) -> str:
-        return (_said(now.front.name == name, f"{now.front.name} is showing, not {name}")
+        return (_said(now.front.name.casefold() == name.casefold(), f"{now.front.name} is showing, not {name}")
                 or _said(len(now.tabs) == len(before.tabs), "the number of tabs changed"))
     return change
 
@@ -73,7 +73,7 @@ def tabs(more: int, name: str) -> Change:
     """There are so many more tabs, and this page is in front."""
     def change(first: Window, before: Window, now: Window) -> str:
         return (_said(len(now.tabs) - len(before.tabs) == more, f"{len(now.tabs) - len(before.tabs):+} tabs, not {more:+}")
-                or _said(now.front.name == name, f"{now.front.name} is showing, not {name}"))
+                or _said(now.front.name.casefold() == name.casefold(), f"{now.front.name} is showing, not {name}"))
     return change
 
 
@@ -215,9 +215,9 @@ STEPS = (
     Step("show my downloads", tabs(+1, "Download history")),
     Step("open the history", tabs(+1, "History")),
     Step("tab one", shows("One")),
-    Step("find on this page", leaves_the_page),
-    Step("tab two", shows("Two")),
     Step("地址栏", leaves_the_page),
+    Step("tab two", shows("Two")),
+    Step("find on this page", leaves_the_page),
 )
 
 

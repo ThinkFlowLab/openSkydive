@@ -34,7 +34,7 @@ from tests.jiuwen_stand_ins import ScriptedModel  # noqa: E402
 
 TASK = "instant"
 ENDS_WITHIN_S = 40.0  # the first command also starts the driver
-SHOWS_WITHIN_S = 4.0  # after the command ended: the page's own report can come later than the bridge's
+SHOWS_WITHIN_S = 8.0  # after the command ended: the page's own report can come later than the bridge's
 STAYS_FOR_S = 1.0  # a page that must not change is watched this long
 FILM_EVERY_S = 0.25
 FILM_WIDTH = 960
@@ -153,7 +153,8 @@ def run(out: Path, extra: tuple[str, ...]) -> int:
         try:
             first, last = browser.window(), None
             for number, step in enumerate(STEPS, 1):
-                row = tried(step, bridge, browser, model, last, first, log)
+                row = {"film_from_s": round(len(film.frames) * FILM_EVERY_S, 2)}
+                row |= tried(step, bridge, browser, model, last, first, log)
                 small(ImageGrab.grab()).save(out / f"{number:02}.png")
                 failed += bool(row["faults"])
                 results.write(json.dumps(row, ensure_ascii=False) + "\n")

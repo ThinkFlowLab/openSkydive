@@ -489,7 +489,8 @@ async def test_the_click_goes_to_the_program_that_was_read_and_is_quick_where_th
     desktop = Shop(*SAVE)
     assert (await said("click save", desktop))[0] == "Pressed “Save”."
     assert desktop.codes[1:] == ['computer.app("instance:A:1").element(4).read()',
-                                 'computer.app("instance:A:1").element(4).click(observe="none")\nprint("INSTANT_SENT")']
+                                 'computer.app("instance:A:1").element(4).click(observe="none")\n'
+                                 'print("INSTANT_PRESSED")\nprint("INSTANT_SENT")']
 
 
 @pytest.mark.asyncio
@@ -554,7 +555,7 @@ UNSURE = "openSkydive cannot tell whether it pressed “Save”. Look at the app
 @pytest.mark.parametrize("error, summary", (
     ("ComputerUseError: click: hit_mismatch.\nEffect: none", "Planner handled it."),
     ("ComputerUseError: click: lost.\nEffect: possible", UNSURE), ("ComputerUseError: lost.\n4 text Effect: none", UNSURE),
-    ("1.\nEffect: none\n2.\nEffect: possible", UNSURE),
+    ("INSTANT_PRESSED\nNameError: x\nEffect: none", UNSURE),
 ))
 async def test_a_click_that_the_driver_did_not_send_is_for_the_agent_and_one_it_may_have_sent_is_not(error, summary):
     desktop = Shop(*SAVE)
