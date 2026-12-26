@@ -1745,6 +1745,30 @@ def test_a_call_the_agent_refuses_for_old_numbers_drops_the_rest_of_its_reply_an
     assert STALE_IDS in steps_answer and live_brain.RESET_DROPPED in steps_answer  # the model is told what did not run
 
 
+def test_a_click_by_number_after_a_missed_point_is_not_taken_for_missed():
+    pic = png(100, 100)
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Go", at=[300, 500])],
+               [act(3, "click", app=1, title="Tick", element=4)], [act(4, "finish", answer="Done")]])
+    history = [SYSTEM, {"role": "user", "content": "Go"}]
+    ask(b, history)
+    for call_id in ("c1", "c2", "c3"):
+        history += result(call_id, DONE, pic)
+        reply = ask(b, history)
+    assert reply.text == "Done"
+
+
+def test_a_point_that_missed_in_three_groups_may_still_be_clicked_alone():
+    pic, first = png(100, 100), {"do": "click", "title": "Go", "at": [300, 100]}
+    b = brain([[act(1, "look", app=1)], *([steps(n, 1, first, {**first, "at": [300, n * 100]})] for n in (2, 3, 4)),
+               [act(5, "click", app=1, title="Go", at=[300, 100])], [act(6, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Go"}]
+    ask(b, history)
+    for call_id in ("c1", "c2~1~g", "c3~1~g", "c4~1~g"):
+        history += result(call_id, DONE, pic)
+        reply = ask(b, history)
+    assert reply.calls[0]["id"] == "c5"
+
+
 def test_the_same_actions_giving_the_same_picture_twice_are_said_and_not_run_a_third_time_before_a_look():
     pic, other = png(100, 100), png(100, 101)
     press = lambda i: steps(i, 1, {"do": "click", "title": "1", "element": 1}, {"do": "click", "title": "+", "element": 2})
