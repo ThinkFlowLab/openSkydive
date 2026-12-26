@@ -6,6 +6,8 @@ answer and loses why OpenAI ended one. It also cannot change its key between two
 
 import asyncio
 import json
+import logging
+import re
 from collections.abc import AsyncIterator, Iterator, Mapping
 from typing import cast
 
@@ -23,6 +25,7 @@ from .model_proxy import direct
 from .plan_access import PlanAccess
 from .sse import events
 
+_LOG = logging.getLogger(__name__)
 CONNECT_S = 30.0
 KEPT_S = 60.0  # how long a connection waits for the next step, as openJiuwen has it for its other clients
 WAITS_S = (2.0, 5.0)  # before a call is made again: OpenAI was not there, or the connection broke
@@ -35,8 +38,11 @@ TOLD = {
     "subscription_sharing_unsupported_capability": "unsupported", "subscription_sharing_route_not_supported": "unsupported",
     "subscription_sharing_invalid_user": "notAccepted", "chatpass_v2_scope_not_authorized": "planOff",
     "chatpass_v2_invalid_authorization_context": "planOff",
+    # Codes and types of OpenAI's servers (https://developers.openai.com/api/docs/guides/error-codes, read 2026-12-26).
+    "server_is_overloaded": "unavailable", "slow_down": "unavailable", "server_error": "unavailable", "service_unavailable_error": "unavailable",
 }
-STATUSES = {401: "notAccepted", 403: "notAllowed", 503: "unavailable"}  # for an answer without one of those codes
+STATUSES = {401: "notAccepted", 403: "notAllowed", **dict.fromkeys((500, 502, 503, 504), "unavailable")}  # for an answer without one of those codes
+_CODE = re.compile(r"[\w.-]{1,80}")
 Json = dict[str, object]
 
 
@@ -65,12 +71,13 @@ class BrokeOff(ConnectionError):
 def _refusal(status: int, body: object, model: str) -> RuntimeError:
     """``status``: 200 for a reply that OpenAI ended itself."""
     match body:
-        case {"error": {"code": str(code)} as error}:
-            told, what = TOLD.get(code), str(error.get("param") or code)
+        case {"error": {**error}}:
+            code, kind, param = (str(error.get(name) or "") for name in ("code", "type", "param"))
         case _:
-            told, what = None, ""
-    told = told or STATUSES.get(status)
-    return PlanRefused(told, model, what) if told else Refused(status, body)
+            code = kind = param = ""
+    _LOG.warning("OpenAI refused a call on the ChatGPT plan: HTTP %d, code %s", status, code if _CODE.fullmatch(code) else "none")
+    told = TOLD.get(code) or TOLD.get(kind) or STATUSES.get(status)
+    return PlanRefused(told, model, param or code) if told else Refused(status, body)
 
 
 class PlanTransport(OpenAIAccountResponsesTransport):
@@ -154,6 +161,8 @@ class ChatGPTClient(OpenAIModelClient):
         body = cast(Json, super()._build_responses_request_body(**asked))
         instructions, items = conversation(self._convert_messages_to_dict(asked["messages"]))
         effort = cast(Json, body.get("reasoning") or {}).get("effort")  # some versions of openJiuwen add a mode of their own
+        if tools := cast(list[Json], body.get("tools")):  # OpenAI may make every field of a tool required otherwise
+            body["tools"] = [{"strict": False, **tool} for tool in tools]
         return {**{name: value for name, value in body.items() if name in SENT}, **({"reasoning": {"effort": effort}} if effort else {}),
                 "instructions": clean_unicode(instructions), "input": clean_unicode(items), "store": False}
 
