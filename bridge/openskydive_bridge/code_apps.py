@@ -108,6 +108,11 @@ class Site:
     elements: Values = _NONE  # every element it may act on, also one a name holds
     window: object = None  # the window the call names; ``UNKNOWN`` when that is not a plain number
     plain: bool = False  # a left click, once
+    path: tuple[int, ...] = ()  # the branches of the code it is in, from the outside in: () runs whenever the code does
+
+    def surely_after(self, other: "Site") -> bool:
+        """Whether the other has run whenever this does. Only where the reading is ``ordered``."""
+        return other.place < self.place and self.path[:len(other.path)] == other.path
 
 
 @dataclass
@@ -119,6 +124,9 @@ class Reading:
     named: Values = _NONE  # every app the code has in hand, whether or not input is sent through it
     refocuses: bool = False  # it may move the focus or close something
     holders: frozenset[str] = frozenset()  # names that may stand for a list or an object others hold too
+    ordered: bool = False  # each input runs once at most, in the order of the sites, whatever else the code does
+    whole: bool = False  # and none of them is in a branch: where the code runs to its end, each has run
+    refocus: tuple[tuple[int, int], ...] = ()  # where it may move the focus or close something
 
 
 class CodeApps:
@@ -180,6 +188,7 @@ class _Reader:
         self.ever = dict(names)
         self.sites: dict[tuple[int, str], Site] = {}
         self.functions: list[ast.AST] = []
+        self.seen: set[int] = set()  # the expressions read so far
         self.in_play: Values = _NONE  # every app the code names, for a function's parameters
         self.module: dict[str, Values] | None = None  # inside a function: the names outside it
 
@@ -189,8 +198,24 @@ class _Reader:
         for _ in range(2):
             for function in list(self.functions):
                 self.function(function, final=True)
+        order = _Order(tree, {node for node, _ in self.sites}, self.left_out(tree))
+        for (node, _), site in self.sites.items():
+            site.path = order.paths.get(node, ())
         return Reading(code, sorted(self.sites.values(), key=lambda s: s.place), self.env,
-                       _both(self.env, self.ever), self.in_play, self.refocuses, frozenset(self.holders))
+                       _both(self.env, self.ever), self.in_play, self.refocuses, frozenset(self.holders),
+                       order.known, order.known and not any(order.paths.values()), tuple(order.refocus))
+
+    def left_out(self, tree: ast.Module) -> bool:
+        """Reads what was not come across so far (an annotation, a base of a class, what ``del`` is given), as it may hold
+        input too. Whether that may do something, in no known order."""
+        does = False
+        for node in ast.walk(tree):  # what holds another comes before it
+            if not isinstance(node, ast.expr) or id(node) in self.seen or not isinstance(getattr(node, "ctx", None),
+                                                                                       (ast.Load, type(None))):
+                continue
+            does |= any(isinstance(part, (ast.Call, ast.NamedExpr, ast.Await)) for part in ast.walk(node))
+            self.value(node)
+        return does
 
     # --- statements
 
@@ -241,6 +266,8 @@ class _Reader:
                 for _ in range(2):
                     self.block(node.body, False)
                     for handler in node.handlers:
+                        if handler.type is not None:
+                            self.value(handler.type)
                         self.block(handler.body, False)
                     self.block(node.orelse, False)
                     self.block(node.finalbody, False)
@@ -361,6 +388,7 @@ class _Reader:
     # --- expressions
 
     def value(self, node: ast.expr) -> Values:
+        self.seen.add(id(node))
         values = self._value(node)
         self.in_play |= _apps(values)
         texts = sum(isinstance(v, _Text) for v in values)
@@ -488,8 +516,16 @@ class _Reader:
         elements = frozenset(v for v in base if isinstance(v, _Element))
         window = next((k.value for k in call.keywords if k.arg == "window"), None) if call is not None else None
         self.site(node, method, apps, text, pointed or _element_of(inner), _COMPUTER in base, elements,
-                  window.value if isinstance(window, ast.Constant) else UNKNOWN if window is not None else None,
+                  self.number(window) if window is not None else None,
                   call is not None and _plain_click(call))
+
+    def number(self, node: ast.expr) -> object:
+        """The one number this is, or ``UNKNOWN``."""
+        if isinstance(node, ast.Constant):
+            return node.value
+        values = self.value(node)
+        numbers = [v.value for v in values if isinstance(v, _Number)]
+        return numbers[0] if len(values) == 1 and numbers else UNKNOWN
 
     def text(self, method: str, call: ast.Call) -> str | None:
         if method not in TYPES or any(isinstance(a, ast.Starred) for a in call.args):
@@ -502,13 +538,13 @@ class _Reader:
 
     def site(self, node: ast.AST, method: str, apps: Values, text: str | None, element: int | None,
              shared: bool = False, elements: Values = _NONE, window: object = None, plain: bool = False) -> None:
-        place = (getattr(node, "end_lineno", 0) or 0, getattr(node, "end_col_offset", 0) or 0)
-        new = Site(method, apps, text, element, place, shared, elements, window, plain)
+        new = Site(method, apps, text, element, _place(node), shared, elements, window, plain)
         key = (id(node), method)
         self.sites[key] = _merged(self.sites.get(key), new)
 
     def call(self, node: ast.Call) -> Values:
         function = node.func
+        self.seen.add(id(function))
         if isinstance(function, ast.Attribute):
             base = self.value(function.value)
             what = self.attribute(function, base, function.attr, function.value, node)
@@ -571,6 +607,116 @@ class _Reader:
             apps.add(App(name) if name else UNNAMED)
         read = all(isinstance(v, (_Text, _Number, App)) or v in _IS_APP for v in values)
         return frozenset(apps) if apps and read else frozenset(apps) | {UNNAMED}
+
+
+class _Order:
+    """When the input in some code runs. Only what is written in a way known here counts: each input must be met on a walk
+    that goes through the code as it runs. One that is not, in a loop, a function or anything else the walk does not go
+    into, is not known to run once, and with it the code is not. What the code does elsewhere, with text it has read,
+    tells nothing about that.
+
+    ``known``: each input runs once at most, in the order it is written. ``paths``: the branches each one is in."""
+
+    def __init__(self, tree: ast.Module, sites: set[int], unread: bool) -> None:
+        self.paths: dict[int, tuple[int, ...]] = {}
+        self._branches = 0
+        self._whole = True  # the walk goes through all of the code
+        self._block(tree.body, ())
+        nodes = list(ast.walk(tree))
+        methods = {id(node): node for node in nodes if isinstance(node, ast.Attribute) and node.attr in INPUT_METHODS}
+        self.refocus = [_place(node) for node in methods.values() if node.attr in REFOCUS]
+        called = {id(node.func) for node in nodes if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)}
+        inputs = sites | methods.keys()
+        places = {id(node): _place(node) for node in nodes if id(node) in inputs}
+        met = [places[one] for one in self.paths if one in inputs]
+        self.paths = {one: path for one, path in self.paths.items() if one in inputs}
+        self.known = (not unread and self.paths.keys() == inputs and met == sorted(met)
+                      # A method that is kept or handed on may be called anywhere: then all of the code counts.
+                      and (self._whole or inputs <= called)
+                      and not any(isinstance(node, _LATER) and any(map(_gives_outside, ast.walk(node))) for node in nodes))
+
+    def _block(self, body: Iterable[ast.AST], path: tuple[int, ...]) -> None:
+        for node in body:
+            self._walk(node, path)
+
+    def _branch(self, body: Iterable[ast.AST], path: tuple[int, ...]) -> None:
+        self._branches += 1
+        self._block(body, (*path, self._branches))
+
+    def _walk(self, node: ast.AST | None, path: tuple[int, ...]) -> None:
+        """Goes through what runs in the order in which it runs, and leaves out what it cannot say that of."""
+        match node:
+            case None | ast.Constant() | ast.Name() | ast.Pass() | ast.Import() | ast.ImportFrom():
+                parts = []
+            case ast.If(test=test, body=body, orelse=orelse):
+                self._walk(test, path)
+                self._branch(body, path)
+                self._branch(orelse, path)
+                parts = []
+            case ast.IfExp(test=test, body=body, orelse=orelse):
+                self._walk(test, path)
+                self._branch([body], path)
+                self._branch([orelse], path)
+                parts = []
+            case ast.BoolOp(values=[first, *others]) | ast.Compare(left=first, comparators=others):
+                self._walk(first, path)
+                self._branch(others, path)
+                parts = []
+            case ast.Try(body=body, handlers=handlers, orelse=orelse, finalbody=final):
+                self._branch(body, path)
+                for handler in handlers:  # not its type: that runs only when something failed
+                    self._whole &= isinstance(handler.type, (ast.Name, ast.Attribute, type(None)))
+                    self._branch(handler.body, path)
+                self._branch(orelse, path)
+                self._branch(final, path)
+                parts = []
+            case ast.Assign(targets=targets, value=value):
+                parts = [value, *targets]
+            case ast.AnnAssign(target=target, value=value):  # not the annotation, which may never run
+                parts = [value, target]
+            case ast.NamedExpr(target=target, value=value):
+                parts = [value, target]
+            case ast.Call(func=ast.Attribute(value=held) as function, args=args, keywords=named):
+                self._block([held, *args, *(one.value for one in named)], path)
+                self.paths[id(function)] = path  # what it is given runs first
+                parts = []
+            case ast.Call(func=function, args=args, keywords=named):
+                parts = [function, *args, *(one.value for one in named)]
+            case ast.Dict(keys=keys, values=held):
+                parts = [part for pair in zip(keys, held) for part in pair]
+            case ast.Subscript(value=held, slice=index):
+                parts = [held, index]
+            case ast.BinOp(left=left, right=right):
+                parts = [left, right]
+            case ast.FormattedValue(value=value, format_spec=form):
+                parts = [value, form]
+            case ast.JoinedStr(values=parts) | ast.List(elts=parts) | ast.Tuple(elts=parts) | ast.Set(elts=parts):
+                pass
+            case (ast.Expr(value=value) | ast.Attribute(value=value) | ast.Starred(value=value)
+                  | ast.UnaryOp(operand=value)):
+                parts = [value]
+            case _:
+                self._whole = False
+                return
+        self._block(parts, path)
+        if node is not None:
+            self.paths.setdefault(id(node), path)
+
+
+# What these hold may run later than where it is written.
+_LATER = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp,
+          ast.GeneratorExp)
+
+
+def _gives_outside(node: ast.AST) -> bool:
+    """Whether this may change, from inside a function or a comprehension, what something outside it holds."""
+    return (isinstance(node, (ast.Global, ast.Nonlocal, ast.NamedExpr, ast.AugAssign))
+            or isinstance(node, ast.Attribute) and node.attr in _ADDS
+            or isinstance(node, (ast.Attribute, ast.Subscript)) and not isinstance(node.ctx, ast.Load))
+
+
+def _place(node: ast.AST) -> tuple[int, int]:
+    return getattr(node, "end_lineno", 0) or 0, getattr(node, "end_col_offset", 0) or 0
 
 
 # What puts a value into a container: the methods of Python's own, and the functions of heapq and bisect.
