@@ -4083,7 +4083,7 @@ class LiveVoice:
         if asked is None or turn.asked or turn.faint or self._only_echo(turn):
             return
         if not turn.local_words.strip() and self._a_word_or_two(turn):
-            return  # no change to the step: a "yes" that only the cloud heard
+            return  # most likely a "yes"; a short correction ("改成李四") is not told from one
         lost = self._lost_at[1] if self._lost_at[0] == asked[0] else []
         self._lost_at = asked[0], self._with_lost(lost, turn)
         if not turn.loss_told:
