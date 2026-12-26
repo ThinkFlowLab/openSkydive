@@ -10,13 +10,13 @@ import json
 import logging
 import sys
 import time
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, NamedTuple
 
-from . import code_loop
+from . import code_loop, point_labels
 from .agent_port import Authorize, OnEvent
 from .code_check import KNOWN, check
 from .code_loop import CLEARED_SAID, NAMES_GONE, Cut, Worker, begin_run, limited, reset_when_held
-from .app_bindings import Bindings
+from .app_bindings import Aim, Bindings, resolve
 from .element_check import LOOK_TITLE, RECHECK_AFTER, ElementCheck, aimed, not_held
 from .driver_options import background_input
 from .id_ledger import (OLD_NUMBERS_NOTE, PLANNED_BEFORE, READ_FOR_YOU, RENUMBERED_SAID, STALE_IDS, UNREAD, UNREAD_READ,
@@ -39,6 +39,8 @@ from .openjiuwen_shapes import AgentFailed, Call, answer_text, argument_names, a
 from .first_look import exchange, look_code, named_apps, running_apps
 from . import open_first
 from .restart import Refresher, with_apps
+from .point_labels import GivenPictures, PointLabels, Seen, to_ask_about
+from .screen_text import recognizer
 from .screenshot_budget import ScreenshotBudget
 
 GATED_TOOL = "computer_use"
@@ -127,6 +129,8 @@ class RealAgent:
         # (``_driver_renewed``).
         self.ledger = IdLedger()  # which element numbers the model may use, per driver session (id_ledger.py)
         self._conversation: str | None = None  # the last run's
+        self._pictures = GivenPictures()
+        self._unchecked_task: Authorize | None = None  # the task whose clicks at a point are no longer read: one read was cut short
         self._bindings = Bindings()  # the app handles earlier calls left in the worker (app_bindings.py)
         self._denied = False  # macOS denied the driver a permission in this task
         self._takes_agreed: bool | None = None  # whether the driver has patch 0047
@@ -539,7 +543,22 @@ class RealAgent:
                             given_back=lambda: before_dispatch(cancelled=True), mark=self._mark,
                             stale=self._outdated, names=lambda: self._bindings.names(self.session),
                             judged_look=judged, stale_note=self._outdated_note,
-                            admitted=getattr(authorize, "admitted", not_held), around=around)
+                            admitted=getattr(authorize, "admitted", not_held), around=around,
+                            points=self._point_labels())
+
+    def _point_labels(self) -> PointLabels | None:
+        """The check of the text under a click at a point, or None where no text can be read (Linux without local-ocr)."""
+        recognize = recognizer()
+        if recognize is None and sys.platform.startswith("linux"):
+            return None
+        return PointLabels(lambda code: self._bridge_result(code, point_labels.READ_TIMEOUT), self._pictures_of, recognize,
+                           self._mark, time.monotonic, self._leave_unchecked)
+
+    def _pictures_of(self, app: int | str) -> list[Seen]:
+        return [] if self._authorize is self._unchecked_task else self._pictures.of(app, self.session)
+
+    def _leave_unchecked(self) -> None:
+        self._unchecked_task = self._authorize
 
     async def _bridge_look(self, code: str, *, judged: bool = False, given: bool = False):
         """A read of the bridge's own on the driver connection, not a step: asked only of ``_may_look``. ``judged``:
@@ -550,17 +569,22 @@ class RealAgent:
         cancel arrived still becomes that baseline, though the gate went on without it."""
         from .plan_runner import Reply
 
-        note = await self._may_look(code)
-        if note is not None:
-            return note
-        self._driver_renewed()  # this read may be what has the connection reset the worker: counted before it
-        arguments = {"title": LOOK_TITLE, "code": code, **({BASELINE: "judged"} if judged else {}),
-                     **({BASELINE: "model"} if given and self._marks() else {})}
-        result = await asyncio.wait_for(self._toolkit.connection.call(GATED_TOOL, arguments), LOOK_TIMEOUT)
+        result = await self._bridge_result(code, LOOK_TIMEOUT, **({BASELINE: "judged"} if judged else {}),
+                                           **({BASELINE: "model"} if given and self._marks() else {}))
+        if isinstance(result, str):
+            return result
         text = "\n".join(getattr(block, "text", "") for block in getattr(result, "content", None) or []
                          if getattr(block, "type", "") == "text")
         self._note_denied(text)
         return Reply(not getattr(result, "isError", True), text)
+
+    async def _bridge_result(self, code: str, limit: float, **marks: str) -> Any:
+        """The driver's answer to a read of the bridge's own within ``limit`` seconds, or the note why it may not look."""
+        note = await self._may_look(code)
+        if note is not None:
+            return note
+        self._driver_renewed()  # this read may be what has the connection reset the worker: counted before it
+        return await asyncio.wait_for(self._toolkit.connection.call(GATED_TOOL, {"title": LOOK_TITLE, "code": code, **marks}), limit)
 
     def _note_denied(self, text: str) -> None:
         self._denied = self._denied or sys.platform == "darwin" and DENIED in text
@@ -624,6 +648,7 @@ class RealAgent:
 
             return ToolOutput(success=False, data={"content": PLANNED_BEFORE}, error=PLANNED_BEFORE)
         session = self.session
+        names_before = self._bindings.names(session)
         check_step = getattr(self._authorize, "before_dispatch", None)
         preparing = None if plan_step else _PREPARING.get()
         outcome = None
@@ -659,6 +684,7 @@ class RealAgent:
             if told and note is not None and note.startswith(NAMES_GONE):
                 note = CLEARED_SAID  # a new connection meanwhile: the numbers are gone too
             if not plan_step and session == self.session and isinstance(code, str) and not _FOR_THE_BRIDGE.get():
+                self._pictures.given(code, names_before, outcome, session)
                 self._given(code, _content(outcome), _blocks(outcome))  # not one the model does not get
             if told:
                 note = RENUMBERED_SAID if note is None else f"{note} {RENUMBERED_SAID}"
@@ -895,6 +921,45 @@ async def _refuse_outdated(call: Call, authorize: Authorize, element_check: Elem
     return await element_check.stale_note(call.code)
 
 
+class _Points(NamedTuple):
+    """The clicks of a call at a written point, and the text read under them at ``read_at``."""
+
+    aims: list[Aim]
+    texts: dict[Aim, str]
+    read_at: float
+
+
+async def _points_of(code: str, names: dict, title: str, authorize: Authorize, check: ElementCheck | None) -> _Points | str:
+    """The points the call clicks, or the note why it may not run. A call the gate would not run anyway reads nothing."""
+    aims = resolve(code, names).aims if check is not None and check.points is not None else []
+    if not aims or await authorize(title, code, probe=True) is not None:
+        return _Points([], {}, 0.0)
+    note, texts = await check.points.before(aims)
+    return note if note is not None else _Points(aims, texts, check.clock())
+
+
+async def _asked(call: Call, authorize: Authorize, names: dict, under: str) -> str | None:
+    """The gate's answer. ``under``: a text under a click of the call that is asked about, which the question names."""
+    options = {"names": names} if names else {}
+    if not under:
+        return await authorize(call.title, call.code, **options)
+    return await authorize(f"{call.title} (“{under}”)", call.code, risky=True, **options)
+
+
+async def _still_there(check: ElementCheck, seen: dict, asked_at: float, points: _Points) -> str | None:
+    """After a slow yes: why the call may not be sent, for what it acts on changed meanwhile, or None."""
+    note = None
+    if seen and _slow(check, asked_at):
+        note = await check.after(seen)
+    if note is None and points.aims and _slow(check, points.read_at):
+        note = await check.points.after(points.aims, points.texts)
+    return note
+
+
+def _slow(check: ElementCheck, since: float) -> bool:
+    return check.clock() - since > RECHECK_AFTER
+
+
 async def screen(arguments: object, authorize: Authorize, offers_watch: bool = False, offers_plan: bool = False,
                  element_check: ElementCheck | None = None) -> Call | str:
     """The call to run, as it was checked, or the note the model is told in its place.
@@ -929,10 +994,13 @@ async def screen(arguments: object, authorize: Authorize, offers_watch: bool = F
             if note is not None:
                 return note
             asked_at = element_check.clock()
-        note = await authorize(call.title, call.code, **({"names": names} if names else {}))
+        points = await _points_of(call.code, names, call.title, authorize, element_check)
+        if isinstance(points, str):
+            return points
+        note = await _asked(call, authorize, names, to_ask_about(points.texts))
         granted = note is None
-        if granted and seen and element_check.clock() - asked_at > RECHECK_AFTER:
-            note = await element_check.after(seen)
+        if granted and element_check is not None:
+            note = await _still_there(element_check, seen, asked_at, points)
             if note is not None:
                 granted = False
                 element_check.given_back()  # not sent: no call result will give back what the yes held

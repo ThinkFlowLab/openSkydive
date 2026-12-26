@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import inspect
 import io
+import sys
 import time
 import weakref
 from contextlib import asynccontextmanager, nullcontext
@@ -437,17 +438,22 @@ def _run_on_real_driver_pipeline(
     return writes, buf.getvalue()
 
 
+# The older commit that Linux is pinned to (linux_ref in scripts/computer-use.ref) lists windows on macOS only. CI's driver-patches
+# job runs these on Windows.
+WINDOWS_CATALOGUE = pytest.mark.skipif(sys.platform.startswith("linux"), reason="the Linux driver has no Windows window list")
+
+
 @pytest.mark.parametrize("platform_key,driver_platform,text,expected_key", [
     ("darwin", "macos", "next tab", "ctrl+Tab"),
     ("darwin", "macos", "previous tab", "ctrl+shift+Tab"),
     ("darwin", "macos", "zoom in", "super+="),
     ("darwin", "macos", "zoom out", "super+-"),
     ("darwin", "macos", "reset zoom", "super+0"),
-    ("win32", "windows", "next tab", "ctrl+Tab"),
-    ("win32", "windows", "previous tab", "ctrl+shift+Tab"),
-    ("win32", "windows", "zoom in", "ctrl+="),
-    ("win32", "windows", "zoom out", "ctrl+-"),
-    ("win32", "windows", "reset zoom", "ctrl+0"),
+    pytest.param(*("win32", "windows", "next tab", "ctrl+Tab"), marks=WINDOWS_CATALOGUE),
+    pytest.param(*("win32", "windows", "previous tab", "ctrl+shift+Tab"), marks=WINDOWS_CATALOGUE),
+    pytest.param(*("win32", "windows", "zoom in", "ctrl+="), marks=WINDOWS_CATALOGUE),
+    pytest.param(*("win32", "windows", "zoom out", "ctrl+-"), marks=WINDOWS_CATALOGUE),
+    pytest.param(*("win32", "windows", "reset zoom", "ctrl+0"), marks=WINDOWS_CATALOGUE),
 ])
 def test_real_driver_pipeline_accepts_all_10_fresh_worker_chords_on_targeted_window(
     platform_key, driver_platform, text, expected_key
@@ -673,6 +679,122 @@ async def test_acceptance_instant_verified_vs_sent_and_abort_summaries():
     assert planner.calls == 0
     assert "multiple browser windows matched" in done3.fields["summary"]
     await session3.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code", ["missing", "incomplete"])
+async def test_a_window_the_driver_cannot_find_hands_the_request_to_the_agent_as_the_same_task(code):
+    """The driver may know the browser by another name: nothing was sent, so the agent does the request once."""
+    planner = RecordingPlanner()
+    desktop = FakeDesktop(reply_text=f"{ABORT_PREFIX}{code}")
+    events: list[Event] = []
+    session = Session(
+        planner,
+        lambda _: None,
+        confirm=True,
+        driving=Driving(desktop, lambda _: None),
+        scope=EveryApp(),
+        instant=True,
+        instant_target=lambda: Target("Google Chrome", window=101, title="Tab 1"),
+    )
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+    await session.handle(Command("start", {"task": "t1", "text": "next tab", "mode": "act"}))
+    done = await _wait_for(events, "done")
+    assert len(desktop.calls) == 1
+    assert len(planner.queries) == 1 and "next tab" in planner.queries[0]
+    assert (done.fields["task"], done.fields["summary"]) == ("t1", "Planner handled it.")
+    assert [event.type for event in events if event.type in ("done", "failed", "stopped")] == ["done"]
+    await session.handle(Command("follow_up", {"task": "t1", "text": "and again", "mode": "act"}))
+    while len(planner.queries) < 2:
+        await asyncio.sleep(0.005)
+    assert "next tab" not in planner.queries[1], "the agent has the request already, so no recap"
+    await session.close()
+
+
+@pytest.mark.asyncio
+async def test_private_mode_chosen_while_the_window_is_looked_up_keeps_the_request_from_the_agent():
+    events: list[Event] = []
+
+    class PrivateMeanwhile(FakeDesktop):
+        async def call(self, title, code):
+            await session.handle(Command("private_mode", {"on": True}))
+            return await super().call(title, code)
+
+    session = Session(
+        FailIfCalledPlanner(),
+        lambda _: None,
+        confirm=True,
+        driving=Driving(PrivateMeanwhile(reply_text=f"{ABORT_PREFIX}missing"), lambda _: None),
+        scope=EveryApp(),
+        instant=True,
+        instant_target=lambda: Target("Google Chrome", window=101, title="Tab 1"),
+    )
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+    await session.handle(Command("start", {"task": "t1", "text": "next tab", "mode": "act"}))
+    done = await _wait_for(events, "done")
+    assert "Private mode" in done.fields["summary"]
+    await session.close()
+
+
+@pytest.mark.asyncio
+async def test_the_agent_that_took_over_hears_of_a_pause_and_takes_a_new_instruction():
+    events: list[Event] = []
+    heard: list[tuple[str, ...]] = []
+    started, end = asyncio.Event(), asyncio.Event()
+
+    class Planner(RecordingPlanner):
+        async def run(self, *args, **kwargs):
+            started.set()
+            await end.wait()
+            return await super().run(*args, **kwargs)
+
+        def steer(self, text):
+            heard.append(("steer", text))
+            return True
+
+        def hold_changed(self, event, by):
+            heard.append((event,))
+
+    session = Session(
+        Planner(),
+        lambda _: None,
+        confirm=True,
+        driving=Driving(FakeDesktop(reply_text=f"{ABORT_PREFIX}missing"), lambda _: None),
+        scope=EveryApp(),
+        instant=True,
+        instant_target=lambda: Target("Google Chrome", window=101, title="Tab 1"),
+    )
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+    await session.handle(Command("start", {"task": "t1", "text": "next tab", "mode": "act"}))
+    await asyncio.wait_for(started.wait(), 5)
+    await session.handle(Command("follow_up", {"task": "t1", "text": "the one after", "mode": "act"}))
+    await session.handle(Command("pause", {"task": "t1"}))
+    await session.handle(Command("resume", {"task": "t1"}))
+    end.set()
+    await _wait_for(events, "done")
+    assert [entry[0] for entry in heard] == ["steer", "paused", "resumed"]
+    assert "the one after" in heard[0][1]
+    await session.close()
+
+
+@pytest.mark.asyncio
+async def test_a_window_no_longer_in_front_stops_and_is_not_handed_over():
+    planner = FailIfCalledPlanner()
+    events: list[Event] = []
+    session = Session(
+        planner,
+        lambda _: None,
+        confirm=True,
+        driving=Driving(FakeDesktop(reply_text=f"{ABORT_PREFIX}not_foreground"), lambda _: None),
+        scope=EveryApp(),
+        instant=True,
+        instant_target=lambda: Target("Google Chrome", window=101, title="Tab 1"),
+    )
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+    await session.handle(Command("start", {"task": "t1", "text": "next tab", "mode": "act"}))
+    done = await _wait_for(events, "done")
+    assert "no longer in the foreground" in done.fields["summary"]
+    await session.close()
 
 
 @pytest.mark.asyncio

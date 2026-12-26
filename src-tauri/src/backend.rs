@@ -4,6 +4,11 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::thread;
+#[cfg(windows)]
+use std::time::{Duration, Instant};
+
+#[cfg(windows)]
+use crate::job::{Ends, Job};
 
 /// Anything the core can hand a command line to. The core does not know what is behind it.
 pub trait AgentBackend: Send {
@@ -23,7 +28,11 @@ pub struct Invocation {
 
 pub struct ProcessBackend {
     child: Child,
-    stdin: ChildStdin,
+    /// None once `finish` has closed it.
+    stdin: Option<ChildStdin>,
+    /// Windows ends the bridge and its helpers with this, also when this app crashes or is ended by force.
+    #[cfg(windows)]
+    job: Job,
 }
 
 /// An interpreter and the flags it always runs with.
@@ -128,8 +137,9 @@ pub fn hand_over(invocation: &Invocation) -> io::Result<ExitStatus> {
 #[cfg(windows)]
 pub fn hand_over(invocation: &Invocation) -> io::Result<ExitStatus> {
     use std::os::windows::process::CommandExt;
-    // ponytail: the child outlives a killed parent until its stdin closes; a kill-on-close job object would end it at once.
-    invocation.command().creation_flags(CREATE_NO_WINDOW).status()
+    let mut child = invocation.command().creation_flags(CREATE_NO_WINDOW).spawn()?;
+    let _job = job_of(&mut child)?;
+    child.wait()
 }
 
 /// Hands each non-blank line of `reader` to `on_line`, then calls `on_end` once the stream closes.
@@ -155,6 +165,8 @@ impl ProcessBackend {
             .stderr(Stdio::inherit());
         own_process_group(&mut command);
         let mut child = command.spawn()?;
+        #[cfg(windows)]
+        let job = job_of(&mut child)?;
         let stdin = child
             .stdin
             .take()
@@ -164,20 +176,45 @@ impl ProcessBackend {
             .take()
             .ok_or_else(|| io::Error::other("the bridge has no output pipe"))?;
         thread::spawn(move || pump(stdout, on_line, on_exit));
-        Ok(Self { child, stdin })
+        Ok(Self {
+            child,
+            stdin: Some(stdin),
+            #[cfg(windows)]
+            job,
+        })
+    }
+}
+
+#[cfg(windows)]
+impl ProcessBackend {
+    /// Ends the bridge as the end of its input does, so that the driver lets go of a key or button it holds. One that
+    /// is still there after `within` is ended by force.
+    pub fn finish(mut self, within: Duration) {
+        drop(self.stdin.take());
+        let until = Instant::now() + within;
+        while matches!(self.child.try_wait(), Ok(None)) && Instant::now() < until {
+            thread::sleep(Duration::from_millis(20));
+        }
     }
 }
 
 impl AgentBackend for ProcessBackend {
     fn send(&mut self, line: &str) -> io::Result<()> {
-        writeln!(self.stdin, "{line}")?;
-        self.stdin.flush()
+        let stdin = self.stdin.as_mut().ok_or(io::ErrorKind::BrokenPipe)?;
+        writeln!(stdin, "{line}")?;
+        stdin.flush()
     }
 }
 
 impl Drop for ProcessBackend {
     fn drop(&mut self) {
+        #[cfg(unix)]
         kill_tree(&mut self.child);
+        #[cfg(windows)]
+        {
+            self.job.end();
+            let _ = self.child.kill();
+        }
         let _ = self.child.wait();
     }
 }
@@ -209,14 +246,13 @@ fn kill_tree(child: &mut Child) {
     let _ = child.kill();
 }
 
+/// The job that ends `child` with this app. A child that cannot be in one is ended now.
 #[cfg(windows)]
-fn kill_tree(child: &mut Child) {
-    use std::os::windows::process::CommandExt;
-    let _ = Command::new("taskkill")
-        .args(["/T", "/F", "/PID", &child.id().to_string()])
-        .creation_flags(CREATE_NO_WINDOW)
-        .status();
-    let _ = child.kill();
+fn job_of(child: &mut Child) -> io::Result<Job> {
+    Job::of(child, Ends::WithUs).inspect_err(|_| {
+        let _ = child.kill();
+        let _ = child.wait();
+    })
 }
 
 #[cfg(test)]
@@ -225,7 +261,8 @@ mod tests {
     use std::sync::{mpsc, Mutex};
     use std::time::Duration;
 
-    const WAIT: Duration = Duration::from_secs(5);
+    /// PowerShell, the shell here on Windows, can take seconds to start on a busy computer.
+    const WAIT: Duration = Duration::from_secs(if cfg!(windows) { 60 } else { 5 });
 
     fn checkout() -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
@@ -306,6 +343,42 @@ mod tests {
         assert_eq!(rx.iter().collect::<Vec<_>>(), ["one", "two"]);
     }
 
+    #[cfg(windows)]
+    fn shell(script: &str) -> Invocation {
+        let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+        Invocation {
+            program: system.join(r"WindowsPowerShell\v1.0\powershell.exe"),
+            args: ["-NoProfile", "-NonInteractive", "-Command", script].map(String::from).to_vec(),
+            cwd: system,
+            env: vec![],
+        }
+    }
+
+    #[cfg(windows)]
+    mod scripts {
+        pub const ECHO: &str = "while ($null -ne ($line = [Console]::In.ReadLine())) { $line }";
+        pub const MODEL: &str = "$env:OPENSKYDIVE_MODEL";
+        pub const SLEEP: &str = "Start-Sleep 60";
+        pub const HELPER: &str =
+            "$helper = Start-Process ping -ArgumentList '-n 60 127.0.0.1' -NoNewWindow -PassThru; \"id $($helper.Id)\"; Start-Sleep 60";
+    }
+    #[cfg(unix)]
+    mod scripts {
+        pub const ECHO: &str = "cat";
+        pub const MODEL: &str = "echo $OPENSKYDIVE_MODEL";
+        pub const SLEEP: &str = "sleep 30";
+        pub const HELPER: &str = "sleep 30 & echo id $!; wait";
+    }
+
+    #[cfg(windows)]
+    fn is_running(id: &str) -> bool {
+        crate::programs::path_of(id.parse().unwrap()).is_some()
+    }
+    #[cfg(unix)]
+    fn is_running(id: &str) -> bool {
+        Command::new("kill").args(["-0", id]).status().unwrap().success()
+    }
+
     #[cfg(unix)]
     fn shell(script: &str) -> Invocation {
         Invocation {
@@ -316,16 +389,14 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn lines_sent_reach_the_process_and_its_lines_come_back() {
         let (tx, rx) = mpsc::channel();
-        let mut backend = ProcessBackend::spawn(&shell("cat"), move |line| tx.send(line).unwrap(), || {}).unwrap();
+        let mut backend = ProcessBackend::spawn(&shell(scripts::ECHO), move |line| tx.send(line).unwrap(), || {}).unwrap();
         backend.send(r#"{"type":"stop"}"#).unwrap();
         assert_eq!(rx.recv_timeout(WAIT).unwrap(), r#"{"type":"stop"}"#);
     }
 
-    #[cfg(unix)]
     #[test]
     fn the_exit_of_the_process_is_reported() {
         let (tx, rx) = mpsc::channel();
@@ -333,42 +404,56 @@ mod tests {
         assert!(rx.recv_timeout(WAIT).is_ok());
     }
 
-    #[cfg(unix)]
     #[test]
     fn the_process_sees_the_environment_it_was_given() {
         let (tx, rx) = mpsc::channel();
-        let mut invocation = shell("echo $OPENSKYDIVE_MODEL");
+        let mut invocation = shell(scripts::MODEL);
         invocation.env.push(("OPENSKYDIVE_MODEL".into(), "some/model".into()));
         let _backend = ProcessBackend::spawn(&invocation, move |line| tx.send(line).unwrap(), || {}).unwrap();
         assert_eq!(rx.recv_timeout(WAIT).unwrap(), "some/model");
     }
 
-    #[cfg(unix)]
     #[test]
     fn dropping_the_backend_ends_the_process() {
         let (tx, rx) = mpsc::channel();
-        let backend = ProcessBackend::spawn(&shell("sleep 30"), |_| {}, move || tx.send(()).unwrap()).unwrap();
+        let backend = ProcessBackend::spawn(&shell(scripts::SLEEP), |_| {}, move || tx.send(()).unwrap()).unwrap();
         drop(backend);
         assert!(rx.recv_timeout(WAIT).is_ok());
     }
 
-    #[cfg(unix)]
     #[test]
     fn dropping_the_backend_also_ends_what_the_process_started() {
         let (tx, rx) = mpsc::channel();
         let tx = Mutex::new(tx);
-        let script = "sleep 30 & echo $!; wait";
-        let backend = ProcessBackend::spawn(
-            &shell(script),
-            move |line| tx.lock().unwrap().send(line).unwrap(),
-            || {},
-        )
-        .unwrap();
-        let pid = rx.recv_timeout(WAIT).unwrap();
+        let on_line = move |line: String| {
+            // `ping` prints on the same pipe.
+            if let Some(id) = line.strip_prefix("id ") {
+                tx.lock().unwrap().send(id.to_string()).unwrap();
+            }
+        };
+        let backend = ProcessBackend::spawn(&shell(scripts::HELPER), on_line, || {}).unwrap();
+        let id = rx.recv_timeout(WAIT).unwrap();
+        assert!(is_running(&id));
         drop(backend);
         std::thread::sleep(Duration::from_millis(200));
-        let alive = Command::new("kill").args(["-0", &pid]).status().unwrap().success();
-        assert!(!alive, "the helper {pid} outlived the bridge");
+        assert!(!is_running(&id), "the helper {id} outlived the bridge");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_finished_backend_hears_the_end_of_its_input_and_one_that_stays_is_ended() {
+        let place = tempfile::tempdir().unwrap();
+        let let_go = place.path().join("let go");
+        let script = format!("'up'; while ($null -ne [Console]::In.ReadLine()) {{}}; Set-Content '{}' x", let_go.display());
+        for (script, within, lets_go) in [(script.as_str(), WAIT, true), ("'up'; Start-Sleep 60", Duration::from_millis(100), false)] {
+            let _ = std::fs::remove_file(&let_go);
+            let (tx, rx) = mpsc::channel();
+            let backend = ProcessBackend::spawn(&shell(script), move |line| tx.send(line).unwrap(), || {}).unwrap();
+            assert_eq!(rx.recv_timeout(WAIT).unwrap(), "up");
+            let id = backend.child.id().to_string();
+            backend.finish(within);
+            assert_eq!((let_go.is_file(), is_running(&id)), (lets_go, false));
+        }
     }
 
     #[test]
