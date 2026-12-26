@@ -72,7 +72,7 @@ fn the_app_becomes_the_mcp_server_on_the_callers_pipes() {
     #[cfg(unix)]
     let started = format!("{} {}", child.id(), bridge.path().canonicalize().unwrap().display());
     #[cfg(windows)]
-    let started = bridge.path().display().to_string();
+    let started = bridge.path().canonicalize().unwrap().display().to_string().replace(r"\\?\", "");
     assert_eq!(first.trim(), format!("{started} -m openskydive_bridge.mcp_server --tools drive"));
     assert_eq!(second.trim(), r#"got {"jsonrpc":"2.0"}"#);
     assert!(child.wait().unwrap().success());
