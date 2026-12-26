@@ -181,7 +181,7 @@ async def test_a_closed_app_is_opened_first_and_then_told(computer):
     began = time.monotonic()
     assert await run.asked('computer.app("画图 3").type_text("1")') == 0
     assert time.monotonic() - began < QUICK
-    assert looks == ["computer.app('画图 3').read()"]
+    assert looks == ['computer.app(\'画图 3\').read(view="image")']
 
 
 @pytest.mark.parametrize("kind, window_class", [(CONSOLE, "Own"), (GUI, "ConsoleWindowClass")])
@@ -262,7 +262,22 @@ async def test_an_app_the_driver_shows_under_another_name_is_read_once(computer)
                                                 "computer.app('instance:0A:1').read(window=0).\nTree: full\n\t3 text\n"))
     for _ in range(3):
         assert await run.asked('computer.app("Calculator").type_text("1")') == 0
-    assert looks == ["computer.app('Calculator').read()"]
+    assert looks == ['computer.app(\'Calculator\').read(view="image")']
+
+
+@pytest.mark.parametrize("terminal", [False, True], ids=["", "a terminal open"])
+async def test_an_open_app_under_another_name_is_not_waited_for(computer, monkeypatch, terminal):
+    """Its window was there before the look, so no command line of its own can be about to start. Nor is a tree read,
+    which would change what the driver tells the model as new."""
+    monkeypatch.setattr(authorizer, "NEW_APP_S", 5.0)
+    run = computer(terminal)
+    looks = looks_with(run, lambda code: (True, 'Window 0: "计算器", App: "计算器"; '
+                                                "computer.app('instance:0A:1').read(window=0).\n"))
+    for _ in range(3):
+        began = time.monotonic()
+        assert await run.asked('computer.app("Calculator").type_text("1")') == 0
+        assert time.monotonic() - began < QUICK
+    assert looks == ['computer.app(\'Calculator\').read(view="image")']
 
 
 async def test_an_app_that_cannot_be_read_is_told_as_that(computer):

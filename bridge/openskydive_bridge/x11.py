@@ -227,10 +227,15 @@ class Display:
 
     def text(self, window: int, name: str) -> str | None:
         """An 8-bit property (STRING, UTF8_STRING) as text, or None when the window has none."""
+        texts = self.texts(window, name)
+        return texts[0] if texts else None
+
+    def texts(self, window: int, name: str) -> list[str]:
+        """An 8-bit property that holds several texts, as WM_CLASS does."""
         found = self._property(window, name)
         if found is None or found[0] != 8:
-            return None
-        return found[2].split(b"\0", 1)[0].decode("utf-8", "replace")
+            return []
+        return [text.decode("utf-8", "replace") for text in found[2].removesuffix(b"\0").split(b"\0")]
 
     def pointer(self) -> tuple[int, int, int] | None:
         """The pointer on the root window (x, y in pixels) and the buttons and modifiers held (X's mask), or None

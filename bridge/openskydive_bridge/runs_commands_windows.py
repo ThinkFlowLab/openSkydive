@@ -272,6 +272,7 @@ class WindowsApps:
             others=names(menu[False], _titles(w for w in others if w.pid in quiet),
                          *map(named, quiet)) - hosts,
             whole=self._scanned is not None and shown & paths.keys() <= told,
+            windows=names(window.title for window in windows),
             open=bool(sessions or [window for window in run_now if window.pid not in own_windows]),
             run_keys=WINDOWS_RUN_KEYS | {WINDOWS_LAUNCHER_KEYS[name] for name in WINDOWS_LAUNCHER_KEYS.keys()
                                  & {stem(processes[pid].program) for pid in launchers}},

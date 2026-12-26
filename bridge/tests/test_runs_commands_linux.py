@@ -17,6 +17,7 @@ class Computer:
 
     def __init__(self, folder: Path) -> None:
         self.proc, self.data, self.front = folder / "proc", folder / "share", None
+        self.windows: list = []
         self.run(1, "/usr/lib/systemd/systemd", 0)
         self.run(900, "/usr/lib/systemd/systemd", 1)
         self.run(1000, "/usr/bin/gnome-shell", 900)
@@ -48,7 +49,7 @@ class Computer:
         self.run(pid, "/usr/bin/bash", parent, "bash", tty=PTS + number)
 
     def __call__(self):
-        return LinuxApps(str(self.proc), [str(self.data)], lambda: self.front)()
+        return LinuxApps(str(self.proc), [str(self.data)], lambda: self.front, lambda: self.windows)()
 
     def kind(self, name: str) -> Kind | None:
         return _kind(App(name), self())
@@ -152,6 +153,36 @@ def test_ordinary_apps_are_known_by_every_name(linux):
         assert _kind(App(name), apps) is None, name
     assert not {"editor", "new window", "flatpak", "env", "other"} & apps.others
     assert _kind(App("something else"), apps) is Kind.UNLISTED
+
+
+def test_an_app_no_entry_has_is_told_by_the_process_of_its_window(linux):
+    """A browser under the name its toolkit reports, started from a terminal that is open."""
+    linux.run(4000, "/usr/libexec/gnome-terminal-server", 900)
+    linux.shell(4001, 4000)
+    linux.run(7000, "/opt/cft/chrome", 4001, session=4001)
+    linux.windows = [(7000, ("Shop - Google Chrome for Testing", "google-chrome-for-testing", "Google-chrome-for-testing")),
+                     (4000, ("me@desk: ~", "gnome-terminal-server", "Gnome-terminal"))]
+    apps = linux()
+    assert apps.open and "me@desk: ~" in apps.windows
+    for name in ("Google Chrome for Testing", "Google-chrome-for-testing", "Shop - Google Chrome for Testing"):
+        assert _kind(App(name), apps) is None, name
+    assert _kind(App("me@desk: ~"), apps) is Kind.COMMANDS
+
+
+@pytest.mark.parametrize("window, owner", [(8000, 8001), (8001, 8000), (8001, 8001)])
+def test_a_terminal_no_entry_has_counts_by_its_window_whichever_of_its_processes_shows_it(linux, window, owner):
+    linux.run(8000, "/opt/hyper/hyper", 1000)
+    linux.run(8001, "/opt/hyper/helper", 8000)
+    linux.shell(8002, owner)
+    linux.windows = [(window, ("~ - Hyper Preview", "hyper", "Hyper"))]
+    assert linux.kind("Hyper Preview") is Kind.COMMANDS
+
+
+def test_a_window_whose_process_is_not_the_users_own_is_not_told(linux):
+    """A sandboxed app's window gives the id its process has inside: here that is one of the system's."""
+    linux.run(47, None, 1, "/usr/sbin/cupsd", comm="cupsd")
+    linux.windows = [(47, ("Boxed Terminal", "boxed", "Boxed")), (99999, ("Gone", "gone", "Gone"))]
+    assert linux.kind("Boxed Terminal") is linux.kind("Gone") is Kind.UNLISTED
 
 
 def test_an_app_opened_in_a_terminal_counts(linux):

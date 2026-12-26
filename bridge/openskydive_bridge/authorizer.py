@@ -62,7 +62,8 @@ log = logging.getLogger(__name__)
 # when the step is sent.
 READ_APPS_S = 10.0
 LIST_APPS = "print(computer.list_apps())"
-# An app no list has was opened just now, perhaps, and a terminal shows its window before it starts its shell.
+# An app that a look of ours opened may be a terminal, which shows its window before it starts its shell: how long after
+# the look began that is judged. The time the app took to open counts, and an app that was open is not waited for.
 NEW_APP_S = 1.0
 NOT_READ = ("Not run: openSkydive could not read the app {app!r}, so it cannot tell what the app does with input. Nothing was "
             "sent. Read it in a call of its own: that says why. If it cannot be read, tell the user which step was not done "
@@ -89,6 +90,17 @@ _LISTED = re.compile(
     rf"\bapp=(\d+) ({_QUOTED})(?: \(running\))?(?: · (\d+) windows?((?: (?:{_QUOTED}))(?:, (?:{_QUOTED}))*)?)?"
 )
 _TITLE = re.compile(_QUOTED)
+
+
+def _apps_in(text: str) -> dict[int, tuple[str, tuple[str, ...], int | None]]:
+    """The apps an app list shows, by number: name, window titles, and how many windows (None: not said)."""
+    listed: dict[int, tuple[str, tuple[str, ...], int | None]] = {}
+    for number, name, count, titles in _LISTED.findall(text):
+        name = _unquoted(name)
+        if name and int(number) not in listed:
+            shown = tuple(t for t in (_unquoted(q) for q in _TITLE.findall(titles)) if t)
+            listed[int(number)] = (name, shown, int(count) if count else None)
+    return listed
 
 
 def _bound_app(code: str) -> int | str | None:
@@ -732,22 +744,26 @@ class Authorizer:
                 unlisted.clear()
                 reading = self._commands.reading(code, name_of)
             apps, keys_app = await self._step_apps(reading)
-            seen = self._look is None
-            if not seen and not unlisted and (app := self._commands.not_found(reading, apps, keys_app)) is not None:
-                if (shown := await self._looked(f"computer.app({app!r}).read()")) is None:
+            if self._look is not None and not unlisted and (app := self._commands.not_found(reading, apps, keys_app)) is not None:
+                began = time.monotonic()
+                # A picture: the driver writes the model only what is new in a tree since the last one read, also by us.
+                if (shown := await self._looked(f"computer.app({app!r}).read(view=\"image\")")) is None:
                     return reading, NOT_READ.format(app=app)
                 self.saw(shown)
                 self._commands.saw(shown, asked=app)
-                await asyncio.sleep(NEW_APP_S)
-                seen = True
+                if not self._commands.was_open(app, apps):
+                    await asyncio.sleep(max(0.0, began + NEW_APP_S - time.monotonic()))
                 apps, keys_app = await self._step_apps(reading)
-            if not unlisted and not self._commands.told(reading, apps, keys_app, seen):
+            if not unlisted and not self._commands.told(reading, apps, keys_app):
                 # It matters now whether a terminal is open at all.
                 apps, keys_app = await asyncio.wait_for(self._read_apps(), READ_APPS_S)
+            if not unlisted and self._commands.unmatched(reading, apps, keys_app) and (
+                    text := await self._looked(LIST_APPS)) is not None:
+                self._commands.listed((name, titles) for name, titles, _ in _apps_in(text).values())
         except TimeoutError:  # its program's file is on a network that is gone, say
             log.warning("Reading what the app of this step is took too long; the step is not run")
             return reading, APPS_NOT_READ
-        command = self._commands.found(reading, apps, self._moment, keys_app, just_seen=seen)
+        command = self._commands.found(reading, apps, self._moment, keys_app)
         if command is not None and unlisted:
             return reading, NOT_LISTED.format(number=unlisted[0])
         return reading, command
@@ -926,13 +942,7 @@ class Authorizer:
     def _list(self, result: Any) -> None:
         """Note the apps the app list in this result shows, by number. The first line for a number counts: text
         further on (a window title, say) cannot rename it."""
-        listed: dict[int, tuple[str, tuple[str, ...], int | None]] = {}
-        for number, name, count, titles in _LISTED.findall(result_text(result)):
-            name = _unquoted(name)
-            if name and int(number) not in listed:
-                shown = tuple(t for t in (_unquoted(q) for q in _TITLE.findall(titles)) if t)
-                listed[int(number)] = (name, shown, int(count) if count else None)
-        if listed:
+        if listed := _apps_in(result_text(result)):
             self._listed, self._listed_in = listed, self._listing
 
     def _app_of(self, code: str) -> tuple[str, tuple[str, ...]] | None:

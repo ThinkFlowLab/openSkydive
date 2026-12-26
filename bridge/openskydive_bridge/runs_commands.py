@@ -75,6 +75,7 @@ class Apps:
     naming: frozenset[str] = frozenset()  # the windows, by title, where a file's name is open for typing: Enter ends that
     others: frozenset[str] = frozenset()  # names of apps known to be none of these
     whole: bool = True  # False: read for one step (``of``), so an open app may be in no set, and ``open`` may be missed
+    windows: frozenset[str] = frozenset()  # the titles of all open windows, where the reader sees them
     open: bool = False  # an app in ``commands`` is open
     front: Kind | None = None  # what the app in front is
     front_known: bool = True  # False: it could not be told
@@ -154,8 +155,6 @@ class CommandInput:
         # last read. The system lists the window under the same title, so it tells what the app is.
         self._titles: dict[str, frozenset[str]] = {}
         self._windows: dict[tuple[str, int], str] = {}  # the title of an app's window, by the app's name and its number
-        self._no_terminal: set[str] = set()  # apps in no list that were open while none that runs commands was
-        self._just_seen = False  # its windows were read within this step, so their titles are those of now
         self._keys_app: str | None = None
         self._front_told = True
         self._pointed: frozenset = frozenset()  # the apps of the last click through ``computer``: keys may go there
@@ -206,31 +205,46 @@ class CommandInput:
         named = {name for app in targets if isinstance(app, App) for name in _called(app)}
         return frozenset(named.union(*(self._titles.get(name, ()) for name in named))), FRONT in targets
 
-    def told(self, reading: Reading, apps: Apps, keys_app: str | None, just_seen: bool) -> bool:
-        """Whether these tell of every app this step's input may go to. ``just_seen``: see ``found``."""
-        self._keys_app, self._front_told, self._just_seen = keys_app, apps.front_known, just_seen
+    def told(self, reading: Reading, apps: Apps, keys_app: str | None) -> bool:
+        """Whether these tell of every app this step's input may go to."""
+        self._keys_app, self._front_told = keys_app, apps.front_known
         targets = {app for site in reading.sites if site.method not in HARMLESS for app in self._targets(site, reading)}
         return apps.whole or all(app == FRONT and apps.front_known or isinstance(app, App)
                                  and self._kind(app, apps) is not Kind.UNLISTED for app in targets)
 
     def not_found(self, reading: Reading, apps: Apps, keys_app: str | None) -> str | None:
-        """An app this step names that no list has: closed, or listed under another name."""
-        self._keys_app, self._front_told, self._just_seen = keys_app, apps.front_known, False
+        """An app this step names that no list has and no window was shown of: closed, or open under another name."""
+        self._keys_app, self._front_told = keys_app, apps.front_known
         return next((app.selector for site in reading.sites if site.method not in HARMLESS
                      for app in self._reached(site, reading)
-                     if isinstance(app, App) and self._kind(self._named(app), apps) is Kind.UNLISTED), None)
+                     if isinstance(app, App) and self._kind(self._named(app), apps) is Kind.UNLISTED
+                     and self._titles.get(plain(self._named(app).selector)) is None), None)
+
+    def was_open(self, app: str, before: Apps) -> bool:
+        """Whether this app, whose windows were just shown, had one of them open already when ``before`` was read."""
+        return bool(self._titles.get(plain(app), frozenset()) & before.windows)
+
+    def unmatched(self, reading: Reading, apps: Apps, keys_app: str | None) -> bool:
+        """Whether an app this step names is one of those that run commands only as far as its name and the titles its
+        windows had when they were last shown do not tell."""
+        self._keys_app, self._front_told = keys_app, apps.front_known
+        return apps.open and apps != UNREAD and any(
+            isinstance(app, App) and _kind(app, apps) is Kind.UNLISTED and self._kind(app, apps) is Kind.COMMANDS
+            for site in reading.sites if site.method not in HARMLESS for app in self._targets(site, reading))
+
+    def listed(self, apps: Iterable[tuple[str, Iterable[str]]]) -> None:
+        """The titles of the windows that a new list of the apps shows, by the app's name."""
+        self._titles |= {plain(name): names(titles) for name, titles in apps if titles}
 
     @staticmethod
     def sends(reading: Reading) -> bool:
         return any(site.method not in HARMLESS for site in reading.sites)
 
-    def found(self, reading: Reading, apps: Apps, moment: object, keys_app: str | None = None,
-              just_seen: bool = True) -> Found | str | None:
+    def found(self, reading: Reading, apps: Apps, moment: object, keys_app: str | None = None) -> Found | str | None:
         """What this step would run as a command, or None. A text says why the way the call is written does not tell:
         the step is not run then. ``moment`` changes when the run is held or steered.
-        ``keys_app``: the app the Authorizer will put in front before keys sent through ``computer``. ``just_seen``:
-        no app that a window was shown of can have closed since, as far as can be told."""
-        self._keys_app, self._front_told, self._just_seen = keys_app, apps.front_known, just_seen
+        ``keys_app``: the app the Authorizer will put in front before keys sent through ``computer``."""
+        self._keys_app, self._front_told = keys_app, apps.front_known
         opens = [site for site in reading.sites if _opens_a_command_line(site, apps)]
         sites = [site for site in reading.sites if self._runs(site, reading, apps)
                  or opens and site.method in TYPES and site not in opens]
@@ -373,13 +387,9 @@ class CommandInput:
         kinds = {_kind(App(title), apps) for title in titles}
         if kinds and Kind.UNLISTED not in kinds:
             return next((one for one in (Kind.COMMANDS, Kind.LAUNCHER, Kind.HOST) if one in kinds), None)
-        name = plain(app.selector)
-        if not apps.whole or not self._just_seen and (apps.open or name not in self._no_terminal):
+        if not apps.whole:
             return kind
-        if apps.open:
-            return Kind.COMMANDS
-        self._no_terminal.add(name)
-        return None
+        return Kind.COMMANDS if apps.open else None
 
     def _only_focus(self, site: Site) -> bool:
         """A plain click on an element whose every label seen says it only takes the focus."""

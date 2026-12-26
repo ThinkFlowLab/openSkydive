@@ -684,7 +684,16 @@ async def test_an_open_app_the_system_lists_under_another_name_is_not_asked_abou
         return Reply(True, window("Google Chrome for Testing", "application:0123456789abcdef0123456789abcdef"))
     steps.authorize.reads_with(look, lambda number: None)
     assert isinstance(await steps.step("Fill it in", code), Call) and len(steps.questions) == 1
-    assert looks == []  # it was open while no terminal was, so it is none
+    assert looks == []  # with no terminal open it is none
+    steps.apps = replace(TERMINAL_OPEN, others=TERMINAL_OPEN.others | {"shop - google chrome for testing"})
+
+    async def listed(read):
+        looks.append(read)
+        return Reply(True, "[app=1 'Google Chrome for Testing' (running) · 1 window 'Shop - Google Chrome for Testing']")
+    steps.authorize.reads_with(listed, lambda number: None)
+    for _ in range(2):  # its window has another title now, by which the system tells its process: looked up once
+        assert isinstance(await steps.step("Fill it in", code), Call) and len(steps.questions) == 1
+    assert looks == [authorizer.LIST_APPS]
 
 
 async def test_an_open_app_under_another_name_is_looked_up_once_for_all_steps(monkeypatch):
