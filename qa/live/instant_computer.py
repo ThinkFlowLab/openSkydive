@@ -3,8 +3,8 @@
   bridge/.venv/bin/python qa/live/instant_computer.py --out DIR
 
 It starts the bridge as the app does, sends the sentences of ``instant_checks.CHECKS`` one after another and reads from the
-system itself what each changed. A stand-in for the model counts what reaches it. It changes this computer: run it on one that
-nobody uses. ``DIR`` gets ``computer.jsonl``, a picture of the screen after each command and a film. A command is ``pass``,
+system itself what each changed. A stand-in for the model counts what reaches it. It changes this computer and locks it at the end:
+run it on one that nobody uses. ``DIR`` gets ``computer.jsonl``, a picture of the screen after each command and a film. A command is ``pass``,
 ``fail``, ``agent`` (this system has no way for it, and the agent got the request) or ``not tried`` with the reason.
 """
 
@@ -21,11 +21,11 @@ from typing import TextIO
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parents[1] / "bridge")]
-from PIL import ImageGrab  # noqa: E402
+from PIL import Image, ImageGrab  # noqa: E402
 
 from bridge_task import Bridge  # noqa: E402
 from instant_browser import TASK, Film, command, ending_of, small  # noqa: E402
-from instant_checks import AGENT_ONLY, CHECKS, Answer, NotHere, State, line, linux_sound, mac_sound, tally, tried  # noqa: E402
+from instant_checks import AGENT_ONLY, CHECKS, Answer, NotHere, State, line, linux_sound, mac_sound, tally, tried, whole_screens, windows_dark  # noqa: E402
 from instant_commands import Step, nothing  # noqa: E402
 from instant_player import Player  # noqa: E402
 from openskydive_bridge.commands.local import CannotDo  # noqa: E402
@@ -53,6 +53,13 @@ def powershell(script: str) -> str:
     return output("powershell", "-NoProfile", "-Command", f"[Console]::OutputEncoding = [Text.Encoding]::UTF8; {script}")
 
 
+def screenshots() -> int:
+    """In the home folder where the person has no folder for pictures, as xdg-user-dir says."""
+    files = [file for folder in (Path.home(), Path.home() / "Pictures") for file in (folder / "Screenshots").glob("Screenshot *.png")]
+    pictures = [Image.open(file).convert("RGB") for file in files]
+    return whole_screens([(picture.size, len(picture.getcolors(1 << 24) or ())) for picture in pictures], ImageGrab.grab(all_screens=True).size)
+
+
 MAC = {
     "sound": lambda: mac_sound(output("osascript", "-e", "get volume settings")),
     "pages": lambda: output("swift", str(HERE / "window_titles.swift")),
@@ -60,10 +67,15 @@ MAC = {
 WINDOWS = {
     "sound": windows_sound,
     "pages": lambda: powershell("Get-Process | Where-Object MainWindowTitle | ForEach-Object MainWindowTitle"),
+    "dark": lambda: windows_dark(output("reg", "query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "/v", "AppsUseLightTheme")),
+    "screenshots": screenshots,
+    "locked": lambda: "LogonUI.exe" in output("tasklist", "/fi", "imagename eq LogonUI.exe"),
 }
 LINUX = {
     "sound": lambda: linux_sound(output("pactl", "get-sink-volume", "@DEFAULT_SINK@"), output("pactl", "get-sink-mute", "@DEFAULT_SINK@")),
     "pages": lambda: output("wmctrl", "-l"),
+    "dark": lambda: "dark" in output("gsettings", "get", "org.gnome.desktop.interface", "color-scheme"),
+    "screenshots": screenshots,
 }
 READERS = {"darwin": MAC, "win32": WINDOWS}.get(sys.platform, LINUX)
 
@@ -108,7 +120,8 @@ def run(out: Path, extra: tuple[str, ...]) -> int:
                 rows.append(tried(check, read, conversation.ask, conversation.more_time, agent_only=check.group in agent_only))
                 results.write(json.dumps(rows[-1], ensure_ascii=False) + "\n")
                 print(line(number, rows[-1]), flush=True)
-                small(ImageGrab.grab()).save(out / f"computer-{number:02}.png")
+                if check.group != "lock":  # Windows gives no picture of a locked screen
+                    small(ImageGrab.grab()).save(out / f"computer-{number:02}.png")
         finally:
             bridge.close()
             model.close()

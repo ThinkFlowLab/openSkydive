@@ -49,7 +49,7 @@ def more_by(change: int) -> Rule:
 
 
 # What a system has no way for: the agent gets the request there.
-AGENT_ONLY = {"darwin": frozenset({"media"})}
+AGENT_ONLY = {"darwin": frozenset({"media", "dark", "screenshot", "lock"}), "linux": frozenset({"lock"})}
 CHECKS = (
     Check("sound", "volume 40", "sound", sounds(40, False)),
     Check("sound", "louder", "sound", sounds(50, False)),
@@ -65,6 +65,10 @@ CHECKS = (
     Check("web", "open example.com", "pages", shows("Example Domain")),
     Check("web", "search Bing for salt & pepper", "pages", shows("salt & pepper")),
     Check("web", "打开 GitHub", "pages", shows("GitHub")),
+    Check("dark", "turn on dark mode", "dark", becomes(True)),
+    Check("dark", "dark mode off", "dark", becomes(False)),
+    Check("screenshot", "take a screenshot", "screenshots", more_by(1)),
+    Check("lock", "lock the screen", "locked", becomes(True)),  # the last one: nothing else can be seen after it
 )
 
 
@@ -119,3 +123,13 @@ def _percent(pattern: str, text: str) -> int:
     if (found := re.search(pattern, text)) is None:
         raise NotHere("no audio device")
     return int(found[1])
+
+
+def windows_dark(query: str) -> bool:
+    """From reg's line "AppsUseLightTheme    REG_DWORD    0x0"."""
+    return query.endswith("0x0")
+
+
+def whole_screens(sizes_and_colours: list[tuple[tuple[int, int], int]], screen: tuple[int, int]) -> int:
+    """How many pictures are as large as the screen and show something."""
+    return sum(size == screen and colours > 1 for size, colours in sizes_and_colours)

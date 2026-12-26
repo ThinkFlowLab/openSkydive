@@ -253,6 +253,8 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   it includes **Jiuwen CUA**, the helper that has the Accessibility and Screen Recording permissions. On Windows the
   folder is used only when the driver cannot run from the app's own folder. It has programs and none of your data. It
   stays after you remove openSkydive: delete the folder, and on macOS remove Jiuwen CUA from both permission lists.
+- **A screenshot you ask for** with “take a screenshot” on Windows, or on Linux with X11, is saved as a PNG file in your
+  `Screenshots` folder, with no model call. openSkydive does not send or delete it. The task's answer has the file's name.
 - **The screen stream's helper** on macOS is copied from the app to `~/Library/Application Support/openSkydive/` the first
   time it is needed. It is a program and has none of your data.
 - **The local models** are files you download yourself. `~/.cache/openskydive/locate` has links (or verified copies when Windows cannot link across drives) to the files of the

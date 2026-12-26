@@ -289,6 +289,8 @@ These commands need no window:
   `在 B 站搜索猫`, `百度一下天气`. They open in your default browser. `search for cats` names no site and goes to the model.
 - **Music**, on Windows and Linux: `play music`, `pause the music`, `next song`, `previous song`, `播放音乐`, `暂停音乐`, `下一首`, `上一首`, for
   whatever plays. With nothing to play it goes to the model. `pause` and `stop` alone are for openSkydive's own task.
+- **System**, on Windows: `dark mode on`, `dark mode off`, `take a screenshot`, `lock the screen`, `打开深色模式`, `关闭深色模式`, `截图`, `锁屏`. On
+  Linux dark mode needs GNOME, a screenshot needs X11, and the lock needs a desktop that listens to `loginctl`.
 
 The words must be the whole request. `next page` goes to the model: it can mean the browser or a list of results.
 

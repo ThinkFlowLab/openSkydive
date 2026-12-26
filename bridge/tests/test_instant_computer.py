@@ -8,6 +8,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "qa" / "live"))
 from instant_checks import (  # noqa: E402
     AGENT_ONLY, CHECKS, Answer, Check, NotHere, State, becomes, line, linux_sound, mac_sound, more_by, says, shows, sounds, tally, tried, verdict,
+    whole_screens, windows_dark,
 )
 
 from openskydive_bridge.commands import LOCAL  # noqa: E402
@@ -19,6 +20,7 @@ SHOWN: dict[str, tuple[State, State]] = {
     "volume 40": ((41, False), (50, False)), "louder": ((50, False), (40, False)), "小声一点": ((40, False), (50, False)),
     "mute": ((40, True), (40, False)), "取消静音": ((40, False), (40, True)),
     "pause the music": (False, True), "stop the music": (False, True), "播放音乐": (True, False), "next song": (6, 5), "上一首": (4, 5),
+    "turn on dark mode": (True, False), "dark mode off": (False, True), "take a screenshot": (6, 5), "lock the screen": (True, False),
     "open example.com": ("Example Domain - Chrome", "New Tab"), "search Bing for salt & pepper": ("salt & pepper - Search", "Example Domain"),
     "打开 GitHub": ("GitHub", "Example Domain"),
 }
@@ -106,3 +108,8 @@ def test_the_sound_is_read_from_each_systems_tool():
     for nothing in (lambda: mac_sound("output volume:missing value, output muted:missing value"), lambda: linux_sound("", "")):
         with pytest.raises(NotHere):
             nothing()
+
+
+def test_dark_mode_and_a_screenshot_are_read():
+    assert windows_dark("AppsUseLightTheme    REG_DWORD    0x0") and not windows_dark("AppsUseLightTheme    REG_DWORD    0x1")
+    assert whole_screens([((4, 3), 2), ((4, 3), 1), ((2, 3), 9), ((4, 3), 0)], (4, 3)) == 1

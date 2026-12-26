@@ -46,12 +46,12 @@ jobs:
       - run: |
           xvfb-run -a -s "-screen 0 1280x960x24" dbus-run-session -- sh -ec \
             'openbox & sleep 1; bridge/.venv/bin/python -u qa/live/instant_browser.py --no-sandbox --out "$RUNNER_TEMP/instant"'
-      # A sound output that plays to nobody, and Chrome for links, without its welcome.
+      # A sound output that plays to nobody, GNOME's settings without its desktop, and Chrome for links, without its welcome.
       - if: ${{ !cancelled() }}
         env:
           XDG_CURRENT_DESKTOP: GNOME
         run: |
-          sudo apt-get install -y -qq pulseaudio wmctrl xdg-utils
+          sudo apt-get install -y -qq pulseaudio wmctrl xdg-utils xdg-user-dirs gsettings-desktop-schemas dconf-gsettings-backend
           xdg-mime default google-chrome.desktop x-scheme-handler/https x-scheme-handler/http
           mkdir -p ~/.config/google-chrome && touch "$HOME/.config/google-chrome/First Run"
           xvfb-run -a -s "-screen 0 1280x960x24" dbus-run-session -- sh -ec \

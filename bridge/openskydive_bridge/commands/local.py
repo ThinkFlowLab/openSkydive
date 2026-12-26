@@ -4,6 +4,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Literal, Protocol
 
 from ..messages import Message
@@ -27,6 +28,15 @@ class Media(Protocol):
 
 
 @dataclass(frozen=True)
+class System:
+    """``None``: this system has no way to do it."""
+
+    lock: Callable[[], None] | None
+    set_dark: Callable[[bool], None] | None
+    screenshot: Callable[[str], Path] | None  # saves the screen under this name, where the system saves its own
+
+
+@dataclass(frozen=True)
 class Computer:
     """What a local command gets to work with. ``None``: this system has no way to do it."""
 
@@ -34,6 +44,7 @@ class Computer:
     now: Callable[[], datetime]
     open_page: Callable[[str], bool]  # in the default browser; whether one took it
     media: Media | None
+    system: System
 
 
 @dataclass(frozen=True)
