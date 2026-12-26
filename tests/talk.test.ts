@@ -109,6 +109,13 @@ describe("what is set up", () => {
     expect(await read("gpt-live", key("ready"), 5)).toMatchObject({ source: "gpt-live", ready: true });
   });
 
+  it("only looks, so that macOS asks nobody again about a key that was refused", async () => {
+    const setup = new FakeVoiceSetup();
+    setup.source = "gemini";
+    await readTalk(setup, { voiceSource: "gemini", voiceOn: null }, true);
+    expect([setup.asked, setup.wanted]).toEqual([["gemini"], []]);
+  });
+
   it("starts Gemini with the bar unless it was turned off, and another voice once it was left on", async () => {
     expect((await read("gemini", key("ready"), 0)).startsWithBar).toBe(true);
     expect((await read("gemini", key("ready"), 0, { voiceOn: false })).startsWithBar).toBe(false);
