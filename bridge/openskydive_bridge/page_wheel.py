@@ -2,6 +2,7 @@
 
 import base64
 import json
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -31,9 +32,9 @@ class Seen:
 
 
 def picture_in(content: Sequence[Mapping[str, Any]]) -> str | None:
-    """The last picture of an answer of the driver."""
+    """The largest picture of an answer of the driver: a small window of the browser's own comes with one of its own."""
     pictures = [str(block["data"]) for block in content if block.get("type") == "image"]
-    return pictures[-1] if pictures and png_size(pictures[-1]) else None
+    return max((picture for picture in pictures if png_size(picture)), key=lambda picture: math.prod(png_size(picture) or ()), default=None)
 
 
 def turn_lines(app: str, seen: Seen, wheel: Wheel, sent: str) -> list[str]:
@@ -46,14 +47,12 @@ def turn_lines(app: str, seen: Seen, wheel: Wheel, sent: str) -> list[str]:
         f"app = {app}",
         f"after = app.scroll({json.dumps(wheel.direction)}, at=({across:.1f}, {down:.1f}), pages={wheel.pages}, window={seen.window_ref}).observation",
         f"print({json.dumps(sent)})",
-        # A small window of the browser, such as a link's address, can go while the driver reads: it then loses this window for once.
-        "for last in (False, True) if after is None or after.screenshot is None else ():",
+        "if after is None or after.screenshot is None:",
         "    try:",
         f'        app.read(view="image", window={seen.window_ref})',
-        "        break",
+        # On macOS the driver can give the window another number after a turn; the app's window that is current is then this one.
         "    except Exception:",
-        "        if last:",
-        "            raise",
+        '        app.read(view="image")',
         "text = '' if after is None else after.text",
         "held = text.partition('at capture: element ')[2].partition('.')[0]",
         "if not held or any(line.strip().startswith(held + ' ') and 'AXIncrement' in line for line in text.splitlines()):",
