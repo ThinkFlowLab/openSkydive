@@ -186,7 +186,7 @@ interface FailureRecovery {
   hint: string;
 }
 
-/** Those of a ChatGPT plan that Settings → Models can mend. Each sentence says what to do there. */
+/** Those of a ChatGPT plan that a person can change something about in Settings → Models. None is about a key. */
 const PLAN_FAILURES: ReadonlySet<string> = new Set([
   "chatgpt.limit", "chatgpt.notAccepted", "chatgpt.notAllowed", "chatgpt.notEligible", "chatgpt.planOff", "chatgpt.signInAgain", "chatgpt.unsupported",
   "core.chatgpt.damaged", "core.chatgpt.keychain", "core.chatgpt.keychainRefused", "core.chatgpt.planOff", "core.chatgpt.signedOut",

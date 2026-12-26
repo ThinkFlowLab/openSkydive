@@ -10,7 +10,7 @@ import type { ModelConnectionState, Settings } from "../settings/api";
 import { inUseNote, type TaskChoice } from "../settings/inUse";
 import { isReady, type ModelChoice } from "../settings/modelPicker";
 import { el } from "../ui/dom";
-import { connectPage, type ConnectApi } from "./connectPage";
+import { connectPage, stillTested, type ConnectApi } from "./connectPage";
 import { firstMissing, permissionsPage, type Permissions, type PermissionsApi, type Timer } from "./permissionsPage";
 import type { ModelRoute } from "./providerList";
 import type { VoiceSetupApi, VoiceSource } from "../ui/voiceChecklist";
@@ -62,10 +62,6 @@ const readyNow = async (api: WelcomeApi, choice: ModelChoice, before: boolean): 
 /** For the last page: the person may have signed out, here or in Settings, since the model was found ready. */
 const onceChanged = (reading: Promise<boolean>, before: boolean, isCurrent: () => boolean, changed: (ready: boolean) => void): void =>
   void reading.then((ready) => isCurrent() && ready !== before && changed(ready));
-
-/** What a test found holds for the model that it tested. */
-const stillTested = (found: ModelConnectionState, before: ModelChoice, now: ModelChoice): ModelConnectionState =>
-  formatModelRef(before.model) === formatModelRef(now.model) ? found : "not_tested";
 
 type Kept = Awaited<ReturnType<WelcomeApi["choice"]>>;
 

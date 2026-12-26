@@ -93,6 +93,34 @@ describe("Settings", () => {
     expect(hint()).toBe("");
   });
 
+  it("shows the model in use again once the tasks have left the plan", async () => {
+    const suggested = (): string => root.querySelector("[data-part=model-choice] code")!.textContent ?? "";
+    await pickPlan();
+    await press("Continue with ChatGPT");
+    await press("Save");
+    api.settings.model = { provider: "openai", model: "gpt-6.1-terra" };
+    view.update(api.settings); // another window saved it
+    await reopened();
+    expect(provider().value).toBe("openai");
+    await pickPlan();
+    await press("Save");
+    await press("Use Demo");
+    expect([provider().value, suggested()]).toEqual(["openrouter", "qwen/qwen4-35b-a3b"]);
+  });
+
+  it("asks once for the plan's models when a sign-in ends that began before the page was drawn again", async () => {
+    plan.waits = true;
+    let asked = 0;
+    const { models } = plan;
+    plan.models = () => ((asked += 1), models());
+    await pickPlan();
+    await press("Continue with ChatGPT");
+    await reopened();
+    plan.finish();
+    await flush();
+    expect(asked).toBe(1);
+  });
+
   it("does not send somebody who is signed out to an API key", () => {
     const fix = { text: "Choose Continue with ChatGPT in Settings.", say: { code: "core.setup.plan.fix", values: { item: "Settings" } } };
     const text = { text: "ChatGPT plan: You are not signed in to ChatGPT.", say: { code: "core.setup.plan.problem", values: { why: "You are not signed in to ChatGPT." } } };
@@ -125,6 +153,22 @@ describe("setup", () => {
     expect(said()).not.toContain("Using ChatGPT plan");
     await press("Continue");
     expect(said()).not.toContain("chatgpt/");
+  });
+
+  it("says of no other model that it answered, when another window changes the model during the test", async () => {
+    let answer = (): void => {};
+    const { checkSetup } = api;
+    api.checkSetup = (online) => new Promise((resolve) => (answer = () => void checkSetup(online).then(resolve)));
+    await connected();
+    api.inUse = { provider: "openrouter", model: "never/tested" };
+    api.settingsChanged();
+    await flush();
+    answer();
+    await flush();
+    expect(said()).toContain("chatgpt/gpt-6.1-terra");
+    expect(said()).not.toContain("never/tested");
+    await press("Continue");
+    expect(said()).not.toMatch(/verified/i);
   });
 
   it("does not end with a model that is ready for somebody who has signed out", async () => {

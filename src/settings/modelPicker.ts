@@ -305,7 +305,8 @@ class ModelPicker {
     const plan = signsIn(this.provider);
     const first = plan && !this.plan.ready();
     this.modelPart.hidden = this.savePart.hidden = first;
-    this.form.toggleAttribute("data-unsaved", plan && this.plan.begun() && !signsIn({ id: this.options.tasks().model.provider }));
+    const kept = [this.inUse, this.options.tasks()].some(({ model }) => signsIn({ id: model.provider }));
+    this.form.toggleAttribute("data-unsaved", plan && this.plan.begun() && !kept);
     this.options.arranged?.(first ? "sign in first" : plan ? "plan" : "key");
   }
 
