@@ -1035,7 +1035,9 @@ class Authorizer:
     def app_name_of(self, code: str) -> str | None:
         """The name of the app the code binds first, by which another driver process finds it too."""
         app = self._app_of(code)
-        return None if app is None else app[0]
+        if app is None or self._apps.unsure(app[0]):
+            return None
+        return self._apps.of(app[0]) or app[0]  # an id of the driver's stands for the app only in its own process
 
     async def _show_app(self, code: str) -> None:
         """Bring the app this step binds forward, unless it is the one last brought forward (see the class).

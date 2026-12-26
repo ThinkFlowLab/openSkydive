@@ -35,7 +35,9 @@ from .instant import CachedWindowBinding, InstantStep, InstantTiming, TargetRead
 from .instant_agent import InstantAgent
 from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands
 from .run_log import RunLog
+from .undo_agent import UndoAgent
 from .undo_log import KEEP_S, UndoLog
+from .undo_words import asks_undo
 from .scope import OneApp, Scope
 from .hands_off import POINTER_EVERY, HandsOff
 from .task_outcome import TaskOutcome
@@ -194,7 +196,7 @@ class Session:
         self._bar_in_front = bar_in_front  # whether keys would go into the bar, where ``foreground`` is None
         self._show = show  # brings the app a task acts on forward in Act mode; None in the demo
         self._driver: Driver | None = None
-        self._instant_agent: InstantAgent | None = None
+        self._instant_agent: InstantAgent | UndoAgent | None = None  # the newest run, if it asks no model
         self._mode = DEFAULT_MODE
         # The overlay's Background mode: Act in every way (gate, questions), except that the app a task acts on is not
         # brought forward and your mouse and keyboard never pause it: you go on using the computer while it works. Steps
@@ -366,7 +368,9 @@ class Session:
             await self._ask(command, command.text)
 
     async def _without_model(self, command: Command) -> bool:
-        """Whether the request is an instant command, which then runs here."""
+        """Whether the request is an instant command or asks to undo the typing, which then runs here."""
+        if await self._undone(command):
+            return True
         if not self._instant or self._brain_stopped or self._private or command.fields.get("early") is True:
             return False
         started_at = time.perf_counter()
@@ -375,6 +379,19 @@ class Session:
             return False
         step, lookup_ms, build_ms = planned
         await self._run_instant(command, step, started_at=started_at, target_lookup_ms=lookup_ms, build_step_ms=build_ms)
+        return True
+
+    async def _undone(self, command: Command) -> bool:
+        """Whether the request asks to undo what the last one typed, which then runs here."""
+        if self._driving is None or self._private or command.fields.get("early") is True:
+            return False
+        if self._mode != "act" or not self._undo.typed or not asks_undo(command.text):
+            return False
+        self._asked_for = command.text
+        self._clear_instant_cache()
+        self._unheard.setdefault(command.task, deque(maxlen=UNHEARD_MOST))
+        agent = UndoAgent(self._undo, self._driving, one_app=isinstance(self._scope, OneApp))
+        await self._begin(command.task, command.text, agent, pictures=_shows_pictures(command))
         return True
 
     async def _ask(self, command: Command, text: str) -> None:
@@ -1092,7 +1109,7 @@ class Session:
             self._emit(Event("failed", {"task": task, "reason": BRAIN_PRIVATE, "detail": NOTHING_CHANGED}))
             return
         self._driver = agent if isinstance(agent, Driver) else None
-        self._instant_agent = agent if isinstance(agent, InstantAgent) else None
+        self._instant_agent = agent if isinstance(agent, (InstantAgent, UndoAgent)) else None
         run = Run(task, self._emit, self._keys_timeout, screen=self._screen, hands_timeout=self._hands_timeout,
                   desktop=self._desktop_bounds)
         self._task_hands_off = self._hands_off
@@ -1150,7 +1167,7 @@ class Session:
         if save is not None:
             request = save.guidance + "\n\n" + request
         run.say("thinking")
-        if self._driver is None and not isinstance(agent, InstantAgent):
+        if self._driver is None and self._instant_agent is None:
             self._say_model()
         if self._app_is_gone:
             return  # saying so found the app gone: no worker, no model call
@@ -1161,6 +1178,8 @@ class Session:
         """Where this run keeps what it types over: anew for each request that may act. A command without a model types
         nothing, so what the request before it typed can still be put back. Nothing is kept of a driven task."""
         if self._mode != "act":
+            return None
+        if isinstance(agent, UndoAgent):
             return None
         if not isinstance(agent, InstantAgent):
             self._forget_typing()

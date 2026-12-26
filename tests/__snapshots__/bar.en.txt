@@ -5864,5 +5864,95 @@ data-chip: Collapse · K1
 - Not run: Private mode turned on before the shortcut was sent.
 + Not run: timed out verifying the target window before sending the shortcut.
 
+## undo.putBack
+(as before, but)
+- Not run: timed out verifying the target window before sending the shortcut.
++ Put back the text in E1.
+
+## undo.already
+(as before, but)
+- Put back the text in E1.
++ Already as before: E1.
+
+## undo.changed
+(as before, but)
+- Already as before: E1.
++ Left alone, because the text I wrote is no longer there: E1.
+
+## undo.several
+(as before, but)
+- Left alone, because the text I wrote is no longer there: E1.
++ Left alone, because more than one field fits: E1.
+
+## undo.missing
+(as before, but)
+- Left alone, because more than one field fits: E1.
++ Not found: E1. Its window may be closed or may have changed.
+
+## undo.earlier
+(as before, but)
+- Not found: E1. Its window may be closed or may have changed.
++ An earlier text was not put back, because the field changed in between: E1.
+
+## undo.unread
+(as before, but)
+- An earlier text was not put back, because the field changed in between: E1.
++ Could not be read: E1. Its window may be closed.
+
+## undo.left
+(as before, but)
+- Could not be read: E1. Its window may be closed.
++ Left as it was: E1.
+
+## undo.unsure
+(as before, but)
+- Left as it was: E1.
++ Not sure that the old text is back: E1. Please look at it.
+
+## undo.password
+(as before, but)
+- Not sure that the old text is back: E1. Please look at it.
++ I keep nothing from password fields: E1.
+
+## undo.cut
+(as before, but)
+- I keep nothing from password fields: E1.
++ Left alone, because my typing was cut off: E1.
+
+## undo.notKept
+(as before, but)
+- Left alone, because my typing was cut off: E1.
++ The old text was not kept: E1. I keep only one short line that I could read.
+
+## undo.others
+(as before, but)
+- The old text was not kept: E1. I keep only one short line that I could read.
++ Not undone: E1.
+
+## undo.dropped
+(as before, but)
+- Not undone: E1.
++ There was more than I keep, so some of it is not undone.
+
+## undo.more
+(as before, but)
+- There was more than I keep, so some of it is not undone.
++ E1 and E1 more
+
+## undo.nothing
+(as before, but)
+- E1 and E1 more
++ There is nothing more to put back.
+
+## undo.title
+(as before, but)
+- There is nothing more to put back.
++ Put back the text in E1
+
+## undo.question
+(as before, but)
+- Put back the text in E1
++ Put back the text in E1, in the window "E1"
+
 ## mascot prompt
 aria-label: openSkydive: Listening
