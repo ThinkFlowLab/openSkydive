@@ -1,10 +1,12 @@
 // The provider, model and key fields that the welcome window and Settings both show.
 import type { ModelRef } from "../core/modelRef";
-import { aboutProvider, PROVIDER_LIST, providerName, type ProviderInfo } from "../core/providers";
+import { aboutProvider, PROVIDER_LIST, providerName, signsIn, type ProviderInfo } from "../core/providers";
 import { reasonOf } from "../core/said";
 import { fill, fillParts, textIn, type OnboardingText, type UiLocale, type UiText } from "../i18n";
 import { el } from "../ui/dom";
 import type { KeyStatus, Settings } from "./api";
+import { realtimeInUse, type TaskChoice } from "./inUse";
+import { ChatGPTSignIn, type ChatGPTApi, type PlanModel } from "./chatgptSignIn";
 
 /** The fields of Settings that the picker shows. */
 export type ModelChoice = Pick<Settings, "model" | "customAddress" | "serverAddresses">;
@@ -31,6 +33,7 @@ export interface ModelPickerApi {
   saveModel(change: ModelChange): Promise<void>;
   /** Opens a listed provider's API key page in the default browser. */
   openKeyPage?(provider: string): Promise<void>;
+  chatgpt: ChatGPTApi;
 }
 
 /** What the provider is picked with, where it is not the plain list. It also says where each key was found. */
@@ -42,17 +45,24 @@ export interface ProviderChooser {
   onRecheck(rechecked: () => void): void;
 }
 
+/** The event that tells the form that other settings are in use. */
+export const TASKS_CHANGED = "tasks-changed";
+
 export interface ModelPickerOptions {
   chooser?: ProviderChooser;
   inUse: ModelChoice;
   /** The provider picked first; the one in use when left out. */
   startAt?: string;
+  /** What the tasks are set to run on, as the page knows it. The form hears of a change by `TASKS_CHANGED`. */
+  tasks(): TaskChoice;
   saveLabel: string;
   /** Shown between the fields and the buttons: what came of the last save. */
   result?: HTMLElement;
   /** Buttons shown beside Save. */
   actions: HTMLElement[];
   saved: (choice: ModelChoice) => void;
+  /** Told what the picked provider needs now, each time that may have changed. */
+  arranged?: (needs: "key" | "plan" | "sign in first") => void;
   /** Told each reason the form shows for a refused save, which nobody sees once the form is gone. */
   refused?: (reason: string) => void;
   /** UI language for labels, notes and validation errors; defaults to English. */
@@ -125,7 +135,8 @@ class ModelField {
   private readonly typedRow: HTMLLabelElement;
   private typed = "";
   private suggestion = "";
-  readonly input = el("input", { type: "text", spellcheck: "false", autocomplete: "off" });
+  private readonly offered = el("datalist", { id: "offered-models" });
+  readonly input = el("input", { type: "text", spellcheck: "false", autocomplete: "off", list: "offered-models" });
   readonly nodes: HTMLElement[];
 
   constructor(copy: OnboardingText) {
@@ -138,7 +149,7 @@ class ModelField {
     ]);
     this.input.placeholder = copy.modelIdPlaceholder;
     this.typedRow = row(copy.modelLabel, this.input, el("span", { class: "hint" }, [copy.modelIdHint]));
-    this.nodes = [this.choice, this.typedRow];
+    this.nodes = [this.choice, this.typedRow, this.offered];
     this.suggested.addEventListener("change", () => {
       this.typed = this.input.value;
       this.input.value = this.suggestion;
@@ -151,6 +162,20 @@ class ModelField {
     });
     // Text put back into the box by code (drafts.ts) says so with "change".
     this.input.addEventListener("change", () => this.follow());
+  }
+
+  /** The models that the provider names, to pick from while typing. */
+  offer(models: readonly PlanModel[]): void {
+    this.offered.replaceChildren(...models.map(({ id, name }) => el("option", { value: id }, [name])));
+  }
+
+  /** Another suggestion. The box takes it only when the person had the one before and `keep` is false. */
+  suggest(suggestion: string, keep: boolean): void {
+    const follows = this.suggested.checked && !keep;
+    this.suggestion = suggestion;
+    this.name.textContent = suggestion;
+    if (follows) this.input.value = suggestion;
+    if (this.suggested.checked) this.follow();
   }
 
   show(suggestion: string, value: string): void {
@@ -176,7 +201,7 @@ class ModelField {
 }
 
 /** A server of the person's own: one by address, or one that needs no key. */
-const hasAddressField = ({ address, keyVariable }: ProviderInfo): boolean => address === null || keyVariable === null;
+const hasAddressField = (provider: ProviderInfo): boolean => provider.address === null || (provider.keyVariable === null && !signsIn(provider));
 
 class ModelPicker {
   private readonly text: UiText;
@@ -188,9 +213,12 @@ class ModelPicker {
   private readonly key = el("input", { type: "password", spellcheck: "false", autocomplete: "off" });
   private readonly note = el("span", { class: "hint" });
   private readonly keyRow: HTMLLabelElement;
+  private readonly plan: ChatGPTSignIn;
   private readonly about = el("p", { class: "hint" });
   private readonly error = el("p", { class: "alert", role: "alert" });
   private readonly saveButton: HTMLButtonElement;
+  private readonly modelPart: HTMLElement;
+  private readonly savePart: HTMLElement;
   private readonly fields: HTMLFieldSetElement;
   readonly form: HTMLFormElement;
   private inUse: ModelChoice;
@@ -205,16 +233,27 @@ class ModelPicker {
     this.addressRow = row(this.copy.addressLabel, this.address, null);
     this.model = new ModelField(this.copy);
     this.keyRow = row(this.copy.apiKeyLabel, this.key, this.note);
+    this.plan = new ChatGPTSignIn(api.chatgpt, {
+      locale: options.locale,
+      saveLabel: options.saveLabel,
+      tasks: () => ({ saved: signsIn({ id: options.tasks().model.provider }), live: realtimeInUse(options.tasks()) }),
+      changed: () => this.planChanged(),
+      offered: (models) => this.planOffers(models),
+      drawn: () => this.arrange(),
+    });
     this.saveButton = el("button", { type: "submit", class: "btn primary" }, [options.saveLabel]);
+    this.modelPart = el("div", {}, this.model.nodes);
+    this.savePart = el("span", {}, [this.saveButton]);
     this.fields = el("fieldset", {}, [
       options.chooser === undefined ? row(this.copy.providerLabel, this.select, null) : options.chooser.node,
       this.addressRow,
-      ...this.model.nodes,
+      this.plan.node,
+      this.modelPart,
       this.keyRow,
       this.about,
       this.error,
       ...(options.result === undefined ? [] : [options.result]),
-      el("div", { class: "actions" }, [this.saveButton, ...options.actions]),
+      el("div", { class: "actions" }, [this.savePart, ...options.actions]),
     ]);
     this.form = el("form", { class: "model-picker" }, [this.fields]);
     this.inUse = options.inUse;
@@ -227,11 +266,13 @@ class ModelPicker {
     };
     this.select.addEventListener("change", () => pick(this.select.value));
     this.address.addEventListener("change", () => this.check());
+    this.form.addEventListener(TASKS_CHANGED, () => this.plan.draw());
     options.chooser?.onPick(pick);
     options.chooser?.onRecheck(() => this.check());
     this.form.addEventListener("submit", (event) => {
       event.preventDefault();
-      if (!this.fields.disabled) void this.submit();
+      // Enter in a box also submits while Save is out of sight.
+      if (!this.fields.disabled && !this.savePart.hidden) void this.submit();
     });
   }
 
@@ -246,7 +287,33 @@ class ModelPicker {
     this.keyRow.hidden = picked.keyVariable === null;
     this.about.textContent = aboutProvider(picked, this.text);
     this.error.textContent = "";
+    this.model.offer([]);
+    if (signsIn(picked)) this.plan.open();
+    else this.plan.close();
+    this.arrange();
     this.check();
+  }
+
+  /** A plan's model can be picked and saved once the person has signed in. */
+  private arrange(): void {
+    const plan = signsIn(this.provider);
+    const first = plan && !this.plan.ready();
+    this.modelPart.hidden = this.savePart.hidden = first;
+    this.options.arranged?.(first ? "sign in first" : plan ? "plan" : "key");
+  }
+
+  private planChanged(): void {
+    this.check();
+    this.model.offer([]);
+    this.form.dispatchEvent(new Event("change")); // what was tested before holds no more
+  }
+
+  private planOffers(models: PlanModel[]): void {
+    this.model.offer(models);
+    const [first] = models;
+    if (first === undefined) return;
+    const usual = this.provider.suggestedModel;
+    this.model.suggest(models.some(({ id }) => id === usual) ? usual : first.id, signsIn({ id: this.inUse.model.provider }));
   }
 
   private savedAddress({ id, address }: ProviderInfo): string {
@@ -326,6 +393,7 @@ class ModelPicker {
     this.settle();
     this.saveButton.focus();
     this.options.saved(this.inUse);
+    this.plan.draw();
   }
 
   /** The key goes first: when it cannot be stored, the model in use stays. */
@@ -365,6 +433,7 @@ class ModelPicker {
   }
 
   private async saveKey(status: KeyStatus): Promise<void> {
+    if (signsIn(this.provider)) return;
     const pasted = this.key.value.trim();
     if (pasted === "") {
       if (status.found || this.provider.keyOptional) return;

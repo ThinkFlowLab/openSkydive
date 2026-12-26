@@ -1,3 +1,4 @@
+import type { ChatGPTApi } from "./chatgptSignIn";
 import { textIn, type UiLocale, type UiText } from "../i18n";
 import type { OverlayState } from "../core/overlayState";
 import type { ModelRef } from "../core/modelRef";
@@ -234,6 +235,7 @@ export interface SettingsApi extends NotesApi {
   openReleaseNotes(): Promise<void>;
   /** Opens a listed provider's API key page in the browser. */
   openKeyPage?(provider: string): Promise<void>;
+  chatgpt: ChatGPTApi;
   openRepository(): Promise<void>;
   /** The apps that are running now. Rejects with a message a person can read. */
   runningApps(): Promise<string[]>;

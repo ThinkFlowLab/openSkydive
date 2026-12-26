@@ -1,6 +1,6 @@
 // The providers of one route as buttons that say whose key was found, and who gets the screen content.
 import { fill, textIn, type UiLocale } from "../i18n";
-import { PROVIDER_LIST, type ProviderInfo } from "../core/providers";
+import { PROVIDER_LIST, signsIn, type ProviderInfo } from "../core/providers";
 import type { KeyStatus } from "../settings/api";
 import type { ProviderChooser } from "../settings/modelPicker";
 import { el, setShown, setText } from "../ui/dom";
@@ -15,8 +15,12 @@ export interface ProviderListApi {
 export type ModelRoute = "cloud" | "own";
 
 /** A server by address belongs to both: a gateway takes a key, and a server at home may take none. */
-const onRoute = ({ address, keyVariable }: ProviderInfo, route: ModelRoute): boolean =>
-  address === null || (keyVariable !== null) === (route === "cloud");
+const onRoute = (provider: ProviderInfo, route: ModelRoute): boolean =>
+  provider.address === null || (provider.keyVariable !== null || signsIn(provider)) === (route === "cloud");
+
+/** Who gets what a task sends, or null for the server at the address. */
+const recipient = (provider: ProviderInfo): string | null =>
+  signsIn(provider) ? "OpenAI" : provider.address === null || provider.keyVariable === null ? null : provider.name;
 
 export const providersFor = (route: ModelRoute): ProviderInfo[] => PROVIDER_LIST.filter((listed) => onRoute(listed, route));
 
@@ -56,7 +60,8 @@ export class ProviderList implements ProviderChooser {
       input.checked = provider.id === id;
       if (!input.checked) continue;
       setShown(this.lookAgain, provider.keyVariable !== null);
-      setText(this.goes, provider.address === null || provider.keyVariable === null ? this.copy.goesToAddress : fill(this.copy.goesTo, { name: provider.name }));
+      const name = recipient(provider);
+      setText(this.goes, name === null ? this.copy.goesToAddress : fill(this.copy.goesTo, { name }));
     }
   }
 

@@ -119,7 +119,7 @@ describe("the first page", () => {
     // Ollama takes no key, so there is none to look for.
     expect(button("Check again").closest<HTMLElement>("p")?.hidden).toBe(true);
     const own = offered();
-    expect([cloud, own]).toEqual([["openrouter", "anthropic", "openai", "google", "deepseek", "custom"], ["ollama", "lmstudio", "custom"]]);
+    expect([cloud, own]).toEqual([["openrouter", "anthropic", "openai", "chatgpt", "google", "deepseek", "custom"], ["ollama", "lmstudio", "custom"]]);
     expect(new Set([...cloud, ...own])).toEqual(new Set(PROVIDER_LIST.map(({ id }) => id)));
   });
 
@@ -163,6 +163,18 @@ describe("the first page", () => {
     await click("Connect");
     await click("Continue");
     expect([api.inUse.provider, title()]).toEqual(["ollama", "Let openSkydive see and click"]);
+  });
+
+  it("asks for the ChatGPT sign-in first, and says what Connect uses of the plan after it", async () => {
+    await start();
+    await connectTo("chatgpt");
+    const shown = (label: string): boolean => button(label).closest("[hidden]") === null;
+    const note = (): string => root.querySelector("[data-part=connect-note]")!.textContent!;
+    expect([shown("Connect"), note(), button("Continue with ChatGPT").className]).toEqual([false, "", "btn primary"]);
+    await click("Continue with ChatGPT");
+    expect([shown("Connect"), note()]).toEqual([true, expect.stringContaining("uses a little of your plan")]);
+    root.querySelector<HTMLInputElement>("input[name=provider][value=openrouter]")!.click();
+    expect([shown("Connect"), note()]).toEqual([true, expect.stringContaining("A provider may charge for it")]);
   });
 
   it("stays on Demo when its Connect page is left", async () => {

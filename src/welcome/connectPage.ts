@@ -94,10 +94,13 @@ export function connectPage(api: ConnectApi, options: ConnectOptions): HTMLEleme
   const goOn = el("button", { type: "button", class: "btn primary", hidden: "" }, [copy.continueBtn]);
   goOn.addEventListener("click", options.next);
 
+  const note = el("p", { class: "hint", "data-part": "connect-note" });
   const picker = createModelPicker(api, {
     startAt: firstProvider(route, inUse.model.provider),
     chooser: new ProviderList(api, route, locale, options.lookForAllKeys),
     inUse,
+    tasks: () => inUse,
+    arranged: (needs) => setText(note, needs === "key" ? copy.connectNote : needs === "plan" ? copy.connectNotePlan : ""),
     saveLabel: copy.connect,
     result: result.node,
     actions: [goOn, skip, ...options.back],
@@ -154,6 +157,6 @@ export function connectPage(api: ConnectApi, options: ConnectOptions): HTMLEleme
     el("h1", {}, [title]),
     el("p", {}, [lead]),
     picker,
-    el("p", { class: "hint" }, [copy.connectNote]),
+    note,
   ];
 }
