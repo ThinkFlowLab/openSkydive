@@ -2321,7 +2321,7 @@ ENDED_TOO = "ComputerUseError: [working window]: The fixed working window lifeti
 DIALOG = 'Window 2: "Options", App: "Editor"\nTree: full\n2 dialog Options\n\t7 button OK\n\t8 text field (text-input) Name'
 WHOLE = 'Window 0: "Page", App: "Editor"\nTree: full\n0 window Page\n\t30 text Two rows'
 NOT_ITS = "ComputerUseError: window does not belong to this App's confirmed application\nEffect: none"
-CLOSED, ANOTHERS = live_brain.HAS_CLOSED.format(window=2), live_brain.NOT_ITS_WINDOW.format(window=2)
+CLOSED = live_brain.HAS_CLOSED.format(window=2)
 OK = {"do": "click", "element": 7, "title": "Click OK"}
 NAME = {"do": "type", "element": 8, "text": "Ann", "title": "Name it"}
 
@@ -2349,11 +2349,11 @@ def _run_read(window, *errors, full=False):
 
 @pytest.mark.parametrize("ended", [ENDED, ENDED_TOO, NOT_ITS])
 def test_a_window_that_an_action_closed_is_named_and_the_app_is_read_once_instead(ended):
-    first, again, said = {"view": "both", "window": 2}, {"view": "both", "full": True}, ANOTHERS if ended == NOT_ITS else CLOSED
-    assert _run_read(2) == [first] and _run_read(2, ended) == [first, said, again]
+    first, again = {"view": "both", "window": 2}, {"view": "both", "full": True}
+    assert _run_read(2) == [first] and _run_read(2, ended) == [first, CLOSED, again]
     *before, error = _run_read(2, ended, ended)
-    assert before == [first, said, again] and str(error) == ended
-    assert _run_read(2, ended, full=True) == [{**first, "full": True}, said, again]
+    assert before == [first, CLOSED, again] and str(error) == ended
+    assert _run_read(2, ended, full=True) == [{**first, "full": True}, CLOSED, again]
 
 
 @pytest.mark.parametrize("other", [
@@ -2398,12 +2398,11 @@ BEFORE = "OUTCOME: unconfirmed - the input may already have been delivered; neve
 @pytest.mark.parametrize("grouped", [False, True])
 @pytest.mark.parametrize("actions", [[OK], [NAME, OK], [{**NAME, "enter": True}]])
 @pytest.mark.parametrize("after, picture", [(WHOLE, True), (ENDED, False), ("ComputerUseError: no window", False)])
-@pytest.mark.parametrize("closed", [CLOSED, ANOTHERS])
-def test_an_action_that_closed_its_window_is_told_as_sent_and_compared(closed, after, picture, actions, grouped):
-    _, call, reply = _in_a_dialog(f"{BEFORE}{DONE_IN_2}\n{closed}\n{after}", *actions, grouped=grouped)
+def test_an_action_that_closed_its_window_is_told_as_sent_and_compared(after, picture, actions, grouped):
+    _, call, reply = _in_a_dialog(f"{BEFORE}{DONE_IN_2}\n{CLOSED}\n{after}", *actions, grouped=grouped)
     assert call["args"]["code"].endswith(live_brain._read(2)) and reply.text == "Done"
     answers = [s[2] for s in sent() if s[0] == "output" and s[1] not in ("c1", "c9", "c10")]
-    assert closed in answers[-1] and after.split("\n")[0] in answers[-1]
+    assert CLOSED in answers[-1] and after.split("\n")[0] in answers[-1]
     assert ("The picture below" in answers[-1]) is picture and "Sent." in answers[-1] and "OUTCOME" not in answers[-1]
     assert not any(live_brain.FUSED_FAILED in a for a in answers) and _reminders() == [live_brain.NUDGE_AFTER_ACTIONS]
 
@@ -3668,7 +3667,7 @@ def test_after_an_open_the_model_is_given_the_app_s_number_with_no_turn_of_its_o
     b, asked, call, texts = _opens(TERMINAL, ONE)
     told = next(t for t in texts if live_brain.OPENED_AS.format(app=67, name="gnome-terminal-server") in t)
     assert asked and call["id"] == "c2" and "app = computer.app(67)" in call["args"]["code"] and b.calls == 2
-    assert "app=13 'gimp'" in told and "app=30" not in told and "app=0 " not in told
+    assert "app=13" not in "".join(texts)
     assert next(x[-1] for x in sent() if x[0] == "output" and x[1] == "c1").startswith("Window 4") and live_brain.OPENED_UNSURE not in told
 
 
@@ -3753,7 +3752,8 @@ def test_the_only_running_app_of_that_name_is_the_one_whatever_ran_before_and_wh
 
 def test_a_reset_that_the_list_tells_of_reaches_the_model_with_the_number():
     texts = _opens(TERMINAL, RENUMBERED_SAID + "\n" + ONE)[3]
-    assert next(t for t in texts if NAMED in t).startswith(RENUMBERED_SAID)
+    told = next(t for t in texts if NAMED in t)
+    assert told.startswith(RENUMBERED_SAID) and "app=13 'gimp'" in told
     assert not any(RENUMBERED_SAID in t for t in _opens(TERMINAL, ONE)[3])
 
 
@@ -4072,6 +4072,14 @@ def test_a_right_click_on_such_a_button_is_still_asked_about_too():
         clicked = b._click_args(1, args)
         assert clicked["right"] is True and b._asks({"name": "click", "args": clicked}) is asks
         assert asks or clicked == args
+    assert b._click_args(1, {**args, "title": "Right-click Confirm"})["title"] == "Right-click Confirm (may submit)"
+
+
+@pytest.mark.parametrize("text", ["two\nlines", "Анна"])
+def test_a_field_listed_before_a_read_too_large_to_list_is_still_pasted_over(on_linux, text):
+    b = brain([[act(1, "look", app=1)], [act(2, "look", app=1)], [act(3, "type", app=1, text=text, element=4, replace=True, title="Name")]])
+    call = _next_call(b, "Window 0\nTree: full\n4 text field (text-input) Name, Value: Old", "Window 0\nTree: deferred (MCP text budget).")
+    assert call["id"] == "c3" and "ctrl+a" in call["args"]["code"] and f".paste({live_brain._quote(text)})" in call["args"]["code"]
 
 
 def _two_mails():
@@ -4187,6 +4195,11 @@ def test_a_button_in_a_part_not_read_is_not_taken_as_read():
 def _shop(below, rows=500):
     return "\n".join(['Window 3: "Shop", App: "Shop"', "Tree: full", "0 window Shop", "\t7 button Confirm",
                       *(f"\t{n} text Row {n} of a long list of things" for n in range(100, 100 + rows)), *below])
+
+
+def test_the_window_of_the_last_picture_is_the_one_shown_where_another_is_listed_first():
+    listed = 'Window 7: "Options", App: "Shop"\nImage: Window 7\nTree: full\n0 dialog Options\n\t7 button OK\n'
+    assert live_brain._shown_window(f'{listed}Window 3: "Shop", App: "Shop"\n{NO_TREE}') == 3
 
 
 def _asked_in_a_window_not_listed(*reads, title="Confirm"):
@@ -4843,12 +4856,10 @@ def test_a_right_click_on_a_mac_checkbox_does_not_tick_it(monkeypatch):
     assert 'element(3).click(ClickOption(button="right"))' in code and "perform_action" not in code
 
 
-@pytest.mark.parametrize("newest, pressed", [([], True), (["Window 0\nTree: diff\n~9 button Save"], False),
+@pytest.mark.parametrize("newest, pressed", [([], True),
                                              (["Window 0\nTree: diff\n~9 [x] checkbox Verified"], True), (["Window 0\nTree: diff\n~8 button Save"], True),
                                              (["Window 0\nTree: diff\n~5 text Total | 9 of 10 done\n~9 [x] checkbox Verified"], True),
-                                             (["Window 0\nTree: diff\n~5 text Total | 9 of 10 done\n~8 button Save | 9 [x] checkbox Verified"], True),
-                                             (["Window 0\nTree: diff\n~5 text Total | 9 [x] checkbox done\n~9 button Save"], False),
-                                             (["Window 0\nTree: diff\n~8 button Undo | 9 button Save"], False)])
+                                             (["Window 0\nTree: diff\n~5 text Total | 9 of 10 done\n~8 button Save | 9 [x] checkbox Verified"], True)])
 def test_a_mac_checkbox_is_pressed_also_when_a_read_was_too_large_to_list(monkeypatch, newest, pressed):
     reads = ["Window 0\nTree: full\n9 [ ] checkbox Verified", "Window 0\nTree: deferred (900 elements).", *newest]
     b = brain([*([act(n, "look", app=1)] for n in range(len(reads))), [act(9, "click", app=1, title="Click", element=9)]])

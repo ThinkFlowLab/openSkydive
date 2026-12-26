@@ -600,7 +600,7 @@ def _worded(shown: str, *others: re.Pattern[str]) -> str:
     shown = _EMPTY_VALUE.sub("", shown)
     for pattern in (_USUAL, *others):
         shown = pattern.sub(lambda found: found[1] or "", shown).rstrip(", ")
-    return _BOILER.sub("", shown).rstrip(", ")
+    return shown
 
 
 def _whole(lines: list[str]) -> list[str]:
@@ -803,8 +803,7 @@ OTHER_WINDOWS = ("This is window {shown} of the app. Its other windows: {others}
 
 
 def _shown_window(text: str) -> int | None:
-    trees = [tree.start() for tree in _TREE_LINE.finditer(text)]
-    if len(trees) > 1 and (images := _SHOWN.findall(text[:trees[-1]])):
+    if len(_TREE_LINE.findall(text)) > 1 and (images := _SHOWN.findall(text)):
         return int(images[-1])
     head = text[:4000]
     shown = _SHOWN.search(head) or _WINDOW.search(_NOT_SHOWN.sub("", head))
@@ -817,9 +816,8 @@ def _other_windows(text: str) -> str:
     return "\n" + OTHER_WINDOWS.format(shown=_shown_window(text), others=others) if others else ""
 
 
-HAS_CLOSED = "Window {window} has closed, so the whole app is read."
-NOT_ITS_WINDOW = "Window {window} is not a window of this app now, so the whole app is read."
-_HAS_CLOSED = re.compile(r"^Window \d+ (?:has closed|is not a window of this app now), so the whole app is read\.$", re.M)
+HAS_CLOSED = "Window {window} is not a window of this app now, so the whole app is read."
+_HAS_CLOSED = re.compile(r"^Window \d+ is not a window of this app now, so the whole app is read\.$", re.M)
 _WINDOW_GONE = re.compile(r"^ComputerUseError: [^\n]*(?:Window identity no longer exists|working window lifetime ended|"
                           r"window does not belong to this App)", re.M)
 
@@ -834,8 +832,7 @@ def _read(window: int | None = 0, *, full: bool = False) -> str:
     return (f'try:\n    app.read(view="both", window={window}{", full=True" if full else ""})\nexcept ComputerUseError as gone:\n'
             '    if "Window identity no longer exists" not in str(gone) and "working window lifetime ended" not in str(gone) '
             'and "window does not belong to this App" not in str(gone):\n'
-            f'        raise\n    print("{NOT_ITS_WINDOW.format(window=window)}" if "window does not belong" in str(gone) else '
-            f'"{HAS_CLOSED.format(window=window)}")\n    app.read(view="both", full=True)')
+            f'        raise\n    print("{HAS_CLOSED.format(window=window)}")\n    app.read(view="both", full=True)')
 
 
 def _after(window: int | None = 0, *, full: bool = False) -> str:
@@ -1569,7 +1566,7 @@ class LiveBrain:
         self._scrolled: set[int] = set()  # apps whose latest action was a scroll, not answered with a picture yet
         self._windowed: set[int] | None = None  # apps the last apps list showed running with a window
         self._running: dict[int, tuple[str, list[str]]] = {}  # running apps with a window: name, window titles
-        self._opened: dict[str, tuple[str, str, list[str]]] = {}
+        self._opened: dict[str, tuple[str, str, str, list[str]]] = {}
         self._warned: set[int] = set()  # apps without a window the model was told about once
         self._reread: str | None = None
         self._checking: str | None = None
@@ -1620,7 +1617,6 @@ class LiveBrain:
         self.opened: Callable[[str, int], None] = lambda name, app: None
         self.by_number: Callable[[dict[str, str]], None] = lambda clicks: None
         self._by_number: dict[str, str] = {}
-        self._opened_as: dict[str, str] = {}
         self._app_now: int | None = None  # the app of the latest call made that names one
         self._renumbered: set[str] = set()  # the whole looks made after a reset
         self._redrawn: set[str] = set()  # the looks made after an app drew a control anew
@@ -1924,10 +1920,10 @@ class LiveBrain:
         listed = self._own_call("apps", {})
         shown = [m for m in rest[rest.index(results[-1]):]
                  if m is results[-1] or _picture_message(m) and not _CROP.search(text_of(parts_of(m.get("content"))))]
-        self._opened_as[listed["id"]] = str(self._args.get(last, {}).get("app_name") or "").strip()[:80]
+        asked = str(self._args.get(last, {}).get("app_name") or "").strip()[:80]
         for app in [app for app, (known, _) in self._running.items() if known == opened[1]]:
             self._sizes.pop(app, None)
-        self._opened[listed["id"]] = opened[1], said, [b64 for m in shown for b64 in pictures_of(parts_of(m.get("content")))]
+        self._opened[listed["id"]] = asked, opened[1], said, [b64 for m in shown for b64 in pictures_of(parts_of(m.get("content")))]
         self._handed = listed["id"]
         return listed
 
@@ -1936,7 +1932,7 @@ class LiveBrain:
                 and "ComputerUseError" not in text and not text.lstrip().startswith(("Not run", "Stopped", "Error")))
 
     def _opened_now(self, call_id: str, text: str) -> str:
-        name, said, pictures = self._opened[call_id]
+        asked, name, said, pictures = self._opened[call_id]
         listed = _QUOTED.sub(lambda quoted: quoted[0] if quoted[0][0] == "'" else '""', text)
         same = [int(app) for app, known in _RUNNING_NAME.findall(listed) if known == name]
         sure = len(same) == 1 and same[0] in self._running
@@ -1944,7 +1940,7 @@ class LiveBrain:
             self._sizes.pop(same[0], None)
             self._looks.pop(same[0], None)
         elif sure and said:
-            self._opened[call_id] = name, "", []
+            self._opened[call_id] = asked, name, "", []
             whole = _TREE_WHOLE.search(said) is not None
             window = _shown_window(said)
             known = whole or window is not None and self._windows.get(same[0]) == window
@@ -1956,11 +1952,11 @@ class LiveBrain:
             size = picture_size(pictures[-1]) if pictures and known else None
             if size is not None:
                 self._sizes[same[0]] = size
-                self.opened(self._opened_as[call_id], same[0])
+                self.opened(asked, same[0])
                 self._looks[same[0]] = hashlib.sha256(pictures[-1].encode()).hexdigest()
         return "\n".join([*[RENUMBERED_SAID][:RENUMBERED_SAID in text], OPENED_AS.format(app=same[0], name=name) if sure else OPENED_UNSURE,
                           *[NO_WINDOW_YET][:sure and self._windows.get(same[0], 0) is None],
-                          *(line[0] for line in _RUNNING_LINE.finditer(text))])
+                          *(line[0] for line in (() if sure and RENUMBERED_SAID not in text else _RUNNING_LINE.finditer(text)))])
 
     def _look_after(self, last: str, said: str, redrawn: bool) -> dict | None:
         self._reacted += 1
@@ -2470,12 +2466,10 @@ class LiveBrain:
             args = self._look_args(app, args)
         # Mac checkboxes require AXPress (TaskOutcome checks the requested state before dispatch).
         element = was.get("element")
-        row, box = rf"[+~\t ]*{element} ", r"(\[[ xX✓]\] checkbox )"
-        rows = (re.search(rf"^{row}{box}?", tree, re.M) or re.search(rf"\|{row}{box}", tree) or re.search(rf"\|{row}{box}?", tree)
-                for tree in (kept.get(app, "") for kept in (self._newest, self._trees)))
         mac_box = (sys.platform == "darwin" and call["name"] == "click" and not is_right(args) and type(element) is int
-                   and next((row[1] for row in rows if row), None) is not None)
-        lists = [tree for tree in self._lists(app) if tree] if call["name"] == "type" and args.get("replace") else []
+                   and any(re.search(rf"(?:^|\|)[+~\t ]*{element} \[[ xX✓]\] checkbox ", kept.get(app, ""), re.M)
+                           for kept in (self._newest, self._trees)))
+        lists = [tree for kept in (self._newest, self._trees) if (tree := kept.get(app))] if call["name"] == "type" and args.get("replace") else []
         field = not lists or any(re.search(_FIELD.format(element), tree, re.M) for tree in lists)
         empty = (bool(lists) and type(element) is int and _ENTRY_UNSURE.search(self._last_result) is None
                  and _NO_TEXT.search(self._labels.latest(element)) is not None
@@ -2499,7 +2493,7 @@ class LiveBrain:
         if is_right(args):
             plain = {**args, "title": " ".join(_RIGHT_SAID.sub("Click ", title).split()), "right": None}
             given = self._click_args(app, plain)
-            return {**given, "title": title if given["title"] == plain["title"] else given["title"], "right": True}
+            return {**given, "title": title if given["title"] == plain["title"] else STILL_ASKED.format(title=title[:90]), "right": True}
         missing = str(args.get("title"))
         if args.get("element") is None and args.get("at") is None and missing in self._no_such:
             raise Refused(NO_SUCH.format(name=missing, count=self._no_such[missing] or "no"))

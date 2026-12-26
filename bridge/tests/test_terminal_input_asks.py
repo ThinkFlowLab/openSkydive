@@ -866,7 +866,7 @@ def straight(code):
                                    "try:\n    app.read()\nexcept ValueError:\n    raise\n    SAY\nelse:\n    {}",
                                    "try:\n    app.read()\nexcept ValueError:\n    raise\n    SAY\nfinally:\n    {}"])
 def test_code_that_may_go_two_ways_is_straight_only_when_it_just_reads(tried, where):
-    where = where.replace("SAY", "print('Window 2 has closed, so the whole app is read.')")
+    where = where.replace("SAY", "print('Window 2 is not a window of this app now, so the whole app is read.')")
     assert not straight(where.format(tried)) and straight(where.format("app.read()"))
 
 
@@ -910,7 +910,7 @@ def test_a_try_of_the_model_s_own_does_not_let_the_enter_after_it_go_unasked(han
     assert not straight("app.type_text('ls')\ntry:\n    app.read(window=2)\nexcept ComputerUseError as gone:\n    " + handled)
 
 
-@pytest.mark.parametrize("ended, asked", [("Tree: unchanged", 1), ("Window 2 has closed, so the whole app is read.\nTree: full", 2)])
+@pytest.mark.parametrize("ended, asked", [("Tree: unchanged", 1), ("Window 2 is not a window of this app now, so the whole app is read.\nTree: full", 2)])
 async def test_an_enter_is_asked_about_when_the_window_with_the_agreed_text_has_closed(ended, asked):
     from openskydive_bridge.jiuwen_agent import JiuwenAgent
     from openskydive_bridge.live_brain import _read
