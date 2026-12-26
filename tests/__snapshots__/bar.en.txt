@@ -4483,10 +4483,17 @@ data-chip: Expand · K1
 + title: Not sent: “E1”. Say the whole request again
 + Not sent: “E1”. Say the whole request again
 
-## voiceSaid.numberWaits
+## voiceSaid.twoQuestions
 (as before, but)
 - title: Not sent: “E1”. Say the whole request again
 - Not sent: “E1”. Say the whole request again
++ title: That answered neither: the step on the screen and “E1” both wait. Answer the step with its buttons first
++ That answered neither: the step on the screen and “E1” both wait. Answer the step with its buttons first
+
+## voiceSaid.numberWaits
+(as before, but)
+- title: That answered neither: the step on the screen and “E1” both wait. Answer the step with its buttons first
+- That answered neither: the step on the screen and “E1” both wait. Answer the step with its buttons first
 + title: Nothing was sent. Press a button, or say the number again
 + Nothing was sent. Press a button, or say the number again
 

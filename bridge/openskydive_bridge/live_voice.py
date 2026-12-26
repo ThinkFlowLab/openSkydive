@@ -525,6 +525,7 @@ class _Turn:
     silent: bool = False  # its reply came before a new card, or read out a closed one: no more of it is played
     apart: bool = False  # said to a number read back, which it does not go with: that request is over (``_said_to_number``)
     corrections: int = 0  # it corrects a request read back: how many sentences now do, all asked about together
+    two_told: bool = False  # the user was told that it answered neither of two questions
     denied: bool = False  # it said no to a request read back, and to nothing else
     asks_nothing: bool = False  # it answered a number read back, or was talk beside it: nothing in it can be lost
     loss_told: bool = False  # the user was told that this sentence did not get through
@@ -3242,7 +3243,8 @@ class LiveVoice:
         if not self._held_by(turn):
             if self._echo(turn) or not (heard or self._stopped(turn)):
                 return  # the app's own words, or a noise
-            if is_yes(heard):
+            agreed = agrees(heard) or (turn.intent or {}).get("answer") == "allow"
+            if is_yes(heard) or (agreed and self._for_either(turn)):
                 turn.asks_nothing = True
                 self._tell_yes_refused(turn, heard, self._yes_doubt(turn, heard))
                 return
@@ -3346,9 +3348,9 @@ class LiveVoice:
             self._turn.held = self._hands.soft_hold() or self._turn.held
 
     def _end_with_the_task(self, turn: _Turn, heard: str) -> None:
-        """The task that the number was for has ended. The bar tells a person who said yes that nothing was sent."""
+        """The task that the number was for has ended. The bar says that nothing was sent."""
         asked, self._unchecked = self._unchecked, None
-        if asked is not None and is_yes(heard) and not self._echo(turn):
+        if asked is not None:
             self._mark("live_number_dropped", turn=turn.n)
             self._tell_not_sent(asked.words)
 
@@ -3362,9 +3364,10 @@ class LiveVoice:
             turn.loss_told = True
             self._mark("live_number_dropped", turn=turn.n)
             return
-        if asked is None or turn.corrections or not moved_on:
+        if asked is None or turn.corrections:
             return
-        self._settle_question()
+        if moved_on:
+            self._settle_question()
         turn.loss_told = turn.loss_told or not went_on
         self._mark("live_number_dropped", turn=turn.n)
         self._tell_not_sent(asked.words)
@@ -3395,8 +3398,10 @@ class LiveVoice:
         """Why a yes to a number read back does not count, or "": what a yes to a step needs (``voice_decide.decide``),
         no newer sentence, the user not told already to say it again, and the pause that the question made still in force."""
         assert self._unchecked is not None
-        if self.shows_number and (doubt := self._button_doubt(turn, self._unchecked)):
-            return doubt
+        if self._for_either(turn):
+            return TWO_QUESTIONS
+        if self._unchecked.by_button:
+            return FOR_BUTTON
         if self._unchecked.paused and not self._hands.paused():
             return vd.CANNOT_RESUME
         if turn.loss_told or (turn is not self._turn and self._turn is not None):
@@ -3405,20 +3410,36 @@ class LiveVoice:
                               replace(self._state(turn), card=True))
         return reason
 
-    def _button_doubt(self, turn: _Turn, number: _Number) -> str:
-        if number.by_button:
-            return FOR_BUTTON
-        return TWO_QUESTIONS if turn.question or self._hands.asking() else ""
+    def _for_either(self, turn: _Turn) -> bool:
+        """Whether a yes may be for a request read back or for a step's card: both waited while it was said. It allows neither,
+        whatever the ear makes of it (the user's decision, 2026-12-26)."""
+        return (self._answers_check(turn) or turn.n in self._yes_over) and bool(turn.question or self._hands.asking())
+
+    def _tell_two(self, turn: _Turn, heard: str) -> Message:
+        """Both questions stay open, and the bar names them: once for each sentence."""
+        number = self._unchecked
+        if number is None:  # it ended while this was said: only the card waits now
+            note = ANSWER_AGAIN_ZH if self._in_chinese(heard) else ANSWER_AGAIN
+        else:
+            note = Message("voiceSaid.twoQuestions", words=number.words)
+            if self._in_chinese(number.words):
+                note = note.worded(f"没有算数：屏幕上的步骤和“{number.words}”都在等回答。请先点按钮回答屏幕上的步骤")
+            if self.shows_number:
+                self._wait_for_press()
+        if not turn.two_told:
+            turn.two_told = turn.loss_told = True
+            self._alert(note)
+        return note
 
     def _in_chinese(self, heard: str) -> bool:
         return language_of(heard) == "Chinese" and not self._writes_kanji()
 
     def _tell_yes_refused(self, turn: _Turn, heard: str, doubt: str) -> None:
-        if self.shows_number and doubt in (vd.CANNOT_RESUME, FOR_BUTTON, TWO_QUESTIONS):
+        if doubt == TWO_QUESTIONS:
+            note = self._tell_two(turn, heard)
+        elif self.shows_number and doubt in (vd.CANNOT_RESUME, FOR_BUTTON):
             note = NUMBER_WAITS
             self._wait_for_press()
-            if doubt == TWO_QUESTIONS:
-                self._alert(note)  # the pill shows the other question
         elif doubt == vd.CANNOT_RESUME:  # your hands or the button hold the task now: the change must be said again
             self._unchecked = None
             note = UNDELIVERED_ZH if self._in_chinese(heard) else UNDELIVERED_EN
@@ -3464,7 +3485,7 @@ class LiveVoice:
             return False
         if self._yes_too_late(turn):
             return True  # it asks for nothing else
-        if not self._answers_check(turn) or (self._unchecked.by_button and turn.question):
+        if not self._answers_check(turn):
             return False
         if source == "transcript" and not self._yes_doubt(turn, heard):
             await self._confirm(turn, heard)
@@ -3522,14 +3543,16 @@ class LiveVoice:
             self._mark("live_no_echo", turn=turn.n)
             action, reason = vd.decide(said, replace(self._state(turn, answers=True), echo=False))
         done, note = False, ""
-        if action == vd.ANSWER:
+        if kind == "allow" and self._for_either(turn):
+            action, reason, note = vd.DEFAULT, TWO_QUESTIONS, self._tell_two(turn, heard)
+        elif action == vd.ANSWER:
             check = self.answer_check
             if check is not None and not check(turn.question, evidence):
                 reason = "check_refused"
             else:
                 done, note = await self._answer_question(turn, kind == "allow")
                 reason = "" if done else why_not(note)
-        if not done:
+        if not done and reason != TWO_QUESTIONS:
             note = self._tell_not_answered(turn, heard, reason, note)
         turn.intents.append(ANSWER)
         turn.answer_note = note
@@ -3562,7 +3585,8 @@ class LiveVoice:
         asked, kind = self._hands.question(), (turn.intent or {}).get("kind")
         if (asked is None or asked[0] != turn.question or not heard or kind not in (None, "unclear", "chat", "question", RESUME)
                 or turn.loss_told or turn.told_why or turn.reply_bytes or turn.done or turn.confirmed or turn.asked
-                or self._echo(turn) or {ANSWER, *TAKES_TEXT, PAUSE, STOP} & set(turn.intents)):
+                or self._echo(turn) or {ANSWER, *TAKES_TEXT, PAUSE, STOP} & set(turn.intents)
+                or (self._for_either(turn) and agrees(heard))):  # ``_settle_number`` tells of both
             return
         turn.loss_told = True
         self._alert(ANSWER_AGAIN_ZH if self._in_chinese(heard) else ANSWER_AGAIN)
@@ -4021,8 +4045,9 @@ class LiveVoice:
         """A sentence was lost that may have been a no to the number read back: no yes said after it counts."""
         if self.shows_number:
             self._wait_for_press()
-        else:
-            self._unchecked = None
+        elif self._unchecked is not None:
+            words, self._unchecked = self._unchecked.words, None
+            self._tell_not_sent(words)
 
     def _after_lost(self, turn: "_Turn | None", name: str) -> str:
         """A request, a "continue" or an answer right after a lost sentence is refused, and lost with it."""

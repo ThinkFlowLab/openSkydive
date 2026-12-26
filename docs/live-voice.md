@@ -633,7 +633,9 @@ desktop agent still uses its own model and sharing settings.
   that needs your OK still asks. After an answer the app cannot place, such as a yes in a language that is not in the file,
   or any other words that are no clear yes ("wrong", "is that right"), nothing is sent and only its buttons answer it: a yes said
   later may be for something else. A yes said while a step's question is on screen too
-  counts for neither of them: the bar asks you to press a button. A no, a stop, another request or change, Resume, the
+  counts for neither of them, however often it is said ("好的", "ok", "嗯" too): the bar names both and asks you to answer the step
+  with its buttons first. A page without buttons for the number takes a spoken yes to it after that, and is told of every
+  number that was given up. A no, a stop, another request or change, Resume, the
   end of the task, voice going off, or 2 minutes without an answer end the question, and the bar says what was not sent
   (not when you switch voice off yourself). The end of the question settles only that number. A change that did not get
   through before it or at it, such as "no, 1900" that the model could not place, stays lost as in item 7 above: the bar says

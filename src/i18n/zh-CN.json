@@ -1023,6 +1023,7 @@
       "readBack": "我听到的是 {numbers}，对吗？",
       "bothRight": "“{words}”，对吗？",
       "sayInFull": "没有发送：“{words}”。请把完整的要求再说一遍",
+      "twoQuestions": "没有算数：屏幕上的步骤和“{words}”都在等回答。请先点按钮回答屏幕上的步骤",
       "numberWaits": "没有发送。请点按钮，或重说数字",
       "heardNumbers": "听到的是 {numbers}",
       "numbersDiffer": "数字不一致，未执行。请重新说出完整指令。",

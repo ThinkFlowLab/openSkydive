@@ -152,6 +152,7 @@
     "readBack": "I heard {numbers}. Is that right?",
     "bothRight": "“{words}”. Is that right?",
     "sayInFull": "Not sent: “{words}”. Say the whole request again",
+    "twoQuestions": "That answered neither: the step on the screen and “{words}” both wait. Answer the step with its buttons first",
     "numberWaits": "Nothing was sent. Press a button, or say the number again",
     "heardNumbers": "Heard: {numbers}",
     "numbersDiffer": "The numbers don't match. Nothing was sent. Repeat the full instruction.",
