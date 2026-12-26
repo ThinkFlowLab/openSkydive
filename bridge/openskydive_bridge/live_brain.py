@@ -844,8 +844,9 @@ def _lines_of_window(tree: str, seen: int) -> list[str]:
 
 def _windows_in_view(text: str) -> list[int]:
     images = list(_IMAGE_OF.finditer(text))
-    shown = [int(n) for n in images[-1][1].split(", ")] if images else []
-    return [n for n in shown if not any(_BLOCKED.match(line) for line in _lines_of_window(text[images[-1].end():], n))]
+    body = text[images[-1].end() if images else max(text.rfind("\nTree:"), 0):]
+    shown = map(int, images[-1][1].split(", ")) if images else (int(part[1]) for part in map(_PART.match, body.splitlines()) if part)
+    return [n for n in shown if not any(map(_BLOCKED.match, _lines_of_window(body, n)))]
 
 
 def _shown_window(text: str) -> int | None:
@@ -2671,7 +2672,7 @@ class LiveBrain:
         if (found != args or app not in self._outdated) and not elsewhere:
             return found
         now, *older = (self._asks({"name": "click", "args": given})
-                       for given in (found, *elsewhere, *(_as_titled(args, kept.get(app, "")) for kept in (self._newest_given, self._trees_given, self._trees))))
+                       for given in (found, *elsewhere, *(_as_titled(args, kept.get(app, "")) for kept in (self._trees_given, self._trees))))
         return {**found, "title": STILL_ASKED.format(title=missing[:90])} if any(older) and not now else found
 
     def _still_titled(self, app: int | None, args: dict, number: int, tree: str) -> bool:

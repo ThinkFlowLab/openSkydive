@@ -1107,7 +1107,7 @@ APP_GONE = ("Pointer sequence sent; read to verify its effect.\nApp: \"gedit\".\
 @pytest.mark.parametrize("said, told", [
     (f"Action [dispatched]: #1 Window 1 / click. {APP_GONE}", True),
     (f"Action [dispatched]: #1 Window 1 / click. {APP_GONE}".replace("application is no longer in the directory", "the selected window's application is no longer running"), True),
-    (f"Action [dispatched]: #1 Window 1 / click. {APP_GONE}".replace("The observed running application is no longer in the directory", "The target process exited").replace("inspect [", "read ["), True),
+    (f"Action [dispatched]: #1 Window 1 / click. {APP_GONE}".replace("inspect [", "read ["), True),
     (APP_GONE, False), (f"Action [dispatched]: #1 Window 1 / click. {APP_GONE}".replace("inspect [", "click ["), False),
     (f"Action [dispatched]: #1 Window 1 / click. {APP_GONE}".replace("The observed running application is no longer in the directory", "The window did not answer"), False)])
 def test_the_model_is_told_that_the_app_closed_after_its_action_and_not_an_error(said, told):

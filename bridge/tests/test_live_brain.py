@@ -5375,6 +5375,7 @@ def test_a_name_alone_is_looked_for_in_every_window_that_was_read():
 def test_a_point_in_a_window_that_is_not_known_is_matched_with_every_list():
     b, _ = _in_the_question(then=MAIN.format(name="Save"))
     b._windows[1] = None
+    b._in_view.clear()
     assert b._click_args(1, {"app": 1, "title": "Choose Save", "at": [750, 680]})["element"] == 3
 
 
@@ -5463,9 +5464,31 @@ def test_the_header_of_a_second_read_does_not_take_its_rows_either():
     assert "\t17 button Rename" in lines and "\t18 button Rename" in lines and "\t55 button Brush" not in lines
 
 
+UNPICTURED = ('App: "gedit".\nTree: full\nWindow 0: "note.txt" (main); window=0\nBlocked by: 1\n0 window note.txt\n\t3 button Save\n'
+              'Window 1: "Question" (current, modal, parent=0); window=1\n30 window Question\n\t31 button Save')
+
+
+@pytest.mark.parametrize("then, target", [
+    (UNPICTURED, "app.element(31).click("), (UNPICTURED.replace("31 button Save", "31 text Save changes?"), "app.click(at=app.point("),
+    (UNPICTURED.replace("30 window Question\n\t31 button Save", "AX: unavailable; Image: collected."), "app.click(at=app.point(")])
+def test_a_question_is_told_from_the_window_it_blocks_when_no_line_names_the_picture_s_windows(then, target):
+    b, history = _in_the_question([act(3, "click", app=1, title="Choose Save", at=[750, 680])], then=then)
+    assert target in ask(b, history).calls[0]["args"]["code"]
+
+
+def test_a_number_given_with_a_point_is_matched_with_every_list():
+    b, history = _in_the_question([act(3, "apps")], name="Save all")
+    ask(b, history)
+    assert b._in_view[1] == [1]
+    assert b._click_args(1, {"app": 1, "title": "Choose Save all", "element": 4, "at": [750, 680]})["element"] == 3
+
+
 @pytest.mark.parametrize("text, view", [
     ("Image: Window 0\nTree: full\n0 window A\nImage: Window 1\nTree: full\n0 window B", [1]), ("Image: windows 0, 2\nTree: full", [0, 2]),
-    ("Image: windows 0, 1\nTree: full\nWindow 1: \"\"; window=1\nWindow 0: \"\"; window=0\nBlocked by: 1", [1]), ("Image: window 1016x837 px", [])])
+    ("Image: windows 0, 1\nTree: full\nWindow 1: \"\"; window=1\nWindow 0: \"\"; window=0\nBlocked by: 1", [1]), ("Image: window 1016x837 px", []),
+    ("Image: windows 0, 1\nTree: diff\nWindow 1: \"\"; window=1\nBlocked by: 0\nImage: windows 1\nTree: full\nWindow 1: \"\"; window=1", [1]),
+    (UNPICTURED, [1]), (UNPICTURED.replace(" (current, modal, parent=0)", " (outside read scope)"), []), ("Window 0: \"A\"\nTree: diff\n+\t3 button Go", []),
+    ("App: \"A\"\nTree: diff\nWindow 0: \"A\"; window=0\nTree: full\nWindow 1: \"\"; window=1", [1])])
 def test_which_windows_a_result_shows_in_its_last_picture(text, view):
     assert live_brain._windows_in_view(text) == view
 
