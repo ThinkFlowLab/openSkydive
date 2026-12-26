@@ -25,6 +25,7 @@ class Computer:
 
     sound: Sound
     now: Callable[[], datetime]
+    open_page: Callable[[str], bool]  # in the default browser; whether one took it
 
 
 @dataclass(frozen=True)

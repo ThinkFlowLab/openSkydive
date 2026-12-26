@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import os
 import sys
+import webbrowser
 from datetime import datetime
 from typing import Mapping
 
@@ -264,7 +265,7 @@ async def _run(args, redactor: Redactor) -> None:
         bar=os.environ.get(BAR_VARIABLE) == "1",
         instant=not args.fake and not isinstance(agent, Refused) and instant.enabled(os.environ),
         instant_target=None if args.fake else instant.desktop_target_reader(foreground=foreground),
-        computer=Computer(sound=computer_sound(sys.platform), now=datetime.now),
+        computer=Computer(sound=computer_sound(sys.platform), now=datetime.now, open_page=webbrowser.open),
         run_log_folder=None if args.fake else _run_log_folder(),
     )
     if live_voice is not None:

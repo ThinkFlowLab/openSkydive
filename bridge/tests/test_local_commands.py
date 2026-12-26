@@ -1,6 +1,7 @@
 """Commands that need no window: what they say, what they do to the computer, and when they are for the agent."""
 
 import re
+from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
@@ -33,8 +34,13 @@ class FakeSound:
         self.muted = muted
 
 
-def computer(sound: FakeSound) -> Computer:
-    return Computer(sound=sound, now=lambda: datetime(2026, 12, 6, 16, 4))
+def computer(sound: FakeSound, pages: list[str] | None = None) -> Computer:
+    """``pages`` gets each address that is opened; without it there is no browser."""
+    def open_page(address: str) -> bool:
+        if pages is not None:
+            pages.append(address)
+        return pages is not None
+    return Computer(sound=sound, now=lambda: datetime(2026, 12, 6, 16, 4), open_page=open_page)
 
 
 def said(words: str, sound: FakeSound | None = None) -> str | None:
@@ -62,7 +68,7 @@ def test_answers(words, answer):
 
 def test_a_date_with_two_digits_and_a_weekday():
     command, heard, zh = match_local("what's today's date", None)
-    now = Computer(sound=FakeSound(), now=lambda: datetime(2026, 12, 25))
+    now = replace(computer(FakeSound()), now=lambda: datetime(2026, 12, 25))
     assert str(command.do(heard, now).spoken(zh)) == "Today is Friday, 25 December 2026."
 
 
