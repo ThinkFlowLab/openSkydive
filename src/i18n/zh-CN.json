@@ -1062,6 +1062,8 @@
       "goOn": "要继续吗？",
       "takeOver": "接管你的鼠标和键盘来执行以下操作：{step}？",
       "takeOverPlain": "接管你的鼠标和键盘？",
+      "takeOverTask": "在这个任务余下的全部步骤中接管你的鼠标和键盘？从这一步开始：{step}",
+      "takeOverTaskPlain": "在这个任务余下的全部步骤中接管你的鼠标和键盘？",
       "keysGoTo": "{question}按键会发送到 {app}，即当前最前面的应用。",
       "run": "在 {where} 中运行：{what}",
       "runThen": "{before}；然后在 {where} 中运行：{what}",

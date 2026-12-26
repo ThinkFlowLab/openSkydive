@@ -316,6 +316,10 @@ class ElementLabels:
         earlier = (words for n, words in self._earlier.risky.items() if not self._elsewhere(n, apps))
         return "\n".join(dict.fromkeys(w for words in chain(self._task.risky.values(), earlier) for w in words))
 
+    def read(self) -> Iterator[str]:
+        """Every label this task read."""
+        return chain.from_iterable(chain(self._task.words.values(), self._task.risky.values()))
+
     def _elsewhere(self, number: int, apps: set[str] | None) -> bool:
         """Whether this element is surely in none of these apps: each is one that was read, under another name."""
         return bool(apps) and apps <= self._apps and number in self._app and self._app[number] not in apps

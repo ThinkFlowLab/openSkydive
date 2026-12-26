@@ -1005,7 +1005,8 @@ async def test_a_step_that_takes_over_asks_for_the_mouse_and_keyboard():
     await overlay.start()
     await overlay.until("confirm")
     assert overlay.of("confirm") == [
-        event("confirm", id="c1", question="Take over your mouse and keyboard to click Save?", allow="Take over"),
+        event("confirm", id="c1", allow="Take over", question="Take over your mouse and keyboard for the rest of this task, "
+              "beginning with this step: click Save?"),
     ]
     await overlay.send("answer", task="t1", id="c1", allow=True)
     await overlay.until("done")
@@ -1190,7 +1191,7 @@ async def test_clicking_and_typing_in_one_step_may_run():
 
 async def test_the_question_before_typing_names_the_app_the_keys_go_to():
     foreground, fronts = FakeForeground(), []
-    overlay = Overlay(Scripted(noting_fronts(foreground, TAKE_OVER, TYPE, fronts=fronts)), foreground=foreground)
+    overlay = Overlay(Scripted(noting_fronts(foreground, TAKE_OVER, TYPE, fronts=fronts)), foreground=foreground, confirm_all=True)
     await overlay.start()
     await overlay.until("confirm")
     await overlay.send("answer", task="t1", id="c1", allow=True)
@@ -1212,7 +1213,7 @@ async def test_a_refused_step_does_not_bring_your_app_back_but_the_end_does():
         seen.append(foreground.now)
         return "done"
 
-    overlay = Overlay(Scripted(run), foreground=foreground)
+    overlay = Overlay(Scripted(run), foreground=foreground, confirm_all=True)
     await overlay.start()
     await overlay.until("confirm")
     await overlay.send("answer", task="t1", id="c1", allow=True)
@@ -1322,7 +1323,7 @@ TYPED = (*TYPE, None, GLOBAL_RECEIPT)
 
 async def test_keys_after_the_bar_gave_your_app_the_focus_go_to_the_app_the_agent_clicked():
     foreground, fronts = FakeForeground(), []
-    overlay = Overlay(Scripted(acts(foreground, fronts, CLICKED, TYPED)), foreground=foreground)
+    overlay = Overlay(Scripted(acts(foreground, fronts, CLICKED, TYPED)), foreground=foreground, confirm_all=True)
     await overlay.start()
     await overlay.until("confirm")
     await overlay.send("answer", task="t1", id="c1", allow=True)
@@ -1399,7 +1400,7 @@ async def test_after_global_input_the_gate_missed_later_input_steps_are_asked_ab
     await overlay.send("answer", task="t1", id="c1", allow=True)
     await overlay.until("done")
     [asked] = overlay.of("confirm")
-    assert asked.fields["question"].startswith("Take over your mouse and keyboard to type b")
+    assert asked.fields["question"].endswith("rest of this task, beginning with this step: type b?")
 
 
 async def test_the_refusal_of_keys_points_the_model_to_the_apps_own_input_first():
@@ -1470,7 +1471,7 @@ class StuckForeground(FakeForeground):
 
 async def test_keys_are_not_run_when_the_app_clicked_cannot_be_brought_forward():
     foreground, fronts = StuckForeground(), []
-    overlay = Overlay(Scripted(acts(foreground, fronts, CLICKED, TYPED)), foreground=foreground)
+    overlay = Overlay(Scripted(acts(foreground, fronts, CLICKED, TYPED)), foreground=foreground, confirm_all=True)
     await overlay.start()
     await overlay.until("confirm")
     await overlay.send("answer", task="t1", id="c1", allow=True)
@@ -1526,7 +1527,7 @@ async def test_a_held_drag_is_asked_about_once_and_background_typing_after_it_is
 async def test_a_click_at_a_point_answered_with_the_mouse_finds_the_app_the_agent_clicked_in_front():
     at_point = ("Click the button", "computer.click(at=(5, 5))", None, GLOBAL_RECEIPT)
     foreground, fronts = FakeForeground(), []
-    overlay = Overlay(Scripted(acts(foreground, fronts, CLICKED, at_point)), foreground=foreground)
+    overlay = Overlay(Scripted(acts(foreground, fronts, CLICKED, at_point)), foreground=foreground, confirm_all=True)
     await overlay.start()
     await overlay.until("confirm")
     await overlay.send("answer", task="t1", id="c1", allow=True)
@@ -1537,10 +1538,29 @@ async def test_a_click_at_a_point_answered_with_the_mouse_finds_the_app_the_agen
     assert fronts == [USER_APP, OTHER_APP]
 
 
+@pytest.mark.parametrize("stuck", [False, True])
+async def test_after_one_yes_for_the_task_a_click_at_a_point_still_goes_to_the_agents_app_or_nowhere(stuck):
+    at_point = ("Click the button", "computer.click(at=(5, 5))", None, GLOBAL_RECEIPT)
+    foreground, fronts = (StuckForeground if stuck else FakeForeground)(), []
+
+    async def run(on_event, authorize):
+        await acts(foreground, fronts, CLICKED)(on_event, authorize)
+        foreground.now = USER_APP  # another app came up
+        return await acts(foreground, fronts, at_point)(on_event, authorize)
+
+    overlay = Overlay(Scripted(run), foreground=foreground)
+    await overlay.start()
+    await overlay.until("confirm")
+    await overlay.send("answer", task="t1", id="c1", allow=True)
+    await overlay.until("done")
+    assert len(overlay.of("confirm")) == 1
+    assert fronts[1][0] == "not run" if stuck else fronts == [USER_APP, OTHER_APP]
+
+
 async def test_a_click_at_a_point_is_not_run_when_the_app_the_agent_clicked_cannot_be_brought_forward():
     at_point = ("Click the button", "computer.click(at=(5, 5))", None, GLOBAL_RECEIPT)
     foreground, fronts = StuckForeground(), []
-    overlay = Overlay(Scripted(acts(foreground, fronts, CLICKED, at_point)), foreground=foreground)
+    overlay = Overlay(Scripted(acts(foreground, fronts, CLICKED, at_point)), foreground=foreground, confirm_all=True)
     await overlay.start()
     await overlay.until("confirm")
     await overlay.send("answer", task="t1", id="c1", allow=True)

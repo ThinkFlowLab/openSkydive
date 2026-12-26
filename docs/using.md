@@ -7,7 +7,7 @@
 | Mode | What happens |
 | --- | --- |
 | Act | The agent does the task. It brings the app it works in to the front, so you see what it does. It tries to ask first before sending, deleting or paying. |
-| Background | As Act, with the same questions, but the app is left where it is and touching the mouse or keyboard does not pause it: you keep using the computer while it works. A step that needs the real mouse and keyboard, such as a click at a point on the screen, still asks first and brings its app forward, and while that step runs, touching the mouse or keyboard pauses it as in Act. |
+| Background | As Act, with the same questions, but the app is left where it is and touching the mouse or keyboard does not pause it: you keep using the computer while it works. A step that needs the real mouse and keyboard, such as a click at a point on the screen, asks first, once for the task, and brings its app forward, and while that step runs, touching the mouse or keyboard pauses it as in Act. |
 | Dry run | The agent plans and shows each step; nothing is clicked or typed. When it is done, **Run it for real** does the same request in Act mode. A follow-up has no such button. |
 | Guide | The agent shows you each step to do yourself. It circles spots on your main screen. For a spot on another screen it draws no circle, and the step says so. |
 
@@ -39,6 +39,22 @@ its clicks and keys. Two things pause it in the middle of the step too:
 If you keep going, it pauses once that step ends in any case; to stop it at once, press **Esc Esc**. For this openSkydive
 looks at where the pointer is and, on X11 and macOS, at when your keyboard and mouse buttons were last used, never at which key, and writes neither down.
 Turn it off in Settings → Privacy and safety.
+
+### Taking over the mouse and keyboard
+
+Most steps go to an app without using your pointer. For one that needs the real mouse and keyboard, openSkydive asks
+once: **Take over** is for the rest of the task, in every app it works in. It ends when you pause or stop the task, when
+you move the mouse or press a key and the task pauses for it, when you give a new instruction, and with the task.
+
+A step with another reason to ask still asks on its own: sending, deleting, paying, overwriting, text for a password field
+or, once the task has seen one, text for no field it names, a command in a terminal, a delete key, a shortcut not known to be harmless, repeated
+clicking, and code that does not show what it clicks or presses. So does a drag, unless it goes from one place to another
+in one app: something dropped on a file, a folder or another app may be moved, sent or deleted. On macOS and Linux every
+drag asks, because openSkydive does not know there which app is the file manager.
+
+Other steps are not asked about after that yes, a wrong click at a harmless-looking place and Enter in a chat included,
+unless the agent describes the step as sending. Move the mouse or press pause to stop it. With *Ask before every click or
+keystroke* on, every step asks.
 
 ### Notes for one app
 

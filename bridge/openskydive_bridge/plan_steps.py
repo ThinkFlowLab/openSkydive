@@ -313,7 +313,7 @@ def risky_chord(chord: str) -> str | None:
 
 # A password field as the driver writes it: its role (Chinese or English), or the driver's own attribute,
 # which does not depend on the language. Not the word "password": a label says it too.
-_SECRET = re.compile(r"Protected: true|安全文本栏|secure text", re.IGNORECASE)
+SECRET = re.compile(r"Protected: true|安全文本栏|secure text", re.IGNORECASE)
 # Marks the driver writes around values to fix their direction (the display's "4 text \u200e84"); a
 # text the model writes is compared without them.
 _INVISIBLE = re.compile("[\u200e\u200f\u202a-\u202e\u2066-\u2069]")
@@ -510,7 +510,7 @@ def seen_instead(expected: str, tree: str) -> str | None:
     for line in words_of(tree).splitlines():
         for segment in line.split(" | "):
             words = visible(segment).strip()
-            if _SECRET.search(segment) or not words.startswith(head + " "):
+            if SECRET.search(segment) or not words.startswith(head + " "):
                 continue
             words = scrub(words)
             words = words[:SEEN_CHARS] + ("…" if len(words) > SEEN_CHARS else "")
@@ -612,12 +612,12 @@ def check_is_input(text: str, steps, before: str | None, after: str) -> bool:
 def has_secret_field(tree: str | None) -> bool:
     """Whether the tree shows a password field anywhere."""
     return tree is not None and any(
-        _SECRET.search(element.words) for line in tree.splitlines() if _SECRET.search(line) for element in elements_on(line))
+        SECRET.search(element.words) for line in tree.splitlines() if SECRET.search(line) for element in elements_on(line))
 
 
 def is_secret_field(tree: str, number: int | None) -> bool:
     """Whether this element is a password field, by its own words only: a field beside one is not."""
-    return number is not None and bool(_SECRET.search(element_label(tree, number)))
+    return number is not None and bool(SECRET.search(element_label(tree, number)))
 
 
 def reported_focus(tree: str | None) -> int | None:

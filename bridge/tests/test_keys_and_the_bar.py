@@ -45,7 +45,7 @@ async def typing_step(desk, *, spoken_yes, gives_back_after, readable=True):
     run = Run("t1", emit)
     arbiter = Arbiter(lambda: confirmations.waiting)
     arbiter.begin(run.say)
-    authorize = Authorizer(run, Gate("act", EveryApp(), confirm=spoken_yes), confirmations, arbiter,
+    authorize = Authorizer(run, Gate("act", EveryApp(), confirm_all=spoken_yes, confirm=False), confirmations, arbiter,
                            on_refused=lambda title, code: None, bar_in_front=desk.bar_in_front if readable else None)
     assert await authorize(*CLICK) is None
     desk.front = WORD  # the click brings the app it reaches to the front

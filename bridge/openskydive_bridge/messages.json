@@ -191,6 +191,8 @@
     "goOn": "Continue?",
     "takeOver": "Take over your mouse and keyboard to {step}?",
     "takeOverPlain": "Take over your mouse and keyboard?",
+    "takeOverTask": "Take over your mouse and keyboard for the rest of this task, beginning with this step: {step}?",
+    "takeOverTaskPlain": "Take over your mouse and keyboard for the rest of this task?",
     "keysGoTo": "{question} The keys go to {app}, the app in front now.",
     "run": "Run in {where}: {what}",
     "runThen": "{before}; then in {where}: {what}",
