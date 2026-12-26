@@ -301,7 +301,7 @@ class Refresher:
         self.listing_ms: float | None = None  # how long the last opening's listing took, for the run log
         self.listing_driver_s = 0.0  # of that, the driver's part: without a pause the listing waited for
         self._asked_driver: float | None = None
-        self._browser: asyncio.Future | None = None  # the read of the default browser's name, begun with the opening
+        self._browser: str | None = None  # the default browser's name, read after the opening's listing
 
     def started(self) -> None:
         """A new task: list the apps again before its first computer_use call."""
@@ -334,15 +334,18 @@ class Refresher:
         self.listing_ms = round((self._clock() - started) * 1000, 1)
         if result is None or getattr(result, "isError", False):
             return None
+        if sys.platform == "win32":
+            from . import default_browser
+
+            self._browser = default_browser.name()
         if not closed:
             return _given(_listing_text(result))
         shown, self.closed_apps = split_listing(_listing_text(result))
         return _given(shown)
 
     def default_browser(self) -> str | None:
-        """The default browser's name, if it was read by the time the opening's listing ended. It is not waited for."""
-        read = self._browser
-        return read.result() if read is not None and read.done() and not read.cancelled() and not read.exception() else None
+        """The default browser's name, read by an opening on Windows that listed the apps; else None."""
+        return self._browser
 
     async def before_call(self) -> None:
         """Before a computer_use call is asked about: the task's first lists the apps."""
@@ -435,11 +438,6 @@ class Refresher:
             if note is not None:
                 self._mark("apps_not_listed", why=why)  # Private mode, or no run
                 return None
-            if sys.platform == "win32" and why == "before_task" and shared and self._browser is None:
-                from . import default_browser
-
-                self._browser = asyncio.ensure_future(asyncio.to_thread(default_browser.name))  # while the driver lists
-                self._browser.add_done_callback(_quietly)
             self._asked_driver = self._clock()
             listing = asyncio.ensure_future(
                 self._connection_call("computer_use", {"title": LIST_TITLE, "code": code}))
