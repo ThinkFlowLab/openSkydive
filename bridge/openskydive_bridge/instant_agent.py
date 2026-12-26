@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import math
 import time
-from typing import Any, Awaitable, Callable, Mapping
+from typing import Any, Awaitable, Callable, Mapping, Protocol, runtime_checkable
 
 from .agent_port import Authorize, OnEvent
 from .authorizer import NOT_RUN
@@ -90,6 +90,18 @@ def _parse_script_timings(content: tuple[Mapping[str, Any], ...]) -> dict[str, f
             if math.isfinite(val) and val >= 0.0:
                 parsed[key] = round(val, 1)
     return parsed
+
+
+@runtime_checkable
+class NamesApps(Protocol):
+    """An authorize that judges a step by the app it is for (the bridge's Authorizer; a stand-in need not)."""
+
+    def app_is(self, number: int, name: str) -> None: ...
+
+
+def _name_app(authorize: Authorize, step: InstantStep) -> None:
+    if step.bound_app is not None and isinstance(authorize, NamesApps):
+        authorize.app_is(step.bound_app, step.target.app)
 
 
 class WindowNotFound(Exception):
@@ -227,6 +239,7 @@ class InstantAgent:
         )
         self._worker.set_reset(getattr(self._desktop, "reset", None))
         begin_run(authorize, self._worker)
+        _name_app(authorize, step)
         watching = asyncio.ensure_future(reset_when_held(authorize, self._worker))
         try:
             try:
