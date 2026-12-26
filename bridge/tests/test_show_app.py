@@ -383,6 +383,20 @@ def test_on_windows_a_refused_foreground_is_asked_again_with_the_input_joined_an
                             ("AttachThreadInput", 111, 555, False)]
 
 
+def test_on_windows_windows_that_cannot_be_listed_show_nothing():
+    def lost():
+        raise OSError("no list")
+
+    assert not WindowsShow(User32(), Kernel32(), windows=lost)("Notepad")
+
+
+def test_on_windows_one_window_is_brought_forward_by_its_handle():
+    user32 = User32()
+    assert WindowsShow(user32, Kernel32(), windows=lambda: []).bring(0x42) and user32.front == 0x42
+    assert not WindowsShow(User32(refuses=2), Kernel32(), windows=lambda: []).bring(0x42)
+    assert not WindowsShow(object(), Kernel32(), windows=lambda: []).bring(0x42)
+
+
 def test_on_windows_an_app_with_no_window_or_one_windows_keeps_back_is_not_shown():
     assert not WindowsShow(User32(), Kernel32(), windows=lambda: WINDOWS)("Paint")
     assert not WindowsShow(User32(refuses=2), Kernel32(), windows=lambda: WINDOWS)("Notepad")

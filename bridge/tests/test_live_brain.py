@@ -583,7 +583,7 @@ def test_the_log_has_no_text(tmp_path):
     log = tmp_path / "brain.jsonl"
     b = brain([[act(1, "type", app=1, title="secret title", text="secret")]], OPENSKYDIVE_BRAIN_LOG=str(log))
     ask(b, [SYSTEM, {"role": "user", "content": "secret task"}])
-    assert "secret" not in log.read_text()
+    assert "secret" not in log.read_text(encoding="utf-8")
 
 
 def test_choice_and_relay_address_are_checked():

@@ -60,8 +60,8 @@ class FakeBrowser:
         return list(self._others.pop(0) if len(self._others) > 1 else self._others[0])
 
 
-def session(time: Time, bridge: FakeBridge, browser: FakeBrowser, log=lambda line: None, model=None) -> Session:
-    return Session(bridge, browser, model or SimpleNamespace(requests=[]), time.clock, log)
+def session(time: Time, bridge: FakeBridge, browser: FakeBrowser, log=lambda line: None, model=None, closes=True) -> Session:
+    return Session(bridge, browser, model or SimpleNamespace(requests=[]), time.clock, log, closes)
 
 
 @pytest.mark.parametrize("event, asks, reply", (
@@ -126,6 +126,12 @@ def test_a_small_window_of_chromes_is_closed_after_its_command():
     assert not hasattr(browser, "returned")
     said.say(Step("b", nothing, opens_a_bubble=True))
     assert browser.returned == 1
+
+
+def test_a_small_window_stays_where_openskydive_goes_past_it():
+    time, browser = Time(), FakeBrowser(ONE)
+    session(time, FakeBridge(time, [DONE]), browser, closes=False).say(Step("b", nothing, opens_a_bubble=True))
+    assert not hasattr(browser, "returned")
 
 
 def test_a_bridge_that_says_nothing_ends_after_forty_seconds():

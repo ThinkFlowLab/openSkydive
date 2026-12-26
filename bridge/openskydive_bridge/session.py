@@ -21,7 +21,7 @@ from .app_notes import with_app_notes
 from .authorizer import YOU_MOVED, Authorizer
 from .confirmation import Confirmations
 from .driver import NO_TASK, Driver, Driving
-from .foreground import Foreground, Shower
+from .foreground import BringsWindows, Foreground, Shower
 from .gate import Gate
 from .languages import language as picked_language
 from .messages import Message
@@ -32,8 +32,8 @@ from .openjiuwen_shapes import AgentFailed
 from .plan_access import PlanAccess
 from .protocol import Command, Event, StepAnswer
 from . import commands, instant as instant_mod, live_openai, voice_screen
-from .instant import CachedWindowBinding, InstantStep, InstantTiming, TargetReader
-from .instant_agent import InstantAgent
+from .instant import CachedWindowBinding, InstantStep, InstantTiming, Target, TargetReader
+from .instant_agent import InstantAgent, LeftToTheAgent
 from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands
 from .run_log import RunLog
 from .undo_agent import UndoAgent
@@ -461,6 +461,7 @@ class Session:
             target = await asyncio.wait_for(asyncio.to_thread(self._instant_target), TARGET_READ_TIMEOUT_S)
         except (TimeoutError, Exception):
             target = None
+        target = instant_mod.target_of(intent.command, target)
         lookup_ms = (time.perf_counter() - t_lookup) * 1000.0
         t_build = time.perf_counter()
         cached_binding: tuple[int, int] | None = None
@@ -495,6 +496,15 @@ class Session:
             return None
         return (step, lookup_ms, build_ms)
 
+    async def _ready_for(self, step: InstantStep, current: Target | None) -> str | None:
+        """Why the step may not go to the window found just before it, or None once that window is in front of its small one."""
+        changed = instant_mod.target_matches(step.target, current, self._scope)
+        if changed is not None or current.small_window is None:
+            return changed
+        meant = instant_mod.target_of(commands.ALL[step.action], current) is not None and isinstance(self._show, BringsWindows)
+        in_front = meant and await asyncio.to_thread(self._show.bring, current.window)
+        return None if in_front else LeftToTheAgent("done.notInFront")
+
     async def _run_instant(
         self,
         command: Command,
@@ -521,7 +531,7 @@ class Session:
                 return Message("done.windowUnread")
             if self._private:
                 return Message("done.privateNow")
-            return instant_mod.target_matches(step.target, current, self._scope)
+            return await self._ready_for(step, current)
 
         def save_binding(app_id: int, window_ref: int) -> None:
             if (

@@ -170,8 +170,9 @@ def test_the_model_is_the_versions_own_default():
 
 
 def test_a_version_whose_bridge_does_not_start_stops_the_check(tmp_path):
-    broken = tmp_path / "python"
-    broken.write_text("#!/bin/sh\nexit 1\n")
+    windows = sys.platform == "win32"
+    broken = tmp_path / ("python.cmd" if windows else "python")
+    broken.write_text("@exit /b 1\n" if windows else "#!/bin/sh\nexit 1\n")
     broken.chmod(0o755)
     with pytest.raises(subprocess.CalledProcessError):
         default_model(broken)
@@ -185,7 +186,7 @@ def test_the_command_ends_with_the_verdict_and_adds_it_to_the_summary_file(tmp_p
     monkeypatch.setattr(sys, "argv", ["release_compare.py", "--last", "aaa", sys.executable, "--new", "bbb", sys.executable,
                                       "--items", "calc", "--out", str(tmp_path / "out"), "--summary", str(summary_file)])
     assert release_compare.main() == code
-    assert summary_file.read_text() == "before\n" + capsys.readouterr().out.removesuffix("\n")
+    assert summary_file.read_text(encoding="utf-8") == "before\n" + capsys.readouterr().out.removesuffix("\n")
 
 
 @pytest.mark.parametrize("missing", ["--last", "--new", "--out", "--summary"])
@@ -200,7 +201,7 @@ def test_the_command_needs_both_versions_and_both_places(tmp_path, monkeypatch, 
 
 def test_the_runner_gets_the_versions_own_bridge_driver_and_model(tmp_path):
     line = command(NEW, ["calc", "form"], tmp_path)
-    assert line[0] == "/new/python"
+    assert line[0] == str(NEW.python)
     options = dict(zip(line[2::2], line[3::2]))
-    assert options["--src"] == "jiuwen=bbb" and options["--bridge-python"] == "/new/python"
+    assert options["--src"] == "jiuwen=bbb" and options["--bridge-python"] == str(NEW.python)
     assert (options["--model"], options["--pin"], options["--items"], options["--runs"]) == ("m", "", "calc,form", "2")

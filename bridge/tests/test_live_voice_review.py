@@ -146,7 +146,7 @@ def test_a_line_another_bridge_adds_while_this_one_prunes_is_kept(tmp_path, monk
     mine.add(0.5)
     worker.join(5)
     assert not worker.is_alive()
-    usd = sorted(json.loads(line)["usd"] for line in path.read_text().splitlines())
+    usd = sorted(json.loads(line)["usd"] for line in path.read_text(encoding="utf-8").splitlines())
     assert 0.25 in usd and 0.5 in usd
     assert Ledger(path).hour() == pytest.approx(0.75)
 
@@ -208,7 +208,7 @@ def _replay_args(tmp_path):
 def test_the_replay_passes_when_every_sentence_gets_its_intent(tmp_path, capsys):
     pytest.importorskip("PIL")
     _replay().cli(_replay_args(tmp_path))
-    result = json.loads((tmp_path / "out" / "result.json").read_text())
+    result = json.loads((tmp_path / "out" / "result.json").read_text(encoding="utf-8"))
     assert result["passed"] and result["failures"] == []
     assert [t["intent"] for t in result["turns"]] == ["start_task", "pause", "resume", "pause"]
 
@@ -220,7 +220,7 @@ def test_the_replay_fails_when_an_intent_is_not_the_one_expected(tmp_path, monke
     with pytest.raises(SystemExit) as exited:
         replay.cli(_replay_args(tmp_path))
     assert exited.value.code == 1
-    result = json.loads((tmp_path / "out" / "result.json").read_text())
+    result = json.loads((tmp_path / "out" / "result.json").read_text(encoding="utf-8"))
     assert not result["passed"] and any("expected pause" in f for f in result["failures"])
 
 

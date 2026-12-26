@@ -129,17 +129,19 @@ def clicks(desk):
     return [entry for entry in desk.log if isinstance(entry, tuple)]
 
 
-CLICK = click_code("Wizard", *POINT, 0)
+def click_now() -> str:
+    """The click's code, made in the test: what the driver takes is asked for each time (conftest's stand-in)."""
+    return click_code("Wizard", *POINT, 0)
 
 
 async def test_it_checks_scope_looks_asks_then_takes_the_control_and_clicks_each_time_through_the_bridge():
     desk = Desk()
     done = await loop(desk)({"app": "Wizard", "target": "the Next button", "max_clicks": 3})
-    assert desk.log == ["probe", "look", "ask", "look", "let", ("click", CLICK)] + ["look", "let", ("click", CLICK)] * 2
+    assert desk.log == ["probe", "look", "ask", "look", "let", ("click", click_now())] + ["look", "let", ("click", click_now())] * 2
     probe, question, *later = desk.asked
     assert probe[2] == {"probe": True}
     title, code, keywords = question
-    assert code == CLICK and takes_over_input(code) and keywords["always_ask"] is True
+    assert code == click_now() and takes_over_input(code) and keywords["always_ask"] is True
     token = keywords["repeat"]
     assert [k for _, _, k in later] == [{"repeat": token}] * 3  # every click, with the agreement, not asked again
     assert '"the Next button"' in title and f"at {POINT}" in title.replace(", ", ", ")
@@ -554,8 +556,8 @@ async def test_with_the_real_authorizer_the_agreement_is_revoked_when_the_loop_e
     done = await tool({"app": "Wizard", "target": "Next", "max_clicks": 5})
     token = tokens[0]
     assert done.ended == "changed" and done.clicks == 2 and revoked == [token] and token.used == 2
-    assert token.covers(CLICK)  # its app, window, area, count and time would still hold: only the revoke ends it
-    assert await authorizer("Click", CLICK, repeat=token) == REPEAT_ENDED and len(questions) == 1
+    assert token.covers(click_now())  # its app, window, area, count and time would still hold: only the revoke ends it
+    assert await authorizer("Click", click_now(), repeat=token) == REPEAT_ENDED and len(questions) == 1
 
 
 async def test_your_input_pauses_the_bridges_run_through_the_real_authorizer():
@@ -611,10 +613,10 @@ async def test_a_new_instruction_through_the_session_ends_the_agreement_at_once(
             self._authorize = authorize
             self._steering.started()
             token = Agreement("Wizard", (100, 100, 300, 300), 10, float("inf"), window=0)
-            answers.append(await authorize("Click Next repeatedly", CLICK, always_ask=True, repeat=token))
-            answers.append(await authorize("Click Next", CLICK, repeat=token))
+            answers.append(await authorize("Click Next repeatedly", click_now(), always_ask=True, repeat=token))
+            answers.append(await authorize("Click Next", click_now(), repeat=token))
             await told.wait()
-            answers.append(await authorize("Click Next", CLICK, repeat=token))
+            answers.append(await authorize("Click Next", click_now(), repeat=token))
             return "done"
 
     overlay = Overlay(Agent({}), confirm=False)
@@ -917,8 +919,8 @@ async def test_the_reason_a_stream_could_not_be_had_names_no_path_of_this_machin
 async def test_on_windows_the_control_mode_takes_the_control_and_clicks_as_on_macos():
     desk = Desk()
     done = await loop(desk, system="win32")({"app": "Wizard", "target": "the Next button", "max_clicks": 3})
-    assert done.clicks == 3 and desk.log == ["probe", "look", "ask", "look", "let", ("click", CLICK)] + [
-        "look", "let", ("click", CLICK)] * 2
+    assert done.clicks == 3 and desk.log == ["probe", "look", "ask", "look", "let", ("click", click_now())] + [
+        "look", "let", ("click", click_now())] * 2
     desk = Desk()
     done = await loop(desk, system="win32", watch=Hands(after=1))({"app": "Wizard", "target": "Next", "max_clicks": 5})
     assert done.ended == "user_input" and done.clicks == 1

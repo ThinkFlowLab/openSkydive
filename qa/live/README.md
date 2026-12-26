@@ -156,6 +156,11 @@ It opens a Chrome with a profile of its own, says the commands of `instant_comma
 shows after each. No model and no key: a stand-in counts the requests that would go to one. It presses real keys, so hands off
 while it runs. A new command gets a line in `STEPS`. The `instant-browser` workflow runs it on GitHub's desktops.
 
+On Windows the workflow also runs `qa/live/browser_keys.py`: the driver presses, types and pastes for one of two windows of
+Chrome, Edge and Firefox, with that window, the other one or Notepad in front, and with another key held. What it sends must
+reach that window or be refused, and the person's clipboard must be as it was. It uses the clipboard and the keyboard: hands
+off while it runs.
+
 ## Background mode (macOS, Windows, Linux)
 
 `qa/live/background.py` opens two windows: the form page in a browser (the target) and, over it, a small text window

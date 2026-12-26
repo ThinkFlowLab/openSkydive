@@ -13,14 +13,15 @@ from openskydive_bridge.redact import Redactor
 from openskydive_bridge.scope import EveryApp
 from openskydive_bridge.server import serve
 from openskydive_bridge.session import Session
-from openskydive_bridge.stdio import stdin_reader
+from openskydive_bridge.stdio import claim_stdout, stdin_reader
 
 
 async def run():
+    events = claim_stdout()  # UTF-8, whatever the system's own encoding
     scrub = Redactor.from_env(os.environ).scrub
 
     def emit(event):
-        print(encode_event(event, scrub), flush=True)
+        print(encode_event(event, scrub), file=events, flush=True)
 
     def build(hands, em):
         language = os.environ.get("OPENSKYDIVE_QA_QWEN_SCRIPT")

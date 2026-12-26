@@ -130,7 +130,7 @@ class RustTest(unittest.TestCase):
         result = self.tree.run_rust(manifest)
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        text = self.tree.out.read_text()
+        text = self.tree.out.read_text(encoding="utf-8")
         self.assertIn("linked 1.0.0 (MIT OR Apache-2.0)", text)
         self.assertIn("Copyright (c) linked authors", text)
         self.assertIn("linked notice", text)
@@ -142,12 +142,12 @@ class RustTest(unittest.TestCase):
         linked = crate(self.tree.vendor, "linked", 'license = "MIT"', "")
         manifest = self.tree.app(f'[dependencies]\nlinked = {{ path = "{linked.as_posix()}" }}\n')
         self.tree.run_rust(manifest)
-        first = self.tree.out.read_text()
+        first = self.tree.out.read_text(encoding="utf-8")
 
         result = self.tree.run_rust(manifest)
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.tree.out.read_text(), first)
+        self.assertEqual(self.tree.out.read_text(encoding="utf-8"), first)
 
     def test_a_declared_licence_file_outside_the_usual_names_is_embedded(self) -> None:
         custom = crate(self.tree.vendor, "custom", 'license-file = "legal/terms.txt"', "")
@@ -157,7 +157,7 @@ class RustTest(unittest.TestCase):
         result = self.tree.run_rust(manifest)
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        text = self.tree.out.read_text()
+        text = self.tree.out.read_text(encoding="utf-8")
         self.assertIn("custom 1.0.0 (see legal/terms.txt)", text)
         self.assertIn("custom terms", text)
 
@@ -169,7 +169,7 @@ class RustTest(unittest.TestCase):
         result = self.tree.run_rust(manifest)
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        text = self.tree.out.read_text()
+        text = self.tree.out.read_text(encoding="utf-8")
         self.assertIn("Standard Apache text.", text)
         self.assertIn("Standard MIT text.", text)
 
@@ -181,7 +181,7 @@ class RustTest(unittest.TestCase):
         result = self.tree.run_rust(manifest)
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        text = self.tree.out.read_text()
+        text = self.tree.out.read_text(encoding="utf-8")
         self.assertIn("Copyright: bare authors", text)
         self.assertIn("Copyright: other authors", text)
         self.assertEqual(text.count("Standard MIT text."), 1)
@@ -232,7 +232,7 @@ class NodeTest(unittest.TestCase):
         result = self.run_node()
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        text = self.tree.out.read_text()
+        text = self.tree.out.read_text(encoding="utf-8")
         self.assertIn("@scope/lib 2.0.0 (MIT)", text)
         self.assertIn("Copyright (c) scope lib", text)
         self.assertNotIn("devtool", text)
@@ -245,7 +245,7 @@ class NodeTest(unittest.TestCase):
         result = self.run_node()
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        text = self.tree.out.read_text()
+        text = self.tree.out.read_text(encoding="utf-8")
         self.assertNotIn("SPDX-2.1", text)
         self.assertIn("Copyright: Plugin Author", text)
         self.assertIn("Copyright: Named Author", text)
@@ -289,7 +289,7 @@ class PythonTest(unittest.TestCase):
         result = self.run_python()
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        text = self.tree.out.read_text()
+        text = self.tree.out.read_text(encoding="utf-8")
         self.assertIn("inner 1.0.0 (MIT)", text)
         self.assertIn("runtime/site-packages/driver/.build/runtime/inner-1.0.0.dist-info/LICENSE", text)
 
@@ -312,7 +312,7 @@ class PythonTest(unittest.TestCase):
         result = self.run_python()
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        text = self.tree.out.read_text()
+        text = self.tree.out.read_text(encoding="utf-8")
         self.assertIn("shipped 3.0.0 (Apache-2.0)", text)
         self.assertIn("runtime/site-packages/shipped-3.0.0.dist-info/licenses/NOTICE", text)
         self.assertNotIn("shipped notice", text)
@@ -325,7 +325,7 @@ class PythonTest(unittest.TestCase):
         result = self.run_python()
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        text = self.tree.out.read_text()
+        text = self.tree.out.read_text(encoding="utf-8")
         self.assertIn("bare 3.0.0 (MIT)", text)
         self.assertIn("Copyright: Bare Author", text)
         self.assertIn("Standard MIT text.", text)
@@ -340,7 +340,7 @@ class PythonTest(unittest.TestCase):
         result = self.run_python()
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        text = self.tree.out.read_text()
+        text = self.tree.out.read_text(encoding="utf-8")
         self.assertIn("unknown 3.0.0 (MIT License)", text)
         self.assertIn("long 3.0.0 (ISC)", text)
 
@@ -350,7 +350,7 @@ class PythonTest(unittest.TestCase):
         result = self.run_python()
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Copyright: Mail Author <m@example.com>", self.tree.out.read_text())
+        self.assertIn("Copyright: Mail Author <m@example.com>", self.tree.out.read_text(encoding="utf-8"))
 
     def test_fails_when_the_runtime_folder_holds_no_distributions(self) -> None:
         self.tree.site.mkdir(parents=True, exist_ok=True)
@@ -393,7 +393,7 @@ class PythonTest(unittest.TestCase):
         result = self.run_python()
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("mystery 3.0.0 (MIT)", self.tree.out.read_text())
+        self.assertIn("mystery 3.0.0 (MIT)", self.tree.out.read_text(encoding="utf-8"))
 
 
 class UsageTest(unittest.TestCase):

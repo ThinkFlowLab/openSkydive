@@ -112,10 +112,11 @@ async def test_an_answer_to_an_earlier_question_is_not_taken():
 
 
 async def test_no_answer_ends_the_wait_with_a_reason(monkeypatch):
-    monkeypatch.setattr("openskydive_bridge.plan_access.WAIT_S", 0.01)
     app = App()
-    with pytest.raises(PlanProblem) as told:
-        await app.access.token()
+    with monkeypatch.context() as soon:  # only the first wait: the next one is answered, however slow the clock's steps
+        soon.setattr("openskydive_bridge.plan_access.WAIT_S", 0.01)
+        with pytest.raises(PlanProblem) as told:
+            await app.access.token()
     assert told.value.args[0].code == "chatgpt.noAnswer"
     [again] = await asking(app)
     app.answer(1)
