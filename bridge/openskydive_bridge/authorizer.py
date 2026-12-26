@@ -903,6 +903,10 @@ class Authorizer:
         if self._commands is not None:
             self._commands.ran(code, whole)
 
+    def bring_forward_with(self, show: Shower | None) -> None:
+        """From now on the app a step acts on is brought forward with ``show``."""
+        self._show = show
+
     async def _make_way(self, code: str, shared_mouse: bool, repeat: Agreement | None) -> None:
         """The app lets go of Esc for a step that presses it, and lets the step's clicks through its bar."""
         if presses_keys(code):

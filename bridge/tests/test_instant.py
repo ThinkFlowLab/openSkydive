@@ -682,6 +682,122 @@ async def test_acceptance_instant_verified_vs_sent_and_abort_summaries():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("code", ["missing", "incomplete"])
+async def test_a_window_the_driver_cannot_find_hands_the_request_to_the_agent_as_the_same_task(code):
+    """The driver may know the browser by another name: nothing was sent, so the agent does the request once."""
+    planner = RecordingPlanner()
+    desktop = FakeDesktop(reply_text=f"{ABORT_PREFIX}{code}")
+    events: list[Event] = []
+    session = Session(
+        planner,
+        lambda _: None,
+        confirm=True,
+        driving=Driving(desktop, lambda _: None),
+        scope=EveryApp(),
+        instant=True,
+        instant_target=lambda: Target("Google Chrome", window=101, title="Tab 1"),
+    )
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+    await session.handle(Command("start", {"task": "t1", "text": "next tab", "mode": "act"}))
+    done = await _wait_for(events, "done")
+    assert len(desktop.calls) == 1
+    assert len(planner.queries) == 1 and "next tab" in planner.queries[0]
+    assert (done.fields["task"], done.fields["summary"]) == ("t1", "Planner handled it.")
+    assert [event.type for event in events if event.type in ("done", "failed", "stopped")] == ["done"]
+    await session.handle(Command("follow_up", {"task": "t1", "text": "and again", "mode": "act"}))
+    while len(planner.queries) < 2:
+        await asyncio.sleep(0.005)
+    assert "next tab" not in planner.queries[1], "the agent has the request already, so no recap"
+    await session.close()
+
+
+@pytest.mark.asyncio
+async def test_private_mode_chosen_while_the_window_is_looked_up_keeps_the_request_from_the_agent():
+    events: list[Event] = []
+
+    class PrivateMeanwhile(FakeDesktop):
+        async def call(self, title, code):
+            await session.handle(Command("private_mode", {"on": True}))
+            return await super().call(title, code)
+
+    session = Session(
+        FailIfCalledPlanner(),
+        lambda _: None,
+        confirm=True,
+        driving=Driving(PrivateMeanwhile(reply_text=f"{ABORT_PREFIX}missing"), lambda _: None),
+        scope=EveryApp(),
+        instant=True,
+        instant_target=lambda: Target("Google Chrome", window=101, title="Tab 1"),
+    )
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+    await session.handle(Command("start", {"task": "t1", "text": "next tab", "mode": "act"}))
+    done = await _wait_for(events, "done")
+    assert "Private mode" in done.fields["summary"]
+    await session.close()
+
+
+@pytest.mark.asyncio
+async def test_the_agent_that_took_over_hears_of_a_pause_and_takes_a_new_instruction():
+    events: list[Event] = []
+    heard: list[tuple[str, ...]] = []
+    started, end = asyncio.Event(), asyncio.Event()
+
+    class Planner(RecordingPlanner):
+        async def run(self, *args, **kwargs):
+            started.set()
+            await end.wait()
+            return await super().run(*args, **kwargs)
+
+        def steer(self, text):
+            heard.append(("steer", text))
+            return True
+
+        def hold_changed(self, event, by):
+            heard.append((event,))
+
+    session = Session(
+        Planner(),
+        lambda _: None,
+        confirm=True,
+        driving=Driving(FakeDesktop(reply_text=f"{ABORT_PREFIX}missing"), lambda _: None),
+        scope=EveryApp(),
+        instant=True,
+        instant_target=lambda: Target("Google Chrome", window=101, title="Tab 1"),
+    )
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+    await session.handle(Command("start", {"task": "t1", "text": "next tab", "mode": "act"}))
+    await asyncio.wait_for(started.wait(), 5)
+    await session.handle(Command("follow_up", {"task": "t1", "text": "the one after", "mode": "act"}))
+    await session.handle(Command("pause", {"task": "t1"}))
+    await session.handle(Command("resume", {"task": "t1"}))
+    end.set()
+    await _wait_for(events, "done")
+    assert [entry[0] for entry in heard] == ["steer", "paused", "resumed"]
+    assert "the one after" in heard[0][1]
+    await session.close()
+
+
+@pytest.mark.asyncio
+async def test_a_window_no_longer_in_front_stops_and_is_not_handed_over():
+    planner = FailIfCalledPlanner()
+    events: list[Event] = []
+    session = Session(
+        planner,
+        lambda _: None,
+        confirm=True,
+        driving=Driving(FakeDesktop(reply_text=f"{ABORT_PREFIX}not_foreground"), lambda _: None),
+        scope=EveryApp(),
+        instant=True,
+        instant_target=lambda: Target("Google Chrome", window=101, title="Tab 1"),
+    )
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+    await session.handle(Command("start", {"task": "t1", "text": "next tab", "mode": "act"}))
+    done = await _wait_for(events, "done")
+    assert "no longer in the foreground" in done.fields["summary"]
+    await session.close()
+
+
+@pytest.mark.asyncio
 async def test_acceptance_same_browser_window_switch_during_confirmation_aborts_dispatch():
     """Switching from Chrome window 101 to Chrome window 202 while confirming must stop with 0 dispatches."""
     events: list[Event] = []
@@ -918,7 +1034,7 @@ async def test_acceptance_timeout_after_input_reports_uncertainty_and_never_retr
 
 @pytest.mark.asyncio
 async def test_acceptance_follow_up_early_and_untargeted_fall_back_to_planner():
-    """Follow-ups, early partial speech, and missing/non-browser targets must stay on the planner path."""
+    """Follow-ups in other words, early partial speech, and missing/non-browser targets must stay on the planner path."""
     events: list[Event] = []
     desktop = FakeDesktop()
     planner = RecordingPlanner()
@@ -935,12 +1051,12 @@ async def test_acceptance_follow_up_early_and_untargeted_fall_back_to_planner():
     )
     session._emit = session._to_the_app(_auto_ack_keys(session, events))
 
-    # 1. Start a normal task, then follow_up with "next tab" -> follow_up must go to planner!
+    # 1. Start a normal task, then a follow_up that is no command -> follow_up must go to planner!
     await session.handle(Command("start", {"task": "t1", "text": "open docs", "mode": "act"}))
     await _wait_for(events, "done")
     assert len(planner.queries) == 1
     events.clear()
-    await session.handle(Command("follow_up", {"task": "t1", "text": "next tab", "mode": "act"}))
+    await session.handle(Command("follow_up", {"task": "t1", "text": "next tab and reload", "mode": "act"}))
     await _wait_for(events, "done")
     assert len(planner.queries) == 2
     assert desktop.calls == []
@@ -1310,6 +1426,286 @@ def test_p1_disappearing_target_after_tab_switch_reports_sent_not_verified():
     assert writes == [("A", {"key": "ctrl+Tab"})]
     assert MARKER_SENT in out
     assert MARKER_VERIFIED not in out
+
+
+def _chrome_session(planner, desktop: FakeDesktop, events: list[Event], **given: Any) -> Session:
+    """A session with one Chrome window in front, which every instant command finds; ``given`` goes to Session."""
+    settings = {
+        "driving": Driving(desktop, lambda _: None),
+        "instant": True,
+        "instant_target": lambda: Target("Google Chrome", window=101, title="Docs"),
+        **given,
+    }
+    session = Session(planner, lambda _: None, confirm=True, scope=EveryApp(), **settings)
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+    return session
+
+
+async def _said(session: Session, events: list[Event], kind: str, text: str, **fields: Any) -> Event:
+    """Sends a request of task "t1" and waits for its end."""
+    events.clear()
+    await session.handle(Command(kind, {"task": "t1", "text": text, "mode": "act", **fields}))
+    return await _wait_for(events, "done")
+
+
+@pytest.mark.asyncio
+async def test_a_command_said_again_after_the_first_ended_runs_without_the_model():
+    """The app sends whatever follows a finished task as a follow_up."""
+    events: list[Event] = []
+    desktop = FakeDesktop()
+    session = _chrome_session(FailIfCalledPlanner(), desktop, events)
+    await _said(session, events, "start", "next tab")
+    done = await _said(session, events, "follow_up", "zoom in", previous_request="next tab", previous_summary="Shortcut sent.")
+    assert [title for title, _ in desktop.calls] == ["Switch to next tab", "Zoom in"]
+    assert done.fields["summary"] == "Shortcut sent."
+    await session.close()
+
+
+@pytest.mark.asyncio
+async def test_the_model_hears_once_of_a_command_that_ran_between_two_of_its_turns():
+    events: list[Event] = []
+    desktop = FakeDesktop()
+    conversations: list[str] = []
+
+    class Planner(RecordingPlanner):
+        async def run(self, query, conversation_id, on_event, authorize):
+            conversations.append(conversation_id)
+            return await super().run(query, conversation_id, on_event, authorize)
+
+    planner = Planner()
+    session = _chrome_session(planner, desktop, events)
+    await _said(session, events, "start", "open docs")
+    await _said(session, events, "follow_up", "next tab", previous_request="open docs", previous_summary="Opened.")
+    assert (len(desktop.calls), len(planner.queries)) == (1, 1)
+    await _said(session, events, "follow_up", "now sum it up", previous_request="next tab", previous_summary="Shortcut sent.")
+    await _said(session, events, "follow_up", "shorter", previous_request="now sum it up", previous_summary="Done.")
+    assert [query.count("next tab") for query in planner.queries] == [0, 1, 0]
+    assert len(set(conversations)) == 1, "the model keeps its own conversation"
+    await session.close()
+
+
+@pytest.mark.asyncio
+async def test_the_model_hears_of_a_task_of_an_earlier_bridge_also_when_a_command_came_first():
+    """The bridge can start anew between two turns, and a request after a Stop comes as a new task."""
+    events: list[Event] = []
+    desktop = FakeDesktop()
+    planner = RecordingPlanner()
+    session = _chrome_session(planner, desktop, events)
+    await _said(session, events, "follow_up", "next tab", previous_request="open docs", previous_summary="Opened.")
+    assert (len(desktop.calls), planner.queries) == (1, [])
+    await _said(session, events, "follow_up", "sum it up", previous_request="next tab", previous_summary="Shortcut sent.")
+    query = planner.queries[0]
+    assert (query.count("open docs"), query.count("next tab")) == (1, 1)
+    assert query.index("open docs") < query.index("next tab") < query.index("sum it up")
+    await session.close()
+
+
+@pytest.mark.asyncio
+async def test_the_model_hears_of_every_command_since_its_last_turn_once_and_in_order():
+    events: list[Event] = []
+    planner = RecordingPlanner()
+    session = _chrome_session(planner, FakeDesktop(), events)
+    await _said(session, events, "start", "open docs")
+    await _said(session, events, "follow_up", "next tab", previous_request="open docs", previous_summary="Opened.")
+    await _said(session, events, "follow_up", "zoom in", previous_request="next tab", previous_summary="Shortcut sent.")
+    await _said(session, events, "follow_up", "sum it up", previous_request="zoom in", previous_summary="Shortcut sent.")
+    await _said(session, events, "follow_up", "shorter", previous_request="sum it up", previous_summary="Done.")
+    query = planner.queries[1]
+    assert "open docs" not in query, "the model did that one itself"
+    assert (query.count("next tab"), query.count("zoom in"), query.count("Carry on from there.")) == (1, 1, 1)
+    assert query.index("next tab") < query.index("zoom in") < query.index("sum it up")
+    assert "Earlier in this task" not in planner.queries[2]
+    await session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first, before", [("start", 0), ("follow_up", 1)], ids=["the model's own turn", "a turn it never saw"])
+async def test_retrying_a_failed_command_repeats_no_recap(first, before):
+    """Retry sends the failed request again, with the recap that came with it, and nothing says that it is a retry."""
+    events: list[Event] = []
+    desktop = FakeDesktop(is_error=True, error_text="driver exited")
+    planner = RecordingPlanner()
+    session = _chrome_session(planner, desktop, events)
+    earlier = {"previous_request": "open docs", "previous_summary": "Opened."}
+    if first == "start":
+        await _said(session, events, "start", "open docs")
+    events.clear()
+    await session.handle(Command("follow_up", {"task": "t1", "text": "next tab", "mode": "act", **earlier}))
+    await _wait_for(events, "failed")
+    desktop._is_error = False
+    await _said(session, events, "follow_up", "next tab", **earlier)
+    await _said(session, events, "follow_up", "sum it up", previous_request="next tab", previous_summary="Shortcut sent.")
+    query = planner.queries[-1]
+    assert (query.count("open docs"), query.count("next tab")) == (before, 1)
+    await session.close()
+
+
+@pytest.mark.asyncio
+async def test_a_task_resumed_twice_after_a_stop_is_recapped_each_time():
+    """Each Resume after a Stop is a new task for the bridge, and brings the same recap."""
+    events: list[Event] = []
+    started = asyncio.Event()
+
+    class Planner(RecordingPlanner):
+        async def run(self, query, *args):
+            self.queries.append(query)
+            started.set()
+            await asyncio.Event().wait()
+
+    planner = Planner()
+    session = _chrome_session(planner, FakeDesktop(), events)
+    earlier = {"previous_request": "book flights to Paris", "previous_summary": "Stopped."}
+    for task in ("t2", "t3"):
+        started.clear()
+        await session.handle(Command("follow_up", {"task": task, "text": "Go on", "mode": "act", **earlier}))
+        await asyncio.wait_for(started.wait(), 5)
+        await session.handle(Command("stop", {"task": task}))
+    assert [query.count("Paris") for query in planner.queries] == [1, 1]
+    await session.close()
+
+
+@pytest.mark.asyncio
+async def test_a_follow_up_command_whose_window_is_not_found_goes_to_the_model_with_the_turns_it_missed():
+    events: list[Event] = []
+    desktop = FakeDesktop()
+    planner = RecordingPlanner()
+    session = _chrome_session(planner, desktop, events)
+    await _said(session, events, "follow_up", "next tab", previous_request="open docs", previous_summary="Opened.")
+    desktop._reply_text = f"{ABORT_PREFIX}missing"
+    await _said(session, events, "follow_up", "zoom in", previous_request="next tab", previous_summary="Shortcut sent.")
+    query = planner.queries[0]
+    assert (query.count("open docs"), query.count("next tab"), query.count("zoom in")) == (1, 1, 1)
+    await _said(session, events, "follow_up", "sum it up", previous_request="zoom in", previous_summary="Done.")
+    assert "Earlier in this task" not in planner.queries[1]
+    await session.close()
+
+
+@pytest.mark.asyncio
+async def test_the_model_hears_of_a_limited_number_of_commands_the_newest_ones():
+    events: list[Event] = []
+    planner = RecordingPlanner()
+    session = _chrome_session(planner, FakeDesktop(), events)
+    turns = session_mod.UNHEARD_MOST + 2
+    await _said(session, events, "start", "next tab")
+    for n in range(1, turns):
+        await _said(session, events, "follow_up", "next tab", previous_request="next tab", previous_summary=f"end {n}.")
+    await _said(session, events, "follow_up", "sum it up", previous_request="next tab", previous_summary=f"end {turns}.")
+    assert planner.queries[0].count("Earlier in this task") == session_mod.UNHEARD_MOST
+    assert '"end 2."' not in planner.queries[0] and '"end 3."' in planner.queries[0]
+    await session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["dry", "guide"])
+async def test_a_follow_up_command_sends_nothing_in_dry_run_and_guide(mode):
+    events: list[Event] = []
+    desktop = FakeDesktop()
+    session = _chrome_session(FailIfCalledPlanner(), desktop, events)
+    await _said(session, events, "start", "next tab")
+    await session.handle(Command("set_mode", {"mode": mode}))
+    await _said(session, events, "follow_up", "next tab")
+    assert len(desktop.calls) == 1
+    await session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("halt", ["pause", "stop"])
+async def test_a_pause_or_a_stop_before_a_follow_up_command_is_sent_holds_it_back(halt):
+    """It arrives while the bridge looks up the window in front, just before the shortcut would go."""
+    events: list[Event] = []
+    desktop = FakeDesktop()
+    looks: list[int] = []
+    loop = asyncio.get_running_loop()
+
+    def window() -> Target:
+        looks.append(1)
+        if len(looks) == 4:  # each command looks twice: this is the last look of the second one
+            loop.call_soon_threadsafe(session.arrived, Command(halt, {"task": "t1"}))
+            time.sleep(0.05)
+        return Target("Google Chrome", window=101, title="Docs")
+
+    session = _chrome_session(FailIfCalledPlanner(), desktop, events, instant_target=window)
+    await _said(session, events, "start", "next tab")
+    events.clear()
+    await session.handle(Command("follow_up", {"task": "t1", "text": "next tab", "mode": "act"}))
+    async with asyncio.timeout(5):
+        while len(looks) < 4:
+            await asyncio.sleep(0.005)
+    await asyncio.sleep(0.1)
+    assert len(desktop.calls) == 1
+    await session.handle(Command("stop", {"task": "t1"}))
+    await session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("without", [
+    {"instant": False},
+    {"driving": None},
+    {"instant_target": None},
+], ids=["switched off", "no driver", "no way to read the window in front"])
+async def test_the_model_gets_every_command_where_instant_commands_cannot_run(without):
+    events: list[Event] = []
+    desktop = FakeDesktop()
+    planner = RecordingPlanner()
+    session = _chrome_session(planner, desktop, events, **without)
+    await _said(session, events, "start", "next tab")
+    await _said(session, events, "follow_up", "zoom in")
+    assert (len(planner.queries), desktop.calls) == (2, [])
+    await session.close()
+
+
+@pytest.mark.asyncio
+async def test_words_typed_while_the_task_ran_are_never_a_command_of_their_own():
+    events: list[Event] = []
+    desktop = FakeDesktop()
+    session = _chrome_session(FailIfCalledPlanner(), desktop, events)
+    await _said(session, events, "start", "next tab")
+    events.clear()
+    await session.handle(Command("follow_up", {"task": "t1", "text": "next tab", "steer": True}))
+    assert [(event.type, event.fields["state"]) for event in events] == [("steer", "not_taken")]
+    assert len(desktop.calls) == 1
+    await session.close()
+
+
+@pytest.mark.asyncio
+async def test_a_command_typed_during_a_task_is_a_change_to_that_task():
+    events: list[Event] = []
+    heard: list[str] = []
+    started, end = asyncio.Event(), asyncio.Event()
+
+    class Planner(RecordingPlanner):
+        async def run(self, *args, **kwargs):
+            started.set()
+            await end.wait()
+            return await super().run(*args, **kwargs)
+
+        def steer(self, text):
+            heard.append(text)
+            return True
+
+    desktop = FakeDesktop()
+    session = _chrome_session(Planner(), desktop, events)
+    await session.handle(Command("start", {"task": "t1", "text": "open docs", "mode": "act"}))
+    await asyncio.wait_for(started.wait(), 5)
+    await session.handle(Command("follow_up", {"task": "t1", "text": "next tab", "steer": True}))
+    end.set()
+    await _wait_for(events, "done")
+    assert heard == ["next tab"]
+    assert desktop.calls == []
+    await session.close()
+
+
+@pytest.mark.asyncio
+async def test_a_follow_up_command_sends_nothing_once_private_mode_was_chosen():
+    events: list[Event] = []
+    desktop = FakeDesktop()
+    planner = RecordingPlanner()
+    session = _chrome_session(planner, desktop, events)
+    await _said(session, events, "start", "next tab")
+    await session.handle(Command("private_mode", {"on": True}))
+    await _said(session, events, "follow_up", "next tab")
+    assert (len(desktop.calls), len(planner.queries)) == (1, 1)
+    await session.close()
 
 
 @pytest.mark.asyncio

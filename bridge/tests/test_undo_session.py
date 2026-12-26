@@ -5,7 +5,7 @@ import pytest
 
 from openskydive_bridge import session as session_module
 from openskydive_bridge.driver import Driving
-from openskydive_bridge.instant import Target
+from openskydive_bridge.instant import ABORT_PREFIX, MARKER_SENT, Target
 from openskydive_bridge.session import Session
 from openskydive_bridge.scope import EveryApp
 from openskydive_bridge.undo_log import Field, Why
@@ -115,17 +115,35 @@ async def test_the_typing_is_forgotten_after_a_while_counted_from_its_own_reques
     assert kept(overlay) == [], "nor does a dry run make it last longer"
 
 
-async def test_a_command_without_a_model_leaves_the_record_and_a_driven_task_does_not(monkeypatch):
+@pytest.fixture
+def quick(monkeypatch):
+    """A session whose "next tab" runs without the model; ``said`` is what the driver answers it."""
     monkeypatch.setattr(session_module, "PLATFORM", "darwin")
-    events, desktop = [], FakeDesktop()
-    session = Session(Scripted(types("a")), lambda _: None, scope=EveryApp(), driving=Driving(desktop, lambda _: None),
-                      instant=True, instant_target=lambda: Target("Google Chrome", window=101, title="Docs"))
-    session._emit = session._to_the_app(_auto_ack_keys(session, events))  # noqa: SLF001
-    for task, text in (("t1", "Add an order"), ("t2", "next tab")):
-        events.clear()
-        await session.handle(command("start", task=task, text=text, mode="act"))
-        await _wait_for(events, "done")
-    assert desktop.calls and [f.before for f in session._undo.fields] == ["a"]  # noqa: SLF001
+
+    async def tasks(said, runs, *texts):
+        events, desktop = [], FakeDesktop(reply_text=said)
+        session = Session(Scripted(*runs), lambda _: None, scope=EveryApp(), driving=Driving(desktop, lambda _: None),
+                          instant=True, instant_target=lambda: Target("Google Chrome", window=101, title="Docs"))
+        session._emit = session._to_the_app(_auto_ack_keys(session, events))  # noqa: SLF001
+        for number, text in enumerate(texts):
+            events.clear()
+            await session.handle(command("start", task=f"t{number}", text=text, mode="act"))
+            await _wait_for(events, "done")
+        assert desktop.calls, "the command went to the driver without the model"
+        return session
+
+    return tasks
+
+
+async def test_a_command_without_a_model_leaves_the_record_and_a_driven_task_does_not(quick):
+    session = await quick(MARKER_SENT, [types("a")], "Add an order", "next tab")
+    assert [f.before for f in session._undo.fields] == ["a"]  # noqa: SLF001
     await session.handle(command("drive", task="t3", text="Another agent's", mode="act"))
     assert session._undo.fields == [] and session._authorize.undo is None  # noqa: SLF001
+    await session.close()
+
+
+async def test_a_command_that_goes_on_to_the_agent_is_a_request_of_its_own(quick):
+    session = await quick(ABORT_PREFIX + "missing", [types("a"), types("b")], "Add an order", "next tab")
+    assert [f.before for f in session._undo.fields] == ["b"]  # noqa: SLF001
     await session.close()
