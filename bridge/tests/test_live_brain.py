@@ -3490,7 +3490,8 @@ def test_nothing_is_told_as_done_and_no_later_call_is_made_when_the_text_may_not
     assert live_brain.GROUP_DONE not in said and "done." not in said
 
 
-@pytest.mark.parametrize("said", [REFUSED_CLIPBOARD, NOT_TAKEN, "ComputerUseError: paste [Window 0 / Element 4]: no\nEffect: none"])
+@pytest.mark.parametrize("said", [REFUSED_CLIPBOARD, NOT_TAKEN, "ComputerUseError: paste [Window 0 / Element 4]: no\nEffect: none",
+                                  f"ComputerUseError: [Element 4]: {live_brain.NOT_SELECTED}\nEffect: none"])
 @pytest.mark.parametrize("replace", [False, True])
 @pytest.mark.parametrize("more", [False, True])
 def test_the_same_failed_paste_is_not_made_again_before_a_look(on_linux, said, replace, more):

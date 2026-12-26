@@ -2136,7 +2136,8 @@ class LiveBrain:
         opened = set(_CHILD_WINDOW.findall(text_of(parts_of(self._rest[at].get("content")))))
         for call_id, m in zip(ids[:at], self._rest):
             text = text_of(parts_of(m.get("content"))) if self._acting.get(call_id) == app else ""
-            before.update(_menu_lines(text))
+            shown = _menu_lines(text)
+            before = shown if _TREE_WHOLE.search(text) else {n: kind for n, kind in (before | shown).items() if n not in _removed(text)}
             opened -= set(_CHILD_WINDOW.findall(text))
         if not self._opens_a_menu(self._args.get(ids[at]) or {}, text_of(parts_of(self._rest[at].get("content"))), before):
             return False

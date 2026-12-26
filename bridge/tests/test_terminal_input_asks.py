@@ -886,7 +886,7 @@ async def test_the_lines_the_live_model_pastes_into_a_terminal_are_the_ones_agre
     assert steps.authorize.agreed_paste(code) == "ls\nrm -rf x"
 
 
-async def test_the_enter_after_text_that_the_live_model_typed_is_asked_about_too(monkeypatch):
+async def test_the_enter_after_text_that_the_live_model_typed_is_not_asked_about_again(monkeypatch):
     from openskydive_bridge.live_brain import translate
 
     monkeypatch.setattr("openskydive_bridge.live_brain.sys.platform", "linux")
@@ -894,7 +894,7 @@ async def test_the_enter_after_text_that_the_live_model_typed_is_asked_about_too
     for name, args in (("type", {"text": "ls"}), ("key", {"key": "Return"})):
         code = translate(name, {"app": 1, "title": "Go", **args}, None)["code"].replace("computer.app(1)", 'computer.app("Terminal")')
         assert isinstance(await steps.step("Go", code), Call)
-    assert steps.questions[0] == 'Run in Terminal: "ls"?' and len(steps.questions) == 2
+    assert steps.questions == ['Run in Terminal: "ls"?']
 
 
 @pytest.mark.parametrize("line", [
