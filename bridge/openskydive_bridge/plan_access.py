@@ -8,6 +8,7 @@ from .messages import Message
 from .protocol import Command, Event
 
 FRESH_S = 120  # a call may take this long; the app renews a token from 300 s before its end (chatgpt.rs)
+SLOW_S = 2.0  # from here a person is told: macOS may be asking them about the keychain, or OpenAI is slow to renew
 WAIT_S = 130.0  # longer than a renewal in the app may take (chatgpt.rs); a stop ends the wait at once, a pause does not
 
 
@@ -24,6 +25,7 @@ class PlanAccess:
         self._numbers = count(1)
         self._question = ""
         self._answer: asyncio.Future[Command] | None = None  # shared by the calls that wait
+        self.on_wait: Callable[[bool], None] = lambda _: None  # a wait that lasts: True, and False once it has its answer
 
     async def token(self) -> str:
         if self._held is not None and self._held.expires_at - self._now() > FRESH_S:
@@ -54,7 +56,14 @@ class PlanAccess:
         answer.set_result(command)
 
     def _ask(self) -> asyncio.Future[Command]:
-        answer = self._answer = asyncio.get_running_loop().create_future()
+        loop = asyncio.get_running_loop()
+        answer = self._answer = loop.create_future()
+        loop.call_later(SLOW_S, self._slow, answer)
         self._question = f"a{next(self._numbers)}"
         self._emit(Event("model_access_wanted", {"id": self._question, "refused": self._refused}))
         return answer  # which may have come already
+
+    def _slow(self, answer: asyncio.Future[Command]) -> None:
+        if not answer.done():
+            self.on_wait(True)
+            answer.add_done_callback(lambda _: self.on_wait(False))
