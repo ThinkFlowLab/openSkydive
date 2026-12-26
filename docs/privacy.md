@@ -51,6 +51,10 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   | LM Studio | `http://localhost:1234/v1` (your computer), or the address you enter | none |
   | Custom server | the address you enter | `OPENSKYDIVE_API_KEY`, optional |
 
+  Where a proxy is set on the computer, HTTP or SOCKS, these requests and the model check go through it. The proxy sees the
+  address, and the content only if the address starts with `http://` or the proxy is set up to open HTTPS. A model on this
+  computer, and an address that the proxy settings leave out, are reached directly.
+
   OpenRouter passes a request on to a company that runs the model you chose. For the default, `qwen/qwen4-35b-a3b`, openSkydive names
   the companies to try first (PrimeIntellect at its standard tier, Inworld, DeepInfra). `OPENSKYDIVE_HOSTS` names others, or `default` none.
 - **A custom server** receives the same model requests, and its key if you gave one, at the address you enter. A key
@@ -146,7 +150,7 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   Windows, voice depends on the microphone settings of the system.
 
 To ask before a command runs, openSkydive reads on your computer which apps are installed and running, and which of
-them have a command-line session. That list is not kept or sent. The question shows the command, with known keys
+them have a command-line session. That list is not kept or sent. The question shows the app's name and the command, with known keys
 removed. With Cloud voice on, its provider can get these words as it does any other question's: to read them out, and
 to let you answer by voice.
 

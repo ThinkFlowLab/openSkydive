@@ -4485,10 +4485,17 @@ data-chip: Expand · K1
 + title: Which one do you mean? Say its name, colour or where it is.
 + Which one do you mean? Say its name, colour or where it is.
 
-## voiceSaid.askedWhich
+## voiceSaid.instead
 (as before, but)
 - title: Which one do you mean? Say its name, colour or where it is.
 - Which one do you mean? Say its name, colour or where it is.
++ title: What should be used instead?
++ What should be used instead?
+
+## voiceSaid.askedWhich
+(as before, but)
+- title: What should be used instead?
+- What should be used instead?
 + title: Asked which one you mean: paused. Say which, then say continue
 + Asked which one you mean: paused. Say which, then say continue
 
@@ -4895,9 +4902,14 @@ data-chip: Collapse · K1
 - text that cannot be shown before it runs
 + an app that may run it as a command
 
-## ask.press, panel
+## ask.maybeApp, panel
 (as before, but)
 - an app that may run it as a command
++ E1, which may run it as a command
+
+## ask.press, panel
+(as before, but)
+- E1, which may run it as a command
 + Press E1 in E1
 
 ## ask.pressPaste, panel
@@ -4930,14 +4942,14 @@ data-chip: Collapse · K1
 - E1 (some programs run each line at once, and that cannot be stopped midway)
 + E1 (in E1, which can run commands; what would run is not shown here)
 
-## ask.inSomeApp, panel
+## ask.inMaybe, panel
 (as before, but)
 - E1 (in E1, which can run commands; what would run is not shown here)
-+ E1 (in an app that may run it as a command; what would run is not shown here)
++ E1 (in E1; what would run is not shown here)
 
 ## ask.stepRuns, panel
 (as before, but)
-- E1 (in an app that may run it as a command; what would run is not shown here)
+- E1 (in E1; what would run is not shown here)
 + E1 — E1
 
 ## ask.overwrite, panel
@@ -5154,10 +5166,17 @@ data-chip: Expand · K1
 + title: an app that may run it as a command
 + an app that may run it as a command
 
-## ask.press, pill
+## ask.maybeApp, pill
 (as before, but)
 - title: an app that may run it as a command
 - an app that may run it as a command
++ title: E1, which may run it as a command
++ E1, which may run it as a command
+
+## ask.press, pill
+(as before, but)
+- title: E1, which may run it as a command
+- E1, which may run it as a command
 + title: Press E1 in E1
 + Press E1 in E1
 
@@ -5203,17 +5222,17 @@ data-chip: Expand · K1
 + title: E1 (in E1, which can run commands; what would run is not shown here)
 + E1 (in E1, which can run commands; what would run is not shown here)
 
-## ask.inSomeApp, pill
+## ask.inMaybe, pill
 (as before, but)
 - title: E1 (in E1, which can run commands; what would run is not shown here)
 - E1 (in E1, which can run commands; what would run is not shown here)
-+ title: E1 (in an app that may run it as a command; what would run is not shown here)
-+ E1 (in an app that may run it as a command; what would run is not shown here)
++ title: E1 (in E1; what would run is not shown here)
++ E1 (in E1; what would run is not shown here)
 
 ## ask.stepRuns, pill
 (as before, but)
-- title: E1 (in an app that may run it as a command; what would run is not shown here)
-- E1 (in an app that may run it as a command; what would run is not shown here)
+- title: E1 (in E1; what would run is not shown here)
+- E1 (in E1; what would run is not shown here)
 + title: E1 — E1
 + E1 — E1
 
