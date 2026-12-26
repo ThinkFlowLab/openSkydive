@@ -350,7 +350,7 @@ async def test_a_number_read_back_over_an_old_answer_is_heard_alone_and_the_yes_
 @pytest.mark.parametrize("answers", [True, False])
 async def test_a_question_read_out_in_chinese_is_told_to_leave_out_the_word_that_answers_it(asked, told, answers):
     """A yes that the app itself just said is taken for its echo. What the question quotes is still read as it stands."""
-    title = "Send “输入名称 123 并确认”"
+    title = "Send “输入名称 123”"
     app = App(FakeAgent([(title, "app.element(1).click()")]), backend=Says)
     await app.voice_on(voice_answers=answers)
     await app.live._connect()
@@ -359,4 +359,15 @@ async def test_a_question_read_out_in_chinese_is_told_to_leave_out_the_word_that
     text = said(app)[0]
     assert title in text and app.of("confirm")[0].fields["question"] in text
     assert (NO_YES_WORD in text) is told
+    await app.session.close()
+
+
+@pytest.mark.parametrize("title", ["发送：文件名改成确认书", "发送“確認”", "Send “Confirm order”"])
+async def test_a_question_that_has_the_word_itself_is_read_out_with_nothing_said_against_it(title):
+    app = App(FakeAgent([(title, "app.element(1).click()")]), backend=Says)
+    await app.voice_on(voice_answers=True)
+    await app.live._connect()
+    await app.send("start", task="t1", text="把消息发出去", mode="act")
+    await until(lambda: said(app))
+    assert title in said(app)[0] and NO_YES_WORD not in said(app)[0]
     await app.session.close()

@@ -579,25 +579,22 @@ def is_yes(words: str) -> bool:
                for language in _YES_IN.values())
 
 
-def before_a_yes(words: str) -> str | None:
-    """What a Chinese or English statement says before a listed yes in it ("我" in "我确认"), or "" when all of it is Chinese
-    words that count beside a yes ("好": the user's decision, 2026-12-26). None without either ("ok" alone), or with
-    a no beside it. In other languages a word beside the yes may turn it round ("не подтверждаю"), and only these two are
-    known. By itself this is no yes: ``voice_decide.short_yes``."""
+# A yes to a number in the user's own words, which counts when the ear takes the sentence for one too (the user's decision,
+# 2026-12-26). The whole sentence, never a part of one: "确认有误" and "拒绝确认" have a yes in them.
+OWN_YES = frozenset(("确认执行", "確認執行", "我确认", "我確認", "好"))
+
+
+def is_own_yes(words: str) -> bool:
+    """Whether the sentence is one of ``OWN_YES`` and nothing else, but for marks and a sound at its end ("好的", "好啊")."""
     said, sep = _statement(words)
-    kana = any("\u3040" <= ch <= "\u30ff" for ch in said)  # Japanese writes "確認" too, and means a check by it
-    for name in ("en",) if kana else ("en", "zh", "zh-Hant"):
-        language = _YES_IN[name]
-        text = sep + sep.join(word for word in said if word not in language.ignored) + sep
-        if any(sep + no + sep in text for no in language.no):
-            continue
-        if name != "en" and text.strip() and not _left(text, language.beside, sep):
-            return ""
-        # One Chinese character is a part of other words: "是" of "但是", "对" of "对方".
-        places = [text.find(sep + yes + sep) for yes in language.yes if sep or len(yes) > 1]
-        if found := [at for at in places if at >= 0]:
-            return text[:min(found)].strip()
-    return None
+    return not sep and "".join(said).rstrip("".join(_YES_IN["zh"].ignored)) in OWN_YES
+
+
+def only_agrees(words: str) -> bool:
+    """Whether every word of a sentence says yes, or counts beside a yes ("OK", "sure"). By itself it confirms nothing."""
+    said, sep = _statement(words)
+    text = sep.join(said)
+    return bool(text) and any(not _left(text, language.yes + language.beside, sep) for language in _YES_IN.values())
 
 
 def is_no(words: str) -> bool:

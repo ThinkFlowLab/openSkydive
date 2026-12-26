@@ -20,7 +20,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
-from .voice_numbers import (before_a_yes, has_sum, in_digits, is_english_yes, is_foreign_go_on, is_no, is_yes, joined_signs, plus_to_compare,
+from .voice_numbers import (has_sum, in_digits, is_english_yes, is_foreign_go_on, is_no, is_yes, joined_signs, plus_to_compare,
                             quote_differs, reads_two_ways, signs_kept, sums_to_compare, to_compare)
 
 # What a sentence does: the actions ``LiveVoice`` carries out.
@@ -326,18 +326,6 @@ def _one_writing(text: str) -> str:
     return _same_script(to_compare(in_digits(text)))
 
 
-_NEGATED = re.compile(r"(?:[不别別勿没沒未]|not|dont|never)$")
-
-
-def short_yes(words: str) -> bool:
-    """Whether a sentence that the ear takes for a yes to a number read back may be one: no more than a word or two, with
-    a listed yes in them ("我确认", "确认执行") or none but words that count beside a yes ("好"). It never decides alone: the
-    ear may be wrong ("好多了"), and these words may be too ("确认一下")."""
-    before = before_a_yes(words)
-    return (before is not None and syllables(words) <= HOLD_MAX_SYLLABLES and not _NEGATION.search(words)
-            and not _NEGATED.search(before))
-
-
 def _symbols(text: str) -> Counter[str]:
     """The signs that ``_one_writing`` leaves out and that may tell two things apart ("C#", "C++")."""
     return Counter(c for c in unicodedata.normalize("NFKC", text) if c in "#%&@*/\\" or unicodedata.category(c).startswith("S"))
@@ -368,16 +356,32 @@ def heard_the_same(local: str, heard: str) -> bool:
     return numbers[0] == numbers[1] and not more
 
 
-def speaks_for_itself(heard: str, app_said: Iterable[str]) -> bool:
-    """Whether words said over the app's voice, or just after it, are surely the user's answer and not that voice misheard:
-    a yes or a no and nothing else, or a yes at their start that the app did not say."""
-    if is_yes(heard) or is_no(heard) or short_yes(heard):
-        return True
-    said = [_same_script(text) for text in app_said]
-    ends = [word.end() for word in re.finditer(rf"{_CJK.pattern}|{_EN.pattern}", heard)][:HOLD_MAX_SYLLABLES]
-    starts = [heard[:end] for end in ends]
-    return any((is_yes(start) or short_yes(start)) and len(_plain(start)) > 1 and not any(_same_script(start) in text for text in said)
-               for start in starts)
+_PHRASE_END = re.compile(r"[，。！？；：\n]|[,.!?;:](?=\s|$)")
+
+
+def read_out_words(heard: str, local: str, app_said: Iterable[str]) -> bool:
+    """Whether a sentence is one or more whole phrases of what the app read out, word for word: nothing of the user's is in
+    it. Any other word, number, sign or no, and a phrase that stops halfway ("发给张三" of "发给张三和李四"), may be the user's."""
+    def written(text: str) -> str:
+        return re.sub("[吗嗎]$", "", _one_writing(text))
+
+    words = written(heard)
+    if not words or not heard_the_same(local, heard):
+        return False
+    for said in app_said:
+        ends = [0, *(mark.end() for mark in _PHRASE_END.finditer(said)), len(said)]
+        for i, start in enumerate(ends):
+            for end in ends[i + 1:]:
+                if (written(said[start:end]) == words and _symbols(said[start:end]) == _symbols(heard)
+                        and not _signs_differ(to_compare(in_digits(heard)), to_compare(in_digits(said[start:end])))):
+                    return True
+    return False
+
+
+def said_by_the_app(heard: str, app_said: Iterable[str]) -> bool:
+    """Whether these words, in this order, are in what the app read out."""
+    words = _one_writing(heard)
+    return bool(words) and any(words in _one_writing(said) for said in app_said)
 
 
 def _asks(text: str) -> bool:

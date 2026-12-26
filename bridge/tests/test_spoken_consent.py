@@ -87,13 +87,62 @@ async def test_a_part_of_the_question_or_anything_beside_it_is_a_change(step, wo
         assert app.of("voice_steer") or app.of("voice_queue") or app.session._arbiter.paused
 
 
-@pytest.mark.parametrize("words", [READ, "把新建文件夹重命名为123", "要发送，把新建文件夹重命名为122吗", RESTATED])
-@pytest.mark.parametrize("kind", ["answer", "change", "request", "unclear", "question", "chat"])
-@pytest.mark.parametrize("at", [WHILE_READ, JUST_AFTER])
-async def test_the_apps_own_voice_heard_as_other_words_says_nothing_on_the_bar(words, kind, at):
-    async with Asked(read=READ + RESTATED) as asked:
-        await asked.says(words, at=at, kind=kind)
+KINDS = ["answer", "change", "request", "unclear", "question", "chat"]
+
+
+@pytest.mark.parametrize("words", [READ, "把新建文件夹重命名为123吗", "要发送，把新建文件夹重命名为一二三吗？"])
+@pytest.mark.parametrize("kind", KINDS)
+async def test_the_apps_own_voice_heard_word_for_word_says_nothing_on_the_bar(words, kind):
+    async with Asked() as asked:
+        await asked.says(words, at=WHILE_READ, kind=kind)
         assert asked.allowed == [] and asked.alerts == [] and not asked.app.session._arbiter.paused
+        await asked.says("同意。", at=LATER + 6)
+        assert asked.allowed == [True]
+
+
+@pytest.mark.parametrize("words, local", [
+    ("把新建文件夹重命名为124", None), ("不要，把新建文件夹重命名为124", None), ("不要把新建文件夹重命名为123", None),
+    ("把新建文件夹重命名为1234", None), ("要发送，把新建文件夹重命名为122吗", None), ("把新建文件夹重命名为123", "把新建文件夹重命名为一二四"),
+    ("把新建文件夹重命名为123", "先不要把新建文件夹重命名为一二三"), ("把新建文件夹重命名", None)])
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("at", [WHILE_READ, JUST_AFTER])
+async def test_a_change_near_the_read_out_is_told_and_the_next_yes_does_not_run_the_old_step(words, local, kind, at):
+    async with Asked() as asked:
+        await asked.says(words, at=at, kind=kind, local=local)
+        assert asked.allowed == [] and len(asked.alerts) == 1
+        await asked.says("同意。", at=LATER + 6)
+        assert asked.allowed == [] and (len(asked.alerts) == 2 and words in asked.alerts[1] or asked.app.of("voice_steer")
+                                        or asked.app.session._arbiter.paused)
+
+
+async def test_part_of_the_people_it_is_sent_to_is_no_echo():
+    async with Asked(step="发送：把报告发送给张三和李四", read="要把报告发送给张三和李四吗？") as asked:
+        await asked.says("把报告发送给张三", at=WHILE_READ, kind="change")
+        assert len(asked.alerts) == 1
+        await asked.says("同意。", at=LATER + 6)
+        assert asked.allowed == []
+        await asked.says("同意。", at=LATER + 10)  # told what was heard before: this one counts
+        assert asked.allowed == [True]
+
+
+@pytest.mark.parametrize("words", ["Send the reply to Rob", "Don't send the reply to Bob", "Send the reply to Bob tomorrow"])
+@pytest.mark.parametrize("kind", KINDS[1:])
+async def test_an_english_change_over_the_read_out_is_told_and_holds_back_the_next_yes(words, kind):
+    async with Asked(step="Send the reply to Bob", read="Shall I go on? Send the reply to Bob?") as asked:
+        await asked.says(words, at=WHILE_READ, kind=kind, seconds=1.5)
+        queued = asked.app.of("voice_queue")  # a request of its own: the bar shows that it waits
+        assert asked.allowed == [] and (queued or len(asked.alerts) == 1)
+        held = queued or asked.app.session._arbiter.paused  # taken for a change: the overlay takes no yes in the pause
+        await asked.says("Yes.", at=LATER + 6)
+        assert held or asked.allowed == []
+
+
+@pytest.mark.parametrize("words, kind", [("执行。", "answer"), ("要。", "answer"), (RESTATED, "answer"), (RESTATED, "change"),
+                                         (RESTATED, "chat"), (READ, "question")])
+async def test_what_is_said_just_after_the_read_out_is_told_why_it_did_not_count(words, kind):
+    async with Asked(read=READ + "执行吗？") as asked:
+        await asked.says(words, at=JUST_AFTER, kind=kind)
+        assert asked.allowed == [] and len(asked.alerts) == 1
 
 
 async def test_a_no_in_a_pause_is_handed_on_and_the_step_does_not_run():

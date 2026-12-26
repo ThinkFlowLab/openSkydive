@@ -5,8 +5,7 @@ import pytest
 
 from openskydive_bridge.live_port import LiveEvent
 from openskydive_bridge.live_voice import NO_YES_WORD, TOO_QUIET_ZH
-from openskydive_bridge.voice_decide import short_yes
-from openskydive_bridge.voice_numbers import is_yes
+from openskydive_bridge.voice_numbers import is_own_yes, is_yes
 
 from .test_live_voice import App, ear
 from .test_live_voice_answer import ear as allows
@@ -15,10 +14,11 @@ from .test_live_voice_numbers import PAY
 from .test_voice_number_button import asked, asked_with_nothing_running, asks, beside_a_card, is_open, requests, shown, waits
 from .test_voice_number_yes import alert, hands, holder, says
 
-OWN = ["确认执行", "我确认", "好", "好的", "行", "I confirm", "確認執行"]
+OWN = ["确认执行", "确认执行。", "我确认", "好", "好的", "好啊", "確認執行"]
 # Said by someone who did not agree, or not yet.
 NO_YES = ["好，但是先等一下", "好，但是", "好像不对", "好多了", "我确认一下", "确认执行之前先看一眼", "先别确认", "没确认", "确认吗", "确认1900", "好，1900",
-          "I do not confirm", "Sure, but wait", "OK", "Sure", "D'accord", "Vale"]
+          "I do not confirm", "Sure, but wait", "OK", "Sure", "D'accord", "Vale", "行", "I confirm", "yes wait", "wait, yes", "can't confirm", "I confirm nothing", "没法确认",
+          "稍后确认", "确认有误", "确认错了", "拒绝确认", "停，确认", "我的确认", "好好", "确认执行错了", "好吗"]
 
 
 def sent(agent):
@@ -96,7 +96,7 @@ async def test_a_number_read_back_in_chinese_leaves_out_the_word_that_answers_a_
     await app.voice_on(ui=["voice_number"])
     await asks(app, words, name="start_task")
     told = next(sent[2] for sent in app.backend.sent if sent[0] == "respond")
-    assert shown(app)["question"] in told and (NO_YES_WORD in told) is chinese and "确认" not in shown(app)["question"]
+    assert shown(app)["question"] in told and (NO_YES_WORD in told) is chinese
     await app.session.close()
 
 
@@ -126,4 +126,4 @@ async def test_your_hands_pause_and_a_steps_question_ask_for_the_button():
 @pytest.mark.parametrize("words, yes", [
     *((words, True) for words in OWN), *((words, False) for words in NO_YES), ("", False), ("那个", False), ("好但是", False), ("よろしいですか", False), ("確認したい", False), ("je ne confirme pas", False), ("Evet", False), ("nope", False), ("не подтверждаю", False)])
 def test_which_words_may_be_a_yes(words, yes):
-    assert short_yes(words) is yes
+    assert is_own_yes(words) is yes
