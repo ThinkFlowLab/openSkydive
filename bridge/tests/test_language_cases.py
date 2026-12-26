@@ -108,8 +108,9 @@ def test_a_password_word_on_an_element_does_not_ask(label):
     assert not risky_element(label)
 
 
-def test_typed_text_that_names_a_password_asks_and_a_python_set_does_not():
-    assert needs_confirmation("Schreiben", 'app.element(4).type_text("Mein Passwort")')
+def test_a_title_that_names_a_password_asks_and_a_python_set_does_not():
+    typing = 'app.element(4).type_text("x")'
+    assert needs_confirmation("Passwort eingeben", typing) and not needs_confirmation("Schreiben", typing)
     assert not needs_confirmation("Press 7", f"seen = {{1}}\nseen.discard(1)\n{CLICK}")
     assert needs_confirmation("Press it", 'app.element("Discard").click()')
 
