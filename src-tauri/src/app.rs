@@ -1264,14 +1264,19 @@ async fn chatgpt_cancel(window: WebviewWindow) -> Result<(), Said> {
     .await
 }
 
+/// Whether the bridge can have a token of the plan in its memory.
+fn has_plan_token(settings: &Settings) -> bool {
+    settings.model.provider == chatgpt::PROVIDER
+}
+
 /// Whether OpenAI confirmed it.
 #[tauri::command]
 async fn chatgpt_sign_out(window: WebviewWindow) -> Result<bool, Said> {
     with_plan(window, |app, plan| {
         plan.sign_out(&|| {
             let core = app.state::<Core>();
-            if core.in_force.get().model.provider == chatgpt::PROVIDER {
-                core.agent.restart(); // the bridge has the last token in its memory
+            if has_plan_token(&core.in_force.get()) {
+                core.agent.restart();
                 start_bridge(app);
             }
             plan_changed(app);
@@ -3301,6 +3306,7 @@ mod tests {
             assert_eq!((status.found, status.variable, status.source.is_some()), (ready, None, false));
         }
         assert!(key_status_of("ollama", &in_shell, &SignedIn(false)).found);
+        assert!(has_plan_token(&settings) && !has_plan_token(&Settings::default()), "a sign-out leaves another provider's bridge alone");
         assert_eq!(settings.address_env(&in_shell), None);
     }
 
