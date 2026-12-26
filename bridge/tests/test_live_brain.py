@@ -5222,3 +5222,30 @@ def test_which_windows_the_last_picture_shows_goes_with_the_task(kept_driver):
     b.run_over()
     ask(b, [SYSTEM, {"role": "user", "content": "What is the total?"}])
     assert 1 not in b._in_view
+
+
+@pytest.mark.parametrize("fresh", ["Tree: unavailable\nAX: unavailable; Image: collected.", "Tree: deferred (MCP text budget)."])
+def test_after_a_drop_a_window_with_no_list_is_given_as_the_new_picture_shows_it(fresh):
+    old, new = png(10, 10), png(10, 11)
+    b = brain([[act(1, "look", app=1)], [act(2, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Task"}]
+    ask(b, history)
+    look = _drops_after(b, history, f"Window 1\n{fresh}", old)
+    history += result("c1", f"Window 1\n{fresh}", old) + result(look["id"], f"Window 1\n{fresh}", new)
+    assert ask(b, history).calls[0]["id"] == "c2" and [s[1] for s in sent(1) if s[0] == "picture"][-1:] == [new]
+
+
+def test_a_new_instruction_that_came_before_a_drop_is_no_part_of_the_record():
+    b = brain([[act(1, "look", app=1)], [act(2, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Task"}]
+    ask(b, history)
+
+    class Gone(FakeWire):
+        async def reply(self, timeout):
+            raise TimeoutError
+    b._wire.__class__ = Gone
+    history += [*result("c1", "w", png(10, 10)), {"role": "user", "content": "[STEERING] Use blue instead"}]
+    assert ask(b, history).calls[0]["id"] == "c2"
+    words = [s[1] for s in sent(1) if s[0] == "text"]
+    record = next(w for w in words if w.startswith(live_brain.EARLIER))
+    assert "Use blue instead" not in record and any(w.lstrip().startswith("[STEERING]") and "Use blue instead" in w for w in words)

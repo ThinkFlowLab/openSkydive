@@ -1096,6 +1096,11 @@ def window_closed(text: str) -> bool:
     return _HAS_CLOSED.search(text) is not None
 
 
+def _said_last(messages: list[dict]) -> bool:
+    last = next((m for m in reversed(messages) if m.get("role") == "tool" or not _picture_message(m)), {})
+    return last.get("role") == "user"
+
+
 def _app_closed_after(text: str) -> bool:
     closed = _APP_CLOSED.search(text)
     return closed is not None and went_through(text[:closed.start()])
@@ -1845,7 +1850,7 @@ class LiveBrain:
             tried, self._dropped = self._dropped, False
             if tried:
                 raise
-            if (aim := self._to_look_at(rest)) is not None:
+            if (aim := self._to_look_at(rest)) is not None and not _said_last(rest):
                 look = self._look_first(aim)
                 self._reread, self._dropped = look["id"], True
                 return Reply(calls=[look])
@@ -1903,6 +1908,9 @@ class LiveBrain:
         self._own_given.add(look)
         if not _TREE_WHOLE.search(text):
             if text.lstrip().startswith("Stopped") or RENUMBERED_SAID in text:
+                return history
+            if self._dropped and "ComputerUseError" not in text and any(map(_picture_message, history[at + 1:])):
+                self._note_window("look", self._acting[look], text)
                 return history
             return [m for i, m in enumerate(history) if i != at and not (i > at and _picture_message(m))
                     and not any(c.get("id") == look for c in m.get("tool_calls") or [])]
