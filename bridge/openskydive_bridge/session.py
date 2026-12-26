@@ -561,7 +561,6 @@ class Session:
             authorize.undo = self._undo_for(self._agent)  # from here it is the agent's request
             return await self._agent.run(self._request(command, self._with_recaps(command)), conversation_id, on_event, authorize)
 
-        focus = self._instant_focus
         run_log = (
             RunLog.start(self._run_log_folder, clock=time.perf_counter)
             if self._run_log_folder is not None

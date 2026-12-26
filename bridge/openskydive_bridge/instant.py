@@ -311,10 +311,6 @@ class InstantStep:
     def used_window_cache(self) -> bool:
         return self.bound_app is not None
 
-    def shown_summary(self, mode: str) -> str:
-        """What a step says that was only shown."""
-        return self.guide_summary if mode == "guide" else self.dry_summary
-
     @property
     def command_title(self) -> str:
         """What the person asked for, also while this step only looks at the window."""
@@ -786,25 +782,6 @@ def build_step(
         needs_the_page=isinstance(way, PageKey),
     )
     return _looks_first(step, way, shared_app) if isinstance(way, Wheel) else step
-
-
-def _guide_summary(title: Message, way: Way, zh: bool) -> Message:
-    """What the person does to have it without openSkydive."""
-    chord = chord_of(way)
-    if chord is None:
-        message, chinese = Message("done.guideWheel", title=title), f"用鼠标滚轮或触控板可{title}。"
-    else:
-        keys = shown_keys(chord)
-        message, chinese = Message("done.guide", keys=keys, title=title), f"按 {keys} 可{title}。"
-    return message.worded(chinese) if zh else message
-
-
-def _sent_summary(way: Way, zh: bool) -> Message:
-    if isinstance(way, Wheel):
-        message, chinese = Message("done.scrollSent"), "已发送滚动指令。"
-    else:
-        message, chinese = Message("done.shortcutSent"), "已发送快捷键。"
-    return message.worded(chinese) if zh else message
 
 
 def _guide_summary(title: Message, way: Way, zh: bool) -> Message:
