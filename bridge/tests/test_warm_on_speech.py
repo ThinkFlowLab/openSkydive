@@ -325,7 +325,8 @@ async def test_speech_while_the_worker_is_let_go_warms_the_one_after_it(cls, mon
     await came(driver, WARM, "reset")  # under way
     monkeypatch.setattr(driver_warm, "KEEP_S", 60)
     assert agent.warm_driver() is True
-    monkeypatch.setattr(driver_warm, "KEEP_S", 60)  # the next worker is kept
+    await settle()
+    assert driver.calls == [WARM, "reset"]  # the next one waits for the reset
     driver.reset_may_end.set()
     await came(driver, WARM, "reset", WARM)
     await settle()

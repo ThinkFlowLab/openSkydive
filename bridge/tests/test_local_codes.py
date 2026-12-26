@@ -3,7 +3,7 @@
 import json
 import os
 import re
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 
 import pytest
@@ -100,6 +100,6 @@ def test_a_name_that_shows_only_in_the_whole_sentence_takes_the_code_away(monkey
     ("/Users/ann/.cache/huggingface/hub", "~/.cache/huggingface/hub"), (r"C:\Users\Ann Smith\hub", r"~\hub"), ("/opt/models/x", "…/x"), ("/data", "/data"),
 ])
 def test_a_reason_with_a_folder_keeps_its_code(monkeypatch: pytest.MonkeyPatch, folder: str, shown: str) -> None:
-    monkeypatch.setattr(local_status.Path, "home", lambda: Path("/Users/ann"))
+    monkeypatch.setattr(local_status.Path, "home", lambda: PurePosixPath("/Users/ann"))
     said = local_status.without_user(Message("local.noFiles", names="a.json, b.json", folder=folder, guide="https://github.com/x/y/docs/local-model.md#2"))
     assert (said.code, said.values["folder"], said.values["guide"]) == ("local.noFiles", shown, "https://github.com/x/y/docs/local-model.md#2")

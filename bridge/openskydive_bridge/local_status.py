@@ -32,8 +32,9 @@ _USERS = USER_FOLDER
 # Other folders, kept to their last part: Windows (either slash), a UNC share, POSIX (not a URL's //, not ~).
 _WINDOWS = re.compile(rf"\b[A-Za-z]:[\\/](?:[^\\/{_STOP}]+[\\/])*([^\\/{_END}]*)")
 _UNC = re.compile(rf"\\\\[^\\{_END}]+\\(?:[^\\{_STOP}]+\\)*([^\\{_END}]*)")
-# After this machine's home: the rest of a longer folder name ("/Users/ann smith/x" is not ann's). Not " or /x", a new path.
-_LONGER = r"[^\\/\n:'\"]*[^\\/\s:'\"(=][\\/]"
+# After this machine's home: the rest of a longer folder name (" smith" in "/Users/ann smith/x"), left out with it. Not
+# " or" before "/x", a new path, and nothing after the end of a sentence or a comma.
+_REST = r"(?:(?![,;.!?]\s)[^\\/\n:'\"])*[^\\/\s:'\"(=](?=[\\/])"
 _POSIX = re.compile(rf"(?<![\w.:/~\\])/(?:[^/{_STOP}]+/)+([^/{_END}]*)")
 
 
@@ -46,7 +47,7 @@ def without_paths(text: str, home: str | None = None) -> str:
     mine = home_names(home, text)
     if len(home) > 1:
         for form in {home, home.replace("\\", "/")}:
-            text = re.sub(re.escape(form) + rf"(?=[\\/]|\b|$)(?!{_LONGER})", "~", text, flags=re.IGNORECASE)
+            text = re.sub(re.escape(form) + rf"(?=[\\/]|\b|$)(?:{_REST})?", "~", text, flags=re.IGNORECASE)
     text = without_user_folders(text, mine)
     text = _UNC.sub(lambda found: "…\\" + found.group(1), text)
     text = _WINDOWS.sub(lambda found: "…\\" + found.group(1), text)
