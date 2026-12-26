@@ -106,6 +106,11 @@ async def _run_recheck(
             hold_task.cancel()
 
 
+def _set(**options: bool) -> dict[str, Any]:
+    """The options that are on: a stand-in for the Authorizer need not know the others."""
+    return {name: on for name, on in options.items() if on}
+
+
 async def run_step(
     desktop: Desktop,
     worker: Worker,
@@ -131,11 +136,7 @@ async def run_step(
     try:
         note = check(code, known=known)
         if note is None:
-            auth_kwargs: dict[str, Any] = {}
-            if risky:
-                auth_kwargs["risky"] = True
-            if always_ask:
-                auth_kwargs["always_ask"] = True
+            auth_kwargs = _set(risky=risky, always_ask=always_ask)
             if bridge_owned:
                 try:
                     sig = inspect.signature(authorize)

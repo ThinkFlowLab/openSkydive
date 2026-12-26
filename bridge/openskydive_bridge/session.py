@@ -371,8 +371,7 @@ class Session:
         """Whether the request is an instant command or asks to undo the typing, which then runs here."""
         if self._private or command.fields.get("early") is True:
             return False
-        if self._driving is not None and self._mode == "act" and self._undo.typed and asks_undo(command.text):
-            await self._run_undo(command, self._driving)
+        if await self._undone(command):
             return True
         if not self._instant or self._brain_stopped:
             return False
@@ -384,10 +383,14 @@ class Session:
         await self._run_instant(command, step, started_at=started_at, target_lookup_ms=lookup_ms, build_step_ms=build_ms)
         return True
 
-    async def _run_undo(self, command: Command, driving: Driving) -> None:
+    async def _undone(self, command: Command) -> bool:
+        """Whether the request asks to undo what the last one typed, which then runs here."""
+        if self._driving is None or self._mode != "act" or not self._undo.typed or not asks_undo(command.text):
+            return False
         self._clear_instant_cache()
         self._unheard.setdefault(command.task, deque(maxlen=UNHEARD_MOST))
-        await self._begin(command.task, command.text, UndoAgent(self._undo, driving), pictures=_shows_pictures(command))
+        await self._begin(command.task, command.text, UndoAgent(self._undo, self._driving), pictures=_shows_pictures(command))
+        return True
 
     async def _ask(self, command: Command, text: str) -> None:
         """Runs a request; ``text``: its words, with what came before them when the agent has no memory of it."""

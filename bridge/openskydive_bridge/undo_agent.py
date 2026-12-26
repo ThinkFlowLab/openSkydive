@@ -10,6 +10,7 @@ import asyncio
 import re
 from dataclasses import dataclass
 from enum import StrEnum
+from functools import reduce
 from typing import Iterable
 
 from .agent_port import OnEvent
@@ -80,30 +81,28 @@ class UndoAgent:
     async def _undo(self, steps: "_Steps") -> str:
         if not self.undo.fields and not self.undo.not_kept:
             return Message("undo.nothing")
-        ended: dict[str, list[str]] = {}
-        if self.undo.fields:
-            async with self.driving.desktop.turn():
-                running = await steps.running()
-                for field in reversed(self.undo.fields[:]):
-                    there = running is None or field.app.casefold() in running
-                    ending = await steps.put_back(field) if there else Ending.MISSING
-                    ended.setdefault(ending, []).append(_shown(field.identities[0]))
-                    if ending in _RIGHT:
-                        self.undo.fields.remove(field)
+        ended = await self._put_back(steps) if self.undo.fields else {}
         for left in self.undo.not_kept:
             ended.setdefault(_NOT_KEPT.get(left.why, "notKept"), []).append(_shown(left.identity))
-        said = [Message(f"undo.{ending}", fields=_some(names)) for ending, names in ended.items()]
-        if self.undo.others:
-            said.append(Message("undo.others", steps=_some(map(_cut, self.undo.others))))
-        if self.undo.dropped:
-            said.append(Message("undo.dropped"))
+        said = _said(ended, self.undo)
         self.undo.answered()
-        summary = said[0]
-        for more in said[1:]:
-            summary = Message("done.and", summary=summary, note=more)
         if not any(ending in ended for ending in _RIGHT):
-            raise AgentFailed(summary)
-        return summary
+            raise AgentFailed(said)
+        return said
+
+    async def _put_back(self, steps: "_Steps") -> dict[str, list[str]]:
+        """The names of the fields by how it went with them. One that is right leaves the record at once, so that after a
+        stop the others can still be put back."""
+        ended: dict[str, list[str]] = {}
+        async with self.driving.desktop.turn():
+            running = await steps.running()
+            for field in reversed(self.undo.fields[:]):
+                there = running is None or field.app.casefold() in running
+                ending = await steps.put_back(field) if there else Ending.MISSING
+                ended.setdefault(ending, []).append(_shown(field.identities[0]))
+                if ending in _RIGHT:
+                    self.undo.fields.remove(field)
+        return ended
 
 
 @dataclass
@@ -186,6 +185,15 @@ class _Steps:
     async def _run(self, title: str, code: str, always_ask: bool = False) -> StepExecution:
         return await run_step(self.driving.desktop, self.driving.worker, title, code, self.on_event, self.authorize,
                               always_ask=always_ask)
+
+
+def _said(ended: dict[str, list[str]], undo: UndoLog) -> str:
+    said = [Message(f"undo.{ending}", fields=_some(names)) for ending, names in ended.items()]
+    if undo.others:
+        said.append(Message("undo.others", steps=_some(map(_cut, undo.others))))
+    if undo.dropped:
+        said.append(Message("undo.dropped"))
+    return reduce(lambda before, more: Message("done.and", summary=before, note=more), said)
 
 
 def _why_none(field: Field, found: list[_Found], fits: list[_Found], typed: bool) -> Ending:
