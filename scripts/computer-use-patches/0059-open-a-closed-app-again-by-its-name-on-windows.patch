@@ -14,6 +14,9 @@ What: on Windows an app that was closed opens again by its name. A name stays bo
   that can work, and it never starts an app that it finds closed: a check whether an app closed must not bring it back.
   A hidden app was an error before ("no longer has an available window") and is now read as an app without a window.
   A new worker process learns of the windows that closed before it started.
+  One answer never gives an application both as running and as ended, which would end the driver connection: an app whose
+  tray menu is listed, or whose last window closes after it was listed, is reported by a later listing. An app that may
+  have a window on another virtual desktop is not called closed, also when no listing has shown that window.
 Default behaviour changed: yes, on Windows only.
 Systems: Windows. The macOS and Linux drivers and what a read there says are unchanged.
 Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0058)
@@ -164,7 +167,7 @@ index d7eaf89a067f9f4609775769b26daf581c0216e7..d82a1b304dab53983e8904507ee137a6
                      throw new Failure("invalid_request", "windowTitle exceeds the Win32 caption query limit");
                  if (query.ContainsKey("windowSummary") && !Wire.Bool(query, "windowSummary"))
 diff --git a/os_adapter/windows/Sources/Objects/NativeStore.cs b/os_adapter/windows/Sources/Objects/NativeStore.cs
-index 7ad4739ea28d0033006513a6ec5a24d37c9861bf..f0ef47a44b0a0c8d73b2fca2cc7c42e1558ac8aa 100644
+index 7ad4739ea28d0033006513a6ec5a24d37c9861bf..3c2802db4f81554fd90645bb3c9e4b38df2d5647 100644
 --- a/os_adapter/windows/Sources/Objects/NativeStore.cs
 +++ b/os_adapter/windows/Sources/Objects/NativeStore.cs
 @@ -142,10 +142,14 @@ namespace ComputerUse.Windows
@@ -241,7 +244,7 @@ index 7ad4739ea28d0033006513a6ec5a24d37c9861bf..f0ef47a44b0a0c8d73b2fca2cc7c42e1
                  // Taskbar style and ownership indicate a preference for the
                  // ordinary document. A tool may itself be the working window.
                  bool other = Native.GetWindow(window.Handle, 4) != IntPtr.Zero ||
-@@ -543,6 +556,61 @@ namespace ComputerUse.Windows
+@@ -543,6 +556,95 @@ namespace ComputerUse.Windows
                  "the retained application has no restorable window or independent background reopen endpoint");
          }
  
@@ -253,6 +256,11 @@ index 7ad4739ea28d0033006513a6ec5a24d37c9861bf..f0ef47a44b0a0c8d73b2fca2cc7c42e1
 +        // Why an application shows no window: a state of NativeApplicationEnd,
 +        // or null when that is not known or a window is on another desktop.
 +        internal string Windowless(string application, Request r)
++        {
++            return Windowless(application, r, new Lazy<List<IntPtr>>(UnlistedElsewhere));
++        }
++
++        string Windowless(string application, Request r, Lazy<List<IntPtr>> elsewhere)
 +        {
 +            bool other = false;
 +            foreach (var entry in windows.Values.Where(x => x.Application == application).ToArray())
@@ -269,7 +277,33 @@ index 7ad4739ea28d0033006513a6ec5a24d37c9861bf..f0ef47a44b0a0c8d73b2fca2cc7c42e1
 +                other = true;
 +            }
 +            var old = other ? null : endedWindows.LastOrDefault(x => x.Application == application);
-+            return old == null ? null : Closed(old);
++            string state = old == null ? null : Closed(old);
++            return state == NativeApplicationEnd.Ended &&
++                   (elsewhere.Value == null || elsewhere.Value.Any(x => MayBelong(x, old))) ? null : state;
++        }
++
++        // The windows on other virtual desktops that no listing has shown yet.
++        // Null when Windows did not list them all: then nothing surely ended.
++        List<IntPtr> UnlistedElsewhere()
++        {
++            var found = new List<IntPtr>();
++            return Native.EnumWindows((handle, unused) =>
++                {
++                    if (!windows.ContainsKey(handle) && NativeVirtualDesktop.Elsewhere(handle) &&
++                        Native.Class(handle) != "#32768" && !DesktopDecorationWindow.IsDecoration(handle))
++                        found.Add(handle);
++                    return true;
++                }, IntPtr.Zero) ? found : null;
++        }
++
++        static bool MayBelong(IntPtr handle, NativeWindowRecord old)
++        {
++            string identifier = null;
++            bool known = true;
++            try { identifier = NativeWindowApplication.Id(handle); }
++            catch (COMException) { known = false; }
++            return NativeApplicationEnd.MayBelong(old.Native.Name, old.ApplicationIdentifier,
++                                                  Native.PID(handle) == old.Native.Pid, known, identifier);
 +        }
 +
 +        static string Closed(NativeWindowRecord old)
@@ -284,10 +318,13 @@ index 7ad4739ea28d0033006513a6ec5a24d37c9861bf..f0ef47a44b0a0c8d73b2fca2cc7c42e1
 +
 +        // The applications that ended. A window that opens later belongs to a
 +        // new one, also in the same process (every Store app has the same).
-+        internal string[] TakeEndedApplications(Request r)
++        // listed: what the same answer gives as running. A window can close
++        // after it was listed; the next listing reports that.
++        internal string[] TakeEndedApplications(IEnumerable<NativeWindowRecord> listed, Request r)
 +        {
-+            var ended = endedWindows.Reverse().Select(x => x.Application).Distinct()
-+                .Where(x => Windowless(x, r) == NativeApplicationEnd.Ended).Take(4096).ToArray();
++            var elsewhere = new Lazy<List<IntPtr>>(UnlistedElsewhere);
++            string[] ended = NativeApplicationEnd.Report(endedWindows.Reverse().Select(x => x.Application),
++                listed.Select(x => x.Application), x => Windowless(x, r, elsewhere));
 +            var gone = new HashSet<string>(ended);
 +            if (applications.Values.Any(gone.Contains))
 +            {
@@ -304,7 +341,7 @@ index 7ad4739ea28d0033006513a6ec5a24d37c9861bf..f0ef47a44b0a0c8d73b2fca2cc7c42e1
          {
              return endedWindows.Where(item => item.Application == application)
 diff --git a/os_adapter/windows/Sources/Read/NativeRead.cs b/os_adapter/windows/Sources/Read/NativeRead.cs
-index 764dd786bb9aa48c57d1fb89b901d265a2726425..efba6a4c6cc1c084a2b65be42eb88c1765b4ec7d 100644
+index 764dd786bb9aa48c57d1fb89b901d265a2726425..7912953c1d8a81deeeabd949a295b559f79dfe1c 100644
 --- a/os_adapter/windows/Sources/Read/NativeRead.cs
 +++ b/os_adapter/windows/Sources/Read/NativeRead.cs
 @@ -1668,6 +1668,8 @@ namespace ComputerUse.Windows
@@ -312,7 +349,7 @@ index 764dd786bb9aa48c57d1fb89b901d265a2726425..efba6a4c6cc1c084a2b65be42eb88c17
                  if (catalogue.NativeProcessNames != null)
                      result["nativeProcessNames"] = catalogue.NativeProcessNames;
 +                if (query.ContainsKey("includeEnded"))
-+                    result["endedApplications"] = store.TakeEndedApplications(request);
++                    result["endedApplications"] = store.TakeEndedApplications(all, request);
                  return result;
              }
  
@@ -437,13 +474,15 @@ index 5e2deee9fc92b02dc97b16efb7a3dc63d2e25090..a1036681adf68793192e952556c55b8f
                      Console.Out.Flush();
 diff --git a/os_adapter/windows/Sources/Windowing/NativeApplicationEnd.cs b/os_adapter/windows/Sources/Windowing/NativeApplicationEnd.cs
 new file mode 100644
-index 0000000000000000000000000000000000000000..05c783871eac6e04980737242b864dbe66886ce6
+index 0000000000000000000000000000000000000000..f3d76ad8eb3e8676174eb11a6fe52bcc4e825e4d
 --- /dev/null
 +++ b/os_adapter/windows/Sources/Windowing/NativeApplicationEnd.cs
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,64 @@
 +// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +using System;
++using System.Collections.Generic;
++using System.Linq;
 +
 +namespace ComputerUse.Windows
 +{
@@ -467,6 +506,30 @@ index 0000000000000000000000000000000000000000..05c783871eac6e04980737242b864dbe
 +        {
 +            if (exited || String.Equals(process, StoreHost, StringComparison.OrdinalIgnoreCase)) return Ended;
 +            return ageMs < StartupMs ? Starting : Ended;
++        }
++
++        // An answer never gives one application as running and as ended: a
++        // menu alone lists it, and its last window can close in between.
++        internal static string[] Report(IEnumerable<string> closed, IEnumerable<string> listed, Func<string, string> state)
++        {
++            var running = new HashSet<string>(listed);
++            return closed.Distinct().Where(x => !running.Contains(x) && state(x) == Ended).Take(4096).ToArray();
++        }
++
++        // Whether a window that no listing showed can be one of this
++        // application. The process says nothing about a Store app.
++        internal static bool MayBelong(string process, string identifier, bool sameProcess, bool known, string other)
++        {
++            if (String.Equals(process, StoreHost, StringComparison.OrdinalIgnoreCase))
++                return sameProcess && (!known || identifier == null || other == identifier);
++            return sameProcess && (!known || identifier == null || other == null || other == identifier);
++        }
++
++        // The Shell cloaks (2) the windows of the virtual desktops that are not
++        // shown. A window on no desktop is none; an unknown desktop may be one.
++        internal static bool Elsewhere(int cloaked, Guid? desktop)
++        {
++            return (cloaked & 2) != 0 && desktop != Guid.Empty;
 +        }
 +
 +        // Windows can keep the frame of a closed Store app: a visible, cloaked
@@ -522,10 +585,10 @@ index 0000000000000000000000000000000000000000..51160f3ce21ce61c51df80aaf6017c7c
 +}
 diff --git a/os_adapter/windows/Sources/Windowing/NativeVirtualDesktop.cs b/os_adapter/windows/Sources/Windowing/NativeVirtualDesktop.cs
 new file mode 100644
-index 0000000000000000000000000000000000000000..caffb50df93a128caf7f86da166bba6cf5df42e9
+index 0000000000000000000000000000000000000000..b491aadf433666b33fb5e5f502271b2835345970
 --- /dev/null
 +++ b/os_adapter/windows/Sources/Windowing/NativeVirtualDesktop.cs
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,54 @@
 +// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +using System;
@@ -562,6 +625,13 @@ index 0000000000000000000000000000000000000000..caffb50df93a128caf7f86da166bba6c
 +            }
 +        }
 +
++        internal static bool Elsewhere(IntPtr window)
++        {
++            int cloaked;
++            return Native.IsWindowVisible(window) && Native.DwmGetWindowAttribute(window, 14, out cloaked, 4) == 0 &&
++                   NativeApplicationEnd.Elsewhere(cloaked, null) && NativeApplicationEnd.Elsewhere(cloaked, Of(window));
++        }
++
 +        internal static bool LeftFrame(IntPtr window)
 +        {
 +            int cloaked;
@@ -575,10 +645,10 @@ index 0000000000000000000000000000000000000000..caffb50df93a128caf7f86da166bba6c
 +}
 diff --git a/tests/native/windows/ApplicationEndTests.cs b/tests/native/windows/ApplicationEndTests.cs
 new file mode 100644
-index 0000000000000000000000000000000000000000..a3c241e0bd343e5e50c8783ed7b99bfa8aec7a75
+index 0000000000000000000000000000000000000000..e1cdbad80da6b407d67aa848f0f6a850d99dd6be
 --- /dev/null
 +++ b/tests/native/windows/ApplicationEndTests.cs
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,103 @@
 +// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +using System;
@@ -604,6 +674,24 @@ index 0000000000000000000000000000000000000000..a3c241e0bd343e5e50c8783ed7b99bfa
 +            Frame(false, "ApplicationFrameWindow", false, false, Guid.Empty, "a window on the screen");
 +            Frame(false, "Notepad", true, false, Guid.Empty, "a window that is no Store frame");
 +
++            // Each application here had a window that closed, and its state is "ended".
++            Reported("", "menu", "menu", "an app whose tray menu is listed is running, though its window closed");
++            Reported("", "late,late", "late", "its last window closed after it was listed: the next listing reports it");
++            Reported("late", "late,late", "", "and reports it once");
++            Reported("closed", "menu,closed", "menu,other", "a listed app does not hold back another one");
++
++            Belongs(true, "editor", null, true, true, null, "a window of the same process");
++            Belongs(false, "editor", null, false, true, null, "a window of another process");
++            Belongs(false, "editor", "one", true, true, "two", "another application of the same process");
++            Belongs(true, "ApplicationFrameHost", "calc", true, true, "calc", "another window of the same Store app");
++            Belongs(false, "ApplicationFrameHost", "calc", true, true, "mail", "a window of another Store app");
++            Belongs(true, "ApplicationFrameHost", "calc", true, false, null, "a Store window that does not tell its app");
++            Require(NativeApplicationEnd.Elsewhere(2, Guid.NewGuid()), "a window on another virtual desktop");
++            Require(NativeApplicationEnd.Elsewhere(2, null), "Windows did not tell the desktop: there may be a window");
++            Require(!NativeApplicationEnd.Elsewhere(2, Guid.Empty), "a window on no virtual desktop");
++            Require(!NativeApplicationEnd.Elsewhere(1, Guid.NewGuid()), "a window that its own application cloaked");
++            Require(!NativeApplicationEnd.Elsewhere(0, Guid.NewGuid()), "a window on the screen");
++
 +            var kept = new NativeEndedWindows();
 +            kept.Closed(Wire.Obj("application", "a", "surface", "splash"));
 +            kept.Closed(Wire.Obj("application", "a", "surface", "main"));
@@ -621,6 +709,16 @@ index 0000000000000000000000000000000000000000..a3c241e0bd343e5e50c8783ed7b99bfa
 +            Query(false, "includeEnded", "yes");
 +            Query(false, "includeEnded", true, "windowTitle", "Fixture");
 +            Query(false, "windowSummary", true, "launchSelector", "Fixture");
++        }
++
++        static void Reported(string expected, string closed, string listed, string message)
++        {
++            Require(String.Join(",", NativeApplicationEnd.Report(closed.Split(','), listed.Split(','), x => "ended")) == expected, message);
++        }
++
++        static void Belongs(bool expected, string process, string identifier, bool same, bool known, string other, string message)
++        {
++            Require(NativeApplicationEnd.MayBelong(process, identifier, same, known, other) == expected, message);
 +        }
 +
 +        static string Surfaces(NativeEndedWindows kept)
