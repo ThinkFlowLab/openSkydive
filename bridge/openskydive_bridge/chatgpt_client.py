@@ -14,6 +14,7 @@ from openjiuwen.core.foundation.llm import AssistantMessage, AssistantMessageChu
 from openjiuwen.core.foundation.llm.utils.request_sanitizer import clean_unicode
 from openjiuwen.core.foundation.llm.utils.responses_transport import OpenAIAccountResponsesTransport
 from openjiuwen.core.foundation.llm.utils.responses_utils import ResponsesStreamParser, build_headers
+from socksio.exceptions import SOCKSError  # comes with httpx[socks], which lets it through as it is
 
 from .failure import causes, message_in
 from .messages import Message
@@ -87,7 +88,7 @@ class PlanTransport(OpenAIAccountResponsesTransport):
                 yield chunk
         except httpx.ReadTimeout as error:  # not asked again: it has waited for minutes, and the plan may count the call
             raise RuntimeError(Message("chatgpt.unavailable")) from error
-        except httpx.TransportError as error:
+        except (httpx.TransportError, SOCKSError) as error:
             raise BrokeOff(Message("chatgpt.unreached")) from error
 
     async def _chunks(self, model: str, body: Json, headers: dict[str, str]) -> AsyncIterator[AssistantMessageChunk]:

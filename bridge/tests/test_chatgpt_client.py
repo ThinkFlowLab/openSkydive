@@ -12,6 +12,7 @@ import pytest
 pytest.importorskip("openjiuwen")
 
 import httpx  # noqa: E402
+from socksio.exceptions import ProtocolError  # noqa: E402
 from openjiuwen.core.foundation.llm import (AssistantMessage, BaseMessage, Model, SystemMessage, ToolCall, ToolMessage,  # noqa: E402
                                            UserMessage)
 
@@ -203,6 +204,8 @@ async def test_a_cut_reply_is_asked_for_again_and_none_of_it_is_used(plan, cut):
 
 async def test_a_connection_that_cannot_be_made_is_told_in_plain_words(plan):
     model, openai, _ = plan(*(httpx.ConnectError("[Errno 8] nodename nor servname provided") for _ in range(3)))
+    assert (await failure(model)).code == "chatgpt.unreached" and len(openai.sent) == 3
+    model, openai, _ = plan(*(ProtocolError("Malformed reply") for _ in range(3)))  # a SOCKS proxy that answers nonsense
     assert (await failure(model)).code == "chatgpt.unreached" and len(openai.sent) == 3
 
 
