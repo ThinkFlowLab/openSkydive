@@ -697,9 +697,10 @@ class Worker:
         self._names_gone = True
 
     async def forget_shown(self) -> None:
-        """The model no longer has the window text it was given: the next read gives a window whole, not what changed."""
-        if not self.calls and not self.fresh and not await self._forgets(SHOWN):
-            await self.clear()
+        """The model no longer has the window text it was given: the next read gives a window whole, not what changed. A
+        driver that cannot do so (Linux) stays as it is: a reset in the middle of a task would take the model's numbers."""
+        if not self.calls and not self.fresh:
+            await self._forgets(SHOWN)
 
     async def _forgets(self, *kinds: str) -> bool:
         forget = self._forget

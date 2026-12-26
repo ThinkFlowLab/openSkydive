@@ -39,6 +39,7 @@ from .task_outcome import TaskOutcome, app_blocker
 from .textedit_save import TextEditSave
 from .redact import Redactor
 from .run import Run
+from .app_bindings import bound_apps
 from .app_names import AppNames
 from .runs_commands import SOME_APP, TYPES, UNREAD, CommandInput, Found, Reader, _shown, _straight
 
@@ -569,8 +570,9 @@ class Authorizer:
         looked = time.monotonic()
         reading, command = await self._runs_command(code) if repeat is None or always_ask else (None, None)
         numbers = element_numbers(code, names)
+        apps = self._apps_of(code, names)
         decision = self._gate.check(title, code, taking_over, risky=risky,
-                                    label=self._labels.to_ask_about(code, numbers.possible),
+                                    label=self._labels.to_ask_about(code, numbers.possible, apps),
                                     always_ask=always_ask or command is not None, kept=self._kept.used_by(code))
         if command is not None and decision is Decision.ALLOW:
             decision = Decision.CONFIRM  # a method kept by an earlier call (``send("ls")``): no input by its words
@@ -581,7 +583,7 @@ class Authorizer:
                 self._on_refused(title, code)
                 return NOT_RUN[self._gate.mode]
         if decision is Decision.ALLOW and not numbers.known and self._gate.check(
-                title, code, taking_over, label=self._labels.asked_about(),
+                title, code, taking_over, label=self._labels.asked_about(apps),
                 kept=self._kept.used_by(code)) is Decision.CONFIRM:
             return WRITE_THE_NUMBER  # it may be one of those buttons, and a question could not say which
         if agreed and decision is Decision.CONFIRM:
@@ -681,6 +683,12 @@ class Authorizer:
     def _app_name(self, number: int) -> str | None:
         listed = self._apps.listed.get(number)
         return listed[0] if listed is not None else None
+
+    def _apps_of(self, code: str, names: dict | None) -> set[str] | None:
+        """The names of the apps this step binds, or None where one is not known."""
+        found = {self._app_name(app) if isinstance(app, int) else self._apps.of(app) or app
+                 for app in bound_apps(code, names) or (None,)}
+        return None if None in found else {name.casefold() for name in found}
 
     async def _runs_command(self, code: str) -> tuple[Reading | None, Found | None]:
         """Where this step's input goes, and what of it an app would run as a command."""

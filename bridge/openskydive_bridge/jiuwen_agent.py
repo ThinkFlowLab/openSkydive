@@ -210,6 +210,7 @@ class JiuwenAgent(RealAgent):
             self._runs -= 1
             self._model_run_over()
             self._task_going = False
+            self.ledger.ended()
             self._steering.ended()  # before clearing up: words sent from here on are not taken, and given back
             self._steering.on_read = lambda: None
             if result == "stopped":

@@ -14,6 +14,7 @@ MAX_IDS = 1000
 class AppNames:
     def __init__(self) -> None:
         self.listed: dict[int, Listed] = {}  # the apps the last app list showed, by number
+        self._new: set[str] | None = None  # the ids shown since the driver last began anew; None: all of them
         self._ids: OrderedDict[str, str | None] = OrderedDict()  # an open app's id: its name, None when two were given
 
     def saw(self, selector: str, name: str | None) -> None:
@@ -21,12 +22,24 @@ class AppNames:
         give a terminal's id another app's name."""
         self._ids[selector] = name if self._ids.get(selector, name) == name else None
         self._ids.move_to_end(selector)
+        if self._new is not None:
+            self._new.add(selector)
         if len(self._ids) > MAX_IDS:
             self._ids.popitem(last=False)
 
     def of(self, selector: str) -> str | None:
         return self._ids.get(selector)
 
-    def renumbered(self) -> None:
-        """The driver gives new numbers from here on."""
-        self.listed = {}
+    def renumbered(self, working: bool = False) -> None:
+        """The driver gives new numbers from here on. ``working``: a task goes on, which keeps the names of its old ids
+        until it ends."""
+        self.listed, self._new = {}, set()
+        if not working:
+            self.task_ended()
+
+    def task_ended(self) -> None:
+        """The ids of a driver session that ended go with the task."""
+        if self._new is not None:
+            for selector in self._ids.keys() - self._new:
+                del self._ids[selector]
+            self._new = None

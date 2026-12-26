@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from openskydive_bridge.authorizer import WRITE_THE_NUMBER
 from openskydive_bridge.code_check import KNOWN
 from openskydive_bridge.code_loop import CLEARED_SAID, NAMES_GONE_SAID, Worker
 from openskydive_bridge.id_ledger import STALE_IDS, IdLedger
@@ -26,19 +27,19 @@ class MailDriver:
 
     def __init__(self):
         self.shows, self.clicked, self.forgot, self.resets, self.reads = dict(TREE), [], [], 0, []
-        self.forgets = True
+        self.forgets, self.app = True, "Mail"
         self.whole = False  # the model was given the window whole
 
     def tree(self, only=None):
         lines = "\n".join(f"\t{n} {words}" for n, words in self.shows.items() if only in (None, n))
-        return f'Window 0, App: "Mail"\nTree: full\n{lines}'
+        return f'Window 0, App: "{self.app}"\nTree: full\n{lines}'
 
     async def call(self, name, inputs):
         code = inputs["code"]
         if ".click()" in code:
             self.clicked.append(code)
             return SimpleNamespace(success=True, data={"content": "Clicked."}, error=None)
-        text = 'Window 0, App: "Mail"\nTree: unchanged' if self.whole else self.tree()
+        text = f'Window 0, App: "{self.app}"\nTree: unchanged' if self.whole and "full=True" not in code else self.tree()
         self.whole = True
         return SimpleNamespace(success=True, data={"content": text}, error=None)
 
@@ -378,7 +379,7 @@ async def test_forgetting_drops_the_steps_kept_under_names_and_says_so_once():
     assert worker.cleared_note() == CLEARED_SAID and worker.cleared_note() is None
 
 
-async def test_a_history_cut_short_leaves_the_names_and_a_driver_that_cannot_forget_is_reset():
+async def test_a_history_cut_short_leaves_the_names_and_a_driver_that_cannot_forget_as_it_is():
     asked, resets, works = [], [], [True]
 
     async def reset():
@@ -396,18 +397,21 @@ async def test_a_history_cut_short_leaves_the_names_and_a_driver_that_cannot_for
     assert asked == [("shown",)] and not resets and worker.cleared_note() is None
     works[0] = False
     await worker.forget_shown()
-    assert resets == [1] and worker.cleared_note() == CLEARED_SAID
+    assert not resets and worker.cleared_note() is None
 
 
 def test_labels_go_on_with_the_numbers_of_one_driver_session_only():
     ledger, tree = IdLedger(), 'App: "Mail"\nTree: full\n\t12 button Send\n\t15 button Next'
+    ledger.began(True)
     ledger.labels.saw(tree)
-    ledger.labels.new_task()
+    ledger.ended()
+    ledger.began(True)
+    ledger.labels.saw(tree)
     assert ledger.labels.words(12) == ["button Send"]
     ledger.renew()
     assert ledger.labels.words(12) == ["button Send"]  # the run going on: one question too many is safe
     ledger.labels.saw('App: "Mail"\nTree: full\n\t15 button Delete')
-    ledger.labels.new_task()
+    ledger.ended()
     assert ledger.labels.words(12) == [] and "button Delete" in ledger.labels.words(15)
     ledger.new_conversation()  # the driver still has the numbers
     assert "button Delete" in ledger.labels.words(15)
@@ -458,6 +462,7 @@ async def test_a_plan_in_the_next_task_asks_about_a_button_the_last_task_read(wo
 def test_an_app_s_number_ends_with_the_driver_session_and_its_id_never_names_another():
     ledger = IdLedger()
     names = ledger.app_names
+    ledger.began(True)
     names.saw("application:1", "Mail")
     names.listed = {3: ("Mail", (), 1)}
     ledger.new_conversation()
@@ -533,3 +538,116 @@ async def test_each_task_of_a_live_model_looks_before_it_is_done_and_the_driver_
         assert agent.ledger.session == 0 and wire.replies == []
     finally:
         await agent.close()
+
+
+def test_nothing_read_stays_in_memory_once_the_driver_began_anew_with_no_task_going():
+    ledger = IdLedger()
+    for renewed_first in (True, False):  # a stop: the reset may come before or after the run has ended
+        ledger.began(True)
+        ledger.labels.saw('App: "Mail"\nTree: full\n\t12 button Send\n\t15 button Next')
+        ledger.app_names.saw("application:1", "Mail")
+        ledger.app_names.listed = {3: ("Mail", ("Inbox",), 1)}
+        for step in ((ledger.renew, ledger.ended) if renewed_first else (ledger.ended, ledger.renew)):
+            step()
+        assert not ledger.labels.words(12) and not ledger.labels.words(15) and not ledger.labels.asked_about()
+        assert ledger.app_names.of("application:1") is None and not ledger.app_names.listed
+
+
+NOTES = 'computer.app("Notepad")'
+WORKED_OUT = {
+    "a name": f'{NOTES}.element("Pa" + "ge " + str(2)).click()',
+    "a name in a variable": f'word = " ".join(["Page", "two"])\n{NOTES}.element(word).click()',
+    "a number read from the screen": f'n = int({NOTES}.read_text().split()[0])\n{NOTES}.element(n).click()',
+    "a number beside others": f'rows = {{"count": 13, "id": 33}}\n{NOTES}.element(rows["id"]).click()',
+}
+
+
+@pytest.mark.parametrize("follow", (True, False))
+@pytest.mark.parametrize("code", WORKED_OUT.values(), ids=WORKED_OUT)
+async def test_what_an_earlier_task_read_in_another_app_asks_nothing_in_this_one(asking, code, follow):
+    driver = MailDriver()
+
+    def another(overlay, agent):
+        driver.app, driver.shows, driver.whole = "Notepad", {32: "text Page", 33: "button Page two"}, False
+
+    agent, overlay = await asking(driver, [READ], [f"{NOTES}.read(full=True)", code], between=another, follow=follow)
+    assert overlay.of("confirm") == [] and driver.clicked == [code], agent.notes
+
+
+@pytest.mark.parametrize("code", (f'{MAIL}.element("De" + "le" + "te").click()', f'n = 6 + 7\n{MAIL}.element(n).click()'))
+async def test_a_delete_button_of_the_same_window_is_still_asked_about(asking, code):
+    driver = MailDriver()
+    agent, overlay = await asking(driver, [READ], [f"{MAIL}.read(full=True)", code])
+    assert driver.clicked == [] and len(overlay.of("confirm")) == 1, agent.notes
+
+
+async def test_a_number_that_only_the_running_code_knows_is_to_be_written_where_an_earlier_task_saw_a_risky_button(asking):
+    driver, code = MailDriver(), f'n = int("1" + "3")\n{MAIL}.element(n).click()'
+    agent, overlay = await asking(driver, [READ], [code])
+    assert driver.clicked == [] and overlay.of("confirm") == [] and agent.notes[-1] == WRITE_THE_NUMBER
+
+
+async def test_the_driver_begins_anew_between_two_tasks_once_it_gave_many_numbers(asking, monkeypatch):
+    from openskydive_bridge import real_agent
+
+    monkeypatch.setattr(real_agent, "MAX_NUMBERS", 100)
+    driver, resets = MailDriver(), []
+
+    def many(overlay, agent):
+        resets.append(driver.resets)
+        driver.shows[100 + len(resets)] = "text More"
+
+    agent, _ = await asking(driver, [READ], [READ, READ], [READ], between=many)
+    assert resets == [0, 1, 2] and agent.notes == [None] * 4
+
+
+@pytest.mark.parametrize("system, resets", (("darwin", 1), ("win32", 0)))
+async def test_after_macos_denied_the_driver_something_its_helper_begins_anew(asking, monkeypatch, system, resets):
+    driver = MailDriver()
+    driver.tree = lambda only=None: "ComputerUseError: screen recording permission denied"
+    monkeypatch.setattr("openskydive_bridge.real_agent.sys.platform", system)
+    await asking(driver, [READ])
+    assert driver.resets == resets
+
+
+async def test_a_conversation_cut_short_in_a_task_does_not_reset_a_driver_that_cannot_forget(monkeypatch):
+    """The Linux driver has no patch 0057: the agent goes on with the numbers it has, as before."""
+    pytest.importorskip("computer_use_agent")
+    from openskydive_bridge.jiuwen_agent import JiuwenAgent
+
+    from .jiuwen_stand_ins import Connection, ScriptedModel, text_reply, tool_reply
+    from .test_jiuwen_agent import _allow
+
+    class Older(Connection):
+        async def call(self, name, inputs):
+            if "_forget" in inputs:
+                self.forgot.append(inputs["_forget"])
+                return SimpleNamespace(isError=True, content=[])
+            return await super().call(name, inputs)
+
+    def answer(name, inputs):
+        if "click" in inputs["code"]:
+            return "Action [dispatched]: #1 Window 0 / Element 15 / click."
+        return 'Window 0, App: "Mail"\nTree: full\n\t15 button Next page'
+
+    click = f"{MAIL}.element(15).click()"
+    model = ScriptedModel([tool_reply(("computer_use", {"title": "Read", "code": f"{MAIL}.read(full=True)"})),
+                           tool_reply(("computer_use", {"title": "Next page", "code": click})), text_reply("Done.")])
+    connection = Older(answer)
+    agent = JiuwenAgent(model.env)
+    agent._agent = agent._build()
+    agent._agent.toolkit.connection = connection
+    resets = []
+
+    def on_event(kind, data):
+        if kind == "tool_result" and not resets:
+            resets.append(asyncio.ensure_future(agent.history_shortened()))
+
+    try:
+        await agent.run("Turn the page", "one", on_event, _allow)
+        await resets[0]
+        assert connection.forgot[0] == ["shown"] and [i["code"] for _, i in connection.calls].count(click) == 1
+        assert connection.resets == 1 and connection.forgot[-1] == ["variables", "shown"]  # at the task's end only
+    finally:
+        await agent.close()
+        model.close()

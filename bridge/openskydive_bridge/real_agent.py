@@ -43,6 +43,8 @@ from .restart import Refresher, with_apps
 from .screenshot_budget import ScreenshotBudget
 
 GATED_TOOL = "computer_use"
+MAX_NUMBERS = 100_000  # element numbers of one driver session, about 20 MB (400,000 took 80 MB): the next task gets a new one
+DENIED = "permission denied"  # the macOS helper's error ends so: "screen recording permission denied"
 FORGET = "_forget"  # the argument of a computer_use call with no code that tells the driver what to forget (its patch 0057)
 RESET_TOOL = "computer_use_reset"  # the driver's own tool: kills the worker running code
 KEYLESS = "not-needed"
@@ -127,6 +129,7 @@ class RealAgent:
         self.ledger = IdLedger()  # which element numbers the model may use, per driver session (id_ledger.py)
         self._conversation: str | None = None  # the last run's
         self._bindings = Bindings()  # the app handles earlier calls left in the worker (app_bindings.py)
+        self._denied = False  # macOS denied the driver a permission in this task
         self._takes_agreed: bool | None = None  # whether the driver has patch 0047
         self._baseline: bool | None = None  # whether the driver keeps what the model saw of each element (patch 0009)
         self._toolkit = None
@@ -150,8 +153,7 @@ class RealAgent:
                 self._conversation = conversation_id
                 self.ledger.new_conversation()
                 self._worker.names_gone()  # nor were there names it knows
-            if new_task:
-                self.ledger.labels.new_task()
+            self.ledger.began(new_task)
             keep_names_of = getattr(authorize, "keep_names_of", None)
             if keep_names_of is not None:
                 keep_names_of(self.ledger.labels, self.ledger.app_names)
@@ -198,6 +200,8 @@ class RealAgent:
             await self._task_ended()
         finally:
             self._runs -= 1
+            if not self._task_going:
+                self.ledger.ended()
         return answer_text(result) if self._task_going else self._worker.told(answer_text(result))
 
     async def _verify_outcome(self) -> None:
@@ -321,8 +325,14 @@ class RealAgent:
     async def _task_ended(self) -> None:
         """A task ended as usual: the driver is kept for the next one, without what this one's code left in it."""
         if not self._task_going:
-            await self._worker.end_task()
+            await (self._worker.clear() if self._begins_anew() else self._worker.end_task())
             self._bindings.forget()
+
+    def _begins_anew(self) -> bool:
+        """Whether the driver is reset although the task ended as usual: it gave many numbers, which it keeps in memory; or
+        macOS denied it something, and a permission given since may count only for a helper that starts after it."""
+        denied, self._denied = self._denied, False
+        return denied or self.ledger.labels.highest >= MAX_NUMBERS
 
     async def _task_failed(self) -> None:
         """How far its code came is not known: the driver begins anew."""
@@ -537,7 +547,11 @@ class RealAgent:
         result = await asyncio.wait_for(self._toolkit.connection.call(GATED_TOOL, arguments), LOOK_TIMEOUT)
         text = "\n".join(getattr(block, "text", "") for block in getattr(result, "content", None) or []
                          if getattr(block, "type", "") == "text")
+        self._note_denied(text)
         return Reply(not getattr(result, "isError", True), text)
+
+    def _note_denied(self, text: str) -> None:
+        self._denied = self._denied or sys.platform == "darwin" and DENIED in text
 
     async def _may_look(self, code: str) -> str | None:
         """Whether the bridge may look on its own now: the run's pause and the gate's scope (``Authorizer.may_look``),
@@ -623,6 +637,8 @@ class RealAgent:
                 whole = (outcome is not None and not isinstance(outcome, Cut)
                          and getattr(outcome, "success", True) is not False and not _FOR_THE_BRIDGE.get())
                 self._bindings.ran(code, session, whole=whole)
+        if not isinstance(outcome, Cut):
+            self._note_denied(_content(outcome))
         # The first result the model gets after a new driver session says so, whatever made it (a reset of the worker,
         # a connection replaced): a brain that hands out a reply's actions one by one stops its queue there.
         told = not plan_step and self.ledger.notice()

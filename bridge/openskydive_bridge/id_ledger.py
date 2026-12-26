@@ -148,7 +148,10 @@ class IdLedger:
     _alias: dict = field(default_factory=dict)  # ("s", a name of an app) -> ("s", the name it is listed under)
 
     labels: ElementLabels = field(default_factory=ElementLabels)  # what this session's numbers showed, for the gate
-    app_names: AppNames = field(default_factory=AppNames)  # and which apps they stand for
+    # And which apps they stand for. ``_names`` above is not a second copy of it: it is the names in what the model was given,
+    # a read's header included, and only says which read covers which call. What is asked about never follows from it.
+    app_names: AppNames = field(default_factory=AppNames)
+    working: bool = False  # a task goes on
 
     def know_apps(self, apps) -> None:
         """The apps running at a task's start, as (name, windows, other names) (first_look.running_apps): any of an
@@ -165,8 +168,8 @@ class IdLedger:
         says so; not for a worker that no task used (driver_warm.py)."""
         self.session += 1
         self._outdated, self._shown = self._outdated or self._shown, False
-        self.labels.renumbered()
-        self.app_names.renumbered()
+        self.labels.renumbered(self.working)
+        self.app_names.renumbered(self.working)
         self._read, self._names = set(), {}  # app numbers are the session's too
         self._notice_due = self._notice_due or notice
 
@@ -191,6 +194,18 @@ class IdLedger:
         """The last task may have ended in a reply that was held back; this one's first look is before its first
         reply."""
         self._superseded = False
+
+    def began(self, new: bool) -> None:
+        """A run begins. ``new``: of another task than the last one."""
+        self.working = True
+        if new:
+            self.labels.new_task()
+
+    def ended(self) -> None:
+        """The task is over: what it kept of a driver session that ended goes now, not when the next one begins."""
+        self.working = False
+        self.labels.task_ended()
+        self.app_names.task_ended()
 
     def new_conversation(self) -> None:
         """The model is given none of the earlier tasks: it has no old numbers to be told of, and was given no read,
