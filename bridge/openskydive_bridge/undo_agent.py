@@ -192,7 +192,7 @@ class _Steps:
             raise _NotDone(Ending.LEFT)
         if ran.is_error and _NEW_WORKER in _text(ran):
             raise _NotDone
-        if not ran.is_error and _TYPED not in _text(ran).splitlines():
+        if not ran.is_error and f"{_TYPED}_{mark}" not in _text(ran).splitlines():
             return Ending.CHANGED
         self._typed = True
         return await self._after(field, fits[0].number, mark)
@@ -218,7 +218,7 @@ class _Steps:
         code = (_only_at(mark) +
                 f"if (lambda page: page.next is None and page.text == {field.after!r})({element}.read_text(length={MAX_READ})):\n"
                 f"    {element}.type_text({field.before!r}, replace=True)\n"
-                f'    print("\\n{_TYPED}")')
+                f'    print("\\n{_TYPED}_{mark}")')
         same = found.window is not None and found.window == field.window
         title = Message("undo.title", field=name) if same or found.window is None else Message(
             "undo.question", field=name, window=_cut(found.window))
