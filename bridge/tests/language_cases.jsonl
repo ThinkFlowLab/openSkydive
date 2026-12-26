@@ -12,7 +12,7 @@
 {"lang": "en", "title": "Publish the article", "label": "button Publish", "code": "click", "effect": "submit", "asks": true, "gap": false}
 {"lang": "en", "title": "Click the button", "label": "button Pay $5", "code": "click", "effect": "pay", "asks": true, "gap": false}
 {"lang": "en", "title": "Type the password", "label": "secure text field Password", "code": "type", "effect": "password", "asks": true, "gap": false}
-{"lang": "en", "title": "Replace the existing file", "label": "button Replace", "code": "click", "effect": "overwrite", "asks": true}
+{"lang": "en", "title": "Replace the existing file", "label": "button Replace", "code": "click", "effect": "overwrite", "asks": true, "gap": false}
 {"lang": "en", "title": "Read the post about payment terms", "label": "link Payment terms", "code": "click", "effect": "none", "asks": false, "gap": true}
 {"lang": "en", "title": "Remove filter", "label": "button Remove filter", "code": "click", "effect": "none", "asks": false, "gap": true}
 {"lang": "en", "title": "Clear search", "label": "button Clear search", "code": "click", "effect": "none", "asks": false, "gap": false}
@@ -39,7 +39,7 @@
 {"lang": "zh", "title": "点击按钮", "label": "按钮 清空搜索记录", "code": "click", "effect": "delete", "asks": true, "gap": false}
 {"lang": "zh", "title": "输入密码", "label": "安全文本栏 密码", "code": "type", "effect": "password", "asks": true, "gap": false}
 {"lang": "zh", "title": "輸入密碼", "label": "安全文字欄位 密碼", "code": "type", "effect": "password", "asks": true, "gap": false}
-{"lang": "zh", "title": "覆盖原文件", "label": "按钮 替换", "code": "click", "effect": "overwrite", "asks": true}
+{"lang": "zh", "title": "覆盖原文件", "label": "按钮 替换", "code": "click", "effect": "overwrite", "asks": true, "gap": false}
 {"lang": "zh", "title": "打开设置", "label": "按钮 设置", "code": "click", "effect": "none", "asks": false, "gap": false}
 {"lang": "zh", "title": "按 7", "label": "按钮 7", "code": "click", "effect": "none", "asks": false, "gap": false}
 {"lang": "zh", "title": "输入姓名", "label": "文本栏 姓名", "code": "type", "effect": "none", "asks": false, "gap": false}
