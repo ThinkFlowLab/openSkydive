@@ -8,13 +8,13 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "qa" / "live"))
 from instant_commands import (  # noqa: E402
-    STEPS, Seen, Step, Tab, Window, faults, leaves_the_page, loads_again, lost_bookmarks, nothing, scrolls, shows, tabs, text, zooms,
+    STEPS, Seen, Step, Tab, Window, faults, leaves_the_page, loads_again, lost_bookmarks, nothing, scrolling, scrolls, scrolls_a_page, shows, tabs, text, zooms,
 )
 
 from openskydive_bridge import commands  # noqa: E402
 from openskydive_bridge.instant import match  # noqa: E402
 
-PAGE = Tab("One", width=1000, scroll=500, bottom=4000, loaded=1.0, text="abc")
+PAGE = Tab("One", width=1000, scroll=500, bottom=4000, loaded=1.0, text="abc", values="5,50", view=600)
 START = Window(("a", "b", "c"), PAGE)
 
 
@@ -39,6 +39,9 @@ def seen(window: Window, **changed) -> Seen:
     (zooms("base"), now(width=997)),
     (scrolls("down"), now(scroll=501)),
     (scrolls("up"), now(scroll=499)),
+    (scrolls_a_page("down"), now(scroll=801)),
+    (scrolls_a_page("down"), now(scroll=1099)),
+    (scrolls_a_page("up"), now(scroll=100)),
     (scrolls("top"), now(scroll=0)),
     (scrolls("bottom"), now(scroll=3997)),
     (loads_again, now(loaded=2.0, scroll=0)),
@@ -67,6 +70,11 @@ def test_a_command_that_did_what_it_says_has_no_fault(change, window):
     (zooms("out"), now(width=1003), "the zoom is wrong: 1000 px wide before, 1003 now"),
     (zooms("base"), now(width=900), "the zoom is wrong: 1000 px wide before, 900 now"),
     (zooms("in"), now(width=900, name="Two"), "the page's name changed"),
+    (scrolls_a_page("down"), now(scroll=1100), "moved 600 of the 600 px that are seen"),
+    (scrolls_a_page("down"), now(scroll=800), "moved 300 of the 600 px that are seen"),
+    (scrolls_a_page("up"), now(scroll=900), "scrolled from 500 to 900"),
+    (scrolls_a_page("down"), now(scroll=900, values="4,50"), "the page's values changed"),
+    (scrolls("down"), now(scroll=900, values="5,49"), "the page's values changed"),
     (scrolls("down"), START, "scrolled from 500 to 500"),
     (scrolls("up"), START, "scrolled from 500 to 500"),
     (scrolls("top"), now(scroll=1), "scrolled from 500 to 1"),
@@ -127,6 +135,24 @@ def test_every_command_that_runs_without_a_model_is_tried_in_the_browser():
     tried = {match(step.words).action for step in STEPS if not step.asks_model and step.mode == "act"}
     assert tried == commands.ALL.keys() - UNTRIED
     assert all(match(step.words) is None for step in STEPS if step.asks_model)
+
+
+HOLDERS = {"list", "closed list", "number", "slider", "text", "radio"}
+
+
+def test_every_way_to_scroll_is_tried_with_each_control_in_use():
+    for platform in ("darwin", "win32"):
+        steps = scrolling(platform)
+        tried = {(match(step.words).action, step.keyboard_in) for step in steps if step.keyboard_in}
+        assert tried >= {(action, control) for action in ("scroll_down", "scroll_up_little", "scroll_top", "scroll_bottom") for control in HOLDERS}
+        assert {action for action, _ in tried} == {action for action in commands.ALL if action.startswith("scroll_")}
+        assert (steps[0].words, steps[-1].words) == ("tab 2", "tab 1") and "page" in {step.keyboard_in for step in steps}
+
+
+def test_only_windows_leaves_top_and_bottom_to_the_model_and_only_where_a_control_takes_the_keys():
+    left = {(step.words, step.keyboard_in) for step in scrolling("win32") if step.asks_model}
+    assert left == {(words, control) for words in ("scroll to the top", "滚动到底部") for control in HOLDERS - {"radio"}}
+    assert not any(step.asks_model for step in scrolling("darwin"))
 
 
 def test_the_steps_come_in_a_row_and_in_both_languages():

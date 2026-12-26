@@ -21,12 +21,40 @@ from instant_live import Clock
 
 PAGE = """<!doctype html><meta charset="utf-8"><title>{name}</title>
 <body style="margin:0;height:5000px;font:60px sans-serif;background:linear-gradient({colour},#fff)">
-<div style="padding:40px">{name}</div>{field}{lines}</body>"""
+<div style="padding:40px">{name}</div>{field}{controls}{lines}</body>"""
 FIELD = '<textarea autofocus style="margin:0 40px;font:40px sans-serif" rows="2">abc</textarea>'
+# In the page Two. The number lies in the middle of the window, where a wheel over it would change it while it has the keyboard.
+_OPTIONS = "".join(f"<option>{number}</option>" for number in range(12))
+CONTROLS = """<style>#held > * {position:fixed;left:40px;font-size:20px} #held > .area {inset:0;overflow:auto;background:#fff} [hidden] {display:none}</style>
+<div id="held"><select title="list" size="4" style="top:120px">%s</select><select title="closed list" style="top:240px">%s</select>
+<input title="number" type="number" style="top:50%%;left:50%%;width:300px;height:160px;transform:translate(-50%%,-50%%)">
+<input title="slider" type="range" style="top:280px"><textarea title="text" style="top:310px;width:120px">a b</textarea>
+<button title="button" style="top:380px">b</button><input title="check box" type="checkbox" style="top:420px">
+<a title="link" href="#held" style="top:450px">link</a><span style="top:480px"><input name="r" type="radio"><input title="radio" name="r" type="radio"></span>
+<div class="area" title="only an area scrolls" hidden><div style="height:5000px">area</div></div></div>
+<script>
+const held = document.getElementById('held'), area = held.querySelector('.area'), named = title => held.querySelector(`[title="${title}"]`);
+const lists = held.querySelectorAll('select');
+function give(title) {
+  area.hidden = title !== area.title;
+  document.documentElement.style.overflow = area.hidden ? '' : 'hidden';
+  lists.forEach(list => list.selectedIndex = 5);
+  named('number').value = named('slider').value = 50;
+  named('radio').checked = true;
+  (area.hidden ? document.documentElement : area).scrollTop = 1500;
+  document.activeElement.blur();
+  named(title)?.focus({preventScroll: true});
+}
+function values() {
+  return [...lists].map(list => list.selectedIndex).concat([...held.querySelectorAll('input')].map(one => one.checked + one.value)).join();
+}
+</script>""" % (_OPTIONS, _OPTIONS)
 LINES = "".join(f'<p style="padding:0 40px;color:#0006">{number}</p>' for number in range(1, 30))
 COLOURS = {"Before": "#d8b4fe", "One": "#93c5fd", "Two": "#86efac", "Three": "#fcd34d", "Other": "#d1d5db"}
 LOOK = """JSON.stringify({shown: document.visibilityState === 'visible', title: document.title, width: innerWidth,
- scroll: Math.round(scrollY), bottom: Math.round(document.documentElement.scrollHeight - innerHeight),
+ view: innerHeight, values: typeof values === 'function' ? values() : '',
+ scroll: Math.round(typeof area === 'undefined' || area.hidden ? scrollY : area.scrollTop),
+ bottom: Math.round(document.documentElement.scrollHeight - innerHeight),
  loaded: performance.timeOrigin, ready: document.readyState === 'complete', focused: document.hasFocus(),
  text: (document.querySelector('textarea') || {value: ''}).value})"""
 Found = TypeVar("Found")
@@ -38,7 +66,8 @@ FLAGS = ("--no-first-run", "--no-default-browser-check", "--disable-search-engin
 
 
 def page(name: str) -> str:
-    return PAGE.format(name=name, colour=COLOURS[name], field=FIELD if name == "Three" else "", lines=LINES)
+    return PAGE.format(name=name, colour=COLOURS[name], field=FIELD if name == "Three" else "",
+                       controls=CONTROLS if name == "Two" else "", lines=LINES)
 
 
 class _Pages(http.server.BaseHTTPRequestHandler):
@@ -100,7 +129,8 @@ def window_in(looks: list[dict], others: set[int]) -> Window | None:
     if len(front) != 1:
         return None
     look = front[0]
-    tab = Tab(look["title"], look["width"], look["scroll"], look["bottom"], look["loaded"], look["text"], look["focused"])
+    tab = Tab(look["title"], look["width"], look["scroll"], look["bottom"], look["loaded"], look["text"], look["focused"],
+              look["values"], look["view"])
     return Window(tuple(sorted(look["id"] for look in mine)), tab)
 
 
@@ -172,10 +202,18 @@ class Browser:
     def window(self) -> Window:
         return self._until(lambda: window_in(self._devtools.looks(), self._others), "no page was in front")
 
+    def _page_shown(self) -> dict:
+        front = next(look["id"] for look in self._devtools.looks() if look["window"] not in self._others and look["shown"])
+        return next(target for target in self._devtools.targets() if target["id"] == front)
+
+    def give_the_keyboard(self, control: str) -> None:
+        """Puts the page Two back as it was, away from its top, with this control in use."""
+        self._devtools.ask(self._page_shown(), "Runtime.evaluate", {"expression": f"give({json.dumps(control)})"})
+        self._clock.sleep(0.15)  # the browser tells the system what has the keyboard a little later
+
     def back_to_the_page(self) -> None:
         """Clicks the page's margin, as a person would to close a small window of Chrome's."""
-        front = next(look["id"] for look in self._devtools.looks() if look["window"] not in self._others and look["shown"])
-        page_shown = next(target for target in self._devtools.targets() if target["id"] == front)
+        page_shown = self._page_shown()
         self._devtools.ask(page_shown, "Page.bringToFront", {})
         for kind in ("mousePressed", "mouseReleased"):
             self._devtools.ask(page_shown, "Input.dispatchMouseEvent", {"type": kind, "x": 5, "y": 5, "button": "left", "clickCount": 1})
