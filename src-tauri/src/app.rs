@@ -207,8 +207,9 @@ fn bridge_invocation(app: &AppHandle) -> Invocation {
     let preview = std::env::var("OPENSKYDIVE_GPT_LIVE").as_deref() == Ok("1")
         && !invocation.args.iter().any(|arg| arg == "--fake")
         && task_key != Some("OPENAI_API_KEY");
+    // A task needs them now.
+    task_key.into_iter().chain(settings.brain().into_iter().flat_map(|brain| brain.needs()).copied()).for_each(|name| KEYCHAIN.ask_again(name));
     for name in task_key.into_iter().chain(preview.then_some("OPENAI_API_KEY")) {
-        KEYCHAIN.ask_again(name); // a task needs it now
         invocation.env.extend(server_vault(&settings, None).given(name));
     }
     invocation.env.push(("OPENSKYDIVE_BAR".into(), "1".into()));

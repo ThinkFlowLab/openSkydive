@@ -193,6 +193,14 @@ pub trait Asks: Send + Sync {
     fn cancel(&self);
 }
 
+/// A renewed sign-in that the keychain did not take. OpenAI has ended the one that is there, so this one counts.
+#[derive(Clone)]
+struct Unkept {
+    next: Record,
+    /// The token that OpenAI replaced.
+    replaced: Option<String>,
+}
+
 pub struct Plan {
     entries: Arc<dyn Entries>,
     helper: Arc<dyn Asks>,
@@ -201,8 +209,7 @@ pub struct Plan {
     now: Box<dyn Fn() -> u64 + Send + Sync>,
     /// How often a sign-in was cancelled. One that began before the last time keeps nothing.
     cancelled: AtomicU64,
-    /// A renewed sign-in that the keychain did not take. OpenAI has ended the one that is there, so this one counts.
-    unkept: Mutex<Option<Record>>,
+    unkept: Mutex<Option<Unkept>>,
     /// The sign-ins under way, each as what `cancelled` was when it began. A cancelled one takes a moment to end.
     signing_in: Mutex<Vec<u64>>,
 }
@@ -239,7 +246,7 @@ impl Plan {
     /// None for text that is no record.
     fn known(&self) -> Result<Option<Record>, Said> {
         let unkept = self.unkept.lock().unwrap().clone();
-        if unkept.is_some() { Ok(unkept) } else { parsed(&*self.entries) }
+        unkept.map_or_else(|| parsed(&*self.entries), |unkept| Ok(Some(unkept.next)))
     }
 
     /// An empty one for text that is no record: a new sign-in or a sign-out writes it again.
@@ -435,17 +442,27 @@ impl Plan {
         })?;
         let tokens: Tokens = part(&answer, "tokens")?;
         let access = Access { token: tokens.access_token.clone(), expires_at: tokens.expires_at };
-        *self.unkept.lock().unwrap() = Some(record.with(tokens));
-        let _ = self.keep_the_unkept(); // it logs why, and the next call tries again
+        let _ = self.save(Unkept { replaced: record.refresh.clone(), next: record.with(tokens) }); // it logs why, and the next call tries again
         Ok(access)
     }
 
-    /// Tried twice, unless the person refused.
+    /// Unless another program has changed the sign-in since: then that one counts, also where it is a sign-out.
     fn keep_the_unkept(&self) -> Result<(), Said> {
-        let Some(next) = self.unkept.lock().unwrap().clone() else { return Ok(()) };
+        let Some(unkept) = self.unkept.lock().unwrap().clone() else { return Ok(()) };
+        self.entries.forget();
+        let there = parsed(&*self.entries)?;
+        if there.is_some_and(|there| there.refresh != unkept.replaced && there.refresh != unkept.next.refresh) {
+            *self.unkept.lock().unwrap() = None;
+            return Ok(());
+        }
+        self.save(unkept)
+    }
+
+    /// Tried twice, unless the person refused.
+    fn save(&self, unkept: Unkept) -> Result<(), Said> {
         let refused = |why: &Said| why.code() == Some("core.chatgpt.keychainRefused");
-        let kept = self.keep(&next).or_else(|why| if refused(&why) { Err(why) } else { self.keep(&next) });
-        *self.unkept.lock().unwrap() = kept.is_err().then_some(next);
+        let kept = self.keep(&unkept.next).or_else(|why| if refused(&why) { Err(why) } else { self.keep(&unkept.next) });
+        *self.unkept.lock().unwrap() = kept.is_err().then_some(unkept);
         kept.inspect_err(|why| eprintln!("openSkydive: a renewed ChatGPT sign-in is not in the keychain yet: {why}"))
     }
 

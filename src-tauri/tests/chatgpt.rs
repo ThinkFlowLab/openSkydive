@@ -772,6 +772,46 @@ fn a_person_who_refuses_at_a_renewal_is_not_asked_twice_and_a_sign_out_forgets_w
     assert!(desk.has_forgotten());
 }
 
+/// A copy of the app renews and cannot save it. Another copy then changes the entry, and the first one goes on.
+#[test]
+fn what_could_not_be_saved_undoes_nothing_that_another_program_saved() {
+    let other_person = || {
+        let mut answer = signed_in(json!(true));
+        answer["tokens"] = tokens(3, json!(true));
+        Some(answer)
+    };
+    for mac in [true, false] {
+        let begin = |answers: Vec<Option<Value>>, breaks: &'static str| {
+            let desk = Desk::new([long("a", 1, 1500), long("b", 2, 1500)].into_iter().chain(answers));
+            let desk = if mac { desk.on_a_mac() } else { desk };
+            let (_, app) = started(&desk);
+            app.sign_in(false, &|_| Ok(())).unwrap();
+            desk.vault.breaks(breaks);
+            assert_eq!(desk.at(HOUR).now.load(Ordering::SeqCst), NOW + HOUR);
+            assert_eq!(app.access(0).unwrap().token, "b".repeat(1500));
+            desk.vault.broken.lock().unwrap().clear();
+            (desk, app)
+        };
+        let (desk, app) = begin(vec![other_person()], "write OPENSKYDIVE_CHATGPT");
+        desk.app().sign_in(false, &|_| Ok(())).unwrap();
+        assert_eq!((app.access(0).unwrap().token.as_str(), desk.record()["refresh"].as_str()), ("access-3", Some("refresh-3")));
+
+        let (desk, app) = begin(vec![Some(json!({ "revoked": true }))], "write OPENSKYDIVE_CHATGPT");
+        desk.app().sign_out(&|| ()).unwrap();
+        assert_eq!(code(app.access(0)), "core.chatgpt.signedOut");
+        assert!(desk.has_forgotten() && !app.status(false).unwrap().signed_in);
+    }
+    // On Windows, with the new token saved and its parts not: the other program renews once more.
+    let desk = Desk::new([long("a", 1, 1500), long("b", 2, 1500), renewed(3)]);
+    let (_, app) = started(&desk);
+    app.sign_in(false, &|_| Ok(())).unwrap();
+    desk.vault.breaks("write OPENSKYDIVE_CHATGPT_0");
+    app.access(desk.at(HOUR).now.load(Ordering::SeqCst)).unwrap();
+    desk.vault.broken.lock().unwrap().clear();
+    assert_eq!(desk.at(2 * HOUR).app().access(0).unwrap().token, "access-3");
+    assert_eq!((app.access(0).unwrap().token.as_str(), desk.record()["refresh"].as_str()), ("access-3", Some("refresh-3")));
+}
+
 #[test]
 fn a_renewal_by_another_program_is_read_and_not_undone() {
     let desk = Desk::signed_in([renewed(2), renewed(3)]);
