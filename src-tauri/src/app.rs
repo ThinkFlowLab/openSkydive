@@ -2693,9 +2693,10 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let home = std::env::var(crate::dev_home::VARIABLE).ok();
+            let system_config = app.path().app_config_dir()?;
             let (config, data) = crate::dev_home::folders(
                 home.as_deref(),
-                app.path().app_config_dir()?,
+                system_config.clone(),
                 app.path().app_data_dir()?,
             );
             let handle = app.handle().clone();
@@ -2774,7 +2775,7 @@ pub fn run() {
                 bound: Mutex::new(HashMap::new()),
                 key_trouble: Mutex::default(),
                 remote: Mutex::new(None),
-                plan: Arc::new(chatgpt_plan(bridge_dir(app.path().resource_dir().ok()), &app.path().app_config_dir()?)),
+                plan: Arc::new(chatgpt_plan(bridge_dir(app.path().resource_dir().ok()), &system_config)),
                 pending_remote: remote::Waiting::default(),
                 pending_mode: remote::Waiting::default(),
                 callers: Mutex::default(),
