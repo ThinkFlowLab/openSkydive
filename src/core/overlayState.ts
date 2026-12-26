@@ -77,7 +77,7 @@ export interface SetupGaps {
 }
 
 export const NO_SETUP_GAPS: SetupGaps = { model: false, accessibility: false, screen: false };
-export const hasSetupGaps = (gaps: SetupGaps): boolean => gaps.model || gaps.accessibility || gaps.screen;
+const hasSetupGaps = (gaps: SetupGaps): boolean => gaps.model || gaps.accessibility || gaps.screen;
 
 type VoiceSettings = Partial<Pick<Settings, "keepListening" | "voiceApprovals" | "voicePictures" | "model" | "pauseOnInput" | "language" | "uiLanguage">>;
 
@@ -476,6 +476,9 @@ export type OverlayInput = AgentEvent | UiAction;
 const RUNNING: readonly Phase[] = ["thinking", "working", "guiding", "paused", "confirm"];
 
 export const isRunning = (phase: Phase): boolean => RUNNING.includes(phase);
+
+/** Whether the panel says what setup still lacks. */
+export const showsSetupGaps = (state: OverlayState): boolean => !isDemoActive(state) && hasSetupGaps(state.setupGaps) && !isRunning(state.phase);
 
 export type Preferences = Partial<Pick<OverlayState, "micOn" | "keepListening" | "micAtOpen" | "mode" | "sharing" | "voiceApprovals" | "voiceSound" | "voicePictures" | "talkRead" | "demo" | "demoForced" | "pauseOnInput" | "setupGaps" | "keyTrouble" | "uiLocale">>;
 

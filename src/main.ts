@@ -27,6 +27,7 @@ import { loadMicOff, saveMicOff } from "./ui/micOff";
 import { createShellSync } from "./ui/shellSync";
 import { keepPage } from "./ui/keepPage";
 import { keyboardNow, PanelKeys, previewShortcuts, shellShortcuts, type ShortcutSource } from "./ui/panelKeys";
+import { SetupWatch } from "./ui/setupWatch";
 import { TalkReader } from "./ui/talk";
 import { createView, PAGE_SEEING } from "./ui/view";
 import { speechLocale, speechSourceFor, VoiceLink, WebSpeechSource, type VoiceSink } from "./ui/voice";
@@ -93,6 +94,8 @@ function busyTeller(tauri: boolean): (state: OverlayState) => void {
 
 const uiLocaleOf = (settings: Settings | null): UiLocale => resolveUiLocale(settings?.uiLanguage);
 
+const readPermissions: WelcomeApi["permissions"] = () => readable(tauriShell.invoke("permission_status") as ReturnType<WelcomeApi["permissions"]>);
+
 async function startBar(): Promise<void> {
   const tauri = inTauri();
   const settings = tauri ? await tauriShell.invoke("get_settings") as Settings : null;
@@ -142,8 +145,7 @@ async function startBar(): Promise<void> {
   voice = new VoiceLink(speech, dictationInto(() => controller as Controller, redraw));
   const tellBusy = busyTeller(tauri);
   let talk: Pick<TalkReader, "settings" | "drawn"> = { settings: () => {}, drawn: () => {} };
-  let refreshSetupGaps: () => void = () => {};
-  let lastPhase: OverlayState["phase"] = "idle";
+  let setup: Pick<SetupWatch, "read" | "drawn"> = { read: () => {}, drawn: () => {} };
   const render = (state: OverlayState): void => {
     // First, so the panel says what dictation does now.
     voice.update(state);
@@ -152,8 +154,7 @@ async function startBar(): Promise<void> {
     tellBusy(state);
     talk.drawn(state);
     saveMicOff(sessionStorage, state);
-    if (state.phase === "prompt" && lastPhase !== "prompt") refreshSetupGaps();
-    lastPhase = state.phase;
+    setup.drawn(state);
   };
   controller = new Controller({
     transport,
@@ -177,15 +178,10 @@ async function startBar(): Promise<void> {
   });
   const active = controller;
   if (tauri) {
-    let gapsRev = 0;
-    refreshSetupGaps = (): void => {
-      const current = ++gapsRev;
-      void (tauriShell.invoke("setup_gaps") as Promise<SetupGaps | null>)
-        .then((gaps) => {
-          if (current === gapsRev && gaps !== null) active.setSetupGaps(gaps);
-        })
-        .catch(() => {});
-    };
+    setup = new SetupWatch(
+      { gaps: () => tauriShell.invoke("setup_gaps") as Promise<SetupGaps | null>, permissions: readPermissions },
+      (gaps) => active.setSetupGaps(gaps),
+    );
     void listenJson<null>("voice-wanted", () => active.wantVoice());
     talk = new TalkReader(tauriVoiceSetup, settings as Settings, voiceSetupOn(platform) !== null, (picked) => active.setTalk(picked));
     listenJson<Settings>("settings-changed", (next) => {
@@ -202,10 +198,9 @@ async function startBar(): Promise<void> {
       talk.settings(next);
       void keys.reload().then(() => show(active.current));
       void active.tellUnreadSettings();
-      refreshSetupGaps();
+      setup.read();
     });
     void active.tellUnreadSettings();
-    refreshSetupGaps();
     const hearTrouble = (trouble: KeyTrouble | null): void => {
       keys.trouble = trouble ?? NO_KEY_TROUBLE;
       active.setKeyTrouble(keys.trouble);
@@ -291,7 +286,7 @@ async function startWelcome(): Promise<void> {
   const platform = (await tauriShell.invoke("platform")) as Platform;
   await createWelcomeView(root, {
     platform: () => platform,
-    permissions: () => readable(tauriShell.invoke("permission_status") as ReturnType<WelcomeApi["permissions"]>),
+    permissions: readPermissions,
     openGuide: async () => void (await readable(tauriShell.invoke("open_permission_guide"))),
     resetPermission: async (permission) => void (await readable(tauriShell.invoke("reset_permission", { permission }))),
     choice: async () => (await tauriShell.invoke("get_settings")) as Settings,
