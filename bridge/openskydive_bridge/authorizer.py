@@ -39,6 +39,8 @@ from .task_outcome import TaskOutcome, app_blocker
 from .textedit_save import TextEditSave
 from .redact import Redactor
 from .run import Run
+from .app_bindings import bound_apps
+from .app_names import AppNames
 from .runs_commands import SOME_APP, TYPES, UNREAD, CommandInput, Found, Reader, _shown, _straight
 
 YOU_MOVED = Message("paused.byHands")
@@ -471,12 +473,12 @@ class Authorizer:
         # step's code, and whether it used global input.
         self._noting: tuple[concurrent.futures.Future, str, bool] | None = None
         self._show = show
-        # The apps the last app list showed, by number: name, window titles, and how many windows (None: not said).
-        self._listed: dict[int, tuple[str, tuple[str, ...], int | None]] = {}
+        self._apps = AppNames()  # what the driver's numbers and ids of apps stand for
         self._listing = False  # the step last allowed lists the apps: its result is read for them
         self._shown: str | None = None  # the app last brought forward, its name with case ignored
-        self._commands = (CommandInput(runs_commands, self.scrub, self._labels.words)
+        self._commands = (CommandInput(runs_commands, self.scrub, lambda number: self._labels.words(number))
                           if runs_commands is not None else None)
+        self.keep_names_of(self._labels, self._apps)
         self._agreed_paste: tuple[str, str, tuple[int, int]] | None = None  # see ``agreed_paste``
 
     async def __call__(
@@ -568,8 +570,9 @@ class Authorizer:
         looked = time.monotonic()
         reading, command = await self._runs_command(code) if repeat is None or always_ask else (None, None)
         numbers = element_numbers(code, names)
+        apps = self._apps_of(code, names)
         decision = self._gate.check(title, code, taking_over, risky=risky,
-                                    label=self._labels.to_ask_about(code, numbers.possible),
+                                    label=self._labels.to_ask_about(code, numbers.possible, apps),
                                     always_ask=always_ask or command is not None, kept=self._kept.used_by(code))
         if command is not None and decision is Decision.ALLOW:
             decision = Decision.CONFIRM  # a method kept by an earlier call (``send("ls")``): no input by its words
@@ -580,7 +583,7 @@ class Authorizer:
                 self._on_refused(title, code)
                 return NOT_RUN[self._gate.mode]
         if decision is Decision.ALLOW and not numbers.known and self._gate.check(
-                title, code, taking_over, label=self._labels.asked_about(),
+                title, code, taking_over, label=self._labels.asked_about(apps),
                 kept=self._kept.used_by(code)) is Decision.CONFIRM:
             return WRITE_THE_NUMBER  # it may be one of those buttons, and a question could not say which
         if agreed and decision is Decision.CONFIRM:
@@ -678,8 +681,14 @@ class Authorizer:
         return text if command.question and SOME_APP not in command.question else None
 
     def _app_name(self, number: int) -> str | None:
-        listed = self._listed.get(number)
+        listed = self._apps.listed.get(number)
         return listed[0] if listed is not None else None
+
+    def _apps_of(self, code: str, names: dict | None) -> set[str] | None:
+        """The names of the apps this step binds, or None where one is not known."""
+        found = {self._app_name(app) if isinstance(app, int) else self._apps.of(app) or app
+                 for app in bound_apps(code, names) or (None,)}
+        return None if None in found else {name.casefold() for name in found}
 
     async def _runs_command(self, code: str) -> tuple[Reading | None, Found | None]:
         """Where this step's input goes, and what of it an app would run as a command."""
@@ -750,6 +759,13 @@ class Authorizer:
         if self._commands is not None:
             self._commands.left_before(kept.may_send)
 
+    def keep_names_of(self, labels: ElementLabels, apps: AppNames) -> None:
+        """What elements and apps are, kept with the driver's numbers (IdLedger): a number read in an earlier task still
+        names the same one, so a button read then is asked about now, and an app that is no terminal is not."""
+        self._labels, self._apps = labels, apps
+        if self._commands is not None:
+            self._commands.names = apps
+
     def _refused(self, outcome: TaskOutcome, title: str, code: str) -> str | None:
         """What the check says of a step, and, when it may use stored input, of each step that stored some under other words."""
         asking: list[str] = []
@@ -816,19 +832,19 @@ class Authorizer:
                 shown = tuple(t for t in (_unquoted(q) for q in _TITLE.findall(titles)) if t)
                 listed[int(number)] = (name, shown, int(count) if count else None)
         if listed:
-            self._listed = listed
+            self._apps.listed = listed
 
     def _app_of(self, code: str) -> tuple[str, tuple[str, ...]] | None:
         """The app the code binds first and its window titles: by number, as the last app list showed it; or by name.
         None for an app with no window to show, or one the gate's scope would not let a look reach (Private mode)."""
         bound = _bound_app(code)
         if isinstance(bound, int):
-            listed = self._listed.get(bound)
+            listed = self._apps.listed.get(bound)
             if listed is None or listed[2] == 0:
                 return None
             name, titles = listed[0], listed[1]
         elif isinstance(bound, str) and bound.strip():
-            titles = next((shown for name, shown, _ in self._listed.values() if name.casefold() == bound.casefold()), ())
+            titles = next((shown for name, shown, _ in self._apps.listed.values() if name.casefold() == bound.casefold()), ())
             name = bound
         else:
             return None

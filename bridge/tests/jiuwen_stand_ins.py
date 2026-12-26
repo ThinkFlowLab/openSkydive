@@ -104,6 +104,7 @@ class Connection:
     def __init__(self, answer=None, delay: float = 0.0):
         self.calls: list[tuple[str, dict]] = []
         self.resets = 0
+        self.forgot: list = []  # what each task's end had the worker forget
         self.answer = answer or (lambda name, inputs: "ok")
         self.delay = delay
         self.session = None
@@ -114,6 +115,9 @@ class Connection:
         if name == "computer_use_reset" and not inputs:
             self.resets += 1
             return CallToolResult(isError=False, content=[TextContent(type="text", text="Execution session reset.")])
+        if "_forget" in inputs:
+            self.forgot.append(inputs["_forget"])
+            return CallToolResult(isError=False, content=[])
         self.calls.append((name, dict(inputs)))
         await asyncio.sleep(self.delay)
         reply = self.answer(name, inputs)

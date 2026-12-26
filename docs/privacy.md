@@ -218,6 +218,11 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   the access rights of your user folder. The driver never deletes these files and sets no limit on their number
   or size, which can reach many gigabytes, and uninstalling openSkydive leaves them. To remove them, quit openSkydive and delete the files in
   that folder.
+- **What the driver keeps in memory:** on macOS and Windows the driver keeps running after a task that ended as usual, so
+  that the next task starts at once. It holds the numbers it gave to apps, windows and elements, with what it read about
+  them, and openSkydive keeps what these showed. What the task's code stored and the pictures it took are dropped. The rest
+  goes when you stop or pause a task, when a task fails, when you turn Private mode on or off, when you quit openSkydive,
+  and after a task once the driver has given 100,000 numbers. None of it is written to disk for this.
 - **The driver's temporary files:** when the window text it has read outgrows its memory limit, the driver writes the
   older part, compressed, to a folder named `computer-use-delivered-…` in the system's temporary folder. It removes
   the folder when its worker exits normally; a worker that is killed can leave it. It also makes small lock files and
