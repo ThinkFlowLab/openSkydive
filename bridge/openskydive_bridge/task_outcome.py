@@ -24,7 +24,7 @@ _FIELD = re.compile(r'\btext field (?:\([^\n)]{1,100}\) )?([^,|\n]{1,80})'
                     r'(?:, Visual label: \d+)?(?:, Placeholder: [^,|\n]{1,100})?, Value: ([^|\n]{0,500}?)'
                     r'(?=, (?:Selected text|Actions):|$)', re.M)
 _CLOSED = re.compile(r'^Window \d+ has closed, so the whole app is read\.$', re.M)
-_CANCELS = re.compile(r'^(?:button|按钮)(?: \([^)\n]*\))? (?:取消|cancel)(?=,|$)|\.press_key\("esc(?:ape)?"', re.I | re.M)
+_CANCELS = re.compile(r'^(?:button|按钮)(?: \([^)\n]*\))? (?:取消|cancel|不(?:保存|存储|儲存|存檔)|(?:don[\x27’]t|do not) save|discard(?: changes)?)(?=,|$)|\.press_key\("esc(?:ape)?"', re.I | re.M)
 _EDIT = re.compile(r'替换|改为|改成|换成|填成|填为|修改|编辑|填写|填入|输入|写入|勾选|选中|取消选择|(?:方式|选项|下拉框)(?:切换到|设为)'
                    r'|\b(?:edit|replace|fill|type|check|uncheck)\b', re.I)
 _ACTIONS = {
