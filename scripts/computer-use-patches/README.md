@@ -146,6 +146,9 @@ Each patch's note says what it does in full. In short:
   ended as usual, and resets after a stop, a pause or a failure. Not for the Linux driver commit.
 - `0058-build-without-downloading-the-unicode-tables.patch`: the build takes the Unicode tables and three license texts from
   the driver's own files, checked by their SHA-256, and not from two servers that sometimes answered 503.
+- `0059-open-a-closed-app-again-by-its-name-on-windows.patch`: on Windows an app that was closed opens again by its name. The
+  driver reports ended applications at each listing, as on macOS, and a read of an app without a window says whether it is
+  hidden, just starting or closed. `app.reopen()` is named only when it can work. Not for the Linux driver commit.
 
 ## Adding a patch
 

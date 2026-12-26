@@ -1,0 +1,879 @@
+What: on Windows an app that was closed opens again by its name. A name stays bound to the application it was first read
+  as until the driver says that this application ended, and only the macOS driver said so. On Windows a name stayed bound
+  to the closed application: computer.app(name).read() showed no window and told the model to call app.reopen(), which
+  only shows a window that still exists, so it failed each time.
+  The Windows driver now reports ended applications when the apps are listed (nativeApplicationLifetime, as on macOS). The
+  next computer.app(name) is a new lookup, and its read starts the app by the way a first read does, which looks for a
+  running window first and never sends a second start while one is unconfirmed.
+  An application ended when its last window was destroyed. Not ended: one with a hidden or minimized window (the tray),
+  which app.reopen() shows again; one whose process is younger than 30 seconds, since a splash screen can close before the
+  first window opens; File Explorer, which always has the desktop. A Store app's window belongs to a process that all Store
+  apps share, so its end is that of its window, and the frame that Windows can keep for a closed one (cloaked and on no
+  virtual desktop, see 0050) is no window. A window that opens after the end gets a new application identity.
+  A read of an app without a window says which it is (windowless on the surface directory). It names app.reopen() only when
+  that can work, and it never starts an app that it finds closed: a check whether an app closed must not bring it back.
+  A hidden app was an error before ("no longer has an available window") and is now read as an app without a window.
+  A new worker process learns of the windows that closed before it started.
+Default behaviour changed: yes, on Windows only.
+Systems: Windows. The macOS and Linux drivers and what a read there says are unchanged.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0058)
+Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (it changes the Windows driver, which that commit is not used for)
+Upstream: TODO
+Remove when: the pinned commit reports ended applications on Windows.
+Test: tests/regression/test_windows_closed_apps.py; the native rules in tests/native/windows/ApplicationEndTests.cs
+
+diff --git a/computer_use_engine/interaction/application_reopen.py b/computer_use_engine/interaction/application_reopen.py
+index f002e31535579d3492085987d3054e40da7ed3d6..5b2dcb94924e03ca5d5005fa67fd1ba591ec7003 100644
+--- a/computer_use_engine/interaction/application_reopen.py
++++ b/computer_use_engine/interaction/application_reopen.py
+@@ -19,6 +19,14 @@ from computer_use.session.results import action_result
+ from computer_use.session.surface_content import content_kind
+ 
+ APP_REOPEN_HINT = "To request a window from this running application in the background, call app.reopen()."
++# Windows only, for the other states of an application without a window (records.py: windowless).
++APP_CLOSED_HINT = (
++    "This application was closed and has no window left to bring back. "
++    "To open it again, call computer.list_apps() and then read computer.app(name) by its name."
++)
++APP_STARTING_HINT = (
++    "This application started a moment ago and has no window yet. Read it again; do not start it a second time."
++)
+ ONLY_DESKTOP = "only the desktop and taskbar, no folder window"
+ ONLY_DESKTOP_HINT = (
+     "Only the desktop and taskbar are open. "
+@@ -55,6 +63,10 @@ def has_working_window(directory):
+ 
+ def can_reopen_application(controller, directory):
+     """Use completeness of window roots independently of gaps in attached menu content."""
++    # Windows says why there is no window. A window on another virtual desktop
++    # is none of its reasons: app.reopen() would answer that it is open already.
++    if directory["platform"] == "windows" and not directory["surfaces"] and directory.get("windowless") != "hidden":
++        return False
+     return (
+         "nativeBackgroundApplicationReopen" in controller.transport.capabilities
+         and not has_working_window(directory)
+@@ -62,6 +74,11 @@ def can_reopen_application(controller, directory):
+     )
+ 
+ 
++def windowless_hint(directory):
++    """What to do about an application without a window when app.reopen() cannot help."""
++    return {"ended": APP_CLOSED_HINT, "starting": APP_STARTING_HINT}.get(directory.get("windowless"))
++
++
+ async def observe_reopened(controller, ui):
+     """Give the retained process time to publish its window inside the original call."""
+     directory, _ = await resolve(controller, ui, "tree", allow_startup=False)
+diff --git a/computer_use_engine/interaction/read/views/application_view.py b/computer_use_engine/interaction/read/views/application_view.py
+index 88a55e0ff70121933b34a46c6bbebb6c2d6d2602..03fb48394802a89f2e4733eb2830ed5914208b07 100644
+--- a/computer_use_engine/interaction/read/views/application_view.py
++++ b/computer_use_engine/interaction/read/views/application_view.py
+@@ -6,7 +6,7 @@ from __future__ import annotations
+ 
+ from collections.abc import Mapping
+ 
+-from computer_use.interaction.application_reopen import APP_REOPEN_HINT, can_reopen_application
++from computer_use.interaction.application_reopen import APP_REOPEN_HINT, can_reopen_application, windowless_hint
+ from computer_use.interaction.query.instances.scope import observe_application
+ from computer_use.interaction.read.accessibility.preparation import SnapshotRenderRequest
+ from computer_use.interaction.read.model import (
+@@ -130,6 +130,8 @@ async def read_unselected(controller, ui, request, directory, first, render, pre
+             lines.append("Observable working window: unavailable.")
+             if reopen_hint:
+                 lines.append(APP_REOPEN_HINT)
++            elif windowless_hint(directory) is not None:
++                lines.append(windowless_hint(directory))
+         if related is not None:
+             lines.append(related_window_summary(related, directory, instance.windows))
+         if isinstance(launch, Mapping) and "detail" in launch:
+diff --git a/computer_use_engine/protocol/directory.py b/computer_use_engine/protocol/directory.py
+index af84943b0c899911a43c3f71c1430a2f5d6962e1..98d3df70df2b62cd27a2a7a91d23becf9c0b3d38 100644
+--- a/computer_use_engine/protocol/directory.py
++++ b/computer_use_engine/protocol/directory.py
+@@ -94,6 +94,7 @@ _schemas = {
+             }), max=512),
+             rootDiscoveryComplete=boolean(),
+             onlyDesktop=boolean().optional(),
++            windowless=enum("hidden", "starting", "ended").optional(),
+             endedWindows=array(
+                 obj({"window": identity, "instance": identity, "surface": identity}), max=4096
+             ).optional(),
+@@ -225,10 +226,13 @@ def decode_directory(value):
+             raise ValueError("protocol: duplicate application lifetime")
+         if "endedApplications" in result:
+             ended = result["endedApplications"]
+-            lifetime_scope = result["platform"] == "macos" and not any(
+-                key in result for key in ("path", "installation", "scope")
+-            )
+-            valid_instances = lifetime_scope and all(application.startswith("instance:") for application in ended)
++            # Windows lists the running windows; macOS lists installed applications too.
++            windows = result["platform"] == "windows"
++            lifetime_scope = result["platform"] in ("macos", "windows") and not any(
++                key in result for key in ("path", "installation", "windowTitle", "launchSelector", "launchNamePart")
++            ) and result.get("scope") == ("runningWindows" if windows else None)
++            prefix = "application:" if windows else "instance:"
++            valid_instances = lifetime_scope and all(application.startswith(prefix) for application in ended)
+             if not valid_instances or len(set(ended)) != len(ended) or set(ended).intersection(identifiers):
+                 raise ValueError("protocol: conflicting ended application lifetime")
+         if "windowTitle" in result:
+@@ -273,6 +277,8 @@ def decode_directory(value):
+                 raise ValueError("protocol: duplicate application root identity")
+     else:
+         entries = result["surfaces"]
++        if "windowless" in result and (result["platform"] != "windows" or entries):
++            raise ValueError("protocol: windowless describes a Windows application without a window")
+         for key in ("window", "instance", "surface"):
+             values = [item[key] for item in entries]
+             if len(set(values)) != len(values):
+diff --git a/computer_use_engine/protocol/records.py b/computer_use_engine/protocol/records.py
+index 33d166be9b348e6a34b3778654aa646a7b36174a..651f29943832f9e88933f635090a0bc0cf276210 100644
+--- a/computer_use_engine/protocol/records.py
++++ b/computer_use_engine/protocol/records.py
+@@ -228,6 +228,12 @@ macOS and Windows endedWindows carries positive native/process end evidence inde
+ of visible catalogue completeness; a hidden window's absence is not its end.
+ onlyDesktop on a Windows summary or surface directory: the application shows the
+ desktop or the taskbar while no folder window exists.
++windowless on a Windows surface directory without a surface: "hidden" (the
++application hid its window, which app.reopen() shows again), "starting" (its
++process started a moment ago and has no window yet) or "ended" (its last window
++was closed; it needs a new start). Absent when the driver cannot tell.
++endedApplications on an applications directory that asked for them: application
++identities whose last window closed. No later window gets one of them again.
+ The existing query/schema determines the variant.
+ """
+ 
+diff --git a/os_adapter/windows/Sources/Contracts/NativeQuerySchema.cs b/os_adapter/windows/Sources/Contracts/NativeQuerySchema.cs
+index d7eaf89a067f9f4609775769b26daf581c0216e7..d82a1b304dab53983e8904507ee137a6e8fb03fe 100644
+--- a/os_adapter/windows/Sources/Contracts/NativeQuerySchema.cs
++++ b/os_adapter/windows/Sources/Contracts/NativeQuerySchema.cs
+@@ -43,9 +43,14 @@ namespace ComputerUse.Windows
+                 Wire.Str(query, "appName");
+                 break;
+             case "applications":
+-                Wire.Keys(query, "kind", "windowTitle,launchSelector,launchNamePart,installation,windowSummary");
+-                if (query.Count > 2)
++                Wire.Keys(query, "kind", "windowTitle,launchSelector,launchNamePart,installation,windowSummary,includeEnded");
++                // A listing asks for its windows and the ended applications
++                // together. Neither goes with a narrower scope.
++                if (query.Count > 2 && !(query.Count == 3 && query.ContainsKey("windowSummary") &&
++                                         query.ContainsKey("includeEnded")))
+                     throw new Failure("invalid_request", "applications discovery accepts one scope");
++                if (query.ContainsKey("includeEnded") && !Wire.Bool(query, "includeEnded"))
++                    throw new Failure("invalid_request", "includeEnded must be true when requested");
+                 if (query.ContainsKey("windowTitle") && Wire.Str(query, "windowTitle").Length > 4094)
+                     throw new Failure("invalid_request", "windowTitle exceeds the Win32 caption query limit");
+                 if (query.ContainsKey("windowSummary") && !Wire.Bool(query, "windowSummary"))
+diff --git a/os_adapter/windows/Sources/Objects/NativeStore.cs b/os_adapter/windows/Sources/Objects/NativeStore.cs
+index 7ad4739ea28d0033006513a6ec5a24d37c9861bf..f0ef47a44b0a0c8d73b2fca2cc7c42e1558ac8aa 100644
+--- a/os_adapter/windows/Sources/Objects/NativeStore.cs
++++ b/os_adapter/windows/Sources/Objects/NativeStore.cs
+@@ -142,10 +142,14 @@ namespace ComputerUse.Windows
+                 .ToArray();
+         }
+ 
+-        internal void RestoreWindows(object[] checkpoint)
++        // ended: windows that closed before this worker started, by then not
++        // checked again. A name must not stay bound to their application.
++        internal void RestoreWindows(object[] checkpoint, object[] ended)
+         {
+-            foreach (object raw in checkpoint)
++            int live = checkpoint.Length;
++            foreach (object raw in checkpoint.Concat(ended))
+             {
++                bool closed = live-- <= 0;
+                 var item = Wire.Object(raw);
+                 var handle = new IntPtr(Convert.ToInt64(item["handle"]));
+                 var w = new Window { Handle = handle,
+@@ -156,22 +160,31 @@ namespace ComputerUse.Windows
+                                      Scope = (string)item["surface"],
+                                      Selector = (string)item["instance"],
+                                      Name = (string)item["name"] };
++                var entry = new NativeWindowRecord { Native = w, Application = (string)item["application"],
++                                                     ObservedModal = item["modal"] as bool ? };
++                object optional;
++                if (item.TryGetValue("applicationIdentifier", out optional))
++                    entry.ApplicationIdentifier = optional as string;
++                if (item.TryGetValue("applicationName", out optional))
++                    entry.ApplicationName = optional as string;
+                 try
+                 {
++                    if (closed) throw new NativeWindowEnded("the window closed before this worker started");
+                     w.Validate();
+                 }
++                catch (NativeWindowEnded)
++                {
++                    endedWindows.Enqueue(entry);
++                    // Its next window is still this application's own.
++                    if (Closed(entry) == NativeApplicationEnd.Starting)
++                        RememberApplication(ApplicationKey(w, entry.ApplicationIdentifier), entry.Application);
++                    continue;
++                }
+                 catch (Failure)
+                 {
+                     continue;
+                 }
+ 
+-                var entry = new NativeWindowRecord { Native = w, Application = (string)item["application"],
+-                                                     ObservedModal = item["modal"] as bool ? };
+-                object optional;
+-                if (item.TryGetValue("applicationIdentifier", out optional))
+-                    entry.ApplicationIdentifier = optional as string;
+-                if (item.TryGetValue("applicationName", out optional))
+-                    entry.ApplicationName = optional as string;
+                 windows[handle] = entry;
+                 surfaces[w.Scope] = entry;
+                 RememberApplication(ApplicationKey(w, entry.ApplicationIdentifier), entry.Application);
+@@ -366,6 +379,7 @@ namespace ComputerUse.Windows
+                 try
+                 {
+                     windows[h].Native.Validate();
++                    if (NativeVirtualDesktop.LeftFrame(h)) RetireEnded(windows[h]);
+                 }
+                 catch (NativeWindowEnded)
+                 {
+@@ -513,8 +527,7 @@ namespace ComputerUse.Windows
+                 r.Check();
+                 try { window.Validate(); }
+                 catch (NativeWindowEnded) { continue; }
+-                if (Native.Class(window.Handle) == "#32768" || DesktopDecorationWindow.IsDecoration(window.Handle))
+-                    continue;
++                if (!Working(window)) continue;
+                 // Taskbar style and ownership indicate a preference for the
+                 // ordinary document. A tool may itself be the working window.
+                 bool other = Native.GetWindow(window.Handle, 4) != IntPtr.Zero ||
+@@ -543,6 +556,61 @@ namespace ComputerUse.Windows
+                 "the retained application has no restorable window or independent background reopen endpoint");
+         }
+ 
++        static bool Working(Window window)
++        {
++            return Native.Class(window.Handle) != "#32768" && !DesktopDecorationWindow.IsDecoration(window.Handle);
++        }
++
++        // Why an application shows no window: a state of NativeApplicationEnd,
++        // or null when that is not known or a window is on another desktop.
++        internal string Windowless(string application, Request r)
++        {
++            bool other = false;
++            foreach (var entry in windows.Values.Where(x => x.Application == application).ToArray())
++            {
++                r.Check();
++                var window = entry.Native;
++                try { window.Validate(); }
++                catch (NativeWindowEnded) { continue; }
++                catch (Failure) { return null; }
++                if (!Working(window)) continue;
++                // What ReopenTarget shows again.
++                if (!Native.IsWindowVisible(window.Handle) || Native.IsIconic(window.Handle))
++                    return NativeApplicationEnd.Hidden;
++                other = true;
++            }
++            var old = other ? null : endedWindows.LastOrDefault(x => x.Application == application);
++            return old == null ? null : Closed(old);
++        }
++
++        static string Closed(NativeWindowRecord old)
++        {
++            bool exited = false;
++            try { NativeProcessLifetime.Require(old.Native.Pid, old.Native.Started); }
++            catch (NativeWindowEnded) { exited = true; }
++            catch (Failure) { return null; }
++            double age = (DateTime.UtcNow - new DateTime(old.Native.Started, DateTimeKind.Utc)).TotalMilliseconds;
++            return NativeApplicationEnd.State(old.Native.Name, exited, age);
++        }
++
++        // The applications that ended. A window that opens later belongs to a
++        // new one, also in the same process (every Store app has the same).
++        internal string[] TakeEndedApplications(Request r)
++        {
++            var ended = endedWindows.Reverse().Select(x => x.Application).Distinct()
++                .Where(x => Windowless(x, r) == NativeApplicationEnd.Ended).Take(4096).ToArray();
++            var gone = new HashSet<string>(ended);
++            if (applications.Values.Any(gone.Contains))
++            {
++                foreach (string key in applications.Where(x => gone.Contains(x.Value)).Select(x => x.Key).ToArray())
++                    applications.Remove(key);
++                var kept = applicationOrder.Where(applications.ContainsKey).ToArray();
++                applicationOrder.Clear();
++                foreach (string key in kept) applicationOrder.Enqueue(key);
++            }
++            return ended;
++        }
++
+         internal object[] EndedWindows(string application)
+         {
+             return endedWindows.Where(item => item.Application == application)
+diff --git a/os_adapter/windows/Sources/Read/NativeRead.cs b/os_adapter/windows/Sources/Read/NativeRead.cs
+index 764dd786bb9aa48c57d1fb89b901d265a2726425..efba6a4c6cc1c084a2b65be42eb88c1765b4ec7d 100644
+--- a/os_adapter/windows/Sources/Read/NativeRead.cs
++++ b/os_adapter/windows/Sources/Read/NativeRead.cs
+@@ -1668,6 +1668,8 @@ namespace ComputerUse.Windows
+                         query.ContainsKey("windowSummary") && catalogue.NativeProcessNames != null));
+                 if (catalogue.NativeProcessNames != null)
+                     result["nativeProcessNames"] = catalogue.NativeProcessNames;
++                if (query.ContainsKey("includeEnded"))
++                    result["endedApplications"] = store.TakeEndedApplications(request);
+                 return result;
+             }
+ 
+@@ -1795,7 +1797,8 @@ namespace ComputerUse.Windows
+             }
+ 
+             var ended = store.EndedWindows(application);
+-            if (selected.Count == 0 && ended.Length == 0)
++            string windowless = rows.Count == 0 ? store.Windowless(application, request) : null;
++            if (selected.Count == 0 && ended.Length == 0 && windowless == null)
+                 throw new Failure("stale_target", "the observed running application no longer has an available window");
+             var directory = Wire.Obj("kind", kind, "session", session, "platform", "windows", "observed", Stamp(start),
+                             "rootDiscoveryComplete", notes.Count == 0 && rows.Cast<Dictionary<string, object>>()
+@@ -1810,6 +1813,7 @@ namespace ComputerUse.Windows
+                                      "attribute", null, "writeStatus", null),
+                             "surfaces", rows, "endedWindows", ended);
+             if (NativeReadStore.OnlyDesktop(entries)) directory["onlyDesktop"] = true;
++            if (windowless != null) directory["windowless"] = windowless;
+             return directory;
+         }
+ 
+diff --git a/os_adapter/windows/Sources/Runtime/NativeIsolatedRuntime.cs b/os_adapter/windows/Sources/Runtime/NativeIsolatedRuntime.cs
+index d5a0bbdbcceb35a2b0ef6bbe09c28a01c74c5002..6db45ea85ef7bf473d0dcab1ff6a5d0cf9bf8afc 100644
+--- a/os_adapter/windows/Sources/Runtime/NativeIsolatedRuntime.cs
++++ b/os_adapter/windows/Sources/Runtime/NativeIsolatedRuntime.cs
+@@ -55,6 +55,7 @@ namespace ComputerUse.Windows
+         readonly Dictionary<string, Dictionary<string, object>> windows =
+             new Dictionary<string, Dictionary<string, object>>();
+         readonly Dictionary<string, long> generations = new Dictionary<string, long>();
++        readonly NativeEndedWindows endedWindows = new NativeEndedWindows();
+         readonly NativePointerCaptures captures = new NativePointerCaptures();
+         readonly HashSet<string> completedReads = new HashSet<string>();
+         readonly Queue<string> completedOrder = new Queue<string>();
+@@ -199,6 +200,7 @@ namespace ComputerUse.Windows
+             foreach (string id in windows.Keys.ToArray())
+                 if (!Valid(windows[id], generations[id]))
+                 {
++                    endedWindows.Closed(windows[id]);
+                     ForgetWindow(id);
+                 }
+             child = createChild();
+@@ -206,6 +208,7 @@ namespace ComputerUse.Windows
+             try
+             {
+                 child.Send(Wire.Obj("session", session, "heldPipe", heldBridge.Name, "windows", windows.Values.ToArray(),
++                                    "endedWindows", endedWindows.Checkpoint(),
+                                     "captures", captures.Checkpoints(CaptureScopeRetained)));
+                 var ready = Receive(request, Wire.Now + 5000);
+                 if (!ready.ContainsKey("ready") || !Equals(ready["ready"], true))
+@@ -298,10 +301,22 @@ namespace ComputerUse.Windows
+                 // has since been reused. Never import it into a fresh worker.
+                 if (!Valid(item, generation))
+                 {
++                    endedWindows.Closed(item);
+                     ForgetWindow(id);
+                     continue;
+                 }
+ 
++                // The worker gave this HWND a new identity: the earlier one ended,
++                // also when the HWND itself stayed (the frame of a Store app).
++                if (!windows.ContainsKey(id))
++                    foreach (string old in windows.Where(x => Equals(x.Value["handle"], item["handle"]))
++                                               .Select(x => x.Key).ToArray())
++                    {
++                        endedWindows.Closed(windows[old]);
++                        ForgetWindow(old);
++                    }
++                endedWindows.Open(id);
++
+                 lock (windowGate)
+                 {
+                     windows[id] = item;
+diff --git a/os_adapter/windows/Sources/Runtime/NativeRuntime.cs b/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
+index 71852e1d1d145a40628eca3f5de658a7df16eb1c..8a3879946c8ab8cd5fa30b088e09b4a6ab2d8c3f 100644
+--- a/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
++++ b/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
+@@ -11,7 +11,7 @@ namespace ComputerUse.Windows
+     // single native executor; none independently owns leases or replay history.
+     internal sealed class NativeRuntime : INativeRuntime, INativeWorkerHealthStatus
+     {
+-        static readonly string[] ReadCapabilities = { "cancel",
++        internal static readonly string[] ReadCapabilities = { "cancel",
+                                                       "requestDedup",
+                                                       "nativeOperations",
+                                                       "nativeDirectory",
+@@ -35,7 +35,8 @@ namespace ComputerUse.Windows
+                                                       "nativeWindowContent",
+                                                       "nativeRawNodeMetadata",
+                                                       "nativeObservationScopes",
+-                                                      "nativeReadDiscovery", "nativeApplicationWindowSummary" };
++                                                      "nativeReadDiscovery", "nativeApplicationWindowSummary",
++                                                      "nativeApplicationLifetime" };
+ 
+         public string[] Capabilities
+         {
+diff --git a/os_adapter/windows/Sources/Runtime/Program.cs b/os_adapter/windows/Sources/Runtime/Program.cs
+index 5e2deee9fc92b02dc97b16efb7a3dc63d2e25090..a1036681adf68793192e952556c55b8f35cc1726 100644
+--- a/os_adapter/windows/Sources/Runtime/Program.cs
++++ b/os_adapter/windows/Sources/Runtime/Program.cs
+@@ -14,12 +14,13 @@ namespace ComputerUse.Windows
+         static NativePointerCaptures workerCaptures;
+         static NativeDragProxy heldDrag;
+         static object[] checkpoint = new object[0];
++        static object[] endedCheckpoint = new object[0];
+         static object[] capturesCheckpoint = new object[0];
+         static NativeRuntime CreateRuntime(string session, bool globalInputAllowed)
+         {
+             var reader = new NativeReadBackend(session);
+             workerReader = reader;
+-            reader.Store.RestoreWindows(checkpoint);
++            reader.Store.RestoreWindows(checkpoint, endedCheckpoint);
+             workerStore = reader.Store;
+             var captures = new NativePointerCaptures();
+             foreach (object raw in capturesCheckpoint)
+@@ -74,6 +75,7 @@ namespace ComputerUse.Windows
+                     var bootstrap = Wire.Object(Wire.Serializer().DeserializeObject(line));
+                     heldDrag = new NativeDragProxy(Wire.Str(bootstrap, "heldPipe"), Wire.Str(bootstrap, "session"));
+                     checkpoint = Wire.Array(bootstrap["windows"]);
++                    endedCheckpoint = Wire.Array(bootstrap["endedWindows"]);
+                     capturesCheckpoint = Wire.Array(bootstrap["captures"]);
+                     Console.WriteLine(Wire.Json(Wire.Obj("ready", true)));
+                     Console.Out.Flush();
+diff --git a/os_adapter/windows/Sources/Windowing/NativeApplicationEnd.cs b/os_adapter/windows/Sources/Windowing/NativeApplicationEnd.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..05c783871eac6e04980737242b864dbe66886ce6
+--- /dev/null
++++ b/os_adapter/windows/Sources/Windowing/NativeApplicationEnd.cs
+@@ -0,0 +1,38 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++
++namespace ComputerUse.Windows
++{
++    // What an application without any window on the screen is. The rules only;
++    // NativeReadStore supplies the facts.
++    internal static class NativeApplicationEnd
++    {
++        // A window that the application hid (in the tray): it can be shown again.
++        internal const string Hidden = "hidden";
++        // The process has just started. A first window that closed can be its
++        // splash screen, so nobody may start it a second time.
++        internal const string Starting = "starting";
++        // Its last window was destroyed. Only a new start gives it one.
++        internal const string Ended = "ended";
++        internal const double StartupMs = 30000;
++        // Windows hosts the windows of Store apps in this process, which tells
++        // nothing about the start or the end of an app.
++        const string StoreHost = "ApplicationFrameHost";
++
++        internal static string State(string process, bool exited, double ageMs)
++        {
++            if (exited || String.Equals(process, StoreHost, StringComparison.OrdinalIgnoreCase)) return Ended;
++            return ageMs < StartupMs ? Starting : Ended;
++        }
++
++        // Windows can keep the frame of a closed Store app: a visible, cloaked
++        // window on no virtual desktop, which nothing brings back. A window on
++        // another virtual desktop is cloaked as well, but has its desktop, and
++        // a desktop that cannot be told is no evidence of an end.
++        internal static bool LeftFrame(string name, bool cloaked, bool minimized, Guid? desktop)
++        {
++            return name == "ApplicationFrameWindow" && cloaked && !minimized && desktop == Guid.Empty;
++        }
++    }
++}
+diff --git a/os_adapter/windows/Sources/Windowing/NativeEndedWindows.cs b/os_adapter/windows/Sources/Windowing/NativeEndedWindows.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..51160f3ce21ce61c51df80aaf6017c7c70a164f7
+--- /dev/null
++++ b/os_adapter/windows/Sources/Windowing/NativeEndedWindows.cs
+@@ -0,0 +1,35 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System.Collections.Generic;
++using System.Linq;
++
++namespace ComputerUse.Windows
++{
++    // The last window of each application that closed. It outlives the worker
++    // that saw it, so the next one can tell that the application ended.
++    internal sealed class NativeEndedWindows
++    {
++        const int Limit = 4096;
++        readonly Dictionary<string, Dictionary<string, object>> windows =
++            new Dictionary<string, Dictionary<string, object>>();
++
++        internal void Closed(Dictionary<string, object> window)
++        {
++            var application = (string)window["application"];
++            if (windows.Count < Limit || windows.ContainsKey(application)) windows[application] = window;
++        }
++
++        // A window that is there again did not end.
++        internal void Open(string surface)
++        {
++            foreach (string application in windows.Where(x => Equals(x.Value["surface"], surface))
++                                                  .Select(x => x.Key).ToArray())
++                windows.Remove(application);
++        }
++
++        internal object[] Checkpoint()
++        {
++            return windows.Values.ToArray<object>();
++        }
++    }
++}
+diff --git a/os_adapter/windows/Sources/Windowing/NativeVirtualDesktop.cs b/os_adapter/windows/Sources/Windowing/NativeVirtualDesktop.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..caffb50df93a128caf7f86da166bba6cf5df42e9
+--- /dev/null
++++ b/os_adapter/windows/Sources/Windowing/NativeVirtualDesktop.cs
+@@ -0,0 +1,47 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.Runtime.InteropServices;
++
++namespace ComputerUse.Windows
++{
++    // The public Shell interface that tells which virtual desktop has a window.
++    internal static class NativeVirtualDesktop
++    {
++        [ComImport, Guid("a5cd92ff-29be-454c-8d04-d82879fb3f1b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
++        interface IVirtualDesktopManager
++        {
++            [PreserveSig] int IsWindowOnCurrentVirtualDesktop(IntPtr window, out int current);
++            [PreserveSig] int GetWindowDesktopId(IntPtr window, out Guid desktop);
++        }
++
++        // Null when Windows does not tell; an empty ID when no desktop has it.
++        static Guid? Of(IntPtr window)
++        {
++            object manager = null;
++            try
++            {
++                manager = Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("aa509086-5ca9-4c25-8f95-589d3c07b48a")));
++                Guid desktop;
++                return ((IVirtualDesktopManager)manager).GetWindowDesktopId(window, out desktop) == 0
++                           ? desktop : (Guid?)null;
++            }
++            catch (COMException) { return null; }
++            catch (InvalidCastException) { return null; }
++            finally
++            {
++                if (manager != null) Marshal.ReleaseComObject(manager);
++            }
++        }
++
++        internal static bool LeftFrame(IntPtr window)
++        {
++            int cloaked;
++            string name = Native.Class(window);
++            if (!Native.IsWindowVisible(window) || Native.DwmGetWindowAttribute(window, 14, out cloaked, 4) != 0 ||
++                cloaked == 0 || !NativeApplicationEnd.LeftFrame(name, true, Native.IsIconic(window), Guid.Empty))
++                return false; // Without asking the Shell.
++            return NativeApplicationEnd.LeftFrame(name, true, false, Of(window));
++        }
++    }
++}
+diff --git a/tests/native/windows/ApplicationEndTests.cs b/tests/native/windows/ApplicationEndTests.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..a3c241e0bd343e5e50c8783ed7b99bfa8aec7a75
+--- /dev/null
++++ b/tests/native/windows/ApplicationEndTests.cs
+@@ -0,0 +1,75 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.Collections.Generic;
++using System.Linq;
++
++namespace ComputerUse.Windows
++{
++    internal static class ApplicationEndTests
++    {
++        internal static void Run()
++        {
++            const double old = NativeApplicationEnd.StartupMs, recent = NativeApplicationEnd.StartupMs - 1;
++            State("ended", "ApplicationFrameHost", false, recent, "a Store app ends with its frame, however new the host is");
++            State("ended", "editor", true, recent, "an exited process has ended at once");
++            State("ended", "editor", false, old, "a process that stays without any window can only be started again");
++            State("starting", "editor", false, recent, "a splash screen can close before the first window opens");
++
++            Frame(true, "ApplicationFrameWindow", true, false, Guid.Empty, "the frame of a closed Store app");
++            Frame(false, "ApplicationFrameWindow", true, false, Guid.NewGuid(), "a window on another virtual desktop");
++            Frame(false, "ApplicationFrameWindow", true, false, null, "Windows did not tell the desktop");
++            Frame(false, "ApplicationFrameWindow", true, true, Guid.Empty, "a minimized window");
++            Frame(false, "ApplicationFrameWindow", false, false, Guid.Empty, "a window on the screen");
++            Frame(false, "Notepad", true, false, Guid.Empty, "a window that is no Store frame");
++
++            var kept = new NativeEndedWindows();
++            kept.Closed(Wire.Obj("application", "a", "surface", "splash"));
++            kept.Closed(Wire.Obj("application", "a", "surface", "main"));
++            kept.Closed(Wire.Obj("application", "b", "surface", "other"));
++            Require(Surfaces(kept) == "main,other", "the last closed window of each application goes to the next worker");
++            kept.Open("splash");
++            Require(Surfaces(kept) == "main,other", "an earlier window of the application says nothing of its last one");
++            kept.Open("main");
++            Require(Surfaces(kept) == "other", "a window that is there again did not end");
++
++            Require(NativeRuntime.ReadCapabilities.Contains("nativeApplicationLifetime"), "ended applications are reported");
++            Query(true, "includeEnded", true, "windowSummary", true);
++            Query(true, "includeEnded", true);
++            Query(true, "windowSummary", true);
++            Query(false, "includeEnded", "yes");
++            Query(false, "includeEnded", true, "windowTitle", "Fixture");
++            Query(false, "windowSummary", true, "launchSelector", "Fixture");
++        }
++
++        static string Surfaces(NativeEndedWindows kept)
++        {
++            return String.Join(",", kept.Checkpoint().Select(x => (string)Wire.Object(x)["surface"]).OrderBy(x => x));
++        }
++
++        static void State(string expected, string process, bool exited, double age, string message)
++        {
++            Require(NativeApplicationEnd.State(process, exited, age) == expected, message);
++        }
++
++        static void Frame(bool expected, string name, bool cloaked, bool minimized, Guid? desktop, string message)
++        {
++            Require(NativeApplicationEnd.LeftFrame(name, cloaked, minimized, desktop) == expected, message);
++        }
++
++        static void Query(bool accepted, params object[] extra)
++        {
++            var query = Wire.Obj("kind", "applications");
++            for (int n = 0; n < extra.Length; n += 2) query[(string)extra[n]] = extra[n + 1];
++            bool valid = true;
++            try { NativeQuerySchema.Validate(query); }
++            catch (Failure error) { valid = error.Code != "invalid_request"; }
++            Require(valid == accepted, "an application listing takes one scope: " + String.Join(",", query.Keys));
++        }
++
++        static void Require(bool condition, string message)
++        {
++            if (!condition) throw new Exception(message);
++        }
++    }
++}
+diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
+index a8fb1ddd388b649cf3273b92ba34c2ffaeffd3ee..73957f6b1e9537dd0d6709d00c562c39c1b2c282 100644
+--- a/tests/native/windows/IntentTests.cs
++++ b/tests/native/windows/IntentTests.cs
+@@ -1587,6 +1587,7 @@ namespace ComputerUse.Windows
+             WindowWalkTests.Run();
+             GeometryRecoveryTests.Run();
+             WindowLifetimeTests.Run();
++            ApplicationEndTests.Run();
+             PreviewHandoff.Check(false);
+             PreviewHandoff.Check(true);
+             PreviewHandoff.Check(false, false);
+diff --git a/tests/native/windows/IntentTests.csproj b/tests/native/windows/IntentTests.csproj
+index 5aba58263687900d49bb14b05ddb42887d0456f6..053a6a1f7dfa7c9785c567e70fe572c2ac998567 100644
+--- a/tests/native/windows/IntentTests.csproj
++++ b/tests/native/windows/IntentTests.csproj
+@@ -10,6 +10,8 @@
+   <ItemGroup>
+     <Compile Include="$(NativeSources)/Objects/NativeObservationScope.cs" />
+     <Compile Include="$(NativeSources)/Windowing/NativeProcessLifetime.cs" />
++    <Compile Include="$(NativeSources)/Windowing/NativeApplicationEnd.cs" />
++    <Compile Include="$(NativeSources)/Windowing/NativeEndedWindows.cs" />
+     <Compile Include="$(NativeSources)/Windowing/NativeShellWindows.cs" />
+     <Compile Include="$(NativeSources)/Windowing/NativeLaunchNames.cs" />
+     <Compile Include="$(NativeSources)/Windowing/NativeWindowWalk.cs" />
+diff --git a/tests/regression/test_windows_closed_apps.py b/tests/regression/test_windows_closed_apps.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..be2d2e220d939dea26d38200b66d4c94406d5af5
+--- /dev/null
++++ b/tests/regression/test_windows_closed_apps.py
+@@ -0,0 +1,192 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++"""On Windows a name opens an app again once it was closed, and only then."""
++
++import sys
++from pathlib import Path
++from types import SimpleNamespace
++from unittest.mock import AsyncMock
++
++import pytest
++from computer_use.client.computer import computer_for_controller
++from computer_use.client.factory import session_controller
++from computer_use.errors import ComputerUseError
++from computer_use.interaction.application_reopen import APP_REOPEN_HINT
++from computer_use.interaction.write.pipeline import WritePipeline
++from computer_use.protocol.directory import decode_directory
++from computer_use.session import operations
++
++sys.path.insert(0, str(Path(__file__).with_name("compatibility")))
++from compat_read_fixtures import element, snapshot  # noqa: E402
++from computer_use.interaction.read.accessibility.frame import NativeReadCapture  # noqa: E402
++from computer_use.native.contracts import Binding, Cleanup, OpenedOperation  # noqa: E402
++from computer_use.native.lifecycle import CallLifecycle  # noqa: E402
++
++OBSERVED = {"id": "observation", "startedAt": 1, "completedAt": 2}
++ENTRY = {"id": "installation:fixture", "displayName": "Fixture", "isRunning": False, "path": r"C:\Fixture\fixture.exe",
++         "identifier": "fixture.app"}
++
++
++class Desktop:
++    """The Windows driver's answers about one app: what it says follows ``state``."""
++
++    def __init__(self, lifetime=True):
++        self.capabilities = {"nativeCapture", "nativeWindowsApplicationLookup", "nativeApplicationWindowSummary",
++                             "nativeBackgroundApplicationReopen", *(["nativeApplicationLifetime"] if lifetime else [])}
++        self.connection = SimpleNamespace(session="session", session_identity=(1, "session"), platform="windows",
++                                          capabilities=self.capabilities)
++        self.platform = "windows"
++        self.calls = CallLifecycle(self)
++        self.connect = AsyncMock(return_value=Binding("session", None, None, None))
++        self.token, self.state, self.queries, self.shown = "application:1", "open", [], 1
++
++    async def begin_read(self, target, timeout):
++        self.calls.check_begin("read", "read", target)
++        return OpenedOperation("read", target)
++
++    async def finish(self, _token):
++        return Cleanup.COMPLETE
++
++    async def nodes(self, _token, target, _fields, _max_nodes, _max_depth, _timeout, **options):
++        root = element(target.node, "Window", "Fixture")
++        return NativeReadCapture(snapshot(target, nodes=[root], scope=options["scope_kind"]).capture)
++
++    def window(self):
++        return {key: f"{key}:{self.shown}" for key in ("window", "instance", "surface")}
++
++    def running(self):
++        return {"id": self.token, "displayName": "Fixture", "isRunning": True, "path": None, "identifier": "fixture.app",
++                "windows": [{"selector": self.window()["instance"], "window": self.window()["window"]}]}
++
++    async def directory(self, _token, _target, query, _timeout):
++        self.queries.append(query)
++        common = {"session": "session", "platform": "windows", "observed": OBSERVED, "stopReasons": []}
++        if query["kind"] == "applications":
++            if "launchSelector" in query:
++                rows = [ENTRY] if query["launchSelector"] in ("Fixture", "fixture.app") else []
++                return decode_directory({"kind": "applications", **common, "applications": rows,
++                                         "launchSelector": query["launchSelector"]})
++            rows = [self.running()] if self.state == "open" else []
++            if "windowSummary" in query:
++                rows = [{**row, "windowSummary": {"count": 1, "titles": ["Fixture"]}} for row in rows]
++            ended = {"endedApplications": [self.token] if self.state == "ended" else []}
++            return decode_directory({"kind": "applications", **common, "scope": "runningWindows", "applications": rows,
++                                     "nativeProcessNames": [{"application": row["id"], "name": "fixture"} for row in rows],
++                                     **(ended if query.get("includeEnded") else {})})
++        assert query["kind"] == "surfaces"
++        current = query["application"] == self.token
++        shown = [{**self.window(), "node": f"node:{self.shown}", "title": "Fixture", "kind": "window", "parent": None,
++                  "parentState": "none", "modal": False, "nativeWindow": True, "accessibility": True}]
++        shown = shown if current and self.state == "open" else []
++        return decode_directory({
++            "kind": "surfaces", **common, "application": query["application"], "surfaces": shown,
++            "rootDiscoveryComplete": True,
++            "endedWindows": [] if shown or self.state == "hidden" else [self.window()],
++            "provider": {"status": "available", "attribute": None, "writeStatus": None},
++            **({} if shown or self.state == "elsewhere" else {"windowless": self.state if current else "ended"}),
++        })
++
++
++@pytest.fixture
++def desk(monkeypatch, native_read):
++    monkeypatch.setattr(operations, "_guard", None)
++    port = Desktop()
++
++    async def launch(_intent, target, *_args, **_options):
++        assert port.state == "ended" and target.application == ENTRY["id"]
++        port.token, port.state, port.shown = "application:2", "open", 2
++        return {"dispatch": "dispatched", "detail": "The Windows desktop Shell opened a matching application window.",
++                "application": port.running()}
++
++    port.launch = AsyncMock(side_effect=launch)
++    monkeypatch.setattr(WritePipeline, "run_in_call", port.launch)
++    with computer_for_controller(session_controller(port)) as computer:
++        port.computer = computer
++        yield port
++
++
++def test_a_closed_app_is_started_again_by_its_name_once(desk):
++    computer = desk.computer
++    before = computer.app("Fixture")
++    assert "Tree: full" in before.read(view="tree").text
++    desk.state = "ended"
++
++    computer.list_apps()  # every task starts with this listing
++    again = computer.app("Fixture").read(view="tree")
++    assert "Tree: full" in again.text
++    computer.app("Fixture").read(view="tree")
++    desk.launch.assert_awaited_once()  # and never a second one
++    with pytest.raises(ComputerUseError) as old:
++        before.read()  # a handle of the closed one opens nothing
++    assert old.value.code == "stale_target"
++    desk.launch.assert_awaited_once()
++
++
++def test_a_read_of_a_closed_app_says_so_opens_nothing_and_names_no_reopen(desk):
++    computer = desk.computer
++    computer.app("Fixture").read(view="tree")
++    desk.state = "ended"
++    for _ in range(3):  # a check whether it closed, however often: it may not bring the app back
++        said = computer.app("Fixture").read(view="tree").text
++        assert "was closed" in said and "computer.list_apps()" in said
++        assert "app.reopen()" not in said
++    desk.launch.assert_not_awaited()
++
++
++def test_an_app_in_the_tray_gets_its_own_window_back_not_a_second_start(desk):
++    computer = desk.computer
++    computer.app("Fixture").read(view="tree")
++    desk.state = "hidden"
++    computer.list_apps()
++    said = computer.app("Fixture").read(view="tree").text
++    assert APP_REOPEN_HINT in said and "was closed" not in said
++    desk.launch.assert_not_awaited()
++
++
++def test_an_app_on_another_virtual_desktop_is_told_of_no_way_that_does_nothing(desk):
++    computer = desk.computer
++    computer.app("Fixture").read(view="tree")
++    desk.state = "elsewhere"  # one window closed, another is on a desktop that is not shown: the driver gives no reason
++    said = computer.app("Fixture").read(view="tree").text
++    assert "app.reopen()" not in said and "was closed" not in said
++    desk.launch.assert_not_awaited()
++
++
++def test_an_app_that_is_still_starting_is_not_started_twice(desk):
++    computer = desk.computer
++    computer.app("Fixture").read(view="tree")  # its splash window
++    desk.state = "starting"
++    computer.list_apps()
++    said = computer.app("Fixture").read(view="tree").text
++    assert "has no window yet" in said and "app.reopen()" not in said and "was closed" not in said
++    desk.launch.assert_not_awaited()
++    desk.state, desk.shown = "open", 2  # its first real window
++    assert "Tree: full" in computer.app("Fixture").read(view="tree").text
++    desk.launch.assert_not_awaited()
++
++
++def wire(**changes):
++    return {"kind": "applications", "session": "session", "platform": "windows", "observed": OBSERVED, "stopReasons": [],
++            "scope": "runningWindows", "applications": [], "endedApplications": ["application:1"], **changes}
++
++
++def test_the_protocol_takes_ended_apps_of_windows_and_none_that_contradicts_itself():
++    assert decode_directory(wire())["endedApplications"] == ["application:1"]
++    row = {"id": "application:1", "displayName": "Fixture", "isRunning": True, "path": None, "identifier": None}
++    for wrong in ({"applications": [row]}, {"endedApplications": ["instance:1"]}, {"platform": "linux"},
++                  {"platform": "macos"}, {"endedApplications": ["application:1"] * 2},
++                  {"windowTitle": {"title": "Fixture", "complete": True}}):
++        with pytest.raises(ValueError, match="conflicting ended application lifetime|application scope|caption"):
++            decode_directory(wire(**wrong))
++
++
++def test_only_windows_says_why_an_app_has_no_window_and_only_without_one():
++    surfaces = {"kind": "surfaces", "session": "session", "platform": "windows", "observed": OBSERVED, "stopReasons": [],
++                "application": "application:1", "surfaces": [], "rootDiscoveryComplete": True, "windowless": "ended",
++                "provider": {"status": "available", "attribute": None, "writeStatus": None}}
++    assert decode_directory(surfaces)["windowless"] == "ended"
++    shown = {"window": "w", "instance": "i", "surface": "s", "node": None, "title": "", "kind": "window", "parent": None,
++             "parentState": "none", "modal": None, "nativeWindow": True, "accessibility": False}
++    for wrong in ({"platform": "macos"}, {"platform": "linux"}, {"surfaces": [shown]}):
++        with pytest.raises(ValueError, match="windowless"):
++            decode_directory({**surfaces, **wrong})

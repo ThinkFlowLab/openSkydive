@@ -68,6 +68,7 @@ _APP = re.compile(r"computer\.app\(\s*(?:(\d+)|\"([^\"\n]*)\"|'([^'\n]*)')")
 _ANY_APP = re.compile(r"computer\.app\b")
 _READ = re.compile(r"\.read\(")
 _TREE_WHOLE = re.compile(r"^Tree: full\b", re.M)
+_WINDOW_LINE = re.compile(r"^Window \d+\b", re.M)
 _ERROR_LINE = re.compile(r"^ComputerUseError", re.M)  # the driver's error, not a window's text in the tree
 _HEADER_ID = re.compile(r"""Window \d+(?:: "(?:[^"\\]|\\.)*")?, App: "(?:[^"\\]|\\.)*"(?: \([^()]*\))?; computer\.app\('([^'\\\n]+)'\)""")
 _OTHER_PART = re.compile(r"""App: |Action \[|Element \d+:|Captured text |Scope: application menu|Window \d+(?:: "(?:[^"\\]|\\.)*")?, App: """)
@@ -79,6 +80,11 @@ _LISTED = re.compile(r"app=(\d+) '([^'\n]*)'")  # an apps list's line: the sessi
 def shows_window(text: str) -> bool:
     """Whether a read's result has the whole tree of a window."""
     return _TREE_WHOLE.search(text) is not None and _ERROR_LINE.search(text) is None
+
+
+def names_a_window(text: str) -> bool:
+    """Whether a read's result shows the app has a window: its tree, or the windows to choose from."""
+    return shows_window(text) or _WINDOW_LINE.search(text) is not None
 
 
 def ids_of_whole_reads(text: str) -> set:

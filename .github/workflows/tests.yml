@@ -448,6 +448,7 @@ jobs:
             tests/unit_tests/test_element_click_settle.py \
             tests/unit_tests/test_prestart_python_worker.py \
             tests/regression/test_windows_native_build.py \
+            tests/regression/test_windows_closed_apps.py \
             tests/regression/test_windows_input_guard.py \
             tests/regression/test_windows_virtual_input.py \
             tests/regression/test_windows_worker_input.py \
