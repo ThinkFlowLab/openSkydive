@@ -8,6 +8,7 @@ import json
 import logging
 import sys
 import time
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -53,7 +54,9 @@ WATCH_EVERY = 0.25  # how often to look for your mouse and keyboard while the ag
 # The Linux driver may bring an app forward and use the real mouse and keyboard for its input, and its receipt does not say so.
 APP_INPUT_TAKES_OVER = sys.platform.startswith("linux")
 DEFAULT_MODE = "act"
-RECAP = 'Earlier in this task you were asked: "{request}". It ended with: "{summary}". Carry on from there.'
+RECAP = 'Earlier in this task you were asked: "{request}". It ended with: "{summary}".'
+CARRY_ON = " Carry on from there.\n\n"
+UNHEARD_MOST = 10  # turns of a task that the model gets a recap of at once: the newest ones
 PAUSED_BY_USER = Message("paused.byButton")
 DRIVING_OFF = Message("failed.notDriven")
 NO_LIVE_VOICE = Message("voiceOff.notSetUp")
@@ -70,14 +73,14 @@ VOICE_STEER_WAIT_S = 3.0  # how long a spoken change waits for the app to send i
 VOICE_ANSWER_WAIT_S = 2.0  # how long a spoken answer waits for the overlay to answer the question with it
 
 
-def _with_recap(command: Command, text: str) -> str:
-    """The follow-up, after what the app says the task asked for and how it ended, when it says."""
+def _recap(command: Command) -> str:
+    """What the app says the turn before this one asked for and how it ended; "" when it does not say."""
     request = command.fields.get("previous_request")
     summary = command.fields.get("previous_summary")
     if not isinstance(request, str) or not request.strip():
-        return text
+        return ""
     summary = summary.strip() if isinstance(summary, str) and summary.strip() else "no summary"
-    return RECAP.format(request=request.strip(), summary=summary) + "\n\n" + text
+    return RECAP.format(request=request.strip(), summary=summary)
 
 
 UI_PICTURES = "confirm_picture"  # the overlay shows a question's picture, and allows nothing without it
@@ -250,12 +253,14 @@ class Session:
         self._last_request = ""
         self._requests: list[str] = [""]  # the words of the newest task and of every change it took, typed or said
         self._asked_for = ""  # the words of the task being begun
-        self._instant = instant
+        self._instant = instant and driving is not None and instant_target is not None
         self._instant_target = instant_target
         self._run_log_folder = run_log_folder
         self._on_instant_timing = on_instant_timing
         self._instant_cache: CachedWindowBinding | None = None
-        self._instant_tasks: set[str] = set()  # tasks handled locally by InstantAgent, not yet seen by the planner
+        # The recaps of the turns that the planner has not seen, for each task whose last turn is one of them.
+        self._unheard: dict[str, deque[str]] = {}
+        self._came_with = ("", "")  # the last follow-up's task and the recap that came with it
         self._voice_steers: list[tuple[str, str, asyncio.Future]] = []  # spoken changes that voice waits for
         self._spoken_changes: list[tuple[str, str]] = []  # those handed to the app and not yet sent on, also after that wait
         self.live: LiveVoice | None = live_voice(self._voice_hands(), emit) if live_voice is not None else None
@@ -363,27 +368,20 @@ class Session:
     async def _start(self, command: Command) -> None:
         self._take_mode(command)
         self._conversations[command.task] = uuid4().hex
-        if (
-            self._instant
-            and self._driving is not None
-            and self._instant_target is not None
-            and not self._brain_stopped
-            and not self._private
-            and command.fields.get("early") is not True
-        ):
-            started_at = time.perf_counter()
-            planned = await self._instant_step(command)
-            if planned is not None:
-                step, lookup_ms, build_ms = planned
-                await self._run_instant(
-                    command,
-                    step,
-                    started_at=started_at,
-                    target_lookup_ms=lookup_ms,
-                    build_step_ms=build_ms,
-                )
-                return
-        await self._ask(command, command.text)
+        if not await self._without_model(command):
+            await self._ask(command, command.text)
+
+    async def _without_model(self, command: Command) -> bool:
+        """Whether the request is an instant command, which then runs here."""
+        if not self._instant or self._brain_stopped or self._private or command.fields.get("early") is True:
+            return False
+        started_at = time.perf_counter()
+        planned = await self._instant_step(command)
+        if planned is None:
+            return False
+        step, lookup_ms, build_ms = planned
+        await self._run_instant(command, step, started_at=started_at, target_lookup_ms=lookup_ms, build_step_ms=build_ms)
+        return True
 
     async def _ask(self, command: Command, text: str) -> None:
         """Runs a request; ``text``: its words, with what came before them when the agent has no memory of it."""
@@ -413,7 +411,7 @@ class Session:
         self._instant_cache = None
 
     async def _instant_step(self, command: Command) -> tuple[InstantStep, float, float] | None:
-        """Match a fresh finalized request and bind its concrete target window; None falls back to the planner."""
+        """Match a finalized request and bind its concrete target window; None falls back to the planner."""
         intent = instant_mod.match(command.text)
         if intent is None:
             return None
@@ -466,7 +464,7 @@ class Session:
         build_step_ms: float = 0.0,
     ) -> None:
         self._asked_for = command.text
-        self._instant_tasks.add(command.task)
+        self._unheard.setdefault(command.task, deque(maxlen=UNHEARD_MOST))
 
         async def recheck() -> str | None:
             if self._private:
@@ -515,11 +513,10 @@ class Session:
                 raise AgentFailed(BRAIN_PRIVATE)
             if self._private:
                 return Message("done.privateNow")
-            self._instant_tasks.discard(command.task)
             if self._mode == "act" and not self._background:
                 authorize.bring_forward_with(self._show)
             self._say_model()
-            return await self._agent.run(self._request(command, command.text), conversation_id, on_event, authorize)
+            return await self._agent.run(self._request(command, self._with_recaps(command)), conversation_id, on_event, authorize)
 
         run_log = (
             RunLog.start(self._run_log_folder, clock=time.perf_counter)
@@ -587,14 +584,27 @@ class Session:
             self._emit(Event("steer", {"task": command.task, "state": "not_taken"}))
             self._voice_steer_sent(command, False)
             return
-        text = command.text
-        if command.task not in self._conversations or command.task in self._instant_tasks:
-            # A bridge started after the task began (for example after a model change) or a task whose
-            # initial turn ran locally via InstantAgent has not been seen by the planner yet, so include the recap once.
-            self._instant_tasks.discard(command.task)
-            self._conversations.setdefault(command.task, uuid4().hex)
-            text = _with_recap(command, text)
-        await self._ask(command, text)
+        await self._next_turn(command)
+
+    async def _next_turn(self, command: Command) -> None:
+        """A request that follows a finished task."""
+        if command.task not in self._conversations:  # a bridge started since, for example after a model change
+            self._conversations[command.task] = uuid4().hex
+            self._unheard[command.task] = deque(maxlen=UNHEARD_MOST)
+        recap = _recap(command)
+        came_with = command.task, recap
+        again = came_with == self._came_with and not self._last_request  # Retry: the failed request, with the recap it had
+        self._came_with = came_with
+        if recap and not again and command.task in self._unheard:
+            self._unheard[command.task].append(recap)
+        if await self._without_model(command):
+            return
+        await self._ask(command, self._with_recaps(command))
+
+    def _with_recaps(self, command: Command) -> str:
+        """The request, after a recap of the turns that the agent, which gets it now, has not seen."""
+        recaps = self._unheard.pop(command.task, ())
+        return "\n".join(recaps) + CARRY_ON + command.text if recaps else command.text
 
     def _go_on_after_typing(self) -> None:
         """Sending a typed change hands the desk back, as Resume does, when typing it is what paused the task. A pause

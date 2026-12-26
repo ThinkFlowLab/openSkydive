@@ -864,9 +864,11 @@ fn handle_key_line(app: &AppHandle, line: &str) -> bool {
     }
 }
 
-fn chatgpt_plan(bridge: PathBuf, config: &std::path::Path) -> Plan {
+/// `folder`: the system's own settings folder, also where `OPENSKYDIVE_HOME` names another. Every copy of the app shares the
+/// keychain, so all of them need the same lock.
+fn chatgpt_plan(bridge: PathBuf, folder: &std::path::Path) -> Plan {
     let helper = chatgpt::Helper::new(move || Invocation::chatgpt_account(&bridge, cfg!(windows)));
-    Plan::new(Arc::new(SystemVault), Arc::new(helper), config.join("chatgpt.lock"), chatgpt::clock)
+    Plan::new(Arc::new(SystemVault), Arc::new(helper), folder.join("chatgpt.lock"), chatgpt::clock)
 }
 
 /// Answers the bridge's question for a ChatGPT token. True when the line was one.
@@ -2772,7 +2774,7 @@ pub fn run() {
                 bound: Mutex::new(HashMap::new()),
                 key_trouble: Mutex::default(),
                 remote: Mutex::new(None),
-                plan: Arc::new(chatgpt_plan(bridge_dir(app.path().resource_dir().ok()), &config)),
+                plan: Arc::new(chatgpt_plan(bridge_dir(app.path().resource_dir().ok()), &app.path().app_config_dir()?)),
                 pending_remote: remote::Waiting::default(),
                 pending_mode: remote::Waiting::default(),
                 callers: Mutex::default(),
