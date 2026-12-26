@@ -4,7 +4,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Protocol
+from typing import Literal, Protocol
 
 from ..messages import Message
 
@@ -19,13 +19,21 @@ class Sound(Protocol):
     def set_muted(self, muted: bool) -> None: ...
 
 
+Wish = Literal["play", "pause", "next", "previous"]
+
+
+class Media(Protocol):
+    def ask(self, wish: Wish) -> bool: ...  # whether a player did it; False: there is none, or it did not
+
+
 @dataclass(frozen=True)
 class Computer:
-    """What a local command gets to work with."""
+    """What a local command gets to work with. ``None``: this system has no way to do it."""
 
     sound: Sound
     now: Callable[[], datetime]
     open_page: Callable[[str], bool]  # in the default browser; whether one took it
+    media: Media | None
 
 
 @dataclass(frozen=True)
@@ -39,6 +47,10 @@ class Reply:
         return self.message.worded(self.chinese) if zh else self.message
 
 
+def everywhere(computer: Computer) -> bool:
+    return True
+
+
 @dataclass(frozen=True)
 class Local:
     action: str
@@ -46,3 +58,4 @@ class Local:
     title: Reply
     do: Callable[[re.Match[str], Computer], Reply | None]  # None: these words are for the model after all
     acts: bool  # it changes or opens something: only in Act mode, and not where every step is asked about
+    offered: Callable[[Computer], bool] = everywhere  # where not, the whole request is for the agent

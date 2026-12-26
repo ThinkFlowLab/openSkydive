@@ -383,13 +383,13 @@ class Session:
         return True
 
     async def _run_local(self, command: Command, computer: Computer) -> bool:
-        """Runs a command that needs no window. One that changes something is for the agent where each step is asked about
-        and in Private mode, which shares one app and not the computer."""
+        """Runs a command that needs no window. One that this computer has no way to do is for the agent, and so is one that
+        changes something where each step is asked about and in Private mode, which shares one app and not the computer."""
         found = instant_mod.match_local(command.text, _language_name(command))
         if found is None:
             return False
         local, heard, zh = found
-        if local.acts and (self._confirm_all or isinstance(self._scope, OneApp)):
+        if not local.offered(computer) or (local.acts and (self._confirm_all or isinstance(self._scope, OneApp))):
             return False
         self._asked_for = command.text
         self._unheard.setdefault(command.task, deque(maxlen=UNHEARD_MOST))

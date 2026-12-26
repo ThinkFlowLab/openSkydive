@@ -1203,7 +1203,11 @@
       "unmute": "取消静音",
       "answer": "回答",
       "openSite": "打开网站",
-      "searchSite": "搜索网站"
+      "searchSite": "搜索网站",
+      "musicPlay": "播放音乐",
+      "musicPause": "暂停音乐",
+      "musicNext": "下一首",
+      "musicPrevious": "上一首"
     },
     "done": {
       "done": "已完成",
@@ -1273,7 +1277,11 @@
       "date": "今天是 {date}。",
       "result": "{result}。",
       "siteOpened": "正在浏览器中打开 {page}。",
-      "siteSearched": "正在浏览器中搜索 {site}。"
+      "siteSearched": "正在浏览器中搜索 {site}。",
+      "musicPlay": "正在播放音乐。",
+      "musicPause": "音乐已暂停。",
+      "musicNext": "已切到下一首。",
+      "musicPrevious": "已切到上一首。"
     },
     "setup": {
       "unreached": "无法连接 {address}：{why}",

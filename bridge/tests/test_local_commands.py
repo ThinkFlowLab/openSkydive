@@ -40,7 +40,7 @@ def computer(sound: FakeSound, pages: list[str] | None = None) -> Computer:
         if pages is not None:
             pages.append(address)
         return pages is not None
-    return Computer(sound=sound, now=lambda: datetime(2026, 12, 6, 16, 4), open_page=open_page)
+    return Computer(sound=sound, now=lambda: datetime(2026, 12, 6, 16, 4), open_page=open_page, media=None)
 
 
 def said(words: str, sound: FakeSound | None = None) -> str | None:
@@ -183,20 +183,20 @@ def test_each_system_has_its_own_sound(platform, kind):
     (computer_sound.LinuxSound(), "Volume: front-left: 27525 /  42% / -22.61 dB,   front-right: 27525 /  42%", 42),
 ))
 def test_the_volume_is_read_from_the_systems_own_tool(monkeypatch, sound, answer, level):
-    monkeypatch.setattr(computer_sound, "_asked", lambda *command: answer)
+    monkeypatch.setattr(computer_sound, "asked", lambda *command: answer)
     assert sound.volume() == level
 
 
 @pytest.mark.parametrize("sound", (computer_sound.MacSound(), computer_sound.LinuxSound()))
 def test_an_output_without_a_volume_is_no_volume(monkeypatch, sound):
-    monkeypatch.setattr(computer_sound, "_asked", lambda *command: "missing value")
+    monkeypatch.setattr(computer_sound, "asked", lambda *command: "missing value")
     with pytest.raises(CannotDo):
         sound.volume()
 
 
 def test_a_tool_that_is_missing_or_fails_is_named():
     with pytest.raises(CannotDo, match="openskydive-no-such-tool"):
-        computer_sound._asked("openskydive-no-such-tool")
+        computer_sound.asked("openskydive-no-such-tool")
 
 
 def test_no_file_has_a_broken_letter():
