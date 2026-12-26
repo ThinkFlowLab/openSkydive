@@ -113,12 +113,48 @@ describe("a press aimed at Pause", () => {
 });
 
 describe("a press aimed at a button that another one replaced", () => {
-  it.each([[0, "Send"], [100, "Send"], [499, "Send"], [499, "Skip"]])("does not answer a question that came %d ms before it, with %s", (ms, name) => {
+  it.each([0, 100, 499])("does not approve a question that came %d ms before it", (ms) => {
     settle(...started, step);
     show(state([...started, step, question("c1")]));
     now += ms;
-    click(button(name));
+    click(button("Send"));
     expect(intents).toEqual([]);
+  });
+
+  it("does not approve a question that comes under a click on Stop: it stops, or does nothing", async () => {
+    // Stop's button and then Allow's under the same pointer, whenever in the click the question comes.
+    for (const between of ["before the press", "during the press"]) {
+      intents.length = 0;
+      settle(...started, step);
+      const stop = button("Stop");
+      stop.getBoundingClientRect = () => new DOMRect(0, 0, 80, 32);
+      if (between === "during the press") send("mousedown", stop, 1);
+      stop.getBoundingClientRect = () => new DOMRect(300, 0, 80, 32);
+      show(state([...started, step, question("c1")]));
+      await Promise.resolve();
+      const allow = button("Send");
+      if (between === "before the press") send("mousedown", allow, 1);
+      now += 50;
+      send("click", allow, 1);
+      expect(intents, between).toEqual(between === "during the press" ? [{ type: "stop" }] : []);
+    }
+  });
+
+  it("skips the question at once: nothing is done", () => {
+    settle(...started, step);
+    show(state([...started, step, question("c1")]));
+    click(button("Skip"));
+    expect(intents).toEqual([{ type: "answer", allow: false }]);
+  });
+
+  it.each(["Send", "Skip"])("does not answer the next question with the second click of a double-click on %s", (name) => {
+    settle(...started, question("c1"));
+    click(button(name));
+    const answered: OverlayInput = { type: "ui/answer", allow: name === "Send" };
+    show(state([...started, question("c1"), answered, question("c2")]));
+    now += 100;
+    click(button(name), 2);
+    expect(intents).toHaveLength(1);
   });
 
   it("answers a question that has been there for half a second", () => {
@@ -156,10 +192,10 @@ describe("a press aimed at a button that another one replaced", () => {
     expect(intents).toEqual([]);
   });
 
-  it.each(["Send", "Skip"])("does not answer with %s in the panel, where another part of the panel was before the question", (name) => {
+  it("does not approve in the panel, where another part of the panel was before the question", () => {
     settle(...started, step, inPanel);
     show(state([...started, step, inPanel, question("c1"), seen]));
-    click(button(name, "[data-part=ask-foot]"));
+    click(button("Send", "[data-part=ask-foot]"));
     expect(intents).toEqual([]);
   });
 
@@ -204,13 +240,45 @@ describe("a press aimed at a button that another one replaced", () => {
     expect(intents).toEqual([{ type: "answer", allow: true }]);
   });
 
-  it("does not skip in the panel, where Skip slides into Allow's place", () => {
+  it("does not approve in the panel that has just taken the pill's place, though the question was there before", () => {
     const ask = "[data-part=ask-foot] .actions";
-    settle(...started, question("c1"), inPanel);
-    const open = state([...started, question("c1"), inPanel]);
-    show({ ...open, confirm: { ...open.confirm!, picture: "pending" } });
-    click(button("Skip", ask));
+    settle(...started, step, inPanel, question("c1"), seen);
+    settle(...started, step, inPanel, question("c1"), seen, { type: "ui/close" });
+    show(state([...started, step, inPanel, question("c1"), seen]));
+    expect(button("Send", ask).dataset["early"]).toBe("true");
+    click(button("Send", ask));
     expect(intents).toEqual([]);
+    now += 500;
+    click(button("Send", ask));
+    expect(intents).toEqual([{ type: "answer", allow: true }]);
+  });
+
+  const dryStep: OverlayInput = { type: "step", task: "t1", n: 1, title: "Writing the reply", dry: true };
+  const voiceOn: OverlayInput = { type: "live_voice", on: true, connected: true, spent_usd: 0, reason: "", voice_provider: "gemini" };
+  it.each<[string, OverlayInput[], OverlayInput, Intent]>([
+    ["Retry", [step], { type: "failed", task: "t1", reason: "The model did not answer", detail: "" }, { type: "retry" }],
+    ["Run it for real", [dryStep, inPanel], done, { type: "runForReal" }],
+    ["Yes, that is right", [voiceOn], { type: "voice_number", id: "n1", question: "I heard 1500. Is that right?", note: "" }, { type: "answerNumber", id: "n1", yes: true }],
+  ])("does not press %s in its first half second", (name, before, comes, pressed) => {
+    settle(...started, ...before);
+    show(state([...started, ...before, comes]));
+    now += 499 - 50;
+    click(button(name, ":scope"));
+    expect(intents).toEqual([]);
+    now += 1000;
+    click(button(name, ":scope"));
+    expect(intents).toEqual([pressed]);
+  });
+
+  it.each<[string, OverlayInput[], OverlayInput, Intent]>([
+    ["Resume", [step], paused(true), { type: "resume" }],
+    ["Dismiss", [step], done, { type: "dismiss" }],
+    ["No, that is wrong", [voiceOn], { type: "voice_number", id: "n1", question: "I heard 1500. Is that right?", note: "" }, { type: "answerNumber", id: "n1", yes: false }],
+  ])("presses %s at once", (name, before, comes, pressed) => {
+    settle(...started, ...before);
+    show(state([...started, ...before, comes]));
+    click(button(name, ":scope"));
+    expect(intents).toEqual([pressed]);
   });
 });
 
@@ -504,23 +572,22 @@ describe("a button that takes no click yet", () => {
     pass(1000);
     expect(early()).toEqual([]);
     show(state([...started, step, question("c1")]));
-    expect(early()).toEqual(["Send", "Skip"]);
+    expect(early()).toEqual(["Send"]);
     pass(499);
-    expect(early()).toEqual(["Send", "Skip"]);
+    expect(early()).toEqual(["Send"]);
     pass(1);
     expect(early()).toEqual([]);
     click(button("Send"));
     expect(intents).toEqual([{ type: "answer", allow: true }]);
   });
 
-  it("is never Stop, and is every other button once the panel takes the pill's place", () => {
+  it("is none that lets the agent do nothing, also once the panel takes the pill's place", () => {
     show(state([...started, step]));
     pass(1000);
     show(state([...started, step, inPanel]));
-    expect(button("Stop", "[data-part=panel]").dataset["atOnce"]).toBe("true");
-    expect(early("[data-part=panel]")).toContain("Settings");
-    pass(500);
     expect(early("[data-part=panel]")).toEqual([]);
+    click(button("Settings", "[data-part=panel]"));
+    expect(intents).toEqual([{ type: "openPane", pane: "models" }]);
   });
 
   it("says for a moment that it took no click", () => {
@@ -537,11 +604,13 @@ describe("a button that takes no click yet", () => {
     expect(intents).toEqual([{ type: "answer", allow: true }]);
   });
 
-  it("says so for a click on the bar that has just opened too", () => {
+  it("says so for the second click of a double-click that opened the panel too", () => {
     show(state([...started, step]));
     pass(1000);
+    click(button("Expand"));
+    intents.length = 0;
     show(state([...started, step, inPanel]));
-    click(button("Settings", "[data-part=panel]"));
+    click(button("Settings", "[data-part=panel]"), 2);
     expect(button("Settings", "[data-part=panel]").dataset["missed"]).toBe("true");
     expect(intents).toEqual([]);
   });

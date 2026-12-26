@@ -156,6 +156,8 @@ interface ButtonSpec {
   listens?: boolean;
   /** It takes a pointer's click however short it has been there (`Aim`). */
   atOnce?: true;
+  /** It lets the agent act: it takes no pointer's click until it could have been aimed at (`Aim`). */
+  waits?: true;
 }
 
 type ButtonName = keyof UiText["bar"]["buttons"];
@@ -170,8 +172,8 @@ const BUTTONS: Record<ButtonName, Omit<ButtonSpec, "label" | "tooltip">> = {
   stop: { intent: { type: "stop" }, icon: "stop", key: "stop", atOnce: true },
   resume: { intent: { type: "resume" }, icon: "resume", primary: true, key: "pause" },
   dismiss: { intent: { type: "dismiss" }, icon: "dismiss" },
-  retry: { intent: { type: "retry" }, icon: "retry", key: "rerun" },
-  runForReal: { intent: { type: "runForReal" }, primary: true },
+  retry: { intent: { type: "retry" }, icon: "retry", key: "rerun", waits: true },
+  runForReal: { intent: { type: "runForReal" }, primary: true, waits: true },
 };
 
 const barText = ({ uiLocale }: OverlayState): UiText["bar"] => textIn(uiLocale).bar;
@@ -294,11 +296,12 @@ interface PlacedButton {
   node: HTMLButtonElement;
   spot: string;
   since: number;
+  waits: boolean;
 }
 
 /**
  * A row of buttons. A button that stays keeps its element, so a press on it is not lost when others come or go, and
- * one that comes or moves takes no pointer's click until it could have been aimed at (`Aim`).
+ * one that lets the agent act takes no pointer's click until it could have been aimed at where it is (`Aim`).
  */
 class ButtonRow {
   readonly node = el("span", { class: "actions" });
@@ -321,7 +324,7 @@ class ButtonRow {
       const kept = before.find((button) => button.key === keys[i]);
       if (kept !== undefined && spec.icon !== undefined) setChip(kept.node, spec.label, hintOf(spec, labels));
     });
-    if (keys.join() === before.map(({ key }) => key).join()) return;
+    if (keys.join() === before.map(({ key }) => key).join()) return this.settle(); // it may have come back with its pill or panel
     const spots = this.spots(specs);
     const since = spots.map((spot) => before.find((button) => button.spot === spot)?.since ?? this.aim.now());
     this.placed = specs.map((spec, i) => {
@@ -348,7 +351,7 @@ class ButtonRow {
 
   /** Greys the buttons that take no click yet. */
   private settle(): void {
-    for (const button of this.placed) this.aim.settle(button.node, () => button.since);
+    for (const button of this.placed) if (button.waits) this.aim.settle(button.node, () => button.since);
   }
 
   /** Where each button is: it stays there while it and all between it and the fixed end stay the same. */
@@ -359,10 +362,10 @@ class ButtonRow {
 
   private draw(spec: ButtonSpec, key: string, hint: string, now: Pick<PlacedButton, "spot" | "since">): PlacedButton {
     const send: Emit = (intent) => {
-      if (this.aim.meantFor(button.since)) this.emit(intent);
+      if (this.aim.meantFor(button.since, button.waits)) this.emit(intent);
       else this.aim.missed(button.node);
     };
-    const button: PlacedButton = { key, node: buttonFor(spec, send, hint), ...now };
+    const button: PlacedButton = { key, node: buttonFor(spec, send, hint), waits: spec.waits === true, ...now };
     return button;
   }
 
@@ -741,7 +744,7 @@ function answerButtons(state: OverlayState): ButtonSpec[] {
   const skip: ButtonSpec = { label: barText(state).ask.skip, intent: { type: "answer", allow: false }, key: "skip", answers: confirm.id };
   const off = !canAllow(state);
   if (off && confirm.picture !== "none") return [skip];
-  return [{ label: wordsOf(confirm, "allow", state.uiLocale), intent: { type: "answer", allow: true }, primary: true, key: "allow", answers: confirm.id, off }, skip];
+  return [{ label: wordsOf(confirm, "allow", state.uiLocale), intent: { type: "answer", allow: true }, primary: true, key: "allow", answers: confirm.id, off, waits: true }, skip];
 }
 
 function numberButtons(state: OverlayState): ButtonSpec[] {
@@ -750,7 +753,7 @@ function numberButtons(state: OverlayState): ButtonSpec[] {
   const { id } = voiceNumber;
   const { yes, no } = barText(state).number;
   return [
-    { label: yes, intent: { type: "answerNumber", id, yes: true }, primary: true, answers: id },
+    { label: yes, intent: { type: "answerNumber", id, yes: true }, primary: true, answers: id, waits: true },
     { label: no, intent: { type: "answerNumber", id, yes: false }, answers: id },
   ];
 }
