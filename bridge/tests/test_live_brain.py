@@ -5249,3 +5249,37 @@ def test_a_new_instruction_that_came_before_a_drop_is_no_part_of_the_record():
     words = [s[1] for s in sent(1) if s[0] == "text"]
     record = next(w for w in words if w.startswith(live_brain.EARLIER))
     assert "Use blue instead" not in record and any(w.lstrip().startswith("[STEERING]") and "Use blue instead" in w for w in words)
+
+
+def test_the_header_of_a_second_read_does_not_take_its_rows_either():
+    supplement = 'Window 2: "Palette" (App-level supplement); window=2'
+    read = 'Window 0: "note.txt", App: "gedit"\n%s\nImage: Window 0\nTree: full\n\t%s button Rename\n%s\n\t55 button Brush'
+    lines = live_brain._lines_of_window("\n".join(read % (supplement, n, supplement) for n in (17, 18)), 0)
+    assert "\t17 button Rename" in lines and "\t18 button Rename" in lines and "\t55 button Brush" not in lines
+
+
+@pytest.mark.parametrize("text, view", [
+    ("Image: Window 0\nTree: full\n0 window A\nImage: Window 1\nTree: full\n0 window B", [1]), ("Image: windows 0, 2\nTree: full", [0, 2]),
+    ("Image: windows 0, 1\nTree: full\nWindow 1: \"\"; window=1\nWindow 0: \"\"; window=0\nBlocked by: 1", [1]), ("Image: window 1016x837 px", [])])
+def test_which_windows_a_result_shows_in_its_last_picture(text, view):
+    assert live_brain._windows_in_view(text) == view
+
+
+def test_a_row_under_no_window_is_found_when_two_are_in_view():
+    b, _ = _in_the_question()
+    b._keep_tree(1, "Tree: full\n\t9 button Rename")
+    b._in_view[1] = [0, 1]
+    assert b._click_args(1, {"app": 1, "title": "Click Rename", "at": [750, 680]})["element"] == 9
+
+
+@pytest.mark.parametrize("said, pictures, kept", [
+    ("Window 3\nTree: unavailable", 1, True), ("Window 3\nTree: unavailable", 0, False),
+    ("ComputerUseError: read [Window 3]: The window did not answer.", 1, False)])
+def test_after_a_drop_a_look_with_no_list_counts_only_with_a_picture_and_no_error(said, pictures, kept):
+    b = brain([[act(1, "look", app=1)], [act(2, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Task"}]
+    ask(b, history)
+    look = _drops_after(b, history, "w", png(10, 10))
+    history += result("c1", "w", png(10, 10)) + result(look["id"], said, *[png(10, 11)][:pictures])
+    assert ask(b, history).calls[0]["id"] == "c2"
+    assert (said in str(sent(1)).replace("\\n", "\n")) is kept and (b._windows.get(1) == 3) is kept

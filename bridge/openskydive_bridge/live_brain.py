@@ -803,6 +803,7 @@ OTHER_WINDOWS = ("This is window {shown} of the app. Its other windows: {others}
 
 
 _IMAGE_OF = re.compile(r"^Image: [Ww]indows? (\d+(?:, \d+)*)$", re.M)
+_HEADER_START = re.compile(r"App: |Window \d+[^\n]*, App: ")
 _BLOCKED = re.compile(r"Blocked by: \d")
 _PART = re.compile(r"Window (\d+)(?=[:,]|$)(?![^\n]*\((?:[^()\n]*, )?(?:not expanded|outside read scope)\b)")
 
@@ -810,7 +811,7 @@ _PART = re.compile(r"Window (\d+)(?=[:,]|$)(?![^\n]*\((?:[^()\n]*, )?(?:not expa
 def _lines_of_window(tree: str, seen: int) -> list[str]:
     part, lines, body = seen, [], False
     for line in tree.splitlines():
-        body = line.startswith("Tree:") or body and not line.startswith("Image:")
+        body = line.startswith("Tree:") or body and not _HEADER_START.match(line)
         headed = None if not body and "(App-level supplement)" in line else _PART.match(line)
         part = int(headed[1]) if headed else part
         lines += [line] if part == seen else []
@@ -820,7 +821,7 @@ def _lines_of_window(tree: str, seen: int) -> list[str]:
 def _windows_in_view(text: str) -> list[int]:
     images = list(_IMAGE_OF.finditer(text))
     shown = [int(n) for n in images[-1][1].split(", ")] if images else []
-    return [n for n in shown if not any(_BLOCKED.match(line) for line in _lines_of_window(text[images[-1].end():], n))] or shown
+    return [n for n in shown if not any(_BLOCKED.match(line) for line in _lines_of_window(text[images[-1].end():], n))]
 
 
 def _shown_window(text: str) -> int | None:
@@ -2596,7 +2597,7 @@ class LiveBrain:
         aimed = args.get("element") is not None or args.get("at") is not None
         lists, seen = self._lists(app)[:2 if aimed else None], self._windows.get(app, 0)
         view = self._in_view.get(app, [seen])
-        of_seen = lists if not aimed or seen is None else ["\n".join(dict.fromkeys(line for n in view for line in _lines_of_window(tree, n))) for tree in lists]
+        of_seen = lists if not aimed or seen is None else ["\n".join(line for n in view for line in _lines_of_window(tree, n)) for tree in lists]
         titled = (_as_titled(args, tree) for tree in of_seen)
         found = next((given for given in titled if given != args), args)
         number = found.get("element")
