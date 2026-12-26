@@ -61,6 +61,11 @@ class Run:
         if not self.ended:
             self._emit(self._mapper.dry_step(title))
 
+    def waits(self, title: Message) -> None:
+        """Show a step that is openSkydive's own, and not the agent's."""
+        if not self.ended:
+            self._emit(self._mapper.own_step(title))
+
     def guided(self, title: str, code: str = "") -> None:
         """Show a step for the user to do themselves, circled on screen where the agent can say where."""
         if self.ended:
