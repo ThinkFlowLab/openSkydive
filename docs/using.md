@@ -57,6 +57,17 @@ only Replace does not, as in find and replace. For a hard guarantee, turn on Set
 every click or keystroke*. With it on, every step that changes anything waits for you. On macOS, a save, submit or send
 that an edit request does not name asks as well, also with *Ask before sending, deleting or paying* off.
 
+A click at a point, as on a page drawn as one picture, has no button name to go by. Before a step that clicks at a point,
+openSkydive reads the text there, or up to 24 pixels beside it, on your computer. It asks when that text names something
+risky, such as a price. It does not ask in these cases:
+
+- The text cannot be read. On Linux this needs the `local-ocr` extra.
+- One such read took longer than 8 seconds: the clicks of that task are not read any more.
+- The button shows only a picture.
+- The step's code does not write out the point or the app, names the app in another way than the last look did, or is a `run_plan` step.
+- The last pictures the agent was given do not show that window, or there was a separate one for each of several windows.
+- An earlier click of the same step changes the text.
+
 Input to an app that runs what it is given as a command does not depend on those words, and has no switch. openSkydive
 asks before each step that types, pastes, drops something or presses a button there: in terminals (an editor counts
 while its terminal pane is open), Script Editor and Automator on macOS, and the Run dialog and PowerShell ISE on
