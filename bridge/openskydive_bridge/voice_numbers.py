@@ -585,6 +585,34 @@ def is_no(words: str) -> bool:
     return any(sep.join(said) in language.no for language in _YES_IN.values())
 
 
+class _GoOnWords(NamedTuple):
+    go_on: tuple[str, ...]
+    beside: tuple[str, ...]  # counts beside a go-on, never alone
+
+
+_GO_ON_IN = [_GoOnWords(*(tuple(map(_plain, lists[name])) for name in _GoOnWords._fields)) for lists in
+             json.loads(Path(__file__).with_name("spoken_go_on.json").read_text(encoding="utf-8")).values()]
+
+
+def _in_another_script(words: str) -> bool:
+    """Whether a sentence begins (after an "OK") in letters that are not Latin, has at least as many letters of a third
+    script as Latin and Chinese ones, and has no Chinese go-on. "Continue with Отчёт" and "继续做カラオケ" are English and
+    Chinese."""
+    text = re.sub(r"^\W*ok(?:ay)?\b", "", unicodedata.normalize("NFKC", words).casefold())
+    names = [unicodedata.name(ch, "") for ch in text if unicodedata.category(ch) in ("Ll", "Lo")]
+    others = sum(not name.startswith(("LATIN ", "CJK ")) for name in names)
+    return bool(others) and not names[0].startswith("LATIN ") and 2 * others >= len(names) and not re.search("继续|繼續|接着|接著", text)
+
+
+def is_foreign_go_on(words: str) -> bool:
+    """Whether a sentence that means "go on" is taken as neither Chinese nor English: it is in another script, or all of it
+    is a listed go-on of one language ("Mach weiter, bitte"). English in other words ("Keep working") is not."""
+    if _in_another_script(words):
+        return True
+    said, sep = _statement(words)
+    return sep == " " and any(_only(" ".join(said), language.go_on, language.beside, " ") for language in _GO_ON_IN)
+
+
 def _only(text: str, yes: tuple[str, ...], beside: tuple[str, ...], sep: str) -> bool:
     def left(of: tuple[str, ...]) -> str:
         rest = sep + text + sep
