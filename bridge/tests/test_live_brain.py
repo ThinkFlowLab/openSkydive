@@ -1310,6 +1310,33 @@ def test_a_click_at_a_point_that_changes_nothing_is_said_so():
     assert sent().count(("text", live_brain.NO_EFFECT)) == 1  # an element click is not judged by pixels
 
 
+RENUMBERED_WINDOW = 'App: "Google Chrome".\nTree: full\nWindow 3: (current); window=3\n\t4 button Tick\n\nImage 9.1\nImage: window 704x558 px'
+
+
+def test_the_size_of_a_picture_is_not_the_number_of_a_window():
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Tick", element=4)]])
+    history = [SYSTEM, {"role": "user", "content": "Task"}]
+    ask(b, history)
+    history += result("c1", RENUMBERED_WINDOW, png(10, 10))
+    assert ask(b, history).calls[0]["args"]["code"].endswith(live_brain._read(3))
+
+
+@pytest.mark.parametrize("own", [10, 11])
+def test_a_clicks_own_picture_is_given_with_its_reads_but_neither_judged_nor_taken_for_the_persons_words(own):
+    """Windows, an answer after half a second: openJiuwen heads one message with both pictures in another way."""
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Tick", at=[300, 500])], [act(3, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Task"}]
+    ask(b, history)
+    history += result("c1", "w", png(10, 10))
+    ask(b, history)
+    shown = [{"type": "image_url", "image_url": {"url": "data:image/png;base64," + png(10, high)}} for high in (own, 12)]
+    head = {"type": "text", "text": "Images loaded by tool results:\n1. Image 2.1\n2. Image 2.2"}
+    history += [*result("c2", DONE), {"role": "user", "content": [head, *shown]}]
+    assert ask(b, history).calls[0]["id"] == "c3"
+    assert [said[0] for said in sent()[-4:]] == ["output", "picture", "picture", "reply"]
+    assert sent()[-3:-1] == [("picture", png(10, own)), ("picture", png(10, 12))]
+
+
 def test_a_click_that_changes_nothing_is_told_where_earlier_clicks_worked():
     b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Tick row 1", at=[140, 300])],
                [act(3, "click", app=1, title="Tick row 2", at=[190, 340])], [act(4, "apps")]])
