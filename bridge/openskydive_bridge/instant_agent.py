@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import math
 import time
-from typing import Any, Awaitable, Callable, Mapping
+from typing import Any, Awaitable, Callable, Mapping, Protocol, runtime_checkable
 
 from .agent_port import Authorize, OnEvent
 from .authorizer import NOT_RUN
@@ -14,7 +15,9 @@ from .driver import Desktop, run_step
 from .instant import (
     ABORT_PREFIX,
     BINDING_PREFIX,
+    MARKER_PRESSED,
     MARKER_VERIFIED,
+    NOTHING_SENT,
     TIMING_PREFIX,
     InstantStep,
     InstantTiming,
@@ -92,8 +95,38 @@ def _parse_script_timings(content: tuple[Mapping[str, Any], ...]) -> dict[str, f
     return parsed
 
 
+class _WithRealKeys:
+    """The desktop for the one step whose chord the person's keyboard may press."""
+
+    def __init__(self, desktop: Desktop, chord: str) -> None:
+        self._desktop, self._chord = desktop, chord
+
+    async def call(self, title: str, code: str) -> Mapping[str, Any]:
+        return await self._desktop.call(title, code, real_keys=self._chord)
+
+
+@runtime_checkable
+class NamesApps(Protocol):
+    """An authorize that judges a step by the app it is for (the bridge's Authorizer; a stand-in need not)."""
+
+    def app_is(self, number: int, name: str) -> None: ...
+
+
+def _name_app(authorize: Authorize, step: InstantStep) -> None:
+    if step.bound_app is not None and isinstance(authorize, NamesApps):
+        authorize.app_is(step.bound_app, step.target.app)
+
+
 class WindowNotFound(Exception):
-    """The driver lists no such window, so nothing was sent and the request can go to the agent."""
+    """The driver lists no such window or refused the key, so nothing was sent and the request can go to the agent."""
+
+
+def _failure(step: InstantStep, content: tuple[Mapping[str, Any], ...]) -> Exception:
+    """``WindowNotFound`` only when the driver says that it sent nothing and the script never came past its key press."""
+    lines = [line.strip() for line in _joined_text(content).splitlines()]
+    if MARKER_PRESSED in step.code and NOTHING_SENT in lines and MARKER_PRESSED not in lines:
+        return WindowNotFound("refused")
+    return AgentFailed(_error_text(content))
 
 
 class InstantAgent:
@@ -198,6 +231,21 @@ class InstantAgent:
         if self._on_timing is not None:
             self._on_timing(timing)
 
+    def _desktop_for_the_step(self) -> Desktop | _WithRealKeys:
+        return self._desktop if self._step.real_keys is None else _WithRealKeys(self._desktop, self._step.real_keys)
+
+    def _recheck(self, authorize: Authorize) -> Callable[[], Awaitable[str | None] | str | None] | None:
+        """The last look at the target before the step is sent; for real keys, once the bar gave the keyboard back."""
+        if self._step.real_keys is None:
+            return self._recheck_target
+
+        async def look() -> str | None:
+            await authorize.real_keys_next()
+            found = self._recheck_target() if self._recheck_target is not None else None
+            return await found if inspect.isawaitable(found) else found
+
+        return look
+
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
         try:
             return await self._run_step(on_event, authorize)
@@ -227,12 +275,13 @@ class InstantAgent:
         )
         self._worker.set_reset(getattr(self._desktop, "reset", None))
         begin_run(authorize, self._worker)
+        _name_app(authorize, step)
         watching = asyncio.ensure_future(reset_when_held(authorize, self._worker))
         try:
             try:
                 async with self._desktop.turn():
                     execution = await run_step(
-                        self._desktop,
+                        self._desktop_for_the_step(),
                         self._worker,
                         step.title,
                         step.code,
@@ -240,7 +289,7 @@ class InstantAgent:
                         authorize,
                         known=None,
                         risky=step.risky,
-                        recheck_target=self._recheck_target,
+                        recheck_target=self._recheck(authorize),
                         timings=step_timings,
                         bridge_owned=step.skip_postwrite_observe,
                     )
@@ -281,7 +330,7 @@ class InstantAgent:
                 outcome = "error"
                 if self._on_invalidate_binding is not None:
                     self._on_invalidate_binding()
-                raise AgentFailed(_error_text(execution.content))
+                raise _failure(step, execution.content)
 
             script_timings = _parse_script_timings(execution.content)
             kind, code = _parse_outcome(execution.content)

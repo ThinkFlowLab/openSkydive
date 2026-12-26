@@ -153,7 +153,7 @@ class UndoAgent:
 
 @dataclass
 class _Steps:
-    """The steps of one undo in the driver, each asked about and shown as any step."""
+    """The steps of one undo in the driver, each asked about as any step. Those that put a text back are shown."""
 
     driving: Driving
     on_event: OnEvent
@@ -192,7 +192,7 @@ class _Steps:
             raise _NotDone(Ending.LEFT)
         if ran.is_error and _NEW_WORKER in _text(ran):
             raise _NotDone
-        if not ran.is_error and _TYPED not in _text(ran).splitlines():
+        if not ran.is_error and f"{_TYPED}_{mark}" not in _text(ran).splitlines():
             return Ending.CHANGED
         self._typed = True
         return await self._after(field, fits[0].number, mark)
@@ -218,11 +218,11 @@ class _Steps:
         code = (_only_at(mark) +
                 f"if (lambda page: page.next is None and page.text == {field.after!r})({element}.read_text(length={MAX_READ})):\n"
                 f"    {element}.type_text({field.before!r}, replace=True)\n"
-                f'    print("\\n{_TYPED}")')
+                f'    print("\\n{_TYPED}_{mark}")')
         same = found.window is not None and found.window == field.window
         title = Message("undo.title", field=name) if same or found.window is None else Message(
             "undo.question", field=name, window=_cut(found.window))
-        return await self._run(title, code, always_ask=not same)
+        return await self._run(title, code, self.on_event, always_ask=not same)
 
     async def _after(self, field: Field, number: int, mark: str) -> Ending:
         """What the typing came to, by the field's own text."""
@@ -237,19 +237,19 @@ class _Steps:
         """What each field says; None for a longer text. One that cannot be read is left out."""
         return texts(await self._look(Message("step.look"), _only_at(mark) + "\n".join(
             "try:\n"
-            f'    print("OSD_FIELD", {number}, (lambda page: repr(page.text) if page.next is None else "LONG")('
+            f'    print("OSD_FIELD_{mark}", {number}, (lambda page: repr(page.text) if page.next is None else "LONG")('
             f"{app_handle(app)}.element({number}).read_text(length={MAX_READ})))\n"
-            "except Exception:\n    pass" for number in numbers)))
+            "except Exception:\n    pass" for number in numbers)), f"OSD_FIELD_{mark}")
 
     async def _look(self, title: str, code: str) -> str:
-        """What a read printed."""
-        ran = await self._run(title, code)
+        """What a read printed. It is no step that the person is shown."""
+        ran = await self._run(title, code, lambda kind, data: None if kind == "tool_call" else self.on_event(kind, data))
         if ran.outcome == "not_run" or ran.is_error:
             raise _NotDone
         return _text(ran)
 
-    async def _run(self, title: str, code: str, **asks: bool) -> StepExecution:
-        return await run_step(self.driving.desktop, self.driving.worker, title, code, self.on_event, self.authorize, **asks)
+    async def _run(self, title: str, code: str, on_event: OnEvent, **asks: bool) -> StepExecution:
+        return await run_step(self.driving.desktop, self.driving.worker, title, code, on_event, self.authorize, **asks)
 
 
 def _only_at(mark: str) -> str:

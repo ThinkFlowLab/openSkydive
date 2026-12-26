@@ -8,6 +8,7 @@ import asyncio
 import time
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable
+from uuid import uuid4
 
 from .code_loop import Cut
 from .element_labels import identity
@@ -95,9 +96,9 @@ class Recording:
         """The texts of the fields that may be read; empty when a read failed or the run is held."""
         if not self._open or self.undo.stopped:
             return {}
-        started = time.monotonic()
+        started, word = time.monotonic(), f"OSD_FIELD_{uuid4().hex}"
         try:
-            reply = await self.look(read_code(self.app, tuple(self._open)))
+            reply = await self.look(read_code(self.app, tuple(self._open), word))
         except Exception as error:  # noqa: BLE001 - as a read that failed: the typing goes on, and the run log says so
             reply = Reply(False, type(error).__name__)
         took = time.monotonic() - started
@@ -106,4 +107,4 @@ class Recording:
             return {}
         answered = isinstance(reply, Reply) and reply.ok
         self.undo.stopped = took > SLOW_S or not answered
-        return texts(reply.text) if answered else {}
+        return texts(reply.text, word) if answered else {}

@@ -8,7 +8,8 @@ Scope of the first milestone (#417):
   dispatch instead of sending the shortcut to the newly focused window.
 - Uses directed ``computer.app(...).press_key(...)`` input only; never falls back to global
   ``computer.press_key(...)`` (which ``Authorizer`` rejects on an unaimed run) and never runs
-  untargeted scrolling.
+  untargeted scrolling. On Windows the bridge allows the step's one chord on the person's keyboard (driver patch
+  0063), which reaches the bound window only while it is in front; the person gave the command, so it is not asked about.
 - Prefers false negatives (fall back to the planner before committing) over false positives.
 """
 
@@ -26,7 +27,8 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 
-from . import code_check
+from . import code_check, driver_patches
+from .driver_options import background_input
 from .foreground import (
     instant_window, is_cloaked,
     Foreground,
@@ -58,6 +60,8 @@ MARKER_SENT = "INSTANT_SENT"
 TIMING_PREFIX = "INSTANT_TIMING "
 BINDING_PREFIX = "INSTANT_BINDING "
 WINDOW_CACHE_TTL_S = 15.0
+MARKER_PRESSED = "INSTANT_PRESSED"  # from here on something was sent
+NOTHING_SENT = "Effect: none"  # a line of its own in the driver's errors
 
 _KEY_OBSERVE_NONE_SUPPORTED: bool | None = None
 
@@ -158,6 +162,8 @@ class Target:
     ``visible_count`` is the number of on-screen normal windows of ``app`` observed in WindowServer
     Z-order when ``window`` was frontmost (macOS), allowing safe front-window binding when the
     bridge process itself lacks Screen Recording permission for window titles.
+    ``program`` is the program's file name without its ending (Windows). The driver finds every window by it, while the name
+    it shows for a window is the app's ID when a browser runs with a profile of its own.
     ``driver_window`` is an optional pre-resolved driver window ref (for callers/tests).
     """
 
@@ -166,6 +172,12 @@ class Target:
     title: str | None = None
     driver_window: int | None = None
     visible_count: int | None = None
+    program: str | None = None
+
+    @property
+    def listed_as(self) -> str:
+        """What the driver finds the app's windows by."""
+        return self.program or self.app.strip()
 
 
 TargetReader = Callable[[], Target | None]
@@ -296,7 +308,12 @@ class InstantStep:
     cjk: bool = False
     risky: bool = False
     skip_postwrite_observe: bool = False
-    used_window_cache: bool = False
+    bound_app: int | None = None  # the driver's number for the app, when an earlier command found it
+    real_keys: str | None = None  # the chord it may press once on the person's keyboard (Windows)
+
+    @property
+    def used_window_cache(self) -> bool:
+        return self.bound_app is not None
 
     @property
     def summary(self) -> str:
@@ -498,6 +515,7 @@ def _build_every_app_code(
         "    else:",
         "        t1 = time.perf_counter()",
         f"        computer.app(row.app_id).press_key({chord_lit}, window=row.window_ref{obs_arg})",
+        f"        print({json.dumps(MARKER_PRESSED)})",
         "        input_ms = (time.perf_counter() - t1) * 1000.0",
         f"        print({json.dumps(BINDING_PREFIX)} + 'app_id=' + str(row.app_id) + ' window_ref=' + str(row.window_ref))",
     ]
@@ -553,6 +571,7 @@ def _build_cached_every_app_code(
             "import time",
             "t1 = time.perf_counter()",
             f"computer.app({aid}).press_key({chord_lit}, window={wref}{obs_arg})",
+            f"print({json.dumps(MARKER_PRESSED)})",
             "input_ms = (time.perf_counter() - t1) * 1000.0",
             f"print({json.dumps(BINDING_PREFIX)} + 'app_id={aid} window_ref={wref}')",
             f"print({json.dumps(TIMING_PREFIX)} + 'input=' + str(round(input_ms, 1)))",
@@ -564,6 +583,7 @@ def _build_cached_every_app_code(
         f"before = {before_lit}",
         "t1 = time.perf_counter()",
         f"computer.app({aid}).press_key({chord_lit}, window={wref}{obs_arg})",
+        f"print({json.dumps(MARKER_PRESSED)})",
         "input_ms = (time.perf_counter() - t1) * 1000.0",
         "t2 = time.perf_counter()",
         f"after = computer.list_windows(app_name={app_lit})",
@@ -613,6 +633,20 @@ def abort_message(code: str, *, cjk: bool = False) -> Message:
     return message.worded(chinese) if cjk else message
 
 
+def _on_the_keyboard(chord: str, platform: str) -> str | None:
+    return chord if platform == "win32" else None
+
+
+def _takes_shortcuts(app_name: str, platform: str, scope: Scope) -> bool:
+    """False where the driver's messages would press a plain Tab in a browser that is in front: on Windows without real keys,
+    which Private mode does not use."""
+    if not is_browser(app_name):
+        return False
+    if platform != "win32":
+        return True
+    return not isinstance(scope, OneApp) and driver_patches.offers_real_keys() and not background_input(system=platform)
+
+
 def build_step(
     intent: Intent,
     *,
@@ -637,12 +671,12 @@ def build_step(
         # Use the exact shared app name expected by OneApp._binds_app.
         app_name = scope.name
 
-    if not is_browser(app_name):
+    if not _takes_shortcuts(app_name, plat, scope):
         return None
 
     chord = _chord(intent.action, plat)
     clean_title = target.title.strip() if isinstance(target.title, str) and target.title.strip() else None
-    used_cache = False
+    bound_app: int | None = None
     skip_observe = False
     if isinstance(scope, OneApp):
         code = _build_one_app_code(app_name, chord, clean_title)
@@ -654,9 +688,9 @@ def build_step(
             else bool(skip_postwrite_observe)
         )
         if cached_binding is not None:
-            used_cache = True
+            bound_app = cached_binding[0]
             code = _build_cached_every_app_code(
-                app_name,
+                target.listed_as,
                 chord,
                 app_id=cached_binding[0],
                 window_ref=cached_binding[1],
@@ -666,7 +700,7 @@ def build_step(
             )
         else:
             code = _build_every_app_code(
-                app_name,
+                target.listed_as,
                 chord,
                 clean_title,
                 visible_count=target.visible_count if plat == "darwin" else None,
@@ -702,6 +736,7 @@ def build_step(
         title=clean_title,
         driver_window=target.driver_window,
         visible_count=target.visible_count,
+        program=target.program,
     )
     return InstantStep(
         action=intent.action,
@@ -715,7 +750,8 @@ def build_step(
         cjk=zh,
         risky=risky,
         skip_postwrite_observe=skip_observe,
-        used_window_cache=used_cache,
+        bound_app=bound_app,
+        real_keys=_on_the_keyboard(chord, plat),
     )
 
 
@@ -1031,14 +1067,14 @@ def _win_target_reader() -> TargetReader | None:
                 if name and name.casefold() != OWN_PROGRAM:
                     if not instant_window(user32, hwnd, is_cloaked):
                         return None
-                    return Target(app=_canonical(name), window=int(hwnd), title=_window_title(hwnd))
+                    return Target(app=_canonical(name), window=int(hwnd), title=_window_title(hwnd), program=name)
                 if name and name.casefold() == OWN_PROGRAM:
                     for win, title, prog in show._listed():
                         if prog.casefold() == OWN_PROGRAM or not instant_window(user32, win, is_cloaked):
                             continue
                         if not prog:
                             return None
-                        return Target(app=_canonical(prog), window=int(win), title=(title.strip() or None))
+                        return Target(app=_canonical(prog), window=int(win), title=(title.strip() or None), program=prog)
             return None
         except (OSError, AttributeError, ValueError, TypeError):
             return None

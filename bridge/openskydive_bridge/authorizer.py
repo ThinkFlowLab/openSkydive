@@ -484,6 +484,7 @@ class Authorizer:
         self._aimed = False  # a global click or drag of the agent's has said where keys go
         self._keys_go_to: int | None = None  # in front when that click or drag ended (macOS)
         self._step: str | None = None  # the code of the step that took over and is running
+        self._real_keys = False  # the step that runs may press one chord on the person's keyboard (``real_keys_next``)
         self._takeover_until = float("-inf")  # the end of the tail after the last takeover step (TAKEOVER_TAIL_S)
         self._step_repeats = False  # that step is a click of repeated clicking the user agreed to
         # Global input that the gate does not see, used by a step or to be expected here: every later input step counts.
@@ -693,6 +694,7 @@ class Authorizer:
         if note := self.before_dispatch():
             return note
         self._step = code if taking_over or continuing else None
+        self._real_keys = False
         self._step_repeats = agreed
         self._drags |= drags_held(code) if taking_over else set()
         if is_input(code):
@@ -742,6 +744,10 @@ class Authorizer:
     def _app_name(self, number: int) -> str | None:
         listed = self._apps.listed.get(number)
         return listed[0] if listed is not None else None
+
+    def app_is(self, number: int, name: str) -> None:
+        """The driver's number for an app that an earlier task of the bridge's own found, for a step that says only the number."""
+        self._apps.listed = {**self._apps.listed, number: (name, (), None)}
 
     def _apps_of(self, code: str, names: dict | None) -> set[str] | None:
         """The names of the apps this step binds, or None where one is not known."""
@@ -1179,8 +1185,7 @@ class Authorizer:
             return
         used = kind == "tool_result" and used_global_input(data.get("result"))
         if used and code is None:
-            log.warning("A step used the mouse and keyboard but was not recognised as doing so before it ran")
-            self._missed = True
+            self._used_unannounced()
         self._noted_now()  # an earlier read still going is applied first, in order
         if code is not None:  # a step the gate missed may have left the user's own choice in front: not noted
             if self._foreground is None or self._give_back_after_step or not self._step_repeats:
@@ -1293,6 +1298,20 @@ class Authorizer:
                 return True
             await asyncio.sleep(0.05)
         return self._front() == app
+
+    async def real_keys_next(self) -> None:
+        """The step just allowed is a command of the person's that presses its one chord on their keyboard (Instant, on
+        Windows). The driver does that only in the window in front, which a browser is not while the bar has the keyboard."""
+        self._real_keys = True
+        await self._bar_let_go()
+
+    def _used_unannounced(self) -> None:
+        """A step used the mouse or keyboard and the gate had not seen that it would."""
+        if self._real_keys:
+            self._real_keys = False
+            return
+        log.warning("A step used the mouse and keyboard but was not recognised as doing so before it ran")
+        self._missed = True
 
     async def _bar_let_go(self) -> bool:
         """Whether openSkydive's bar is not in front, within BRING_LIMIT: it gives the keyboard back only after the

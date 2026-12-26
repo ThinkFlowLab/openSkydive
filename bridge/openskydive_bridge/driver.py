@@ -26,8 +26,10 @@ class Desktop(Protocol):
         """The span in which one task uses the desktop's apps; its steps run inside it."""
         ...
 
-    async def call(self, title: str, code: str) -> Mapping[str, Any]:
-        """The computer_use tool's result as MCP sends it: ``content`` blocks and ``isError``."""
+    async def call(self, title: str, code: str, *, real_keys: str | None = None) -> Mapping[str, Any]:
+        """The computer_use tool's result as MCP sends it: ``content`` blocks and ``isError``.
+
+        ``real_keys``: the chord this call may press once on the person's keyboard, which only Instant's own step names."""
         ...
 
     async def close(self) -> None: ...
