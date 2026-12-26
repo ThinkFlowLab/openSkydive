@@ -751,6 +751,8 @@ def test_the_refusal_names_only_the_tools_the_model_has():
     "app.click(at=(830, 298))\nprint(app.read().text)",  # one click, then read
     "p = (1, 1)\nq = (2, 2)\napp.click(at=p)\napp.click(at=q)",  # two points with names
     "p = app.point((1, 1), window=0)\nq = app.point((1, 1), window=2)\napp.click(at=p)\napp.click(at=q)",  # two windows
+    "p = q.pop()\nr = q.pop()\napp.click(at=p)\napp.click(at=r)",  # names of what is not a written point
+    "app.click(at=app.point(p))\napp.click(at=app.point(q))",
     "computer.click(target=a.point((1, 1)))\ncomputer.click(target=b.point((1, 1)))",  # two apps
     "p = a.point((1, 1))\nq = b.point((1, 1))\ncomputer.click(target=p)\ncomputer.click(target=q)",
     "computer.click(at=computer.point((1, 1)))\ncomputer.click(at=app.point((1, 1)))",  # the screen, then a window
