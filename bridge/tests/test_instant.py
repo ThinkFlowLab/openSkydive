@@ -1397,6 +1397,28 @@ async def test_the_model_hears_of_every_command_since_its_last_turn_once_and_in_
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("first, before", [("start", 0), ("follow_up", 1)], ids=["the model's own turn", "a turn it never saw"])
+async def test_retrying_a_failed_command_repeats_no_recap(first, before):
+    """Retry sends the failed request again, with the recap that came with it, and nothing says that it is a retry."""
+    events: list[Event] = []
+    desktop = FakeDesktop(is_error=True, error_text="driver exited")
+    planner = RecordingPlanner()
+    session = _chrome_session(planner, desktop, events)
+    earlier = {"previous_request": "open docs", "previous_summary": "Opened."}
+    if first == "start":
+        await _said(session, events, "start", "open docs")
+    events.clear()
+    await session.handle(Command("follow_up", {"task": "t1", "text": "next tab", "mode": "act", **earlier}))
+    await _wait_for(events, "failed")
+    desktop._is_error = False
+    await _said(session, events, "follow_up", "next tab", **earlier)
+    await _said(session, events, "follow_up", "sum it up", previous_request="next tab", previous_summary="Shortcut sent.")
+    query = planner.queries[-1]
+    assert (query.count("open docs"), query.count("next tab")) == (before, 1)
+    await session.close()
+
+
+@pytest.mark.asyncio
 async def test_the_model_hears_of_a_limited_number_of_commands_the_newest_ones():
     events: list[Event] = []
     planner = RecordingPlanner()

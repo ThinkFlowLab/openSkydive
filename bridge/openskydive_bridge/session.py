@@ -250,6 +250,7 @@ class Session:
         self._instant_cache: CachedWindowBinding | None = None
         # The recaps of the turns that the planner has not seen, for each task whose last turn is one of them.
         self._unheard: dict[str, deque[str]] = {}
+        self._came_with = ""  # the recap that came with the last follow-up
         self._voice_steers: list[tuple[str, str, asyncio.Future]] = []  # spoken changes that voice waits for
         self._spoken_changes: list[tuple[str, str]] = []  # those handed to the app and not yet sent on, also after that wait
         self.live: LiveVoice | None = live_voice(self._voice_hands(), emit) if live_voice is not None else None
@@ -554,7 +555,10 @@ class Session:
         if command.task not in self._conversations:  # a bridge started since, for example after a model change
             self._conversations[command.task] = uuid4().hex
             self._unheard[command.task] = deque(maxlen=UNHEARD_MOST)
-        if command.task in self._unheard and (recap := _recap(command)):
+        recap = _recap(command)
+        again = recap == self._came_with and not self._last_request  # Retry: the failed request, with the recap it had
+        self._came_with = recap
+        if recap and not again and command.task in self._unheard:
             self._unheard[command.task].append(recap)
         if await self._without_model(command):
             return
