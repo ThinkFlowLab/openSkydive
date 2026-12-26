@@ -25,6 +25,10 @@ from .openjiuwen_shapes import AgentFailed
 from .run_log import RunLog
 
 
+# The script ends with these before it sends anything, because the driver does not list the browser or all its windows.
+NOT_FOUND = frozenset({"missing", "incomplete"})
+
+
 def _joined_text(content: tuple[Mapping[str, Any], ...]) -> str:
     parts = [b.get("text", "").strip() for b in content if isinstance(b.get("text"), str)]
     return "\n".join(p for p in parts if p)
@@ -88,11 +92,15 @@ def _parse_script_timings(content: tuple[Mapping[str, Any], ...]) -> dict[str, f
     return parsed
 
 
+class WindowNotFound(Exception):
+    """The driver lists no such window, so nothing was sent and the request can go to the agent."""
+
+
 class InstantAgent:
     """Runs one verified ``InstantStep`` sharing ``driver.run_step`` (turn, gate, recheck, reset, events).
 
     Once committed to ``InstantAgent``, a refusal, stale target, cancellation or timeout after dispatch
-    never falls back to the planner for a second attempt.
+    never falls back to the planner for a second attempt. ``WindowNotFound`` is raised before any input.
     """
 
     def __init__(
@@ -112,6 +120,9 @@ class InstantAgent:
         on_binding: Callable[[int, int], None] | None = None,
         on_invalidate_binding: Callable[[], None] | None = None,
         holds_epoch: Callable[[], int] | None = None,
+        hand_over: Callable[[str, OnEvent, Authorize], Awaitable[str]] | None = None,
+        steer: Callable[[str], bool] | None = None,
+        hold_changed: Callable[[str, str], None] | None = None,
     ):
         self._step = step
         self._desktop = desktop
@@ -127,6 +138,19 @@ class InstantAgent:
         self._on_binding = on_binding
         self._on_invalidate_binding = on_invalidate_binding
         self._holds_epoch = holds_epoch
+        self._hand_over = hand_over
+        self._steer_agent = steer
+        self._tell_agent_hold = hold_changed
+        self._handed_over = False
+
+    def steer(self, text: str) -> bool:
+        """A new instruction goes to the agent once it has the request; the one shortcut takes none."""
+        return self._handed_over and self._steer_agent is not None and self._steer_agent(text)
+
+    def hold_changed(self, event: str, by: str) -> None:
+        """A pause or a resume, for the agent's run log once it has the request."""
+        if self._handed_over and self._tell_agent_hold is not None:
+            self._tell_agent_hold(event, by)
 
     def _finish_timing(
         self,
@@ -175,6 +199,15 @@ class InstantAgent:
             self._on_timing(timing)
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
+        try:
+            return await self._run_step(on_event, authorize)
+        except WindowNotFound as error:
+            if self._hand_over is None:
+                return self._worker.told(abort_message(str(error), cjk=self._step.cjk))
+            self._handed_over = True
+        return await self._hand_over(conversation_id, on_event, authorize)
+
+    async def _run_step(self, on_event: OnEvent, authorize: Authorize) -> str:
         step = self._step
         started_at = self._started_at if self._started_at is not None else time.perf_counter()
         start_holds = self._holds_epoch() if self._holds_epoch is not None else None
@@ -257,6 +290,8 @@ class InstantAgent:
                 abort_code = code or "unknown"
                 if self._on_invalidate_binding is not None:
                     self._on_invalidate_binding()
+                if code in NOT_FOUND:
+                    raise WindowNotFound(code)
                 return self._worker.told(abort_message(code, cjk=step.cjk))
             binding = _parse_binding(execution.content)
             if binding is not None and self._on_binding is not None:
