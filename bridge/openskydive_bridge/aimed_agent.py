@@ -111,3 +111,7 @@ class AimedAgent(InstantAgent):
                 return Reply(result.get("isError") is not True, result_text(result))
             if self._authorize.holds == holds:
                 return Reply(False, result.note)  # it took too long
+
+
+def agent_for(step: InstantStep) -> type[InstantAgent]:
+    return InstantAgent if step.aim is None else AimedAgent

@@ -34,7 +34,7 @@ from .protocol import Command, Event, StepAnswer
 from . import commands, instant as instant_mod, live_openai, voice_screen
 from .instant import CachedWindowBinding, InstantStep, InstantTiming, TargetReader
 from .commands.local import Computer
-from .aimed_agent import AimedAgent
+from .aimed_agent import agent_for
 from .instant_agent import InstantAgent
 from .local_agent import LocalAgent
 from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands
@@ -527,7 +527,7 @@ class Session:
             if self._run_log_folder is not None
             else RunLog.off()
         )
-        agent = (InstantAgent if step.aim is None else AimedAgent)(
+        agent = agent_for(step)(
             step,
             self._driving.desktop,
             worker=self._driving.worker,
