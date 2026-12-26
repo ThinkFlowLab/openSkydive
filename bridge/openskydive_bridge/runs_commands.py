@@ -29,6 +29,7 @@ import json
 import logging
 import re
 import sys
+import threading
 import unicodedata
 from dataclasses import dataclass, field, replace
 from enum import Enum
@@ -750,3 +751,28 @@ def command_apps_reader(platform: str | None = None) -> Reader:
 
         return LinuxApps()
     return lambda: UNREAD
+
+
+class ReadAhead:
+    """A reader whose first read, the slow one, begins now. The first call waits for it and then reads what is so by then."""
+
+    def __init__(self, read: Reader) -> None:
+        self._read = read
+        self._early: threading.Thread | None = threading.Thread(target=self._begin, name="apps-ahead", daemon=True)
+        self._early.start()
+
+    def _begin(self) -> None:
+        try:
+            self._read()
+        except Exception:  # noqa: BLE001 - whatever failed, the first call reads again
+            log.warning("Could not read ahead which apps run commands", exc_info=True)
+
+    def __call__(self) -> Apps:
+        early, self._early = self._early, None  # waited for once: a read that hangs stops no later task
+        if early is not None:
+            early.join()
+        return self._read()
+
+    def __getattr__(self, name: str) -> Callable:
+        """``of`` and ``holds_no_console``, where this computer's reader has them: they wait for no other app."""
+        return getattr(self._read, name)
