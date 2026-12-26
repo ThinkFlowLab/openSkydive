@@ -67,6 +67,7 @@ from typing import Awaitable, Callable, Protocol
 from .app_selector import Selector, ambiguity_note, ambiguous, candidates, candidates_code
 from .authorizer import NOT_RUN
 from . import driver_options
+from .chords import unreadable_chord
 from .element_labels import own_words, same_element as _same, tree_labels
 from .gate import risky_element, risky_words
 from .id_ledger import UNREAD, WINDOW_FOR_STEP
@@ -81,7 +82,6 @@ from .plan_steps import (
     is_secret_field,
     why_not_into,
     InvalidStep,
-    unreadable_chord,
     app_name,
     goes_to_focus,
     count_shown,

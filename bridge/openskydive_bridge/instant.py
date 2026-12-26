@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 
 from . import code_check, commands, driver_patches
+from .chords import RISKY_CHORDS, normalize_chord
 from .commands.shortcut import Shortcut, shown_keys
 from .driver_options import background_input
 from .foreground import (
@@ -48,7 +49,6 @@ from .foreground import (
 )
 from .gate import keys_to_front, takes_over_input
 from .messages import Message
-from .plan_steps import _RISKY_CHORDS, normalize_chord
 from .scope import OneApp, Scope
 
 SWITCH = "OPENSKYDIVE_INSTANT"
@@ -664,7 +664,7 @@ def build_step(
                 verify_tab_change=verify_tab,
                 times=intent.command.times,
                 retry=plat != "win32",
-                surely=normalize_chord(chord) in _RISKY_CHORDS,
+                surely=normalize_chord(chord) in RISKY_CHORDS,
                 skip_postwrite_observe=skip_observe,
             )
 
@@ -690,7 +690,7 @@ def build_step(
         dry_summary = dry_summary.worded(f"预览完成：{title}（未执行）。")
         skipped_summary = skipped_summary.worded(f"已跳过：{title}。")
         failed_summary = failed_summary.worded(f"openSkydive 未能完成此命令：{title}。")
-    risky = normalize_chord(chord) in _RISKY_CHORDS
+    risky = normalize_chord(chord) in RISKY_CHORDS
 
     bound = Target(
         app=app_name,

@@ -14,7 +14,7 @@ from openskydive_bridge.commands.shortcut import Shortcut, ctrl_or_cmd, everywhe
 from openskydive_bridge.driver import Driving
 from openskydive_bridge.gate import keys_to_front, takes_over_input
 from openskydive_bridge.instant import ABORT_PREFIX, MARKER_PRESSED, VERIFIED_PLATFORMS, Intent, Target, build_step, match, plan
-from openskydive_bridge.plan_steps import unreadable_chord
+from openskydive_bridge.chords import unreadable_chord
 from openskydive_bridge.protocol import Command, Event
 from openskydive_bridge.scope import EveryApp, OneApp
 from openskydive_bridge.session import Session

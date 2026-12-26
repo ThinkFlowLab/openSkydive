@@ -6,6 +6,7 @@ import pytest
 
 from openskydive_bridge.gate import Decision, Gate, is_input, takes_over_input
 from openskydive_bridge.plan_runner import refusal_kind
+from openskydive_bridge.chords import risky_chord
 from openskydive_bridge.plan_steps import (
     Expect,
     Step,
@@ -23,7 +24,6 @@ from openskydive_bridge.plan_steps import (
     names_elements,
     read_plan,
     read_step,
-    risky_chord,
     step_code,
     none_on_screen,
     on_screen_code,
