@@ -2601,7 +2601,7 @@ async def test_a_command_in_a_row_is_asked_about_once_its_app_runs_commands(monk
     assert "Google Chrome" in question.fields["question"] and len(desktop.calls) == 1
 
 
-@pytest.mark.parametrize("cached, named", ((None, []), ((5, 2), [(5, "Google Chrome")])))
+@pytest.mark.parametrize("cached, named", ((None, []), ((5, 2), [(5, "Google Chrome")]), ((0, 0), [(0, "Google Chrome")])))
 def test_only_a_number_from_an_earlier_command_is_named(cached, named):
     step = build_step(match("zoom in"), target=Target("Google Chrome", window=101), scope=EveryApp(), platform="darwin",
                       cached_binding=cached)
