@@ -45,11 +45,13 @@ jobs:
       - run: |
           sudo apt-get update -qq
           xargs -a scripts/linux-packages.txt sudo apt-get install -y -qq
-          sudo apt-get install -y -qq xvfb openbox dbus-x11 xauth libxtst6
+          sudo apt-get install -y -qq xvfb openbox dbus-x11 xauth libxtst6 pulseaudio
           scripts/setup-agent.sh "$RUNNER_TEMP/computer-use"
+      # The null sink is a sound output that plays to nobody.
       - run: |
           xvfb-run -a -s "-screen 0 1280x960x24" dbus-run-session -- sh -ec \
-            'openbox & sleep 1; bridge/.venv/bin/python -u qa/live/instant_browser.py --chrome-flag=--no-sandbox --out "$RUNNER_TEMP/instant"'
+            'openbox & pulseaudio --start --exit-idle-time=-1; pactl load-module module-null-sink; sleep 1
+             bridge/.venv/bin/python -u qa/live/instant_browser.py --chrome-flag=--no-sandbox --out "$RUNNER_TEMP/instant"'
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

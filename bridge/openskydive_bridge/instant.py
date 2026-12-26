@@ -30,6 +30,7 @@ from typing import Any, Callable, Mapping
 
 from . import code_check, commands, driver_patches
 from .commands.shortcut import Shortcut, shown_keys
+from .commands.sound import Change
 from .driver_options import background_input
 from .foreground import (
     instant_window, is_cloaked,
@@ -375,6 +376,13 @@ def answer(text: str, language: str | None, now: Callable[[], datetime], *, afte
         return None
     reply = question.reply(heard, now())
     return None if reply is None else reply.spoken(_speaks_chinese(language, bool(_CJK.search(text))))
+
+
+def sound_change(text: str, language: str | None) -> tuple[Change, re.Match[str], bool] | None:
+    """The change of the sound that a request is, what was heard in it, and whether to answer in Chinese."""
+    if (asked := commands.change(_sentence(text))) is None:
+        return None
+    return *asked, _speaks_chinese(language, bool(_CJK.search(text)))
 
 
 def target_matches(bound: Target, current: Target | None, scope: Scope) -> Message | None:

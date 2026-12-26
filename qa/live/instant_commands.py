@@ -119,6 +119,7 @@ class Step:
     mode: Literal["act", "dry"] = "act"
     alone: bool = False  # the other window is closed before it: the driver names one window in other words than two
     says: str = ""  # words of the answer
+    sound: bool = False  # it needs a sound output: without one the model gets it
     opens_a_bubble: bool = False  # Chrome shows a small window of its own over the page, which the run closes afterwards
     bookmarks: bool = False  # judged once Chrome has quit: until then it writes its bookmarks to their file when it likes
 
@@ -155,6 +156,14 @@ STEPS = (
     Step("what's the date?", nothing, says="Today is "),
     Step("几点了", nothing, says="现在是 "),
     Step("今天星期几", nothing, says="今天是 "),
+    Step("volume 30", nothing, says="The volume is at 3", sound=True),  # an output may round 30
+    Step("turn the volume up to 30", nothing, says="The volume is at 3", sound=True),
+    Step("louder", nothing, says="The volume is at 4", sound=True),
+    Step("小声一点", nothing, says="音量为 3", sound=True),
+    Step("turn it up", nothing, says="The volume is at 4", sound=True),
+    Step("make it quieter", nothing, says="The volume is at 3", sound=True),
+    Step("静音", nothing, says="电脑已静音", sound=True),
+    Step("unmute", nothing, says="sound is on", sound=True),
     Step("next tab", nothing, mode="dry"),
     Step("next tab and reload", nothing, asks_model=True),
     Step("refresh the page", loads_again),
@@ -185,6 +194,11 @@ STEPS = (
     Step("tab 2", shows("Two"), alone=True),
     Step("find on this page", leaves_the_page, alone=True),  # the last: on a Mac the driver sends no key past the open search
 )
+
+
+def steps_here(has_sound: bool) -> tuple[Step, ...]:
+    """``STEPS`` as they must end on this computer."""
+    return tuple(replace(step, asks_model=True, says="") if step.sound and not has_sound else step for step in STEPS)
 
 
 def faults(step: Step, first: Window, before: Window, now: Seen) -> list[str]:
