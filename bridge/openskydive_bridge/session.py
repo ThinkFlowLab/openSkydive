@@ -503,6 +503,8 @@ class Session:
             """The agent does the request in this same run, so a pause, a stop and the questions stay as they are."""
             if self._brain_stopped:
                 raise AgentFailed(BRAIN_PRIVATE)
+            if self._private:
+                return Message("done.privateNow")
             self._instant_tasks.discard(command.task)
             if self._mode == "act" and not self._background:
                 authorize.bring_forward_with(self._show)
@@ -531,6 +533,7 @@ class Session:
             holds_epoch=lambda: self._arbiter.epoch,
             hand_over=hand_over,
             steer=getattr(self._agent, "steer", None),
+            hold_changed=getattr(self._agent, "hold_changed", None),
         )
         await self._begin(command.task, command.text, agent, pictures=_shows_pictures(command))
 

@@ -84,7 +84,8 @@ mod platform {
     use windows_sys::core::w;
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
-    use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows_sys::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED};
+    use windows_sys::Win32::UI::Shell::{SHGetNameFromIDList, SHParseDisplayName, SIGDN_NORMALDISPLAY};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         FindWindowExW, GetForegroundWindow, GetWindowThreadProcessId, IsIconic, SetForegroundWindow, ShowWindowAsync, SW_RESTORE,
     };
@@ -103,23 +104,37 @@ mod platform {
         unsafe { SetForegroundWindow(window) != 0 && GetForegroundWindow() == window }
     }
 
-    /// Windows refuses a program that had no input lately, unless it shares its input with the window in front.
-    fn bring_forward_from_the_front(window: HWND) -> bool {
-        // SAFETY: plain calls; the two threads' input is separated again before this returns.
+    /// The Start menu's name for the app with this id, as the computer-use driver names it.
+    pub(super) fn start_menu_name(id: &str) -> Option<String> {
+        let item: Vec<u16> = format!(r"shell:AppsFolder\{id}").encode_utf16().chain([0]).collect();
+        let (mut list, mut name) = (std::ptr::null_mut(), std::ptr::null_mut());
+        // SAFETY: Windows allocates `list` and `name`, which are freed here. COM is left as it was found.
         unsafe {
-            let (own, front) = (GetCurrentThreadId(), GetWindowThreadProcessId(GetForegroundWindow(), std::ptr::null_mut()));
-            if front == 0 || front == own || AttachThreadInput(own, front, 1) == 0 {
-                return false;
+            let started = CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) >= 0;
+            let mut found = None;
+            if SHParseDisplayName(item.as_ptr(), std::ptr::null_mut(), &mut list, 0, std::ptr::null_mut()) >= 0 {
+                if SHGetNameFromIDList(list, SIGDN_NORMALDISPLAY, &mut name) >= 0 {
+                    let length = (0..).take_while(|&at| *name.add(at) != 0).count();
+                    found = Some(String::from_utf16_lossy(std::slice::from_raw_parts(name, length)));
+                }
+                CoTaskMemFree(name.cast());
+                CoTaskMemFree(list.cast());
             }
-            let done = bring_forward(window);
-            AttachThreadInput(own, front, 0);
-            done
+            if started {
+                CoUninitialize();
+            }
+            found
         }
     }
 
-    /// What the program says it is called, as Task Manager shows it; else its file's name.
-    pub(super) fn name_of(program: &Path) -> Option<String> {
-        described(program).or_else(|| Some(program.file_stem()?.to_string_lossy().into_owned()))
+    /// The Start menu's name of the program, else what it says it is called, as Task Manager shows it, else its file's.
+    pub(super) fn name_of(program: &Path, store_id: Option<String>) -> Option<String> {
+        let explorer = program.file_name()?.eq_ignore_ascii_case("explorer.exe").then(|| "Microsoft.Windows.Explorer".to_string());
+        store_id
+            .or(explorer)
+            .and_then(|id| start_menu_name(&id))
+            .or_else(|| described(program))
+            .or_else(|| Some(program.file_stem()?.to_string_lossy().into_owned()))
     }
 
     fn described(program: &Path) -> Option<String> {
@@ -179,14 +194,15 @@ mod platform {
                     ShowWindowAsync(window, SW_RESTORE);
                 }
             }
-            bring_forward(window) || bring_forward_from_the_front(window)
+            bring_forward(window)
         }
 
         fn name(&self, window: isize) -> Option<String> {
             // SAFETY: only looks for a child window. A Store app's own window is inside one of the system's.
             let inside = unsafe { FindWindowExW(window as HWND, std::ptr::null_mut(), w!("Windows.UI.Core.CoreWindow"), std::ptr::null()) };
             let window = if inside.is_null() { window as HWND } else { inside };
-            name_of(&crate::programs::path_of(process_of(window))?)
+            let process = process_of(window);
+            name_of(&crate::programs::path_of(process)?, crate::programs::store_id_of(process))
         }
     }
 }
@@ -316,12 +332,17 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn a_program_is_called_what_it_says_and_else_by_its_file() {
-        let system = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
-        // The name is in the system's language, so it is only told from the file's name.
-        let described = platform::name_of(&system.join(r"WindowsPowerShell\v1.0\powershell.exe")).unwrap();
+    fn a_program_is_called_as_in_the_start_menu_else_what_it_says_else_by_its_file() {
+        let windows = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap());
+        // The names are in the system's language, so they are only told from others.
+        let described = platform::name_of(&windows.join(r"System32\WindowsPowerShell\v1.0\powershell.exe"), None).unwrap();
         assert!(described.contains("PowerShell") && described != "powershell", "{described}");
-        assert_eq!(platform::name_of(std::path::Path::new(r"C:\none\Some App.exe")).as_deref(), Some("Some App"));
+        assert_eq!(platform::name_of(std::path::Path::new(r"C:\none\Some App.exe"), None).as_deref(), Some("Some App"));
+        let explorer = platform::start_menu_name("Microsoft.Windows.Explorer").unwrap();
+        assert_eq!(platform::name_of(&windows.join("explorer.exe"), None).unwrap(), explorer);
+        let store_app = Some("Microsoft.Windows.Explorer".to_string());
+        assert_eq!(platform::name_of(std::path::Path::new(r"C:\none\Some App.exe"), store_app).unwrap(), explorer);
+        assert_eq!(platform::start_menu_name("no.such.app"), None);
     }
 
     #[test]
