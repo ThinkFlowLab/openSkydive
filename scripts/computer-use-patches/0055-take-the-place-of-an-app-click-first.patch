@@ -2,31 +2,19 @@ What: `App.click` takes the place of the click by position, as `app.click(p)` an
   Its first argument was the option and the place had to be named (`at=p`), unlike `drag(start, end)` and
   `type_text(text)`, whose first argument is what they act on. A model wrote `app.click(p, options=ClickOption(count=2))`
   twice in a row, and Python refused both with a TypeError. A place and a ClickOption are told apart by type, so either
-  order works, also `app.click(ClickOption(count=2), at=p)` as before. The declared signature names the place first.
+  order works, also `app.click(ClickOption(count=2), at=p)` as before. The declared signature, which the model is given,
+  stays: what it shows still works, and the recorded Linux demos are checked against that text.
   A click without a place, or with two, is refused before anything is sent, and the error shows how to write it.
   `Computer.click` stays as it was: its place is `at` or `target`, which do different things, so it must be named.
 Default behaviour changed: only for calls that failed before. Every call that worked sends the same request.
 Systems: Python only, on all three.
 Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0052)
-Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (the lines above two of the changes differ there, so they
-  are left out of the hunks)
+Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (the lines above the method differ there, so they are
+  left out of the hunk)
 Upstream: TODO
-Remove when: the pinned commits take the place first.
+Remove when: the pinned commits take the place by position.
 Test: tests/unit_tests/test_app_click_place.py (in this patch).
 
-diff --git a/computer_use_engine/__init__.pyi b/computer_use_engine/__init__.pyi
-index c6420ef..c4dcc55 100644
---- a/computer_use_engine/__init__.pyi
-+++ b/computer_use_engine/__init__.pyi
-@@ -221,7 +221,7 @@ class App:
- 
-     # 位置来自指定窗口最近交付的截图，或 App 最近交付的截图，可包含相关弹窗。
-     def click(
--        self, options: ClickOption | None = None, *, at: Point | Target,
-+        self, at: Point | Target, options: ClickOption | None = None, *,
-         window: int | None = None, force_pointer: bool = False,
-     ) -> ActionResult: ...
-     def scroll(self, direction: Direction, *, at: Point | Target, pages: float = 1, window: int | None = None) -> ActionResult: ...
 diff --git a/computer_use_engine/client/computer.py b/computer_use_engine/client/computer.py
 index 21b6547..834e6ac 100644
 --- a/computer_use_engine/client/computer.py
@@ -71,17 +59,6 @@ index 521a149..c32538a 100644
  def click(options):
      if options is None:
          options = ClickOption()
-diff --git a/interface_adapter/mcp/instructions.py b/interface_adapter/mcp/instructions.py
-index 0ac749f..cf40877 100644
---- a/interface_adapter/mcp/instructions.py
-+++ b/interface_adapter/mcp/instructions.py
-@@ -233,5 +233,5 @@ class App:
-     def click(
--        self, options: ClickOption | None = None, *, at: Point | Target,
-+        self, at: Point | Target, options: ClickOption | None = None, *,
-         window: int | None = None, force_pointer: bool = False
-     ) -> ActionResult: ...
-     def scroll(
 diff --git a/tests/regression/background/test_background_interface_parity.py b/tests/regression/background/test_background_interface_parity.py
 index 840f80c..902406b 100644
 --- a/tests/regression/background/test_background_interface_parity.py
