@@ -518,7 +518,8 @@ def steps_at(*titles, places=((100, 100), (618, 356))):
     (UNSAVED, "Click Saved items", ("ran", 1)), (UNSAVED, "Click Save as type", ("ran", 1)),
     (UNSAVED, act(20, "click", app=2, title="Right-click Save", at=[618, 356], right=True), ("ran", 1)),
     (UNSAVED, steps_at("Click the name field", "Click Save draft"), ("refused", 0)), (EDITED, steps_at("Click Save", "Click the name field"), ("asked", 0)),
-    (UNSAVED, steps_at("Click Save", "Click Verified", places=((618, 356), (618, 356))), ("refused", 0))])
+    (UNSAVED, steps_at("Click Save", "Click Verified", places=((618, 356), (618, 356))), ("refused", 0)),
+    (UNSAVED, steps_at("Click Verified", "Click Save", places=((618, 356), (618, 356))), ("refused", 0))])
 async def test_a_live_click_at_a_point_is_judged_as_the_listed_button_its_title_names(request_, step, found, tasks):
     assert await clicked_at_points(request_, step, tasks=tasks) == found
 
