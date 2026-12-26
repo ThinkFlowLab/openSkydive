@@ -2653,7 +2653,7 @@ class LiveBrain:
         replaced = [args for args in (self._args.get(c, {}) for c in call_ids) if args.get("replace") and _may_paste(args)]
         if replaced and _NO_KEYS.search(text):
             told += _select_first() + "\n"
-        elif replaced and failed is not None and failed[1] == "paste" and not _paste_unsure(text):
+        elif replaced and failed is not None and failed[1] == "paste" and not _paste_unsure(text) and not window_closed(text):
             at = _FAILED_AT.search(text)
             told += KEPT if at is None or int(at[1]) in [args.get("element") for args in replaced] else ""
         return self._emptied(replaced, text) + told

@@ -3003,7 +3003,7 @@ def test_text_the_keyboard_does_not_have_says_how_to_put_it_in_place_of_the_old(
 
 
 @pytest.mark.parametrize("texts, calls", [
-    (["Анна", "anna@example.de", "a\nb"], 3), (["Анна", "Ann", "Lee"], 1), (["Ann", "Анна", "Lee"], 1), (["Анна", "Lee", "Минск"], 2), (["Ann", "Lee", "Rye"], 1)])
+    (["Анна", "anna@example.de", "a\nb"], 3), (["Анна", "Ann", "Lee"], 1), (["Ann", "Анна", "Lee"], 1), (["Анна", "Lee", "Минск"], 2), (["Анна", "Ann", "Lee", "Rye", "Ivy", "Минск"], 2), (["Ann", "Lee", "Rye"], 1)])
 def test_a_call_makes_at_most_one_paste_that_takes_long(on_linux, texts, calls):
     acts = [live_brain.translate("type", {"app": 1, "title": "Fill it", "text": text, "element": n}, None, read=False)["code"].split("\n", 1)[1]
             for n, text in enumerate(texts, 4)]
@@ -3207,6 +3207,13 @@ def test_the_model_is_told_when_typing_over_a_fields_text_may_have_stopped_half_
     ask(b, history + result(call["id"], said))
     answer = next(s[2] for s in sent() if s[0] == "output")
     assert ("the field may be empty now" in answer) is (told and text == "Привет") and said.splitlines()[-1] in answer
+
+
+@pytest.mark.parametrize("window, kept", [("", True), (f"{CLOSED}\n{WHOLE}", False)])
+def test_the_old_text_is_said_to_be_there_only_while_the_window_is(on_linux, window, kept):
+    said = f"{CLEARED}\nComputerUseError: paste [Window 2 / Element 8]: paste was not started.\nEffect: none\n{window}"
+    _in_a_dialog(said, {**NAME, "text": "a\nb", "replace": True}, grouped=False)
+    assert (live_brain.KEPT.strip() in str(every_sent())) is kept
 
 
 NO_PASTE = "ComputerUseError: paste [Window 0]: paste was not started.\nEffect: none"
