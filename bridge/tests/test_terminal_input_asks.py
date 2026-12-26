@@ -21,7 +21,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from openskydive_bridge import authorizer, live_brain
+from openskydive_bridge import authorizer, live_brain, typed_text
 from openskydive_bridge.app_bindings import Bindings
 from openskydive_bridge.confirmation import STEERED_NOTE
 from openskydive_bridge.element_check import ElementCheck
@@ -283,9 +283,51 @@ async def test_pasted_text_is_asked_about_and_shown():
 
 async def test_text_that_may_be_pasted_is_asked_about_and_shown(monkeypatch):
     monkeypatch.setattr(live_brain.sys, "platform", "linux")
-    code = live_brain.translate("type", {"app": 1, "title": "Go on", "text": "rm тест", "enter": True}, None)["code"]
-    asks = await asked(code.replace("computer.app(1)", 'computer.app("Terminal")'), confirm=False)
-    assert len(asks) == 1 and asks[0].startswith('Run in Terminal: "rm тест"') and "\u23ce" in asks[0]
+    for text in ("rm тест", "rm a[1]"):
+        for more in ({}, {"element": 7}, {"element": 7, "replace": True}):
+            code = live_brain.translate("type", {"app": 1, "title": "Go on", "text": text, "enter": True, **more}, None)["code"]
+            code = code.replace("computer.app(1)", 'computer.app("Terminal")')
+            assert ".paste(" in code and await asked(code, confirm=False) == [f'Run in Terminal: "{text}⏎"?']
+
+
+@pytest.mark.parametrize("was, now", [
+    ('paste("rm x")', 'paste("rm y")'), ("app.paste(", "other.paste("), ("raise\n", "pass\n"), (" != ", " == "), ("current keyboard layout", ""),
+    ("    app.type_text", "    app.press_key('a')\n    app.type_text"), ("app.", "computer.app('Terminal')."), ("app.", "app.element(n())."), ("ComputerUseError as", "Exception as")])
+async def test_only_the_bridges_own_way_to_enter_a_text_is_shown_as_one_text(monkeypatch, was, now):
+    monkeypatch.setattr(live_brain.sys, "platform", "linux")
+    own = typed_text.entering("app", "rm x", False, None)
+    assert was in own and typed_text.as_typed(own) == "app.type_text('rm x')"
+    other = own.replace(was, now)
+    assert typed_text.as_typed(other) == other
+    asks = await asked('app = other = computer.app("Terminal")\n' + other, confirm=False)
+    assert len(asks) == 1 and asks[0] != 'Run in Terminal: "rm x"?'
+
+
+@pytest.mark.parametrize("platform", ["darwin", "win32"])
+def test_where_text_is_not_pasted_instead_no_such_code_is_the_bridges_own(monkeypatch, platform):
+    monkeypatch.setattr(live_brain.sys, "platform", "linux")
+    own = typed_text.entering("app", "rm x", False, None)
+    monkeypatch.setattr(live_brain.sys, "platform", platform)
+    assert typed_text.as_typed(own) == own
+
+
+async def test_after_a_text_the_name_app_is_the_app_that_code_gave_it(monkeypatch):
+    monkeypatch.setattr(live_brain.sys, "platform", "linux")
+    steps = in_terminal(apps=TERMINAL_OPEN)
+    for app in ("Terminal", "Notes"):
+        await steps.step("Go", f'app = computer.app("{app}")\n' + typed_text.entering("app", "ls", False, None))
+    asked_before = len(steps.questions)
+    await steps.step("Go", 'app.type_text("ls")')
+    assert asked_before == 1 == len(steps.questions)
+
+
+async def test_one_yes_covers_a_text_and_the_lines_pasted_after_it(monkeypatch):
+    monkeypatch.setattr(live_brain.sys, "platform", "linux")
+    steps = in_terminal(apps=Apps(commands=names(["Terminal"]), others=names(["Notes"]), front_name="Notes"))
+    code = 'app = computer.app("Terminal")\n' + "\n".join(typed_text.entering("app", text, False, None) for text in ("cd a[1]", "\r\nls\r\n"))
+    assert isinstance(await steps.step("Go", code), Call)
+    assert len(steps.questions) == 1 and steps.questions[0].startswith('Run in Terminal: "cd a[1]⏎ls⏎"')
+    assert steps.authorize.agreed_paste(code) == "\nls\n"
 
 
 @pytest.mark.parametrize("keys", ["cmd+v", "Ctrl+Shift+V", "shift+Insert"])

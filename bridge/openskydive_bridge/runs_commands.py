@@ -34,6 +34,7 @@ from typing import Callable, Iterable
 
 from .messages import Message
 from .code_apps import FRONT, HARMLESS, POINTS, TYPES, UNKNOWN, UNNAMED, App, CodeApps, Reading, Site
+from .typed_text import as_typed
 
 log = logging.getLogger(__name__)
 
@@ -136,7 +137,7 @@ class CommandInput:
         self._typed: tuple[_Place, object] | None = None
 
     def reading(self, code: str, name_of: Callable[[int], str | None]) -> Reading:
-        return self._apps.read(code, name_of)
+        return self._apps.read(as_typed(code), name_of)
 
     def left_before(self, names: Iterable[str]) -> None:
         """Names an earlier run left in the worker that may send input: to which app is not known here."""
@@ -197,7 +198,7 @@ class CommandInput:
             self._pointed = frozenset().union(*pointed)
 
     def ran(self, code: str, whole: bool) -> None:
-        self._apps.ran(code, whole)
+        self._apps.ran(as_typed(code), whole)
         if not whole:  # only a part of the text may be there: "rm -rf /tmp/x" cut short is another command
             self._typed = None
 
