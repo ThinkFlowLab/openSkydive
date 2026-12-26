@@ -318,6 +318,7 @@
     "changed": "Left alone, because the text I wrote is no longer there: {fields}.",
     "several": "Left alone, because more than one field fits: {fields}.",
     "missing": "Not found: {fields}. Its window may be closed or may have changed.",
+    "earlier": "An earlier text was not put back, because the field changed in between: {fields}.",
     "unread": "Could not be read: {fields}. Its window may be closed.",
     "left": "Left as it was: {fields}.",
     "unsure": "Not sure that the old text is back: {fields}. Please look at it.",

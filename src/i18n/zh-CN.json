@@ -1198,6 +1198,7 @@
       "changed": "没有改动，因为我写的文字已经不在了：{fields}。",
       "several": "没有改动，因为有多个输入框符合：{fields}。",
       "missing": "找不到：{fields}。它的窗口可能已关闭或有变化。",
+      "earlier": "更早的文字没有恢复，因为输入框在此期间有变化：{fields}。",
       "unread": "无法读取：{fields}。它的窗口可能已关闭。",
       "left": "保持不变：{fields}。",
       "unsure": "不确定原来的文字是否已恢复：{fields}。请看一下。",

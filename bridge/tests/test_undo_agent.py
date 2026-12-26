@@ -199,7 +199,9 @@ async def test_a_field_typed_into_again_after_a_change_is_told_once():
     async with bar(shop(box), [kept("", "x"), kept("y", "z")]) as said:
         ended = await said.says()
         again = await said.says()
-    assert (words(ended), box.text) == ('Put back the text in "Name".', "y")
+    assert words(ended).split("\n\n") == [
+        'Put back the text in "Name".', 'An earlier text was not put back, because the field changed in between: "Name".']
+    assert box.text == "y"
     assert words(again) == "There is nothing more to put back."
 
 
@@ -417,7 +419,7 @@ async def test_a_pause_holds_it_and_then_it_goes_on_with_the_new_numbers(when, a
         setattr(desktop, "before_call" if at == "after_typing" else at, pause)
         saying = asyncio.ensure_future(said.says())
         async with asyncio.timeout(5):
-            while desktop.first == 1:
+            while not desktop.resets:
                 await asyncio.sleep(0.001)
         await asyncio.sleep(0.02)
         assert box.text == ("Ada" if at == "before_call" else "x") and not saying.done()
@@ -425,6 +427,66 @@ async def test_a_pause_holds_it_and_then_it_goes_on_with_the_new_numbers(when, a
         ended = await saying
     assert (ended.type, words(ended)) == ("done", 'Put back the text in "Name".')
     assert box.text == "x" and desktop.typed == [("Name", "x")]
+
+
+@pytest.mark.parametrize("secret", [True, False], ids=["a password field", "another field"])
+@pytest.mark.parametrize("at", ["before_call", "after_call"])
+@pytest.mark.parametrize("call", range(8))
+async def test_a_pause_at_any_moment_never_lets_an_old_number_reach_another_field(call, at, secret):
+    box, other = Box("Name", "Ada"), Box("Card holder", "Ada", secret=secret)
+    # As the first window is read alone, "Name" has the number that "Card holder" gets when the second is read first.
+    desktop = UndoDesktop({"Shop": [Window("Orders", [box]), Window("Pay", [other, Box("Name", "Eve")])]})
+    async with bar(desktop, [kept("Berlin")]) as said:
+        made, resuming = [], []
+
+        async def pause(title, code):
+            made.append(title)
+            if len(made) == call + 1:
+                await said.session.handle(command("pause", task="t1"))
+
+                async def go_on():
+                    async with asyncio.timeout(5):
+                        while not desktop.resets:
+                            await asyncio.sleep(0.001)
+                    await said.session.handle(command("resume", task="t1"))
+
+                resuming.append(asyncio.ensure_future(go_on()))
+                if at == "before_call":
+                    await asyncio.sleep(5)
+
+        setattr(desktop, at, pause)
+        ended = await said.says()
+        await asyncio.gather(*resuming, return_exceptions=True)
+    assert (box.text, other.text, desktop.secrets_read) == ("Berlin", "Ada", 0)
+    assert ended.type == "done" or (call in (5, 6) and words(ended).startswith("Not sure")), "there are two such fields after the pause"
+    assert {name for name, _ in desktop.typed} == {"Name"}
+
+
+async def test_a_field_that_cannot_be_read_after_the_typing_is_not_sure():
+    box = Box("Name", "Ada")
+    desktop = shop(box)
+
+    async def breaks(title, code):
+        box.broken = bool(desktop.typed)
+
+    desktop.before_call = breaks
+    async with bar(desktop, [kept("x")]) as said:
+        ended = await said.says()
+    assert words(ended).startswith("Not sure that the old text is back")
+
+
+async def test_a_driver_that_fails_after_the_typing_leaves_it_not_sure():
+    desktop = shop(Box("Name", "Ada"))
+    whole = desktop.call
+
+    async def call(title, code):
+        answer = await whole(title, code)
+        return {**answer, "isError": True} if desktop.typed and "OSD_FIELD" in code else answer
+
+    desktop.call = call
+    async with bar(desktop, [kept("x")]) as said:
+        ended = await said.says()
+    assert words(ended).startswith("Not sure that the old text is back")
 
 
 async def test_a_stop_ends_it_and_the_rest_can_still_be_put_back():
@@ -455,7 +517,7 @@ async def test_a_pause_while_the_question_is_open_ends_what_ran_and_asks_again()
         first = await said.asked()
         await said.session.handle(command("pause", task="t1"))
         async with asyncio.timeout(5):
-            while desktop.first == 1:
+            while not desktop.resets:
                 await asyncio.sleep(0.001)
         await said.session.handle(command("resume", task="t1"))
         await said.session.handle(command("answer", task="t1", id=first.fields["id"], allow=True))
@@ -480,7 +542,7 @@ async def test_a_reset_that_the_driver_does_not_confirm_is_told():
         await asyncio.sleep(0.02)
         await said.session.handle(command("resume", task="t1"))
         ended = await saying
-    assert ended.type == "done" and "could not confirm" in words(ended)
+    assert ended.type == "failed" and "could not confirm" in words(ended) and desktop.typed == [], "its numbers may be anything"
 
 
 async def test_when_the_driver_breaks_the_task_ends_and_its_worker_is_reset():
@@ -492,7 +554,7 @@ async def test_when_the_driver_breaks_the_task_ends_and_its_worker_is_reset():
         desktop.before_call = breaks
         assert (await said.says()).type == "failed"
         await asyncio.sleep(0.02)
-        assert desktop.first > 1
+        assert desktop.resets
         desktop.before_call = None
         assert (await said.says()).type == "done"
 
