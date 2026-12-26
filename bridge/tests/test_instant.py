@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import inspect
 import io
+import sys
 import time
 import weakref
 from contextlib import asynccontextmanager, nullcontext
@@ -437,17 +438,22 @@ def _run_on_real_driver_pipeline(
     return writes, buf.getvalue()
 
 
+# The older commit that Linux is pinned to (linux_ref in scripts/computer-use.ref) lists windows on macOS only. CI's driver-patches
+# job runs these on Windows.
+WINDOWS_CATALOGUE = pytest.mark.skipif(sys.platform.startswith("linux"), reason="the Linux driver has no Windows window list")
+
+
 @pytest.mark.parametrize("platform_key,driver_platform,text,expected_key", [
     ("darwin", "macos", "next tab", "ctrl+Tab"),
     ("darwin", "macos", "previous tab", "ctrl+shift+Tab"),
     ("darwin", "macos", "zoom in", "super+="),
     ("darwin", "macos", "zoom out", "super+-"),
     ("darwin", "macos", "reset zoom", "super+0"),
-    ("win32", "windows", "next tab", "ctrl+Tab"),
-    ("win32", "windows", "previous tab", "ctrl+shift+Tab"),
-    ("win32", "windows", "zoom in", "ctrl+="),
-    ("win32", "windows", "zoom out", "ctrl+-"),
-    ("win32", "windows", "reset zoom", "ctrl+0"),
+    pytest.param(*("win32", "windows", "next tab", "ctrl+Tab"), marks=WINDOWS_CATALOGUE),
+    pytest.param(*("win32", "windows", "previous tab", "ctrl+shift+Tab"), marks=WINDOWS_CATALOGUE),
+    pytest.param(*("win32", "windows", "zoom in", "ctrl+="), marks=WINDOWS_CATALOGUE),
+    pytest.param(*("win32", "windows", "zoom out", "ctrl+-"), marks=WINDOWS_CATALOGUE),
+    pytest.param(*("win32", "windows", "reset zoom", "ctrl+0"), marks=WINDOWS_CATALOGUE),
 ])
 def test_real_driver_pipeline_accepts_all_10_fresh_worker_chords_on_targeted_window(
     platform_key, driver_platform, text, expected_key
