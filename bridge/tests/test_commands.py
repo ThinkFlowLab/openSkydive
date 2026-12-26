@@ -255,3 +255,9 @@ def test_a_window_that_is_not_listed_is_looked_for_once_more(lists, sent, looks)
         exec(step.code, {"computer": SimpleNamespace(app=lambda ref: app, list_windows=lambda app_name: left.pop(0))})  # noqa: S102
     assert (pressed, len(lists) - len(left)) == (sent, looks)
     assert (ABORT_PREFIX in said.getvalue()) is (not sent)
+
+
+def test_which_commands_are_proven_by_a_new_window_title():
+    proven = {action for action, command in commands.ALL.items() if command.retitles}
+    assert proven == {"next_tab", "prev_tab", "last_tab", "new_tab", "close_tab", "reopen_tab", "go_back", "go_forward", "home_page",
+                      "downloads", "history", *(f"tab_{number}" for number in range(1, 9))}

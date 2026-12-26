@@ -162,9 +162,10 @@ def test_two_windows_open_and_the_second_has_a_way_back(monkeypatch):
     assert browser.window().front.name == "One" and browser.window().tabs == ("Before", "Three", "Two")
     assert browser.others() == [("Other", 900, 5, 1.5)]
     browser.back_to_the_page()
-    assert [(id, method, params.get("type")) for id, method, params in chrome.asked[2:]] == [
-        ("Before", "Page.bringToFront", None), ("Before", "Input.dispatchMouseEvent", "mousePressed"),
-        ("Before", "Input.dispatchMouseEvent", "mouseReleased")]
+    click = {"x": 5, "y": 5, "button": "left", "clickCount": 1}
+    assert chrome.asked[2:] == [("Before", "Page.bringToFront", {}),
+                                ("Before", "Input.dispatchMouseEvent", {"type": "mousePressed", **click}),
+                                ("Before", "Input.dispatchMouseEvent", {"type": "mouseReleased", **click})]
     with urllib.request.urlopen(second[-1]) as answer:
         assert "<title>Three</title>" in answer.read().decode() and answer.headers["Cache-Control"] == "no-store"
     with pytest.raises(urllib.error.HTTPError, match="404"):

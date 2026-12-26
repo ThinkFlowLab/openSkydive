@@ -376,7 +376,7 @@ def _presses(app: str, chord: str, rest: str, times: int, retry: bool, indent: s
 
     With ``retry`` the first press is tried once more when the driver says that it sent nothing: its first call can come before
     it is ready. Not on Windows, where the permission for the real keyboard ends with the first try."""
-    press = f"{app}.press_key({json.dumps(chord, ensure_ascii=False)}{rest})"
+    press = f"{app}.press_key({json.dumps(chord)}{rest})"
     first = [
         "for last in (False, True):",
         "    try:",
@@ -566,7 +566,7 @@ def _build_one_app_code(app_name: str, chord: str, title: str | None, times: int
         "if multi and (expected is None or sum(1 for h in headers if expected in h) != 1):",
         f"    print({json.dumps(ABORT_PREFIX + 'ambiguous')})",
         "else:",
-        *[f"    app.press_key({json.dumps(chord, ensure_ascii=False)})"] * times,
+        *[f"    app.press_key({json.dumps(chord)})"] * times,
         f"    print({json.dumps(MARKER_SENT)})",
     ]
     return "\n".join(lines)
@@ -588,10 +588,10 @@ def _on_the_keyboard(chord: str, platform: str) -> str | None:
     return chord if platform == "win32" else None
 
 
-def _takes_shortcuts(app_name: str, platform: str, scope: Scope) -> bool:
-    """False where the driver's messages would press a plain Tab in a browser that is in front: on Windows without real keys,
-    which Private mode does not use."""
-    if not is_browser(app_name):
+def _takes_shortcuts(app_name: str, command: Shortcut, platform: str, scope: Scope) -> bool:
+    """False where the browser has other keys for the command, and where the driver's messages would press a plain Tab in a
+    browser that is in front: on Windows without real keys, which Private mode does not use."""
+    if not is_browser(app_name) or not command.runs_in(app_name):
         return False
     if platform != "win32":
         return True
@@ -622,7 +622,7 @@ def build_step(
         # Use the exact shared app name expected by OneApp._binds_app.
         app_name = scope.name
 
-    if not _takes_shortcuts(app_name, plat, scope) or not intent.command.runs_in(app_name):
+    if not _takes_shortcuts(app_name, intent.command, plat, scope):
         return None
 
     chord = intent.command.keys[plat]
