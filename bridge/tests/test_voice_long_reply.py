@@ -231,6 +231,7 @@ async def test_the_next_question_is_read_at_once_and_a_yes_then_is_for_it():
 async def test_a_yes_over_the_reading_is_for_the_question_being_read():
     clock = Clock()
     app = await reading(clock)
+    app.session._asked_grave = False
     await more(app, clock, READING, packet_ms=200)
     await app.backend.says(LiveEvent("turn_done"))
     await app.speak("可以的没问题")

@@ -97,6 +97,8 @@ NO_CALL, NOT_GROUNDED, NO_CARD, CANNOT_RESUME, NOT_PAUSED, NO_TASK = (
 ECHO = "echo"  # the app's own words come back over or just after its audio: no decision, no approval
 QUIET = "quiet"  # too faint to grant anything (#294): a deny, a pause and a stop still work
 UNFINISHED = "unfinished"  # its words are too few for how long it was spoken: more of them may still come
+TOO_SOON = "too_soon"  # a yes said while the app speaks, to a question that may be about paying, sending or deleting
+BRIEF = "brief"  # so short over the app's voice that it may be a hum: a yes only in plain words, to a harmless question
 LOCAL_DIFFERS = "local_differs"  # this computer heard more, or a question: the cloud transcript does not cover it
 
 
@@ -114,6 +116,8 @@ class State:
     echo: bool = False  # the app's own words coming back over or just after its audio (``echoes``)
     overtaken: bool = False  # the user began another sentence before this one's reply: it may take it back
     quiet: bool = False  # under 2 clear frames at the microphone (#294): it cannot allow a step or go on
+    too_soon: bool = False  # begun before the app stopped speaking, at a question that is not known to be harmless
+    brief: bool = False  # too short over the app's voice to allow a step or go on
     unfinished: bool = False  # the transcript may lack its last words (``accounts_for``): as quiet, it grants nothing
     paused_at_start: bool | None = None  # it was paused when the sentence began (None: as now). An exit needs it:
     # a stop said while the task ran is a pause, though a hold word paused it before the ear's call came (review)
@@ -256,16 +260,22 @@ def _simplified() -> Callable[[str], str]:
         return lambda text: text
 
 
-def _same_script(text: str) -> str:
+def same_script(text: str) -> str:
     return _simplified()(_plain(text))
+
+
+def lacks_end(short: str, words: str) -> bool:
+    """Whether ``short`` is ``words`` without its last syllable, which this computer's recognizer sometimes leaves out."""
+    short, words = same_script(short), same_script(words)
+    return bool(short) and _CJK.fullmatch(words[-1:]) is not None and short == words[:-1]
 
 
 def whole(evidence: str, transcript: str) -> bool:
     """Whether the quoted words are the whole sentence (ignoring case, spaces and punctuation) and it asks nothing:
     what an answer to a card, a resume and an exit rest on (the user's decision, 2026-12-22, "改成整句检查"). Part of
     a sentence is no answer: "不可以" quoted as "可以", "先不要继续" as "继续"."""
-    quoted = _same_script(to_compare(evidence))
-    return bool(quoted) and quoted == _same_script(to_compare(transcript)) and not _asks(transcript)
+    quoted = same_script(to_compare(evidence))
+    return bool(quoted) and quoted == same_script(to_compare(transcript)) and not _asks(transcript)
 
 
 def more_said(here: str, cloud: str) -> bool:
@@ -274,7 +284,7 @@ def more_said(here: str, cloud: str) -> bool:
     if syllables(here) < syllables(cloud) + 2:
         return False
     ours, theirs = to_compare(in_digits(here)), to_compare(cloud)
-    if _same_script(ours) in _same_script(theirs):
+    if same_script(ours) in same_script(theirs):
         return False
     numbers = Counter(re.findall(r"\d+", ours)) - Counter(re.findall(r"\d+", theirs))
     return bool(numbers) or syllables(ours) >= syllables(theirs) + 2
@@ -310,8 +320,8 @@ def echoes(heard: str, local: str, app_said: Iterable[str]) -> bool:
     GPT Realtime, live, 2026-12-22): from 4 characters on, up to a third may differ, never 3 in a row. The user's own
     words over the app's voice differ in 3 or more in a row ("红色那个，请直接说出名字或位置" is the user's), and a
     shorter sentence must be the app's words exactly ("那一个" after "哪一个？" is the user's)."""
-    said = [s for s in (_same_script(t) for t in app_said) if s]
-    for words in {_same_script(heard), _same_script(local)} - {""}:
+    said = [s for s in (same_script(t) for t in app_said) if s]
+    for words in {same_script(heard), same_script(local)} - {""}:
         for s in said:
             if words in s:
                 return True
@@ -350,7 +360,7 @@ def _taken_back(state: State, meant: bool, unmeant: str) -> tuple[str, str]:
 
 def _doubt(state: State) -> str:
     """Why a sentence whose words say yes or go on still grants nothing, or ""."""
-    return QUIET if state.quiet else UNFINISHED if state.unfinished else ""
+    return QUIET if state.quiet else BRIEF if state.brief else UNFINISHED if state.unfinished else ""
 
 
 def decide(heard: Heard, state: State) -> tuple[str, str]:
@@ -365,7 +375,7 @@ def decide(heard: Heard, state: State) -> tuple[str, str]:
     proven = said and grounded(heard.evidence, heard.transcript)
     # An answer, a resume, an exit: the whole sentence, no question, and what this computer heard (if anything)
     # within it: "不可以" heard here, "可以" in the cloud, is no answer (#289, re-review S-2). Less ("CONTINU") is fine.
-    agrees = not heard.local.strip() or (_same_script(heard.local) in _same_script(heard.transcript)
+    agrees = not heard.local.strip() or (same_script(heard.local) in same_script(heard.transcript)
                                          and not _asks(heard.local))
     meant = _meant(heard, agrees)
     unmeant = NOT_GROUNDED if agrees else LOCAL_DIFFERS
@@ -396,6 +406,8 @@ def decide(heard: Heard, state: State) -> tuple[str, str]:
             return (DEFAULT, NO_CARD) if state.running else (NOTHING, NO_CARD)
         if not meant or heard.answer not in ("allow", "deny"):
             return DEFAULT, unmeant
+        if heard.answer == "allow" and state.too_soon:
+            return DEFAULT, TOO_SOON
         if heard.answer == "allow" and (doubt := _doubt(state)):
             return DEFAULT, doubt
         return ANSWER, ""
