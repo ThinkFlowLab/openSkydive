@@ -34,6 +34,7 @@ class Seen:
     window: Window
     ending: str
     model_calls: int
+    said: str  # what the bar says at the end
     others_changed: bool  # another window of the browser shows something else than before
 
 
@@ -117,6 +118,7 @@ class Step:
     asks_model: bool = False
     mode: Literal["act", "dry"] = "act"
     alone: bool = False  # the other window is closed before it: the driver names one window in other words than two
+    says: str = ""  # words of the answer
     opens_a_bubble: bool = False  # Chrome shows a small window of its own over the page, which the run closes afterwards
     bookmarks: bool = False  # judged once Chrome has quit: until then it writes its bookmarks to their file when it likes
 
@@ -146,6 +148,13 @@ STEPS = (
     Step("scroll up", scrolls("up")),
     Step("滚动到底部", scrolls("bottom")),
     Step("scroll to the top", scrolls("top")),
+    Step("What is 12 times 7?", nothing, says="84."),
+    Step("80的百分之15是多少", nothing, says="12。"),
+    Step("5 miles in km", nothing, says="8.04672 km."),
+    Step("what time is it?", nothing, says="It is "),
+    Step("what's the date?", nothing, says="Today is "),
+    Step("几点了", nothing, says="现在是 "),
+    Step("今天星期几", nothing, says="今天是 "),
     Step("next tab", nothing, mode="dry"),
     Step("next tab and reload", nothing, asks_model=True),
     Step("refresh the page", loads_again),
@@ -184,6 +193,7 @@ def faults(step: Step, first: Window, before: Window, now: Seen) -> list[str]:
         _said(now.ending == "done", f"it ended with {now.ending}"),
         step.change(first, before, now.window),
         _said(not now.others_changed, "another window changed"),
+        _said(step.says in now.said, f"it said {now.said!r}, not {step.says!r}"),
     ]
     if step.asks_model:
         found.append(_said(now.model_calls > 0, "the model was not asked"))

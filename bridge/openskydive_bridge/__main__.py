@@ -5,6 +5,7 @@ import asyncio
 import os
 import sys
 import time
+from datetime import datetime
 from typing import Mapping
 
 from . import instant
@@ -266,6 +267,7 @@ async def _run(args, redactor: Redactor) -> None:
         bar=os.environ.get(BAR_VARIABLE) == "1",
         instant=not args.fake and not isinstance(agent, Refused) and instant.enabled(os.environ),
         instant_target=None if args.fake else instant.desktop_target_reader(foreground=foreground),
+        now=datetime.now,
         run_log_folder=None if args.fake else _run_log_folder(),
         plan_access=plan_access,
     )

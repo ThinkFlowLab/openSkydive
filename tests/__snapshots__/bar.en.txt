@@ -6304,9 +6304,54 @@ data-chip: Collapse · K1
 - Switched to tab 7.
 + Switched to tab 8.
 
-## undo.putBack
+## done.time
 (as before, but)
 - Switched to tab 8.
++ It is E1.
+
+## done.today1
+(as before, but)
+- It is E1.
++ Today is Monday, E1.
+
+## done.today2
+(as before, but)
+- Today is Monday, E1.
++ Today is Tuesday, E1.
+
+## done.today3
+(as before, but)
+- Today is Tuesday, E1.
++ Today is Wednesday, E1.
+
+## done.today4
+(as before, but)
+- Today is Wednesday, E1.
++ Today is Thursday, E1.
+
+## done.today5
+(as before, but)
+- Today is Thursday, E1.
++ Today is Friday, E1.
+
+## done.today6
+(as before, but)
+- Today is Friday, E1.
++ Today is Saturday, E1.
+
+## done.today7
+(as before, but)
+- Today is Saturday, E1.
++ Today is Sunday, E1.
+
+## done.result
+(as before, but)
+- Today is Sunday, E1.
++ E1.
+
+## undo.putBack
+(as before, but)
+- E1.
 + Put back the text in E1.
 
 ## undo.already

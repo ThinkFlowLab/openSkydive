@@ -161,7 +161,7 @@ class Session:
             self.browser.back_to_the_page()
 
         def look() -> Seen:
-            return Seen(self.browser.window(), ending, len(self.model.requests) - asked, self.browser.others() != others)
+            return Seen(self.browser.window(), ending, len(self.model.requests) - asked, summary, self.browser.others() != others)
 
         found = self.settled(step, before, look)
         self._last = step.words, summary
