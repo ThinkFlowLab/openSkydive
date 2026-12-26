@@ -9,12 +9,14 @@ import time
 
 import pytest
 
-from openskydive_bridge.element_labels import ElementLabels
+pytest.importorskip("openjiuwen")  # test_call_target_check needs it
 
-from . import test_call_target_check
-from .driver_fixtures import calculator
-from .test_always_ask import authorizer_for
-from .test_call_target_check import APP as CALC, KINDS, Desk, in_a_session
+from openskydive_bridge.element_labels import ElementLabels  # noqa: E402
+
+from . import test_call_target_check  # noqa: E402
+from .driver_fixtures import calculator  # noqa: E402
+from .test_always_ask import authorizer_for  # noqa: E402
+from .test_call_target_check import APP as CALC, KINDS, Desk, in_a_session  # noqa: E402
 
 APP = 'app = computer.app("Shop")\n'
 TREE = ('Window 0: "Shop"; window=0\nTree: full\n\t4 text field Confirm address\n\t5 button Confirm\n\t6 button Open\n'

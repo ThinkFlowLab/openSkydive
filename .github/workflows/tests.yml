@@ -180,7 +180,8 @@ jobs:
       - run: |
           files=$(ls tests/test_*.py | awk 'NR % 4 == ${{ matrix.part }}')
           test -n "$files"
-          xvfb-run -a python -m pytest -q -rs $files
+          xvfb-run -a python -m pytest -q -rs --junitxml="$RUNNER_TEMP/tests.xml" $files
+          python ../scripts/ci_driver_tests.py check "$RUNNER_TEMP/tests.xml"
 
   # Passes when every part passed, or when the parts were skipped because the change touches nothing they read.
   bridge:
@@ -460,6 +461,16 @@ jobs:
           python -m pip install --quiet -e "bridge[dev]" -e "$RUNNER_TEMP/computer-use[agent]" opentelemetry-exporter-otlp-proto-common
           python -c "from computer_use_native_tools.native import build_windows; build_windows()"
           python -m pytest -q -rs bridge/tests/test_background_input.py
+      # The bridge tests that need this commit: bridge-jiuwen has Linux's older one.
+      - name: Check the bridge against the pinned driver's own code
+        if: runner.os == 'Windows'
+        shell: bash
+        run: >-
+          python -m pytest -q -rs
+          bridge/tests/test_instant.py::test_real_driver_pipeline_accepts_all_10_fresh_worker_chords_on_targeted_window
+          bridge/tests/test_id_ledger.py::test_every_driver_method_that_can_end_with_a_tree_is_known
+          bridge/tests/test_warm_on_speech.py::test_getting_ready_in_the_driver_itself_asks_for_the_apps_without_window_titles
+          bridge/tests/test_warm_on_speech.py::test_connecting_in_the_driver_itself_sends_its_handshake_alone
       - name: Test Windows directed input, driver startup and cleanup
         if: runner.os == 'Windows'
         working-directory: ${{ runner.temp }}/computer-use
