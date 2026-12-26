@@ -14,10 +14,13 @@ from typing import Callable, Mapping
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener, urlopen
 
+import httpx
+
 from openskydive_bridge import driver_patches
 from openskydive_bridge.failure import reason_for
 from openskydive_bridge.messages import Message, sentence_of, with_says
 from openskydive_bridge.model_config import ANTHROPIC_CLIENT, CUSTOM_BASE_VARIABLE, PROVIDER_VARIABLE, ConfigError, MissingKey, ModelSettings, from_env, for_provider, on_this_computer
+from openskydive_bridge.model_proxy import socks_of
 from openskydive_bridge.openjiuwen_shapes import AgentFailed
 from openskydive_bridge.real_agent import OPENJIUWEN_LOGS
 from openskydive_bridge.redact import Redactor, scrub_tree
@@ -260,22 +263,39 @@ class _NoRedirect(HTTPRedirectHandler):
 
 
 def _open(request: Request, timeout: float):
-    if not getattr(request, "through_gateway", False):
-        return urlopen(request, timeout=timeout)
     direct = [ProxyHandler({})] if on_this_computer(request.full_url) else []
-    return build_opener(_NoRedirect(), *direct).open(request, timeout=timeout)
+    if getattr(request, "through_gateway", False):
+        return build_opener(_NoRedirect(), *direct).open(request, timeout=timeout)
+    return build_opener(*direct).open(request, timeout=timeout) if direct else urlopen(request, timeout=timeout)
+
+
+def _post_through(proxy: str, request: Request, timeout: float) -> bytes:
+    """``send_request`` through a SOCKS proxy, which urllib cannot take."""
+    try:
+        answer = httpx.post(request.full_url, content=request.data, headers=dict(request.header_items()), proxy=proxy,
+                            timeout=timeout, follow_redirects=not getattr(request, "through_gateway", False))
+    except httpx.TransportError as error:
+        raise OSError(str(error)) from error
+    if not answer.is_success:
+        raise _refused(answer.status_code, answer.text)
+    return answer.content
+
+
+def _refused(status: int, text: str) -> PingError:
+    refused = PingError(f"HTTP {status}: {text[:500]}")
+    refused.body = _json(text)
+    return refused
 
 
 def send_request(request: Request, timeout: float) -> bytes:
+    if proxy := socks_of(request.full_url):
+        return _post_through(proxy, request, timeout)
     try:
         with _open(request, timeout) as response:
             body: bytes = response.read()
             return body
     except HTTPError as error:
-        text = error.read().decode(errors="replace")
-        refused = PingError(f"HTTP {error.code}: {text[:500]}")
-        refused.body = _json(text)
-        raise refused from error
+        raise _refused(error.code, error.read().decode(errors="replace")) from error
 
 
 def _json(text: str) -> object:
