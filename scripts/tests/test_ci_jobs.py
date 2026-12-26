@@ -61,16 +61,16 @@ class CiJobsTest(unittest.TestCase):
         return self.run_jobs("pull_request", self.pull_request(len(paths), False, self.base))
 
     def test_a_change_runs_the_jobs_that_read_it(self) -> None:
-        bridge_code = BRIDGE | APP | {"core", "driver-patches", "demo-replay"}
+        bridge_code = BRIDGE | APP | CORE | {"driver-patches", "demo-replay"}
         cases = {
             "docs/using.md": set(),
             "qa/update/macos.sh": set(),
-            "qa/update/in_app.py": {"core"},
+            "qa/update/in_app.py": CORE,
             "bridge/tests/fixtures/driver/README.md": set(),
             "assets/demo/clip.gif": set(),
-            "README.md": {"core"},
-            ".github/pull_request_template.md": {"core"},
-            ".github/workflows/build.yml": {"actionlint", "core"},
+            "README.md": CORE,
+            ".github/pull_request_template.md": CORE,
+            ".github/workflows/build.yml": CORE | {"actionlint"},
             ".github/workflows/bridge-jiuwen.yml": {"actionlint", "bridge-jiuwen"},
             "src/ui/view.ts": OVERLAY | APP,
             "src/i18n/zh-CN.json": OVERLAY | APP | CORE | {"bridge"},
@@ -92,11 +92,12 @@ class CiJobsTest(unittest.TestCase):
             "qa/demo/run_demo.py": {"qa-demo", "demo-replay"},
             "qa/replay/duplex_native.rs": CORE | {"bridge"},
             "qa/replay/duplex_controller.mjs": OVERLAY | {"bridge"},
-            "scripts/setup-agent.ps1": {"core", "bridge-windows"},
-            "scripts/build-screen-stream-win.ps1": {"core", "bridge-windows"},
-            "scripts/run-times.py": {"core"},
-            "scripts/sign-mac.sh": {"core", "bridge-macos"},
-            "scripts/computer-use.ref": {"core", "bridge-windows", "bridge-jiuwen", "driver-patches", "linux-remote-start", "demo-replay"},
+            "scripts/setup-agent.ps1": CORE | {"bridge-windows"},
+            "scripts/need-dotnet48.ps1": CORE | {"bridge-windows"},
+            "scripts/build-screen-stream-win.ps1": CORE | {"bridge-windows"},
+            "scripts/run-times.py": CORE,
+            "scripts/sign-mac.sh": CORE | {"bridge-macos"},
+            "scripts/computer-use.ref": CORE | {"bridge-windows", "bridge-jiuwen", "driver-patches", "linux-remote-start", "demo-replay"},
         }
         for path, jobs in cases.items():
             with self.subTest(path):
@@ -104,7 +105,7 @@ class CiJobsTest(unittest.TestCase):
 
     def test_several_files_run_the_jobs_of_each(self) -> None:
         self.assertEqual(self.jobs_for("docs/using.md", "tests/view.test.ts", "scripts/run-times.py"),
-                         OVERLAY | {"core"})
+                         OVERLAY | CORE)
 
     def test_a_file_no_rule_names_or_the_workflow_itself_runs_every_job(self) -> None:
         for path in ("new-folder/tool.py", "docs2/a.txt", "qa/new/check.py", ".github/workflows/tests.yml",

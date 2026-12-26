@@ -138,6 +138,11 @@ upgrade to rebuild the Windows helper.
 on first run because the installer is unsigned. Choose More info → Run anyway. [Smart App Control](#smart-app-control-on-windows)
 may also block an app you build yourself, because it is unsigned.
 
+- **ARM64.** Windows on ARM is not supported: the app and its driver are built for x64 only.
+- **Blur.** The blur behind the bar needs Windows 11. On Windows 10 the bar has a plain dark background.
+- **Windows N and Windows Server.** They do not have the Windows component that openSkydive records your voice with
+  (Voice Capture DSP). On Windows N, install the Media Feature Pack in Settings → Optional features.
+
 ### Linux
 
 openSkydive needs an X11 session. On Wayland the agent can read apps, but it can't take screenshots, click or

@@ -6,6 +6,7 @@ if (-not (Get-Command uv -ErrorAction SilentlyContinue)) { throw "uv is needed: 
 foreach ($tool in @("git", "cargo")) {
   if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "$tool is needed for Windows setup." }
 }
+& "$PSScriptRoot\need-dotnet48.ps1"
 # The default checkout is kept at the commit in scripts\computer-use.ref, the one the installers ship.
 # A checkout passed as -CuDir is used as it is.
 function CuValue([string]$key) {

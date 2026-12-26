@@ -64,7 +64,7 @@ def start(app: Path, manifest: str, log: Path) -> subprocess.Popen[bytes]:
 
 
 def fail(why: str, log: Path) -> None:
-    sys.exit(f"FAILED: {why}. The app said:\n{log.read_text(errors='replace')}")
+    sys.exit(f"FAILED: {why}. The app said:\n{log.read_text(encoding='utf-8', errors='replace')}")
 
 
 def wait(what: str, done: Callable[[], bool], log: Path) -> None:
@@ -80,7 +80,7 @@ def refuses_beside_an_agent(app: Path, installed: Callable[[], list[str | None]]
     agent = subprocess.Popen([str(app), "--mcp"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
     time.sleep(SETTLES_S)
     first = start(app, manifest, log)
-    wait("With another agent's session open the app says so", lambda: REFUSED in log.read_text(errors="replace"), log)
+    wait("With another agent's session open the app says so", lambda: REFUSED in log.read_text(encoding="utf-8", errors="replace"), log)
     if agent.poll() is not None or installed() != before:
         fail("the app was replaced, or the agent's session ended", log)
     first.kill()
@@ -91,7 +91,7 @@ def refuses_beside_an_agent(app: Path, installed: Callable[[], list[str | None]]
 def refuses_tampering(app: Path, installed: Callable[[], list[str | None]], release: Path, manifest: str, log: Path) -> None:
     """Change the payload without changing the signed manifest, then restore it for a clean retry."""
     before = installed()
-    platforms = json.loads((release / "latest.json").read_text())["platforms"]
+    platforms = json.loads((release / "latest.json").read_text(encoding="utf-8"))["platforms"]
     files = [release / entry["url"].rsplit("/", 1)[-1] for entry in platforms.values()]
     sizes = {path: path.stat().st_size for path in files}
     try:
@@ -101,7 +101,7 @@ def refuses_tampering(app: Path, installed: Callable[[], list[str | None]], rele
         trial = start(app, manifest, log)
         try:
             wait("The tampered update was rejected",
-                 lambda: "signature verification failed" in log.read_text(errors="replace").lower(), log)
+                 lambda: "signature verification failed" in log.read_text(encoding="utf-8", errors="replace").lower(), log)
             if trial.poll() is not None or installed() != before:
                 fail("the app shut down or installed a tampered file", log)
         finally:
@@ -129,7 +129,7 @@ def main(arguments: list[str]) -> None:
 
     refuses_tampering(app, installed, release, manifest, log)
     settings = log.parent / "settings.json"
-    settings.write_text(json.dumps({"privateMode": True}))
+    settings.write_text(json.dumps({"privateMode": True}), encoding="utf-8")
     updater = start(app, manifest, log)
     wait("The files are the release's", lambda: installed() == wanted, log)
     wait("The app that installed it ended", lambda: updater.poll() is not None, log)
@@ -137,7 +137,7 @@ def main(arguments: list[str]) -> None:
     time.sleep(SETTLES_S)
     if not ids(app):
         fail("the release did not keep running", log)
-    if not settings.is_file() or json.loads(settings.read_text()).get("privateMode") is not True:
+    if not settings.is_file() or json.loads(settings.read_text(encoding="utf-8")).get("privateMode") is not True:
         fail("settings were lost", log)
     print("The app updated itself and runs again.")
 
