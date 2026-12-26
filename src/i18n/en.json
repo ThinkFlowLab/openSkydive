@@ -321,7 +321,9 @@
         "other": "Show all {count} steps"
       },
       "earlyYes": "Not allowed yet: the whole question was not in view. Read it, then say yes again or press {allow}",
-      "earlyYesNoPicture": "Not allowed: the question's picture cannot be shown. Say no or press Skip"
+      "earlyYesNoPicture": "Not allowed: the question's picture cannot be shown. Say no or press Skip",
+      "yesBehindWords": "Not allowed yet: your new instruction is still on its way to the agent. Say yes again in a moment",
+      "yesPaused": "Not allowed yet: the task is paused. Say “continue”, then answer the question"
     },
     "model": {
       "gemini": "Streaming · Gemini Live",
@@ -831,6 +833,12 @@
       "cancel": "Cancel",
       "install": "Install and restart",
       "download": "Download",
+      "updated": {
+        "title": "Updated to {version}",
+        "ready": "openSkydive is ready. Press {keys} to open it.",
+        "readyNoKey": "openSkydive is ready.",
+        "whatsNew": "See what's new"
+      },
       "daily": {
         "label": "Check for updates",
         "help": "Asks GitHub once a day for the latest release. Nothing is installed until you click."

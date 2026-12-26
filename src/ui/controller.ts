@@ -734,7 +734,7 @@ export class Controller {
   /**
    * A yes or no said aloud to the open question, with "Approve confirmations by voice" on: the same path as its
    * buttons, so the same checks (all of it seen, no new instruction on its way), and only for that question. A yes that
-   * comes too early shows the person more of the question and says so: they may talk and not look.
+   * is not taken shows the person more of the question or what it waits for, and says so: they may talk and not look.
    */
   private spokenAnswer(task: string, id: string, allow: boolean): void {
     const { provider } = this.state.liveVoice;
@@ -745,7 +745,7 @@ export class Controller {
   }
 
   private answerAloud(allow: boolean): void {
-    if (!allow || canAllow(this.state)) return this.answer(allow, "spoken");
+    if (!allow || (canAllow(this.state) && this.state.steering?.state !== "sending")) return this.answer(allow, "spoken");
     const before = this.state;
     this.apply({ type: "ui/unseenYes" });
     if (this.state !== before) this.expireVoiceAlert(this.state.voiceAlert);

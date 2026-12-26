@@ -61,7 +61,7 @@ import os
 import re
 import sys
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Awaitable, Callable, Protocol
 
 from .app_selector import Selector, ambiguity_note, ambiguous, candidates, candidates_code
@@ -77,6 +77,9 @@ from .pixel_check import CHANGED, UNCHANGED, UNKNOWN, NoPicture, Verdict, logged
 from .restart import LIST_APPS, restarted
 from .plan_steps import (
     check_is_input,
+    clicked_field,
+    is_secret_field,
+    why_not_into,
     InvalidStep,
     unreadable_chord,
     app_name,
@@ -472,7 +475,12 @@ class PlanRun:
             await self._look_before(app, record)
             # It checks the window only: what those steps did to the focus is weighed as without it.
             self._since, self._focus_tree = since, focus_tree
+        step, into = self._into_clicked(step)
+        if into is not None:
+            self._rest = (step, *self._rest[1:])  # it names an element by number now: a reset of the driver ends that
         why = step.risk()
+        if why is None and into is not None and is_secret_field(self._tree or "", step.element):
+            why = "types into a password field"
         if why is None and step.element is not None and self._tree is not None:
             # What the app shows on the element, in the app's own words: a button labelled Enviar asks whatever
             # the title says (desktop 12-16: "Envía el formulario" ran unasked). The gate reads the title.
@@ -527,6 +535,8 @@ class PlanRun:
                 seen, confirmed_at = None, self._clock()
                 if step.window is not None:
                     self._goes_to(step, self._tree or "", record)
+                if into is not None:
+                    self._still_into(step, into, self._tree or "", record)
                 if step.element is not None:
                     # What the element shows now, not what the last read showed: a step judged on an old
                     # label may click a button that became "Pay" since (desktop 12-22).
@@ -547,9 +557,9 @@ class PlanRun:
                     if seen is not None and (asked or self._clock() - confirmed_at > RECHECK_AFTER):
                         record["rechecked"] = True
                         await self._still(app, step, seen, record)
-                    if step.window is not None and (asked or self._clock() - confirmed_at > RECHECK_AFTER):
+                    if (step.window is not None or into is not None) and (asked or self._clock() - confirmed_at > RECHECK_AFTER):
                         record["rechecked"] = True
-                        await self._window_still(app, step, record)
+                        await self._window_still(app, step, record, into)
                     if step.expect.kind == REGION_CHANGE:
                         await ready()
 
@@ -694,9 +704,26 @@ class PlanRun:
             record["result"] = "refused"
             raise _Stop(f"not run: {why}")
 
-    async def _window_still(self, app: Selector, step: Step, record: dict) -> None:
-        """After the user's yes, just before the step: the window it names is still the app's current one, and no
-        dialog came to block it. One of the bridge's own looks, as ``_still``: the step's accounting goes on."""
+    def _into_clicked(self, step: Step) -> tuple[Step, Step | None]:
+        """Typing right after a click on a text field, as a step for that field itself, and the step as it was written.
+
+        A click can open a list under the field (an address bar's suggestions), and then the driver often cannot tell
+        which window is current. The text needs no such guess: the app was read since the click, and says the field has
+        the focus. Any other step, and any other case, stays as written (None)."""
+        click = clicked_field(self._ran) if step.kind == "type" and step.element is None and self._fresh else None
+        if click is None or self._dialog is not None or why_not_into(click.element, step.window, self._tree or ""):
+            return step, None
+        return replace(step, element=click.element, label=click.label, window=None), step
+
+    def _still_into(self, step: Step, written: Step, tree: str, record: dict) -> None:
+        why = why_not_into(step.element, written.window, tree)
+        if why is not None:
+            record["result"] = "refused"
+            raise _Stop(f"not run: {why}")
+
+    async def _window_still(self, app: Selector, step: Step, record: dict, into: Step | None = None) -> None:
+        """After the user's yes, just before the step: the window it names is still the app's current one, or the clicked
+        field it types into (``into``) still has the focus, and no dialog came to block it. One of the bridge's own looks, as ``_still``: the step's accounting goes on."""
         self._fresh, fresh = False, self._fresh  # stopped here, the report reads the app as it is now
         whole = await self._look(read_code(app), "which window is current")
         if isinstance(whole, str) or not whole.ok or _PARTIAL.search(whole.text):
@@ -705,7 +732,10 @@ class PlanRun:
         if self._renumbered(app):  # that number may be another window's now
             record["result"] = "renumbered"
             raise _Stop(RENUMBERED)
-        self._goes_to(step, whole.text, record)
+        if into is not None:
+            self._still_into(step, into, whole.text, record)
+        else:
+            self._goes_to(step, whole.text, record)
         odd = None if self._tree is None else surprise(window_state(self._tree), window_state(whole.text))
         if odd is not None:
             record["result"] = "not run"
