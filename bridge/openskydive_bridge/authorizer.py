@@ -31,7 +31,7 @@ from .gate import (
     used_global_input,
 )
 from .code_apps import Reading
-from .element_labels import ElementLabels, result_text
+from .element_labels import ElementLabels, did_nothing, result_text
 from .element_numbers import element_numbers
 from .id_ledger import apps_of
 from .hands_off import OWN_SLACK, HandsOff, may_drag
@@ -373,6 +373,11 @@ def quick_element_click(code: str) -> bool:
     return False
 
 
+def _ends_with_a_right_click(code: str) -> bool:
+    _, *after = _RIGHT_CLICK.split(code)
+    return bool(after) and not is_input("".join(re.split(r"[;\n]", after[-1], maxsplit=1)[1:]).strip())
+
+
 class Authorizer:
     """Applies the gate for one run, asking the user and honouring pause.
 
@@ -462,6 +467,7 @@ class Authorizer:
         self.asked_for = ""
         self.app_request = self.app_blocker = ""
         self._menu_in: set = set()
+        self._menu_opens = False
         self._labels = ElementLabels()  # what the trees this run read show on each element
         # The names earlier steps left that may send input: the driver's worker's own, once the agent gives it.
         self._kept = KeptNames()
@@ -645,7 +651,8 @@ class Authorizer:
         self._step_repeats = agreed
         self._drags |= drags_held(code) if taking_over else set()
         if is_input(code):
-            self._menu_in = apps_of(code) if _RIGHT_CLICK.search(code) else set()
+            self._menu_opens = _ends_with_a_right_click(code)
+            self._menu_in = apps_of(code) if self._menu_opens else set()
         self._kept.allow(StoredStep(code, self._labels.of(code), self.outcome))
         self._on_allowed(title, code)
         if reading is not None:
@@ -961,6 +968,9 @@ class Authorizer:
         code, self._step = self._step, None
         if code is not None:
             self._takeover_until = time.monotonic() + TAKEOVER_TAIL_S
+        if self._menu_opens and kind == "tool_result" and did_nothing(result_text(data.get("result"))):
+            self._menu_in = set()
+        self._menu_opens = False
         if kind == "tool_result":
             self.saw(data.get("result"), added=data.get("added") is True)
             if self._listing:

@@ -127,6 +127,33 @@ async def test_after_a_right_click_what_is_not_a_point_is_asked_about_as_before(
     assert len(questions) == 1
 
 
+@pytest.mark.parametrize("then, closed", [
+    ('\napp.press_key("Escape")', True), ('\napp.element(41).click()', True), ('; app.press_key("Escape")', True),
+    ('\nimport time\ntime.sleep(0.5)\napp.read(window=0)', False), ('\n' + RIGHT.partition("\n")[2], False),
+    ('\napp.press_key("Escape")\n' + RIGHT.partition("\n")[2], False)])
+async def test_a_menu_that_the_same_step_closed_again_is_not_open(then, closed):
+    authorizer, _, questions = authorizer_for(confirm=True)
+    assert await authorizer("Look at the menu", RIGHT + then) is None
+    assert await authorizer("Delete the note", POINT) == (None if closed else MENU_MAY_CLOSE) and len(questions) == closed
+
+
+GONE = "ComputerUseError: click [Window 0 / Element 4]: element reference expired\nEffect: none"
+OPENED = "Action [dispatched]: #1 Window 0 / Element 4 / click. Sent."
+NO_READ = "ComputerUseError: read [window]: the application did not answer\nEffect: none"
+
+
+@pytest.mark.parametrize("said, later, opened", [
+    (GONE, None, False), (OPENED, None, True), (f"{OPENED}\n{NO_READ}", None, True), (GONE.replace("none", "possible"), None, True), (OPENED, NO_READ, True)])
+async def test_a_right_click_that_the_driver_refused_opened_no_menu(said, later, opened):
+    authorizer, _, questions = authorizer_for(confirm=True)
+    assert await authorizer("Open the menu", RIGHT) is None
+    authorizer.step_ended("tool_result", {"result": said})
+    if later:
+        assert await authorizer("Read it", 'app = computer.app("Notes")\napp.read(window=0)') is None
+        authorizer.step_ended("tool_result", {"result": later})
+    assert await authorizer("Delete the note", POINT) == (MENU_MAY_CLOSE if opened else None) and len(questions) == (not opened)
+
+
 async def test_text_that_speaks_of_a_right_click_opens_no_menu():
     authorizer, _, questions = authorizer_for(confirm=True)
     typed = 'app = computer.app("Notes")\napp.type_text("button=\\"right\\"")'

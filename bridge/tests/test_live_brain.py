@@ -4731,9 +4731,36 @@ def test_a_field_that_was_emptied_and_then_pasted_into_counts_as_one_step(monkey
     ([_line(7, "click"), _line(4, "replace"), _line(4, "paste"), _line(4, "key"), READ_FAILED], (OK, _filled(4, enter=True)), False),
     ([_line(7, "click"), _line(4, "replace"), "ComputerUseError: paste [Window 2 / Element 4]: refused\nEffect: none"], (OK, _filled(4)), True),
     ([_line(7, "click"), _line(4, "replace"), "ComputerUseError: the app went away\nEffect: none"], (OK, _filled(4, "a\nb")), True),
-    ([_line(4, "replace"), _line(4, "paste"), "ComputerUseError: the app went away\nEffect: none"], (_filled(4), _filled(4, "Ann")), True)])
+    ([_line(4, "replace"), _line(4, "paste"), "ComputerUseError: the app went away\nEffect: none"], (_filled(4), _filled(4, "Ann")), True),
+    ([_line(4, "replace"), _line(4, "paste"), "ComputerUseError: paste [Window 2 / Element 4]: element is gone\nEffect: none"],
+     (_filled(4), {**_filled(4), "replace": False}), True)])
 def test_what_was_put_into_a_field_is_counted_by_the_drivers_own_lines(on_linux, said, group, back):
     assert _ends_after(["\n".join(said)], *group) == [live_brain.STOPPED_EARLY] * back
+
+
+def _done_after_typing(said, looks, **typed):
+    b = brain([[act(1, "look", app=1)], [act(2, "type", app=1, title="Write it", element=4, **typed)], *[[act(3, "look", app=1)]] * looks,
+               *[[act(n, "finish", answer="Done")] for n in range(4, 9)]])
+    history = [SYSTEM, {"role": "user", "content": "Write it"}]
+    for text in (DIALOG, said, *[DIALOG] * looks):
+        history += result(ask(b, history).calls[0]["id"], text, png(9, 9))
+    assert ask(b, history).text == "Done"
+    return live_brain.STOPPED_EARLY in str(every_sent())
+
+
+@pytest.mark.parametrize("looks", [0, 1])
+@pytest.mark.parametrize("typed, said, unlooked, looked", [
+    ({"text": "Анна", "enter": True}, NOT_TAKEN, True, True), ({"text": "Анна"}, NOT_TAKEN, True, False),
+    ({"text": "Анна"}, "Action [dispatched]: #1 Window 0 / Element 4 / paste. Sent.", False, False),
+    ({"text": "Анна", "enter": True}, "Action [dispatched]: #1 Window 0 / Element 4 / paste. Sent.\nAction [dispatched]: #2 Window 0 / Element 4 / key. Sent.", False, False)])
+def test_text_that_may_not_be_in_and_an_enter_not_pressed_are_not_taken_for_done(on_linux, looks, typed, said, unlooked, looked):
+    assert _done_after_typing(said, looks, **typed) is (looked if looks else unlooked)
+
+
+@pytest.mark.parametrize("text, enter, back", [("one\ntwo", True, True), ("one\ntwo", False, False), ("one", True, False)])
+def test_an_enter_that_a_mac_leaves_for_later_is_not_taken_for_done(monkeypatch, text, enter, back):
+    monkeypatch.setattr(live_brain.sys, "platform", "darwin")
+    assert _done_after_typing("Action [dispatched]: #1 Window 0 / Element 4 / paste. Sent.", 1, text=text, enter=enter) is back
 
 
 @pytest.mark.parametrize("platform, line", [("linux", "\n"), ("darwin", "\r\n"), ("win32", "\r\n")])

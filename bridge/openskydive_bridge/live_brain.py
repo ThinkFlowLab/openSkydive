@@ -36,6 +36,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import itertools
 import json
 import logging
 import math
@@ -55,7 +56,7 @@ from .agent_choice import BRAIN_VARIABLE
 from .authorizer import INTERRUPTED
 from .brain_port import BrainWire, Reply
 from .confirmation import STEERED_NOTE
-from .element_labels import ElementLabels, same_element, tree_labels
+from .element_labels import ElementLabels, did_nothing, same_element, tree_labels
 from .id_ledger import RENUMBERED_SAID, STALE_IDS
 from .gate import needs_confirmation
 from .mapping import OWN_TITLES_ZH
@@ -234,7 +235,7 @@ MISSED = ("Not finished: your last click changed nothing in the picture, so what
           "call finish again.")
 REFUSED_LAST = ("Not finished: your last action was refused and did nothing (see its result), so what it was for is not done. Look at "
                 "the app and do it another way. If the task was done without it, call finish again.")
-STOPPED_EARLY = ("Not finished: your last group of actions stopped before its end (see its result), so some of them may not be done. Look at the "
+STOPPED_EARLY = ("Not finished: your last step, or group of steps, stopped before its end (see its result), so a part may not be done. Look at the "
                  "app and do only what is missing; never repeat what went through. If nothing is missing, call finish again.")
 OFF = ("Not finished: your answer says the result is not what the task asked. Fix it now (clear or undo, then do the "
        "wrong or missing steps again) and finish with what the last picture then shows. If it cannot be done, call "
@@ -1004,7 +1005,6 @@ def went_through(text: str) -> bool:
             and not head.startswith(("Not run", "Stopped", "Error")))
 
 
-_EFFECT = re.compile(r"^Effect: (\w+)", re.M)
 
 
 def _letters(name: str) -> str:
@@ -1048,11 +1048,6 @@ def _whole_list(text: str) -> bool:
     heads = [head.strip(" .") for head in _TREE_IS.findall(text)]
     return (any(head.startswith("full") for head in heads) and not _LEFT_OUT.search(text)
             and all(head in ("full", "full (current UI only)", "diff", "unchanged") for head in heads))
-
-
-def did_nothing(text: str) -> bool:
-    return ("ComputerUseError" in text and set(_EFFECT.findall(text)) == {"none"}
-            and not any(sent in text for sent in ("Action [", "Launch: ", "OUTCOME: unconfirmed")))
 
 
 def window_closed(text: str) -> bool:
@@ -2271,9 +2266,21 @@ class LiveBrain:
             return False
         if call_id == self._cut or call_id in self._fused and text.lstrip().startswith("Stopped"):
             return True
+        steps = self._groups.get(call_id, [call_id])
+        typed = [self._args.get(n, {}) for n in steps if self._names.get(n) == "type"]
+        if any(_enter_waits(args) for args in typed):
+            return True
+        if _paste_unsure(text) and (any(args.get("enter") for args in typed) or not self._looked_after(call_id)):
+            return True
         if call_id not in self._fused or _HAS_CLOSED.search(text) or "ComputerUseError" not in text:
             return False
-        return _WINDOW_GONE.search(text) is not None or self._ran(text, self._groups[call_id]) < len(self._groups[call_id])
+        failed = _FAILED_STEP.search(text)
+        return _WINDOW_GONE.search(text) is not None or failed is not None and failed[1] != "read" or self._ran(text, steps) < len(steps)
+
+    def _looked_after(self, call_id: str) -> bool:
+        since = itertools.takewhile(lambda m: m.get("tool_call_id") != call_id, reversed(self._rest))
+        ids = [str(m.get("tool_call_id")) for m in since if m.get("role") == "tool"]
+        return any(self._names.get(n) == "look" and not self._is_kept(n) for n in ids)
 
     def _ran(self, text: str, call_ids: list[str]) -> int:
         sent = [(line[1], line[2]) for line in _SENT_TO.finditer(text)]

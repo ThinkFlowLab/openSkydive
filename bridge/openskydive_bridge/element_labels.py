@@ -453,6 +453,14 @@ def result_text(result: Any) -> str:
     return _text(result)
 
 
+_EFFECT = re.compile(r"^Effect: (\w+)", re.M)
+
+
+def did_nothing(text: str) -> bool:
+    return ("ComputerUseError" in text and set(_EFFECT.findall(text)) == {"none"}
+            and not any(sent in text for sent in ("Action [", "Launch: ", "OUTCOME: unconfirmed")))
+
+
 def _text(result: Any) -> str:
     if isinstance(result, str):
         return result
