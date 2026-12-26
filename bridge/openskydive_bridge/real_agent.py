@@ -142,7 +142,7 @@ class RealAgent:
                 self._refresher.started()
             begin_run(authorize, self._worker)
             if hasattr(authorize, "reads_with"):
-                authorize.reads_with(self._bridge_look, self.ledger.app_told)
+                authorize.reads_with(self._bridge_look, self.ledger.app_told, self._session_now)
             # Code a call left running (a thread, another program) ends at a pause or a stop between calls too.
             watching = asyncio.ensure_future(reset_when_held(authorize, self._worker))
             self._look, self._opened_only = None, None
@@ -526,6 +526,10 @@ class RealAgent:
             self.ledger.renew(notice=not self._worker.idle)
             return reset()
         return renew
+
+    def _session_now(self) -> int:
+        self._driver_renewed()
+        return self.session
 
     def _driver_renewed(self) -> None:
         """Count a new driver session for what does not go through ``Worker.reset``: the toolkit's connection replaced,

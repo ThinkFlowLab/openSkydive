@@ -72,6 +72,7 @@ def app_answers(monkeypatch):
         self._timeout = 0
         await hold(self)
     monkeypatch.setattr(keys.KeyHold, "hold", at_once)
+    monkeypatch.setattr(authorizer, "NEW_APP_S", 0.02)
 
 
 async def listed(run):
@@ -212,17 +213,103 @@ async def test_the_agent_hands_a_run_its_look_and_the_names_the_model_was_given(
     agent, given = RealAgent({}), []
 
     class Authorize:
-        def reads_with(self, look, told_app):
-            given.extend((look, told_app))
+        def reads_with(self, look, told_app, session):
+            given.extend((look, told_app, session))
             raise RuntimeError("enough")
 
     agent.ledger.given(LIST, EVERY)
     agent._built = lambda: asyncio.sleep(0)  # noqa: SLF001
     with pytest.raises(RuntimeError, match="enough"):
         await agent.run("Go on", "c", lambda *_, **__: None, Authorize())
-    look, told = given
+    look, told, session = given
     assert look == agent._bridge_look and told(3) == "notepad" and told(99) is None  # noqa: SLF001
+    before = session()
     agent.ledger.renew()
+    assert session() != before
     assert told(3) == "notepad"  # the model still has that number after a reset of the driver
     agent.ledger.new_conversation()
     assert told(3) is None
+
+
+@pytest.mark.parametrize("exe, name, title", [("pycharm64.exe", "PyCharm", "proj – main.py"),
+                                              ("studio64.exe", "Android Studio", "app – Main.kt")])
+@pytest.mark.parametrize("looks", [False, True])
+async def test_an_editor_whose_name_only_its_file_tells_is_asked_about_while_its_terminal_is_open(computer, exe, name, title, looks):
+    editor, pane = Process(90, 10, exe), Process(91, 90, "conhost.exe")
+    run = computer(processes=[editor, pane], windows=[Window(900, 90, "SunAwtFrame", title)], stuck=False,
+                   lines={91: "conhost.exe --headless --signal 0x5a4"}, about={exe: (name,)})
+    if looks:
+        looks_with(run, lambda code: (True, f'Window 0: "{title}", App: "{name}"; computer.app(\'instance:0A:1\').read(window=0).\n'))
+    run.computer._read_behind = lambda: None  # noqa: SLF001 - it has not come to it yet
+    assert await run.asked(f'computer.app("{name}").type_text("dir")') == 1
+
+
+async def test_a_terminal_that_starts_its_shell_after_its_window_is_asked_about(computer, monkeypatch):
+    run = computer(stuck=False)
+    shown = opened(run, Process(95, 10, "warp.exe"), Window(950, 95, "Warp", "Warp"), "Warp")
+
+    async def later(seconds):
+        run.computer._system._processes.append(Process(96, 95, "conhost.exe"))  # noqa: SLF001
+        run.computer._system._lines[96] = "conhost.exe --headless --signal 0x5a4"  # noqa: SLF001
+    looks_with(run, shown)
+    monkeypatch.setattr(authorizer.asyncio, "sleep", later)
+    assert await run.asked('computer.app("Warp").type_text("dir")') == 1
+
+
+async def test_an_app_the_driver_shows_under_another_name_is_read_once(computer):
+    run = computer()
+    looks = looks_with(run, lambda code: (True, 'Window 0: "计算器", App: "计算器"; '
+                                                "computer.app('instance:0A:1').read(window=0).\nTree: full\n\t3 text\n"))
+    for _ in range(3):
+        assert await run.asked('computer.app("Calculator").type_text("1")') == 0
+    assert looks == ["computer.app('Calculator').read()"]
+
+
+async def test_an_app_that_cannot_be_read_is_told_as_that(computer):
+    run = computer()
+    looks_with(run, lambda code: (False, "Error: it did not answer"))
+    note = await run.step("Go on", 'computer.app("Paint").type_text("1")')
+    assert note == authorizer.NOT_READ.format(app="Paint") and run.questions == []
+
+
+async def test_a_number_ends_when_the_connection_resets_the_worker_by_itself(computer):
+    run, session = await listed(computer()), [0]
+    assert await go(run, 'computer.app(3).type_text("1")') is None
+
+    async def look(code):
+        return Reply(False, "")
+    run.step.reads_with(look, lambda number: "notepad", lambda: session[0])
+    await listed(run)
+    assert await go(run, 'computer.app(3).type_text("1")') is None
+    session[0] = 1
+    assert (await go(run, 'computer.app(3).type_text("1")')).startswith("Not run: app number 3")
+
+
+FILES = 'a = computer.app("explorer")\n'
+
+
+@pytest.mark.parametrize("steps, asks", [
+    ('a.press_key("f2")\na.type_text("x")\na.press_key("enter")', 0),
+    ('a.press_key("ctrl+shift+n", window=1)\na.type_text("ABC\\n", window=1)', 0),
+    ('a.press_key("f2")\na.press_key("escape")\na.press_key("enter")', 1),
+    ('a.press_key("f2")\na.type_text("x.bat")\na.press_key("enter")\na.press_key("enter")', 1),
+    ('a.press_key("f2")\na.type_text("x.bat\\n\\n")', 1),
+    ('a.press_key("f2")\na.press_key("escape")\na.type_text("setup")\na.press_key("enter")', 1),
+    ('a.press_key("f2")\na.element(5).click()\na.type_text("calc")\na.press_key("enter")', 1),
+    ('a.press_key("f2", window=0)\na.press_key("enter", window=1)', 1)])
+async def test_only_the_enter_that_ends_a_files_name_is_let_go(computer, steps, asks):
+    run = computer()
+    run.step.saw('Window 1: "x", App: "explorer"; window=1\nTree: full\n\t5 edit Address\n')
+    assert await run.asked(FILES + steps) == asks
+
+
+async def test_an_enter_where_a_name_is_open_already_ends_it_only_in_that_window_and_once(computer):
+    async def asked(steps):
+        run = computer()
+        run.computer._system.naming.append(FOLDER)  # noqa: SLF001
+        run.step.saw(f'Window 0: "Program Manager", App: "explorer"; computer.app(\'instance:0A:1\').read(window=0).\n'
+                     f'Window 1: "{FOLDER.title}", App: "explorer"; computer.app(\'instance:0A:1\').read(window=1).\n')
+        return await run.asked(FILES + steps)
+    assert await asked('a.type_text("ABC\\n", window=1)') == 0
+    assert await asked('a.press_key("enter", window=0)') == 1
+    assert await asked('a.press_key("escape", window=1)\na.press_key("enter", window=1)') == 1

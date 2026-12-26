@@ -72,7 +72,7 @@ class Apps:
     launchers: frozenset[str] = frozenset()
     hosts: frozenset[str] = frozenset()  # developer tools with no command line open now
     files: frozenset[str] = frozenset()  # file managers (Windows), where a key may take a file away or open one
-    naming: bool = False  # a file's name is open for typing there: Enter ends that, and opens nothing
+    naming: frozenset[str] = frozenset()  # the windows, by title, where a file's name is open for typing: Enter ends that
     others: frozenset[str] = frozenset()  # names of apps known to be none of these
     whole: bool = True  # False: read for one step (``of``), so an open app may be in no set, and ``open`` may be missed
     open: bool = False  # an app in ``commands`` is open
@@ -99,8 +99,8 @@ _PASTES = frozenset({frozenset({"super", "v"}), frozenset({"ctrl", "v"}), frozen
                      frozenset({"shift", "insert"})})
 # The driver's line above a window it read: the app's name as a JSON text, then the driver's own id for the open app,
 # which code may bind it by ("instance:…", "application:…"). A title is a JSON text too, so it cannot start a line.
-_WINDOW = re.compile(r'''^Window \d+(?:: ("(?:[^"\\]|\\.)*"))?, App: ("(?:[^"\\]|\\.)*")(?: \(window scope\))?; '''
-                     r'''computer\.app\((['"])((?:instance|application):[^'"\s]+)\3\)\.read\(window=\d+\)\.$''', re.M)
+_WINDOW = re.compile(r'''^Window (\d+)(?:: ("(?:[^"\\]|\\.)*"))?, App: ("(?:[^"\\]|\\.)*")(?: \(window scope\))?; '''
+                     r'''computer\.app\((['"])((?:instance|application):[^'"\s]+)\4\)\.read\(window=\d+\)\.$''', re.M)
 # Shortcuts that open no place for a command: they work on the text where it is, or name a new folder or a file. Any
 # other may open something: a pane, a palette, an address bar.
 _NAMES_A_FILE = frozenset({chord("ctrl+shift+n"), chord("f2")})
@@ -153,6 +153,7 @@ class CommandInput:
         # An open app by the driver's name for it, which the system may not know it by: the titles of its windows, as
         # last read. The system lists the window under the same title, so it tells what the app is.
         self._titles: dict[str, frozenset[str]] = {}
+        self._windows: dict[tuple[str, int], str] = {}  # the title of an app's window, by the app's name and its number
         self._just_seen = False  # its windows were read within this step, so their titles are those of now
         self._keys_app: str | None = None
         self._front_told = True
@@ -167,15 +168,19 @@ class CommandInput:
         """Names an earlier run left in the worker that may send input: to which app is not known here."""
         self._apps.left_before(names)
 
-    def saw(self, text: str) -> None:
+    def saw(self, text: str, asked: str | None = None) -> None:
         """Note the names of the apps whose ids this result shows. An id shown with two names stands for neither: a
-        text on the screen that looks like the driver's line cannot give a terminal's id another app's name."""
+        text on the screen that looks like the driver's line cannot give a terminal's id another app's name.
+        ``asked``: the name of the one app that was read, which the driver may show under another."""
         titles: dict[str, set[str]] = {}
-        for title, name, _, selector in _WINDOW.findall(text):
+        for number, title, name, _, selector in _WINDOW.findall(text):
             title, name = _unquoted(title), _unquoted(name)
             self._ids[selector] = name if self._ids.get(selector, name) == name else None
             if name:
                 titles.setdefault(plain(name), set()).update(names([title or ""]))
+                self._windows[plain(name), int(number)] = plain(title or "")
+        if asked is not None and len(titles) == 1:
+            titles[plain(asked)] = next(iter(titles.values()))
         self._titles |= {name: frozenset(shown) for name, shown in titles.items()}
 
     @property
@@ -294,15 +299,31 @@ class CommandInput:
         if site.text is not None:
             key = site.method == "press_key"
             enters = chord(site.text) <= _ENTER if key else "\n" in site.text or "\r" in site.text
-            if enters and (apps.naming or _straight(reading.code) and any(
-                    other.method == "press_key" and other.text is not None and chord(other.text) in _NAMES_A_FILE
-                    for other in _before(site, reading))):
+            if enters and self._ends_a_name(site, reading, apps):
                 return False
             if not enters and (not key or len(site.text.strip()) == 1 or chord(site.text) in _IN_FILES):
                 return False
         targets = self._targets(site, reading)
         return any(isinstance(app, App) and plain(app.selector) in apps.files for app in targets) or (
             FRONT in targets and plain(apps.front_name) in apps.files)
+
+    def _ends_a_name(self, site: Site, reading: Reading, apps: Apps) -> bool:
+        """Whether this Enter only ends a file's name that is open for typing: nothing but the name is typed between
+        the key that opens it, or the step's start where it is open already, and this."""
+        def types_it(other: Site) -> bool:
+            return other.method in ("type_text", "paste") and other.text is not None and not re.search(r"[\r\n]", other.text)
+
+        lines = (site.text or "").splitlines() if site.method != "press_key" else []
+        if not _straight(reading.code) or len(lines) > 1:  # the second line's Enter opens something
+            return False
+        for other in sorted(_before(site, reading), key=lambda other: other.place, reverse=True):
+            if other.method == "press_key" and other.text is not None and chord(other.text) in _NAMES_A_FILE:
+                return other.window == site.window
+            if other.method not in HARMLESS and not types_it(other):
+                return False
+        title = next((title for app in self._targets(site, reading) if isinstance(app, App)
+                      if (title := self._windows.get((plain(app.selector), site.window)))), None)
+        return bool(apps.naming) and (title is None or title in apps.naming)
 
     def _unclear(self, site: Site, reading: Reading, apps: Apps) -> str | None:
         """Why this call does not tell whether an app would run this input."""
@@ -346,12 +367,12 @@ class CommandInput:
         if apps == UNREAD or self._ids.get(app.selector, "") is None:  # the id was given two names
             return Kind.COMMANDS
         titles = self._titles.get(plain(app.selector))
-        if titles is None or not self._just_seen:
+        if titles is None:
             return kind
         kinds = {_kind(App(title), apps) for title in titles}
         if kinds and Kind.UNLISTED not in kinds:
             return next((one for one in (Kind.COMMANDS, Kind.LAUNCHER, Kind.HOST) if one in kinds), None)
-        if not apps.whole:
+        if not apps.whole or not self._just_seen:
             return kind
         return Kind.COMMANDS if apps.open else None
 

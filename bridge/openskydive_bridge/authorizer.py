@@ -62,6 +62,11 @@ log = logging.getLogger(__name__)
 # when the step is sent.
 READ_APPS_S = 10.0
 LIST_APPS = "print(computer.list_apps())"
+# An app no list has was opened just now, perhaps, and a terminal shows its window before it starts its shell.
+NEW_APP_S = 1.0
+NOT_READ = ("Not run: openSkydive could not read the app {app!r}, so it cannot tell what the app does with input. Nothing was "
+            "sent. Read it in a call of its own: that says why. If it cannot be read, tell the user which step was not done "
+            "and why.")
 LOOK_AGAIN_S = 1.0
 # Both in place of a question: the person at the screen could not tell what the app is either.
 APPS_NOT_READ = ("Not run: openSkydive could not read in time what the app that gets this input is, and it may run the input "
@@ -488,6 +493,7 @@ class Authorizer:
                           if runs_commands is not None else None)
         self._look: Callable[[str], Awaitable[Any]] | None = None  # a read of the bridge's own: see ``reads_with``
         self._told_app: Callable[[int], str | None] = lambda number: None
+        self._session: Callable[[], object] = lambda: None
         self._apps_read: asyncio.Task | None = None  # the read of which apps run commands, on after its step gave up
         self._agreed_paste: tuple[str, str, tuple[int, int]] | None = None  # see ``agreed_paste``
 
@@ -697,8 +703,9 @@ class Authorizer:
 
     @property
     def _driver_session(self) -> object:
-        """The same while the driver's numbers mean the same. A held run and a reset of the worker each begin new ones."""
-        return self.holds, self._kept, self._kept.cleared
+        """The same while the driver's numbers mean the same. A held run and a reset of the worker, also one that the
+        connection makes by itself, each begin new ones."""
+        return self.holds, self._kept, self._kept.cleared, self._session()
 
     def _app_name(self, number: int) -> str | None:
         listed = self._listed.get(number) if self._listed_in == self._driver_session else None
@@ -726,10 +733,14 @@ class Authorizer:
                 reading = self._commands.reading(code, name_of)
             apps, keys_app = await self._step_apps(reading)
             seen = self._look is None
-            if not unlisted and (closed := self._commands.not_found(reading, apps, keys_app)) is not None:
-                if await self._see(closed):
-                    seen = True
-                    apps, keys_app = await self._step_apps(reading)
+            if not seen and not unlisted and (app := self._commands.not_found(reading, apps, keys_app)) is not None:
+                if (shown := await self._looked(f"computer.app({app!r}).read()")) is None:
+                    return reading, NOT_READ.format(app=app)
+                self.saw(shown)
+                self._commands.saw(shown, asked=app)
+                await asyncio.sleep(NEW_APP_S)
+                seen = True
+                apps, keys_app = await self._step_apps(reading)
             if not unlisted and not self._commands.told(reading, apps, keys_app, seen):
                 # It matters now whether a terminal is open at all.
                 apps, keys_app = await asyncio.wait_for(self._read_apps(), READ_APPS_S)
@@ -741,11 +752,12 @@ class Authorizer:
             return reading, NOT_LISTED.format(number=unlisted[0])
         return reading, command
 
-    def reads_with(self, look: Callable[[str], Awaitable[Any]], told_app: Callable[[int], str | None]) -> None:
+    def reads_with(self, look: Callable[[str], Awaitable[Any]], told_app: Callable[[int], str | None],
+                   session: Callable[[], object] = lambda: None) -> None:
         """What finds out by itself which app a step means, in place of a question or of the model's next try. ``look``
         reads with the driver (it asks ``may_look`` first); ``told_app``: the name the model last saw with an app
-        number, also before this task."""
-        self._look, self._told_app = look, told_app
+        number, also before this task. ``session``: another value for each session of the driver's worker."""
+        self._look, self._told_app, self._session = look, told_app, session
 
     async def _looked(self, code: str) -> str | None:
         """What this read shows, or None when it could not be made."""
@@ -772,14 +784,6 @@ class Authorizer:
             return True
         _, self._listed, self._listed_in = before
         return False
-
-    async def _see(self, app: str) -> bool:
-        """Read the app a step names, which opens a closed one, as the step itself would: its window says what it is."""
-        text = await self._looked(f"computer.app({app!r}).read()")
-        if text is None:
-            return False
-        self.saw(text)
-        return True
 
     async def _step_apps(self, reading: Reading) -> tuple[Apps, str | None]:
         """The apps this step names, and the app keys go to."""

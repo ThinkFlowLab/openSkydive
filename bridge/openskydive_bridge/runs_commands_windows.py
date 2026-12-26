@@ -257,7 +257,8 @@ class WindowsApps:
         # A developer tool's window titles name it too: they are what the driver may show it by.
         # Explorer is one too: a key or a click may open its address bar.
         developer = {pid for pid in quiet if pid in explorers or named(pid) & WINDOWS_HOSTS}
-        hosts = names(WINDOWS_HOSTS, () if typed_into else WINDOWS_EXPLORER, *map(named, developer),
+        # Beside an app with a command line whose file is not read, a developer tool's own name may be that app's.
+        hosts = names(WINDOWS_HOSTS if commands <= told else (), () if typed_into else WINDOWS_EXPLORER, *map(named, developer),
                       _titles(w for w in others if w.pid in developer)) - running
         return Apps(
             commands=running,
@@ -265,7 +266,7 @@ class WindowsApps:
                             _titles(w for w in others if w.pid in launchers),
                             *map(named, launchers)),
             hosts=hosts,
-            naming=Field.NAME in fields.values(),
+            naming=_titles(window for window, field in fields.items() if field is Field.NAME),
             files=names(WINDOWS_EXPLORER, *map(named, explorers),
                         _titles(w for w in windows if w.pid in explorers and w.kind != WINDOWS_DIALOG)),
             others=names(menu[False], _titles(w for w in others if w.pid in quiet),
