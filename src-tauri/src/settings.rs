@@ -14,6 +14,7 @@ use crate::language::{language_or_auto, Language};
 use crate::model_ref::ModelRef;
 use crate::providers::{self, ADDRESS_VARIABLE, SERVER_VARIABLE};
 use crate::said::Said;
+use crate::update::Version;
 
 /// How the overlay runs a task. Background is Act that leaves the app where it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -150,6 +151,7 @@ impl SavedModel {
 }
 
 const UNNAMED_ENTRY: &str = "unnamedEntryAddress";
+const LAST_VERSION: &str = "lastVersion";
 
 /// The oldest saved model goes when one more is connected.
 const MAX_SAVED_MODELS: usize = 20;
@@ -219,6 +221,8 @@ pub struct Settings {
     pub check_updates: bool,
     /// Whether the setup window was shown. On Windows and Linux it opens once even when nothing is missing.
     pub setup_seen: bool,
+    /// The version that last started (`FileStore::note_version`), for the notice after an update.
+    pub last_version: Option<String>,
 }
 
 /// A choice this version does not know (a file from a newer one) reads as the default, and the rest of the
@@ -333,6 +337,7 @@ impl Default for Settings {
             show_shortcut_hints: true,
             check_updates: true,
             setup_seen: false,
+            last_version: None,
         }
     }
 }
@@ -403,6 +408,7 @@ impl Settings {
             mode: before.mode,
             voice_on: before.voice_on,
             voice_pictures: before.voice_pictures.clone(),
+            last_version: before.last_version.clone(),
             ..self
         }
     }
@@ -726,6 +732,29 @@ impl FileStore {
         }
     }
 
+    /// Notes the version that starts now, and says whether it is newer than the one that started before. A file without
+    /// a version is from an earlier one, and no file is a new installation. A version that cannot be noted is not told
+    /// as newer: it would be again at each start.
+    pub fn note_version(&self, running: &str) -> bool {
+        self.replace_version(running).unwrap_or_else(|error| {
+            eprintln!("openSkydive: could not note the running version: {error}");
+            false
+        })
+    }
+
+    fn replace_version(&self, running: &str) -> io::Result<bool> {
+        let read = self.fields()?;
+        let used_before = read.is_some();
+        let mut fields = read.unwrap_or_default();
+        let last = fields.insert(LAST_VERSION.into(), running.into());
+        let last = last.as_ref().and_then(serde_json::Value::as_str);
+        if last == Some(running) {
+            return Ok(false);
+        }
+        self.write(&fields)?;
+        Ok(last.map_or(used_before, |last| Version::parse(running) > Version::parse(last)))
+    }
+
     /// Notes that the setup window was shown and keeps the rest of the file as written. A file that cannot be read is
     /// left as it is, for the person to repair.
     pub fn mark_setup_seen(&self) -> io::Result<()> {
@@ -807,6 +836,58 @@ mod tests {
         fs::write(&store.path, "{broken").unwrap();
         assert!(store.mark_setup_seen().is_err());
         assert_eq!(fs::read_to_string(&store.path).unwrap(), "{broken");
+    }
+
+    #[test]
+    fn the_first_start_of_a_newer_version_is_told_once_and_the_rest_of_the_file_is_kept() {
+        let (_dir, store) = store();
+        store.save(&Settings::default()).unwrap();
+        fs::write(&store.path, r#"{"keepHistory":false,"fromANewerVersion":1}"#).unwrap();
+        assert!(store.note_version("0.9.9"), "the file is from a version that noted none");
+        assert!(!store.note_version("0.9.9"));
+        assert!(store.note_version("0.10.0"));
+        assert!(!store.note_version("0.10.0"));
+        assert!(!store.note_version("0.9.9"), "an older version put back by hand");
+        assert!(!store.note_version("v0.9.9"), "the same one, written in another way");
+        assert!(!store.load().keep_history);
+        assert!(fs::read_to_string(&store.path).unwrap().contains("fromANewerVersion"));
+    }
+
+    #[test]
+    fn a_new_installation_is_no_update_and_its_next_version_is() {
+        let (_dir, store) = store();
+        assert!(!store.note_version("0.3.3"));
+        assert!(!store.note_version("0.3.3"));
+        assert!(store.note_version("0.3.4"));
+    }
+
+    #[test]
+    fn a_version_that_cannot_be_noted_is_not_told_as_new() {
+        let (_dir, store) = store();
+        store.save(&Settings::default()).unwrap();
+        fs::write(&store.path, "{broken").unwrap();
+        assert!(!store.note_version("0.3.3"));
+        assert_eq!(fs::read_to_string(&store.path).unwrap(), "{broken");
+
+        fs::write(&store.path, "{}").unwrap();
+        let access = fs::metadata(&store.path).unwrap().permissions();
+        let mut read_only = access.clone();
+        read_only.set_readonly(true);
+        fs::set_permissions(&store.path, read_only).unwrap();
+        let told = store.note_version("0.3.3");
+        fs::set_permissions(&store.path, access).unwrap();
+        assert!(!told, "it would be told again at every start");
+    }
+
+    #[test]
+    fn a_save_keeps_the_noted_version_also_from_a_window_that_read_the_settings_earlier() {
+        let (_dir, store) = store();
+        store.note_version("0.3.3");
+        let noted = store.load();
+        store.save(&Settings { keep_history: false, ..Settings::default() }.from_window(&noted)).unwrap();
+        assert!(!store.load().keep_history);
+        assert!(!store.note_version("0.3.3"));
+        assert!(store.note_version("0.3.4"));
     }
 
     #[test]
