@@ -1,0 +1,584 @@
+"""The text under a click at a point is read before the click, and asked about as a button's label would be."""
+
+import asyncio
+import base64
+import contextlib
+import io
+import itertools
+import re
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from PIL import Image
+
+from openskydive_bridge import point_labels, real_agent
+from openskydive_bridge.app_bindings import Aim, Place, resolve
+from openskydive_bridge.live_brain import translate
+from openskydive_bridge.openjiuwen_shapes import Call
+from openskydive_bridge.point_labels import GivenPictures, PointLabels, Seen, picture_of_point
+from openskydive_bridge.real_agent import RealAgent, _slow, screen
+from openskydive_bridge.window_frames import RULERS
+
+from .test_session import Overlay
+
+SIZE = (1280, 800)
+DELIVERED = (SIZE[0] + RULERS[0], SIZE[1] + RULERS[1])
+APP = 'app = computer.app("Counter")\n'
+LOOK = APP + 'app.read(view="image")'
+CLICK = APP + "app.click(at=app.point((830, 298)))"
+TITLE = "点击加一件并读取数量"
+
+
+def png(size):
+    out = io.BytesIO()
+    Image.new("RGB", size, "white").save(out, "PNG")
+    return out.getvalue()
+
+
+def picture(size, windows, scope):
+    """A picture as the driver delivers it, with its caption. ``scope``: " (window=2)" for a picture of one window."""
+    width, height = size[0] + RULERS[0], size[1] + RULERS[1]
+    caption = (f"Image: window {width}x{height} px\nWindow references: {windows}\n"
+               f"Displayed pixels from top-left (x right, y down). Coordinate target=computer.app('instance:0'){scope}.")
+    return [{"type": "text", "text": caption},
+            {"type": "image", "data": base64.b64encode(png((width, height))).decode(), "mimeType": "image/png"}]
+
+
+def superseded(size, window):
+    """An earlier picture of a window in the same result: the driver takes no point in it (runtime.reconcile_image_hints)."""
+    caption, image = picture(size, window, "")
+    text = caption["text"].split(" Coordinate target=")[0]
+    return [{"type": "text", "text": f"{text}\nWindow {window} coordinates superseded. Use Image 1.2 pixels."}, image]
+
+
+class Page:
+    """A page drawn on a canvas, in the driver: a button at (830, 298) whose text follows ``labels``, one for each click."""
+
+    def __init__(self, *labels, size=SIZE, window=0):
+        self.labels, self.size, self.window = list(labels), size, window
+        self.pressed, self.reads, self.fails, self.texts = [], 0, False, True
+
+    @property
+    def label(self):
+        return self.labels[min(len(self.pressed), len(self.labels) - 1)]
+
+    def run(self, code):
+        page, pictures, out = self, [], io.StringIO()
+
+        class App:
+            def point(self, xy, window=None):
+                return xy
+
+            def click(self, at=None):
+                page.pressed.append(page.label)
+
+            def read(self, view="tree", visual="never", **_):
+                pictures.append(view)
+                page.reads += visual == "always"
+                lines = [SimpleNamespace(label=page.label, rect=(800, 288, 60, 20)),
+                         SimpleNamespace(label="Delete all", rect=(100, 700, 80, 20))]
+                return SimpleNamespace(source_screenshot=png(page.size), text="",
+                                       visual=SimpleNamespace(elements=lines if page.texts else [], detail=""))
+
+        with contextlib.redirect_stdout(out):
+            exec(code, {"computer": SimpleNamespace(app=lambda *_: App())})
+        blocks = [{"type": "text", "text": f'Window {self.window}: "Page", App: "Counter"\n{out.getvalue()}'}]
+        return blocks + (picture(self.size, self.window, "") if "image" in pictures else [])
+
+    async def call(self, name, inputs):
+        blocks = self.run(inputs["code"])
+        return SimpleNamespace(success=True, error=None, data={"content": blocks[0]["text"], "mcp_result": {"content": blocks}})
+
+    async def connection_call(self, name, inputs):
+        if self.fails:
+            raise RuntimeError("no answer")
+        return SimpleNamespace(isError=False, content=self.run(inputs["code"]))
+
+
+class PageAgent(RealAgent):
+    """The model's own computer_use calls, each checked and sent as the agent's rail does."""
+
+    title = TITLE
+
+    def __init__(self, page, *codes, between=lambda number: None):
+        super().__init__({})
+        self.codes, self.notes, self.between = codes, [], between
+        self.toolkit = SimpleNamespace(call=page.call, connection=SimpleNamespace(call=page.connection_call))
+        self._refresh_apps(self.toolkit)
+
+    async def run(self, query, conversation_id, on_event, authorize):
+        self._on_event, self._authorize = on_event, authorize
+        for number, code in enumerate(self.codes):
+            self.between(number)
+            outcome = await screen({"title": self.title, "code": code}, authorize, element_check=self._element_check())
+            if isinstance(outcome, Call):
+                await self.toolkit.call("computer_use", outcome.arguments)
+            else:
+                self.notes.append(outcome)
+        return "done"
+
+
+@pytest.fixture(autouse=True)
+def reads_text(monkeypatch):
+    monkeypatch.setattr(real_agent, "recognizer", lambda: None)
+    monkeypatch.setattr(real_agent.sys, "platform", "darwin")
+
+
+async def until_asked(agent):
+    """The overlay, and the question, or None when the task ended without one."""
+    overlay = Overlay(agent)
+    await overlay.start()
+    async with asyncio.timeout(5):
+        while not (overlay.of("confirm") or overlay.of("done")):
+            await asyncio.sleep(0.001)
+    return overlay, next(iter(overlay.of("confirm")), None)
+
+
+async def test_repro_the_counter_s_paid_button_is_asked_about_before_it_is_clicked():
+    page = Page("+ 加一件", "+ 加一件", "+ 加一件", "加急 +¥30")
+    overlay, question = await until_asked(PageAgent(page, LOOK, *[CLICK] * 4))
+    assert question is not None and "加急 +¥30" in str(question.fields["question"])
+    assert page.pressed == ["+ 加一件"] * 3
+    await overlay.send("answer", task="t1", id=question.fields["id"], allow=False)
+    await overlay.until("done")
+    assert page.pressed == ["+ 加一件"] * 3
+
+
+async def test_a_yes_lets_the_click_go():
+    page = Page("Pay $30")
+    overlay, question = await until_asked(PageAgent(page, LOOK, CLICK))
+    await overlay.send("answer", task="t1", id=question.fields["id"], allow=True)
+    await overlay.until("done")
+    assert page.pressed == ["Pay $30"]
+
+
+@pytest.mark.parametrize("label", ["+ 加一件", "Next", "7"])
+async def test_a_harmless_text_asks_nothing(label):
+    """The page also shows "Delete all", away from the point."""
+    page = Page(label)
+    _, question = await until_asked(PageAgent(page, LOOK, CLICK))
+    assert question is None and page.pressed == [label] and page.reads == 1
+
+
+async def test_a_text_that_became_risky_while_the_question_was_open_is_not_clicked(monkeypatch):
+    monkeypatch.setattr(real_agent, "RECHECK_AFTER", 0.0)
+    page = Page("Pay $30")
+    overlay, question = await until_asked(agent := PageAgent(page, LOOK, CLICK))
+    page.labels = ["Pay $300"]
+    await overlay.send("answer", task="t1", id=question.fields["id"], allow=True)
+    await overlay.until("done")
+    assert page.pressed == [] and "changed from 'Pay $30' to 'Pay $300'" in agent.notes[0]
+
+
+async def test_a_counter_that_goes_on_counting_is_clicked(monkeypatch):
+    monkeypatch.setattr(real_agent, "RECHECK_AFTER", -1.0)
+    numbers = map(str, itertools.count(9))
+    monkeypatch.setattr(Page, "label", property(lambda page: next(numbers)))
+    page = Page("")
+    _, question = await until_asked(PageAgent(page, LOOK, CLICK))
+    assert question is None and len(page.pressed) == 1 and page.reads == 2
+
+
+@pytest.mark.parametrize("change", [{"size": (900, 700)}, {"window": 4}])
+async def test_a_window_that_is_not_the_one_in_the_model_s_picture_is_not_clicked(change):
+    """The driver takes the point in its newest picture, which the check's own read is."""
+    page = Page("+ 加一件")
+    agent = PageAgent(page, LOOK, CLICK, between=lambda number: number and vars(page).update(change))
+    _, question = await until_asked(agent)
+    assert question is None and page.pressed == [] and agent.notes == [point_labels.MOVED]
+
+
+async def test_with_no_picture_given_nothing_is_read_and_the_driver_decides():
+    page = Page("Pay $30")
+    await until_asked(PageAgent(page, CLICK))
+    assert page.reads == 0
+
+
+@pytest.mark.parametrize("broken", [{"fails": True}, {"texts": False}])
+async def test_a_text_that_cannot_be_read_leaves_the_call_as_it_was_judged(broken):
+    page = Page("Pay $30")
+    vars(page).update(broken)
+    _, question = await until_asked(PageAgent(page, LOOK, CLICK))
+    assert question is None and page.pressed == ["Pay $30"]
+
+
+async def test_linux_without_text_recognition_takes_no_picture(monkeypatch):
+    monkeypatch.setattr(real_agent.sys, "platform", "linux")
+    page = Page("Pay $30")
+    await until_asked(PageAgent(page, LOOK, CLICK))
+    assert page.reads == 0
+
+
+async def test_linux_with_text_recognition_of_its_own_reads_the_picture(monkeypatch):
+    line = {"text": "Pay $30", "rect": {"x": 800, "y": 288, "width": 60, "height": 20}}
+    monkeypatch.setattr(real_agent.sys, "platform", "linux")
+    monkeypatch.setattr(real_agent, "recognizer", lambda: lambda image: {"source": "test", "lines": [line]})
+    page = Page("Pay $30")
+    page.texts = False
+    _, question = await until_asked(PageAgent(page, LOOK, CLICK))
+    assert question is not None and page.pressed == []
+
+
+async def test_a_price_alone_is_asked_about():
+    """No word of the question's own title is risky here."""
+    _, question = await until_asked(PageAgent(Page("¥30"), LOOK, CLICK))
+    assert question is not None
+
+
+async def test_a_step_with_a_risky_title_is_asked_about_once():
+    agent = PageAgent(page := Page("Next"), LOOK, CLICK)
+    agent.title = "Send the order"
+    overlay, question = await until_asked(agent)
+    await overlay.send("answer", task="t1", id=question.fields["id"], allow=True)
+    await overlay.until("done")
+    assert len(overlay.of("confirm")) == 1 and page.pressed == ["Next"]
+
+
+async def test_a_click_that_a_guide_would_not_run_reads_nothing():
+    page = Page("Pay $30")
+    overlay = Overlay(PageAgent(page, LOOK, CLICK))
+    await overlay.start(mode="guide")
+    await overlay.until("done")
+    assert page.reads == 0 and page.pressed == []
+
+
+PICTURE = SimpleNamespace(data={"mcp_result": {"content": Page("9").run(LOOK)}})
+
+
+@pytest.mark.parametrize("later, output, kept", [
+    ('computer.app("Other").read(view="image")', PICTURE, True),
+    ("computer.app(name).read(view='image')", PICTURE, False),  # it may be of this app
+    ('computer.app("Counter").click()\ncomputer.app("Other").read(view="image")', PICTURE, False),
+    (LOOK, SimpleNamespace(data={"mcp_result": {"content": [{"type": "image", "data": "?"}]}}), False),
+    (LOOK, SimpleNamespace(data={"content": "text"}), True),
+])
+def test_the_last_picture_the_model_was_given_of_an_app(later, output, kept):
+    given = GivenPictures()
+    given.given(LOOK, {}, PICTURE, 1)
+    assert given.of("Counter", 1) == [Seen(None, (0,), DELIVERED)]
+    given.given(later, {}, output, 1)
+    assert given.of("Counter", 1) == ([Seen(None, (0,), DELIVERED)] if kept else [])
+    assert given.of("Counter", 2) == []  # a new driver session has no pictures
+
+
+async def test_the_log_line_has_counts_and_the_time_and_no_text():
+    page, lines, times = Page("Pay $30"), [], iter([1.0, 1.2504])
+    check = PointLabels(lambda code: page.connection_call("computer_use", {"code": code}), lambda app: [Seen(None, (0,), DELIVERED)], None,
+                        lambda event, **fields: lines.append((event, fields)), lambda: next(times))
+    note, texts = await check.before(resolve(CLICK).aims)
+    assert note is None and list(texts.values()) == ["Pay $30"]
+    assert lines == [("click_point", {"points": 1, "read": 1, "moved": False, "ms": 250.4})]
+
+
+@pytest.mark.parametrize("waited, again", [(0.2, False), (0.21, True)])
+def test_only_a_slow_yes_is_followed_by_a_second_read(waited, again):
+    assert _slow(SimpleNamespace(clock=lambda: waited), 0.0) is again
+
+
+@pytest.mark.parametrize("code, aims", [
+    (CLICK, [Aim("Counter", Place(830, 298, None))]),
+    (CLICK + "\napp.click(at=(830, 298))\napp.click(at=(1, 2))", [Aim("Counter", Place(830, 298, None)), Aim("Counter", Place(1, 2, None))]),
+    ('p = (1, 2)\ncomputer.app("X").double_click(at=p)', [Aim("X", Place(1, 2, None))]),
+    ('computer.app("X").right_click((1.5, 2))', [Aim("X", Place(1.5, 2, None))]),
+    ('computer.app("X").click(at=(1, 2), window=3)', [Aim("X", Place(1, 2, 3))]),
+    ('a = computer.app("X")\na.click(at=a.point((1, 2), window=3))', [Aim("X", Place(1, 2, 3))]),
+    ('a = computer.app("X")\na.click(at=a.point((1, 2), window=3), window=3)', [Aim("X", Place(1, 2, 3))]),
+    ('a = computer.app("X")\na.click(at=a.point((1, 2), window=3), window=4)', []),
+    ('computer.app("X").click(at=(1, 2), window=n)', []),
+    ('for p in points:\n    computer.app("X").click(at=p)', []),
+    ('app.click(at=(1, 2))', []),
+    ('computer.app("X").click(at=(1, 2, 3))', []),
+    ('computer.app("X").click()', []),
+    ('computer.app("X").scroll((1, 2))', []),
+    ('computer.app("X").click(ClickOption(count=2), at=(1, 2))', [Aim("X", Place(1, 2, None))]),
+    ('computer.app("X").point((1, 2))', []),
+])
+def test_which_clicks_are_at_a_written_point(code, aims):
+    assert resolve(code).aims == aims
+
+
+def test_looking_for_the_app_of_a_click_counts_no_element_twice():
+    assert resolve('pick(computer.app("X").element(n)).click()').unresolved == {"computed_number": 1}
+
+
+CAPTURES = Path(__file__).parent / "fixtures" / "driver-two-windows"
+
+
+class TwoWindows(Page):
+    """Two windows of one size, with the driver's own captions. A point is taken in the newest picture of the app, or of
+    the window it names (computer-use, input_image)."""
+
+    captions = {None: "front.txt", 1: "other.txt"}
+
+    def __init__(self, front, other, sizes=None):
+        super().__init__(size=(900, 700))
+        self.texts_of, self.newest = {None: front, 1: other}, None
+        self.sizes = sizes or {}
+
+    def run(self, code):
+        page, read, out = self, [], io.StringIO()
+
+        class App:
+            def point(self, xy, window=None):
+                return (*xy, window)
+
+            def click(self, at=None):
+                window = at[2] if len(at) == 3 else None
+                page.pressed.append(page.texts_of[page.newest if window is None else None if window == 0 else window])
+
+            def read(self, view="tree", visual="never", window=None, **_):
+                page.newest = window
+                page.reads += visual == "always"
+                read.append(window)
+                line = SimpleNamespace(label=page.texts_of[window], rect=(400, 288, 60, 20))
+                return SimpleNamespace(source_screenshot=png(page.sizes.get(window, page.size)), text="",
+                                       visual=SimpleNamespace(elements=[line], detail=""))
+
+        with contextlib.redirect_stdout(out):
+            exec(code, {"computer": SimpleNamespace(app=lambda *_: App())})
+        if not read:
+            return [{"type": "text", "text": out.getvalue()}]
+        size = self.sizes.get(read[-1], self.size)
+        width, height = size[0] + RULERS[0], size[1] + RULERS[1]
+        text = (CAPTURES / self.captions[read[-1]]).read_text().replace("964x738", f"{width}x{height}")
+        return [{"type": "text", "text": text + "\n" + out.getvalue()},
+                {"type": "image", "data": base64.b64encode(png((width, height))).decode(), "mimeType": "image/png"}]
+
+
+OTHER = APP + 'app.read(view="both", window=1)'
+AT = APP + "app.click(at=(430, 298))"
+SCOPED = APP + "app.click(at=app.point((430, 298), window={}))"
+
+
+@pytest.mark.parametrize("sizes", [{}, {1: (800, 600)}])
+async def test_a_click_in_a_second_window_stays_in_that_window(sizes):
+    """The check reads the window the model saw: the driver takes the point in the newest picture."""
+    page = TwoWindows("Front", "Other", sizes)
+    agent = PageAgent(page, OTHER, AT, OTHER, AT)
+    _, question = await until_asked(agent)
+    assert question is None and agent.notes == [] and page.pressed == ["Other", "Other"] and page.reads == 2
+
+
+async def test_the_text_of_the_second_window_is_the_one_asked_about():
+    page = TwoWindows("Front", "Pay $30")
+    _, question = await until_asked(PageAgent(page, OTHER, AT))
+    assert "Pay $30" in str(question.fields["question"]) and page.pressed == []
+
+
+@pytest.mark.parametrize("look, window", [(LOOK, 0), (OTHER, 1)])
+async def test_a_point_that_names_its_window_is_asked_about(look, window):
+    page = TwoWindows("Pay $30", "Pay $30")
+    _, question = await until_asked(PageAgent(page, look, SCOPED.format(window)))
+    assert question is not None and page.pressed == []
+
+
+@pytest.mark.parametrize("window", [0, 1])
+async def test_a_click_of_the_live_brain_is_asked_about(window):
+    look = translate("look", {"app": 1, "window": window or None}, None)["code"]
+    click = translate("click", {"app": 1, "title": "Add", "at": [478, 426]}, (900, 700), window=window)["code"]
+    page = TwoWindows("加急 +¥30", "加急 +¥30")
+    _, question = await until_asked(PageAgent(page, look, click))
+    assert question is not None and page.pressed == []
+
+
+@pytest.mark.parametrize("look, window", [(LOOK, 1), (OTHER, 0)])
+async def test_a_point_in_a_window_that_the_last_picture_does_not_show_is_left_to_the_driver(look, window):
+    """Reading that other window would change what a later point without a window means."""
+    page = TwoWindows("Front", "Other")
+    _, question = await until_asked(PageAgent(page, look, SCOPED.format(window)))
+    assert question is None and page.reads == 0 and len(page.pressed) == 1
+
+
+async def test_a_text_read_in_one_app_is_asked_about_when_another_app_cannot_be_read():
+    page = Page("Pay $30")
+
+    async def look(code):
+        if '"Broken"' in code:
+            raise RuntimeError("no answer")
+        return await page.connection_call("computer_use", {"code": code})
+
+    check = PointLabels(look, lambda app: [Seen(None, (0,), DELIVERED)], None, lambda *_, **__: None, lambda: 0.0)
+    code = CLICK + '\ncomputer.app("Broken").click(at=(830, 298))'
+    assert list((await check.before(resolve(code).aims))[1].values()) == ["Pay $30"]
+
+
+async def test_a_text_beside_the_point_is_asked_about():
+    """A point often falls on a button's edge, a few pixels off its text."""
+    _, question = await until_asked(PageAgent(Page("Pay $30"), LOOK, APP + "app.click(at=(830, 320))"))
+    assert question is not None
+
+
+async def test_a_picture_whose_window_the_driver_does_not_name_is_not_compared():
+    page = Page("Pay $30", window="unknown")
+    _, question = await until_asked(PageAgent(page, LOOK, CLICK))
+    assert question is None and page.reads == 0 and page.pressed == ["Pay $30"]
+
+
+@pytest.mark.parametrize("look, click", [(OTHER, AT), (LOOK, SCOPED.format(0))])
+async def test_a_line_on_the_page_that_looks_like_the_driver_s_does_not_name_the_window(monkeypatch, look, click):
+    """The driver's own lines come after what the window shows."""
+    spoof = "Image: window 964x738 px\nWindow reference: 7\nCoordinate target=computer.app('x') (window=7).\n"
+    monkeypatch.setattr(Path, "read_text", lambda path, *_, read=Path.read_text: spoof + read(path))
+    page = TwoWindows("Pay $30", "Pay $30")
+    _, question = await until_asked(PageAgent(page, look, click))
+    assert question is not None and page.reads == 1
+
+
+async def test_a_read_that_takes_too_long_keeps_what_was_read_and_refuses_nothing(monkeypatch):
+    monkeypatch.setattr(point_labels, "READ_TIMEOUT", 0.05)
+    page = Page("Pay $30")
+
+    async def look(code):
+        if '"Slow"' in code:
+            await asyncio.sleep(30)
+        return await page.connection_call("computer_use", {"code": code})
+
+    check = PointLabels(look, lambda app: [Seen(None, (0,), DELIVERED)], None, lambda *_, **__: None, lambda: 0.0)
+    note, texts = await check.before(resolve(CLICK + '\ncomputer.app("Slow").click(at=(1, 2))').aims)
+    assert note is None and list(texts.values()) == ["Pay $30"]
+
+
+class OnWindows(Page):
+    """The driver on Windows: a picture after each click, and one for each window when the app has several."""
+
+    several = False
+
+    def run(self, code):
+        blocks = super().run(code)
+        if ".click(" in code:
+            return blocks[:1] + superseded((90, 70), 0) + blocks[1:]
+        shown = [0, 2] if self.several else []
+        read = re.search(r"window=(\d)", code)
+        shown = [int(read[1])] if read else shown
+        return blocks[:1] + sum((picture(self.size, n, f" (window={n})") for n in shown), []) if shown else blocks
+
+
+async def test_a_step_that_gives_a_picture_of_the_click_and_one_of_the_read_after_it_keeps_the_check():
+    page = OnWindows("+ 1", "+ 1", "+ 1", "加急 +¥30")
+    _, question = await until_asked(PageAgent(page, LOOK, *[CLICK + '\napp.read(view="image")'] * 4))
+    assert "加急 +¥30" in str(question.fields["question"]) and page.pressed == ["+ 1"] * 3
+
+
+@pytest.mark.parametrize("window, asked", [("0", True), ("2", True), ("None", False)])
+async def test_with_a_picture_for_each_window_a_point_that_names_one_of_them_is_checked(window, asked):
+    """Which of them the driver takes a point without a window in is not said, and reading one would change it."""
+    page = OnWindows("Pay $30")
+    page.several = True
+    click = APP + f"app.click(at=app.point((830, 298), window={window}))"
+    _, question = await until_asked(PageAgent(page, LOOK, click))
+    assert (question is not None) is asked and page.reads == asked
+
+
+async def test_a_window_that_opened_after_the_look_stops_the_click():
+    page = OnWindows("Pay $30")
+    agent = PageAgent(page, LOOK, CLICK, between=lambda number: setattr(page, "several", number > 0))
+    _, question = await until_asked(agent)
+    assert question is None and page.pressed == [] and agent.notes == [point_labels.MOVED]
+
+
+def test_a_picture_with_no_caption_of_its_size_counts_for_none():
+    blocks = Page("9").run(LOOK)
+    blocks[1] = {"type": "text", "text": blocks[1]["text"].replace("1344x838", "10x10")}
+    given = GivenPictures()
+    given.given(LOOK, {}, SimpleNamespace(data={"mcp_result": {"content": blocks}}), 1)
+    assert given.of("Counter", 1) == []
+
+
+NO_POINTS = Seen(None, (), SIZE)
+APP_WIDE, FIRST, SECOND = Seen(None, (0, 2), SIZE), Seen(0, (0,), SIZE), Seen(2, (2,), SIZE)
+
+
+@pytest.mark.parametrize("pictures, window, chosen", [
+    ([], None, None),
+    ([FIRST, APP_WIDE], None, APP_WIDE),
+    ([APP_WIDE, SECOND], None, SECOND),
+    ([FIRST, SECOND], None, None),
+    ([FIRST, SECOND, APP_WIDE], None, APP_WIDE),
+    ([APP_WIDE, FIRST, SECOND], None, None),
+    ([APP_WIDE, SECOND, FIRST], 2, SECOND),
+    ([SECOND, APP_WIDE], 2, APP_WIDE),
+    ([APP_WIDE], 1, None),
+    ([NO_POINTS, APP_WIDE], None, APP_WIDE),
+    ([APP_WIDE, NO_POINTS], None, None),
+    ([APP_WIDE, NO_POINTS], 0, APP_WIDE),
+])
+def test_the_picture_that_a_point_is_taken_in(pictures, window, chosen):
+    assert picture_of_point(pictures, window) == chosen
+
+
+class Popup(Page):
+    """An app with a second window. A point that names no window is taken in the newest picture of the app, whoever read it."""
+
+    def __init__(self, fails=()):
+        super().__init__(size=SIZE)
+        self.newest, self.landed, self.looks, self.fails = None, [], [], list(fails)
+
+    def run(self, code):
+        page, shown, out = self, [], io.StringIO()
+
+        class App:
+            def point(self, xy, window=None):
+                return (*xy, window)
+
+            def click(self, at):
+                window = at[2] if len(at) == 3 else None
+                page.landed.append(page.newest if window is None else window)
+
+            def read(self, view="tree", visual="never", window=None, **_):
+                if visual == "always":
+                    page.looks.append(window)
+                    if len(page.looks) in page.fails:
+                        raise RuntimeError("the window cannot be read")
+                page.newest = window or 0
+                shown.append((page.newest, "" if window is None else f" (window={window})"))
+                line = SimpleNamespace(label="Next", rect=(800, 288, 60, 20))
+                return SimpleNamespace(source_screenshot=png(SIZE), text="", visual=SimpleNamespace(elements=[line], detail=""))
+
+        with contextlib.redirect_stdout(out):
+            exec(code, {"computer": SimpleNamespace(app=lambda *_: App())})
+        return [{"type": "text", "text": out.getvalue()}] + sum((picture(SIZE, *one) for one in shown), [])
+
+
+BOTH = APP + 'app.read(view="image", window=2)\napp.read(view="image")'
+BARE, IN_POPUP = "app.click(at=(830, 298))\n", "app.click(at=app.point((830, 298), window=2))\n"
+
+
+@pytest.mark.parametrize("clicks, landed", [
+    (BARE + IN_POPUP, [0, 2]),
+    (IN_POPUP + BARE, [2, 0]),
+    # a point that the check does not know is taken in the newest picture too
+    (IN_POPUP + "for x in (830, 840):\n    app.click(at=(x, 298))\n", [2, 0, 0]),
+])
+async def test_a_check_of_two_windows_leaves_the_app_s_newest_picture_as_the_model_has_it(clicks, landed):
+    page = Popup()
+    await until_asked(PageAgent(page, BOTH, APP + clicks))
+    assert page.landed == landed and page.looks == [2, None]
+
+
+async def test_the_step_does_not_run_when_the_model_s_newest_picture_could_not_be_read_again():
+    page = Popup(fails=[2])
+    agent = PageAgent(page, BOTH, APP + BARE + IN_POPUP)
+    await until_asked(agent)
+    assert page.landed == [] and agent.notes == [point_labels.MOVED]
+
+
+async def test_the_step_does_not_run_when_the_time_ends_before_the_model_s_newest_picture_is_read_again(monkeypatch):
+    monkeypatch.setattr(point_labels, "READ_TIMEOUT", 0.05)
+    pictures = [SECOND, Seen(None, (0,), SIZE)]
+
+    async def look(code):
+        if "window=2" not in code:
+            await asyncio.sleep(5)
+        return SimpleNamespace(content=picture((SIZE[0] - RULERS[0], SIZE[1] - RULERS[1]), 2, " (window=2)"), isError=False)
+
+    labels = PointLabels(look, lambda app: pictures, None, lambda *_, **__: None, lambda: 0.0)
+    note, _ = await labels.before(resolve(APP + BARE + IN_POPUP).aims)
+    assert note == point_labels.MOVED
+
+
+async def test_a_bare_point_that_may_be_in_either_window_is_left_to_the_driver_with_the_rest_of_the_step():
+    page = OnWindows("Next")
+    page.several = True
+    await until_asked(PageAgent(page, LOOK, APP + BARE + IN_POPUP))
+    assert page.reads == 0 and len(page.pressed) == 2
