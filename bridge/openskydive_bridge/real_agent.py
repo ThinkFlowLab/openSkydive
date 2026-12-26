@@ -44,6 +44,9 @@ from .restart import Refresher, with_apps
 from .point_labels import GivenPictures, PointLabels, Seen, to_ask_about
 from .screen_text import recognizer
 from .screenshot_budget import ScreenshotBudget
+from .undo_log import typed_fields
+from . import undo_recording
+from .undo_recording import Recording
 
 GATED_TOOL = "computer_use"
 MAX_NUMBERS = 100_000  # element numbers of one driver session, about 20 MB (400,000 took 80 MB): the next task gets a new one
@@ -657,12 +660,11 @@ class RealAgent:
         preparing = None if plan_step else _PREPARING.get()
         outcome = None
         try:
-            outcome = await limited(lambda: call(name, self._with_agreed_paste(inputs, code)),
-                                    code if isinstance(code, str) else "", getattr(self._authorize, "held", None),
-                                    offers_watch=self._offers_watch, plan_step=plan_step,
-                                    worker=self._worker, before_dispatch=check_step,
-                                    prepare=None if preparing is None else preparing.left,
-                                    after_pause=self._asks_after_pause)
+            outcome = await self._recorded(inputs, code, lambda: limited(
+                lambda: call(name, self._with_agreed_paste(inputs, code)),
+                code if isinstance(code, str) else "", getattr(self._authorize, "held", None),
+                offers_watch=self._offers_watch, plan_step=plan_step, worker=self._worker, before_dispatch=check_step,
+                prepare=None if preparing is None else preparing.left, after_pause=self._asks_after_pause))
             if preparing is not None and isinstance(outcome, Cut):
                 preparing.cut = outcome.timed_out
         finally:
@@ -701,6 +703,74 @@ class RealAgent:
 
         note = f"{outcome.note} {RENUMBERED_SAID}" if told else outcome.note
         return ToolOutput(success=False, data={"content": note}, error=note)
+
+    async def _recorded(self, inputs: Any, code: Any, send: Callable[[], Any]) -> Any:
+        """``send``'s outcome, with what the call typed over kept for an undo (undo_recording.py)."""
+        recording = await self._read_before(inputs, code)
+        if not isinstance(recording, Recording):
+            return await send() if recording is None else recording
+        try:
+            outcome = await send()
+        except BaseException:
+            recording.cut()
+            raise
+        try:
+            if not isinstance(outcome, Cut):
+                await recording.after(_content(outcome), outcome.success)
+            elif outcome.started:
+                recording.cut()
+        except Exception as error:  # noqa: BLE001 - the call ran: without its result the model would type again
+            _LOG.warning("Keeping what was typed over failed: %s", type(error).__name__)
+        self._mark("undo_read", ms=round(recording.read_ms, 1), fields=len(recording.words), stopped=recording.undo.stopped)
+        return outcome
+
+    async def _read_before(self, inputs: Any, code: Any) -> Recording | Cut | None:
+        """The recording of this call, its fields read; None to send the call without one, a ``Cut`` not to send it. It comes
+        after the yes, and ``limited`` still checks for a pause or a stop just before it sends."""
+        authorize = self._authorize
+        try:
+            recording = self._recording(inputs, code)
+            if recording is None:
+                return None
+            await recording.before()
+        except asyncio.CancelledError:
+            authorize.before_dispatch(cancelled=True)  # never sent: what the yes held is given back
+            raise
+        except Exception as error:  # noqa: BLE001 - keeping the text never stops the call
+            _LOG.warning("What this call types over is not kept: %s", type(error).__name__)
+            return None
+        if self.session == recording.session:
+            return recording
+        # The read was cut and the driver reset, so the call's numbers are old: by a pause or a new instruction, or by its limit.
+        if note := authorize.before_dispatch():
+            return Cut(note, started=False)
+        authorize.before_dispatch(cancelled=True)
+        return Cut(STALE_IDS, started=False)
+
+    def _recording(self, inputs: Any, code: Any) -> Recording | None:
+        """What is to be kept of this call, or None: the run keeps nothing, or the call sends no input."""
+        authorize = self._authorize
+        undo = getattr(authorize, "undo", None)
+        if undo is None or not isinstance(code, str) or not authorize.counts_as_input(code):
+            return None
+        fields, did_more = typed_fields(code, self._bindings.names(self.session))
+        app = fields[0][0] if fields else ""
+        return Recording(undo, str(inputs.get("title") or ""), app, authorize.app_name_of(code) if fields else None,
+                         {number: authorize.labels_of(number) for _, number in fields}, did_more, self.session,
+                         self._look_unless_held)
+
+    async def _look_unless_held(self, code: str) -> Any:
+        """A read for an undo, or None when it may not be made now: the run is held before or while it is made, or has a new
+        instruction. It never waits for a hold to end: the call it belongs to is refused then, or has its result already."""
+        authorize = self._authorize
+        holds = authorize.holds
+
+        async def look():
+            return await self._bridge_look(code) if authorize.free else None
+
+        reply = await limited(look, code, authorize.held, worker=self._worker, prepare=undo_recording.LIMIT_S)
+        held = isinstance(reply, Cut) and (authorize.holds != holds or not authorize.free)
+        return None if held or isinstance(reply, str) else reply
 
     def _rereads(self) -> bool:
         """Whether a call refused for its numbers is answered with a new read (a live brain looks again itself)."""
