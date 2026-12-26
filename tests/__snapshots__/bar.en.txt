@@ -4455,10 +4455,17 @@ data-chip: Expand · K1
 + title: Which one do you mean? Say its name, colour or where it is.
 + Which one do you mean? Say its name, colour or where it is.
 
-## voiceSaid.askedWhich
+## voiceSaid.instead
 (as before, but)
 - title: Which one do you mean? Say its name, colour or where it is.
 - Which one do you mean? Say its name, colour or where it is.
++ title: What should be used instead?
++ What should be used instead?
+
+## voiceSaid.askedWhich
+(as before, but)
+- title: What should be used instead?
+- What should be used instead?
 + title: Asked which one you mean: paused. Say which, then say continue
 + Asked which one you mean: paused. Say which, then say continue
 
