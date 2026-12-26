@@ -106,6 +106,10 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   for this sign-in to the program that started it. It writes nothing to a file. It also contacts `auth.openai.com` to renew and to
   sign out, and asks `api.openai.com` which models your plan offers.
   An entry for openSkydive stays in ChatGPT's settings under **Security and login**, where you can disconnect it.
+  The app can keep a sign-in, but nothing in it starts one. It would be in the system keychain, in entries whose names begin with
+  `OPENSKYDIVE_CHATGPT_`: the account, the token that renews the sign-in for 30 days, and the token for the next hour. Signing out
+  deletes the tokens, the email address and the account number. The random ID of this computer and OpenAI's ID for the sign-in stay for
+  the next one.
 - **Your keys** stay in the system keychain (or your environment) and go only to the provider they belong to, or to the
   gateway the app was started with (`OPENSKYDIVE_GATEWAY_URL`, [models](models.md)). When it was started with
   `OPENSKYDIVE_GEMINI_URL` ([live voice](live-voice.md)), the Gemini key and all that Cloud voice with Gemini, its
@@ -169,7 +173,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 | --- | --- |
 | macOS | `~/Library/Application Support/dev.thinkflowlab.openskydive` |
 | Windows | `%APPDATA%\dev.thinkflowlab.openskydive` |
-| Linux | `~/.config/dev.thinkflowlab.openskydive` for `settings.json`, `settings-unreadable.json`, `bar-spot.json`, `mascot-spot.json`, `running.lock` and `running.json`, `~/.local/share/dev.thinkflowlab.openskydive` for the rest |
+| Linux | `~/.config/dev.thinkflowlab.openskydive` for `settings.json`, `settings-unreadable.json`, `bar-spot.json`, `mascot-spot.json`, `chatgpt.lock`, `running.lock` and `running.json`, `~/.local/share/dev.thinkflowlab.openskydive` for the rest |
 
 | File | What it has |
 | --- | --- |
@@ -182,6 +186,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 | `mcp.json` | The port and token for other agents, described below. |
 | `running.lock`, `running.json` | Windows and Linux only: an empty file that is locked while openSkydive runs, and the port and token with which a second start opens the bar of the running app, described below. |
 | `live-voice-spend.jsonl` | What Cloud voice cost and when ([Cloud voice](#cloud-voice)). |
+| `chatgpt.lock` | An empty file, locked while a ChatGPT sign-in is read or renewed, so that two programs do not renew it at once. It is made at the first such time. |
 | `runs` | The run logs, described below. |
 
 - **History** stays on your computer and keeps no screenshots. It is on by default. For each finished task it keeps your

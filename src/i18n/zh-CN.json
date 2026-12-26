@@ -1358,6 +1358,13 @@
       "failed": "无法打开 {url}：{error}",
       "gitHub": "无法打开 GitHub：{error}"
     },
+    "chatgpt": {
+      "signedOut": "你尚未登录 ChatGPT。",
+      "planOff": "你已登录 ChatGPT，但尚未允许 openSkydive 使用你的套餐。",
+      "noAnswer": "openSkydive 的登录助手没有回应。请重试。",
+      "notOpened": "openSkydive 无法打开你的浏览器。",
+      "keychain": "无法使用系统钥匙串保存你的 ChatGPT 登录信息：{error}"
+    },
     "keys": {
       "addressFirst": "请先填写服务器地址，再填写密钥。",
       "unknown": "openSkydive 不使用 {variable} 这个密钥",

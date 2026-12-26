@@ -78,6 +78,11 @@ impl Invocation {
         Self::python_module(bridge_dir, "openskydive_bridge.voice_models", arguments, windows)
     }
 
+    /// How to run the helper that asks OpenAI about a ChatGPT sign-in; it reads one request from its input.
+    pub fn chatgpt_account(bridge_dir: &Path, windows: bool) -> Self {
+        Self::python_module(bridge_dir, "openskydive_bridge.chatgpt_account", [], windows)
+    }
+
     /// How to open one session with a cloud voice and close it.
     pub fn voice_check(bridge_dir: &Path, provider: &str, windows: bool) -> Self {
         Self::python_module(bridge_dir, "openskydive_bridge.voice_check", [provider.into()], windows)
