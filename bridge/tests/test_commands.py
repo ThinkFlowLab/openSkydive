@@ -10,13 +10,13 @@ from types import SimpleNamespace
 import pytest
 
 from openskydive_bridge import code_check, commands, driver_patches, session as session_mod
-from openskydive_bridge.commands.shortcut import Shortcut, ctrl_or_cmd, everywhere, sentence
+from openskydive_bridge.commands.shortcut import Shortcut, chord_of, ctrl_or_cmd, everywhere, sentence
 from openskydive_bridge.driver import Driving
 from openskydive_bridge.gate import keys_to_front, takes_over_input
 from openskydive_bridge.instant import ABORT_PREFIX, MARKER_PRESSED, VERIFIED_PLATFORMS, Intent, Target, build_step, match, plan
 from openskydive_bridge.plan_steps import unreadable_chord
 from openskydive_bridge.protocol import Command, Event
-from openskydive_bridge.scope import EveryApp, OneApp
+from openskydive_bridge.scope import EveryApp
 from openskydive_bridge.session import Session
 from tests.test_instant import FakeDesktop, RecordingPlanner, _auto_ack_keys, _wait_for
 
@@ -47,7 +47,7 @@ def test_no_two_commands_have_the_same_name():
 
 def test_it_has_keys_that_can_be_read_on_every_system(command):
     assert set(command.keys) >= VERIFIED_PLATFORMS
-    assert not [keys for keys in command.keys.values() if unreadable_chord(keys)]
+    assert not [chord for way in command.keys.values() if (chord := chord_of(way)) is not None and unreadable_chord(chord)]
 
 
 def test_its_texts_are_in_the_catalogue(command):
@@ -135,14 +135,10 @@ def test_it_becomes_a_step_that_sends_its_keys_to_that_window_only(command, plat
     step = build_step(Intent(command), target=CHROME, scope=EveryApp(), platform=platform, cached_binding=cached)
     assert step is not None
     sent = [line.strip() for line in step.code.splitlines() if ".press_key(" in line]
-    assert len(sent) == command.times and len(set(sent)) == 1  # the first of them may be tried twice (_presses)
-    assert json.dumps(command.keys[platform]) in sent[0] and "window=" in sent[0]
+    chord = chord_of(command.keys[platform])
+    assert len(sent) == (chord is not None)  # a wheel presses nothing (test_scroll_commands.py)
+    assert all(json.dumps(chord) in line and "window=" in line for line in sent)
     assert not takes_over_input(step.code) and not keys_to_front(step.code) and code_check.check(step.code) is None
-
-
-def test_private_mode_sends_the_keys_as_often():
-    step = plan("scroll down a little", target=CHROME, scope=OneApp("Google Chrome"), platform="darwin")
-    assert step is not None and step.code.count('app.press_key("down", window=window)') == 4
 
 
 def test_only_closing_a_tab_asks_first():
@@ -198,7 +194,6 @@ def test_a_first_press_that_sent_nothing_is_tried_once_more():
 @pytest.mark.parametrize("words, errors, tried", (
     ("zoom in", (UNSENT, UNSENT), 2),
     ("zoom in", (PERHAPS,), 1),
-    ("scroll down a little", ("", UNSENT), 2),
 ))
 def test_a_press_that_may_have_been_sent_is_never_sent_again(words, errors, tried):
     window, _, error = pressed(words, *errors)
@@ -231,6 +226,11 @@ def listed(*titles: str | None, front: bool = True) -> SimpleNamespace:
     (listed(None, "One", "Other"), 4, None),
     (listed(None, "One", "Other"), None, None),
     (listed(None, "One", "Other", front=False), 3, None),
+    (listed("Window", "One", "Other"), 2, 2),  # macOS puts a small window of its own on one whose picture was taken
+    (listed(None, "Window", "One", "Other"), 3, 3),
+    (listed("Window", "One"), 1, 2),
+    (listed("Window", "One"), 2, 1),  # a page with that title
+    (listed("Window", "One"), 3, None),
 ))
 def test_a_mac_window_whose_title_is_not_known_is_the_first_one_with_a_title(catalogue, count, sent_to):
     step = plan("tab 2", target=Target("Google Chrome", 7, title=None, visible_count=count), scope=EveryApp(), platform="darwin")
@@ -274,7 +274,7 @@ def test_which_commands_are_proven_by_a_new_window_title():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("before, words, at_once", (
     ("write the summary", "copy that", False), ("write the summary", "undo that", False), ("write the summary", "undo", False),
-    ("write the summary", "bookmark it", False), ("write the summary", "scroll down", True),
+    ("write the summary", "bookmark it", False), ("write the summary", "zoom in", True),
     ("select all", "copy that", True), ("zoom in", "undo", True),
 ))
 async def test_words_that_can_mean_the_models_answer_go_to_it_right_after_its_turn(before, words, at_once):
@@ -309,7 +309,7 @@ async def test_after_the_model_took_over_a_command_the_turn_is_the_models():
     assert len(desktop.calls) == 1 and len(planner.queries) == 2
 
 
-@pytest.mark.parametrize("titles", ((None, "One", "Other"), (None, "One")))
+@pytest.mark.parametrize("titles", ((None, "One", "Other"), (None, "One"), ("Window", "One", None)))
 def test_closing_a_tab_does_not_go_to_a_window_that_is_only_the_likely_one(titles):
     windows = listed(*titles)
     step = plan("close this tab", target=Target("Google Chrome", 7, title=None, visible_count=len(titles)), scope=EveryApp(), platform="darwin")

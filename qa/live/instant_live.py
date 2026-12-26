@@ -17,6 +17,7 @@ from instant_commands import WARM_UP, Seen, Step, Window, faults, nothing
 
 TASK = "instant"
 ENDS_WITHIN_S = 40.0  # the first command also starts the driver
+CHANGES_WITHIN_S = 8.0  # the page can change later than the bridge says that the command ended
 STAYS_FOR_S = 1.0  # a page that must not change is watched this long
 LOOKS_EVERY_S = 0.0625
 FILM_EVERY_S = 0.25
@@ -35,6 +36,7 @@ class Shows(Protocol):
     def window(self) -> Window: ...
     def others(self) -> list[tuple]: ...
     def back_to_the_page(self) -> None: ...
+    def give_the_keyboard(self, control: str) -> None: ...
 
 
 class Counts(Protocol):
@@ -138,7 +140,7 @@ class Session:
     def settled(self, step: Step, before: Window, look: Callable[[], Seen]) -> list[str]:
         """The faults once the page had its time: at once when it is right and was to change, else after the wait."""
         changes = step.change is not nothing
-        deadline = self.clock.now() + (step.within_s if changes else STAYS_FOR_S)
+        deadline = self.clock.now() + (CHANGES_WITHIN_S if changes else STAYS_FOR_S)
         found = faults(step, self._first, before, look())
         while (found or not changes) and self.clock.now() < deadline:
             self.clock.sleep(LOOKS_EVERY_S)
@@ -147,6 +149,8 @@ class Session:
 
     def say(self, step: Step) -> dict:
         """Sends one command and says what came of it."""
+        if step.keyboard_in:
+            self.browser.give_the_keyboard(step.keyboard_in)
         before, others, asked = self.browser.window(), self.browser.others(), len(self.model.requests)
         began = self.clock.now()
         for line in lines_for(step, self._last):
@@ -161,12 +165,13 @@ class Session:
 
         found = self.settled(step, before, look)
         self._last = step.words, summary
-        return {"words": step.words, "mode": step.mode, "faults": found, "seconds": round(took, 2), "said": summary,
+        return {"words": step.words, "keyboard_in": step.keyboard_in, "mode": step.mode, "faults": found, "seconds": round(took, 2), "said": summary,
                 "model_calls": len(self.model.requests) - asked, "front": asdict(self.browser.window().front)}
 
 
 def told(number: int, row: dict) -> str:
-    return (f"{'FAIL' if row['faults'] else 'PASS'} {number:2} {row['words']!r} ({row['mode']}) {row['seconds']:.2f} s: "
+    keyboard = f", keyboard in: {row['keyboard_in']}" if row["keyboard_in"] else ""
+    return (f"{'FAIL' if row['faults'] else 'PASS'} {number:2} {row['words']!r} ({row['mode']}{keyboard}) {row['seconds']:.2f} s: "
             f"{'; '.join(row['faults']) or row['said']}")
 
 
@@ -179,14 +184,15 @@ def warm_up(session: Session) -> None:
             return
 
 
-def say_all(session: Session, steps: Iterable[Step], film: Film, picture: Callable[[], Image.Image], out: Path) -> int:
-    """Says every command, keeps a picture and a line for each in ``out``, and gives back how many went wrong."""
-    failed = 0
+def say_all(session: Session, steps: Iterable[Step], film: Film, picture: Callable[[], Image.Image], out: Path) -> list[str]:
+    """Says every command, keeps a picture and a line for each in ``out``, and gives back those that went wrong."""
+    failed = []
     with (out / "steps.jsonl").open("w", encoding="utf-8") as results:
         for number, step in enumerate(steps, 1):
             row = {"film_from_s": film.seconds, **session.say(step)}
             small(picture()).save(out / f"{number:02}.png")
             results.write(json.dumps(row, ensure_ascii=False) + "\n")
             print(told(number, row))
-            failed += bool(row["faults"])
+            if row["faults"]:
+                failed.append(step.words)
     return failed

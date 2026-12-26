@@ -11,7 +11,7 @@ import pytest
 
 from openskydive_bridge import authorizer, driver_patches, session as session_mod
 from openskydive_bridge.commands import ALL
-from openskydive_bridge.commands.shortcut import shown_keys
+from openskydive_bridge.commands.shortcut import chord_of, shown_keys
 from openskydive_bridge.instant import Target, plan
 from openskydive_bridge.instant_agent import InstantAgent
 from openskydive_bridge.messages import Message
@@ -19,7 +19,7 @@ from openskydive_bridge.protocol import Command, Event
 from openskydive_bridge.runs_commands import Apps
 from openskydive_bridge.scope import EveryApp
 
-from .test_instant import FailIfCalledPlanner, FakeDesktop, _chrome_session, _wait_for
+from .test_instant import FailIfCalledPlanner, FakeDesktop, RecordingPlanner, _chrome_session, _wait_for
 
 KEY = "sk-" + "a1" * 12
 RAW = f"ComputerUseError: key_press failed in window 4242\nwith {KEY}\nEffect: possible"
@@ -92,11 +92,8 @@ async def test_what_the_driver_needs_from_the_person_is_still_said():
     ("win32", "new tab", "Press Ctrl+T to open a new tab."),
     ("darwin", "新建标签页", "按 Cmd+T 可新建标签页。"),
     ("win32", "新建标签页", "按 Ctrl+T 可新建标签页。"),
-    ("darwin", "scroll down a little", "Press ↓ 4 times to scroll down a little."),
-    ("darwin", "scroll down", "Press Page Down (Fn+↓) to scroll down."),
-    ("win32", "scroll down", "Press Page Down to scroll down."),
-    ("darwin", "向上滚动", "按 Page Up (Fn+↑) 可向上滚动。"),
-    ("darwin", "向下滚动一点", "按 4 次 ↓ 可向下滚动一点。"),
+    ("win32", "scroll to the top", "Press Home to scroll to the top."),
+    ("win32", "滚动到底部", "按 End 可滚动到底部。"),
 ))
 async def test_guide_says_which_keys_to_press_on_this_system(platform, words, said, monkeypatch):
     monkeypatch.setattr(session_mod, "PLATFORM", platform)
@@ -111,14 +108,12 @@ async def test_a_dry_run_keeps_its_sentence():
 
 
 def test_keys_are_written_as_on_the_keyboard():
-    written = {keys: shown_keys(keys, "win32") for command in ALL.values() for keys in command.keys.values() if "+" not in keys or len(keys) > 6}
+    written = {keys: shown_keys(keys) for command in ALL.values() for way in command.keys.values() if (keys := chord_of(way)) and ("+" not in keys or len(keys) > 6)}
     assert written == {
         "ctrl+tab": "Ctrl+Tab", "ctrl+shift+tab": "Ctrl+Shift+Tab", "cmd+shift+t": "Cmd+Shift+T", "ctrl+shift+t": "Ctrl+Shift+T",
         "alt+left": "Alt+←", "alt+right": "Alt+→", "cmd+shift+h": "Cmd+Shift+H", "alt+home": "Alt+Home", "cmd+shift+j": "Cmd+Shift+J",
-        "pagedown": "Page Down", "pageup": "Page Up", "down": "↓", "up": "↑", "home": "Home", "end": "End", "cmd+down": "Cmd+↓",
-        "cmd+shift+z": "Cmd+Shift+Z"}
-    assert [shown_keys(keys, "darwin") for keys in ("cmd+[", "ctrl+-", "cmd+=", "cmd+up", "home", "end")] == [
-        "Cmd+[", "Ctrl+-", "Cmd+=", "Cmd+↑", "Home (Fn+←)", "End (Fn+→)"]
+        "home": "Home", "end": "End", "cmd+shift+z": "Cmd+Shift+Z"}
+    assert [shown_keys(keys) for keys in ("cmd+[", "ctrl+-", "cmd+=")] == ["Cmd+[", "Ctrl+-", "Cmd+="]
 
 
 class Reads:
@@ -148,8 +143,8 @@ async def test_a_window_that_cannot_be_read_again_is_told_with_its_code():
     assert done.fields["summary"].say == Message("done.windowUnread").say and desktop.calls == []
 
 
-INTERRUPTED = {"next tab": "Not run: the task was interrupted before the shortcut was sent.",
-               "下一个标签页": "未执行：快捷键发送前任务被中断。"}
+INTERRUPTED = {"next tab": "Not run: the task was interrupted before anything was sent.",
+               "下一个标签页": "未执行：任务在发送前被中断。"}
 
 
 @pytest.mark.parametrize("words", INTERRUPTED)
@@ -168,8 +163,8 @@ async def test_a_command_that_a_pause_held_back_says_so(words):
     assert done.fields["summary"].say == Message("done.interrupted").say
 
 
-@pytest.mark.parametrize("words, said", (("next tab", "Not run: Switch to next tab. The shortcut was not sent."),
-                                         ("下一个标签页", "未执行：切换到下一个标签页。快捷键没有发送。")))
+@pytest.mark.parametrize("words, said", (("next tab", "Not run: Switch to next tab. Nothing was sent."),
+                                         ("下一个标签页", "未执行：切换到下一个标签页。没有发送任何操作。")))
 @pytest.mark.parametrize("note", (authorizer.WRITE_THE_NUMBER, "Not run: interrupted before the desktop was ready."))
 async def test_a_reason_written_for_a_model_is_not_what_the_person_reads(note, words, said, caplog):
     async def refuses(title: str, code: str) -> str:
@@ -251,3 +246,26 @@ async def test_the_run_log_has_the_kind_of_the_error_and_not_its_text(desktop, k
     await _wait_for(events, "done", "failed")
     await session.close()
     assert _finished(tmp_path).get("error_kind") == kind
+
+
+# A Mac's answer in a real Chrome, with the windows that the script listed before it.
+NOT_READY = f"""app=0 window=4242 'Docs' (foreground app)
+ComputerUseError: key [Window 0 / working window]: native receiver context is not ready; no requested input was sent {KEY}
+Effect: none
+Stopped at selection (window, missingMechanism)."""
+
+
+@pytest.mark.parametrize("said, kind", (
+    (NOT_READY, "receiver_not_ready"),
+    (NOT_READY.replace("native receiver context is not ready", "the window closed"), "driver"),
+))
+async def test_why_a_key_was_refused_is_kept_though_the_agent_gets_the_request(said, kind, tmp_path, caplog):
+    events: list[Event] = []
+    planner = RecordingPlanner()
+    session = _chrome_session(planner, FakeDesktop(is_error=True, error_text=said), events, run_log_folder=tmp_path)
+    with caplog.at_level(logging.WARNING):
+        await session.handle(Command("start", {"task": "t", "text": "next tab", "mode": "act"}))
+        await _wait_for(events, "done")
+    await session.close()
+    assert len(planner.queries) == 1 and _finished(tmp_path)["error_kind"] == kind
+    assert "Stopped at selection (window, missingMechanism)." in caplog.text and KEY not in caplog.text

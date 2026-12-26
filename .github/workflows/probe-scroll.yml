@@ -12,6 +12,24 @@ env:
   PYTHONUTF8: "1"
 
 jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: scripts\setup-agent.ps1 -CuDir "$env:RUNNER_TEMP\computer-use"
+      - run: bridge\.venv\Scripts\python.exe -u qa\probe\toolbar_probe.py "$env:RUNNER_TEMP\probe\toolbar"
+      - if: always()
+        run: bridge\.venv\Scripts\python.exe -u qa\live\instant_browser.py --out "$env:RUNNER_TEMP\probe"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: probe-windows
+          path: ${{ runner.temp }}/probe
+
   macos:
     runs-on: macos-latest
     timeout-minutes: 20
@@ -22,16 +40,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: scripts/setup-agent.sh "$RUNNER_TEMP/computer-use"
-      - run: |
-          git checkout -q 3038b5bb -- bridge/openskydive_bridge
-          bridge/.venv/bin/python -u qa/probe/private_probe.py "$RUNNER_TEMP/probe/before"
-          git checkout -q HEAD -- bridge/openskydive_bridge
-          echo "FACT now with the fix"
-          bridge/.venv/bin/python -u qa/probe/private_probe.py "$RUNNER_TEMP/probe/after"
-      - run: bridge/.venv/bin/python -u qa/live/instant_browser.py --out "$RUNNER_TEMP/probe/live"
+      - run: bridge/.venv/bin/python -u qa/live/instant_browser.py --out "$RUNNER_TEMP/probe"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

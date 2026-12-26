@@ -1,5 +1,6 @@
 """The browser for instant_browser.py: a Chrome with a profile and pages of its own, asked over its debugging port."""
 
+import contextlib
 import http.server
 import json
 import subprocess
@@ -11,7 +12,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TypeVar
 
-from websockets.exceptions import WebSocketException
+from websockets.exceptions import ConnectionClosed, WebSocketException
 from websockets.sync.client import connect
 
 from instant_bench import _activate_pid_macos, _find_chrome
@@ -20,23 +21,61 @@ from instant_live import Clock
 
 PAGE = """<!doctype html><meta charset="utf-8"><title>{name}</title>
 <body style="margin:0;height:5000px;font:60px sans-serif;background:linear-gradient({colour},#fff)">
-<div style="padding:40px">{name}</div>{field}{lines}</body>"""
+<div style="padding:40px">{name}</div>{field}{controls}{lines}</body>"""
 FIELD = '<textarea autofocus style="margin:0 40px;font:40px sans-serif" rows="2">abc</textarea>'
+# In the page Two. The number lies in the middle of the window, where a wheel over it would change it while it has the keyboard.
+_OPTIONS = "".join(f"<option>{number}</option>" for number in range(12))
+CONTROLS = """<style>#held > * {position:fixed;left:40px;font-size:20px} #held > .area {inset:0;overflow:auto;background:#fff} #held > .area + div {inset:0 0 0 auto;width:56px;background:#ccc} [hidden] {display:none}</style>
+<div id="held"><select title="list" size="4" style="top:120px">%s</select><select title="closed list" style="top:240px">%s</select>
+<input title="number" type="number" style="top:50%%;left:50%%;width:300px;height:160px;transform:translate(-50%%,-50%%)">
+<input title="slider" type="range" style="top:280px"><textarea title="text" style="top:310px;width:120px">a b</textarea>
+<button title="button" style="top:380px">b</button><input title="check box" type="checkbox" style="top:420px">
+<a title="link" href="#held" style="top:450px">link</a><span style="top:480px"><input name="r" type="radio"><input title="radio" name="r" type="radio"></span>
+<div class="area" title="only an area scrolls" hidden><div style="height:5000px">area</div></div><div hidden>strip</div></div>
+<script>
+const held = document.getElementById('held'), area = held.querySelector('.area'), named = title => held.querySelector(`[title="${title}"]`);
+const lists = held.querySelectorAll('select');
+const strip = area.nextElementSibling;
+function give(title) {
+  strip.hidden = !title.endsWith('beside a strip');
+  area.hidden = strip.hidden && title !== area.title;
+  area.style.right = strip.hidden ? '' : '56px';
+  document.body.style.height = title === 'a very long page' ? '500000px' : '5000px';
+  document.designMode = title === 'a page to write in' ? 'on' : 'off';
+  document.documentElement.style.overflow = area.hidden ? '' : 'hidden';
+  lists.forEach(list => list.selectedIndex = 5);
+  named('number').value = named('slider').value = 50;
+  named('radio').checked = true;
+  (area.hidden ? document.documentElement : area).scrollTop = 1500;
+  document.activeElement.blur();
+  const holder = named(title.replace(' beside a strip', ''));
+  holder?.focus({preventScroll: true});
+  if (holder && !strip.hidden) held.append(holder);
+  holder?.focus({preventScroll: true});
+}
+function values() {
+  return [...lists].map(list => list.selectedIndex).concat([...held.querySelectorAll('input')].map(one => one.checked + one.value)).join();
+}
+</script>""" % (_OPTIONS, _OPTIONS)
 LINES = "".join(f'<p style="padding:0 40px;color:#0006">{number}</p>' for number in range(1, 30))
 COLOURS = {"Before": "#d8b4fe", "One": "#93c5fd", "Two": "#86efac", "Three": "#fcd34d", "Other": "#d1d5db"}
 LOOK = """JSON.stringify({shown: document.visibilityState === 'visible', title: document.title, width: innerWidth,
- scroll: Math.round(scrollY), bottom: Math.round(document.documentElement.scrollHeight - innerHeight),
+ view: innerHeight, values: typeof values === 'function' ? values() : '',
+ scroll: Math.round(typeof area === 'undefined' || area.hidden ? scrollY : area.scrollTop),
+ bottom: Math.round(document.documentElement.scrollHeight - innerHeight),
  loaded: performance.timeOrigin, ready: document.readyState === 'complete', focused: document.hasFocus(),
  text: (document.querySelector('textarea') || {value: ''}).value})"""
 Found = TypeVar("Found")
 OPENS_WITHIN_S = 25.0
 ANSWERS_WITHIN_S = 5.0
+QUITS_WITHIN_S = 60.0
 FLAGS = ("--no-first-run", "--no-default-browser-check", "--disable-search-engine-choice-screen", "--remote-debugging-port=0",
          "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding")
 
 
 def page(name: str) -> str:
-    return PAGE.format(name=name, colour=COLOURS[name], field=FIELD if name == "Three" else "", lines=LINES)
+    return PAGE.format(name=name, colour=COLOURS[name], field=FIELD if name == "Three" else "",
+                       controls=CONTROLS if name == "Two" else "", lines=LINES)
 
 
 class _Pages(http.server.BaseHTTPRequestHandler):
@@ -91,15 +130,16 @@ class DevTools:
         return found
 
 
-def window_in(looks: list[dict], others: set[int], bookmarks: int) -> Window | None:
+def window_in(looks: list[dict], others: set[int]) -> Window | None:
     """The window under test, or None while it has no page in front, as when one loads."""
     mine = [look for look in looks if look["window"] not in others]
     front = [look for look in mine if look["shown"] and look["ready"]]
     if len(front) != 1:
         return None
     look = front[0]
-    tab = Tab(look["title"], look["width"], look["scroll"], look["bottom"], look["loaded"], look["text"], look["focused"])
-    return Window(tuple(sorted(look["id"] for look in mine)), tab, bookmarks)
+    tab = Tab(look["title"], look["width"], look["scroll"], look["bottom"], look["loaded"], look["text"], look["focused"],
+              look["values"], look["view"])
+    return Window(tuple(sorted(look["id"] for look in mine)), tab)
 
 
 def titles_in(looks: list[dict], others: set[int]) -> list[str]:
@@ -168,12 +208,20 @@ class Browser:
         return subprocess.Popen([*self._chrome, *rest], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def window(self) -> Window:
-        return self._until(lambda: window_in(self._devtools.looks(), self._others, bookmarks_in(self._profile)), "no page was in front")
+        return self._until(lambda: window_in(self._devtools.looks(), self._others), "no page was in front")
+
+    def _page_shown(self) -> dict:
+        front = next(look["id"] for look in self._devtools.looks() if look["window"] not in self._others and look["shown"])
+        return next(target for target in self._devtools.targets() if target["id"] == front)
+
+    def give_the_keyboard(self, control: str) -> None:
+        """Puts the page Two back as it was, away from its top, with this control in use."""
+        self._devtools.ask(self._page_shown(), "Runtime.evaluate", {"expression": f"give({json.dumps(control)})"})
+        self._clock.sleep(0.15)  # the browser tells the system what has the keyboard a little later
 
     def back_to_the_page(self) -> None:
         """Clicks the page's margin, as a person would to close a small window of Chrome's."""
-        front = next(look["id"] for look in self._devtools.looks() if look["window"] not in self._others and look["shown"])
-        page_shown = next(target for target in self._devtools.targets() if target["id"] == front)
+        page_shown = self._page_shown()
         self._devtools.ask(page_shown, "Page.bringToFront", {})
         for kind in ("mousePressed", "mouseReleased"):
             self._devtools.ask(page_shown, "Input.dispatchMouseEvent", {"type": kind, "x": 5, "y": 5, "button": "left", "clickCount": 1})
@@ -182,6 +230,14 @@ class Browser:
         """What the other windows show, to see that no command reached them."""
         return [(look["title"], look["width"], look["scroll"], look["loaded"])
                 for look in self._devtools.looks() if look["window"] in self._others]
+
+    def quit(self) -> int:
+        """Quits Chrome as a person would, which writes what it still has to its files, and says how many bookmarks it kept."""
+        any_page, *_ = self._devtools.targets()
+        with contextlib.suppress(ConnectionClosed, TimeoutError):  # it can be gone before it answers, or slow: the wait tells
+            self._devtools.ask(any_page, "Browser.close", {})
+        self._process.wait(timeout=QUITS_WITHIN_S)
+        return bookmarks_in(self._profile)
 
     def close(self) -> None:
         self._process.kill()

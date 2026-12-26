@@ -1,0 +1,145 @@
+"""Whether Home and End scroll the web page now: a list, a slider or a text field that has the keyboard takes them."""
+
+import asyncio
+import ctypes
+import sys
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from ctypes import POINTER, byref, c_int, c_long, c_ubyte, c_uint16, c_uint32, c_void_p, cast
+from dataclasses import dataclass
+
+FocusReader = Callable[[], int | None]  # the kind of the control that has the keyboard, by Windows' number for it
+
+# Home and End scroll the page while one of these has the keyboard. Any other control is for the agent.
+PAGE = 50030
+SCROLLS = frozenset({
+    PAGE,
+    50000,  # button
+    50002,  # check box
+    50005,  # link
+    50013,  # radio button
+})
+NUMBER = 50016
+ELSEWHERE = 0  # the browser's own buttons, and a page that can be written in
+WINDOW = 50033  # what a browser answers until it has built the page's tree, which it starts when it is first asked
+LOOKS_FOR_S = 2.0
+LOOKS_EVERY_S = 0.05
+
+
+@dataclass(frozen=True)
+class PageFocus:
+    """What has the keyboard, as ``read`` tells it."""
+
+    read: FocusReader
+
+    async def keys_scroll(self) -> bool:
+        return await self._kind() in SCROLLS
+
+    async def on_a_number(self) -> bool:
+        return await self._kind() in (NUMBER, None)
+
+    async def _kind(self) -> int | None:
+        """None when it cannot be told in time."""
+        try:
+            async with asyncio.timeout(LOOKS_FOR_S):
+                while (kind := await asyncio.to_thread(self.read)) in (None, WINDOW):
+                    await asyncio.sleep(LOOKS_EVERY_S)
+        except OSError:  # a TimeoutError is one
+            return None
+        return kind
+
+
+def desktop_focus() -> PageFocus | None:
+    return PageFocus(_focused_kind) if sys.platform == "win32" else None
+
+
+class _Guid(ctypes.Structure):
+    _fields_ = [("a", c_uint32), ("b", c_uint16), ("c", c_uint16), ("d", c_ubyte * 8)]
+
+
+_AUTOMATION = "{ff48dba4-60ef-4201-aa87-54103eef594e}"  # CUIAutomation
+_AUTOMATION_FACE = "{30cbe57d-d9d0-452a-ab13-7ac5ac4825ee}"  # IUIAutomation
+# Places in the interfaces' tables: of every object, the automation, a walker in the tree, and an element.
+_RELEASE, _FOCUSED_ELEMENT, _WALKER, _PARENT, _PROPERTY, _CONTROL_TYPE = 2, 8, 14, 3, 10, 21
+_READ_ONLY = 30046  # the property that a page which can be written in has not
+_YES_OR_NO = 11  # the kind of its answer; any other means that it does not say
+_DEEPEST = 100  # levels of a page that are looked through
+
+
+class _Variant(ctypes.Structure):
+    _fields_ = [("kind", c_uint16), ("reserved", c_uint16 * 3), ("value", c_uint16), ("rest", c_ubyte * 14)]
+
+
+def _call(thing: c_void_p, place: int, *given: object) -> int:
+    table = cast(thing, POINTER(POINTER(c_void_p))).contents
+    method = ctypes.WINFUNCTYPE(c_long, c_void_p, *(c_void_p for _ in given))(table[place])
+    return method(thing, *given)
+
+
+def _guid(text: str) -> _Guid:
+    guid = _Guid()
+    ctypes.OleDLL("ole32").CLSIDFromString(ctypes.c_wchar_p(text), byref(guid))
+    return guid
+
+
+def _focused_kind() -> int | None:
+    """Asks UI Automation. Raises an OSError when Windows does not offer it."""
+    ole, automation = ctypes.OleDLL("ole32"), c_void_p()
+    ole.CoInitializeEx(None, 0)
+    try:
+        ole.CoCreateInstance(byref(_guid(_AUTOMATION)), None, 1, byref(_guid(_AUTOMATION_FACE)), byref(automation))
+        with _given_back(automation):
+            return _kind_in_the_page(automation)
+    finally:
+        ole.CoUninitialize()
+
+
+@contextmanager
+def _given_back(thing: c_void_p) -> Iterator[None]:
+    try:
+        yield
+    finally:
+        if thing:
+            _call(thing, _RELEASE)
+
+
+def _kind_in_the_page(automation: c_void_p) -> int | None:
+    """The kind of the focused control, or ``ELSEWHERE`` for one of the browser's own and for a page that can be written in."""
+    element, walker = c_void_p(), c_void_p()
+    if _call(automation, _FOCUSED_ELEMENT, byref(element)):
+        return None
+    with _given_back(element):
+        kind = _kind_of(element)
+        if kind == PAGE:
+            return PAGE if _read_only(element) else ELSEWHERE
+        if kind not in SCROLLS:
+            return kind
+        if _call(automation, _WALKER, byref(walker)):
+            return None
+        with _given_back(walker):
+            return kind if _in_a_page(walker, element) else ELSEWHERE
+
+
+def _kind_of(element: c_void_p) -> int | None:
+    kind = c_int()
+    return None if not element or _call(element, _CONTROL_TYPE, byref(kind)) else kind.value
+
+
+def _read_only(page: c_void_p) -> bool:
+    said = _Variant()
+    return not _call(page, _PROPERTY, c_void_p(_READ_ONLY), byref(said)) and said.kind == _YES_OR_NO and bool(said.value)
+
+
+def _in_a_page(walker: c_void_p, element: c_void_p) -> bool:
+    above, kind = [element], None
+    try:
+        while kind != PAGE and len(above) < _DEEPEST:
+            parent = c_void_p()
+            if _call(walker, _PARENT, above[-1], byref(parent)) or not parent:
+                return False
+            above.append(parent)
+            kind = _kind_of(parent)
+        return kind == PAGE
+    finally:
+        for each in above[1:]:
+            _call(each, _RELEASE)

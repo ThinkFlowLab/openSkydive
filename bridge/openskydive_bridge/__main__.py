@@ -18,6 +18,7 @@ from .foreground import app_shower, bar_in_front_reader, desktop_foreground
 from .hands_off import HandsOff, desktop_idle
 from .locate_model import preload_asked
 from .messages import sentence_of
+from .page_focus import desktop_focus
 from .plan_access import PlanAccess
 from .pointer import desktop_bounds, screen_size
 from .protocol import Event, StepAnswer, encode_event, encode_reply
@@ -266,6 +267,7 @@ async def _run(args, redactor: Redactor) -> None:
         bar=os.environ.get(BAR_VARIABLE) == "1",
         instant=not args.fake and not isinstance(agent, Refused) and instant.enabled(os.environ),
         instant_target=None if args.fake else instant.desktop_target_reader(foreground=foreground),
+        instant_focus=desktop_focus(),
         run_log_folder=None if args.fake else _run_log_folder(),
         plan_access=plan_access,
     )

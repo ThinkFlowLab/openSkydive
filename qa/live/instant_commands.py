@@ -2,7 +2,7 @@
 
 A new instant command gets a line in ``STEPS``: what is said, and what must have changed. Nothing else may change."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from typing import Literal
 
@@ -21,13 +21,14 @@ class Tab:
     loaded: float = 0.0
     text: str = ""
     focused: bool = True  # whether keys reach the page, and not the browser's own fields
+    values: str = ""  # of the page's controls: its lists, number, slider and buttons
+    view: int = 0  # the height that is seen of the page
 
 
 @dataclass(frozen=True)
 class Window:
     tabs: tuple[str, ...]  # in the order in which they were opened
     front: Tab
-    bookmarks: int = 0
 
 
 @dataclass(frozen=True)
@@ -80,7 +81,7 @@ def zooms(way: Literal["in", "out", "base"]) -> Change:
         width, was = now.front.width, before.front.width
         right = {"in": width < was - SLACK and was < width * ONE_ZOOM, "out": width > was + SLACK and width < was * ONE_ZOOM, "base": abs(width - first.front.width) <= SLACK}[way]
         return _said(right, f"the zoom is wrong: {was} px wide before, {width} now") or _same(
-            now.front, before.front, but=("width", "scroll", "bottom"))
+            now.front, before.front, but=("width", "scroll", "bottom", "view"))
     return change
 
 
@@ -90,6 +91,14 @@ def scrolls(way: Literal["down", "up", "top", "bottom"]) -> Change:
         right = {"down": place > was, "up": place < was, "top": place == 0 < was,
                  "bottom": was < place and place >= now.front.bottom - SLACK}[way]
         return _said(right, f"scrolled from {was} to {place}") or _same(now.front, before.front, but=("scroll",))
+    return change
+
+
+def scrolls_a_page(way: Literal["down", "up"]) -> Change:
+    """By most of what is seen, and by less than all of it: no line is passed over."""
+    def change(first: Window, before: Window, now: Window) -> str:
+        far, view = abs(now.front.scroll - before.front.scroll), now.front.view
+        return scrolls(way)(first, before, now) or _said(view / 2 < far < view, f"moved {far} of the {view} px that are seen")
     return change
 
 
@@ -110,10 +119,6 @@ def text(value: str) -> Change:
     return change
 
 
-def bookmarks(first: Window, before: Window, now: Window) -> str:
-    return _said(now.bookmarks == before.bookmarks + 1, "there is no new bookmark")
-
-
 @dataclass(frozen=True)
 class Step:
     words: str
@@ -121,8 +126,9 @@ class Step:
     asks: bool = False  # openSkydive asks first; the run says yes
     asks_model: bool = False
     mode: Literal["act", "dry"] = "act"
-    within_s: float = 8.0  # the page can change later than the bridge says that the command ended
+    keyboard_in: str = ""  # the control of the page Two that gets the keyboard first (instant_pages.CONTROLS)
     opens_a_bubble: bool = False  # Chrome shows a small window of its own over the page, which the run closes afterwards
+    bookmarks: bool = False  # judged once Chrome has quit: until then it writes its bookmarks to their file when it likes
 
 
 # The window under test opens with the pages One (reached from Before), Two and Three; Three has a text field with "abc".
@@ -156,7 +162,7 @@ STEPS = (
     Step("刷新页面", loads_again),
     Step("go back", shows("Before")),
     Step("前进", shows("One")),
-    Step("bookmark this page", bookmarks, opens_a_bubble=True, within_s=30.0),  # Chrome writes its file when it likes
+    Step("bookmark this page", shows("One"), opens_a_bubble=True, bookmarks=True),
     Step("tab 3", shows("Three")),
     Step("select all", nothing),
     Step("copy that", nothing),
@@ -169,6 +175,7 @@ STEPS = (
     Step("撤销", text("abcabc")),
     Step("open a new tab", tabs(+1, "New Tab")),
     Step("close this tab", tabs(-1, "Three"), asks=True),
+    Step("scroll down", scrolls("down")),
     Step("关闭标签页", tabs(-1, "Two"), asks=True),
     Step("reopen the closed tab", tabs(+1, "Three")),
     Step("show the downloads page", tabs(+1, "Download history")),
@@ -178,6 +185,29 @@ STEPS = (
     Step("tab two", shows("Two")),
     Step("find on this page", leaves_the_page),
 )
+
+
+TAKES_HOME_AND_END = ("list", "closed list", "number", "slider", "text")  # there they change the control or do nothing
+LETS_THEM_SCROLL = ("page", "button", "check box", "link", "radio")
+
+
+def scrolling(platform: str) -> tuple[Step, ...]:
+    """Each way to scroll with each control that could take the keys instead. No control may change."""
+    steps = [Step("tab 2", shows("Two"))]
+    for control in (*TAKES_HOME_AND_END, *LETS_THEM_SCROLL):
+        to_the_model = platform == "win32" and control in TAKES_HOME_AND_END
+        for words, way in (("scroll to the top", "top"), ("滚动到底部", "bottom")):
+            steps.append(Step(words, nothing if to_the_model else scrolls(way), asks_model=to_the_model, keyboard_in=control))
+    for control in (*TAKES_HOME_AND_END, "radio"):
+        steps.append(Step("scroll down", scrolls_a_page("down"), keyboard_in=control))
+        steps.append(Step("往上一点", scrolls("up"), keyboard_in=control))
+    to_write_in = platform == "win32"
+    steps.append(Step("scroll to the top", nothing if to_write_in else scrolls("top"), asks_model=to_write_in, keyboard_in="a page to write in"))
+    steps.append(Step("scroll to the bottom", scrolls("bottom"), keyboard_in="a very long page"))
+    steps.append(Step("scroll down", scrolls_a_page("down"), keyboard_in="the page beside a strip"))
+    steps.append(Step("scroll down", nothing, keyboard_in="number beside a strip"))
+    return (*steps, Step("scroll up", scrolls_a_page("up"), keyboard_in="slider"), Step("scroll down a little", scrolls("down"), keyboard_in="slider"),
+            Step("scroll down", scrolls_a_page("down"), keyboard_in="only an area scrolls"), Step("tab 1", shows("One")))
 
 
 def faults(step: Step, first: Window, before: Window, now: Seen) -> list[str]:
@@ -192,3 +222,9 @@ def faults(step: Step, first: Window, before: Window, now: Seen) -> list[str]:
     else:
         found.append(_said(now.model_calls == 0, f"the model was asked {now.model_calls} time(s)"))
     return [fault for fault in found if fault]
+
+
+def lost_bookmarks(steps: Iterable[Step], kept: int) -> list[str]:
+    """The words that were to make a bookmark, unless Chrome's file has one for each."""
+    said = [step.words for step in steps if step.bookmarks]
+    return said if kept != len(said) else []

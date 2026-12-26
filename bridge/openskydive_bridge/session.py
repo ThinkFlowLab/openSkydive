@@ -25,6 +25,7 @@ from .foreground import Foreground, Shower
 from .gate import Gate
 from .languages import language as picked_language
 from .messages import Message
+from .page_focus import PageFocus
 from .preamble import with_preamble
 from .hands import READY_TIMEOUT as HANDS_TIMEOUT
 from .keys import READY_TIMEOUT
@@ -179,6 +180,7 @@ class Session:
         bar: bool = False,
         instant: bool = False,
         instant_target: TargetReader | None = None,
+        instant_focus: PageFocus | None = None,
         run_log_folder: Path | None = None,
         on_instant_timing: Callable[[InstantTiming], None] | None = None,
         plan_access: PlanAccess | None = None,
@@ -267,6 +269,7 @@ class Session:
         self._asked_for = ""  # the words of the task being begun
         self._instant = instant and driving is not None and instant_target is not None
         self._instant_target = instant_target
+        self._instant_focus = instant_focus
         self._run_log_folder = run_log_folder
         self._on_instant_timing = on_instant_timing
         self._instant_cache: CachedWindowBinding | None = None
@@ -573,6 +576,7 @@ class Session:
             mode=self._mode,
             scope_kind="one_app" if isinstance(self._scope, OneApp) else "every_app",
             recheck_target=recheck,
+            focus=self._instant_focus,
             started_at=started_at,
             target_lookup_ms=target_lookup_ms,
             build_step_ms=build_step_ms,

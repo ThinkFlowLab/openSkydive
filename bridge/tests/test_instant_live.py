@@ -56,6 +56,9 @@ class FakeBrowser:
     def back_to_the_page(self) -> None:
         self.returned = getattr(self, "returned", 0) + 1
 
+    def give_the_keyboard(self, control: str) -> None:
+        self.given = (control, len(self._windows))
+
     def others(self) -> list[tuple]:
         return list(self._others.pop(0) if len(self._others) > 1 else self._others[0])
 
@@ -101,7 +104,7 @@ def test_a_command_that_worked():
     bridge = FakeBridge(time, [{"type": "keys", "active": True}, DONE], [DONE])
     said = session(time, bridge, FakeBrowser(ONE, ONE, TWO), log.append)
     row = said.say(Step("next tab", shows("Two")))
-    assert row == {"words": "next tab", "mode": "act", "faults": [], "seconds": 3.0, "said": "Switched.", "model_calls": 0,
+    assert row == {"words": "next tab", "keyboard_in": "", "mode": "act", "faults": [], "seconds": 3.0, "said": "Switched.", "model_calls": 0,
                    "front": {**vars(TWO.front)}}
     assert [json.loads(line)["type"] for line in log] == ["keys", "done"] and all(line.endswith("\n") for line in log)
     said.say(Step("next tab", shows("Two")))
@@ -126,6 +129,16 @@ def test_a_small_window_of_chromes_is_closed_after_its_command():
     assert not hasattr(browser, "returned")
     said.say(Step("b", nothing, opens_a_bubble=True))
     assert browser.returned == 1
+
+
+def test_the_control_gets_the_keyboard_before_the_command_and_is_named():
+    time, browser = Time(), FakeBrowser(ONE, ONE, TWO)
+    said = session(time, FakeBridge(time, [DONE], [DONE]), browser)
+    row = said.say(Step("next tab", shows("Two"), keyboard_in="slider"))
+    assert browser.given == ("slider", 2)  # only the window as the run began was looked at
+    assert told(3, row) == "PASS  3 'next tab' (act, keyboard in: slider) 1.50 s: Switched."
+    browser.given = None
+    assert told(4, said.say(Step("a", nothing))).startswith("PASS  4 'a' (act) 1.50 s") and browser.given is None
 
 
 def test_a_bridge_that_says_nothing_ends_after_forty_seconds():
@@ -160,7 +173,6 @@ def test_the_log_can_be_read_in_chinese():
 @pytest.mark.parametrize("step, windows, waited, right", (
     (Step("x", shows("Two")), (ONE, ONE, ONE, TWO), 0.125, True),
     (Step("x", shows("Two")), (ONE,), 8.0, False),
-    (Step("x", shows("Two"), within_s=30.0), (ONE,), 30.0, False),
     (Step("x", nothing), (ONE,), 1.0, True),
     (Step("x", nothing), (ONE, ONE, ONE, TWO), 1.0, False),
 ))
@@ -190,7 +202,7 @@ def test_every_command_leaves_a_line_and_a_picture(tmp_path, capsys):
     film = Film(picture, 0.25)
     film.frames = [picture()] * 3
     steps = [Step("a", nothing), Step("下一个", shows("Two")), Step("b", shows("Two"))]
-    assert say_all(said, steps, film, picture, tmp_path) == 2
+    assert say_all(said, steps, film, picture, tmp_path) == ["下一个", "b"]
     rows = [json.loads(line) for line in (tmp_path / "steps.jsonl").read_text(encoding="utf-8").splitlines()]
     assert [row["words"] for row in rows] == ["a", "下一个", "b"] and rows[0]["film_from_s"] == 0.75
     assert "下一个" in (tmp_path / "steps.jsonl").read_text(encoding="utf-8")
@@ -200,7 +212,7 @@ def test_every_command_leaves_a_line_and_a_picture(tmp_path, capsys):
 
 
 def test_two_faults_are_both_told():
-    row = {"faults": ["a", "b"], "words": "x", "mode": "act", "seconds": 1, "said": "Done."}
+    row = {"faults": ["a", "b"], "words": "x", "keyboard_in": "", "mode": "act", "seconds": 1, "said": "Done."}
     assert told(12, row) == "FAIL 12 'x' (act) 1.00 s: a; b"
 
 
