@@ -16,7 +16,7 @@ class Shortcut:
 
     action: str
     words: re.Pattern[str]  # of the sentence in lower case, without please and the like
-    keys: Mapping[str, str]  # by system: "darwin", "win32"
+    keys: Mapping[str, str]  # by system: "darwin", "win32", "linux"
     step: str
     step_zh: str
     done: str
@@ -37,9 +37,13 @@ CHROMIUM = frozenset({
 })
 
 
+def by_system(mac: str, others: str) -> dict[str, str]:
+    return {"darwin": mac, "win32": others, "linux": others}
+
+
 def ctrl_or_cmd(key: str) -> dict[str, str]:
     """The same key with each system's own modifier."""
-    return {"darwin": f"cmd+{key}", "win32": f"ctrl+{key}"}
+    return by_system(f"cmd+{key}", f"ctrl+{key}")
 
 
 _WRITTEN = {"pagedown": "Page Down", "pageup": "Page Up", "up": "↑", "down": "↓", "left": "←", "right": "→"}
@@ -53,4 +57,4 @@ def shown_keys(keys: str, platform: str) -> str:
 
 
 def everywhere(keys: str) -> dict[str, str]:
-    return {"darwin": keys, "win32": keys}
+    return by_system(keys, keys)

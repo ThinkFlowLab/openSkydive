@@ -135,8 +135,8 @@ def _auto_ack_keys(session: Session, events: list[Event]):
 
 @pytest.fixture(autouse=True)
 def _verified_session_platform(monkeypatch):
-    """Session acceptance tests exercise verified platforms even when pytest runs on Linux CI."""
-    if session_mod.PLATFORM not in instant.VERIFIED_PLATFORMS:
+    """The targets here are windows of macOS and Windows; test_instant_linux.py has those of Linux."""
+    if session_mod.PLATFORM == "linux":
         monkeypatch.setattr(session_mod, "PLATFORM", "darwin")
 
 
@@ -280,7 +280,7 @@ def test_build_step_uses_directed_driver_window_binding_and_checks_platform_and_
     assert not keys_to_front(win_step.code)
     assert code_check.check(win_step.code) is None
 
-    # Unverified platforms (including Linux where list_windows is unsupported) fall back to planner
+    # Unverified platforms, and a window without the title that Linux finds it by, fall back to the planner
     assert plan("next tab", target=Target("Firefox", window=999), scope=EveryApp(), platform="linux") is None
     assert plan("next tab", target=Target("Safari", window=7), scope=EveryApp(), platform="freebsd") is None
     # Missing target or missing window id -> NEVER emits global computer.press_key, falls back to planner
@@ -740,8 +740,8 @@ async def test_acceptance_instant_verified_vs_sent_and_abort_summaries():
     assert done2.fields["summary"] == "Shortcut sent."
     await session2.close()
 
-    # 3. In-script ambiguity abort -> honest refusal, 0 planner retries
-    desktop_abort = FakeDesktop(reply_text=f"{ABORT_PREFIX}ambiguous")
+    # 3. The browser is no longer in front -> honest refusal, 0 planner retries
+    desktop_abort = FakeDesktop(reply_text=f"{ABORT_PREFIX}not_foreground")
     events.clear()
     session3 = Session(
         planner,
@@ -756,12 +756,12 @@ async def test_acceptance_instant_verified_vs_sent_and_abort_summaries():
     await session3.handle(Command("start", {"task": "t3", "text": "next tab", "mode": "act"}))
     done3 = await _wait_for(events, "done")
     assert planner.calls == 0
-    assert "multiple browser windows matched" in done3.fields["summary"]
+    assert done3.fields["summary"].startswith("Not run: ")
     await session3.close()
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("code", ["missing", "incomplete"])
+@pytest.mark.parametrize("code", ["missing", "incomplete", "ambiguous"])
 async def test_a_window_the_driver_cannot_find_hands_the_request_to_the_agent_as_the_same_task(code):
     """The driver may know the browser by another name: nothing was sent, so the agent does the request once."""
     planner = RecordingPlanner()
@@ -993,6 +993,29 @@ async def test_acceptance_stop_during_slow_recheck_aborts_immediately_without_di
     finally:
         release_recheck.set()
         await session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("slow", (1, 2))
+async def test_a_look_at_the_window_may_take_a_moment(slow):
+    """Only the command itself waits for it: with less time, the first look sent it to the model and the second dropped it."""
+    looks: list[int] = []
+
+    def reader() -> Target:
+        looks.append(len(looks) + 1)
+        if looks[-1] == slow:
+            time.sleep(0.5)
+        return Target("Google Chrome", window=101, title="Tab 1")
+
+    events: list[Event] = []
+    desktop = FakeDesktop()
+    session = Session(FailIfCalledPlanner(), lambda _: None, confirm=True, driving=Driving(desktop, lambda _: None), scope=EveryApp(),
+                      instant=True, instant_target=reader)
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+    await session.handle(Command("start", {"task": "t", "text": "zoom in", "mode": "act"}))
+    await _wait_for(events, "done")
+    await session.close()
+    assert len(desktop.calls) == 1
 
 
 @pytest.mark.asyncio
@@ -1413,8 +1436,8 @@ async def test_before_dispatch_accepts_cancelled_kwarg_when_cut_before_start():
 
 
 @pytest.mark.asyncio
-async def test_acceptance_linux_session_falls_back_to_planner(monkeypatch):
-    """On Linux (where windowCatalogue is unsupported), Session._start must fall back cleanly to the planner."""
+async def test_a_linux_window_whose_class_is_unknown_is_for_the_planner(monkeypatch):
+    """The Linux driver finds the app by its window class: without one, Session._start falls back cleanly."""
     monkeypatch.setattr(session_mod, "PLATFORM", "linux")
     events: list[Event] = []
     desktop = FakeDesktop()
@@ -2027,7 +2050,7 @@ async def test_instant_stage_timing_abort_records_lookup_only_and_abort_code():
     events: list[Event] = []
     timings: list[InstantTiming] = []
     desktop = FakeDesktop(reply_text=f"{TIMING_PREFIX}lookup=14.7\n{ABORT_PREFIX}ambiguous")
-    planner = FailIfCalledPlanner()
+    planner = RecordingPlanner()
     target = Target("Google Chrome", window=101, title="Dup")
 
     session = Session(
@@ -2045,7 +2068,7 @@ async def test_instant_stage_timing_abort_records_lookup_only_and_abort_code():
     await session.handle(Command("start", {"task": "t-abort", "text": "next tab", "mode": "act"}))
     await _wait_for(events, "done")
 
-    assert planner.calls == 0
+    assert len(planner.queries) == 1
     assert len(timings) == 1
     t = timings[0]
     assert t.outcome == "abort"

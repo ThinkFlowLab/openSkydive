@@ -288,13 +288,19 @@ that the model did, `copy that`, `cut`, `paste`, `undo`, `redo` and `bookmark th
 `bookmark this page` runs in Chrome, Edge, Brave, Chromium, Safari and Firefox. `refresh the page`, `go back`, `go forward` and the home page do not ask, as when you press the button yourself. A page that does not warn can lose what
 you typed in a form.
 
+On Linux the commands need an X11 session, and a browser that shows the title of its window. While openSkydive's own bar has the keyboard, as
+right after you typed the request there, and in Private mode, the request goes to the model. So it does with a browser that runs with accessibility on,
+as for a screen reader: the driver then names its window in another way. In Background mode each command asks first.
+
 Scrolling presses the page's own keys (Page Down, the arrows, Home and End). In a text field, a list or a slider that has the
 keyboard, they move there or change its value, and the page does not scroll. On a Mac keyboard without `[` and `]` keys, such as the German one, `go back` and `go forward`
 go to the model.
 
+On a Mac, while the search that `find on this page` opened has the keyboard, the next command goes to the model.
+
 A command also runs this way when you give it after a finished task, so you can say several in a row.
 
-Before dispatching, openSkydive binds the exact target app and window to a live driver window reference and checks it again after any confirmation or pause: switching even to another window of the same browser, or encountering ambiguous windows, stops the step rather than sending the shortcut to the wrong window. If the browser or its window is not in the driver's list, or the driver says that it did not send the shortcut, the request goes to the model, on macOS too. Anything negated, questioned, compound (`next tab and reload`), typed or said while a task runs, partial speech (`early`), or aimed at a non-browser or unverified window falls back to the model.
+Before dispatching, openSkydive binds the exact target app and window to a live driver window reference and checks it again after any confirmation or pause: switching even to another window of the same browser stops the step rather than sending the shortcut to the wrong window. If the browser or its window is not in the driver's list, or two of its windows have the same title and cannot be told apart, or the driver says that it did not send the shortcut, the request goes to the model, on macOS too. Anything negated, questioned, compound (`next tab and reload`), typed or said while a task runs, partial speech (`early`), or aimed at a non-browser or unverified window falls back to the model.
 
 On Windows the shortcut goes through the real keyboard, because a browser in front does not take a shortcut that is sent to its window. It is pressed once, and only while that browser window is in front: if another window comes to the front just before it is sent, nothing is pressed and the request goes to the model. openSkydive allows exactly that shortcut for that one step, outside the step's code, so a step that a model writes cannot ask for it. In Private mode and with `OPENSKYDIVE_BACKGROUND_INPUT=1` these requests go to the model.
 

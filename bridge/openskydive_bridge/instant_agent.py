@@ -31,8 +31,8 @@ from .openjiuwen_shapes import AgentFailed
 from .run_log import RunLog
 
 
-# The script ends with these before it sends anything, because the driver does not list the browser or all its windows.
-NOT_FOUND = frozenset({"missing", "incomplete"})
+# The script ends with these before it sends anything, because it cannot tell which of the driver's windows is the one in front.
+NOT_FOUND = frozenset({"missing", "incomplete", "ambiguous"})
 
 
 def _joined_text(content: tuple[Mapping[str, Any], ...]) -> str:

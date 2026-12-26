@@ -53,6 +53,11 @@ class FakeBrowser:
     def window(self) -> Window:
         return self._windows.pop(0) if len(self._windows) > 1 else self._windows[0]
 
+    closed = 0
+
+    def close_others(self) -> None:
+        self.closed, self._others = self.closed + 1, [()]
+
     def back_to_the_page(self) -> None:
         self.returned = getattr(self, "returned", 0) + 1
 
@@ -195,12 +200,21 @@ def test_every_command_leaves_a_line_and_a_picture(tmp_path, capsys):
     assert "下一个" in (tmp_path / "steps.jsonl").read_text(encoding="utf-8")
     assert Image.open(tmp_path / "03.png").size == (960, 600)
     assert capsys.readouterr().out.splitlines()[:2] == [
-        "PASS  1 'a' (act) 1.50 s: Switched.", "FAIL  2 '下一个' (act) 1.50 s: One is showing, not Two"]
+        "PASS  1 'a' (act) 1.50 s: Switched.", "FAIL  2 '下一个' (act) 1.50 s: One is showing, not Two. It said: Switched."]
+
+
+def test_a_command_that_is_alone_is_said_after_the_other_window_closed():
+    time = Time()
+    browser = FakeBrowser(ONE, others=(("Other",),))
+    said = session(time, FakeBridge(time, [DONE], [DONE]), browser)
+    said.say(Step("a", nothing))
+    assert browser.closed == 0
+    assert said.say(Step("b", nothing, alone=True))["faults"] == [] and browser.closed == 1
 
 
 def test_two_faults_are_both_told():
     row = {"faults": ["a", "b"], "words": "x", "mode": "act", "seconds": 1, "said": "Done."}
-    assert told(12, row) == "FAIL 12 'x' (act) 1.00 s: a; b"
+    assert told(12, row) == "FAIL 12 'x' (act) 1.00 s: a; b. It said: Done."
 
 
 def test_the_film_shows_the_screen_until_it_is_saved(tmp_path):

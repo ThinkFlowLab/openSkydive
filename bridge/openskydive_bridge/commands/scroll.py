@@ -1,6 +1,6 @@
 """Scrolling, with the keys for it: they reach the page without a picture of the screen."""
 
-from .shortcut import Shortcut, everywhere, sentence
+from .shortcut import Shortcut, by_system, everywhere, sentence
 
 COMMANDS = (
     Shortcut(
@@ -32,13 +32,13 @@ COMMANDS = (
     Shortcut(
         "scroll_top",
         sentence(r"(?:scroll|go|jump)(?: back)?(?: up)?(?: all the way)? to the (?:very )?top(?: of the page)?|scroll all the way up|back to top", r"(?:滚动?|回|翻)?到(?:页面)?(?:最顶部|顶部|最上面|最上方|开头)|回到?顶部"),
-        {"darwin": "cmd+up", "win32": "home"},
+        by_system("cmd+up", "home"),
         step="scrollTop", step_zh="滚动到顶部", done="scrollTop", done_zh="已滚动到顶部。",
     ),
     Shortcut(
         "scroll_bottom",
         sentence(r"(?:scroll|go|jump)(?: down)?(?: all the way)? to the (?:very )?(?:bottom|end)(?: of the page)?|scroll all the way down", r"(?:滚动?|翻)?到(?:页面)?(?:最底部|底部|最下面|最下方|末尾)"),
-        {"darwin": "cmd+down", "win32": "end"},
+        by_system("cmd+down", "end"),
         step="scrollBottom", step_zh="滚动到底部", done="scrollBottom", done_zh="已滚动到底部。",
     ),
 )

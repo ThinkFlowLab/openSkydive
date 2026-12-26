@@ -14,6 +14,11 @@ _NUMBERS = (
 )
 
 
+def _to_tab(number: int) -> dict[str, str]:
+    """Firefox on Linux takes Alt and not Ctrl; the Chromium browsers there take both."""
+    return ctrl_or_cmd(str(number)) | {"linux": f"alt+{number}"}
+
+
 def _numbered(number: int, ordinal: str, cardinal: str, chinese: str) -> Shortcut:
     """Tab 1 to 8 by its place; Ctrl+9 is the last tab, whatever its number."""
     return Shortcut(
@@ -22,7 +27,7 @@ def _numbered(number: int, ordinal: str, cardinal: str, chinese: str) -> Shortcu
             rf"(?:(?:go|switch) to )?(?:tab (?:number )?(?:{number}|{cardinal})|the {ordinal} tab)",
             rf"(?:切换?到?|切到?)?第(?:{number}|{chinese})个?(?:标签页?|tab)",
         ),
-        ctrl_or_cmd(str(number)),
+        _to_tab(number),
         step=f"tab{number}", step_zh=f"切换到第 {number} 个标签页", done=f"tab{number}", done_zh=f"已切换到第 {number} 个标签页。",
         retitles=True,
     )
@@ -67,7 +72,7 @@ COMMANDS = (
     Shortcut(
         "last_tab",
         sentence(r"(?:(?:go|switch) to )?the last tab", r"(?:切换?到?|切到?)?最后一?个?(?:标签页?|tab)"),
-        ctrl_or_cmd("9"),
+        _to_tab(9),
         step="lastTab", step_zh="切换到最后一个标签页", done="lastTab", done_zh="已切换到最后一个标签页。",
         retitles=True,
     ),

@@ -36,6 +36,7 @@ class Shows(Protocol):
     def window(self) -> Window: ...
     def others(self) -> list[tuple]: ...
     def back_to_the_page(self) -> None: ...
+    def close_others(self) -> None: ...
 
 
 class Counts(Protocol):
@@ -148,6 +149,8 @@ class Session:
 
     def say(self, step: Step) -> dict:
         """Sends one command and says what came of it."""
+        if step.alone:
+            self.browser.close_others()
         before, others, asked = self.browser.window(), self.browser.others(), len(self.model.requests)
         began = self.clock.now()
         for line in lines_for(step, self._last):
@@ -168,7 +171,7 @@ class Session:
 
 def told(number: int, row: dict) -> str:
     return (f"{'FAIL' if row['faults'] else 'PASS'} {number:2} {row['words']!r} ({row['mode']}) {row['seconds']:.2f} s: "
-            f"{'; '.join(row['faults']) or row['said']}")
+            f"{'; '.join(row['faults']) + '. It said: ' if row['faults'] else ''}{row['said']}")
 
 
 def warm_up(session: Session) -> None:
