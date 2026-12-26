@@ -30,9 +30,15 @@ LISTS_S, PICTURES_S = 0.8, 0.2  # how long the driver takes for the window's lis
 FOCUS = "(reports focus) "
 
 
-def picture(mugs: int, under_the_pointer: bool = False) -> str:
-    """The page as the driver pictures it: green once a mug shows, its button in another colour under the pointer."""
-    out, page = io.BytesIO(), Image.new("RGB", (100, 100), (32, 192, 64) if mugs else (250, 250, 250))
+GREEN = (32, 192, 64)
+
+
+def picture(mugs: int, under_the_pointer: bool = False, note: bool = False) -> str:
+    """The page as the driver pictures it: green once a mug shows, its button in another colour under the pointer. ``note``:
+    a small green one below the button."""
+    out, page = io.BytesIO(), Image.new("RGB", (100, 100), GREEN if mugs else (250, 250, 250))
+    if note:
+        page.paste(GREEN, (40, 70, 60, 90))
     page.paste((180, 200, 220) if under_the_pointer else (238, 238, 238), (10, 40, 40, 55))
     page.putpixel((99, 99), (mugs, 0, 0))
     page.save(out, "PNG")
@@ -43,17 +49,17 @@ class Window:
     """The mug shop as the driver shows it, on a clock of its own that only sleeps, reads and answers move.
 
     ``windows``: a click ends with a picture of its own there, half a second after it. The driver sends it with the read's
-    when the two differ."""
+    when the two differ. ``note_until``: all that ever shows is a note, until so long after the first click."""
 
-    def __init__(self, counts: bool, after: float, windows: bool = False, reacts: bool = False) -> None:
-        self.now, self.mugs, self.reacts = 0.0, 0, reacts
+    def __init__(self, counts: bool, after: float, windows: bool = False, reacts: bool = False, note_until: float = 0.0) -> None:
+        self.now, self.mugs, self.reacts, self.note_until = 0.0, 0, reacts, note_until
         self.first_counts, self.after, self.windows = counts, after, windows
         self.clicked: list[float] = []
         self.listed: dict[int, str] = {}  # what the last read listed
         self.pictures: list[str] = []  # those of the call that runs
 
     def _shown(self) -> int:
-        return self.mugs if self.clicked and self.now >= self.clicked[0] + self.after else 0
+        return self.mugs if self.clicked and self.now >= self.clicked[0] + self.after and not self.note_until else 0
 
     def _click(self) -> str:
         self.mugs += bool(self.clicked) or self.first_counts
@@ -77,7 +83,8 @@ class Window:
 
     def _take_picture(self) -> None:
         self.now += PICTURES_S
-        taken = picture(self._shown(), self.reacts and bool(self.clicked))
+        noted = bool(self.clicked) and self.now < self.clicked[0] + self.note_until
+        taken = picture(self._shown(), self.reacts and bool(self.clicked), noted)
         self.pictures = [*(p for p in self.pictures if p != taken), taken]
 
     def run(self, code: str) -> tuple[str, list[str]]:
@@ -132,6 +139,14 @@ def test_one_mug_is_added_however_late_the_page_shows_it(after, at, windows):
     window = Window(True, after, windows, reacts=at is None)
     told = asyncio.run(shop(window, at))
     assert window.mugs == 1 and not any(live_brain.NO_EFFECT in words for words in told)
+
+
+@pytest.mark.parametrize("windows", [False, True])
+@pytest.mark.parametrize("at", [None, [500, 500]], ids=["element", "point"])
+def test_one_mug_is_added_when_the_page_says_so_only_for_two_seconds(at, windows):
+    window = Window(True, 0.0, windows, note_until=2.2)
+    asyncio.run(shop(window, at))
+    assert window.mugs == 1
 
 
 @pytest.mark.parametrize("at", [None, [500, 500]], ids=["element", "point"])
