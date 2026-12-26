@@ -1373,6 +1373,57 @@ def painted(button: tuple[int, int, int], wide: int) -> str:
     return base64.b64encode(out.getvalue()).decode()
 
 
+def pictures():
+    return [said[1] for said in sent() if said[0] == "picture"]
+
+
+def test_an_answer_that_shows_only_for_a_moment_reaches_the_model():
+    plain, ticked = painted((250, 250, 250), 60), painted((0, 200, 0), 60)
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Tick", element=4)], [act(3, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Task"}]
+    ask(b, history)
+    history += result("c1", TICK, plain)
+    history += result(ask(b, history).calls[0]["id"], DONE + "\nTree: unchanged", ticked)
+    assert unanswered(b, history, plain).calls[0]["id"] == "c3"
+    assert pictures() == [plain, ticked, plain]  # and not the one in between, which shows what the model has
+
+
+@pytest.mark.parametrize("aim", [{"title": "Tick", "at": [300, 500]}, {"title": "Tick"}])
+def test_a_click_that_the_brain_gives_a_number_is_judged_as_one_on_that_control(aim):
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, **aim)], [act(3, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Task"}]
+    ask(b, history)
+    history += result("c1", TICK, painted((250, 250, 250), 60))
+    call = ask(b, history).calls[0]
+    assert "app.element(4).click()" in call["args"]["code"]
+    history += result(call["id"], DONE + "\nTree: unchanged", painted((200, 200, 200), 60))
+    assert ask(b, history).calls[0]["id"] != "c3"
+
+
+def test_the_first_of_two_pictures_after_a_click_is_kept_when_only_it_shows_something_new():
+    b, history = silent_click([act(3, "apps")])
+    images = [{"type": "image_url", "image_url": {"url": "data:image/png;base64," + png(10, high)}} for high in (11, 10)]
+    history[-1] = {"role": "user", "content": [{"type": "text", "text": "Images loaded by tool results:"}, *images]}
+    assert unanswered(b, history, png(10, 10)).calls[0]["id"] == "c3" and png(10, 11) in pictures()
+
+
+def test_a_pause_during_the_wait_leaves_the_model_the_picture_of_its_click():
+    b, history = silent_click([act(3, "apps")])
+    history += result(ask(b, history).calls[0]["id"], "Stopped: paused")
+    assert ask(b, history).calls[0]["id"] == "c3" and pictures() == [png(10, 10)] * 2
+
+
+def test_what_a_control_says_is_known_from_every_list_since_the_last_whole_one():
+    b = brain([[act(1, "look", app=1)], *([act(n, "type", app=1, title="Type", element=6, text="x")] for n in (2, 3)),
+               [act(4, "click", app=1, title="Tick", element=4)], [act(5, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Task"}]
+    for call_id, listed in (("c1", TICK), ("c2", "Tree: diff\n~\t5 button Tocked"), ("c3", "Tree: diff\n~\t6 text field (text-input) xx")):
+        assert ask(b, history).calls[0]["id"] == call_id
+        history += result(call_id, DONE + "\n" + listed, png(10, 10))
+    history += result(ask(b, history).calls[0]["id"], DONE + "\nTree: diff\n~\t4 button (reports focus) Tick | 5 button Tocked", png(10, 10))
+    assert ask(b, history).calls[0]["id"] != "c5"  # Tocked is no news
+
+
 def test_a_later_read_that_fails_is_followed_by_one_look():
     b, history = silent_click([act(3, "apps")])
     history += result(ask(b, history).calls[0]["id"], "ComputerUseError: window reference is unknown")
@@ -1437,11 +1488,13 @@ RENUMBERED_WINDOW = 'App: "Google Chrome".\nTree: full\nWindow 3: (current); win
 
 
 def test_the_size_of_a_picture_is_not_the_number_of_a_window():
-    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Tick", element=4)]])
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Tick", element=4)], [act(3, "look", app=1, window=704)]])
     history = [SYSTEM, {"role": "user", "content": "Task"}]
     ask(b, history)
     history += result("c1", RENUMBERED_WINDOW, png(10, 10))
     assert ask(b, history).calls[0]["args"]["code"].endswith(live_brain._read(3))
+    history += result("c2", DONE + "\nTree: diff\n~\t4 button Ticked", png(10, 11))
+    assert ask(b, history).calls[0]["args"]["code"].endswith(live_brain.LOOK)  # a number that no result gave is a guess
 
 
 @pytest.mark.parametrize("own", [10, 11])

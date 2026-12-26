@@ -34,12 +34,7 @@ def read(*lines: str) -> str:
     (read("~\t\t\t124 button (read-only) Other | 125 button Ordered"), True), (WHOLE.replace("Mugs: 0", "Mugs: 1"), True),
 ])
 def test_only_what_an_app_changed_is_news(text, news):
-    assert lists_news(text, controls([WHOLE])) is news
-
-
-def test_the_newest_list_says_what_a_control_was():
-    known = controls([WHOLE, read("~\t\t\t116 unknown Value: Mugs: 1")])
-    assert lists_news(read("~\t\t\t116 unknown Value: Mugs: 0"), known) and not lists_news(read("~\t\t\t116 unknown Value: Mugs: 1"), known)
+    assert lists_news(text, controls(WHOLE)) is news
 
 
 def window(*boxes: tuple[int, int, int, int], size=(200, 100)) -> str:

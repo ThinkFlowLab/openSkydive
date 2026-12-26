@@ -5,7 +5,7 @@ An app may answer after a second or two. Told before that that its click changed
 
 import base64
 import re
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 
 from .pixels import Unreadable, compare, decode
 from .tree_lines import elements_on
@@ -40,9 +40,9 @@ def _on(line: str) -> Iterator[tuple[str, str]]:
     return ((str(e.number), _ASIDE.sub("", e.words)) for e in elements_on(line) if e.at is not None)
 
 
-def controls(lists: Iterable[str]) -> dict[str, str]:
-    """What an app's lists, oldest first, say of each of its controls by now."""
-    return {number: words for tree in lists for line in tree.splitlines() for number, words in _on(line)}
+def controls(text: str) -> dict[str, str]:
+    """What a list says of each control in it."""
+    return {number: words for line in text.splitlines() for number, words in _on(line)}
 
 
 def lists_news(text: str, known: Mapping[str, str]) -> bool:
