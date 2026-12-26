@@ -794,3 +794,19 @@ async def test_the_echo_of_a_number_written_in_words_is_not_lost():
         assert holder(app) is None
     finally:
         await app.session.close()
+
+
+@pytest.mark.parametrize("make", [paused_app, hands_paused_app, running_app])
+@pytest.mark.parametrize("cloud, local, kind", [
+    ("继续", "不要继续，改成第二行", None), ("continue", "DON'T CONTINUE USE THE SECOND ROW", None),
+    ("继续", "不要继续，改成第二行", "resume"),
+])
+async def test_the_bar_quotes_the_whole_change_and_not_the_part_that_one_hearing_kept(make, cloud, local, kind):
+    app = await make()
+    try:
+        before = len(app.of("voice_alert"))
+        await sentence(app, local, LiveEvent("heard", text=cloud), *([ear(kind, cloud)] if kind else []))
+        told = [str(e.fields["text"]) for e in app.of("voice_alert")[before:]]
+        assert any(local in text for text in told) and not any(f"“{cloud}”" in text for text in told)
+    finally:
+        await app.session.close()

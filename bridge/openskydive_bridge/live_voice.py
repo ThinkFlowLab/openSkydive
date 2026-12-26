@@ -4168,7 +4168,9 @@ class LiveVoice:
 
     @staticmethod
     def _words_of(turn: "_Turn") -> str:
-        return " ".join(turn.heard).strip() or turn.local_words.strip()
+        """The model's transcript, or this machine's where that has clearly more or is the only one."""
+        whole = [full for _, full in LiveVoice._uneven_hearings(turn)]
+        return whole[0] if whole else " ".join(turn.heard).strip() or turn.local_words.strip()
 
     def _ask_for_all(self, turn: "_Turn") -> None:
         """The user is told what was lost before a sentence, unless that one was a stop or "never mind"."""
@@ -4280,7 +4282,7 @@ class LiveVoice:
                 self._keep_owed()
             self._owed_pause = None
         question, kept = self._lost_at
-        self._lost_at = question, [t for t in kept if not self._settles(turn, t)]
+        self._lost_at = question, [t for t in kept if t.n >= turn.n or not self._settles(turn, t)]
         if taken:  # only what the app took lets a spoken "continue" go on
             self._unsettled = [t for t in self._unsettled if t.n >= turn.n or not self._settles(turn, t)]
 
@@ -4395,8 +4397,8 @@ class LiveVoice:
                                           "note": note}))
 
     def _told_words(self, said: "_Turn") -> str:
-        """The words a notice quotes: the model's transcript, or this machine's when the model never answered."""
-        return self._words_of(said) if said.no_reply else " ".join(said.heard).strip()
+        """The words a notice quotes. Those that only this machine heard count when the model never answered."""
+        return self._words_of(said) if said.no_reply or " ".join(said.heard).strip() else ""
 
     def _settle_all(self) -> None:
         """Nothing the user said waits to be said again: a spoken "continue" goes on."""
