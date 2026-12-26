@@ -609,31 +609,13 @@ def check_is_input(text: str, steps, before: str | None, after: str) -> bool:
     return hidden_after <= (0 if before is None else count_shown(text, before, (typed, runs)))
 
 
-_ENTRY_NUMBER = re.compile(r"(?<![0-9A-Za-z.,])\d+(?:[.,]\d+)*(?![0-9A-Za-z])")
-_ICON = re.compile(r", Visual label: \d+")  # the number of another element, as the driver writes it
-
-
-def _entry_numbers(text: str) -> list[str]:
-    """The whole numbers in a text, without the marks between groups of digits and with a point as decimal mark."""
-    return [number.replace(",", ".") for number in _ENTRY_NUMBER.findall(_ungrouped(visible(text)))]
-
-
-def _entry_form(text: str) -> str:
-    """A sum without its spaces, each sign only by its place: an app writes its own sign for the one typed."""
-    return "".join(_signs_alike(text).split())
-
-
-def _signs_alike(text: str) -> str:
-    return re.sub(r"[^\w\s]", "?", visible(text))
-
-
 def _entry(steps) -> str:
     """What the last steps entered one after another, as one string: 1, 2, + is "12+". "=" ends an entry: what shows
     after it is a result."""
     entry = ""
     for step in reversed(steps):
         text = (step.text or "") if step.kind == "type" else _pressed(step)
-        if step.kind != "wait" and (not text or text == "="):
+        if step.kind != "wait" and (not text or step.kind != "type" and text == "="):
             break
         entry = text + entry
     return entry
@@ -653,55 +635,85 @@ def _is_text_field(words: str) -> bool:
             or any(_plain(words).startswith(role) for role in _ROLES[0]))
 
 
-def took_effect(step: Step, steps, before: str, after: str, interpreted: bool) -> bool:
-    """Whether the app itself shows that an input step did what it is for, whatever text its check names:
+def _shown(tree: str) -> list[str]:
+    """The words of every element, without where the focus is and without the driver's own numbers."""
+    return [_ICON.sub("", without_focus(element.words)) for line in tree.splitlines() for element in elements_on(line)]
 
-    - text typed into a field shows in that field, more often than before; the field is the step's element, or the one
-      with the focus. A field that shows something else did not take it;
-    - text the app interprets itself (``interpreted``, from the driver's receipt), or a digit or sign pressed: the last
-      number entered shows, whole, more often than before. ("123*456" is "123 ×" and 456 on a calculator; the numbers
-      before the last may be added up already.);
-    - a click on a text field: it has the focus; Tab: the focus moved.
 
-    Nothing else can be told from the tree: a button, Return or Escape is judged by its check alone. ``steps`` are the
-    steps run so far, this one last."""
+_ICON = re.compile(r", Visual label: \d+")  # the number of another element, as the driver writes it
+_VALUE = re.compile(r'\bValue: ("(?:[^"\\]|\\.)*"|[^,\n]*)')
+
+
+def _field_value(tree: str, number: int) -> str:
+    """What a field holds, but for case and spaces, which many fields change themselves."""
+    value = _VALUE.search(visible(element_label(tree, number)))
+    return "".join(value[1].strip('"').split()).casefold() if value else ""
+
+
+def _holds(text: str, before: str, after: str) -> bool:
+    """Whether a field's value is now the typed text, or its old value with that text put in, and nothing else."""
+    typed = "".join(visible(text).split()).casefold()
+    return bool(typed) and (after == typed or typed in after and len(after) == len(before) + len(typed))
+
+
+AS_ENTERED, OTHERWISE = "as entered", "otherwise"
+
+
+def input_effect(step: Step, steps, before: str, after: str, interpreted: bool) -> str | None:
+    """What the app itself shows of an input step, whatever its check names: None when nothing shows that it arrived.
+
+    Typing, or a key or button of one character: the text field it went to (the step's element, or the one with the
+    focus) changed; with no such field known, something in the window did. What the text looks like plays no part. A
+    click on a text field: the field has the focus. Tab: the focus moved. Any other step does something else than enter
+    input, and only its check says whether it did: a click on a button, Return, Escape.
+
+    AS_ENTERED: as far as can be told, the app has what was entered: its field holds it, or there is no field and the
+    app interprets it itself (``interpreted``, the driver's receipt; or one character, which arrives or does not).
+    OTHERWISE: the field changed but holds something else: a date in another order, a text cut short."""
     if step.kind in ("click", "double_click") and _is_text_field(element_label(after, step.element or 0)):
-        return step.element in focused(after)
+        return AS_ENTERED if step.element in focused(after) else None
     if moves_the_focus(step):
         old, new = focused(before), focused(after)
-        return bool(old and new) and old != new
-    if step.kind == "type":
-        fields = [step.element] if step.element is not None else [
-            number for number in focused(after) if _is_text_field(element_label(after, number))]
-        if fields:
-            text = (step.text or "").strip()
-            old, new = (sum(count_shown(text, f"{n} {element_label(tree, n)}") for n in fields) for tree in (before, after))
-            return new > old
-        if not interpreted:
-            return False
-    elif not _pressed(step):
-        return False
-    numbers = _entry_numbers(_entry(steps))
-    if not numbers:
-        return False
-    old, new = (_entry_numbers(_ICON.sub("", words_of(tree))).count(numbers[-1]) for tree in (before, after))
-    return new > old
+        return AS_ENTERED if old and new and old != new else None
+    text = step.text if step.kind == "type" else _pressed(step)
+    if not text:
+        return None
+    if step.kind not in ("type", "key") and not repeats_input(step, steps, after):
+        return None  # a button of one character may do anything ("×"): it enters it only where the check says so
+    if step.kind not in ("type", "key"):
+        fields = []
+    elif step.element is not None:
+        fields = [step.element]
+    else:
+        fields = [n for n in focused(after) if _is_text_field(element_label(after, n))]
+    if not fields:
+        if _shown(before) == _shown(after):
+            return None
+        return AS_ENTERED if interpreted or step.kind != "type" else OTHERWISE
+    changed = [n for n in fields if without_focus(element_label(before, n)) != without_focus(element_label(after, n))]
+    if not changed:
+        return None
+    return AS_ENTERED if any(_holds(text, _field_value(before, n), _field_value(after, n)) for n in changed) else OTHERWISE
 
 
-def checks_only_input(step: Step, steps, after: str) -> bool:
-    """Whether a check asks for nothing but the step's own input: then nothing more will come, and there is no reason to
-    wait for it. Its text is part of what was entered or holds it, each sign only by its place, or, for a step that
-    moves the focus, is what the element with the focus shows. Any other text may still appear."""
+def _bare(text: str) -> str:
+    return "".join(c for c in visible(text).casefold() if c.isalnum())
+
+
+def repeats_input(step: Step, steps, after: str) -> bool:
+    """Whether a check asks only for the step's own input again, in whatever spelling (only letters and digits are
+    compared). Such a check proves nothing about the step, held or not, and nothing more will come to wait for. For a
+    step that moves the focus: whether it names what the element with the focus shows."""
     if step.expect.kind != "tree_text":
         return True
-    check = _entry_form(step.expect.text or "")
+    text = step.expect.text or ""
+    check, entry = _bare(text), _bare(_entry(steps))
     if step.kind == "type" or _pressed(step):
-        entry = _entry_form(_entry(steps))
-        own = _signs_alike((step.text or "") if step.kind == "type" else _entry(steps)).strip()
-        parts = visible(step.expect.text or "").split(None, 1)  # its first word may be a role ("text 123*456")
-        return (check in entry or len(parts) == 2 and _entry_form(parts[1]) in entry
-                or bool(own) and re.search(rf"(?<!\w){re.escape(own)}(?!\w)", _signs_alike(step.expect.text or "")) is not None)
-    return any(check in _entry_form(element_label(after, number)) for number in focused(after))
+        parts = visible(text).split(None, 1)  # its first word may be a role ("text 123*456")
+        own = visible((step.text or "") if step.kind == "type" else _entry(steps)).strip()
+        return (bool(check) and check in entry or len(parts) == 2 and bool(_bare(parts[1])) and _bare(parts[1]) in entry
+                or bool(own) and count_shown(own, text) > 0)
+    return bool(check) and any(check in _bare(element_label(after, number)) for number in focused(after))
 
 
 def may_do_harm(step: Step, tree: str) -> bool:
