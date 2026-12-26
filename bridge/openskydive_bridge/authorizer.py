@@ -42,7 +42,7 @@ from .redact import Redactor
 from .run import Run
 from .app_bindings import bound_apps
 from .app_names import AppNames
-from .runs_commands import SOME_APP, TYPES, Apps, CommandInput, Found, Reader, _shown, _straight
+from .runs_commands import TYPES, Apps, CommandInput, Found, Reader, _shown, _straight
 
 YOU_MOVED = Message("paused.byHands")
 
@@ -735,14 +735,14 @@ class Authorizer:
         """The step's one paste, if the question showed exactly that text and the app, and the step does it once and
         types nothing that the question could not show (which may be the same paste again)."""
         pastes = [site for site in reading.sites if site.method == "paste"]
-        if len(pastes) != 1 or pastes[0] not in command.sites or not _straight(reading.code, waits=True):
+        if len(pastes) != 1 or pastes[0] not in command.sites or not _straight(reading):
             return None
         if any(site.method in TYPES and _shown(site) is None for site in reading.sites):
             return None
         text = pastes[0].text
         if text is None or "\n" not in text or self.scrub(text) != text:
             return None
-        return text if command.question and SOME_APP not in command.question else None
+        return text if command.question and not command.unsure else None
 
     def _app_name(self, number: int) -> str | None:
         listed = self._apps.listed.get(number)

@@ -10,6 +10,8 @@ import platform
 import subprocess
 import sys
 
+import socksio  # noqa: F401 - httpx loads it only where the computer has a SOCKS proxy
+
 from openskydive_bridge.doctor import runtime_problem
 
 problem = runtime_problem(importlib.import_module)
