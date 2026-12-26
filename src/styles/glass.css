@@ -606,6 +606,16 @@ button[data-missed] { outline: 2px solid var(--amber); outline-offset: 1px; anim
   transition: transform 220ms ease;
 }
 
+/* ---- what rings: a window of its own (WIDTH, ROW and REST in src-tauri/src/alarm_window.rs) ---- */
+.alarm { position: fixed; inset: 0; display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 16px; background: rgba(20, 22, 29, 0.96); }
+.alarm-rows { flex: 1; overflow-y: auto; }
+.alarm-row { box-sizing: border-box; height: 52px; padding: 4px 4px 0; }
+.alarm-name { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.alarm-detail { margin-top: 3px; font-size: 12px; color: var(--meta); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.alarm-note { font-size: 12px; color: var(--amber); }
+.alarm-note:empty { display: none; }
+.alarm-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+
 /* ---- the settings window -------------------------------------------------- */
 [data-view="settings"] body {
   overflow: auto;

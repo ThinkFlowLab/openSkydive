@@ -428,6 +428,19 @@
     "changedWhile": "Changed while it ran: {request}",
     "dryStep": "· dry run"
   },
+  "alarm": {
+    "timer": "Timer",
+    "alarm": "Alarm",
+    "reminder": "Reminder",
+    "wasDue": "Was due at {time}",
+    "stop": "Stop",
+    "snooze": "Snooze for 9 minutes",
+    "unread": "Your timers cannot be read",
+    "unreadDetail": "None of them can ring. The file is {path}",
+    "aside": "Put the file aside",
+    "close": "Close",
+    "notChanged": "This did not work, try again: {error}"
+  },
   "history": {
     "title": "History",
     "empty": "No finished tasks yet.",

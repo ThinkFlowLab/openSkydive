@@ -15,7 +15,9 @@ import { resolveUiLocale, type UiLocale } from "./i18n";
 import { inTauri, listenJson, tauriShell } from "./transport/tauriShell";
 import { TauriTransport } from "./transport/tauriTransport";
 import { Controller, type LiveTask, type VoiceKeeper } from "./ui/controller";
+import { createAlarmView, type Ringing } from "./ui/alarmView";
 import { createInkView } from "./ui/inkView";
+import { Tone } from "./ui/tone";
 import { createMascotView } from "./ui/mascotView";
 import { changed } from "./settings/modelPicker";
 import { createWelcomeView, type WelcomeApi } from "./welcome/welcomeView";
@@ -264,6 +266,19 @@ function startChip(): void {
   listenJson<string>("chip", createChipView(document.body));
 }
 
+async function startAlarm(): Promise<void> {
+  let locale = uiLocaleOf((await tauriShell.invoke("get_settings")) as Settings);
+  const show = createAlarmView(root, {
+    answer: (answer) => tauriShell.invoke("answer_alarm", { answer }),
+    tone: new Tone(),
+    locale: () => locale,
+    now: () => new Date(),
+  });
+  await listenJson<Ringing>("ringing", show);
+  await listenJson<Settings>("settings-changed", (next) => void (locale = uiLocaleOf(next)));
+  show((await tauriShell.invoke("ringing")) as Ringing); // what began before this page listened
+}
+
 function startMascot(): void {
   const show = createMascotView(root, tauriShell, (run) => requestAnimationFrame(run));
   show(initialState());
@@ -313,6 +328,7 @@ const views: Record<string, () => void | Promise<void>> = {
   ink: startInk,
   chip: startChip,
   mascot: startMascot,
+  alarm: startAlarm,
   settings: startSettings,
   welcome: startWelcome,
 };

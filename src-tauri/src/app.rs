@@ -139,7 +139,7 @@ fn clock_ms() -> u64 {
 
 /// The overlay stays out of screenshots, so the agent never sees itself; a recording
 /// made for development (scripts/record-overlay.sh) turns that off.
-fn hidden_from_capture() -> bool {
+pub(crate) fn hidden_from_capture() -> bool {
     std::env::var_os("OPENSKYDIVE_RECORDING").is_none()
 }
 
@@ -194,6 +194,11 @@ fn configured_task_key(settings: &Settings) -> Option<&'static str> {
     key_variable(&settings.model.provider)
 }
 
+/// What the bridge writes timers to and the app rings from.
+fn timers_file(mcp_file: &std::path::Path) -> PathBuf {
+    mcp_file.with_file_name("timers.json")
+}
+
 fn bridge_invocation(app: &AppHandle) -> Invocation {
     let settings = app.state::<Core>().in_force.get();
     let dir = bridge_dir(app.path().resource_dir().ok());
@@ -207,6 +212,7 @@ fn bridge_invocation(app: &AppHandle) -> Invocation {
         invocation.env.extend(server_vault(&settings, None).given(name));
     }
     invocation.env.push(("OPENSKYDIVE_BAR".into(), "1".into()));
+    invocation.env.push(("OPENSKYDIVE_TIMERS_FILE".into(), timers_file(&app.state::<Core>().mcp_file).display().to_string()));
     invocation.env.extend(settings.address_env(&login_env::lookup));
     invocation.env.extend(crate::brain::credentials(&settings, &key_lookup(&login_env::lookup, &SystemVault)));
     invocation.env.extend(voice_setup::credentials(&settings, &login_env::lookup, &SystemVault));
@@ -282,6 +288,11 @@ fn work_area(win: &WebviewWindow) -> Option<(Area, f64)> {
         .flatten()
         .or_else(|| win.primary_monitor().ok().flatten())?;
     Some((logical_work_area(&monitor), monitor.scale_factor()))
+}
+
+/// The work area of the screen with the menu bar or the taskbar.
+pub(crate) fn primary_area(win: &WebviewWindow) -> Option<Area> {
+    win.primary_monitor().ok().flatten().map(|monitor| logical_work_area(&monitor))
 }
 
 fn work_areas(win: &WebviewWindow) -> Vec<Area> {
@@ -503,7 +514,7 @@ fn move_bar(bar: &WebviewWindow, core: &Core, next: Placement, area: Area) {
 
 /// Where a window goes for a point of `area`. Tauri turns a logical position into pixels by the scale of the screen the
 /// window comes from, so on Windows it gets physical ones.
-fn desktop_position(area: Area, x: f64, y: f64) -> tauri::Position {
+pub(crate) fn desktop_position(area: Area, x: f64, y: f64) -> tauri::Position {
     let (x, y) = area.on_desktop(x, y);
     if cfg!(windows) {
         PhysicalPosition::new(x, y).into()
@@ -2781,6 +2792,8 @@ pub fn run() {
                 marks: Mutex::new(Marks::default()),
             });
             build_overlay_windows(&handle)?;
+            let timers = timers_file(&handle.state::<Core>().mcp_file);
+            crate::alarm_window::start(&handle, timers)?;
             build_tray(&handle)?;
             let settings = handle.state::<Core>().store.load();
             bind_shortcuts(&handle, &settings);
@@ -2876,6 +2889,8 @@ pub fn run() {
             crate::voice::voice_status,
             crate::voice::voice_start,
             crate::voice::voice_stop,
+            crate::alarm_window::ringing,
+            crate::alarm_window::answer_alarm,
         ])
         .build(context)
         .expect("openSkydive failed to start")

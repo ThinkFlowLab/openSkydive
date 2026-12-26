@@ -1,0 +1,19 @@
+## a timer, an alarm and a reminder ring
+aria-label: openSkydive
+Timer
+12:00 PM
+Alarm
+Was due at 12:00 PM
+Reminder
+12:00 PM
+This did not work, try again: E1
+Stop
+Snooze for 9 minutes
+
+## the timers cannot be read
+aria-label: openSkydive
+Your timers cannot be read
+None of them can ring. The file is D1
+This did not work, try again: E1
+Put the file aside
+Close

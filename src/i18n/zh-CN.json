@@ -427,6 +427,19 @@
     "changedWhile": "执行期间的修改：{request}",
     "dryStep": "· 预演"
   },
+  "alarm": {
+    "timer": "定时器",
+    "alarm": "闹钟",
+    "reminder": "提醒",
+    "wasDue": "应在 {time} 响起",
+    "stop": "停止",
+    "snooze": "9 分钟后再响",
+    "unread": "无法读取你的定时器",
+    "unreadDetail": "它们都不会响。文件是 {path}",
+    "aside": "把文件放到一边",
+    "close": "关闭",
+    "notChanged": "没有成功，请重试：{error}"
+  },
   "history": {
     "title": "历史",
     "empty": "暂无已结束的任务。",
