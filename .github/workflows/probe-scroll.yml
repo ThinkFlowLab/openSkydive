@@ -21,30 +21,9 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: scripts\setup-agent.ps1 -CuDir "$env:RUNNER_TEMP\computer-use"
-      - run: bridge\.venv\Scripts\python.exe -u qa\probe\toolbar_probe.py "$env:RUNNER_TEMP\probe\toolbar"
-      - if: always()
-        run: bridge\.venv\Scripts\python.exe -u qa\live\instant_browser.py --out "$env:RUNNER_TEMP\probe"
+      - run: bridge\.venv\Scripts\python.exe -u qa\probe\turn_probe.py "$env:RUNNER_TEMP\probe\turns"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: probe-windows
-          path: ${{ runner.temp }}/probe
-
-  macos:
-    runs-on: macos-latest
-    timeout-minutes: 20
-    env:
-      # The driver as a child of this job's shell, which GitHub's Macs already let control apps and see the screen.
-      COMPUTER_USE_MACOS_DRIVER: parent
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - run: scripts/setup-agent.sh "$RUNNER_TEMP/computer-use"
-      - run: bridge/.venv/bin/python -u qa/live/instant_browser.py --out "$RUNNER_TEMP/probe"
-      - if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: probe-macos
           path: ${{ runner.temp }}/probe

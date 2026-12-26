@@ -1,32 +1,28 @@
-"""The bridge, with what it knows of the front window on stderr for each request. For bridge_probe.py."""
+"""The bridge, with what the driver says of each turn of the wheel on stderr. For turn_probe.py."""
 
-import subprocess
 import sys
 
-from openskydive_bridge import __main__ as bridge, instant, instant_agent, session
+from openskydive_bridge import __main__ as bridge, instant_agent
+from openskydive_bridge.page_wheel import page_moved
+from openskydive_bridge.pointer import png_size
 
-step, parse = session.Session._instant_step, instant_agent._joined_text
-
-
-def front_now() -> str:
-    asn = subprocess.run(["lsappinfo", "front"], capture_output=True, text=True).stdout.strip()
-    really = subprocess.run(["lsappinfo", "info", "-only", "name", "-only", "pid", asn], capture_output=True, text=True).stdout.split()
-    state = instant._mac_front_state()
-    return f"NSWorkspace says {state}, its window {instant._mac_front_window(state[1])}; lsappinfo says {really}"
+ended, moved = instant_agent.InstantAgent._ended, page_moved
 
 
-async def told_step(self, command):
-    made = await step(self, command)
-    print(f"TOLD {command.text!r} planned={made is not None}; {front_now()}", file=sys.stderr, flush=True)
-    return made
+async def told_ended(self, kind, content, binding):
+    texts = " / ".join(block.get("text", "")[:900].replace("\n", " | ") for block in content if block.get("type") == "text")
+    sizes = [png_size(str(block["data"])) for block in content if block.get("type") == "image"]
+    result = await ended(self, kind, content, binding)
+    if self._step.turn is not None or self._step.seen is not None:
+        print(f"TOLD place={self._step.seen and self._step.seen.place} pictures={sizes} -> {result[0]} code={self._step.code[-420:] if self._step.seen else ''!r} said={texts}", file=sys.stderr, flush=True)
+    return result
 
 
-def told_text(content):
-    text = parse(content)
-    if "ambiguous" in text or "Effect: " in text:
-        print("TOLD driver " + repr(text)[:1500] + " ... " + repr(text)[-600:], file=sys.stderr, flush=True)
-    return text
+def told_moved(before, after):
+    result = moved(before, after)
+    print(f"TOLD moved {png_size(before)} {png_size(after)} -> {result}", file=sys.stderr, flush=True)
+    return result
 
 
-session.Session._instant_step, instant_agent._joined_text = told_step, told_text
+instant_agent.InstantAgent._ended, instant_agent.page_moved = told_ended, told_moved
 sys.exit(bridge.main())
