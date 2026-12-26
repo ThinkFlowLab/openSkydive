@@ -29,6 +29,7 @@ DELIVERED = (SIZE[0] + RULERS[0], SIZE[1] + RULERS[1])
 APP = 'app = computer.app("Counter")\n'
 LOOK = APP + 'app.read(view="image")'
 CLICK = APP + "app.click(at=app.point((830, 298)))"
+SECOND_APP = 'computer.app("Second")'
 TITLE = "点击加一件并读取数量"
 
 
@@ -84,7 +85,7 @@ class Page:
                                        visual=SimpleNamespace(elements=lines if page.texts else [], detail=""))
 
         with contextlib.redirect_stdout(out):
-            exec(code, {"computer": SimpleNamespace(app=lambda *_: App())})
+            exec(code, {"computer": SimpleNamespace(app=lambda *_, **__: App())})
         blocks = [{"type": "text", "text": f'Window {self.window}: "Page", App: "Counter"\n{"" if self.mute else out.getvalue()}'}]
         return blocks + (picture(self.size, self.window, "") if "image" in pictures else [])
 
@@ -208,6 +209,25 @@ async def test_a_click_after_a_switch_to_another_app_under_the_same_name_is_aske
     assert question is not None and page.pressed == []
 
 
+@pytest.mark.parametrize("switch", [
+    f"import time\napp = {SECOND_APP}", f"print(1)\napp = {SECOND_APP}", f"app: object = {SECOND_APP}", 'app = computer.app(name="Second")',
+    f"other = {SECOND_APP}\napp = {SECOND_APP}"])
+async def test_a_switch_counts_whatever_comes_before_it_that_does_not_use_the_name(switch):
+    page = Page("Pay $30")
+    _, question = await until_asked(PageAgent(page, LOOK, switch + '\napp.read(view="image")', CLICK.replace("Counter", "Second")))
+    assert question is not None and page.pressed == []
+
+
+@pytest.mark.parametrize("code", [
+    f'app.read(view="image")\napp = {SECOND_APP}', f"def look():\n    app.read()\nlook()\napp = {SECOND_APP}",
+    f"if ready:\n    app = {SECOND_APP}\napp.read()", f"app = app or {SECOND_APP}",
+    f"other = {SECOND_APP}\napp = other\napp.read()"])
+def test_a_name_that_may_still_be_the_earlier_app_leaves_no_picture(code):
+    given = GivenPictures()
+    given.given(code, resolve(LOOK).names, PICTURE, 1)
+    assert given.of("Second", 1) == []
+
+
 async def test_a_step_with_a_risky_title_is_asked_about_once():
     agent = PageAgent(page := Page("Next"), LOOK, CLICK)
     agent.title = "Send the order"
@@ -243,6 +263,18 @@ def test_the_last_picture_the_model_was_given_of_an_app(later, output, kept):
     given.given(later, {}, output, 1)
     assert given.of("Counter", 1) == ([Seen(None, (0,), DELIVERED, COUNTER)] if kept else [])
     assert given.of("Counter", 2) == []  # a new driver session has no pictures
+
+
+@pytest.mark.parametrize("name", ["app", "second"])
+def test_an_app_that_a_function_of_an_earlier_call_read_again_keeps_no_older_picture(name):
+    of_second = [{**block, "text": block["text"].replace("instance:0", "instance:1")} if "text" in block else block
+                 for block in picture(SIZE, 0, "")]
+    both = SimpleNamespace(data={"mcp_result": {"content": picture(SIZE, 0, "") + of_second}})
+    given = GivenPictures()
+    given.given(LOOK, {}, SimpleNamespace(data={"mcp_result": {"content": picture(SIZE, 2, " (window=2)")}}), 1)
+    assert [seen.scope for seen in given.of("Counter", 1)] == [2]
+    given.given(f'look()\n{name} = {SECOND_APP}\n{name}.read(view="image")', resolve(LOOK).names, both, 1)
+    assert given.of("Counter", 1) == [] and given.of("Second", 1)[-1].app == "'instance:1'"
 
 
 async def test_the_log_line_has_counts_and_the_time_and_no_text():

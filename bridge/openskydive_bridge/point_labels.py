@@ -100,20 +100,28 @@ def _blocks(output: Any) -> list:
     return raw.get("content", []) if isinstance(raw, dict) else []
 
 
+def _is_written_app(value: ast.expr | None) -> bool:
+    match value:
+        case (ast.Call(func=ast.Attribute(value=ast.Name(id="computer"), attr="app"), args=[ast.Constant()], keywords=[])
+              | ast.Call(func=ast.Attribute(value=ast.Name(id="computer"), attr="app"), args=[],
+                         keywords=[ast.keyword(arg="name", value=ast.Constant())])):
+            return True
+    return False
+
+
 def _kept(code: str, names: dict) -> dict:
-    """The names of earlier calls, without those that the code gives an app before it does anything else."""
-    kept = dict(names)
+    """The names of earlier calls, without those that the code gives an app before it reads them."""
+    kept, read = dict(names), set()
     try:
         statements = ast.parse(code).body
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         return kept
     for statement in statements:
+        read |= {node.id for node in ast.walk(statement) if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)}
         match statement:
-            case ast.Assign(targets=[ast.Name(id=name)], value=ast.Call(func=ast.Attribute(value=ast.Name(id="computer"), attr="app"),
-                                                                        args=[ast.Constant()], keywords=[])):
+            case (ast.Assign(targets=[ast.Name(id=name)], value=value) | ast.AnnAssign(target=ast.Name(id=name), value=value)
+                  ) if name not in read and _is_written_app(value):
                 kept.pop(name, None)
-            case _:
-                break
     return kept
 
 
@@ -139,7 +147,9 @@ class GivenPictures:
         shown = _pictures(blocks) if len(apps) == 1 else []
         # One that is not written out may be any of them, and so may one with no caption.
         others = self._last if apps == known and shown and shown[-1].app else {}
-        self._last = {app: before for app, before in others.items() if before[-1].app != shown[-1].app}
+        # A function of an earlier call may have read an app that the code does not name.
+        shown_apps = {seen.app for seen in shown}
+        self._last = {app: before for app, before in others.items() if before[-1].app not in shown_apps}
         self._last.update({app: shown for app in known if shown})
 
 
