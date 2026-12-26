@@ -1,18 +1,15 @@
 """The text under a click at a point, read just before the call, for the gate to judge as a button's label.
 
-A page drawn on a canvas has no elements: the gate has only the step's title, and a button that turned into
-"加急 +¥30" after the model's last look was pressed unasked. Before the question, the window is read once more with text
-recognition (point_check), and a text the gate asks about on a button is asked about here too. After a slow yes it is
-read again: another text under the point, and the call is not sent.
+A page drawn on a canvas has no elements for the gate to judge. The window is read once more before the question
+(point_check), and again after a slow yes: another text under the point, and the call is not sent. The driver takes a
+written point in its newest picture of the app, which this read becomes: only what the model's last picture shows is read,
+and the call does not run when the windows in the new one or its size differ.
 
-The driver takes a written point in its newest picture of the app, which this read becomes. So the read is of what the last
-picture given to the model shows, the app or one window; nothing is read without such a picture, and the call does not run
-when the windows in the new one or its size differ.
-
-A text that cannot be read (no recognition on this computer, a failed read, no text there) leaves the call as it was
-judged without this check. After a read cut short, the task goes on without it. docs/using.md lists what is not covered.
+A text that cannot be read leaves the call as it was judged without this check. After a read cut short, the task goes on
+without it. docs/using.md lists what is not covered.
 """
 
+import ast
 import asyncio
 import re
 import time
@@ -103,6 +100,23 @@ def _blocks(output: Any) -> list:
     return raw.get("content", []) if isinstance(raw, dict) else []
 
 
+def _kept(code: str, names: dict) -> dict:
+    """The names of earlier calls, without those that the code gives an app before it does anything else."""
+    kept = dict(names)
+    try:
+        statements = ast.parse(code).body
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return kept
+    for statement in statements:
+        match statement:
+            case ast.Assign(targets=[ast.Name(id=name)], value=ast.Call(func=ast.Attribute(value=ast.Name(id="computer"), attr="app"),
+                                                                        args=[ast.Constant()], keywords=[])):
+                kept.pop(name, None)
+            case _:
+                break
+    return kept
+
+
 class GivenPictures:
     """The pictures of each app in the last result that had one, as the model was given them, by the app as the code writes it."""
 
@@ -120,7 +134,7 @@ class GivenPictures:
         blocks = _blocks(output)
         if "image" not in [_field(block, "type") for block in blocks]:
             return
-        apps = bound_apps(code, names)
+        apps = bound_apps(code, _kept(code, names))
         known = set(apps) - {None}
         shown = _pictures(blocks) if len(apps) == 1 else []
         # One that is not written out may be any of them, and so may one with no caption.
