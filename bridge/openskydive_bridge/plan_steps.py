@@ -17,12 +17,13 @@ import os
 import math
 import re
 from dataclasses import dataclass
+from itertools import islice
 
 from .app_selector import DESCRIPTION as APP_DESCRIPTION
 from .app_selector import MAX_CANDIDATES, Selector, candidates, selector
-from .element_labels import tree_labels
+from .element_labels import numbers_with, tree_labels
 from .gate import _ROLES
-from .tree_lines import elements_on
+from .tree_lines import alike_on, by_themselves_on, elements_on, words_on
 
 TOOL = "run_plan"
 KINDS = ("click", "double_click", "type", "key", "scroll", "wait")
@@ -323,15 +324,14 @@ _TOGGLE = re.compile(
 )
 
 
-def tree_elements(tree: str) -> frozenset[int]:
-    """The element numbers a tree shows."""
-    return frozenset(element.number for line in tree.splitlines() for element in elements_on(line))
-
-
 def _element(tree: str, number: int) -> tuple[str, str]:
     """The line an element is on and its own words. A number inside an element's text ("Total: 5 items") is not
     an element."""
     for line in tree.splitlines():
+        if alike := alike_on(line):
+            if number in alike:
+                return line.strip(), alike.words
+            continue
         for element in elements_on(line):
             if element.number == number:
                 return line.strip(), element.words
@@ -375,7 +375,7 @@ def words_of(tree: str) -> str:
 
 
 def _without_numbers(line: str) -> str:
-    for element in reversed(elements_on(line)):
+    for element in reversed(by_themselves_on(line)):
         if element.at is not None:
             line = line[:element.at] + line[element.at:].lstrip("0123456789")
     return line
@@ -405,7 +405,7 @@ def _tree_without_focus(tree: str) -> str:
 
 
 def _line_without_focus(line: str) -> str:
-    for element in reversed(elements_on(line)):
+    for element in reversed(by_themselves_on(line)):
         if element.at is not None:
             start = element.at + len(f"{element.number} ")
             line = line[:start] + without_focus(element.words) + line[start + len(element.words):]
@@ -612,7 +612,7 @@ def check_is_input(text: str, steps, before: str | None, after: str) -> bool:
 def has_secret_field(tree: str | None) -> bool:
     """Whether the tree shows a password field anywhere."""
     return tree is not None and any(
-        _SECRET.search(element.words) for line in tree.splitlines() if _SECRET.search(line) for element in elements_on(line))
+        _SECRET.search(words) for line in tree.splitlines() if _SECRET.search(line) for words in words_on(line))
 
 
 def is_secret_field(tree: str, number: int | None) -> bool:
@@ -1018,7 +1018,7 @@ def _check_element(element: int, label: str | None, tree: str | None) -> None:
         raise InvalidStep("give `label` with `element`: the words after its number in the tree")
     if tree is None:
         return
-    if element not in tree_elements(tree):
+    if not element_line(tree, element):
         raise InvalidStep(f"element {element} is not in the app's tree now; read the app again")
     shown = element_label(tree, element)
     if shown and not labels_match(label, shown, str(element)):
@@ -1059,7 +1059,7 @@ def _digit_key(title: str, element: int, label: str | None, tree: str) -> tuple[
         raise InvalidStep(f"the step is titled {title!r}, which can mean a place in a code, and its element is the key "
                           f"{element_label(tree, element)!r}; title the step with the key it presses, such as "
                           "'Press 7', and use the number written in front of that key in the tree")
-    keys = [number for number, labels in shown.items() if _digit(labels) == digit]
+    keys = [*islice(numbers_with(shown, lambda labels: _digit(labels) == digit), 2)]
     if len(keys) == 1:
         return keys[0], element_label(tree, keys[0])
     raise InvalidStep(f"the step is titled {title!r} and its element is the key {element_label(tree, element)!r}; "

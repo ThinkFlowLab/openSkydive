@@ -7,7 +7,7 @@ import pytest
 
 from openskydive_bridge.element_labels import same_element, tree_labels
 from openskydive_bridge.gate import risky_element
-from openskydive_bridge.plan_steps import tree_elements
+from openskydive_bridge.tree_lines import elements_on
 
 from .test_tree_lines import FORMS, HEAD, INSIDE
 
@@ -89,6 +89,10 @@ READ = {
     "a text like a heading": ({9, 10}, ["text $5"]),
     "empty first cell, password": ({10}, ["secure text field Code"]),
 }
+
+
+def tree_elements(tree: str) -> set[int]:
+    return {element.number for line in tree.splitlines() for element in elements_on(line)}
 
 
 @pytest.mark.parametrize("name", SHAPES)
