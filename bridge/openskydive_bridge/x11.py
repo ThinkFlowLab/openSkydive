@@ -104,6 +104,12 @@ def load() -> ctypes.CDLL:
         lib.XSetIOExitHandler.argtypes = [ctypes.c_void_p, _IO_EXIT_TYPE, ctypes.c_void_p]
     except AttributeError:  # libX11 before 1.7: a lost connection still ends the process
         pass
+    lib.XSendEvent.restype = ctypes.c_int
+    lib.XSendEvent.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_long, ctypes.c_void_p]
+    lib.XIconifyWindow.restype = ctypes.c_int
+    lib.XIconifyWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int]
+    lib.XDefaultScreen.restype = ctypes.c_int
+    lib.XDefaultScreen.argtypes = [ctypes.c_void_p]
     lib.XQueryPointer.restype = ctypes.c_int
     lib.XQueryPointer.argtypes = [ctypes.c_void_p, ctypes.c_ulong] + [ctypes.POINTER(ctypes.c_ulong)] * 2 + [
         ctypes.POINTER(ctypes.c_int)] * 4 + [ctypes.POINTER(ctypes.c_uint)]
@@ -169,8 +175,21 @@ def lost(display) -> bool:
     return display in _lost
 
 
+class _Message(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_int), ("serial", ctypes.c_ulong), ("sent", ctypes.c_int), ("display", ctypes.c_void_p),
+                ("window", ctypes.c_ulong), ("kind", ctypes.c_ulong), ("format", ctypes.c_int), ("data", ctypes.c_long * 5)]
+
+
+class _AnyEvent(ctypes.Union):
+    _fields_ = [("message", _Message), ("room", ctypes.c_long * 24)]
+
+
+_CLIENT_MESSAGE = 33
+_REDIRECT_AND_NOTIFY = 0x180000  # the root window's events, from which a window manager takes requests
+
+
 class Display:
-    """One connection to the X server, for reading window properties."""
+    """One connection to the X server, for reading window properties and asking the window manager for something."""
 
     def __init__(self, lib=None, name: str | None = None):
         self._lib = lib if lib is not None else load()
@@ -236,6 +255,20 @@ class Display:
         if found is None or found[0] != 8:
             return []
         return [text.decode("utf-8", "replace") for text in found[2].removesuffix(b"\0").split(b"\0")]
+
+    def request(self, window: int, name: str, *data: int) -> None:
+        """Ask the window manager for something about a window, as a taskbar does (EWMH)."""
+        event, kind = _AnyEvent(), self.atom(name)
+        event.message.type, event.message.window, event.message.kind, event.message.format = _CLIENT_MESSAGE, window, kind, 32
+        event.message.data = (ctypes.c_long * 5)(*data)
+        with _lock:
+            self._lib.XSendEvent(self._display, self.root, 0, _REDIRECT_AND_NOTIFY, ctypes.byref(event))
+            self._lib.XSync(self._display, 0)
+
+    def iconify(self, window: int) -> None:
+        with _lock:
+            self._lib.XIconifyWindow(self._display, window, self._lib.XDefaultScreen(self._display))
+            self._lib.XSync(self._display, 0)
 
     def pointer(self) -> tuple[int, int, int] | None:
         """The pointer on the root window (x, y in pixels) and the buttons and modifiers held (X's mask), or None
