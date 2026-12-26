@@ -736,6 +736,8 @@ button[data-missed] { outline: 2px solid var(--amber); outline-offset: 1px; anim
 .provider-chip input { position: absolute; opacity: 0; }
 .provider-chip .hint { font-size: 11px; color: #1a7f37; }
 .provider-chip .hint:empty { display: none; }
+.provider-chip.not-yet, .provider-chip.not-yet .hint { color: #6b7280; }
+.provider-chip.not-yet { background: #f0f1f4; border-color: #d9dce2; cursor: default; }
 .model-picker input:disabled { background: #eceef2; }
 .welcome .how { margin: 6px 0; padding-left: 18px; font-size: 13px; line-height: 1.5; color: #3d4250; }
 .welcome .how li { margin: 8px 0; }

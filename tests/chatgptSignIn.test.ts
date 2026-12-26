@@ -27,6 +27,7 @@ const pick = async (id: string): Promise<void> => {
 const open = async (provider = "chatgpt", model = "gpt-6.1-terra"): Promise<void> => {
   const api = {
     chatgpt: plan,
+    openRepository: async (): Promise<void> => {},
     keyStatus: async (id: string): Promise<KeyStatus> => ({ variable: null, found: id !== "chatgpt" || plan.now.plan === true, source: null, addressFound: false }),
     storeKey: async (): Promise<void> => { throw new Error("a plan has no key"); },
     saveModel: async ({ model, server }: ModelChange): Promise<void> => {
@@ -238,9 +239,9 @@ describe("ChatGPT plan in setup", () => {
   it("is a cloud provider whose content goes to OpenAI, and has no key to look for", () => {
     expect(providersFor("cloud").map(({ id }) => id)).toContain("chatgpt");
     expect(providersFor("own").map(({ id }) => id)).not.toContain("chatgpt");
-    const list = new ProviderList({ keyStatus: async () => ({ variable: null, found: true, source: null, addressFound: false }), recheckKeys: async () => {} }, "cloud", "en", false);
+    const list = new ProviderList({ openRepository: async () => {}, keyStatus: async () => ({ variable: null, found: true, source: null, addressFound: false }), recheckKeys: async () => {} }, "cloud", "en", false);
     list.set("chatgpt");
     expect(list.node.querySelector("[data-part=goes-to]")?.textContent).toBe("Tasks and screen content go to OpenAI.");
-    expect(list.node.querySelector<HTMLElement>("button")!.closest("[hidden]")).not.toBeNull();
+    expect([...list.node.querySelectorAll("button")].filter(visible).map((each) => each.textContent)).toEqual(["openSkydive on GitHub"]);
   });
 });

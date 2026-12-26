@@ -107,11 +107,11 @@ describe("the first page", () => {
 
   it("offers a cloud provider or a server of the person's own, and any address on both", async () => {
     await start();
-    const offered = (): string[] => [...root.querySelectorAll<HTMLInputElement>("input[name=provider]")].map(({ value }) => value);
+    const offered = (): string[] => [...root.querySelectorAll<HTMLInputElement>("input[name=provider]:enabled")].map(({ value }) => value);
     await connectTo("openrouter");
     const cloud = offered();
     const names = (): (string | null | undefined)[] => [...root.querySelectorAll(".provider-chip")].map((each) => each.children[1]?.textContent);
-    expect([title(), names().at(0), names().at(-1)]).toEqual([CONNECT, "OpenRouter", "Other provider"]);
+    expect([title(), names().at(0), names().at(5)]).toEqual([CONNECT, "OpenRouter", "Other provider"]);
     expect(button("Check again").closest<HTMLElement>("p")?.hidden).toBe(false);
     await click("Back");
     await connectTo("ollama");
@@ -119,7 +119,7 @@ describe("the first page", () => {
     // Ollama takes no key, so there is none to look for.
     expect(button("Check again").closest<HTMLElement>("p")?.hidden).toBe(true);
     const own = offered();
-    expect([cloud, own]).toEqual([["openrouter", "anthropic", "openai", "chatgpt", "google", "deepseek", "custom"], ["ollama", "lmstudio", "custom"]]);
+    expect([cloud, own]).toEqual([["openrouter", "anthropic", "openai", "google", "deepseek", "custom", "chatgpt"], ["ollama", "lmstudio", "custom"]]);
     expect(new Set([...cloud, ...own])).toEqual(new Set(PROVIDER_LIST.map(({ id }) => id)));
   });
 

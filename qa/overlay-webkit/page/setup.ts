@@ -6,6 +6,7 @@ import { createWelcomeView, type WelcomeApi } from "../../../src/welcome/welcome
 
 const platform = new URLSearchParams(location.search).get("platform") === "mac" ? "mac" : "windows";
 const api: WelcomeApi = {
+  openRepository: async () => {},
   voice: null,
   dictation: true,
   platform: () => platform,

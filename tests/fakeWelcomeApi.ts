@@ -64,6 +64,7 @@ export class FakeWelcomeApi implements WelcomeApi {
     confirmAll: this.confirmAll,
     uiLanguage: this.uiLanguage,
   });
+  openRepository = async (): Promise<void> => {};
   keyStatus = async (provider: string): Promise<KeyStatus> => {
     const variable = PROVIDER_LIST.find((listed) => listed.id === provider)?.keyVariable ?? null;
     const source = variable === null ? null : this.inEnvironment.has(variable) ? "environment" : this.keyFound ? "keychain" : null;

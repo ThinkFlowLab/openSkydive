@@ -80,10 +80,16 @@ aria-label: Provider
 OpenRouter
 Anthropic
 OpenAI
-ChatGPT plan
 Google
 DeepSeek
 Other provider
+ChatGPT plan
+Claude plan
+Not available yet
+Gemini plan
+Not available yet
+Claude and Gemini plans can't be used yet. Ideas and news:
+openSkydive on GitHub
 Keys in your environment variables are found too.
 Check again
 Tasks and screen content go to OpenRouter.
@@ -134,24 +140,28 @@ Connect saves this and sends the model one short request. A provider may charge 
 + Paste your OpenRouter key.
 
 ## a ChatGPT plan
-openSkydive
-aria-label: Step 2 of 3
-Step 2 of 3 · Connect
-Connect a cloud model
-Choose a provider.
-aria-label: Provider
-OpenRouter
-Anthropic
-OpenAI
-ChatGPT plan
-Google
-DeepSeek
-Other provider
-Tasks and screen content go to OpenAI.
-Runs tasks on your plan, with no API key. All apps that use the plan share its limit. Cloud voice needs its own key.
-Continue with ChatGPT
-Not now
-Back
+(as before, but)
+- Keys in your environment variables are found too.
+- Check again
+- Tasks and screen content go to OpenRouter.
+- aria-label: Model
+- Model
+- qwen/qwen4-35b-a3b
+- Suggested
+- Another model
+- Model ID
+- placeholder: Type any model ID
+- Use the provider's exact ID. The model needs to read images and call tools.
+- API key
+- placeholder: Paste your OpenRouter key
+- Get one at openrouter.ai/keys.
+- It will be saved in the system keychain.
+- Paste your OpenRouter key.
+- Connect
+- Connect saves this and sends the model one short request. A provider may charge for it. No audio or screenshot is sent.
++ Tasks and screen content go to OpenAI.
++ Runs tasks on your plan, with no API key. All apps that use the plan share its limit. Cloud voice needs its own key.
++ Continue with ChatGPT
 
 ## a ChatGPT plan, keychain refused
 (as before, but)

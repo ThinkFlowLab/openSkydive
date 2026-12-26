@@ -33,7 +33,7 @@ vi.mock("../src/i18n", async (original) => {
 
 /** What is right to show as it is, in any language. */
 const AS_IT_IS: readonly RegExp[] = [
-  /^(openSkydive|Google|Anthropic|OpenAI|ChatGPT plan|OpenRouter|DeepSeek|Ollama|LM Studio|Gemini|Qwen|GPT Realtime|GPT-Live-1\.2|Local ASR \+ Chat)$/, // products
+  /^(openSkydive|Google|Anthropic|OpenAI|(ChatGPT|Claude|Gemini) plan|OpenRouter|DeepSeek|Ollama|LM Studio|Gemini|Qwen|GPT Realtime|GPT-Live-1\.2|Local ASR \+ Chat)$/, // products
   /^(GPT-Live|Google, DeepSeek, LM Studio,|openSkydive 0\.1\.0)$/,
   /^(English|简体中文|中文（简体）|日本語|한국어|Español|Français|Deutsch)$/, // each language by its own name
   /^(⌥|Alt\+|Cmd\+|Win\+|Ctrl\+|Shift\+)?(Space|Backspace|Enter|Esc|[A-Z0-9,])$/, // keys

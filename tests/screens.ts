@@ -684,7 +684,7 @@ const WIZARD: [string, Screen][] = [
   ["a cloud model, mac", wizard(granted, go(CLOUD))],
   ["a cloud model, windows, a key found", wizard((api) => { windows(api); api.inEnvironment.add("OPENAI_API_KEY"); }, go(CLOUD))],
   ["a cloud model, its key in the environment", wizard((api) => { windows(api); api.inEnvironment.add("OPENROUTER_API_KEY"); }, go(CLOUD))],
-  ["a cloud model, looking again", wizard((api) => { windows(api); api.recheckKeys = () => new Promise(() => {}); }, go(CLOUD, ".provider-list .inline-link"))],
+  ["a cloud model, looking again", wizard((api) => { windows(api); api.recheckKeys = () => new Promise(() => {}); }, go(CLOUD, ".provider-list > p .inline-link"))],
   ["a cloud model, no key given", wizard(windows, go(CLOUD, CONNECT))],
   ["a ChatGPT plan", wizard(windows, go(CLOUD, offered("chatgpt")))],
   ["a ChatGPT plan, keychain refused", wizard((api) => { windows(api); api.chatgpt.signIn = refuses("core.chatgpt.keychain"); }, go(CLOUD, offered("chatgpt"), "[data-part=chatgpt] .btn"))],
