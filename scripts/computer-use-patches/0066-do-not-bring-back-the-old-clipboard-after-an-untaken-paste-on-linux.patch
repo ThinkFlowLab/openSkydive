@@ -1,0 +1,166 @@
+What: on Linux a paste puts the clipboard back as it was. It did so too when the program had not taken the text within
+  1.5 s, for example because it hung. The key press still waited for that program: when it went on, it pasted what the
+  user had copied before. A terminal then has an old command in its line, and may run it at once if a line break ends
+  it. Now, if the shortcut was sent and the text was not taken, the clipboard is left empty. The answer says that the
+  paste is not confirmed and that the earlier copy is gone, and asks to read the window before another paste. The same
+  holds for a Stop between the shortcut and the taking. Nothing changes when the text was taken, when no paste key was
+  sent, or when something newer was copied meanwhile: the earlier copy is put back, or the newer one stays.
+Default behaviour changed: yes, on Linux. What was copied before is lost after a paste that the program did not take in
+  time, also when the program was only slow.
+Not covered: a clipboard manager that puts its last text back into an empty clipboard, as Klipper can. The program may
+  then still paste the old text. The new text can still arrive late, after the answer (once in 12 tries). An error of
+  the X server while the paste keys are released: the earlier copy is put back then.
+Systems: Linux.
+Needs: 0041.
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
+Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
+Upstream: TODO
+Remove when: the pinned commits do not put the old clipboard back after a paste that was not taken.
+Test: tests/regression/test_linux_paste_not_taken.py (six of its tests fail without the patch).
+
+diff --git a/os_adapter/linux/src/computer_use_linux/control/native_clipboard.py b/os_adapter/linux/src/computer_use_linux/control/native_clipboard.py
+index 8a4c8f91..e594ef85 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/native_clipboard.py
++++ b/os_adapter/linux/src/computer_use_linux/control/native_clipboard.py
+@@ -550,10 +550,15 @@ class NativeClipboard:
+             send(self.guard)
+             try:
+                 self.wait(lambda: True if self.transferred else None, ctx, self.TRANSFER_TIMEOUT)
+-            except Failure as failure:
++            except Exception as failure:
++                lease.update(previous=(0, 0), saved={})
+                 raise Failure(
+-                    "Paste shortcut was sent, but target clipboard consumption was not confirmed.",
+-                    failure.code if failure.code in ("cancelled", "deadline_exceeded") else "execution_unknown",
++                    "Paste shortcut was sent, but target clipboard consumption was not confirmed."
++                    + (" What was copied before is not put back: the program could paste it late." if previous[0] else "")
++                    + " Do not paste again yet: read the window first, the program may be busy.",
++                    getattr(failure, "code", None)
++                    if getattr(failure, "code", None) in ("cancelled", "deadline_exceeded")
++                    else "execution_unknown",
+                     effect="possible",
+                 ) from failure
+             self.until_landed(ctx, landed)
+diff --git a/tests/regression/test_linux_paste_not_taken.py b/tests/regression/test_linux_paste_not_taken.py
+new file mode 100644
+index 00000000..434a5034
+--- /dev/null
++++ b/tests/regression/test_linux_paste_not_taken.py
+@@ -0,0 +1,117 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++from types import SimpleNamespace
++
++import pytest
++from regression.test_linux_paste_keeps_newer_copy import MANAGER, TEXT, US, phases, world
++
++__all__ = ["world"]
++
++
++@pytest.fixture
++def hung(world):
++    def build(then=lambda w: None, previous=True):
++        made = SimpleNamespace(w=None, sent=False)
++
++        def pump(srv, _):
++            if srv.sent is not None:
++                srv.sent, made.sent = None, True
++            if made.sent:
++                then(made.w)
++
++        w = made.w = world(hooks={"pump": pump})
++        if not previous:
++            w.srv.owner = 0
++            w.b.snapshot = lambda ctx: (5, (0, w.srv.gen), {})
++        return w
++
++    return build
++
++
++def test_text_that_was_not_taken_does_not_bring_back_the_earlier_copy(hung):
++    w = hung()
++    receipt = w.run()
++    assert w.srv.owner == 0
++    assert all(data != {TEXT: (TEXT, 8, b"of the user")} for _, _, data in w.srv.sets)
++    assert w.srv.log == []
++    assert receipt["cleanup"] == "complete" and not receipt["transferred"]
++    assert w.b.active is None and w.b.data == {} and not w.b.broken
++
++
++def test_the_answer_promises_nothing_and_does_not_ask_for_another_paste(hung):
++    error = hung().run()["error"]
++    assert error.code == "execution_unknown" and error.effect == "possible"
++    assert "not confirmed" in str(error)
++    assert "What was copied before is not put back" in str(error)
++    assert "Do not paste again yet: read the window first" in str(error)
++
++
++def test_nothing_is_said_of_an_earlier_copy_when_there_was_none(hung):
++    w = hung(previous=False)
++    receipt = w.run()
++    assert w.srv.owner == 0 and receipt["cleanup"] == "complete"
++    assert "copied before" not in str(receipt["error"])
++
++
++def test_a_stop_before_the_text_was_taken_does_not_bring_it_back_either(hung):
++    w = hung(then=lambda w: w.cancelled.set())
++    receipt = w.run()
++    assert receipt["error"].code == "cancelled" and w.srv.owner == 0 and w.srv.log == []
++
++
++def test_nor_does_the_end_of_the_time_of_the_call(hung):
++    w = hung()
++    paste = w.b.paste
++
++    def with_little_time(text, ctx, *rest):
++        ctx.deadline -= 29.6
++        return paste(text, ctx, *rest)
++
++    w.b.paste = with_little_time
++    receipt = w.run()
++    assert receipt["error"].code == "deadline_exceeded" and w.srv.owner == 0 and w.srv.log == []
++
++
++def test_nor_does_another_error_during_the_wait(hung):
++    def fail(w):
++        if w.srv.owner == US and not w.failed:
++            w.failed = True
++            raise RuntimeError("a lost connection")
++
++    w = hung(then=fail)
++    w.failed = False
++    receipt = w.run()
++    assert receipt["error"].code == "execution_unknown" and receipt["cleanup"] == "complete"
++    assert w.srv.owner == 0 and w.srv.log == []
++
++
++def test_a_copy_made_while_the_program_hangs_is_kept(hung):
++    w = hung(then=lambda w: w.srv.owner == US and w.srv.external_copy())
++    receipt = w.run()
++    assert phases(w) == [(US, "temporary")] and w.srv.owner == 55 and receipt["cleanup"] == "complete"
++
++
++def test_the_earlier_copy_returns_when_no_paste_key_was_sent(world):
++    w = world()
++
++    def refuse():
++        raise RuntimeError("the window lost the keyboard")
++
++    w.b.guard = refuse
++    receipt = w.run()
++    assert w.srv.owner == MANAGER and phases(w) == [(US, "temporary"), (US, "restore")]
++    assert str(receipt["error"]) == "the window lost the keyboard" and receipt["cleanup"] == "complete"
++
++
++def test_the_earlier_copy_returns_after_a_paste_that_was_taken(world):
++    w = world()
++    receipt = w.run()
++    assert receipt["error"] is None and receipt["transferred"]
++    assert w.srv.owner == MANAGER and w.srv.sets[-1][2] == {TEXT: (TEXT, 8, b"of the user")}
++
++
++def test_the_next_paste_works(hung):
++    w = hung()
++    w.run()
++    w.b.snapshot = lambda ctx: (6, (w.srv.owner, w.srv.gen), {})
++    assert w.run()["cleanup"] == "complete" and w.srv.owner == 0
