@@ -3,10 +3,11 @@
 
 import pytest
 
+from openskydive_bridge.arbiter import pause_button, resume_button, voice_pause
 from openskydive_bridge.live_port import LiveEvent
-from openskydive_bridge.live_voice import (ANSWER_ECHO_ZH, ANSWER_ONLY_EN, ANSWER_ONLY_ZH, ANSWER_OVER_VOICE_ZH, ANSWER_SLOW_EN,
-                                           ANSWER_SLOW_ZH, TOO_QUIET_ZH,
-                                           UNFINISHED_ZH, _Turn)
+from openskydive_bridge.live_voice import (ANSWER_ECHO_ZH, ANSWER_ONLY_EN, ANSWER_ONLY_ZH, ANSWER_OVER_VOICE_ZH, ANSWER_PAUSED_EN,
+                                           ANSWER_PAUSED_ZH, ANSWER_SLOW_EN, ANSWER_SLOW_ZH, TOO_QUIET_ZH, UNFINISHED_ZH,
+                                           VOICE_CANNOT_RESUME, _Turn)
 from openskydive_bridge.voice_decide import restates
 
 from .spoken_consent import JUST_AFTER, LATER, READ, STEP, TIMES, WHILE_READ, Asked
@@ -205,6 +206,22 @@ async def test_a_slow_yes_never_counts_and_is_told_to_be_said_at_the_usual_pace(
             assert asked.allowed == [] and asked.why == ["unfinished"] * (again + 1) and asked.alerts == [told] * (again + 1)
         await asked.says(words, at=LATER + 24, seconds=0.6)
         assert asked.allowed == [True] and len(asked.alerts) == 3
+
+
+@pytest.mark.parametrize("words, told, again", [("同意。", ANSWER_PAUSED_ZH, ANSWER_SLOW_ZH), ("Yes.", ANSWER_PAUSED_EN, ANSWER_SLOW_EN)])
+@pytest.mark.parametrize("by", ["voice", "the button"])
+async def test_a_slow_yes_in_a_pause_is_told_to_go_on_with_the_task_first(words, told, again, by):
+    async with Asked() as asked:
+        arbiter = asked.app.session._arbiter
+        arbiter.signal({"voice": voice_pause(), "the button": pause_button("Paused")}[by], running=True)
+        assert arbiter.paused
+        await asked.says(words, at=LATER, seconds=1.0)
+        if by == "the button":  # a spoken "continue" does not end it
+            told = "任务已手动暂停，请点击继续" if told == ANSWER_PAUSED_ZH else VOICE_CANNOT_RESUME
+        assert asked.allowed == [] and asked.alerts == [told] and arbiter.paused
+        arbiter.signal(resume_button(), running=True)
+        await asked.says(words, at=LATER + 8, seconds=1.0)
+        assert asked.allowed == [] and asked.alerts == [told, again]
 
 
 @pytest.mark.parametrize("more, why", [

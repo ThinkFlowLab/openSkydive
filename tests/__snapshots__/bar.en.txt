@@ -4737,10 +4737,17 @@ data-chip: Expand · K1
 + title: Not taken as your answer: the question was still being read out. Say it again now, or use the buttons
 + Not taken as your answer: the question was still being read out. Say it again now, or use the buttons
 
-## voiceSaid.answerSlow
+## voiceSaid.answerPaused
 (as before, but)
 - title: Not taken as your answer: the question was still being read out. Say it again now, or use the buttons
 - Not taken as your answer: the question was still being read out. Say it again now, or use the buttons
++ title: Not allowed yet: the task is paused. Say “continue”, then answer the question
++ Not allowed yet: the task is paused. Say “continue”, then answer the question
+
+## voiceSaid.answerSlow
+(as before, but)
+- title: Not allowed yet: the task is paused. Say “continue”, then answer the question
+- Not allowed yet: the task is paused. Say “continue”, then answer the question
 + title: Not taken as your answer: it took long to say, so part of it may be missing. Say it again at your usual pace, or use the buttons
 + Not taken as your answer: it took long to say, so part of it may be missing. Say it again at your usual pace, or use the buttons
 

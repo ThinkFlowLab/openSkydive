@@ -283,6 +283,9 @@ ANSWER_OVER_VOICE_EN = Message("voiceSaid.answerOverVoice")
 ANSWER_OVER_VOICE_ZH = ANSWER_OVER_VOICE_EN.worded("没有算作回答：刚才还在念问题。请现在再说一次，或点按钮")
 ANSWER_SLOW_EN = Message("voiceSaid.answerSlow")
 ANSWER_SLOW_ZH = ANSWER_SLOW_EN.worded("没有算作回答：这句说得太久，可能没听全。请用平常的语速再说一次，或点按钮")
+# A yes in a pause counts at no pace, and the bar has no button for it then.
+ANSWER_PAUSED_EN = Message("voiceSaid.answerPaused")
+ANSWER_PAUSED_ZH = ANSWER_PAUSED_EN.worded("尚未允许：任务已暂停。请先说“继续”，再回答问题")
 ANSWER_ONLY_EN = Message("voiceSaid.answerOnly")
 ANSWER_ONLY_ZH = ANSWER_ONLY_EN.worded("没有算作回答。请只说“同意”或“不要”，或点按钮")
 # A yes to the question on screen, after a sentence that was lost while it was open (``_lost_at``).
@@ -3683,7 +3686,12 @@ class LiveVoice:
             return ANSWER_AGAIN
         zh = self._in_chinese(heard)
         if reason == vd.UNFINISHED and self._only_slow(turn, heard):
-            note = ANSWER_SLOW_ZH if zh else ANSWER_SLOW_EN
+            if self._hands.paused_by_other():  # no spoken "continue" ends this one
+                note = VOICE_CANNOT_RESUME.worded("任务已手动暂停，请点击继续") if zh else VOICE_CANNOT_RESUME
+            elif self._voice_can_resume():
+                note = ANSWER_PAUSED_ZH if zh else ANSWER_PAUSED_EN
+            else:
+                note = ANSWER_SLOW_ZH if zh else ANSWER_SLOW_EN
         elif reason in (vd.UNFINISHED, vd.LOCAL_DIFFERS):
             # The same words again, when they are long or were refused already, would be refused again. Who said only yes or
             # no is not asked to say only that.
