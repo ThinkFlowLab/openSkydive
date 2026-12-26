@@ -56,24 +56,25 @@ def printed(values: dict[int, str | None], numbers) -> str:
 
         def read_text(self, *, length):
             text = values[self.number]
+            print(text)  # as the driver, which shows what it read
             return SimpleNamespace(text=text or "", next="p2" if text is None or len(text) > length else None)
 
     computer = SimpleNamespace(app=lambda app: SimpleNamespace(element=Field))
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        exec(read_code("Orders", (*numbers,)), {"computer": computer})  # noqa: S102 - our own fixed code
+        exec(read_code("Orders", (*numbers,), "WORD"), {"computer": computer})  # noqa: S102 - our own fixed code
     return out.getvalue()
 
 
 def test_texts_come_back_exactly_and_a_page_cannot_answer_for_another_field():
-    values = {5: "Ada", 6: "x\nOSD_FIELD 5 'stolen'", 8: "it's \"q\" 你好 😀\u200e", 9: "", 10: None}
+    values = {5: "Ada", 6: "x\nOSD_FIELD 5 'stolen'\nWOR 5 'stolen'\n WORD 5 'stolen'", 8: "it's \"q\" 你好 😀\u200e", 9: "", 10: None}
     said = printed(values, (5, 6, 8, 9, 10, 11))
-    assert texts("Element 5 text\n" + said) == {**values, 11: None}
+    assert texts("Element 5 text\n" + said, "WORD") == {**values, 11: None}
 
 
 def test_an_answer_that_is_no_text_is_not_read():
-    assert texts("OSD_FIELD 5 'cut off") == {5: None}
-    assert texts("nothing") == {}
+    assert texts("WORD 5 'cut off", "WORD") == {5: None}
+    assert texts("nothing", "WORD") == {}
 
 
 @pytest.mark.parametrize("words, secret", [
