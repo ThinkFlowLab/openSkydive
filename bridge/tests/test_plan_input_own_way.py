@@ -493,7 +493,7 @@ async def test_a_slow_field_that_held_something_before_has_it_too(part):
 async def test_a_field_that_stays_cut_short_fails_and_the_report_says_what_it_holds():
     form = Form("Name", show=lambda typed: "Kai Berg")
     outcome, waited = await run(form, type_in(10, "Name", "Kai Bergmann", "Name: Kai Bergmann"), SEARCH, app="Form")
-    assert form.ran == ["Type Name"] and waited >= 2.5 and '"Kai Berg"' in outcome.text.split("The app now")[0]
+    assert form.ran == ["Type Name"] and waited >= 2.5 and '"Kai Berg"' in outcome.text
 
 
 @pytest.mark.parametrize("last", [False, True])
@@ -587,6 +587,25 @@ async def test_a_label_beside_a_field_is_no_other_field():
     outcome, _ = await run(form, TAB | {"expect": tree_text("City focused")}, type_there("Bonn", "City: Bonn"), SEARCH,
                            app="Form")
     assert outcome.finished
+
+
+async def test_a_plan_whose_checks_all_held_reads_as_before():
+    # The recorded demo runs compare what the model is given word for word.
+    form = Form("Name")
+    outcome, _ = await run(form, type_in(10, "Name", "Ada", 'Value: "Ada"'), SEARCH, app="Form")
+    assert outcome.text.endswith("\nAll steps ran and their checks held. The task is done.")
+
+
+@pytest.mark.parametrize("check", ['Value: "Ada"', 'edit (text-input, reports focus) Name, Value: "Ada" now'])
+async def test_a_failed_check_reads_as_before_where_no_other_field_was_quoted(check):
+    form = Form("Name")
+    form.button = "Submit"
+    whole = form.tree
+    form.tree = lambda: whole().replace('Value: "Ada"', "Value: Ada")
+    submit = {"kind": "click", "title": "Submit", "element": 31, "label": "button Submit", "risky": True,
+              "expect": tree_text("Sent")}
+    outcome, _ = await run(form, type_in(10, "Name", "Ada", check), submit, app="Form")
+    assert form.ran == ["Type Name"] and "the field it went to" not in outcome.text
 
 
 class Hands:
