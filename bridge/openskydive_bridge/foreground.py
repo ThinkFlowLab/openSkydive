@@ -163,23 +163,39 @@ class X11Front:
     def front(self) -> int | None:
         try:
             active = self._x.cardinals(self._x.root, "_NET_ACTIVE_WINDOW")
-            if not active or not active[0]:
-                return None
-            window = active[0]
-            machine = self._x.text(window, "WM_CLIENT_MACHINE")
-            if machine is not None and _short_host(machine) != self._host:
-                return None
-            pid = self._x.cardinals(window, "_NET_WM_PID")
+            return self._pid(active[0]) if active and active[0] else None
         except (OSError, ValueError):
             return None
+
+    def _pid(self, window: int) -> int | None:
+        machine = self._x.text(window, "WM_CLIENT_MACHINE")
+        if machine is not None and _short_host(machine) != self._host:
+            return None
+        pid = self._x.cardinals(window, "_NET_WM_PID")
         return pid[0] if pid and 0 < pid[0] < 2 ** 31 else None
+
+    def windows(self) -> list[tuple[int, tuple[str, ...]]]:
+        """The process of each open window, with what the window is called: its title and its class (``WM_CLASS``)."""
+        try:
+            listed = self._x.cardinals(self._x.root, "_NET_CLIENT_LIST") or []
+        except (OSError, ValueError):
+            return []
+        found = []
+        for window in listed:
+            try:
+                if (pid := self._pid(window)) is not None:
+                    title = self._x.text(window, "_NET_WM_NAME") or self._x.text(window, "WM_NAME") or ""
+                    found.append((pid, (title, *self._x.texts(window, "WM_CLASS"))))
+            except (OSError, ValueError):  # it closed meanwhile
+                continue
+        return found
 
 
 def _short_host(name: str) -> str:
     return name.split(".", 1)[0].casefold()
 
 
-def _x11_front(display=None) -> Callable[[], int | None] | None:
+def x11_front(display=None) -> X11Front | None:
     """The X11 reader, or None where it cannot read: no X11 session (Wayland), no display, or a window manager
     that does not name the active window."""
     if display is None:
@@ -196,7 +212,7 @@ def _x11_front(display=None) -> Callable[[], int | None] | None:
         log.info("Cannot read the app in front here: the window manager does not name the active window (EWMH)")
         display.close()
         return None
-    return X11Front(display).front
+    return X11Front(display)
 
 
 def front_reader(platform: str | None = None, user32=None, display=None) -> Callable[[], int | None] | None:
@@ -214,7 +230,8 @@ def front_reader(platform: str | None = None, user32=None, display=None) -> Call
             return None
         return WindowsFront(user32).front
     if system.startswith("linux"):
-        return _x11_front(display)
+        reader = x11_front(display)
+        return reader.front if reader is not None else None
     return None
 
 

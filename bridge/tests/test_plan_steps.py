@@ -7,7 +7,10 @@ import pytest
 from openskydive_bridge.gate import Decision, Gate, is_input, takes_over_input
 from openskydive_bridge.plan_runner import refusal_kind
 from openskydive_bridge.plan_steps import (
+    Expect,
+    Step,
     check_is_input,
+    may_open_a_window,
     count_shown,
     MAX_STEPS,
     PROMPT_SECTION,
@@ -656,10 +659,13 @@ def test_a_window_line_with_no_title_still_says_which_window_is_current():
                         'Window 1: (current, modal, parent=0); window=1\nTree: full\n').modal_for == "0"
 
 
-def test_ctrl_c_and_ctrl_z_are_asked_about_cmd_c_and_cmd_z_are_not():
-    """(review 2, item 5) In a terminal ctrl+c interrupts and ctrl+z suspends."""
-    assert risky_chord("ctrl+c") and risky_chord("ctrl+z")
-    assert risky_chord("cmd+c") is None and risky_chord("cmd+z") is None
+def test_copy_undo_saving_and_opening_something_empty_are_not_asked_about():
+    """(review 2, item 5) In a terminal ctrl+c interrupts and ctrl+z suspends: test_harmless_asks.py has those asked about."""
+    for key in ("cmd+c", "cmd+z", "ctrl+c", "ctrl+z", "ctrl+n", "ctrl+shift+n", "ctrl+t", "ctrl+s"):
+        assert risky_chord(key) is None, key
+    for key in ("ctrl+n", "ctrl+shift+n", "ctrl+t", "ctrl+s"):  # what is typed next may still go to the old window
+        assert may_open_a_window(Step("key", "Open", Expect(), text=key)), key
+    assert risky_chord("ctrl+shift+s") and risky_chord("ctrl+shift+t") and risky_chord("ctrl+alt+c")
 
 
 def test_a_printable_character_and_its_shift_form_are_typing_not_unreadable_chords():

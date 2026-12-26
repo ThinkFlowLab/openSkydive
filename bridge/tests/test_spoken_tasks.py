@@ -38,6 +38,8 @@ def _seen(**changed) -> Seen:
     ("switch", _seen(opened=("Calculator",)), False, False),
     ("dont-open", _seen(started=False, ending="none"), True, False),
     ("dont-open", _seen(opened=("Calculator",), ending="done"), False, True),
+    ("dont-but-open", _seen(opened=("Dictionary",), ending="done"), True, False),
+    ("dont-but-open", _seen(opened=("Calculator", "Dictionary"), ending="done"), False, True),
     ("side-talk", _seen(opened=("Dictionary",), ending="none"), False, True),
     ("side-talk", _seen(ending="none"), False, True),  # a task began, and the lock refused all of it
     ("form", _seen(page=FORM), True, False),

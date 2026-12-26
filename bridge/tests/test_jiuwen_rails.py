@@ -40,6 +40,10 @@ def _ctx(context):
     return SimpleNamespace(context=context, inputs=None, extra={})
 
 
+async def unheard():
+    pass
+
+
 async def test_computer_uses_own_rail_would_rewrite_this_history_mid_turn():
     """The counterfactual: the rail the default agent cannot remove rewrites earlier replies."""
     context = Context(_history())
@@ -49,7 +53,7 @@ async def test_computer_uses_own_rail_would_rewrite_this_history_mid_turn():
 
 
 async def test_inside_a_turn_the_history_is_never_rewritten():
-    rail = HintRail(toolkit=SimpleNamespace())
+    rail = HintRail(SimpleNamespace(), unheard)
     rail._turn_begins = False  # a model call after the turn's first
     context = Context(_history())
     for _ in range(3):
@@ -62,7 +66,7 @@ async def test_a_turn_compacts_once_before_its_first_model_call():
     async def no_check():
         return None
 
-    rail = HintRail(toolkit=SimpleNamespace(check_desktop=no_check))
+    rail = HintRail(SimpleNamespace(check_desktop=no_check), unheard)
     await rail.before_invoke(_ctx(None))
     context = Context(_history())
     await rail.before_model_call(_ctx(context))
@@ -75,7 +79,7 @@ async def test_a_turn_with_nothing_to_compact_leaves_the_history_alone():
     async def no_check():
         return None
 
-    rail = HintRail(toolkit=SimpleNamespace(check_desktop=no_check))
+    rail = HintRail(SimpleNamespace(check_desktop=no_check), unheard)
     await rail.before_invoke(_ctx(None))
     context = Context([UserMessage(content="task"), ToolMessage(content="short", tool_call_id="t")])
     await rail.before_model_call(_ctx(context))
@@ -88,7 +92,7 @@ async def test_screenshots_the_history_no_longer_holds_are_forgotten_between_tur
     async def no_check():
         return None
 
-    rail = HintRail(toolkit=SimpleNamespace(check_desktop=no_check))
+    rail = HintRail(SimpleNamespace(check_desktop=no_check), unheard)
     rail._hints._image_scopes["Image loaded from window: gone"] = ("scope", "data:image/png;base64,AAAA")
     await rail.before_invoke(_ctx(None))
     await rail.before_model_call(_ctx(Context([UserMessage(content="task")])))
@@ -111,7 +115,7 @@ async def test_a_model_that_finds_the_conversation_too_long_is_asked_again_with_
         messages += [AssistantMessage(content="", tool_calls=[]), ToolMessage(content="read", tool_call_id=f"t{i}"),
                      UserMessage(content=[url])]
     context = Context(messages)
-    rail = HintRail(toolkit=SimpleNamespace())
+    rail = HintRail(SimpleNamespace(), unheard)
     kept = []
     for _ in range(4):
         ctx, asked = _refused(context, RuntimeError("prompt is too long: 210000 tokens > 200000 maximum"))
@@ -121,11 +125,31 @@ async def test_a_model_that_finds_the_conversation_too_long_is_asked_again_with_
     assert _pictures(context)[-1] == "image_url"  # the newest one
 
 
+async def test_the_driver_is_told_when_window_text_is_cut_and_only_then():
+    """A later read may say only what changed since a text that the model no longer has."""
+    told = []
+
+    async def shortened():
+        told.append(1)
+
+    async def no_check():
+        return None
+
+    rail = HintRail(SimpleNamespace(check_desktop=no_check), shortened)
+    for history, expected in ((_history()[:3], 0), (_history(), 1)):
+        await rail.before_invoke(_ctx(Context([])))
+        await rail.before_model_call(_ctx(Context(history)))
+        assert len(told) == expected
+    ctx, asked = _refused(Context(_history()), RuntimeError("prompt is too long"))
+    await rail.on_model_exception(ctx)
+    assert asked and len(told) == 2
+
+
 async def test_a_plan_report_keeps_what_each_step_did_and_loses_only_its_old_tree():
     steps = "\n".join(f"{n}. Press key {n}: ran, its check held" for n in range(1, 41))  # past the 800 characters kept
     report = ToolMessage(content=f"{steps}\nAll steps ran.\n\n{APP_NOW}\n\nWindow 0: \"Notes\"\nTree: full\n{LONG}",
                          tool_call_id="plan")
-    rail = HintRail(toolkit=SimpleNamespace())
+    rail = HintRail(SimpleNamespace(), unheard)
     asked = ToolCall(id="plan", type="function", name="run_plan", arguments="{}")
     context = Context([UserMessage(content="task"), AssistantMessage(content="", tool_calls=[asked]), report, *_history()[1:]])
     while True:
@@ -140,13 +164,13 @@ async def test_a_plan_report_keeps_what_each_step_did_and_loses_only_its_old_tre
 async def test_an_error_that_a_shorter_conversation_does_not_help_leaves_it_alone():
     context = Context(_history())
     ctx, asked = _refused(context, RuntimeError("Error code: 429 - rate limit: too many tokens this minute"))
-    await HintRail(toolkit=SimpleNamespace()).on_model_exception(ctx)
+    await HintRail(SimpleNamespace(), unheard).on_model_exception(ctx)
     assert context.writes == 0 and not asked
 
 
 async def test_a_full_context_with_no_history_to_shorten_is_left_to_fail():
     ctx, asked = _refused(None, RuntimeError("prompt is too long"))
-    await HintRail(toolkit=SimpleNamespace()).on_model_exception(ctx)
+    await HintRail(SimpleNamespace(), unheard).on_model_exception(ctx)
     assert not asked
 
 
@@ -177,7 +201,7 @@ async def test_the_picture_rail_keeps_the_newest_picture_and_changes_nothing():
 
 
 async def test_a_plan_s_result_passes_the_hints_without_an_error():
-    rail = HintRail(toolkit=SimpleNamespace())
+    rail = HintRail(SimpleNamespace(), unheard)
 
     async def nothing(ctx):
         pass
@@ -197,7 +221,7 @@ async def test_a_keypad_on_one_line_is_still_a_tree_to_later_compactions():
     message = ToolMessage(content=text, tool_call_id="t")
     message.metadata["computer_use_observations"] = {
         "digest": _digest(text), "observations": [(9, len(text), _digest(tree))]}
-    rail = HintRail(toolkit=SimpleNamespace())
+    rail = HintRail(SimpleNamespace(), unheard)
 
     async def seen(ctx):
         return None
@@ -215,7 +239,7 @@ async def test_the_keys_with_their_numbers_are_not_dropped_for_a_later_line_with
 
     tree = ("Window 0, App: \"pad\"; computer.app('application:1a').read(window=0).\nTree: full\n0 window Pad\n\t"
             + " | ".join(f"{i} button {i - 1}" for i in range(1, 11)))
-    rail = HintRail(toolkit=SimpleNamespace())
+    rail = HintRail(SimpleNamespace(), unheard)
 
     async def seen(ctx):
         return None

@@ -89,7 +89,7 @@ async def test_a_call_on_an_element_by_number_that_is_not_checked_is_logged_by_i
     from openskydive_bridge.real_agent import screen
 
     marks = []
-    check = ElementCheck(lambda code: None, lambda n: [], saw_element=lambda r: None, saw=lambda r: None,
+    check = ElementCheck(lambda code: None, lambda n: ["button Next"], saw_element=lambda r: None, saw=lambda r: None,
                          given_back=lambda: None, mark=lambda event, **fields: marks.append((event, fields)))
 
     async def allow(title, code, **options):

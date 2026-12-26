@@ -194,6 +194,24 @@ async def test_a_rest_waiting_for_a_start_that_never_comes_is_forgotten():
     await app.session.close()
 
 
+@pytest.mark.parametrize("local, joins", [("五百", False), ("五千", True)])
+async def test_an_amount_that_two_hearings_differ_in_does_not_join_the_task_by_itself(local, joins):
+    app = App(Steerable([("Reading", "app.read()")] * 30, step_delay=SLOW))
+    clock = app.live._clock = _Clock()
+    await app.voice_on()
+    await start(app, clock, 10.0)
+    await end(app, clock, 12.0, "给小王转")
+    await app.backend.says(cut("给小王转"), LiveEvent("turn_done"))
+    await app.send("start", task="t1", text="给小王转", mode="act")
+    await start(app, clock, 12.7)
+    app.live._turn.local_words = local
+    await end(app, clock, 14.0, "5000")
+    await app.backend.says(ear("change", "5000"), LiveEvent("turn_done"))
+    assert bool(app.of("voice_steer")) is joins
+    assert ("我听到的是" in str(app.of("voice_alert"))) is not joins and (joins or app.session._arbiter.paused)
+    await app.session.close()
+
+
 async def test_a_hold_word_after_a_cut_off_request_is_not_joined_to_it():
     app = App()
     clock = app.live._clock = _Clock()
