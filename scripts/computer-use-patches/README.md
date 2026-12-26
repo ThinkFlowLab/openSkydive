@@ -137,6 +137,8 @@ Each patch's note says what it does in full. In short:
 - `0052-take-window-pictures-from-the-compositor-on-windows.patch`: on Windows 10 a picture of a window no longer fails in the
   compositor first because of the window's invisible borders. It shows the visible window only, and points on it map to the
   pixels they show. A window that changes size is still refused. The desktop goes straight to PrintWindow.
+- `0055-take-the-place-of-an-app-click-first.patch`: `app.click(p)` and `app.click(p, ClickOption(count=2))` work. The first
+  argument was the option, so a place written there was a Python error.
 
 ## Adding a patch
 
