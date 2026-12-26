@@ -3625,10 +3625,10 @@ class LiveVoice:
         """Whether one hearing cut the user's sentence short to the app's words: "don't continue, use the second row" as
         "continue". A real echo that the other hearing got wrong has no more words or numbers there."""
         said = self._sounded_by(turn)
-        return any(vd.echoes(short, "", said) and not vd.echoes(full, "", said) for short, full in self._cut_short(turn))
+        return any(vd.echoes(short, "", said) and not vd.echoes(full, "", said) for short, full in self._uneven_hearings(turn))
 
     @staticmethod
-    def _cut_short(turn: _Turn) -> list[tuple[str, str]]:
+    def _uneven_hearings(turn: _Turn) -> list[tuple[str, str]]:
         """The shorter hearing and the longer one, where one has clearly more words or a number that the other lacks."""
         cloud, here = " ".join(turn.heard).strip(), turn.local_words.strip()
         return [(short, full) for short, full in ((cloud, here), (here, cloud)) if short and vd.more_said(full, short)]
@@ -4181,7 +4181,7 @@ class LiveVoice:
         return not self._handled(turn) and not (no_loss and self._is_slight(turn))
 
     def _asked_for_what_was_not_taken(self, turn: "_Turn") -> bool:
-        if RESUME in turn.intents and RESUME not in turn.done and self._cut_short(turn):
+        if RESUME in turn.intents and RESUME not in turn.done and self._uneven_hearings(turn):
             return True
         return any(i in TAKES_TEXT and i not in turn.done for i in turn.intents)
 
