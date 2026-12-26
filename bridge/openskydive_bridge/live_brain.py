@@ -61,7 +61,7 @@ from .mapping import OWN_TITLES_ZH
 from .messages import Message
 from .model_config import MODEL_VARIABLE
 from .openjiuwen_shapes import AgentFailed
-from .restart import NO_UNIQUE_MATCH, NOT_FOUND
+from .restart import NO_UNIQUE_MATCH, NOT_ALL_SEARCHED, NOT_FOUND
 from .voice_numbers import in_digits
 from .voice_proxy import proxy_for
 
@@ -841,7 +841,7 @@ def no_such_app(text: str, name: str) -> bool:
     listed = [_letters(quoted) for line in text.splitlines() if line[:1] in ("'", '"')
               for quoted in re.findall(first_look._QUOTED, line)]
     wanted = _letters(name)
-    return bool(wanted and listed and (NOT_FOUND.search(error) or NO_UNIQUE_MATCH.search(error))
+    return bool(wanted and listed and any(says.search(error) for says in (NOT_FOUND, NOT_ALL_SEARCHED, NO_UNIQUE_MATCH))
                 and not _NAMES_CUT.search(text) and not any(app and _alike(app, wanted) for app in listed))
 
 
