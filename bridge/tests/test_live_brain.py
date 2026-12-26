@@ -3538,6 +3538,16 @@ def test_a_task_does_not_end_at_once_after_a_group_that_stopped_before_its_end(s
     assert _ends_after([said], *group) == [live_brain.STOPPED_EARLY] * back
 
 
+@pytest.mark.parametrize("last", [act(3, "look", app=1), act(3, "wait", app=1, seconds=1)])
+def test_a_failed_read_at_the_end_of_a_group_does_not_make_its_actions_undone(last):
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, element=7, title="Click OK"), last],
+               *[[act(n, "finish", answer="Done")] for n in range(4, 9)]])
+    history = [SYSTEM, {"role": "user", "content": "Set it"}]
+    history += result(ask(b, history).calls[0]["id"], DIALOG, png(9, 9))
+    history += result(ask(b, history).calls[0]["id"], f"{DONE_IN_2}\n{READ_FAILED}")
+    assert ask(b, history).text == "Done" and live_brain.STOPPED_EARLY not in str(every_sent())
+
+
 def test_a_group_that_did_nothing_or_an_honest_answer_is_sent_back_only_once():
     assert _ends_after([ENDED], OK, THEN) == [live_brain.REFUSED_LAST]
     assert _ends_after([f"{DONE_IN_2}\n{ENDED}"], OK, THEN, answer="I could not press Next.") == [live_brain.STOPPED_EARLY]

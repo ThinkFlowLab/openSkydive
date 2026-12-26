@@ -2106,7 +2106,7 @@ class LiveBrain:
             return True
         if call_id not in self._fused or _HAS_CLOSED.search(text) or "ComputerUseError" not in text:
             return False
-        steps = [self._args.get(n, {}) for n in self._groups[call_id]]
+        steps = [self._args.get(n, {}) for n in self._groups[call_id] if self._names.get(n) in ACTIONS]
         inputs = sum(1 + (bool(step.get("enter")) and not _enter_waits(step)) for step in steps)
         return _WINDOW_GONE.search(text) is not None or len(_SENT.findall(text)) < inputs
 
