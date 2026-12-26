@@ -1,7 +1,7 @@
 """The default browser's name, given to the model with the app list on Windows only. No test reads this computer's own
 settings (conftest.py keeps every other test from it too)."""
 
-import asyncio
+import sys
 import time
 from types import SimpleNamespace
 
@@ -10,33 +10,37 @@ import pytest
 from openskydive_bridge import default_browser, start_menu
 from openskydive_bridge.restart import Refresher, with_apps
 
-APPS = ["Google Chrome", "Microsoft Edge", "计算器"]
 LISTING = "'Notepad' 1 window(s)"
 READ_NAME = default_browser.name  # conftest.py puts a stand-in there for each test
 
 
-def windows_says(monkeypatch, https, http=None, apps=APPS):
-    names = {"https": https, "http": https if http is None else http}
-    monkeypatch.setattr(default_browser, "_registered", names.get)
-    monkeypatch.setattr(start_menu, "_read", lambda stop: iter(apps))
+def windows_says(monkeypatch, https, http):
+    monkeypatch.setattr(default_browser, "_registered", {"https": https, "http": http}.get)
 
 
-@pytest.mark.parametrize("browser", ("Google Chrome", "Microsoft Edge"))
-def test_the_default_browser_is_named_as_the_start_menu_names_it(monkeypatch, browser):
-    windows_says(monkeypatch, browser.upper())
-    assert READ_NAME() == browser
+def test_the_default_browser_is_named_as_it_registered_and_a_new_default_at_once(monkeypatch):
+    for browser in ("Google Chrome", "Microsoft Edge"):
+        windows_says(monkeypatch, browser, browser)
+        assert READ_NAME() == browser
 
 
-@pytest.mark.parametrize("https, http, apps", (
-    (None, None, APPS),  # no default
-    ("Google Chrome", "Microsoft Edge", APPS),  # two answers
-    ("Some Browser", None, APPS),  # no app opens by that name
-    ("Google Chrome", None, [*APPS, "Google Chrome"]),  # two apps have it
-    ("Google Chrome", None, []),
+@pytest.mark.parametrize("https, http", (
+    (None, None),  # no default
+    ("", ""),
+    ("Google Chrome", "Microsoft Edge"),  # two answers
+    ("Google Chrome", None),
 ))
-def test_a_default_that_is_not_sure_gives_no_name(monkeypatch, https, http, apps):
-    windows_says(monkeypatch, https, http, apps)
+def test_a_default_that_is_not_sure_gives_no_name(monkeypatch, https, http):
+    windows_says(monkeypatch, https, http)
     assert READ_NAME() is None
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows' own names")
+def test_a_name_registered_as_a_resource_is_given_as_windows_shows_it():
+    assert default_browser._shown(" Google Chrome ") == "Google Chrome"
+    shown = default_browser._shown(r"@%SystemRoot%\system32\shell32.dll,-8964")  # the Recycle Bin, in Windows' language
+    assert shown and "@" not in shown and "shell32" not in shown
+    assert default_browser._shown("@{No.Such.Package_0?ms-resource://No.Such.Package/Resources/Name}") is None
 
 
 def test_a_read_that_fails_gives_no_name_and_logs_nothing(monkeypatch, caplog):
@@ -48,21 +52,19 @@ def test_a_read_that_fails_gives_no_name_and_logs_nothing(monkeypatch, caplog):
     assert READ_NAME() is None and "Chrome" not in caplog.text
 
 
-async def opened(monkeypatch, platform="win32", browser="Google Chrome", refuse=None, listing=LISTING, waits=True):
+async def opened(monkeypatch, platform="win32", browser="Google Chrome", refuse=None, listing=LISTING, failed=False):
     """What the request becomes at a task's start, how often the default was read, and the run log's lines."""
     monkeypatch.setattr("openskydive_bridge.restart.sys.platform", platform)
     reads, marks = [], []
 
     def name():
         reads.append(1)
-        return browser() if callable(browser) else browser
+        return browser
 
-    monkeypatch.setattr(default_browser, "name", name)
+    monkeypatch.setattr(default_browser, "name", browser if browser is READ_NAME else name)
 
     async def driver(tool, inputs):
-        while waits and r._browser is not None and not r._browser.done():  # a listing takes longer than the read
-            await asyncio.sleep(0.001)
-        return SimpleNamespace(isError=False, content=[SimpleNamespace(type="text", text=listing)])
+        return SimpleNamespace(isError=failed, content=[SimpleNamespace(type="text", text=listing)])
 
     async def may_look(code):
         return refuse
@@ -83,6 +85,13 @@ async def test_on_windows_the_model_is_told_the_default_browser_s_name(monkeypat
     assert browser not in repr(marks)
 
 
+async def test_the_name_is_given_also_when_the_driver_lists_the_apps_at_once(monkeypatch):
+    """A ready driver lists them in 0.03 s; the Start menu, which the name was looked up in, takes 0.2 s to read."""
+    windows_says(monkeypatch, "Google Chrome", "Google Chrome")
+    monkeypatch.setattr(start_menu, "_read", lambda stop: time.sleep(0.2) or iter(["Google Chrome"]))
+    assert "Google Chrome" in (await opened(monkeypatch, browser=READ_NAME))[0]
+
+
 async def test_an_unknown_default_leaves_the_request_as_it_was(monkeypatch):
     assert (await opened(monkeypatch, browser=None))[0] == with_apps("Open the browser", LISTING)
 
@@ -94,18 +103,14 @@ async def test_in_private_mode_the_default_browser_is_neither_read_nor_named(mon
 
 async def test_without_an_app_list_no_browser_is_named(monkeypatch):
     assert (await opened(monkeypatch, listing=""))[0] == "Open the browser"
+    text, reads, _ = await opened(monkeypatch, failed=True)
+    assert text == "Open the browser" and reads == 0
 
 
 @pytest.mark.parametrize("platform", ("darwin", "linux"))
 async def test_other_systems_keep_their_request_and_read_nothing(monkeypatch, platform):
     text, reads, _ = await opened(monkeypatch, platform=platform)
     assert text == with_apps("Open the browser", LISTING) and reads == 0
-
-
-async def test_the_task_does_not_wait_for_a_slow_read(monkeypatch):
-    began = time.monotonic()
-    text, _, _ = await opened(monkeypatch, browser=lambda: time.sleep(0.5) or "Google Chrome", waits=False)
-    assert time.monotonic() - began < 0.4 and "Chrome" not in text
 
 
 async def test_a_name_too_long_or_with_a_line_break_is_not_given(monkeypatch):
