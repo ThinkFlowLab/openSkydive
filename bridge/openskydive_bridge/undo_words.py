@@ -6,7 +6,7 @@ import re
 from .live_voice import now_said
 
 _ENGLISH = re.compile(
-    r"(?:(?:ok|okay|no|oh|please)\b,? )*"
+    r"(?:(?:(?:ok|okay|oh|please)\b,?|no,) )*"
     r"(?:undo(?: (?:that|it|this|what you(?: just)? did|(?:your|the) last change))?|revert (?:that|it)|take that back"
     r"|change (?:that|it) back|put (?:that|it) back(?: (?:how|the way) it was)?)"
     r"(?:,? please)?")

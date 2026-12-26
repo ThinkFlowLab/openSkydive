@@ -254,12 +254,13 @@ Say or type `undo that` after a task, and openSkydive puts back the text that it
 the whole sentence counts: `undo that and send it` goes to the agent.
 
 - **What it puts back:** the text of a field that was empty or had one short line. It types only while the field still says what the
-  agent left there, so what you wrote since then stays. If the window's title is another one now, it asks first.
+  agent left there, so what you wrote since then stays. If the window's title is another one now, or cannot be told,
+  it asks first.
 - **What it cannot put back:** clicks, keys, saved, sent or deleted things. It names those steps. It also says when it did not keep a
   field's old text: from password fields it keeps nothing, and it does not keep long texts or several lines. A line with formatting
   (bold, a link) comes back as plain text.
 - **How long:** until your next request that may act, and for at most 10 minutes. A field whose window was closed can still be put
-  back when you open the window again and repeat it.
+  back within that time: open the window again and repeat it.
 - When the last request typed nothing, or in Dry run and Guide, the sentence goes to the agent. So does it after a task that another
   agent drove.
 

@@ -7,6 +7,7 @@ an instant command's does.
 """
 
 import asyncio
+import json
 import re
 from dataclasses import dataclass
 from enum import StrEnum
@@ -26,12 +27,18 @@ from .plan_steps import app_handle
 from .restart import OPENING_LIST
 from .undo_log import MAX_READ, Field, UndoLog, Why, may_be_secret, own_lines, texts
 
-AGAIN, AGAIN_S = 4, 0.15  # reads of a field after the typing, as an app may show the new text late, and the time between
+AGAIN, AGAIN_S = 5, 0.15  # reads of a field after the typing, as an app may show the new text late, and the first time between
 MAX_WINDOWS = 5  # windows of an app that are looked through
 MAX_NAMES, MAX_NAME = 3, 60  # fields or steps named in one sentence, and characters of each
 
+_TYPED = "OSD_UNDO_TYPED"  # printed once the field had the agent's text and was typed into
 _OTHER_WINDOW = re.compile(r"^Window (\d+): .*; window=\1$", re.MULTILINE)
-_WINDOW_ROLE = re.compile(r"^(?:standard |floating |system )?(?:window|dialog|frame|sheet) ")
+# A read of one window (the driver's headers.py): its title is in the header or else the name of its first element.
+_ONE_WINDOW = re.compile(r'^Window \d+(?:: ("(?:[^"\\]|\\.)*"))?, App: ', re.MULTILINE)
+_ROOT = re.compile(
+    r"^\d+ (?:(?:standard|floating|system) (?:window|dialog)|\S+) "
+    r"(?:\((?:(?:focusable|reports focus|modal|disabled|reported disabled|hidden|read-only)(?:, )?)+\) )?"
+    r'(?:("(?:[^"\\]|\\.)*")|([^"].*?))(?=, |$)', re.MULTILINE)
 
 
 class Ending(StrEnum):
@@ -42,6 +49,7 @@ class Ending(StrEnum):
     CHANGED = "changed"
     SEVERAL = "several"
     MISSING = "missing"
+    UNREAD = "unread"
     LEFT = "left"
     UNSURE = "unsure"
 
@@ -53,14 +61,19 @@ _NOT_KEPT = {Why.PASSWORD: "password", Why.CUT: "cut"}  # else "notKept"
 @dataclass(frozen=True)
 class _Found:
     number: int
-    window: str
-    text: str | None
+    window: str | None  # its window's title; None when the driver does not say it, or there are more windows than were read
+    text: str | None  # None: longer than what is kept
+
+
+class _Unread(Exception):
+    """A read of the driver failed, so what the fields say now is not known."""
 
 
 @dataclass
 class UndoAgent:
     undo: UndoLog
     driving: Driving
+    one_app: bool  # only one app is shared, and the driver may not list the others
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorizer) -> str:
         worker = self.driving.worker
@@ -72,8 +85,14 @@ class UndoAgent:
         except asyncio.CancelledError:
             worker.clear_soon()
             raise
+        except AgentFailed:
+            raise
+        except Exception:
+            await worker.clear()
+            raise
         finally:
             watching.cancel()
+            self.undo = UndoLog()  # only the session has the texts now, and forgets them in time
 
     async def close(self) -> None:
         await self.driving.worker.clear()
@@ -81,7 +100,12 @@ class UndoAgent:
     async def _undo(self, steps: "_Steps") -> str:
         if not self.undo.fields and not self.undo.not_kept:
             return Message("undo.nothing")
-        ended = await self._put_back(steps) if self.undo.fields else {}
+        ended: dict[str, list[str]] = {}
+        if self.undo.fields:
+            try:
+                ended = await self._put_back(steps)
+            except _Unread:  # the list of the running apps: without it a read could start an app
+                ended[Ending.UNREAD] = [_shown(field.identities[0]) for field in reversed(self.undo.fields)]
         for left in self.undo.not_kept:
             ended.setdefault(_NOT_KEPT.get(left.why, "notKept"), []).append(_shown(left.identity))
         said = _said(ended, self.undo)
@@ -92,16 +116,22 @@ class UndoAgent:
 
     async def _put_back(self, steps: "_Steps") -> dict[str, list[str]]:
         """The names of the fields by how it went with them. One that is right leaves the record at once, so that after a
-        stop the others can still be put back."""
+        stop the others can still be put back.
+
+        # ponytail: a shared app that has quit is started by the read; ask the system when that is seen to matter."""
         ended: dict[str, list[str]] = {}
+        seen: set[tuple[int, int]] = set()
         async with self.driving.desktop.turn():
-            running = await steps.running()
+            running = None if self.one_app else await steps.running()
             for field in reversed(self.undo.fields[:]):
+                if field.key in seen:
+                    continue  # typed into again after somebody changed it: the text of theirs is the one to put back
+                seen.add(field.key)
                 there = running is None or field.app.casefold() in running
                 ending = await steps.put_back(field) if there else Ending.MISSING
                 ended.setdefault(ending, []).append(_shown(field.identities[0]))
                 if ending in _RIGHT:
-                    self.undo.fields.remove(field)
+                    self.undo.fields = [other for other in self.undo.fields if other.key != field.key]
         return ended
 
 
@@ -113,74 +143,91 @@ class _Steps:
     on_event: OnEvent
     authorize: Authorizer
 
-    async def running(self) -> set[str] | None:
-        """Every name of the running apps, as a read by name starts an app that is not. None when only one app is shared.
-
-        # ponytail: a shared app that has quit is started by the read; ask the system when that is seen to matter."""
-        listed = await self._run(Message("step.listApps"), OPENING_LIST)
-        if listed.outcome == "not_run":
-            return None
-        return {each.casefold() for name, _, others in running_apps(_text(listed)) for each in (name, *others)}
+    async def running(self) -> set[str]:
+        """Every name of the running apps, as a read by name starts an app that is not."""
+        listed = await self._look(Message("step.listApps"), OPENING_LIST)
+        return {each.casefold() for name, _, others in running_apps(listed) for each in (name, *others)}
 
     async def put_back(self, field: Field) -> Ending:
         typed = False
         while True:
             holds = self.authorize.holds
-            found = await self._find(field)
-            if self.authorize.holds != holds:
-                continue  # a pause has the driver begin anew, with other numbers
-            fits = [each for each in found if each.text == field.after]
-            if len(fits) != 1:
-                return _why_none(field, found, fits, typed)
-            ran = await self._type(field, fits[0])
-            typed = typed or ran.outcome == "ran"
-            if self.authorize.holds != holds:
-                continue
-            if ran.outcome == "not_run":
-                return Ending.LEFT
-            return await self._after(field, fits[0].number)
+            try:
+                ending, typed = await self._try(field, typed)
+            except _Unread:
+                ending = Ending.UNREAD
+            if self.authorize.holds == holds:
+                return ending
+            # A pause has the driver begin anew, with other numbers.
+
+    async def _try(self, field: Field, typed: bool) -> tuple[Ending, bool]:
+        """How it went, and whether anything was typed. ``typed``: something was, before a pause."""
+        found = await self._find(field)
+        fits = [each for each in found if each.text == field.after]
+        if len(fits) != 1:
+            return _why_none(field, found, fits, typed), typed
+        ran = await self._type(field, fits[0])
+        if ran.outcome == "not_run":
+            return Ending.LEFT, typed
+        if not ran.is_error and _TYPED not in _text(ran).splitlines():
+            return Ending.CHANGED, typed
+        return Ending.UNSURE if ran.uncertain else await self._after(field, fits[0].number), True
 
     async def _find(self, field: Field) -> list[_Found]:
-        """The app's fields with the role and name of this one, in its windows, and what each says: None for a longer text.
-        One that cannot be read is not among them."""
+        """The app's fields with the role and name of this one, in its windows, and what each says."""
         app = app_handle(field.app)
-        first = await self._read(app)
-        views = [first, *[await self._read(app, f", window={ref}") for ref in _OTHER_WINDOW.findall(first)[:MAX_WINDOWS]]]
-        found: dict[int, str] = {}
-        for labels in map(tree_labels, views):
-            for number, words in labels.items():
-                if not may_be_secret(words) and {*map(identity, own_lines(words))} & {*field.identities}:
-                    found[number] = _title(next(iter(labels.values()))[0])
-        said = await self._texts(field.app, found) if found else {}
-        return [_Found(number, found[number], text) for number, text in said.items() if number in found]
+        first = await self._look(Message("step.look"), f'{app}.read(view="tree", full=True)')
+        others = _OTHER_WINDOW.findall(first)
+        views = [first] + [await self._look(Message("step.look"), f'{app}.read(view="tree", full=True, window={ref})')
+                           for ref in others[:MAX_WINDOWS]]
+        windows = {number: _title(view) if len(others) <= MAX_WINDOWS else None
+                   for view in views for number, words in tree_labels(view).items()
+                   if not may_be_secret(words) and {*map(identity, own_lines(words))} & {*field.identities}}
+        said = await self._texts(field.app, windows) if windows else {}
+        found = [_Found(number, windows[number], text) for number, text in said.items() if number in windows]
+        if len(found) < len(windows) and field.after not in said.values():
+            raise _Unread
+        return found
 
     async def _type(self, field: Field, found: _Found) -> StepExecution:
         name, element = _shown(field.identities[0]), f"{app_handle(field.app)}.element({found.number})"
         code = (f"if (lambda page: page.next is None and page.text == {field.after!r})({element}.read_text(length={MAX_READ})):\n"
-                f"    {element}.type_text({field.before!r}, replace=True)")
-        if field.window is not None and " ".join(field.window.split()) == found.window:
-            return await self._run(Message("undo.title", field=name), code)
-        return await self._run(Message("undo.question", field=name, window=_cut(found.window)), code, always_ask=True)
+                f"    {element}.type_text({field.before!r}, replace=True)\n"
+                f'    print("\\n{_TYPED}")')
+        same = found.window is not None and found.window == field.window
+        title = Message("undo.title", field=name) if same or found.window is None else Message(
+            "undo.question", field=name, window=_cut(found.window))
+        return await self._run(title, code, always_ask=not same)
 
     async def _after(self, field: Field, number: int) -> Ending:
         """What the typing came to, by the field's own text."""
+        holds = self.authorize.holds
         for again in range(AGAIN):
+            if self.authorize.holds != holds:
+                break  # the number is an old one now
             if again:
-                await asyncio.sleep(AGAIN_S)
-            now = (await self._texts(field.app, [number])).get(number)
-            if now == field.before:
+                await asyncio.sleep(AGAIN_S * 2 ** (again - 1))
+            if (await self._texts(field.app, [number])).get(number) == field.before:
                 return Ending.PUT_BACK
-            if now not in (None, field.after):
-                return Ending.CHANGED
         return Ending.UNSURE
 
-    async def _read(self, app: str, window: str = "") -> str:
-        return _text(await self._run(Message("step.look"), f'{app}.read(view="tree", full=True{window})'))
-
     async def _texts(self, app: str, numbers: Iterable[int]) -> dict[int, str | None]:
-        return texts(_text(await self._run(Message("step.look"), "\n".join(
-            f'print("OSD_FIELD", {number}, (lambda page: repr(page.text) if page.next is None else "LONG")('
-            f"{app_handle(app)}.element({number}).read_text(length={MAX_READ})))" for number in numbers))))
+        """What each field says; None for a longer text. One that cannot be read is left out."""
+        return texts(await self._look(Message("step.look"), "\n".join(
+            "try:\n"
+            f'    print("OSD_FIELD", {number}, (lambda page: repr(page.text) if page.next is None else "LONG")('
+            f"{app_handle(app)}.element({number}).read_text(length={MAX_READ})))\n"
+            "except Exception:\n    pass" for number in numbers)))
+
+    async def _look(self, title: str, code: str) -> str:
+        """What a read printed. One that a pause ended is made again."""
+        while True:
+            holds = self.authorize.holds
+            ran = await self._run(title, code)
+            if ran.outcome == "ran" and not ran.is_error:
+                return _text(ran)
+            if self.authorize.holds == holds:
+                raise _Unread
 
     async def _run(self, title: str, code: str, always_ask: bool = False) -> StepExecution:
         return await run_step(self.driving.desktop, self.driving.worker, title, code, self.on_event, self.authorize,
@@ -197,23 +244,32 @@ def _said(ended: dict[str, list[str]], undo: UndoLog) -> str:
 
 
 def _why_none(field: Field, found: list[_Found], fits: list[_Found], typed: bool) -> Ending:
-    """Why nothing is typed now. ``typed``: a pause came during the typing, so the field may have its old text by it."""
+    """Why nothing is typed now. With more than one such field, the old text in another says nothing of this one."""
+    has_old_text = [each.text for each in found] == [field.before]
     if typed:
-        return Ending.PUT_BACK if [each.text for each in found] == [field.before] else Ending.UNSURE
+        return Ending.PUT_BACK if has_old_text else Ending.UNSURE
     if fits:
         return Ending.SEVERAL
-    if any(each.text == field.before for each in found):
+    if has_old_text:
         return Ending.ALREADY
     return Ending.CHANGED if found else Ending.MISSING
 
 
 def _text(ran: StepExecution) -> str:
-    return "" if ran.is_error else "\n".join(str(block.get("text", "")) for block in ran.content)
+    return "\n".join(str(block.get("text", "")) for block in ran.content)
 
 
-def _title(root: str) -> str:
-    """A window's title, by its first element's words."""
-    return _WINDOW_ROLE.sub("", identity(root))
+def _title(view: str) -> str | None:
+    """The title of the window that a read shows; None when it shows several, a window and its sheet say."""
+    window = _ONE_WINDOW.search(view)
+    if window is None:
+        return None
+    if window[1] is not None:
+        return json.loads(window[1])
+    root = _ROOT.search(view, window.end())
+    if root is None:
+        return None
+    return root[2] if root[1] is None else json.loads(root[1])
 
 
 def _shown(name: str) -> str:

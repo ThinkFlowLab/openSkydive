@@ -13,6 +13,8 @@ class Box:
     text: str = ""
     role: str = "text field"
     secret: bool = False
+    broken: bool = False  # the driver cannot read its text
+    completes: str = ""  # what the app adds to a text by itself
 
 
 @dataclass
@@ -32,6 +34,8 @@ class UndoDesktop:
     after_call: object = None  # and once it ran
     keeps_text: bool = False  # typing is accepted and changes nothing
     first: int = 1  # the number of the first element: another one after each reset
+    root: str = "standard window {}"  # how the first element of a window is shown
+    resets_fail: bool = False
 
     @asynccontextmanager
     async def turn(self):
@@ -53,6 +57,8 @@ class UndoDesktop:
         return {"content": [{"type": "text", "text": out.getvalue()}], "isError": False}
 
     async def reset(self):
+        if self.resets_fail:
+            raise ConnectionError("no answer")
         self.first += 1000
 
     async def close(self):
@@ -94,7 +100,8 @@ class _App:
             return
         each, root, boxes = shown[window or 0]
         print(f"Window {window or 0}, App: \"{self._name}\"; computer.app('instance:7').read(window={window or 0}).\nTree: full")
-        print(f'{root} standard window {each.title}, Actions: "AXRaise"')
+        title = f'"{each.title}"' if "," in each.title else each.title
+        print(f'{root} {self._desktop.root.format(title)}, Actions: "AXRaise"')
         for number, box in boxes.items():
             value = "Protected: true, Value: •••" if box.secret else f'Value: {box.text or chr(34) * 2}'
             print(f"\t{number} {box.role} (text-input) {box.name}, {value}")
@@ -116,6 +123,8 @@ class _Element:
 
     def read_text(self, *, length):
         assert not self.box.secret, "a password field was read"
+        if self.box.broken:
+            raise RuntimeError("this element has no complete captured text source")
         page = SimpleNamespace(text=self.box.text[:length], next="more" if len(self.box.text) > length else None)
         print(page.text)  # as the driver, which shows what it read
         return page
@@ -123,4 +132,4 @@ class _Element:
     def type_text(self, text, *, replace=False):
         self.desktop.typed.append((self.box.name, text))
         if not self.desktop.keeps_text:
-            self.box.text = text if replace else self.box.text + text
+            self.box.text = (text if replace else self.box.text + text) + self.box.completes

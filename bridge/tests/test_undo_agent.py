@@ -1,6 +1,7 @@
 """What "undo that" does to the windows, and what it says."""
 import asyncio
 from contextlib import asynccontextmanager
+from types import SimpleNamespace
 
 import pytest
 
@@ -26,8 +27,9 @@ def shop(*boxes, title="Orders", **more):
 class Bar:
     """The app: one task that left this record behind, then what the person says after it."""
 
-    def __init__(self, desktop, fields=(), not_kept=(), others=(), runs=(), scope=EveryApp(), confirm_all=False, dropped=False):
-        self.desktop, self.events = desktop, []
+    def __init__(self, desktop, fields=(), not_kept=(), others=(), runs=(), scope=EveryApp(), confirm_all=False, dropped=False,
+                 asked="Add an order"):
+        self.desktop, self.events, self.first_request = desktop, [], asked
 
         async def typed(on_event, authorize):
             undo = authorize.undo
@@ -42,7 +44,7 @@ class Bar:
 
         self.agent = Scripted(typed, *runs)
         self.session = Session(self.agent, lambda _: None, scope=scope, confirm_all=confirm_all,
-                               driving=Driving(desktop, lambda _: None))
+                               driving=Driving(desktop, lambda _: None), task_model=("m1", False))
         self.session._emit = self.session._to_the_app(_auto_ack_keys(self.session, self.events))  # noqa: SLF001
 
     async def ends(self, count=1):
@@ -54,7 +56,7 @@ class Bar:
     async def says(self, text="undo that", kind="follow_up", **fields):
         """The first task, unless it ran, and then this: how it ended."""
         if not self.agent.conversations:
-            await self.session.handle(command("start", task="t1", text="Add an order", mode="act"))
+            await self.session.handle(command("start", task="t1", text=self.first_request, mode="act"))
             await self.ends()
         self.events.clear()
         await self.session.handle(command(kind, task="t1", text=text, **fields))
@@ -135,9 +137,9 @@ async def test_a_field_that_has_its_old_text_already_needs_nothing():
 
 
 @pytest.mark.parametrize("desktop", [
-    UndoDesktop({"Notes": [Window("n", [Box("Name", "Ada")])]}), UndoDesktop({"Shop": []}),
+    UndoDesktop({"Notes": [Window("n", [Box("Name", "Ada")])]}),
     shop(Box("City", "Ada")), shop(Box("Name", "Ada", secret=True)), shop(Box("Name", "Ada", role="button"))],
-    ids=["the app has quit", "no window", "another field", "it became a password field", "another control"])
+    ids=["the app has quit", "another field", "it became a password field", "another control"])
 async def test_a_field_that_is_not_there_is_not_looked_for_elsewhere(desktop):
     async with bar(desktop, [kept()]) as said:
         ended = await said.says()
@@ -160,16 +162,53 @@ async def test_of_two_fields_with_the_same_name_the_one_with_the_text_is_meant()
     assert [box.text for box in boxes] == ["Bob", "x"]
 
 
-async def test_a_field_that_cannot_be_read_is_not_said_to_have_changed():
-    desktop = shop(Box("Name", "Ada"))
+@pytest.mark.parametrize("desktop", [shop(Box("Name", "Ada", broken=True)), UndoDesktop({"Shop": []})], ids=["the field", "the window"])
+async def test_what_cannot_be_read_is_said_so(desktop):
     async with bar(desktop, [kept()]) as said:
-        async def renumber(title, code):
-            if "OSD_FIELD" in code:
-                await desktop.reset()
-
-        desktop.before_call = renumber
         ended = await said.says()
-    assert words(ended).startswith("Not found") and desktop.typed == []
+    assert (ended.type, words(ended), desktop.typed) == ("failed", 'Could not be read: "Name". Its window may be closed.', [])
+
+
+async def test_a_list_of_apps_that_fails_starts_no_app_and_blames_no_window(monkeypatch):
+    desktop = shop(Box("Name", "Ada"))
+    desktop._list = lambda: 1 / 0  # noqa: SLF001
+    async with bar(desktop, [kept()]) as said:
+        ended = await said.says()
+    assert ended.type == "failed" and words(ended).startswith("Could not be read") and len(desktop.calls) == 1
+
+
+async def test_another_field_of_the_name_that_cannot_be_read_does_not_matter():
+    boxes = [Box("Name", "Ada"), Box("Name", "Ada", broken=True)]
+    async with bar(shop(*boxes), [kept("x")]) as said:
+        assert (await said.says()).type == "done"
+    assert boxes[0].text == "x"
+
+
+async def test_another_field_with_the_old_text_does_not_make_it_right():
+    boxes = [Box("Name", "Ada Lovelace"), Box("Name", "")]
+    async with bar(shop(*boxes), [kept()]) as said:
+        ended = await said.says()
+        assert words(ended) == 'Left alone, because the text I wrote is no longer there: "Name".'
+        boxes[0].text = "Ada"
+        assert (await said.says()).type == "done", "the old text is still there to be put back"
+    assert boxes[0].text == ""
+
+
+async def test_a_field_typed_into_again_after_a_change_is_told_once():
+    box = Box("Name", "z")
+    async with bar(shop(box), [kept("", "x"), kept("y", "z")]) as said:
+        ended = await said.says()
+        again = await said.says()
+    assert (words(ended), box.text) == ('Put back the text in "Name".', "y")
+    assert words(again) == "There is nothing more to put back."
+
+
+async def test_what_the_last_request_asked_for_is_not_expected_of_the_undo(monkeypatch):
+    monkeypatch.setattr("openskydive_bridge.session.sys", SimpleNamespace(platform="darwin"))
+    async with bar(shop(Box("Name", "Ada")), [kept()], asked="把“Name”改为“Ada”，把“City”改为“Bob”") as said:
+        ended = await said.says()
+    assert (ended.type, words(ended)) == ("done", 'Put back the text in "Name".')
+    assert said.session._last_request == "undo that"  # noqa: SLF001 - what a sentence said meanwhile may follow
 
 
 async def test_when_two_fields_fit_neither_is_touched():
@@ -185,6 +224,53 @@ async def test_every_window_of_the_app_is_looked_through():
     async with bar(desktop, [kept("x")]) as said:
         assert (await said.says()).type == "done"
     assert box.text == "x"
+
+
+@pytest.mark.parametrize("title, root", [
+    ("Orders", "standard window {}"), ("Orders (archive)", "window (reports focus) {}"), ("(3) Inbox", "window {}"), ("Orders, 2 open", "window (focusable) {}"),
+    ("Re: Orders", "dialog {}"), ("Orders", "标准窗口 {}"), ("My  Orders", "frame {}")])
+async def test_in_the_same_window_it_does_not_ask(title, root):
+    async with bar(shop(Box("Name", "Ada"), title=title, root=root), [kept(window=title)]) as said:
+        assert (await said.says()).type == "done"
+
+
+@pytest.mark.parametrize("before, now, root", [
+    ("Orders", "Orders (archive)", "standard window {}"), ("Orders", "My Orders", "window {}"), ("Orders", "Orders, 2 open", "window {}"),
+    ("Inbox", "(3) Inbox", "window {}"), ("Orders", "(draft) Orders", "window (reports focus) {}"), ("Orders", "Orders", "fenêtre standard {}")])
+async def test_with_any_other_title_or_an_unsure_one_it_asks(before, now, root):
+    async with bar(shop(Box("Name", "Ada"), title=now, root=root), [kept(window=before)]) as said:
+        saying = asyncio.ensure_future(said.says())
+        assert now in (await said.asked()).fields["question"]
+        await said.answer(False)
+        await saying
+    assert said.desktop.typed == []
+
+
+async def test_a_window_whose_title_the_driver_does_not_give_is_asked_about_without_it():
+    desktop, whole = shop(Box("Name", "Ada")), UndoDesktop.call
+    async with bar(desktop, [kept()]) as said:
+        async def with_a_sheet(title, code):
+            answer = await whole(desktop, title, code)
+            answer["content"][0]["text"] = answer["content"][0]["text"].replace("Window 0, App: \"Shop\";", 'App: "Shop";')
+            return answer
+
+        desktop.call = with_a_sheet
+        saying = asyncio.ensure_future(said.says())
+        question = await said.asked()
+        await said.answer(True)
+        await saying
+    assert question.fields["question"] == 'Put back the text in "Name"?' and desktop.typed == [("Name", "")]
+
+
+async def test_with_more_windows_than_it_looks_through_it_asks():
+    boxes = [Box("Name", "Ada" if at in (0, 6) else "") for at in range(7)]
+    desktop = UndoDesktop({"Shop": [Window("Orders", [box]) for box in boxes]})
+    async with bar(desktop, [kept("x")]) as said:
+        saying = asyncio.ensure_future(said.says())
+        await said.asked()
+        await said.answer(False)
+        await saying
+    assert desktop.typed == []
 
 
 @pytest.mark.parametrize("allow", [True, False])
@@ -221,6 +307,27 @@ async def test_an_app_that_does_not_take_the_text_is_told_about(monkeypatch):
         ended = await said.says()
     assert (ended.type, said.desktop.typed) == ("failed", [("Name", "x")])
     assert words(ended) == 'Not sure that the old text is back: "Name". Please look at it.'
+
+
+async def test_a_text_that_the_app_completes_is_not_said_to_be_the_person_s(monkeypatch):
+    monkeypatch.setattr("openskydive_bridge.undo_agent.AGAIN_S", 0)
+    async with bar(shop(Box("Name", "Ada", completes=", Germany")), [kept("Berlin")]) as said:
+        ended = await said.says()
+    assert words(ended) == 'Not sure that the old text is back: "Name". Please look at it.'
+
+
+async def test_a_text_that_shows_letter_by_letter_counts(monkeypatch):
+    monkeypatch.setattr("openskydive_bridge.undo_agent.AGAIN_S", 0)
+    box, shown = Box("Name", "Ada"), ["Ber", "Berl", "Berlin"]
+    desktop = shop(box)
+
+    async def slowly(title, code):
+        if desktop.typed and shown:
+            box.text = shown.pop(0)
+
+    desktop.before_call = slowly
+    async with bar(desktop, [kept("Berlin")]) as said:
+        assert (await said.says()).type == "done"
 
 
 async def test_a_text_that_the_app_shows_late_counts(monkeypatch):
@@ -263,6 +370,20 @@ async def test_every_part_is_told_and_the_other_steps_are_named():
         "Not undone: Click Save, Press Return, Click Next and 2 more.", "There was more than I keep, so some of it is not undone."]
 
 
+async def test_names_are_cut_only_past_the_limit():
+    async with bar(shop(Box("Name", "Ada")), [kept()], [("edit " + "n" * 60, Why.CUT)], ["A", "B", "C"]) as said:
+        ended = await said.says()
+    assert "n" * 60 + '"' in words(ended) and words(ended).endswith("Not undone: A, B, C.")
+
+
+async def test_what_was_told_once_is_not_told_again():
+    box = Box("Name", "Bob")
+    async with bar(shop(box), [kept()], [("text field City", Why.CUT)], ["Click Save"], dropped=True) as said:
+        await said.says()
+        box.text = "Ada"
+        assert words(await said.says()) == 'Put back the text in "Name".'
+
+
 async def test_a_second_undo_says_that_nothing_is_left():
     async with bar(shop(Box("Name", "Ada")), [kept()], [("text field City", Why.CUT)]) as said:
         await said.says()
@@ -281,24 +402,25 @@ async def test_a_field_that_was_not_found_can_be_put_back_once_its_window_is_ope
     assert box.text == "x"
 
 
-@pytest.mark.parametrize("when, at", [("Look at the window", "before_call"), ("Put back", "before_call"), ("Put back", "after_call")])
+@pytest.mark.parametrize("when, at", [("List the running", "before_call"), ("Look at the window", "before_call"), ("Put back", "before_call"), ("Put back", "after_call"),
+                                      ("OSD_FIELD", "after_typing")])
 async def test_a_pause_holds_it_and_then_it_goes_on_with_the_new_numbers(when, at):
     box, paused = Box("Name", "Ada"), []
     desktop = shop(Box("City"), box)
     async with bar(desktop, [kept("x")]) as said:
         async def pause(title, code):
-            if when in title and not paused:
+            if when in title + code and not paused and (at != "after_typing" or desktop.typed):
                 paused.append(title)
                 await said.session.handle(command("pause", task="t1"))
                 await asyncio.sleep(5)
 
-        setattr(desktop, at, pause)
+        setattr(desktop, "before_call" if at == "after_typing" else at, pause)
         saying = asyncio.ensure_future(said.says())
         async with asyncio.timeout(5):
             while desktop.first == 1:
                 await asyncio.sleep(0.001)
         await asyncio.sleep(0.02)
-        assert box.text == ("x" if at == "after_call" else "Ada") and not saying.done()
+        assert box.text == ("Ada" if at == "before_call" else "x") and not saying.done()
         await said.session.handle(command("resume", task="t1"))
         ended = await saying
     assert (ended.type, words(ended)) == ("done", 'Put back the text in "Name".')
@@ -323,6 +445,71 @@ async def test_a_stop_ends_it_and_the_rest_can_still_be_put_back():
         assert [box.text for box in boxes] == ["Ada", "2"]
         ended = await said.says()
     assert (ended.type, words(ended)) == ("done", 'Put back the text in "A".') and boxes[0].text == "1"
+
+
+async def test_a_pause_while_the_question_is_open_ends_what_ran_and_asks_again():
+    box = Box("Name", "Ada")
+    desktop = shop(box)
+    async with bar(desktop, [kept("x", window="Invoices")]) as said:
+        saying = asyncio.ensure_future(said.says())
+        first = await said.asked()
+        await said.session.handle(command("pause", task="t1"))
+        async with asyncio.timeout(5):
+            while desktop.first == 1:
+                await asyncio.sleep(0.001)
+        await said.session.handle(command("resume", task="t1"))
+        await said.session.handle(command("answer", task="t1", id=first.fields["id"], allow=True))
+        async with asyncio.timeout(5):
+            while (await said.asked()).fields["id"] == first.fields["id"]:
+                await asyncio.sleep(0.001)
+        assert box.text == "Ada", "a yes from before the pause types nothing"
+        assert (await said.answer(True)).type == "done"
+        await saying
+    assert box.text == "x"
+
+
+async def test_a_reset_that_the_driver_does_not_confirm_is_told():
+    desktop = shop(Box("Name", "Ada"), resets_fail=True)
+    async with bar(desktop, [kept()]) as said:
+        said.session._driving.worker.looks_only = True  # noqa: SLF001 - as a dry run leaves it
+        saying = asyncio.ensure_future(said.says())
+        async with asyncio.timeout(5):
+            while not desktop.calls:
+                await asyncio.sleep(0)
+        await said.session.handle(command("pause", task="t1"))
+        await asyncio.sleep(0.02)
+        await said.session.handle(command("resume", task="t1"))
+        ended = await saying
+    assert ended.type == "done" and "could not confirm" in words(ended)
+
+
+async def test_when_the_driver_breaks_the_task_ends_and_its_worker_is_reset():
+    desktop = shop(Box("Name", "Ada"))
+    async with bar(desktop, [kept()]) as said:
+        async def breaks(title, code):
+            raise ConnectionError("driver exited")
+
+        desktop.before_call = breaks
+        assert (await said.says()).type == "failed"
+        await asyncio.sleep(0.02)
+        assert desktop.first > 1
+        desktop.before_call = None
+        assert (await said.says()).type == "done"
+
+
+async def test_no_text_is_kept_past_its_time_after_an_undo_that_left_a_field(monkeypatch):
+    monkeypatch.setattr("openskydive_bridge.session.KEEP_S", 0.1)
+    async with bar(shop(Box("Name", "Bob")), [kept("old-text")]) as said:
+        assert (await said.says()).type == "failed"
+        await asyncio.sleep(0.15)
+        assert "old-text" not in repr(vars(said.session)) and "old-text" not in repr(vars(said.session._instant_agent.undo))  # noqa: SLF001
+
+
+async def test_with_private_mode_chosen_no_other_app_is_read():
+    async with bar(shop(Box("Name", "Ada")), [kept()], runs=[plays()]) as said:
+        await said.session.handle(command("private_mode", on=True))
+        await said.says()
+    assert said.desktop.calls == [] and len(said.agent.conversations) == 2
 
 
 async def test_with_every_step_asked_about_it_asks_once():

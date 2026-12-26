@@ -369,11 +369,9 @@ class Session:
 
     async def _without_model(self, command: Command) -> bool:
         """Whether the request is an instant command or asks to undo the typing, which then runs here."""
-        if self._private or command.fields.get("early") is True:
-            return False
         if await self._undone(command):
             return True
-        if not self._instant or self._brain_stopped:
+        if not self._instant or self._brain_stopped or self._private or command.fields.get("early") is True:
             return False
         started_at = time.perf_counter()
         planned = await self._instant_step(command)
@@ -385,11 +383,15 @@ class Session:
 
     async def _undone(self, command: Command) -> bool:
         """Whether the request asks to undo what the last one typed, which then runs here."""
-        if self._driving is None or self._mode != "act" or not self._undo.typed or not asks_undo(command.text):
+        if self._driving is None or self._private or command.fields.get("early") is True:
             return False
+        if self._mode != "act" or not self._undo.typed or not asks_undo(command.text):
+            return False
+        self._asked_for = command.text
         self._clear_instant_cache()
         self._unheard.setdefault(command.task, deque(maxlen=UNHEARD_MOST))
-        await self._begin(command.task, command.text, UndoAgent(self._undo, self._driving), pictures=_shows_pictures(command))
+        agent = UndoAgent(self._undo, self._driving, one_app=isinstance(self._scope, OneApp))
+        await self._begin(command.task, command.text, agent, pictures=_shows_pictures(command))
         return True
 
     async def _ask(self, command: Command, text: str) -> None:

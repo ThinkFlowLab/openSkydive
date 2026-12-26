@@ -233,7 +233,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     reads the fields with the same name in that app and types the old text, and the log gets these texts too. Neither the model nor the run logs get them.
   - In memory it keeps at most 50 fields of your last request, with the old and the new text, the field's name, the app and the window
     title, and the titles of the other steps. It forgets a text once it is put back, and all of it when you make the next request that may act (a command that needs no model, such as “next tab”, does not count), when you turn Private mode on
-    or off, when you quit, and 10 minutes after the request ended.
+    or off, when you quit, and 10 minutes after the request ended (an undo that is still going on then finishes first).
 - **What the driver keeps in memory:** on macOS and Windows the driver keeps running after a task that ended as usual, so
   that the next task starts at once. It holds the numbers it gave to apps, windows and elements, with what it read about
   them, and openSkydive keeps what these showed. What the task's code stored and the pictures it took are dropped. The rest
