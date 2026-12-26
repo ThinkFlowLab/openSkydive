@@ -30,6 +30,7 @@ def tried(browser: Browser, out: Path, label: str, private: str | None, prints_n
         os.environ.pop("OPENSKYDIVE_RUN_LOGS", None)
     bridge, last = bridge_task.Bridge(out, label, private_app=private), None
     for text in words:
+        time.sleep(1)
         before, asked = browser.window().front.scroll, len(model.requests)
         kind = {"type": "start", "mode": "act"} if last is None else {"type": "follow_up", "previous_request": last, "previous_summary": ""}
         bridge.send({**kind, "task": TASK, "text": text})
@@ -58,9 +59,14 @@ def main() -> None:
     out = Path(sys.argv[1]).resolve()
     out.mkdir(parents=True, exist_ok=True)
     bridge_task.subprocess = SimpleNamespace(Popen=start, PIPE=subprocess.PIPE, STDOUT=subprocess.STDOUT)
-    for label, private in (("first-1", None), ("first-2", None), ("private", "Google Chrome")):
+    for label, words in (
+        ("prompt", ("reset zoom",)),
+        ("no-wheel", ("reset zoom", "tab one", "zoom in", "地址栏", "tab two", "find on this page")),
+        ("wheel", ("reset zoom", "scroll down", "tab one", "地址栏", "tab two", "find on this page")),
+        ("wheel-then-keys", ("reset zoom", "scroll down", "tab 2", "zoom in", "tab one", "地址栏", "tab two")),
+    ):
         browser = Browser((), Clock(time.monotonic, time.sleep))
-        tried(browser, out, label, private, True, ("reset zoom", "scroll down", "tab 2", "scroll down"))
+        tried(browser, out, label, None, True, words)
         browser.close()
     os._exit(0)
 
