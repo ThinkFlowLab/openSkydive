@@ -14,7 +14,7 @@ from .test_always_ask import agreement
 
 TREE = ('Window 0: "Form", App: "Notes"; window=0\nTree: full\n\t0 standard window Form\n\t4 text field Name\n'
         "\t5 button Next\n\t6 button Send\n\t7 button Buy +¥30\n")
-APPS = Apps(commands=names(["Terminal"]), launchers=names(["SearchHost"]), others=names(["Notes"]), front_name="Notes")
+APPS = Apps(commands=names(["Terminal"]), launchers=names(["SearchHost"]), others=names(["Notes", "Wizard"]), front_name="Notes")
 POINT = 'computer.click(target=computer.app("Notes").point((40, 30), window=0))'
 
 
