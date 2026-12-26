@@ -101,7 +101,7 @@ def decide(messages: list[dict], at: list[int] | None) -> tuple[str, dict]:
 
 def _reply(name: str, args: dict, number: int) -> str:
     """An answer as a chat-completions stream, with what the brain reads of it."""
-    call = {"index": 0, "id": f"call_{number}", "function": {"name": name, "arguments": json.dumps(args)}}
+    call = {"index": number, "id": f"call_{number}", "function": {"name": name, "arguments": json.dumps(args)}}
     answer = {"choices": [{"delta": {"tool_calls": [call]}, "finish_reason": "tool_calls"}]}
     return f"data: {json.dumps(answer)}\n\ndata: [DONE]\n\n"
 
@@ -144,25 +144,26 @@ class Shop(DryPage):
     def __init__(self) -> None:
         super().__init__()
         self.ready: dict[int, list[int]] = {}
+        self.shown = threading.Condition()
 
     def document(self) -> bytes:
         return Path(__file__).with_suffix(".html").read_bytes()
 
     def apply(self, op: dict) -> None:
         if op["op"] == "ready":
-            self.ready[op["n"]] = op["at"]
+            with self.shown:
+                self.ready[op["n"]] = op["at"]
+                self.shown.notify_all()
         else:
             self.ops.append({**op, "at": time.monotonic()})
 
     def begin(self, number: int, counts: bool, after_s: float, reacts: bool) -> list[int]:
         """Shows this trial. Returns the button's middle on the grid that the model points on."""
         self.state = {"n": number, "counts": counts, "after": round(after_s * 1000), "reacts": reacts}
-        until = time.monotonic() + OPENS_WITHIN_S
-        while number not in self.ready:
-            if time.monotonic() > until:
+        with self.shown:
+            if not self.shown.wait_for(lambda: number in self.ready, OPENS_WITHIN_S):
                 print(f"the page did not show trial {number}", file=sys.stderr)
                 raise SystemExit(2)
-            time.sleep(0.05)
         return self.ready[number]
 
     def clicks(self, number: int) -> list[dict]:
@@ -237,7 +238,7 @@ def trials(bridge: Bridge, shop: Shop, shopper: Shopper, repeats: int, log) -> I
         elif kind == "now":
             late[aim] = first_look_s(clicks, shopper.asked) + LATE_S
         yield {"trial": number, "kind": kind, "aim": aim, "ending": ended, "result": came, "late_s": round(late[aim], 2),
-               "seconds": round(time.monotonic() - began, 1), "clicks": clicks}
+               "seconds": round(time.monotonic() - began, 2), "clicks": clicks}
 
 
 def run(out: Path, repeats: int) -> list[dict]:

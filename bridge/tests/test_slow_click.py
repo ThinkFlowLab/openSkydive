@@ -6,9 +6,12 @@ import io
 import json
 import queue
 import re
+import subprocess
+import sys
 import threading
 import time
 import urllib.request
+from types import SimpleNamespace
 
 import pytest
 
@@ -297,6 +300,21 @@ def test_a_task_that_does_not_end_is_stopped(played, tmp_path, monkeypatch):
     with (tmp_path / "log").open("w") as log:
         assert slow_click.ending(played, "slow1", log) == "no end"
     assert played.sent[-1] == {"type": "stop", "task": "slow1"}
+
+
+@pytest.mark.parametrize("left, ended", [(0.5, "done"), (0.0, "no end")])
+def test_a_task_is_followed_until_its_time_is_up(left, ended, played, tmp_path, monkeypatch):
+    times = iter([0.0, slow_click.TRIAL_S - left])
+    monkeypatch.setattr(slow_click, "time", SimpleNamespace(monotonic=lambda: next(times)))
+    monkeypatch.setattr(played, "send", played.sent.append)
+    played.q.put((0.0, json.dumps({"type": "done", "task": "slow1"})))
+    with (tmp_path / "log").open("w") as log:
+        assert slow_click.ending(played, "slow1", log) == ended
+
+
+def test_a_run_that_breaks_early_does_not_keep_the_computer_waiting():
+    script = f"import sys; sys.path[:0] = {sys.path!r}; import slow_click; slow_click.Shopper()"
+    assert subprocess.run([sys.executable, "-c", script], timeout=30).returncode == 0
 
 
 def test_a_page_that_does_not_open_ends_the_run_which_then_says_nothing(monkeypatch, capsys):
