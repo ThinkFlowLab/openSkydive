@@ -77,7 +77,7 @@ def test_a_risky_label_is_not_let_go_with_the_oldest_numbers():
     labels = ElementLabels()
     labels.saw("Tree: full\n\t5 button Delete\n")
     labels.saw(flood)
-    assert len(labels._words) == MAX_ELEMENTS
+    assert len(labels._task.words) == MAX_ELEMENTS
     assert needs_confirmation("Press it", "app.element(5).click()", label=labels.of("app.element(5).click()"))
 
 
@@ -85,8 +85,8 @@ def test_the_risky_labels_are_bounded_too():
     labels = ElementLabels()
     labels.saw("Tree: full\n" + "".join(f"\t{n} button Delete {i}\n" for n in range(MAX_RISKY + 50)
                                         for i in range(RISKY_PER_ELEMENT + 2)))
-    assert len(labels._risky) == MAX_RISKY
-    assert all(len(ws) == RISKY_PER_ELEMENT for ws in labels._risky.values())
+    assert len(labels._task.risky) == MAX_RISKY
+    assert all(len(ws) == RISKY_PER_ELEMENT for ws in labels._task.risky.values())
 
 
 # The table as it was before review 7 (origin/main d034ec9), to check nothing it asked about is asked less.

@@ -585,6 +585,35 @@ def resolve(code: str, names: dict | None = None) -> Resolved:
     return walk.result
 
 
+def bound_apps(code: str, names: dict | None = None) -> set[int | str | None]:
+    """Every app this code binds or takes from a name of an earlier call, by its number, name or id as written; None among
+    them for one that is not written out."""
+    names = names or {}
+    try:
+        nodes = list(ast.walk(ast.parse(code)))
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return {None}
+    called = {id(node.func): node for node in nodes if isinstance(node, ast.Call)}
+    found: set[int | str | None] = set()
+    for node in nodes:
+        match node:
+            case ast.Attribute(attr="app"):
+                match called.get(id(node)):
+                    case ast.Call(args=[ast.Constant(value=int() | str() as app)], keywords=[]):
+                        found.add(app)
+                    case ast.Call(args=[], keywords=[ast.keyword(arg="name", value=ast.Constant(value=int() | str() as app))]):
+                        found.add(app)
+                    case _:
+                        found.add(None)
+            case ast.Name(id=name, ctx=ast.Load()) if name in names:
+                match names[name]:
+                    case App(literal=app) | Element(app=app):
+                        found.add(app)
+                    case _Unresolved() | _Function(acts=True):
+                        found.add(None)
+    return found
+
+
 class Bindings:
     """The names the calls of one driver session left in its worker, as far as this can name them."""
 
@@ -596,6 +625,10 @@ class Bindings:
         if session != self._session:
             self._session, self._names = session, {}  # a new driver session: the worker's names are gone
         return dict(self._names)
+
+    def forget(self) -> None:
+        """The worker was told to drop every name, and stays."""
+        self._names = {}
 
     def ran(self, code: str, session: object, *, whole: bool) -> None:
         """A call was sent in this session. ``whole``: it ran to its end; else any of its bindings may or may not

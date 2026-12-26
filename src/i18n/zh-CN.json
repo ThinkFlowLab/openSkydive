@@ -928,6 +928,8 @@
       "instantFailed": "快捷桌面操作失败。",
       "wechatEmpty": "微信消息框仍为空，请检查联系人和草稿。",
       "wechatNotSent": "微信提示发送失败，请先核对会话。",
+      "stepNotSent": "这一步没有做成：{step}。openSkydive 无法确定输入会产生什么结果。",
+      "stepNotSentPlain": "有一步没有做成。openSkydive 无法确定输入会产生什么结果。",
       "noSdk": "项目尚未创建，请先选择 SDK。",
       "blockedSave": "已阻止未要求的保存，请核对编辑内容。",
       "blockedSubmit": "已阻止未要求的提交，请核对编辑内容。",

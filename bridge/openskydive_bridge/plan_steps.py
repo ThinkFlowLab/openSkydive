@@ -197,11 +197,15 @@ _ORDER = ("super", "ctrl", "alt", "shift")
 # Chords with a modifier that only edit, select or move within what has the focus. Any other chord with
 # a modifier is asked about: a list of the dangerous ones is never complete (one more modifier, another
 # desktop's binding), a list of the harmless ones can be.
-# Not ctrl+c or ctrl+z: in a terminal they interrupt and suspend.
+# Ctrl+C and Ctrl+Z interrupt and suspend in a terminal: there, every key is asked about (runs_commands.py). So are
+# Ctrl+N, Ctrl+Shift+N and Ctrl+T, which elsewhere open something empty, and Ctrl+S, which saves the file that is open or
+# asks for a name: replacing another file is asked about where the app asks (gate.py).
 _NAVIGATION = ("left", "right", "up", "down", "home", "end", "pageup", "pagedown")
+# Not asked about, but what follows needs a check first.
+_MAY_OPEN = frozenset({"ctrl+n", "ctrl+shift+n", "ctrl+t", "ctrl+s"})
 _SAFE_CHORDS = frozenset(
     [f"{m}+{k}" for m in ("super", "ctrl") for k in ("a", "x", "v", "y", "f", "g", *_NAVIGATION)]
-    + [f"super+{k}" for k in ("c", "z")]
+    + [f"super+{k}" for k in ("c", "z")] + [f"ctrl+{k}" for k in ("c", "z")] + [*_MAY_OPEN]
     + [f"{m}+shift+{k}" for m in ("super", "ctrl") for k in ("z", "g", *_NAVIGATION)]
     + [f"shift+{k}" for k in ("tab", *_NAVIGATION)]
     + [f"alt+{k}" for k in _NAVIGATION] + [f"alt+shift+{k}" for k in _NAVIGATION]
@@ -1087,7 +1091,7 @@ def may_open_a_window(step: Step) -> bool:
         name = normalize_chord(step.text or "")
     except ValueError:
         return True
-    return name in _PRESSES or ("+" in name and name not in _SAFE_CHORDS and not _typing(name))
+    return name in _PRESSES or name in _MAY_OPEN or ("+" in name and name not in _SAFE_CHORDS and not _typing(name))
 
 
 _SELECT_ALL = frozenset({"super+a", "ctrl+a"})

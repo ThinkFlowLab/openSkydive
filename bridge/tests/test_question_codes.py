@@ -1,5 +1,7 @@
 """The fixed parts of the questions before a step say which sentence they are; the model's own title of a step has no code."""
 
+from dataclasses import replace
+
 import pytest
 
 from openskydive_bridge.confirmation import allow_label, question_for, take_over_question
@@ -94,6 +96,8 @@ def test_each_place_in_a_window_has_its_own_code(area, words, code, share):
 
 
 APPS = Apps(commands=names(["Terminal", "Console"]), others=names(["Notes"]), front_name="Notes")
+BESIDE = replace(APPS, open=True)  # an open app that no list has may then be that terminal, under another name
+ODD = 'Window 0: "A title", App: "Odd"; computer.app(\'instance:0A1B:107\').read(window=0).'
 TERMINAL, CONSOLE = "computer.app('Terminal')", "computer.app('Console')"
 RUN, PRESS = ["ask.run"], ["ask.press"]
 
@@ -115,7 +119,8 @@ RUN, PRESS = ["ask.run"], ["ask.press"]
 ])
 def test_what_a_step_runs_is_put_together_from_sentences_with_codes(code, question, expected):
     typed = CommandInput(lambda: APPS, lambda text: text, lambda number: [])
-    found = typed.found(typed.reading(code, lambda number: None), APPS, None)
+    typed.saw(ODD)
+    found = typed.found(typed.reading(code, lambda number: None), BESIDE, None)
     assert found.question == question and codes(found.question.say) == expected
 
 
@@ -126,5 +131,6 @@ def test_what_a_step_runs_is_put_together_from_sentences_with_codes(code, questi
 ])
 def test_a_click_where_commands_run_is_told_beside_the_title(app, step, text, code):
     typed = CommandInput(lambda: APPS, lambda text: text, lambda number: ["button"])
-    found = typed.found(typed.reading(f"computer.app('{app}').element(7).click()", lambda number: None), APPS, None)
+    typed.saw(ODD)
+    found = typed.found(typed.reading(f"computer.app('{app}').element(7).click()", lambda number: None), BESIDE, None)
     assert found.question is None and found.about(step) == text and found.about(step).code == code

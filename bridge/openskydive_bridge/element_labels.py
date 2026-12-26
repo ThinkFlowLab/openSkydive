@@ -50,6 +50,7 @@ MAX_ELEMENTS = 5_000
 PER_ELEMENT = 4
 MAX_RISKY = 2 * MAX_ELEMENTS
 MAX_VERDICTS = 20_000
+MADE_OF = 5  # how many variables a text may be put together through, one from another
 RISKY_PER_ELEMENT = 2
 _MARK = re.compile(LEAD)
 _CAMEL = re.compile(r"(?<=[a-z])(?=[A-Z])")
@@ -172,13 +173,80 @@ def text_inside(words: str) -> int | None:
     return int(found[1]) if found else None
 
 
-class ElementLabels:
+class _Seen:
+    """The words of the elements some trees showed, by number."""
+
     def __init__(self):
-        self._words: OrderedDict[int, list[str]] = OrderedDict()  # ordinary labels, latest first
-        self._risky: OrderedDict[int, list[str]] = OrderedDict()  # labels the gate asks about
+        self.words: OrderedDict[int, list[str]] = OrderedDict()  # ordinary labels, latest first
+        self.risky: OrderedDict[int, list[str]] = OrderedDict()  # labels the gate asks about
+
+    def add(self, number: int, ordinary: list[str], risky: list[str]) -> None:
+        """``ordinary``: latest first."""
+        if ordinary:
+            earlier = self.words.pop(number, [])
+            self.words[number] = (ordinary + [w for w in earlier if w not in ordinary])[:PER_ELEMENT]
+        elif number in self.words:
+            self.words.move_to_end(number)
+        if risky:
+            earlier = self.risky.pop(number, [])
+            self.risky[number] = (earlier + [w for w in risky if w not in earlier])[:RISKY_PER_ELEMENT]
+        elif number in self.risky:
+            self.risky.move_to_end(number)  # seen again: let go no sooner than the ordinary table would
+
+    def trim(self) -> None:
+        while len(self.words) > MAX_ELEMENTS:
+            self.words.popitem(last=False)  # the numbers not seen for longest
+        while len(self.risky) > MAX_RISKY:
+            self.risky.popitem(last=False)
+
+    def of(self, number: int) -> list[str]:
+        return self.risky.get(number, []) + self.words.get(number, [])
+
+    def keep(self, numbers: set[int]) -> None:
+        for table in (self.words, self.risky):
+            for number in [n for n in table if n not in numbers]:
+                del table[number]
+
+
+class ElementLabels:
+    """What the elements showed, in this task and in earlier ones of the same driver session. A session never gives a number
+    twice, so a number that a step writes names the same element also when an earlier task read it. Where a step does not
+    say its element (a name worked out), only what this task read is a reason to ask the user."""
+
+    def __init__(self):
+        self._task, self._earlier = _Seen(), _Seen()
         # Numbers last seen as items of a menu or popup that belongs to a window (a context menu): it closes when the
         # person answers a question about one of them, so such an item is not asked about (authorizer.MENU_CLOSES).
         self._menu: OrderedDict[int, None] = OrderedDict()
+        self._current: set[int] | None = None  # the numbers seen since the driver last began anew; None: all of them
+        self._app: dict[int, str] = {}  # the app of each number the gate asks about, where the read says one
+        self._apps: set[str] = set()  # every app read in this driver session
+        self.highest = 0  # the highest number seen: how many the driver has given
+
+    def renumbered(self, working: bool = False) -> None:
+        """The driver gives new numbers from here on. ``working``: a task goes on, which keeps what it read until it ends:
+        one question too many is safe."""
+        self._earlier, self.highest = _Seen(), 0
+        self._current = set()
+        if not working:
+            self.task_ended()
+
+    def new_task(self) -> None:
+        for number in {**self._task.words, **self._task.risky}:
+            self._earlier.add(number, self._task.words.get(number, []), self._task.risky.get(number, []))
+        self._earlier.trim()
+        self._task = _Seen()
+
+    def task_ended(self) -> None:
+        """What the task read before the driver began anew goes with it."""
+        if self._current is None:
+            return
+        self._task.keep(self._current)
+        for table in (self._menu, self._app):
+            for number in [n for n in table if n not in self._current]:
+                del table[number]
+        self._apps = set(self._app.values())
+        self._current = None
 
     def saw(self, result: Any, *, element: bool | None = None) -> None:
         """A call's or a read's result: the words of each element in the tree it holds, if any.
@@ -189,41 +257,43 @@ class ElementLabels:
         if "Tree:" not in text or len(text) > MAX_TEXT:
             return
         windows = "" if element else without_element_reads(text)  # where a menu can be seen whole
+        if element and (read := _ELEMENT_READ.match(text)):  # what it is now, not what an earlier task saw
+            for table in (self._earlier.words, self._earlier.risky):
+                table.pop(int(read[1]), None)
+        apps = {name.casefold() for name in _APP_READ.findall(text)}
+        self._apps |= apps
         for number, labels in _tree_labels(text).items():
-            if labels.ordinary:
-                earlier = self._words.pop(number, [])
-                latest = labels.ordinary[::-1]
-                self._words[number] = (latest + [w for w in earlier if w not in latest])[:PER_ELEMENT]
-            elif number in self._words:
-                self._words.move_to_end(number)
-            if labels.risky:
-                earlier = self._risky.pop(number, [])
-                self._risky[number] = (earlier + [w for w in labels.risky if w not in earlier])[:RISKY_PER_ELEMENT]
-            elif number in self._risky:
-                self._risky.move_to_end(number)  # seen again: let go no sooner than the ordinary table would
+            self.highest = max(self.highest, number)
+            if self._current is not None:
+                self._current.add(number)
+            self._task.add(number, labels.ordinary[::-1], labels.risky)
+            if labels.risky and len(apps) == 1:
+                self._app[number] = next(iter(apps))
         for number, in_menu in (_menu_items(windows) if "Tree:" in windows else {}).items():
             self._menu.pop(number, None)
             if in_menu:
                 self._menu[number] = None
         while len(self._menu) > MAX_ELEMENTS:
             self._menu.popitem(last=False)
-        while len(self._words) > MAX_ELEMENTS:
-            self._words.popitem(last=False)  # the numbers not seen for longest
-        while len(self._risky) > MAX_RISKY:
-            self._risky.popitem(last=False)
+        self._task.trim()
+        if len(self._app) > 2 * MAX_RISKY:
+            self._app = {n: app for n, app in self._app.items() if n in self._task.risky or n in self._earlier.risky}
 
     def words(self, number: int) -> list[str]:
-        """Every label this element number had in the trees seen so far."""
-        return self._risky.get(number, []) + self._words.get(number, [])
+        """Every label this element number had in the trees seen so far, this task's first."""
+        task, earlier = self._task, self._earlier
+        found = [*task.risky.get(number, []), *earlier.risky.get(number, []), *task.of(number), *earlier.of(number)]
+        return list(dict.fromkeys(found))
 
     def now(self, number: int) -> str:
         """The label this element number had when last seen, unless it was one the gate asks about."""
-        return next(iter(self._words.get(number, [])), "")
+        return next(iter(self._task.words.get(number) or self._earlier.words.get(number, [])), "")
 
     def around(self, number: int) -> int | None:
         """The button last seen with ``number`` as the text inside it, in whichever app."""
-        latest = chain(((n, words[-1]) for n, words in reversed(self._risky.items())),
-                       ((n, words[0]) for n, words in reversed(self._words.items())))
+        latest = chain.from_iterable(chain(((n, words[-1]) for n, words in reversed(seen.risky.items())),
+                                           ((n, words[0]) for n, words in reversed(seen.words.items())))
+                                     for seen in (self._task, self._earlier))
         return next((n for n, words in latest if words.startswith("button ") and text_inside(words) == number), None)
 
     def of(self, code: str) -> str:
@@ -231,25 +301,39 @@ class ElementLabels:
         on, for a rule that stops a step without asking."""
         return self._lines(_written_numbers(code))
 
-    def to_ask_about(self, code: str, possible: Iterable[int] = ()) -> str:
+    def to_ask_about(self, code: str, possible: Iterable[int] = (), apps: set[str] | None = None) -> str:
         """The same, with the elements the code may act on (``_guessed_numbers``, and ``possible``, those found by
-        element_numbers.py): one question too many is safe. Text that is only typed names no element."""
+        element_numbers.py): one question too many is safe. ``apps``: the step's apps, None where it does not say them.
+        A number that it only may act on is not one that an earlier task read in another app. An element that it names by its
+        text may be a button that an earlier task read in one of the ``apps``. Text that is only typed names no element."""
         code = typed_text(code).code
         names, unsaid = _names(code)
-        named = self._named(names)
+        named = self._named(names, apps)
         # Which element is not said: any that a tree showed, so one that is asked about is enough.
-        shown = [words for labels in self._risky.values() for words in labels[:1]][:1] if unsaid else []
-        lines = self._lines([*_written_numbers(code), *_guessed_numbers(code), *possible])
-        return "\n".join(filter(None, [lines, *named, *shown]))
+        shown = [words for labels in self._task.risky.values() for words in labels[:1]][:1] if unsaid else []
+        written, possible = _written_numbers(code), [*possible]
+        lines = self._lines([*written, *(n for n in possible if not self._elsewhere(n, apps))])
+        guessed = [w for n in dict.fromkeys([*_guessed_numbers(code), *possible]) for w in self._task.of(n)]
+        return "\n".join(filter(None, [lines, *guessed, *named, *shown]))
 
-    def asked_about(self) -> str:
-        """Every label seen so far that the gate asks about, one line each."""
-        return "\n".join(dict.fromkeys(w for words in self._risky.values() for w in words))
+    def asked_about(self, apps: set[str] | None = None) -> str:
+        """Every label the gate asks about that this task saw, and those that an earlier task saw in the step's ``apps``
+        (None: it does not say them), one line each."""
+        earlier = (words for n, words in self._earlier.risky.items() if not self._elsewhere(n, apps))
+        return "\n".join(dict.fromkeys(w for words in chain(self._task.risky.values(), earlier) for w in words))
+
+    def _elsewhere(self, number: int, apps: set[str] | None) -> bool:
+        """Whether this element is surely in none of these apps: each is one that was read, under another name."""
+        return bool(apps) and apps <= self._apps and number in self._app and self._app[number] not in apps
+
+    def _earlier_in(self, apps: set[str] | None) -> list[list[str]]:
+        """The labels the gate asks about that an earlier task saw surely in one of these apps, by element."""
+        return [labels for n, labels in self._earlier.risky.items() if self._app.get(n) in (apps or ())]
 
     def _lines(self, numbers: list[int]) -> str:
         return "\n".join(w for n in dict.fromkeys(numbers) for w in self.words(n))
 
-    def _named(self, names: set[tuple[str, str]]) -> list[str]:
+    def _named(self, names: set[tuple[str, str]], apps: set[str] | None) -> list[str]:
         """What elements of these names show: each name as the code writes it, as a button's when the code gives no
         role, and the labels the gate asks about that elements of the name had in the trees seen so far. A tree that
         showed only a heading or a field of a name does not rule out a button: it may be from another window, or be
@@ -258,7 +342,7 @@ class ElementLabels:
         for role, name in names:
             wanted.setdefault(_name_of(f"button {name}"), set()).add(role)
         wanted.pop("", None)  # a name of brackets only: no label is looked up by it
-        found = [words for labels in (self._risky.values() if wanted else ()) for words in labels
+        found = [words for labels in ([*self._task.risky.values(), *self._earlier_in(apps)] if wanted else ()) for words in labels
                  if (roles := wanted.get(_name_of(words))) and ("" in roles or _role_and_name(words)[0] in roles)]
         return [*(f"{role or 'button'} {name}" for role, name in sorted(names)), *dict.fromkeys(found)]
 
@@ -288,7 +372,8 @@ def _guessed_numbers(code: str) -> list[int]:
 
 def _names(code: str) -> tuple[set[tuple[str, str]], bool]:
     """The (role, name) of each element the code names by its text, "" for a role it does not give; and whether the text
-    of one is worked out, or not given, so that the code does not say which element it is."""
+    of one is worked out, or not given, so that the code does not say which element it is. One worked out from texts that the
+    code has is read as if it were written out (``_worked_out``)."""
     nodes = _nodes(code)
     given, only = _variables(code, nodes)
     names: list[tuple[str, str]] = []
@@ -346,11 +431,58 @@ def _is_text(node: ast.AST) -> bool:
 
 
 def _nodes(code: str) -> list[ast.AST]:
-    """The code's syntax tree; empty when it does not parse."""
+    """The code's syntax tree, with each text that is worked out from what the code has written out; empty when it does not
+    parse."""
     try:
-        return list(ast.walk(ast.parse(code)))
+        tree = ast.parse(code)
     except (SyntaxError, ValueError):
         return []
+    known: dict[str, int | str] = {}
+    for _ in range(MADE_OF):
+        tree = _WritesOut(known).visit(tree)
+        found = _variables(code, list(ast.walk(tree)))[1]
+        if found == known:
+            break
+        known = found
+    return list(ast.walk(tree))
+
+
+class _WritesOut(ast.NodeTransformer):
+    def __init__(self, known: dict[str, int | str]) -> None:
+        self._known = known
+
+    def generic_visit(self, node: ast.AST) -> ast.AST:
+        node = super().generic_visit(node)
+        if isinstance(node, (ast.BinOp, ast.JoinedStr, ast.Call)) and isinstance(text := _worked_out(node, self._known), str):
+            return ast.copy_location(ast.Constant(text), node)
+        return node
+
+
+def _worked_out(node: ast.AST, known: dict[str, int | str]) -> int | str | None:
+    """The text or number this gives each time, None where that is not plain. ``known``: variables set once, to a constant."""
+    def of(part: ast.AST) -> int | str | None:
+        return _worked_out(part, known)
+
+    match node:
+        case ast.Constant(value=str() | int() as value):
+            return value
+        case ast.Name(id=name):
+            return known.get(name)
+        case ast.BinOp(op=ast.Add(), left=left, right=right) if isinstance(a := of(left), str) and isinstance(b := of(right), str):
+            return a + b
+        case ast.JoinedStr(values=parts) if None not in (made := [of(part) for part in parts]):
+            return "".join(map(str, made))
+        case ast.FormattedValue(value=value, conversion=-1, format_spec=None):
+            return of(value)
+        case ast.Call(func=ast.Name(id="str"), args=[value], keywords=[]) if (made := of(value)) is not None:
+            return str(made)
+        case ast.Call(func=ast.Attribute(value=between, attr="join"), args=[ast.List(elts=parts) | ast.Tuple(elts=parts)], keywords=[]):
+            text, made = of(between), [of(part) for part in parts]
+            return text.join(made) if all(isinstance(one, str) for one in (text, *made)) else None
+        case ast.Call(func=ast.Attribute(value=value, attr="lower" | "upper" | "title" | "capitalize" | "strip" as method),
+                      args=[], keywords=[]) if isinstance(text := of(value), str):
+            return getattr(text, method)()
+    return None
 
 
 def _variables(code: str, nodes: list[ast.AST]) -> tuple[dict[str, list[ast.expr]], dict[str, int | str]]:
@@ -423,6 +555,8 @@ def _menu_items(tree: str) -> dict[int, bool]:
     return found
 
 
+_ELEMENT_READ = re.compile(r"\s*Element (\d+)[ \t]*:")
+_APP_READ = re.compile(r'^(?:App: |Window \d+[^\n]*, App: )"([^"\n]+)"', re.M)
 _ELEMENT_HEAD = re.compile(r"^Element \d+[ \t]*:[ \t]*$")
 _TREE_LINE = re.compile(r"^Tree: ")
 
