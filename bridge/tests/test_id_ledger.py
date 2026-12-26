@@ -204,6 +204,30 @@ async def test_a4_on_the_brain_path_no_key_is_pressed_by_a_number_of_the_session
     assert driver.pressed == TARGET and driver.resets == 1  # no key was pressed by a number of session 0 in session 1
 
 
+def test_a_whole_tree_counts_whichever_call_gave_it():
+    # 12-26: the folder window that app.reopen() opened came with its whole tree, and the next plan, written on that tree's
+    # numbers, was refused as written before a reset. There had been none.
+    code = 'app = computer.app("explorer")\ntry:\n    print(app.reopen())\nexcept Exception as e:\n    print("ERR", e)'
+    text = ('Action [dispatched]: #1 application:b3 / reopen. The original running application accepted a background reopen.\n'
+            'App: "explorer".\nCurrent window: unknown\nWindow 6: "Program Manager" (modal unknown, not expanded); window=6\n'
+            'Tree: {tree}\nWindow 7:; window=7\n1412 window This PC\n\t1531 list item Local Disk (C:)')
+    ledger = IdLedger()
+    ledger.given(code, text.format(tree="full"))
+    ledger.plan()
+    assert ledger.current({("s", "explorer")})
+    assert not ledger.stale('computer.app("explorer").element(1531).click()')
+    assert ledger.stale('computer.app("Notes").element(1531).click()')  # it is the tree of one app only
+    ledger.renew()  # a real reset: the same numbers are refused as before
+    ledger.plan()
+    assert not ledger.current({("s", "explorer")})
+    # A reopen that failed, or gave no whole tree, gave no numbers.
+    for given in (text.format(tree="diff"), "Action [dispatched]: #1 application:b3 / reopen.",
+                  text.format(tree="full") + "\nComputerUseError: no window | Effect: possible"):
+        ledger.given(code, given)
+        ledger.plan()
+        assert not ledger.current({("s", "explorer")})
+
+
 def test_an_apps_list_names_the_number_of_an_app_read_by_its_name():
     # The realtime brain opens an app by name and reads it in that open; its clicks name the app's number.
     ledger = IdLedger()
