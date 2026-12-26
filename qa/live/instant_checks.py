@@ -44,6 +44,12 @@ def sounds(level: int, muted: bool) -> Rule:
     return lambda before, after, said: isinstance(after, tuple) and abs(after[0] - level) <= NEAR and after[1] == muted
 
 
+def more_by(change: int) -> Rule:
+    return lambda before, after, said: isinstance(before, int) and after == before + change
+
+
+# What a system has no way for: the agent gets the request there.
+AGENT_ONLY = {"darwin": frozenset({"media"})}
 CHECKS = (
     Check("sound", "volume 40", "sound", sounds(40, False)),
     Check("sound", "louder", "sound", sounds(50, False)),
@@ -51,14 +57,21 @@ CHECKS = (
     Check("sound", "mute", "sound", sounds(40, True)),
     Check("sound", "取消静音", "sound", sounds(40, False)),
     Check("answer", "what is 12 times 7?", "", says("84.")),
+    Check("media", "pause the music", "playing", becomes(False)),
+    Check("media", "stop the music", "playing", becomes(False)),  # it is paused: this must not start it
+    Check("media", "播放音乐", "playing", becomes(True)),
+    Check("media", "next song", "track", more_by(1)),
+    Check("media", "上一首", "track", more_by(-1)),
     Check("web", "open example.com", "pages", shows("Example Domain")),
     Check("web", "search Bing for salt & pepper", "pages", shows("salt & pepper")),
     Check("web", "打开 GitHub", "pages", shows("GitHub")),
 )
 
 
-def verdict(check: Check, before: State, after: State, answer: Answer) -> tuple[str, str]:
+def verdict(check: Check, before: State, after: State, answer: Answer, agent_only: bool) -> tuple[str, str]:
     """(the result, why)"""
+    if agent_only:
+        return ("agent", "this system has no way for it") if answer.model_calls else ("fail", "neither done nor given to the agent")
     if answer.model_calls:
         return "fail", "the agent was asked"
     if answer.ending != "done":
@@ -66,17 +79,18 @@ def verdict(check: Check, before: State, after: State, answer: Answer) -> tuple[
     return ("pass", "") if check.right(before, after, answer.said) else ("fail", f"it was {before!r} and is {after!r}")
 
 
-def tried(check: Check, read: Callable[[str], State], ask: Callable[[str], Answer], more_time: Callable[[], bool]) -> dict[str, State]:
+def tried(check: Check, read: Callable[[str], State], ask: Callable[[str], Answer], more_time: Callable[[], bool], *,
+          agent_only: bool) -> dict[str, State]:
     """Asks for it and looks until the system shows the change or ``more_time`` says no."""
     row: dict[str, State] = {"group": check.group, "words": check.words}
     try:
-        before = read(check.reads)
+        before = None if agent_only else read(check.reads)
     except NotHere as missing:
         return row | {"result": "not tried", "why": str(missing)}
     answer = ask(check.words)
     while True:
-        after = read(check.reads)
-        result, why = verdict(check, before, after, answer)
+        after = None if agent_only else read(check.reads)
+        result, why = verdict(check, before, after, answer, agent_only)
         if result != "fail" or answer.ending != "done" or not more_time():
             return row | {"result": result, "why": why, "said": answer.said, "before": before, "after": after, "model_calls": answer.model_calls}
 

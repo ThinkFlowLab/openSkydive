@@ -5,7 +5,7 @@
 It starts the bridge as the app does, sends the sentences of ``instant_checks.CHECKS`` one after another and reads from the
 system itself what each changed. A stand-in for the model counts what reaches it. It changes this computer: run it on one that
 nobody uses. ``DIR`` gets ``computer.jsonl``, a picture of the screen after each command and a film. A command is ``pass``,
-``fail`` or ``not tried`` with the reason.
+``fail``, ``agent`` (this system has no way for it, and the agent got the request) or ``not tried`` with the reason.
 """
 
 import argparse
@@ -15,6 +15,7 @@ import os
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import TextIO
 
@@ -24,8 +25,9 @@ from PIL import ImageGrab  # noqa: E402
 
 from bridge_task import Bridge  # noqa: E402
 from instant_browser import TASK, Film, command, ending_of, small  # noqa: E402
-from instant_checks import CHECKS, Answer, NotHere, State, line, linux_sound, mac_sound, tally, tried  # noqa: E402
+from instant_checks import AGENT_ONLY, CHECKS, Answer, NotHere, State, line, linux_sound, mac_sound, tally, tried  # noqa: E402
 from instant_commands import Step, nothing  # noqa: E402
+from instant_player import Player  # noqa: E402
 from openskydive_bridge.commands.local import CannotDo  # noqa: E402
 from openskydive_bridge.computer_sound import WindowsSound  # noqa: E402
 from tests.jiuwen_stand_ins import ScriptedModel  # noqa: E402
@@ -66,8 +68,9 @@ LINUX = {
 READERS = {"darwin": MAC, "win32": WINDOWS}.get(sys.platform, LINUX)
 
 
-def read(what: str) -> State:
-    return READERS[what]() if what else None
+def reader(player: Player) -> Callable[[str], State]:
+    readers = READERS | {"playing": player.playing, "track": player.track, "": lambda: None}
+    return lambda what: readers[what]()
 
 
 class Conversation:
@@ -91,23 +94,25 @@ class Conversation:
         return time.monotonic() < self.answered_at + SHOWS_WITHIN_S
 
 
-def run(out: Path) -> int:
+def run(out: Path, extra: tuple[str, ...]) -> int:
     model = ScriptedModel([])
     os.environ.update(model.env)
     rows: list[dict[str, State]] = []
     with (out / "computer-events.jsonl").open("w", encoding="utf-8") as log, (out / "computer.jsonl").open("w", encoding="utf-8") as results:
-        film, bridge = Film(), Bridge(out, "instant-computer")
+        film, player, bridge = Film(), Player(extra), Bridge(out, "instant-computer")
         film.start()
         try:
-            conversation = Conversation(bridge, model, log)
+            conversation, read = Conversation(bridge, model, log), reader(player)
+            agent_only = AGENT_ONLY.get(sys.platform, frozenset())
             for number, check in enumerate(CHECKS, 1):
-                rows.append(tried(check, read, conversation.ask, conversation.more_time))
+                rows.append(tried(check, read, conversation.ask, conversation.more_time, agent_only=check.group in agent_only))
                 results.write(json.dumps(rows[-1], ensure_ascii=False) + "\n")
                 print(line(number, rows[-1]), flush=True)
                 small(ImageGrab.grab()).save(out / f"computer-{number:02}.png")
         finally:
             bridge.close()
             model.close()
+            player.close()
             film.save(out / "computer.gif")
     said, code = tally(rows)
     print(said)
@@ -117,9 +122,11 @@ def run(out: Path) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", type=Path, required=True)
-    out = parser.parse_args().out.resolve()
+    parser.add_argument("--no-sandbox", action="store_true", help="for a Linux container, where Chrome's own sandbox cannot start")
+    chosen = parser.parse_args()
+    out = chosen.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    return run(out)
+    return run(out, ("--no-sandbox",) if chosen.no_sandbox else ())
 
 
 if __name__ == "__main__":

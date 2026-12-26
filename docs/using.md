@@ -287,6 +287,8 @@ These commands need no window:
 - **Answers**: `what time is it?`, `what's the date?`, `what is 12 times 7?`, `15% of 80`, `5 miles in km`, `现在几点`, `今天星期几`.
 - **Websites**: `open YouTube`, `open GitHub`, `open example.com`, `google best pizza in Rome`, `search YouTube for lofi`, `打开知乎`,
   `在 B 站搜索猫`, `百度一下天气`. They open in your default browser. `search for cats` names no site and goes to the model.
+- **Music**, on Windows and Linux: `play music`, `pause the music`, `next song`, `previous song`, `播放音乐`, `暂停音乐`, `下一首`, `上一首`, for
+  whatever plays. With nothing to play it goes to the model. `pause` and `stop` alone are for openSkydive's own task.
 
 The words must be the whole request. `next page` goes to the model: it can mean the browser or a list of results.
 

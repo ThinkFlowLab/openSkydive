@@ -138,6 +138,8 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
 - **A website you name** (“open YouTube”, “open example.com”) opens in your default browser over HTTPS, with no model call.
   In “search YouTube for lofi”, the words after “for” go to the site you named, as if you had typed them there. “Google
   …” and “search the web for …” send them to Google.
+- **“Pause the music”** and the like ask Windows' media controls or, on Linux, the players on your session bus whether they
+  play, and tell them to play, pause or skip. Nothing of that is sent or kept.
 
 ## Permissions
 

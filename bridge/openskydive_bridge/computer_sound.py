@@ -2,50 +2,40 @@
 
 import ctypes
 import re
-import subprocess
 from ctypes import POINTER, byref, c_float, c_int, c_ubyte, c_uint, c_ushort, c_void_p
 
 from .commands.local import CannotDo, Sound
-
-ANSWERS_WITHIN_S = 5.0
-
-
-def _asked(*command: str) -> str:
-    try:
-        done = subprocess.run(command, capture_output=True, text=True, timeout=ANSWERS_WITHIN_S, check=True)
-    except (OSError, subprocess.SubprocessError) as error:
-        raise CannotDo(f"{command[0]}: {type(error).__name__}") from error
-    return done.stdout.strip()
+from .system_tool import asked
 
 
 class MacSound:
     def volume(self) -> int:
-        said = _asked("/usr/bin/osascript", "-e", "output volume of (get volume settings)")
+        said = asked("/usr/bin/osascript", "-e", "output volume of (get volume settings)")
         if not said.isdecimal():  # "missing value": the output has its own volume
             raise CannotDo("the output has no volume of its own")
         return int(said)
 
     def set_volume(self, percent: int) -> None:
-        _asked("/usr/bin/osascript", "-e", f"set volume output volume {percent:d}")
+        asked("/usr/bin/osascript", "-e", f"set volume output volume {percent:d}")
 
     def set_muted(self, muted: bool) -> None:
-        _asked("/usr/bin/osascript", "-e", f"set volume output muted {'true' if muted else 'false'}")
+        asked("/usr/bin/osascript", "-e", f"set volume output muted {'true' if muted else 'false'}")
 
 
 class LinuxSound:
     """PulseAudio's own tool, which PipeWire answers too."""
 
     def volume(self) -> int:
-        found = re.search(r"(\d+)%", _asked("pactl", "get-sink-volume", "@DEFAULT_SINK@"))
+        found = re.search(r"(\d+)%", asked("pactl", "get-sink-volume", "@DEFAULT_SINK@"))
         if found is None:
             raise CannotDo("pactl gave no volume")
         return int(found[1])
 
     def set_volume(self, percent: int) -> None:
-        _asked("pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{percent:d}%")
+        asked("pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{percent:d}%")
 
     def set_muted(self, muted: bool) -> None:
-        _asked("pactl", "set-sink-mute", "@DEFAULT_SINK@", str(int(muted)))
+        asked("pactl", "set-sink-mute", "@DEFAULT_SINK@", str(int(muted)))
 
 
 class _Guid(ctypes.Structure):

@@ -323,7 +323,11 @@
     "unmute": "Unmute the sound",
     "answer": "Answer",
     "openSite": "Open a website",
-    "searchSite": "Search a website"
+    "searchSite": "Search a website",
+    "musicPlay": "Play the music",
+    "musicPause": "Pause the music",
+    "musicNext": "Next song",
+    "musicPrevious": "Previous song"
   },
   "done": {
     "done": "Done",
@@ -393,7 +397,11 @@
     "date": "Today is {date}.",
     "result": "{result}.",
     "siteOpened": "Opening {page} in your browser.",
-    "siteSearched": "Searching {site} in your browser."
+    "siteSearched": "Searching {site} in your browser.",
+    "musicPlay": "The music is playing.",
+    "musicPause": "The music is paused.",
+    "musicNext": "Went to the next song.",
+    "musicPrevious": "Went to the previous song."
   },
   "undo": {
     "putBack": "Put back the text in {fields}.",

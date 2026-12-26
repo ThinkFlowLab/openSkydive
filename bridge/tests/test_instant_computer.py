@@ -7,7 +7,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "qa" / "live"))
 from instant_checks import (  # noqa: E402
-    CHECKS, Answer, Check, NotHere, State, becomes, line, linux_sound, mac_sound, says, shows, sounds, tally, tried, verdict,
+    AGENT_ONLY, CHECKS, Answer, Check, NotHere, State, becomes, line, linux_sound, mac_sound, more_by, says, shows, sounds, tally, tried, verdict,
 )
 
 from openskydive_bridge.commands import LOCAL  # noqa: E402
@@ -18,6 +18,7 @@ ON = Check("dark", "dark mode on", "dark", becomes(True))
 SHOWN: dict[str, tuple[State, State]] = {
     "volume 40": ((41, False), (50, False)), "louder": ((50, False), (40, False)), "小声一点": ((40, False), (50, False)),
     "mute": ((40, True), (40, False)), "取消静音": ((40, False), (40, True)),
+    "pause the music": (False, True), "stop the music": (False, True), "播放音乐": (True, False), "next song": (6, 5), "上一首": (4, 5),
     "open example.com": ("Example Domain - Chrome", "New Tab"), "search Bing for salt & pepper": ("salt & pepper - Search", "Example Domain"),
     "打开 GitHub": ("GitHub", "Example Domain"),
 }
@@ -28,7 +29,15 @@ SHOWN: dict[str, tuple[State, State]] = {
     (True, Answer("failed: x", "", 0), "fail"), (True, Answer("done", "", 1), "fail"),
 ))
 def test_a_command_passes_only_when_the_system_shows_it_and_no_model_was_asked(after, answer, result):
-    assert verdict(ON, False, after, answer)[0] == result
+    assert verdict(ON, False, after, answer, agent_only=False)[0] == result
+
+
+def test_what_a_system_has_no_way_for_must_reach_the_agent():
+    assert verdict(ON, None, None, Answer("done", "", 1), agent_only=True)[0] == "agent"
+    assert verdict(ON, None, None, Answer("done", "", 0), agent_only=True)[0] == "fail"
+    row = tried(ON, lambda what: pytest.fail("read"), lambda words: Answer("done", "", 2), lambda: False, agent_only=True)
+    assert (row["result"], row["model_calls"]) == ("agent", 2)
+    assert set().union(*AGENT_ONLY.values()) <= {check.group for check in CHECKS}
 
 
 @pytest.mark.parametrize("right, after, said, fits", (
@@ -47,6 +56,7 @@ def test_each_check_tells_a_change_from_none_and_every_kind_of_command_is_tried(
             did, did_not = SHOWN[check.words]
             assert check.right(5, did, "") and not check.right(5, did_not, ""), check.words
     said = {match_local(check.words, None)[0].action for check in CHECKS}
+    assert not more_by(1)(None, 1, "")
     assert set(LOCAL) - said <= {"time", "date", "percent", "convert"}
 
 
@@ -56,7 +66,7 @@ def attempt(states: list[State], answer: Answer, looks: int) -> tuple[dict[str, 
     def ask(words: str) -> Answer:
         asked.append(words)
         return answer
-    return tried(ON, lambda what: next(seen), ask, lambda: next(times, None) is not None), asked
+    return tried(ON, lambda what: next(seen), ask, lambda: next(times, None) is not None, agent_only=False), asked
 
 
 def test_a_change_may_show_a_moment_later():
@@ -77,7 +87,7 @@ def test_what_does_not_change_or_ends_badly_fails(states, answer, looks, why):
 def test_what_is_missing_here_is_not_tried():
     def missing(what: str) -> State:
         raise NotHere("no audio device")
-    row = tried(ON, missing, lambda words: pytest.fail("asked"), lambda: False)
+    row = tried(ON, missing, lambda words: pytest.fail("asked"), lambda: False, agent_only=False)
     assert row == {"group": "dark", "words": "dark mode on", "result": "not tried", "why": "no audio device"}
 
 
