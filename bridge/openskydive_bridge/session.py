@@ -29,6 +29,7 @@ from .preamble import with_preamble
 from .hands import READY_TIMEOUT as HANDS_TIMEOUT
 from .keys import READY_TIMEOUT
 from .openjiuwen_shapes import AgentFailed
+from .plan_access import PlanAccess
 from .protocol import Command, Event, StepAnswer
 from . import instant as instant_mod, live_openai, voice_screen
 from .instant import CachedWindowBinding, InstantStep, InstantTiming, TargetReader
@@ -140,6 +141,10 @@ class _Ahead:
     holds: int = 0  # how many holds it made (``Arbiter.epoch``)
 
 
+def _nothing(_: Command) -> None:
+    pass
+
+
 class Session:
     def __init__(
         self,
@@ -169,8 +174,11 @@ class Session:
         instant_target: TargetReader | None = None,
         run_log_folder: Path | None = None,
         on_instant_timing: Callable[[InstantTiming], None] | None = None,
+        plan_access: PlanAccess | None = None,
     ):
         self._agent = agent
+        # What is done as a command is read, whatever is still at work: a model call waits for its token.
+        self._as_read = {} if plan_access is None else {"model_access": plan_access.given}
         self._task_model = task_model
         self._brain_stopped = False  # Private mode came on while this bridge's agent is a realtime brain
         self._scope = scope
@@ -221,6 +229,7 @@ class Session:
             "answer": self._answer,
             "set_mode": self._set_mode,
             "keys_ready": self._keys_ready,
+            "model_access": self._model_access,
             "pointer_ready": self._pointer_ready,
             "hands_ready": self._hands_ready,
             "drive": self._drive_task,
@@ -267,6 +276,7 @@ class Session:
 
         Only the task that runs now and that the command names is halted. The commands before this one do not undo it:
         a yes given before a pause is void as ever (Authorizer), and see ``_resume``, ``_step`` and ``_private_mode``."""
+        self._as_read.get(command.type, _nothing)(command)
         halts = command.type in ("stop", "pause") or (command.type == "private_mode" and command.on)
         if not halts:
             return
@@ -1024,6 +1034,9 @@ class Session:
     async def _set_mode(self, command: Command) -> None:
         self._clear_instant_cache()
         self._take_mode(command)
+
+    async def _model_access(self, command: Command) -> None:
+        """Taken as it was read (``arrived``)."""
 
     async def _keys_ready(self, command: Command) -> None:
         if self._running() and self._run.task == command.task:

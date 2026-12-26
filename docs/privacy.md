@@ -107,9 +107,9 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   sign out, and asks `api.openai.com` which models your plan offers.
   An entry for openSkydive stays in ChatGPT's settings under **Security and login**, where you can disconnect it.
   The app can keep a sign-in, but nothing in it starts one. It would be in the system keychain, in entries whose names begin with
-  `OPENSKYDIVE_CHATGPT_`: the account, the token that renews the sign-in for 30 days, and the token for the next hour. Signing out
-  deletes the tokens, the email address and the account number. The random ID of this computer and OpenAI's ID for the sign-in stay for
-  the next one.
+  `OPENSKYDIVE_CHATGPT_`: the account, the token that renews the sign-in for 30 days, and the token for the next hour. The
+  bridge gets only the last one, when a model call needs it. Signing out deletes the tokens, the email address and the account number.
+  The random ID of this computer and OpenAI's ID for the sign-in stay for the next one.
 - **Your keys** stay in the system keychain (or your environment) and go only to the provider they belong to, or to the
   gateway the app was started with (`OPENSKYDIVE_GATEWAY_URL`, [models](models.md)). When it was started with
   `OPENSKYDIVE_GEMINI_URL` ([live voice](live-voice.md)), the Gemini key and all that Cloud voice with Gemini, its

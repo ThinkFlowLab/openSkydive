@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use openskydive_lib::backend::Invocation;
-use openskydive_lib::chatgpt::{state, Asks, Entries, Helper as Program, Plan, State};
+use openskydive_lib::chatgpt::{clock, state, Asks, Entries, Helper as Program, Plan, State};
 use openskydive_lib::said::Said;
 use serde_json::{json, Value};
 
@@ -453,6 +453,32 @@ fn a_sign_in_waits_for_a_renewal_before_it_writes() {
         signing_in.join().unwrap().unwrap();
     });
     assert_eq!(desk.state(), State::SignedIn { plan: Some(true) });
+}
+
+#[test]
+fn the_bridges_question_is_answered_on_one_line_and_no_other_line_is_taken_for_one() {
+    let desk = Desk::signed_in([renewed(2), failed("chatgpt.signInAgain", true)]);
+    let app = Arc::new(desk.app());
+    let (tell, told) = std::sync::mpsc::channel();
+    let ask = |line: &str| {
+        let tell = tell.clone();
+        app.hand_over(line, move |answer| tell.send(answer.to_string()).unwrap()).then(|| serde_json::from_str::<Value>(&told.recv().unwrap()).unwrap())
+    };
+    let questions: Vec<_> = include_str!("../../protocol/fixtures.jsonl").lines().filter(|line| ask(line).is_some()).collect();
+    assert!(questions.len() == 2 && questions.iter().all(|line| line.contains(r#""type":"model_access_wanted""#)));
+    assert!(ask("not JSON").is_none() && desk.asked().is_empty());
+    let given = ask(r#"{"type":"model_access_wanted","id":"a7","refused":0}"#).unwrap();
+    assert_eq!(given, json!({ "dir": "command", "type": "model_access", "id": "a7", "token": "access-1", "expires_at": NOW + HOUR, "problem": "" }));
+    let refused = |end: u64| json!({ "type": "model_access_wanted", "id": "a8", "refused": end }).to_string();
+    assert_eq!(ask(&refused(NOW + HOUR)).unwrap()["token"], "access-2");
+    let problem = ask(&refused(NOW + 2 * HOUR)).unwrap();
+    assert_eq!((&problem["token"], &problem["expires_at"]), (&json!(""), &json!(0)));
+    assert_eq!((&problem["problem"], &problem["say"]["problem"]["code"]), (&json!("Why"), &json!("chatgpt.signInAgain")));
+}
+
+#[test]
+fn the_clock_counts_seconds() {
+    assert!((1_790_000_000..4_000_000_000).contains(&clock()));
 }
 
 #[cfg(unix)]

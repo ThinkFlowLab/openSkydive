@@ -20,6 +20,7 @@ use crate::agent::{bridge_dir, Agent};
 use crate::backend::{Invocation, PRIVATE_APP};
 use crate::bar_spot::SpotFile;
 use crate::callers::{self, Callers};
+use crate::chatgpt::{self, Plan};
 use crate::esc_esc::EscEsc;
 use crate::live_task::LiveTask;
 use crate::focus::{system_focus, SystemFocus};
@@ -87,6 +88,8 @@ struct Core {
     key_trouble: Mutex<KeyTrouble>,
     /// Present while other agents may connect (Settings → Privacy and safety).
     remote: Mutex<Option<RemoteHub>>,
+    /// The ChatGPT sign-in, whose tokens the bridge asks for.
+    plan: Arc<Plan>,
     /// The client whose run_task or begin is waiting for the overlay to start it.
     /// Another agent's request to start a task, while the overlay has yet to take it up, and how long that agent waits
     /// for the task.
@@ -329,7 +332,7 @@ fn send_command(app: AppHandle, core: tauri::State<'_, Core>, line: String) {
     };
     let taken = callers::from_webview(line, move || reply, &core.callers, &core.live, clock_ms(), &hands_on_main(&app));
     let Some(command) = taken else {
-        eprintln!("openSkydive: dropped a hands_ready, or a stop already sent, from the overlay's page");
+        eprintln!("openSkydive: dropped a line that the overlay's page may not send, or a stop already sent, from the overlay's page");
         return;
     };
     // A task another agent started is followed in full by remote clients; one the person started or continued
@@ -859,6 +862,20 @@ fn handle_key_line(app: &AppHandle, line: &str) -> bool {
         }
         KeyLine::Other => false,
     }
+}
+
+/// `folder`: the system's own settings folder, also where `OPENSKYDIVE_HOME` names another. Every copy of the app shares the
+/// keychain, so all of them need the same lock.
+fn chatgpt_plan(bridge: PathBuf, folder: &std::path::Path) -> Plan {
+    let helper = chatgpt::Helper::new(move || Invocation::chatgpt_account(&bridge, cfg!(windows)));
+    Plan::new(Arc::new(SystemVault), Arc::new(helper), folder.join("chatgpt.lock"), chatgpt::clock)
+}
+
+/// Answers the bridge's question for a ChatGPT token. True when the line was one.
+fn hand_over_token(app: &AppHandle, line: &str) -> bool {
+    let core = app.state::<Core>();
+    let agent = core.agent.clone();
+    core.plan.hand_over(line, move |answer| agent.tell_if_running(answer))
 }
 
 fn register_escape(app: &AppHandle) {
@@ -2676,9 +2693,10 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let home = std::env::var(crate::dev_home::VARIABLE).ok();
+            let system_config = app.path().app_config_dir()?;
             let (config, data) = crate::dev_home::folders(
                 home.as_deref(),
-                app.path().app_config_dir()?,
+                system_config.clone(),
                 app.path().app_data_dir()?,
             );
             let handle = app.handle().clone();
@@ -2687,7 +2705,7 @@ pub fn run() {
                 if sink_handle.state::<Core>().agent.duplex.takes_over(&line) {
                     sink_handle.state::<crate::voice::Voice>().stop();
                 }
-                if handle_key_line(&sink_handle, &line) {
+                if [handle_key_line, hand_over_token].iter().any(|answers| answers(&sink_handle, &line)) {
                     return;
                 }
                 // A step's answer may carry screenshots: it goes to its sender only, never to the overlay.
@@ -2757,6 +2775,7 @@ pub fn run() {
                 bound: Mutex::new(HashMap::new()),
                 key_trouble: Mutex::default(),
                 remote: Mutex::new(None),
+                plan: Arc::new(chatgpt_plan(bridge_dir(app.path().resource_dir().ok()), &system_config)),
                 pending_remote: remote::Waiting::default(),
                 pending_mode: remote::Waiting::default(),
                 callers: Mutex::default(),

@@ -141,7 +141,9 @@ type EventBody =
   /** Voice could not pass on something the person said; the bar shows it for a few seconds. */
   | { type: "voice_alert"; text: string }
   /** The bridge ends, since a run that was ended did not let go. What waited for it does not run by itself. */
-  | { type: "helper_ended"; reason: string };
+  | { type: "helper_ended"; reason: string }
+  /** The bridge asks the core for a ChatGPT token. The core answers it and passes it on to no page. */
+  | { type: "model_access_wanted"; id: string; refused: number };
 
 const VOICE_STATES = ["listening", "hearing", "thinking", "speaking"] as const;
 export type VoiceState = (typeof VOICE_STATES)[number];
@@ -256,6 +258,7 @@ const EVENT_FIELDS: Record<EventType, Record<string, FieldKind>> = {
   voice_number: { id: "string", question: "string", note: "string" },
   voice_alert: { text: "string" },
   helper_ended: { reason: "string" },
+  model_access_wanted: { id: "string", refused: "number" },
 };
 
 export const EVENT_TYPES = Object.keys(EVENT_FIELDS) as EventType[];

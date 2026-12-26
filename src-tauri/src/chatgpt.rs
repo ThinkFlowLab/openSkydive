@@ -1,12 +1,12 @@
-//! The ChatGPT sign-in: kept in the system keychain, renewed shortly before its token ends. The bridge's
-//! Python asks OpenAI (`openskydive_bridge.chatgpt_account`), one run a request.
+//! The ChatGPT sign-in: kept in the system keychain, renewed shortly before its token ends, and handed to the bridge as a
+//! token that lasts an hour at most. The bridge's Python asks OpenAI (`openskydive_bridge.chatgpt_account`), one run a request.
 
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 use std::sync::{mpsc, Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -23,7 +23,7 @@ const ACCESS: &str = "OPENSKYDIVE_CHATGPT_ACCESS";
 const PART: usize = 1000;
 /// OpenAI allows a renewal only near a token's end (`earliest_refresh_at`): about its last 6 minutes on 2026-12-26.
 const RENEW_BEFORE_S: u64 = 300;
-/// A model call may take this long: a token with less left is of no use to one.
+/// The bridge asks again from here (`plan_access.py`), so a token with less left is of no use to it.
 const OF_USE_S: u64 = 120;
 const SIGN_IN_PAGE: &str = "https://auth.openai.com/api/accounts/authorize?";
 /// A helper that renews ends by itself before. Ended in the middle, it can lose the sign-in: OpenAI may have replaced the token
@@ -274,6 +274,17 @@ impl Plan {
         forgotten.map(|()| confirmed)
     }
 
+    /// Answers the bridge's question for a token, on a thread: a renewal asks OpenAI. False for any other line.
+    pub fn hand_over(self: &Arc<Self>, line: &str, tell: impl FnOnce(&str) + Send + 'static) -> bool {
+        let asked: Value = serde_json::from_str(line).unwrap_or_default();
+        if asked["type"] != "model_access_wanted" {
+            return false;
+        }
+        let plan = self.clone();
+        std::thread::spawn(move || tell(&answer_line(&asked["id"], plan.access(asked["refused"].as_u64().unwrap_or_default()))));
+        true
+    }
+
     fn end(&self, client_id: &str, refresh: &str) -> bool {
         let request = json!({ "do": "sign_out", "client_id": client_id, "refresh_token": refresh });
         self.asked(&request, &mut |_| ()).is_ok_and(|answer| answer["revoked"] == true)
@@ -375,6 +386,21 @@ fn new_host_id() -> String {
     bytes[8] = bytes[8] & 0x3f | 0x80;
     let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
     format!("urn:uuid:{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..])
+}
+
+/// The time in Unix seconds.
+pub fn clock() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+}
+
+/// The answer to the bridge's question. It goes to the bridge alone: no page, history or other agent gets it.
+fn answer_line(id: &Value, answer: Result<Access, Said>) -> String {
+    let mut line = json!({ "dir": "command", "type": "model_access", "id": id, "token": "", "expires_at": 0, "problem": "" });
+    match answer {
+        Ok(Access { token, expires_at }) => (line["token"], line["expires_at"]) = (token.into(), expires_at.into()),
+        Err(why) => why.put(&mut line, "problem"),
+    }
+    line.to_string()
 }
 
 /// Runs the bridge's Python for each request. Tokens go through its input and output alone.
