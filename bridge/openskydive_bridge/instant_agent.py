@@ -9,9 +9,12 @@ import time
 from typing import Any, Awaitable, Callable, Mapping, Protocol, runtime_checkable
 
 from .agent_port import Authorize, OnEvent
-from .authorizer import NOT_RUN
+from .authorizer import INTERRUPTED, NOT_RUN
 from .code_loop import Worker, begin_run, reset_when_held
-from .driver import Desktop, run_step
+from .confirmation import STEERED_NOTE
+from .driver import Desktop, log_words, plain_failure, run_step
+from .error_kind import error_kind
+from .failure import causes
 from .instant import (
     ABORT_PREFIX,
     BINDING_PREFIX,
@@ -35,10 +38,6 @@ NOT_FOUND = frozenset({"missing", "incomplete"})
 def _joined_text(content: tuple[Mapping[str, Any], ...]) -> str:
     parts = [b.get("text", "").strip() for b in content if isinstance(b.get("text"), str)]
     return "\n".join(p for p in parts if p)
-
-
-def _error_text(content: tuple[Mapping[str, Any], ...]) -> str:
-    return _joined_text(content).replace("\n", " ") or Message("failed.instantFailed")
 
 
 def _parse_outcome(content: tuple[Mapping[str, Any], ...]) -> tuple[str, str]:
@@ -126,7 +125,38 @@ def _failure(step: InstantStep, content: tuple[Mapping[str, Any], ...]) -> Excep
     lines = [line.strip() for line in _joined_text(content).splitlines()]
     if MARKER_PRESSED in step.code and NOTHING_SENT in lines and MARKER_PRESSED not in lines:
         return WindowNotFound("refused")
-    return AgentFailed(_error_text(content))
+    log_words("An instant command failed", " ".join(lines))
+    return AgentFailed(step.failed_summary)
+
+
+def _not_sent(step: InstantStep, note: str) -> str:
+    """What the person is told of a step that was not run. A note without a code is written for a model."""
+    if isinstance(note, Message):
+        return note
+    if note == NOT_RUN["act"]:
+        return step.skipped_summary
+    if note in (INTERRUPTED, STEERED_NOTE):
+        return _worded(step, Message("done.interrupted"), "未执行：快捷键发送前任务被中断。")
+    log_words("An instant command was not run", note)
+    return _worded(step, Message("done.notSent", title=step.title), f"未执行：{step.title}。快捷键没有发送。")
+
+
+def _worded(step: InstantStep, message: Message, chinese: str) -> Message:
+    return message.worded(chinese) if step.cjk else message
+
+
+def _unsure(step: InstantStep) -> Message:
+    return _worded(step, Message("failed.instantUnsure", title=step.title), f"此命令可能已执行，也可能没有：{step.title}。")
+
+
+def _kind(said: str) -> str | None:
+    """A fixed word for the run log; None for a refusal of which the outcome says as much."""
+    kind = error_kind({"error": said or "no words"})
+    return None if kind == "not_run" else kind
+
+
+def _chain(error: Exception) -> str:
+    return "\n".join(f"{type(cause).__name__}\n{cause}" for cause in causes(error))
 
 
 class InstantAgent:
@@ -175,6 +205,13 @@ class InstantAgent:
         self._steer_agent = steer
         self._tell_agent_hold = hold_changed
         self._handed_over = False
+        self._seen = ""  # the summary of a shortcut that was sent: the person sees what it did
+
+    def aloud(self, answer: str, failure: str) -> str:
+        """Nothing after a shortcut that was sent. Once the agent has the request, its answer, as after any task."""
+        if self._handed_over:
+            return answer
+        return failure or ("" if answer == self._seen else answer)
 
     def steer(self, text: str) -> bool:
         """A new instruction goes to the agent once it has the request; the one shortcut takes none."""
@@ -193,6 +230,7 @@ class InstantAgent:
         step_timings: Mapping[str, float],
         script_timings: Mapping[str, float] | None = None,
         abort_code: str | None = None,
+        failed_with: str | None = None,
     ) -> None:
         total_ms = round((time.perf_counter() - started_at) * 1000.0, 1)
         driver_call_ms = step_timings.get("driver_call_ms")
@@ -221,6 +259,7 @@ class InstantAgent:
             cua_verify_ms=cua_verify,
             driver_overhead_ms=driver_overhead_ms,
             abort_code=abort_code,
+            error_kind=failed_with,
             driver_timing_combined=(driver_call_ms is not None and not has_script_parts),
             input_includes_postwrite_observation=(
                 cua_input is not None and not self._step.skip_postwrite_observe
@@ -263,6 +302,7 @@ class InstantAgent:
         script_timings: dict[str, float] = {}
         outcome = "error"
         abort_code: str | None = None
+        failed_with: str | None = None
 
         self._run_log.mark(
             "instant_started",
@@ -292,6 +332,7 @@ class InstantAgent:
                         recheck_target=self._recheck(authorize),
                         timings=step_timings,
                         bridge_owned=step.skip_postwrite_observe,
+                        failed=step.failed_summary,
                     )
             except asyncio.CancelledError:
                 outcome = "stopped"
@@ -299,35 +340,33 @@ class InstantAgent:
                     self._on_invalidate_binding()
                 self._worker.clear_soon()
                 raise
-            except Exception:
-                outcome = "error"
+            except Exception as error:
+                outcome, failed_with = "error", _kind(_chain(error))
                 if self._on_invalidate_binding is not None:
                     self._on_invalidate_binding()
                 await self._worker.clear()
-                raise
+                raise plain_failure(error, step.failed_summary)
             finally:
                 watching.cancel()
 
             # Instant runs only our static script (no background threads or subprocesses; ``import time``
             # in EveryApp is read-only perf_counter timing), so clean completion keeps the desktop worker warm.
             if execution.outcome == "not_run":
-                outcome = "not_run"
-                if self._mode in ("dry", "guide"):
-                    return step.dry_summary
+                outcome, failed_with = "not_run", _kind(execution.note)
+                if self._mode != "act":
+                    return step.shown_summary(self._mode)
                 if self._on_invalidate_binding is not None:
                     self._on_invalidate_binding()
-                if execution.note == NOT_RUN["act"]:
-                    return step.skipped_summary
-                return execution.note or step.skipped_summary
+                return _not_sent(step, execution.note)
 
             if execution.uncertain:
                 outcome = "uncertain"
                 if self._on_invalidate_binding is not None:
                     self._on_invalidate_binding()
-                raise AgentFailed(Message("failed.instantUnsure"))  # its note is for a model
+                raise AgentFailed(_unsure(step))  # its note is for a model
 
             if execution.is_error:
-                outcome = "error"
+                outcome, failed_with = "error", _kind(_joined_text(execution.content))
                 if self._on_invalidate_binding is not None:
                     self._on_invalidate_binding()
                 raise _failure(step, execution.content)
@@ -348,11 +387,8 @@ class InstantAgent:
                     self._on_binding(binding[0], binding[1])
                 elif self._on_invalidate_binding is not None:
                     self._on_invalidate_binding()
-            if kind == "verified":
-                outcome = "verified"
-                return self._worker.told(step.verified_summary)
-            outcome = "sent"
-            return self._worker.told(step.sent_summary)
+            outcome, self._seen = ("verified", step.verified_summary) if kind == "verified" else ("sent", step.sent_summary)
+            return self._worker.told(self._seen)
         finally:
             self._finish_timing(
                 started_at=started_at,
@@ -360,6 +396,7 @@ class InstantAgent:
                 step_timings=step_timings,
                 script_timings=script_timings,
                 abort_code=abort_code,
+                failed_with=failed_with,
             )
 
     async def close(self) -> None:

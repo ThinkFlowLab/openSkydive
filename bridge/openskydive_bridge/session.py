@@ -123,6 +123,12 @@ DEVICE_FAILED_WINDOWS = Message("voiceOff.noMicrophoneWindows")
 PLATFORM = sys.platform
 
 
+def _aloud(agent: AgentPort, answer: str, failure: str) -> str:
+    """What cloud voice says of a run that is over: the answer, unless the agent has its own rule."""
+    choose = getattr(agent, "aloud", None)
+    return answer if choose is None else choose(answer, failure)
+
+
 def device_failure(reason: object, denied: object) -> str:
     """What the panel says when the core's microphone or speaker stopped: the permission text only for a denial
     (or a core too old to say why), else the core's reason (echo cancellation that would not start, a device that
@@ -506,13 +512,13 @@ class Session:
             if self._private:
                 return Message("done.privateNow")
             if self._instant_target is None:
-                return "Not run: the target window could not be verified before sending the shortcut."
+                return Message("done.windowUnread")
             try:
                 current = await asyncio.wait_for(asyncio.to_thread(self._instant_target), TARGET_READ_TIMEOUT_S)
             except TimeoutError:
                 return Message("done.lateCheck")
             except Exception:  # noqa: BLE001 - target lookup errors fail closed
-                return "Not run: the target window could not be verified before sending the shortcut."
+                return Message("done.windowUnread")
             if self._private:
                 return Message("done.privateNow")
             return instant_mod.target_matches(step.target, current, self._scope)
@@ -1281,6 +1287,11 @@ class Session:
         ended. An agent whose call was cut may end by itself before it, which is neither done nor failed."""
         return self._run is run and self._arbiter.stopped and not run.ended
 
+    def _say_end(self, agent: AgentPort, run: Run, answer: str) -> None:
+        """Nothing after a stop, which can come with a reason (the microphone failed) that the page shows."""
+        if not self._arbiter.stopped:
+            self.live.say(SAY_RESULT, _aloud(agent, answer, run.failure), run.asked_for)
+
     async def _drive(
         self, agent: AgentPort, run: Run, query: str, conversation_id: str, authorize: Authorizer
     ) -> None:
@@ -1344,4 +1355,4 @@ class Session:
                 self.live.forget()  # what was said about this task is not told to a connection for the next
                 self.live.hold_next(self._arbiter.holder in (VOICE, "pause_button"))  # paused, and ended all the same
                 self.live.task_ended(finished)  # a request said while it ran starts now, or goes
-                self.live.say(SAY_RESULT, result, run.asked_for)
+                self._say_end(agent, run, result)
