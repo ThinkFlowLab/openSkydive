@@ -395,6 +395,13 @@ class Session:
         await self._run_instant(command, step, started_at=started_at, target_lookup_ms=lookup_ms, build_step_ms=build_ms)
         return True
 
+    def _instant_intent(self, command: Command) -> instant_mod.Intent | None:
+        """The instant command that is asked for, unless its words can mean what the model just did or said."""
+        intent = instant_mod.match(command.text)
+        if intent is not None and intent.command.may_mean_the_answer and self._follows_the_model(command):
+            return None
+        return intent
+
     def _follows_the_model(self, command: Command) -> bool:
         """Whether the turn before this one was the model's, or cannot be told, as after a new start of the bridge."""
         return command.type == "follow_up" and self._last_without_model != command.task
@@ -441,8 +448,7 @@ class Session:
 
     async def _instant_step(self, command: Command) -> tuple[InstantStep, float, float] | None:
         """Match a finalized request and bind its concrete target window; None falls back to the planner."""
-        intent = instant_mod.match(command.text)
-        if intent is None or (intent.command.may_mean_the_answer and self._follows_the_model(command)):
+        if (intent := self._instant_intent(command)) is None:
             return None
         t_lookup = time.perf_counter()
         try:

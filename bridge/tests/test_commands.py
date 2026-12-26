@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from openskydive_bridge import code_check, commands, driver_patches
+from openskydive_bridge import code_check, commands, driver_patches, session as session_mod
 from openskydive_bridge.commands.shortcut import Shortcut, ctrl_or_cmd, everywhere, sentence
 from openskydive_bridge.driver import Driving
 from openskydive_bridge.gate import keys_to_front, takes_over_input
@@ -21,6 +21,13 @@ from openskydive_bridge.session import Session
 from tests.test_instant import FakeDesktop, RecordingPlanner, _auto_ack_keys, _wait_for
 
 MESSAGES = json.loads(Path(commands.__file__).parents[1].joinpath("messages.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture(autouse=True)
+def _a_system_that_runs_them(monkeypatch):
+    """Sessions here run the commands also where the tests run on Linux."""
+    if session_mod.PLATFORM not in VERIFIED_PLATFORMS:
+        monkeypatch.setattr(session_mod, "PLATFORM", "darwin")
 
 
 @pytest.fixture(autouse=True)

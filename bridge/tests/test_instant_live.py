@@ -160,6 +160,7 @@ def test_the_log_can_be_read_in_chinese():
 @pytest.mark.parametrize("step, windows, waited, right", (
     (Step("x", shows("Two")), (ONE, ONE, ONE, TWO), 0.125, True),
     (Step("x", shows("Two")), (ONE,), 8.0, False),
+    (Step("x", shows("Two"), within_s=30.0), (ONE,), 30.0, False),
     (Step("x", nothing), (ONE,), 1.0, True),
     (Step("x", nothing), (ONE, ONE, ONE, TWO), 1.0, False),
 ))

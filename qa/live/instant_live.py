@@ -17,7 +17,6 @@ from instant_commands import WARM_UP, Seen, Step, Window, faults, nothing
 
 TASK = "instant"
 ENDS_WITHIN_S = 40.0  # the first command also starts the driver
-SHOWS_WITHIN_S = 8.0  # after the command ended: the page can change later than the bridge says so
 STAYS_FOR_S = 1.0  # a page that must not change is watched this long
 LOOKS_EVERY_S = 0.0625
 FILM_EVERY_S = 0.25
@@ -139,7 +138,7 @@ class Session:
     def settled(self, step: Step, before: Window, look: Callable[[], Seen]) -> list[str]:
         """The faults once the page had its time: at once when it is right and was to change, else after the wait."""
         changes = step.change is not nothing
-        deadline = self.clock.now() + (SHOWS_WITHIN_S if changes else STAYS_FOR_S)
+        deadline = self.clock.now() + (step.within_s if changes else STAYS_FOR_S)
         found = faults(step, self._first, before, look())
         while (found or not changes) and self.clock.now() < deadline:
             self.clock.sleep(LOOKS_EVERY_S)
