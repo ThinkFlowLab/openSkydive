@@ -4,6 +4,8 @@ They opened eight then. Each runs three ways: in the model's own code, through `
 open elsewhere. The apps are read by the reader the product uses, from made-up processes and windows.
 """
 
+import re
+
 import pytest
 
 from openskydive_bridge import keys
@@ -30,6 +32,22 @@ TREES = {
     "explorer": ('Window 1: "此电脑", App: "explorer"; window=1\nTree: full\n\t3 list 项目视图\n'
                  "\t5 list item 本地磁盘 (C:)\n\t6 list item 此电脑\n"),
 }
+
+
+# What a model writes after its input to see what came of it: some lines of the window, which only handles text it has read.
+SHOWS = {
+    "": "",
+    "chosen lines": '\nobs = app.read(window={window}, view="tree", full=True)\n'
+                    'print("\\n".join(l.strip() for l in obs.text.splitlines() if "123" in l or "编辑" in l))',
+    "a loop": '\nfor l in app.read(window={window}, view="tree").text.splitlines():\n    if "123" in l:\n        print(l)',
+    "a helper": '\ndef shown(text):\n    return [l for l in text.splitlines() if "123" in l]\nprint(shown(app.read(window={window}).text))',
+}
+
+
+def showing(code, how):
+    """The code with some lines of the window it acted in shown after it."""
+    app, window = re.search(r"computer\.app\([^)]*\)", code), re.search(r"window=(\d)", code)
+    return f"{code}\napp = {app[0]}{SHOWS[how].format(window=window[1])}" if how and window else code
 
 
 def step(kind, title, **more):
@@ -100,10 +118,11 @@ async def task(folder, terminal, listed=True):
 
 @pytest.mark.parametrize("terminal", [False, True], ids=["", "a terminal open"])
 @pytest.mark.parametrize("name", TASKS)
-async def test_in_the_models_own_code(tmp_path, name, terminal):
+@pytest.mark.parametrize("shows", SHOWS)
+async def test_in_the_models_own_code(tmp_path, name, terminal, shows):
     run = await task(tmp_path, terminal)
     for code in TASKS[name][0]:
-        assert await go(run, code, name) is None
+        assert await go(run, showing(code, shows), name) is None
     assert run.questions == []
 
 
@@ -231,11 +250,11 @@ def app_answers(monkeypatch):
 class Desktop:
     """The plan's steps through the Authorizer, as ToolkitDesktop sends them."""
 
-    def __init__(self, run, app):
-        self.run, self.tree, self.acted = run, TREES[app], 0
+    def __init__(self, run, app, shows=""):
+        self.run, self.tree, self.acted, self.shows = run, TREES[app], 0, shows
 
     async def act(self, title, code, *, risky=False, ready=None):
-        note = await go(self.run, code, title, risky=risky)
+        note = await go(self.run, showing(code, self.shows), title, risky=risky)
         if note is not None:
             return note
         if ready is not None:
@@ -252,19 +271,211 @@ class Desktop:
 
 @pytest.mark.parametrize("terminal", [False, True], ids=["", "a terminal open"])
 @pytest.mark.parametrize("name", [name for name, (_, plan) in TASKS.items() if plan])
-async def test_through_run_plan(tmp_path, name, terminal):
+@pytest.mark.parametrize("shows", SHOWS)
+async def test_through_run_plan(tmp_path, name, terminal, shows):
     run = await task(tmp_path, terminal)
     app, steps = TASKS[name][1]
-    desktop = Desktop(run, app)
+    desktop = Desktop(run, app, shows)
     outcome = await PlanRun(desktop)({"app": app, "steps": steps, "done": False, "summary": ""})
     assert run.questions == []
     assert desktop.acted == len(steps), outcome.text
 
 
+# --- naming a file, and what the code does beside it ------------------------------------------------------------------
+
+NAMES = 'app = computer.app("explorer")\n'
+SHOW = ('obs = app.read(window=1, view="tree", full=True)\n'
+        'print("\\n".join(l.strip() for l in obs.text.splitlines() if "123" in l))')
+ENTER = 'app.press_key("enter", window=1)'
+
+
+async def in_a_folder(folder, code, *, naming, terminal=False):
+    """How many questions a step in the folder opens. ``naming``: a file's name is open for typing there."""
+    run = await task(folder, terminal)
+    if naming:
+        run.computer._system.naming.append(FOLDER)  # noqa: SLF001
+    asked = await run.asked(NAMES + code)
+    return asked, run.questions
+
+
+@pytest.mark.parametrize("terminal", [False, True], ids=["", "a terminal open"])
+@pytest.mark.parametrize("code", [
+    f'app.type_text("123", window=1)\n{ENTER}\n{SHOW}',
+    f'app.element(212).type_text("123")\n{ENTER}\n{SHOW}',
+    f"{ENTER}\n{SHOW}",
+    f'r = app.type_text("123", window=1)\ntry:\n    {ENTER}\nexcept Exception as e:\n    print(e)\n{SHOW}',
+    f'try:\n    app.type_text("123", window=1)\n    {ENTER}\nexcept Exception as e:\n    print(e)',
+    f'r = app.type_text("123", window=1)\nif r.status == "ok":\n    {ENTER}\nelse:\n    print(r.status)',
+    f'r = app.type_text("123", window=1)\nprint({ENTER} if r.status == "ok" else r.status)',
+    f'for l in app.read(window=1).text.splitlines():\n    print(l)\napp.type_text("123", window=1)\n{ENTER}'])
+async def test_the_enter_that_ends_a_name_asks_nothing_whatever_the_code_does_with_what_it_read(tmp_path, code, terminal):
+    assert await in_a_folder(tmp_path, code, naming=True, terminal=terminal) == (0, [])
+
+
+@pytest.mark.parametrize("code", [
+    f'app.press_key("ctrl+shift+n", window=1)\napp.type_text("123", window=1)\n{ENTER}\n{SHOW}',
+    f'app.element(212).press_key("f2", window=1)\napp.type_text("123", window=1)\n{ENTER}\n{SHOW}',
+    f'app.press_key("f2", window=1)\nr = app.type_text("123", window=1)\nif r.status == "ok":\n    {ENTER}',
+    f'try:\n    app.press_key("f2", window=1)\n    app.type_text("123", window=1)\n    {ENTER}\nexcept Exception as e:\n    print(e)'])
+async def test_a_name_opened_and_ended_in_one_step_asks_nothing(tmp_path, code):
+    assert await in_a_folder(tmp_path, code, naming=False) == (0, [])
+
+
+# What a person asks for, as input, by the ways a model writes it. ``now``: what the folder's window has open before it.
+CHROME, TAB = Process(70, 10, "chrome.exe"), Window(700, 70, "Chrome_WidgetWin_1", "New Tab - Google Chrome")
+SAVE_AS = Window(301, 20, "#32770", "Save As")
+WAYS = {  # the app, its input, now, how many questions
+    "make a folder": ("explorer", ['press_key("ctrl+shift+n", window=1)', 'type_text("ABC", window=1)', 'press_key("enter", window=1)'], "", 0),
+    "rename a file": ("explorer", ["element(212).click()", 'press_key("f2", window=1)', 'type_text("ABC", window=1)',
+                                   'press_key("enter", window=1)'], "", 0),
+    "end a name": ("explorer", ['type_text("ABC", window=1)', 'press_key("enter", window=1)'], "name", 0),
+    "open a folder": ("explorer", ["element(212).click(options=ClickOption(count=2))"], "", 0),
+    "write a line": ("notepad", ['type_text("123", window=0)', 'press_key("enter", window=0)'], "", 0),
+    "save under a name": ("notepad", ['press_key("ctrl+s", window=0)', 'type_text("a.txt", window=1)', 'press_key("enter", window=1)'], "", 0),
+    "go to a page": ("chrome", ['press_key("ctrl+l", window=0)', 'type_text("example.com", window=0)', 'press_key("enter", window=0)'], "", 0),
+    "delete": ("explorer", ['press_key("delete", window=1)'], "", 1),
+    "delete for good": ("explorer", ['press_key("shift+delete", window=1)'], "", 1),
+    "a path in the address bar": ("explorer", ['type_text("D:/x", window=1)', 'press_key("enter", window=1)'], "address bar", 1),
+    "replace files": ("explorer", ['press_key("enter", window=2)'], "question", 1),
+    "a command": ("WindowsTerminal", ['type_text("ls", window=0)', 'press_key("enter", window=0)'], "", 1)}
+
+
+def written(app, sends, form):
+    sends, window = [f"app.{one}" for one in sends], 0 if app != "explorer" else 1
+    read = f'obs = app.read(window={window}, view="tree", full=True)\n'
+    code = {"plain": "\n".join(sends),
+            "chosen lines shown": "\n".join(sends) + f'\n{read}print("\\n".join(l for l in obs.text.splitlines() if "123" in l))',
+            "an error caught": "try:\n    " + "\n    ".join(sends) + "\nexcept Exception as e:\n    print(e)",
+            "each if the last one worked": f"{read}ok = obs.text\n" + "".join(
+                f"{'    ' * at}if ok:\n{'    ' * at}    ok = {one}\n" for at, one in enumerate(sends)),
+            "results looped over": "\n".join(f"r{at} = {one}" for at, one in enumerate(sends))
+                                   + f"\n{read}lines = obs.text.splitlines()\nfor l in lines:\n    if l:\n        print(l)"}[form]
+    return f'app = computer.app("{app}")\n{code}'
+
+
+@pytest.mark.parametrize("form", ["plain", "chosen lines shown", "an error caught", "each if the last one worked", "results looped over"])
+@pytest.mark.parametrize("name", WAYS)
+async def test_the_way_the_code_is_written_changes_no_question(tmp_path, name, form):
+    app, sends, now, asks = WAYS[name]
+    run = Run(computer(tmp_path, app == "WindowsTerminal", open_lines=[FOLDER] if now == "address bar" else [],
+                       answers=[QUESTION] if now == "question" else []))
+    system = run.step._commands._read._system  # noqa: SLF001
+    system._processes.append(CHROME)  # noqa: SLF001
+    system._windows += [TAB, SAVE_AS]  # noqa: SLF001
+    system.naming += [FOLDER] if now == "name" else []
+    run.step.saw(TREES["explorer"] + "\t212 list item Report\n")
+    assert await run.step(name, written(app, sends, form)) is None
+    assert len(run.questions) == asks, run.questions
+
+
+TWICE = {
+    "in a comprehension": f'[{ENTER} for _ in range(2)]', "in a generator": f'list({ENTER} for _ in range(2))',
+    "in a loop": f'for _ in range(2):\n    {ENTER}', "while it goes": f'while app.read(window=1).text:\n    {ENTER}',
+    "once more when it failed": f'try:\n    {ENTER}\nexcept Exception:\n    {ENTER}',
+    "in a function": f'def go():\n    {ENTER}\ngo()\ngo()', "in a lambda": f'go = lambda: {ENTER}\ngo()\ngo()',
+    "in a comprehension's test": f'print([l for l in "ab" if {ENTER}])', "twice": f"{ENTER}\n{ENTER}",
+    "by a function given the method": 'def twice(go):\n    go("enter", window=1)\n    go("enter", window=1)\ntwice(app.press_key)',
+    "in a function of a class": f'class A:\n    def go(self):\n        {ENTER}\nA().go()\nA().go()'}
+
+
+@pytest.mark.parametrize("name", TWICE)
+async def test_an_enter_that_may_run_twice_is_asked_about(tmp_path, name):
+    """The first ends the name, the next opens the file."""
+    assert (await in_a_folder(tmp_path, TWICE[name], naming=True))[0] == 1
+
+
+@pytest.mark.parametrize("code", [
+    'go = app.press_key\n[go("enter", window=1) for _ in range(2)]',
+    'go = app.press_key\ndef once():\n    go("enter", window=1)\nonce()\nonce()',
+    'held = {"go": app.press_key}\nfor one in held.values():\n    one("enter", window=1)'])
+async def test_a_kept_method_that_a_loop_or_a_function_may_call_does_not_run(tmp_path, code):
+    run = await task(tmp_path, False)
+    run.computer._system.naming.append(FOLDER)  # noqa: SLF001
+    assert (await run.step("Go on", NAMES + code)).startswith("Not run: a click or a shortcut")
+
+
+@pytest.mark.parametrize("opens", [
+    'if app.read(window=1).text:\n    app.press_key("f2", window=1)',
+    'try:\n    app.press_key("f2", window=1)\nexcept Exception:\n    pass',
+    'for _ in app.read(window=1).text:\n    app.press_key("f2", window=1)',
+    'opens = (app.press_key("f2", window=1) for _ in range(1))', 'opens = lambda: app.press_key("f2", window=1)',
+    'app.read(window=1).text and app.press_key("f2", window=1)', 'app.press_key("f2", window=1) if app.read(window=1).text else None'])
+async def test_a_name_that_may_not_be_open_does_not_excuse_the_enter(tmp_path, opens):
+    assert (await in_a_folder(tmp_path, f"{opens}\n{ENTER}\n{SHOW}", naming=False))[0] == 1
+
+
+F2, ESCAPE = 'app.press_key("f2", window=1)', 'app.press_key("escape", window=1)'
+TEXT = "app.read(window=1).text"
+
+
+@pytest.mark.parametrize("code", [
+    f"assert {TEXT}, {F2}\n{ENTER}", f'assert {TEXT}, {F2}\napp.type_text("123", window=1)\n{ENTER}',
+    f"try:\n    assert {TEXT}, {F2}\n    {ENTER}\nexcept Exception as e:\n    print(e)",
+    f"try:\n    1 / 0\nexcept ({F2}, Exception)[1]:\n    {ENTER}", f"x: {F2} = {ENTER}", f"x: {F2} = 1\n{ENTER}",
+    f"print(sep={F2}, *[{ENTER}])",  # what follows * runs first
+    f"w = 1\napp.press_key('f2', window=w)\nw = 2\napp.press_key('enter', window=w)",
+    f"n = computer.app('notepad')\nn.press_key('f2', window=1)\n{ENTER}",
+    f"n = app\nif {TEXT}:\n    n = computer.app('notepad')\nn.press_key('f2', window=1)\n{ENTER}",
+    f"{F2}\ncomputer.app('notepad').type_text('123', window=0)\n{ENTER}"])
+@pytest.mark.parametrize("shown", ["", f"\nfor l in {TEXT}.splitlines():\n    print(l)"], ids=["", "and a loop"])
+async def test_a_name_opened_somewhere_else_or_perhaps_never_does_not_excuse_the_enter(tmp_path, code, shown):
+    assert (await in_a_folder(tmp_path, code + shown, naming=False))[0] == 1
+
+
+@pytest.mark.parametrize("before", [
+    f"try:\n    1 / 0\nexcept ({ESCAPE}, Exception)[1]:\n    pass", f"x: {ESCAPE} = 1", f"assert {TEXT}, {ESCAPE}",
+    f"try:\n    1 / 0\nexcept ({ENTER}, Exception)[1]:\n    pass", f"def f(a: {ESCAPE}): pass", f"def f(a={ESCAPE}): pass",
+    f"class A({ESCAPE}): pass", "computer.app('notepad').type_text('123', window=0)"])
+async def test_input_in_a_place_no_one_looks_at_is_seen_before_the_enter(tmp_path, before):
+    assert (await in_a_folder(tmp_path, f"{before}\n{ENTER}", naming=True))[0] == 1
+
+
+@pytest.mark.parametrize("hides", [
+    "x: {} = 1", "try:\n    1 / 0\nexcept ({}, Exception)[1]:\n    pass", "class A({}): pass", "def f() -> {}: pass"])
+async def test_a_delete_in_a_place_no_one_looks_at_is_asked_about(tmp_path, hides):
+    assert (await in_a_folder(tmp_path, hides.format('app.press_key("delete", window=1)'), naming=False))[0] == 1
+
+
+@pytest.mark.parametrize("naming, code", [
+    (False, f"{F2}\napp.type_text('123', window=1)\ncomputer.app('notepad').element(3).focus()\n{ENTER}"),
+    (False, f"{F2}\nif {TEXT}:\n    app.element(5).focus()\n{ENTER}"),
+    (True, f"app.element(5).focus()\n{ENTER}"), (True, f"computer.app('notepad').close_window(window=0)\n{ENTER}\n{SHOW}")])
+async def test_an_enter_after_the_focus_moved_waits_for_a_step_of_its_own(tmp_path, naming, code):
+    """There it is seen whether the name is still open. Nobody is asked."""
+    run = await task(tmp_path, False)
+    if naming:
+        run.computer._system.naming.append(FOLDER)  # noqa: SLF001
+    assert await run.step("Go on", NAMES + code) == MAY_HAVE_MOVED and run.questions == []
+
+
+@pytest.mark.parametrize("code", [
+    f"app.element(5).focus()\n{F2}\napp.type_text('123', window=1)\n{ENTER}",
+    f"w = 1\napp.press_key('f2', window=w)\napp.type_text('123', window=w)\napp.press_key('enter', window=w)\n{SHOW}",
+    f"{F2}\napp.type_text('123', window=1)\nassert {TEXT}, 'it is gone'\n{ENTER}"])
+async def test_a_focus_before_the_name_and_a_window_in_a_name_of_the_code_ask_nothing(tmp_path, code):
+    assert await in_a_folder(tmp_path, code, naming=False) == (0, [])
+
+
+@pytest.mark.parametrize("before", [
+    '(app.press_key("escape", window=1), app.type_text("123", window=1))', 'app.press_key("escape", window=1)',
+    'ends = (app.press_key("escape", window=1) for _ in range(1))\napp.press_key("f2", window=1)\nnext(ends)'])
+async def test_a_key_that_may_close_the_name_first_does_not_excuse_the_enter(tmp_path, before):
+    assert (await in_a_folder(tmp_path, f"{before}\n{ENTER}\n{SHOW}", naming=True))[0] == 1
+
+
+@pytest.mark.parametrize("shows", [name for name in SHOWS if name])
+@pytest.mark.parametrize("naming", [False, True], ids=["", "a name open"])
+@pytest.mark.parametrize("key", ["delete", "shift+delete", "ctrl+d", "alt+h"])
+async def test_a_key_that_may_delete_is_asked_about_whatever_is_shown_after_it(tmp_path, key, naming, shows):
+    code = showing(f'app = computer.app("explorer")\napp.press_key("{key}", window=1)', shows)
+    assert (await in_a_folder(tmp_path, code, naming=naming))[0] == 1
+
+
 # --- what the same places still ask about -----------------------------------------------------------------------------
 
 @pytest.mark.parametrize("code", [
-    'computer.app(1).type_text("cmd", window=1)', 'computer.app(1).press_key("enter", window=1)'])
+    'computer.app(1).type_text("cmd", window=1)', 'computer.app(1).press_key("enter", window=1)',
+    f'{NAMES}app.type_text("cmd", window=1)\n{ENTER}\n{SHOW}', f"{NAMES}{ENTER}\n{SHOW}"])
 async def test_a_line_typed_while_the_address_bar_is_open_is_asked_about(tmp_path, code):
     run = Run(computer(tmp_path, False, open_lines=[FOLDER]), confirm=False)
     await run.step("List the apps", LIST)
@@ -276,15 +487,52 @@ async def test_a_line_typed_while_the_address_bar_is_open_is_asked_about(tmp_pat
                                    'app.press_key("f4", window=1)', "app.click(at=app.point((300, 20), window=1), window=1)"])
 async def test_what_may_open_the_address_bar_and_typing_into_it_do_not_run_as_one_step(tmp_path, opens):
     run = await task(tmp_path, False)
-    note = await run.step("Go on", f'app = computer.app(1)\n{opens}\napp.type_text("cmd\\n", window=1)')
-    assert note.startswith("Not run: a click or a shortcut") and run.questions == []
+    for shown in ("", f"\n{SHOW}"):
+        note = await run.step("Go on", f'app = computer.app(1)\n{opens}\napp.type_text("cmd\\n", window=1){shown}')
+        assert note.startswith("Not run: a click or a shortcut") and run.questions == []
 
 
-@pytest.mark.parametrize("key", ["delete", "del", "shift+delete", "ctrl+d", "shift+f10", "alt+h", "ctrl+l", "enter",
+@pytest.mark.parametrize("key", ["delete", "del", "shift+delete", "ctrl+d", "shift+f10", "alt+h", "alt+d", "enter",
                                  "space", " ", "ctrl+z"])
 async def test_a_key_in_a_folder_that_may_delete_open_a_menu_or_start_a_file_is_asked_about(tmp_path, key):
     run = await task(tmp_path, False)
     assert await run.asked(f'computer.app(1).press_key("{key}", window=1)') == 1
+
+
+TO_ADDRESS = [step("key", "Go to the address", text="ctrl+l"), step("type", "Type it", text="cmd"),
+              step("key", "Open it", text="enter")]
+
+
+@pytest.mark.parametrize("plan", [False, True], ids=["in code", "run_plan"])
+@pytest.mark.parametrize("app, asks", [("explorer", [0, 1, 0]), ("chrome", [0, 0, 0]), ("WindowsTerminal", [1, 1, 0])])
+async def test_the_key_that_goes_to_the_address_asks_nothing_and_what_is_typed_there_does(tmp_path, app, asks, plan):
+    """In a terminal the key asks too. The Enter right after a line that was agreed to never does."""
+    run = Run(computer(tmp_path, app == "WindowsTerminal"))
+    system = run.step._commands._read._system  # noqa: SLF001
+    system._processes.append(CHROME)  # noqa: SLF001
+    system._windows.append(TAB)  # noqa: SLF001
+    window, asked = 1 if app == "explorer" else 0, []
+    for one in TO_ADDRESS:
+        before = len(run.questions)
+        if plan:
+            desktop = Desktop(run, "explorer")
+            desktop.tree = f'Window {window}: "x", App: "{app}"; window={window}\nTree: full\n\t3 list Items\n'
+            outcome = await PlanRun(desktop)({"app": app, "steps": [one | {"window": window}], "done": False, "summary": ""})
+            assert desktop.acted == 1, outcome.text
+        else:
+            sends = f'press_key("{one["text"]}"' if one["kind"] == "key" else f'type_text("{one["text"]}"'
+            assert await run.step(one["title"], f'computer.app("{app}").{sends}, window={window})') is None
+            run.step.step_ended("tool_result", {"result": ""})
+        asked.append(len(run.questions) - before)
+        if one["text"] == "ctrl+l" and app == "explorer":
+            system._open_lines = [FOLDER]  # noqa: SLF001 - the address bar is open now
+    assert asked == asks, run.questions
+
+
+async def test_the_key_that_goes_to_the_address_asks_nothing_where_it_may_be_open_already(tmp_path):
+    run = Run(computer(tmp_path, False, open_lines=[FOLDER]))
+    assert await run.asked('computer.app("explorer").press_key("ctrl+l", window=1)') == 0
+    assert await run.asked('computer.app("explorer").press_key("alt+d", window=1)') == 1
 
 
 async def test_the_whole_folder_in_one_step_asks_nothing_and_a_line_with_no_name_open_does(tmp_path):
@@ -308,3 +556,4 @@ async def test_a_key_that_may_answer_explorers_question_about_files_is_asked_abo
     await run.step("List the apps", LIST)
     run.step.step_ended("tool_result", {"result": EVERY})
     assert await run.asked(f'computer.app(1).press_key("{key}", window=2)') == 1
+    assert await run.asked(f'app = computer.app(1)\napp.press_key("{key}", window=2)\n{SHOW}') == 1

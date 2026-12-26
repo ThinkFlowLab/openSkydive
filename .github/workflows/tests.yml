@@ -148,11 +148,17 @@ jobs:
       - run: cargo test --lib --test mcp_mode --test update --test install --test doctor --test one_copy --quiet
         working-directory: src-tauri
 
-  bridge:
+  # The bridge's test files in four parts, each on a machine of its own: every fourth file of the list, so a new file
+  # is in one part. The ruleset asks for the job "bridge" below.
+  bridge-tests:
     needs: changes
     if: ${{ !cancelled() && !contains(needs.changes.outputs.skip, '"bridge"') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3]
     defaults:
       run:
         working-directory: bridge
@@ -164,7 +170,21 @@ jobs:
       # live: websockets, which Cloud voice's connections (Qwen, Gemini, GPT Realtime) and their tests use.
       - run: python -m pip install --quiet -e ".[dev,mcp,live]"
       # Live tests skip themselves unless OPENSKYDIVE_LIVE=1. Xvfb gives the X11 tests a display. -rs lists each skip.
-      - run: xvfb-run -a python -m pytest -q -rs
+      - run: |
+          files=$(ls tests/test_*.py | awk 'NR % 4 == ${{ matrix.part }}')
+          test -n "$files"
+          xvfb-run -a python -m pytest -q -rs $files
+
+  # Passes when every part passed, or when the parts were skipped because the change touches nothing they read.
+  bridge:
+    needs: [changes, bridge-tests]
+    if: ${{ always() && !contains(needs.changes.outputs.skip, '"bridge"') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.bridge-tests.result }}
 
   # The jiuwen agent's own build against the newest openjiuwen release: bridge-jiuwen.yml, which also runs daily.
   bridge-jiuwen:
@@ -448,6 +468,7 @@ jobs:
             tests/unit_tests/test_element_click_settle.py \
             tests/unit_tests/test_prestart_python_worker.py \
             tests/regression/test_windows_native_build.py \
+            tests/regression/test_windows_closed_apps.py \
             tests/regression/test_windows_input_guard.py \
             tests/regression/test_windows_virtual_input.py \
             tests/regression/test_windows_worker_input.py \

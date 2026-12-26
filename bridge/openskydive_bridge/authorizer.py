@@ -726,7 +726,7 @@ class Authorizer:
         """The step's one paste, if the question showed exactly that text and the app, and the step does it once and
         types nothing that the question could not show (which may be the same paste again)."""
         pastes = [site for site in reading.sites if site.method == "paste"]
-        if len(pastes) != 1 or pastes[0] not in command.sites or not _straight(code):
+        if len(pastes) != 1 or pastes[0] not in command.sites or not _straight(reading):
             return None
         if any(site.method in TYPES and _shown(site) is None for site in reading.sites):
             return None

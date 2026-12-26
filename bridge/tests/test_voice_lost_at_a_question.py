@@ -6,7 +6,7 @@ import asyncio
 import pytest
 
 from openskydive_bridge.live_port import LiveEvent
-from openskydive_bridge.live_voice import LOST_AT_QUESTION_ZH, LOST_KEPT, SAY_AGAIN_ZH, UNFINISHED_ZH
+from openskydive_bridge.live_voice import ANSWER_SLOW_ZH, LOST_AT_QUESTION_ZH, LOST_KEPT, SAY_AGAIN_ZH
 
 from .test_live_voice import ear as intent
 from .test_live_voice_answer import asking, ear, until
@@ -229,7 +229,7 @@ async def test_a_yes_that_may_be_unfinished_does_not_use_up_the_one_held_back():
     await app.live.speech_end()
     app.backend.transcript_in_pieces = True
     await app.backend.says(LiveEvent("heard", text="可以"), ear(True, "可以"), LiveEvent("turn_done"))
-    assert not allowed(app) and alerts(app)[-1] == UNFINISHED_ZH
+    assert not allowed(app) and alerts(app)[-1] == ANSWER_SLOW_ZH
     await said(app, "可以", ear(True, "可以"))
     assert not allowed(app) and alerts(app)[-1] == held_back("嗯")
     await said(app, "可以", ear(True, "可以"))
