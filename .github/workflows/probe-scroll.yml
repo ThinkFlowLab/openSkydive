@@ -27,11 +27,7 @@ jobs:
           scripts/setup-agent.sh "$RUNNER_TEMP/computer-use"
       - run: |
           xvfb-run -a -s "-screen 0 1280x960x24" dbus-run-session -- sh -ec \
-            'openbox & sleep 1; ACCESSIBILITY_ENABLED=1 bridge/.venv/bin/python -u qa/probe/scroll_probe.py --chrome-flag=--no-sandbox --chrome-flag=--force-renderer-accessibility --out "$RUNNER_TEMP/probe"'
-      - if: always()
-        run: |
-          xvfb-run -a -s "-screen 0 1280x960x24" dbus-run-session -- sh -ec \
-            'openbox & sleep 1; bridge/.venv/bin/python -u qa/probe/scroll_probe.py --only-cold --chrome-flag=--no-sandbox --out "$RUNNER_TEMP/probe-plain"'
+            'openbox & sleep 1; ACCESSIBILITY_ENABLED=1 bridge/.venv/bin/python -u qa/probe/scroll_probe.py --third --chrome-flag=--no-sandbox --chrome-flag=--force-renderer-accessibility --out "$RUNNER_TEMP/probe"'
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -47,7 +43,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: scripts\setup-agent.ps1 -CuDir "$env:RUNNER_TEMP\computer-use"
-      - run: bridge\.venv\Scripts\python.exe -u qa\probe\scroll_probe.py --out "$env:RUNNER_TEMP\probe"
+      - run: bridge\.venv\Scripts\python.exe -u qa\probe\scroll_probe.py --third --out "$env:RUNNER_TEMP\probe"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -66,7 +62,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: scripts/setup-agent.sh "$RUNNER_TEMP/computer-use"
-      - run: bridge/.venv/bin/python -u qa/probe/scroll_probe.py --out "$RUNNER_TEMP/probe"
+      - run: bridge/.venv/bin/python -u qa/probe/scroll_probe.py --third --out "$RUNNER_TEMP/probe"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

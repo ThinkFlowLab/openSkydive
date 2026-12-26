@@ -18,6 +18,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -25,10 +26,11 @@ sys.path[:0] = [str(HERE), str(HERE.parents[1] / "qa/live"), str(HERE.parents[1]
 from computer_use import Computer  # noqa: E402
 from PIL import Image, ImageGrab  # noqa: E402
 
+import instant_pages  # noqa: E402
 from bridge_task import Bridge  # noqa: E402
 from focus_readers import focused, pointer_at, switch_on  # noqa: E402
 from instant_bench import _activate_pid_macos, _find_chrome  # noqa: E402
-from instant_live import ending_in, reply_to, TASK  # noqa: E402
+from instant_live import TASK, Clock, ending_in, reply_to  # noqa: E402
 from instant_pages import FLAGS, DevTools, port_in  # noqa: E402
 from openskydive_bridge.instant import desktop_target_reader  # noqa: E402
 from tests.jiuwen_stand_ins import ScriptedModel  # noqa: E402
@@ -39,6 +41,8 @@ PAGE = """<!doctype html><meta charset="utf-8"><title>NAME</title><style>
 body{margin:0;height:9000px;font:24px sans-serif;background:repeating-linear-gradient(#fff 0 90px,#def 90px 180px)}
 .c{position:fixed;left:10px;font-size:22px} .mid{left:50%!important;top:50%!important;transform:translate(-50%,-50%);width:320px;height:160px}
 #inner{display:none;position:fixed;left:15%;top:20%;width:70%;height:60%;overflow:auto;background:#fe9}
+#app{display:none;position:fixed;inset:0;background:#fff} #nav{position:absolute;left:0;top:0;bottom:0;width:25%;background:#ccc}
+#main{position:absolute;left:25%;top:0;bottom:0;right:0;overflow:auto}
 </style><h1>NAME</h1>
 <select id="select" class="c" style="top:10px">OPTIONS</select>
 <select id="listbox" class="c" size="4" style="top:60px">OPTIONS</select>
@@ -47,6 +51,7 @@ body{margin:0;height:9000px;font:24px sans-serif;background:repeating-linear-gra
 <span id="radios" class="c" style="top:320px">RADIOS</span>
 <textarea id="text" class="c" rows="2" style="top:360px;width:120px">one two</textarea>
 <div id="inner"><div style="height:4000px;background:repeating-linear-gradient(#fe9 0 60px,#fc6 60px 120px)">inner</div></div>
+<div id="app"><div id="nav">nav</div><div id="main"><div style="height:4000px">main</div></div></div>
 <script>
 let moves = 0, wheels = []; const by = id => document.getElementById(id), start = {};
 addEventListener('mousemove', () => moves++);
@@ -56,10 +61,11 @@ function put(focus, place, listens, y) {
   document.activeElement.blur(); document.querySelectorAll('.mid').forEach(e => e.classList.remove('mid'));
   by('select').selectedIndex = by('listbox').selectedIndex = 5; by('number').value = by('range').value = 50; by('r3').checked = true;
   by('inner').style.display = place === 'inner' ? 'block' : 'none'; by('inner').scrollTop = 1500; scrollTo(0, y);
+  by('app').style.display = place === 'app' ? 'block' : 'none'; by('main').scrollTop = 1500; document.body.style.height = place === 'app' ? '100px' : '';
   if (focus !== 'none') { const e = by(focus === 'radio' ? 'r3' : focus); e.focus({preventScroll: true});
     if (place === 'over') (focus === 'radio' ? by('radios') : e).classList.add('mid'); }
   moves = 0; wheels = []; return look(); }
-function look() { return JSON.stringify({y: Math.round(scrollY), inner: Math.round(by('inner').scrollTop), select: by('select').selectedIndex,
+function look() { return JSON.stringify({y: Math.round(scrollY), inner: Math.round(by(getComputedStyle(by('app')).display === 'block' ? 'main' : 'inner').scrollTop), select: by('select').selectedIndex,
   listbox: by('listbox').selectedIndex, number: +by('number').value, range: +by('range').value,
   radio: +document.querySelector('[name=r]:checked').value, active: document.activeElement.id || document.activeElement.tagName,
   focused: document.hasFocus(), moves, wheels: wheels.slice(0, 3), turns: wheels.length, page: innerHeight, end: document.documentElement.scrollHeight - innerHeight}); }
@@ -169,15 +175,15 @@ class Driver:
         if MAC or WIN:
             found = self.quiet("list_windows", lambda: computer.list_windows(app_name="Google Chrome" if MAC else "chrome"))
             fact("windows", [(r.app_id, r.window_ref, r.title) for r in found.windows], found.stop_reasons)
-            row = next(r for r in found.windows if "Probe" in (r.title or ""))
+            row = next(r for r in found.windows if re.match("Probe|One", r.title or ""))
             self.app, self.window = computer.app(row.app_id), row.window_ref
         else:
             apps = self.quiet("list_apps", computer.list_apps)
             fact("driver apps", [(a.display_name, a.window_titles) for a in apps])
-            self.app = computer.app(next(a for a in apps if any("Probe" in t or "Behind" in t for t in a.window_titles)).id)
+            self.app = computer.app(next(a for a in apps if any(re.match("Probe|Behind|One|Other", t) for t in a.window_titles)).id)
             text = self.quiet("first tree read", lambda: self.app.read(view="tree")).text
             (out / "linux-first-tree.txt").write_text(text, encoding="utf-8")
-            line = next(x for x in text.splitlines() if x.startswith("Window ") and "window=" in x and "Probe" in x)
+            line = next(x for x in text.splitlines() if x.startswith("Window ") and "window=" in x and re.search("\"(?:Probe|One)", x))
             self.window = int(re.search(r"window=(\d+)", line)[1])
 
     def quiet(self, what: str, call, say: bool = True):
@@ -375,9 +381,105 @@ def bridge(chrome: Chrome, out: Path) -> None:
         model.close()
 
 
+class Known(Chrome):
+    """The browser of the live test, which the bridge is known to find, with this probe's page in it."""
+
+    def __init__(self, flags: list[str]) -> None:
+        instant_pages.page = lambda name: PAGE.replace("NAME", name)
+        self.browser = instant_pages.Browser(tuple(flags), Clock(time.monotonic, time.sleep))
+        self.tools, self.process = self.browser._devtools, self.browser._process
+
+    def target(self, title: str) -> dict | None:
+        return super().target({"Probe": "One", "Behind": "Other"}.get(title, title))
+
+
+def third(chrome: Chrome, computer: Computer, log: io.TextIOBase, out: Path, front) -> None:
+    """What the first two runs left open."""
+    pid = chrome.process.pid
+    chrome.put("number", "plain")
+    fact("3a focus before any driver call:", focused(pid))
+    driver = Driver(computer, log, out)
+    fact("3a after list_windows:", focused(pid))
+    for _ in range(2):
+        driver.press("pagedown")
+        time.sleep(1)
+        fact("3a after a key:", focused(pid))
+    driver.shot()
+    time.sleep(1)
+    fact("3a after an image:", focused(pid))
+    for fresh in (True, False):
+        for key in (("cmd+up", "cmd+down", "home", "end") if MAC else ("home", "end")):
+            if fresh:
+                chrome.reload()
+                chrome.js("scrollTo(0, 3000), look()")
+                time.sleep(0.3)
+                before = chrome.js("look()")
+            else:
+                before = chrome.put("none", "plain")
+            driver.press(key)
+            fact("3b", "fresh page" if fresh else "after blur", key + ":", changes(before, chrome.settled()[0]))
+    for key in ("pagedown", "end"):
+        before = chrome.put("none", "app")
+        driver.press(key)
+        fact("3c only an area scrolls,", key + ":", changes(before, chrome.settled()[0]))
+    for spot in ((0.5, 0.5), (0.985, 0.6), (0.02, 0.9)):
+        turn(chrome, driver, front, f"3c only an area scrolls, point {spot}", "down", 1, chrome.put("none", "app"), spot)
+    ImageGrab.grab().save(out / "app.png")
+    for gap in (0.0, 0.3):
+        chrome.put("none", "plain", y=500)
+        width, height = driver.shot()
+        places = []
+        for _ in range(6):
+            driver.scroll("down", (int(width * 0.985), int(height * 0.6)), 0.3)
+            time.sleep(gap)
+            places.append((chrome.js("look()")["y"], round(driver.ms)))
+        fact(f"3e turns of 0.3 with {gap} s between, (y, ms):", places, "then", chrome.settled()[0]["y"])
+    for _ in range(3):
+        chrome.put("none", "plain", y=500)
+        width, height = driver.shot()
+        shown = driver.ms
+        began = time.perf_counter()
+        said = driver.scroll("up", (int(width * 0.985), int(height * 0.6)), 1)
+        fact("3f read and turn:", f"{shown:.0f} + {(time.perf_counter() - began) * 1000:.0f} ms", said, chrome.settled()[0]["y"])
+    chrome.reload()
+    before = chrome.put("none", "plain")
+    said = driver.scroll("down", (int(width * 0.985), int(height * 0.6)), 1)
+    fact("3g a picture from before the page was loaded again:", said, changes(before, chrome.settled()[0]))
+    chrome.put("none", "plain", y=8400)
+    width, height = driver.shot()
+    began, seen = time.perf_counter(), []
+    pull = threading.Thread(target=lambda: driver.scroll("up", (int(width * 0.985), int(height * 0.6)), 18))
+    pull.start()
+    while pull.is_alive():
+        seen.append((round(time.perf_counter() - began, 1), chrome.js("look()")["y"]))
+        time.sleep(0.4)
+    fact("3h 18 pages up, (s, y):", seen, "end", chrome.settled()[0]["y"], f"{driver.ms:.0f} ms")
+
+
+def third_run(flags: list[str], out: Path) -> None:
+    chrome = Known(flags)
+    read = desktop_target_reader()
+
+    def front() -> str:
+        target = read() if read else None
+        return "none" if target is None else f"{target.app}:{target.window}"
+
+    code = "import time; from openskydive_bridge.instant import desktop_target_reader as d; r = d(); [print(round((lambda t: (r(), time.perf_counter() - t)[1])(time.perf_counter()), 3), r()) for _ in range(3)]"
+    said = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    fact("reader in a process of its own:", repr(said.stdout), said.stderr[-200:])
+    if MAC:
+        bridge(chrome, out)
+        chrome.front("Probe")
+    with (out / "driver.txt").open("w", encoding="utf-8") as log, Computer() as computer:
+        third(chrome, computer, log, out, front)
+    chrome.process.kill()
+    os._exit(0)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--third", action="store_true")
     parser.add_argument("--only-cold", action="store_true")
     parser.add_argument("--chrome-flag", action="append", default=[])
     chosen = parser.parse_args()
@@ -388,6 +490,12 @@ def main() -> None:
     limit = threading.Timer(15 * 60, lambda: (fact("the time is up"), os._exit(3)))
     limit.daemon = True
     limit.start()
+    if chosen.third:
+        try:
+            third_run(chosen.chrome_flag, out)
+        except Exception:  # noqa: BLE001 - the browser's threads must not keep the job
+            traceback.print_exc()
+            os._exit(1)
     failed = 0
     chrome = Chrome(chosen.chrome_flag)
     read = desktop_target_reader()
