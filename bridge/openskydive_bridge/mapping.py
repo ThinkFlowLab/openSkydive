@@ -57,6 +57,9 @@ class EventMapper:
         """A step that is shown as planned and not carried out."""
         return self._step(title, dry=True)
 
+    def own_step(self, title: Message) -> Event:
+        return self._step(title, dry=False)
+
     def guide_step(self, title: Any, at: tuple[float, float] | None = None, note: str = "") -> Event:
         """A step the user is shown how to do themselves, circled at `at` on screen when that is known. `note` ends the
         title and is never cut; one that is a message is told with the title as its value."""

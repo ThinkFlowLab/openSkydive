@@ -1218,6 +1218,83 @@ fn open_key_page(provider: String) -> Result<(), Said> {
     update::open_link(&url).map_err(|e| said!("core.open.failed", url = url.as_str(), error = e.to_string()))
 }
 
+fn may_sign_in(window: &str) -> Result<(), Said> {
+    if may_check_model_setup_window(window) { Ok(()) } else { Err(said!("core.checks.reopenSetup")) }
+}
+
+/// For the windows with a sign-in button alone. On a thread of its own: a sign-in waits for the person.
+async fn with_plan<T: Send + 'static>(window: WebviewWindow, run: impl FnOnce(&AppHandle, &Plan) -> Result<T, Said> + Send + 'static) -> Result<T, Said> {
+    may_sign_in(window.label())?;
+    let app = window.app_handle().clone();
+    let work = move || run(&app, &app.state::<Core>().plan);
+    tauri::async_runtime::spawn_blocking(work).await.map_err(|_| said!("core.chatgpt.noAnswer"))?
+}
+
+/// The windows read the status again.
+fn plan_changed(app: &AppHandle) {
+    let _ = app.emit("chatgpt-changed", ());
+}
+
+#[tauri::command]
+async fn chatgpt_status(window: WebviewWindow) -> Result<chatgpt::Status, Said> {
+    with_plan(window, |_, plan| plan.status()).await
+}
+
+/// False when it was cancelled.
+#[tauri::command]
+async fn chatgpt_sign_in(window: WebviewWindow, another: bool) -> Result<bool, Said> {
+    with_plan(window, move |app, plan| {
+        let kept = plan.sign_in(another, &|page| {
+            plan_changed(app);
+            update::open_link(page)
+        });
+        plan_changed(app);
+        kept
+    })
+    .await
+}
+
+#[tauri::command]
+async fn chatgpt_cancel(window: WebviewWindow) -> Result<(), Said> {
+    with_plan(window, |app, plan| {
+        plan.cancel();
+        plan_changed(app);
+        Ok(())
+    })
+    .await
+}
+
+/// Whether the bridge can have a token of the plan in its memory.
+fn has_plan_token(settings: &Settings) -> bool {
+    settings.model.provider == chatgpt::PROVIDER
+}
+
+/// Whether OpenAI confirmed it.
+#[tauri::command]
+async fn chatgpt_sign_out(window: WebviewWindow) -> Result<bool, Said> {
+    with_plan(window, |app, plan| {
+        plan.sign_out(&|| {
+            let core = app.state::<Core>();
+            if has_plan_token(&core.in_force.get()) {
+                core.agent.restart();
+                start_bridge(app);
+            }
+            plan_changed(app);
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+async fn chatgpt_models(window: WebviewWindow) -> Result<serde_json::Value, Said> {
+    with_plan(window, |_, plan| plan.models()).await
+}
+
+#[tauri::command]
+fn open_chatgpt_usage() -> Result<(), Said> {
+    update::open_link(chatgpt::USAGE_PAGE).map_err(|e| said!("core.open.failed", url = chatgpt::USAGE_PAGE, error = e.to_string()))
+}
+
 #[tauri::command]
 fn open_repository() -> Result<(), Said> {
     update::open_link(update::LINK_PREFIX).map_err(|e| said!("core.open.gitHub", error = e.to_string()))
@@ -1332,7 +1409,7 @@ fn key_status_of(provider: &str, shell: &dyn Fn(&str) -> Option<String>, vault: 
     let source = variable.and_then(|name| keys::locate_key(name, shell, vault)).map(|(_, source)| source);
     KeyStatus {
         variable,
-        found: variable.is_none() || source.is_some(),
+        found: source.is_some() || variable.is_none() && (provider != chatgpt::PROVIDER || chatgpt::is_ready(vault)),
         source,
         address_found: required_variable(provider) == Some(ADDRESS_VARIABLE) && shell(ADDRESS_VARIABLE).is_some(),
     }
@@ -1799,7 +1876,7 @@ fn model_is_ready(settings: &Settings, shell: &dyn Fn(&str) -> Option<String>, v
 /// The same for the model the person set, whether or not a realtime model runs the tasks.
 fn own_model_is_ready(settings: &Settings, shell: &dyn Fn(&str) -> Option<String>, vault: &dyn KeyVault) -> bool {
     match required_variable(&settings.model.provider) {
-        None => true,
+        None => settings.model.provider != chatgpt::PROVIDER || chatgpt::is_ready(vault),
         Some(ADDRESS_VARIABLE) => settings.address_env(shell).is_some(),
         Some(key) => keys::find_key(key, shell, vault).is_some(),
     }
@@ -2677,6 +2754,17 @@ fn give_up_folder(running: Option<&Running>, event: &RunEvent) {
     }
 }
 
+/// Ends a sign-in as the app ends: its helper would wait for the browser for minutes. A renewal gets a moment to be kept.
+fn end_sign_in(app: &AppHandle, event: &RunEvent) {
+    if let (RunEvent::Exit, Some(core)) = (event, app.try_state::<Core>()) {
+        core.plan.cancel();
+        core.plan.settle(RENEWS_WITHIN);
+    }
+}
+
+/// A renewal takes a second or two. A person who quits does not wait for OpenAI much longer.
+const RENEWS_WITHIN: Duration = Duration::from_secs(5);
+
 pub fn run() {
     let context = tauri::generate_context!();
     serve_mcp_if_asked(context.package_info());
@@ -2898,6 +2986,12 @@ pub fn run() {
             open_update,
             is_forced_demo,
             open_key_page,
+            chatgpt_status,
+            chatgpt_sign_in,
+            chatgpt_cancel,
+            chatgpt_sign_out,
+            chatgpt_models,
+            open_chatgpt_usage,
             open_repository,
             open_release_notes,
             crate::voice::voice_status,
@@ -2906,11 +3000,12 @@ pub fn run() {
         ])
         .build(context)
         .expect("openSkydive failed to start")
-        .run(move |_app, event| {
+        .run(move |app, event| {
+            end_sign_in(app, &event); // first: the bridge's end below can take seconds
             #[cfg(windows)]
             if let RunEvent::Exit = event {
                 // The bridge gives itself 3 s (server.CLOSE_SECONDS).
-                _app.state::<Core>().agent.finish(Duration::from_secs(4));
+                app.state::<Core>().agent.finish(Duration::from_secs(4));
             }
             give_up_folder(running.as_ref(), &event);
         });
@@ -3184,6 +3279,37 @@ mod tests {
         assert_eq!(status("custom", &|_| None), expected(Some("OPENSKYDIVE_API_KEY"), false, false));
     }
 
+    /// The keychain of somebody who signed in to ChatGPT and, or not, allowed the use of the plan.
+    struct SignedIn(bool);
+
+    impl KeyVault for SignedIn {
+        fn get(&self, variable: &str) -> Option<String> {
+            match variable {
+                "OPENSKYDIVE_CHATGPT_ACCOUNT" => Some(serde_json::json!({ "plan": self.0 }).to_string()),
+                "OPENSKYDIVE_CHATGPT_REFRESH" => Some("refresh-1".into()),
+                _ => None,
+            }
+        }
+        fn set(&self, _: &str, _: &str) -> Result<(), Said> {
+            Err("not in this test".into())
+        }
+    }
+
+    #[test]
+    fn a_chatgpt_plan_is_ready_once_the_person_signed_in_and_allowed_it() {
+        let settings: Settings = serde_json::from_str(r#"{"model":{"provider":"chatgpt","model":"m"}}"#).unwrap();
+        let in_shell = |_: &str| Some("sk-billed-by-the-call".to_string());
+        let vaults: [(&dyn KeyVault, bool); 3] = [(&SignedIn(true), true), (&SignedIn(false), false), (&OneKey("OPENAI_API_KEY"), false)];
+        for (vault, ready) in vaults {
+            assert_eq!(model_is_ready(&settings, &in_shell, vault), ready);
+            let status = key_status_of("chatgpt", &in_shell, vault);
+            assert_eq!((status.found, status.variable, status.source.is_some()), (ready, None, false));
+        }
+        assert!(key_status_of("ollama", &in_shell, &SignedIn(false)).found);
+        assert!(has_plan_token(&settings) && !has_plan_token(&Settings::default()), "a sign-out leaves another provider's bridge alone");
+        assert_eq!(settings.address_env(&in_shell), None);
+    }
+
     #[test]
     fn a_model_is_ready_with_its_key_or_the_address_of_a_persons_own_server() {
         let settings = |json: &str| serde_json::from_str::<Settings>(json).unwrap();
@@ -3262,6 +3388,7 @@ mod tests {
         assert!(may_check_model_setup_window(WELCOME));
         assert!(!may_check_model_setup_window(BAR));
         assert!(!may_check_model_setup_window(INK));
+        assert!(may_sign_in(SETTINGS).is_ok() && may_sign_in(WELCOME).is_ok() && may_sign_in(BAR).is_err() && may_sign_in(CHIP).is_err());
     }
 
     #[test]

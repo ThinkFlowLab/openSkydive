@@ -63,6 +63,7 @@ UNHEARD_MOST = 10  # turns of a task that the model gets a recap of at once: the
 PAUSED_BY_USER = Message("paused.byButton")
 DRIVING_OFF = Message("failed.notDriven")
 NO_LIVE_VOICE = Message("voiceOff.notSetUp")
+WAITS_FOR_SIGN_IN = Message("chatgpt.waitingMac" if sys.platform == "darwin" else "chatgpt.waiting")
 RUNNING_REFUSAL = Message("voiceOff.taskRuns")
 # The voices under the one voice rule (``live_voice``): they start, steer, hold and answer. GPT-Live-1.2 ("gpt-live")
 # is the conversation preview and is none of them.
@@ -179,6 +180,8 @@ class Session:
         self._agent = agent
         # What is done as a command is read, whatever is still at work: a model call waits for its token.
         self._as_read = {} if plan_access is None else {"model_access": plan_access.given}
+        if plan_access is not None:
+            plan_access.on_wait = self._sign_in_waits
         self._task_model = task_model
         self._brain_stopped = False  # Private mode came on while this bridge's agent is a realtime brain
         self._scope = scope
@@ -1037,6 +1040,10 @@ class Session:
 
     async def _model_access(self, command: Command) -> None:
         """Taken as it was read (``arrived``)."""
+
+    def _sign_in_waits(self, waits: bool) -> None:
+        if self._running():
+            self._run.waits(WAITS_FOR_SIGN_IN) if waits else self._run.say("thinking")
 
     async def _keys_ready(self, command: Command) -> None:
         if self._running() and self._run.task == command.task:
