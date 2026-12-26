@@ -12,14 +12,15 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from unittest.mock import patch
 
-from PIL import Image
+from PIL import Image, ImageColor, ImageOps
 
 import model_proxy
 import demo_platform
 import run_cassettes
 import run_demo
 from types import SimpleNamespace
-from cassette import browser_id, clean_reply, Tape, fingerprint, replay_handler, RERECORD
+from openskydive_bridge.window_frames import RULERS
+from cassette import BLANK, browser_id, is_blank, clean_reply, Tape, fingerprint, replay_handler, RERECORD
 
 REQ = dict(model="fixture", messages=[dict(role="system", content="synthetic prompt")],
            tools=[dict(function=dict(description="choose a fruit", parameters={"type": "object"}))])
@@ -177,16 +178,55 @@ class Tests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 demo_platform.wait_for_apps(lambda: [chrome, portal], "inbox", attempts=2)
 
+    def screenshot(self, picture, count=1):
+        buf = io.BytesIO()
+        picture.save(buf, "PNG")
+        url = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+        return dict(REQ, messages=[dict(role="user", content=[dict(type="image_url", image_url={"url": url})] * count)])
+
+    def window(self, color, size):
+        picture = Image.new("RGB", size, color)
+        picture.putpixel((0, 0), ImageColor.getrgb("gray"))
+        return picture
+
     def test_images(self):
         def digest(color, size, count=1):
-            buf = io.BytesIO()
-            Image.new("RGB", size, color).save(buf, "PNG")
-            url = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
-            return fingerprint(dict(REQ, messages=[dict(role="user", id=color, content=[
-                dict(type="image_url", image_url={"url": url})] * count)]))
+            return fingerprint(self.screenshot(self.window(color, size), count))
         self.assertEqual(digest("red", (1, 2)), digest("blue", (1, 2)))
         self.assertNotEqual(digest("red", (1, 2)), digest("red", (2, 1)))
         self.assertNotEqual(digest("red", (1, 2)), digest("red", (1, 2), 2))
+
+    def test_a_blank_screenshot_stops_the_replay_and_the_recording(self):
+        size = (200, 100)
+        # The driver draws its rulers beside a window that it could not capture too.
+        rulers = ImageOps.expand(Image.new("RGB", size, "black"), (0, 0, *RULERS), "white")
+        tape = Tape(self.path, record=True)
+        tape.capture(self.screenshot(self.window("black", size)), b"{}", "application/json")
+        tape.finish()
+        for blank in (Image.new("RGB", size, "black"), Image.new("RGBA", size, "white"), rulers):
+            tape = Tape(self.path)
+            self.assertIsNone(tape.next(self.screenshot(blank)))
+            self.assertIsNone(tape.next(self.screenshot(self.window("black", size))))  # the first reason stays
+            with self.assertRaisesRegex(ValueError, BLANK + r".*request 1\)"):
+                tape.finish()
+            tape = Tape(self.path, record=True)
+            tape.capture(self.screenshot(blank), b"{}", "application/json")
+            with self.assertRaisesRegex(ValueError, BLANK):
+                tape.finish()
+        tape = Tape(self.path)
+        self.assertIsNotNone(tape.next(self.screenshot(self.window("black", size))))
+        tape.finish()
+
+    def test_a_picture_with_no_room_for_the_rulers_is_judged_whole(self):
+        wide, tall = RULERS
+        for size in (RULERS, (wide, 500), (500, tall)):
+            self.assertTrue(is_blank(Image.new("RGB", size, "black")))
+            self.assertFalse(is_blank(self.window("black", size)))
+
+    def test_one_pixel_of_window_beside_the_rulers_is_judged_without_them(self):
+        framed = ImageOps.expand(Image.new("RGB", (1, 1), "black"), (0, 0, *RULERS), "white")
+        self.assertEqual(framed.size, (65, 39))
+        self.assertTrue(is_blank(framed))
 
     def test_the_demos_are_recorded_with_the_default_model_and_another_default_asks_for_new_recordings(self):
         for item in run_cassettes.ITEMS:
