@@ -79,6 +79,13 @@ class _Input:
 
 
 @dataclass(frozen=True)
+class _Presses:
+    """Beside ``_Input``: the keys it may press; None where the code does not show them."""
+
+    keys: frozenset[str] | None
+
+
+@dataclass(frozen=True)
 class _Mark:
     name: str
 
@@ -117,6 +124,7 @@ class Site:
     elements: Values = _NONE  # every element it may act on, also one a name holds
     window: object = None  # the window the call names; ``UNKNOWN`` when that is not a plain number
     plain: bool = False  # a left click, once
+    keys: frozenset[str] | None = frozenset()  # every key it may press; None: the code does not show them
     path: tuple[int, ...] = ()  # the branches of the code it is in, from the outside in: () runs whenever the code does
 
     def surely_after(self, other: "Site") -> bool:
@@ -161,7 +169,7 @@ class CodeApps:
         except (SyntaxError, ValueError, RecursionError, MemoryError):
             # Python does not run most of these either; should the worker's Python do so, the input goes to some app.
             methods = [m for m in INPUT_METHODS if m in code and m not in HARMLESS]
-            sites = [Site(m, frozenset({UNNAMED}), None, None, (0, 0)) for m in methods]
+            sites = [Site(m, frozenset({UNNAMED}), None, None, (0, 0), keys=None) for m in methods]
             return Reading(code, sites, dict(self._names), dict(self._names), frozenset({UNNAMED}), True,
                            self._holders)
 
@@ -169,7 +177,7 @@ class CodeApps:
         """Names from before this run that may hold an input method of some app. One this run gave itself is known."""
         names = frozenset(names)
         self._carriers |= names - self._names.keys()
-        self._names = dict.fromkeys(names, frozenset({_Input(), UNKNOWN})) | self._names
+        self._names = dict.fromkeys(names, frozenset({_Input(), _Presses(None), UNKNOWN})) | self._names
 
     def allowed(self, reading: Reading) -> None:
         """The step may run now: from here on its names may hold what it gives them."""
@@ -368,7 +376,7 @@ class _Reader:
                 sites[key] = _merged(sites.get(key), site)
             self.sites = sites
         name = getattr(node, "name", None)
-        values = given | (_input_to(inner) if found else _NONE)
+        values = given | (_input_to(inner, _all_keys(site.keys for site in found.values())) if found else _NONE)
         if final and name:
             self.bind_name(name, values, False, holds=False)
         return values
@@ -437,7 +445,7 @@ class _Reader:
                     return frozenset({_COMPUTER})
                 values = values if values is not None else _NONE
                 if _Input() in values:  # an input method or a function with input in it, used here
-                    self.site(node, "type_text", _apps(values) | (values & {FRONT}), None, None)
+                    self.site(node, "type_text", _apps(values) | (values & {FRONT}), None, None, keys=_pressed(values))
                 return values
             case ast.Attribute(value=inner, attr=attribute):
                 return self.attribute(node, self.value(inner), attribute, inner, None)
@@ -506,12 +514,13 @@ class _Reader:
             return _input_to(_apps(base))
         if name in TYPES or name in POINTS:
             self.input(node, base, name, inner, call)
-            return _input_to(_apps(base) | ({FRONT} if _COMPUTER in base and name in TYPES else _NONE))
+            return _input_to(_apps(base) | ({FRONT} if _COMPUTER in base and name in TYPES else _NONE),
+                             self.keys(name, None))
         if _COMPUTER in base:
             special = {"app": _MAKES_APP, "list_apps": _LISTS_APPS, "list_windows": _LISTS_WINDOWS}.get(name)
             if special is not None:
                 return frozenset({special}) | _apps(base)
-        return _computed(base - {_Input(), _COMPUTER, _MAKES_APP, FRONT})
+        return _computed(_no_keys(base) - {_Input(), _COMPUTER, _MAKES_APP, FRONT})
 
     def move(self, node: ast.expr, base: Values, method: str, inner: ast.expr, call: ast.Call | None) -> None:
         if _HELD not in base and _only_apps(base):
@@ -543,7 +552,7 @@ class _Reader:
         window = next((k.value for k in call.keywords if k.arg == "window"), None) if call is not None else None
         self.site(node, method, apps, text, pointed or _element_of(inner), _COMPUTER in base, elements,
                   self.number(window) if window is not None else None,
-                  call is not None and _plain_click(call))
+                  call is not None and _plain_click(call), self.keys(method, call))
 
     def number(self, node: ast.expr) -> object:
         """The one number this is, or ``UNKNOWN``."""
@@ -554,17 +563,30 @@ class _Reader:
         return numbers[0] if len(values) == 1 and numbers else UNKNOWN
 
     def text(self, method: str, call: ast.Call) -> str | None:
-        if method not in TYPES or any(isinstance(a, ast.Starred) for a in call.args):
+        texts = self.texts(call) if method in TYPES else None
+        return next(iter(texts)) if texts is not None and len(texts) == 1 else None
+
+    def keys(self, method: str, call: ast.Call | None) -> frozenset[str] | None:
+        """Every key it may press; None for a method that is only taken here, to be called later."""
+        if method != "press_key":
+            return frozenset()
+        return self.texts(call) if call is not None else None
+
+    def texts(self, call: ast.Call) -> frozenset[str] | None:
+        """Every text this call may be given to type or press; None where the code does not show them all."""
+        if any(isinstance(a, ast.Starred) for a in call.args):
             return None
         named = (k.value for k in call.keywords if k.arg in ("text", "key"))
         written = call.args[0] if call.args else next(named, None)
         values = self.value(written) if written is not None else _NONE
-        texts = [v.value for v in values if isinstance(v, _Text)]
-        return texts[0] if len(values) == 1 and texts else None
+        texts = frozenset(v.value for v in values if isinstance(v, _Text))
+        return texts if texts and len(texts) == len(values) else None
 
     def site(self, node: ast.AST, method: str, apps: Values, text: str | None, element: int | None,
-             shared: bool = False, elements: Values = _NONE, window: object = None, plain: bool = False) -> None:
+             shared: bool = False, elements: Values = _NONE, window: object = None, plain: bool = False,
+             keys: frozenset[str] | None = frozenset()) -> None:
         new = Site(method, apps, text, element, _place(node), shared, elements, window, plain)
+        new.keys = keys
         key = (id(node), method)
         self.sites[key] = _merged(self.sites.get(key), new)
 
@@ -582,7 +604,8 @@ class _Reader:
         if (put := self.env.get(_PUT)) or isinstance(function, ast.Name) and function.id == "setattr":
             self.put(given | (put or _NONE))  # a function of the code's own may put its arguments anywhere
         if _Input() in what and not isinstance(function, ast.Attribute):  # a kept method, or a function with input
-            self.site(function, "type_text", _apps(what) | (what & {FRONT}) | _apps(given), None, None)
+            self.site(function, "type_text", _apps(what) | (what & {FRONT}) | _apps(given), None, None,
+                      keys=_pressed(what))
         if _MAKES_APP in what:
             apps = self.app(node) | _apps(what)
             self.opened[id(node)] = self.opened.get(id(node), _NONE) | apps
@@ -615,8 +638,8 @@ class _Reader:
             return self.attribute(node, base, name.value, node.args[0], None)
         self.puts_unseen()
         apps = _apps(frozenset().union(*held)) | ({FRONT} if _COMPUTER in base else _NONE) or frozenset({UNKNOWN})
-        self.site(node, "type_text", apps, None, None)
-        return _input_to(apps)
+        self.site(node, "type_text", apps, None, None, keys=None)
+        return _input_to(apps, None)
 
     def app(self, node: ast.Call) -> Values:
         """What ``computer.app(...)`` may be."""
@@ -954,8 +977,10 @@ def _merged(old: Site | None, new: Site) -> Site:
         return new
     text = new.text if old.text == new.text else None
     window = new.window if old.window == new.window else UNKNOWN
-    return Site(new.method, old.apps | new.apps, text, new.element, new.place, new.shared,
+    both = Site(new.method, old.apps | new.apps, text, new.element, new.place, new.shared,
                 old.elements | new.elements, window, old.plain and new.plain)
+    both.keys = _all_keys((old.keys, new.keys))
+    return both
 
 
 def _only_apps(values: Values) -> bool:
@@ -987,8 +1012,22 @@ def _each_told(targets: list[Values]) -> Values:
     return frozenset().union(*apps) if apps else frozenset({UNKNOWN})
 
 
-def _input_to(apps: Values) -> Values:
-    return frozenset(apps) | {_Input()}
+def _input_to(apps: Values, keys: frozenset[str] | None = frozenset()) -> Values:
+    return frozenset(apps) | {_Input()} | (_NONE if keys == frozenset() else {_Presses(keys)})
+
+
+def _all_keys(each: Iterable[frozenset[str] | None]) -> frozenset[str] | None:
+    keys = list(each)
+    return None if None in keys else frozenset().union(*keys)
+
+
+def _pressed(values: Values) -> frozenset[str] | None:
+    """The keys that a kept method or function among these may press."""
+    return _all_keys(v.keys for v in values if isinstance(v, _Presses))
+
+
+def _no_keys(values: Values) -> Values:
+    return frozenset(v for v in values if not isinstance(v, _Presses))
 
 
 def _has_text(values: Values) -> bool:

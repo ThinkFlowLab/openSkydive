@@ -13,7 +13,7 @@ import pytest
 
 from openskydive_bridge import authorizer
 from openskydive_bridge.arbiter import pause_button, resume_button
-from openskydive_bridge.plan_steps import risky_chord
+from openskydive_bridge.chords import risky_chord
 from openskydive_bridge.runs_commands import Apps, Kind, names
 from openskydive_bridge.runs_commands_windows import Process, Window, WindowsApps
 

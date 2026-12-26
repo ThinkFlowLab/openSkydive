@@ -20,6 +20,7 @@ from dataclasses import dataclass
 
 from .app_selector import DESCRIPTION as APP_DESCRIPTION
 from .app_selector import MAX_CANDIDATES, Selector, candidates, selector
+from .chords import MAY_OPEN, SAFE_CHORDS, is_typing, normalize_chord, risky_chord
 from .element_labels import tree_labels
 from .gate import _ROLES, risky_element, risky_words
 from .tree_lines import elements_on
@@ -166,52 +167,6 @@ predict (a page loads, a menu or dialog opens, a list scrolls).
   and run_plan listed the apps once. Read the app before you do it again.
 """
 
-# Key chords that do something hard to take back, recognised from the chord alone, on any of the three
-# desktops (PR #6's executor/risk.py, which had only the macOS chords). A plain Return that submits is not
-# here: that needs the step's own risky flag or the gate's words.
-_MODIFIERS = {
-    "cmd": "super", "command": "super", "meta": "super", "super": "super", "win": "super",
-    "ctrl": "ctrl", "control": "ctrl", "alt": "alt", "option": "alt", "opt": "alt", "shift": "shift",
-}
-_KEY_NAMES = {"enter": "return", "esc": "escape", "del": "delete", "backspace": "backspace"}
-_RISKY_CHORDS = {
-    "super+q": "quits the app",
-    "super+w": "closes the window or tab",
-    "super+alt+w": "closes all windows",
-    "super+return": "sends (mail, chat)",
-    "super+backspace": "deletes (moves to Trash, deletes a message or line)",
-    "super+delete": "deletes (moves to Trash, deletes a message or line)",
-    "super+shift+backspace": "empties the Trash",
-    "super+alt+shift+backspace": "empties the Trash without asking",
-    "super+shift+q": "logs out",
-    "super+alt+shift+q": "logs out without asking",
-    "super+ctrl+q": "locks the screen",
-    "super+alt+escape": "opens Force Quit",
-    "alt+f4": "closes the window",
-    "ctrl+w": "closes the window or tab",
-    "ctrl+q": "quits the app",
-    "ctrl+return": "sends (mail, chat)",
-    "shift+delete": "deletes without the Recycle Bin",
-}
-_ORDER = ("super", "ctrl", "alt", "shift")
-# Chords with a modifier that only edit, select or move within what has the focus. Any other chord with
-# a modifier is asked about: a list of the dangerous ones is never complete (one more modifier, another
-# desktop's binding), a list of the harmless ones can be.
-# Ctrl+C and Ctrl+Z interrupt and suspend in a terminal: there, every key is asked about (runs_commands.py). So are
-# Ctrl+N, Ctrl+Shift+N and Ctrl+T, which elsewhere open something empty, Ctrl+L, which goes to an address bar (not Super+L:
-# Win+L locks the screen), and Ctrl+S, which saves the file that is open or
-# asks for a name: replacing another file is asked about where the app asks (gate.py).
-_NAVIGATION = ("left", "right", "up", "down", "home", "end", "pageup", "pagedown")
-# Not asked about, but what follows needs a check first.
-_MAY_OPEN = frozenset({"ctrl+n", "ctrl+shift+n", "ctrl+t", "ctrl+s", "ctrl+l"})
-_SAFE_CHORDS = frozenset(
-    [f"{m}+{k}" for m in ("super", "ctrl") for k in ("a", "x", "v", "y", "f", "g", *_NAVIGATION)]
-    + [f"super+{k}" for k in ("c", "z")] + [f"ctrl+{k}" for k in ("c", "z")] + [*_MAY_OPEN]
-    + [f"{m}+shift+{k}" for m in ("super", "ctrl") for k in ("z", "g", *_NAVIGATION)]
-    + [f"shift+{k}" for k in ("tab", *_NAVIGATION)]
-    + [f"alt+{k}" for k in _NAVIGATION] + [f"alt+shift+{k}" for k in _NAVIGATION]
-)
-
 
 class InvalidStep(ValueError):
     """A step that cannot run as written; the message says what to change."""
@@ -259,56 +214,6 @@ class Plan:
     done: bool
     summary: str
     unchecked: bool = False  # a step whose check was left out runs with none: what it did is not known at the end
-
-
-def normalize_chord(chord: str) -> str:
-    """'Cmd+Shift+T' -> 'super+shift+t': modifiers in a fixed order, the key last, all lower case."""
-    text = chord.strip()
-    if text == "+":
-        return "+"
-    parts = [p.strip() for p in text.split("+")]
-    if text.endswith("++"):
-        parts = parts[:-2] + ["+"]
-    *mods, key = parts
-    if not key:
-        raise ValueError(f"empty key in {chord!r}")
-    try:
-        names = {_MODIFIERS[m.lower()] for m in mods}
-    except KeyError as error:
-        raise ValueError(f"unknown modifier {error.args[0]!r} in {chord!r}") from None
-    key = key.lower()
-    return "+".join([m for m in _ORDER if m in names] + [_KEY_NAMES.get(key, key)])
-
-
-def _typing(name: str) -> bool:
-    """A printable character, alone or with Shift (`+`, `shift+8`): what typing it would send."""
-    key = name.removeprefix("shift+")
-    return len(key) == 1 and key.isprintable() and not key.isspace()
-
-
-def unreadable_chord(chord: str) -> bool:
-    """Whether a key step's chord is one this cannot read: it is asked about, and sent as written."""
-    try:
-        normalize_chord(chord)
-    except ValueError:
-        return True
-    return False
-
-
-def risky_chord(chord: str) -> str | None:
-    """Why a key step needs the user's yes: a chord with a modifier that is not only editing or moving.
-
-    A key with no modifier (Return, Escape, a letter, Delete) is judged as typing is: by the step's
-    own risky mark and the gate. A chord that cannot be read is asked about.
-    """
-    try:
-        name = normalize_chord(chord)
-    except ValueError:
-        return f"key {chord!r} is not a chord this can read"
-    if "+" not in name or name in _SAFE_CHORDS or _typing(name):
-        return None
-    why = _RISKY_CHORDS.get(name)
-    return f"key {name} {why}" if why is not None else f"key {name} is a shortcut not known to be harmless"
 
 
 # ---- the tree ------------------------------------------------------------------------------------
@@ -957,7 +862,7 @@ def may_do_harm(step: Step, tree: str) -> bool:
     if step.at is not None or step.risk() or risky_words(step.title) or risky_element("\n".join(labels)):
         return True
     name = _key_name(step) if step.kind == "key" else ""
-    return step.kind == "key" and (not name or name in _DELETES or ("+" in name and not _typing(name)))
+    return step.kind == "key" and (not name or name in _DELETES or ("+" in name and not is_typing(name)))
 
 
 def has_secret_field(tree: str | None) -> bool:
@@ -1473,7 +1378,7 @@ def may_open_a_window(step: Step) -> bool:
         name = normalize_chord(step.text or "")
     except ValueError:
         return True
-    return name in _PRESSES or name in _MAY_OPEN or ("+" in name and name not in _SAFE_CHORDS and not _typing(name))
+    return name in _PRESSES or name in MAY_OPEN or ("+" in name and name not in SAFE_CHORDS and not is_typing(name))
 
 
 _SELECT_ALL = frozenset({"super+a", "ctrl+a"})

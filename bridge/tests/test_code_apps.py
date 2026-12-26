@@ -166,3 +166,17 @@ def test_every_kind_of_syntax_that_can_hold_input_was_looked_at():
     method = unknown.value.func
     tree = ast.Module(body=[unknown], type_ignores=[])
     assert not _Order(tree, {id(method)}, False).known
+
+
+@pytest.mark.parametrize("code, keys", (
+    ('app.press_key("a")', {"a"}), ('for k in ("a", "b"):\n    app.press_key(k)', {"a", "b"}), ("app.press_key(app.read().text)", None),
+    ('app.press_key("a" if app.read().text else "b")', {"a", "b"}), ('app.type_text("a")', set()), ("app.press_key(", None)))
+def test_a_site_says_every_key_it_may_press_or_that_it_cannot(code, keys):
+    [site] = CodeApps().read(code).sites
+    assert site.keys == keys
+
+
+def test_a_kept_click_is_no_plain_one_and_code_that_is_no_python_has_no_place():
+    kept = CodeApps().read(f"{OPEN}\npress = app.click\npress()").sites
+    assert kept and not any(site.plain or site.shared for site in kept)
+    assert [site.place for site in CodeApps().read("app.click(").sites] == [(0, 0)]

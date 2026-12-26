@@ -4903,9 +4903,24 @@ data-chip: Collapse · K1
 - Take over your mouse and keyboard?
 + E1 The keys go to E1, the app in front now.
 
-## ask.run, panel
+## ask.presses, panel
 (as before, but)
 - E1 The keys go to E1, the app in front now.
++ E1 E1 E1.
+
+## ask.pressesUnknown, panel
+(as before, but)
+- E1 E1 E1.
++ E1 It presses E1, a shortcut that openSkydive cannot read.
+
+## ask.pressesUnread, panel
+(as before, but)
+- E1 It presses E1, a shortcut that openSkydive cannot read.
++ E1 It may press keys that cannot be shown before it runs.
+
+## ask.run, panel
+(as before, but)
+- E1 It may press keys that cannot be shown before it runs.
 + Run in E1: E1
 
 ## ask.runThen, panel
@@ -5068,9 +5083,109 @@ data-chip: Collapse · K1
 - To stop: press Esc, or move the mouse.
 + x E1 to E1, y E1 to E1 of the window's E1xE1 px picture: E1 of the window, about E1 of it
 
-## where.topLeft, panel
+## shortcut.closesAllTabs, panel
 (as before, but)
 - x E1 to E1, y E1 to E1 of the window's E1xE1 px picture: E1 of the window, about E1 of it
++ closes the window with all its tabs
+
+## shortcut.closesDocument, panel
+(as before, but)
+- closes the window with all its tabs
++ closes the tab or document
+
+## shortcut.closesDesktop, panel
+(as before, but)
+- closes the tab or document
++ closes the virtual desktop
+
+## shortcut.forcesToQuit, panel
+(as before, but)
+- closes the virtual desktop
++ forces the app in front to quit
+
+## shortcut.sendsInOutlook, panel
+(as before, but)
+- forces the app in front to quit
++ sends in Outlook; elsewhere it may press a button such as Save
+
+## shortcut.discards, panel
+(as before, but)
+- sends in Outlook; elsewhere it may press a button such as Save
++ discards a draft or deletes a conversation (mail)
+
+## shortcut.erasesJunk, panel
+(as before, but)
+- discards a draft or deletes a conversation (mail)
++ erases the junk mail (Mail)
+
+## shortcut.quits, panel
+(as before, but)
+- erases the junk mail (Mail)
++ quits the app
+
+## shortcut.closes, panel
+(as before, but)
+- quits the app
++ closes the window or tab
+
+## shortcut.closesAll, panel
+(as before, but)
+- closes the window or tab
++ closes all windows
+
+## shortcut.closesWindow, panel
+(as before, but)
+- closes all windows
++ closes the window
+
+## shortcut.sends, panel
+(as before, but)
+- closes the window
++ sends (mail, chat)
+
+## shortcut.deletes, panel
+(as before, but)
+- sends (mail, chat)
++ deletes (moves to Trash, deletes a message or line)
+
+## shortcut.deletesForGood, panel
+(as before, but)
+- deletes (moves to Trash, deletes a message or line)
++ deletes without the Recycle Bin
+
+## shortcut.emptiesTrash, panel
+(as before, but)
+- deletes without the Recycle Bin
++ empties the Trash
+
+## shortcut.emptiesTrashAtOnce, panel
+(as before, but)
+- empties the Trash
++ empties the Trash without asking
+
+## shortcut.logsOut, panel
+(as before, but)
+- empties the Trash without asking
++ logs out
+
+## shortcut.logsOutAtOnce, panel
+(as before, but)
+- logs out
++ logs out without asking
+
+## shortcut.locks, panel
+(as before, but)
+- logs out without asking
++ locks the screen
+
+## shortcut.forceQuit, panel
+(as before, but)
+- locks the screen
++ opens Force Quit
+
+## where.topLeft, panel
+(as before, but)
+- opens Force Quit
 + the top left
 
 ## where.topMiddle, panel
@@ -5155,10 +5270,31 @@ data-chip: Expand · K1
 + title: E1 The keys go to E1, the app in front now.
 + E1 The keys go to E1, the app in front now.
 
-## ask.run, pill
+## ask.presses, pill
 (as before, but)
 - title: E1 The keys go to E1, the app in front now.
 - E1 The keys go to E1, the app in front now.
++ title: E1 E1 E1.
++ E1 E1 E1.
+
+## ask.pressesUnknown, pill
+(as before, but)
+- title: E1 E1 E1.
+- E1 E1 E1.
++ title: E1 It presses E1, a shortcut that openSkydive cannot read.
++ E1 It presses E1, a shortcut that openSkydive cannot read.
+
+## ask.pressesUnread, pill
+(as before, but)
+- title: E1 It presses E1, a shortcut that openSkydive cannot read.
+- E1 It presses E1, a shortcut that openSkydive cannot read.
++ title: E1 It may press keys that cannot be shown before it runs.
++ E1 It may press keys that cannot be shown before it runs.
+
+## ask.run, pill
+(as before, but)
+- title: E1 It may press keys that cannot be shown before it runs.
+- E1 It may press keys that cannot be shown before it runs.
 + title: Run in E1: E1
 + Run in E1: E1
 
@@ -5386,10 +5522,150 @@ data-chip: Expand · K1
 + title: x E1 to E1, y E1 to E1 of the window's E1xE1 px picture: E1 of the window, about E1 of it
 + x E1 to E1, y E1 to E1 of the window's E1xE1 px picture: E1 of the window, about E1 of it
 
-## where.topLeft, pill
+## shortcut.closesAllTabs, pill
 (as before, but)
 - title: x E1 to E1, y E1 to E1 of the window's E1xE1 px picture: E1 of the window, about E1 of it
 - x E1 to E1, y E1 to E1 of the window's E1xE1 px picture: E1 of the window, about E1 of it
++ title: closes the window with all its tabs
++ closes the window with all its tabs
+
+## shortcut.closesDocument, pill
+(as before, but)
+- title: closes the window with all its tabs
+- closes the window with all its tabs
++ title: closes the tab or document
++ closes the tab or document
+
+## shortcut.closesDesktop, pill
+(as before, but)
+- title: closes the tab or document
+- closes the tab or document
++ title: closes the virtual desktop
++ closes the virtual desktop
+
+## shortcut.forcesToQuit, pill
+(as before, but)
+- title: closes the virtual desktop
+- closes the virtual desktop
++ title: forces the app in front to quit
++ forces the app in front to quit
+
+## shortcut.sendsInOutlook, pill
+(as before, but)
+- title: forces the app in front to quit
+- forces the app in front to quit
++ title: sends in Outlook; elsewhere it may press a button such as Save
++ sends in Outlook; elsewhere it may press a button such as Save
+
+## shortcut.discards, pill
+(as before, but)
+- title: sends in Outlook; elsewhere it may press a button such as Save
+- sends in Outlook; elsewhere it may press a button such as Save
++ title: discards a draft or deletes a conversation (mail)
++ discards a draft or deletes a conversation (mail)
+
+## shortcut.erasesJunk, pill
+(as before, but)
+- title: discards a draft or deletes a conversation (mail)
+- discards a draft or deletes a conversation (mail)
++ title: erases the junk mail (Mail)
++ erases the junk mail (Mail)
+
+## shortcut.quits, pill
+(as before, but)
+- title: erases the junk mail (Mail)
+- erases the junk mail (Mail)
++ title: quits the app
++ quits the app
+
+## shortcut.closes, pill
+(as before, but)
+- title: quits the app
+- quits the app
++ title: closes the window or tab
++ closes the window or tab
+
+## shortcut.closesAll, pill
+(as before, but)
+- title: closes the window or tab
+- closes the window or tab
++ title: closes all windows
++ closes all windows
+
+## shortcut.closesWindow, pill
+(as before, but)
+- title: closes all windows
+- closes all windows
++ title: closes the window
++ closes the window
+
+## shortcut.sends, pill
+(as before, but)
+- title: closes the window
+- closes the window
++ title: sends (mail, chat)
++ sends (mail, chat)
+
+## shortcut.deletes, pill
+(as before, but)
+- title: sends (mail, chat)
+- sends (mail, chat)
++ title: deletes (moves to Trash, deletes a message or line)
++ deletes (moves to Trash, deletes a message or line)
+
+## shortcut.deletesForGood, pill
+(as before, but)
+- title: deletes (moves to Trash, deletes a message or line)
+- deletes (moves to Trash, deletes a message or line)
++ title: deletes without the Recycle Bin
++ deletes without the Recycle Bin
+
+## shortcut.emptiesTrash, pill
+(as before, but)
+- title: deletes without the Recycle Bin
+- deletes without the Recycle Bin
++ title: empties the Trash
++ empties the Trash
+
+## shortcut.emptiesTrashAtOnce, pill
+(as before, but)
+- title: empties the Trash
+- empties the Trash
++ title: empties the Trash without asking
++ empties the Trash without asking
+
+## shortcut.logsOut, pill
+(as before, but)
+- title: empties the Trash without asking
+- empties the Trash without asking
++ title: logs out
++ logs out
+
+## shortcut.logsOutAtOnce, pill
+(as before, but)
+- title: logs out
+- logs out
++ title: logs out without asking
++ logs out without asking
+
+## shortcut.locks, pill
+(as before, but)
+- title: logs out without asking
+- logs out without asking
++ title: locks the screen
++ locks the screen
+
+## shortcut.forceQuit, pill
+(as before, but)
+- title: locks the screen
+- locks the screen
++ title: opens Force Quit
++ opens Force Quit
+
+## where.topLeft, pill
+(as before, but)
+- title: opens Force Quit
+- opens Force Quit
 + title: the top left
 + the top left
 

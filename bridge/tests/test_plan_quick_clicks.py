@@ -16,6 +16,8 @@ from openskydive_bridge.plan_runner import PlanRun, PlanState, Reply
 from openskydive_bridge.scope import EveryApp
 from openskydive_bridge.window_frames import DeliveredFrames
 
+from openskydive_bridge.code_apps import CodeApps
+
 from .test_always_ask import authorizer_for
 from .test_plan_runner import Calculator, Watch, plan, press, runner
 
@@ -335,7 +337,7 @@ async def test_the_plans_word_is_kept_when_the_step_is_judged_again_after_a_wait
 
     async def runs_command(code):
         looks.append(code)
-        return object(), found[len(looks) - 1]
+        return CodeApps().read(code), found[len(looks) - 1]
 
     authorizer._commands = SimpleNamespace(allowed=lambda *_: None, sends=lambda reading: False)
     authorizer._runs_command = runs_command

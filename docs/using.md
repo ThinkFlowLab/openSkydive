@@ -51,11 +51,18 @@ notes change no confirmation. *Never send notes* keeps them stored and sends non
 
 ### How sure is "asks first"?
 
-For most apps, openSkydive judges whether a step is risky only from the words the agent uses to describe it. This
+For most apps, openSkydive judges whether a step is risky from the words the agent uses to describe it and from the keys it presses. This
 catches most risky steps and misses some. Overwriting a file and closing without saving count as risky; a button that says
 only Replace does not, as in find and replace. For a hard guarantee, turn on Settings → Privacy and safety → *Ask before
 every click or keystroke*. With it on, every step that changes anything waits for you. On macOS, a save, submit or send
 that an edit request does not name asks as well, also with *Ask before sending, deleting or paying* off.
+
+Some keyboard shortcuts ask whatever the step is called: those that send (Ctrl+Enter, Cmd+Enter, both also with Shift, Cmd+Shift+D in Mail,
+Alt+S in Outlook), close a window, tab or document (Ctrl+W, Cmd+W, both also with Shift, Ctrl+F4, Alt+F4), quit an app (Ctrl+Q,
+Cmd+Q), delete (Cmd+Backspace, Shift+Delete, Ctrl+Shift+D in mail), empty the Trash, log out, lock the screen, force an app to quit or
+open Force Quit. The list is `RISKY_CHORDS` in `bridge/openskydive_bridge/chords.py`. The question says what the shortcut does. It goes by the keys alone, so it also comes where they do something
+harmless in that app, such as Ctrl+Enter for a new line. When the step's code does not show which keys it will press, that asks too.
+Each such step asks anew. With *Ask before sending, deleting or paying* off, none of this asks.
 
 A click at a point, as on a page drawn as one picture, has no button name to go by. Before a step that clicks at a point,
 openSkydive reads the text there, or up to 24 pixels beside it, on your computer. It asks when that text names something

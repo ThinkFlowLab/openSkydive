@@ -161,11 +161,12 @@ class Found:
 class CommandInput:
     """One run's view: which steps send input to an app that runs it as a command."""
 
-    def __init__(self, read: Reader, scrub: Callable[[str], str], words_of: Callable[[int], list[str]]) -> None:
+    def __init__(self, read: Reader, scrub: Callable[[str], str], words_of: Callable[[int], list[str]],
+                 code_apps: CodeApps | None = None) -> None:
         self._read = read
         self._scrub = scrub
         self._words_of = words_of  # the labels an element number had
-        self._apps = CodeApps()
+        self._apps = code_apps if code_apps is not None else CodeApps()  # the Authorizer's own, where it has one
         self.names = AppNames()  # of the driver's ids; the Authorizer's own, where it has one
         # An open app by the driver's name for it, which the system may not know it by: the titles of its windows, as
         # last read. The system lists the window under the same title, so it tells what the app is.

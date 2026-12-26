@@ -2,11 +2,14 @@
 
 import asyncio
 import re
+import sys
 from itertools import count
 
+from .chords import RISKY_CHORDS, Pressed, shown_chord
 from .gate import risky_verb
 from .messages import Message
 
+MAX_SHOWN = 40  # characters of a chord that cannot be read
 PLAIN_QUESTION = Message("ask.goOn")
 PLAIN_ALLOW = Message("allow.allow")
 TAKE_OVER_ALLOW = Message("allow.takeOver")
@@ -67,6 +70,15 @@ def take_over_question(title: str, keys_into: str | None = None) -> Message:
     return Message("ask.keysGoTo", question=question, app=keys_into) if keys_into else question
 
 
+def naming_keys(question: str, pressed: Pressed) -> str:
+    """The question with what each shortcut of the step does, which the step's title may not say."""
+    for chord in pressed.known:
+        question = Message("ask.presses", question=question, keys=shown_chord(chord, sys.platform), does=RISKY_CHORDS[chord])
+    for chord in pressed.unknown:
+        question = Message("ask.pressesUnknown", question=question, keys=repr(chord[:MAX_SHOWN]))
+    return Message("ask.pressesUnread", question=question) if pressed.unread else question
+
+
 def _known_verb(word: str) -> bool:
     return word.capitalize() in _INSTRUCTIONS.values() or risky_verb(word)
 
@@ -78,6 +90,12 @@ def allow_label(title: str) -> str:
         return PLAIN_ALLOW
     label = verb.capitalize()
     return Message(f"allow.{label.lower()}") if label in _ON_BUTTONS else label
+
+
+def allow_for(title: str, pressed: Pressed) -> str:
+    """``allow_label``, but a plain word where the title's verb is not what makes the step one to ask about."""
+    verb, _ = _verb_and_rest(title)
+    return PLAIN_ALLOW if pressed and not isinstance(title, Message) and not _known_verb(verb) else allow_label(title)
 
 
 # What the model is told of a call a new instruction withdrew, in every mode: not run, and why.
