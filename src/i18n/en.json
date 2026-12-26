@@ -1,5 +1,24 @@
 {
   "onboarding": {
+    "chatgpt": {
+      "continue": "Continue with ChatGPT",
+      "about": "Runs tasks on your plan, with no API key. All apps that use the plan share its limit. Cloud voice needs its own key.",
+      "another": "Use another account",
+      "waiting": "Finish signing in in your browser.",
+      "cancel": "Cancel",
+      "using": "Using ChatGPT plan",
+      "saveToUse": "Signed in. Choose {save} to run tasks on your plan.",
+      "liveRuns": "Signed in. {live} runs your tasks now. To run them on your plan, choose {save}, then Use in Settings → Models.",
+      "as": "Signed in as {email}",
+      "planOff": "You are signed in, but openSkydive may not use your plan.",
+      "usage": "Manage usage",
+      "signOut": "Sign out",
+      "signingOut": "Signing out…",
+      "first": "You're using your ChatGPT plan",
+      "gotIt": "Got it",
+      "unconfirmed": "You are signed out here. OpenAI did not confirm it. You can also disconnect openSkydive in ChatGPT's settings.",
+      "modelsUnread": "Could not read the models of your plan: {why}"
+    },
     "stepLabels": {
       "start": "Choose",
       "connect": "Connect",
