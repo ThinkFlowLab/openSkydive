@@ -77,9 +77,9 @@ export class ChatGPTSignIn {
     void this.read();
   }
 
-  /** Takes the panel off the page; a sign-in that still waits for the browser ends. Nothing that comes later is shown. */
+  /** Takes the panel off the page; a sign-in begun here that still waits for the browser ends. Nothing that comes later is shown. */
   close(): void {
-    if (this.waits()) void this.api.cancel();
+    if (this.busy === "signing in") void this.api.cancel();
     this.api.watch(() => {});
     this.asked = {};
     this.now = OUT;
