@@ -148,6 +148,7 @@
     "heldNotCaught": "Didn't catch that: paused. Say continue, or press Resume",
     "nextHeld": "That task had just ended: the next one is paused. Say continue, or press Resume",
     "which": "Which one do you mean? Say its name, colour or where it is.",
+    "instead": "What should be used instead?",
     "askedWhich": "Asked which one you mean: paused. Say which, then say continue",
     "readBack": "I heard {numbers}. Is that right?",
     "bothRight": "“{words}”. Is that right?",

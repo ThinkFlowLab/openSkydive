@@ -179,7 +179,8 @@ class TaskRules:
                 " If the user takes back what they asked for just before (\"算了\", \"取消\", \"never mind\", or \"don't open"
                 " Mail\" after \"open Mail\"), call intent with kind cancel_queued. With nothing to take back, \"don't open Mail\""
                 " or \"别打开邮件\" alone asks for nothing: kind chat. With anything to do in it (\"don't open Mail, open Notes\")"
-                " it is kind request."
+                " it is kind request. When a task has finished and the user only rejects something it used or made, without"
+                " saying what to use in its place (\"不要使用Python\", \"not in blue\"), it is kind request with needs_instead true."
             )
             instructions += ACT_FIRST + rules + (
                 " Copy the entire spoken instruction verbatim in evidence, including corrections and prefixes."
@@ -190,7 +191,7 @@ class TaskRules:
                 " resume, with their words as evidence. When they say to stop, cancel or end it (\"取消\", \"stop\","
                 " \"stop the task\"), call intent with kind stop: the task is paused already."
                 if state == "paused" else "") + (
-                " You just asked the user which thing they meant. If they now name it, even in a few words (\"红色那个\","
+                " You just asked the user which thing they meant, or what to use instead. If they now name it, even in a few words (\"红色那个\","
                 " \"the blue one\"), call intent with kind " + ("change" if running else "request")
                 + ", with their words as evidence." + (
                 " If they say to go on instead (\"继续\", \"continue\"), call intent with kind resume; saying you go on"

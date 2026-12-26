@@ -176,6 +176,11 @@ CLARIFY = ("not done: it does not say which one, and the task is paused. Ask the
            "{question} Then, if the user says which one, call intent with kind change and their words as evidence; if they "
            "say to go on, call intent with kind resume.")
 CLARIFY_HELD = Message("voiceSaid.askedWhich")
+INSTEAD_EN = Message("voiceSaid.instead")
+INSTEAD_ZH = INSTEAD_EN.worded("那要换成什么？")
+ASK_INSTEAD = ("not done: it says what not to use, and not what to use in its place. Nothing runs. Ask the user aloud, in one short "
+               "sentence: {question} Then, if the user says what to use, call intent with kind request and their words as evidence.")
+HOW_TO_ASK = {INSTEAD_EN: ASK_INSTEAD, INSTEAD_ZH: ASK_INSTEAD}
 DROPPED_NOT_SPOKEN = "not in reply to the user speaking"
 ONE_CALL = "one call per sentence"
 ACK_SYLLABLES = 2  # a sentence this short asks for one thing ("好的", "ok thanks")
@@ -347,6 +352,11 @@ _WHY = ((NOT_CAUGHT, "not_caught"), (STEER_NOT_TAKEN, "not_taken"), (QUEUED, "qu
 def which_one(words: str) -> str:
     """The question to a request that does not say what it acts on, in its language."""
     return CLARIFY_ZH if _SYLLABLE.search(words) else CLARIFY_EN
+
+
+def what_instead(words: str) -> str:
+    """The question to a request that only says what not to use, in its language."""
+    return INSTEAD_ZH if _SYLLABLE.search(words) else INSTEAD_EN
 
 
 def why_not(note: str, said: str = "") -> str:
@@ -746,9 +756,9 @@ class LiveVoice:
         self._turns = 0
         self._unsettled: list[_Turn] = []  # said and not delivered: "continue" waits until it is settled, or Resume
         self._task_epoch = 0  # counts the tasks that ended (``forget``)
-        # The last sentence too vague to act on (``needs_which``): (turn, task, words). The very next sentence's task or
+        # The last sentence too vague to act on (``needs_which``): (turn, task, words, question). The very next sentence's task or
         # change is passed on with it, both the user's words: "点那个按钮" + "红色那个" → "点那个按钮，红色那个".
-        self._vague: tuple[int, int, str] | None = None
+        self._vague: tuple[int, int, str, str] | None = None
         # The newest sentences that surely pay, send and delete nothing, and those that the ear said may: in memory only
         # (``_may_harm``).
         self._harmless: deque[str] = deque(maxlen=HARMLESS_KEPT)
@@ -2770,6 +2780,7 @@ class LiveVoice:
             # The ear's one tool (RFC v2): its kind, and the user's words it rests on, kept on the sentence. A kind with
             # words to run goes the request and change path; the rest the one table decides (``_ear_decides``).
             turn = self._pending[0] if self.on and self._pending else None
+            event = replace(event, args=self._with_instead(event.args))
             if turn is not None and turn.intent is None:
                 turn.intent = dict(event.args)
                 if event.args.get("complete") is False:
@@ -2854,7 +2865,8 @@ class LiveVoice:
         model_text = str(event.args.get("text") or "").strip() if name in TAKES_TEXT else ""
         ear = turn.intent if event.tool == INTENT else None
         evidence = str(ear.get("evidence") or "") if ear is not None else ""
-        if ear is not None and not ear.get("needs_which") and not self._quoted(turn, evidence, heard):
+        question = self._what_is_missing(ear or {}, heard)
+        if ear is not None and question is None and not self._quoted(turn, evidence, heard):
             # (A question back runs nothing, so it needs no grounding: "Klik it." for "Click it", live, 2026-12-22.)
             # The words the ear says it rests on were not said: nothing runs, and a running task stays paused.
             turn.intents.append(name)
@@ -2878,7 +2890,6 @@ class LiveVoice:
         half, said_in_all = self._rest_of_half(turn, heard)
         if ear is not None and name == STEER and not self._hands.running() and not carried:
             name = START_TASK  # a change with no task running is a new request (the table)
-        question = which_one(heard) if ear is not None and ear.get("needs_which") else None
         words, instruction = said_in_all, CLARIFY
         differ = None
         self._judged(turn, "", heard, words)
@@ -2908,7 +2919,7 @@ class LiveVoice:
                 # ear's reply ask to say it again. Or too short to answer "which one?" ("好"). A question still waits
                 # for a whole sentence (Windows test, finding 5).
                 if answers:
-                    self._vague = (turn.n, turn.task_epoch, vague[2])
+                    self._vague = (turn.n, *vague[1:])
                 turn.keep_hold = True
                 note = SAY_AGAIN_ZH if _SYLLABLE.search(heard) else SAY_AGAIN
                 self._alert(note)
@@ -3101,7 +3112,7 @@ class LiveVoice:
                 return asked, CHECK_NUMBERS
         elif question is not None:
             self._ask_which(turn, heard, question)
-        return question, CLARIFY
+        return question, HOW_TO_ASK.get(question, CLARIFY)
 
     def _hearings_differ(self, turn: _Turn, *cloud: str, vague: str = "") -> Conflict | None:
         """Where this computer heard another number in a request that may pay, send or delete (``_may_harm``). In any other
@@ -3171,13 +3182,29 @@ class LiveVoice:
             self._block_continue(turn)  # "continue" is no yes
         return True
 
+    def _with_instead(self, args: dict) -> dict:
+        """The ear's call where the user only says what not to use: a request, whatever kind it gave. That is asked about right
+        after a finished task alone; elsewhere the call counts without the mark."""
+        if not args.get("needs_instead"):
+            return args
+        if self._hands.running() or not self._hands.last_request():
+            return {**args, "needs_instead": False}
+        return {**args, "kind": "request", "complete": True}
+
+    @staticmethod
+    def _what_is_missing(ear: dict, heard: str) -> str | None:
+        """The question to a request or change that leaves out what it is about, or None."""
+        if ear.get("needs_instead"):
+            return what_instead(heard)
+        return which_one(heard) if ear.get("needs_which") else None
+
     def _ask_which(self, turn: _Turn, heard: str, question: str) -> None:
         turn.asked = turn.keep_hold = True
         turn.asking = self._asks_aloud(turn)
         self._tell_owed()
         if not turn.asking:
             self._alert(question)
-        self._vague = (turn.n, turn.task_epoch, heard)
+        self._vague = (turn.n, turn.task_epoch, heard, question)
 
     def _asks_aloud(self, turn: _Turn) -> bool:
         """Whether a question back to this sentence is said aloud: the sound is on, this voice can say something after a
@@ -3190,7 +3217,7 @@ class LiveVoice:
         turn = self._turn
         if (unsaid and self._vague is not None and turn is not None and self._vague[:2] == (turn.n, self._task_epoch)
                 and self._asks_aloud(turn)):
-            self._alert(which_one(self._vague[2]))
+            self._alert(self._vague[3])
 
     def _drop_questions_before(self, turn: _Turn) -> None:
         """Only the sentence right after "which one?" answers it, a hum aside, and only the first with words a number read
