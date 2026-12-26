@@ -1,0 +1,197 @@
+"""How qa/live/instant_live.py says commands to the bridge and judges them, with a made-up bridge, browser and clock."""
+
+import json
+import queue
+from types import SimpleNamespace
+
+import pytest
+from PIL import Image
+
+from tests import live_path  # noqa: F401 - makes qa/live importable
+from instant_commands import Step, Tab, Window, nothing, shows
+from instant_live import Clock, Film, Session, ending_in, lines_for, reply_to, say_all, told
+
+ONE, TWO = Window(("a", "b"), Tab("One", width=900)), Window(("a", "b"), Tab("Two", width=900))
+DONE = {"type": "done", "summary": "Switched."}
+
+
+class Time:
+    def __init__(self) -> None:
+        self.at = 100.0
+        self.clock = Clock(lambda: self.at, self.sleep)
+
+    def sleep(self, seconds: float) -> None:
+        self.at += seconds
+
+
+class FakeBridge:
+    """Answers each request with the next list of events; ``None`` in it is a silence until the time is up."""
+
+    def __init__(self, time: Time, *answers: list) -> None:
+        self.sent, self._answers, self._events, self._time = [], list(answers), [], time
+        self.q = SimpleNamespace(get=self._get)
+
+    def send(self, msg: dict) -> None:
+        self.sent.append(msg)
+        if msg["type"] in ("start", "follow_up"):
+            self._events = list(self._answers.pop(0))
+
+    def _get(self, timeout: float) -> tuple[float, str]:
+        event = self._events.pop(0) if self._events else None
+        self._time.at += timeout if event is None else 1.5
+        if event is None:
+            raise queue.Empty
+        return self._time.at, json.dumps(event)
+
+
+class FakeBrowser:
+    def __init__(self, *windows: Window, others: tuple = ((),)) -> None:
+        self._windows, self._others = list(windows), list(others)
+
+    def window(self) -> Window:
+        return self._windows.pop(0) if len(self._windows) > 1 else self._windows[0]
+
+    def others(self) -> list[tuple]:
+        return list(self._others.pop(0) if len(self._others) > 1 else self._others[0])
+
+
+def session(time: Time, bridge: FakeBridge, browser: FakeBrowser, log=lambda line: None, model=None) -> Session:
+    return Session(bridge, browser, model or SimpleNamespace(requests=[]), time.clock, log)
+
+
+@pytest.mark.parametrize("event, asks, reply", (
+    ({"type": "keys", "active": True}, False, {"type": "keys_ready", "task": "instant"}),
+    ({"type": "keys", "active": False}, False, None),
+    ({"type": "confirm", "id": "c1"}, True, {"type": "answer", "task": "instant", "id": "c1", "allow": True}),
+    ({"type": "confirm", "id": "c1"}, False, None),
+    (DONE, True, None),
+))
+def test_what_the_app_sends_back(event, asks, reply):
+    assert reply_to(event, asks) == reply
+
+
+@pytest.mark.parametrize("event, asks, ending", (
+    (DONE, False, ("done", "Switched.")),
+    (DONE, True, ("done, and it did not ask first", "Switched.")),
+    ({"type": "confirm", "question": "Close it?"}, False, ("a question: Close it?", "")),
+    ({"type": "confirm", "question": "Close it?"}, True, None),
+    ({"type": "paused", "reason": "your mouse"}, False, ("a pause: your mouse", "")),
+    ({"type": "failed", "reason": "no driver"}, False, ("failed: no driver", "")),
+    ({"type": "thinking"}, False, None),
+))
+def test_how_a_command_ends(event, asks, ending):
+    assert ending_in(event, asks) == ending
+
+
+def test_the_first_command_starts_a_task_and_the_next_follows_it():
+    step = Step("next tab", shows("Two"), mode="dry")
+    assert lines_for(step, None) == [{"type": "start", "task": "instant", "text": "next tab", "mode": "dry"}]
+    assert lines_for(step, ("zoom in", "Zoomed.")) == [
+        {"type": "set_mode", "mode": "dry"},
+        {"type": "follow_up", "task": "instant", "text": "next tab", "previous_request": "zoom in", "previous_summary": "Zoomed."}]
+
+
+def test_a_command_that_worked():
+    time, log = Time(), []
+    bridge = FakeBridge(time, [{"type": "keys", "active": True}, DONE], [DONE])
+    said = session(time, bridge, FakeBrowser(ONE, ONE, TWO), log.append)
+    row = said.say(Step("next tab", shows("Two")))
+    assert row == {"words": "next tab", "mode": "act", "faults": [], "seconds": 3.0, "said": "Switched.", "model_calls": 0,
+                   "front": {**vars(TWO.front)}}
+    assert [json.loads(line)["type"] for line in log] == ["keys", "done"] and all(line.endswith("\n") for line in log)
+    said.say(Step("next tab", shows("Two")))
+    assert [line["type"] for line in bridge.sent] == ["start", "keys_ready", "set_mode", "follow_up"]
+    assert bridge.sent[-1]["previous_summary"] == "Switched."
+
+
+def test_a_question_is_answered_once():
+    time, ask = Time(), {"type": "confirm", "id": "c", "question": "Close it?"}
+    bridge = FakeBridge(time, [ask, DONE], [ask, ask])
+    said = session(time, bridge, FakeBrowser(ONE))
+    closes = Step("close this tab", shows("One"), asks=True)
+    assert said.say(closes)["faults"] == []
+    assert said.say(closes)["faults"] == ["it ended with a question: Close it?"]
+    assert [line["type"] for line in bridge.sent].count("answer") == 2
+
+
+def test_a_bridge_that_says_nothing_ends_after_forty_seconds():
+    time = Time()
+    said = session(time, FakeBridge(time, [None]), FakeBrowser(ONE))
+    assert said.ending(asks=False) == ("nothing within the time", "") and time.at == 140.0
+
+
+def test_events_without_an_end_do_not_go_on_for_ever():
+    time = Time()
+    bridge = FakeBridge(time, [{"type": "thinking"}] * 100)
+    bridge.send({"type": "start"})
+    assert session(time, bridge, FakeBrowser(ONE)).ending(asks=False)[0] == "nothing within the time"
+    assert time.at == 140.5  # the event that began before the end
+
+
+@pytest.mark.parametrize("step, windows, waited, right", (
+    (Step("x", shows("Two")), (ONE, ONE, ONE, TWO), 0.1, True),
+    (Step("x", shows("Two")), (ONE,), 8.0, False),
+    (Step("x", nothing), (ONE,), 1.0, True),
+    (Step("x", nothing), (ONE, ONE, ONE, TWO), 1.0, False),
+))
+def test_how_long_the_page_is_watched(step, windows, waited, right):
+    time = Time()
+    said = session(time, FakeBridge(time, [DONE]), FakeBrowser(ONE, *windows))
+    row = said.say(step)
+    assert (row["faults"] == []) is right
+    assert time.at - 101.5 == pytest.approx(waited, abs=0.051)
+
+
+def test_the_model_and_the_other_window_count():
+    time, model = Time(), SimpleNamespace(requests=["before"])
+    browser = FakeBrowser(ONE, others=((("Other", 1),), (("Other", 2),)))
+    said = session(time, FakeBridge(time, [DONE]), browser, lambda line: model.requests.append(line), model)
+    row = said.say(Step("x", nothing))
+    assert row["faults"] == ["another window changed", "the model was asked 1 time(s)"] and row["model_calls"] == 1
+
+
+def picture() -> Image.Image:
+    return Image.new("RGBA", (1920, 1200), "red")
+
+
+def test_every_command_leaves_a_line_and_a_picture(tmp_path, capsys):
+    time = Time()
+    said = session(time, FakeBridge(time, [DONE], [DONE], [DONE]), FakeBrowser(ONE))
+    film = Film(picture, 0.25)
+    film.frames = [picture()] * 3
+    steps = [Step("a", nothing), Step("下一个", shows("Two")), Step("b", shows("Two"))]
+    assert say_all(said, steps, film, picture, tmp_path) == 2
+    rows = [json.loads(line) for line in (tmp_path / "steps.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [row["words"] for row in rows] == ["a", "下一个", "b"] and rows[0]["film_from_s"] == 0.75
+    assert "下一个" in (tmp_path / "steps.jsonl").read_text(encoding="utf-8")
+    assert Image.open(tmp_path / "03.png").size == (960, 600)
+    assert capsys.readouterr().out.splitlines()[:2] == [
+        "PASS  1 'a' (act) 1.50 s: Switched.", "FAIL  2 '下一个' (act) 1.50 s: One is showing, not Two"]
+
+
+def test_two_faults_are_both_told():
+    row = {"faults": ["a", "b"], "words": "x", "mode": "act", "seconds": 1, "said": "Done."}
+    assert told(12, row) == "FAIL 12 'x' (act) 1.00 s: a; b"
+
+
+def test_the_film_shows_the_screen_until_it_is_saved(tmp_path):
+    colours = iter(["red", "green", "blue"] * 1000)
+    film = Film(lambda: Image.new("RGB", (1920, 1200), next(colours)), 0.01)
+    assert film.daemon and film.seconds == 0
+    film.start()
+    while len(film.frames) < 4:
+        pass
+    film.save(tmp_path / "film.gif")
+    count = len(film.frames)
+    saved = Image.open(tmp_path / "film.gif")
+    assert (saved.n_frames, saved.size, saved.info["duration"], saved.info["loop"]) == (count, (960, 600), 10, 0)
+    assert not film.is_alive() and film.seconds == round(count * 0.01, 2)
+
+
+def test_no_picture_is_no_film(tmp_path):
+    film = Film(picture, 60)
+    film.start()
+    film.save(tmp_path / "film.gif")
+    assert not (tmp_path / "film.gif").exists()
+
+
