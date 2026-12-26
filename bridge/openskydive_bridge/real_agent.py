@@ -676,15 +676,20 @@ class RealAgent:
     async def _recorded(self, inputs: Any, code: Any, send: Callable[[], Any]) -> Any:
         """``send``'s outcome, with what the call typed over kept for an undo (undo_recording.py). The first read is
         made here, after the yes, and ``limited`` still checks for a pause or a stop just before it sends."""
-        recording = self._recording(inputs, code)
-        if recording is None:
-            return await send()
+        recording = None
         try:
-            await recording.before()
-        except BaseException:
+            recording = self._recording(inputs, code)
+            if recording is not None:
+                await recording.before()
+        except asyncio.CancelledError:
             recording.drop()
             self._authorize.before_dispatch(cancelled=True)  # never sent: what the yes held is given back
             raise
+        except Exception as error:  # noqa: BLE001 - keeping the text never stops the call
+            _LOG.warning("What this call types over is not kept: %s", type(error).__name__)
+            recording = None
+        if recording is None:
+            return await send()
         try:
             outcome = await send()
         except BaseException:

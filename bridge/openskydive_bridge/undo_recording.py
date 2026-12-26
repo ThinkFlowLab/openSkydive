@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Awaitable, Callable
 
 from .element_labels import identity
-from .undo_log import Field, UndoLog, Why, may_be_secret, read_code, texts, whole_or_why, window_title
+from .undo_log import Field, UndoLog, Why, read_code, texts, whole_or_why, why_not_read, window_title
 
 if TYPE_CHECKING:
     from .plan_runner import Reply
@@ -37,8 +37,9 @@ class Recording:
     _reading: asyncio.Future | None = None
 
     def __post_init__(self) -> None:
-        self._secret = [number for number, words in self.words.items() if may_be_secret(words)]
-        self._open = [] if self.app_name is None else [n for n in self.words if n not in self._secret]
+        self._left = {number: why_not_read(words) or (Why.APP_UNKNOWN if self.app_name is None else None)
+                      for number, words in self.words.items()}
+        self._open = [number for number, why in self._left.items() if why is None]
 
     async def before(self) -> None:
         self._before = await self._read()
@@ -75,11 +76,9 @@ class Recording:
     def _note_what_is_not_read(self) -> None:
         if self.did_more:
             self.undo.did_more(self.title)
-        for number in self.words:
-            if number in self._secret:
-                self.undo.leave_out(self._name(number), Why.PASSWORD)
-            elif self.app_name is None:
-                self.undo.leave_out(self._name(number), Why.APP_UNKNOWN)
+        for number, why in self._left.items():
+            if why is not None:
+                self.undo.leave_out(self._name(number), why)
 
     def _name(self, number: int) -> str:
         return identity(self.words[number][0]) if self.words[number] else ""

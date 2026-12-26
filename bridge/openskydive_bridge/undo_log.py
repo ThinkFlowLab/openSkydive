@@ -2,10 +2,10 @@
 
 Every typing call of an agent goes through ``RealAgent._limited_call``: a step of run_plan, an action of a live model and
 the model's own code. There the fields that the code names by number are read just before the call and just after it
-(undo_recording.py), and what they said is kept here. A field that may hold a password is not read at all.
+(undo_recording.py), and what they said is kept here. For what is not kept there is the reason, without the text.
 
-Kept is only what can be put back whole: one line of old text that a typing step may write again. For everything else
-the reason is kept without the text, so that an undo can say what it leaves as it is.
+Kept is only what can be put back whole: no text, or one line that a typing step may write again. A field is read only if
+the run was just shown such a text on it, so a longer text, and one that may be a password, is not read at all.
 """
 
 import ast
@@ -16,7 +16,7 @@ from enum import StrEnum
 from typing import Mapping, Sequence
 
 from .app_bindings import resolve
-from .element_labels import identity
+from .element_labels import MAX_LABEL, identity, own_words
 from .gate import _PASSWORD_ELSEWHERE, _PASSWORD_HINDI, input_taken
 from .plan_steps import _SECRET, MAX_TYPE_CHARS, app_handle, type_length
 from .quoted_text import unquoted
@@ -29,6 +29,8 @@ _PASSWORD_NAME = re.compile(r"pass(?:word|code|phrase)|(?<![a-z])(?:pin|cvv|cvc)
 # A control for longer, maybe formatted text, whose formatting typing would not bring back.
 _AREA = re.compile(r"(?:text (?:entry )?area|document|文本区域?|文本输入区|文稿)(?!\w)", re.IGNORECASE)
 _NOT_TYPED = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")  # what the driver's type_text refuses (protocol/validation.py)
+# A field's text as the driver writes it on the field's line; one with line breaks may follow on lines of its own.
+_SHOWN = re.compile(r'\bValue: (?:("(?:[^"\\]|\\.)*")|([^"].*?))(?=, [A-Z][A-Za-z ]*: |$)')
 _ANSWER = re.compile(r"^OSD_FIELD (\d+) (.*)$", re.MULTILINE)
 _WINDOW = re.compile(r'^Window \S+: ("(?:[^"\\]|\\.)*")', re.MULTILINE)
 
@@ -134,6 +136,24 @@ def read_code(app: int | str, numbers: tuple[int, ...]) -> str:
 def texts(answer: str) -> dict[int, str | None]:
     """Each field's text in the answer to ``read_code``; None where it was too long or could not be read."""
     return {int(line[1]): unquoted(line[2]) for line in _ANSWER.finditer(answer)}
+
+
+def why_not_read(words: Sequence[str]) -> Why | None:
+    """Why a field is left alone, by the lines the run was shown of it: None when each shows a text that can be put back."""
+    if may_be_secret(words):
+        return Why.PASSWORD
+    shown = [_shown_text(line) for line in words]
+    if None in shown:
+        return Why.UNREAD
+    return next(filter(None, (whole_or_why(identity(words[0]), text, "") for text in shown)), None)
+
+
+def _shown_text(line: str) -> str | None:
+    """The field's whole text, or None when its line does not show all of it. A line kept of a run ends at MAX_LABEL."""
+    found = _SHOWN.search(own_words(line))
+    if found is None or (found[1] is None and len(line) >= MAX_LABEL):
+        return None
+    return found[2] if found[1] is None else json.loads(found[1])
 
 
 def may_be_secret(words: Sequence[str]) -> bool:

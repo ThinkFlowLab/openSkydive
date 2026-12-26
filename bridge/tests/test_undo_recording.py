@@ -17,12 +17,17 @@ from tests.test_driver_session import tool_output  # noqa: F401 - openJiuwen's T
 
 TREE = """Window 0: "Orders", App: "Shop"; computer.app(7).read(window=0).
 Tree: full
-5 text field Name
-6 text field Gears
-7 text field Login, Protected: true
-8 text field Password
+5 text field Name, Value: ""
+6 text field Gears, Value: 1
+7 text field Login, Protected: true, Value: ""
+8 text field Password, Value: ""
 9 button Save
-10 text area Note"""
+10 text area Note, Value: ""
+12 text area Letter, Value: Dear Ada
+13 text field Remarks, Value:
+	| first line
+	| second line
+14 text field Comment, Value: """ + "long " * 60
 NAME = 'computer.app("Shop").element(5).type_text("Ada")'
 SAVE = 'computer.app("Shop").element(9).click()'
 
@@ -31,7 +36,7 @@ class Window:
     """The driver with one window: it runs the code of each call, one at a time, and notes what read or changed a field."""
 
     def __init__(self):
-        self.fields = {5: "", 6: "1", 7: "hunter2", 8: "hunter3", 10: ""}
+        self.fields = {5: "", 6: "1", 7: "hunter2", 8: "hunter3", 10: "", 12: "Dear Ada", 13: "first line\nsecond line", 14: "long " * 60}
         self.did: list[tuple] = []
         self.reads_until: asyncio.Event | None = None  # reads wait for it
         self.reading = asyncio.Event()
@@ -161,6 +166,20 @@ async def test_a_password_field_is_never_read(number):
     assert "hunter" not in repr(vars(task.undo))
 
 
+@pytest.mark.parametrize("number", [12, 13, 14])
+async def test_text_that_undo_would_not_keep_is_not_read(number):
+    task = Task()
+    await task.step(f'computer.app("Shop").element({number}).type_text("x")')
+    assert task.window.did == [("typed", number)], "neither before nor after"
+    assert task.undo.fields == [] and len(task.undo.not_kept) == 1
+
+
+async def test_a_text_area_that_was_empty_is_read_and_kept():
+    task = Task()
+    await task.step('computer.app("Shop").element(10).type_text("Ada")')
+    assert task.kept == [(("text area Note",), "", "Ada")]
+
+
 async def test_a_field_nothing_is_known_of_is_not_read():
     task = Task()
     task.window.fields[11] = "secret"
@@ -287,6 +306,13 @@ async def test_an_error_in_keeping_the_text_does_not_lose_the_call_s_result(capl
     assert "ZeroDivisionError" in caplog.text and "Ada" not in caplog.text
 
 
+async def test_an_error_in_finding_what_to_read_does_not_stop_the_typing(caplog):
+    task = Task()
+    task.authorize.app_name_of = lambda code: 1 / 0
+    assert (await task.step(NAME)).success and task.window.did == [("typed", 5)]
+    assert "ZeroDivisionError" in caplog.text
+
+
 async def test_a_stop_during_the_read_after_the_typing_says_the_text_is_unsure():
     task = Task()
     task.window.slow_after_typing = True
@@ -307,7 +333,7 @@ async def test_typing_the_driver_says_failed_is_kept_if_the_field_changed():
     assert task.kept == ADA
 
 
-async def test_long_old_text_is_named_and_not_kept():
+async def test_text_that_grew_long_since_it_was_shown_is_not_kept():
     task = Task()
     task.window.fields[5] = "private " * 40
     await task.step(NAME)

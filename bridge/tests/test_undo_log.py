@@ -1,15 +1,17 @@
 """What undo keeps of a typing call: which fields the code types into, what a read of them said, and what is left out."""
 import contextlib
 import io
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from openskydive_bridge.app_bindings import Bindings
+from openskydive_bridge.element_labels import tree_labels
 from openskydive_bridge.live_brain import translate
 from openskydive_bridge.plan_steps import Expect, Step, step_code
 from openskydive_bridge.undo_log import (MAX_FIELDS, Field, NotKept, UndoLog, Why, may_be_secret, read_code, texts,
-                                         typed_fields, whole_or_why, window_title)
+                                         typed_fields, whole_or_why, why_not_read, window_title)
 
 
 def live(**args):
@@ -86,6 +88,35 @@ def test_a_field_that_may_hold_a_password_is_told_by_its_mark_or_its_name(words,
 
 def test_a_field_nothing_is_known_of_counts_as_a_password():
     assert may_be_secret([])
+
+
+@pytest.mark.parametrize("words, why", [
+    (['text field Name, Value: ""'], None),
+    (['文本栏 (text-input, collapsed) Name, Value: "", Actions: AXShowMenu'], None),
+    (["text field City, Value: New York, Actions: AXConfirm"], None),
+    (['text field City, Value: "a, B: c"', 'text field City, Value: ""'], None),
+    (['文本输入区 (text-input) Value: "", Actions: AXShowMenu'], None),
+    (["文本输入区 (text-input) Value: Hello world, Actions: AXShowMenu"], Why.TOO_LONG),
+    (["document Letter, Value: Dear Ada"], Why.TOO_LONG),
+    (['text field Note, Value: "a\\nb"'], Why.TOO_LONG),
+    (["text field Note, Value:"], Why.UNREAD),  # several lines: they follow on lines of their own
+    ([("text field Note, Value: " + "x" * 300)[:200]], Why.UNREAD),  # the run's own record of a line ends at 200 characters
+    ([("text field Note, Value: \"" + "x" * 300)[:200]], Why.UNREAD),
+    (["text field Note"], Why.UNREAD),
+    (["text field Note, Value: \"\"", "text field Note, Value:"], Why.UNREAD),
+    (['text field Login, Protected: true, Value: ""'], Why.PASSWORD),
+    ([], Why.PASSWORD),
+])
+def test_a_field_is_read_only_when_the_text_the_run_was_shown_of_it_can_be_put_back(words, why):
+    assert why_not_read(words) is why
+
+
+@pytest.mark.parametrize("window, number, why", [
+    ("driver-8f79c0b/chrome_form.txt", 14, None), ("driver-8f79c0b/chrome_form.txt", 17, Why.PASSWORD),
+    ("driver-two-windows/front.txt", 11, None)])
+def test_the_fields_of_windows_that_the_driver_wrote(window, number, why):
+    tree = (Path(__file__).parent / "fixtures" / window).read_text(encoding="utf-8")
+    assert why_not_read(tree_labels(tree)[number]) is why
 
 
 @pytest.mark.parametrize("identity, before, after, why", [
