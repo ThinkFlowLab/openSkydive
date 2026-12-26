@@ -4282,9 +4282,13 @@ class LiveVoice:
                 self._keep_owed()
             self._owed_pause = None
         question, kept = self._lost_at
-        self._lost_at = question, [t for t in kept if t.n >= turn.n or not self._settles(turn, t)]
+        self._lost_at = question, self._still_lost(kept, turn)
         if taken:  # only what the app took lets a spoken "continue" go on
-            self._unsettled = [t for t in self._unsettled if t.n >= turn.n or not self._settles(turn, t)]
+            self._unsettled = self._still_lost(self._unsettled, turn)
+
+    def _still_lost(self, lost: "list[_Turn]", turn: "_Turn") -> "list[_Turn]":
+        """Those that ``turn`` does not settle. A sentence settles neither itself nor a later one."""
+        return [t for t in lost if t.n >= turn.n or not self._settles(turn, t)]
 
     def _settles(self, turn: "_Turn", lost: "_Turn") -> bool:
         if STEER in turn.done:
