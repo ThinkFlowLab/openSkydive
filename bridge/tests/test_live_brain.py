@@ -4141,6 +4141,33 @@ def test_a_new_connection_is_not_given_what_the_task_before_listed(kept_driver):
     assert len(FakeWire.opened) == 3 and "Total 1235" not in str(sent(-1))
 
 
+def test_a_new_task_after_one_that_could_not_connect_again_starts_clean_too(kept_driver):
+    b, history = _first_task([act(2, "key", **TAB)])
+    history += result(ask(b, history).calls[0]["id"], KEY_SENT)
+    b._clean, wires = False, b._wire_factory
+
+    class Refuses(FakeWire):
+        async def text(self, words):
+            raise TimeoutError
+    b._wire_factory = lambda: Refuses([])
+    with pytest.raises(Exception):
+        ask(b, history)
+    b.run_over()
+    b._wire_factory = lambda: FakeWire([[act(3, "look", app=1)]])
+    assert "window=" not in ask(b, [SYSTEM, {"role": "user", "content": "What is the total?"}]).calls[0]["args"]["code"]
+    assert not b._trees and not b._sizes
+
+
+def test_a_scroll_of_the_task_before_does_not_hold_up_the_end_of_a_new_one(kept_driver):
+    b, history = _first_task([act(2, "scroll", app=1, title="Go down", direction="down")], [act(3, "look", app=2)], [act(4, "finish", answer="Done")])
+    history += result(ask(b, history).calls[0]["id"], "Action [dispatched]: #1 Window 2 / scroll. Sent.", png(100, 101))
+    assert b._scrolled_any
+    b.run_over()
+    history = [SYSTEM, {"role": "user", "content": "Look at the mail"}]
+    history += result(ask(b, history).calls[0]["id"], 'Window 0: "Inbox", App: "Mail"\nTree: full\n0 window Inbox', png(100, 100))
+    assert ask(b, history).text == "Done"
+
+
 @pytest.mark.parametrize("how", ["new connection", "pause", "goes on", "change", "history cut"])
 def test_within_one_task_the_window_its_picture_and_its_list_are_kept(kept_driver, how):
     b, history = _first_task([act(2, "key", **TAB)], [act(3, "apps")], [act(4, "apps")])
