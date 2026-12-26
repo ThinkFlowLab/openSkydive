@@ -4,7 +4,9 @@ import asyncio
 import contextlib
 import json
 import threading
+import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from types import SimpleNamespace
 from urllib.request import Request
 
 import pytest
@@ -13,7 +15,7 @@ from openskydive_bridge import doctor, model_proxy
 from openskydive_bridge.model_config import from_env
 from openskydive_bridge.real_agent import RealAgent
 
-from .test_voice_proxy import socks_proxy
+from .socks_stand_in import socks_proxy
 
 HOST = "model.invalid"  # resolves nowhere: only the proxy can reach it
 ANSWER = {"choices": [{"message": {"role": "assistant", "content": "OK"}}]}
@@ -67,11 +69,15 @@ def system(monkeypatch):
 
     def use(proxies, left_out=()):
         monkeypatch.setattr(model_proxy, "getproxies", lambda: proxies)
-        monkeypatch.setattr(model_proxy, "proxy_bypass", lambda host: host.split(":")[0] in left_out)
+        settings = {"exclude_simple": False, "exceptions": left_out}
+
+        def bypass(host, proxies=None):
+            return urllib.request._proxy_bypass_macosx_sysconf(host, settings)  # the real matching, port and all  # noqa: SLF001
+        monkeypatch.setattr(model_proxy, "proxy_bypass", bypass)
         for library in ("httpx", "httpx2"):
             monkeypatch.setattr(pytest.importorskip(library)._utils, "getproxies", lambda: proxies)
         monkeypatch.setattr("urllib.request.getproxies", lambda: proxies)
-        monkeypatch.setattr("urllib.request.proxy_bypass", lambda host, proxies=None: host.split(":")[0] in left_out)
+        monkeypatch.setattr("urllib.request.proxy_bypass", bypass)
     return use
 
 
@@ -84,6 +90,14 @@ def as_system(kind, port):
             return {"socks": f"socks://{at}", "http": f"socks4://{at}", "https": f"socks4://{at}"}
         case "ALL_PROXY":
             return {"all": f"socks5h://{at}"}
+        case "GNOME":
+            return {"all": f"socks://{at}"}
+        case "SOCKS4":
+            return {"all": f"socks4://{at}"}
+        case "no scheme":
+            return {"http": at}
+        case "http":
+            return {"http": f"http://{at}"}
 
 
 def custom(port, host=HOST):
@@ -96,7 +110,7 @@ async def ask(env):
         await RealAgent(env)._model(from_env(env)).invoke("Hello", timeout=5)
 
 
-@pytest.mark.parametrize("kind", ["macOS", "Windows", "ALL_PROXY"])
+@pytest.mark.parametrize("kind", ["macOS", "Windows", "ALL_PROXY", "GNOME"])
 async def test_a_task_and_the_check_reach_the_model_through_a_socks_proxy(system, kind):
     with serving() as model:
         async with socks_proxy(model.server_address[1]) as (port, hosts):
@@ -108,23 +122,58 @@ async def test_a_task_and_the_check_reach_the_model_through_a_socks_proxy(system
             assert ping.ok and hosts == [HOST, HOST] and len(model.seen) == 2
 
 
-@pytest.mark.parametrize("kind", ["macOS", "Windows", "ALL_PROXY", "http"])
+@pytest.mark.parametrize("kind", ["macOS", "Windows", "ALL_PROXY", "GNOME", "SOCKS4", "no scheme", "http"])
 async def test_a_model_on_this_computer_is_never_reached_through_a_proxy(system, kind):
     with serving() as model, serving() as proxy:
         port = proxy.server_address[1]
-        system({"http": f"http://127.0.0.1:{port}"} if kind == "http" else as_system(kind, port))
+        system(as_system(kind, port))
         env = custom(model.server_address[1], "127.0.0.1")
         await ask(env)
         assert (await asyncio.to_thread(doctor._ping, from_env(env), env, doctor.send_request)).ok
         assert len(model.seen) == 2 and proxy.connections == 0
 
 
-async def test_a_model_the_computers_settings_leave_out_is_reached_directly(system):
+@pytest.mark.parametrize("kind", ["macOS", "http"])
+@pytest.mark.parametrize("exception", ["127.0.0.*", "127.0.0.0/8"])
+async def test_a_model_the_computers_settings_leave_out_is_reached_directly(system, monkeypatch, kind, exception):
+    monkeypatch.setattr(model_proxy, "on_this_computer", lambda address: False)  # the only server a test has stands for one elsewhere
     with serving() as model, serving() as proxy:
-        system({"http": f"http://127.0.0.1:{proxy.server_address[1]}"}, left_out=("localtest.me",))
-        client = RealAgent(custom(1, "localtest.me"))._model(from_env(custom(1, "localtest.me")))._client
-        assert client._build_async_openai_client()._client._mounts == {}
-        assert model.connections == proxy.connections == 0
+        system(as_system(kind, proxy.server_address[1]), left_out=[exception])
+        env = custom(model.server_address[1], "127.0.0.1")
+        await ask(env)
+        assert (await asyncio.to_thread(doctor._ping, from_env(env), env, doctor.send_request)).ok
+        assert len(model.seen) == 2 and proxy.connections == 0
+
+
+@pytest.mark.parametrize("address", ["http://studio.local:1234/v1", "http://studio.local/v1"])
+def test_an_exception_counts_with_a_port_and_without(system, address):
+    system({}, left_out=["*.local"])
+    assert model_proxy.direct(address) and not model_proxy.direct("http://studio.example:1234/v1")
+
+
+async def test_a_proxy_with_no_scheme_is_used(system):
+    with serving() as proxy:
+        system(as_system("no scheme", proxy.server_address[1]))
+        await ask(custom(81))
+        assert len(proxy.seen) == 1
+
+
+async def test_a_socks4_proxy_is_an_unreached_model(system):
+    system(as_system("SOCKS4", 1))
+    env = custom(82)
+    ping = await asyncio.to_thread(doctor._ping, from_env(env), env, doctor.send_request)
+    assert not ping.ok and "socks4" in ping.reason
+
+
+@pytest.mark.parametrize(("name", "value"), [("http_proxy", "127.0.0.1:{}"), ("ALL_PROXY", "socks4://127.0.0.1:{}")])
+async def test_a_proxy_in_the_environment_is_kept_from_a_model_on_this_computer(system, monkeypatch, name, value):
+    with serving() as model, serving() as proxy:
+        at = value.format(proxy.server_address[1])
+        system({name.split("_")[0].lower(): at})
+        monkeypatch.setenv(name, at)
+        env = custom(model.server_address[1], "127.0.0.1")
+        await ask(env)
+        assert len(model.seen) == 1 and proxy.connections == 0
 
 
 async def test_a_model_elsewhere_keeps_the_http_proxy(system):
@@ -141,6 +190,8 @@ async def test_a_model_elsewhere_keeps_the_http_proxy(system):
     ({"https": "http://p:1", "http": "http://p:2"}, "http://a.example/v1", "http://p:2"),
     ({"http": "http://p:2"}, "https://a.example/v1", None),
     ({"all": "socks4://p:1"}, "https://a.example/v1", "socks4://p:1"),
+    ({"all": "p:1"}, "https://a.example/v1", "http://p:1"),
+    ({"all": "socks://p:1"}, "https://a.example/v1", "socks5h://p:1"),
 ])
 def test_which_proxy_an_address_gets(monkeypatch, proxies, address, expected):
     monkeypatch.setattr(model_proxy, "getproxies", lambda: proxies)
@@ -176,3 +227,11 @@ async def test_only_a_gateways_check_follows_no_redirect(system, socks, gateway,
             with contextlib.suppress(doctor.PingError):
                 await asyncio.to_thread(doctor.send_request, request, 5)
             assert model.seen == reached
+
+
+def test_a_socks4_proxy_is_never_replaced_for_a_model_elsewhere(system):
+    system(as_system("SOCKS4", 1))
+    urls = SimpleNamespace(get_proxy_url=lambda address: None, get_global_proxy_url=None)
+    model_proxy.give_to(urls)
+    assert urls.get_global_proxy_url(f"http://{HOST}/v1") == "socks4://127.0.0.1:1"
+    assert urls.get_global_proxy_url("http://127.0.0.1:1234/v1") == model_proxy.TAKEN_OUT
