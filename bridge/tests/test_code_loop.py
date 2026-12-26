@@ -634,7 +634,7 @@ class CounterDriver:
         driver = self
 
         class App:
-            def point(self, xy):
+            def point(self, xy, window=None):
                 return xy
 
             def click(self, at=None):
