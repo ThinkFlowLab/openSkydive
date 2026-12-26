@@ -159,6 +159,10 @@ def _chain(error: Exception) -> str:
     return "\n".join(f"{type(cause).__name__}\n{cause}" for cause in causes(error))
 
 
+class LeftToTheAgent(Message):
+    """What the last look before the step found: nothing was sent, and the request goes to the agent."""
+
+
 class InstantAgent:
     """Runs one verified ``InstantStep`` sharing ``driver.run_step`` (turn, gate, recheck, reset, events).
 
@@ -287,11 +291,15 @@ class InstantAgent:
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
         try:
-            return await self._run_step(on_event, authorize)
+            said = await self._run_step(on_event, authorize)
+            if not isinstance(said, LeftToTheAgent):
+                return said
+            reason = "not_foreground"
         except WindowNotFound as error:
-            if self._hand_over is None:
-                return self._worker.told(abort_message(str(error), cjk=self._step.cjk))
-            self._handed_over = True
+            reason = str(error)
+        if self._hand_over is None:
+            return self._worker.told(abort_message(reason, cjk=self._step.cjk))
+        self._handed_over = True
         return await self._hand_over(conversation_id, on_event, authorize)
 
     async def _run_step(self, on_event: OnEvent, authorize: Authorize) -> str:
