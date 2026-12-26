@@ -16,8 +16,20 @@ jobs:
       - run: |
           sudo apt-get update -qq
           xargs -a scripts/linux-packages.txt sudo apt-get install -y -qq
-          sudo apt-get install -y -qq xvfb openbox dbus-x11 xauth xdotool libxtst6 at-spi2-core
+          sudo apt-get install -y -qq xvfb openbox dbus-x11 xauth xdotool libxtst6 at-spi2-core x11-utils
           scripts/setup-agent.sh "$RUNNER_TEMP/computer-use"
       - run: |
           xvfb-run -a -s "-screen 0 1920x1080x24" dbus-run-session -- sh -ec \
             'openbox & sleep 1; bridge/.venv/bin/python -u qa/live/linux_probe.py'
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: scripts\setup-agent.ps1 -CuDir "$env:RUNNER_TEMP\computer-use"
+      - run: bridge\.venv\Scripts\python.exe -u qa\live\linux_probe.py
