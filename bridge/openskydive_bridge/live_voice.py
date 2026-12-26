@@ -4097,14 +4097,13 @@ class LiveVoice:
         return [*longer, turn] if len(longer) < LOST_KEPT else longer
 
     def _lost_before(self, turn: "_Turn") -> str:
-        """The words lost at this question that hold back the user's yes to it, or "". Lost words that were a yes hold back
-        nothing, and a word or two lost ("嗯") holds back one yes only: the user is told of it then."""
+        """The words lost at this question that hold back the user's yes to it, or "". A yes in the lost words themselves
+        counts, and a word or two lost ("嗯") holds back one yes only: the user is told of it then."""
         question, lost = self._lost_at
         if question != turn.question:
             return ""
         self._lost_at = question, [t for t in lost if not self._a_word_or_two(t)]
-        return next((t.local_words.strip() for t in lost
-                     if not (is_yes(t.local_words) or vd.whole(turn.local_words, t.local_words))), "")
+        return next((t.local_words.strip() for t in lost if not vd.whole(turn.local_words, t.local_words)), "")
 
     def _settle_cut_off(self, turn: "_Turn") -> None:
         """A change taken after a sentence that was cut off settles it, and so do its own words said again and taken."""

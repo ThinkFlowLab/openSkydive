@@ -89,12 +89,15 @@ async def test_the_same_words_not_heard_out_twice_get_other_advice():
         assert asked.allowed == [] and asked.alerts == [UNFINISHED_ZH, ANSWER_ONLY_ZH]
 
 
-@pytest.mark.parametrize("lost, counts", [("确认允许", True), ("改成发给李四", False), ("允许吗", False), ("不要允许", False)])
-async def test_lost_words_that_were_a_yes_hold_back_no_other_yes(lost, counts):
+@pytest.mark.parametrize("lost, again", [("同意", "允许。"), ("确认允许", "确认允许。")])
+async def test_a_yes_that_was_lost_may_have_gone_on_and_holds_back_one_other_yes(lost, again):
+    """The recognizer here may have heard only the "同意" of "同意，等一下，先别发"."""
     async with Asked() as asked:
         asked.app.live._lost_at = asked.app.session._open_question()[0], [_Turn(0, local_words=lost)]
-        await asked.says("同意。", at=LATER)
-        assert asked.allowed == ([True] if counts else [])
+        await asked.says("好。", at=LATER)
+        assert asked.allowed == [] and len(asked.alerts) == 1 and lost in asked.alerts[0]
+        await asked.says(again, at=LATER + 4)
+        assert asked.allowed == [True]
 
 
 async def test_a_long_yes_not_heard_out_is_told_to_say_only_yes():
