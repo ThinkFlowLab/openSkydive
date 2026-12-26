@@ -1,0 +1,23 @@
+name: linux-probe
+on:
+  push:
+    branches: [claude/command-linux]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: |
+          sudo apt-get update -qq
+          xargs -a scripts/linux-packages.txt sudo apt-get install -y -qq
+          sudo apt-get install -y -qq xvfb openbox dbus-x11 xauth xdotool libxtst6 at-spi2-core
+          scripts/setup-agent.sh "$RUNNER_TEMP/computer-use"
+      - run: |
+          xvfb-run -a -s "-screen 0 1920x1080x24" dbus-run-session -- sh -ec \
+            'openbox & sleep 1; bridge/.venv/bin/python -u qa/live/linux_probe.py'
