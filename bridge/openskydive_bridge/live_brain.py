@@ -62,7 +62,7 @@ from .messages import Message
 from .model_config import MODEL_VARIABLE
 from .openjiuwen_shapes import AgentFailed
 from .restart import NO_UNIQUE_MATCH, NOT_ALL_SEARCHED, NOT_FOUND
-from .typed_text import LINES, NOT_CONFIRMED, can_paste_over, entering, may_paste, pastes_slowly, quote as _quote
+from .typed_text import LINES, NOT_CONFIRMED, NOT_SELECTED, can_paste_over, entering, may_paste, pastes_slowly, quote as _quote
 from .voice_numbers import in_digits
 from .voice_proxy import proxy_for
 
@@ -286,8 +286,10 @@ EMPTIED = ("Typing over what a field holds did not finish: the field may be empt
 KEPT = ("The field still holds its old text, and all of it may be selected: what is typed there next replaces it. To leave the text as it "
         "is, press Right in the field before you finish.\n")
 SELECTED = "All the text of the field may be selected, so the next key there would replace it. Read the window before you go on.\n"
-SELECT_FIRST = ("To put this text in place of what the field holds, first select the old text: click in the field, then press {key}. When the "
-                "picture shows only the old text selected, type without replace. If the field is empty, just type without replace.")
+SELECT_FIRST = ("To put this text in place of what is there, first select only the old text: drag over it, or click at its end and press "
+                "shift+Home. {key} is for a form field only: elsewhere it selects the whole document or sheet. When the picture shows only "
+                "the old text selected, type without replace. If nothing is there yet, just type without replace.")
+UNSELECTED = "Nothing was typed: Ctrl+A did not select the old text there, and may have done something else. Look at the picture.\n"
 NO_CLIPBOARD = ("The clipboard cannot be used now, and the same call would fail again. Enter text of several lines one line at a time, with the "
                 "key that starts a new line in this app between them (Return, or Shift+Return where Return sends). Characters that the "
                 "keyboard does not have cannot be entered now: leave them out only if the user agrees, else finish and say so.\n")
@@ -301,7 +303,8 @@ _NOT_TAKEN = re.compile(rf"^ComputerUseError: [^\n]*{NOT_CONFIRMED}", re.M)
 _FAILED_STEP = re.compile(r"^ComputerUseError: (\w+) \[", re.M)
 _FAILED_AT = re.compile(r"^ComputerUseError: [^\n\[]*\[[^\]\n]*?Element (\d+)", re.M)
 _TYPING = {"typeText", "replace"}
-_NO_KEYS = re.compile(r"^ComputerUseError: [^\n]*current keyboard layout", re.M)
+_NO_KEYS = re.compile(r"^ComputerUseError: [^\n]*(?:current keyboard layout|full replacement requires a concrete input control)", re.I | re.M)
+_NOT_SELECTED = re.compile(rf"^ComputerUseError: [^\n]*{re.escape(NOT_SELECTED)}", re.M)
 _MAYBE = re.compile(r"^Effect: (?!none\b|possible \(preparation)", re.M)
 REPLACE_WHERE = ("Not run: replace needs element, the number of the field whose text it replaces. If the list has no number for "
                  "it, select its text first, then type without replace.")
@@ -765,7 +768,7 @@ def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = 
         if LINES.search(str(args.get("text", ""))) and not can_paste_over(bool(args.get("replace")), field, empty):
             raise Refused("Not run: " + _select_first())
         target = f"app.element({element})" if has_element else "app"
-        act = entering(target, str(args.get("text", "")), bool(args.get("replace")), element if has_element else None, field, empty)
+        act = entering(target, str(args.get("text", "")), bool(args.get("replace")), element if has_element else None, field, empty, window)
         if args.get("enter") and not _enter_waits(args):
             act += f"\n{target}.press_key(\"Return\")"
     elif name == "key":
@@ -2644,7 +2647,7 @@ class LiveBrain:
     def _failed_calls(self, call_ids: list[str], text: str) -> list[str]:
         step, at = _FAILED_STEP.search(text), _FAILED_AT.search(text)
         call_ids = [c for c in call_ids if c in self._args]
-        if _NOT_TAKEN.search(text) or step is not None and step[1] == "paste":
+        if _NOT_TAKEN.search(text) or _NOT_SELECTED.search(text) or step is not None and step[1] == "paste":
             pastes = [c for c in call_ids if _may_paste(self._args[c])]
             return ([c for c in pastes if at is not None and self._args[c].get("element") == int(at[1])]
                     or [c for c in pastes if self._args[c].get("element") is None])
@@ -2656,7 +2659,9 @@ class LiveBrain:
         if (went_through(text) or failed is not None and failed[1] == "read") and any(self._names.get(c) == "type" and _enter_waits(self._args.get(c, {})) for c in call_ids):
             told += ENTER_LATER
         replaced = [args for args in (self._args.get(c, {}) for c in call_ids) if args.get("replace") and _may_paste(args)]
-        if replaced and _NO_KEYS.search(text):
+        if _NOT_SELECTED.search(text):
+            told += UNSELECTED + _select_first() + "\n"
+        elif replaced and _NO_KEYS.search(text):
             told += _select_first() + "\n"
         elif self._selected(replaced, text):
             told += KEPT if failed is not None and failed[1] == "paste" and not _paste_unsure(text) else SELECTED

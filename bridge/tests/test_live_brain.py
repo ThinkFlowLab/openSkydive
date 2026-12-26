@@ -2971,7 +2971,7 @@ def test_several_lines_that_replace_a_fields_text_are_pasted_over_it_and_nothing
 def test_where_a_selection_is_not_known_to_hold_the_model_selects_the_old_text_itself(monkeypatch, platform, key):
     monkeypatch.setattr(live_brain.sys, "platform", platform)
     typed = {"app": 1, "title": "Write it", "text": "one\ntwo", "element": 4}
-    with pytest.raises(live_brain.Refused, match=re.escape(f"press {key}")):
+    with pytest.raises(live_brain.Refused, match=re.escape(f"{key} is for a form field only")):
         live_brain.translate("type", {**typed, "replace": True}, None)
     assert "paste(" in live_brain.translate("type", typed, None)["code"]
     assert "press_key" not in live_brain.translate("type", {**typed, "text": "Анна", "replace": True}, None)["code"]
@@ -2991,7 +2991,7 @@ def test_only_in_a_field_is_everything_selected_to_paste_over_it(on_linux, eleme
     call = ask(b, history + result(ask(b, history).calls[0]["id"], EDITORS, png(100, 50))).calls[0]
     assert ("ctrl+a" in call["args"]["code"]) is over and ("paste(" in call["args"]["code"]) is over
     assert call["id"] == ("c2" if over or text == "Анна" else "c3")
-    assert ("select the old text" in str(sent())) is (call["id"] == "c3")
+    assert ("select only the old text" in str(sent())) is (call["id"] == "c3")
     if not over and text == "Анна":
         assert f"app.element({element}).type_text" in call["args"]["code"]
 
@@ -3060,7 +3060,7 @@ def test_text_the_keyboard_does_not_have_says_how_to_put_it_in_place_of_the_old(
     b = brain([[act(1, "type", app=1, text="Анна", element=4, replace=replace, title="Name")], [act(2, "look", app=1)]])
     history = [{"role": "user", "content": "Fill it in"}]
     ask(b, history + result(ask(b, history).calls[0]["id"], f"ComputerUseError: typeText [Window 0 / Element 4]: {NOT_ON_IT}\nEffect: none"))
-    assert ("select the old text" in str(sent())) is replace
+    assert ("select only the old text" in str(sent())) is replace
 
 
 @pytest.mark.parametrize("texts, calls", [
@@ -3093,20 +3093,25 @@ NOT_AGREED = ("Nothing was pasted: a terminal may run each line at once, and the
               "its own, with the whole text written in the code, or paste one line without a line break.")
 
 
+SELECTED_4 = "Tree: diff\nText selection [4] (complete): [0, 9) provider; not collapsed; range text not reported"
+
+
 class Field:
-    def __init__(self, fails=None, says=WENT_IN):
-        self.fails, self.says, self.did = fails, says, []
+    def __init__(self, fails=None, says=WENT_IN, selected=(SELECTED_4, "")):
+        self.fails, self.says, self.did, self.selected, self.reads = fails, says, [], selected, []
 
     def app(self, _number):
         return self
 
     element = app
 
-    def read(self, **_view):
-        pass
+    def read(self, **view):
+        self.reads.append(view)
+        return SimpleNamespace(text=self.selected[1])
 
     def press_key(self, key):
         self.did.append(key)
+        return SimpleNamespace(observation=None if self.selected[0] is None else SimpleNamespace(text=self.selected[0]))
 
     def paste(self, text):
         self.did.append(("paste", text))
@@ -3153,6 +3158,50 @@ def test_enter_is_not_pressed_unless_the_driver_says_that_the_text_was_taken(on_
         _entered(field, text, **more)
     assert field.did[-1] == ("paste", text) and "Return" not in field.did
     assert "Return" in _entered(Field(DriverError(NOT_ON_IT, "none")), text, **more)
+
+
+@pytest.mark.parametrize("text", ["Привет", "one\ntwo"])
+@pytest.mark.parametrize("after_key, after_read, goes_in", [
+    (SELECTED_4, "", True), ("Tree: diff", SELECTED_4, True), (None, SELECTED_4, True), ("Tree: diff", "Tree: full", False), (None, "", False),
+    ("Text selection [4] (complete; 0 ranges): none", "Text selection [4] (complete; 0 ranges): none", False),
+    ("Text selection [5] (complete): [0, 9) provider", "Text selection [14] (complete): [0, 9) provider", False),
+    ("Text selection [4] (complete): [3, 9) provider", "Text selection [4] (complete): [3, 9) provider", False)])
+def test_text_goes_over_the_old_one_only_once_that_is_selected(on_linux, text, after_key, after_read, goes_in):
+    field = Field(DriverError(NOT_ON_IT, "none"), selected=(after_key, after_read))
+    if goes_in:
+        assert _entered(field, text, replace=True) == ["ctrl+a", ("paste", text), "Return"]
+    else:
+        with pytest.raises(DriverError, match=re.escape(live_brain.NOT_SELECTED) + "\nEffect: none"):
+            _entered(field, text, replace=True)
+        assert field.did == ["ctrl+a"]
+    waited = [read for read in field.reads if "until_text" in read]
+    assert len(waited) == (after_key != SELECTED_4) and all(read["window"] == 0 and read["full"] for read in waited)
+
+
+@pytest.mark.parametrize("text", ["Привет", "one\ntwo"])
+@pytest.mark.parametrize("grouped", [False, True])
+def test_a_field_that_does_not_select_its_text_is_told_and_goes_on_to_nothing(on_linux, text, grouped):
+    calls = [act(1, "type", app=1, text=text, element=4, replace=True, title="Name"), *([act(2, "click", app=1, element=6, title="Go")] if grouped else [])]
+    b = brain([calls, [act(3, "look", app=1)]])
+    history = [{"role": "user", "content": "Fill it in"}]
+    ask(b, history + result(ask(b, history).calls[0]["id"], f"{CLEARED}\nComputerUseError: [Element 4]: {live_brain.NOT_SELECTED}\nEffect: none"))
+    told = "\n".join(s[2] for s in sent() if s[0] == "output")
+    assert live_brain.UNSELECTED in told and "first select only the old text" in told
+    assert not any(words in told for words in (live_brain.KEPT, live_brain.SELECTED, live_brain.EMPTIED, live_brain.LOOK_FIRST))
+
+
+def test_a_place_that_is_no_field_for_the_driver_gets_the_same_advice(on_linux):
+    b = brain([[act(1, "type", app=1, text="Анна", element=4, replace=True, title="Name")], [act(2, "look", app=1)]])
+    history = [{"role": "user", "content": "Fill it in"}]
+    said = "ComputerUseError: replace [Window 0 / Element 4]: Full replacement requires a concrete input control.\nEffect: none"
+    ask(b, history + result(ask(b, history).calls[0]["id"], said))
+    assert "first select only the old text" in next(s[2] for s in sent() if s[0] == "output")
+
+
+def test_the_window_that_the_number_is_of_is_the_one_read_again(on_linux):
+    code = live_brain.translate("type", {"app": 1, "title": "Name", "element": 4, "text": "Анна", "replace": True}, None, window=2)["code"]
+    assert "window=2, full=True, until_text=" in code
+    assert "paste" not in typed_text.as_typed(code) and 'type_text' in typed_text.as_typed(code)
 
 
 @pytest.mark.parametrize("grouped", [False, True])
