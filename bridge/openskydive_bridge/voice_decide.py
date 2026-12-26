@@ -20,8 +20,8 @@ from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
-from .voice_numbers import (has_sum, in_digits, is_english_yes, is_foreign_go_on, joined_signs, plus_to_compare, quote_differs,
-                            reads_two_ways, signs_kept, sums_to_compare, to_compare)
+from .voice_numbers import (has_sum, in_digits, is_english_yes, is_foreign_go_on, is_no, is_yes, joined_signs, plus_to_compare,
+                            quote_differs, reads_two_ways, signs_kept, sums_to_compare, to_compare)
 
 # What a sentence does: the actions ``LiveVoice`` carries out.
 PAUSE, EXIT, RESUME, STEER, REQUEST, QUEUE, ANSWER = "pause", "exit", "resume", "steer", "request", "queue", "answer"
@@ -322,14 +322,91 @@ def echoes(heard: str, local: str, app_said: Iterable[str]) -> bool:
     return False
 
 
+def _one_writing(text: str) -> str:
+    return _same_script(to_compare(in_digits(text)))
+
+
+def _symbols(text: str) -> Counter[str]:
+    """The signs that ``_one_writing`` leaves out and that may tell two things apart ("C#", "C++")."""
+    return Counter(c for c in unicodedata.normalize("NFKC", text) if c in "#%&@*/\\" or unicodedata.category(c).startswith("S"))
+
+
+def restates(heard: str, question: str) -> bool:
+    """Whether a sentence is the whole question on screen, word for word, alone or beside a plain yes ("确认，把文件夹重命名为
+    123"): it asks for nothing that is not asked about already. A part of the question is a change ("Delete all files" of
+    "Delete all files except report.txt"), and so is anything beside it, a no in any language too."""
+    words, asked = _one_writing(heard), _one_writing(question)
+    if not asked or asked not in words or _symbols(heard) != _symbols(question):
+        return False
+    if _signs_differ(to_compare(in_digits(heard)), to_compare(in_digits(question))):
+        return False
+    before, _, after = words.partition(asked)
+    beside = before + after
+    # One character may be a part of what follows it ("是", "对").
+    return not beside or not (before and after) and len(beside) > 1 and is_yes(beside)
+
+
+def heard_the_same(local: str, heard: str) -> bool:
+    """Whether what this computer heard of a sentence (if anything) has no other number and no more words than the cloud's."""
+    if not local.strip():
+        return True
+    ours, theirs = (_one_writing(text) for text in (local, heard))
+    numbers = ["".join(re.findall(r"\d", text)) for text in (ours, theirs)]
+    more = syllables(to_compare(in_digits(local))) > syllables(to_compare(in_digits(heard)))
+    return numbers[0] == numbers[1] and not more
+
+
+_PHRASE_END = re.compile(r"[，。！？；：\n]|[,.!?;:](?=\s|$)")
+
+
+def _written(text: str) -> str:
+    return re.sub("[吗嗎]$", "", _one_writing(text))
+
+
+def none_of_the_question(heard: str, question: str) -> bool:
+    """Whether a sentence shares nothing with the question: it is no part of it, and has no phrase of it."""
+    words, asked = _written(heard), _written(question)
+    parts = [part for part in map(_written, _PHRASE_END.split(question)) if part]
+    return words not in asked and not any(part in words for part in parts)
+
+
+def read_out_words(heard: str, local: str, app_said: Iterable[str], question: str) -> bool:
+    """Whether a sentence is one or more whole phrases of what the app read out, word for word, and cannot be a change to
+    ``question``: it has all of it, or nothing of it (what the voice says before it). A part may be the user's, also a whole
+    phrase: "Delete all files" of "Delete all files, except report.txt?". So may any other word, number, sign or no. A
+    question that was read out in other words tells no phrase apart: then only all that was read out is the app's."""
+    words, asked = _written(heard), _written(question)
+    if not words or not asked or not heard_the_same(local, heard):
+        return False
+    whole_question = asked in words and not _symbols(question) - _symbols(heard)
+    nothing_of_it = none_of_the_question(heard, question)
+    for said in app_said:
+        ends = [0, *(mark.end() for mark in _PHRASE_END.finditer(said)), len(said)]
+        apart = nothing_of_it and asked in _written(said)
+        for i, start in enumerate(ends):
+            for end in ends[i + 1:]:
+                if ((whole_question or apart or not said[:start].strip() and not said[end:].strip())
+                        and _written(said[start:end]) == words and _symbols(said[start:end]) == _symbols(heard)
+                        and not _signs_differ(to_compare(in_digits(heard)), to_compare(in_digits(said[start:end])))):
+                    return True
+    return False
+
+
+def said_by_the_app(heard: str, app_said: Iterable[str]) -> bool:
+    """Whether these words, in this order, are in what the app read out."""
+    words = _one_writing(heard)
+    return bool(words) and any(words in _one_writing(said) for said in app_said)
+
+
 def _asks(text: str) -> bool:
     """A question mark, in any script (NFKC folds the full-width one)."""
     return any(q in unicodedata.normalize("NFKC", text) for q in "?؟¿")
 
 
 def _agrees(heard: Heard) -> bool:
-    """Whether what this computer heard (if anything) is within the cloud's transcript and asks nothing."""
-    return not heard.local.strip() or (_same_script(heard.local) in _same_script(heard.transcript)
+    """Whether what this computer heard (if anything) is within the cloud's transcript, a number written either way
+    ("一二三", "123"), and asks nothing."""
+    return not heard.local.strip() or (_one_writing(heard.local) in _one_writing(heard.transcript)
                                        and not _asks(heard.local))
 
 

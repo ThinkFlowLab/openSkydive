@@ -9,7 +9,7 @@ import re
 from typing import Any
 
 from .id_ledger import PLANNED_BEFORE, STALE_IDS
-from .restart import NO_UNIQUE_MATCH, NOT_FOUND, RESTARTED, _text
+from .restart import NO_UNIQUE_MATCH, NOT_FOUND, OLD_NUMBER, RESTARTED, _text
 
 _KINDS = (
     ("stale_number", re.compile(re.escape(STALE_IDS[:40]))),
@@ -21,7 +21,7 @@ _KINDS = (
     ("not_run", re.compile(r"\ANot run")),
     ("app_name", re.compile(f"{NOT_FOUND.pattern}|{NO_UNIQUE_MATCH.pattern}")),
     ("app_restarted", RESTARTED),
-    ("app_reference", re.compile(r"Error: [^\n]*application reference is unknown")),
+    ("app_reference", OLD_NUMBER),
     ("element_reference", re.compile(r"Error: [^\n]*element reference (?:was not observed|expired)")),
     ("window_not_read", re.compile(r"Error: [^\n]*has no delivered input context")),
     ("keyboard_layout", re.compile(r"Error: [^\n]*current keyboard layout")),

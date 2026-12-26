@@ -661,10 +661,11 @@ def test_a_window_line_with_no_title_still_says_which_window_is_current():
 
 def test_copy_undo_saving_and_opening_something_empty_are_not_asked_about():
     """(review 2, item 5) In a terminal ctrl+c interrupts and ctrl+z suspends: test_harmless_asks.py has those asked about."""
-    for key in ("cmd+c", "cmd+z", "ctrl+c", "ctrl+z", "ctrl+n", "ctrl+shift+n", "ctrl+t", "ctrl+s"):
+    for key in ("cmd+c", "cmd+z", "ctrl+c", "ctrl+z", "ctrl+n", "ctrl+shift+n", "ctrl+t", "ctrl+s", "ctrl+l"):
         assert risky_chord(key) is None, key
-    for key in ("ctrl+n", "ctrl+shift+n", "ctrl+t", "ctrl+s"):  # what is typed next may still go to the old window
+    for key in ("ctrl+n", "ctrl+shift+n", "ctrl+t", "ctrl+s", "ctrl+l"):  # what is typed next may still go to the old window
         assert may_open_a_window(Step("key", "Open", Expect(), text=key)), key
+    assert risky_chord("win+l") and risky_chord("alt+d")  # the first locks the screen, the second may press a button
     assert risky_chord("ctrl+shift+s") and risky_chord("ctrl+shift+t") and risky_chord("ctrl+alt+c")
 
 

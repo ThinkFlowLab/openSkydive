@@ -88,6 +88,11 @@ def with_closed(opening: str, app: str = "", platform: str | None = None) -> str
 
 OPENED_NOTE = ("\n(openSkydive made this call before your first turn, not you: the request asks for {app}, which was "
                "not running, so openSkydive opened it and read its window. Nothing else was done.)")
+# On Windows, for an open whose read shows no window of the app: it was tried, and that is all there is to
+# say. macOS and Linux have apps that open without a window, so there a read that worked says "opened", as before.
+NO_WINDOW_NOTE = ("\n(openSkydive made this call before your first turn, not you: the request asks for {app}, which was "
+                  "not running, so openSkydive tried to open it. No window of {app} is there yet, so do not say "
+                  "that it is open: read it again first.)")
 # For an open that failed or was cut (at code_loop.PREPARE_LIMIT, by a pause): it may have been sent, and cannot be
 # taken back. The bridge does not open the app a second time.
 UNFINISHED_NOTE = ("\n(openSkydive made this call before your first turn, not you: the request asks for {app}, which "

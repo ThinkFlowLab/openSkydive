@@ -208,6 +208,16 @@ async def test_after_input_the_app_may_have_taken_in_part_only_characters_follow
         assert desktop.ran == ["Type the sum"] and not outcome.complete
 
 
+@pytest.mark.parametrize("text,lines", [
+    ("1+2+1", ("Expression is 3 +", "Display is 1")), ("5+5+5", ("Expression is 10 +", "Display is 5")),
+    ("2*3*2", ("Expression is 6 ×", "Display is 2")),
+])
+async def test_a_last_number_that_is_also_the_first_one_is_not_waited_for(text, lines):
+    step = SUM | {"text": text, "expect": {"kind": "tree_text", "text": text}}
+    outcome, waited = await run(Keypad(lines, RESULT), step, EQUALS)
+    assert outcome.complete and not outcome.finished and waited == 0
+
+
 @pytest.mark.parametrize("steps", [
     [SUM], [{"kind": "key", "title": "Press 5", "text": "5", "window": 0, "expect": {"kind": "tree_text", "text": "Display is 5"}}],
     [SUM | {"text": "12*45", "expect": {"kind": "tree_text", "text": "12*45"}}],
@@ -490,6 +500,22 @@ async def test_a_slow_field_that_held_something_before_has_it_too(part):
     assert outcome.finished and 1.2 <= form.clock.now < 1.5
 
 
+@pytest.mark.parametrize("part", ["Bo", "nn", "Bn", "BoKn", "KaBonn"])
+async def test_a_field_that_still_shows_a_part_of_what_it_held_is_waited_for(part):
+    form = Slow(part, 1.2, show=lambda typed: typed)
+    form.fields[10][1] = "Bonn"
+    act = form.act
+
+    async def replaces(title, code, **options):
+        if "type_text" in code:
+            form.fields[10][1] = ""
+        return await act(title, code, **options)
+
+    form.act = replaces
+    outcome = await form.go(type_in(10, "Name", "Kai", "Name: Kai"), SEARCH)
+    assert outcome.finished and 1.2 <= form.clock.now < 1.5
+
+
 async def test_a_field_that_stays_cut_short_fails_and_the_report_says_what_it_holds():
     form = Form("Name", show=lambda typed: "Kai Berg")
     outcome, waited = await run(form, type_in(10, "Name", "Kai Bergmann", "Name: Kai Bergmann"), SEARCH, app="Form")
@@ -569,10 +595,21 @@ async def test_the_same_text_twice_in_a_field_of_which_the_second_was_lost_fails
     assert len(form.ran) == 2 and not outcome.complete
 
 
-@pytest.mark.parametrize("other", ["combo box City", "combo box (collapsed, focusable) City", "Auswahlfeld City"])
+@pytest.mark.parametrize("other", ["combo box City", "combo box (collapsed, focusable) City", "Auswahlfeld City",
+                                   "drop down list City", "editable combo box City", "editable combo box City, Value: Bonn",
+                                   "very long role of many words (focusable) City", "button Choose a City now"])
 async def test_a_tab_to_a_field_whose_name_only_begins_as_the_check_fails(other):
     form = Form("Name", "City of birth")
     form.focus, form.button = 10, other
+    whole = form.tree
+    form.tree = lambda: whole().replace("31 button ", "31 ")
+    outcome, _ = await run(form, TAB | {"expect": tree_text("City focused")}, type_there("Bonn", "Bonn"), SEARCH, app="Form")
+    assert form.ran == ["Next field"] and not outcome.complete
+
+
+async def test_two_controls_of_one_name_cannot_be_told_apart():
+    form = Form("Name", "City")
+    form.focus, form.button = 10, "drop down list (focusable) City"
     whole = form.tree
     form.tree = lambda: whole().replace("31 button ", "31 ")
     outcome, _ = await run(form, TAB | {"expect": tree_text("City focused")}, type_there("Bonn", "Bonn"), SEARCH, app="Form")
@@ -606,6 +643,22 @@ async def test_a_failed_check_reads_as_before_where_no_other_field_was_quoted(ch
               "expect": tree_text("Sent")}
     outcome, _ = await run(form, type_in(10, "Name", "Ada", check), submit, app="Form")
     assert form.ran == ["Type Name"] and "the field it went to" not in outcome.text
+
+
+@pytest.mark.parametrize("line", ["spinner Pin, Value: {}", "edit (text-input) Pin {}", "spinner (focusable) Pin {}"])
+@pytest.mark.parametrize("last", [False, True])
+async def test_the_report_names_the_element_of_the_step_whatever_kind_it_is(line, last):
+    form = Form("Name", "Pin", show=lambda typed: typed[::-1])
+    whole = form.tree
+    form.tree = lambda: "".join(
+        row if not row.startswith("  11 ") else f"  11 {line.format(form.fields[11][1])}\n  12 {line.format(77)[:-2]}77\n"
+        for row in whole().splitlines(keepends=True))
+    label = line.split(" Pin")[0].split(" (")[0] + " Pin"
+    check = line.format("4512")
+    step = type_in(11, "Pin", "4512", check) | {"label": label}
+    outcome, _ = await run(form, step, *([] if last else [SEARCH]), app="Form")
+    said = outcome.text.split("The app now")[0]
+    assert len(form.ran) == 1 and "2154" in said and "77" not in said
 
 
 class Hands:
