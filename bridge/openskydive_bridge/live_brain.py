@@ -1345,9 +1345,12 @@ def _menu_lines(text: str) -> dict[int, tuple[str, str]]:
     return {int(number): (sign, kind) for sign, number, kind in _MENU_LINE.findall(_slimmed(text))}
 
 
+def _gone(text: str) -> set[int]:
+    return {int(n) for said in re.findall(r"^Removed element IDs: ([\d, ]+)", text, re.M) for n in re.findall(r"\d+", said)}
+
+
 def _removed(text: str) -> set[int]:
-    said = " ".join(re.findall(r"^Removed element IDs: ([\d, ]+)", text, re.M))
-    return set(map(int, re.findall(r"\d+", said) + re.findall(r"^[+~]?[\t ]*(\d+) [^\n|]*\(hidden\)", text, re.M)))
+    return _gone(text) | set(map(int, re.findall(r"^[+~]?[\t ]*(\d+) [^\n|]*\(hidden\)", text, re.M)))
 
 
 def _operator(title: str, tree: str) -> str | None:
@@ -1387,6 +1390,11 @@ def _named_control(title: str, tree: str) -> tuple[str, str] | None:
         return None
     longest = max(found, key=len)
     return (next(iter(found[longest])), longest) if len(found[longest]) == 1 else None
+
+
+_AROUND_NAME = re.compile(r"^\(\*\) | \[\d+ [^\]\n]*\](?=,|$)")
+_HIDDEN_NOW = re.compile(r"(?:\[[^\]]*\] )?(?:\([^)\n]*\) )?(?:[\w-]+ )?(?:button|(?:check)?box|link|tab|item|switch|toggle|menu) "
+                         r"\((?:[^()\n]*, )?hidden[,)]", re.I)
 
 
 def _as_titled(args: dict, tree: str) -> dict:
@@ -1660,6 +1668,8 @@ class LiveBrain:
         # The same two as the model was given them: of a long one, only the parts it read.
         self._trees_given: dict[int, str] = {}
         self._newest_given: dict[int, str] = {}
+        self._words_now: dict[int, dict[int, list[str]]] = {}
+        self._words_from: tuple[int | None, str] = (None, "")
         self._parts: dict[int, object] = {}  # app -> the part of its latest whole tree that was read last
         self._sequence: dict[int, tuple] = {}  # app -> its latest group's actions (as written), not pictured yet
         self._outcomes: dict[tuple, set[str]] = {}  # a group's actions -> hashes of the pictures they gave
@@ -1985,7 +1995,7 @@ class LiveBrain:
             window = _shown_window(said)
             unlisted = _NO_TREE.search(said) is not None
             known = whole or window is not None and self._windows.get(same[0]) == window
-            lists = self._trees, self._newest, self._trees_given, self._newest_given
+            lists = self._trees, self._newest, self._trees_given, self._newest_given, self._words_now
             for kept in (self._sizes, self._looks, self._chosen, *(() if known or unlisted else lists)):
                 kept.pop(same[0], None)
             self._note_window("open", same[0], said)
@@ -2009,12 +2019,12 @@ class LiveBrain:
     def _forget_renumbered(self, texts: Iterable[str]) -> None:
         if any(RENUMBERED_SAID in text for text in texts):
             for kept in (self._outdated, self._trees, self._newest, self._trees_given, self._newest_given, self._parts,
-                         self._windows, self._chosen, self._numbers):
+                         self._windows, self._chosen, self._numbers, self._words_now):
                 kept.clear()
 
     def _forget_windows(self) -> None:
         for kept in (self._outdated, self._trees, self._newest, self._trees_given, self._newest_given, self._parts,
-                     self._chosen, self._sizes, self._looks):
+                     self._chosen, self._sizes, self._looks, self._words_now):
             kept.clear()
         self._windows = dict.fromkeys(self._windows)
         self._in_view.clear()
@@ -2599,18 +2609,27 @@ class LiveBrain:
         view = self._in_view.get(app, [seen])
         by_point = args.get("at") is not None and args.get("element") is None
         of_seen = lists if not by_point or seen is None else ["\n".join(line for n in view for line in _lines_of_window(tree, n)) for tree in lists]
-        titled = (_as_titled(args, tree) for tree in of_seen)
-        found = next((given for given in titled if given != args), args)
+        titled = [(given, tree) for tree in of_seen if (given := _as_titled(args, tree)) != args]
+        found = next((given for given, tree in titled if not by_point or self._still_titled(app, args, given["element"], tree)), args)
         number = found.get("element")
         named = type(number) is int and any(title.lower() in w.lower() for w in self._labels.words(number))
         if _RIGHT_SAID.match(title) and not named:
             raise Refused(SET_RIGHT)
         elsewhere = [] if of_seen == lists else [given for tree in lists if (given := _as_titled(args, tree)) not in (args, found)]
+        elsewhere += [given for given, _ in titled] if found == args else []
         if (found != args or app not in self._outdated) and not elsewhere:
             return found
         now, *older = (self._asks({"name": "click", "args": given})
-                       for given in (found, *elsewhere, *(_as_titled(args, kept.get(app, "")) for kept in (self._trees_given, self._trees))))
+                       for given in (found, *elsewhere, *(_as_titled(args, kept.get(app, "")) for kept in (self._newest_given, self._trees_given, self._trees))))
         return {**found, "title": STILL_ASKED.format(title=missing[:90])} if any(older) and not now else found
+
+    def _still_titled(self, app: int | None, args: dict, number: int, tree: str) -> bool:
+        now = self._words_now.get(app, {}).get(number)
+        if now is None:
+            return True
+        now, listed = ([_AROUND_NAME.sub("", words) for words in said] for said in (now, tree_labels(tree).get(number, [])))
+        fits = [words for words in listed if _as_titled(args, f"\t{number} {words}") != args]
+        return same_element(fits or listed, now) or any(_as_titled(args, f"\t{number} {words}") != args for words in now)
 
     def _look_args(self, app: int | None, args: dict) -> dict:
         """A look's arguments, at the window the model chose in this app before when it names none.
@@ -2899,6 +2918,7 @@ class LiveBrain:
             self._last_result = f"{self._last_result}\n{text}" if more else text
             self._shown_app = self._shown_app if failed_open else app
         self._labels.saw(text)
+        self._note_words(app, text)
         for failed in [] if self._is_kept(call_id) else self._failed_calls(group or [call_id], text):
             self._failed[_action_key({"name": self._names.get(failed), "args": self._args[failed]})] = \
                 text[_ERROR_LINE.search(text).start():].splitlines()[0][:160]
@@ -3089,6 +3109,15 @@ class LiveBrain:
             return ""
         return "\n".join(["", NO_LIST, *(APP_NUMBER.format(app=i, name=n) for i, n in enumerate(self._shared, 1))])
 
+    def _note_words(self, app: int | None, text: str) -> None:
+        if app is None or "Tree:" not in text or app in self._words_now and self._words_from == (app, text):
+            return
+        self._words_from = app, text
+        words = {n: [] if any(map(_HIDDEN_NOW.match, said)) else said
+                 for n, said in tree_labels(_slimmed(text)).items()}
+        before = {} if _TREE_WHOLE.search(text) else self._words_now.get(app, {})
+        self._words_now[app] = {**before, **words, **dict.fromkeys(_gone(text), [])}
+
     def _keep_tree(self, app: int | None, text: str, part: object = None) -> None:
         """Keep a whole tree the model read, for a new connection (``_stored_tree``); a reset clears them
         (``_reset_seen``). It is kept uncut, for a control in a part the model has not read, and as it was given."""
@@ -3098,6 +3127,7 @@ class LiveBrain:
             self._outdated.add(app)
         if "Tree:" in text:
             self._newest[app], self._newest_given[app] = _slimmed(text), slim(text, part)
+            self._note_words(app, text)
         if _TREE_WHOLE.search(text):
             if part is not None and app in self._trees_given:  # one more part: a name in two of them is in the list twice
                 if app in self._outdated:

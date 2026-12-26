@@ -4117,7 +4117,7 @@ def test_a_new_task_looks_at_the_app_s_window_of_now_not_at_the_one_chosen_in_th
 
 def test_nothing_that_was_read_in_the_task_before_is_left_in_a_new_one(kept_driver):
     b, _ = _second_task(parts=2, outdated=[1], memo="Row 7 is next")
-    assert not any((b._memo, b._noted, b._dropped, b._trees, b._newest, b._trees_given, b._newest_given, b._parts, b._outdated, b._sizes, b._looks, b._chosen, b._shown_app))
+    assert not any((b._memo, b._noted, b._dropped, b._trees, b._newest, b._trees_given, b._newest_given, b._parts, b._outdated, b._sizes, b._looks, b._chosen, b._words_now, b._shown_app))
 
 
 def test_in_a_new_task_a_point_needs_a_picture_of_that_task_and_is_no_number_of_the_task_before(kept_driver):
@@ -5293,3 +5293,147 @@ def test_a_number_the_model_gave_is_not_changed_for_a_button_of_that_name_in_the
     after = 'App: "Editor"\nImage: Window 1\nTree: diff\nWindow 1: "b.txt"; window=1\n~\t13 text Ready'
     b, history = _in_the_question([act(3, "click", app=1, element=4, title=title)], first=both, then=after)
     assert "app.element(4).click(" in ask(b, history).calls[0]["args"]["code"]
+
+
+def after_a_diff(diff, title, whole="Window 0\nTree: full\n0 window Book\n\t8 button Confirm\n\t9 tab Import\n\t10 button Import all"):
+    b = gemini([[act(1, "look", app=1)], [act(2, "key", app=1, key="Tab")], [act(3, "key", app=1, key="Tab")],
+                [act(4, "click", app=1, title=title, at=[100, 500])]])
+    history = [SYSTEM, {"role": "user", "content": "Go on"}]
+    ask(b, history)
+    for i, text in enumerate((whole, f"Action [dispatched]: #1\nWindow 0\nTree: diff\n{diff}",
+                              "Action [dispatched]: #2\nWindow 0\nTree: diff\n~\t11 text Ready"), 1):
+        history += result(f"c{i}", text, png(1000, 1000))
+        reply = ask(b, history)
+    return reply.calls[0]["args"]
+
+
+def test_a_point_does_not_go_to_a_number_that_has_another_name_by_now():
+    assert "app.point((100, 500)" in after_a_diff("~\t9 tab (selected) Export", "Click Import")["code"]
+    assert "element(9)" in after_a_diff("~\t9 tab (selected) Import", "Click Import")["code"]
+    assert "element(9)" in after_a_diff("~\t8 button Cancel", "Click Import")["code"]
+
+
+def test_a_click_at_a_button_that_has_another_name_by_now_is_still_asked_about():
+    clicked = after_a_diff("~\t8 button Next", "Click Confirm")
+    assert "app.point((100, 500)" in clicked["code"] and clicked["title"] == "Click Confirm (may submit)"
+
+
+@pytest.mark.parametrize("before, after, title", [
+    ("button Bold (Ctrl+B)", "button (pressed) Bold (Ctrl+B)", "Click Bold"), ("tab Drafts (3)", "tab (selected) Drafts (3)", "Click Drafts"),
+    ("tab Main (default)", "tab (selected) Main (default)", "Click Main"), ("link Inbox, 2 unread", "link Inbox", "Click Inbox"),
+    ("button Cart, 1 item", "button Cart, 2 items", "Click Cart"),
+    ("tab Import", "(*) tab (selected) Import", "Click Import"),
+    ("button Open in Terminal", "button Open in Terminal [211 container]", "Click Open in Terminal"),
+    ("tab Import", "tab (selected) Import [7 container], Labels for: 12", "Click Import"),
+    ("button Archive invoice 1043", "button Archive invoice 1044", "Click Archive invoice 1043")])
+def test_a_control_that_the_title_still_fits_keeps_its_number(before, after, title):
+    whole = "Window 0\nTree: full\n0 window Book\n\t9 " + before
+    assert "element(9)" in after_a_diff("~\t9 " + after, title, whole)["code"]
+
+
+@pytest.mark.parametrize("after", ["button Add", "button (focused) Add"])
+def test_a_calculator_key_named_by_its_sign_keeps_its_number(after):
+    whole = "Window 0\nTree: full\n0 window Calculator\n\t9 button Add\n\t10 button Equals\n\t12 button 7"
+    assert "element(9)" in after_a_diff("~\t9 " + after, "Press plus", whole)["code"]
+    assert "element(12)" in after_a_diff("~\t12 button (focused) 7", "键入7", whole)["code"]
+    assert "app.point(" in after_a_diff("~\t9 button Subtract", "Press plus", whole)["code"]
+
+
+@pytest.mark.parametrize("before, after", [("tab (selectable) Import, Labels for: 12", "tab (selected) Export, Labels for: 12"),
+                                           ("[ ] checkbox Import", "[ ] checkbox (hidden) Import"), ("tab Import", "tab (selectable, hidden) Import")])
+def test_a_control_that_the_title_no_longer_fits_is_clicked_at_the_point(before, after):
+    whole = "Window 0\nTree: full\n0 window Book\n\t9 " + before
+    assert "app.point((100, 500)" in after_a_diff("~\t9 " + after, "Click Import button", whole)["code"]
+
+
+REPORT = "Window 0\nTree: full\n0 window Book\n\t8 button Report"
+IMPORT = "Window 0\nTree: full\n0 window Book\n\t9 tab Import\n\t10 button Next"
+
+
+def test_a_name_changed_during_a_steps_call_is_known():
+    step = {"do": "click", "title": "Click Next", "at": None, "element": 10}
+    b = gemini([[act(1, "look", app=1)], [act(2, "steps", app=1, actions=[step, step])], [act(3, "click", app=1, title="Click Import", at=[100, 500])]])
+    history = [SYSTEM, {"role": "user", "content": "Go on"}]
+    ask(b, history)
+    history += result("c1", IMPORT, png(1000, 1000))
+    reply = ask(b, history)
+    for diff in ("~\t9 tab Export", "~\t10 button Next, Value: 2"):
+        if reply.calls[0]["id"] == "c3":
+            break
+        history += result(reply.calls[0]["id"], f"Action [dispatched]: #1\nWindow 0\nTree: diff\n{diff}", png(1000, 1000))
+        reply = ask(b, history)
+    assert reply.calls[0]["id"] == "c3" and "app.point((100, 500)" in reply.calls[0]["args"]["code"]
+
+
+def test_a_name_changed_between_the_parts_of_a_long_window_is_known():
+    rows = "".join(f"\n\t{n} text Row {n} of a long list of things" for n in range(100, 600))
+    b = gemini([[act(1, "look", app=1)], [act(2, "look", app=1, part=2)], [act(3, "click", app=1, title="Click Import", at=[100, 500])]])
+    history = [SYSTEM, {"role": "user", "content": "Go on"}]
+    ask(b, history)
+    history += result("c1", IMPORT + rows, png(1000, 1000))
+    ask(b, history)
+    history += result("c2", IMPORT.replace("Import", "Export") + rows, png(1000, 1000))
+    assert "app.point((100, 500)" in ask(b, history).calls[0]["args"]["code"]
+
+
+def test_a_name_that_changed_between_two_reads_of_one_part_is_known():
+    b = gemini([])
+    b._trees_given[1] = b._newest_given[1] = IMPORT + "\n\t9 tab Export"
+    b._words_now[1] = {9: ["tab Export"], 10: ["button Next"]}
+    asked = {"app": 1, "title": "Click Import", "at": [100, 500]}
+    assert b._click_args(1, asked) == asked
+
+
+def test_the_latest_read_comes_before_the_whole_one():
+    b = gemini([])
+    b._keep_tree(1, IMPORT)
+    b._keep_tree(1, "Window 0\nTree: diff\n+\t20 tab Import")
+    assert b._click_args(1, {"app": 1, "title": "Click Import", "at": [100, 500]})["element"] == 20
+
+
+def test_a_control_that_a_later_read_removed_is_clicked_at_the_point():
+    assert "app.point((100, 500)" in after_a_diff("Removed element IDs: 9", "Click Import")["code"]
+
+
+def test_a_whole_read_and_a_new_opening_replace_what_numbers_were_named():
+    b = gemini([])
+    b._note_words(1, "Window 0\nTree: diff\n~\t9 tab Export")
+    b._keep_tree(1, "Window 0\nTree: full\n0 window Book\n\t10 button Next")
+    assert set(b._words_now[1]) == {0, 10}
+
+
+def test_what_a_number_was_named_is_forgotten_with_the_driver_s_session():
+    b = gemini([])
+    b._note_words(1, "Window 0\nTree: diff\n~\t9 tab Export")
+    assert b._words_now[1][9]
+    b._forget_renumbered([RENUMBERED_SAID])
+    assert not b._words_now
+
+
+def test_a_button_renamed_in_a_result_that_was_not_sent_is_still_asked_about():
+    b = gemini([])
+    b._keep_tree(1, REPORT)
+    shown = "Window 0\nTree: diff\n+\t20 button Confirm"
+    b._labels.saw(shown)
+    b._keep_tree(1, shown)
+    b._note_words(1, "Window 0\nTree: diff\n~\t20 button Next")
+    assert b._click_args(1, {"app": 1, "title": "Click Confirm", "at": [100, 500]}) == {
+        "app": 1, "title": "Click Confirm (may submit)", "at": [100, 500]}
+
+
+def test_a_number_that_the_model_gave_is_kept_as_before_when_its_control_has_another_name():
+    b = gemini([])
+    b._keep_tree(1, IMPORT)
+    b._note_words(1, "Window 0\nTree: diff\n~\t9 tab Export")
+    given = {"app": 1, "title": "Click Import", "element": 9}
+    assert b._click_args(1, given) == given
+    assert b._click_args(1, {"app": 1, "title": "Click Import"}) == given
+
+
+def test_what_numbers_were_named_is_forgotten_when_the_app_is_opened_in_another_window():
+    b = brain([])
+    b._list(ONE)
+    b._note_words(67, "Window 4\nTree: diff\n~\t9 tab Export")
+    b._opened["c1"] = "gnome-terminal-server", "Window 9: \"new\" (current); window=9", []
+    b._opened_now("c1", ONE)
+    assert 67 not in b._words_now
