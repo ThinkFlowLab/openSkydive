@@ -42,7 +42,7 @@ def snapshot(root: Path, content=None, *, linked=True) -> dict:
         if linked:
             blob = MANIFEST[name].sha256  # the cache names a blob by its hash: trusting the name is not enough
             (repo / "blobs" / blob).write_bytes(data)
-            os.symlink(f"../../blobs/{blob}", folder / name)
+            os.symlink(os.path.join("..", "..", "blobs", blob), folder / name)  # Windows opens no link whose target has "/"
         else:
             (folder / name).write_bytes(data)
     return {"HF_HUB_CACHE": str(root), "XDG_CACHE_HOME": str(root / "own")}

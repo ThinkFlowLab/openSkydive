@@ -71,7 +71,7 @@ async def connection(tmp_path):
     script.write_text(SERVER)
     connected = McpConnection(McpConfig(command=sys.executable, args=(str(script), str(count))))
     await connected.start()
-    connected.clicks = lambda: int(count.read_text() or 0) if count.exists() else 0
+    connected.clicks = lambda: int(count.read_text(encoding="utf-8") or 0) if count.exists() else 0
     yield connected
     await connected.close()
 

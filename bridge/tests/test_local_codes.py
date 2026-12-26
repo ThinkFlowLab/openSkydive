@@ -1,7 +1,9 @@
 """Why the fast local model, or a part of it, is not offered: the words the command line prints, and the code of each sentence."""
 
 import json
-from pathlib import Path
+import os
+import re
+from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 
 import pytest
@@ -69,7 +71,10 @@ def said(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, str | Non
 
 
 def test_each_reason_reads_as_it_is_printed(said: dict[str, str | None], tmp_path: Path) -> None:
-    assert {name: str(reason).replace(str(tmp_path), "/F") for name, reason in said.items()} == json.loads(WORDS.read_text(encoding="utf-8"))
+    def printed(reason: object) -> str:  # a path in the test's folder is compared with "/", whatever this system writes
+        return re.sub(r"/F\S+", lambda path: path[0].replace(os.sep, "/"), str(reason).replace(str(tmp_path), "/F"))
+
+    assert {name: printed(reason) for name, reason in said.items()} == json.loads(WORDS.read_text(encoding="utf-8"))
 
 
 def test_each_reason_says_which_sentence_it_is(said: dict[str, str | None]) -> None:
@@ -96,6 +101,6 @@ def test_a_name_that_shows_only_in_the_whole_sentence_takes_the_code_away(monkey
     ("/Users/ann/.cache/huggingface/hub", "~/.cache/huggingface/hub"), (r"C:\Users\Ann Smith\hub", r"~\hub"), ("/opt/models/x", "…/x"), ("/data", "/data"),
 ])
 def test_a_reason_with_a_folder_keeps_its_code(monkeypatch: pytest.MonkeyPatch, folder: str, shown: str) -> None:
-    monkeypatch.setattr(local_status.Path, "home", lambda: Path("/Users/ann"))
+    monkeypatch.setattr(local_status.Path, "home", lambda: PurePosixPath("/Users/ann"))
     said = local_status.without_user(Message("local.noFiles", names="a.json, b.json", folder=folder, guide="https://github.com/x/y/docs/local-model.md#2"))
     assert (said.code, said.values["folder"], said.values["guide"]) == ("local.noFiles", shown, "https://github.com/x/y/docs/local-model.md#2")

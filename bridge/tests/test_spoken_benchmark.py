@@ -96,7 +96,7 @@ def _bench(desk, monkeypatch, *args):
     out = desk / "out"
     monkeypatch.setattr(sys, "argv", ["spoken.py", "--out", str(out), "--bridge-root", str(REPO), *args])
     spoken.main()
-    return out, [json.loads(line) for line in (out / "runs.jsonl").read_text().splitlines()]
+    return out, [json.loads(line) for line in (out / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
 
 
 def test_a_sentence_is_said_judged_and_profiled_run_by_run(desk, monkeypatch):
@@ -115,15 +115,15 @@ def test_a_sentence_is_said_judged_and_profiled_run_by_run(desk, monkeypatch):
         ("sum", 0, True, True, 1), ("sum", 1, True, True, 1)]
     assert runs[0]["seen"] == {"opened": ["Calculator"], "display": "130,543", "page": {}, "started": True, "ending": "done", "passed_on": ["add them"]}
     assert len(runs[0]["commit"]) == 40 and 0 <= runs[0]["ended_s"] < 10
-    assert json.loads((desk / "began.json").read_text()) == [["Calculator", "Dictionary"], str(REPO / "bridge"), "jiuwen"]
-    sent = [json.loads(line) for line in (desk / "commands.jsonl").read_text().splitlines()]
+    assert json.loads((desk / "began.json").read_text(encoding="utf-8")) == [["Calculator", "Dictionary"], str(REPO / "bridge"), "jiuwen"]
+    sent = [json.loads(line) for line in (desk / "commands.jsonl").read_text(encoding="utf-8").splitlines()]
     assert [(c["type"], c.get("task")) for c in sent] == [
         ("set_live_voice", None), ("start", "sum-0"), ("stop", "sum-0"), ("start", "sum-1"), ("stop", "sum-1")]
     assert sent[0] == {"type": "set_live_voice", "on": True, "voice_provider": "gemini"}
-    kept = [json.loads(line)["ev"] for line in (out / "sum-1.events.jsonl").read_text().splitlines()]
+    kept = [json.loads(line)["ev"] for line in (out / "sum-1.events.jsonl").read_text(encoding="utf-8").splitlines()]
     assert kept[-1]["type"] == "done" and not any("preview" in ev or ev["type"] == "voice_audio" for ev in kept)
-    assert (out / "profiles.html").read_text().count("<svg ") == 2
-    assert "the sentence: -0.10 to 0.00 s" in (out / "sum-0.profile.svg").read_text()
+    assert (out / "profiles.html").read_text(encoding="utf-8").count("<svg ") == 2
+    assert "the sentence: -0.10 to 0.00 s" in (out / "sum-0.profile.svg").read_text(encoding="utf-8")
     assert not (desk / "Calculator").exists()
 
 
@@ -155,7 +155,7 @@ def test_a_change_that_comes_after_the_task_ended_goes_on_from_it(desk, monkeypa
     monkeypatch.setenv("FAKE_HOW", "changes")
     monkeypatch.setattr(spoken, "over", lambda task, events, said, now: sum(e["ev"]["type"] == "done" for e in events) == 2)
     _, [run] = _bench(desk, monkeypatch, "--tasks", "sum")
-    sent = [json.loads(line) for line in (desk / "commands.jsonl").read_text().splitlines()]
+    sent = [json.loads(line) for line in (desk / "commands.jsonl").read_text(encoding="utf-8").splitlines()]
     assert run["ok"] and sent[2] == {"type": "follow_up", "task": "sum-0", "text": "no, add these", "ui": ["confirm_picture"]}
 
 
@@ -163,7 +163,7 @@ def test_a_bridge_that_exits_during_a_run_leaves_its_events(desk, monkeypatch):
     monkeypatch.setenv("FAKE_HOW", "dies")
     with pytest.raises(SystemExit, match="The bridge exited"):
         _bench(desk, monkeypatch, "--tasks", "sum")
-    assert '"thinking"' in (desk / "out" / "sum-0.events.jsonl").read_text()
+    assert '"thinking"' in (desk / "out" / "sum-0.events.jsonl").read_text(encoding="utf-8")
 
 
 def test_a_browser_is_asked_for_before_anything_is_said(desk, monkeypatch):
@@ -176,7 +176,7 @@ def test_a_run_whose_apps_cannot_be_read_keeps_its_events(desk, monkeypatch):
     monkeypatch.setattr(spoken, "calc_tree", lambda: 1 / 0)
     with pytest.raises(ZeroDivisionError):
         _bench(desk, monkeypatch, "--tasks", "sum")
-    assert '"done"' in (desk / "out" / "sum-0.events.jsonl").read_text()
+    assert '"done"' in (desk / "out" / "sum-0.events.jsonl").read_text(encoding="utf-8")
 
 
 def test_the_benchmark_refuses_an_unknown_sentence_and_an_app_that_is_already_open(desk, monkeypatch):

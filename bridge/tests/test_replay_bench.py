@@ -97,10 +97,10 @@ def test_the_bench_pauses_the_loop_at_the_voice_and_writes_its_record(tmp_path):
     assert result["ended"] == "paused"  # the arbiter's pause, from the voice, ended the loop
     assert result["voice"]["clicks_sent_after_pause"] <= 1  # at most the one already past its last check
     assert 1.2 <= result["voice"]["pause_sent_s"] < 1.6  # speech at 1.2 s, noticed after three 20 ms blocks
-    saved = json.loads((out / "result.json").read_text())
+    saved = json.loads((out / "result.json").read_text(encoding="utf-8"))
     assert saved["binding"]["locator"].startswith("stand-in") and "commit" in saved["binding"]
-    lines = [json.loads(line) for line in (out / "run.jsonl").read_text().splitlines()]
+    lines = [json.loads(line) for line in (out / "run.jsonl").read_text(encoding="utf-8").splitlines()]
     events = {line["event"] for line in lines}
     assert {"speech", "signal", "watch_cycle", "target", "run_ended"} <= events
     assert all("text" not in line and "title" not in line for line in lines)  # timings only, as run_log promises
-    assert (out / "clock.svg").read_text().startswith("<svg")
+    assert (out / "clock.svg").read_text(encoding="utf-8").startswith("<svg")

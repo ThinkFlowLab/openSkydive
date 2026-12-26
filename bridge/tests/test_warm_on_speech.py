@@ -29,9 +29,12 @@ WARM, WARM_AND_LIST, LIST = "warm", "warm and list", "list"
 class Driver:
     """The driver's connection: one call at a time, as computer_use_agent/connection.py; it records each call."""
 
-    def __init__(self, warm_s=0.0, reset_s=0.0, warm_fails=False):
+    def __init__(self, warm_s=0.0, holds_reset=False, warm_fails=False):
         self.calls, self.cut = [], []
-        self.warm_s, self.reset_s, self.warm_fails = warm_s, reset_s, warm_fails
+        self.warm_s, self.warm_fails = warm_s, warm_fails
+        self.reset_may_end = asyncio.Event()  # a reset takes until this is set
+        if not holds_reset:
+            self.reset_may_end.set()
         self._lock = asyncio.Lock()
 
     async def call(self, name, arguments):
@@ -40,13 +43,23 @@ class Driver:
         async with self._lock:
             self.calls.append(kind)
             try:
-                await asyncio.sleep({WARM: self.warm_s, "reset": self.reset_s}.get(kind, 0))
+                await asyncio.sleep(self.warm_s if kind == WARM else 0)
+                if kind == "reset":
+                    await self.reset_may_end.wait()
             except asyncio.CancelledError:
                 self.cut.append(kind)
                 raise
         text = "'Notes' 1 window(s)" if kind == LIST else ""
         return SimpleNamespace(isError=kind == WARM and self.warm_fails,
                                content=[SimpleNamespace(type="text", text=text)])
+
+
+async def came(driver, *calls):
+    """Waits for these calls, not for a time: Windows' clock moves in steps of 15.6 ms."""
+    async with asyncio.timeout(5):
+        while len(driver.calls) < len(calls):
+            await asyncio.sleep(0.001)
+    assert driver.calls == list(calls)
 
 
 class Authorize:
@@ -306,15 +319,17 @@ async def test_a_task_going_on_is_not_reset_when_the_time_is_up(cls, monkeypatch
 @CLASSES
 async def test_speech_while_the_worker_is_let_go_warms_the_one_after_it(cls, monkeypatch):
     monkeypatch.setattr(driver_warm, "KEEP_S", 0.01)
-    driver = Driver(reset_s=0.05)
+    driver = Driver(holds_reset=True)
     agent = agent_with(cls, driver)
     agent.warm_driver()
-    await asyncio.sleep(0.03)
-    assert driver.calls == [WARM, "reset"]  # under way
+    await came(driver, WARM, "reset")  # under way
     monkeypatch.setattr(driver_warm, "KEEP_S", 60)
     assert agent.warm_driver() is True
-    await asyncio.sleep(0.1)
-    assert driver.calls == [WARM, "reset", WARM]
+    await settle()
+    assert driver.calls == [WARM, "reset"]  # the next one waits for the reset
+    driver.reset_may_end.set()
+    await came(driver, WARM, "reset", WARM)
+    await settle()
     await run(agent)
     assert driver.calls == [WARM, "reset", WARM, LIST, "reset"]
 
@@ -322,25 +337,26 @@ async def test_speech_while_the_worker_is_let_go_warms_the_one_after_it(cls, mon
 @CLASSES
 async def test_apps_are_not_listed_when_that_is_no_longer_allowed_after_a_reset(cls, monkeypatch):
     monkeypatch.setattr(driver_warm, "KEEP_S", 0.01)
-    driver = Driver(reset_s=0.05)
+    driver = Driver(holds_reset=True)
     agent = agent_with(cls, driver)
     agent.warm_driver()
-    await asyncio.sleep(0.03)
-    assert driver.calls == [WARM, "reset"]  # under way
+    await came(driver, WARM, "reset")  # under way
     allowed = [True]
     assert agent.get_ready(lambda: allowed[0]) is True
     allowed[0] = False  # Private mode, or a pause
-    await asyncio.sleep(0.1)
+    driver.reset_may_end.set()
+    await agent._warmth._warming
     assert driver.calls == [WARM, "reset"]
 
 
 @CLASSES
 async def test_a_task_while_the_worker_is_let_go_lists_the_apps_in_the_one_after_it(cls, monkeypatch):
     monkeypatch.setattr(driver_warm, "KEEP_S", 0.01)
-    driver = Driver(reset_s=0.05)
+    driver = Driver(holds_reset=True)
     agent = agent_with(cls, driver)
     agent.warm_driver()
-    await asyncio.sleep(0.03)
+    await came(driver, WARM, "reset")  # under way
+    asyncio.get_running_loop().call_later(0.02, driver.reset_may_end.set)
     assert await run(agent) == "Done."
     assert driver.calls[:3] == [WARM, "reset", LIST]
     listed = [fields for event, fields in agent.marks if event == "apps_listed"]
