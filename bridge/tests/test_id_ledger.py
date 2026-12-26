@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from openskydive_bridge import live_brain
-from openskydive_bridge.id_ledger import (CLICK_PLACE, OLD_REFERENCE, PLANNED_BEFORE, READ_FOR_YOU, RENUMBERED_SAID, STALE_IDS, UNREAD_READ, WINDOW_FOR_KEYS,
+from openskydive_bridge.id_ledger import (OLD_REFERENCE, PLANNED_BEFORE, READ_FOR_YOU, RENUMBERED_SAID, STALE_IDS, UNREAD_READ, WINDOW_FOR_KEYS,
                                           IdLedger, apps_of,
                                           planning)
 from openskydive_bridge.real_agent import RealAgent
@@ -551,30 +551,6 @@ async def _refused(error, success=False):
     agent.ledger.plan()
     out = await toolkit.call("computer_use", {"title": "t", "code": "x = 1"})
     return out.data["content"], driver
-
-
-# What Python says of the driver's own App.click for the calls a model wrote or might write.
-@pytest.mark.parametrize("call", ("app.click(p, options=ClickOption(count=2))", "app.click(p)", "app.click(p, ClickOption(count=2))"))
-async def test_a_click_whose_place_is_not_named_is_answered_with_how_to_write_it(monkeypatch, call):
-    """(Windows 12-26) The model sent the first of these twice before it wrote at=. The first argument is the options."""
-    monkeypatch.setattr("openskydive_bridge.real_agent.sys.platform", "win32")
-
-    class App:
-        def click(self, options=None, *, at, window=None, force_pointer=False):
-            raise AssertionError("it cannot be called so")
-
-    with pytest.raises(TypeError) as refused:
-        eval(call, {"app": App(), "p": (28, 25), "ClickOption": dict})
-    error = "TypeError: App.click()" + str(refused.value).split("click()", 1)[1]
-    text, driver = await _refused(error)
-    assert error in text and CLICK_PLACE in text and driver.looks == []
-    monkeypatch.setattr("openskydive_bridge.real_agent.sys.platform", "darwin")
-    assert CLICK_PLACE not in (await _refused(error))[0]
-
-
-async def test_another_error_of_a_click_gets_no_advice_on_its_place(monkeypatch):
-    monkeypatch.setattr("openskydive_bridge.real_agent.sys.platform", "win32")
-    assert CLICK_PLACE not in (await _refused("ComputerUseError: click: the window changed\nEffect: none"))[0]
 
 
 async def test_a_text_that_says_the_same_in_a_result_that_worked_gets_no_advice(monkeypatch):

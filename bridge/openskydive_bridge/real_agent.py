@@ -19,7 +19,7 @@ from .code_loop import Cut, Worker, begin_run, limited, reset_when_held
 from .app_bindings import Bindings
 from .element_check import LOOK_TITLE, RECHECK_AFTER, ElementCheck, aimed, not_held
 from .driver_options import background_input
-from .id_ledger import (CLICK_PLACE, CLICK_PLACE_MISSING, OLD_NUMBERS_NOTE, OLD_REFERENCE, OLD_REFERENCE_REFUSED,
+from .id_ledger import (OLD_NUMBERS_NOTE, OLD_REFERENCE, OLD_REFERENCE_REFUSED,
                         PLANNED_BEFORE, READ_FOR_YOU, RENUMBERED_SAID, STALE_IDS, UNREAD, UNREAD_READ, WINDOW_FOR_KEYS, IdLedger, one_app, plan_app, shows_window)
 from .model_config import (
     ANTHROPIC_CLIENT,
@@ -610,8 +610,6 @@ class RealAgent:
             if sys.platform == "win32" and not plan_step and getattr(outcome, "success", True) is False:
                 if OLD_REFERENCE_REFUSED.search(_content(outcome)):
                     outcome.data["content"] += OLD_REFERENCE
-                elif CLICK_PLACE_MISSING.search(_content(outcome)):
-                    outcome.data["content"] += f"\n{CLICK_PLACE}"
             return _with_note(outcome, note)
         from openjiuwen.core.foundation.tool.schema import ToolOutput
 
