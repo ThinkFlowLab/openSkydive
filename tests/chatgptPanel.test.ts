@@ -49,7 +49,7 @@ describe("the ChatGPT sign-in", () => {
     await open();
     expect([said().includes("Finish signing in"), buttons()]).toEqual([true, ["Cancel"]]);
     panel.close();
-    expect(plan.calls).toEqual(["cancel"]);
+    expect(plan.calls).toEqual([]); // another window may have begun it
   });
 
   it("ends the wait at once on Cancel, also while the core still ends a sign-in", async () => {

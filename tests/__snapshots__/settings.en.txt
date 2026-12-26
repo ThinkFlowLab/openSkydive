@@ -1414,6 +1414,7 @@ Check · You are not signed in to ChatGPT.
 Check · You are signed in to ChatGPT, but plan use is off for openSkydive.
 Check · The sign-in helper of openSkydive gave no answer. Try again.
 Check · openSkydive could not open your browser.
+Check · macOS did not let openSkydive use your saved ChatGPT sign-in. Try again, and choose Always Allow when it asks.
 Check · openSkydive could not use the system keychain for your ChatGPT sign-in. Unlock the keychain, start openSkydive from the desktop, not from a remote session, and try again.
 Check · The ChatGPT sign-in in your keychain is damaged. Sign in again.
 Check · Part of your ChatGPT sign-in is still in the keychain. Choose Sign out again.
@@ -1464,6 +1465,8 @@ Check · ChatGPT sign-in was cancelled in the browser.
 Check · Nobody finished the ChatGPT sign-in in time. Try again.
 Check · openSkydive could not reach OpenAI. Check your connection, then try again.
 Check · That is another ChatGPT account. Sign out first to change accounts.
+Check · Waiting for your ChatGPT sign-in
+Check · Waiting for your ChatGPT sign-in. If macOS asks about the keychain, choose Always Allow.
 Check · The app did not hand over your ChatGPT sign-in in time. Try again.
 Check · Your ChatGPT sign-in has ended. Sign in again in Settings → Models.
 Check · OpenAI did not accept your ChatGPT sign-in. Try again, or sign in again in Settings → Models.

@@ -239,7 +239,7 @@ async def test_a_connection_that_takes_too_long_is_made_again(plan):
     assert len(openai.sent) == 2
 
 
-TEMPORARY = [{"code": "server_is_overloaded"}, {"code": "slow_down"}, {"code": "server_error"},
+TEMPORARY = [{"code": "server_is_overloaded"}, {"code": "slow_down"}, {"code": "rate_limit_exceeded"}, {"code": "server_error"},
              {"code": "a_new_code", "type": "service_unavailable_error"}, {"code": None, "type": "server_error"}]
 
 
@@ -383,6 +383,7 @@ REFUSALS = [
     (403, "chatpass_v2_scope_not_authorized", "planOff", 1), (403, "chatpass_v2_invalid_authorization_context", "planOff", 1),
     (400, "subscription_sharing_unsupported_capability", "unsupported", 1), (403, "subscription_sharing_route_not_supported", "unsupported", 1),
     (503, "subscription_sharing_usage_unavailable", "unavailable", 3), (503, "subscription_sharing_user_unavailable", "unavailable", 3),
+    (429, "rate_limit_exceeded", "unavailable", 3),
 ]
 
 
