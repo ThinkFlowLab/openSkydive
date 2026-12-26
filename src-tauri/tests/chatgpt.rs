@@ -1151,3 +1151,23 @@ fn a_sign_out_in_another_copy_counts_over_what_could_not_be_saved() {
     assert!(!app.status(false).unwrap().signed_in);
     assert_eq!((app.settle(std::time::Duration::ZERO), desk.record()["refresh"].as_str()), (Ok(()), None));
 }
+
+/// Settings comes to the front while this copy saves a sign-in of its own.
+#[test]
+fn a_copy_never_takes_its_own_sign_in_for_another_ones() {
+    let desk = Desk::new((0..60).map(|_| Some(signed_in(json!(true))))).on_a_mac();
+    let (app, over) = (desk.app(), AtomicU64::new(0));
+    std::thread::scope(|scope| {
+        let looking = scope.spawn(|| {
+            let mut told = 0;
+            while over.load(Ordering::SeqCst) == 0 {
+                told += u32::from(app.changed_elsewhere());
+                std::thread::sleep(std::time::Duration::from_micros(50)); // the sign-in needs its turn
+            }
+            told
+        });
+        let kept = (0..60).filter(|_| app.sign_in(false, &|_| Ok(())) == Ok(true)).count();
+        over.store(1, Ordering::SeqCst);
+        assert_eq!((kept, looking.join().unwrap()), (60, 0));
+    });
+}

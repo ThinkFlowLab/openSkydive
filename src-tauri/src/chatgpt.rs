@@ -257,13 +257,13 @@ impl Plan {
 
     /// Once another copy of the app has signed in or out, nothing in memory counts.
     fn heed_others(&self) {
-        let Some(now) = mark_in(&self.mark) else { return };
-        if std::mem::replace(&mut *self.seen.lock().unwrap(), now.clone()) == now {
-            return;
-        }
+        let mut seen = self.seen.lock().unwrap(); // before the mark is read: this copy may be writing its own
+        let Some(now) = mark_in(&self.mark).filter(|now| *now != *seen) else { return };
+        *seen = now;
         self.entries.forget();
         *self.left_alone.lock().unwrap() = None;
         self.elsewhere.store(true, Ordering::SeqCst);
+        drop(seen); // reading the keychain can wait for the person
         let _ = self.drop_replaced(); // unread, it stays: the next save looks again
     }
 
