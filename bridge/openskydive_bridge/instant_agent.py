@@ -4,16 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-import logging
 import math
-import os
 import time
 from typing import Any, Awaitable, Callable, Mapping, Protocol, runtime_checkable
 
 from .agent_port import Authorize, OnEvent
-from .authorizer import NOT_RUN
+from .authorizer import INTERRUPTED, NOT_RUN
 from .code_loop import Worker, begin_run, reset_when_held
-from .driver import Desktop, run_step
+from .confirmation import STEERED_NOTE
+from .driver import Desktop, log_words, plain_failure, run_step
 from .instant import (
     ABORT_PREFIX,
     BINDING_PREFIX,
@@ -25,12 +24,10 @@ from .instant import (
     InstantTiming,
     abort_message,
 )
-from .messages import Message, sentence_of
+from .messages import Message
 from .openjiuwen_shapes import AgentFailed
-from .redact import Redactor
 from .run_log import RunLog
 
-log = logging.getLogger(__name__)
 
 # The script ends with these before it sends anything, because the driver does not list the browser or all its windows.
 NOT_FOUND = frozenset({"missing", "incomplete"})
@@ -126,32 +123,22 @@ def _failure(step: InstantStep, content: tuple[Mapping[str, Any], ...]) -> Excep
     lines = [line.strip() for line in _joined_text(content).splitlines()]
     if MARKER_PRESSED in step.code and NOTHING_SENT in lines and MARKER_PRESSED not in lines:
         return WindowNotFound("refused")
-    _log_failure(" ".join(lines))
+    log_words("An instant command failed", " ".join(lines))
     return AgentFailed(step.failed_summary)
 
 
-def _log_failure(said: str) -> None:
-    log.error("An instant command failed: %s", Redactor.from_env(os.environ).scrub(said))
-
-
-def _told(step: InstantStep, error: Exception) -> Exception:
-    """What to raise for ``error``: itself when it says what to do in the bridge's own words."""
-    said = sentence_of(error)
-    if isinstance(said, Message):
-        return error
-    _log_failure(f"{type(error).__name__}: {said}")
-    return AgentFailed(step.failed_summary)
-
-
-def _in_plain_words(step: InstantStep, on_event: OnEvent) -> OnEvent:
-    """``on_event`` that names the command where a call failed with words that are not the bridge's own."""
-
-    def tell(kind: str, data: dict[str, Any]) -> None:
-        if kind == "tool_error" and not isinstance(data["error"], Message):
-            data = {**data, "error": step.failed_summary}
-        on_event(kind, data)
-
-    return tell
+def _not_sent(step: InstantStep, note: str) -> str:
+    """What the person is told of a step that was not run. A note without a code is written for a model."""
+    if isinstance(note, Message):
+        return note
+    if note == NOT_RUN["act"]:
+        return step.skipped_summary
+    if note in (INTERRUPTED, STEERED_NOTE):
+        message, chinese = Message("done.interrupted"), "未执行：快捷键发送前任务被暂停或更改。"
+    else:
+        log_words("An instant command was not run", note)
+        message, chinese = Message("done.notSent", title=step.title), f"未执行：{step.title}。快捷键没有发送。"
+    return message.worded(chinese) if step.cjk else message
 
 
 class InstantAgent:
@@ -310,13 +297,14 @@ class InstantAgent:
                         self._worker,
                         step.title,
                         step.code,
-                        _in_plain_words(step, on_event),
+                        on_event,
                         authorize,
                         known=None,
                         risky=step.risky,
                         recheck_target=self._recheck(authorize),
                         timings=step_timings,
                         bridge_owned=step.skip_postwrite_observe,
+                        failed=step.failed_summary,
                     )
             except asyncio.CancelledError:
                 outcome = "stopped"
@@ -328,9 +316,8 @@ class InstantAgent:
                 outcome = "error"
                 if self._on_invalidate_binding is not None:
                     self._on_invalidate_binding()
-                told = _told(step, error)  # before the wait, which the run's end can cancel
                 await self._worker.clear()
-                raise told
+                raise plain_failure(error, step.failed_summary)
             finally:
                 watching.cancel()
 
@@ -342,9 +329,7 @@ class InstantAgent:
                     return step.shown_summary(self._mode)
                 if self._on_invalidate_binding is not None:
                     self._on_invalidate_binding()
-                if execution.note == NOT_RUN["act"]:
-                    return step.skipped_summary
-                return execution.note or step.skipped_summary
+                return _not_sent(step, execution.note)
 
             if execution.uncertain:
                 outcome = "uncertain"
