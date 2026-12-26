@@ -123,6 +123,8 @@ _IN_FILES = _OPENS_NOTHING - {chord("ctrl+z"), chord("cmd+z")} | {chord(key) for
 MAY_HAVE_MOVED = ("Not run: a click or a shortcut in this call may move the keyboard to a place that runs what is "
                   "typed as a command, so openSkydive cannot tell where the text would go. Send the click or shortcut "
                   "in a call of its own, then type in the next call.")
+NAME_LEFT = ("Not run: something in this call may move the keyboard between a file's name and its Enter, so openSkydive cannot "
+             "tell where the Enter would go. End the call once the name is typed, then send the Enter in the next call.")
 NOT_NAMED = ("Not run: this call does not show which app gets its input, and that may be one that runs it as a "
              "command. Write the app in this call, as in computer.app(\"its name\").type_text(...), and a place as a "
              "point or an element of that app.")
@@ -427,7 +429,7 @@ class CommandInput:
             return None
         since = self._name_since(site, reading, apps) if _enters(site) and self._to_files(targets, apps, any) else None
         if since is not None and any(since <= after < site.place and apps != site.apps for after, apps in reading.refocus):
-            return MAY_HAVE_MOVED  # the Enter would not go to the name; in a step of its own it is seen where it goes
+            return NAME_LEFT  # the Enter would not go to the name; in a step of its own it is seen where it goes
         before = _before(site, reading)
         if reading.ordered and self._to_files(targets, apps, all):
             # The key that opens a file's name puts the keyboard there, wherever a click before it was.
