@@ -322,6 +322,8 @@ WENT_BACK = ("The window at least {seconds:g} s after that click (read for you) 
 # A run that ended before the model was told of the look at its start: what that look showed stays here (``run_over``).
 KEPT_BACK = ("App {app}, the one in front, was read. What it shows stays on this computer while the person is still speaking. "
              "If their words so far ask for something in this app, call look. Otherwise call listen.")
+DONE_BEFORE = ("These same actions went the same way before: repeating them does the same again. They are not run a third time before "
+               "a look.\n")
 _TITLES = re.compile(r"^(.*?· \d+ windows?)\b.*$", re.M)  # a title may have any mark in it, brackets too
 # Actions in one computer_use call at most: the driver stops a call after 15 s and resets its worker, and a touch of
 # the mouse or keyboard pauses the task only between calls, so a call stays short (a few seconds).
@@ -1463,11 +1465,45 @@ class LiveBrain:
         except (OSError, ValueError):
             pass
 
-    def _note_missed(self, app: int, seen: str) -> None:
+    async def _picture(self, b64: str, app: int | None, whole: bool) -> None:
+        await self._wire.picture(within_limit(cheaper(b64, self._picture_max)))
+        self._pictures += 1
+        self._shown += 1
+        self._trace_picture(b64)
+        self._failed.clear()  # the screen may have changed: an action that failed may now work
+        size = picture_size(b64)
+        if whole and size and app is not None:
+            self._sizes[app] = size
+            said = self._judge(b64, app)
+            if said is not None:
+                await self._wire.text(said)
+
+    def _judge(self, b64: str, app: int) -> str | None:
+        """Takes the picture for how the app looks after the model's latest actions. Returns what to tell the model of actions
+        that changed nothing, or that gave this same picture before."""
+        seen = hashlib.sha256(b64.encode()).hexdigest()
+        same = self._looks.get(app) == seen
+        if not same:
+            self._missed_points.pop(app, None)
+        self._note_missed(app, same)
+        if same and app in self._scrolled:
+            self._scrolled_any = False  # the end of the list was seen
+        if self._gave_before(app, seen):
+            said = SAME_AGAIN
+        elif same and app in self._scrolled:
+            said = UNMOVED
+        else:
+            said = self._judge_points(app, same)
+        self._scrolled.discard(app)
+        self._clicked.discard(app)
+        self._looks[app], self._pictured[app] = seen, b64
+        return said
+
+    def _note_missed(self, app: int, same: bool) -> None:
         """A click at a point that left the picture as it was. One by number reaches its control even where the picture
         does not show it."""
         if app in self._clicked or app in self._acted_on:
-            self._missed = app in self._clicked and self._looks.get(app) == seen
+            self._missed = app in self._clicked and same
             self._acted_on.discard(app)
             sequence = self._sequence.get(app, ())
             if self._missed and len(sequence) == 1:
@@ -1475,42 +1511,27 @@ class LiveBrain:
                 key = self._windows.get(app, 0), sequence[0]
                 misses[key] = misses.get(key, 0) + 1
 
-    async def _picture(self, b64: str, app: int | None, whole: bool) -> None:
-        await self._wire.picture(within_limit(cheaper(b64, self._picture_max)))
-        self._pictures += 1
-        self._shown += 1
-        self._trace_picture(b64)
-        size = picture_size(b64)
-        self._failed.clear()  # the screen may have changed: an action that failed may now work
-        if whole and size and app is not None:
-            self._sizes[app] = size
-            seen = hashlib.sha256(b64.encode()).hexdigest()
-            if seen != self._looks.get(app):
-                self._missed_points.pop(app, None)
-            self._note_missed(app, seen)
-            sequence = self._sequence.pop(app, None)
-            again = sequence is not None and seen in self._outcomes.get(sequence, set())
-            if sequence is not None:
-                self._outcomes.setdefault(sequence, set()).add(seen)
-            if again:
-                # The same actions, the same picture as before: said, and not run a third time before a look.
-                self._banned.add(sequence)
-                if app in self._scrolled and self._looks.get(app) == seen:
-                    self._scrolled_any = False  # the end of the list was seen
-                await self._wire.text(SAME_AGAIN)
-            elif app in self._scrolled and self._looks.get(app) == seen:
-                await self._wire.text(UNMOVED)
-                self._scrolled_any = False  # the end of the list was seen
-            elif app in self._clicked and self._looks.get(app) == seen:
-                worked = self._worked.get(app)
-                await self._wire.text(NO_EFFECT + (WORKED.format(points=", ".join(
-                    json.dumps([round(v) for v in p]) for p in worked)) if worked else ""))
-            elif app in self._clicked:
-                self._worked[app] = (self._worked.get(app, []) + self._aimed.pop(app, []))[-4:]
-            self._scrolled.discard(app)
-            self._clicked.discard(app)
-            self._looks[app] = seen
-            self._pictured[app] = b64
+    def _gave_before(self, app: int, seen: str) -> bool:
+        """Whether the app's latest actions gave this picture before. They are then not run a third time before a look."""
+        sequence = self._sequence.pop(app, None)
+        if sequence is None:
+            return False
+        outcomes = self._outcomes.setdefault(sequence, set())
+        if seen in outcomes:
+            self._banned.add(sequence)
+            return True
+        outcomes.add(seen)
+        return False
+
+    def _judge_points(self, app: int, same: bool) -> str | None:
+        """What to say of clicks at points that changed nothing. Keeps the points of those that did change the picture."""
+        if app not in self._clicked:
+            return None
+        if not same:
+            self._worked[app] = (self._worked.get(app, []) + self._aimed.pop(app, []))[-4:]
+            return None
+        worked = self._worked.get(app)
+        return NO_EFFECT + (WORKED.format(points=", ".join(json.dumps([round(v) for v in p]) for p in worked)) if worked else "")
 
     async def _write_memo(self, new: list[dict]) -> None:
         """Before a grown connection closes, the model's own note of where the task stands (after the latest
@@ -1683,8 +1704,8 @@ class LiveBrain:
 
     def _looks_to_send(self, new: list[dict]) -> dict[int, list[tuple[str, bool]]]:
         """What to send of each picture message, by its place in ``new``. The pictures of the reads after a click come together,
-        only those that show something new, and only the last one is held against the window before the click. Notes what to
-        say of the wait, and a click that changed nothing for good."""
+        only those that show something new, and only the last one is judged. Notes what to say of the wait, and judges a window
+        that went back by the picture before the click."""
         looks = {n: self._pictures_to_send(new, m) for n, m in enumerate(new) if _picture_message(m) and not self._quiet_last(new, m)}
         calls = [str(m.get("tool_call_id")) for m in new if m.get("role") == "tool"]
         reads = [call_id for call_id in calls if call_id in self._later]
@@ -1700,9 +1721,8 @@ class LiveBrain:
         self._after_wait = {last: AFTER_CLICK.format(seconds=self._later[last])}
         if len(taken) - 1 not in shown:
             pictured = self._later.get(str(self._prior_result(new, new[waited[-1]])), SETTLE)
-            self._after_wait = {last: WENT_BACK.format(seconds=pictured)}
-            self._note_missed(app, self._looks.get(app, ""))  # the window is as it was
-            self._clicked.discard(app)
+            again = self._judge(self._pictured[app], app) == SAME_AGAIN  # the window is as it was
+            self._after_wait = {last: (DONE_BEFORE if again else "") + WENT_BACK.format(seconds=pictured)}
         return looks
 
     def _keep_list(self, new: list[dict]) -> None:

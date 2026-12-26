@@ -1425,17 +1425,30 @@ def test_the_first_of_two_pictures_after_a_click_is_kept_when_only_it_shows_some
 
 
 def test_a_point_that_only_rippled_counts_as_missed():
-    points = [act(n, "click", app=1, title="Go", at=[300, y]) for n, y in ((2, 500), (4, 500), (5, 500), (6, 500), (7, 700))]
-    b, history = silent_click([act(3, "finish", answer="Added")], *([click] for click in points[1:]), [act(8, "apps")], click=points[0])
+    points = [act(n, "click", app=1, title="Go", at=[300, y]) for n, y in ((2, 500), (4, 700), (5, 900))]
+    b, history = silent_click([act(3, "finish", answer="Added")], [points[1]], [points[2]], [act(6, "apps")], click=points[0])
     history[-1] = two_pictures(png(10, 11), png(10, 10))
     assert unanswered(b, history, png(10, 10)).calls[0]["id"] == "c4" and ("output", "c3", live_brain.MISSED) in sent()
-    for call_id in ("c4", "c5"):
-        history += [*result(call_id, DONE + "\nTree: unchanged"), two_pictures(png(10, 11), png(10, 10))]
-        reply = unanswered(b, history, png(10, 10))
-    assert reply.calls[0]["id"] == "c7" and ("output", "c6", live_brain.NO_EFFECT) in sent()  # not a fourth time
-    history += result("c7", DONE + "\nTree: unchanged", png(10, 10))
-    assert unanswered(b, history, png(10, 10)).calls[0]["id"] == "c8"
-    assert not any(live_brain.WORKED[:40] in str(said) for said in sent())  # no point is named as one that worked
+    history += [*result("c4", DONE + "\nTree: unchanged"), two_pictures(png(10, 11), png(10, 10))]
+    history += result(unanswered(b, history, png(10, 10)).calls[0]["id"], DONE + "\nTree: unchanged", png(10, 10))
+    assert unanswered(b, history, png(10, 10)).calls[0]["id"] == "c6"
+    assert ("text", live_brain.NO_EFFECT) in sent()  # and names no point as one that worked
+
+
+def test_the_same_click_is_not_made_a_third_time_when_the_window_went_back_each_time():
+    plain, ticked = painted((250, 250, 250), 60), painted((0, 200, 0), 60)
+    b = brain([[act(1, "look", app=1)], *([act(n, "click", app=1, title="Tick", element=4)] for n in (2, 3, 4)), [act(5, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Task"}]
+    ask(b, history)
+    history += result("c1", TICK, plain)
+    ask(b, history)
+    for call_id in ("c2", "c3"):
+        history += result(call_id, DONE + "\nTree: unchanged", ticked)
+        reply = unanswered(b, history, plain)
+    assert "element(4).click()" not in reply.calls[0]["args"]["code"]  # a look, as the same click was made twice
+    told = [said[1] for said in sent() if said[0] == "text" and "looks as it did" in said[1]]
+    assert [words.startswith(live_brain.DONE_BEFORE) for words in told] == [False, True]
+    assert pictures() == [plain, ticked, ticked]
 
 
 def test_a_click_after_an_answer_that_went_away_is_waited_for():
