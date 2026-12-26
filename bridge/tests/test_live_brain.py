@@ -3528,6 +3528,11 @@ def _ends_after(said, *group, answer="Done", more=()):
     (f"{DONE_IN_2}\n{DONE_IN_2}\n{READ_FAILED}", (OK, THEN), False),
     (f"{DONE_IN_2}\n{DONE_IN_2}\nComputerUseError: the observed application lifetime expired\nEffect: none", (OK, THEN), False),
     (f"{DONE_IN_2}\n{ENDED}", (OK,), False),
+    ("Stopped after 15 s: a computer_use call may not run longer.", (OK, THEN), True),
+    ("Stopped after 15 s: a computer_use call may not run longer.", (OK, OK), True),
+    ("Stopped after 15 s: a computer_use call may not run longer.", (OK,), False),
+    ("Stopped: the user paused the task while this call ran.", (OK, THEN), True),
+    ("Not run: the user said no.", (OK, OK), False),
     ("Not run: the user said no.", (OK, THEN), False)])
 def test_a_task_does_not_end_at_once_after_a_group_that_stopped_before_its_end(said, group, back):
     assert _ends_after([said], *group) == [live_brain.STOPPED_EARLY] * back

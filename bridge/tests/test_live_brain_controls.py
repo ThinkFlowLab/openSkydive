@@ -979,3 +979,30 @@ def test_the_scroll_is_still_asked_for_once_after_a_step_in_a_menu():
     b, history = picked([MENU_OF_REPORT], [act(5, "click", app=1, element=41, title="Delete")], [act(6, "click", app=1, element=9, title="Delete selected")])
     call, held = after(b, history, OPENED, "Action [dispatched]: #1\nTree: unchanged")
     assert held and call["id"] == "c90"
+
+
+@pytest.mark.parametrize("numbers, done, back", [((5, 6), 0, True), ((5, 6), 1, False), ((5, 6, 5), 0, True), ((5, 6, 5), 1, True), ((5,), 0, False)])
+@pytest.mark.parametrize("clicked, refused", [(CLICKED, False), (NOT_IN_WINDOW, True)])
+def test_the_steps_after_a_control_drawn_anew_are_not_taken_for_done(numbers, done, back, clicked, refused):
+    rows = "Tree: full\n{} [ ] Tick box Select Garden Notes, Minimum: 0\n{} [ ] Tick box Select City News, Minimum: 0"
+    b = gemini([[act(1, "steps", app=1, actions=[{"do": "click", "element": n, "title": "Tick"} for n in numbers])],
+                *[[act(n, "finish", answer="Ticked")] for n in range(2, 7)]])
+    b._keep_tree(1, rows.format(5, 6))
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "Tick both"}]
+    history += result(ask(b, history).calls[0]["id"], "Action [dispatched]: #1 Window 0 / Element 5 / click.\n" * done
+                      + "ComputerUseError: click: the original reference was retired")
+    history += result(ask(b, history).calls[0]["id"], rows.format(15, 16))
+    history += result(ask(b, history).calls[0]["id"], clicked)
+    assert ask(b, history).text == "Ticked"
+    assert [why for why in (REFUSED_LAST, live_brain.STOPPED_EARLY) if why in str(sent())] == [
+        REFUSED_LAST] * refused + [live_brain.STOPPED_EARLY] * (back and not refused)
+
+
+def test_the_steps_that_a_new_driver_session_dropped_are_not_taken_for_done():
+    b = gemini([[act(1, "steps", app=1, actions=[{"do": "click", "element": 5, "title": "Tick"}] * 2)],
+                *[[act(n, "finish", answer="Ticked")] for n in range(2, 7)]])
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "Tick both"}]
+    history += result(ask(b, history).calls[0]["id"], CLICKED + "\n" + RENUMBERED_SAID)
+    history += result(ask(b, history).calls[0]["id"], "Applications (1):\n[app=1 'Notes' (running)]")
+    history += result(ask(b, history).calls[0]["id"], "Window 0\nTree: full\n5 [x] checkbox Row")
+    assert ask(b, history).text == "Ticked" and live_brain.STOPPED_EARLY in str(sent())

@@ -230,7 +230,7 @@ MISSED = ("Not finished: your last click changed nothing in the picture, so what
           "call finish again.")
 REFUSED_LAST = ("Not finished: your last action was refused and did nothing (see its result), so what it was for is not done. Look at "
                 "the app and do it another way. If the task was done without it, call finish again.")
-STOPPED_EARLY = ("Not finished: your last group of actions stopped before its end (see its result), so some of them were not done. Look at the "
+STOPPED_EARLY = ("Not finished: your last group of actions stopped before its end (see its result), so some of them may not be done. Look at the "
                  "app and do only what is missing; never repeat what went through. If nothing is missing, call finish again.")
 OFF = ("Not finished: your answer says the result is not what the task asked. Fix it now (clear or undo, then do the "
        "wrong or missing steps again) and finish with what the last picture then shows. If it cannot be done, call "
@@ -1773,6 +1773,8 @@ class LiveBrain:
 
     def _look_after(self, last: str, said: str, redrawn: bool) -> dict | None:
         self._reacted += 1
+        more = redrawn and len(_SENT.findall(said)) + 1 < len(self._members.get(last, [last]))
+        self._cut = last if self._queue or more else None
         app = self._acting.get(last, self._app_now)
         return self._look_redrawn(app, last, said) if redrawn and app is not None else self._after_reset(app)
 
@@ -1821,7 +1823,9 @@ class LiveBrain:
         if self._asks({"name": "click", "args": args}):
             return None
         self._acted_on.add(app)
-        return self._own_call("click", args)
+        click = self._own_call("click", args)
+        self._cut = click["id"] if self._cut is not None else None
+        return click
 
     def _after_reset(self, app: int | None) -> dict | None:
         """The driver session changed: no call of the reply planned before it runs (their numbers name other elements
@@ -2096,11 +2100,11 @@ class LiveBrain:
 
     def _last_stopped_early(self) -> bool:
         call_id, text = next(iter(self._actions_done()), ("", ""))
-        if "ComputerUseError" not in text or did_nothing(text):
+        if did_nothing(text) or text.lstrip().startswith("Not run"):
             return False
-        if call_id == self._cut:
+        if call_id == self._cut or call_id in self._fused and text.lstrip().startswith("Stopped"):
             return True
-        if call_id not in self._fused or _HAS_CLOSED.search(text):
+        if call_id not in self._fused or _HAS_CLOSED.search(text) or "ComputerUseError" not in text:
             return False
         steps = [self._args.get(n, {}) for n in self._groups[call_id]]
         inputs = sum(1 + (bool(step.get("enter")) and not _enter_waits(step)) for step in steps)
