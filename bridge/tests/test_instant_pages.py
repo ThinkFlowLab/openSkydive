@@ -184,7 +184,7 @@ class Parts:
 
     def __init__(self) -> None:
         self.done: list[str] = []
-        self.env, self.requests = {"OPENSKYDIVE_TEST_MODEL": "stand-in"}, []
+        self.env, self.requests = {"OPENSKYDIVE_TEST_MODEL": "stand-in", "OPENSKYDIVE_RUN_LOGS": "off"}, []
 
     def part(self, name: str):
         parts = self
@@ -219,6 +219,6 @@ def test_the_script_opens_everything_and_closes_it_again(monkeypatch, tmp_path, 
     assert instant_browser.main() == code
     assert parts.done == ["model", "browser ('--no-sandbox',)", "bridge", "film", "film starts", "session",
                           "bridge closed", "model closed", "browser closed", "film saved as film.gif"]
-    assert instant_browser.os.environ == parts.env and (out / "events.jsonl").exists()
+    assert instant_browser.os.environ == {**parts.env, "OPENSKYDIVE_RUN_LOGS": str(out.resolve() / "logs")} and (out / "events.jsonl").exists()
     assert capsys.readouterr().out == f"{15 - failed} of 15 commands did what they say\n"
     assert instant_browser.main() == code  # into the same folder
