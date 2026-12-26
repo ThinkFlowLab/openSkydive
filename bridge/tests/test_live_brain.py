@@ -1,6 +1,7 @@
 """The multimodal brain (Qwen Omni decides, the agent's computer_use acts), against a fake wire: no network."""
 import asyncio
 import base64
+import itertools
 import json
 import re
 import struct
@@ -93,6 +94,15 @@ def result(call_id, text, picture=None):
         out.append({"role": "user", "content": [{"type": "text", "text": "Image loaded from mcp: Image 1.1"},
                                                 {"type": "image_url", "image_url": {"url": "data:image/png;base64," + picture}}]})
     return out
+
+
+def unanswered(b, history, shown):
+    """The brain's next reply once its later looks after a click have all shown ``shown``, half a second apart."""
+    seconds = itertools.count(0, live_brain.SETTLE)
+    b._clock = lambda: next(seconds)
+    while (reply := ask(b, history)).calls and reply.calls[0]["id"].startswith("osk_wait"):
+        history += result(reply.calls[0]["id"], "Tree: unchanged", shown)
+    return reply
 
 
 def sent(i=0):
@@ -1110,7 +1120,7 @@ def test_a_step_the_gate_asks_about_is_never_batched_whatever_its_first_word_or_
     call = ask(b, history).calls[0]
     assert "Send" not in call["args"]["title"] and call["args"]["title"].count(long) == 4
     assert "(50, 10)" not in call["args"]["code"]
-    history += result(call["id"], DONE, pic)
+    history += result(call["id"], DONE, earlier(pic))
     ask(b, history)
     assert ("output", "c6", live_brain.ASK_LATER) in sent()
 
@@ -1127,10 +1137,10 @@ def test_a_long_group_is_cut_into_calls_of_a_few_actions():
         call = ask(b, history).calls[0]
         ids.append(call["id"])
         assert call["args"]["code"].count(".click()") <= live_brain.FUSE_MOST
-        history += result(call["id"], DONE, pic)
+        history += result(call["id"], DONE, earlier(pic))
     assert ids == ["c2~1~g", "c2~5~g", "c2~9~g"] and b.calls == 2
     assert ask(b, history).text == "ok"
-    assert sent().count(("picture", pic)) == 2
+    assert [said[1] for said in sent() if said[0] == "picture"] == [pic, earlier(pic)]
 
 
 def test_a_refused_group_call_says_so_and_what_comes_after_it_does_not_run():
@@ -1220,7 +1230,7 @@ def test_an_archive_after_picking_rows_before_any_scroll_is_sent_back_once():
     ask(b, history)
     history += result("c1", "w", pic)
     ask(b, history)
-    history += result("c2~1~g", DONE + "\n1 scroll area", pic)
+    history += result("c2~1~g", DONE + "\n1 scroll area", earlier(pic))
     assert ask(b, history).calls[0]["id"] == "c4"
     assert ("output", "c3", live_brain.NOT_SCROLLED) in sent()
 
@@ -1235,7 +1245,7 @@ def test_a_save_after_picking_is_not_sent_back():
     ask(b, history)
     history += result("c1", "w", pic)
     ask(b, history)
-    history += result("c2~1~g", DONE, pic)
+    history += result("c2~1~g", DONE, earlier(pic))
     assert ask(b, history).calls[0]["id"] == "c3"
 
 
@@ -1303,10 +1313,10 @@ def test_a_click_at_a_point_that_changes_nothing_is_said_so():
     history += result("c1", "w", pic)
     ask(b, history)
     history += result("c2", DONE, pic)
-    ask(b, history)
+    unanswered(b, history, pic)
     assert sent()[-2:] == [("text", live_brain.NO_EFFECT), ("reply",)]
     history += result("c3", DONE, pic)
-    ask(b, history)
+    unanswered(b, history, pic)
     assert sent().count(("text", live_brain.NO_EFFECT)) == 1  # an element click is not judged by pixels
 
 
@@ -1320,7 +1330,7 @@ def test_a_click_that_changes_nothing_is_told_where_earlier_clicks_worked():
     history += result("c2", DONE, png(10, 11))
     ask(b, history)
     history += result("c3", DONE, png(10, 11))
-    ask(b, history)
+    unanswered(b, history, png(10, 11))
     assert ("text", live_brain.NO_EFFECT + live_brain.WORKED.format(points="[140, 300]")) in sent()
 
 
@@ -1446,7 +1456,7 @@ def test_with_the_check_set_a_first_finish_is_sent_back_once_to_compare_with_the
     ask(b, history)
     history += result("c1", "w", pic)
     ask(b, history)
-    history += result("c2", DONE, pic)
+    history += result("c2", DONE, earlier(pic))
     assert ask(b, history).text == "done, A shown"
     assert ("output", "c3", live_brain.CHECK) in sent()
 
@@ -1462,7 +1472,7 @@ def test_a_click_on_an_element_labelled_to_send_is_not_batched_whatever_its_titl
     history += result("c1", tree, pic)
     call = ask(b, history).calls[0]
     assert call["id"] == "c2" and "element(7)" not in call["args"]["code"]
-    history += result("c2", DONE, pic)
+    history += result("c2", DONE, earlier(pic))
     ask(b, history)
     assert ("output", "c3", live_brain.ASK_LATER) in sent()
 
@@ -1476,9 +1486,9 @@ def test_the_same_actions_asked_for_again_without_a_look_get_a_look_made_for_the
     ask(b, history)
     history += result("c1", "w", pic)
     for call_id in ("c2", "c3", "c4"):
-        assert ask(b, history).calls[0]["id"] == call_id
+        assert unanswered(b, history, pic).calls[0]["id"] == call_id
         history += result(call_id, DONE if call_id != "c3" else "w", pic)
-    look = ask(b, history).calls[0]  # c5 refused (told), c6 the same again: a look instead of a stop
+    look = unanswered(b, history, pic).calls[0]  # c5 refused (told), c6 the same again: a look instead of a stop
     assert look["args"]["code"] == "app = computer.app(1)\napp.read(view=\"both\", full=True)"
     assert ("output", "c5", live_brain.BANNED) in sent() and ("output", "c6", live_brain.LOOKED_FOR_YOU) in sent()
     history += result(look["id"], "w", pic)
@@ -1537,7 +1547,7 @@ def test_the_same_element_clicked_again_starts_the_next_call():
     for _ in range(3):
         call = ask(b, history).calls[0]
         codes.append(call["args"]["code"])
-        history += result(call["id"], DONE, pic)
+        history += result(call["id"], DONE, earlier(pic))
     assert [c.count("app.element(9).click()") for c in codes] == [1, 1, 1]
     # Each call before the next click on that element reads the window, so its label is checked fresh.
     assert all(c.endswith('app.read(view="tree", window=0)') for c in codes[:-1])
@@ -2078,7 +2088,7 @@ def test_the_model_is_told_of_the_other_window_and_stays_in_the_one_it_chooses()
     assert 'app.read(view="both", window=1, full=True)' in chosen
     history += result("c2", OTHER, png(1000, 1000))
     assert "window=1" in ask(b, history).calls[0]["args"]["code"]
-    history += result("c3", "Action [dispatched]\n" + OTHER, png(1000, 1000))
+    history += result("c3", "Action [dispatched]\n" + OTHER, png(1000, 1001))
     assert 'app.read(view="both", window=1, full=True)' in ask(b, history).calls[0]["args"]["code"]
     history += result("c4", OTHER, png(1000, 1000))
     assert 'app.read(view="both", window=0, full=True)' in ask(b, history).calls[0]["args"]["code"]
@@ -2955,9 +2965,9 @@ def test_three_point_misses_survive_a_fresh_look_at_the_same_picture():
                [click(5)], [act(6, "look", app=1)], [click(7)], [act(8, "click", app=1, title="Click Verified", element=3)]])
     history = [SYSTEM, {"role": "user", "content": "Check Verified"}]
     for i in range(1, 7):
-        assert ask(b, history).calls[0]["id"] == f"c{i}"
+        assert unanswered(b, history, pic).calls[0]["id"] == f"c{i}"
         history += result(f"c{i}", DONE, pic)
-    assert ask(b, history).calls[0]["id"] == "c8"
+    assert unanswered(b, history, pic).calls[0]["id"] == "c8"
 
 
 @pytest.mark.parametrize("platform,element,press", [("darwin", 3, True), ("darwin", 4, False), ("win32", 3, False)])

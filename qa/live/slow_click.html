@@ -37,6 +37,7 @@ function reset(next) {
   first = null;
   count = 0;
   show();
+  document.activeElement.blur();  // each trial's first click moves the focus, as on a page just opened
   byId("trial").textContent = `Trial ${trial.n}`;
   post({op: "ready", at: spot()});
 }

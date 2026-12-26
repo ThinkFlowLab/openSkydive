@@ -95,7 +95,7 @@ class Shopper(ThreadingHTTPServer):
         self.at: list[int] | None = None
         self.asked = 0
         super().__init__(("127.0.0.1", 0), _Answer)
-        threading.Thread(target=self.serve_forever, daemon=True).start()
+        threading.Thread(target=self.serve_forever, args=(0.02,), daemon=True).start()
 
     @property
     def env(self) -> dict[str, str]:
@@ -204,9 +204,10 @@ def open_page(url: str, profile: str) -> subprocess.Popen:
     linux = sys.platform.startswith("linux")
     program = demo_platform.browser()[0] if linux else _find_chrome()
     flags = demo_platform.browser_flags() if linux else []
-    page = subprocess.Popen([program, f"--user-data-dir={profile}", f"--app={url}", *FLAGS, *flags],
+    # A Mac's Chrome opens a second window, a new tab, when it comes to the front with only a window without tabs.
+    shows = ["--new-window", url] if sys.platform == "darwin" else [f"--app={url}"]
+    return subprocess.Popen([program, f"--user-data-dir={profile}", *FLAGS, *flags, *shows],
                             env=demo_platform.browser_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    return page
 
 
 def run(out: Path, repeats: int) -> list[dict]:

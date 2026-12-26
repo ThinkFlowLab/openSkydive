@@ -314,7 +314,8 @@ GROUP_DONE = "Done; the picture after the last action of this reply shows the re
 GIVEN = {"click": "That control's number was gone, so nothing was clicked. It was found again by its name and clicked once "
                   "(done for you):",
          "apps": "The running apps (listed for you):",
-         "look": "A look at app {app} (read for you), its picture below:"}
+         "look": "A look at app {app} (read for you), its picture below:",
+         "wait": "The window about {after} s after that click (read for you), its picture below:"}
 # A run that ended before the model was told of the look at its start: what that look showed stays here (``run_over``).
 KEPT_BACK = ("App {app}, the one in front, was read. What it shows stays on this computer while the person is still speaking. "
              "If their words so far ask for something in this app, call look. Otherwise call listen.")
@@ -465,6 +466,11 @@ def pictures_of(parts: list[dict]) -> list[str]:
     return [p["image"] for p in parts if "image" in p]
 
 
+def _seen(b64: str) -> str:
+    """What tells one picture from another."""
+    return hashlib.sha256(b64.encode()).hexdigest()
+
+
 def picture_size(b64: str) -> tuple[int, int] | None:
     """A PNG's or JPEG's width and height, read from its header."""
     try:
@@ -606,6 +612,9 @@ def _quote(text: Any) -> str:
 SCROLL_PAGES = 0.5  # a driver page is about the whole view: half keeps rows of the last picture in the next
 SCROLL_MOST = 0.6  # more skips rows no picture showed (a 1-page scroll did, in a 40-row list)
 SETTLE = 0.5  # seconds an action is given to show on screen before the window is read again
+# A click that shows nothing by then may still be on its way (a shop that answers after 1.6 s), and a model that is told so
+# too early clicks again. The window is read again until it answers, for this long after the click.
+ANSWER_S = 3.0
 # The window a read names: the driver numbers windows across its session (on Windows the one window of the third app
 # can be Window 1), so points and reads name the number the app's latest look showed, 0 before any look.
 # Only the read's header line ("Window 1: "Calculator", App: ...", "Window 0, App: ..."), not a hint such as "Window 2
@@ -666,6 +675,12 @@ AFTER = _after()
 LOOK = "app.read(view=\"both\", full=True)"
 # A read's tree as the driver gives it: whole, or only what changed since the window's last read in this session.
 _TREE_WHOLE = re.compile(r"^Tree: full\b", re.M)
+# A numbered line of a tree (its number, the rest), one of a read that lists what changed, and the driver's words in it for
+# the control with the focus and for one that went away while it was read.
+_NUMBERED = re.compile(r"^[+~ ]?\t*(?:[A-Za-z ]+: )?(\d+) (.*)", re.M)
+_CHANGED = re.compile(r"^[+~]\t*(?:[A-Za-z ]+: )?(\d+) (.*)", re.M)
+_FOCUS = re.compile(r"\(reports focus\) |, reports focus\b|\breports focus, ")
+_GONE = "<unavailable>"
 _TREE_ROW = re.compile(r"^[~+ -]?(?:\t|\d+ ).*", re.M)
 _FIRST_LISTED = re.compile(r"^[ \t]*\d+ [^\n]*", re.M)
 STORED_TREE = ("The record's last read shows no whole tree. The tree of app {app}, as you got it in its latest whole read "
@@ -1355,6 +1370,8 @@ class LiveBrain:
         self._queue: list[dict] = []  # the rest of a reply's group of actions, as calls, handed out one per ask
         self._handed: str | None = None  # the id of the group's action handed out last
         self._quiet: set[str] = set()  # actions of a group another followed: their pictures are not sent
+        self._later: set[str] = set()  # the reads made because the one before may have come before the app's answer to a click
+        self._silent_since: float | None = None  # about when the click was made that these reads are for
         self._unrun: dict[str, str] = {}  # call id -> why it was not run, said when the model is next asked
         self._own: set[str] = set()  # calls the brain made itself (the apps list and look at the start)
         self._members: dict[str, list[str]] = {}  # one call for several actions -> their ids, in order
@@ -1469,7 +1486,7 @@ class LiveBrain:
         self._failed.clear()  # the screen may have changed: an action that failed may now work
         if whole and size and app is not None:
             self._sizes[app] = size
-            seen = hashlib.sha256(b64.encode()).hexdigest()
+            seen = _seen(b64)
             if seen != self._looks.get(app):
                 self._missed_points.pop(app, None)
             self._note_missed(app, seen)
@@ -1550,7 +1567,7 @@ class LiveBrain:
             self.handed += 1
             self._note({"new_session": True, "handed": self.handed})
             return Reply(calls=[renewed])
-        handed = self._hand_out(rest, prints, signature)
+        handed = self._look_later(rest[len(self._sent):]) or self._hand_out(rest, prints, signature)
         if handed is not None:
             await self._wait_for(handed)
             self.handed += 1
@@ -1621,6 +1638,55 @@ class LiveBrain:
             return False
         await self._wire.text(NUDGE_AFTER_ACTIONS)
         return True
+
+    def _look_later(self, new: list[dict]) -> dict | None:
+        """Another read of the window, made without a model call, when the read after the model's click may have come before
+        the app's answer. The model is not given that earlier read: it shows what the model has, or is read anew whole."""
+        read = self._after_click(new)
+        again = None if read is None else self._too_early(*read)
+        if again is None:
+            self._silent_since = None
+            return None
+        call_id = read[0]
+        look = self._own_call(again, {"app": read[1], "seconds": SETTLE, "since": self._silent_since,
+                                      "window": self._windows.get(read[1], 0)})
+        self._quiet |= {call_id, self._groups.get(call_id, [call_id])[-1]}
+        self._later.add(look["id"])
+        self._handed = look["id"]
+        return look
+
+    def _after_click(self, new: list[dict]) -> tuple[str, int, str, str] | None:
+        """The read that ends ``new``, when it is the last one after a click that was sent: its call's id, its app, its text
+        and its picture."""
+        read, picture = new[-2:] if len(new) > 1 else ({}, {})
+        call_id, text = str(read.get("tool_call_id")), text_of(parts_of(read.get("content")))
+        app = self._acting.get(self._groups.get(call_id, [call_id])[-1])
+        if (app is None or self._queue or app not in self._clicked | self._acted_on or not _picture_message(picture)
+                or not (call_id in self._later or went_through(text)) or any(_person_said(m) is not None for m in new)):
+            return None
+        return call_id, app, text, pictures_of(parts_of(picture.get("content")))[-1]
+
+    def _too_early(self, call_id: str, app: int, text: str, picture: str) -> str | None:
+        """How to read the window again when this read may have come before the app's answer to the click: "wait" when it shows
+        nothing new, "look" when only its list or only its picture does, for the driver takes one after the other and the
+        answer came in between. None: it stands."""
+        if self._names.get(call_id) == "look":
+            return None
+        now = self._clock()
+        self._silent_since = now - SETTLE if self._silent_since is None else self._silent_since
+        listed, pictured = self._lists_news(app, text), _seen(picture) != self._looks.get(app)
+        if not listed and not pictured:
+            return "wait" if now - self._silent_since < ANSWER_S else None
+        # A canvas or a video, whose list never says what its picture shows, is read once.
+        torn = listed and not pictured or pictured and not listed and (call_id in self._later or _GONE in text)
+        return "look" if torn else None
+
+    def _lists_news(self, app: int, text: str) -> bool:
+        """Whether a read lists a change of the app, not only which control has the focus or a part that went away while it
+        was read."""
+        known = [dict(_NUMBERED.findall(_FOCUS.sub("", tree))) for tree in self._lists(app)]
+        return any(next((tree[number] for tree in known if number in tree), None) != words
+                   for number, words in _CHANGED.findall(_FOCUS.sub("", _slimmed(text))) if _GONE not in words)
 
     def _to_look_at(self, rest: list[dict], past_lists: bool = False) -> dict | None:
         last = next((m for m in reversed(rest) if m.get("role") == "tool"
@@ -2486,15 +2552,17 @@ class LiveBrain:
 
     def hands_over(self) -> bool:
         """Whether the result of the call handed out last goes to the model as the driver returns it, when it ends: not
-        a call of the brain's own (its look may never be given, ``run_over``), nor an earlier action of a group (said as
-        done). What the driver may compare an element with (patch 0009) is set only by such a call."""
+        a call of the brain's own (its look may never be given, ``run_over``), unless it is the later read of a click, nor an
+        earlier action of a group (said as done). What the driver may compare an element with (patch 0009) is set only by such a call."""
         handed = self._handed
-        return handed is not None and handed not in self._own and handed not in self._quiet
+        return handed is not None and handed not in self._own - self._later and handed not in self._quiet
 
     async def _own_result(self, call_id: str, name: str, app: int | None, text: str, pictures: list[str]) -> list[str]:
         """Says what a call of the brain's own returned, but not what an earlier run's look showed (``run_over``).
         Returns the pictures to send with it."""
         self._own_given.add(call_id)
+        if call_id in self._quiet:
+            return []
         if call_id in self._kept_ids:
             await self._wire.text(KEPT_BACK.format(app=app))
             return []
@@ -2502,7 +2570,8 @@ class LiveBrain:
         if call_id == self._checking and _TREE_WHOLE.search(text):
             self._same_part(call_id, app, text)
         why = (RENUMBERED + "\n" if call_id in self._renumbered else "") + (REDRAWN + "\n" if call_id in self._redrawn else "")
-        await self._wire.text(why + GIVEN[name].format(app=app) + "\n"
+        after = round(self._clock() - self._args[call_id].get("since", 0))
+        await self._wire.text(why + GIVEN[name].format(app=app, after=after) + "\n"
                               + (slim(text, self._args[call_id].get("part")) or "(no output)") + _other_windows(text)
                               + (self._no_list() if name == "apps" else ""))
         return pictures
