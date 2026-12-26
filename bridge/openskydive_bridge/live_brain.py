@@ -2582,12 +2582,12 @@ class LiveBrain:
         named = type(number) is int and any(title.lower() in w.lower() for w in self._labels.words(number))
         if _RIGHT_SAID.match(title) and not named:
             raise Refused(SET_RIGHT)
-        elsewhere = [] if of_seen == lists else [given for tree in lists if (given := _as_titled(args, tree)) != args]
-        if found != args or app not in self._outdated and not elsewhere:
+        elsewhere = [] if of_seen == lists else [given for tree in lists if (given := _as_titled(args, tree)) not in (args, found)]
+        if (found != args or app not in self._outdated) and not elsewhere:
             return found
         now, *older = (self._asks({"name": "click", "args": given})
-                       for given in (args, *elsewhere, *(_as_titled(args, kept.get(app, "")) for kept in (self._trees_given, self._trees))))
-        return {**args, "title": STILL_ASKED.format(title=missing[:90])} if any(older) and not now else args
+                       for given in (found, *elsewhere, *(_as_titled(args, kept.get(app, "")) for kept in (self._trees_given, self._trees))))
+        return {**found, "title": STILL_ASKED.format(title=missing[:90])} if any(older) and not now else found
 
     def _look_args(self, app: int | None, args: dict) -> dict:
         """A look's arguments, at the window the model chose in this app before when it names none.

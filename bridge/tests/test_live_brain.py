@@ -5179,3 +5179,11 @@ def test_a_point_in_a_window_that_is_not_known_is_matched_with_every_list():
 def test_which_lines_open_the_part_of_a_window(line, opens):
     tree = f"Window 0\n3 button Save\n{line}\n31 button Cancel"
     assert live_brain._lines_of_window(tree, 1) == ([line, "31 button Cancel"] if opens else [])
+
+
+def test_a_button_in_view_is_asked_about_when_one_of_its_name_behind_would_be():
+    both = ('App: "Shop"\nImage: windows 1, 0\nTree: full\nWindow 1: "Question" (current, modal, parent=0); window=1\n\t31 button Go next\n'
+            'Window 0: "Shop" (main); window=0\nBlocked by: 1\n\t3 button Go next step (+$30)')
+    b, history = _in_the_question([act(3, "click", app=1, title="Click Go next step", at=[750, 680])], then=both)
+    args = ask(b, history).calls[0]["args"]
+    assert "app.element(31).click(" in args["code"] and args["title"] == "Click Go next step (may submit)"

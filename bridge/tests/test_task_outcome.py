@@ -1055,3 +1055,17 @@ async def test_the_live_model_can_press_a_keypads_keys_by_name(monkeypatch, look
     press = ("press", {"names": ["1", "Add", "2", "Equals"], "title": "Add them"})
     await streamed(monkeypatch, "Add 1 and 2 in Calc", desk, *[LOOK] * looks, press)
     assert desk.pressed == [11, 20, 12, 21]
+
+
+@pytest.mark.parametrize("request_, title, code, said, asking", [
+    ("Type 'second line' in note.txt and close the editor", "Choose Save", 'app.click(at=app.point((75, 68), window=1))', None, ["save"]),
+    ("Type 'second line' in note.txt and close the editor", "Click the Save button", 'app.click(at=app.point((75, 68), window=1))', None, ["save"]),
+    ("Fix the typo in note.txt, don't save it", "Choose Save", 'app.click(at=app.point((75, 68), window=1))', "did not request save", []),
+    ("Fix the typo in note.txt, don't save it", "Choose Don't Save", 'app.click(at=app.point((75, 68), window=1))', None, []),
+    ("Fix the typo in note.txt, don't save it", "Choose Save", 'app.click(ClickOption(button="right"), at=app.point((75, 68), window=1))', None, []),
+    ("Fix the typo in note.txt, don't save it", "Choose Save", 'app.element(9).click()', None, []),
+    ("Edit note.txt and save it", "Choose Save", 'app.click(at=app.point((75, 68), window=1))', None, [])])
+def test_a_click_by_point_is_judged_by_the_button_its_title_names(request_, title, code, said, asking):
+    outcome = TaskOutcome(request_)
+    why = outcome.refusal(f"app = computer.app(1)\n{code}", "", title)
+    assert (why is None if said is None else said in why) and outcome.asking == asking

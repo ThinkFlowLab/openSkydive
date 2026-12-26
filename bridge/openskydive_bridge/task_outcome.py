@@ -34,6 +34,7 @@ _ACTIONS = {
     "overwrite": r'覆盖|\boverwrite\b',
 }
 _BUTTON = re.compile(r'(?:^|\b(\d{1,8}) )(?:button|按钮|menu item) ([^,|\n]{1,80})', re.I | re.M)
+_PRESS = re.compile(r'^\s*(?:点击|按下|选择|(?:click|press|choose|select|tap|hit)\b)\s*(?:on\s+)?(?:the\s+)?[“"\x27]?', re.I)
 _VERB = "(?:" + "|".join(_ACTIONS.values()) + ")"
 _CLICK = r'\s*(?:点击?|按下|click)?\s*[“"]?'
 # A single negation can govern several actions: "不要提交或发送", "don't save or submit".
@@ -603,6 +604,8 @@ class TaskOutcome:
                 if node.func.attr == "element" and node.args and isinstance(node.args[0], ast.Constant):
                     arg = str(node.args[0].value)
                     actions.update(self.actions.get(arg) or _actions(arg, self.save_requested))
+                elif node.func.attr == "click" and not _right(node) and any(word.arg == "at" for word in node.keywords):
+                    actions.update(_actions(_PRESS.sub("", title), self.save_requested))
                 elif node.func.attr == "press_key":
                     key = node.args[0] if node.args else next((kw.value for kw in node.keywords if kw.arg == "key"), None)
                     if isinstance(key, ast.Constant) and _SAVE_KEY.fullmatch(str(key.value)):
