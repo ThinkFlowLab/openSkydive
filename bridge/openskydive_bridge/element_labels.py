@@ -49,6 +49,7 @@ MAX_ELEMENTS = 5_000
 PER_ELEMENT = 4
 MAX_RISKY = 2 * MAX_ELEMENTS
 MAX_VERDICTS = 20_000
+MADE_OF = 5  # how many variables a text may be put together through, one from another
 RISKY_PER_ELEMENT = 2
 _MARK = re.compile(LEAD)
 _CAMEL = re.compile(r"(?<=[a-z])(?=[A-Z])")
@@ -298,9 +299,10 @@ class ElementLabels:
     def to_ask_about(self, code: str, possible: Iterable[int] = (), apps: set[str] | None = None) -> str:
         """The same, with the elements the code may act on (``_guessed_numbers``, and ``possible``, those found by
         element_numbers.py): one question too many is safe. ``apps``: the step's apps, None where it does not say them.
-        A number that it only may act on is not one that an earlier task read in another app."""
+        A number that it only may act on is not one that an earlier task read in another app. An element that it names by its
+        text may be a button that an earlier task read in one of the ``apps``."""
         names, unsaid = _names(code)
-        named = self._named(names)
+        named = self._named(names, apps)
         # Which element is not said: any that a tree showed, so one that is asked about is enough.
         shown = [words for labels in self._task.risky.values() for words in labels[:1]][:1] if unsaid else []
         written, possible = _written_numbers(code), [*possible]
@@ -318,10 +320,14 @@ class ElementLabels:
         """Whether this element is surely in none of these apps: each is one that was read, under another name."""
         return bool(apps) and apps <= self._apps and number in self._app and self._app[number] not in apps
 
+    def _earlier_in(self, apps: set[str] | None) -> list[list[str]]:
+        """The labels the gate asks about that an earlier task saw surely in one of these apps, by element."""
+        return [labels for n, labels in self._earlier.risky.items() if self._app.get(n) in (apps or ())]
+
     def _lines(self, numbers: list[int]) -> str:
         return "\n".join(w for n in dict.fromkeys(numbers) for w in self.words(n))
 
-    def _named(self, names: set[tuple[str, str]]) -> list[str]:
+    def _named(self, names: set[tuple[str, str]], apps: set[str] | None) -> list[str]:
         """What elements of these names show: each name as the code writes it, as a button's when the code gives no
         role, and the labels the gate asks about that elements of the name had in the trees seen so far. A tree that
         showed only a heading or a field of a name does not rule out a button: it may be from another window, or be
@@ -330,7 +336,7 @@ class ElementLabels:
         for role, name in names:
             wanted.setdefault(_name_of(f"button {name}"), set()).add(role)
         wanted.pop("", None)  # a name of brackets only: no label is looked up by it
-        found = [words for labels in (self._task.risky.values() if wanted else ()) for words in labels
+        found = [words for labels in ([*self._task.risky.values(), *self._earlier_in(apps)] if wanted else ()) for words in labels
                  if (roles := wanted.get(_name_of(words))) and ("" in roles or _role_and_name(words)[0] in roles)]
         return [*(f"{role or 'button'} {name}" for role, name in sorted(names)), *dict.fromkeys(found)]
 
@@ -360,7 +366,8 @@ def _guessed_numbers(code: str) -> list[int]:
 
 def _names(code: str) -> tuple[set[tuple[str, str]], bool]:
     """The (role, name) of each element the code names by its text, "" for a role it does not give; and whether the text
-    of one is worked out, or not given, so that the code does not say which element it is."""
+    of one is worked out, or not given, so that the code does not say which element it is. One worked out from texts that the
+    code has is read as if it were written out (``_worked_out``)."""
     nodes = _nodes(code)
     given, only = _variables(code, nodes)
     names: list[tuple[str, str]] = []
@@ -418,11 +425,58 @@ def _is_text(node: ast.AST) -> bool:
 
 
 def _nodes(code: str) -> list[ast.AST]:
-    """The code's syntax tree; empty when it does not parse."""
+    """The code's syntax tree, with each text that is worked out from what the code has written out; empty when it does not
+    parse."""
     try:
-        return list(ast.walk(ast.parse(code)))
+        tree = ast.parse(code)
     except (SyntaxError, ValueError):
         return []
+    known: dict[str, int | str] = {}
+    for _ in range(MADE_OF):
+        tree = _WritesOut(known).visit(tree)
+        found = _variables(code, list(ast.walk(tree)))[1]
+        if found == known:
+            break
+        known = found
+    return list(ast.walk(tree))
+
+
+class _WritesOut(ast.NodeTransformer):
+    def __init__(self, known: dict[str, int | str]) -> None:
+        self._known = known
+
+    def generic_visit(self, node: ast.AST) -> ast.AST:
+        node = super().generic_visit(node)
+        if isinstance(node, (ast.BinOp, ast.JoinedStr, ast.Call)) and isinstance(text := _worked_out(node, self._known), str):
+            return ast.copy_location(ast.Constant(text), node)
+        return node
+
+
+def _worked_out(node: ast.AST, known: dict[str, int | str]) -> int | str | None:
+    """The text or number this gives each time, None where that is not plain. ``known``: variables set once, to a constant."""
+    def of(part: ast.AST) -> int | str | None:
+        return _worked_out(part, known)
+
+    match node:
+        case ast.Constant(value=str() | int() as value):
+            return value
+        case ast.Name(id=name):
+            return known.get(name)
+        case ast.BinOp(op=ast.Add(), left=left, right=right) if isinstance(a := of(left), str) and isinstance(b := of(right), str):
+            return a + b
+        case ast.JoinedStr(values=parts) if None not in (made := [of(part) for part in parts]):
+            return "".join(map(str, made))
+        case ast.FormattedValue(value=value, conversion=-1, format_spec=None):
+            return of(value)
+        case ast.Call(func=ast.Name(id="str"), args=[value], keywords=[]) if (made := of(value)) is not None:
+            return str(made)
+        case ast.Call(func=ast.Attribute(value=between, attr="join"), args=[ast.List(elts=parts) | ast.Tuple(elts=parts)], keywords=[]):
+            text, made = of(between), [of(part) for part in parts]
+            return text.join(made) if all(isinstance(one, str) for one in (text, *made)) else None
+        case ast.Call(func=ast.Attribute(value=value, attr="lower" | "upper" | "title" | "capitalize" | "strip" as method),
+                      args=[], keywords=[]) if isinstance(text := of(value), str):
+            return getattr(text, method)()
+    return None
 
 
 def _variables(code: str, nodes: list[ast.AST]) -> tuple[dict[str, list[ast.expr]], dict[str, int | str]]:

@@ -211,6 +211,7 @@ class IdLedger:
         """The model is given none of the earlier tasks: it has no old numbers to be told of, and was given no read,
         though the driver still has the numbers."""
         self._outdated = self._shown = False
+        self.app_names.new_conversation()
         self._read = set()
         self._planned = self._planned and Planned(self.session, frozenset())  # ``labels`` stay: the numbers still name the same
 
@@ -262,6 +263,7 @@ class IdLedger:
         if "list_apps" in code:
             for number, name in _LISTED.findall(text):
                 self._names[("n", int(number))] = ("s", name.strip().lower())
+                self.app_names.tell(int(number), name)
         if not _READ.search(code) or not shows_window(text):
             return  # only a whole tree the model was given makes the numbers it shows the model's
         self._read |= ids_of_whole_reads(text)

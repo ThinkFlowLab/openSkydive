@@ -60,19 +60,34 @@ Input to an app that runs what it is given as a command does not depend on those
 asks before each step that types, pastes, drops something or presses a button there: in terminals (an editor counts
 while its terminal pane is open), Script Editor and Automator on macOS, and the Run dialog and PowerShell ISE on
 Windows. The question shows the whole typed command, and **Allow** stays greyed out until all of it was on screen. For text from
-the clipboard, a dropped file or a Run button, it says that it cannot show what would run. When openSkydive cannot tell
-which app the input goes to, or whether that app runs commands, it asks too. It does not ask again for the Enter right
-after a typed command that you allowed, in the same place, nor for the later clicks of repeated clicking that you agreed to. It also asks
-when one step both does something that may open a developer tool's terminal pane, such as a shortcut or a click on a
-button, and then types.
+the clipboard, a dropped file or a Run button, it says that it cannot show what would run. It does not ask again for the
+Enter right after a typed command that you allowed, in the same place, nor for the later clicks of repeated clicking
+that you agreed to.
+
+Which app a step means, openSkydive finds out by itself. It lists the apps again when the step gives a number of an
+earlier list, and reads an app that is not in any list, which opens it if it is closed. On Windows it waits only for
+what the step names; the other open apps are read in the background. It does not ask you what it cannot tell. The step
+is not run, and the agent is told why, when the code names no app, when text is typed after a click or a shortcut of
+the same step that may open a terminal pane or an address bar, when an app cannot be found or its number now means
+another app, and when Windows does not say within ten seconds what the app is. Plain text without a line break is
+typed after a click, as it runs nothing by itself. An app that the step had to open first gets its input in the next
+step if it may start a command line. After three steps in a row that were not run, the agent is told to stop trying and
+say which one was not done; if the task ends without it, openSkydive says so itself. A pause also ends these reads at
+once. openSkydive does ask when reading the open apps fails, and when an open app is not in any list while a terminal
+is open.
+
+On Windows, a program that has a console but shows only a window of its own does not count as an open terminal while
+the input goes elsewhere. In a plan, Ctrl+C, Ctrl+Z, Ctrl+N, Ctrl+Shift+N, Ctrl+T and Ctrl+S are not asked about, except in a
+terminal; other shortcuts that may do more than edit or move still are.
 
 On Linux, several lines are pasted into a terminal only when the question showed all of them and you allowed it. Some
 terminal programs run each line as soon as it arrives, and openSkydive cannot stop that midway; the question says so.
 
-On Windows and Linux, File Explorer, search boxes and launchers ask only about what is typed or pasted into them, so
-renaming a file by typing asks too. Not covered: Spotlight, a terminal inside a web page or a remote desktop,
-an app that runs code typed into its own window without a terminal (such as IDLE, RStudio or a database tool), and
-opening a script file by double-clicking it.
+On Windows and Linux, search boxes and launchers ask only about what is typed or pasted into them. File Explorer on
+Windows does so while its address bar, one of its menus or one of its dialogs is open. Otherwise it asks only
+about keys that may delete or start a file, undo something or open a menu, so making and naming a folder does not ask.
+Not covered: Spotlight, a terminal inside a web page or a remote desktop, an app that runs code typed into its own
+window without a terminal (such as IDLE, RStudio or a database tool), and opening a script file by double-clicking it.
 
 For your first try, open an app with nothing sensitive in it. Before you allow a step that sends, pays or deletes, check
 the target and the content yourself.

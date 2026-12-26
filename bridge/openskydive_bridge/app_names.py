@@ -14,6 +14,8 @@ MAX_IDS = 1000
 class AppNames:
     def __init__(self) -> None:
         self.listed: dict[int, Listed] = {}  # the apps the last app list showed, by number
+        self.session = 0  # another value each time the driver began anew
+        self._told: dict[int, str] = {}  # the name each number had when the model was last given it, also before that
         self._new: set[str] | None = None  # the ids shown since the driver last began anew; None: all of them
         self._ids: OrderedDict[str, str | None] = OrderedDict()  # an open app's id: its name, None when two were given
 
@@ -30,10 +32,25 @@ class AppNames:
     def of(self, selector: str) -> str | None:
         return self._ids.get(selector)
 
+    def unsure(self, selector: str) -> bool:
+        """Whether this id was shown with two names."""
+        return self._ids.get(selector, "") is None
+
+    def tell(self, number: int, name: str) -> None:
+        self._told[number] = name.strip().lower()
+
+    def told(self, number: int) -> str | None:
+        """Which app the model means by this number. Only to compare with ``listed``: after a reset it may be another's."""
+        return self._told.get(number)
+
+    def new_conversation(self) -> None:
+        """The model has none of the numbers it was given; the driver still has them."""
+        self._told = {}
+
     def renumbered(self, working: bool = False) -> None:
         """The driver gives new numbers from here on. ``working``: a task goes on, which keeps the names of its old ids
         until it ends."""
-        self.listed, self._new = {}, set()
+        self.listed, self._new, self.session = {}, set(), self.session + 1
         if not working:
             self.task_ended()
 
