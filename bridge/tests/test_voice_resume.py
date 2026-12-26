@@ -810,3 +810,32 @@ async def test_the_bar_quotes_the_whole_change_and_not_the_part_that_one_hearing
         assert any(local in text for text in told) and not any(f"“{cloud}”" in text for text in told)
     finally:
         await app.session.close()
+
+
+@pytest.mark.parametrize("make", [paused_app, hands_paused_app, running_app])
+@pytest.mark.parametrize("cloud, noise", [("Nimm die zweite Zeile.", "NEAM DEE TSVY TAH TSY LEH NOW"),
+                                          ("改成汇编", "GUY CHUNG HWAY BEE ANN OK")])
+async def test_the_bar_quotes_the_transcript_and_not_longer_noise_from_this_computer(make, cloud, noise):
+    app = await make()
+    try:
+        before = len(app.of("voice_alert"))
+        await sentence(app, noise, LiveEvent("heard", text=cloud))
+        told = [str(e.fields["text"]) for e in app.of("voice_alert")[before:]]
+        assert any(cloud in text for text in told) and not any(noise in text for text in told)
+    finally:
+        await app.session.close()
+
+
+async def test_the_box_gets_the_transcript_and_not_longer_noise_from_this_computer():
+    app = App(spotter=FakeSpotter("OPEN SO FAR E AND FIND FLY TS TO ROW ME"))
+    await app.voice_on()
+    try:
+        app.live._reply_timeout_s = 0.02
+        await app.speak()
+        await app.backend.says(LiveEvent("heard", text="Open Safari and find flights to Rome"))
+        async with asyncio.timeout(3):
+            while not app.of("voice_request"):
+                await asyncio.sleep(0.005)
+        assert [e.fields["text"] for e in app.of("voice_request")] == ["Open Safari and find flights to Rome"]
+    finally:
+        await app.session.close()

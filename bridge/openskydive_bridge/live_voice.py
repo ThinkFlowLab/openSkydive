@@ -4168,8 +4168,8 @@ class LiveVoice:
 
     @staticmethod
     def _words_of(turn: "_Turn") -> str:
-        """The model's transcript, or this machine's where that has clearly more or is the only one."""
-        whole = [full for _, full in LiveVoice._uneven_hearings(turn)]
+        """The model's transcript, or this machine's where that has all of it and clearly more, or is the only one."""
+        whole = [full for short, full in LiveVoice._uneven_hearings(turn) if vd.has_words(full, short)]
         return whole[0] if whole else " ".join(turn.heard).strip() or turn.local_words.strip()
 
     def _ask_for_all(self, turn: "_Turn") -> None:
