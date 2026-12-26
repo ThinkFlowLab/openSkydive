@@ -173,11 +173,21 @@ def clicked(times: int) -> dict:
     ([LISTED, LOOKED, pictured(0), clicked(1), pictured(0)], None, ("click", CLICK)),
     ([LISTED, LOOKED, pictured(0), clicked(1), pictured(1)], None, ("finish", {"answer": "The mug is added."})),
     ([LISTED, LOOKED, pictured(0), clicked(1), LOOKED], None, ("look", {"app": 2})),
+    ([LISTED, LOOKED, pictured(0), clicked(1), pictured(1), clicked(1)], None, ("look", {"app": 2})),
+    ([LISTED, LOOKED, pictured(0), {"role": "tool", "content": "~\t7 button Add a mug"}], None, ("click", {**CLICK, "element": 7})),
     ([LISTED, LOOKED, pictured(0), clicked(3), pictured(0)], None, ("click", CLICK)),
     ([LISTED, LOOKED, pictured(0), clicked(4), pictured(0)], None, ("finish", {"answer": "The mug is added."})),
 ])
 def test_the_stand_in_clicks_until_the_latest_picture_shows_a_mug(told, at, action):
     assert decide([{"role": "system", "content": f"app=9 {TITLE}"}, *told], at) == action
+
+
+@pytest.mark.parametrize("colour, green", [((100, 161, 100), True), ((100, 160, 100), False), ((101, 161, 100), False), ((100, 161, 101), False)])
+def test_a_mug_shows_in_the_colour_of_the_page_below_its_button(colour, green):
+    page = Image.new("RGB", (100, 200))
+    page.putpixel((50, 160), colour)
+    page.save(out := io.BytesIO(), "PNG")
+    assert slow_click.shows_a_mug("data:image/png;base64," + base64.b64encode(out.getvalue()).decode()) is green
 
 
 @pytest.mark.parametrize("ended, counted, came", [
@@ -229,7 +239,7 @@ class Played:
                 self._post(op="click", n=state["n"], counted=counted, ms=0)
             self.shopper.asked[:] = [time.monotonic() + 0.3]
             other = {"type": "failed", "task": "another"}
-            for event in (other, {"type": "keys", "active": True}, {"type": "confirm", "id": 7, "preview": "a picture"}, {"type": self.ends_with}):
+            for event in (other, {"type": "keys", "active": False}, {"type": "keys", "active": True}, {"type": "confirm", "id": 7, "preview": "a picture"}, {"type": self.ends_with}):
                 self.q.put((0.0, json.dumps({"task": message["task"], **event})))
 
 
@@ -253,7 +263,7 @@ def test_every_kind_and_aim_is_tried_and_the_late_answer_comes_after_the_measure
     assert [(s["counts"], s["after"] > 0) for s in played.states] == [(True, False)] * 4 + [(True, True)] * 2 + [(False, False)] * 2
     assert [s["reacts"] for s in played.states] == [True, False] * 4  # the place that a point hits does not
     assert all(0.2 + LATE_S < s["after"] / 1000 < 0.4 + LATE_S for s in played.states[4:6])
-    assert played.shopper.at == [100, 200]
+    assert played.shopper.at == [100, 200] and all(r["seconds"] < 5 for r in rows)
     assert played.sent[:3] == [{"type": "start", "task": "slow1", "text": TASK, "mode": "act"}, {"type": "keys_ready", "task": "slow1"},
                                {"type": "answer", "task": "slow1", "id": 7, "allow": True}]
 
@@ -301,6 +311,8 @@ def test_the_whole_run_is_written_down_and_everything_it_opened_is_closed(more, 
     monkeypatch.setattr(slow_click, "_activate_pid_macos", lambda pid: began.append(pid))
     monkeypatch.setattr(slow_click, "COMES_FORWARD_S", 0.0)
     monkeypatch.setattr(slow_click.os, "environ", {})
+    if more:
+        (tmp_path / "a" / "b").mkdir(parents=True)  # an earlier run's
     monkeypatch.setattr("sys.argv", ["slow_click.py", "--out", str(tmp_path / "a" / "b"), "--repeats", "1"])
     assert slow_click.main() == code
     rows = json.loads((tmp_path / "a" / "b" / "trials.json").read_text())
@@ -308,7 +320,8 @@ def test_the_whole_run_is_written_down_and_everything_it_opened_is_closed(more, 
     assert slow_click.os.environ["OPENSKYDIVE_BRAIN"] == "qwen4-local" and slow_click.os.environ["OPENSKYDIVE_LOCATE"] == "off"
     assert [json.loads(line) for line in capsys.readouterr().out.splitlines()] == rows
     events = [json.loads(line) for line in (tmp_path / "a" / "b" / "events.jsonl").read_text().splitlines()]
-    assert len(events) == 32 and not any("preview" in event for event in events)
+    assert began[0].states[0] == {"n": 0, "counts": True, "after": 0, "reacts": False}
+    assert len(events) == 40 and not any("preview" in event for event in events)
 
 
 @pytest.mark.parametrize("system, program, shows, for_the_tree", [

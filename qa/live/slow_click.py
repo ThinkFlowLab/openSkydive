@@ -28,6 +28,7 @@ import threading
 import time
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import takewhile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -73,26 +74,26 @@ def _clicks(messages: list[dict]) -> int:
 def shows_a_mug(picture: str) -> bool:
     """Whether the page is green in this picture (a data URL), below its button."""
     image = Image.open(io.BytesIO(base64.b64decode(picture.partition(",")[2]))).convert("RGB")
-    red, green, blue = image.getpixel((image.width * 6 // 10, image.height * 6 // 10))
+    red, green, blue = image.getpixel((image.width // 2, image.height * 8 // 10))
     return green > red + 60 and green > blue + 60
 
 
-def _pictures(messages: list[dict]) -> list[str]:
-    """Those since the last click, the click's own included."""
-    clicks = [n for n, m in enumerate(messages) if _clicks([m])]
-    return [part["image_url"]["url"] for part in _parts(messages[clicks[-1] if clicks else 0:]) if part["type"] == "image_url"]
+def _newest_picture(messages: list[dict]) -> str | None:
+    """None when none came since the last click: the driver could not take one."""
+    since = takewhile(lambda message: not _clicks([message]), reversed(messages))
+    return next((part["image_url"]["url"] for message in since for part in reversed(_parts([message])) if part["type"] == "image_url"), None)
 
 
 def decide(messages: list[dict], at: list[int] | None) -> tuple[str, dict]:
     """The next action: click while no mug shows, then finish. ``at``: click there, not on the button's number."""
     text = "\n".join(part["text"] for part in _parts(messages) if part["type"] == "text")
     app, button = _last(rf"app=(\d+) [^\n]*{TITLE}", text), _last(rf"(\d+) button\b[^|\n]*?\b{BUTTON}\b", text)
-    pictures = _pictures(messages)
+    picture = _newest_picture(messages)
     if app is None:
         return "apps", {}
-    if button is None or not pictures:  # none since the last click: the driver could not take one
+    if button is None or picture is None:
         return "look", {"app": app}
-    if shows_a_mug(pictures[-1]) or _clicks(messages) >= CLICKS_MOST:
+    if shows_a_mug(picture) or _clicks(messages) >= CLICKS_MOST:
         return "finish", {"answer": "The mug is added."}
     # Named like no control, or the brain would click the control of that name instead of the point.
     return "click", {"app": app, **({"title": BUTTON, "element": button} if at is None else {"title": "Press here", "at": at})}
@@ -108,8 +109,6 @@ def _events(name: str, args: dict, number: int) -> Iterator[str]:
 
 class Shopper(ThreadingHTTPServer):
     """A chat-completions server on this computer that answers with ``decide``."""
-
-    daemon_threads = True
 
     def __init__(self) -> None:
         self.at: list[int] | None = None
