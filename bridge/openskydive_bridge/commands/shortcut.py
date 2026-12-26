@@ -22,6 +22,19 @@ class Shortcut:
     done: str
     done_zh: str
     retitles: bool = False  # it shows another page, so a new window title is the proof that it worked
+    times: int = 1  # how often the keys are pressed
+    may_mean_the_answer: bool = False  # right after the model's turn, "copy that" can mean what it did or said
+    only_in: frozenset[str] = frozenset()  # browsers, in lower case, where the keys mean this; empty: in all
+
+    def runs_in(self, browser: str) -> bool:
+        return not self.only_in or browser.casefold() in self.only_in
+
+
+CHROMIUM = frozenset({
+    "chrome", "google chrome", "google chrome beta", "google chrome canary", "google chrome dev", "chromium",
+    "msedge", "edge", "microsoft edge", "microsoft edge beta", "microsoft edge dev", "microsoft edge canary",
+    "brave", "brave browser", "brave browser beta", "brave browser nightly",
+})
 
 
 def ctrl_or_cmd(key: str) -> dict[str, str]:

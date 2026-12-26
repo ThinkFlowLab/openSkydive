@@ -268,6 +268,7 @@ class Session:
         self._undo_until: asyncio.TimerHandle | None = None  # when that is forgotten, once the request has ended
         # The recaps of the turns that the planner has not seen, for each task whose last turn is one of them.
         self._unheard: dict[str, deque[str]] = {}
+        self._last_without_model: str | None = None  # the task whose last turn was an instant command
         self._came_with = ("", "")  # the last follow-up's task and the recap that came with it
         self._voice_steers: list[tuple[str, str, asyncio.Future]] = []  # spoken changes that voice waits for
         self._spoken_changes: list[tuple[str, str]] = []  # those handed to the app and not yet sent on, also after that wait
@@ -394,6 +395,17 @@ class Session:
         await self._run_instant(command, step, started_at=started_at, target_lookup_ms=lookup_ms, build_step_ms=build_ms)
         return True
 
+    def _instant_intent(self, command: Command) -> instant_mod.Intent | None:
+        """The instant command that is asked for, unless its words can mean what the model just did or said."""
+        intent = instant_mod.match(command.text)
+        if intent is not None and intent.command.may_mean_the_answer and self._follows_the_model(command):
+            return None
+        return intent
+
+    def _follows_the_model(self, command: Command) -> bool:
+        """Whether the turn before this one was the model's, or cannot be told, as after a new start of the bridge."""
+        return command.type == "follow_up" and self._last_without_model != command.task
+
     async def _undone(self, command: Command) -> bool:
         """Whether the request asks to undo what the last one typed, which then runs here."""
         if self._driving is None or self._private or command.fields.get("early") is True:
@@ -436,8 +448,7 @@ class Session:
 
     async def _instant_step(self, command: Command) -> tuple[InstantStep, float, float] | None:
         """Match a finalized request and bind its concrete target window; None falls back to the planner."""
-        intent = instant_mod.match(command.text)
-        if intent is None:
+        if (intent := self._instant_intent(command)) is None:
             return None
         t_lookup = time.perf_counter()
         try:
@@ -488,6 +499,7 @@ class Session:
         build_step_ms: float = 0.0,
     ) -> None:
         self._asked_for = command.text
+        self._last_without_model = command.task
         self._unheard.setdefault(command.task, deque(maxlen=UNHEARD_MOST))
 
         async def recheck() -> str | None:
@@ -629,6 +641,7 @@ class Session:
     def _with_recaps(self, command: Command) -> str:
         """The request, after a recap of the turns that the agent, which gets it now, has not seen."""
         recaps = self._unheard.pop(command.task, ())
+        self._last_without_model = None
         return "\n".join(recaps) + CARRY_ON + command.text if recaps else command.text
 
     def _go_on_after_typing(self) -> None:

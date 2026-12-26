@@ -53,6 +53,9 @@ class FakeBrowser:
     def window(self) -> Window:
         return self._windows.pop(0) if len(self._windows) > 1 else self._windows[0]
 
+    def back_to_the_page(self) -> None:
+        self.returned = getattr(self, "returned", 0) + 1
+
     def others(self) -> list[tuple]:
         return list(self._others.pop(0) if len(self._others) > 1 else self._others[0])
 
@@ -116,6 +119,15 @@ def test_a_question_is_answered_once():
     assert [line["type"] for line in bridge.sent].count("answer") == 2
 
 
+def test_a_small_window_of_chromes_is_closed_after_its_command():
+    time, browser = Time(), FakeBrowser(ONE)
+    said = session(time, FakeBridge(time, [DONE], [DONE]), browser)
+    said.say(Step("a", nothing))
+    assert not hasattr(browser, "returned")
+    said.say(Step("b", nothing, opens_a_bubble=True))
+    assert browser.returned == 1
+
+
 def test_a_bridge_that_says_nothing_ends_after_forty_seconds():
     time = Time()
     said = session(time, FakeBridge(time, [None]), FakeBrowser(ONE))
@@ -148,6 +160,7 @@ def test_the_log_can_be_read_in_chinese():
 @pytest.mark.parametrize("step, windows, waited, right", (
     (Step("x", shows("Two")), (ONE, ONE, ONE, TWO), 0.125, True),
     (Step("x", shows("Two")), (ONE,), 8.0, False),
+    (Step("x", shows("Two"), within_s=30.0), (ONE,), 30.0, False),
     (Step("x", nothing), (ONE,), 1.0, True),
     (Step("x", nothing), (ONE, ONE, ONE, TWO), 1.0, False),
 ))

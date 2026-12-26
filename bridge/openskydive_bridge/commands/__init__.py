@@ -3,10 +3,10 @@
 A new command is an entry in its group, or a new module named in ``GROUPS``. It says what it is: it sends nothing by
 itself. ``instant.py`` finds the window, and the one path through the Authorizer runs it."""
 
-from . import tabs, zoom
+from . import pages, scroll, tabs, text, zoom
 from .shortcut import Shortcut
 
-GROUPS = (tabs, zoom)
+GROUPS = (tabs, pages, scroll, text, zoom)
 ALL: dict[str, Shortcut] = {command.action: command for group in GROUPS for command in group.COMMANDS}
 
 

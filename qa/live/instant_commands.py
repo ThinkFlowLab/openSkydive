@@ -121,6 +121,8 @@ class Step:
     asks: bool = False  # openSkydive asks first; the run says yes
     asks_model: bool = False
     mode: Literal["act", "dry"] = "act"
+    within_s: float = 8.0  # the page can change later than the bridge says that the command ended
+    opens_a_bubble: bool = False  # Chrome shows a small window of its own over the page, which the run closes afterwards
 
 
 # The window under test opens with the pages One (reached from Before), Two and Three; Three has a text field with "abc".
@@ -132,15 +134,49 @@ STEPS = (
     Step("下一个标签页", shows("Three")),
     Step("go to the next tab", shows("One")),
     Step("上一个标签页", shows("Three")),
+    Step("tab 2", shows("Two")),
+    Step("切换到第一个标签页", shows("One")),
+    Step("go to the last tab", shows("Three")),
+    Step("the first tab", shows("One")),
     Step("zoom in", zooms("in")),
     Step("放大", zooms("in")),
     Step("zoom out", zooms("out")),
     Step("reset zoom", zooms("base")),
     Step("缩小", zooms("out")),
     Step("恢复默认大小", zooms("base")),
+    Step("scroll down", scrolls("down")),
+    Step("scroll down a little", scrolls("down")),
+    Step("往上一点", scrolls("up")),
+    Step("scroll up", scrolls("up")),
+    Step("滚动到底部", scrolls("bottom")),
+    Step("scroll to the top", scrolls("top")),
     Step("next tab", nothing, mode="dry"),
     Step("next tab and reload", nothing, asks_model=True),
-    Step("next tab", shows("One")),
+    Step("refresh the page", loads_again),
+    Step("刷新页面", loads_again),
+    Step("go back", shows("Before")),
+    Step("前进", shows("One")),
+    Step("bookmark this page", bookmarks, opens_a_bubble=True, within_s=30.0),  # Chrome writes its file when it likes
+    Step("tab 3", shows("Three")),
+    Step("select all", nothing),
+    Step("copy that", nothing),
+    Step("粘贴", text("abc")),
+    Step("paste", text("abcabc")),
+    Step("undo", text("abc")),
+    Step("重做", text("abcabc")),
+    Step("全选", nothing),
+    Step("cut that", text("")),
+    Step("撤销", text("abcabc")),
+    Step("open a new tab", tabs(+1, "New Tab")),
+    Step("close this tab", tabs(-1, "Three"), asks=True),
+    Step("关闭标签页", tabs(-1, "Two"), asks=True),
+    Step("reopen the closed tab", tabs(+1, "Three")),
+    Step("show the downloads page", tabs(+1, "Download history")),
+    Step("open the history", tabs(+1, "History")),
+    Step("tab one", shows("One")),
+    Step("地址栏", leaves_the_page),
+    Step("tab two", shows("Two")),
+    Step("find on this page", leaves_the_page),
 )
 
 

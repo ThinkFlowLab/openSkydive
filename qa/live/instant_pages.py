@@ -170,6 +170,14 @@ class Browser:
     def window(self) -> Window:
         return self._until(lambda: window_in(self._devtools.looks(), self._others, bookmarks_in(self._profile)), "no page was in front")
 
+    def back_to_the_page(self) -> None:
+        """Clicks the page's margin, as a person would to close a small window of Chrome's."""
+        front = next(look["id"] for look in self._devtools.looks() if look["window"] not in self._others and look["shown"])
+        page_shown = next(target for target in self._devtools.targets() if target["id"] == front)
+        self._devtools.ask(page_shown, "Page.bringToFront", {})
+        for kind in ("mousePressed", "mouseReleased"):
+            self._devtools.ask(page_shown, "Input.dispatchMouseEvent", {"type": kind, "x": 5, "y": 5, "button": "left", "clickCount": 1})
+
     def others(self) -> list[tuple]:
         """What the other windows show, to see that no command reached them."""
         return [(look["title"], look["width"], look["scroll"], look["loaded"])

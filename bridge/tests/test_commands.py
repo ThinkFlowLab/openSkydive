@@ -1,17 +1,39 @@
 """Every instant command, whatever its module: its words are its own, it can run on each system, and its texts exist."""
 
+import contextlib
+import io
 import json
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from openskydive_bridge import commands
+from openskydive_bridge import code_check, commands, driver_patches, session as session_mod
 from openskydive_bridge.commands.shortcut import Shortcut, ctrl_or_cmd, everywhere, sentence
-from openskydive_bridge.instant import VERIFIED_PLATFORMS
+from openskydive_bridge.driver import Driving
+from openskydive_bridge.gate import keys_to_front, takes_over_input
+from openskydive_bridge.instant import ABORT_PREFIX, MARKER_PRESSED, VERIFIED_PLATFORMS, Intent, Target, build_step, match, plan
 from openskydive_bridge.plan_steps import unreadable_chord
+from openskydive_bridge.protocol import Command, Event
+from openskydive_bridge.scope import EveryApp, OneApp
+from openskydive_bridge.session import Session
+from tests.test_instant import FakeDesktop, RecordingPlanner, _auto_ack_keys, _wait_for
 
 MESSAGES = json.loads(Path(commands.__file__).parents[1].joinpath("messages.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture(autouse=True)
+def _a_system_that_runs_them(monkeypatch):
+    """Sessions here run the commands also where the tests run on Linux."""
+    if session_mod.PLATFORM not in VERIFIED_PLATFORMS:
+        monkeypatch.setattr(session_mod, "PLATFORM", "darwin")
+
+
+@pytest.fixture(autouse=True)
+def _driver_with_real_keys(monkeypatch):
+    """These tests build Windows steps on every system, also beside a driver that has no patch 0063."""
+    monkeypatch.setattr(driver_patches, "offers_real_keys", lambda: True)
 
 
 @pytest.fixture(params=commands.ALL.values(), ids=lambda command: command.action)
@@ -54,3 +76,244 @@ def test_a_sentence_matches_as_a_whole_in_any_of_its_ways():
 def test_keys_by_system():
     assert ctrl_or_cmd("r") == {"darwin": "cmd+r", "win32": "ctrl+r"}
     assert everywhere("end") == {"darwin": "end", "win32": "end"}
+
+
+def test_a_command_for_some_browsers_is_none_in_the_others():
+    downloads = commands.ALL["downloads"]
+    assert downloads.runs_in("Google Chrome") and not downloads.runs_in("Safari")
+    assert commands.ALL["go_back"].runs_in("Safari")
+
+
+@pytest.mark.parametrize("words, action", (
+    ("go back", "go_back"), ("back", "go_back"), ("后退", "go_back"), ("返回上一页", "go_back"),
+    ("go forward", "go_forward"), ("前进", "go_forward"), ("forward", None),
+    ("refresh the page", "reload"), ("reload", "reload"), ("刷新", "reload"), ("刷新页面", "reload"),
+    ("go to the browser's home page", "home_page"), ("浏览器主页", "home_page"), ("go to the home page", None), ("主页", None),
+    ("go to the address bar", "address_bar"), ("地址栏", "address_bar"),
+    ("find on this page", "find_on_page"), ("页内查找", "find_on_page"),
+    ("bookmark this page", "bookmark"), ("收藏这个网页", "bookmark"), ("收藏", None), ("添加书签", "bookmark"),
+    ("show the browser's downloads", "downloads"), ("open the downloads page", "downloads"), ("打开浏览器下载内容", "downloads"),
+    ("show my downloads", None), ("打开下载内容", None),
+    ("open the history", "history"), ("打开历史记录", "history"),
+    ("open a new tab", "new_tab"), ("新建标签页", "new_tab"), ("打开一个新的标签页", "new_tab"),
+    ("close this tab", "close_tab"), ("关闭当前标签页", "close_tab"), ("关掉这个标签页", "close_tab"),
+    ("reopen the last closed tab", "reopen_tab"), ("恢复刚才关闭的标签页", "reopen_tab"),
+    ("switch to the last tab", "last_tab"), ("最后一个标签页", "last_tab"),
+    ("tab 3", "tab_3"), ("go to tab three", "tab_3"), ("the third tab", "tab_3"), ("切换到第三个标签页", "tab_3"), ("第3个标签页", "tab_3"),
+    ("tab 9", None), ("tab 33", None),
+    ("scroll down", "scroll_down"), ("scroll", "scroll_down"), ("向下滚动", "scroll_down"), ("往下翻一页", "scroll_down"),
+    ("scroll up", "scroll_up"), ("向上滚动", "scroll_up"),
+    ("scroll down a little", "scroll_down_little"), ("往下一点", "scroll_down_little"), ("向下滚动一点儿", "scroll_down_little"),
+    ("scroll up a bit", "scroll_up_little"), ("向上一点", "scroll_up_little"),
+    ("scroll to the top", "scroll_top"), ("back to top", "scroll_top"), ("回到顶部", "scroll_top"), ("滚动到顶部", "scroll_top"),
+    ("scroll all the way down", "scroll_bottom"), ("滚动到底部", "scroll_bottom"),
+    ("copy that", "copy"), ("复制", "copy"), ("paste it here", "paste"), ("粘贴", "paste"), ("cut", None), ("剪切", "cut"),
+    ("select everything", "select_all"), ("全选", "select_all"), ("undo", "undo"), ("撤销", "undo"), ("redo that", "redo"), ("重做", "redo"),
+    ("next page", None), ("下一页", None), ("back to the first tab", None), ("close all tabs", None),
+    ("copy the file to my desktop", None), ("undo everything since yesterday", None), ("search the page for cats", None),
+))
+def test_what_each_sentence_asks_for(words, action):
+    found = commands.asked(words)
+    assert (found and found.action) == action
+
+
+@pytest.mark.parametrize("words", (
+    "don't scroll down", "do not close this tab", "never reload", "why go back?", "close this tab?", "should I reload",
+    "不要关闭标签页", "别刷新", "请不要后退", "刷新吗", "怎么撤销", "scroll down and reload", "go back then copy",
+    "close this tab, then the next tab", "后退然后刷新", "复制并且粘贴", "reload until it works",
+))
+def test_a_negation_a_question_or_a_second_wish_is_for_the_model(words):
+    assert match(words) is None
+
+
+CHROME = Target("Google Chrome", window=7, title="Docs - Google Chrome", visible_count=1)
+
+
+@pytest.mark.parametrize("cached", (None, (3, 4)))
+@pytest.mark.parametrize("platform", sorted(VERIFIED_PLATFORMS))
+def test_it_becomes_a_step_that_sends_its_keys_to_that_window_only(command, platform, cached):
+    step = build_step(Intent(command), target=CHROME, scope=EveryApp(), platform=platform, cached_binding=cached)
+    assert step is not None
+    sent = [line.strip() for line in step.code.splitlines() if ".press_key(" in line]
+    assert len(sent) == command.times and len(set(sent)) == 1  # the first of them may be tried twice (_presses)
+    assert json.dumps(command.keys[platform]) in sent[0] and "window=" in sent[0]
+    assert not takes_over_input(step.code) and not keys_to_front(step.code) and code_check.check(step.code) is None
+
+
+def test_private_mode_sends_the_keys_as_often():
+    step = plan("scroll down a little", target=CHROME, scope=OneApp("Google Chrome"), platform="darwin")
+    assert step is not None and step.code.count('app.press_key("down")') == 4
+
+
+def test_only_closing_a_tab_asks_first():
+    asks = {action for action, command in commands.ALL.items() for platform in VERIFIED_PLATFORMS
+            if (step := build_step(Intent(command), target=CHROME, scope=EveryApp(), platform=platform)) and step.risky}
+    assert asks == {"close_tab"}
+
+
+def test_a_browser_with_other_keys_for_it_gets_the_model():
+    assert plan("show the downloads page", target=Target("Safari", window=7), scope=EveryApp(), platform="darwin") is None
+    assert plan("show the downloads page", target=CHROME, scope=EveryApp(), platform="darwin") is not None
+
+
+class Refusing:
+    """A browser window whose driver refuses the first presses, saying each time whether anything was sent."""
+
+    def __init__(self, *errors: str) -> None:
+        self._errors, self.sent, self.tried = list(errors), 0, 0
+
+    def press_key(self, keys: str, **_: object) -> None:
+        self.tried += 1
+        if self._errors and (error := self._errors.pop(0)):
+            raise RuntimeError(error)
+        self.sent += 1
+
+
+UNSENT, PERHAPS = "context is not ready\nEffect: none", "lost the window\nEffect: possible"
+
+
+def pressed(words: str, *errors: str) -> tuple[Refusing, str, str]:
+    """(the window, what the script printed, its error)"""
+    step = build_step(match(words), target=CHROME, scope=EveryApp(), platform="darwin", cached_binding=(3, 4))
+    window, said, error = Refusing(*errors), io.StringIO(), ""
+    computer = SimpleNamespace(app=lambda ref: window, list_windows=lambda app_name: SimpleNamespace(windows=(), stop_reasons=()))
+    with contextlib.redirect_stdout(said):
+        try:
+            exec(step.code, {"computer": computer})  # noqa: S102 - our own generated code
+        except RuntimeError as raised:
+            error = str(raised)
+    return window, said.getvalue(), error
+
+
+@pytest.fixture(autouse=True)
+def no_waits(monkeypatch):
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+
+
+def test_a_first_press_that_sent_nothing_is_tried_once_more():
+    window, said, error = pressed("zoom in", UNSENT)
+    assert (window.sent, error) == (1, "") and MARKER_PRESSED in said.splitlines()
+
+
+@pytest.mark.parametrize("words, errors, tried", (
+    ("zoom in", (UNSENT, UNSENT), 2),
+    ("zoom in", (PERHAPS,), 1),
+    ("scroll down a little", ("", UNSENT), 2),
+))
+def test_a_press_that_may_have_been_sent_is_never_sent_again(words, errors, tried):
+    window, _, error = pressed(words, *errors)
+    assert (window.tried, error) == (tried, errors[-1])
+
+
+@pytest.mark.parametrize("told, handed_over", ((UNSENT, True), ("driver exited", False)))
+@pytest.mark.asyncio
+async def test_the_agent_gets_the_request_only_when_nothing_was_sent(told, handed_over):
+    events: list[Event] = []
+    planner = RecordingPlanner()
+    session = Session(planner, lambda _: None, confirm=True, driving=Driving(FakeDesktop(is_error=True, error_text=told), lambda _: None),
+                      scope=EveryApp(), instant=True, instant_target=lambda: CHROME)
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+    await session.handle(Command("start", {"task": "t", "text": "zoom in", "mode": "act"}))
+    await _wait_for(events, "done" if handed_over else "failed")
+    await session.close()
+    assert len(planner.queries) == int(handed_over)
+
+
+def listed(*titles: str | None, front: bool = True) -> SimpleNamespace:
+    return SimpleNamespace(stop_reasons=(), windows=tuple(
+        SimpleNamespace(app_id=5, window_ref=ref, title=title, app_is_foreground=front) for ref, title in enumerate(titles, 1)))
+
+
+@pytest.mark.parametrize("catalogue, count, sent_to", (
+    (listed("One", "Other"), 2, 1),
+    (listed(None, "One", "Other"), 3, 2),  # the address bar's own window lies over its browser window
+    (listed("One", "Other"), 3, None),  # a window on screen that the driver does not list
+    (listed(None, "One", "Other"), 4, None),
+    (listed(None, "One", "Other"), None, None),
+    (listed(None, "One", "Other", front=False), 3, None),
+))
+def test_a_mac_window_whose_title_is_not_known_is_the_first_one_with_a_title(catalogue, count, sent_to):
+    step = plan("tab 2", target=Target("Google Chrome", 7, title=None, visible_count=count), scope=EveryApp(), platform="darwin")
+    sent, said = [], io.StringIO()
+    app = SimpleNamespace(press_key=lambda keys, *, window, **_: sent.append(window))
+    with contextlib.redirect_stdout(said):
+        exec(step.code, {"computer": SimpleNamespace(app=lambda ref: app, list_windows=lambda app_name: catalogue)})  # noqa: S102 - our own code
+    assert sent == ([] if sent_to is None else [sent_to])
+    assert (ABORT_PREFIX in said.getvalue()) is (sent_to is None)
+
+
+def test_windows_never_tries_a_press_again():
+    """The permission for the real keyboard ends with the first try; the driver's messages would press the key without Ctrl."""
+    for cached in (None, (3, 4)):
+        step = build_step(match("next tab"), target=CHROME, scope=EveryApp(), platform="win32", cached_binding=cached)
+        assert step.real_keys == "ctrl+tab" and step.code.count(".press_key(") == 1 and "except Exception" not in step.code
+
+
+@pytest.mark.parametrize("lists, sent, looks", (
+    ((listed("One"),), [1], 1),
+    ((listed(), listed("One")), [1], 2),
+    ((SimpleNamespace(stop_reasons=("a window changed",), windows=()), listed("One")), [1], 2),
+    ((listed(), listed()), [], 2),
+))
+def test_a_window_that_is_not_listed_is_looked_for_once_more(lists, sent, looks):
+    step = plan("zoom in", target=Target("Google Chrome", 7, title=None, visible_count=1), scope=EveryApp(), platform="darwin")
+    pressed, left, said = [], list(lists), io.StringIO()
+    app = SimpleNamespace(press_key=lambda keys, *, window, **_: pressed.append(window))
+    with contextlib.redirect_stdout(said):
+        exec(step.code, {"computer": SimpleNamespace(app=lambda ref: app, list_windows=lambda app_name: left.pop(0))})  # noqa: S102
+    assert (pressed, len(lists) - len(left)) == (sent, looks)
+    assert (ABORT_PREFIX in said.getvalue()) is (not sent)
+
+
+def test_which_commands_are_proven_by_a_new_window_title():
+    proven = {action for action, command in commands.ALL.items() if command.retitles}
+    assert proven == {"next_tab", "prev_tab", "last_tab", "new_tab", "close_tab", "reopen_tab", "go_back", "go_forward", "home_page",
+                      "downloads", "history", *(f"tab_{number}" for number in range(1, 9))}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("before, words, at_once", (
+    ("write the summary", "copy that", False), ("write the summary", "undo that", False), ("write the summary", "undo", False),
+    ("write the summary", "bookmark it", False), ("write the summary", "scroll down", True),
+    ("select all", "copy that", True), ("zoom in", "undo", True),
+))
+async def test_words_that_can_mean_the_models_answer_go_to_it_right_after_its_turn(before, words, at_once):
+    events: list[Event] = []
+    planner, desktop = RecordingPlanner(), FakeDesktop()
+    session = Session(planner, lambda _: None, confirm=True, driving=Driving(desktop, lambda _: None), scope=EveryApp(), instant=True,
+                      instant_target=lambda: CHROME)
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+    await session.handle(Command("start", {"task": "t", "text": before, "mode": "act"}))
+    await _wait_for(events, "done")
+    keys, asked = len(desktop.calls), len(planner.queries)
+    events.clear()
+    await session.handle(Command("follow_up", {"task": "t", "text": words, "mode": "act"}))
+    await _wait_for(events, "done")
+    await session.close()
+    assert (len(desktop.calls) - keys, len(planner.queries) - asked) == ((1, 0) if at_once else (0, 1))
+
+
+@pytest.mark.asyncio
+async def test_after_the_model_took_over_a_command_the_turn_is_the_models():
+    """The driver refused "zoom in", so the model did it: "undo" can mean what it did."""
+    events: list[Event] = []
+    planner, desktop = RecordingPlanner(), FakeDesktop(is_error=True, error_text=UNSENT)
+    session = Session(planner, lambda _: None, confirm=True, driving=Driving(desktop, lambda _: None), scope=EveryApp(), instant=True,
+                      instant_target=lambda: CHROME)
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+    for kind, words in (("start", "zoom in"), ("follow_up", "undo")):
+        events.clear()
+        await session.handle(Command(kind, {"task": "t", "text": words, "mode": "act"}))
+        await _wait_for(events, "done")
+    await session.close()
+    assert len(desktop.calls) == 1 and len(planner.queries) == 2
+
+
+@pytest.mark.parametrize("titles", ((None, "One", "Other"), (None, "One")))
+def test_closing_a_tab_does_not_go_to_a_window_that_is_only_the_likely_one(titles):
+    windows = listed(*titles)
+    step = plan("close this tab", target=Target("Google Chrome", 7, title=None, visible_count=len(titles)), scope=EveryApp(), platform="darwin")
+    said, computer = io.StringIO(), SimpleNamespace(list_windows=lambda app_name: windows)
+    with contextlib.redirect_stdout(said):
+        exec(step.code, {"computer": computer})  # noqa: S102 - our own generated code
+    assert ABORT_PREFIX + "ambiguous" in said.getvalue().splitlines()

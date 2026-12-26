@@ -61,6 +61,7 @@ MARKER_SENT = "INSTANT_SENT"
 TIMING_PREFIX = "INSTANT_TIMING "
 BINDING_PREFIX = "INSTANT_BINDING "
 WINDOW_CACHE_TTL_S = 15.0
+RETRY_AFTER_S = 0.3
 MARKER_PRESSED = "INSTANT_PRESSED"  # from here on something was sent
 NOTHING_SENT = "Effect: none"  # a line of its own in the driver's errors
 
@@ -370,6 +371,26 @@ def target_matches(bound: Target, current: Target | None, scope: Scope) -> Messa
     return None
 
 
+def _presses(app: str, chord: str, rest: str, times: int, retry: bool, indent: str = "") -> list[str]:
+    """The lines that press the keys, each to the app and never to whatever is in front.
+
+    With ``retry`` the first press is tried once more when the driver says that it sent nothing: its first call can come before
+    it is ready. Not on Windows, where the permission for the real keyboard ends with the first try."""
+    press = f"{app}.press_key({json.dumps(chord)}{rest})"
+    first = [
+        "for last in (False, True):",
+        "    try:",
+        f"        {press}",
+        "        break",
+        "    except Exception as error:",
+        f"        if last or {json.dumps(NOTHING_SENT)} not in map(str.strip, str(error).splitlines()):",
+        "            raise",
+        f"        time.sleep({RETRY_AFTER_S})",
+    ] if retry else [press]
+    lines = [*first, f"print({json.dumps(MARKER_PRESSED)})", *[press] * (times - 1)]
+    return [indent + line for line in lines]
+
+
 def _build_every_app_code(
     app_name: str,
     chord: str,
@@ -377,6 +398,9 @@ def _build_every_app_code(
     *,
     visible_count: int | None = None,
     verify_tab_change: bool,
+    times: int,
+    retry: bool,
+    surely: bool,
     skip_postwrite_observe: bool = False,
 ) -> str:
     """Build a metadata-only window-catalogue lookup + directed press_key script for macOS/Windows.
@@ -386,14 +410,18 @@ def _build_every_app_code(
     optionally checks for a title change after tab switching.
     """
     app_lit = json.dumps(app_name, ensure_ascii=False)
-    chord_lit = json.dumps(chord, ensure_ascii=False)
     title_lit = json.dumps(title, ensure_ascii=False) if title else "None"
     count_lit = str(int(visible_count)) if visible_count is not None and visible_count > 0 else "None"
     obs_arg = ', observe="none"' if skip_postwrite_observe else ""
     lines = [
         "import time",
         "t0 = time.perf_counter()",
-        f"cat = computer.list_windows(app_name={app_lit})",
+        # A window whose page changes at this moment can be missing from the list: nothing is sent yet, so it is looked at again.
+        "for last in (False, True):",
+        f"    cat = computer.list_windows(app_name={app_lit})",
+        "    if last or (cat.windows and not cat.stop_reasons):",
+        "        break",
+        f"    time.sleep({RETRY_AFTER_S})",
         "lookup_ms = (time.perf_counter() - t0) * 1000.0",
         "if cat.stop_reasons:",
         f"    print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)))",
@@ -426,9 +454,11 @@ def _build_every_app_code(
         "        row = cat.windows[0]",
         "    else:",
         "        candidates = [r for r in cat.windows if r.title] or list(cat.windows)",
-        "        if len(candidates) == 1:",
+        f"        if len(candidates) == 1{' == len(cat.windows)' if surely else ''}:",
         "            row = candidates[0]",
-        "        elif expected_count is not None and len(candidates) == expected_count:",
+        # On screen, a browser's window without a title counts too: Chrome has one while its address bar is in use.
+        # What asks first can lose something, and does not go to a window that is only the likely one.
+        f"        elif expected_count in (len(candidates){'' if surely else ', len(cat.windows)'},):",
         "            if candidates[0].app_is_foreground is True:",
         "                row = candidates[0]",
         "            else:",
@@ -440,8 +470,7 @@ def _build_every_app_code(
         f"        print({json.dumps(ABORT_PREFIX)} + abort)",
         "    else:",
         "        t1 = time.perf_counter()",
-        f"        computer.app(row.app_id).press_key({chord_lit}, window=row.window_ref{obs_arg})",
-        f"        print({json.dumps(MARKER_PRESSED)})",
+        *_presses("computer.app(row.app_id)", chord, f", window=row.window_ref{obs_arg}", times, retry, " " * 8),
         "        input_ms = (time.perf_counter() - t1) * 1000.0",
         f"        print({json.dumps(BINDING_PREFIX)} + 'app_id=' + str(row.app_id) + ' window_ref=' + str(row.window_ref))",
     ]
@@ -478,6 +507,8 @@ def _build_cached_every_app_code(
     app_id: int,
     window_ref: int,
     verify_tab_change: bool,
+    times: int,
+    retry: bool,
     before_title: str | None = None,
     skip_postwrite_observe: bool = False,
 ) -> str:
@@ -488,7 +519,6 @@ def _build_cached_every_app_code(
     When no trustworthy pre-action title is available, emits ``MARKER_SENT`` only.
     """
     app_lit = json.dumps(app_name, ensure_ascii=False)
-    chord_lit = json.dumps(chord, ensure_ascii=False)
     obs_arg = ', observe="none"' if skip_postwrite_observe else ""
     aid = int(app_id)
     wref = int(window_ref)
@@ -496,8 +526,7 @@ def _build_cached_every_app_code(
         return "\n".join([
             "import time",
             "t1 = time.perf_counter()",
-            f"computer.app({aid}).press_key({chord_lit}, window={wref}{obs_arg})",
-            f"print({json.dumps(MARKER_PRESSED)})",
+            *_presses(f"computer.app({aid})", chord, f", window={wref}{obs_arg}", times, retry),
             "input_ms = (time.perf_counter() - t1) * 1000.0",
             f"print({json.dumps(BINDING_PREFIX)} + 'app_id={aid} window_ref={wref}')",
             f"print({json.dumps(TIMING_PREFIX)} + 'input=' + str(round(input_ms, 1)))",
@@ -508,8 +537,7 @@ def _build_cached_every_app_code(
         "import time",
         f"before = {before_lit}",
         "t1 = time.perf_counter()",
-        f"computer.app({aid}).press_key({chord_lit}, window={wref}{obs_arg})",
-        f"print({json.dumps(MARKER_PRESSED)})",
+        *_presses(f"computer.app({aid})", chord, f", window={wref}{obs_arg}", times, retry),
         "input_ms = (time.perf_counter() - t1) * 1000.0",
         "t2 = time.perf_counter()",
         f"after = computer.list_windows(app_name={app_lit})",
@@ -523,14 +551,13 @@ def _build_cached_every_app_code(
     ])
 
 
-def _build_one_app_code(app_name: str, chord: str, title: str | None) -> str:
+def _build_one_app_code(app_name: str, chord: str, title: str | None, times: int) -> str:
     """Build a Private-mode (OneApp) script using only ``computer.app(app_name)``.
 
     Calls ``app.read(view="tree")`` first so a fresh worker has a delivered input context,
     refuses ambiguous multi-window states, and dispatches ``app.press_key(chord)`` only.
     """
     app_lit = json.dumps(app_name, ensure_ascii=False)
-    chord_lit = json.dumps(chord, ensure_ascii=False)
     title_lit = json.dumps(title, ensure_ascii=False) if title else "None"
     lines = [
         f"app = computer.app({app_lit})",
@@ -541,7 +568,7 @@ def _build_one_app_code(app_name: str, chord: str, title: str | None) -> str:
         "if multi and (expected is None or sum(1 for h in headers if expected in h) != 1):",
         f"    print({json.dumps(ABORT_PREFIX + 'ambiguous')})",
         "else:",
-        f"    app.press_key({chord_lit})",
+        *[f"    app.press_key({json.dumps(chord)})"] * times,
         f"    print({json.dumps(MARKER_SENT)})",
     ]
     return "\n".join(lines)
@@ -563,10 +590,10 @@ def _on_the_keyboard(chord: str, platform: str) -> str | None:
     return chord if platform == "win32" else None
 
 
-def _takes_shortcuts(app_name: str, platform: str, scope: Scope) -> bool:
-    """False where the driver's messages would press a plain Tab in a browser that is in front: on Windows without real keys,
-    which Private mode does not use."""
-    if not is_browser(app_name):
+def _takes_shortcuts(app_name: str, command: Shortcut, platform: str, scope: Scope) -> bool:
+    """False where the browser has other keys for the command, and where the driver's messages would press a plain Tab in a
+    browser that is in front: on Windows without real keys, which Private mode does not use."""
+    if not is_browser(app_name) or not command.runs_in(app_name):
         return False
     if platform != "win32":
         return True
@@ -597,7 +624,7 @@ def build_step(
         # Use the exact shared app name expected by OneApp._binds_app.
         app_name = scope.name
 
-    if not _takes_shortcuts(app_name, plat, scope):
+    if not _takes_shortcuts(app_name, intent.command, plat, scope):
         return None
 
     chord = intent.command.keys[plat]
@@ -605,7 +632,7 @@ def build_step(
     bound_app: int | None = None
     skip_observe = False
     if isinstance(scope, OneApp):
-        code = _build_one_app_code(app_name, chord, clean_title)
+        code = _build_one_app_code(app_name, chord, clean_title, intent.command.times)
     else:
         verify_tab = intent.command.retitles
         skip_observe = (
@@ -621,6 +648,8 @@ def build_step(
                 app_id=cached_binding[0],
                 window_ref=cached_binding[1],
                 verify_tab_change=verify_tab,
+                times=intent.command.times,
+                retry=plat != "win32",
                 before_title=clean_title,
                 skip_postwrite_observe=skip_observe,
             )
@@ -631,6 +660,9 @@ def build_step(
                 clean_title,
                 visible_count=target.visible_count if plat == "darwin" else None,
                 verify_tab_change=verify_tab,
+                times=intent.command.times,
+                retry=plat != "win32",
+                surely=normalize_chord(chord) in _RISKY_CHORDS,
                 skip_postwrite_observe=skip_observe,
             )
 

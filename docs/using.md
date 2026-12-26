@@ -270,10 +270,27 @@ It goes through the same safety gate, Private mode, Pause and **Esc Esc** as eve
 
 ## Instant commands (no model call)
 
-Finalized browser tab and zoom commands run locally on macOS and Windows without calling a model when the target window is a verified web browser:
+These commands run on your computer without calling a model when the window in front is a web browser openSkydive knows:
 
-- **Tabs**: `next tab`, `previous tab`, `prev tab`, `switch to next tab`, `下一个标签页`, `上一个标签页`, `切到下一个标签页`.
-- **Zoom**: `zoom in`, `zoom out`, `reset zoom`, `放大`, `缩小`, `恢复默认大小`, `重置缩放`.
+- **Tabs**: `next tab`, `previous tab`, `tab 3`, `the last tab`, `new tab`, `close this tab` (asks first), `reopen the closed tab`,
+  `下一个标签页`, `切换到第三个标签页`, `新建标签页`, `关闭标签页`, `恢复标签页`.
+- **Page**: `go back`, `go forward`, `refresh the page`, `go to the address bar`, `find on this page`, `bookmark this page`, `后退`, `前进`, `刷新`,
+  `地址栏`, `页内查找`, `收藏这个网页`. In Chrome, Edge, Brave and Chromium also `the browser's home page`, `the downloads page` with `open` or `show`
+  before it, and `open the history`.
+- **Scrolling**: `scroll down`, `scroll up`, `scroll down a little`, `scroll to the top`, `scroll to the bottom`, `向下滚动`, `往上一点`, `回到顶部`,
+  `滚动到底部`.
+- **Zoom**: `zoom in`, `zoom out`, `reset zoom`, `放大`, `缩小`, `恢复默认大小`.
+- **Text**: `select all`, `copy that`, `cut that`, `paste`, `undo`, `redo`, `全选`, `复制`, `剪切`, `粘贴`, `撤销`, `重做`.
+
+The words must be the whole request. `next page` goes to the model: it can mean the browser or a list of results. Right after a task
+that the model did, `copy that`, `cut`, `paste`, `undo`, `redo` and `bookmark this page` go to the model too, because they can mean what it did or said.
+
+`bookmark this page` runs in Chrome, Edge, Brave, Chromium, Safari and Firefox. `refresh the page`, `go back`, `go forward` and the home page do not ask, as when you press the button yourself. A page that does not warn can lose what
+you typed in a form.
+
+Scrolling presses the page's own keys (Page Down, the arrows, Home and End). In a text field, a list or a slider that has the
+keyboard, they move there or change its value, and the page does not scroll. On a Mac keyboard without `[` and `]` keys, such as the German one, `go back` and `go forward`
+go to the model.
 
 A command also runs this way when you give it after a finished task, so you can say several in a row.
 

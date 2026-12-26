@@ -221,29 +221,12 @@ def test_first_pr_tab_and_zoom_matches(text, expected_action):
 
 
 @pytest.mark.parametrize("text", [
-    # Deferred commands (must stay on planner in first PR)
+    # Not commands
     "下一页",
     "上一页",
-    "page down",
-    "page up",
-    "scroll down",
-    "scroll up",
-    "往下滚",
     "again",
     "a little more",
-    "reload",
-    "刷新",
-    "刷新页面",
-    "go back",
-    "后退",
-    "go forward",
-    "前进",
-    "new tab",
-    "新建标签页",
     "find",
-    "页内查找",
-    "undo",
-    "撤销",
     # Negations & questions
     "don't zoom in",
     "do not switch to next tab",

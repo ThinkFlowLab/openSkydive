@@ -5694,6 +5694,237 @@ data-chip: Expand · K1
 + title: Reset zoom
 + Reset zoom
 
+## step.goBack
+(as before, but)
+- title: Reset zoom
+- Reset zoom
++ title: Go back
++ Go back
+
+## step.goForward
+(as before, but)
+- title: Go back
+- Go back
++ title: Go forward
++ Go forward
+
+## step.reload
+(as before, but)
+- title: Go forward
+- Go forward
++ title: Reload the page
++ Reload the page
+
+## step.homePage
+(as before, but)
+- title: Reload the page
+- Reload the page
++ title: Go to the home page
++ Go to the home page
+
+## step.addressBar
+(as before, but)
+- title: Go to the home page
+- Go to the home page
++ title: Go to the address bar
++ Go to the address bar
+
+## step.findOnPage
+(as before, but)
+- title: Go to the address bar
+- Go to the address bar
++ title: Open the search on this page
++ Open the search on this page
+
+## step.bookmark
+(as before, but)
+- title: Open the search on this page
+- Open the search on this page
++ title: Bookmark this page
++ Bookmark this page
+
+## step.downloads
+(as before, but)
+- title: Bookmark this page
+- Bookmark this page
++ title: Show the browser's downloads
++ Show the browser's downloads
+
+## step.history
+(as before, but)
+- title: Show the browser's downloads
+- Show the browser's downloads
++ title: Show the browser history
++ Show the browser history
+
+## step.scrollDown
+(as before, but)
+- title: Show the browser history
+- Show the browser history
++ title: Scroll down
++ Scroll down
+
+## step.scrollUp
+(as before, but)
+- title: Scroll down
+- Scroll down
++ title: Scroll up
++ Scroll up
+
+## step.scrollDownLittle
+(as before, but)
+- title: Scroll up
+- Scroll up
++ title: Scroll down a little
++ Scroll down a little
+
+## step.scrollUpLittle
+(as before, but)
+- title: Scroll down a little
+- Scroll down a little
++ title: Scroll up a little
++ Scroll up a little
+
+## step.scrollTop
+(as before, but)
+- title: Scroll up a little
+- Scroll up a little
++ title: Scroll to the top
++ Scroll to the top
+
+## step.scrollBottom
+(as before, but)
+- title: Scroll to the top
+- Scroll to the top
++ title: Scroll to the bottom
++ Scroll to the bottom
+
+## step.copy
+(as before, but)
+- title: Scroll to the bottom
+- Scroll to the bottom
++ title: Copy the selection
++ Copy the selection
+
+## step.cut
+(as before, but)
+- title: Copy the selection
+- Copy the selection
++ title: Cut the selection
++ Cut the selection
+
+## step.paste
+(as before, but)
+- title: Cut the selection
+- Cut the selection
++ title: Paste
++ Paste
+
+## step.selectAll
+(as before, but)
+- title: Paste
+- Paste
++ title: Select everything
++ Select everything
+
+## step.undo
+(as before, but)
+- title: Select everything
+- Select everything
++ title: Undo
++ Undo
+
+## step.redo
+(as before, but)
+- title: Undo
+- Undo
++ title: Redo
++ Redo
+
+## step.newTab
+(as before, but)
+- title: Redo
+- Redo
++ title: Open a new tab
++ Open a new tab
+
+## step.closeTab
+(as before, but)
+- title: Open a new tab
+- Open a new tab
++ title: Close this tab
++ Close this tab
+
+## step.reopenTab
+(as before, but)
+- title: Close this tab
+- Close this tab
++ title: Reopen the closed tab
++ Reopen the closed tab
+
+## step.lastTab
+(as before, but)
+- title: Reopen the closed tab
+- Reopen the closed tab
++ title: Switch to the last tab
++ Switch to the last tab
+
+## step.tab1
+(as before, but)
+- title: Switch to the last tab
+- Switch to the last tab
++ title: Switch to tab 1
++ Switch to tab 1
+
+## step.tab2
+(as before, but)
+- title: Switch to tab 1
+- Switch to tab 1
++ title: Switch to tab 2
++ Switch to tab 2
+
+## step.tab3
+(as before, but)
+- title: Switch to tab 2
+- Switch to tab 2
++ title: Switch to tab 3
++ Switch to tab 3
+
+## step.tab4
+(as before, but)
+- title: Switch to tab 3
+- Switch to tab 3
++ title: Switch to tab 4
++ Switch to tab 4
+
+## step.tab5
+(as before, but)
+- title: Switch to tab 4
+- Switch to tab 4
++ title: Switch to tab 5
++ Switch to tab 5
+
+## step.tab6
+(as before, but)
+- title: Switch to tab 5
+- Switch to tab 5
++ title: Switch to tab 6
++ Switch to tab 6
+
+## step.tab7
+(as before, but)
+- title: Switch to tab 6
+- Switch to tab 6
++ title: Switch to tab 7
++ Switch to tab 7
+
+## step.tab8
+(as before, but)
+- title: Switch to tab 7
+- Switch to tab 7
++ title: Switch to tab 8
++ Switch to tab 8
+
 ## done.done
 Done
 title: export the report
@@ -5864,9 +6095,174 @@ data-chip: Collapse · K1
 - Not run: Private mode turned on before the shortcut was sent.
 + Not run: timed out verifying the target window before sending the shortcut.
 
-## undo.putBack
+## done.goBack
 (as before, but)
 - Not run: timed out verifying the target window before sending the shortcut.
++ Went back.
+
+## done.goForward
+(as before, but)
+- Went back.
++ Went forward.
+
+## done.reload
+(as before, but)
+- Went forward.
++ Reloaded the page.
+
+## done.homePage
+(as before, but)
+- Reloaded the page.
++ Opened the home page.
+
+## done.addressBar
+(as before, but)
+- Opened the home page.
++ Went to the address bar.
+
+## done.findOnPage
+(as before, but)
+- Went to the address bar.
++ Opened the search on this page.
+
+## done.bookmark
+(as before, but)
+- Opened the search on this page.
++ Bookmarked this page.
+
+## done.downloads
+(as before, but)
+- Bookmarked this page.
++ Showed the browser's downloads.
+
+## done.history
+(as before, but)
+- Showed the browser's downloads.
++ Showed the browser history.
+
+## done.scrollDown
+(as before, but)
+- Showed the browser history.
++ Scrolled down.
+
+## done.scrollUp
+(as before, but)
+- Scrolled down.
++ Scrolled up.
+
+## done.scrollDownLittle
+(as before, but)
+- Scrolled up.
++ Scrolled down a little.
+
+## done.scrollUpLittle
+(as before, but)
+- Scrolled down a little.
++ Scrolled up a little.
+
+## done.scrollTop
+(as before, but)
+- Scrolled up a little.
++ Scrolled to the top.
+
+## done.scrollBottom
+(as before, but)
+- Scrolled to the top.
++ Scrolled to the bottom.
+
+## done.copy
+(as before, but)
+- Scrolled to the bottom.
++ Copied the selection.
+
+## done.cut
+(as before, but)
+- Copied the selection.
++ Cut the selection.
+
+## done.paste
+(as before, but)
+- Cut the selection.
++ Pasted.
+
+## done.selectAll
+(as before, but)
+- Pasted.
++ Selected everything.
+
+## done.undo
+(as before, but)
+- Selected everything.
++ Undid the last change.
+
+## done.redo
+(as before, but)
+- Undid the last change.
++ Redid the last change.
+
+## done.newTab
+(as before, but)
+- Redid the last change.
++ Opened a new tab.
+
+## done.closeTab
+(as before, but)
+- Opened a new tab.
++ Closed the tab.
+
+## done.reopenTab
+(as before, but)
+- Closed the tab.
++ Reopened the closed tab.
+
+## done.lastTab
+(as before, but)
+- Reopened the closed tab.
++ Switched to the last tab.
+
+## done.tab1
+(as before, but)
+- Switched to the last tab.
++ Switched to tab 1.
+
+## done.tab2
+(as before, but)
+- Switched to tab 1.
++ Switched to tab 2.
+
+## done.tab3
+(as before, but)
+- Switched to tab 2.
++ Switched to tab 3.
+
+## done.tab4
+(as before, but)
+- Switched to tab 3.
++ Switched to tab 4.
+
+## done.tab5
+(as before, but)
+- Switched to tab 4.
++ Switched to tab 5.
+
+## done.tab6
+(as before, but)
+- Switched to tab 5.
++ Switched to tab 6.
+
+## done.tab7
+(as before, but)
+- Switched to tab 6.
++ Switched to tab 7.
+
+## done.tab8
+(as before, but)
+- Switched to tab 7.
++ Switched to tab 8.
+
+## undo.putBack
+(as before, but)
+- Switched to tab 8.
 + Put back the text in E1.
 
 ## undo.already

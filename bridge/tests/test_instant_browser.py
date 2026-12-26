@@ -11,6 +11,7 @@ from instant_commands import (  # noqa: E402
     STEPS, Seen, Step, Tab, Window, bookmarks, faults, leaves_the_page, loads_again, nothing, scrolls, shows, tabs, text, zooms,
 )
 
+from openskydive_bridge import commands  # noqa: E402
 from openskydive_bridge.instant import match  # noqa: E402
 
 PAGE = Tab("One", width=1000, scroll=500, bottom=4000, loaded=1.0, text="abc")
@@ -112,9 +113,12 @@ def test_two_steps_of_zoom_or_no_way_to_go_is_a_fault(change, before, after, sai
     assert faults(Step("x", change), START, now(**before), seen(now(**after))) == [said]
 
 
+UNTRIED = {"home_page", *(f"tab_{number}" for number in range(4, 9))}  # a window of three tabs, whose home page is the new tab
+
+
 def test_every_command_that_runs_without_a_model_is_tried_in_the_browser():
     tried = {match(step.words).action for step in STEPS if not step.asks_model and step.mode == "act"}
-    assert tried == {"next_tab", "prev_tab", "zoom_in", "zoom_out", "zoom_reset"}
+    assert tried == commands.ALL.keys() - UNTRIED
     assert all(match(step.words) is None for step in STEPS if step.asks_model)
 
 
