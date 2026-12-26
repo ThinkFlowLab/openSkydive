@@ -21,6 +21,8 @@ class Tab:
     loaded: float = 0.0
     text: str = ""
     focused: bool = True  # whether keys reach the page, and not the browser's own fields
+    values: str = ""  # of the page's controls: its lists, number, slider and buttons
+    view: int = 0  # the height that is seen of the page
 
 
 @dataclass(frozen=True)
@@ -79,7 +81,7 @@ def zooms(way: Literal["in", "out", "base"]) -> Change:
         width, was = now.front.width, before.front.width
         right = {"in": width < was - SLACK and was < width * ONE_ZOOM, "out": width > was + SLACK and width < was * ONE_ZOOM, "base": abs(width - first.front.width) <= SLACK}[way]
         return _said(right, f"the zoom is wrong: {was} px wide before, {width} now") or _same(
-            now.front, before.front, but=("width", "scroll", "bottom"))
+            now.front, before.front, but=("width", "scroll", "bottom", "view"))
     return change
 
 
@@ -89,6 +91,14 @@ def scrolls(way: Literal["down", "up", "top", "bottom"]) -> Change:
         right = {"down": place > was, "up": place < was, "top": place == 0 < was,
                  "bottom": was < place and place >= now.front.bottom - SLACK}[way]
         return _said(right, f"scrolled from {was} to {place}") or _same(now.front, before.front, but=("scroll",))
+    return change
+
+
+def scrolls_a_page(way: Literal["down", "up"]) -> Change:
+    """By most of what is seen, and by less than all of it: no line is passed over."""
+    def change(first: Window, before: Window, now: Window) -> str:
+        far, view = abs(now.front.scroll - before.front.scroll), now.front.view
+        return scrolls(way)(first, before, now) or _said(view / 2 < far < view, f"moved {far} of the {view} px that are seen")
     return change
 
 
@@ -116,6 +126,7 @@ class Step:
     asks: bool = False  # openSkydive asks first; the run says yes
     asks_model: bool = False
     mode: Literal["act", "dry"] = "act"
+    keyboard_in: str = ""  # the control of the page Two that gets the keyboard first (instant_pages.CONTROLS)
     opens_a_bubble: bool = False  # Chrome shows a small window of its own over the page, which the run closes afterwards
     bookmarks: bool = False  # judged once Chrome has quit: until then it writes its bookmarks to their file when it likes
 
@@ -173,6 +184,24 @@ STEPS = (
     Step("tab two", shows("Two")),
     Step("find on this page", leaves_the_page),
 )
+
+
+TAKES_HOME_AND_END = ("list", "closed list", "number", "slider", "text")  # there they change the control or do nothing
+LETS_THEM_SCROLL = ("page", "button", "check box", "link", "radio")
+
+
+def scrolling(platform: str) -> tuple[Step, ...]:
+    """Each way to scroll with each control that could take the keys instead. No control may change."""
+    steps = [Step("tab 2", shows("Two"))]
+    for control in (*TAKES_HOME_AND_END, *LETS_THEM_SCROLL):
+        to_the_model = platform == "win32" and control in TAKES_HOME_AND_END
+        for words, way in (("scroll to the top", "top"), ("滚动到底部", "bottom")):
+            steps.append(Step(words, nothing if to_the_model else scrolls(way), asks_model=to_the_model, keyboard_in=control))
+    for control in (*TAKES_HOME_AND_END, "radio"):
+        steps.append(Step("scroll down", scrolls_a_page("down"), keyboard_in=control))
+        steps.append(Step("往上一点", scrolls("up"), keyboard_in=control))
+    return (*steps, Step("scroll up", scrolls_a_page("up"), keyboard_in="slider"), Step("scroll down a little", scrolls("down"), keyboard_in="slider"),
+            Step("scroll down", scrolls_a_page("down"), keyboard_in="only an area scrolls"), Step("tab 1", shows("One")))
 
 
 def faults(step: Step, first: Window, before: Window, now: Seen) -> list[str]:
