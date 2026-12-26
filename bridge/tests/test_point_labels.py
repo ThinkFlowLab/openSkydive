@@ -23,6 +23,7 @@ from openskydive_bridge.window_frames import RULERS
 from .test_session import Overlay
 
 SIZE = (1280, 800)
+COUNTER = "'instance:0'"  # the app in the captions
 DELIVERED = (SIZE[0] + RULERS[0], SIZE[1] + RULERS[1])
 APP = 'app = computer.app("Counter")\n'
 LOOK = APP + 'app.read(view="image")'
@@ -247,24 +248,22 @@ PICTURE = SimpleNamespace(data={"mcp_result": {"content": Page("9").run(LOOK)}})
 
 
 @pytest.mark.parametrize("later, output, kept", [
-    ('computer.app("Other").read(view="image")', PICTURE, True),
     ("computer.app(name).read(view='image')", PICTURE, False),  # it may be of this app
-    ('computer.app("Counter").click()\ncomputer.app("Other").read(view="image")', PICTURE, False),
     (LOOK, SimpleNamespace(data={"mcp_result": {"content": [{"type": "image", "data": "?"}]}}), False),
     (LOOK, SimpleNamespace(data={"content": "text"}), True),
 ])
 def test_the_last_picture_the_model_was_given_of_an_app(later, output, kept):
     given = GivenPictures()
     given.given(LOOK, {}, PICTURE, 1)
-    assert given.of("Counter", 1) == [Seen(None, (0,), DELIVERED)]
+    assert given.of("Counter", 1) == [Seen(None, (0,), DELIVERED, COUNTER)]
     given.given(later, {}, output, 1)
-    assert given.of("Counter", 1) == ([Seen(None, (0,), DELIVERED)] if kept else [])
+    assert given.of("Counter", 1) == ([Seen(None, (0,), DELIVERED, COUNTER)] if kept else [])
     assert given.of("Counter", 2) == []  # a new driver session has no pictures
 
 
 async def test_the_log_line_has_counts_and_the_time_and_no_text():
     page, lines, times = Page("Pay $30"), [], iter([1.0, 1.2504])
-    check = PointLabels(lambda code: page.connection_call("computer_use", {"code": code}), lambda app: [Seen(None, (0,), DELIVERED)], None,
+    check = PointLabels(lambda code: page.connection_call("computer_use", {"code": code}), lambda app: [Seen(None, (0,), DELIVERED, COUNTER)], None,
                         lambda event, **fields: lines.append((event, fields)), lambda: next(times))
     note, texts = await check.before(resolve(CLICK).aims)
     assert note is None and list(texts.values()) == ["Pay $30"]
@@ -398,7 +397,7 @@ async def test_a_text_read_in_one_app_is_asked_about_when_another_app_cannot_be_
             raise RuntimeError("no answer")
         return await page.connection_call("computer_use", {"code": code})
 
-    check = PointLabels(look, lambda app: [Seen(None, (0,), DELIVERED)], None, lambda *_, **__: None, lambda: 0.0)
+    check = PointLabels(look, lambda app: [Seen(None, (0,), DELIVERED, COUNTER)], None, lambda *_, **__: None, lambda: 0.0)
     code = CLICK + '\ncomputer.app("Broken").click(at=(830, 298))'
     assert list((await check.before(resolve(code).aims))[1].values()) == ["Pay $30"]
 
@@ -434,9 +433,13 @@ async def test_a_read_that_takes_too_long_keeps_what_was_read_and_refuses_nothin
             await asyncio.sleep(30)
         return await page.connection_call("computer_use", {"code": code})
 
-    check = PointLabels(look, lambda app: [Seen(None, (0,), DELIVERED)], None, lambda *_, **__: None, lambda: 0.0)
+    check = PointLabels(look, lambda app: [Seen(None, (0,), DELIVERED, COUNTER)], None, lambda *_, **__: None, lambda: 0.0)
     note, texts = await check.before(resolve(CLICK + '\ncomputer.app("Slow").click(at=(1, 2))').aims)
     assert note is None and list(texts.values()) == ["Pay $30"]
+
+
+BARE, IN_POPUP = "app.click(at=(830, 298))\n", "app.click(at=app.point((830, 298), window=2))\n"
+IN_A_LOOP = "for x in (830, 840):\n    app.click(at=(x, 298))\n"  # points that the check does not know
 
 
 class OnWindows(Page):
@@ -460,14 +463,24 @@ async def test_a_step_that_gives_a_picture_of_the_click_and_one_of_the_read_afte
     assert "加急 +¥30" in str(question.fields["question"]) and page.pressed == ["+ 1"] * 3
 
 
-@pytest.mark.parametrize("window, asked", [("0", True), ("2", True), ("None", False)])
-async def test_with_a_picture_for_each_window_a_point_that_names_one_of_them_is_checked(window, asked):
-    """Which of them the driver takes a point without a window in is not said, and reading one would change it."""
-    page = OnWindows("Pay $30")
+@pytest.mark.parametrize("clicks", [IN_POPUP, BARE, IN_POPUP + BARE, IN_POPUP + IN_A_LOOP])
+async def test_with_a_picture_for_each_of_two_windows_nothing_is_read(clicks):
+    """The driver does not say which is its newest, so a read could move a point that names no window."""
+    page = OnWindows("Next")
     page.several = True
-    click = APP + f"app.click(at=app.point((830, 298), window={window}))"
-    _, question = await until_asked(PageAgent(page, LOOK, click))
-    assert (question is not None) is asked and page.reads == asked
+    await until_asked(PageAgent(page, LOOK, APP + clicks))
+    assert page.reads == 0
+
+
+@pytest.mark.parametrize("target, kept", [("instance:0", False), ("instance:7", True)])
+def test_a_picture_of_the_same_app_under_another_name_replaces_the_one_before(target, kept):
+    """The driver has one newest picture of an app, however the code names it."""
+    blocks = picture(SIZE, 2, " (window=2)")
+    blocks[0]["text"] = blocks[0]["text"].replace("instance:0", target)
+    given = GivenPictures()
+    given.given(LOOK, {}, PICTURE, 1)
+    given.given('computer.app(3).read(view="image", window=2)', {}, SimpleNamespace(data={"mcp_result": {"content": blocks}}), 1)
+    assert bool(given.of("Counter", 1)) is kept and given.of(3, 1) != []
 
 
 async def test_a_window_that_opened_after_the_look_stops_the_click():
@@ -485,8 +498,8 @@ def test_a_picture_with_no_caption_of_its_size_counts_for_none():
     assert given.of("Counter", 1) == []
 
 
-NO_POINTS = Seen(None, (), SIZE)
-APP_WIDE, FIRST, SECOND = Seen(None, (0, 2), SIZE), Seen(0, (0,), SIZE), Seen(2, (2,), SIZE)
+NO_POINTS = Seen(None, (), SIZE, "")
+APP_WIDE, FIRST, SECOND = Seen(None, (0, 2), SIZE, COUNTER), Seen(0, (0,), SIZE, COUNTER), Seen(2, (2,), SIZE, COUNTER)
 
 
 @pytest.mark.parametrize("pictures, window, chosen", [
@@ -541,14 +554,10 @@ class Popup(Page):
 
 
 BOTH = APP + 'app.read(view="image", window=2)\napp.read(view="image")'
-BARE, IN_POPUP = "app.click(at=(830, 298))\n", "app.click(at=app.point((830, 298), window=2))\n"
 
 
 @pytest.mark.parametrize("clicks, landed", [
-    (BARE + IN_POPUP, [0, 2]),
-    (IN_POPUP + BARE, [2, 0]),
-    # a point that the check does not know is taken in the newest picture too
-    (IN_POPUP + "for x in (830, 840):\n    app.click(at=(x, 298))\n", [2, 0, 0]),
+    (BARE + IN_POPUP, [0, 2]), (IN_POPUP + BARE, [2, 0]), (IN_POPUP + IN_A_LOOP, [2, 0, 0]),
 ])
 async def test_a_check_of_two_windows_leaves_the_app_s_newest_picture_as_the_model_has_it(clicks, landed):
     page = Popup()
@@ -565,7 +574,7 @@ async def test_the_step_does_not_run_when_the_model_s_newest_picture_could_not_b
 
 async def test_the_step_does_not_run_when_the_time_ends_before_the_model_s_newest_picture_is_read_again(monkeypatch):
     monkeypatch.setattr(point_labels, "READ_TIMEOUT", 0.05)
-    pictures = [SECOND, Seen(None, (0,), SIZE)]
+    pictures = [SECOND, Seen(None, (0,), SIZE, COUNTER)]
 
     async def look(code):
         if "window=2" not in code:
@@ -575,10 +584,3 @@ async def test_the_step_does_not_run_when_the_time_ends_before_the_model_s_newes
     labels = PointLabels(look, lambda app: pictures, None, lambda *_, **__: None, lambda: 0.0)
     note, _ = await labels.before(resolve(APP + BARE + IN_POPUP).aims)
     assert note == point_labels.MOVED
-
-
-async def test_a_bare_point_that_may_be_in_either_window_is_left_to_the_driver_with_the_rest_of_the_step():
-    page = OnWindows("Next")
-    page.several = True
-    await until_asked(PageAgent(page, LOOK, APP + BARE + IN_POPUP))
-    assert page.reads == 0 and len(page.pressed) == 2

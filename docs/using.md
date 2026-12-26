@@ -63,8 +63,7 @@ risky, such as a price. It does not ask in these cases:
 - The text cannot be read. On Linux this needs the `local-ocr` extra.
 - The button shows only a picture.
 - The step's code does not write out the point or the app, or it is a `run_plan` step.
-- The last pictures the agent was given do not show that window, or they show several windows and the step does not say
-  which one it means.
+- The last pictures the agent was given do not show that window, or there was a separate one for each of several windows.
 - An earlier click of the same step changes the text.
 
 Input to an app that runs what it is given as a command does not depend on those words, and has no switch. openSkydive

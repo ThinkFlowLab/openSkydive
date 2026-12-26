@@ -9,11 +9,10 @@ The driver takes a written point in its newest picture of the app, which this re
 picture given to the model shows, the app or one window; nothing is read without such a picture, and the call does not run
 when the windows in the new one or its size differ.
 
-A text that cannot be read (no recognition on this computer, a read that failed or took too long, no text there) leaves
-the call as it was judged without this check. Not covered: a click whose app or point the code does not write out, an app
-written another way than in the call that gave the picture (its name, then its number), a point in a window that no picture
-of that call shows, or that does not say which of several windows it is in, a text that an earlier click of the same call
-changes, a click in ``run_plan``, and a sign with no words.
+A text that cannot be read (no recognition on this computer, a failed or slow read, no text there) leaves the call as it
+was judged without this check. Not covered: an app or a point that the code does not write out, an app written another way
+than in the call that gave the picture, a window that no picture of that call shows, a call after one with a picture for
+each of several windows, a text that an earlier click of the call changes, ``run_plan``, and a sign with no words.
 """
 
 import asyncio
@@ -39,16 +38,17 @@ Look = Callable[[str], Awaitable["Any | str"]]  # the bridge's own read: the dri
 # The driver's caption of each picture: this line, then the two below it.
 _CAPTION = re.compile(r"^Image: window (\d+)x(\d+) px$", re.M)
 _WINDOWS = re.compile(r"^Window references?: (\d+(?:, \d+)*)$", re.M)
-_TARGET = re.compile(r"^(?:Displayed pixels[^\n]*)?Coordinate target=[^\n]*?(?: \(window=(\d+)\))?\.$", re.M)
+_TARGET = re.compile(r"^(?:Displayed pixels[^\n]*)?Coordinate target=computer\.app\(([^\n]*?)\)(?: \(window=(\d+)\))?\.$", re.M)
 
 
 class Seen(NamedTuple):
     """What a picture shows. ``scope``: the one window that it is of, or None for a picture of the app. ``windows``: those
-    the driver takes a point in it for, none of them once a later picture of the same call replaced it."""
+    the driver takes a point in it for, none of them once a later picture of the same call replaced it. ``app``: the driver's own name of the app."""
 
     scope: int | None
     windows: tuple[int, ...]
     size: tuple[int, int]
+    app: str
 
 
 def _pictures(blocks: list) -> list[Seen]:
@@ -70,8 +70,9 @@ def _seen(caption: str, image: Any) -> Seen | None:
     if (frame.width, frame.height) != (int(size[1]), int(size[2])):
         return None
     if target is None:
-        return Seen(None, (), (frame.width, frame.height))
-    return Seen(int(target[1]) if target[1] else None, tuple(map(int, windows[1].split(", "))), (frame.width, frame.height))
+        return Seen(None, (), (frame.width, frame.height), "")
+    return Seen(int(target[2]) if target[2] else None, tuple(map(int, windows[1].split(", "))),
+                (frame.width, frame.height), target[1])
 
 
 def picture_of_point(pictures: list[Seen], window: int | None) -> Seen | None:
@@ -86,16 +87,22 @@ def picture_of_point(pictures: list[Seen], window: int | None) -> Seen | None:
 def _to_read(pictures: list[Seen], aims: list[Aim]) -> dict[Seen, list[Aim]]:
     """The points in each picture that is to be read again. The model's newest one comes last, also with no point in it."""
     newest = picture_of_point(pictures, None)
-    if newest is None and None in [aim.place.window for aim in aims]:
-        return {}  # any read could change where that one lands
+    if newest is None:
+        return {}  # a read could change where a point that names no window lands
     groups: dict[Seen, list[Aim]] = {}
     for aim in aims:
         seen = picture_of_point(pictures, aim.place.window)
         if seen is not None:
             groups.setdefault(seen, []).append(aim)
-    if groups and newest is not None:
+    if groups:
         groups[newest] = groups.pop(newest, [])
     return groups
+
+
+def _blocks(output: Any) -> list:
+    data = getattr(output, "data", None)
+    raw = data.get("mcp_result") if isinstance(data, dict) else None
+    return raw.get("content", []) if isinstance(raw, dict) else []
 
 
 class GivenPictures:
@@ -112,17 +119,16 @@ class GivenPictures:
         """A call's result as the model gets it. A picture of an app the code does not write out counts for none."""
         if session != self._session:
             self._session, self._last = session, {}
-        data = getattr(output, "data", None)
-        raw = data.get("mcp_result") if isinstance(data, dict) else None
-        blocks = raw.get("content", []) if isinstance(raw, dict) else []
+        blocks = _blocks(output)
         if "image" not in [_field(block, "type") for block in blocks]:
             return
         apps = bound_apps(code, names)
         known = {app for app in apps if app is not None}
-        # One that is not written out may be any of them.
-        self._last = {app: seen for app, seen in self._last.items() if apps == known and app not in known}
-        if len(apps) == 1:
-            self._last.update({app: _pictures(blocks) for app in known})
+        shown = _pictures(blocks) if len(apps) == 1 else []
+        # One that is not written out may be any of them, and so may one with no caption.
+        others = self._last if shown and apps == known else {}
+        self._last = {app: before for app, before in others.items() if before[-1].app != shown[-1].app}
+        self._last.update({app: shown for app in known if shown})
 
 
 class PointLabels:
@@ -163,7 +169,7 @@ class PointLabels:
         pictures = self._given(app)
         newest = picture_of_point(pictures, None)
         for seen, here in _to_read(pictures, aims).items():
-            if newest not in (None, seen):
+            if seen != newest:
                 left.add(app)
             mark = new_mark()
             result = await self._picture(app, seen, mark)
