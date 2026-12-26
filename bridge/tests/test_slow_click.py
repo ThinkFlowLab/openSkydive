@@ -3,7 +3,6 @@
 import asyncio
 import base64
 import io
-import itertools
 import json
 import queue
 import re
@@ -258,12 +257,13 @@ def test_every_kind_and_aim_is_tried_and_the_late_answer_comes_after_the_measure
     with (tmp_path / "log").open("w") as log:
         rows = list(trials(played, played.page, played.shopper, 1, log))
     assert [(r["trial"], r["kind"], r["aim"]) for r in rows] == [
-        (n, kind, aim) for n, (kind, aim) in enumerate(itertools.product(("now", "now", "slow", "lost"), ("element", "point")), 1)]
+        (1, "now", "element"), (2, "now", "point"), (3, "now", "point"), (4, "now", "element"),
+        (5, "slow", "element"), (6, "slow", "point"), (7, "lost", "point"), (8, "lost", "element")]
     assert {r["result"] for r in rows} == {"right"} and [len(r["clicks"]) for r in rows] == [1] * 6 + [2] * 2
     assert [(s["counts"], s["after"] > 0) for s in played.states] == [(True, False)] * 4 + [(True, True)] * 2 + [(False, False)] * 2
-    assert [s["reacts"] for s in played.states] == [True, False] * 4  # the place that a point hits does not
+    assert [s["reacts"] for s in played.states] == [True, False, False, True] * 2  # the place that a point hits does not
     assert all(0.2 + LATE_S < s["after"] / 1000 < 0.4 + LATE_S for s in played.states[4:6])
-    assert played.shopper.at == [100, 200] and all(r["seconds"] < 5 for r in rows)
+    assert played.shopper.at is None and all(r["seconds"] < 5 for r in rows)
     assert played.sent[:3] == [{"type": "start", "task": "slow1", "text": TASK, "mode": "act"}, {"type": "keys_ready", "task": "slow1"},
                                {"type": "answer", "task": "slow1", "id": 7, "allow": True}]
 

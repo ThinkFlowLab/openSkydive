@@ -6,7 +6,7 @@ trial before on this computer. The task is to add exactly one mug. The realtime 
 stand-in for its model on this computer, which goes by the latest picture, as the brain's instructions say: it clicks
 while that shows no mug. So a second mug means that it was given a look that was too early. The page counts, not the agent.
 The button looks different under the pointer when it is clicked by its number. A place that is clicked by a point does not: there
-a change under the pointer counts as the answer, as on a canvas.
+a change under the pointer counts as the answer, as on a canvas. Only the macOS driver moves the pointer for a click by number.
 
   bridge/.venv/bin/python qa/live/slow_click.py --out DIR
 
@@ -224,7 +224,9 @@ def open_page(url: str, profile: str) -> subprocess.Popen:
 def trials(bridge: Bridge, shop: Shop, shopper: Shopper, repeats: int, log) -> Iterator[dict]:
     late: dict[str, float] = {}
     kinds = ["now", *KINDS * repeats]  # the first clicks on a computer are slow: "now" once more, to measure the look
-    for number, (kind, aim) in enumerate([(kind, aim) for kind in kinds for aim in AIMS], 1):
+    # The button changes sides each time, and the aims change places, so that each aim meets both sides.
+    order = [(kind, aim) for n, kind in enumerate(kinds) for aim in AIMS[::(-1) ** n]]
+    for number, (kind, aim) in enumerate(order, 1):
         at = shop.begin(number, kind != "lost", late[aim] if kind == "slow" else 0.0, aim == "element")
         shopper.at = at if aim == "point" else None
         began = time.monotonic()
