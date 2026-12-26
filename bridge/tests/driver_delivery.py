@@ -9,7 +9,9 @@ From its own contract test, tests/regression/compatibility/test_mcp_default_diff
   header and "Tree: unchanged" when nothing changed, or "Tree: diff" and the changed lines;
 * ``full=True`` delivers the whole tree again, and it becomes the new base;
 * an action's reply is its receipt ("Action [dispatched]: ...") followed by the observation the
-  driver makes after the write, delivered the same way, which also becomes the new base.
+  driver makes after the write, delivered the same way, which also becomes the new base. The two are text blocks
+  of their own (``receipt_blocks``), at 8f79c0b (Linux) and at a42ba92 (Windows and macOS): interface_adapter/mcp/
+  runtime.py emits an observation unmerged, and output.py joins only texts that are both marked to be merged.
 
 The changed lines are written here as "~" and the line; the real diff marks them in its own way.
 What matters for the code under test is that neither a diff nor "unchanged" holds the whole tree.
@@ -66,6 +68,10 @@ class Delivery:
         return self.deliver(tree, full="full=True" in code.replace(" ", ""))
 
     def receipt(self, target: str, verb: str, tree: str) -> str:
-        """An action's reply: the receipt, then the observation after the write."""
+        """An action's reply as one text: the receipt, then the observation after the write."""
+        return "\n".join(self.receipt_blocks(target, verb, tree))
+
+    def receipt_blocks(self, target: str, verb: str, tree: str) -> list[str]:
+        """An action's reply as the driver sends it: the receipt and the observation, each a text block."""
         self.actions += 1
-        return f"Action [dispatched]: #{self.actions} Window 0 {target} / {verb}.\n" + self.deliver(tree)
+        return [f"Action [dispatched]: #{self.actions} Window 0 {target} / {verb}.", self.deliver(tree)]

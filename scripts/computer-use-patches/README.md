@@ -155,6 +155,9 @@ Each patch's note says what it does in full. In short:
   the whole window every time. Not for the Linux commit, whose text does not have that example.
 - `0061-read-a-list-of-icons-without-the-fallback.patch`: a list of plain items set out in rows and columns, such as the
   Windows desktop, is read as a list. Its layout was refused and the raw facts printed, more than a reply may hold.
+- `0062-say-when-a-key-changed-nothing-in-a-uwp-window.patch`: a UWP window accepts the messages of a key it does nothing with,
+  such as Enter in the Windows Calculator. The driver compares the window before and after the key and says when nothing
+  changed, or that it cannot tell. The key is sent once, and what is read is not logged.
 
 ## Adding a patch
 

@@ -679,7 +679,7 @@ class RealAgent:
                 note = CLEARED_SAID  # a new connection meanwhile: the numbers are gone too
             if not plan_step and session == self.session and isinstance(code, str) and not _FOR_THE_BRIDGE.get():
                 self._pictures.given(code, names_before, outcome, session)
-                self._given(code, _content(outcome))  # not a read the model does not get: its numbers are not its
+                self._given(code, _content(outcome), _blocks(outcome))  # not one the model does not get
             if told:
                 note = RENUMBERED_SAID if note is None else f"{note} {RENUMBERED_SAID}"
             if (not plan_step and session == self.session and isinstance(code, str) and not _FOR_THE_BRIDGE.get()
@@ -744,9 +744,9 @@ class RealAgent:
         self.ledger.notice()  # said by ``said``: told once more after the next call, the model would read again
         return said + reply.text
 
-    def _given(self, code: str, text: str) -> None:
+    def _given(self, code: str, text: str, blocks: list | None = None) -> None:
         """A result that the model is given at its next call."""
-        self.ledger.given(code, text)
+        self.ledger.given(code, text, self._bindings.names(self.session), blocks)
 
     @property
     def session(self) -> int:
@@ -871,6 +871,16 @@ def _content(output: Any) -> str:
     data = getattr(output, "data", None)
     content = data.get("content") if isinstance(data, dict) else None
     return content if isinstance(content, str) else ""
+
+
+def _blocks(output: Any) -> list | None:
+    """The texts of a result as the driver sent them, one for each block; None where the output does not keep them."""
+    data = getattr(output, "data", None)
+    result = data.get("mcp_result") if isinstance(data, dict) else None
+    content = result.get("content") if isinstance(result, dict) else None
+    if not isinstance(content, list):
+        return None
+    return [block["text"] for block in content if isinstance(block, dict) and isinstance(block.get("text"), str)]
 
 
 def _with_note(output: Any, note: str | None) -> Any:
