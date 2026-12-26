@@ -2333,7 +2333,8 @@ class LiveBrain:
 
     def _last_did_nothing(self) -> bool:
         said = next(iter(self._actions_done()), ("", ""))[1].lstrip()
-        return did_nothing(said) or said.startswith("Not run") and not said.startswith((NOT_RUN["dry"], "Not run: the user ", INTERRUPTED))
+        return did_nothing(said) or said.startswith("Not run") and not (
+            said.startswith((NOT_RUN["dry"], "Not run: the user ", INTERRUPTED)) or " already " in said.split(". ")[0])
 
     def _last_stopped_early(self) -> bool:
         call_id, text = next(iter(self._actions_done()), ("", ""))
@@ -2964,7 +2965,7 @@ class LiveBrain:
 
     def _emptied(self, call_ids: list[str], text: str) -> str:
         fields = {args.get("element") for args in (self._args.get(c, {}) for c in call_ids) if args.get("replace") and _may_paste(args)}
-        if not fields or closed_after(text) or text.lstrip().startswith("Not run"):
+        if not fields or closed_after(text) or text.lstrip().startswith(("Not run", APP_CLOSED)):
             return ""
         if went_through(text):
             return ""

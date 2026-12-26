@@ -1094,3 +1094,31 @@ def test_after_the_app_closed_done_is_taken_with_no_look_at_it():
     history += result(ask(b, history).calls[0]["id"], "Window 1\nTree: full\n7 button Close", png(100, 100))
     history += result(ask(b, history).calls[0]["id"], f"Action [dispatched]: #1 Window 1 / click. {APP_GONE}")
     assert ask(b, history).text == "Closed"
+
+
+def test_a_field_replaced_as_the_app_closed_is_not_said_to_be_empty():
+    b = gemini([[act(1, "look", app=1)], [act(2, "type", app=1, element=7, text="exit", replace=True, enter=True, title="Type exit")], [act(3, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Leave the shell"}]
+    history += result(ask(b, history).calls[0]["id"], "Window 1\nTree: full\n7 text field Command", png(100, 100))
+    call = ask(b, history).calls[0]
+    history += result(call["id"], f"Action [dispatched]: #1 Window 1 / Element 7 / paste. Sent.\nAction [dispatched]: #2 Window 1 / Element 7 / key. {APP_GONE}")
+    ask(b, history)
+    assert next(s[2] for s in sent() if s[0] == "output" and s[1] == "c2") == live_brain.APP_CLOSED
+
+
+def test_a_look_at_an_app_that_has_closed_is_not_said_to_be_sent():
+    b = gemini([[act(1, "look", app=1)], [act(2, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Look at the editor"}]
+    history += result(ask(b, history).calls[0]["id"], APP_GONE)
+    ask(b, history)
+    assert "no longer in the directory" in next(s[2] for s in sent() if s[0] == "output" and s[1] == "c1")
+
+
+@pytest.mark.parametrize("said", ["Not run: the requested expression and result are already displayed. Read the result and finish.",
+                                  "Not run: the checkbox already has the requested state. Do not toggle it again."])
+def test_done_is_taken_when_the_step_was_not_run_because_it_was_done_already(said):
+    b = gemini([[act(1, "look", app=1)], [act(2, "click", app=1, element=7, title="Tick it")], [act(3, "finish", answer="Done")]])
+    history = [SYSTEM, {"role": "user", "content": "Tick the box"}]
+    history += result(ask(b, history).calls[0]["id"], "Window 1\nTree: full\n7 check box Agree", png(100, 100))
+    history += result(ask(b, history).calls[0]["id"], said)
+    assert ask(b, history).text == "Done"
