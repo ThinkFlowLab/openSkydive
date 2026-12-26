@@ -406,7 +406,7 @@ pub fn open_link(url: &str) -> std::io::Result<()> {
     let mut command = Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" });
     hide_console(&mut command);
     let mut child = command.arg(url).stdin(Stdio::null()).spawn()?;
-    let url = url.to_string();
+    let url = url.split('?').next().unwrap_or_default().to_string(); // what follows can name the person
     std::thread::spawn(move || match child.wait() {
         Ok(status) if status.success() => {}
         Ok(status) => eprintln!("openSkydive: opening {url} failed: {status}"),

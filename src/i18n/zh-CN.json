@@ -1,5 +1,24 @@
 {
   "onboarding": {
+    "chatgpt": {
+      "continue": "使用 ChatGPT 继续",
+      "about": "用你的套餐运行任务，不需要 API 密钥。所有使用该套餐的应用共用同一额度。云端语音需要自己的密钥。",
+      "another": "使用其他账户",
+      "waiting": "请在浏览器中完成登录。",
+      "cancel": "取消",
+      "using": "正在使用 ChatGPT 套餐",
+      "saveToUse": "已登录。选择“{save}”，即可用你的套餐运行任务。",
+      "liveRuns": "已登录。现在由 {live} 运行你的任务。要改用你的套餐，请选择“{save}”，然后在“设置 → 模型”中选择“使用”。",
+      "as": "已登录：{email}",
+      "planOff": "你已登录，但 openSkydive 不能使用你的套餐。",
+      "usage": "管理用量",
+      "signOut": "退出登录",
+      "signingOut": "正在退出登录…",
+      "first": "你正在使用你的 ChatGPT 套餐",
+      "gotIt": "知道了",
+      "unconfirmed": "你已在此处退出登录，但 OpenAI 尚未确认。你也可以在 ChatGPT 的设置中断开 openSkydive。",
+      "modelsUnread": "无法读取你的套餐可用的模型：{why}"
+    },
     "stepLabels": {
       "start": "选择",
       "connect": "连接",
@@ -43,7 +62,7 @@
     "startLead": "openSkydive 使用 AI 模型读取屏幕并决定每一步。之后可随时在“设置 → 模型”中更改。",
     "cloudCard": {
       "name": "云端模型",
-      "about": "由服务商运行模型，使用 API 密钥连接。"
+      "about": "由服务商运行模型，使用 API 密钥或你的 ChatGPT 套餐连接。"
     },
     "ownCard": {
       "name": "自己的模型",
@@ -60,8 +79,13 @@
     "connect": "连接",
     "tryAgain": "重试",
     "connectNote": "点击“连接”会保存以上内容，并向模型发送一次简短请求，服务商可能收费。不会发送音频或截图。",
+    "connectNotePlan": "点击“连接”会保存以上内容，并向模型发送一次简短请求，会占用少量套餐额度。不会发送音频或截图。",
     "savedTesting": "{model} 已保存，正在测试连接…",
     "otherProvider": "其他服务商",
+    "planNotYet": "暂不可用",
+    "planOptionNotYet": "{name}（暂不可用）",
+    "plansNotYet": "目前还不能使用 Claude 和 Gemini 套餐。建议和最新消息：{link}",
+    "repository": "GitHub 上的 openSkydive",
     "otherServer": "其他服务器",
     "keyFound": "已找到密钥",
     "checkAgain": "重新检查",
@@ -143,7 +167,7 @@
     "demoSavedBanner": "演示模式 · 仅播放脚本演示，不会点击或打字。",
     "demoForcedBanner": "演示模式（--demo）· 请去掉 --demo 或取消 OPENSKYDIVE_FAKE 后重启以使用真实模型。",
     "switchRealModel": "切换真实模型",
-    "setupNeededModel": "尚未完成任务模型或 API 密钥配置，暂时无法运行真实任务。",
+    "setupNeededModel": "尚未完成任务模型、API 密钥或 ChatGPT 登录的设置，暂时无法运行真实任务。",
     "setupNeededPermissions": "尚缺少 macOS 权限：{names}。",
     "setupNeededBoth": "尚缺少任务模型与 macOS 权限（{permissions}）。",
     "openModels": "打开模型设置",
@@ -842,6 +866,7 @@
         "help": "每天向 GitHub 查询一次最新版本。仅在你点击后安装。"
       }
     },
+    "checkPromptPlan": "已保存（尚未联网验证）。勾选“同时测试连接”后点击“检查配置”，可确认模型能通过你的套餐运行。",
     "checkPrompt": "已保存（尚未联网验证）。勾选“同时测试连接”后点击“检查配置”，可确认密钥与模型 ID 正常。",
     "realtime": {
       "gemini-live": {
@@ -953,6 +978,26 @@
     "after": {
       "nothingChanged": "没有任何改动",
       "mayHaveChanged": "可能已有改动，请检查应用"
+    },
+    "chatgpt": {
+      "denied": "你在浏览器中取消了 ChatGPT 登录。",
+      "late": "ChatGPT 登录未在规定时间内完成。请重试。",
+      "unreached": "openSkydive 无法连接到 OpenAI。请检查网络连接，然后重试。",
+      "otherAccount": "这是另一个 ChatGPT 账户。要更换账户，请先退出登录。",
+      "waiting": "正在等待你的 ChatGPT 登录信息",
+      "waitingMac": "正在等待你的 ChatGPT 登录信息。如果 macOS 询问钥匙串，请选择“始终允许”。",
+      "noAnswer": "应用未能及时提供你的 ChatGPT 登录信息。请重试。",
+      "signInAgain": "你的 ChatGPT 登录已失效。请在“设置 → 模型”中重新登录。",
+      "notAccepted": "OpenAI 未接受你的 ChatGPT 登录。请重试，或在“设置 → 模型”中重新登录。",
+      "refused": "OpenAI 拒绝了请求（{code}）。",
+      "limit": "已达到用量上限。你的 ChatGPT 套餐目前没有可供 openSkydive 使用的额度。请在 ChatGPT 的设置中查看用量。",
+      "notEligible": "此 ChatGPT 账户不能在其他应用中使用套餐。",
+      "notAllowed": "OpenAI 不允许在此处使用套餐。这可能取决于你所在的国家或地区，或你的工作空间。",
+      "planOff": "你的 ChatGPT 账户尚未允许 openSkydive 使用套餐。",
+      "unavailable": "ChatGPT 套餐目前无法使用。请过几分钟再试。",
+      "unsupported": "{model} 无法通过 ChatGPT 套餐完成此操作（{what}）。请在“设置 → 模型”中选择其他模型。",
+      "brokeOff": "模型回答时，与 OpenAI 的连接中断了。请重试。",
+      "unchecked": "登录未成功，因为无法验证 OpenAI 的回应。"
     },
     "voiceLink": {
       "failed": "语音连接失败。{why}",
@@ -1352,6 +1397,11 @@
         "problem": "模型：{model}：{problem}",
         "fix": "请到 设置 → 模型 选择模型。"
       },
+      "plan": {
+        "ready": "ChatGPT 套餐：已登录",
+        "problem": "ChatGPT 套餐：{why}",
+        "fix": "请在 {item} 中选择“使用 ChatGPT 继续”。"
+      },
       "key": {
         "notNeeded": "模型密钥：{provider} 无需密钥",
         "inEnvironment": "模型密钥：已在环境变量中找到 {variable}",
@@ -1435,6 +1485,17 @@
       "noKeyPage": "没有 {provider} 的密钥页面。",
       "failed": "无法打开 {url}：{error}",
       "gitHub": "无法打开 GitHub：{error}"
+    },
+    "chatgpt": {
+      "signedOut": "你尚未登录 ChatGPT。",
+      "planOff": "你已登录 ChatGPT，但尚未允许 openSkydive 使用你的套餐。",
+      "noAnswer": "openSkydive 的登录助手没有回应。请重试。",
+      "notOpened": "openSkydive 无法打开你的浏览器。",
+      "keychainRefused": "macOS 没有允许 openSkydive 使用已保存的 ChatGPT 登录信息。请重试，并在询问时选择“始终允许”。",
+      "keychain": "openSkydive 无法使用系统钥匙串保存你的 ChatGPT 登录信息。请解锁钥匙串，从桌面（而不是远程会话）启动 openSkydive，然后重试。",
+      "damaged": "钥匙串中的 ChatGPT 登录信息已损坏。请重新登录。",
+      "notDeleted": "钥匙串中仍留有部分 ChatGPT 登录信息。请再次选择“退出登录”。",
+      "noLock": "openSkydive 无法写入其设置文件夹。请检查该文件夹的权限和可用磁盘空间，然后重试。"
     },
     "keys": {
       "addressFirst": "请先填写服务器地址，再填写密钥。",

@@ -74,6 +74,26 @@
     "nothingChanged": "nothing changed",
     "mayHaveChanged": "something may have changed; check the app"
   },
+  "chatgpt": {
+    "denied": "ChatGPT sign-in was cancelled in the browser.",
+    "late": "Nobody finished the ChatGPT sign-in in time. Try again.",
+    "unreached": "openSkydive could not reach OpenAI. Check your connection, then try again.",
+    "otherAccount": "That is another ChatGPT account. Sign out first to change accounts.",
+    "waiting": "Waiting for your ChatGPT sign-in",
+    "waitingMac": "Waiting for your ChatGPT sign-in. If macOS asks about the keychain, choose Always Allow.",
+    "noAnswer": "The app did not hand over your ChatGPT sign-in in time. Try again.",
+    "signInAgain": "Your ChatGPT sign-in has ended. Sign in again in Settings → Models.",
+    "notAccepted": "OpenAI did not accept your ChatGPT sign-in. Try again, or sign in again in Settings → Models.",
+    "refused": "OpenAI refused the request ({code}).",
+    "limit": "Usage limit reached. Your ChatGPT plan has nothing left for openSkydive right now. See your usage in ChatGPT's settings.",
+    "notEligible": "This ChatGPT account cannot use its plan in other apps.",
+    "notAllowed": "OpenAI does not allow plan use here. It can depend on your country or your workspace.",
+    "planOff": "Plan use is off for openSkydive in your ChatGPT account.",
+    "unavailable": "ChatGPT plan use is not available right now. Try again in a few minutes.",
+    "unsupported": "{model} cannot do this on a ChatGPT plan ({what}). Pick another model in Settings → Models.",
+    "brokeOff": "The connection to OpenAI broke off while the model answered. Try again.",
+    "unchecked": "You were not signed in, because OpenAI's answer could not be verified."
+  },
   "voiceLink": {
     "failed": "Voice connection failed. {why}",
     "checkSettings": "Check your voice settings.",

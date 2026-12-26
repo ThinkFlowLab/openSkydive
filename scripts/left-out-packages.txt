@@ -45,9 +45,6 @@ watchfiles
 email_validator
 dnspython
 
-# mcp's HTTP auth. The app runs MCP over stdin and stdout.
-pyjwt
-
 # OpenTelemetry's automatic instrumentation of web clients and servers. Tracing itself stays installed.
 opentelemetry_instrumentation
 opentelemetry_instrumentation_aiohttp_client

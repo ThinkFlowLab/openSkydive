@@ -19,6 +19,9 @@ export interface ProviderInfo {
 
 export const PROVIDER_LIST: readonly ProviderInfo[] = listed;
 
+/** Whether the person signs in to it: it has no key, and its address is not theirs to change. */
+export const signsIn = ({ id }: Pick<ProviderInfo, "id">): boolean => id === "chatgpt";
+
 /** Its name; "Custom server" is no product and has one in each language. */
 export const providerName = ({ id, name }: ProviderInfo, text: UiText): string => (id === "custom" ? text.providers.customName : name);
 

@@ -9,6 +9,7 @@ New here? Start with the [quick start](../README.md#quick-start).
 - [Install, update and run from source](install.md): a blocked first launch on macOS or Windows, updates, building from a checkout
 - [Use openSkydive](using.md): modes, pausing, notes for one app, shortcuts, appearance
 - [Models](models.md): providers and keys, a custom server, running the agent on Ollama
+- [Use your ChatGPT plan](chatgpt-plan.md): run tasks without an API key
 - [Cloud voice](live-voice.md): talk to the agent while it works (experimental)
 - [Linux](linux.md): what differs, and the `.deb` package
 - [Check your setup](setup-check.md): common problems and the `--doctor` command
