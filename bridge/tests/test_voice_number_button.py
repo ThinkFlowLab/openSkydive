@@ -691,7 +691,7 @@ async def test_a_hand_that_paused_exactly_two_seconds_ago_reached_for_the_button
 
 async def test_a_second_number_after_other_words_leaves_the_pause_when_it_is_confirmed():
     app, agent = await asked()
-    await says(app, "what is the weather", "", ear("question", "what is the weather"))
+    await says(app, "Evet.", "", ear("ack", "Evet."))
     await asks(app, "no, 1900")
     await says(app, "yes", "yes")
     assert len(agent.steered) == 1 and holder(app) == "voice"
@@ -728,18 +728,17 @@ async def test_a_page_that_does_not_show_it_gets_todays_notice():
     assert not app.of("voice_number") and alert(app) == read_back(PAY)
     told = len(app.of("voice_alert"))
     await says(app, "Evet.", "", ear("ack", "Evet."))
-    assert not app.of("voice_number") and len(app.of("voice_alert")) == told + 1 and alert(app) == read_back(PAY)  # asked again
     await says(app, "yes", "yes", ear("ack", "yes"))
-    assert len(app.of("voice_steer")) + len(app.session._agent.steered) >= 1
+    assert not app.of("voice_number") and len(app.of("voice_alert")) == told
     await app.session.close()
 
 
-async def test_a_page_that_does_not_show_it_is_asked_again_after_a_lost_answer():
+async def test_a_page_that_does_not_show_it_is_told_to_say_a_lost_answer_again():
     app = App(backend=Responds)
     await app.voice_on()
     await asks(app, name="start_task")
     await says(app, "Evet.", "")
-    assert alert(app) == read_back(PAY) and requests(app) == []
+    assert alert(app).code == "voiceSaid.sayAgain"
     await app.session.close()
 
 

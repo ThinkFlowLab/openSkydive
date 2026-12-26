@@ -266,6 +266,13 @@ def one_form(text: str) -> tuple[str, ...]:
 _MONEY = re.compile(rf"\d (?:{'|'.join(_CURRENCY.values())})")  # "50 dollars", not "单元"
 
 
+def same_request(request: str, words: str) -> bool:
+    """Whether two sentences are one request but for their numbers and their order: all the words of the shorter are in the
+    longer ("给小王转5000", "帮我转小王500"). A name that only one of them has makes them two."""
+    one, other = (set(re.findall(r"[^\W\d_]+", _HAN.sub(r" \g<0> ", _NUMBER.sub(" ", in_digits(text))).lower())) for text in (request, words))
+    return bool(one and other) and (one <= other or other <= one)
+
+
 def about_money(text: str) -> bool:
     """Whether a sentence surely names a payment, an amount of money or an account. No list names them all: this only checks
     the ear, which says of each request whether it may (``intent``'s ``grave``)."""

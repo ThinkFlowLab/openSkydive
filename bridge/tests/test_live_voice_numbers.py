@@ -69,7 +69,7 @@ async def test_a_clear_yes_gives_the_task_the_words_and_it_goes_on(reply):
     await app.session.close()
 
 
-@pytest.mark.parametrize("answer", ["no", "wrong", "stop"])
+@pytest.mark.parametrize("answer", ["no", "wrong", "stop", "continue", "is that right?", "is that right", "what is the weather", "yes but no", "mm hmm"])
 async def test_anything_but_a_clear_yes_keeps_it_paused(answer):
     app, agent = await asked()
     await app.speak(answer)
@@ -78,18 +78,6 @@ async def test_anything_but_a_clear_yes_keeps_it_paused(answer):
     await app.speak("yes")  # too late: the yes no longer answers the question
     await app.backend.says(LiveEvent("turn_done"))
     assert agent.steered == [] and app.session._arbiter.paused
-    await app.session.close()
-
-
-@pytest.mark.parametrize("answer", ["is that right?", "yes but no", "mm hmm"])
-async def test_an_answer_that_nobody_understood_leaves_the_question_open(answer):
-    app, agent = await asked()
-    await app.speak(answer)
-    await app.backend.says(LiveEvent("turn_done"))
-    assert agent.steered == [] and app.session._arbiter.paused
-    await app.speak("that's right")
-    await app.backend.says(LiveEvent("turn_done"))
-    assert len(agent.steered) == 1 and agent.steered[0].endswith(PAY)
     await app.session.close()
 
 

@@ -103,7 +103,7 @@ from .request_language import LATIN, language_of
 from .speech_detect import BLOCK_BYTES, BLOCK_MS, LEVEL_MS, FloorDetector, _rms, has_a_sound, levels
 from . import voice_decide as vd
 from .voice_numbers import (Conflict, about_money, ask_whole, corrects_number, find_quote_conflict, find_request_conflict, heard_once,
-                            in_digits, is_no, is_question, is_yes, needs_checking, only_a_number, read_back, with_number)
+                            in_digits, is_no, is_question, is_yes, needs_checking, only_a_number, read_back, same_request, with_number)
 from .voice_overlap import PLAYER_MAX_S, Overlap, faint_audio, possible_ack
 from .voice_refusal import REFUSALS, in_chinese
 
@@ -736,8 +736,10 @@ class LiveVoice:
         # The last sentence too vague to act on (``needs_which``): (turn, task, words). The very next sentence's task or
         # change is passed on with it, both the user's words: "点那个按钮" + "红色那个" → "点那个按钮，红色那个".
         self._vague: tuple[int, int, str] | None = None
-        # The newest sentences that surely pay, send and delete nothing, in memory only (``_may_harm``).
+        # The newest sentences that surely pay, send and delete nothing, and those that the ear said may: in memory only
+        # (``_may_harm``).
         self._harmless: deque[str] = deque(maxlen=HARMLESS_KEPT)
+        self._harmful: deque[str] = deque(maxlen=HARMLESS_KEPT)
         self._unchecked: _Number | None = None
         self.shows_number = False  # the page has a button for a number read back (``voice_number``)
         self._number_ends: asyncio.Task | None = None
@@ -3060,7 +3062,7 @@ class LiveVoice:
 
     def _may_harm(self, turn: _Turn, vague: str, *said: str) -> bool:
         """Whether what is said, or anything of the task it goes with, may pay, send or delete. It does not only where the ear
-        said so of each sentence (``grave`` false) and none of them names money or an account. Typed words, which the ear never
+        said so of each sentence (``grave`` false), of the same request before too, and none of them names money or an account. Typed words, which the ear never
         heard, and a sentence it did not judge may."""
         before = [vague, *self._queued, *(words for _, _, words, _ in self._deferred)]
         before += [asked.words for asked in (None if turn.apart else self._unchecked, self._half) if asked is not None]
@@ -3070,10 +3072,14 @@ class LiveVoice:
         if self._hands.running() or turn.task_epoch != self._task_epoch:
             known |= {words.strip() for words in self._hands.requests()}
         return ((turn.intent or {}).get("grave") is not False or not known <= set(self._harmless)
+                or any(same_request(harmful, words) for harmful in self._harmful for words in said)
                 or any(map(about_money, (*known, *said))))
 
     def _judged(self, turn: _Turn, vague: str, *said: str) -> None:
-        """Keeps sentences that surely do no harm, for a change to them (``_may_harm``)."""
+        """Keeps sentences that surely do no harm, for a change to them, and what the ear said may, for the same request said
+        again (``_may_harm``)."""
+        if turn.intent is not None and turn.intent.get("grave") is not False:
+            self._harmful.extend(words.strip() for words in said if words.strip())
         if not self._may_harm(turn, vague, *said):
             self._harmless.extend(words.strip() for words in said if words.strip())
 
@@ -3180,17 +3186,7 @@ class LiveVoice:
         return not (placed or self._held_by(turn) or vd.hold(heard))
 
     def _answered_otherwise(self, turn: _Turn, heard: str) -> None:
-        assert self._unchecked is not None
-        kind = (turn.intent or {}).get("kind")
-        if heard and not self._ends_number(turn, heard) and not self._unchecked.by_button and not self._hands.paused_by_hands() and (
-                kind in (None, "ack", ANSWER, "unclear")) and not turn.question:
-            # An answer that nobody understood, and nothing was said to it that a later yes may be for.
-            if self.shows_number:
-                self._show_number(self._unchecked, NUMBER_WAITS)
-            else:
-                self._alert(self._unchecked.question)
-            turn.loss_told = True
-        elif self.shows_number and not self._ends_number(turn, heard):
+        if self.shows_number and not self._ends_number(turn, heard):
             self._wait_for_press()
             turn.loss_told = True
         else:

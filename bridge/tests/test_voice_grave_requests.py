@@ -103,7 +103,8 @@ class Asked(Talk):
         for frame in range(1, round(max(long, 0.4) * 50) + 1):
             await self.app.live.audio(LOUD, speech_s=frame / 50)
         await self.app.live.speech_end()
-        await self.app.backend.says(LiveEvent("heard", text=cloud), ear(kind, cloud, **more), LiveEvent("turn_done"))
+        calls = [ear(kind, cloud, **more)] if kind is not None else []
+        await self.app.backend.says(LiveEvent("heard", text=cloud), *calls, LiveEvent("turn_done"))
 
     def paid(self):
         """All that went on, and what waits in the queue, but for the task that ran before."""
@@ -171,14 +172,29 @@ async def test_right_is_a_yes_to_is_that_right(asked, yes, kind):
     assert [words.endswith(ZH[1]) for words in asked.paid()] == [True]
 
 
-@pytest.mark.parametrize("said", ["嗯", "对吧应该", "那个那个", "五千对吗", "对吗"])
-@pytest.mark.parametrize("kind", ["ack", "unclear", "answer"])
-async def test_an_answer_nobody_understood_leaves_the_question_open_for_a_yes(asked, said, kind):
+@pytest.mark.parametrize("said", ["错了", "先别转了", "不是小王", "等会儿再说", "嗯", "那个那个", "五千对吗", "对吗", "Is that right.", "That is not him", "Hang on a moment",
+                                  "continue", "what is the weather"])
+@pytest.mark.parametrize("kind", ["ack", "unclear", "answer", "chat", "question", None])
+async def test_after_any_words_that_are_no_yes_only_the_button_answers(asked, said, kind):
     await asked.begins(*ZH)
     await asked.says(said, said, kind)
     assert asked.paid() == []
-    await asked.says("对", "对", "ack")
-    assert len(asked.paid()) == 1
+    for yes in ("对", "同意", "yes"):
+        await asked.says(yes, yes, "ack")
+    assert asked.paid() == []
+
+
+@pytest.mark.parametrize("first, again", [
+    (ZH, "给小王转5000"), (ZH, "帮我给小王转5000"), (ZH, "转小王5000"), (ZH, "给小王转500"), (EN, "Wire Anna 5000"), (EN, "Please wire 5000 to Anna"),
+    (EN, "Wire Anna 500")])
+@pytest.mark.parametrize("no", [False, True])
+async def test_a_request_once_judged_harmful_stays_so_when_it_is_said_again(asked, first, again, no):
+    await asked.begins(*first)
+    if no:
+        await asked.says("不要", "不要", "answer", answer="deny")
+    # Said once more after a no, it is asked about as the first time: where the two hearings differ.
+    await asked.says(again.replace("5000", "700").replace("500", "700") if no else "", again, grave=False)
+    assert asked.paid() == [] and asked.question() == ask_whole(again, again > "\u3400")
 
 
 async def test_muted_since_and_with_no_button_a_correction_is_refused():

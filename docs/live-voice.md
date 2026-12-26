@@ -161,7 +161,8 @@ Every change to cloud voice is checked against this rule.
   for it, it asks you to say the whole sentence again.
   - *Where:* the ear says of each sentence whether it, or the task it belongs to, may pay, send, post, delete, overwrite or use
     an account (`intent`'s `grave`). Only a plain "no" counts as harmless; without it, the sentence may do harm. One that names
-    a payment, money or an account by the app's own check may too, whatever the ear says.
+    a payment, money or an account by the app's own check may too, whatever the ear says. So may a request that the ear said may
+    do harm when you said it before: the same words but for the number and the order.
   - *The whole task counts:* what you typed or said for it, each change it took, what "which one?" was asked about, and what
     waits. The ear never judged typed words, so a number that changes a typed task is asked about when the two differ.
   - *Anything else* (a sum, the volume) starts with the cloud's number and no question. Until 2026-12-26 two hearings had to
@@ -601,7 +602,8 @@ desktop agent still uses its own model and sharing settings.
   ends a pause that your hand made on its way there, in the 2 seconds before the press. An older pause by your hand stays:
   the number goes to the task, and the task waits for Resume. "No, that is wrong" does what a no does. Neither allows a step: a step
   that needs your OK still asks. After an answer the app cannot place, such as a yes in a language that is not in the file,
-  nothing is sent and the question stays open for a yes. After talk that the ear answers, only its buttons answer it. A yes said while a step's question is on screen too
+  or any other words that are no clear yes ("wrong", "is that right"), nothing is sent and only its buttons answer it: a yes said
+  later may be for something else. A yes said while a step's question is on screen too
   counts for neither of them: the bar asks you to press a button. A no, a stop, another request or change, Resume, the
   end of the task, voice going off, or 2 minutes without an answer end the question, and the bar says what was not sent
   (not when you switch voice off yourself). The end of the question settles only that number. A change that did not get
