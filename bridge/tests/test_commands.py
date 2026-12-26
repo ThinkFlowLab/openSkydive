@@ -269,7 +269,7 @@ def test_which_commands_are_proven_by_a_new_window_title():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("before, words, at_once", (
     ("write the summary", "copy that", False), ("write the summary", "undo that", False), ("write the summary", "undo", False),
-    ("write the summary", "bookmark it", False), ("write the summary", "scroll down", True),
+    ("write the summary", "bookmark it", False), ("write the summary", "zoom in", True),
     ("select all", "copy that", True), ("zoom in", "undo", True),
 ))
 async def test_words_that_can_mean_the_models_answer_go_to_it_right_after_its_turn(before, words, at_once):
