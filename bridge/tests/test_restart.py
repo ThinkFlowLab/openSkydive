@@ -405,6 +405,7 @@ async def test_a_name_the_driver_matches_to_none_or_several_apps_is_told_as_that
 @pytest.mark.parametrize("answer", (
     output(True, "Error: application not found: a line in a log window"),
     output(False, "ComputerUseError: window reference is unknown or belongs to an expired session"),
+    output(False, "ComputerUseError: element reference expired"),
     output(False, "ComputerUseError: the element is not on screen\n4 text application not found: x")))
 async def test_other_answers_get_no_note_about_a_missing_app(answer):
     before = answer.data["content"]
@@ -442,16 +443,17 @@ async def test_a_name_no_app_answers_to_is_told_with_the_names_there_are(error):
     assert looks.asked == driver.codes  # the bridge's own look: held by a pause, refused by Private mode
 
 
-OLD_NUMBER = "ComputerUseError: [application]: application reference is unknown or belongs to an expired session\nEffect: none"
+OLD_NUMBER = "ComputerUseError: application reference is unknown or belongs to an expired session\nEffect: none"
 
 
 async def test_an_app_number_of_an_ended_session_is_told_with_the_names_there_are():
-    """(#534) The driver forgets every app number when its worker is reset. Its error names no app, and a run on macOS
-    failed three times this way."""
+    """(#534) The driver forgets every app number when its worker is reset, and its error names no app. The live brain's
+    tools take a number and no name, so the note says how to get the new one."""
     driver = Named(OLD_NUMBER, "'WeChat' 1 window(s), also '微信'")
     out = await refresher(driver).call("computer_use", {"title": "Read", "code": "computer.app(3).read()"})
     text = out.data["content"]
     assert text.startswith(OLD_NUMBER + OLD_NUMBER_NOTE) and "'WeChat' 1 window(s), also '微信'" in text
+    assert "by its name, or list the apps and use the number" in text
     assert (driver.calls, driver.listed) == (1, 1) and not out.success
 
 
