@@ -43,7 +43,7 @@ async def test_a_request_quoted_in_part_starts_whichever_of_its_numbers_the_quot
 
 
 @pytest.mark.parametrize(("local", "heard", "evidence"), [
-    ("OPEN CALCULATOR AND ADD 129312 PLUS 1231", "Open Calculator, and add 129321 plus 1231.", "add 129321 plus 1231"),
+    ("OPEN THE BANK AND PAY 129312 TO ANNA", "Open the bank, and pay 129321 to Anna.", "pay 129321 to Anna"),
     ("SET THE PRICE TO TWELVE FIFTY", "Set the price to 1250.", "set the price to 12.50"),
     ("SET THE PRICE TO TWELVE FIFTY", "Set the price to 12.50.", "set the price to 1250"),
     ("SET IT TO FIVE HUNDRED", "Set it to 500.", "set it to -500")])

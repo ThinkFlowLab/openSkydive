@@ -102,8 +102,8 @@ from .redact import Redactor
 from .request_language import LATIN, language_of
 from .speech_detect import BLOCK_BYTES, BLOCK_MS, LEVEL_MS, FloorDetector, _rms, has_a_sound, levels
 from . import voice_decide as vd
-from .voice_numbers import (Conflict, corrects_number, find_quote_conflict, find_request_conflict, heard_once, in_digits, is_no, is_yes,
-                            needs_checking, read_back)
+from .voice_numbers import (Conflict, about_money, corrects_number, find_hearing_conflict, find_quote_conflict, heard_once, in_digits,
+                            is_no, is_yes, needs_checking, read_back)
 from .voice_overlap import PLAYER_MAX_S, Overlap, faint_audio, possible_ack
 from .voice_refusal import REFUSALS, in_chinese
 
@@ -383,6 +383,8 @@ class VoiceHands:
     # The words of the task that ran last, as the user typed or said them, once it ended by itself with its answer; ""
     # otherwise: a sentence said while it ran that comes after it ended starts a new task with them (``follows``).
     last_request: Callable[[], str] = lambda: ""
+    # The words of the running task: a number said to change a payment is compared as one said to make it.
+    request: Callable[[], str] = lambda: ""
     # The question on screen now, for the running task, as (its id, its words; "" when they may not go to the model), or
     # None: none open, or the user did not turn on approving by voice, or not every app is shared.
     question: Callable[[], tuple[str, str] | None] = lambda: None
@@ -3013,6 +3015,13 @@ class LiveVoice:
             self._ask_which(turn, heard, question)
         return question, CLARIFY
 
+    def _hearings_differ(self, turn: _Turn, *cloud: str) -> Conflict | None:
+        """Where this computer heard another number in a sentence about money or an account, or in one that changes such a
+        request ("no, 1900"). Elsewhere the cloud's words count (``find_hearing_conflict``)."""
+        changed = [self._hands.request() if self._hands.running() else "", self._unchecked.words if self._unchecked else "",
+                   self._half.words if self._half else ""]
+        return find_hearing_conflict(turn.local_words, *cloud, money=any(map(about_money, changed)))
+
     def _too_quiet(self, turn: _Turn, heard: str) -> str:
         note = TOO_QUIET_ZH if self._in_chinese(heard) else TOO_QUIET_EN
         if not (self._hands.soft_held() or self._hands.paused()):  # else ``_tell_lost`` says it
@@ -3020,13 +3029,12 @@ class LiveVoice:
             turn.loss_told = True
         return note
 
-    @staticmethod
-    def _numbers_differ(turn: _Turn, heard: str, model_text: str, quoted: bool, in_all: str) -> tuple[str, Conflict] | None:
+    def _numbers_differ(self, turn: _Turn, heard: str, model_text: str, quoted: bool, in_all: str) -> tuple[str, Conflict] | None:
         """Whether the hearings of a request differ in a number, and between which. The ear's quote may leave out some of
         the numbers: it is a part of the transcript, or of all that was said (``in_all``) of a request said in pieces."""
         if quoted and (found := find_quote_conflict(model_text, in_all)) is not None:
             return "quote", found
-        found = find_request_conflict(turn.local_words, heard, *(() if quoted else (model_text,)))
+        found = self._hearings_differ(turn, heard, *(() if quoted else (model_text,)))
         return None if found is None else ("hearings", found)
 
     def _check_number(self, turn: _Turn, name: str, words: str, heard: str) -> bool:
@@ -4210,7 +4218,7 @@ class LiveVoice:
 
     def _sure_of(self, turn: "_Turn", heard: str) -> bool:
         """Whether the words were heard well and the ear answered: not too quiet, and no number that two hearings differ in."""
-        return not (turn.faint or turn.failed or turn.no_reply) and find_request_conflict(turn.local_words, heard) is None
+        return not (turn.faint or turn.failed or turn.no_reply) and self._hearings_differ(turn, heard) is None
 
     def _is_rest_unplaced(self, turn: "_Turn", heard: str) -> bool:
         """Whether words the ear took for no request are the rest of one: said right after it, and heard without doubt.

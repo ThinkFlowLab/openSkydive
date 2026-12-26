@@ -22,6 +22,11 @@ from typing import Protocol
 log = logging.getLogger(__name__)
 
 RATE = 16000
+# Silence decoded after a sentence. The model reads 0.29 s at a time in steps of 0.16 s, so sherpa-onnx leaves up to 0.28 s
+# undecoded at the end, and the model writes a syllable down some time after it was said. Its authors pad 1 s for both
+# (test_onnx.py in the model folder). With 0.48 s the last syllable was often missing ("12乘以8" without the 8). From 1 s on,
+# more changes nothing. It is decoded at once: about 0.1 s more on a desktop computer.
+TAIL_S = 1.0
 MODEL_DIR = "sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-int8-2026-06-05"
 
 class Spotter(Protocol):
@@ -38,7 +43,7 @@ class SherpaSpotter:
     instead of 243), and ``tail_s`` ends it so the model's right context reaches the last syllable. Both are decoded
     at once, not waited for."""
 
-    def __init__(self, model_dir: Path, threads: int = 2, lead_s: float = 0.5, tail_s: float = 0.48):
+    def __init__(self, model_dir: Path, threads: int = 2, lead_s: float = 0.5, tail_s: float = TAIL_S):
         import numpy as np
         import sherpa_onnx
 

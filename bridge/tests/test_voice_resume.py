@@ -330,7 +330,7 @@ async def test_the_apps_echo_or_a_faint_sentence_is_no_lost_change(not_the_users
 
 @pytest.mark.parametrize(("local", "heard", "quote", "numbers"), [
     ("改成九十九减四十二", "改成99-42", "改成99-42", None),
-    ("改成九十九减四十二", "改成99-24", "改成99-24", {"check": "hearings", "why": "digits", "at": 1, "counts": (2, 2)}),
+    ("金额改成九十九减四十二", "金额改成99-24", "金额改成99-24", {"check": "hearings", "why": "digits", "at": 1, "counts": (2, 2)}),
     ("改成九十九减四十二点五", "改成99-42.5", "改成99-425", {"check": "quote", "why": "digits", "at": 1, "counts": (2, 2)}),
 ])
 async def test_a_hyphen_heard_as_minus_goes_on_and_a_wrong_number_is_logged_without_it(local, heard, quote, numbers):
@@ -357,8 +357,8 @@ async def test_a_lost_change_is_told_once(why):
                 return False
             app.live._hands.steer = refuses
         before = len(app.of("voice_alert"))
-        local = "CHANGE IT TO FIVE HUNDRED" if why == "not taken" else "CHANGE IT TO NINE HUNDRED"
-        await sentence(app, local, LiveEvent("heard", text="change it to 500"), ear("change", "change it to 500"))
+        local = "CHANGE IT TO FIVE HUNDRED DOLLARS" if why == "not taken" else "CHANGE IT TO NINE HUNDRED DOLLARS"
+        await sentence(app, local, LiveEvent("heard", text="change it to $500"), ear("change", "change it to $500"))
         alerts = [e.fields["text"] for e in app.of("voice_alert")[before:]]
         assert len(alerts) == 1 and (alerts == [NUMBERS_EN]) is (why == "numbers")
         await sentence(app, *CONTINUE)

@@ -269,8 +269,8 @@ async def test_muted_a_number_heard_once_is_shown_and_the_task_goes_on():
 
 
 @pytest.mark.parametrize("local, cloud, taken", [
-    ("ADD ONE HUNDRED TWENTY NINE THOUSAND THREE HUNDRED TWELVE", "Add 129,312", True),
-    ("ADD ONE HUNDRED TWENTY NINE THOUSAND THREE HUNDRED TWELVE", "Add 129,321", False)])
+    ("PAY ONE HUNDRED TWENTY NINE THOUSAND THREE HUNDRED TWELVE", "Pay 129,312", True),
+    ("PAY ONE HUNDRED TWENTY NINE THOUSAND THREE HUNDRED TWELVE", "Pay 129,321", False)])
 async def test_a_number_the_recognizer_wrote_in_words_is_compared_with_the_transcript_s_digits(local, cloud, taken):
     agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
     app = App(agent, backend=Says)

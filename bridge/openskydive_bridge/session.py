@@ -851,6 +851,7 @@ class Session:
         return VoiceHands(
             running=self._running, status=status, pause=pause, resume=resume, stop=self._halt, steer=steer,
             last_request=lambda: self._last_request,
+            request=lambda: self._run.asked_for if self._running() else "",
             soft_hold=soft_hold,
             release_soft_hold=release_soft_hold,
             # The screen goes only when the user turned it on with voice, for a task that runs and is not paused,
