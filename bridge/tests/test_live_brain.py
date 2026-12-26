@@ -1424,6 +1424,42 @@ def test_the_first_of_two_pictures_after_a_click_is_kept_when_only_it_shows_some
     assert unanswered(b, history, png(10, 10)).calls[0]["id"] == "c3" and pictures() == [png(10, 10), png(10, 11)]
 
 
+def test_a_point_that_only_rippled_counts_as_missed():
+    points = [act(n, "click", app=1, title="Go", at=[300, y]) for n, y in ((2, 500), (4, 500), (5, 500), (6, 500), (7, 700))]
+    b, history = silent_click([act(3, "finish", answer="Added")], *([click] for click in points[1:]), [act(8, "apps")], click=points[0])
+    history[-1] = two_pictures(png(10, 11), png(10, 10))
+    assert unanswered(b, history, png(10, 10)).calls[0]["id"] == "c4" and ("output", "c3", live_brain.MISSED) in sent()
+    for call_id in ("c4", "c5"):
+        history += [*result(call_id, DONE + "\nTree: unchanged"), two_pictures(png(10, 11), png(10, 10))]
+        reply = unanswered(b, history, png(10, 10))
+    assert reply.calls[0]["id"] == "c7" and ("output", "c6", live_brain.NO_EFFECT) in sent()  # not a fourth time
+    history += result("c7", DONE + "\nTree: unchanged", png(10, 10))
+    assert unanswered(b, history, png(10, 10)).calls[0]["id"] == "c8"
+    assert not any(live_brain.WORKED[:40] in str(said) for said in sent())  # no point is named as one that worked
+
+
+def test_a_click_after_an_answer_that_went_away_is_waited_for():
+    plain, ticked = painted((250, 250, 250), 60), painted((0, 200, 0), 60)
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Tick", element=4)],
+               [act(3, "click", app=1, title="Go", at=[300, 500])], [act(4, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Task"}]
+    ask(b, history)
+    history += result("c1", TICK, plain)
+    history += result(ask(b, history).calls[0]["id"], DONE + "\nTree: unchanged", ticked)
+    history += result(unanswered(b, history, plain).calls[0]["id"], DONE + "\nTree: unchanged", plain)
+    assert ask(b, history).calls[0]["id"].startswith("osk_wait") and b.calls == 3
+
+
+@pytest.mark.parametrize("ended, seconds", [(["Stopped: paused"], 0.5), (["Tree: unchanged", "Stopped: paused"], 1.5)])
+def test_when_a_window_went_back_is_said_of_the_last_picture_there_is(ended, seconds):
+    b, history = silent_click([act(3, "apps")])
+    history[-1] = two_pictures(png(10, 11), png(10, 10))
+    for text in ended:
+        history += result(ask(b, history).calls[0]["id"], text, None if "Stopped" in text else png(10, 10))
+    assert ask(b, history).calls[0]["id"] == "c3" and pictures() == [png(10, 10), png(10, 11)]
+    assert ("text", live_brain.WENT_BACK.format(seconds=seconds) + "\nStopped: paused") in sent()
+
+
 def test_the_same_click_again_is_judged_by_its_last_picture():
     click = {"app": 1, "title": "Next", "at": [300, 500]}
     b, history = silent_click([act(3, "click", **click)], [act(4, "apps")], click=act(2, "click", **click))
@@ -1452,6 +1488,7 @@ def test_a_late_answer_to_a_click_at_a_point_is_not_said_to_be_nothing(early, wo
     history += [*result(ask(b, history).calls[0]["id"], "Tree: unchanged", png(10, 12)), *words]
     assert ask(b, history).text == "Added" and pictures() == [png(10, 10), *early[:-1], png(10, 12)]
     assert not any(live_brain.NO_EFFECT in str(said) or live_brain.MISSED in str(said) for said in sent())
+    assert ("text", live_brain.AFTER_CLICK.format(seconds=1.5) + "\nTree: unchanged") in sent()  # it did not go back
 
 
 def test_a_pause_during_the_wait_leaves_the_model_the_picture_of_its_click():

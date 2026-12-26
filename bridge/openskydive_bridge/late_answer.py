@@ -44,7 +44,7 @@ def worth_showing(before: str, taken: Sequence[str]) -> list[int]:
 
 
 def _on(line: str) -> Iterator[tuple[str, str]]:
-    return ((str(e.number), _ASIDE.sub("", e.words)) for e in elements_on(line) if e.at is not None)
+    return ((str(e.number), _ASIDE.sub("", e.words)) for e in elements_on(line) if e.at is not None and _GONE not in e.words)
 
 
 def controls(text: str) -> dict[str, str]:
@@ -58,6 +58,6 @@ def lists_news(text: str, known: Mapping[str, str]) -> bool:
     for line in text.splitlines():
         for number, words in _on(line) if whole or line.startswith(("+", "~")) else ():
             # A whole list after the driver numbered the window anew has no number in common with the one before.
-            if _GONE not in words and known.get(number) != words and (number in known or not whole):
+            if known.get(number) != words and (number in known or not whole):
                 return True
     return False
