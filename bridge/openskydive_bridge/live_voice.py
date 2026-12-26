@@ -4181,11 +4181,11 @@ class LiveVoice:
         return not self._handled(turn) and not (no_loss and self._is_slight(turn))
 
     def _asked_for_what_was_not_taken(self, turn: "_Turn") -> bool:
-        if RESUME in turn.intents and RESUME not in turn.done and self._left_out(turn):
+        if RESUME in turn.intents and RESUME not in turn.done and self._quoted_in_part(turn):
             return True
         return any(i in TAKES_TEXT and i not in turn.done for i in turn.intents)
 
-    def _left_out(self, turn: "_Turn") -> bool:
+    def _quoted_in_part(self, turn: "_Turn") -> bool:
         """Whether a hearing has clearly more than the other, and the ear did not take the whole of it for the "continue"."""
         quote, cloud = str((turn.intent or {}).get("evidence") or ""), " ".join(turn.heard).strip()
         return any(full != cloud or not vd.whole(quote, cloud) for _, full in self._uneven_hearings(turn))
