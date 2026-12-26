@@ -588,7 +588,7 @@ async def test_an_open_app_that_no_list_has_is_asked_about_beside_an_open_termin
     steps = in_terminal(confirm=False, apps=TERMINAL_OPEN)
     steps.authorize.saw(window("Warp Preview", "instance:0A1B:107"))
     await steps.step("Go on", 'computer.app("Warp Preview").type_text("ls")')
-    assert steps.questions == ['Run in "Warp Preview" (window "A title"), which may run it as a command: "ls"?']
+    assert steps.questions == ['Run in "Warp Preview", which may run it as a command: "ls"?']
 
 
 async def test_input_to_an_app_the_code_does_not_name_is_not_run_while_a_command_app_is_open():

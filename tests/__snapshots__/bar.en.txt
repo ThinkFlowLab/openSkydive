@@ -4842,14 +4842,9 @@ data-chip: Collapse · K1
 - an app that may run it as a command
 + E1, which may run it as a command
 
-## ask.maybeWindow, panel
-(as before, but)
-- E1, which may run it as a command
-+ E1 (window E1), which may run it as a command
-
 ## ask.press, panel
 (as before, but)
-- E1 (window E1), which may run it as a command
+- E1, which may run it as a command
 + Press E1 in E1
 
 ## ask.pressPaste, panel
@@ -5113,17 +5108,10 @@ data-chip: Expand · K1
 + title: E1, which may run it as a command
 + E1, which may run it as a command
 
-## ask.maybeWindow, pill
+## ask.press, pill
 (as before, but)
 - title: E1, which may run it as a command
 - E1, which may run it as a command
-+ title: E1 (window E1), which may run it as a command
-+ E1 (window E1), which may run it as a command
-
-## ask.press, pill
-(as before, but)
-- title: E1 (window E1), which may run it as a command
-- E1 (window E1), which may run it as a command
 + title: Press E1 in E1
 + Press E1 in E1
 

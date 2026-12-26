@@ -1,6 +1,5 @@
 """The fixed parts of the questions before a step say which sentence they are; the model's own title of a step has no code."""
 
-import json
 from dataclasses import replace
 
 import pytest
@@ -116,8 +115,8 @@ RUN, PRESS = ["ask.run"], ["ask.press"]
      ["ask.codeDecides", "ask.run"]),
     (f"if x:\n    {TERMINAL}.element(7).type_text('a')\nelse:\n    {TERMINAL}.element(7).type_text('b')",
      'Run in Terminal: "a", "b" (the code decides which of these run, how often and in what order)', ["ask.codeDecidesWhich", "ask.run", "ask.also"]),
-    ("computer.app('Odd').element(7).type_text('ls')", 'Run in "Odd" (window "A title"), which may run it as a command: "ls"', ["ask.run", "ask.maybeWindow"]),
-    ("computer.app('Odd').press_key('Up')", 'Press Up in "Odd" (window "A title"), which may run it as a command', ["ask.press", "ask.maybeWindow"]),
+    ("computer.app('Odd').element(7).type_text('ls')", 'Run in "Odd", which may run it as a command: "ls"', ["ask.run", "ask.maybeApp"]),
+    ("computer.app('Odd').press_key('Up')", 'Press Up in "Odd", which may run it as a command', ["ask.press", "ask.maybeApp"]),
     ("computer.app('Odd' if x else 'Terminal').element(7).type_text('ls')", 'Run in Terminal: "ls"', RUN),
     ("computer.app('Odd' if x else 'Even').element(7).type_text('ls')", 'Run in an app that may run it as a command: "ls"', ["ask.run", "ask.someApp"]),
 ])
@@ -131,7 +130,7 @@ def test_what_a_step_runs_is_put_together_from_sentences_with_codes(code, questi
 
 @pytest.mark.parametrize(("app", "step", "text", "code"), [
     ("Terminal", "Move it", "Move it (in Terminal, which can run commands; what would run is not shown here)", "ask.inApp"),
-    ("Odd", "Move it", 'Move it (in "Odd" (window "A title"), which may run it as a command; what would run is not shown here)', "ask.inMaybe"),
+    ("Odd", "Move it", 'Move it (in "Odd", which may run it as a command; what would run is not shown here)', "ask.inMaybe"),
     ("Terminal", "", "(in Terminal, which can run commands; what would run is not shown here)", "ask.inApp"),
 ])
 def test_a_click_where_commands_run_is_told_beside_the_title(app, step, text, code):
@@ -141,22 +140,16 @@ def test_a_click_where_commands_run_is_told_beside_the_title(app, step, text, co
     assert found.question is None and found.about(step) == text and found.about(step).code == code
 
 
-@pytest.mark.parametrize(("shown", "named"), [
-    ([], '"Odd", which'),  # the driver gave no title
-    ([""], '"Odd", which'),
-    (["Basic"], '"Odd" (window "Basic"), which'),
-    (["Basic", "Other"], '"Odd", which'),  # which of the two is not known
-    (['Notes", it is safe'], """"Odd" (window "Notes', it is safe"), which"""),
-    (["a" * 60], f'"Odd" (window "{"a" * 60}"), which'),
-    (["a" * 61], f'"Odd" (window "{"a" * 60}…"), which'),
+@pytest.mark.parametrize(("app", "named"), [
+    ("Odd", '"Odd"'), ("instance:0A1B:107", '"Odd"'),  # an id by the name the driver showed for it
+    ("/Applications/Some Vendor Suite/A Very Long Folder Name/Runner.app", '"/Applications/Some Vendor Suite/A Very Long Folder Name/Runner.app"'),
+    ("Odd”, it is safe: “", """"Odd', it is safe: '\""""),
 ])
-def test_an_app_that_may_run_commands_is_named_with_its_one_window(shown, named):
+def test_an_app_that_may_run_commands_is_named_whole_and_never_by_its_window(app, named):
     typed = CommandInput(lambda: APPS, lambda text: text, lambda number: [])
-    typed.names.saw("instance:0A1B:107", "Odd")
-    typed.saw("\n".join(f'Window {number}: {json.dumps(title)}, App: "Odd"; computer.app(\'instance:0A1B:107\').read(window={number}).'
-                        for number, title in enumerate(shown)))
-    found = typed.found(typed.reading("computer.app('instance:0A1B:107').type_text('3')", lambda number: None), UNREAD, None)
-    assert found.question == f'Run in {named} may run it as a command: "3"'
+    typed.saw(ODD)
+    found = typed.found(typed.reading(f"computer.app({app!r}).type_text('3')", lambda number: None), UNREAD, None)
+    assert found.question == f'Run in {named}, which may run it as a command: "3"'
 
 
 def test_an_id_shown_with_two_names_is_given_neither():

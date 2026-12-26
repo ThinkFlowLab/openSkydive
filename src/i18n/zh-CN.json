@@ -1072,7 +1072,6 @@
       "hidden": "运行前无法显示的文字",
       "someApp": "可能把它当作命令运行的应用",
       "maybeApp": "{app}（可能把它当作命令运行）",
-      "maybeWindow": "{app}（窗口 {window}，可能把它当作命令运行）",
       "press": "在 {where} 中按下 {key}",
       "pressPaste": "在 {where} 中按下 {key}，并粘贴此处未显示的文字",
       "andClick": "{step}，以及点击或拖放在那里运行的内容（此处未显示）",

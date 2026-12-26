@@ -129,7 +129,7 @@ NOT_NAMED = ("Not run: this call does not show which app gets its input, and tha
 NOT_OPEN = ("Not run: openSkydive finds no open app with this name, so it cannot tell what the app does with input. "
             "Open it in a call of its own, or take its name from computer.list_apps(), then send the input in the next call.")
 SOME_APP = Message("ask.someApp")
-MAX_TITLE = 60  # a page picks its window's title: a long one could push what would run out of sight
+_QUOTES = str.maketrans(dict.fromkeys('"“”„‟＂″', "'"))  # none in a name can look like the end of the name
 # Roles of an element that a click only puts the focus or the cursor in; any other (a button, a menu item) may act.
 _CLICK_IS_FOCUS = ("text area", "text field", "edit", "text entry", "text", "static text", "document", "scroll area",
                    "scroll pane", "group", "pane", "window", "terminal", "tab", "tab item", "radio button")
@@ -142,10 +142,10 @@ class Found:
     """What a step would run, for the question about it."""
 
     question: Message | None  # the question's words in place of the step's title; None: ``about`` the title
-    where: str
+    where: str | Message  # a ``Message``: that the app runs commands is not known
     sites: list[Site] = field(default_factory=list)
     more: bool = False  # the step sends other input too, which ``question`` does not tell of
-    unsure: bool = False  # it is not known that every app it goes to runs commands
+    unsure: bool = False  # of an app that ``question`` tells of, it is not known that it runs commands
 
     def about(self, step: str) -> Message:
         """The step's title with where it may run something that cannot be shown."""
@@ -165,7 +165,6 @@ class CommandInput:
         # An open app by the driver's name for it, which the system may not know it by: the titles of its windows, as
         # last read. The system lists the window under the same title, so it tells what the app is.
         self._titles: dict[str, frozenset[str]] = {}
-        self._read_titles: dict[str, set[str]] = {}  # the same, as written, for the person
         self._new: dict[str, bool] = {}  # those shown since the last look at the windows; whether for a step to that app
         self._process: dict[str, frozenset[str]] = {}  # the process that had such a title then (``Apps.windows``)
         self._unplaced: dict[str, frozenset[str]] = {}  # no window had it: every process with a window then
@@ -188,15 +187,12 @@ class CommandInput:
         text on the screen that looks like the driver's line cannot give a terminal's id another app's name.
         ``asked``: the name of the one app that was read, which the driver may show under another."""
         titles: dict[str, set[str]] = {}
-        written: dict[str, set[str]] = {}
         for number, title, name, _, selector in _WINDOW.findall(text):
             title, name = _unquoted(title), _unquoted(name)
             self.names.saw(selector, name)
             for called in {name, asked} - {None, ""}:
                 titles.setdefault(plain(called), set()).update(names([title or ""]))
-                written.setdefault(plain(called), set()).add(title or "")
                 self._windows[plain(called), int(number)] = plain(title or "")
-        self._read_titles |= written
         self._show({name: frozenset(shown) for name, shown in titles.items()}, plain(asked) if asked else None)
 
     def _show(self, titles: dict[str, frozenset[str]], asked: str | None = None) -> None:
@@ -527,10 +523,10 @@ class CommandInput:
 
     def _question(self, sites: list[Site], reading: Reading, apps: Apps) -> Found:
         where = self._where(sites, reading, apps)
-        unsure = any(isinstance(self._where([site], reading, apps), Message) for site in sites)
         typed = [site for site in sites if site.method in TYPES]
+        unsure = any(isinstance(self._where([site], reading, apps), Message) for site in typed)
         if not typed:
-            return Found(None, where, sites, unsure=unsure)
+            return Found(None, where, sites)
         straight = _straight(reading.code)
         if len(typed) == 1 and typed[0].method == "press_key" and typed[0].text is not None:
             press = "ask.pressPaste" if chord(typed[0].text) in _PASTES else "ask.press"
@@ -572,7 +568,7 @@ class CommandInput:
         words = [NOT_SHOWN if part is None else f'"{self._fit(part)}"' for part in shown or [None]]
         return reduce(lambda before, what: Message("ask.then" if straight else "ask.also", before=before, what=what), words)
 
-    def _where(self, sites: list[Site], reading: Reading, apps: Apps) -> str:
+    def _where(self, sites: list[Site], reading: Reading, apps: Apps) -> str | Message:
         """The app that runs commands; a ``Message`` where that is not known of it."""
         named = [app for site in sites for app in self._targets(site, reading)]
         for app in sorted((a for a in named if isinstance(a, App)), key=lambda a: a.selector):
@@ -583,17 +579,11 @@ class CommandInput:
         return self._maybe(named)
 
     def _maybe(self, named: list[object]) -> Message:
-        """The one app it can be, in quotes: its name is the call's or the driver's, its window's title anyone's."""
+        """The one app it can be, by the name in the call or the driver's for its id. Not its window: a page picks that title."""
         app = named[0] if len(set(named)) == 1 else None
         if not isinstance(app, App) or self.names.unsure(app.selector):
             return SOME_APP
-        name, titles = self._quoted(app.selector), self._read_titles.get(plain(app.selector), set())
-        title = next(iter(titles)) if len(titles) == 1 else ""
-        return Message("ask.maybeWindow", app=name, window=self._quoted(title)) if title else Message("ask.maybeApp", app=name)
-
-    def _quoted(self, text: str) -> str:
-        text = self._fit(text).replace('"', "'")
-        return f'"{text}"' if len(text) <= MAX_TITLE else f'"{text[:MAX_TITLE]}…"'
+        return Message("ask.maybeApp", app=f'"{self._fit(app.selector).translate(_QUOTES)}"')
 
     def _fit(self, text: str) -> str:
         """The text with keys taken out, nothing invisible in it. Never cut: the person agrees to all of it."""
