@@ -170,7 +170,10 @@ jobs:
       # live: websockets, which Cloud voice's connections (Qwen, Gemini, GPT Realtime) and their tests use.
       - run: python -m pip install --quiet -e ".[dev,mcp,live]"
       # Live tests skip themselves unless OPENSKYDIVE_LIVE=1. Xvfb gives the X11 tests a display. -rs lists each skip.
-      - run: xvfb-run -a python -m pytest -q -rs $(ls tests/test_*.py | awk 'NR % 4 == ${{ matrix.part }}')
+      - run: |
+          files=$(ls tests/test_*.py | awk 'NR % 4 == ${{ matrix.part }}')
+          test -n "$files"
+          xvfb-run -a python -m pytest -q -rs $files
 
   # Passes when every part passed, or when the parts were skipped because the change touches nothing they read.
   bridge:
