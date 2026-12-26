@@ -335,7 +335,7 @@ async def test_the_plans_word_is_kept_when_the_step_is_judged_again_after_a_wait
 
     async def runs_command(code):
         looks.append(code)
-        return object(), found[len(looks) - 1]
+        return SimpleNamespace(sites=[]), found[len(looks) - 1]
 
     authorizer._commands = SimpleNamespace(allowed=lambda *_: None, sends=lambda reading: False)
     authorizer._runs_command = runs_command

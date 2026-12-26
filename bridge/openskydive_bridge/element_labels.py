@@ -40,6 +40,7 @@ from typing import Any
 
 from .gate import _role_and_name, risky_element
 from .tree_lines import HEADING, LEAD, Columns, columns_of, elements_on, shared_roles
+from .typed_text import typed_text
 
 _ELEMENT = re.compile(r"\.element\(\s*(\d+)\s*\)")
 MAX_TEXT = 2_000_000  # a result larger than this is not read for labels
@@ -284,6 +285,10 @@ class ElementLabels:
         found = [*task.risky.get(number, []), *earlier.risky.get(number, []), *task.of(number), *earlier.of(number)]
         return list(dict.fromkeys(found))
 
+    def now(self, number: int) -> str:
+        """The label this element number had when last seen, unless it was one the gate asks about."""
+        return next(iter(self._task.words.get(number) or self._earlier.words.get(number, [])), "")
+
     def around(self, number: int) -> int | None:
         """The button last seen with ``number`` as the text inside it, in whichever app."""
         latest = chain.from_iterable(chain(((n, words[-1]) for n, words in reversed(seen.risky.items())),
@@ -300,7 +305,8 @@ class ElementLabels:
         """The same, with the elements the code may act on (``_guessed_numbers``, and ``possible``, those found by
         element_numbers.py): one question too many is safe. ``apps``: the step's apps, None where it does not say them.
         A number that it only may act on is not one that an earlier task read in another app. An element that it names by its
-        text may be a button that an earlier task read in one of the ``apps``."""
+        text may be a button that an earlier task read in one of the ``apps``. Text that is only typed names no element."""
+        code = typed_text(code).code
         names, unsaid = _names(code)
         named = self._named(names, apps)
         # Which element is not said: any that a tree showed, so one that is asked about is enough.
