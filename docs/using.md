@@ -281,11 +281,15 @@ These commands run on your computer without calling a model when the window in f
 - **Zoom**: `zoom in`, `zoom out`, `reset zoom`, `放大`, `缩小`, `恢复默认大小`.
 - **Text**: `select all`, `copy that`, `cut that`, `paste`, `undo`, `redo`, `全选`, `复制`, `剪切`, `粘贴`, `撤销`, `重做`.
 
+These work in any app but a terminal. openSkydive reads the window in front for them:
+
+- **A control by its name**: `click save`, `press the save button`, `click the news link`, `点击保存`. openSkydive presses the one enabled control with exactly that name (upper case, spaces and punctuation do not count). When there is none or more than one, nothing is pressed and the request goes to the model. A name such as Delete, Send or Pay asks you first. On Linux a browser shows the names on its pages only when it was started with accessibility on.
+
 The words must be the whole request. `next page` goes to the model: it can mean the browser or a list of results.
 
 A command also runs this way when you give it after a finished task, so you can say several in a row.
 
-Before dispatching, openSkydive binds the exact target app and window to a live driver window reference and checks it again after any confirmation or pause: switching even to another window of the same browser, or encountering ambiguous windows, stops the step rather than sending the shortcut to the wrong window. If the browser or its window is not in the driver's list, or the driver says that it did not send the shortcut, the request goes to the model, on macOS too. Anything negated, questioned, compound (`next tab and reload`), typed or said while a task runs, partial speech (`early`), or aimed at a non-browser or unverified window falls back to the model.
+Before dispatching, openSkydive binds the exact target app and window to a live driver window reference and checks it again after any confirmation or pause: switching even to another window of the same browser, or encountering ambiguous windows, stops the step rather than sending the shortcut to the wrong window. If the browser or its window is not in the driver's list, or the driver says that it did not send the shortcut, the request goes to the model, on macOS too. Anything negated, questioned, compound (`next tab and reload`), typed or said while a task runs, partial speech (`early`), or a browser command aimed at a non-browser or unverified window falls back to the model.
 
 On Windows the shortcut goes through the real keyboard, because a browser in front does not take a shortcut that is sent to its window. It is pressed once, and only while that browser window is in front: if another window comes to the front just before it is sent, nothing is pressed and the request goes to the model. openSkydive allows exactly that shortcut for that one step, outside the step's code, so a step that a model writes cannot ask for it. In Private mode and with `OPENSKYDIVE_BACKGROUND_INPUT=1` these requests go to the model.
 

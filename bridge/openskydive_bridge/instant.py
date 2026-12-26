@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 
 from . import code_check, commands, driver_patches
+from .commands.aimed import Aimed
 from .commands.local import Local
 from .commands.shortcut import Shortcut
 from .driver_options import background_input
@@ -61,6 +62,7 @@ MARKER_VERIFIED = "INSTANT_VERIFIED"
 MARKER_SENT = "INSTANT_SENT"
 TIMING_PREFIX = "INSTANT_TIMING "
 BINDING_PREFIX = "INSTANT_BINDING "
+APP_PREFIX = "INSTANT_APP "  # the name by which the Linux driver found the app, and by which it knows the numbers of its elements
 WINDOW_CACHE_TTL_S = 15.0
 RETRY_AFTER_S = 0.3
 MARKER_PRESSED = "INSTANT_PRESSED"  # from here on something was sent
@@ -171,8 +173,9 @@ TargetReader = Callable[[], Target | None]
 class Intent:
     """The command somebody asked for, and whether in Chinese characters."""
 
-    command: Shortcut
+    command: Shortcut | Aimed
     cjk: bool = False
+    heard: re.Match[str] | None = None  # the words, for an ``Aimed`` command, which has a name in them
 
     @property
     def action(self) -> str:
@@ -298,6 +301,7 @@ class InstantStep:
     skip_postwrite_observe: bool = False
     bound_app: int | None = None  # the driver's number for the app, when an earlier command found it
     real_keys: str | None = None  # the chord it may press once on the person's keyboard (Windows)
+    aim: tuple[Aimed, re.Match[str]] | None = None  # ``code`` only looks: ``aimed_agent`` finds the control and makes the click
 
     @property
     def used_window_cache(self) -> bool:
@@ -350,10 +354,13 @@ def _sentence(text: str) -> tuple[str, bool]:
 
 
 def match(text: str) -> Intent | None:
-    """The command for the browser that is the whole of ``text``, or ``None`` to fall back to the planner."""
+    """The command for the window in front that is the whole of ``text``, or ``None`` to fall back to the planner."""
     words, cjk = _sentence(text)
-    command = commands.asked(words)
-    return None if command is None else Intent(command, cjk=cjk)
+    if (command := commands.asked(words)) is not None:
+        return Intent(command, cjk=cjk)
+    if (aimed := commands.asked_aimed(words)) is not None:
+        return Intent(aimed[0], cjk=cjk, heard=aimed[1])
+    return None
 
 
 def match_local(text: str, language: str | None) -> tuple[Local, re.Match[str], bool] | None:
@@ -568,7 +575,7 @@ def _build_cached_every_app_code(
 
 def _found_linux_window(app_class: str, title: str, then: list[str]) -> str:
     """For Linux, whose driver has no list of windows: a read of the app names them, and ``then`` is done only when one has
-    ``title``. It finds ``app``, its window as ``found[0]``, and ``windows()``, which says whether each still has the title.
+    ``title``. It finds ``app``, the name it is ``called`` by, its window as ``found[0]``, and ``windows()``, which says whether each still has the title.
     The title of a window whose tree is shown stands on the first line of the tree only. An app that tells the system what is
     in its windows goes by the name it gives itself ("Google Chrome"), any other by the class of its window ("Google-chrome")."""
     in_body = rf"^[0-9]+ (?:standard |browser )?(?:window|frame|dialog) (?:\([^()]*\) )?\"?{re.escape(title)}\"?(?:, |$)"
@@ -593,6 +600,7 @@ def _found_linux_window(app_class: str, title: str, then: list[str]) -> str:
             f"    app = computer.app({json.dumps(name)})",
             "    try:",
             "        found = [ref for ref, same in windows().items() if same]",
+            f"        called = {json.dumps(name)}",
             "    except Exception:",
             "        found = []",
         )),
@@ -614,6 +622,19 @@ def _build_linux_code(app_class: str, chord: str, title: str, *, verify_tab_chan
         f"print({json.dumps(MARKER_VERIFIED)} if windows().get(found[0]) is False else {json.dumps(MARKER_SENT)})"
         if verify_tab_change else f"print({json.dumps(MARKER_SENT)})",
     ])
+
+
+def build_look_code(target: Target, platform: str | None = None) -> str | None:
+    """The script that reads the whole tree of the window ``target`` and presses nothing, or None where it cannot name it."""
+    title = (target.title or "").strip() or None
+    if _platform_key(platform) == "linux":
+        if target.program is None or title is None:
+            return None
+        return _found_linux_window(target.program, title, [
+            f"print({json.dumps(APP_PREFIX)} + called)", "app.read(view='tree', window=found[0], full=True)"])
+    count = target.visible_count if _platform_key(platform) == "darwin" else None
+    return "\n".join(_found_window(target.listed_as, title, count, [
+        _BINDING, "computer.app(row.app_id).read(view='tree', window=row.window_ref, full=True)"]))
 
 
 def _build_one_app_code(app_name: str, chord: str, title: str | None, times: int) -> str:
@@ -673,6 +694,22 @@ def not_done(title: Message, zh: bool) -> tuple[Message, Message]:
     return dry, skipped
 
 
+def _look_step(command: Aimed, intent: Intent, target: Target, scope: Scope, platform: str, language: str | None) -> InstantStep | None:
+    """The first part of a command for a control: a read of the window it is in. It presses nothing. Not in Private mode."""
+    code = build_look_code(target, platform)
+    elsewhere = target.app.casefold() == OWN_PROGRAM
+    if isinstance(scope, OneApp) or code is None or intent.heard is None or elsewhere:
+        return None
+    zh = speaks_chinese(language, intent.cjk)
+    name = intent.heard["name"]
+    title = Message(f"step.{command.step}", name=name)
+    if zh:
+        title = title.worded(command.step_zh.format(name=name))
+    dry, skipped = not_done(title, zh)
+    return InstantStep(action=command.action, title=title, code=code, verified_summary="", sent_summary="", dry_summary=dry,
+                       skipped_summary=skipped, target=target, cjk=zh, aim=(command, intent.heard))
+
+
 def build_step(
     intent: Intent,
     *,
@@ -689,6 +726,8 @@ def build_step(
         return None
     if target is None or not target.app.strip() or target.window is None or target.window == "":
         return None
+    if isinstance(intent.command, Aimed):
+        return _look_step(intent.command, intent, target, scope, plat, language)
 
     app_name = target.app.strip()
     if isinstance(scope, OneApp):

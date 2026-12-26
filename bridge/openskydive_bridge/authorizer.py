@@ -838,6 +838,15 @@ class Authorizer:
             return None
         return reply.text if getattr(reply, "ok", False) else None
 
+    async def is_command_line(self, *called: str) -> bool:
+        """Whether the app in front, which has these names, is a terminal or the like. Yes too where that is not read in time."""
+        if self._commands is None:
+            return False
+        try:
+            return await self._unless_held(asyncio.to_thread(self._commands.is_command_line, *called), READ_APPS_S)
+        except TimeoutError:
+            return True
+
     async def _unless_held(self, work: Awaitable[Any], limit: float | None = None) -> Any:
         """What this work of the check gives, unless the run is paused or stopped meanwhile: then it is let go at once."""
         work, held = asyncio.ensure_future(work), asyncio.ensure_future(self._arbiter.held())

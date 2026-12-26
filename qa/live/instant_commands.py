@@ -20,6 +20,8 @@ class Tab:
     loaded: float = 0.0
     text: str = ""
     focused: bool = True  # whether keys reach the page, and not the browser's own fields
+    pressed: tuple[str, ...] = ()  # the names of the buttons and links pressed since the page loaded
+    ticked: tuple[str, ...] = ()  # the names of the checkboxes that are ticked
 
 
 @dataclass(frozen=True)
@@ -33,6 +35,7 @@ class Window:
 class Seen:
     window: Window
     ending: str
+    said: str
     model_calls: int
     others_changed: bool  # another window of the browser shows something else than before
 
@@ -113,6 +116,15 @@ def bookmarks(first: Window, before: Window, now: Window) -> str:
     return _said(now.bookmarks == before.bookmarks + 1, "there is no new bookmark")
 
 
+def presses(name: str) -> Change:
+    """This button or link of the page was pressed, once, and nothing else."""
+    def change(first: Window, before: Window, now: Window) -> str:
+        new = now.front.pressed[len(before.front.pressed):]
+        return _said(new == (name,), f"pressed: {', '.join(new) or 'nothing'}, not {name}") or _same(
+            now.front, before.front, but=("pressed", "focused"))
+    return change
+
+
 @dataclass(frozen=True)
 class Step:
     words: str
@@ -120,11 +132,27 @@ class Step:
     asks: bool = False  # openSkydive asks first; the run says yes
     asks_model: bool = False
     mode: Literal["act", "dry"] = "act"
+    says: str = ""  # what must be in the words at the end, where the page cannot tell
+    on: str = ""  # the page that is brought to the front before it; "": the one that is there
 
+
+# On page Two (instant_pages.CONTROLS). They come first because no key has to work for them.
+BY_NAME = (
+    Step("click count up", presses("Count up"), on="Two"),
+    Step("点击“Count up”按钮", presses("Count up")),
+    Step("press the more news link", presses("More news")),
+    Step("click delete draft", presses("Delete draft"), asks=True),
+    Step("click twin", nothing, asks_model=True),
+    Step("click locked", nothing, asks_model=True),
+    Step("click secret code", nothing, asks_model=True),
+    Step("click home", nothing, asks_model=True),  # a hidden button of the browser, not on the page
+    Step("click count up", nothing, mode="dry", says="Count up"),
+)
 
 # The window under test opens with the pages One (reached from Before), Two and Three; Three has a text field with "abc".
 STEPS = (
-    Step("next tab", shows("Two")),
+    *BY_NAME,
+    Step("next tab", shows("Two"), on="One"),
     Step("next tab", shows("Three")),
     Step("previous tab", shows("Two")),
     Step("下一个标签页", shows("Three")),
@@ -180,6 +208,7 @@ def faults(step: Step, first: Window, before: Window, now: Seen) -> list[str]:
     """What is wrong after ``step``; ``first``: the window as the run began."""
     found = [
         _said(now.ending == "done", f"it ended with {now.ending}"),
+        _said(step.says in now.said, f"it said {now.said!r}"),
         step.change(first, before, now.window),
         _said(not now.others_changed, "another window changed"),
     ]

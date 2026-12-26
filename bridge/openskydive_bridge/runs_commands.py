@@ -242,6 +242,18 @@ class CommandInput:
                 log.warning("Could not read which apps run commands", exc_info=last)
         return UNREAD
 
+    def is_command_line(self, *called: str) -> bool:
+        """Whether the app in front, which has these names, runs what is typed or clicked in it as commands. Also where that
+        cannot be read. Blocks."""
+        known = names(called)
+        read_these = getattr(self._read, "of", None)
+        try:
+            apps = read_these(known, True) if read_these is not None else self._read()
+        except Exception as error:  # noqa: BLE001 - whatever failed, the careful answer is yes
+            log.warning("Could not read which apps run commands (%s)", type(error).__name__)
+            return True
+        return apps == UNREAD or apps.front is Kind.COMMANDS or bool(known & apps.commands)
+
     def _needs(self, reading: Reading, keys_app: str | None) -> tuple[frozenset[str], bool]:
         """The names of the apps this step's input may go to, and whether keys may go to the one in front."""
         self._keys_app, self._front_told = keys_app, False

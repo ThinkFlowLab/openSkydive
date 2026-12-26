@@ -9,7 +9,7 @@ import time
 from typing import Any, Awaitable, Callable, Mapping, Protocol, runtime_checkable
 
 from .agent_port import Authorize, OnEvent
-from .authorizer import NOT_RUN
+from .authorizer import NOT_RUN, Authorizer
 from .code_loop import Worker, begin_run, reset_when_held
 from .driver import Desktop, run_step
 from .instant import (
@@ -280,6 +280,7 @@ class InstantAgent:
         try:
             try:
                 async with self._desktop.turn():
+                    step = await self._ready(step, authorize)
                     execution = await run_step(
                         self._desktop_for_the_step(),
                         self._worker,
@@ -293,6 +294,9 @@ class InstantAgent:
                         timings=step_timings,
                         bridge_owned=step.skip_postwrite_observe,
                     )
+            except WindowNotFound:
+                outcome = "abort"
+                raise
             except asyncio.CancelledError:
                 outcome = "stopped"
                 self._forget_binding()
@@ -315,6 +319,8 @@ class InstantAgent:
                 self._forget_binding()
                 if execution.note == NOT_RUN["act"]:
                     return step.skipped_summary
+                if self._is_for_the_agent(execution.note):
+                    raise WindowNotFound("unsure")
                 return execution.note or step.skipped_summary
 
             if execution.uncertain:
@@ -359,6 +365,14 @@ class InstantAgent:
     def _forget_binding(self) -> None:
         if self._on_invalidate_binding is not None:
             self._on_invalidate_binding()
+
+    async def _ready(self, step: InstantStep, authorize: Authorizer) -> InstantStep:
+        """The step to run. ``WindowNotFound``: it is for the agent."""
+        return step
+
+    def _is_for_the_agent(self, why: str) -> bool:
+        """Whether a step that sent nothing, for this reason, is one that an agent may do in another way."""
+        return False
 
     async def close(self) -> None:
         await self._worker.clear()

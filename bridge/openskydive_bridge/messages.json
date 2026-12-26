@@ -68,7 +68,8 @@
     "formUnchecked": "Could not verify that every field and option is set as you asked.",
     "saveDenied": "TextEdit denied permission to save here. Please choose a writable folder.",
     "savePlace": "Could not verify the save location. Check the folder, filename and extension.",
-    "saveText": "Could not verify the exact text. Check the content and capitalization."
+    "saveText": "Could not verify the exact text. Check the content and capitalization.",
+    "pressUnsure": "openSkydive cannot tell whether it pressed “{name}”. Look at the app before you try again."
   },
   "after": {
     "nothingChanged": "nothing changed",
@@ -321,7 +322,8 @@
     "volume": "Set the volume",
     "mute": "Mute the sound",
     "unmute": "Unmute the sound",
-    "answer": "Answer"
+    "answer": "Answer",
+    "press": "Press “{name}”"
   },
   "done": {
     "done": "Done",
@@ -389,7 +391,9 @@
     "cannot": "This computer could not do it: {title}.",
     "time": "It is {clock}.",
     "date": "Today is {date}.",
-    "result": "{result}."
+    "result": "{result}.",
+    "pressed": "Pressed “{name}”.",
+    "controlChanged": "Not run: “{name}” changed before it was pressed."
   },
   "undo": {
     "putBack": "Put back the text in {fields}.",

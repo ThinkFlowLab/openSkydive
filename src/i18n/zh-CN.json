@@ -948,7 +948,8 @@
       "formUnchecked": "未能核实所有字段和选项都已按要求设置。",
       "saveDenied": "没有权限保存到指定位置。请提供一个可写的文件夹。",
       "savePlace": "无法确认文件已保存到指定位置。请检查文件夹、文件名和扩展名。",
-      "saveText": "无法核实正文与要求完全一致，请检查大小写和内容。"
+      "saveText": "无法核实正文与要求完全一致，请检查大小写和内容。",
+      "pressUnsure": "openSkydive 无法确定是否已按下“{name}”。请先查看应用，再重试。"
     },
     "after": {
       "nothingChanged": "没有任何改动",
@@ -1201,7 +1202,8 @@
       "volume": "调整音量",
       "mute": "静音",
       "unmute": "取消静音",
-      "answer": "回答"
+      "answer": "回答",
+      "press": "按下“{name}”"
     },
     "done": {
       "done": "已完成",
@@ -1269,7 +1271,9 @@
       "cannot": "这台电脑无法完成：{title}。",
       "time": "现在是 {clock}。",
       "date": "今天是 {date}。",
-      "result": "{result}。"
+      "result": "{result}。",
+      "pressed": "已按下“{name}”。",
+      "controlChanged": "未执行：“{name}”在按下之前发生了变化。"
     },
     "undo": {
       "putBack": "已恢复 {fields} 中原来的文字。",

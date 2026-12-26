@@ -22,11 +22,20 @@ PAGE = """<!doctype html><meta charset="utf-8"><title>{name}</title>
 <body style="margin:0;height:5000px;font:60px sans-serif;background:linear-gradient({colour},#fff)">
 <div style="padding:40px">{name}</div>{field}{lines}</body>"""
 FIELD = '<textarea autofocus style="margin:0 40px;font:40px sans-serif" rows="2">abc</textarea>'
+# What a command can press by its name: one of a kind, one that is hard to take back, two with one name, one that is off.
+CONTROLS = """<style>button, input, label, a {font: 24px sans-serif; margin: 0 8px}</style><div style="padding:0 32px;font:24px sans-serif">
+<button>Count up</button><button>Delete draft</button><button>Twin</button><button>Twin</button><button disabled>Locked</button>
+<a href="#here">More news</a></div><div style="padding:20px 32px;font:24px sans-serif">
+<label><input type="checkbox">Rush order</label><label><input type="checkbox" checked>Gift wrap</label>
+<input type="password" aria-label="Secret code" size="8"></div>
+<script>window.pressed = []; document.addEventListener('click', event => {
+  if (event.target.matches('button, a, [type=password]')) pressed.push(event.target.textContent || event.target.ariaLabel) })</script>"""
 COLOURS = {"Before": "#d8b4fe", "One": "#93c5fd", "Two": "#86efac", "Three": "#fcd34d", "Other": "#d1d5db"}
 LOOK = """JSON.stringify({shown: document.visibilityState === 'visible', title: document.title, width: innerWidth,
  scroll: Math.round(scrollY), bottom: Math.round(document.documentElement.scrollHeight - innerHeight),
  loaded: performance.timeOrigin, ready: document.readyState === 'complete', focused: document.hasFocus(),
- text: (document.querySelector('textarea') || {value: ''}).value})"""
+ text: (document.querySelector('textarea') || {value: ''}).value, pressed: window.pressed || [],
+ ticked: [...document.querySelectorAll('[type=checkbox]')].filter(box => box.checked).map(box => box.parentElement.textContent)})"""
 OPENS_WITHIN_S = 25.0
 FLAGS = ("--no-first-run", "--no-default-browser-check", "--disable-search-engine-choice-screen", "--remote-debugging-port=0",
          "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding",
@@ -39,7 +48,8 @@ class _Pages(http.server.BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         name = urllib.parse.unquote(self.path.strip("/"))
         lines = "".join(f'<p style="padding:0 40px;color:#0006">{number}</p>' for number in range(1, 30))
-        body = PAGE.format(name=name, colour=COLOURS.get(name, "#fff"), field=FIELD if name == "Three" else "", lines=lines).encode()
+        field = {"Two": CONTROLS, "Three": FIELD}.get(name, "")
+        body = PAGE.format(name=name, colour=COLOURS.get(name, "#fff"), field=field, lines=lines).encode()
         self.send_response(200 if name in COLOURS else 404)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
@@ -99,6 +109,11 @@ class Browser:
         _activate_pid_macos(self._process.pid)
         _until(lambda: self.window().front.focused, "the window under test did not come to the front")
 
+    def show(self, name: str) -> None:
+        """Brings the tab with this page to the front of the window under test, without a key."""
+        self._ask(next(look for look in self._targets() if look["title"] == name), "Page.bringToFront", {})
+        _until(lambda: self.window().front.name == name, f"{name} did not come to the front")
+
     def _names(self) -> list[str]:
         return sorted(look["title"] for look in self._looks() if look["window"] not in self._others and look["ready"])
 
@@ -143,7 +158,8 @@ class Browser:
             return (mine, front[0]) if len(front) == 1 else None
 
         mine, front = _until(shown, "no page was in front")
-        tab = Tab(front["title"], front["width"], front["scroll"], front["bottom"], front["loaded"], front["text"], front["focused"])
+        tab = Tab(front["title"], front["width"], front["scroll"], front["bottom"], front["loaded"], front["text"], front["focused"],
+                  tuple(front["pressed"]), tuple(front["ticked"]))
         return Window(tuple(sorted(look["id"] for look in mine)), tab, self._bookmarks())
 
     def others(self) -> list[tuple]:

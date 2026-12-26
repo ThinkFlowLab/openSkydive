@@ -5,10 +5,11 @@
 It starts the bridge as the app does, opens two Chrome windows with pages of its own, sends the commands of
 ``instant_commands.STEPS`` one after another in one conversation, and asks the pages what they show. A stand-in for the
 model counts what reaches it. It sends real keys to the front window: hands off while it runs. ``DIR`` gets a picture of
-the screen after each command, a film of the run and ``steps.jsonl``.
+the screen after each command, a film of the run, ``steps.jsonl``, ``tree.txt`` and the run logs.
 """
 
 import argparse
+import asyncio
 import json
 import os
 import queue
@@ -26,6 +27,9 @@ from PIL import Image, ImageGrab  # noqa: E402
 from bridge_task import ENDINGS, Bridge, answer_for  # noqa: E402
 from instant_commands import STEPS, Seen, Step, Window, faults, nothing  # noqa: E402
 from instant_pages import Browser  # noqa: E402
+from openskydive_bridge.element_labels import result_text  # noqa: E402
+from openskydive_bridge.instant import build_look_code, desktop_target_reader  # noqa: E402
+from openskydive_bridge.real_desktop import ComputerUseDesktop  # noqa: E402
 from tests.jiuwen_stand_ins import ScriptedModel  # noqa: E402
 
 TASK = "instant"
@@ -107,6 +111,8 @@ def settled(step: Step, first: Window, before: Window, look: Callable[[], Seen])
 def tried(step: Step, bridge: Bridge, browser: Browser, model: ScriptedModel, last: tuple[str, str] | None, first: Window,
           log) -> dict:
     """Sends one command as the app does and says what came of it."""
+    if step.on:
+        browser.show(step.on)
     before, others, asked = browser.window(), browser.others(), len(model.requests)
     began = time.monotonic()
     for line in command(step, last):
@@ -115,16 +121,30 @@ def tried(step: Step, bridge: Bridge, browser: Browser, model: ScriptedModel, la
     took = time.monotonic() - began
 
     def look() -> Seen:
-        return Seen(browser.window(), ending, len(model.requests) - asked, browser.others() != others)
+        return Seen(browser.window(), ending, summary, len(model.requests) - asked, browser.others() != others)
 
     found = settled(step, first, before, look)
     return {"words": step.words, "mode": step.mode, "faults": found, "seconds": round(took, 2), "said": summary,
             "model_calls": len(model.requests) - asked, "front": asdict(browser.window().front)}
 
 
+async def tree() -> str:
+    """What the driver shows of the window in front. It says why a control was not found by its name."""
+    read, desktop = desktop_target_reader(), ComputerUseDesktop()
+    target = read() if read is not None else None
+    code = build_look_code(target) if target is not None else None
+    if code is None:
+        return f"No window to read: {target}"
+    try:
+        async with desktop.turn():
+            return result_text(await desktop.call("Read the window", code))
+    finally:
+        await desktop.close()
+
+
 def run(out: Path, extra: tuple[str, ...]) -> int:
     model = ScriptedModel([])
-    os.environ.update(model.env)
+    os.environ.update(model.env, OPENSKYDIVE_RUN_LOGS=str(out / "runs"))
     failed = 0
     browser = Browser(extra)
     with (out / "events.jsonl").open("w", encoding="utf-8") as log, (out / "steps.jsonl").open("w", encoding="utf-8") as results:
@@ -144,8 +164,12 @@ def run(out: Path, extra: tuple[str, ...]) -> int:
         finally:
             bridge.close()
             model.close()
-            browser.close()
-            film.save(out / "film.gif")
+            try:
+                browser.show("Two")
+                (out / "tree.txt").write_text(asyncio.run(tree()), encoding="utf-8")
+            finally:
+                browser.close()
+                film.save(out / "film.gif")
     print(f"{len(STEPS) - failed} of {len(STEPS)} commands did what they say")
     return 1 if failed else 0
 
