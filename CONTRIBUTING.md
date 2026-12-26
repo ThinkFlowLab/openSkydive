@@ -61,6 +61,7 @@ pass or be skipped before a pull request can merge:
 | `overlay` | `npx tsc --noEmit`, `npx vitest run` | `npx vitest run tests/voice.test.ts` |
 | `core` | `cargo test` and `cargo clippy -- -D warnings` in `src-tauri`, and the build scripts' tests in `scripts/tests` | `cargo test --lib keys` in `src-tauri` |
 | `bridge` | `pytest` in `bridge`, in four parts at the same time (`bridge-tests`) | `bridge/.venv/bin/python -m pytest bridge/tests/test_gate.py -q` |
+| `bridge-jiuwen` | The bridge tests' files that need the computer-use driver or openjiuwen, which `bridge` does not have. A file that asks for one with `pytest.importorskip` is run here by itself (`scripts/ci_driver_tests.py`) | `bridge/.venv/bin/python -m pytest bridge/tests/test_jiuwen_agent.py -q` |
 | `demo-replay` | Five recorded jiuwen demos on Linux Xvfb for code changes, with no paid calls | `bridge/.venv/bin/python qa/demo/selftest_cassette.py` ([Linux replay](qa/demo/README.md#replay-on-linux-x11)) |
 | `actionlint` | the workflow files in `.github/workflows` | CI only |
 
