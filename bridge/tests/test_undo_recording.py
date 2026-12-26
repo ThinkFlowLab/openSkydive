@@ -434,6 +434,7 @@ async def test_typing_that_failed_and_changed_nothing_is_read_once_after_it():
     task.window.success, task.window.shows_after = False, 9
     assert not (await task.step(NAME)).success
     assert [did for did in task.window.did if did[0] == "read"] == [("read", 5)] * 2
+    assert task.undo.not_kept == [NotKept("text field Name", Why.UNREAD)], "it may show the text later"
 
 
 async def test_text_that_grew_long_since_it_was_shown_is_not_kept():

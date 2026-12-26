@@ -33,6 +33,8 @@ _AREA = re.compile(r"(?:text (?:entry )?area|document|文本区域?|文本输入
 _NOT_TYPED = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")  # what the driver's type_text refuses (protocol/validation.py)
 # A field's text as the driver writes it on the field's line; one with line breaks may follow on lines of its own.
 _SHOWN = re.compile(r'\bValue: (?:("(?:[^"\\]|\\.)*")|([^"].*?))(?=, [A-Z][A-Za-z ]*: |$)')
+# The two notes that the driver writes of a field under a tree (its content/readable.rs), neither with the field's text.
+_NOTE = re.compile(r'[^,:]+: (?:Selected text: ""$|Secondary Actions: )')
 _ANSWER = re.compile(r"^OSD_FIELD (\d+) (.*)$", re.MULTILINE)
 _WINDOW = re.compile(r'^Window \S+: ("(?:[^"\\]|\\.)*")', re.MULTILINE)
 
@@ -153,13 +155,8 @@ def why_not_read(words: Sequence[str]) -> Why | None:
 
 
 def own_lines(words: Sequence[str]) -> list[str]:
-    """The lines that show the field itself. Under a tree the driver may note more of an element, by its role alone
-    ('text field: Selected text: ""', on macOS); another line then has more after that role than the colon."""
-    def is_note(line: str) -> bool:
-        role, colon, _ = line.partition(": ")
-        return bool(colon) and any(other.startswith(role + " ") for other in words)
-
-    return [line for line in words if not is_note(line)]
+    """The lines that show the field itself, without what the driver notes of an element under the tree, by its role alone."""
+    return [line for line in words if not _NOTE.match(line)]
 
 
 def _shown_text(line: str) -> str | None:

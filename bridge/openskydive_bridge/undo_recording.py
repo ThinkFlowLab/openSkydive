@@ -56,7 +56,10 @@ class Recording:
         for number in self._open:
             seen = self._names[number]
             before, after = self._before.get(number), now.get(number)
-            if why := whole_or_why(seen[0], before, after):
+            why = whole_or_why(seen[0], before, after)
+            if why is None and not worked and before == after:
+                why = Why.UNREAD  # the app may still show what the failed call typed
+            if why is not None:
                 self.undo.leave_out(seen[0], why)
             else:
                 self.undo.add(Field(self.app_name, seen, window, before, after, (self.session, number)))
