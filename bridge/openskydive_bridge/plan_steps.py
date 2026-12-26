@@ -622,9 +622,10 @@ class Arrival:
     """What the app shows where a step's input went.
 
     ``held``: all of it is there. ``other``: the text field holds something else, this. ``filling``: what shows is the
-    first part of the input, so the rest may still come. Neither held nor other: the app took the input, and it cannot be told from what it shows whether it took
-    all of it (1+2+3, of which a calculator shows 3). ``signs``: it is all there, but with another sign than the one
-    typed: "×" for "*" is right, "+" for "-" is not, and only the result can tell (``result_of_entry``)."""
+    first part of the input, or a part of what was there before it, so the rest may still come. Neither held nor
+    other: the app took the input, and it cannot be told from what it shows whether it took all of it (1+2+3, of which
+    a calculator shows 3). ``signs``: it is all there, but with another sign than the one typed: "×" for "*" is right,
+    "+" for "-" is not, and only the result can tell (``result_of_entry``)."""
 
     held: bool = False
     other: str | None = None
@@ -671,23 +672,24 @@ def _in_field(step: Step, steps, field: int, before: str, after: str, fresh: boo
     if _same_text(now, typed):
         return Arrival(True)
     return Arrival(other=now, filling=_plain_text(typed).startswith(_plain_text(now))
-                   or _partly_put_in(_plain_text(_entered(step)), _plain_text(was or ""), _plain_text(now)))
+                   or _on_its_way(_plain_text(_entered(step)), _plain_text(was or ""), _plain_text(now)))
 
 
-def _partly_put_in(typed: str, before: str, now: str) -> bool:
-    """Whether a field holds what it held before with the first part of a text put in somewhere."""
-    size = len(now) - len(before)
-    return 0 <= size <= len(typed) and any(
-        now == before[:at] + typed[:size] + before[at:] for at in range(len(before) + 1))
+def _on_its_way(typed: str, before: str, now: str) -> bool:
+    """Whether a field may still be taking a text in: it holds the first part of that text, or none of it yet, between
+    a beginning and an end of what it held before, all of which may be going or staying."""
+    end = _same_start(before[::-1], now[::-1])
+    return any(at + _same_start(typed, now[at:]) >= len(now) - end for at in range(_same_start(before, now) + 1))
 
 
 def went_to_field(step: Step, tree: str) -> tuple[int, str] | None:
-    """The text field a step's input went to, as far as the tree says, and what that field holds now."""
+    """Where a step's input went, the element it names or the text field with the focus, and what that shows now: its
+    value, or its words when the tree gives none."""
     field = step.element if step.element is not None else _focused_field(tree)
-    if field is None or not _entered(step) or not _is_text_field(element_label(tree, field)) or is_secret_field(tree, field):
+    if field is None or not _entered(step) or not element_label(tree, field) or is_secret_field(tree, field):
         return None
     value = _field_value(tree, field)
-    return None if value is None else (field, value)
+    return field, visible(_spoken(element_label(tree, field))) if value is None else value
 
 
 def _in_window(step: Step, steps, first: str, before: str, after: str, fresh: bool, interpreted: bool) -> Arrival | None:
@@ -729,7 +731,11 @@ def _in_window(step: Step, steps, first: str, before: str, after: str, fresh: bo
     if old.get(shows) == new[shows] or not fresh or _entered(step).isalpha() or not named(shows):
         return None
     part = "".join(new[shows][_same_start(base.get(shows, []), new[shows]):])
-    return Arrival(filling=_plain_text(entry).startswith(part))
+    worked_out = any(  # "3 +" after 1+2+1: the app has gone past what was typed, so the 1 beside it is the last one
+        base[n] != new[n] and new[n] and not new[n][-1].isalnum()
+        and not any(ends_in(n, typed[:cut]) for cut in range(1, len(typed) + 1))
+        for n in new if n != shows and n in base)
+    return Arrival(filling=not worked_out and _plain_text(entry).startswith(part))
 
 
 def _tokens(text: str) -> list[str]:
@@ -737,7 +743,8 @@ def _tokens(text: str) -> list[str]:
     return re.findall(r"[^\W_]+|[^\w\s\"]|_", _ungrouped(visible(text)).casefold())
 
 
-def _same_start(before: list[str], shown: list[str]) -> int:
+def _same_start(before, shown) -> int:
+    """How many items (words and signs, or characters) two lists or texts have in common at their beginning."""
     return next((n for n, (a, b) in enumerate(zip(before, shown)) if a != b), min(len(before), len(shown)))
 
 
@@ -838,20 +845,15 @@ def _says_only(text: str, typed: str, field: int, tree: str, named: bool) -> boo
     names &= frozenset().union(*fields.values())
     if not names:
         return True
+    others = {n: words for n, words in tree_words(tree).items() if n != field}
     if names == fields[field]:
-        return named or not any(names in _control_names(words) for n, words in tree_words(tree).items()
-                                if n != field and (n in fields or "focusable" in words))
-    # Its name says more than the check ("City of birth" for "City"): anything else may be meant, of any kind.
-    return not any(names in _control_names(words) for n, words in tree_words(tree).items() if n != field) and (
-        named or not any(names <= name for n, name in fields.items() if n != field))
-
-
-def _control_names(words: str) -> list[frozenset[str]]:
-    """What an element may be called. A role can have two words ("combo box City"), and nothing marks where it ends."""
-    if _is_text_field(words):
-        return [_field_name(words)]
-    name = _words(_name(words))
-    return [frozenset(name[1:]), frozenset(name[2:])]
+        return named or not any(names == (fields[n] if n in fields else _name_after_states(words))
+                                for n, words in others.items())
+    # Its name says more than the check ("City of birth" for "City"), so another element may be meant. Nothing marks
+    # where a role ends and a name begins ("drop down list City"), so what another one is called is not asked: for a
+    # step that names its own element no other may end in these words, and otherwise none may have them at all.
+    said = [_words(_spoken(words)) for words in others.values()]
+    return not any(names == set(words[-len(names):]) if named else names <= set(words) for words in said)
 
 
 def _names(text: str, *typed: str) -> frozenset[str]:
@@ -869,7 +871,16 @@ def _names(text: str, *typed: str) -> frozenset[str]:
 def _field_name(words: str) -> frozenset[str]:
     name = _name(words)
     role = max((role for role in _ROLES[0] if name.startswith(role)), key=len, default=name.split(" ", 1)[0])
-    return frozenset(_words(name[len(role):]))
+    return _name_after_states(words) or frozenset(_words(name[len(role):]))
+
+
+_STATED = re.compile(r'^[^("]*\([^()]*\b(?:focusable|text-input)\b[^()]*\)')
+
+
+def _name_after_states(words: str) -> frozenset[str]:
+    """The name of an element that can have the focus: the driver writes its states between its role and its name."""
+    states = _STATED.match(words)
+    return frozenset(_words(_name(words[states.end():]))) if states else frozenset()
 
 
 def _words(text: str) -> list[str]:

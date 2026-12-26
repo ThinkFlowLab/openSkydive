@@ -22,8 +22,10 @@ It has two tools:
   calculator does. It stops when the field holds something else, when the input is not shown there, when the check says
   more than the input, when the run was paused meanwhile, and when a later step may do harm (send, delete, overwrite,
   pay, run in a terminal). Where a calculator does not show all of the input, only more characters may follow, and the
-  model decides whether the task is done. The last step's check is always to the letter. Text typed right after a click on a text field goes to that field itself when the app, read since the
-  click, says it has the focus and no dialog is open; which window is current does not matter then. It also stops when an element a step pressed shows
+  model decides whether the task is done. The last step's check is always to the letter. Text typed right after
+  a click on a text field goes to that field itself when the app, read since the click, says it has the focus
+  and no dialog is open; which window is current does not matter then. It also stops when an element a step
+  pressed shows
   another name afterwards, which the step did not expect: the press may have landed on it as it is now. If that
   name is something hard to take back, the task pauses so you can look before it goes on. A step the plan counts
   as risky (one the gate would ask about, a shortcut not known to be harmless, keys it cannot read, typing into
