@@ -2427,10 +2427,7 @@ class LiveBrain:
             if _picture_message(m):
                 if self._quiet_last(new, m):
                     continue  # the picture after a group's earlier action
-                # Of several, only the last shows what came of the action: one before it was taken right after the input.
-                *before, last = self._pictures_to_send(new, m) or [None]
-                later += [("picture", (b64, app, False)) for b64 in before]
-                later += [("picture", (last, app, not _CROP.search(text)))] if last else []
+                later += [("picture", (b64, app, whole)) for b64, whole in self._pictures_to_send(new, m)]
                 continue
             if text:
                 later.append(("text", request_of(text)))
@@ -2518,12 +2515,15 @@ class LiveBrain:
         return (call_id == self._checking and not self._is_kept(call_id) and RENUMBERED_SAID not in text
                 and text.lstrip().startswith(("ComputerUseError", "Not run")))
 
-    def _pictures_to_send(self, new: list[dict], message: dict) -> list[str]:
-        """Of a picture message: the last of a fused group's, and none of a look that is kept back."""
+    def _pictures_to_send(self, new: list[dict], message: dict) -> list[tuple[str, bool]]:
+        """Of a picture message: the last of a fused group's, and none of a look that is kept back. With each, whether it shows
+        the window as the call left it: not a crop, nor one before the last, which was taken right after the input."""
         if self._prior_result(new, message) in self._kept_ids:
             return []
-        pictures = pictures_of(parts_of(message.get("content")))
-        return pictures[-1:] if self._fused_last(new, message) else pictures
+        parts = parts_of(message.get("content"))
+        *before, last = pictures_of(parts)
+        left = (last, not _CROP.search(text_of(parts)))
+        return [left] if self._fused_last(new, message) else [*((b64, False) for b64 in before), left]
 
     def run_over(self) -> None:
         """The agent's run ended. What the brain read and the model was not yet told of stays here: the next run in this
