@@ -98,6 +98,9 @@ def _bound_app(code: str) -> int | str | None:
 
 # Keys that act by themselves on what has the focus: they send, delete, open or press a button.
 _ACTING_KEYS = frozenset({"return", "delete", "space", "spacebar", ""})
+# With Ctrl, Cmd or Alt, only these: they select, copy, edit or move. Others may save, close or open something, which a
+# plan may be let do without a question, but which a half-heard yes is too little for.
+_PLAIN_CHORD_KEYS = frozenset({"a", "c", "x", "v", "z", "y", "left", "right", "up", "down", "home", "end"})
 
 
 def _plain_input(code: str) -> bool:
@@ -115,7 +118,10 @@ def _plain_input(code: str) -> bool:
     sites = CodeApps().read(code).sites
     for site in sites:
         if site.method == "press_key":
-            if site.text is None or risky_chord(site.text) or normalize_chord(site.text).split("+")[-1] in _ACTING_KEYS:
+            if site.text is None or risky_chord(site.text):
+                return False
+            *modifiers, key = normalize_chord(site.text).split("+")
+            if key in _ACTING_KEYS or set(modifiers) - {"shift"} and key not in _PLAIN_CHORD_KEYS:
                 return False
         elif site.method in TYPES:
             if site.text is None or not site.text.isprintable():  # a line break is an Enter, a tab moves the focus
