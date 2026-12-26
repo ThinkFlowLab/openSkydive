@@ -233,6 +233,17 @@ async def test_a_read_that_fails_costs_the_typing_nothing(why):
     assert (out.success, out.data) == (True, (await plain.step(NAME)).data)
     assert [did for did in task.window.did if did[0] == "typed"] == [("typed", 5)]
     assert task.undo.fields == [] and task.undo.not_kept == [NotKept("text field Name", Why.UNREAD)]
+    assert task.undo.stopped is (why == "error"), "a look that was not allowed now, as after a new instruction, may be later"
+
+
+async def test_a_pause_while_the_driver_is_reset_does_not_end_the_recording():
+    task = Task()
+    await task.step(NAME)
+    async with task.window._one:  # the reset does not end yet
+        task.arbiter.signal(pause_button("Paused"), running=True)
+        task.agent._worker.clear_soon()
+        await asyncio.sleep(0)
+        assert await asyncio.wait_for(task.agent._look_unless_held("print()"), 1) is None
 
 
 async def test_the_reads_leave_no_name_and_change_none_of_the_model_s():

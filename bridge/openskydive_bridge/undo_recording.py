@@ -21,8 +21,8 @@ AGAIN, AGAIN_S = 3, 0.15  # reads of a field that still shows its old text, and 
 
 @dataclass
 class Recording:
-    """One call that types into fields of one app. ``look`` makes a read of the bridge's own: its answer, or None when the run
-    was held (a pause, the person speaking), which says nothing of the app."""
+    """One call that types into fields of one app. ``look`` makes a read of the bridge's own: its answer, or None when it
+    may not be made now (a pause, the person speaking, a new instruction), which says nothing of the app."""
 
     undo: UndoLog
     title: str
@@ -31,7 +31,7 @@ class Recording:
     words: dict[int, list[str]]  # what the run was shown of each field typed into
     did_more: bool  # whether the call sends other input too
     session: int
-    look: Callable[[str], Awaitable[Reply | Cut | str | None]]
+    look: Callable[[str], Awaitable[Reply | Cut | None]]
     read_ms: float = 0.0
     _before: dict[int, str | None] = field(default_factory=dict)
 
@@ -95,7 +95,7 @@ class Recording:
         try:
             reply = await self.look(read_code(self.app, tuple(self._open)))
         except Exception as error:  # noqa: BLE001 - as a read that failed: the typing goes on, and the run log says so
-            reply = type(error).__name__
+            reply = Reply(False, type(error).__name__)
         took = time.monotonic() - started
         self.read_ms += took * 1000
         if reply is None:

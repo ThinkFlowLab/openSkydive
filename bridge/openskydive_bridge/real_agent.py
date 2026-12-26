@@ -730,8 +730,8 @@ class RealAgent:
                          self._look_unless_held)
 
     async def _look_unless_held(self, code: str) -> Any:
-        """A read for an undo, or None when the run is held before or while it is made. It never waits for a hold to end:
-        the call it belongs to is refused then, or has its result already."""
+        """A read for an undo, or None when it may not be made now: the run is held before or while it is made, or has a new
+        instruction. It never waits for a hold to end: the call it belongs to is refused then, or has its result already."""
         authorize = self._authorize
         holds = authorize.holds
 
@@ -739,7 +739,8 @@ class RealAgent:
             return await self._bridge_look(code) if authorize.free else None
 
         reply = await limited(look, code, authorize.held, worker=self._worker, prepare=undo_recording.LIMIT_S)
-        return None if isinstance(reply, Cut) and authorize.holds != holds else reply
+        held = isinstance(reply, Cut) and (authorize.holds != holds or not authorize.free)
+        return None if held or isinstance(reply, str) else reply
 
     def _rereads(self) -> bool:
         """Whether a call refused for its numbers is answered with a new read (a live brain looks again itself)."""
