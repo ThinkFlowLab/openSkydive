@@ -1656,6 +1656,7 @@ class LiveBrain:
         # app -> its latest whole tree as the model read it in this driver session: a new connection starts from a
         # record and the last picture, with no numbered tree unless the record's last read had one.
         self._trees: dict[int, str] = {}
+        self._earlier: dict[int, str] = {}
         self._not_whole: set[int] = set()
         self._outdated: set[int] = set()
         self._newest: dict[int, str] = {}  # app -> what its latest read listed, whole or only what changed
@@ -2005,10 +2006,12 @@ class LiveBrain:
     def _forget_renumbered(self, texts: Iterable[str]) -> None:
         if any(RENUMBERED_SAID in text for text in texts):
             for kept in (self._outdated, self._trees, self._newest, self._trees_given, self._newest_given, self._parts,
-                         self._windows, self._chosen, self._numbers):
+                         self._windows, self._chosen, self._numbers, self._earlier):
                 kept.clear()
 
     def _forget_windows(self) -> None:
+        self._earlier.update(self._trees)
+        self._memo, self._queue = "", []
         for kept in (self._outdated, self._trees, self._newest, self._trees_given, self._newest_given, self._parts,
                      self._chosen, self._sizes, self._looks):
             kept.clear()
@@ -2602,7 +2605,7 @@ class LiveBrain:
         if found != args or app not in self._outdated:
             return found
         now, *older = (self._asks({"name": "click", "args": given})
-                       for given in (args, *(_as_titled(args, kept.get(app, "")) for kept in (self._trees_given, self._trees))))
+                       for given in (args, *(_as_titled(args, kept.get(app, "")) for kept in (self._trees_given, self._trees, self._earlier))))
         return {**args, "title": STILL_ASKED.format(title=missing[:90])} if any(older) and not now else args
 
     def _look_args(self, app: int | None, args: dict) -> dict:
