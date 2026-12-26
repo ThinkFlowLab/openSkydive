@@ -281,6 +281,9 @@ class InstantAgent:
             try:
                 async with self._desktop.turn():
                     step = await self._ready(step, authorize)
+                    if isinstance(step, str):
+                        outcome = "sent"
+                        return self._worker.told(step)
                     execution = await run_step(
                         self._desktop_for_the_step(),
                         self._worker,
@@ -294,6 +297,7 @@ class InstantAgent:
                         timings=step_timings,
                         bridge_owned=step.skip_postwrite_observe,
                     )
+                    proved = execution.outcome == "ran" and not execution.is_error and await self._proved()
             except WindowNotFound:
                 outcome = "abort"
                 raise
@@ -348,7 +352,7 @@ class InstantAgent:
                     self._on_binding(binding[0], binding[1])
                 else:
                     self._forget_binding()
-            if kind == "verified":
+            if kind == "verified" or proved:
                 outcome = "verified"
                 return self._worker.told(step.verified_summary)
             outcome = "sent"
@@ -366,12 +370,16 @@ class InstantAgent:
         if self._on_invalidate_binding is not None:
             self._on_invalidate_binding()
 
-    async def _ready(self, step: InstantStep, authorize: Authorizer) -> InstantStep:
-        """The step to run. ``WindowNotFound``: it is for the agent."""
+    async def _ready(self, step: InstantStep, authorize: Authorizer) -> InstantStep | str:
+        """The step to run, or what is said when there is nothing left to do. ``WindowNotFound``: it is for the agent."""
         return step
 
     def _is_for_the_agent(self, why: str) -> bool:
         """Whether a step that sent nothing, for this reason, is one that an agent may do in another way."""
+        return False
+
+    async def _proved(self) -> bool:
+        """Whether a look after the step shows that it did what it says."""
         return False
 
     async def close(self) -> None:

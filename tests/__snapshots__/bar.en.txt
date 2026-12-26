@@ -5986,6 +5986,27 @@ data-chip: Expand · K1
 + title: Press “E1”
 + Press “E1”
 
+## step.tick
+(as before, but)
+- title: Press “E1”
+- Press “E1”
++ title: Tick “E1”
++ Tick “E1”
+
+## step.untick
+(as before, but)
+- title: Tick “E1”
+- Tick “E1”
++ title: Untick “E1”
++ Untick “E1”
+
+## step.showTab
+(as before, but)
+- title: Untick “E1”
+- Untick “E1”
++ title: Switch to the tab “E1”
++ Switch to the tab “E1”
+
 ## done.done
 Done
 title: export the report
@@ -6366,9 +6387,44 @@ data-chip: Collapse · K1
 - Pressed “E1”.
 + Not run: “E1” changed before it was pressed.
 
-## undo.putBack
+## done.ticked
 (as before, but)
 - Not run: “E1” changed before it was pressed.
++ “E1” is ticked.
+
+## done.unticked
+(as before, but)
+- “E1” is ticked.
++ “E1” is not ticked any more.
+
+## done.alreadyTicked
+(as before, but)
+- “E1” is not ticked any more.
++ “E1” is already ticked. Nothing was pressed.
+
+## done.alreadyUnticked
+(as before, but)
+- “E1” is already ticked. Nothing was pressed.
++ “E1” is not ticked. Nothing was pressed.
+
+## done.tabShown
+(as before, but)
+- “E1” is not ticked. Nothing was pressed.
++ Switched to the tab “E1”.
+
+## done.tabShowing
+(as before, but)
+- Switched to the tab “E1”.
++ The tab “E1” is already showing.
+
+## done.notSeen
+(as before, but)
+- The tab “E1” is already showing.
++ Pressed “E1”, but openSkydive could not see that it changed.
+
+## undo.putBack
+(as before, but)
+- Pressed “E1”, but openSkydive could not see that it changed.
 + Put back the text in E1.
 
 ## undo.already

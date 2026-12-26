@@ -284,6 +284,7 @@ These commands run on your computer without calling a model when the window in f
 These work in any app but a terminal. openSkydive reads the window in front for them:
 
 - **A control by its name**: `click save`, `press the save button`, `click the news link`, `点击保存`. openSkydive presses the one enabled control with exactly that name (upper case, spaces and punctuation do not count). When there is none or more than one, nothing is pressed and the request goes to the model. A name such as Delete, Send or Pay asks you first. On Linux a browser shows the names on its pages only when it was started with accessibility on.
+- **A checkbox or a tab by its name**: `tick gift wrap`, `untick gift wrap`, `勾选`, `取消勾选`: only when the box is in the other state. `go to the inbox tab`, `切换到收件箱标签页`: in a browser, when exactly one tab has these words in its title.
 
 The words must be the whole request. `next page` goes to the model: it can mean the browser or a list of results.
 

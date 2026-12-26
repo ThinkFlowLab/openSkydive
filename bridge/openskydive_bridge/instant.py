@@ -697,7 +697,7 @@ def not_done(title: Message, zh: bool) -> tuple[Message, Message]:
 def _look_step(command: Aimed, intent: Intent, target: Target, scope: Scope, platform: str, language: str | None) -> InstantStep | None:
     """The first part of a command for a control: a read of the window it is in. It presses nothing. Not in Private mode."""
     code = build_look_code(target, platform)
-    elsewhere = target.app.casefold() == OWN_PROGRAM
+    elsewhere = target.app.casefold() == OWN_PROGRAM or command.only_browsers and not is_browser(target.app)
     if isinstance(scope, OneApp) or code is None or intent.heard is None or elsewhere:
         return None
     zh = speaks_chinese(language, intent.cjk)

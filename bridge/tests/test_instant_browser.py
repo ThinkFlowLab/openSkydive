@@ -11,7 +11,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "qa" / "live"))
 import instant_browser  # noqa: E402
 from instant_commands import (  # noqa: E402
-    STEPS, Seen, Step, Tab, Window, bookmarks, faults, leaves_the_page, loads_again, nothing, presses, scrolls, shows, tabs, text, zooms,
+    STEPS, Seen, Step, Tab, Window, bookmarks, faults, leaves_the_page, loads_again, nothing, presses, scrolls, shows, tabs, text, ticks, zooms,
 )
 
 from instant_pages import Browser  # noqa: E402
@@ -51,6 +51,7 @@ def seen(window: Window, **changed) -> Seen:
     (text("abcabc"), now(text="abcabc")),
     (bookmarks, replace(START, bookmarks=1)),
     (presses("Save"), now(pressed=("Save",), focused=False)),
+    (ticks("A", "B"), now(ticked=("A", "B"), focused=False)),
 ])
 def test_a_command_that_did_what_it_says_has_no_fault(change, window):
     assert faults(Step("x", change), START, START, seen(window)) == []
@@ -81,6 +82,9 @@ def test_a_command_that_did_what_it_says_has_no_fault(change, window):
     (text(""), START, "the field says 'abc', not ''"),
     (text(""), now(text="", scroll=0), "the page's scroll changed"),
     (bookmarks, START, "there is no new bookmark"),
+    (ticks("A"), START, "ticked: nothing"),
+    (ticks("A"), now(ticked=("A", "B")), "ticked: A, B"),
+    (ticks("A"), now(ticked=("A",), pressed=("A",)), "the page's pressed changed"),
     (presses("Save"), START, "pressed: nothing, not Save"),
     (presses("Save"), now(pressed=("Save", "Save")), "pressed: Save, Save, not Save"),
     (presses("Save"), now(pressed=("Save",), scroll=0), "the page's scroll changed"),

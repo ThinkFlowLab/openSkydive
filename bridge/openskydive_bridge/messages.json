@@ -323,7 +323,10 @@
     "mute": "Mute the sound",
     "unmute": "Unmute the sound",
     "answer": "Answer",
-    "press": "Press “{name}”"
+    "press": "Press “{name}”",
+    "tick": "Tick “{name}”",
+    "untick": "Untick “{name}”",
+    "showTab": "Switch to the tab “{name}”"
   },
   "done": {
     "done": "Done",
@@ -393,7 +396,14 @@
     "date": "Today is {date}.",
     "result": "{result}.",
     "pressed": "Pressed “{name}”.",
-    "controlChanged": "Not run: “{name}” changed before it was pressed."
+    "controlChanged": "Not run: “{name}” changed before it was pressed.",
+    "ticked": "“{name}” is ticked.",
+    "unticked": "“{name}” is not ticked any more.",
+    "alreadyTicked": "“{name}” is already ticked. Nothing was pressed.",
+    "alreadyUnticked": "“{name}” is not ticked. Nothing was pressed.",
+    "tabShown": "Switched to the tab “{name}”.",
+    "tabShowing": "The tab “{name}” is already showing.",
+    "notSeen": "Pressed “{name}”, but openSkydive could not see that it changed."
   },
   "undo": {
     "putBack": "Put back the text in {fields}.",

@@ -1,5 +1,6 @@
 """Runs a command for a control: looks at the window, finds the control by the name that was said, and clicks it as any instant step."""
 
+import asyncio
 import json
 import re
 from dataclasses import replace
@@ -21,6 +22,7 @@ from .plan_steps import element_read_code
 # The app of the window that was read: what the look says (Linux), else the driver's own name for the running program. No
 # other app has that name, and the Authorizer knows from the same line which app it is.
 _READ_FROM = re.compile(rf"(?m)^(?:{APP_PREFIX}(.+)|Window \d+.*; computer\.app\('([^'\n]+)'\)\.read\(window=\d+\)\.)$")
+SHOWS_AFTER_S = (0.0, 0.1, 0.2, 0.3, 0.4)  # after a click: the pauses before each look whether it had its effect
 
 
 class AimedAgent(InstantAgent):
@@ -35,7 +37,7 @@ class AimedAgent(InstantAgent):
         authorize.outcome = None  # it checks what a model says it did; this looked at the control itself
         return said
 
-    async def _ready(self, step: InstantStep, authorize: Authorizer) -> InstantStep:
+    async def _ready(self, step: InstantStep, authorize: Authorizer) -> InstantStep | str:
         command, heard = step.aim
         self._authorize, self._control = authorize, None
         if await authorize.is_command_line(step.target.app, step.target.program or step.target.app):
@@ -48,8 +50,10 @@ class AimedAgent(InstantAgent):
             raise WindowNotFound("unsure")
         authorize.saw(seen)  # the words by which the gate judges the click
         self._app = read_from[1] or read_from[2]
-        self._control = found
+        self._command, self._control = command, found
         self._still_in_front, self._recheck_target = self._recheck_target, self._still_there
+        if command.so is not None and command.so(found):
+            return self._worded(f"done.{command.already}", command.already_zh, step.cjk)
         return self._click(step, command, found)
 
     def _is_for_the_agent(self, why: str) -> bool:
@@ -62,12 +66,13 @@ class AimedAgent(InstantAgent):
     def _click(self, step: InstantStep, command: Aimed, control: Control) -> InstantStep:
         title = self._worded(f"step.{command.step}", command.step_zh, step.cjk)
         done = self._worded(f"done.{command.done}", command.done_zh, step.cjk)
+        sent = done if command.so is None else self._worded("done.notSeen", "已按下“{name}”，但 openSkydive 没能看到它发生变化。", step.cjk)
         dry, skipped = not_done(title, step.cjk)
         quick = "" if control.jumps else unseen_click()
         press = 'perform_action("jump")' if control.jumps else f"click({quick})"
         app = json.dumps(self._app)
         return replace(
-            step, title=title, verified_summary=done, sent_summary=done, dry_summary=dry, skipped_summary=skipped,
+            step, title=title, verified_summary=done, sent_summary=sent, dry_summary=dry, skipped_summary=skipped,
             code=f"computer.app({app}).element({control.number}).{press}\nprint({json.dumps(MARKER_PRESSED)})\nprint({json.dumps(MARKER_SENT)})",
             skip_postwrite_observe=bool(quick))
 
@@ -79,6 +84,14 @@ class AimedAgent(InstantAgent):
         same = now is not None and (now.kind, now.name, now.enabled, now.on) == (
             self._control.kind, self._control.name, True, self._control.on)
         return None if same else Message("done.controlChanged", name=self._control.name)
+
+    async def _proved(self) -> bool:
+        """Whether the control is as asked for, which an app may show a little after the click."""
+        for pause in SHOWS_AFTER_S if self._command.so is not None else ():
+            await asyncio.sleep(pause)
+            if (now := await self._now()) is not None and self._command.so(now):
+                return True
+        return False
 
     async def _now(self) -> Control | None:
         """The control as the app shows it now; None when it is gone or could not be read."""
