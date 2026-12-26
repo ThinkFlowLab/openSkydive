@@ -11,7 +11,9 @@ from .agent_port import Authorize, OnEvent
 from .app_bindings import Bindings
 from .code_check import KNOWN, check
 from .code_loop import Cut, Worker, begin_run, kept_may_send, limited, reset_when_held
+from .element_labels import result_text
 from .protocol import Outcome, StepAnswer
+from .read_ahead import read_ahead
 
 TOOL = "computer_use"
 STOPPED = "The user stopped the task. Steps already taken are not undone."
@@ -213,6 +215,7 @@ async def run_step(
             uncertain=True,
         )
 
+    await read_ahead(result_text(dict(result)))
     ran = getattr(authorize, "code_ran", None)
     if ran is not None:
         ran(code, dict(result).get("isError") is False)

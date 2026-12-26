@@ -36,6 +36,7 @@ from .confirmation import STEERED_NOTE
 from .openjiuwen_shapes import AgentFailed
 from .plan_runner import HELD, Held, PlanState, Reply
 from .plan_steps import PROMPT_SECTION, is_element_read
+from .read_ahead import read_ahead
 from .real_agent import BASELINE, NOT_INSTALLED, RealAgent, _authorize_rail, send_openjiuwen_logs_to_root
 from .run_log import RunLog, folder
 from .steering import Steering
@@ -534,6 +535,7 @@ class ToolkitDesktop:
         arguments = {"title": title, "code": code, **({BASELINE: "judged"} if judged else {})}
         result = await asyncio.wait_for(self._toolkit.connection.call("computer_use", arguments), DRIVER_TIMEOUT)
         text = "\n".join(block.text for block in result.content if getattr(block, "type", "") == "text")
+        await read_ahead(text)
         if not result.isError:
             (self._saw_element if is_element_read(code) else self._saw)(text)
         return Reply(not result.isError, text)

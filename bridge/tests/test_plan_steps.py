@@ -29,7 +29,6 @@ from openskydive_bridge.plan_steps import (
     on_screen_code,
     reported_focus,
     surprise,
-    tree_elements,
     unusable,
     window_state,
 )
@@ -71,8 +70,8 @@ def plan(*steps, **extra):
 
 
 def test_the_tree_numbers_are_read_off_every_line_shape():
-    assert {88, 89, 90, 93, 96, 105, 108} <= tree_elements(CALC)
-    assert {7, 8, 10, 14, 21} <= tree_elements(FORM)
+    assert all(element_line(CALC, number) for number in (88, 89, 90, 93, 96, 105, 108))
+    assert all(element_line(FORM, number) for number in (7, 8, 10, 14, 21))
 
 
 def test_an_element_needs_its_label_and_they_must_name_the_same_control():
@@ -607,13 +606,13 @@ def test_an_element_number_inside_text_is_not_that_element():
     assert is_secret_field(tree, 5)
     assert element_label(tree, 5) == "secure text field Password"
     tree = "Tree: full\n\t12 text Total: 5 items\n"
-    assert element_line(tree, 5) == "" and 5 not in tree_elements(tree)
+    assert element_line(tree, 5) == ""
 
 
 def test_element_lines_with_a_heading_or_after_a_bar_are_found():
     tree = "Tree: full\n\tRegion: 1 分离组\n\t\t9 button 7 | 10 button 8\n\tElements [标尺标记]: 38 Value: 0 | 39 Value: 2\n"
     assert element_label(tree, 1) == "分离组" and element_label(tree, 10) == "button 8"
-    assert {1, 9, 10, 38, 39} <= tree_elements(tree)
+    assert all(element_line(tree, number) for number in (1, 9, 10, 38, 39))
 
 
 @pytest.mark.parametrize("chord", ["super+shift+w", "ctrl+shift+w", "ctrl+F4", "alt+shift+F4", "super+alt+q",

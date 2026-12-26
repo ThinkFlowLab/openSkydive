@@ -338,3 +338,37 @@ def test_a_plain_sighting_keeps_a_risky_label():
         start = 2 + r * 4000
         reads.append("Tree: full\n\t1 text note\n" + "".join(f"\t{n} button Remove\n" for n in range(start, start + 4000)))
     assert _clicks_first(reads, 1)
+
+
+def _a_page(pick: random.Random) -> str:
+    """Lines that name some numbers one by one and some in ranges, by a heading's role, their own words, or a menu."""
+    roles = ["button", "button Delete", "cell", "row 1", "text"]
+    lines = ['Window 0, App: "Mail"', "Tree: full"]
+    for _ in range(pick.randint(3, 30)):
+        first = pick.randint(1, 40)
+        numbers = ", ".join(f"{n}–{n + pick.randint(0, 30)}" for n in range(first, first + pick.randint(1, 60), 25))
+        lines.append("\t" * pick.randint(0, 3) + pick.choice([
+            f"Elements [{pick.choice(roles)}]: {numbers}", f"Elements {numbers} [{pick.choice(roles)}]",
+            f"{first} {pick.choice(roles)} Name {first}", f"{first} Delete", "Menu for window=0:", "Toolbar [button]:", "Pay now"]))
+    return "\n".join(lines)
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_ranges_kept_as_ranges_give_the_labels_that_writing_out_every_number_gives(monkeypatch, seed):
+    pick = random.Random(seed)
+    for _ in range(100):
+        pages, kept = [_a_page(pick) for _ in range(3)], []
+        for many in (10**9, 0):
+            monkeypatch.setattr(element_labels, "MANY_IN_SETS", many)
+            labels = ElementLabels()
+            for page in pages:
+                labels.saw(page)
+            shown = tree_labels(pages[0])
+            kept.append(([labels.of(f"app.element({n}).click()") for n in range(130)],
+                         {n: list(shown[n]) for n in sorted(shown)}))
+        assert kept[0] == kept[1]
+
+
+def test_a_row_of_digits_too_long_to_be_a_number_names_no_element():
+    """int() refuses more than 4300 of them: the page's row made the whole result unread."""
+    assert asks("Tree: full\n\t5 button Delete\n\t" + "1" * 5000 + " button a\n", 5)

@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 
 from .app_names import AppNames
 from .element_labels import ElementLabels
+from .read_ahead import ahead
 from .window_frames import app_of  # the app a read's header names: ``App: "X".`` or ``Window 0: "T", App: "X"``
 
 STALE_IDS = ("Not run: this code names an element number, and no read of its app in the driver's current session was "
@@ -81,6 +82,7 @@ def shows_window(text: str) -> bool:
     return _TREE_WHOLE.search(text) is not None and _ERROR_LINE.search(text) is None
 
 
+@ahead
 def ids_of_whole_reads(text: str) -> set:
     found, named = set(), None
     for line in text.split("\n"):

@@ -696,7 +696,7 @@ def test_a_new_connection_gets_the_part_the_model_read_last():
     ask(b, history)
     history += result("c1", long_page(), png(10, 10))
     ask(b, history)
-    assert "400 button Send feedback" in b._stored_tree(1, "Tree: changes")
+    assert "400 button Send feedback" in asyncio.run(b._stored_tree(1, "Tree: changes"))
     assert "400 button Send feedback" in live_brain.recap(history, b._names, b._args)[0]
 
 
@@ -742,7 +742,7 @@ def test_an_error_after_a_long_list_of_marked_changes_is_told(mark):
 def test_a_new_connection_is_given_an_element_at_the_edge_that_comes_last(rows, last):
     b = brain([])
     b._keep_tree(1, f"{long_page(rows)}\n{last}\n\n{LATE_ERROR}", 9)
-    stored = b._stored_tree(1, "Tree: changes")
+    stored = asyncio.run(b._stored_tree(1, "Tree: changes"))
     assert stored.count(last.split("\n")[-1]) == 1 and "The window did not answer." not in stored
 
 
@@ -750,7 +750,7 @@ def test_a_new_connection_is_not_given_the_error_that_followed_an_older_tree():
     for tree in (long_page(), long_page(5), "Tree: full\n0 window Story number 1 of"):
         b = brain([])
         b._keep_tree(1, f"{tree}\n\n{LATE_ERROR}")
-        stored = b._stored_tree(1, "Tree: changes")
+        stored = asyncio.run(b._stored_tree(1, "Tree: changes"))
         assert "Story number 1 of" in stored and "The window did not answer." not in stored
 
 
