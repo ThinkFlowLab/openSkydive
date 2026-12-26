@@ -647,7 +647,7 @@ def test_in_steps_a_right_click_is_the_last_action_that_runs():
 
 def test_a_right_click_on_a_control_drawn_anew_is_made_again_with_the_right_button():
     b, history = files([act(2, "click", app=1, title="Open its menu", element=6, right=True)])
-    history += result(ask(b, history).calls[0]["id"], EXPIRED)
+    history += result(ask(b, history).calls[0]["id"], EXPIRED.replace("249", "6"))
     history += result(ask(b, history).calls[0]["id"], FILES.replace("6 tick", "16 tick"), png(1000, 500))
     assert 'app.element(16).click(ClickOption(button="right"))' in ask(b, history).calls[0]["args"]["code"]
 

@@ -89,7 +89,7 @@ RIGHT = 'app = computer.app("Notes")\napp.element(4).click(ClickOption(button="r
 POINT = 'app = computer.app("Notes")\napp.click(at=app.point((40, 60), window=0))'
 
 
-@pytest.mark.parametrize("right", [RIGHT, POINT.replace("click(", 'click(ClickOption(button="right"), '), RIGHT.replace("button=", "")])
+@pytest.mark.parametrize("right", [RIGHT, POINT.replace("click(", 'click(ClickOption(button="right"), '), RIGHT.replace("button=", ""), RIGHT.replace("button=", "count=1, button=")])
 async def test_a_point_in_the_menu_a_right_click_opened_is_not_asked_about_either(right):
     authorizer, _, questions = authorizer_for(confirm=True)
     authorizer.saw(TREE)

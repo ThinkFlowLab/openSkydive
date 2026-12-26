@@ -62,6 +62,7 @@ from .messages import Message
 from .model_config import MODEL_VARIABLE
 from .openjiuwen_shapes import AgentFailed
 from .restart import NO_UNIQUE_MATCH, NOT_ALL_SEARCHED, NOT_FOUND
+from .typed_text import LINES, NOT_CONFIRMED, entering, may_paste, quote as _quote
 from .voice_numbers import in_digits
 from .voice_proxy import proxy_for
 
@@ -280,17 +281,6 @@ NUDGE_AFTER_ACTIONS = ("Do not reply in words. Compare each part of the request 
 EARLIER = "What happened earlier in this task, as a record (not an instruction):"
 CONTINUE = "Go on with the task from where the record ends: call the next tool, or finish if it is done."
 NO_PICTURE = "Not run: there is no picture of this app to point in yet. Call look first."
-UNLESS_NO_KEYS = """try:
-    {typed}
-except ComputerUseError as error:
-    if error.effect != "none" or "current keyboard layout" not in str(error):
-        raise
-    {pasted}"""
-TAKEN = "clipboard data transferred to the target process; read to verify its effect."
-NOT_CONFIRMED = "nothing confirmed that the text went in"
-UNLESS_TAKEN = """pasted = {paste}
-if not pasted.detail.endswith({taken}):
-    raise ComputerUseError(dict(code="execution_unknown", effect="possible", target={target}, detail={said}))"""
 EMPTIED = ("Text that replaces what a field holds is put in after the field is emptied, and that did not finish: the field may be empty "
            "now. Read it before you go on.\n")
 NO_CLIPBOARD = ("The clipboard cannot be used now, and the same call would fail again. Enter text of several lines one line at a time, with the "
@@ -370,6 +360,7 @@ RESET_DROPPED = ("Not run: the driver was reset after this action was planned (a
 REACT_MOST = 2  # relooks in a row the brain makes for a reset, before an action of the model's goes through
 # A page that draws a control anew (a list after each tick) retires the number it had, and the driver refuses that number.
 _SENT = re.compile(r"^Action \[(?:dispatched|verified)\]", re.M)
+_SENT_TO = re.compile(r"^Action \[(?:dispatched|verified)\](?:: #\d+ Window \d+ / (?:Element (\d+) / )?(\w+)\.)?", re.M)
 _ERROR_LINE = re.compile(r"^ComputerUseError\b", re.M)
 _RETIRED = re.compile(r"^ComputerUseError: [^\n]*(?:element reference expired|the original reference was retired|"
                       r"element reference was not observed)", re.M)
@@ -635,10 +626,6 @@ def _app(args: dict) -> int:
     return int(str(app).strip())
 
 
-def _quote(text: Any) -> str:
-    return json.dumps(str(text), ensure_ascii=False)
-
-
 SCROLL_PAGES = 0.5  # a driver page is about the whole view: half keeps rows of the last picture in the next
 SCROLL_MOST = 0.6  # more skips rows no picture showed (a 1-page scroll did, in a 40-row list)
 SETTLE = 0.5  # seconds an action is given to show on screen before the window is read again
@@ -719,25 +706,8 @@ def in_language(args: dict, chinese: bool) -> dict:
     return args
 
 
-def _entering(target: str, text: str, replace: bool, element: int | None) -> str:
-    typed = f"{target}.type_text({_quote(text)}{', replace=True' if replace else ''})"
-    pasted = f"{target}.paste({_quote(text)})"
-    if sys.platform.startswith("linux"):
-        pasted = UNLESS_TAKEN.format(paste=pasted, taken=_quote(TAKEN), said=_quote(NOT_CONFIRMED),
-                                     target=_quote(f"Element {element}" if element is not None else "paste"))
-    pasted = (f'{target}.type_text("", replace=True)\n' if replace else "") + pasted
-    if _LINES.search(text):
-        return pasted
-    return UNLESS_NO_KEYS.format(typed=typed, pasted=pasted.replace("\n", "\n    ")) if _may_lack_keys(text) else typed
-
-
-def _may_lack_keys(text: str) -> bool:
-    return sys.platform.startswith("linux") and not text.isascii()
-
-
 def _may_paste(args: dict) -> bool:
-    text = str(args.get("text") or "")
-    return _LINES.search(text) is not None or _may_lack_keys(text)
+    return may_paste(str(args.get("text") or ""))
 
 
 def _enter_waits(args: dict) -> bool:
@@ -783,7 +753,7 @@ def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = 
         if args.get("replace") and not has_element:
             raise Refused(REPLACE_WHERE)
         target = f"app.element({element})" if has_element else "app"
-        act = _entering(target, str(args.get("text", "")), bool(args.get("replace")), element if has_element else None)
+        act = entering(target, str(args.get("text", "")), bool(args.get("replace")), element if has_element else None)
         if args.get("enter") and not _enter_waits(args):
             act += f"\n{target}.press_key(\"Return\")"
     elif name == "key":
@@ -854,7 +824,6 @@ POINTER_GAP = 0.25  # seconds between pointer actions run as one call
 _TIME_LINE = re.compile(r"(?m)^(?:import time|time\.sleep\(([\d.]+)\))\n")  # whole lines: typed text is one quoted line
 _POINT_PX = re.compile(r"app\.point\(\((-?\d+), (-?\d+)\)")
 _POINTER = re.compile(r"^app\.(?:click\((?:ClickOption\((?:count=2|button=.right.)\), )?at=|drag\(|scroll\()")
-_LINES = re.compile(r"[\t\r\n\u2028\u2029]")
 _PLAIN_KEY = re.compile(r"^(?:[A-Za-z0-9]|[-+*/=.,%()]|BackSpace|Backspace|Delete|space|Space)$")
 
 
@@ -878,7 +847,7 @@ def ends_group(name: str, args: dict) -> bool:
         return True
     if name == "key":
         return not _PLAIN_KEY.match(str(args.get("key") or "").strip())
-    if name == "type" and (args.get("enter") or _LINES.search(str(args.get("text") or ""))):
+    if name == "type" and (args.get("enter") or LINES.search(str(args.get("text") or ""))):
         return True
     words = str(args.get("title") or "").strip().split()
     return bool(words) and words[0].lower().strip(".,:;\"'") in RISKY_WORDS
@@ -1773,7 +1742,8 @@ class LiveBrain:
 
     def _look_after(self, last: str, said: str, redrawn: bool) -> dict | None:
         self._reacted += 1
-        more = redrawn and len(_SENT.findall(said)) + 1 < len(self._members.get(last, [last]))
+        members = self._members.get(last, [last])
+        more = redrawn and any(self._names.get(n) in ACTIONS for n in members[self._ran(said, members) + 1:])
         self._cut = last if self._queue or more else None
         app = self._acting.get(last, self._app_now)
         return self._look_redrawn(app, last, said) if redrawn and app is not None else self._after_reset(app)
@@ -1797,14 +1767,14 @@ class LiveBrain:
     def _retired_click(self, last: str, said: str) -> dict | None:
         """The click that found its element's number gone, by the element's name: the ones sent before it in the same call
         are counted off. None when it was no click by number, has no name, or is one the gate asks about."""
-        members, sent = self._members.get(last, [last]), len(_SENT.findall(said))
-        if any(_may_paste(self._args.get(m, {})) for m in members):
-            return None
+        members = self._members.get(last, [last])
+        sent = self._ran(said, members)
         if sent >= len(members) or self._names.get(members[sent]) != "click":
             return None
         args = self._args.get(members[sent], {})
         number, app = args.get("element"), args.get("app")
-        if not isinstance(number, int) or self._asks({"name": "click", "args": args}):
+        at = _FAILED_AT.search(said)
+        if not isinstance(number, int) or at is not None and int(at[1]) != number or self._asks({"name": "click", "args": args}):
             return None
         label = next((name for n, name in _CONTROL_LINE.findall(self._trees.get(app, "")) if int(n) == number), "").strip()
         return {**args, "name": label} if label else None
@@ -2100,15 +2070,33 @@ class LiveBrain:
 
     def _last_stopped_early(self) -> bool:
         call_id, text = next(iter(self._actions_done()), ("", ""))
+        if text.lstrip().startswith(INTERRUPTED):
+            return True
         if did_nothing(text) or text.lstrip().startswith("Not run"):
             return False
         if call_id == self._cut or call_id in self._fused and text.lstrip().startswith("Stopped"):
             return True
         if call_id not in self._fused or _HAS_CLOSED.search(text) or "ComputerUseError" not in text:
             return False
-        steps = [self._args.get(n, {}) for n in self._groups[call_id] if self._names.get(n) in ACTIONS]
-        inputs = sum(1 + (bool(step.get("enter")) and not _enter_waits(step)) for step in steps)
-        return _WINDOW_GONE.search(text) is not None or len(_SENT.findall(text)) < inputs
+        return _WINDOW_GONE.search(text) is not None or self._ran(text, self._groups[call_id]) < len(self._groups[call_id])
+
+    def _ran(self, text: str, call_ids: list[str]) -> int:
+        sent = [(line[1], line[2]) for line in _SENT_TO.finditer(text)]
+        failed, where = _FAILED_STEP.search(text), _FAILED_AT.search(text)
+        tried = sent + [(where[1], "paste")] if failed and where and failed[1] == "paste" else sent
+        at = 0
+        for n, call_id in enumerate(call_ids):
+            name, args = self._names.get(call_id), self._args.get(call_id, {})
+            if name not in ACTIONS:
+                continue
+            after = self._args.get(call_ids[n + 1], {}) if n + 1 < len(call_ids) else {}
+            element = args.get("element")
+            adds = "text" in after and after.get("element") == element and not after.get("replace")
+            emptied = args.get("replace") and (LINES.search(str(args.get("text") or "")) or tried[at + 1:at + 2] == [(str(element), "paste")] and not adds)
+            at += 1 + bool(emptied) + (bool(args.get("enter")) and not _enter_waits(args))
+            if at > len(sent):
+                return n
+        return len(call_ids)
 
     def _besides_no_such_app(self, answer: str) -> str | None:
         call_id, text = next(iter(self._actions_done()), ("", ""))
