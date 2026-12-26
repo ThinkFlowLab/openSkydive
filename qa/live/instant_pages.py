@@ -25,7 +25,7 @@ LOOK = """JSON.stringify({shown: document.visibilityState === 'visible', title: 
  scroll: Math.round(scrollY), bottom: Math.round(document.documentElement.scrollHeight - innerHeight),
  loaded: performance.timeOrigin, ready: document.readyState === 'complete', focused: document.hasFocus(),
  text: (document.querySelector('textarea') || {value: ''}).value})"""
-OPENS_WITHIN_S = 15.0
+OPENS_WITHIN_S = 25.0
 FLAGS = ("--no-first-run", "--no-default-browser-check", "--disable-search-engine-choice-screen", "--remote-debugging-port=0",
          "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding")
 
@@ -71,10 +71,8 @@ class Browser:
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
         self._folder = tempfile.TemporaryDirectory(prefix="openskydive-instant-", ignore_cleanup_errors=True)
         self._profile = Path(self._folder.name)
-        self._process = subprocess.Popen(
-            [_find_chrome(), f"--user-data-dir={self._profile}", *FLAGS, *extra, "--window-position=40,60",
-             "--window-size=700,600", self._url("Other")],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self._chrome = [_find_chrome(), f"--user-data-dir={self._profile}", *FLAGS, *extra, "--new-window"]
+        self._process = self._open("--window-position=40,60", "--window-size=700,600", self._url("Other", "localhost"))
         try:
             self._open_pages()
         except BaseException:
@@ -82,14 +80,13 @@ class Browser:
             raise
 
     def _open_pages(self) -> None:
-        port, path = _until(self._port_file, "Chrome opened no debugging port").split()
-        self._port, self._whole = int(port), {"webSocketDebuggerUrl": f"ws://127.0.0.1:{port}{path}"}
+        _until(self._port_file, "Chrome opened no debugging port")
+        self._port = int(self._port_file())
         _until(lambda: len(self._looks()) == 1, "the first window did not open")
         self._others = {look["window"] for look in self._looks()}
-        self._ask(self._whole, "Target.createTarget", {"url": self._url("Before"), "newWindow": True, "width": 1000, "height": 700})
-        _until(lambda: len(self._looks()) == 2, "the second window did not open")
-        for name in ("Two", "Three"):
-            self._ask(self._whole, "Target.createTarget", {"url": self._url(name), "background": True})
+        # Started as a person would: Windows gives the front to a window of a program that was just started.
+        self._open("--window-position=200,120", "--window-size=1000,700", *map(self._url, ("Before", "Two", "Three")))
+        _until(lambda: self._names() == ["Before", "Three", "Two"], "the second window did not open")
         first = next(target for target in self._targets() if target["title"] == "Before")
         self._ask(first, "Page.navigate", {"url": self._url("One")})
         _until(lambda: self._names() == ["One", "Three", "Two"], "the window under test did not get its three pages")
@@ -100,12 +97,16 @@ class Browser:
     def _names(self) -> list[str]:
         return sorted(look["title"] for look in self._looks() if look["window"] not in self._others and look["ready"])
 
-    def _url(self, name: str) -> str:
-        return f"http://127.0.0.1:{self._server.server_port}/{name}"
+    def _url(self, name: str, host: str = "127.0.0.1") -> str:
+        """The window that no command is for has a host of its own, because the browser zooms all pages of a host."""
+        return f"http://{host}:{self._server.server_port}/{name}"
+
+    def _open(self, *rest: str) -> subprocess.Popen[bytes]:
+        return subprocess.Popen([*self._chrome, *rest], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def _port_file(self) -> str:
         path = self._profile / "DevToolsActivePort"
-        return path.read_text() if path.exists() else ""
+        return path.read_text().split()[0] if path.exists() else ""
 
     def _targets(self) -> list[dict]:
         with urllib.request.urlopen(f"http://127.0.0.1:{self._port}/json/list", timeout=5) as answer:
