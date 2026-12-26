@@ -44,7 +44,8 @@ Turn it off in Settings → Privacy and safety.
 
 Keep short notes the agent follows in one app, for example Mail: *Sign emails with 'Best, Sam'*. Add and remove
 them in Settings → Notes for one app. A task gets an app's notes when its request names the app, or when that app
-was in front as you last opened the bar (on macOS). Other tasks never see them. You can keep notes for 10 apps, 5 notes per
+was in front as you last opened the bar (on macOS and Windows). On Windows an app in front goes by its Start menu name if it comes
+from the Microsoft Store or is File Explorer, else by the name Task Manager shows. Other tasks never see them. You can keep notes for 10 apps, 5 notes per
 app, 200 characters per note. The check before risky steps never reads notes, and the agent is told that
 notes change no confirmation. *Never send notes* keeps them stored and sends none.
 
@@ -55,6 +56,17 @@ catches most risky steps and misses some. Overwriting a file and closing without
 only Replace does not, as in find and replace. For a hard guarantee, turn on Settings → Privacy and safety → *Ask before
 every click or keystroke*. With it on, every step that changes anything waits for you. On macOS, a save, submit or send
 that an edit request does not name asks as well, also with *Ask before sending, deleting or paying* off.
+
+A click at a point, as on a page drawn as one picture, has no button name to go by. Before a step that clicks at a point,
+openSkydive reads the text there, or up to 24 pixels beside it, on your computer. It asks when that text names something
+risky, such as a price. It does not ask in these cases:
+
+- The text cannot be read. On Linux this needs the `local-ocr` extra.
+- One such read took longer than 8 seconds: the clicks of that task are not read any more.
+- The button shows only a picture.
+- The step's code does not write out the point or the app, names the app in another way than the last look did, or is a `run_plan` step.
+- The last pictures the agent was given do not show that window, or there was a separate one for each of several windows.
+- An earlier click of the same step changes the text.
 
 Input to an app that runs what it is given as a command does not depend on those words, and has no switch. openSkydive
 asks before each step that types, pastes, drops something or presses a button there: in terminals (an editor counts
@@ -244,4 +256,4 @@ Finalized browser tab and zoom commands run locally on macOS and Windows without
 
 A command also runs this way when you give it after a finished task, so you can say several in a row.
 
-Before dispatching, openSkydive binds the exact target app and window to a live driver window reference and checks it again after any confirmation or pause: switching even to another window of the same browser, or encountering ambiguous windows, stops the step rather than sending the shortcut to the wrong window. Anything negated, questioned, compound (`next tab and reload`), typed or said while a task runs, partial speech (`early`), or aimed at a non-browser or unverified window falls back to the model. Every instant command still passes through the same safety gate, Private mode, Dry run, Guide, confirmations and **Esc Esc**. Set `OPENSKYDIVE_INSTANT=0` to turn it off.
+Before dispatching, openSkydive binds the exact target app and window to a live driver window reference and checks it again after any confirmation or pause: switching even to another window of the same browser, or encountering ambiguous windows, stops the step rather than sending the shortcut to the wrong window. If the browser or its window is not in the driver's list, nothing is sent and the request goes to the model. Anything negated, questioned, compound (`next tab and reload`), typed or said while a task runs, partial speech (`early`), or aimed at a non-browser or unverified window falls back to the model. Every instant command still passes through the same safety gate, Private mode, Dry run, Guide, confirmations and **Esc Esc**. Set `OPENSKYDIVE_INSTANT=0` to turn it off.

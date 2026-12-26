@@ -15,6 +15,8 @@ mod glass;
 pub mod hands;
 pub mod history;
 pub mod install;
+#[cfg(windows)]
+mod job;
 pub mod key_hold;
 pub mod keys;
 pub mod language;
