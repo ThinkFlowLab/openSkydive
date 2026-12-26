@@ -3618,11 +3618,20 @@ class LiveVoice:
         return turn.near_playback and vd.echoes(words, turn.local_words, self._sounded_by(turn))
 
     def _only_echo(self, turn: _Turn) -> bool:
-        """Whether every hearing of it is the app's words, so that nothing of the user's is lost with it. One hearing may
-        cut the user's sentence short to them: "don't continue, use the second row" as "continue"."""
-        hearings = [words for words in (" ".join(turn.heard), turn.local_words) if words.strip()]
+        """Whether it is the app's echo and nothing of the user's is lost with it."""
+        return self._echo(turn) and not self._cut_to_echo(turn)
+
+    def _cut_to_echo(self, turn: _Turn) -> bool:
+        """Whether one hearing cut the user's sentence short to the app's words: "don't continue, use the second row" as
+        "continue". A real echo that the other hearing got wrong has no more words or numbers there."""
         said = self._sounded_by(turn)
-        return turn.near_playback and bool(hearings) and all(vd.echoes(words, "", said) for words in hearings)
+        return any(vd.echoes(short, "", said) and not vd.echoes(full, "", said) for short, full in self._cut_short(turn))
+
+    @staticmethod
+    def _cut_short(turn: _Turn) -> list[tuple[str, str]]:
+        """The shorter hearing and the longer one, where one has clearly more words or a number that the other lacks."""
+        cloud, here = " ".join(turn.heard).strip(), turn.local_words.strip()
+        return [(short, full) for short, full in ((cloud, here), (here, cloud)) if short and vd.more_said(full, short)]
 
     def _sounded_by(self, turn: _Turn) -> list[str]:
         """A reply counts whole once it sounded before the sentence ended: its text does not say when each word is spoken.
@@ -4039,7 +4048,7 @@ class LiveVoice:
     def _cut_off(self, turn: "_Turn | None") -> None:
         """An older sentence that no connection has, nor will: no reply to it can come. The user is told at once, and what
         it did not deliver holds the task."""
-        if turn is None or not self._unreachable(turn) or self._handled(turn) or self._echo(turn):
+        if turn is None or not self._unreachable(turn) or self._handled(turn) or self._only_echo(turn):
             return
         turn.cut_off = True
         if self._hands.running() and not (self._voice_can_resume() or turn.asked or turn.loss_told):
@@ -4071,7 +4080,7 @@ class LiveVoice:
         """A sentence with words was lost while the agent asks to allow a step: the user is told, and it may have been a
         change to that step (``_lost_before``). One that was asked "which one?" about is not lost."""
         asked = self._hands.question()
-        if asked is None or turn.asked or turn.faint or not turn.local_words.strip() or self._echo(turn):
+        if asked is None or turn.asked or turn.faint or not turn.local_words.strip() or self._only_echo(turn):
             return
         lost = self._lost_at[1] if self._lost_at[0] == asked[0] else []
         self._lost_at = asked[0], self._with_lost(lost, turn)
@@ -4172,7 +4181,7 @@ class LiveVoice:
         return not self._handled(turn) and not (no_loss and self._is_slight(turn))
 
     def _asked_for_what_was_not_taken(self, turn: "_Turn") -> bool:
-        if RESUME not in turn.done and self._more_than_continue(turn, self._longer_hearing(turn)):
+        if RESUME in turn.intents and RESUME not in turn.done and self._cut_short(turn):
             return True
         return any(i in TAKES_TEXT and i not in turn.done for i in turn.intents)
 
@@ -4194,16 +4203,12 @@ class LiveVoice:
     @staticmethod
     def _more_heard_here(turn: "_Turn", heard: str) -> bool:
         """Whether this machine heard clearly more than the cloud did: its transcript or, with none, the quote that a
-        resume rests on."""
-        return vd.more_said(turn.local_words, heard) if heard else LiveVoice._more_than_continue(turn, turn.local_words)
-
-    @staticmethod
-    def _more_than_continue(turn: "_Turn", words: str) -> bool:
-        """Whether ``words`` say clearly more than the quote a resume rests on, which may leave out a polite word or two
-        ("yes please continue")."""
+        resume rests on. The quote may leave out a polite word or two ("yes please continue")."""
+        if heard:
+            return vd.more_said(turn.local_words, heard)
         ear = turn.intent or {}
         quote = str(ear.get("evidence") or "") if ear.get("kind") == RESUME else ""
-        return bool(quote) and vd.syllables(words) >= vd.syllables(quote) + 3
+        return bool(quote) and vd.syllables(turn.local_words) >= vd.syllables(quote) + 3
 
     def _undelivered(self, said: "_Turn", ended: "_Turn") -> None:
         """The task was paused because ``said`` delivered nothing: the panel and the bar say so, with its words."""

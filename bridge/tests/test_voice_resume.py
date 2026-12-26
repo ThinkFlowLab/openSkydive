@@ -669,6 +669,7 @@ async def test_a_knock_in_a_mouse_pause_adds_no_second_pause_to_the_panel(faint)
     ("DON'T CONTINUE USE THE SECOND ROW OF THE TABLE", "continue", APP_SAYS),
     ("CONTINUE", "don't continue, use the second row of the table", APP_SAYS),
     ("禁止继续，改成500", "继续", "任务已暂停，要继续吗"),
+    ("继续", "继续，改成500", "任务已暂停，要继续吗"),
 ])
 @pytest.mark.parametrize("kind", ["resume", None])
 async def test_a_change_cut_short_to_the_apps_own_words_is_not_taken_for_its_echo(make, local, cloud, app_says, kind):
@@ -708,3 +709,60 @@ async def test_continue_is_no_yes_to_a_number_read_back_however_faint_the_reques
 @pytest.mark.parametrize("cloud, local, short", [("继续", "请你继续", True), ("继续", "请你继续吧", False), ("请你继续吧", "", False)])
 def test_a_sentence_is_as_long_as_the_longer_of_its_two_hearings(cloud, local, short):
     assert LiveVoice._a_word_or_two(SimpleNamespace(heard=[cloud], local_words=local)) is short
+
+
+@pytest.mark.parametrize("make", [paused_app, hands_paused_app])
+@pytest.mark.parametrize("words, quote", [("Yes, you can continue now.", "continue"), ("继续执行任务", "继续"),
+                                          ("好的，请你继续吧", "继续")])
+async def test_a_longer_continue_quoted_in_part_does_not_block_the_next_one(make, words, quote):
+    app = await make()
+    try:
+        await sentence(app, words.upper(), LiveEvent("heard", text=words), ear("resume", quote))
+        assert holder(app) is not None
+        await sentence(app, *CLEAR_CONTINUE)
+        assert holder(app) is None
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.parametrize("make", [paused_app, hands_paused_app])
+@pytest.mark.parametrize("local, cloud, app_says", [
+    ("位置", "体を", "请告诉我名字或位置"),  # Windows, 2026-12-22
+    ("RENDER JAN TING", "任务已暂停，说继续", "任务已暂停，说继续"),
+])
+@pytest.mark.parametrize("kind", ["request", "change", None])
+async def test_an_echo_that_one_hearing_got_wrong_blocks_nothing_and_is_not_told_as_lost(make, local, cloud, app_says, kind):
+    app = await make()
+    try:
+        app.live._app_said = {1: app_says}
+        app.live._spotter = FakeSpotter(local)
+        await spoken(app)
+        app.live._pending[0].near_playback = True
+        before = len(app.of("voice_alert"))
+        await app.backend.says(LiveEvent("heard", text=cloud), *([ear(kind, cloud)] if kind else []), LiveEvent("turn_done"))
+        assert not [e for e in app.of("voice_alert")[before:] if "暂停" in str(e.fields["text"])]
+        await sentence(app, *CLEAR_CONTINUE)
+        assert holder(app) is None
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.parametrize("make", [paused_app, hands_paused_app])
+@pytest.mark.parametrize("over_the_app", [True, False])
+@pytest.mark.parametrize("local, cloud, quote", [
+    ("继续", "继续，改成500", "继续"), ("继续", "改成5，继续", "继续"), ("CONTINUE", "use row 2, continue", "continue"),
+    ("CONTINUE", "don't continue, use the second row", "continue"),
+    ("DON'T CONTINUE USE THE SECOND ROW", "continue", "continue"),
+])
+async def test_a_change_that_one_hearing_cut_to_continue_must_be_said_again(make, over_the_app, local, cloud, quote):
+    app = await make()
+    try:
+        app.live._app_said = {1: f"{APP_SAYS} 任务已暂停，说继续"} if over_the_app else {}
+        app.live._spotter = FakeSpotter(local)
+        await spoken(app)
+        app.live._pending[0].near_playback = over_the_app
+        await app.backend.says(LiveEvent("heard", text=cloud), ear("resume", quote), LiveEvent("turn_done"))
+        await sentence(app, *CLEAR_CONTINUE)
+        assert holder(app) is not None
+    finally:
+        await app.session.close()
