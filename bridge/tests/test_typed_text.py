@@ -65,6 +65,7 @@ async def test_no_question_opens_for_a_step_or_for_a_plan(text):
     'app.type_text("a", then=app.element("{0}"))',
     'app.type_text("a")  # then {0}\napp.element(9).click()',
     'app.type_text("a"\napp.element("{0}").click()',  # does not parse
+    'name = "{0}"\napp.type_text(name)\nfor one in buttons:\n    if one.name == name:\n        one.click()',
 ])
 @pytest.mark.parametrize("word", ["Send", "删除", "Delete", "付款", "不保存"])
 def test_what_a_step_acts_on_still_asks(code, word):
@@ -83,7 +84,23 @@ def test_typing_into_a_password_field_asks_whatever_the_title_says(label, act):
     assert not needs_confirmation("Look", APP + "app.element(4).click()", label=label)
 
 
+@pytest.mark.parametrize("title, text", [
+    ("将文件夹命名为付款记录", "付款记录"), ("输入“不保存”三个字", "不保存"), ('Type "Please send it" in the note', "Please send it"),
+    ("Name the folder Payments to delete", "Payments to delete"), ("写入：请把文件发送给我。", "请把文件发送给我")])
+@pytest.mark.parametrize("enter", ["", '\napp.press_key("enter")'])
+def test_a_title_that_repeats_what_is_typed_does_not_ask(title, text, enter):
+    assert not needs_confirmation(title, APP + f'app.type_text("{text}")' + enter)
+
+
+@pytest.mark.parametrize("title, text", [
+    ("发送“你好”", "你好"), ("发送通知", "发送"), ("发送", "发送"), ("Send", "Send"), ("Delete the note", "Delete"),
+    ("Type hello and send", "hello"), ("删除“旧文件”", "旧文件"), ("把“删除”发送给他", "删除")])
+def test_the_words_of_a_title_around_the_typed_text_still_ask(title, text):
+    assert needs_confirmation(title, APP + f'app.type_text("{text}")')
+
+
 def test_only_the_typed_text_is_blanked_whatever_its_letters_take():
     code = 'x = "é"; app.type_text("删除\\n" "发送"); app.element("发送").click()'
-    assert "删除" not in without_typed_text(code) and without_typed_text(code).endswith('app.element("发送").click()')
-    assert without_typed_text("app.type_text('''a\nsend\nb''')\nx = 1").split("\n")[-1] == "x = 1"
+    acts = without_typed_text("", code)[1]
+    assert "删除" not in acts and acts.endswith('app.element("发送").click()')
+    assert without_typed_text("", "app.type_text('''a\nsend\nb''')\nx = 1")[1].split("\n")[-1] == "x = 1"

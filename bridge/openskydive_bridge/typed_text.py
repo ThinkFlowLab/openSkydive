@@ -1,40 +1,52 @@
-"""The code of a step without the text it only types, for the gate to read.
+"""A step's code and title without the text it only types, for the gate to read.
 
 "Please send it" typed into a note sends nothing, while ``element("Send").click()`` may. So the gate reads a step's
 code for what it acts on, and the text that goes nowhere but into ``type_text`` or ``paste`` is left out: written in
 the call, kept in a variable, put together from parts, taken from a list or handed to a function of the code's own.
 
-A text that also goes anywhere else (a button's name, a key, a call not known here) stays, and so does all of a code
-that does not parse. What a typed text does where it runs as a command is not judged here but in runs_commands.py.
+A text that also goes anywhere else (a button's name, a key, a comparison that may pick a button, a call not known
+here) stays, and so does all of a code that does not parse. A title that repeats the text ("Name the folder Payments")
+is read without it, where it is quoted or ends the title; the words around it still say what the step does. What a typed text does where it runs as a command is not judged here but in runs_commands.py.
 """
 
 import ast
+import re
 from collections import Counter, defaultdict
 from collections.abc import Iterator
 
 TYPED = ("type_text", "paste")
-# Calls that give back the text they are given, or a list of it.
 _LOOKS = frozenset({"print", "len", "repr"})
+# Calls that give back the text they are given, or a list of it.
 _SAME_TEXT = frozenset({"str", "list", "tuple", "sorted", "reversed"})
 _TEXT_METHODS = frozenset({"join", "format", "strip", "lstrip", "rstrip", "upper", "lower", "title", "capitalize",
                            "replace", "split", "splitlines", "values", "copy"})
 
 
-def without_typed_text(code: str) -> str:
-    """This code with blanks in place of every text that it only types."""
+def without_typed_text(title: str, code: str) -> tuple[str, str]:
+    """The title and the code, the code with blanks in place of every text that it only types."""
     try:
         tree = ast.parse(code)
+        texts = _Typed(tree).texts
     except (SyntaxError, ValueError, RecursionError, MemoryError):
-        return code
-    if not any(isinstance(node, ast.Attribute) and node.attr in TYPED for node in ast.walk(tree)):
-        return code
+        return title, code
+    return _title_without(title, {text.value for text in texts}), _blanked(code, texts)
+
+
+def _title_without(title: str, texts: set[str]) -> str:
+    for text in sorted(map(str.strip, texts), key=len, reverse=True):
+        if not text:
+            continue
+        said = re.escape(text)
+        rest = re.sub(rf"(?<=[\"'`“‘«「『《]){said}(?=[\"'`”’»」』》])|(?<!\w){said}[\W_]*$|(?<=[^\W\x00-\x7f]){said}[\W_]*$", "", title)
+        if re.search(r"\w", rest):  # else the title is that text: it may name what the step does
+            title = rest
+    return title
+
+
+def _blanked(code: str, texts: "set[ast.Constant]") -> str:
     lines = [line.encode() for line in code.splitlines(keepends=True)]
     if len(lines) != len(code.split("\n")) - code.endswith("\n"):
         return code  # a line break that Python's own count of lines leaves out: the places would be wrong
-    try:
-        texts = _Typed(tree).texts
-    except RecursionError:
-        return code
     for text in texts:
         for at in range(text.lineno - 1, text.end_lineno):
             line = lines[at]
@@ -168,12 +180,14 @@ class _Typed:
 
 
 def _looked_at(node: ast.AST) -> list[ast.Name]:
-    """The names this only looks at: printed, compared, or added to under the same name (``text = text + "."``)."""
-    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in _LOOKS:
-        parts = [part.value if isinstance(part, ast.FormattedValue) else part for given in node.args
-                 for part in (given.values if isinstance(given, ast.JoinedStr) else [given])]
-    elif isinstance(node, ast.Compare):
-        parts = [node.left, *node.comparators]
+    """The names this only looks at: printed or asserted, or added to under the same name (``text = text + "."``). A
+    comparison elsewhere may choose what to click."""
+    if isinstance(node, ast.Assert) or (
+            isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in _LOOKS):
+        given = [node.test] if isinstance(node, ast.Assert) else node.args
+        parts = [part.value if isinstance(part, ast.FormattedValue) else part for one in given
+                 for part in (one.values if isinstance(one, ast.JoinedStr) else
+                              [one.left, *one.comparators] if isinstance(one, ast.Compare) else [one])]
     elif isinstance(node, ast.Assign) and isinstance(node.value, ast.BinOp) and len(node.targets) == 1:
         first = node.value.left
         while isinstance(first, ast.BinOp):

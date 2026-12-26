@@ -734,7 +734,8 @@ def needs_confirmation(title: str, code: str, takes_over: bool = False, label: s
     """
     if not _sends(code, kept):
         return False
-    return (takes_over or takes_over_input(code) or risky_words(title) or risky_words(without_typed_text(code))
+    title, acts = without_typed_text(title, code)
+    return (takes_over or takes_over_input(code) or risky_words(title) or risky_words(acts)
             or risky_element(label) or bool(_TYPES.search(code) and SECRET.search(label)))
 
 
