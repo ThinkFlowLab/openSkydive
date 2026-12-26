@@ -802,16 +802,25 @@ OTHER_WINDOWS = ("This is window {shown} of the app. Its other windows: {others}
                  "window number: a click in this picture cannot reach it.")
 
 
+_IMAGE_OF = re.compile(r"^Image: [Ww]indows? (\d+(?:, \d+)*)$", re.M)
+_BLOCKED = re.compile(r"Blocked by: \d")
 _PART = re.compile(r"Window (\d+)(?=[:,]|$)(?![^\n]*\((?:[^()\n]*, )?(?:not expanded|outside read scope)\b)")
 
 
 def _lines_of_window(tree: str, seen: int) -> list[str]:
-    part, lines = seen, []
+    part, lines, body = seen, [], False
     for line in tree.splitlines():
-        headed = _PART.match(line)
+        body = line.startswith("Tree:") or body and not line.startswith("Image:")
+        headed = None if not body and "(App-level supplement)" in line else _PART.match(line)
         part = int(headed[1]) if headed else part
         lines += [line] if part == seen else []
     return lines
+
+
+def _windows_in_view(text: str) -> list[int]:
+    images = list(_IMAGE_OF.finditer(text))
+    shown = [int(n) for n in images[-1][1].split(", ")] if images else []
+    return [n for n in shown if not any(_BLOCKED.match(line) for line in _lines_of_window(text[images[-1].end():], n))] or shown
 
 
 def _shown_window(text: str) -> int | None:
@@ -1570,6 +1579,7 @@ class LiveBrain:
         self._sizes: dict[int, tuple[int, int]] = {}  # app number -> its latest whole picture's size
         self._chinese = False  # whether the request is in Chinese: the brain's own titles follow it
         self._windows: dict[int, int | None] = {}  # app number -> the window number its latest read named
+        self._in_view: dict[int | None, list[int]] = {}
         self._chosen: dict[int | None, int] = {}  # app number -> the window the model asked to look at
         self._numbers: dict[int, set[int]] = {}  # app number -> the window numbers its results gave in this driver session
         self._acting: dict[str, int] = {}  # call id -> the app it acts on
@@ -1998,6 +2008,7 @@ class LiveBrain:
                      self._chosen, self._sizes, self._looks):
             kept.clear()
         self._windows = dict.fromkeys(self._windows)
+        self._in_view.clear()
         self._last_result, self._shown_app, self._scrolled_any = "", None, False
         self._memo, self._noted, self._dropped = "", [], False
 
@@ -2575,7 +2586,8 @@ class LiveBrain:
             raise Refused(NO_SUCH.format(name=missing, count=self._no_such[missing] or "no"))
         aimed = args.get("element") is not None or args.get("at") is not None
         lists, seen = self._lists(app)[:2 if aimed else None], self._windows.get(app, 0)
-        of_seen = lists if not aimed or seen is None else ["\n".join(_lines_of_window(tree, seen)) for tree in lists]
+        view = self._in_view.get(app, [seen])
+        of_seen = lists if not aimed or seen is None else ["\n".join(dict.fromkeys(line for n in view for line in _lines_of_window(tree, n))) for tree in lists]
         titled = (_as_titled(args, tree) for tree in of_seen)
         found = next((given for given in titled if given != args), args)
         number = found.get("element")
@@ -3041,6 +3053,7 @@ class LiveBrain:
             self._chosen.pop(app, None)  # it may have closed
         elif shown is not None and not failed:
             self._windows[app] = shown
+            self._in_view[app] = _windows_in_view(text) or [shown]
         elif name == "open" and _OPENED_APP.search(text) is not None and _TREE_WHOLE.search(text) is None:
             self._windows.setdefault(app, None)
 

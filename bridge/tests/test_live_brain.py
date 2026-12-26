@@ -5187,3 +5187,38 @@ def test_a_button_in_view_is_asked_about_when_one_of_its_name_behind_would_be():
     b, history = _in_the_question([act(3, "click", app=1, title="Click Go next step", at=[750, 680])], then=both)
     args = ask(b, history).calls[0]["args"]
     assert "app.element(31).click(" in args["code"] and args["title"] == "Click Go next step (may submit)"
+
+
+AFTER_KEY = ('Action [dispatched]: #1 Window 0 / key. Key sequence sent; read to verify its effect.\nApp: "gedit".\nCurrent window: unknown\n'
+             'Window 1: "" (modal, parent=0, not expanded); window=1\nTree: diff\nApp: "gedit".\nScope: Window 0 and confirmed descendants\n'
+             'Image: windows 0, 1\nTree: diff\nWindow 1: "" (current, modal, parent=0); window=1\nAX: {state}; Image: collected.\n{rows}'
+             'Window 0: "*note.txt" (main); window=0\nAX: collected; Image: collected.\nBlocked by: 1\n 0 window *note.txt')
+
+
+@pytest.mark.parametrize("state, rows, target", [
+    ("unavailable", "", "at=app.point((74, 67), window=0)"), ("collected", "31 window Question\n\t34 button Save\n", "app.element(34).click(")])
+def test_in_a_picture_of_two_windows_a_name_is_not_looked_for_in_the_one_that_is_blocked(state, rows, target):
+    b, history = _in_the_question([act(3, "click", app=1, title="Choose Save", at=[750, 680])], then=AFTER_KEY.format(state=state, rows=rows))
+    assert target in ask(b, history).calls[0]["args"]["code"]
+
+
+def test_in_a_picture_of_two_windows_a_name_is_looked_for_in_both_when_none_is_blocked():
+    then = AFTER_KEY.format(state="collected", rows="31 window Palette\n\t34 button Brush\n").replace("Blocked by: 1\n", "")
+    for title, element in (("Choose Save", 3), ("Choose Brush", 34)):
+        b, history = _in_the_question([act(3, "click", app=1, title=title, at=[750, 680])], then=then)
+        assert f"app.element({element}).click(" in ask(b, history).calls[0]["args"]["code"]
+
+
+def test_a_window_that_a_header_only_names_does_not_take_the_rows_that_follow():
+    supplement = 'Window 2: "Palette" (App-level supplement); window=2'
+    tree = f'Window 0: "note.txt", App: "gedit"\n{supplement}\nImage: Window 0\nTree: full\n\t17 button Rename\n{supplement}\n\t55 button Brush'
+    assert "\t17 button Rename" in live_brain._lines_of_window(tree, 0) and "\t55 button Brush" not in live_brain._lines_of_window(tree, 0)
+    assert live_brain._lines_of_window(tree, 2) == [supplement, "\t55 button Brush"]
+
+
+def test_which_windows_the_last_picture_shows_goes_with_the_task(kept_driver):
+    b, _ = _first_task([act(2, "key", **TAB)])
+    b._in_view[1] = [3]
+    b.run_over()
+    ask(b, [SYSTEM, {"role": "user", "content": "What is the total?"}])
+    assert 1 not in b._in_view
