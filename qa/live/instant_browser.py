@@ -3,161 +3,55 @@
   bridge/.venv/bin/python qa/live/instant_browser.py --out DIR
 
 It starts the bridge as the app does, opens two Chrome windows with pages of its own, sends the commands of
-``instant_commands.STEPS`` one after another in one conversation, and asks the pages what they show. A stand-in for the
+``instant_commands.STEPS`` one after another in one conversation, and asks the browser what it shows. A stand-in for the
 model counts what reaches it. It sends real keys to the front window: hands off while it runs. ``DIR`` gets a picture of
 the screen after each command, a film of the run and ``steps.jsonl``.
 """
 
 import argparse
-import json
 import os
-import queue
 import sys
-import threading
 import time
-from collections.abc import Callable
-from dataclasses import asdict
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parents[1] / "bridge")]
-from PIL import Image, ImageGrab  # noqa: E402
+from PIL import ImageGrab  # noqa: E402
 
-from bridge_task import ENDINGS, Bridge, answer_for  # noqa: E402
-from instant_commands import STEPS, Seen, Step, Window, faults, nothing  # noqa: E402
+from bridge_task import Bridge  # noqa: E402
+from instant_commands import STEPS  # noqa: E402
+from instant_live import FILM_EVERY_S, TASK, Clock, Film, Session, say_all  # noqa: E402
 from instant_pages import Browser  # noqa: E402
 from tests.jiuwen_stand_ins import ScriptedModel  # noqa: E402
 
-TASK = "instant"
-ENDS_WITHIN_S = 40.0  # the first command also starts the driver
-SHOWS_WITHIN_S = 8.0  # after the command ended: the page's own report can come later than the bridge's
-STAYS_FOR_S = 1.0  # a page that must not change is watched this long
-FILM_EVERY_S = 0.25
-FILM_WIDTH = 960
 
-
-class Film(threading.Thread):
-    """Pictures of the whole screen while the commands run."""
-
-    def __init__(self) -> None:
-        super().__init__(daemon=True)
-        self.frames: list[Image.Image] = []
-        self._over = threading.Event()
-
-    def run(self) -> None:
-        while not self._over.wait(FILM_EVERY_S):
-            self.frames.append(small(ImageGrab.grab()))
-
-    def save(self, path: Path) -> None:
-        self._over.set()
-        self.join()
-        if self.frames:
-            self.frames[0].save(path, save_all=True, append_images=self.frames[1:], duration=int(FILM_EVERY_S * 1000), loop=0)
-
-
-def small(picture: Image.Image) -> Image.Image:
-    return picture.convert("RGB").resize((FILM_WIDTH, picture.height * FILM_WIDTH // picture.width))
-
-
-def ending_of(bridge: Bridge, step: Step, log) -> tuple[str, str]:
-    """(how the command ended, what the bar says), answering the bridge as the app does."""
-    deadline, asked = time.monotonic() + ENDS_WITHIN_S, False
-    while (left := deadline - time.monotonic()) > 0:
-        try:
-            event = json.loads(bridge.q.get(timeout=left)[1])
-        except queue.Empty:
-            break
-        log.write(json.dumps(event, ensure_ascii=False) + "\n")
-        match event:
-            case {"type": "keys", "active": True}:
-                bridge.send({"type": "keys_ready", "task": TASK})
-            case {"type": "confirm"} if step.asks and not asked:
-                asked = True
-                bridge.send(answer_for(event, "allow", TASK))
-            case {"type": "confirm", "question": question}:
-                return f"a question: {question}", ""
-            case {"type": "paused"}:
-                return f"a pause: {event.get('reason')}", ""
-            case {"type": "done"}:
-                return "done" if asked == step.asks else "done, and it did not ask first", event.get("summary", "")
-            case {"type": ending} if ending in ENDINGS:
-                return f"{ending}: {event.get('reason')}", ""
-    return "nothing within the time", ""
-
-
-def command(step: Step, last: tuple[str, str] | None) -> list[dict]:
-    """What the app sends for these words: a new task, or a follow-up to the last one with its mode said before it."""
-    if last is None:
-        return [{"type": "start", "task": TASK, "text": step.words, "mode": step.mode}]
-    return [{"type": "set_mode", "mode": step.mode},
-            {"type": "follow_up", "task": TASK, "text": step.words, "previous_request": last[0], "previous_summary": last[1]}]
-
-
-def settled(step: Step, first: Window, before: Window, look: Callable[[], Seen]) -> list[str]:
-    """The faults once the page had its time: at once when it is right and was to change, else after the wait."""
-    changes = step.change is not nothing
-    deadline = time.monotonic() + (SHOWS_WITHIN_S if changes else STAYS_FOR_S)
-    while True:
-        found = faults(step, first, before, look())
-        if (changes and not found) or time.monotonic() >= deadline:
-            return found
-        time.sleep(0.05)
-
-
-def tried(step: Step, bridge: Bridge, browser: Browser, model: ScriptedModel, last: tuple[str, str] | None, first: Window,
-          log) -> dict:
-    """Sends one command as the app does and says what came of it."""
-    before, others, asked = browser.window(), browser.others(), len(model.requests)
-    began = time.monotonic()
-    for line in command(step, last):
-        bridge.send(line)
-    ending, summary = ending_of(bridge, step, log)
-    took = time.monotonic() - began
-
-    def look() -> Seen:
-        return Seen(browser.window(), ending, len(model.requests) - asked, browser.others() != others)
-
-    found = settled(step, first, before, look)
-    return {"words": step.words, "mode": step.mode, "faults": found, "seconds": round(took, 2), "said": summary,
-            "model_calls": len(model.requests) - asked, "front": asdict(browser.window().front)}
-
-
-def run(out: Path, extra: tuple[str, ...]) -> int:
+def run(out: Path, chrome_flags: tuple[str, ...]) -> int:
     model = ScriptedModel([])
     os.environ.update(model.env)
-    failed = 0
-    browser = Browser(extra)
-    with (out / "events.jsonl").open("w", encoding="utf-8") as log, (out / "steps.jsonl").open("w", encoding="utf-8") as results:
-        film, bridge = Film(), Bridge(out, TASK)
-        film.start()
-        try:
-            first, last = browser.window(), None
-            for number, step in enumerate(STEPS, 1):
-                row = {"film_from_s": round(len(film.frames) * FILM_EVERY_S, 2)}
-                row |= tried(step, bridge, browser, model, last, first, log)
-                small(ImageGrab.grab()).save(out / f"{number:02}.png")
-                failed += bool(row["faults"])
-                results.write(json.dumps(row, ensure_ascii=False) + "\n")
-                print(f"{'FAIL' if row['faults'] else 'PASS'} {number:2} {step.words!r} ({step.mode}) {row['seconds']:.2f} s: "
-                      f"{'; '.join(row['faults']) or row['said']}", flush=True)
-                last = (step.words, row["said"])
-        finally:
-            bridge.close()
-            model.close()
-            browser.close()
-            film.save(out / "film.gif")
+    clock = Clock(time.monotonic, time.sleep)
+    browser, bridge = Browser(chrome_flags, clock), Bridge(out, TASK)
+    film = Film(ImageGrab.grab, FILM_EVERY_S)
+    film.start()
+    try:
+        with (out / "events.jsonl").open("w", encoding="utf-8") as log:
+            session = Session(bridge, browser, model, clock, log.write)
+            failed = say_all(session, STEPS, film, ImageGrab.grab, out)
+    finally:
+        for each in (bridge, model, browser):
+            each.close()
+        film.save(out / "film.gif")
     print(f"{len(STEPS) - failed} of {len(STEPS)} commands did what they say")
-    return 1 if failed else 0
+    return failed
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--no-sandbox", action="store_true", help="for a Linux container, where Chrome's own sandbox cannot start")
+    parser.add_argument("--chrome-flag", action="append", default=[], help="such as --no-sandbox, for a Linux container")
     chosen = parser.parse_args()
     out = chosen.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    return run(out, ("--no-sandbox",) if chosen.no_sandbox else ())
+    return min(run(out, tuple(chosen.chrome_flag)), 1)
 
 
 if __name__ == "__main__":

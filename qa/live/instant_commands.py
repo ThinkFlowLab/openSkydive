@@ -120,6 +120,7 @@ class Step:
     asks: bool = False  # openSkydive asks first; the run says yes
     asks_model: bool = False
     mode: Literal["act", "dry"] = "act"
+    opens_a_bubble: bool = False  # Chrome shows a small window of its own over the page, which the run closes afterwards
 
 
 # The window under test opens with the pages One (reached from Before), Two and Three; Three has a text field with "abc".
@@ -152,7 +153,7 @@ STEPS = (
     Step("刷新页面", loads_again),
     Step("go back", shows("Before")),
     Step("前进", shows("One")),
-    Step("bookmark this page", bookmarks),
+    Step("bookmark this page", bookmarks, opens_a_bubble=True),
     Step("tab 3", shows("Three")),
     Step("select all", nothing),
     Step("copy that", nothing),

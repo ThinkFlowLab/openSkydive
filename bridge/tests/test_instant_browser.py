@@ -16,7 +16,6 @@ from openskydive_bridge.instant import match  # noqa: E402
 
 PAGE = Tab("One", width=1000, scroll=500, bottom=4000, loaded=1.0, text="abc")
 START = Window(("a", "b", "c"), PAGE)
-UNTRIED = {"home_page", *(f"tab_{number}" for number in range(4, 9))}  # a window of three tabs, whose home page is the new tab
 
 
 def now(**changed) -> Window:
@@ -29,17 +28,17 @@ def seen(window: Window, **changed) -> Seen:
 
 @pytest.mark.parametrize("change, window", [
     (nothing, START),
-    (nothing, now(width=1002)),
+    (nothing, now(width=1003)),
     (shows("Two"), now(name="Two", scroll=0, loaded=2.0)),
     (tabs(+1, "New Tab"), Window(("a", "b", "c", "d"), Tab("New Tab"))),
     (tabs(-1, "Two"), Window(("a", "b"), Tab("Two"))),
     (zooms("in"), now(width=900, scroll=550, bottom=4500)),
     (zooms("out"), now(width=1100)),
-    (zooms("base"), START),
+    (zooms("base"), now(width=997)),
     (scrolls("down"), now(scroll=501)),
     (scrolls("up"), now(scroll=499)),
     (scrolls("top"), now(scroll=0)),
-    (scrolls("bottom"), now(scroll=3998)),
+    (scrolls("bottom"), now(scroll=3997)),
     (loads_again, now(loaded=2.0, scroll=0)),
     (leaves_the_page, now(focused=False)),
     (text("abcabc"), now(text="abcabc")),
@@ -51,6 +50,9 @@ def test_a_command_that_did_what_it_says_has_no_fault(change, window):
 
 @pytest.mark.parametrize("change, window, said", [
     (nothing, now(name="Two"), "the page's name changed"),
+    (nothing, now(width=1004), "the page's width changed"),
+    (zooms("base"), now(width=996), "the zoom is wrong: 1000 px wide before, 996 now"),
+    (scrolls("bottom"), now(scroll=500), "scrolled from 500 to 500"),
     (nothing, now(scroll=501, text=""), "the page's scroll, text changed"),
     (nothing, replace(START, tabs=("a", "b")), "the tabs changed"),
     (shows("Two"), START, "One is showing, not Two"),
@@ -95,6 +97,9 @@ def test_how_it_ended_counts_too(step, changed, said):
 
 def test_a_request_for_the_model_may_ask_it():
     assert faults(Step("x", nothing, asks_model=True), START, START, seen(START, model_calls=2)) == []
+
+
+UNTRIED = {"home_page", *(f"tab_{number}" for number in range(4, 9))}  # a window of three tabs, whose home page is the new tab
 
 
 def test_every_command_that_runs_without_a_model_is_tried_in_the_browser():
