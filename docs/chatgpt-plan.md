@@ -34,6 +34,10 @@ other answers.
 
 openSkydive renews the sign-in by itself. OpenAI ends it after 30 days without use.
 
+**On a Mac, after an update,** macOS can ask whether openSkydive may use what an earlier version saved in your keychain. The entry is called
+`dev.thinkflowlab.openskydive`. Enter your Mac password and choose **Always Allow**. macOS asks once for each entry, and the sign-in has several.
+A saved API key brings up the same question. If you choose **Deny**, the task ends and says why.
+
 ## Voice needs its own key
 
 A plan pays for the model that does the tasks. OpenAI's sign-in for open-source apps takes no audio. [Cloud voice](live-voice.md) needs a key of its own, also when
