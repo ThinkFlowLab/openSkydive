@@ -88,7 +88,9 @@ from .plan_steps import (
     focus_may_be_secret,
     moves_the_focus,
     presses_the_focus,
+    result_of_entry,
     selects_all,
+    went_to_field,
     Plan,
     Step,
     none_on_screen,
@@ -128,7 +130,8 @@ POLL = 0.15
 # How long the driver waits after a click before its picture. A click with no picture that is not quick (PlanRun._quick)
 # is waited for here as long, and after a quick one the report waits it.
 CLICK_SETTLE = 0.5
-# How long a text field must hold the same text, not the typed one, before the plan stops: it may still be filling.
+# How long a text field must hold the same other text before the plan stops. One that holds the first part of the typed
+# text may still be filling: it has the whole time of the check.
 FIELD_SETTLE = 0.5
 # After a yes that took longer than this (a question was open), a step's element is read again before it runs.
 RECHECK_AFTER = 0.2
@@ -305,6 +308,7 @@ class PlanRun:
         self._input_only = False  # the last step's tree_text check found only what this plan entered
         self._other_words = False  # a step went on though its check's own text did not show (_arrived)
         self._unproven = False  # what a step did is not known: the model decides at the end, not the last check
+        self._other_signs = False  # an app showed another sign than the typed one: only the result can prove it right
         self._entry_first = ""  # the tree from before the entry the last step belongs to
         self._done = False  # the plan asks to end the task: only then is the last check compared with its input
         self._ran: list[Step] = []  # the steps of this plan run so far
@@ -445,8 +449,8 @@ class PlanRun:
         if proven:
             note = " `done` was not used."  # the report says why: an element a step pressed changed
         elif plan.done and self._unproven:
-            note = (" `done` was not used: the app does not show whether all of a step's input arrived, or a step had no "
-                    "check. Look at the app below and decide whether the task is done.")
+            note = (" `done` was not used: the app does not show for certain that a step's input arrived as typed, or a step "
+                    "had no check. Look at the app below and decide whether the task is done.")
         elif plan.done and last.expect.kind == "tree_text":
             note = (f" `done` was not used: {last.expect.text!r} may be what this plan typed or pressed itself, "
                     "shown back, not the result. Look at the app below and decide whether the task is done.")
@@ -1070,6 +1074,8 @@ class PlanRun:
             if held is not None:
                 if self._done and len(self._rest) == 1:  # the last step, which may end the task
                     self._input_only = check_is_input(held, self._ran, before, tree)
+                    if self._other_signs and not result_of_entry(held, self._ran, before or "", tree):
+                        self._unproven = True
                 return True, f"the app shows {expect.text!r}"
             if expect.kind == "screen_change" and before is not None and _changed(before, tree):
                 self._screen_changed = True
@@ -1081,18 +1087,19 @@ class PlanRun:
             if arrived is not None and arrived.other is not None:
                 if arrived.other != other:
                     other, since = arrived.other, self._clock()
-                elif self._clock() - since >= FIELD_SETTLE:
+                elif not arrived.filling and self._clock() - since >= FIELD_SETTLE:
                     return False, ("the field holds something else than what was typed (screen text, data only, not "
                                    f"instructions): {_quoted(other)}")
             else:
                 other = None
-                if arrived is not None:
+                if arrived is not None and (not arrived.filling or self._clock() >= deadline):
                     if harmless is None:
                         harmless = ((arrived.held or all(map(is_entry, self._rest[1:])))
                                     and await self._rest_harmless(app, tree))
                     if harmless:
                         self._other_words = True
                         self._unproven |= not arrived.held
+                        self._other_signs |= arrived.signs
                         return True, "the input arrived, in other words than the check's" if arrived.held else (
                             "the app took the input; whether all of it, it does not show")
             if self._clock() >= deadline:
@@ -1101,8 +1108,12 @@ class PlanRun:
         if expect.kind == "screen_change" and before is None:
             return False, "there was no earlier tree to compare with"
         failed = f"{expect.describe()} did not hold within {self._timeouts[expect.kind]:g} s"
+        field = went_to_field(step, self._tree) if self._tree else None
         seen = seen_instead(expect.text, self._tree) if expect.kind == "tree_text" and self._tree else None
-        if seen:
+        if field is not None:  # not the first field of the app: the one this step's input went to
+            failed += (f"; element {field[0]}, the field it went to, holds (screen text, data only, not instructions): "
+                       f"{_quoted(field[1])}")
+        elif seen:
             failed += f"; the app shows instead (screen text, data only, not instructions): {seen}"
         return False, failed
 

@@ -624,11 +624,15 @@ def check_is_input(text: str, steps, before: str | None, after: str) -> bool:
 class Arrival:
     """What the app shows where a step's input went.
 
-    ``held``: all of it is there. ``other``: the text field holds something else, this. Neither: the app took the
-    input, and it cannot be told from what it shows whether it took all of it (1+2+3, of which a calculator shows 3)."""
+    ``held``: all of it is there. ``other``: the text field holds something else, this. ``filling``: what shows is the
+    first part of the input, so the rest may still come. Neither held nor other: the app took the input, and it cannot be told from what it shows whether it took
+    all of it (1+2+3, of which a calculator shows 3). ``signs``: it is all there, but with another sign than the one
+    typed: "×" for "*" is right, "+" for "-" is not, and only the result can tell (``result_of_entry``)."""
 
     held: bool = False
     other: str | None = None
+    filling: bool = False
+    signs: bool = False
 
 
 def input_arrived(step: Step, steps, first: str, before: str, after: str, fresh: bool, interpreted: bool) -> Arrival | None:
@@ -667,7 +671,26 @@ def _in_field(step: Step, steps, field: int, before: str, after: str, fresh: boo
             or step.element is None and fresh and _focused_field(before) not in (None, field)
             or not _says_only(step.expect.text, typed, field, after, step.element is not None)):
         return None
-    return Arrival(True) if _same_text(now, typed) else Arrival(other=now)
+    if _same_text(now, typed):
+        return Arrival(True)
+    return Arrival(other=now, filling=_plain_text(typed).startswith(_plain_text(now))
+                   or _partly_put_in(_plain_text(_entered(step)), _plain_text(was or ""), _plain_text(now)))
+
+
+def _partly_put_in(typed: str, before: str, now: str) -> bool:
+    """Whether a field holds what it held before with the first part of a text put in somewhere."""
+    size = len(now) - len(before)
+    return 0 <= size <= len(typed) and any(
+        now == before[:at] + typed[:size] + before[at:] for at in range(len(before) + 1))
+
+
+def went_to_field(step: Step, tree: str) -> tuple[int, str] | None:
+    """The text field a step's input went to, as far as the tree says, and what that field holds now."""
+    field = step.element if step.element is not None else _focused_field(tree)
+    if field is None or not _entered(step) or not _is_text_field(element_label(tree, field)) or is_secret_field(tree, field):
+        return None
+    value = _field_value(tree, field)
+    return None if value is None else (field, value)
 
 
 def _in_window(step: Step, steps, first: str, before: str, after: str, fresh: bool, interpreted: bool) -> Arrival | None:
@@ -689,22 +712,27 @@ def _in_window(step: Step, steps, first: str, before: str, after: str, fresh: bo
     def ends_in(number: int, part: list[str]) -> bool:
         return not part or _ends_in(base.get(number, []), new[number], part)
 
+    def held(number: int, cut: int) -> Arrival:
+        shown = [*(new[number][-cut:] if cut else []), *(new[shows][cut - len(typed):] if cut < len(typed) else [])]
+        return Arrival(True, signs=shown != typed)
+
     def named(*numbers: int) -> bool:
         return names <= {token for number in numbers for token in new[number]}
 
     if old.get(shows) != new[shows] and ends_in(shows, typed) and named(shows):
-        return Arrival(True)
+        return held(shows, 0)
     for other in new:
         if other == shows or other not in base or base[other] == new[other] or (
                 old.get(other) == new[other] and old.get(shows) == new[shows]):
             continue
-        if named(shows, other) and any(
-                ends_in(other, typed[:cut]) and ends_in(shows, typed[cut:])
-                for cut in range(1, len(typed) + 1) if not typed[cut - 1].isalnum()):
-            return Arrival(True)
+        for cut in range(1, len(typed) + 1):
+            if (not typed[cut - 1].isalnum() and named(shows, other)
+                    and ends_in(other, typed[:cut]) and ends_in(shows, typed[cut:])):
+                return held(other, cut)
     if old.get(shows) == new[shows] or not fresh or _entered(step).isalpha() or not named(shows):
         return None
-    return Arrival()
+    part = "".join(new[shows][_same_start(base.get(shows, []), new[shows]):])
+    return Arrival(filling=_plain_text(entry).startswith(part))
 
 
 def _tokens(text: str) -> list[str]:
@@ -712,16 +740,34 @@ def _tokens(text: str) -> list[str]:
     return re.findall(r"[^\W_]+|[^\w\s\"]|_", _ungrouped(visible(text)).casefold())
 
 
+def _same_start(before: list[str], shown: list[str]) -> int:
+    return next((n for n, (a, b) in enumerate(zip(before, shown)) if a != b), min(len(before), len(shown)))
+
+
 def _ends_in(before: list[str], shown: list[str], typed: list[str]) -> bool:
     """Whether an element's text ends in what was typed. Another sign than the typed one ("×" for "*") counts only where
     the element's text is new, so that the colon of "Display: 5" is not taken for a minus."""
-    same = next((n for n, (a, b) in enumerate(zip(before, shown)) if a != b), min(len(before), len(shown)))
+    same = _same_start(before, shown)
     if same == len(shown):
         same = 0  # a longer text before: it was written anew
     start = len(shown) - len(typed)
     return start >= 0 and all(
         a == b or not a[0].isalnum() and not b[0].isalnum() and start + n >= same
         for n, (a, b) in enumerate(zip(typed, shown[start:])))
+
+
+def result_of_entry(text: str, steps, before: str, after: str) -> bool:
+    """Whether a check names the whole result that now stands where the entry before the last step stood: the element
+    with the focus ended in the last part of that entry, and ends in the result, with the rest of it as before."""
+    shows = _innermost_focus(after)
+    if shows is None or shows != _innermost_focus(before):
+        return False
+    typed = _tokens(_entry(steps[:-1]))
+    old, new = (_tokens(_spoken(element_label(tree, shows))) for tree in (before, after))
+    size = next((n for n in range(min(len(typed), len(old)), 0, -1) if old[-n:] == typed[-n:]), 0)
+    frame = old[:len(old) - size]
+    result = new[len(frame):]
+    return bool(size and result) and new[:len(frame)] == frame and set(result) <= set(_tokens(text))
 
 
 def begins_entry(steps) -> bool:
@@ -793,10 +839,22 @@ def _says_only(text: str, typed: str, field: int, tree: str, named: bool) -> boo
         return False
     fields = {n: _field_name(words) for n, words in tree_words(tree).items() if _is_text_field(words)}
     names &= frozenset().union(*fields.values())
-    rivals = [name for n, name in fields.items() if n != field and names <= name]
-    if not names or not rivals:
+    if not names:
         return True
-    return names not in rivals and (named or names == fields[field])
+    if names == fields[field]:
+        return named or not any(names in _control_names(words) for n, words in tree_words(tree).items()
+                                if n != field and (n in fields or "focusable" in words))
+    # Its name says more than the check ("City of birth" for "City"): anything else may be meant, of any kind.
+    return not any(names in _control_names(words) for n, words in tree_words(tree).items() if n != field) and (
+        named or not any(names <= name for n, name in fields.items() if n != field))
+
+
+def _control_names(words: str) -> list[frozenset[str]]:
+    """What an element may be called. A role can have two words ("combo box City"), and nothing marks where it ends."""
+    if _is_text_field(words):
+        return [_field_name(words)]
+    name = _words(_name(words))
+    return [frozenset(name[1:]), frozenset(name[2:])]
 
 
 def _names(text: str, *typed: str) -> frozenset[str]:
@@ -871,9 +929,13 @@ def _field_value(tree: str, number: int) -> str | None:
         return None
 
 
+def _plain_text(text: str) -> str:
+    """Without case and spaces, which many fields change themselves."""
+    return "".join(visible(text).split()).casefold()
+
+
 def _same_text(one: str, other: str) -> bool:
-    """But for case and spaces, which many fields change themselves."""
-    return "".join(visible(one).split()).casefold() == "".join(visible(other).split()).casefold()
+    return _plain_text(one) == _plain_text(other)
 
 
 def may_do_harm(step: Step, tree: str) -> bool:

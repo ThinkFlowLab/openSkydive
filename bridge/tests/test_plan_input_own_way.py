@@ -153,6 +153,36 @@ async def test_a_sum_after_another_one_ends_the_task(left, text, sign):
     assert outcome.finished and waited == 0
 
 
+@pytest.mark.parametrize("result,check", [
+    (("Expression is 8 + 5=", "Found 3"), "Found 3"),  # says nothing about what was typed
+    (("Expression is 8 + 5=", "Display is 13"), "8 + 5="),
+    (("Expression is 8 + 5=", "Display is 13"), "="),
+    (("Expression is 8 + 5=", "Display is -3"), "3"),
+    (("Total 3", "Display is 5"), "Total 3"),  # not where the input stood
+])
+async def test_after_another_sign_only_the_result_itself_ends_the_task(result, check):
+    desktop = Keypad(("Expression is 8 +", "Display is 5"), result)
+    outcome, _ = await run(desktop, SUM | {"text": "8-5", "expect": {"kind": "tree_text", "text": "8-5"}},
+                           EQUALS | {"expect": {"kind": "tree_text", "text": check}})
+    assert outcome.complete and not outcome.finished and "`done` was not used" in outcome.text
+
+
+async def test_another_sign_whose_result_is_wrong_fails():
+    desktop = Keypad(("Expression is 8 +", "Display is 5"), ("Expression is 8 + 5=", "Display is 13"))
+    outcome, _ = await run(desktop, SUM | {"text": "8-5", "expect": {"kind": "tree_text", "text": "8-5"}},
+                           EQUALS | {"expect": {"kind": "tree_text", "text": "Display is 3"}})
+    assert not outcome.complete
+
+
+async def test_a_slow_display_has_the_whole_time_of_the_check():
+    desktop, clock = Keypad(("Expression is", "Display is 123*456"), RESULT), Clock()
+    whole = desktop.tree
+    desktop.tree = lambda: whole().replace("123*456", "123" if clock.now < 1.2 else "123*456")
+    outcome = await PlanRun(desktop, clock=clock, sleep=clock.sleep)(
+        {"app": "Keypad", "steps": [SUM, EQUALS], "done": True, "summary": "Done"})
+    assert outcome.finished and 1.2 <= clock.now < 1.5
+
+
 async def test_a_sign_of_the_apps_own_is_not_taken_for_the_one_that_was_lost():
     desktop = Keypad(("Expression is", "Display: 5"), ("Expression is", "Display: 5 of"))
     desktop.lines = ("Expression is", "Display: 0")
@@ -396,13 +426,13 @@ REWRITTEN = [
     ("5558246", "555-8246"),
     ("12/11/2026", "11.12.2026"),  # which is the day?
     ("1500", "15.00"),  # an amount
-    ("Kai Bergmann", "Kai Berg"),  # cut short
     ("goo", "google.example"),  # completed
+    ("4512", "2154"),  # its digits in another order
 ]
 BUTTONS = ["Continue", "OK", "Yes", "Book", "Reserve", "Sign in", "Save", "Apply", "Finish", "Reply", ""]
 
 
-@pytest.mark.parametrize("text,shown", REWRITTEN, ids=["phone cut", "phone", "date", "amount", "cut", "completed"])
+@pytest.mark.parametrize("text,shown", REWRITTEN, ids=["phone cut", "phone", "date", "amount", "completed", "order"])
 @pytest.mark.parametrize("ticks", [False, True])
 async def test_a_field_that_holds_something_else_stops_the_plan_soon_and_says_what(text, shown, ticks):
     form = Form("Field", show=lambda typed: shown)
@@ -423,14 +453,60 @@ async def test_no_button_is_pressed_after_input_that_was_rewritten(label):
     assert form.ran == ["Type Date"]
 
 
-async def test_a_field_still_filling_is_waited_for():
-    form = Form("Name")
-    values = iter(["K", "Kai B", "Kai Berg"])
-    whole = form.tree
-    form.tree = lambda: whole().replace('Value: "KAI BERG"', f'Value: "{next(values, "Kai Berg")}"')
-    form.show = str.upper
-    outcome, _ = await run(form, type_in(10, "Name", "kai berg", "Name: kai berg"), SEARCH, app="Form")
-    assert outcome.finished
+class Slow(Form):
+    """A form whose first field shows only a part of what was typed for a while."""
+
+    def __init__(self, part, until, **options):
+        super().__init__("Name", "City", **options)
+        self.part, self.until, self.clock = part, until, Clock()
+
+    def tree(self):
+        value = self.fields[10][1]
+        if self.ran and self.clock.now < self.until:
+            self.fields[10][1] = self.part
+        try:
+            return super().tree()
+        finally:
+            self.fields[10][1] = value
+
+    async def go(self, *steps):
+        return await PlanRun(self, clock=self.clock, sleep=self.clock.sleep)(
+            {"app": "Form", "steps": list(steps), "done": True, "summary": "Done"})
+
+
+@pytest.mark.parametrize("part", ["", "K", "Kai", "KAI B"])
+@pytest.mark.parametrize("check", ["Kai Berg", "Name: Kai Berg"])
+async def test_a_slow_field_has_the_whole_time_of_the_check(part, check):
+    form = Slow(part, 1.2)
+    outcome = await form.go(type_in(10, "Name", "Kai Berg", check), SEARCH)
+    assert outcome.finished and 1.2 <= form.clock.now < 1.5
+
+
+@pytest.mark.parametrize("part", ["Bo K", "K Bo", "Bo "])
+async def test_a_slow_field_that_held_something_before_has_it_too(part):
+    # The check is there to the letter in the end, as on main.
+    form = Slow(part, 1.2)
+    form.fields[10][1] = "Bo "
+    outcome = await form.go(type_in(10, "Name", "Kai", "Kai"), SEARCH)
+    assert outcome.finished and 1.2 <= form.clock.now < 1.5
+
+
+async def test_a_field_that_stays_cut_short_fails_and_the_report_says_what_it_holds():
+    form = Form("Name", show=lambda typed: "Kai Berg")
+    outcome, waited = await run(form, type_in(10, "Name", "Kai Bergmann", "Name: Kai Bergmann"), SEARCH, app="Form")
+    assert form.ran == ["Type Name"] and waited >= 2.5 and '"Kai Berg"' in outcome.text.split("The app now")[0]
+
+
+@pytest.mark.parametrize("last", [False, True])
+@pytest.mark.parametrize("target", ["element", "focus"])
+async def test_the_report_names_the_field_the_input_went_to_not_the_first_one(last, target):
+    form = Form("Name", "Pin", show=lambda typed: typed[::-1])
+    form.fields[10][1], form.focus = "Bo", 11
+    check = 'edit (text-input) Pin, Value: "4512"'
+    step = type_in(11, "Pin", "4512", check) if target == "element" else type_there("4512", check)
+    outcome, _ = await run(form, step, *([] if last else [SEARCH]), app="Form")
+    said = outcome.text.split("The app now")[0]
+    assert len(form.ran) == 1 and '"2154"' in said and "Bo" not in said
 
 
 async def test_text_added_to_what_a_field_already_held_is_not_what_was_typed():
@@ -492,6 +568,26 @@ async def test_the_same_text_twice_in_a_field_of_which_the_second_was_lost_fails
     form.act = lose_the_second
     outcome, _ = await run(form, begin, type_in(10, "Pin", "55", "Pin: 5555"), SEARCH, app="Form")
     assert len(form.ran) == 2 and not outcome.complete
+
+
+@pytest.mark.parametrize("other", ["combo box City", "combo box (collapsed, focusable) City", "Auswahlfeld City"])
+async def test_a_tab_to_a_field_whose_name_only_begins_as_the_check_fails(other):
+    form = Form("Name", "City of birth")
+    form.focus, form.button = 10, other
+    whole = form.tree
+    form.tree = lambda: whole().replace("31 button ", "31 ")
+    outcome, _ = await run(form, TAB | {"expect": tree_text("City focused")}, type_there("Bonn", "Bonn"), SEARCH, app="Form")
+    assert form.ran == ["Next field"] and not outcome.complete
+
+
+async def test_a_label_beside_a_field_is_no_other_field():
+    form = Form("Name", "City")
+    form.focus = 10
+    whole = form.tree
+    form.tree = lambda: whole() + "  60 text City\n"
+    outcome, _ = await run(form, TAB | {"expect": tree_text("City focused")}, type_there("Bonn", "City: Bonn"), SEARCH,
+                           app="Form")
+    assert outcome.finished
 
 
 class Hands:
