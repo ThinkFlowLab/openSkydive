@@ -1,0 +1,62 @@
+{
+  "de": {
+    "go_on": ["weiter", "mach weiter", "machen sie weiter", "weitermachen", "bitte weitermachen", "fahr fort", "fahre fort", "fortfahren", "fortsetzen", "setz fort", "es kann weitergehen", "du kannst weitermachen"],
+    "beside": ["bitte", "ja", "jetzt", "ok", "okay"]
+  },
+  "fr": {
+    "go_on": ["vas y continue", "allez y continuez", "continuez", "reprends", "reprenez", "poursuis", "poursuivez", "tu peux continuer", "vous pouvez continuer"],
+    "beside": ["s'il te plaît", "s'il vous plaît", "oui", "maintenant", "ok", "okay"]
+  },
+  "es": {
+    "go_on": ["continúa", "continua", "continúe", "sigue", "siga", "sigue adelante", "seguir", "continuar", "puedes seguir", "puedes continuar", "reanuda"],
+    "beside": ["por favor", "sí", "ahora", "ok", "okay"]
+  },
+  "it": {
+    "go_on": ["continua", "continui", "vai avanti", "vada avanti", "prosegui", "riprendi", "puoi continuare", "puoi andare avanti"],
+    "beside": ["per favore", "sì", "adesso", "ora", "ok", "okay"]
+  },
+  "pt": {
+    "go_on": ["continua", "continuar", "pode continuar", "podes continuar", "prossiga", "segue", "siga", "pode seguir", "retoma", "retome"],
+    "beside": ["por favor", "sim", "agora", "ok", "okay"]
+  },
+  "nl": {
+    "go_on": ["ga door", "ga verder", "doorgaan", "verdergaan", "ga maar door", "ga maar verder", "je kunt doorgaan"],
+    "beside": ["alsjeblieft", "alstublieft", "ja", "nu", "ok", "okay"]
+  },
+  "pl": {
+    "go_on": ["kontynuuj", "kontynuować", "możesz kontynuować", "wznów", "idź dalej", "dalej"],
+    "beside": ["proszę", "tak", "teraz", "ok", "okay"]
+  },
+  "tr": {
+    "go_on": ["devam", "devam et", "devam edin", "devam edebilirsin"],
+    "beside": ["lütfen", "evet", "şimdi", "ok", "tamam"]
+  },
+  "sv": {
+    "go_on": ["fortsätt", "fortsätta", "kör vidare", "gå vidare"],
+    "beside": ["tack", "ja", "nu", "ok", "okay"]
+  },
+  "da": {
+    "go_on": ["fortsæt", "fortsætte", "gå videre"],
+    "beside": ["tak", "ja", "nu", "ok", "okay"]
+  },
+  "nb": {
+    "go_on": ["fortsett", "fortsette", "gå videre"],
+    "beside": ["takk", "ja", "nå", "ok", "okay"]
+  },
+  "fi": {
+    "go_on": ["jatka", "jatkaa", "voit jatkaa"],
+    "beside": ["kiitos", "kyllä", "nyt", "ok", "okay"]
+  },
+  "cs": {
+    "go_on": ["pokračuj", "pokračujte", "pokračovat", "můžeš pokračovat"],
+    "beside": ["prosím", "ano", "teď", "ok", "okay"]
+  },
+  "id": {
+    "go_on": ["lanjut", "lanjutkan", "teruskan", "silakan lanjutkan"],
+    "beside": ["tolong", "ya", "sekarang", "ok", "oke"]
+  },
+  "vi": {
+    "go_on": ["tiếp tục", "tiếp tục đi", "làm tiếp đi"],
+    "beside": ["vâng", "ừ", "ok"]
+  }
+}
