@@ -284,6 +284,8 @@ const BAR: [string, Screen][] = [
   ["question whose picture is missing", bar({ inputs: [...working, ask({ preview: "" }), open] })],
   ["a yes too early", bar({ inputs: [...working, ...cloud, ask({ whole: true }), { type: "ui/unseenYes" }], more: { view: "pill" } })],
   ["a yes to a missing picture", bar({ inputs: [...working, ...cloud, ask({ preview: "" }), { type: "ui/unseenYes" }], more: { view: "pill" } })],
+  ["a yes behind new words", bar({ inputs: [...working, ...cloud, ask(), { type: "ui/steer", text: "to Bob" }, { type: "ui/unseenYes" }], more: { view: "pill" } })],
+  ["a yes while paused", bar({ inputs: [...working, ...cloud, ask(), paused("Paused"), { type: "ui/unseenYes" }], more: { view: "pill" } })],
   ["clicks go through", bar({ inputs: [...working, { type: "hands", task: "t1", state: "busy", agreement: "a1" }] })],
   ...pillAndPanel("done", { inputs: [...working, done] }),
   ["done, folded", bar({ inputs: [...working, { type: "ui/close" }, done, { type: "ui/settle" }] })],

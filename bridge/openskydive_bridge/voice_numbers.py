@@ -579,6 +579,24 @@ def is_yes(words: str) -> bool:
                for language in _YES_IN.values())
 
 
+# A yes to a number in the user's own words, which counts when the ear takes the sentence for one too (the user's decision,
+# 2026-12-26). The whole sentence, never a part of one: "确认有误" and "拒绝确认" have a yes in them.
+OWN_YES = frozenset(("确认执行", "確認執行", "我确认", "我確認", "好"))
+
+
+def is_own_yes(words: str) -> bool:
+    """Whether the sentence is one of ``OWN_YES`` and nothing else, but for marks and a sound at its end ("好的", "好啊")."""
+    said, sep = _statement(words)
+    return not sep and "".join(said).rstrip("".join(_YES_IN["zh"].ignored)) in OWN_YES
+
+
+def only_agrees(words: str) -> bool:
+    """Whether every word of a sentence says yes, or counts beside a yes ("OK", "sure"). By itself it confirms nothing."""
+    said, sep = _statement(words)
+    text = sep.join(said)
+    return bool(text) and any(not _left(text, language.yes + language.beside, sep) for language in _YES_IN.values())
+
+
 def is_no(words: str) -> bool:
     """Whether the whole sentence is a no in any of the languages. It drops a number, so a wrong one costs a repeat."""
     said, sep = _statement(words)
@@ -613,10 +631,13 @@ def is_foreign_go_on(words: str) -> bool:
     return sep == " " and any(_only(" ".join(said), language.go_on, language.beside, " ") for language in _GO_ON_IN)
 
 
+def _left(text: str, of: tuple[str, ...], sep: str) -> str:
+    """What is left of a text without these words."""
+    rest = sep + text + sep
+    for word in sorted(of, key=len, reverse=True):
+        rest = rest.replace(sep + word + sep, sep)
+    return rest.strip()
+
+
 def _only(text: str, yes: tuple[str, ...], beside: tuple[str, ...], sep: str) -> bool:
-    def left(of: tuple[str, ...]) -> str:
-        rest = sep + text + sep
-        for word in sorted(of, key=len, reverse=True):
-            rest = rest.replace(sep + word + sep, sep)
-        return rest.strip()
-    return bool(text) and not left(yes + beside) and bool(left(beside))
+    return bool(text) and not _left(text, yes + beside, sep) and bool(_left(text, beside, sep))
