@@ -482,3 +482,54 @@ async def test_after_a_reset_in_the_task_an_old_app_number_is_not_taken_for_the_
     agent, overlay = await asking(driver, ["print(computer.list_apps())"], ['computer.app(11).type_text("ls")'],
                                   between=stop, reads_apps=lambda: apps)
     assert driver.resets == 1 and len(overlay.of("confirm")) == 1, agent.notes
+
+
+async def test_each_task_of_a_live_model_looks_before_it_is_done_and_the_driver_is_kept_between_them(monkeypatch):
+    """The live model says that it is done after a click: the bridge reads the window whole and asks it to compare (#579).
+    The next task does so too in the same driver session, and goes on with the numbers of the last one."""
+    pytest.importorskip("computer_use_agent")
+    pytest.importorskip("mcp")
+    from openskydive_bridge import live_brain
+    from openskydive_bridge.jiuwen_agent import JiuwenAgent
+
+    from .jiuwen_stand_ins import Connection
+    from .test_jiuwen_agent import _allow
+    from .test_live_brain import ENV, FakeWire, act
+
+    window, rows = 'Window 0: "Inbox", App: "Mail"', ["\t15 button Next page"]
+
+    def answer(name, inputs):
+        code = inputs["code"]
+        if "list_apps" in code:
+            return "[app=1 'Mail' (running) \u00b7 1 window 'Inbox']"
+        if "click" in code:
+            rows.append(f"\t{20 + len(rows)} text Page {len(rows) + 1}")
+            return f"Action [dispatched]: #1 Window 0 / Element 15 / click.\n{window}\nTree: diff\n+{rows[-1]}"
+        return "\n".join([window, "Tree: full", *rows]) if "full=True" in code else f"{window}\nTree: unchanged"
+
+    def says(text):
+        return live_brain.Reply(text=text, input_tokens=10)
+
+    def click_and_finish(n):
+        return [[act(n, "click", app=1, title="Next page", element=15)], says("Done"), says("Yes, done"),
+                [act(n + 1, "finish", answer="Turned")]]
+
+    wire = FakeWire([[act(1, "look", app=1)], *click_and_finish(2), *click_and_finish(4)])
+    monkeypatch.setattr(live_brain, "QwenWire", lambda env: wire)
+    agent, connection = JiuwenAgent({**ENV, "OPENSKYDIVE_RUN_LOGS": "off", "OPENSKYDIVE_LOCATE": "off"}), Connection(answer)
+    try:
+        agent._agent = agent._build()
+        agent._agent.toolkit.connection = connection
+        for n in (1, 2):
+            before, said = len(connection.calls), len(wire.sent)
+            assert await agent.run("Turn the page", "one conversation", lambda kind, data: None, _allow) == "Turned"
+            codes = [inputs["code"] for _, inputs in connection.calls[before:]]
+            clicked = next(i for i, code in enumerate(codes) if "click" in code)
+            assert [("full=True" in code, "click" in code) for code in codes[clicked + 1:]] == [(True, False)], codes
+            texts = [s[1] for s in wire.sent[said:] if s[0] == "text"]
+            look = next(i for i, text in enumerate(texts) if "Tree: full" in text and f"text Page {n + 1}" in text)
+            assert texts[look + 1] == live_brain.NUDGE_AFTER_ACTIONS
+            assert connection.resets == 0 and connection.forgot == [["variables", "shown"]] * n
+        assert agent.ledger.session == 0 and wire.replies == []
+    finally:
+        await agent.close()

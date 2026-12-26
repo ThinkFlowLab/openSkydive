@@ -416,6 +416,9 @@ class RealAgent:
             self._baseline = driver_patches.offers_element_baseline()
         return self._baseline
 
+    def _window_closed(self, text: str) -> bool:
+        return False
+
     def _with_agreed_paste(self, inputs: Any, code: object) -> Any:
         """The call, with the lines the person agreed to have pasted into a terminal, if it does that (patch 0047).
         Read when the call is sent: a pause or a new instruction before that takes the agreement away."""
@@ -611,7 +614,7 @@ class RealAgent:
             ran = getattr(self._authorize, "code_ran", None)
             if ran is not None and isinstance(code, str):
                 ran(code, outcome is not None and not isinstance(outcome, Cut)
-                    and getattr(outcome, "success", False) is True)
+                    and getattr(outcome, "success", False) is True and not self._window_closed(_content(outcome)))
             if not plan_step and session == self.session and isinstance(code, str):
                 # The names this call left in the worker, for the element check of later calls (app_bindings). A call
                 # that failed, was cut or never answered may have stopped anywhere.

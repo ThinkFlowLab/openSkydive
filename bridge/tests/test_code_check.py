@@ -688,6 +688,55 @@ def test_repro_what_reaches_attributes_or_files_past_the_written_syntax_is_refus
     assert note is not None and said in note, note
 
 
+def test_code_that_forgot_an_import_is_told_so_and_every_other_reason_with_it():
+    code = "buf = io.BytesIO()\nim.save(buf, 'PNG')\nbuf.seek(0)\nshot = Image.open(buf)"
+    unknown = {}
+    note = check(code, known=unknown)
+    assert unknown == {}
+    assert "line 1: `io` is not imported: add `import io` before it." in note
+    assert "line 4: `Image` is not imported: add `from PIL import Image` before it." in note
+    assert "line 4: `Image.open(...)` is not told which formats to read" in note and "not in memory" not in note
+    fixed = "import io\nfrom PIL import Image\n" + code.replace("open(buf)", "open(buf, formats=['PNG'])")
+    assert check(fixed) is None
+    known = {}
+    assert check("import io\nfrom PIL import Image", known=known) is None
+    assert "is not imported" not in check(code, known=known)
+
+
+@pytest.mark.parametrize("code, said, unsaid", [
+    ("buf = BytesIO()\nim.save(buf, 'PNG')", "add `from io import BytesIO` before it", "not in memory"),
+    ("im.save('/tmp/x.png')", "not in memory", "is not imported"),
+    ("im.save('/tmp/x.png')", "as buf = io.BytesIO(), with import io, before im.save(buf, ...)", "is not imported"),
+    ("im.save('/tmp/x.png')\nio.BytesIO()", "not in memory", "None"),
+    ("io = computer\nbuf = io.BytesIO()\nim.save(buf, 'PNG')", "not in memory", "is not imported"),
+    ("def f(io):\n    im.save(io.BytesIO(), 'PNG')", "not in memory", "is not imported"),
+    ("import os\nio.BytesIO()\nio.open('/tmp/x')", "`io.open` is not allowed", "None"),
+    ("import os\nio.BytesIO()\nio.open('/tmp/x')", "`import os` is not allowed", "None"),
+    ("io.BytesIO()\nim.save(io.BytesIO(), 'PNG')\nim.show()", "line 1: `io` is not imported", "line 2"),
+    ("io.click(3)\nim.save('/tmp/x.png')", "not in memory", "is not imported"),
+    ("Image.save('/tmp/x.png')", "not in memory", "is not imported"),
+    ("from PIL import Image\nImage.open('/tmp/x.png')", "is not told which formats to read", "is not imported"),
+    ("from PIL import Image\nImage.open('/tmp/x.png')", "not in memory", "is not imported")])
+def test_a_forgotten_import_hides_no_other_reason(code, said, unsaid):
+    note = check(code)
+    assert said in note and unsaid not in note
+
+
+def test_the_forgotten_import_is_said_first_and_is_not_cut():
+    note = check("im.show()\n" * 9 + "im.save(io.BytesIO(), 'PNG')")
+    assert "may not use here. line 10: `io` is not imported" in note and "(2 more like these.)" in note
+
+
+def test_the_reasons_of_one_line_keep_their_order():
+    note = check("from PIL import Image\nImage.open('/tmp/x.png')")
+    assert note.index("not in memory") < note.index("which formats to read")
+
+
+@pytest.mark.parametrize("code", ["print(io.BytesIO())", "Image.new('RGB', (1, 1))"])
+def test_a_forgotten_import_alone_is_left_to_python(code):
+    assert check(code) is None
+
+
 def test_every_listed_member_exists_here():
     """The list is read against the Python and Pillow the agent is set up with (3.12, Pillow 13): a member
     renamed or gone fails here rather than in the model's code."""

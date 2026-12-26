@@ -12,7 +12,8 @@ from openskydive_bridge import live_brain, live_gemini, one_session
 from openskydive_bridge.live_port import INSTRUCTIONS, INTENT, INTENT_TOOL, INTENTS
 from openskydive_bridge.one_session import MARK, ConnectionClosed, OneSession
 
-from .fake_gemini_live import NOISE, Call, Say, gemini, speech
+from .fake_gemini_live import NOISE, Call, Say, Session, gemini, speech
+from .test_live_brain import SYSTEM, TOOLS, png, result
 from .test_live_voice import App, Steerable
 
 SEEN_S = one_session.PICTURE_SEEN_S
@@ -525,8 +526,315 @@ async def test_a_call_that_comes_after_a_talking_reply_was_ended_is_not_run(monk
         talked = await ask(brain, timeout=1.0)
         thinking.set()
         await until(lambda: server.last.answers)
-        assert talked.calls == [] and server.last.answers["c0"]["response"]["result"] == one_session.CUT
+        assert talked.calls == [] and server.last.answers["c0"]["response"]["result"] == one_session.TOO_LATE
         assert not server.wrong
+
+
+class _Later(asyncio.Event):
+    def __init__(self, seconds):
+        super().__init__()
+        self.seconds = seconds
+
+    async def wait(self):
+        await asyncio.sleep(self.seconds)
+
+
+async def _to_the_end(monkeypatch, *late, words="I have done it", then=(), delay=0.2):
+    """A click, then words with late calls after them, then only words until a turn says which calls were dropped."""
+    _nothing_is_cut(monkeypatch)
+    answers = [[Call("click", {"app": 1, "title": "Open it", "element": 3})], [Say("I have"), _Later(0.35), Say(" done it"), _Later(delay), *late]]
+    again = [[call] for call in then or late]
+
+    def model(turn):
+        if answers:
+            return answers.pop(0)
+        if "came too late" in turn.text and again:
+            told.append(turn.text)
+            return again.pop(0)
+        return again.pop(0) if told and again else [Say(words), _Later(0.35), Say(" and more")]
+    told, ran, history = [], [], [SYSTEM, {"role": "user", "content": "Open the form and fill in Ann"}]
+    async with gemini(model) as server:
+        session = session_on(server)
+        brain = live_brain.LiveBrain({"OPENSKYDIVE_BRAIN": "gemini-live", "GEMINI_API_KEY": "k"}, wire=session.brain, start=False)
+        for n in range(5):
+            reply = await asyncio.wait_for(brain.ask(history, TOOLS), 40)
+            if not reply.calls:
+                break
+            ran.append(reply.calls[0]["args"]["title"])
+            history += result(reply.calls[0]["id"], f"Window 0 step {n}", png(100, 50 + n))
+        await brain.close()
+        return ran, reply.text, told, [a["response"]["result"] for a in server.last.answers.values()]
+
+
+@pytest.mark.parametrize("delay", [0.6, 1.0, 1.7, 2.5])
+async def test_a_finish_that_came_after_words_is_dropped_and_the_model_is_told_so_and_makes_it_again(monkeypatch, delay):
+    ran, end, told, answers = await _to_the_end(monkeypatch, Call("finish", {"answer": "Filled in."}), delay=delay)
+    assert (ran, end) == (["Open it"], "Filled in.")
+    assert len(told) == 1 and one_session.DROPPED.format(names="finish") in told[0] and one_session.CUT not in answers
+
+
+async def test_an_action_and_a_finish_that_came_too_late_are_both_named_and_the_action_runs_first(monkeypatch):
+    typed, finish = Call("type", {"app": 1, "title": "Fill it in", "text": "Ann", "element": 4}), Call("finish", {"answer": "Filled in."})
+    ran, end, told, _ = await _to_the_end(monkeypatch, typed, finish)
+    assert ran == ["Open it", "Fill it in"] and end == "Filled in." and one_session.DROPPED.format(names="type and finish") in told[0]
+
+
+async def test_words_that_say_a_part_is_missing_do_not_end_the_task(monkeypatch):
+    typed = Call("type", {"app": 1, "title": "Fill it in", "text": "Ann", "element": 4})
+    ran, end, told, _ = await _to_the_end(monkeypatch, Call("finish", {"answer": "Done"}), words="The name is not filled in yet",
+        then=(typed, Call("finish", {"answer": "Filled in."})))
+    assert (ran, end, len(told)) == (["Open it", "Fill it in"], "Filled in.", 1)
+
+
+async def _dropped(monkeypatch, server, late):
+    monkeypatch.setattr(one_session, "SPEAKS_S", 0.0)
+    session = session_on(server)
+    brain = await hands_on(session)
+    assert (await ask(brain, timeout=1.0)).calls == []
+    late.set()
+    await until(lambda: server.last.answers)
+    return session, brain
+
+
+async def test_a_dropped_call_is_named_once(monkeypatch):
+    late = asyncio.Event()
+    async with gemini(Model([Say("Well"), late, Call("click"), Call("click")], [Say("Hm")], [Say("Hm")])) as server:
+        _, brain = await _dropped(monkeypatch, server, late)
+        await ask(brain, live_brain.NUDGE)
+        await ask(brain, live_brain.NUDGE)
+        assert [one_session.DROPPED.format(names="click") in turn.text for turn in server.last.turns] == [False, True, False]
+
+
+async def test_a_dropped_call_is_not_asked_for_after_a_new_one_nor_in_a_note(monkeypatch):
+    late = asyncio.Event()
+    async with gemini(Model([Say("Well"), late, Call("click")], [Call("finish", {"answer": "The sum remains"})], [Call("open")], [Say("Hm")])) as server:
+        session, brain = await _dropped(monkeypatch, server, late)
+        assert (await ask(brain, live_brain.NOTE)).text == "The sum remains"
+        session.link.dropped = [("c9", "click")]
+        session.link._cancelled.add("c9")
+        assert (await ask(brain, live_brain.NUDGE)).calls
+        session.link.dropped = [("c8", "click")]
+        brain.link.owed.clear()
+        await ask(brain, live_brain.NUDGE)
+        assert ["came too late" in turn.text for turn in server.last.turns] == [False, False, False, True]
+
+
+async def test_a_call_that_comes_with_the_answer_to_the_next_question_clears_the_dropped_ones(monkeypatch):
+    gate = asyncio.Event()
+    async with gemini(Model([gate, Call("open")], [Say("Hm")])) as server:
+        session = session_on(server)
+        brain = await hands_on(session)
+        asked = asyncio.create_task(ask(brain))
+        await until(lambda: server.last.turns)
+        session.link.dropped = [("c9", "click")]
+        gate.set()
+        assert (await asked).calls and session.link.dropped == []
+
+
+@pytest.mark.parametrize("before", [True, False])
+async def test_what_was_dropped_before_or_after_the_person_spoke_is_not_asked_for(monkeypatch, before):
+    monkeypatch.setattr(one_session, "SPEAKS_S", 0.0)
+    late = asyncio.Event()
+    _nothing_is_cut(monkeypatch)
+    async with gemini(Model([Say("Well"), late, Call("click")], [Say("Hm")], voice=[[Say("x")]])) as server:
+        session = session_on(server)
+        ear = await Ear(session).open()
+        brain = await hands_on(session)
+        assert (await ask(brain, timeout=1.0)).calls == []
+        if before:
+            late.set()
+            await until(lambda: server.last.answers)
+        await ear.say("No, not that")
+        late.set()
+        await until(lambda: server.last.answers)
+        await ask(brain, live_brain.NUDGE, 5.0)
+        assert not any("came too late" in turn.text for turn in server.last.turns)
+        assert server.last.answers["c0"]["response"]["result"] == (one_session.TOO_LATE if before else one_session.CUT)
+
+
+def _nothing_is_cut(monkeypatch):
+    async def goes_on(self):
+        pass
+    monkeypatch.setattr(Session, "_cut", goes_on)
+
+
+def _no_new_connection(monkeypatch):
+    async def refused(*_, **__):
+        await asyncio.sleep(0.6)
+        raise ConnectionError("x")
+    monkeypatch.setattr(live_gemini, "connect", refused)
+
+
+@pytest.mark.parametrize("dropped_before", [True, False])
+async def test_a_call_of_the_last_task_is_not_asked_for_in_the_next_one_on_the_same_connection(monkeypatch, dropped_before):
+    _nothing_is_cut(monkeypatch)
+    late = asyncio.Event()
+    async with gemini(Model([Say("Well"), _Later(0.35), Say(" now"), late, Call("click")], [Call("open")], voice=[[Say("x"), asyncio.Event()]])) as server:
+        session = session_on(server)
+        await Ear(session, lambda: True).open()
+        brain = await hands_on(session)
+        assert (await ask(brain, "Send the mail")).calls == []
+        if dropped_before:
+            late.set()
+            await until(lambda: session.link.dropped)
+        await brain.close()
+        late.set()
+        await until(lambda: server.last.answers)
+        _no_new_connection(monkeypatch)
+        assert (await ask(await hands_on(session), "What time is it")).calls
+        assert len(server.sessions) == 1 and "came too late" not in server.last.turns[-1].text
+
+
+async def test_a_note_s_late_finish_does_not_end_the_task_when_the_connection_could_not_be_renewed(monkeypatch):
+    _nothing_is_cut(monkeypatch)
+    note = [Say("Half is"), _Later(0.35), Say(" done"), _Later(0.3), Call("finish", {"answer": "Half is done"})]
+    steps = [[Call("click", {"app": 1, "title": "Go", "element": 3})], note]
+
+    def model(turn):
+        if steps:
+            return steps.pop(0)
+        return [Call("finish", {"answer": "Half is done"})] if "came too late" in turn.text else [Call("click", {"app": 1,
+            "title": "Fill it in", "element": 4})]
+    async with gemini(model) as server:
+        session = session_on(server)
+        await Ear(session, lambda: True).open()
+        brain = live_brain.LiveBrain({"OPENSKYDIVE_BRAIN": "gemini-live", "GEMINI_API_KEY": "k"}, wire=session.brain, start=False)
+        history = [SYSTEM, {"role": "user", "content": "Open the form and fill in Ann"}]
+        first = await brain.ask(history, TOOLS)
+        history += result(first.calls[0]["id"], "Window 0 step", png(100, 50))
+        _no_new_connection(monkeypatch)
+        monkeypatch.setattr(live_brain.LiveBrain, "_grown", lambda self: self.calls == 1 and self._context > 0)
+        look = await asyncio.wait_for(brain.ask(history, TOOLS), 20)
+        history += result(look.calls[0]["id"], "ComputerUseError: read: failed.")
+        second = await asyncio.wait_for(brain.ask(history, TOOLS), 20)
+        assert [c["args"]["title"] for c in second.calls] == ["Fill it in"]
+        await brain.close()
+
+
+async def test_a_call_that_comes_after_the_question_was_asked_again_is_told_as_that(monkeypatch):
+    _nothing_is_cut(monkeypatch)
+    monkeypatch.setattr(one_session, "SILENT_ALONE_S", 0.05)
+    monkeypatch.setattr(one_session, "IN_FLIGHT_S", 5.0)
+    late = asyncio.Event()
+    async with gemini(Model([late, Call("click")], [Say("Hm")], [Say("Hm")])) as server:
+        brain = await hands_on(session_on(server))
+        asked = asyncio.create_task(ask(brain))
+        await until(lambda: brain.link.owed and brain.link.owed[0].cut)
+        late.set()
+        await asked
+        await until(lambda: server.last.answers)
+        assert server.last.answers["c0"]["response"]["result"] == one_session.TOO_LATE
+        await ask(brain, live_brain.NUDGE)
+        assert one_session.DROPPED.format(names="click") in server.last.turns[-1].text
+
+
+@pytest.mark.parametrize("spoken, asked_again", [(0.6, 1), (0.0, 2)])
+async def test_the_next_question_waits_while_the_old_reply_is_spoken_but_not_for_ever(monkeypatch, spoken, asked_again):
+    _nothing_is_cut(monkeypatch)
+    monkeypatch.setattr(one_session, "SPEAKS_S", 0.0)
+    monkeypatch.setattr(one_session, "SILENT_ALONE_S", 0.1)
+    monkeypatch.setattr(one_session, "SPOKEN_S", spoken)
+    async with gemini(Model([Say("Well"), _Later(0.3), Say("then")], [Call("open")], [Call("open")])) as server:
+        brain = await hands_on(session_on(server))
+        assert (await ask(brain)).calls == []
+        assert (await ask(brain)).calls
+        assert len(server.last.turns) == 1 + asked_again
+
+
+async def test_the_wait_for_an_old_reply_ends_when_the_person_speaks(monkeypatch):
+    _nothing_is_cut(monkeypatch)
+    waits, ended = one_session.SessionBrain._end_if_silent, 0
+
+    async def counted(self, owed):
+        nonlocal ended
+        await waits(self, owed)
+        ended += 1
+    monkeypatch.setattr(one_session.SessionBrain, "_end_if_silent", counted)
+    monkeypatch.setattr(one_session, "SPEAKS_S", 0.0)
+    async with gemini(Model([Say("Well"), asyncio.Event()], [Call("open")], [Call("open")], voice=[[Say("x")]])) as server:
+        session = session_on(server)
+        ear = await Ear(session).open()
+        brain = await hands_on(session)
+        assert (await ask(brain)).calls == []
+        asked = asyncio.create_task(ask(brain))
+        await until(lambda: len(server.last.turns) == 2)
+        assert ended == 1
+        await ear.say("No, not that")
+        await until(lambda: ended == 2, one_session.SPOKEN_S - 2.0)
+        asked.cancel()
+
+
+@pytest.mark.parametrize("answered, old_began", [(True, True), (False, False)])
+async def test_nothing_is_waited_for_once_the_question_is_answered_or_when_no_old_reply_has_begun(monkeypatch, answered, old_began):
+    monkeypatch.setattr(one_session, "SILENT_ALONE_S", 0.05)
+    async with gemini(Model([Call("open")])) as server:
+        brain = await hands_on(session_on(server))
+        await ask(brain)
+        old, asked = one_session._Owed(brain=brain, started=old_began), one_session._Owed(brain=brain)
+        brain.link.owed.extend([old, asked])
+        if answered:
+            asked.over.set()
+        await asyncio.wait_for(brain._end_if_silent(asked), one_session.SPOKEN_S - 2.0)
+        brain.link.owed.clear()
+
+
+async def test_late_calls_of_one_tool_are_named_once_and_one_that_ran_is_not_asked_for(monkeypatch):
+    late = asyncio.Event()
+    async with gemini(Model([Call("scroll", id="x")], [Say("Well"), late, Call("click"), Call("click"), Call("scroll", id="x"),
+        Call("finish")], [Say("Hm")])) as server:
+        monkeypatch.setattr(one_session, "SPEAKS_S", 0.0)
+        session = session_on(server)
+        brain = await hands_on(session)
+        assert (await ask(brain)).calls and (await ask(brain)).calls == []
+        late.set()
+        await until(lambda: len(session.link.dropped) == 3)
+        await ask(brain, live_brain.NUDGE)
+        assert one_session.DROPPED.format(names="click and finish") in server.last.turns[-1].text
+
+
+@pytest.mark.parametrize("second, names", [(("click",), "click"), (("finish",), "click and finish"), (("finish", "click"),
+    "click and finish"), (("click", "click"), "click")])
+async def test_a_call_tried_again_in_the_next_reply_and_late_again_is_asked_for_once(monkeypatch, second, names):
+    _nothing_is_cut(monkeypatch)
+    monkeypatch.setattr(one_session, "SPEAKS_S", 0.0)
+    first, then = asyncio.Event(), asyncio.Event()
+    async with gemini(Model([Say("I press"), first, Call("click")], [Say("I press"), then, *map(Call, second)], [Say("Hm")])) as server:
+        session = session_on(server)
+        brain = await hands_on(session)
+        assert (await ask(brain)).calls == []
+        asked = asyncio.create_task(ask(brain, live_brain.NUDGE))
+        await until(lambda: len(server.last.turns) == 2)
+        first.set()
+        assert (await asked).calls == [] and session.link.dropped
+        then.set()
+        await until(lambda: len(server.last.answers) == 1 + len(second))
+        await ask(brain, live_brain.NUDGE)
+        assert one_session.DROPPED.format(names=names) in server.last.turns[-1].text
+
+
+async def test_a_call_tried_again_after_the_server_cancelled_the_first_is_asked_for(monkeypatch):
+    late = asyncio.Event()
+    async with gemini(Model([Say("Well"), late, Call("click")], [Say("Hm")])) as server:
+        monkeypatch.setattr(one_session, "SPEAKS_S", 0.0)
+        session = session_on(server)
+        brain = await hands_on(session)
+        session.link.dropped = [("c9", "click")]
+        session.link._cancelled.add("c9")
+        assert (await ask(brain)).calls == []
+        session.link.dropped = [("c9", "click")]
+        late.set()
+        await until(lambda: server.last.answers)
+        await ask(brain, live_brain.NUDGE)
+        assert one_session.DROPPED.format(names="click") in server.last.turns[-1].text
+
+
+@pytest.mark.parametrize("tool", ["start_task", INTENT])
+async def test_a_voice_tool_that_came_too_late_is_refused_and_not_asked_for(monkeypatch, tool):
+    late = asyncio.Event()
+    async with gemini(Model([Say("Well"), late, Call(tool)], [Say("Hm")])) as server:
+        _, brain = await _dropped(monkeypatch, server, late)
+        await ask(brain, live_brain.NUDGE)
+        assert server.last.answers["c0"]["response"]["result"] == one_session.REFUSED and "came too late" not in server.last.turns[1].text
 
 
 async def test_the_brain_s_note_comes_in_a_call_not_in_speech():
@@ -1046,7 +1354,7 @@ async def test_the_brain_does_not_wait_for_what_is_read_out():
 
 
 async def test_a_turn_the_model_stays_silent_on_is_asked_again_once(monkeypatch):
-    monkeypatch.setattr(one_session, "SILENT_S", 0.05)
+    monkeypatch.setattr(one_session, "SILENT_ALONE_S", 0.05)
     async with gemini(Model([asyncio.Event()], [Call("click", {"app": 1})])) as server:
         brain = await hands_on(session_on(server))
         await brain.text("Open the label")
@@ -1057,7 +1365,7 @@ async def test_a_turn_the_model_stays_silent_on_is_asked_again_once(monkeypatch)
 
 async def test_a_slow_answer_that_has_begun_is_waited_for(monkeypatch):
     later = asyncio.Event()
-    limit_passes_once_begun(monkeypatch, one_session.SessionBrain, "_end_if_silent", "SILENT_S", later)
+    limit_passes_once_begun(monkeypatch, one_session.SessionBrain, "_end_if_silent", "SILENT_ALONE_S", later)
     async with gemini(Model([Say("Hm"), later, Call("click", {"app": 1})])) as server:
         brain = await hands_on(session_on(server))
         await brain.text("Open the label")
@@ -1422,3 +1730,28 @@ async def test_a_server_that_answers_at_the_words_has_the_picture_by_then(monkey
         assert seen == [(["picture", "text"], ["/9j/AAAA"]), (["picture", "text"], ["/9j/BBBB"])]
         assert len(server.last.turns) == 2 and not server.wrong
         await brain.close()
+
+
+@pytest.mark.parametrize("ear, turns", [(None, 1), ("a voice", 2)])
+async def test_a_task_nobody_speaks_in_waits_longer_for_a_silent_model(monkeypatch, ear, turns):
+    monkeypatch.setattr(one_session, "SILENT_S", 0.05)
+    later = asyncio.Event()
+    async with gemini(Model([later, Call("click", {"app": 1})], [Call("click", {"app": 1})])) as server:
+        session = session_on(server)
+        brain = await hands_on(session)
+        if ear:
+            session.ear = SimpleNamespace(quiet=lambda: True, speaking=False, split=False, only_says=lambda: False,
+                                          may_split=lambda: False, idle=lambda: False, _ahead={}, receive=_nothing,
+                                          unanswered=_nothing, lost=_nothing)
+        await brain.text("Open the label")
+        asyncio.get_running_loop().call_later(0.3, later.set)
+        await brain.reply(3)
+        assert len(server.last.turns) == turns
+
+
+def test_a_silent_model_is_given_six_seconds_when_nobody_speaks_and_a_second_and_a_half_when_somebody_may():
+    assert (one_session.SILENT_ALONE_S, one_session.SILENT_S) == (6.0, 1.5)
+
+
+async def _nothing(*args):
+    return None
