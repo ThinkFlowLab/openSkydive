@@ -201,6 +201,9 @@ CLOSED_APPS = ("native/query/closed_apps.py", 3)
 # that text and agreed. Its file in the engine package, and the lowest revision the bridge's word fits.
 AGREED_PASTE = ("session/agreed_paste.py", 1)
 
+# Patch 0063: on Windows the bridge names the one chord that a call may press on the person's keyboard.
+REAL_KEYS = ("session/real_keys.py", 1)
+
 # The driver's own switch for its library of saved app methods, which the bridge does not use. Always
 # off, whatever the environment the bridge starts in says.
 NO_SAVED_METHODS_ENV = {"COMPUTER_USE_EXPERIENCE_DISABLED": "1"}
@@ -225,6 +228,11 @@ def offers_closed_apps() -> bool:
 def offers_agreed_paste() -> bool:
     """Whether the installed driver has patch 0047, which only a Linux driver acts on."""
     return sys.platform.startswith("linux") and _offers(*AGREED_PASTE)
+
+
+def offers_real_keys() -> bool:
+    """Whether the installed driver has patch 0063, which only a Windows driver acts on."""
+    return sys.platform == "win32" and _offers(*REAL_KEYS)
 
 
 def _offers(marker: str, revision: int) -> bool:
