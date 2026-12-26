@@ -37,7 +37,7 @@ def run(out: Path, chrome_flags: tuple[str, ...]) -> int:
         opened.append(browser := Browser(chrome_flags, clock))
         opened.append(bridge := Bridge(out, TASK))
         with (out / "events.jsonl").open("w", encoding="utf-8") as log:
-            session = Session(bridge, browser, model, clock, log.write)
+            session = Session(bridge, browser, model, clock, log.write, closes_small_windows=sys.platform != "win32")
             warm_up(session)
             failed = say_all(session, STEPS, film, ImageGrab.grab, out)
         kept = browser.quit()
