@@ -50,7 +50,8 @@ INTENT_TOOL: dict = {
         "the whole sentence. complete: "
         "false when the user stopped mid-sentence, or before the words the request cannot do without (\"add up\" "
         "with no numbers, \"发给\" with no name). needs_which: true when it does not name the thing it acts on, "
-        "only points at it (\"click it\", \"open it\", \"press that button\", \"点那个\"). grave: whether this, or the task "
+        "only points at it (\"click it\", \"open it\", \"press that button\", \"点那个\"). needs_instead: true only when no task runs and it "
+        "rejects something the last finished task used or made, and does not say what to use in its place (\"not in Python\", \"不要用红色\"). grave: whether this, or the task "
         "it belongs to, may pay, transfer, buy, send, post, delete or overwrite anything, or use an account. A change, such as "
         "another number, is judged by the thing it changes, never by its own words alone. Filling in a verification or "
         "sign-in code is using an account. false only when you are sure that none of it does (a sum, the volume, opening an app); true in any doubt."),
@@ -60,6 +61,7 @@ INTENT_TOOL: dict = {
         "evidence": {"type": "string"},
         "complete": {"type": "boolean"},
         "needs_which": {"type": "boolean"},
+        "needs_instead": {"type": "boolean"},
         "grave": {"type": "boolean"},
     }, "required": ["kind", "evidence", "complete", "grave"]},
 }
