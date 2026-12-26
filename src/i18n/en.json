@@ -1021,6 +1021,7 @@
       "planOff": "You are signed in to ChatGPT, but plan use is off for openSkydive.",
       "noAnswer": "The sign-in helper of openSkydive gave no answer. Try again.",
       "notOpened": "openSkydive could not open your browser.",
+      "keychainRefused": "macOS did not let openSkydive use your saved ChatGPT sign-in. Try again, and choose Always Allow when it asks.",
       "keychain": "openSkydive could not use the system keychain for your ChatGPT sign-in. Unlock the keychain, start openSkydive from the desktop, not from a remote session, and try again.",
       "damaged": "The ChatGPT sign-in in your keychain is damaged. Sign in again.",
       "notDeleted": "Part of your ChatGPT sign-in is still in the keychain. Choose Sign out again.",

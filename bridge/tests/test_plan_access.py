@@ -122,6 +122,45 @@ async def test_no_answer_ends_the_wait_with_a_reason(monkeypatch):
     assert await again == TOKEN
 
 
+async def test_a_wait_that_lasts_is_told_once_and_so_is_its_end(monkeypatch):
+    monkeypatch.setattr("openskydive_bridge.plan_access.SLOW_S", 0.01)
+    app, told = App(), []
+    app.access.on_wait = told.append
+    waiting = await asking(app, 2)
+    assert told == []
+    await asyncio.sleep(0.03)
+    assert told == [True]
+    app.answer(0)
+    await asyncio.gather(*waiting)
+    assert told == [True, False]
+    app.now = NOW + 7200
+    [quick] = await asking(app)
+    app.answer(1)
+    await quick
+    await asyncio.sleep(0.03)
+    assert told == [True, False]
+
+
+async def test_a_person_sees_why_the_task_waits_for_its_sign_in(monkeypatch):
+    monkeypatch.setattr("openskydive_bridge.plan_access.SLOW_S", 0.01)
+    app = App()
+
+    class Asks(FakeAgent):
+        async def run(self, query, conversation_id, on_event, authorize) -> str:
+            return await app.access.token() and "Done."
+
+    events: list[Event] = []
+    session = Session(Asks(DEMO_SCRIPT, step_delay=0), events.append, scope=EveryApp(), plan_access=app.access)
+    app.access.on_wait(True)  # no task: nobody to tell
+    assert events == []
+    await session.handle(Command("start", {"task": "t1", "text": "Go", "mode": "act"}))
+    await asyncio.sleep(0.05)
+    assert events[-1].type == "step" and events[-1].fields["title"].code.startswith("chatgpt.waiting")
+    app.answer(0)
+    await asyncio.sleep(0.05)
+    assert [event.type for event in events[-2:]] == ["thinking", "done"]
+
+
 async def test_a_stopped_call_ends_its_wait_and_leaves_the_others_theirs():
     app = App()
     stopped, other = await asking(app, 2)
