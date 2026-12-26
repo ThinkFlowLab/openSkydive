@@ -296,7 +296,11 @@ class InstantStep:
     cjk: bool = False
     risky: bool = False
     skip_postwrite_observe: bool = False
-    used_window_cache: bool = False
+    bound_app: int | None = None  # the driver's number for the app, when an earlier command found it
+
+    @property
+    def used_window_cache(self) -> bool:
+        return self.bound_app is not None
 
     @property
     def summary(self) -> str:
@@ -642,7 +646,6 @@ def build_step(
 
     chord = _chord(intent.action, plat)
     clean_title = target.title.strip() if isinstance(target.title, str) and target.title.strip() else None
-    used_cache = False
     skip_observe = False
     if isinstance(scope, OneApp):
         code = _build_one_app_code(app_name, chord, clean_title)
@@ -654,7 +657,6 @@ def build_step(
             else bool(skip_postwrite_observe)
         )
         if cached_binding is not None:
-            used_cache = True
             code = _build_cached_every_app_code(
                 app_name,
                 chord,
@@ -715,7 +717,7 @@ def build_step(
         cjk=zh,
         risky=risky,
         skip_postwrite_observe=skip_observe,
-        used_window_cache=used_cache,
+        bound_app=None if cached_binding is None or isinstance(scope, OneApp) else cached_binding[0],
     )
 
 
