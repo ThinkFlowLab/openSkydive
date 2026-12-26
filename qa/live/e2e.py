@@ -128,8 +128,10 @@ def should_inject(state: str, t: float, timeline: list[dict], injections: list[f
 # ---- running the app ------------------------------------------------------------------------------
 
 def settings(model: str) -> dict:
+    # lastVersion is later than any version, so no notice of an update opens.
     return {"model": {"provider": "custom", "model": model}, "micOn": False, "confirmRisky": True,
-            "pauseOnInput": True, "keepHistory": False, "privateMode": True, "showShortcutHints": False}
+            "pauseOnInput": True, "keepHistory": False, "privateMode": True, "showShortcutHints": False,
+            "lastVersion": "999.0.0"}
 
 
 def app_env(home: Path, port: int, key: str) -> dict:
