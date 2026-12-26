@@ -646,6 +646,7 @@ def build_step(
 
     chord = _chord(intent.action, plat)
     clean_title = target.title.strip() if isinstance(target.title, str) and target.title.strip() else None
+    bound_app: int | None = None
     skip_observe = False
     if isinstance(scope, OneApp):
         code = _build_one_app_code(app_name, chord, clean_title)
@@ -657,6 +658,7 @@ def build_step(
             else bool(skip_postwrite_observe)
         )
         if cached_binding is not None:
+            bound_app = cached_binding[0]
             code = _build_cached_every_app_code(
                 app_name,
                 chord,
@@ -717,7 +719,7 @@ def build_step(
         cjk=zh,
         risky=risky,
         skip_postwrite_observe=skip_observe,
-        bound_app=None if cached_binding is None or isinstance(scope, OneApp) else cached_binding[0],
+        bound_app=bound_app,
     )
 
 

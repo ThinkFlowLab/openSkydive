@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from openskydive_bridge import code_check, code_loop, instant, session as session_mod
+from openskydive_bridge import code_check, code_loop, instant, instant_agent, session as session_mod
 from openskydive_bridge.driver import Driving
 from openskydive_bridge.gate import keys_to_front, takes_over_input
 from openskydive_bridge.instant import (
@@ -24,6 +24,7 @@ from openskydive_bridge.instant import (
     MARKER_SENT,
     MARKER_VERIFIED,
     Target,
+    build_step,
     is_browser,
     match,
     plan,
@@ -2598,3 +2599,13 @@ async def test_a_command_in_a_row_is_asked_about_once_its_app_runs_commands(monk
     question = await _wait_for(events, "confirm")
     await session.close()
     assert "Google Chrome" in question.fields["question"] and len(desktop.calls) == 1
+
+
+@pytest.mark.parametrize("cached, named", ((None, []), ((5, 2), [(5, "Google Chrome")])))
+def test_only_a_number_from_an_earlier_command_is_named(cached, named):
+    step = build_step(match("zoom in"), target=Target("Google Chrome", window=101), scope=EveryApp(), platform="darwin",
+                      cached_binding=cached)
+    told = []
+    instant_agent._name_app(SimpleNamespace(app_is=lambda number, name: told.append((number, name))), step)
+    instant_agent._name_app(lambda title, code: None, step)  # a stand-in that judges no apps
+    assert told == named

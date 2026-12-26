@@ -99,6 +99,11 @@ class NamesApps(Protocol):
     def app_is(self, number: int, name: str) -> None: ...
 
 
+def _name_app(authorize: Authorize, step: InstantStep) -> None:
+    if step.bound_app is not None and isinstance(authorize, NamesApps):
+        authorize.app_is(step.bound_app, step.target.app)
+
+
 class WindowNotFound(Exception):
     """The driver lists no such window, so nothing was sent and the request can go to the agent."""
 
@@ -234,8 +239,7 @@ class InstantAgent:
         )
         self._worker.set_reset(getattr(self._desktop, "reset", None))
         begin_run(authorize, self._worker)
-        if step.bound_app is not None and isinstance(authorize, NamesApps):
-            authorize.app_is(step.bound_app, step.target.app)
+        _name_app(authorize, step)
         watching = asyncio.ensure_future(reset_when_held(authorize, self._worker))
         try:
             try:
