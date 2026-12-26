@@ -142,7 +142,45 @@ async def tree() -> str:
         await desktop.close()
 
 
+async def probe() -> str:
+    target = desktop_target_reader()()
+    look = build_look_code(target)
+    desktop, texts = ComputerUseDesktop(), []
+    async def ask(code: str, most: int = 1500) -> str:
+        text = result_text(await desktop.call("Probe", code))
+        texts.append(f"===== {code[-160:]}\n{text[:most]}\n.....\n{text[-500:]}")
+        return text
+    async with desktop.turn():
+        text = await ask(look)
+        app = text.split("computer.app('")[-1].split("'")[0]
+        number = text.split(" button Count up")[0].split()[-1]
+        await ask(f'computer.app("{app}").element({number}).read()')
+        await ask(f'computer.app("Google chrome").element({number}).read()')
+        await ask(f'computer.app("{app}").element({number}, window=1).read()')
+        await ask(f'app = computer.app("{app}")\napp.read(view="tree", window=1)\napp.element({number}).read()')
+        await ask(f'computer.app("{app}").element({number}).read()')
+        await ask(f'computer.app("{app}").element({number}).click()')
+        await ask('computer.app("Google chrome").read(view="tree", full=True)')
+        await ask('computer.app("Google chrome").press_key("ctrl+tab", window=1)')
+        await ask('computer.app("Google chrome").read(view="tree", full=True)', 4000)
+        await ask('computer.app("Google chrome").read(view="tree")', 4000)
+        await ask('print(computer.list_apps())')
+        await ask(look)
+    await desktop.close()
+    return "\n".join(texts)
+
+
 def run(out: Path, extra: tuple[str, ...]) -> int:
+    if sys.platform != "linux":
+        return 0
+    browser = Browser(extra)
+    browser.show("Two")
+    (out / "tree.txt").write_text(asyncio.run(probe()), encoding="utf-8")
+    browser.close()
+    return 0
+
+
+def old_run(out: Path, extra: tuple[str, ...]) -> int:
     model = ScriptedModel([])
     os.environ.update(model.env, OPENSKYDIVE_RUN_LOGS=str(out / "runs"))
     failed = 0
