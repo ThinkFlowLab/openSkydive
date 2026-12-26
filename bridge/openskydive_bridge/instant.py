@@ -437,7 +437,8 @@ def _build_every_app_code(
         "        candidates = [r for r in cat.windows if r.title] or list(cat.windows)",
         "        if len(candidates) == 1:",
         "            row = candidates[0]",
-        "        elif expected_count is not None and len(candidates) == expected_count:",
+        # On screen, a browser's window without a title counts too: Chrome has one while its address bar is in use.
+        "        elif expected_count in (len(candidates), len(cat.windows)):",
         "            if candidates[0].app_is_foreground is True:",
         "                row = candidates[0]",
         "            else:",

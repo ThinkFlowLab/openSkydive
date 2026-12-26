@@ -13,7 +13,7 @@ from openskydive_bridge import code_check, commands
 from openskydive_bridge.commands.shortcut import Shortcut, ctrl_or_cmd, everywhere, sentence
 from openskydive_bridge.driver import Driving
 from openskydive_bridge.gate import keys_to_front, takes_over_input
-from openskydive_bridge.instant import MARKER_PRESSED, VERIFIED_PLATFORMS, Intent, Target, build_step, match, plan
+from openskydive_bridge.instant import ABORT_PREFIX, MARKER_PRESSED, VERIFIED_PLATFORMS, Intent, Target, build_step, match, plan
 from openskydive_bridge.instant_agent import _sent_nothing
 from openskydive_bridge.plan_steps import unreadable_chord
 from openskydive_bridge.protocol import Command, Event
@@ -211,3 +211,26 @@ async def test_the_agent_gets_the_request_only_when_nothing_was_sent(told, hande
     await _wait_for(events, "done" if handed_over else "failed")
     await session.close()
     assert len(planner.queries) == int(handed_over)
+
+
+def listed(*titles: str | None, front: bool = True) -> SimpleNamespace:
+    return SimpleNamespace(stop_reasons=(), windows=tuple(
+        SimpleNamespace(app_id=5, window_ref=ref, title=title, app_is_foreground=front) for ref, title in enumerate(titles, 1)))
+
+
+@pytest.mark.parametrize("catalogue, count, sent_to", (
+    (listed("One", "Other"), 2, 1),
+    (listed(None, "One", "Other"), 3, 2),  # the address bar's own window lies over its browser window
+    (listed("One", "Other"), 3, None),  # a window on screen that the driver does not list
+    (listed(None, "One", "Other"), 4, None),
+    (listed(None, "One", "Other"), None, None),
+    (listed(None, "One", "Other", front=False), 3, None),
+))
+def test_a_mac_window_whose_title_is_not_known_is_the_first_one_with_a_title(catalogue, count, sent_to):
+    step = plan("tab 2", target=Target("Google Chrome", 7, title=None, visible_count=count), scope=EveryApp(), platform="darwin")
+    sent, said = [], io.StringIO()
+    app = SimpleNamespace(press_key=lambda keys, *, window, **_: sent.append(window))
+    with contextlib.redirect_stdout(said):
+        exec(step.code, {"computer": SimpleNamespace(app=lambda ref: app, list_windows=lambda app_name: catalogue)})  # noqa: S102 - our own code
+    assert sent == ([] if sent_to is None else [sent_to])
+    assert (ABORT_PREFIX in said.getvalue()) is (sent_to is None)
