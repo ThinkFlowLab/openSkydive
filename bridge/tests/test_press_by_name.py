@@ -1,7 +1,9 @@
 """Pressing a control by the name that was said: which words ask for it, which control it is, and that nothing else is pressed."""
 
+import asyncio
 import json
 import re
+import threading
 from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -10,13 +12,13 @@ import pytest
 from tests.test_instant import RecordingPlanner, _auto_ack_keys, _wait_for
 
 import openskydive_bridge.session as session_mod
-from openskydive_bridge import authorizer, code_check, commands
+from openskydive_bridge import aimed_agent, authorizer, code_check, commands, driver_options
 from openskydive_bridge.controls import Control, controls, is_whole, named, plain, titled
 from openskydive_bridge.driver import Driving
 from openskydive_bridge.gate import keys_to_front, takes_over_input
 from openskydive_bridge.instant import MARKER_SENT, VERIFIED_PLATFORMS, Target, match, plan
 from openskydive_bridge.protocol import Command, Event
-from openskydive_bridge.runs_commands import Apps
+from openskydive_bridge.runs_commands import UNREAD, Apps, CommandInput, Kind, Reader
 from openskydive_bridge.scope import EveryApp, OneApp
 from openskydive_bridge.session import Session
 
@@ -217,12 +219,12 @@ FRONT = Target("Shop", 7, "Shop", visible_count=1)
 
 
 async def said(words: str, desktop: Shop, *, allow: bool | None = None, mode: str = "act", front=lambda: FRONT, apps: Apps | None = None,
-               confirm_all: bool = False) -> tuple[str, list[str], list[str]]:
+               confirm_all: bool = False, reader: Reader | None = None) -> tuple[str, list[str], list[str]]:
     """What the bar says at the end, the questions the person was asked, and what reached the model."""
     events: list[Event] = []
     planner = RecordingPlanner()
     session = Session(planner, lambda _: None, confirm=True, confirm_all=confirm_all, driving=Driving(desktop, lambda _: None), scope=EveryApp(),
-                      instant=True, instant_target=front, runs_commands=None if apps is None else lambda: apps)
+                      instant=True, instant_target=front, runs_commands=reader if apps is None else lambda: apps)
     session._emit = session._to_the_app(_auto_ack_keys(session, events))
     await session.handle(Command("start", {"task": "t", "text": words, "mode": mode}))
     if allow is not None:
@@ -423,3 +425,92 @@ async def test_a_step_that_only_an_agent_can_put_another_way_goes_to_it(monkeypa
     desktop = Shop(*SAVE)
     _, asked, model = await said("click save", desktop)
     assert len(model) == 1 and desktop.pressed == [] and asked == []
+
+
+class ReadsSome:
+    """A reader that tells of the apps one step names, as those of macOS and Windows do."""
+
+    def __init__(self, apps: Apps) -> None:
+        self._apps, self.asked = apps, []
+
+    def __call__(self) -> Apps:
+        raise AssertionError("it was asked for every app")
+
+    def of(self, called: frozenset[str], front: bool) -> Apps:
+        self.asked.append((called, front))
+        return self._apps
+
+
+def broken() -> Apps:
+    raise OSError("no such device")
+
+
+@pytest.mark.parametrize("read, terminal", (
+    (lambda: Apps(commands=frozenset({"shop"})), True), (lambda: Apps(commands=frozenset({"terminal"}), others=frozenset({"shop"})), False),
+    (lambda: Apps(front=Kind.COMMANDS), True), (lambda: Apps(front=Kind.HOST), False), (lambda: UNREAD, True), (broken, True),
+    (ReadsSome(Apps(commands=frozenset({"shop"}))), True), (ReadsSome(Apps(others=frozenset({"shop"}))), False),
+))
+def test_an_app_is_a_terminal_by_its_name_or_by_what_is_in_front(read, terminal):
+    commands_ = CommandInput(read, str, lambda number: [])
+    assert commands_.is_command_line("Shop.app", "Shop") is terminal
+    assert getattr(read, "asked", [(frozenset({"shop"}), True)]) == [(frozenset({"shop"}), True)]
+
+
+@pytest.mark.asyncio
+async def test_an_app_that_cannot_be_told_in_time_is_for_the_agent(monkeypatch):
+    monkeypatch.setattr(authorizer, "READ_APPS_S", 0.02)
+    desktop, held = Shop(*SAVE), threading.Event()
+
+    def slow() -> Apps:
+        held.wait(2)
+        return Apps()
+
+    try:
+        assert (await said("click save", desktop, reader=slow))[0] == "Planner handled it." and desktop.codes == []
+    finally:
+        held.set()
+
+
+@pytest.mark.parametrize("system, takes, option", (
+    ("darwin", True, 'observe="none"'), ("darwin", False, ""), ("win32", True, 'observe="none"'), ("linux", True, 'settle="reported"'),
+))
+def test_a_click_the_bridge_looks_at_itself_waits_for_no_read(monkeypatch, system, takes, option):
+    monkeypatch.setattr(driver_options.sys, "platform", system)
+    monkeypatch.setattr(driver_options, "element_click_supported", lambda option: takes)
+    assert driver_options.unseen_click() == option
+
+
+@pytest.mark.asyncio
+async def test_the_click_goes_to_the_program_that_was_read_and_is_quick_where_the_driver_can(monkeypatch):
+    monkeypatch.setattr(aimed_agent, "unseen_click", lambda: 'observe="none"')
+    desktop = Shop(*SAVE)
+    assert (await said("click save", desktop))[0] == "Pressed “Save”."
+    assert desktop.codes[1:] == ['computer.app("instance:A:1").element(4).read()',
+                                 'computer.app("instance:A:1").element(4).click(observe="none")\nprint("INSTANT_SENT")']
+
+
+@pytest.mark.asyncio
+async def test_a_look_that_a_pause_cut_is_made_again_after_it():
+    events: list[Event] = []
+    desktop, slow = Shop(*SAVE), asyncio.Event()
+    call = desktop.call
+
+    async def first_is_slow(title: str, code: str) -> Mapping[str, object]:
+        if not slow.is_set():
+            slow.set()
+            await asyncio.sleep(5)
+        return await call(title, code)
+
+    desktop.call = first_is_slow
+    session = Session(RecordingPlanner(), lambda _: None, confirm=True, driving=Driving(desktop, lambda _: None), scope=EveryApp(),
+                      instant=True, instant_target=lambda: FRONT)
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+    await session.handle(Command("start", {"task": "t", "text": "click save", "mode": "act"}))
+    await asyncio.wait_for(slow.wait(), 2)
+    await session.handle(Command("pause", {"task": "t"}))
+    await asyncio.sleep(0.05)
+    assert desktop.codes == [] and not [event for event in events if event.type in ("done", "failed")]
+    await session.handle(Command("resume", {"task": "t"}))
+    assert (await _wait_for(events, "done", "failed")).fields.get("summary") == "Pressed “Save”."
+    await session.close()
+    assert desktop.pressed == [4]
