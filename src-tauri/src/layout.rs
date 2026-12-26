@@ -102,6 +102,42 @@ pub fn clamp_size(work_area: Area, width: f64, height: f64) -> (f64, f64) {
     (width.min(most_w), height.min(most_h))
 }
 
+/// How many logical pixels one CSS pixel of the bar's page covers: WebKit's device pixel ratio over the window's scale
+/// factor. On Linux, GNOME's text scaling raises the former but not the latter, so a page's CSS size must be multiplied
+/// by this to fill the window. Where the two agree, this is 1.
+pub fn css_to_logical(pixel_ratio: Option<f64>, window_scale: f64) -> f64 {
+    let scale = if window_scale.is_finite() && window_scale > 0.0 { window_scale } else { 1.0 };
+    match pixel_ratio.filter(|ratio| ratio.is_finite() && *ratio > 0.0) {
+        Some(ratio) => {
+            let factor = ratio / scale;
+            if factor.is_finite() && factor > 0.0 { factor } else { 1.0 }
+        },
+        None => 1.0,
+    }
+}
+
+/// The room the bar has on `work_area`, in CSS pixels of its page.
+pub fn bar_room_in_css(work_area: Area, pixel_ratio: Option<f64>, window_scale: f64) -> (f64, f64) {
+    let (width, height) = bar_room(work_area);
+    let factor = css_to_logical(pixel_ratio, window_scale);
+    (width / factor, height / factor)
+}
+
+/// The window placement and the CSS room for a bar whose page asks for `width` × `height` CSS pixels.
+pub fn bar_placement(
+    work_area: Area,
+    spot: Option<Spot>,
+    width: f64,
+    height: f64,
+    pixel_ratio: Option<f64>,
+    window_scale: f64,
+) -> (Placement, (f64, f64)) {
+    let factor = css_to_logical(pixel_ratio, window_scale);
+    let (w, h) = clamp_size(work_area, (width * factor).ceil(), (height * factor).ceil());
+    let (x, y) = spot.map_or_else(|| bar_origin(work_area, w), |spot| spot_origin(spot, work_area, w, h));
+    ((x, y, w, h), bar_room_in_css(work_area, pixel_ratio, window_scale))
+}
+
 /// Where the bar was last put and how big it was: `(x, y, w, h)` in logical pixels.
 pub type Placement = (f64, f64, f64, f64);
 
@@ -426,6 +462,29 @@ mod tests {
     fn a_bar_is_never_taller_or_wider_than_the_work_area() {
         assert_eq!(clamp_size(SCREEN, 2000.0, 2000.0), (1440.0, 875.0 - GAP_BELOW_MENU_BAR));
         assert_eq!(clamp_size(SCREEN, 400.0, 48.0), (400.0, 48.0));
+    }
+
+    #[test]
+    fn a_page_whose_device_pixel_ratio_exceeds_the_window_scale_sizes_in_logical_pixels() {
+        assert_eq!(css_to_logical(Some(1.3), 1.0), 1.3, "GNOME text scaling on Linux");
+        assert_eq!(css_to_logical(Some(2.0), 2.0), 1.0, "a Retina screen");
+        assert_eq!(css_to_logical(Some(2.6), 2.0), 1.3, "Retina with text scaling");
+        assert_eq!(css_to_logical(None, 1.0), 1.0, "an older page without a ratio");
+        assert_eq!(css_to_logical(Some(0.0), 0.0), 1.0, "unusable numbers");
+        let screen = Area { x: 0.0, y: 0.0, w: 1920.0, h: 1080.0, scale: 1.0 };
+        assert_eq!(bar_room_in_css(screen, Some(1.3), 1.0), (1920.0 / 1.3, (1080.0 - GAP_BELOW_MENU_BAR) / 1.3));
+        assert_eq!(bar_room_in_css(screen, Some(2.0), 2.0), bar_room(screen));
+    }
+
+    #[test]
+    fn a_bar_page_asking_in_css_pixels_is_placed_and_told_its_room_in_css_pixels() {
+        let screen = Area { x: 0.0, y: 0.0, w: 1920.0, h: 1080.0, scale: 1.0 };
+        let (placement, room) = bar_placement(screen, None, 680.0, 137.0, Some(1.3), 1.0);
+        assert_eq!(placement, ((1920.0 - 884.0) / 2.0, GAP_BELOW_MENU_BAR, 884.0, 179.0));
+        assert_eq!(room, (1920.0 / 1.3, (1080.0 - GAP_BELOW_MENU_BAR) / 1.3));
+        let (normal, normal_room) = bar_placement(screen, None, 680.0, 137.0, Some(2.0), 2.0);
+        assert_eq!(normal, ((1920.0 - 680.0) / 2.0, GAP_BELOW_MENU_BAR, 680.0, 137.0));
+        assert_eq!(normal_room, bar_room(screen));
     }
 
     #[test]

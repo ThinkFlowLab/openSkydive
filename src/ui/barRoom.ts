@@ -49,7 +49,7 @@ export function keepBarSized(root: HTMLElement, { shell, page, schedule, hearRoo
     redraw();
   };
   const place = async (width: number, height: number): Promise<void> =>
-    fit((await shell.invoke("place_bar", { width, height })) as Room | null);
+    fit((await shell.invoke("place_bar", { width, height, pixelRatio: page.devicePixelRatio })) as Room | null);
   fit([page.screen.availWidth, page.screen.availHeight - GAP]); // until the core has said so
   hearRoom(fit);
   // One path sizes the window: the root's own box, at most once a frame, only when it changed.
