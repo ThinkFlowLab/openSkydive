@@ -1,0 +1,42 @@
+"""What is selected or typed in the page."""
+
+from .shortcut import Shortcut, ctrl_or_cmd, sentence
+
+COMMANDS = (
+    Shortcut(
+        "copy",
+        sentence(r"copy(?: (?:this|that|it|the selection|the selected text))?", r"复制(?:这个|选中的?(?:内容|文字)?)?"),
+        ctrl_or_cmd("c"),
+        step="copy", step_zh="复制所选内容", done="copy", done_zh="已复制所选内容。",
+    ),
+    Shortcut(
+        "cut",
+        sentence(r"cut(?: (?:this|that|it|the selection|the selected text))", r"剪切(?:这个|选中的?(?:内容|文字)?)?"),
+        ctrl_or_cmd("x"),
+        step="cut", step_zh="剪切所选内容", done="cut", done_zh="已剪切所选内容。",
+    ),
+    Shortcut(
+        "paste",
+        sentence(r"paste(?: (?:it|that|here|it here|that here))?", r"粘贴(?:到?这里|到此处)?"),
+        ctrl_or_cmd("v"),
+        step="paste", step_zh="粘贴", done="paste", done_zh="已粘贴。",
+    ),
+    Shortcut(
+        "select_all",
+        sentence(r"select (?:all|everything)(?: of it)?", r"全选|全部选中|选中全部"),
+        ctrl_or_cmd("a"),
+        step="selectAll", step_zh="全选", done="selectAll", done_zh="已全选。",
+    ),
+    Shortcut(
+        "undo",
+        sentence(r"undo(?: (?:that|it|this|the last change))?", r"撤销(?:上一步|刚才的)?"),
+        ctrl_or_cmd("z"),
+        step="undo", step_zh="撤销", done="undo", done_zh="已撤销。",
+    ),
+    Shortcut(
+        "redo",
+        sentence(r"redo(?: (?:that|it|this|the last change))?", r"重做(?:上一步)?"),
+        {"darwin": "cmd+shift+z", "win32": "ctrl+y"},
+        step="redo", step_zh="重做", done="redo", done_zh="已重做。",
+    ),
+)

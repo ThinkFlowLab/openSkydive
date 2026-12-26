@@ -12,20 +12,20 @@ import argparse
 import json
 import os
 import queue
-import shutil
 import sys
 import threading
 import time
-from contextlib import contextmanager
+from collections.abc import Callable
+from dataclasses import asdict
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parents[1] / "bridge")]
 from PIL import Image, ImageGrab  # noqa: E402
 
-from bridge_task import ENDINGS, Bridge  # noqa: E402
-from instant_bench import FixtureServer, _launch_isolated_chrome  # noqa: E402
-from instant_commands import STEPS, Page, Seen, Step, faults, page_of  # noqa: E402
+from bridge_task import ENDINGS, Bridge, answer_for  # noqa: E402
+from instant_commands import STEPS, Seen, Step, Window, faults, nothing  # noqa: E402
+from instant_pages import Browser  # noqa: E402
 from tests.jiuwen_stand_ins import ScriptedModel  # noqa: E402
 
 TASK = "instant"
@@ -59,9 +59,9 @@ def small(picture: Image.Image) -> Image.Image:
     return picture.convert("RGB").resize((FILM_WIDTH, picture.height * FILM_WIDTH // picture.width))
 
 
-def ending_of(bridge: Bridge, log) -> tuple[str, str]:
+def ending_of(bridge: Bridge, step: Step, log) -> tuple[str, str]:
     """(how the command ended, what the bar says), answering the bridge as the app does."""
-    deadline = time.monotonic() + ENDS_WITHIN_S
+    deadline, asked = time.monotonic() + ENDS_WITHIN_S, False
     while (left := deadline - time.monotonic()) > 0:
         try:
             event = json.loads(bridge.q.get(timeout=left)[1])
@@ -71,12 +71,15 @@ def ending_of(bridge: Bridge, log) -> tuple[str, str]:
         match event:
             case {"type": "keys", "active": True}:
                 bridge.send({"type": "keys_ready", "task": TASK})
+            case {"type": "confirm"} if step.asks and not asked:
+                asked = True
+                bridge.send(answer_for(event, "allow", TASK))
             case {"type": "confirm", "question": question}:
                 return f"a question: {question}", ""
             case {"type": "paused"}:
                 return f"a pause: {event.get('reason')}", ""
             case {"type": "done"}:
-                return "done", event.get("summary", "")
+                return "done" if asked == step.asks else "done, and it did not ask first", event.get("summary", "")
             case {"type": ending} if ending in ENDINGS:
                 return f"{ending}: {event.get('reason')}", ""
     return "nothing within the time", ""
@@ -90,9 +93,9 @@ def command(step: Step, last: tuple[str, str] | None) -> list[dict]:
             {"type": "follow_up", "task": TASK, "text": step.words, "previous_request": last[0], "previous_summary": last[1]}]
 
 
-def settled(step: Step, first: Page, before: Page, look) -> list[str]:
+def settled(step: Step, first: Window, before: Window, look: Callable[[], Seen]) -> list[str]:
     """The faults once the page had its time: at once when it is right and was to change, else after the wait."""
-    changes = step.tabs or step.zoom
+    changes = step.change is not nothing
     deadline = time.monotonic() + (SHOWS_WITHIN_S if changes else STAYS_FOR_S)
     while True:
         found = faults(step, first, before, look())
@@ -101,56 +104,46 @@ def settled(step: Step, first: Page, before: Page, look) -> list[str]:
         time.sleep(0.05)
 
 
-@contextmanager
-def browser():
-    server = FixtureServer()
-    server.start()
-    process, profile = _launch_isolated_chrome(server)
-    try:
-        yield server
-    finally:
-        process.kill()
-        process.wait()
-        server.stop()
-        shutil.rmtree(profile, ignore_errors=True)
+def tried(step: Step, bridge: Bridge, browser: Browser, model: ScriptedModel, last: tuple[str, str] | None, first: Window,
+          log) -> dict:
+    """Sends one command as the app does and says what came of it."""
+    before, others, asked = browser.window(), browser.others(), len(model.requests)
+    began = time.monotonic()
+    for line in command(step, last):
+        bridge.send(line)
+    ending, summary = ending_of(bridge, step, log)
+    took = time.monotonic() - began
+
+    def look() -> Seen:
+        return Seen(browser.window(), ending, len(model.requests) - asked, browser.others() != others)
+
+    found = settled(step, first, before, look)
+    return {"words": step.words, "mode": step.mode, "faults": found, "seconds": round(took, 2), "said": summary,
+            "model_calls": len(model.requests) - asked, "front": asdict(browser.window().front)}
 
 
-def run(out: Path) -> int:
+def run(out: Path, extra: tuple[str, ...]) -> int:
     model = ScriptedModel([])
     os.environ.update(model.env)
     failed = 0
-    with browser() as server, (out / "events.jsonl").open("w", encoding="utf-8") as log, (
-            out / "steps.jsonl").open("w", encoding="utf-8") as results:
+    browser = Browser(extra)
+    with (out / "events.jsonl").open("w", encoding="utf-8") as log, (out / "steps.jsonl").open("w", encoding="utf-8") as results:
         film, bridge = Film(), Bridge(out, TASK)
         film.start()
         try:
-            first, last = page_of(server.events), None
-            if first is None:
-                raise SystemExit("the browser window never showed a page")
+            first, last = browser.window(), None
             for number, step in enumerate(STEPS, 1):
-                before, asked, mark = page_of(server.events), len(model.requests), server.cursor()
-                began = time.monotonic()
-                for line in command(step, last):
-                    bridge.send(line)
-                ending, summary = ending_of(bridge, log)
-                took = time.monotonic() - began
-
-                def look() -> Seen:
-                    elsewhere = sum(event.win != "W2" for event in server.since(mark))
-                    return Seen(page_of(server.events), ending, len(model.requests) - asked, elsewhere)
-
-                found = settled(step, first, before, look)
+                row = tried(step, bridge, browser, model, last, first, log)
                 small(ImageGrab.grab()).save(out / f"{number:02}.png")
-                failed += bool(found)
-                results.write(json.dumps({"words": step.words, "mode": step.mode, "faults": found, "seconds": round(took, 2),
-                                          "said": summary, "model_calls": len(model.requests) - asked,
-                                          "page": vars(page_of(server.events))}, ensure_ascii=False) + "\n")
-                print(f"{'FAIL' if found else 'PASS'} {number:2} {step.words!r} ({step.mode}) {took:.2f} s: "
-                      f"{'; '.join(found) or summary}", flush=True)
-                last = (step.words, summary)
+                failed += bool(row["faults"])
+                results.write(json.dumps(row, ensure_ascii=False) + "\n")
+                print(f"{'FAIL' if row['faults'] else 'PASS'} {number:2} {step.words!r} ({step.mode}) {row['seconds']:.2f} s: "
+                      f"{'; '.join(row['faults']) or row['said']}", flush=True)
+                last = (step.words, row["said"])
         finally:
             bridge.close()
             model.close()
+            browser.close()
             film.save(out / "film.gif")
     print(f"{len(STEPS) - failed} of {len(STEPS)} commands did what they say")
     return 1 if failed else 0
@@ -159,9 +152,11 @@ def run(out: Path) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", type=Path, required=True)
-    out = parser.parse_args().out.resolve()
+    parser.add_argument("--no-sandbox", action="store_true", help="for a Linux container, where Chrome's own sandbox cannot start")
+    chosen = parser.parse_args()
+    out = chosen.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    return run(out)
+    return run(out, ("--no-sandbox",) if chosen.no_sandbox else ())
 
 
 if __name__ == "__main__":

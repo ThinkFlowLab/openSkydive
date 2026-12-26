@@ -356,6 +356,11 @@ def target_matches(bound: Target, current: Target | None, scope: Scope) -> Messa
     return None
 
 
+def _presses(app: str, chord: str, rest: str, times: int, indent: str = "") -> list[str]:
+    """The lines that press the keys, each to the app and never to whatever is in front."""
+    return [f"{indent}{app}.press_key({json.dumps(chord, ensure_ascii=False)}{rest})"] * times
+
+
 def _build_every_app_code(
     app_name: str,
     chord: str,
@@ -363,6 +368,7 @@ def _build_every_app_code(
     *,
     visible_count: int | None = None,
     verify_tab_change: bool,
+    times: int,
     skip_postwrite_observe: bool = False,
 ) -> str:
     """Build a metadata-only window-catalogue lookup + directed press_key script for macOS/Windows.
@@ -372,7 +378,6 @@ def _build_every_app_code(
     optionally checks for a title change after tab switching.
     """
     app_lit = json.dumps(app_name, ensure_ascii=False)
-    chord_lit = json.dumps(chord, ensure_ascii=False)
     title_lit = json.dumps(title, ensure_ascii=False) if title else "None"
     count_lit = str(int(visible_count)) if visible_count is not None and visible_count > 0 else "None"
     obs_arg = ', observe="none"' if skip_postwrite_observe else ""
@@ -426,7 +431,7 @@ def _build_every_app_code(
         f"        print({json.dumps(ABORT_PREFIX)} + abort)",
         "    else:",
         "        t1 = time.perf_counter()",
-        f"        computer.app(row.app_id).press_key({chord_lit}, window=row.window_ref{obs_arg})",
+        *_presses("computer.app(row.app_id)", chord, f", window=row.window_ref{obs_arg}", times, " " * 8),
         "        input_ms = (time.perf_counter() - t1) * 1000.0",
         f"        print({json.dumps(BINDING_PREFIX)} + 'app_id=' + str(row.app_id) + ' window_ref=' + str(row.window_ref))",
     ]
@@ -463,6 +468,7 @@ def _build_cached_every_app_code(
     app_id: int,
     window_ref: int,
     verify_tab_change: bool,
+    times: int,
     before_title: str | None = None,
     skip_postwrite_observe: bool = False,
 ) -> str:
@@ -473,7 +479,6 @@ def _build_cached_every_app_code(
     When no trustworthy pre-action title is available, emits ``MARKER_SENT`` only.
     """
     app_lit = json.dumps(app_name, ensure_ascii=False)
-    chord_lit = json.dumps(chord, ensure_ascii=False)
     obs_arg = ', observe="none"' if skip_postwrite_observe else ""
     aid = int(app_id)
     wref = int(window_ref)
@@ -481,7 +486,7 @@ def _build_cached_every_app_code(
         return "\n".join([
             "import time",
             "t1 = time.perf_counter()",
-            f"computer.app({aid}).press_key({chord_lit}, window={wref}{obs_arg})",
+            *_presses(f"computer.app({aid})", chord, f", window={wref}{obs_arg}", times),
             "input_ms = (time.perf_counter() - t1) * 1000.0",
             f"print({json.dumps(BINDING_PREFIX)} + 'app_id={aid} window_ref={wref}')",
             f"print({json.dumps(TIMING_PREFIX)} + 'input=' + str(round(input_ms, 1)))",
@@ -492,7 +497,7 @@ def _build_cached_every_app_code(
         "import time",
         f"before = {before_lit}",
         "t1 = time.perf_counter()",
-        f"computer.app({aid}).press_key({chord_lit}, window={wref}{obs_arg})",
+        *_presses(f"computer.app({aid})", chord, f", window={wref}{obs_arg}", times),
         "input_ms = (time.perf_counter() - t1) * 1000.0",
         "t2 = time.perf_counter()",
         f"after = computer.list_windows(app_name={app_lit})",
@@ -506,14 +511,13 @@ def _build_cached_every_app_code(
     ])
 
 
-def _build_one_app_code(app_name: str, chord: str, title: str | None) -> str:
+def _build_one_app_code(app_name: str, chord: str, title: str | None, times: int) -> str:
     """Build a Private-mode (OneApp) script using only ``computer.app(app_name)``.
 
     Calls ``app.read(view="tree")`` first so a fresh worker has a delivered input context,
     refuses ambiguous multi-window states, and dispatches ``app.press_key(chord)`` only.
     """
     app_lit = json.dumps(app_name, ensure_ascii=False)
-    chord_lit = json.dumps(chord, ensure_ascii=False)
     title_lit = json.dumps(title, ensure_ascii=False) if title else "None"
     lines = [
         f"app = computer.app({app_lit})",
@@ -524,7 +528,7 @@ def _build_one_app_code(app_name: str, chord: str, title: str | None) -> str:
         "if multi and (expected is None or sum(1 for h in headers if expected in h) != 1):",
         f"    print({json.dumps(ABORT_PREFIX + 'ambiguous')})",
         "else:",
-        f"    app.press_key({chord_lit})",
+        *_presses("app", chord, "", times, "    "),
         f"    print({json.dumps(MARKER_SENT)})",
     ]
     return "\n".join(lines)
@@ -566,7 +570,7 @@ def build_step(
         # Use the exact shared app name expected by OneApp._binds_app.
         app_name = scope.name
 
-    if not is_browser(app_name):
+    if not is_browser(app_name) or not intent.command.runs_in(app_name):
         return None
 
     chord = intent.command.keys[plat]
@@ -574,7 +578,7 @@ def build_step(
     used_cache = False
     skip_observe = False
     if isinstance(scope, OneApp):
-        code = _build_one_app_code(app_name, chord, clean_title)
+        code = _build_one_app_code(app_name, chord, clean_title, intent.command.times)
     else:
         verify_tab = intent.command.retitles
         skip_observe = (
@@ -590,6 +594,7 @@ def build_step(
                 app_id=cached_binding[0],
                 window_ref=cached_binding[1],
                 verify_tab_change=verify_tab,
+                times=intent.command.times,
                 before_title=clean_title,
                 skip_postwrite_observe=skip_observe,
             )
@@ -600,6 +605,7 @@ def build_step(
                 clean_title,
                 visible_count=target.visible_count if plat == "darwin" else None,
                 verify_tab_change=verify_tab,
+                times=intent.command.times,
                 skip_postwrite_observe=skip_observe,
             )
 
