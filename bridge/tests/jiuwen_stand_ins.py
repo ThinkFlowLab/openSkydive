@@ -122,7 +122,8 @@ class Connection:
         await asyncio.sleep(self.delay)
         reply = self.answer(name, inputs)
         error = isinstance(reply, Exception)
-        return CallToolResult(isError=error, content=[TextContent(type="text", text=str(reply))])
+        texts = reply if isinstance(reply, list) else [str(reply)]  # a list: the reply's text blocks
+        return CallToolResult(isError=error, content=[TextContent(type="text", text=text) for text in texts])
 
     @asynccontextmanager
     async def activity_turn(self):
