@@ -86,6 +86,7 @@ class CiJobsTest(unittest.TestCase):
             "bridge/tests/test_gate.py": BRIDGE,
             "bridge/tests/jiuwen_stand_ins.py": BRIDGE | {"linux-remote-start"},
             "bridge/tests/test_background_input.py": BRIDGE | {"driver-patches"},
+            "bridge/tests/test_instant.py": BRIDGE | {"driver-patches"},
             "bridge/openskydive_bridge/watch_area.py": bridge_code | {"qa-demo"},
             "bridge/openskydive_bridge/agent_choice.py": bridge_code | {"qa-demo"},
             "protocol/fixtures.jsonl": OVERLAY | CORE | BRIDGE,
@@ -95,6 +96,7 @@ class CiJobsTest(unittest.TestCase):
             "scripts/setup-agent.ps1": {"core", "bridge-windows"},
             "scripts/build-screen-stream-win.ps1": {"core", "bridge-windows"},
             "scripts/run-times.py": {"core"},
+            "scripts/ci_driver_tests.py": {"core", "bridge", "bridge-jiuwen"},
             "scripts/sign-mac.sh": {"core", "bridge-macos"},
             "scripts/computer-use.ref": {"core", "bridge-windows", "bridge-jiuwen", "driver-patches", "linux-remote-start", "demo-replay"},
         }

@@ -335,7 +335,9 @@ def test_every_driver_method_that_can_end_with_a_tree_is_known():
     agent = pytest.importorskip("computer_use_agent")
     listed = (Path(agent.__file__).parents[1] / "interface_adapter" / "mcp" / "instructions.py").read_text(encoding="utf-8")
     methods = set(re.findall(r"^    def (\w+)\((?:(?!^    def |^class ).)*?\) -> (?:ActionResult|Observation)\b", listed, re.M | re.S))
-    assert {"read", "click", "reopen", "perform", "release"} <= methods <= _GIVE_TREE
+    # The older commit that Linux is pinned to (linux_ref in scripts/computer-use.ref) has no perform.
+    expected = {"read", "click", "reopen", "release"} | (set() if sys.platform.startswith("linux") else {"perform"})
+    assert expected <= methods <= _GIVE_TREE
 
 
 def test_an_app_asked_for_by_its_id_is_the_one_of_the_header():
