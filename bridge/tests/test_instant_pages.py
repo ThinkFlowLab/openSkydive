@@ -151,13 +151,15 @@ def opened(monkeypatch, chrome: FakeChrome) -> tuple[instant_pages.Browser, list
     try:
         return instant_pages.Browser(("--no-sandbox",), clock), at
     except SystemExit:
-        assert at[0] == pytest.approx(25.0, abs=0.11) and chrome.killed == 11
+        assert at[0] == 25.0 and chrome.killed == 11
         raise
 
 
 def test_two_windows_open_and_the_second_has_a_way_back(monkeypatch):
     chrome = FakeChrome()
     browser, _ = opened(monkeypatch, chrome)
+    assert all(thread.daemon for thread in threading.enumerate() if thread.name == "instant-pages")
+    assert browser._folder._ignore_cleanup_errors  # Windows keeps files of a closed Chrome a moment longer
     first, second = chrome.starts
     assert first[0] == "chrome" and "--no-sandbox" in first and "--new-window" in second and "--remote-debugging-port=0" in first
     assert first[-1].startswith("http://localhost:") and all(url.startswith("http://127.0.0.1:") for url in second[-3:])
@@ -244,3 +246,10 @@ def test_a_bridge_that_does_not_start_leaves_nothing_open(monkeypatch, tmp_path)
     with pytest.raises(OSError):
         instant_browser.run(tmp_path, ())
     assert parts.done[-3:] == ["browser closed", "model closed", "film saved as film.gif"]
+
+
+def test_the_script_needs_a_folder(monkeypatch, capsys):
+    monkeypatch.setattr(instant_browser.sys, "argv", ["x"])
+    with pytest.raises(SystemExit) as ended:
+        instant_browser.main()
+    assert ended.value.code == 2 and "--out" in capsys.readouterr().err

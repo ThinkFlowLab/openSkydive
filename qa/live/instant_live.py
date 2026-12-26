@@ -19,7 +19,7 @@ TASK = "instant"
 ENDS_WITHIN_S = 40.0  # the first command also starts the driver
 SHOWS_WITHIN_S = 8.0  # after the command ended: the page can change later than the bridge says so
 STAYS_FOR_S = 1.0  # a page that must not change is watched this long
-LOOKS_EVERY_S = 0.05
+LOOKS_EVERY_S = 0.0625
 FILM_EVERY_S = 0.25
 FILM_WIDTH = 960
 
@@ -172,7 +172,7 @@ def warm_up(session: Session) -> None:
     """Says a command that changes nothing until it works, three times at most: a cold Mac can fail the first two."""
     for number in range(1, 4):
         row = session.say(WARM_UP)
-        print(f"warm-up: {told(number, row)}", flush=True)
+        print(f"warm-up: {told(number, row)}")
         if not row["faults"]:
             return
 
@@ -185,6 +185,6 @@ def say_all(session: Session, steps: Iterable[Step], film: Film, picture: Callab
             row = {"film_from_s": film.seconds, **session.say(step)}
             small(picture()).save(out / f"{number:02}.png")
             results.write(json.dumps(row, ensure_ascii=False) + "\n")
-            print(told(number, row), flush=True)
+            print(told(number, row))
             failed += bool(row["faults"])
     return failed

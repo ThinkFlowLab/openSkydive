@@ -99,7 +99,17 @@ def test_how_it_ended_counts_too(step, changed, said):
 
 
 def test_a_request_for_the_model_may_ask_it():
-    assert faults(Step("x", nothing, asks_model=True), START, START, seen(START, model_calls=2)) == []
+    for calls in (1, 2):
+        assert faults(Step("x", nothing, asks_model=True), START, START, seen(START, model_calls=calls)) == []
+
+
+@pytest.mark.parametrize("change, before, after, said", (
+    (zooms("in"), {"width": 1200}, {"width": 1000}, "the zoom is wrong: 1200 px wide before, 1000 now"),
+    (scrolls("top"), {"scroll": 0}, {"scroll": 0}, "scrolled from 0 to 0"),
+    (scrolls("bottom"), {"scroll": 4000}, {"scroll": 4000}, "scrolled from 4000 to 4000"),
+))
+def test_two_steps_of_zoom_or_no_way_to_go_is_a_fault(change, before, after, said):
+    assert faults(Step("x", change), START, now(**before), seen(now(**after))) == [said]
 
 
 def test_every_command_that_runs_without_a_model_is_tried_in_the_browser():
