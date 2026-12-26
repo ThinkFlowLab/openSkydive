@@ -661,7 +661,9 @@ the next one starts from a summary kept on this machine. Measured on 2026-12-18:
   without the agent seeing the request. It only opens a closed app; it types and clicks nothing. Not measured with
   people's voices. `OPENSKYDIVE_OPEN_FIRST=0` turns it off.
 - **Short commands by the cloud model are misheard.** On 2026-12-18 a synthetic "停一下" was heard as "轻一点" 3 times
-  in 4. With the local model, short commands no longer go to it; the local recognizer misses some single words too
+  in 4. On 2026-12-26 three synthetic voices' "停一下" was written as "听一下" each time by
+  Gemini and by the local recognizer: said alone over a running task, "听一下" now pauses it, also for a person who
+  means it. With the local model, short commands no longer go to it; the local recognizer misses some single words too
   (it writes nothing for a lone "停" from some synthetic voices), and then the hands stay held. Tested on synthetic
   voices only (`qa/replay/local_words_eval.py`), not on people.
 - **The decision comes when the sentence ends**: the detector's 0.5 s of quiet, then some 40 ms of decoding.
