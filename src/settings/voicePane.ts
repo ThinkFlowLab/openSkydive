@@ -185,8 +185,9 @@ export class VoicePane {
     this.checklist.show(this.source);
     this.redraw();
     await this.keep(async () => {
-      if (picked !== "dictation" && (await this.deps.setup.key(picked)).state !== "ready") return; // the checklist asks first
+      if (picked !== "dictation" && (await this.deps.setup.key(picked, true)).state !== "ready") return; // the checklist asks first
       if (this.picked !== picked) return;
+      if (!this.checklist.keyReady) this.checklist.show(this.source); // it was read before macOS asked about the key
       await this.deps.setup.choose(picked);
       this.saved = picked;
       this.redraw();

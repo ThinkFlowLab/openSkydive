@@ -20,8 +20,11 @@ export class FakeVoiceSetup implements VoiceSetupApi {
   private held: Promise<void> | null = null;
 
   chosen = async (): Promise<VoiceSource> => this.source;
-  key = async (source: VoiceSource): Promise<VoiceKey> => {
+  /** The voices whose key the person wanted now. */
+  wanted: VoiceSource[] = [];
+  key = async (source: VoiceSource, again: boolean): Promise<VoiceKey> => {
     this.asked.push(source);
+    if (again) this.wanted.push(source);
     const held = this.held;
     this.held = null;
     if (held !== null) await held;

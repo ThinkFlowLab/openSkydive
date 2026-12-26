@@ -897,6 +897,40 @@ fn a_person_who_refused_is_asked_again_only_when_they_want_something() {
     assert_eq!((known.look_up(key), known.look_up("OPENSKYDIVE_CHATGPT"), times()), (None, None, 1));
 }
 
+/// Within its last five minutes the bridge asks for a token at each model call.
+#[test]
+fn a_person_who_refuses_at_a_renewal_is_left_alone_while_the_old_token_still_helps() {
+    let desk = Desk::new([Some(signed_in(json!(true))), Some(json!({ "revoked": true })), renewed(2)]).on_a_mac();
+    let (_, app) = started(&desk);
+    app.sign_in(false, &|_| Ok(())).unwrap();
+    let refuse = || *desk.vault.refuses_after.lock().unwrap() = Some(0);
+    let touched = || reads(&desk) + std::mem::take(&mut *desk.vault.written.lock().unwrap()).len();
+    refuse();
+    assert_eq!(desk.at(HOUR - 299).now.load(Ordering::SeqCst), NOW + HOUR - 299);
+    assert_eq!(app.access(0).unwrap().token, "access-1");
+    touched();
+    for left in [290, 200, 121, 120] {
+        desk.at(HOUR - left);
+        assert_eq!((app.access(0).unwrap().token.as_str(), touched()), ("access-1", 0), "{left}");
+    }
+    refuse();
+    assert_eq!(code(desk.at(HOUR - 119).app().access(0)), "core.chatgpt.keychainRefused", "it helps no more");
+    desk.at(HOUR - 250);
+    assert_eq!(app.access(0).unwrap().token, "access-1");
+    app.sign_out(&|| ()).unwrap();
+    assert_eq!(code(app.access(0)), "core.chatgpt.signedOut");
+}
+
+#[test]
+fn a_token_that_ran_out_while_openai_was_asked_is_not_given() {
+    let desk = Desk::signed_in([failed("chatgpt.unreached", false)]);
+    let ticks = AtomicU64::new(0);
+    let app = Plan::new(desk.vault.clone(), desk.helper.clone(), desk.folder.path().join("chatgpt.lock"), move || {
+        NOW + HOUR - if ticks.fetch_add(1, Ordering::SeqCst) < 2 { 121 } else { 1 } // the failed renewal took two minutes
+    });
+    assert_eq!(code(app.access(0)), "chatgpt.unreached");
+}
+
 #[test]
 fn a_locked_keychain_is_read_again_and_a_found_key_is_not() {
     let desk = Desk::signed_in([]);

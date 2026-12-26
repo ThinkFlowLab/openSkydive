@@ -1459,7 +1459,10 @@ fn store_key(app: AppHandle, core: tauri::State<'_, Core>, variable: String, key
 
 /// Whether cloud voice can use this provider's key. Async, so a slow login shell never holds up the main thread.
 #[tauri::command]
-async fn voice_key(app: AppHandle, source: VoiceSource) -> voice_setup::VoiceKey {
+async fn voice_key(app: AppHandle, source: VoiceSource, again: bool) -> voice_setup::VoiceKey {
+    if again {
+        ask_for_voice_keys(source);
+    }
     let settings = app.state::<Core>().store.load();
     voice_setup::key(source, &settings, &login_env::lookup, &SystemVault)
 }
