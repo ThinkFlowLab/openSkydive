@@ -302,22 +302,30 @@ def _same_each_turn(call: ast.Call, varying: set[str]) -> bool:
 def _kept_places(tree: ast.AST) -> dict[str, ast.expr]:
     """The names the code gives one value, once, that is a written point: ``p = (830, 298)``, ``p = app.point((830, 298))``."""
     stored = Counter(n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store))
-    return {name: place for node in ast.walk(tree) if isinstance(node, ast.Assign) and len(node.targets) == 1
-            and isinstance(node.targets[0], ast.Name) and stored[name := node.targets[0].id] == 1
-            and isinstance(place := _written_place(node.value, {}), ast.Tuple)
-            and all(isinstance(part, ast.Constant) for part in place.elts)}
+    return {node.targets[0].id: node.value for node in ast.walk(tree) if isinstance(node, ast.Assign) and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name) and stored[node.targets[0].id] == 1 and _is_written_point(node.value)}
 
 
-def _written_place(value: ast.expr, kept: dict[str, ast.expr]) -> ast.expr:
-    """The point itself, for a name that keeps one or ``app.point(...)`` around one."""
+def _is_written_point(value: ast.expr) -> bool:
+    match value:
+        case ast.Call(func=ast.Attribute(attr="point"), args=[place], keywords=[] | [ast.keyword(value=ast.Constant())]):
+            return _is_written_point(place)
+        case ast.Tuple(elts=parts):
+            return all(isinstance(part, ast.Constant) for part in parts)
+    return False
+
+
+def _written_place(value: ast.expr, kept: dict[str, ast.expr], clicked: ast.expr) -> ast.expr:
+    """The point itself, for a name that keeps one or for ``app.point(...)`` in a click of the same ``app``. A point of
+    another app is another place, and Computer takes a bare pair in other units than ``computer.point(...)``."""
     match value:
         case ast.Name(id=name) if name in kept:
-            return kept[name]
-        case ast.Call(func=ast.Attribute(attr="point"), args=[place], keywords=[]):
-            return _written_place(place, kept)
-        case ast.Call(func=ast.Attribute(attr="point"), args=[place], keywords=[ast.keyword(arg="window", value=window)]):
-            pair = _written_place(place, kept)
-            return ast.Tuple([*pair.elts, window], ast.Load()) if isinstance(pair, ast.Tuple) else value
+            return _written_place(kept[name], {}, clicked)
+        case ast.Call(func=ast.Attribute(value=owner, attr="point"), args=[place], keywords=windows) if (
+                ast.unparse(owner) == ast.unparse(clicked) != "computer"):
+            pair = _written_place(place, kept, clicked)
+            if isinstance(pair, ast.Tuple) and [k.arg for k in windows] in ([], ["window"]):
+                return ast.Tuple([*pair.elts, *(k.value for k in windows)], ast.Load())
     return value
 
 
@@ -329,7 +337,7 @@ def _as_done(call: ast.Call, kept: dict[str, ast.expr]) -> object:
         return ast.dump(call)
     given = [("", value) for value in call.args]
     given += [("" if k.arg in ("at", "options") else str(k.arg), k.value) for k in call.keywords]
-    return ast.dump(call.func), sorted((name, ast.dump(_written_place(value, kept))) for name, value in given
+    return ast.dump(call.func), sorted((name, ast.dump(_written_place(value, kept, call.func.value))) for name, value in given
                                        if name or not (isinstance(value, ast.Constant) and value.value is None))
 
 

@@ -751,6 +751,10 @@ def test_the_refusal_names_only_the_tools_the_model_has():
     "app.click(at=(830, 298))\nprint(app.read().text)",  # one click, then read
     "p = (1, 1)\nq = (2, 2)\napp.click(at=p)\napp.click(at=q)",  # two points with names
     "p = app.point((1, 1), window=0)\nq = app.point((1, 1), window=2)\napp.click(at=p)\napp.click(at=q)",  # two windows
+    "computer.click(target=a.point((1, 1)))\ncomputer.click(target=b.point((1, 1)))",  # two apps
+    "p = a.point((1, 1))\nq = b.point((1, 1))\ncomputer.click(target=p)\ncomputer.click(target=q)",
+    "computer.click(at=computer.point((1, 1)))\ncomputer.click(at=app.point((1, 1)))",  # the screen, then a window
+    "computer.click(at=(1, 1))\ncomputer.click(at=computer.point((1, 1)))",  # the screen's own units, then a picture's
     "app.element(3).click()\napp.element(5).click()",  # two different elements, once each
     # a different target each turn (2188 calls of the 12-16..12-19 runs: 219 such loops, none a repeat)
     "for e in (116, 127, 128):\n    if e == 127:\n        continue\n    app.element(e).click()",
