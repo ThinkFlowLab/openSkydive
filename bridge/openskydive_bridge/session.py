@@ -240,12 +240,12 @@ class Session:
         self._last_request = ""
         self._requests: list[str] = [""]  # the words of the newest task and of every change it took, typed or said
         self._asked_for = ""  # the words of the task being begun
-        self._instant = instant
+        self._instant = instant and driving is not None and instant_target is not None
         self._instant_target = instant_target
         self._run_log_folder = run_log_folder
         self._on_instant_timing = on_instant_timing
         self._instant_cache: CachedWindowBinding | None = None
-        self._instant_tasks: set[str] = set()  # tasks handled locally by InstantAgent, not yet seen by the planner
+        self._instant_tasks: set[str] = set()  # tasks whose last turn InstantAgent ran, not yet seen by the planner
         self._voice_steers: list[tuple[str, str, asyncio.Future]] = []  # spoken changes that voice waits for
         self._spoken_changes: list[tuple[str, str]] = []  # those handed to the app and not yet sent on, also after that wait
         self.live: LiveVoice | None = live_voice(self._voice_hands(), emit) if live_voice is not None else None
@@ -352,27 +352,20 @@ class Session:
     async def _start(self, command: Command) -> None:
         self._take_mode(command)
         self._conversations[command.task] = uuid4().hex
-        if (
-            self._instant
-            and self._driving is not None
-            and self._instant_target is not None
-            and not self._brain_stopped
-            and not self._private
-            and command.fields.get("early") is not True
-        ):
-            started_at = time.perf_counter()
-            planned = await self._instant_step(command)
-            if planned is not None:
-                step, lookup_ms, build_ms = planned
-                await self._run_instant(
-                    command,
-                    step,
-                    started_at=started_at,
-                    target_lookup_ms=lookup_ms,
-                    build_step_ms=build_ms,
-                )
-                return
-        await self._ask(command, command.text)
+        if not await self._without_model(command):
+            await self._ask(command, command.text)
+
+    async def _without_model(self, command: Command) -> bool:
+        """Whether the request is an instant command, which then runs here."""
+        if not self._instant or self._brain_stopped or self._private or command.fields.get("early") is True:
+            return False
+        started_at = time.perf_counter()
+        planned = await self._instant_step(command)
+        if planned is None:
+            return False
+        step, lookup_ms, build_ms = planned
+        await self._run_instant(command, step, started_at=started_at, target_lookup_ms=lookup_ms, build_step_ms=build_ms)
+        return True
 
     async def _ask(self, command: Command, text: str) -> None:
         """Runs a request; ``text``: its words, with what came before them when the agent has no memory of it."""
@@ -550,12 +543,19 @@ class Session:
             self._emit(Event("steer", {"task": command.task, "state": "not_taken"}))
             self._voice_steer_sent(command, False)
             return
+        await self._next_turn(command)
+
+    async def _next_turn(self, command: Command) -> None:
+        """A request that follows a finished task."""
+        known = command.task in self._conversations
+        self._conversations.setdefault(command.task, uuid4().hex)
+        if await self._without_model(command):
+            return
         text = command.text
-        if command.task not in self._conversations or command.task in self._instant_tasks:
-            # A bridge started after the task began (for example after a model change) or a task whose
-            # initial turn ran locally via InstantAgent has not been seen by the planner yet, so include the recap once.
+        if not known or command.task in self._instant_tasks:
+            # A bridge started after the task began (for example after a model change), or a last turn that
+            # ran locally via InstantAgent: the planner has not seen it, so include the recap once.
             self._instant_tasks.discard(command.task)
-            self._conversations.setdefault(command.task, uuid4().hex)
             text = _with_recap(command, text)
         await self._ask(command, text)
 
