@@ -31,6 +31,8 @@ from instant_commands import Step, nothing  # noqa: E402
 from instant_player import Player  # noqa: E402
 from openskydive_bridge.commands.local import CannotDo  # noqa: E402
 from openskydive_bridge.computer_sound import WindowsSound  # noqa: E402
+from openskydive_bridge.foreground import desktop_foreground  # noqa: E402
+from openskydive_bridge.instant import desktop_target_reader  # noqa: E402
 from tests.jiuwen_stand_ins import ScriptedModel  # noqa: E402
 
 SHOWS_WITHIN_S = 20.0  # a browser that starts and loads a page from the network
@@ -76,10 +78,12 @@ def sound() -> tuple[int, bool]:
 
 
 def pages() -> str:
-    """The titles of the windows, or on macOS the addresses in the browser."""
+    """The titles of the windows, on macOS of the one in front."""
     match sys.platform:
         case "darwin":
-            return output("osascript", "-e", 'tell application "Safari" to get URL of every document')
+            read = desktop_target_reader(foreground=desktop_foreground())
+            front = read() if read else None
+            return f"{front.app}: {front.title}" if front else ""
         case "win32":
             return output("powershell", "-NoProfile", "-Command",
                           "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-Process | Where-Object MainWindowTitle | ForEach-Object MainWindowTitle")
@@ -120,8 +124,8 @@ def becomes(wanted: State) -> Callable[[State, State, str], bool]:
     return lambda before, after, said: after == wanted
 
 
-def shows(title: str, address: str) -> Callable[[State, State, str], bool]:
-    return lambda before, after, said: isinstance(after, str) and (title in after or address in after)
+def shows(title: str) -> Callable[[State, State, str], bool]:
+    return lambda before, after, said: isinstance(after, str) and title in after
 
 
 def more_by(change: int) -> Callable[[State, State, str], bool]:
@@ -152,9 +156,9 @@ def checks(player: Player) -> tuple[Check, ...]:
         Check("media", "上一首", player.track, more_by(-1)),
         Check("dark", "turn on dark mode", dark, becomes(True)),
         Check("dark", "dark mode off", dark, becomes(False)),
-        Check("web", "open example.com", pages, shows("Example Domain", "https://example.com/")),
-        Check("web", "search Wikipedia for salt & pepper", pages, shows("salt & pepper", "search=salt+%26+pepper")),
-        Check("web", "打开 GitHub", pages, shows("GitHub", "https://github.com/")),
+        Check("web", "open example.com", pages, shows("Example Domain")),
+        Check("web", "search Wikipedia for salt & pepper", pages, shows("salt & pepper")),
+        Check("web", "打开 GitHub", pages, shows("GitHub")),
         Check("screenshot", "take a screenshot", screenshots, more_by(1)),
         Check("lock", "lock the screen", locked, becomes(True)),
     )

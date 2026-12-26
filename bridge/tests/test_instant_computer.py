@@ -25,8 +25,8 @@ def test_a_command_passes_only_when_the_system_shows_it_and_no_model_was_asked(a
 @pytest.mark.parametrize("right, before, after, said, fits", (
     (sounds(40, False), None, (41, False), "", True), (sounds(40, False), None, (43, False), "", False), (sounds(40, True), None, (40, False), "", False),
     (more_by(1), 5, 6, "", True), (more_by(1), 5, 5, "", False),
-    (shows("Example Domain", "https://example.com/"), "", "x\nExample Domain - Chrome", "", True),
-    (shows("Example Domain", "https://example.com/"), "", "https://example.com/", "", True), (shows("Example Domain", "https://example.com/"), "", "New Tab", "", False),
+    (shows("Example Domain"), "", "x\nExample Domain - Chrome", "", True),
+    (shows("Example Domain"), "", "New Tab", "", False),
     (told, None, 80, "The battery is at 80%.", True), (told, None, None, "The battery is at 80%.", False), (told, None, None, "This computer has no battery.", True),
 ))
 def test_what_the_system_must_show(right, before, after, said, fits):

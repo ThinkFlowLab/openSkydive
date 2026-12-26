@@ -73,7 +73,10 @@ jobs:
       - run: scripts\setup-agent.ps1 -CuDir "$env:RUNNER_TEMP\computer-use"
       - run: bridge\.venv\Scripts\python.exe -u qa\live\instant_browser.py --out "$env:RUNNER_TEMP\instant"
       - if: ${{ !cancelled() }}
-        run: bridge\.venv\Scripts\python.exe -u qa\live\instant_computer.py --out "$env:RUNNER_TEMP\instant"
+        # Edge opens the links here. Without the policy its welcome pages come first.
+        run: |
+          reg add HKLM\SOFTWARE\Policies\Microsoft\Edge /v HideFirstRunExperience /t REG_DWORD /d 1 /f
+          bridge\.venv\Scripts\python.exe -u qa\live\instant_computer.py --out "$env:RUNNER_TEMP\instant"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
