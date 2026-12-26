@@ -128,6 +128,7 @@ def _failure(step: InstantStep, content: tuple[Mapping[str, Any], ...]) -> Excep
         return WindowNotFound("unseen")  # a look sends nothing
     if MARKER_PRESSED in step.code and NOTHING_SENT in lines and MARKER_PRESSED not in lines:
         return WindowNotFound("refused")
+    log_words("An instant command failed", " ".join(lines))
     return AgentFailed(step.failed_summary)
 
 
