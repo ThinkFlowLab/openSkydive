@@ -2978,10 +2978,12 @@ def test_where_a_selection_is_not_known_to_hold_the_model_selects_the_old_text_i
 
 
 EDITORS = ("Window 0\nTree: full\n4 text field (text-input) Name, Value: Old | 5 text field (text-input, reports focus) Notes\n6 paragraph (text-input) One\n"
-           "7 terminal bash\n8 cell (text-input) A1\n9 text field (text-input) Terminal 1, bash\n10 combo box (text-input) City\n14 text field (read-only) Total")
+           "7 terminal bash\n8 cell (text-input) A1\n9 text field (text-input) Terminal 1, bash\n10 combo box (text-input) City\n14 text field (read-only) Total\n"
+           "15 text area (text-input) Story, Value: Old\n16 text field (text-input) B12, Value: 5\n17 combo box (text-input, reports focus) A1:C5\n"
+           "18 text field (text-input) 终端 1, bash\n19 text field (text-input) ABCD12\n20 text field (text-input) $C$7 | 21 text field (text-input) Q")
 
 
-@pytest.mark.parametrize("element, over", [(4, True), (5, True), (10, True), (6, False), (7, False), (8, False), (9, False), (14, False), (99, False)])
+@pytest.mark.parametrize("element, over", [(4, True), (5, True), (10, True), (15, True), (19, True), (21, True), (16, False), (17, False), (18, False), (20, False), (6, False), (7, False), (8, False), (9, False), (14, False), (99, False)])
 @pytest.mark.parametrize("text", ["one\ntwo", "Анна"])
 def test_only_in_a_field_is_everything_selected_to_paste_over_it(on_linux, element, over, text):
     b = brain([[act(1, "look", app=1)], [act(2, "type", app=1, text=text, element=element, replace=True, title="Name")], [act(3, "look", app=1)]])
@@ -2992,6 +2994,65 @@ def test_only_in_a_field_is_everything_selected_to_paste_over_it(on_linux, eleme
     assert ("select the old text" in str(sent())) is (call["id"] == "c3")
     if not over and text == "Анна":
         assert f"app.element({element}).type_text" in call["args"]["code"]
+
+
+def _next_call(b, *reads):
+    history = [SYSTEM, {"role": "user", "content": "Fill it in"}]
+    for said in reads:
+        history += result(ask(b, history).calls[0]["id"], said, png(100, 50))
+    return ask(b, history).calls[0]
+
+
+@pytest.mark.parametrize("text", ["one\ttwo", "Анна"])
+@pytest.mark.parametrize("line, changed, selects", [
+    ("text field (text-input) Name, Value: Old", None, True), ('text field (text-input) Name, Value: ""', None, False),
+    ('text field (text-input) Value: ""', None, False), ('text field (text-input) B1, Value: ""', None, False),
+    ("text field (text-input) Name, Value: <unavailable>", None, True), ("text field (text-input) Name", None, True),
+    ('text field (text-input) Name, Value: "a, b"', None, True),
+    ('text field (text-input) Name, Value: ""', "text field (text-input, reports focus) Name, Value: Old", True),
+    ("text field (text-input) Name, Value: Old", 'text field (text-input, reports focus) Name, Value: ""', False)])
+def test_nothing_is_selected_in_a_field_that_the_list_shows_empty(on_linux, text, line, changed, selects):
+    looks = [[act(1, "look", app=1)]] + ([[act(2, "wait", app=1, seconds=1)]] if changed else [])
+    b = brain([*looks, [act(3, "type", app=1, text=text, element=4, replace=True, title="Name")]])
+    code = _next_call(b, f"Window 0\nTree: full\n4 {line}", *([f"Window 0\nTree: diff\n~4 {changed}"] if changed else []))["args"]["code"]
+    assert ("ctrl+a" in code) is selects and f".paste({live_brain._quote(text)})" in code
+    assert typed_text.as_typed(code).count("paste") == ("\t" in text) * code.count("paste")
+
+
+@pytest.mark.parametrize("first, selects", [
+    (dict(name="type", text="Ann", element=4, title="Name"), True), (dict(name="type", text="Ann", title="Name"), True),
+    (dict(name="type", text="Ann", element=5, title="City"), False), (dict(name="click", element=4, title="Go to the name"), False)])
+def test_a_field_typed_into_in_the_same_group_is_not_taken_as_empty(on_linux, first, selects):
+    b = brain([[act(1, "look", app=1)], [act(2, app=1, **first), act(3, "type", app=1, text="Анна", element=4, replace=True, title="Name")]])
+    assert ("ctrl+a" in _next_call(b, 'Window 0\nTree: full\n4 text field (text-input) Name, Value: ""\n5 text field (text-input) City, Value: ""')["args"]["code"]) is selects
+
+
+@pytest.mark.parametrize("platform", ["darwin", "win32"])
+def test_several_lines_go_straight_into_an_empty_field_on_every_system(monkeypatch, platform):
+    monkeypatch.setattr(live_brain.sys, "platform", platform)
+    b = brain([[act(1, "look", app=1)], [act(2, "type", app=1, text="a\nb", element=4, replace=True, title="Name")]])
+    code = _next_call(b, 'Window 0\nTree: full\n4 text field Name, Value: ""')["args"]["code"]
+    assert 'app.element(4).paste("a\\nb")' in code and "press_key" not in code
+
+
+@pytest.mark.parametrize("text, said, told", [
+    ("a\nb", "Action [dispatched]: #1 Window 0 / Element 4 / key. Sent.\nStopped after 15 s: the call was cut.", "SELECTED"),
+    ("a\nb", "Stopped after 15 s: the call was cut.", "SELECTED"), ("Анна", "Stopped after 15 s: the call was cut.", "EMPTIED"),
+    ("a\nb", "ComputerUseError: pressKey [Window 0 / Element 4]: no answer\nEffect: possible", "SELECTED"),
+    ("a\nb", "ComputerUseError: pressKey [Window 0 / Element 4]: no answer\nEffect: none", None),
+    ("a\nb", "Not run: the person said no.", None),
+    ("a\nb", "Action [dispatched]: #1 Window 0 / Element 4 / paste. Sent.\nStopped after 15 s: the call was cut.", None),
+    ("a\nb", "ComputerUseError: paste [Window 0 / Element 4]: paste was not started.\nEffect: none", None),
+    ("a\nb", "".join(f"Action [dispatched]: #1 Window 0 / Element 4 / {done}. Sent.\n" for done in ("key", "paste", "key")) + "Stopped after 15 s: the call was cut.", None),
+    ("a\nb", "Action [dispatched]: #1 Window 0 / Element 4 / key. Sent.\nComputerUseError: paste [Window 0 / Element 4]: paste was not started.\nEffect: none", "KEPT"),
+    ("a\nb", "Action [dispatched]: #1 Window 0 / Element 4 / key. Sent.\nAction [dispatched]: #2 Window 0 / Element 4 / paste. Sent.\n"
+              "ComputerUseError: paste [Window 0 / Element 5]: paste was not started.\nEffect: none", None)])
+def test_the_model_is_told_when_the_old_text_is_left_selected(on_linux, text, said, told):
+    b = brain([[act(1, "type", app=1, text=text, element=4, replace=True, title="Name")], [act(2, "look", app=1)]])
+    history = [{"role": "user", "content": "Fill it in"}]
+    ask(b, history + result(ask(b, history).calls[0]["id"], said))
+    answer = next(s[2] for s in sent() if s[0] == "output")
+    assert [name for name in ("KEPT", "SELECTED", "EMPTIED") if getattr(live_brain, name) in answer] == ([told] if told else [])
 
 
 @pytest.mark.parametrize("replace", [False, True])
@@ -3211,7 +3272,7 @@ def test_the_model_is_told_when_typing_over_a_fields_text_may_have_stopped_half_
 
 @pytest.mark.parametrize("window, kept", [("", True), (f"{CLOSED}\n{WHOLE}", False)])
 def test_the_old_text_is_said_to_be_there_only_while_the_window_is(on_linux, window, kept):
-    said = f"{CLEARED}\nComputerUseError: paste [Window 2 / Element 8]: paste was not started.\nEffect: none\n{window}"
+    said = f"{CLEARED.replace('4', '8')}\nComputerUseError: paste [Window 2 / Element 8]: paste was not started.\nEffect: none\n{window}"
     _in_a_dialog(said, {**NAME, "text": "a\nb", "replace": True}, grouped=False)
     assert (live_brain.KEPT.strip() in str(every_sent())) is kept
 

@@ -338,3 +338,14 @@ def test_a_plain_sighting_keeps_a_risky_label():
         start = 2 + r * 4000
         reads.append("Tree: full\n\t1 text note\n" + "".join(f"\t{n} button Remove\n" for n in range(start, start + 4000)))
     assert _clicks_first(reads, 1)
+
+
+def test_the_latest_words_of_a_number_are_those_of_its_last_read_and_none_once_the_gate_asks_about_it():
+    labels = ElementLabels()
+    assert labels.latest(4) == ""
+    for value in ('""', "Ann", '""'):
+        labels.saw(f"Tree: full\n4 text field Name, Value: {value}")
+        assert labels.latest(4) == f"text field Name, Value: {value}"
+    labels.saw("Tree: full\n4 button Send")
+    labels.saw('Tree: full\n4 text field Name, Value: ""')
+    assert labels.latest(4) == ""

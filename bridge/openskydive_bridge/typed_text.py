@@ -37,21 +37,21 @@ def pastes_slowly(act: str) -> bool:
     return _on_linux() and ".paste(" in act and (".type_text(" not in act or _KEYLESS.search(act) is not None)
 
 
-def selects_all(replace: bool, field: bool) -> bool:
-    return not replace or field and _on_linux()
+def can_paste_over(replace: bool, field: bool, empty: bool) -> bool:
+    return not replace or empty or field and _on_linux()
 
 
-def entering(target: str, text: str, replace: bool, element: int | None, field: bool = True) -> str:
+def entering(target: str, text: str, replace: bool, element: int | None, field: bool = True, empty: bool = False) -> str:
     text = re.sub("\r\n?", "\n", text) if _on_linux() else text
     typed = f"{target}.type_text({quote(text)}{', replace=True' if replace else ''})"
     pasted = f"{target}.paste({quote(text)})"
     if _on_linux():
         pasted = UNLESS_TAKEN.format(paste=pasted, taken=quote(TAKEN), said=quote(NOT_CONFIRMED),
                                      target=quote(f"Element {element}" if element is not None else "paste"))
-    pasted = (f'{target}.press_key("ctrl+a")\n' if replace else "") + pasted
+    pasted = (f'{target}.press_key("ctrl+a")\n' if replace and not empty else "") + pasted
     if LINES.search(text):
         return pasted
-    over = may_paste(text) and selects_all(replace, field)
+    over = may_paste(text) and can_paste_over(replace, field, empty)
     return UNLESS_NO_KEYS.format(typed=typed, pasted=pasted.replace("\n", "\n    ")) if over else typed
 
 
@@ -77,6 +77,8 @@ def _typed(line: ast.stmt) -> ast.stmt | None:
                     pass
                 case _:
                     return None
-            written = ast.parse(entering(ast.unparse(target), text, bool(more), element)).body
-            return line.body[0] if len(written) == 1 and ast.dump(written[0]) == ast.dump(line) else None
+            for empty in (False, True):
+                written = ast.parse(entering(ast.unparse(target), text, bool(more), element, empty=empty)).body
+                if len(written) == 1 and ast.dump(written[0]) == ast.dump(line):
+                    return line.body[0]
     return None
