@@ -27,7 +27,8 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 
-from . import code_check, driver_patches
+from . import code_check, commands, driver_patches
+from .commands.shortcut import Shortcut
 from .driver_options import background_input
 from .foreground import (
     instant_window, is_cloaked,
@@ -124,31 +125,11 @@ _BROWSER_NAMES = frozenset({
 
 _CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
 
-# Guardrails: any negation, question, or compound-task cue forces fallback to the planner.
-_NEGATION_EN = re.compile(
-    r"\b(?:don't|dont|do\s+not|not|never|no|cancel|stop|avoid|why|how|what|when|where)\b|\?",
-    re.IGNORECASE,
-)
-_NEGATION_ZH = re.compile(r"[不别別勿没沒吗嗎呢吧么麼？?]|怎么|为什么|为何|禁止|取消|停止")
-_TASKY_EN = re.compile(
-    r"\b(?:and|then|into|onto|with|for|from|about|after|before|until|so|that|which|if|to)\b|[,;:!]",
-    re.IGNORECASE,
-)
-_TASKY_ZH = re.compile(
-    r"然后|接着|并且|而且|顺便|查一下|搜一下|搜索|发送|发给|删除|购买|付款|支付|提交|点击|[，,；;：:！!、]"
-)
-
 _POLITE_PREFIX = re.compile(
     r"^(?:(?:please|can\s+you|could\s+you|hey\s+openskydive|openskydive)\s+|(?:请|麻烦|帮我)\s*)+",
     re.IGNORECASE,
 )
 _POLITE_SUFFIX = re.compile(r"(?:\s+please|\s*一下)?[.。]*$", re.IGNORECASE)
-
-# First-PR grammar: exact English and Chinese browser tab switching & zoom only.
-_EN_TAB = re.compile(r"^(?:(?:go|switch)\s+to\s+)?(?:the\s+)?(next|previous|prev)\s+tab$", re.IGNORECASE)
-_EN_ZOOM = re.compile(r"^zoom\s+(in|out|reset)$|^reset\s+zoom$", re.IGNORECASE)
-_ZH_TAB = re.compile(r"^(?:切换?到?|切到?)?(下|上)一个?(?:标签页?|tab)$", re.IGNORECASE)
-_ZH_ZOOM = re.compile(r"^(放大|缩小)(?:页面|视图)?$|^(恢复默认大小|重置缩放|恢复缩放)$")
 
 
 @dataclass(frozen=True)
@@ -185,10 +166,14 @@ TargetReader = Callable[[], Target | None]
 
 @dataclass(frozen=True)
 class Intent:
-    """A parsed zero-model browser intent before target/platform code generation."""
+    """The command somebody asked for, and whether in Chinese characters."""
 
-    action: str  # "next_tab" | "prev_tab" | "zoom_in" | "zoom_out" | "zoom_reset"
+    command: Shortcut
     cjk: bool = False
+
+    @property
+    def action(self) -> str:
+        return self.command.action
 
 
 @dataclass(frozen=True)
@@ -198,7 +183,7 @@ class InstantTiming:
     Never carries command text, window titles, app names, screenshots, audio or typed values.
     """
 
-    action: str  # "next_tab" | "prev_tab" | "zoom_in" | "zoom_out" | "zoom_reset"
+    action: str  # Shortcut.action
     mode: str  # "act" | "dry" | "guide"
     scope: str  # "every_app" | "one_app"
     outcome: str  # "verified" | "sent" | "abort" | "not_run" | "uncertain" | "error" | "stopped"
@@ -352,75 +337,16 @@ def _strip_polite(text: str) -> str:
     return stripped or s
 
 
-def _is_excluded(text: str) -> bool:
-    if not text or "\n" in text or "\r" in text or len(text) > MAX_CHARS:
-        return True
-    if _NEGATION_EN.search(text) or _NEGATION_ZH.search(text):
-        return True
-    if _TASKY_ZH.search(text):
-        return True
-    if _TASKY_EN.search(text):
-        # Allow exact "go/switch to (the) next/previous tab" while keeping "to" blocked everywhere else.
-        cleaned = _strip_polite(text).casefold()
-        if not _EN_TAB.match(cleaned):
-            return True
-    return False
-
-
 def match(text: str) -> Intent | None:
-    """Return a strictly matched browser tab/zoom ``Intent``, or ``None`` to fall back to the planner."""
+    """The command that is the whole of ``text``, or ``None`` to fall back to the planner."""
     if not isinstance(text, str):
         return None
     raw = text.strip()
     if not raw or "\n" in raw or "\r" in raw or len(raw) > MAX_CHARS:
         return None
     norm = _normalize(raw)
-    if _is_excluded(norm):
-        return None
-    cleaned = _strip_polite(norm)
-    if not cleaned:
-        return None
-
-    cjk = bool(_CJK.search(norm))
-    low = cleaned.casefold()
-
-    if m := _EN_TAB.match(low):
-        action = "next_tab" if m.group(1) == "next" else "prev_tab"
-        return Intent(action, cjk=cjk)
-    if m := _ZH_TAB.match(cleaned):
-        action = "next_tab" if m.group(1) == "下" else "prev_tab"
-        return Intent(action, cjk=cjk)
-
-    if m := _EN_ZOOM.match(low):
-        sub = m.group(1)
-        action = "zoom_reset" if (sub is None or sub == "reset") else f"zoom_{sub}"
-        return Intent(action, cjk=cjk)
-    if m := _ZH_ZOOM.match(cleaned):
-        action = "zoom_reset" if m.group(2) else ("zoom_in" if m.group(1) == "放大" else "zoom_out")
-        return Intent(action, cjk=cjk)
-
-    return None
-
-
-def _chord(action: str, platform: str) -> str:
-    mod = "cmd" if platform == "darwin" else "ctrl"
-    return {
-        "next_tab": "ctrl+tab",
-        "prev_tab": "ctrl+shift+tab",
-        "zoom_in": f"{mod}+=",
-        "zoom_out": f"{mod}+-",
-        "zoom_reset": f"{mod}+0",
-    }[action]
-
-
-# Each action's title and what is said once it was seen to work: the code in ``step`` and ``done``, and the words in Chinese.
-_LABELS: dict[str, tuple[str, str, str]] = {
-    "next_tab": ("nextTab", "切换到下一个标签页", "已切换到下一个标签页。"),
-    "prev_tab": ("previousTab", "切换到上一个标签页", "已切换到上一个标签页。"),
-    "zoom_in": ("zoomIn", "放大页面", "已放大。"),
-    "zoom_out": ("zoomOut", "缩小页面", "已缩小。"),
-    "zoom_reset": ("zoomReset", "恢复默认大小", "已恢复默认大小。"),
-}
+    command = commands.asked(_strip_polite(norm).casefold())
+    return None if command is None else Intent(command, cjk=bool(_CJK.search(norm)))
 
 
 def _use_zh(intent: Intent, language: str | None) -> bool:
@@ -674,14 +600,14 @@ def build_step(
     if not _takes_shortcuts(app_name, plat, scope):
         return None
 
-    chord = _chord(intent.action, plat)
+    chord = intent.command.keys[plat]
     clean_title = target.title.strip() if isinstance(target.title, str) and target.title.strip() else None
     bound_app: int | None = None
     skip_observe = False
     if isinstance(scope, OneApp):
         code = _build_one_app_code(app_name, chord, clean_title)
     else:
-        verify_tab = intent.action in ("next_tab", "prev_tab")
+        verify_tab = intent.command.retitles
         skip_observe = (
             supports_press_key_observe_none()
             if skip_postwrite_observe is None
@@ -718,10 +644,10 @@ def build_step(
         return None
 
     zh = _use_zh(intent, language)
-    name, title_zh, verified_zh = _LABELS[intent.action]
-    title, verified_summary = Message(f"step.{name}"), Message(f"done.{name}")
+    command = intent.command
+    title, verified_summary = Message(f"step.{command.step}"), Message(f"done.{command.done}")
     if zh:
-        title, verified_summary = title.worded(title_zh), verified_summary.worded(verified_zh)
+        title, verified_summary = title.worded(command.step_zh), verified_summary.worded(command.done_zh)
     sent_summary = Message("done.shortcutSent")
     dry_summary, skipped_summary = Message("done.dryRun", title=title), Message("done.skipped", title=title)
     if zh:

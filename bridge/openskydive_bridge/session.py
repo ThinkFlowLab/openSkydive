@@ -31,7 +31,7 @@ from .keys import READY_TIMEOUT
 from .openjiuwen_shapes import AgentFailed
 from .plan_access import PlanAccess
 from .protocol import Command, Event, StepAnswer
-from . import instant as instant_mod, live_openai, voice_screen
+from . import commands, instant as instant_mod, live_openai, voice_screen
 from .instant import CachedWindowBinding, InstantStep, InstantTiming, TargetReader
 from .instant_agent import InstantAgent
 from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands
@@ -517,7 +517,7 @@ class Session:
             # Tab switches intentionally change the active tab title inside the same OS window,
             # so allow the next command on the same (app, os_window, visible_count) to reuse the binding
             # while still rechecking exact title during the command itself.
-            tab_switch = step.action in ("next_tab", "prev_tab")
+            tab_switch = commands.ALL[step.action].retitles
             self._instant_cache = CachedWindowBinding(
                 app=step.target.app.strip().casefold(),
                 os_window=step.target.window,
