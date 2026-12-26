@@ -6,7 +6,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
-from test_instant import FakeDesktop, RecordingPlanner, _auto_ack_keys, _wait_for
+from tests.test_instant import FakeDesktop, RecordingPlanner, _auto_ack_keys, _wait_for
 
 from openskydive_bridge import commands, computer_sound
 from openskydive_bridge.commands.answers import converted, written
