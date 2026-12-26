@@ -7,9 +7,9 @@ import time
 import pytest
 
 from openskydive_bridge import live_brain, restart
-from openskydive_bridge.live_brain import KEPT_BACK, REDRAWN, REFUSED_LAST, TICKED_ONCE, GaveUp
+from openskydive_bridge.live_brain import GIVEN, KEPT_BACK, REDRAWN, REFUSED_LAST, TICKED_ONCE, GaveUp
 
-from .test_live_brain import SYSTEM, FakeWire, act, ask, gemini, png, preamble_act, result, sent
+from .test_live_brain import SYSTEM, FakeWire, act, ask, gemini, painted, pictures, png, preamble_act, result, sent, unanswered
 
 MAIL = "Mock Mail"
 TREE = 'App: "Mail".\nTree: full\n0 window Mail\n\t34 button Newsletters'
@@ -221,23 +221,41 @@ def test_done_right_after_a_click_that_changed_nothing_is_sent_back_once():
     history = [SYSTEM, {"role": "user", "content": preamble_act() + "Archive it"}]
     history += result(ask(b, history).calls[0]["id"], "Tree: full\n1 button Other", same)
     history += result(ask(b, history).calls[0]["id"], "Action [dispatched]: #1 Window 0 / click.\nTree: unchanged", same)
-    assert ask(b, history).text == "It was done before"
+    assert unanswered(b, history, same).text == "It was done before"
     assert ("output", "c3", MISSED) in sent()
 
 
-def test_a_box_drawn_anew_is_found_by_its_name_and_ticked_once_with_no_model_call():
+def test_a_click_that_the_brain_makes_again_is_waited_for_as_one_on_that_control():
+    rows = "Tree: full\n{} button Tick, Minimum: 0\n{} text field (text-input) Name"
+    group = [{"do": "click", "element": 5, "title": "Tick"}, {"do": "click", "element": 6, "title": "Name"}]
+    b = gemini([[act(0, "look", app=1)], [act(1, "steps", app=1, actions=group)], [act(2, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "Tick it"}]
+    plain, pointed = painted((250, 250, 250), 60), painted((200, 200, 200), 60)
+    history += result(ask(b, history).calls[0]["id"], rows.format(5, 6), plain)
+    history += result(ask(b, history).calls[0]["id"], "ComputerUseError: click: the original reference was retired")
+    history += result(ask(b, history).calls[0]["id"], rows.format(15, 16), plain)
+    history += result(ask(b, history).calls[0]["id"], "Action [dispatched]: #1 Window 0 / Element 15 / click.\nTree: unchanged", pointed)
+    history += result((wait := ask(b, history).calls[0]["id"]), "Tree: unchanged", pointed)
+    assert wait.startswith("osk_wait") and b.calls == 2
+    assert unanswered(b, history, pointed).calls[0]["id"] == "c2" and pictures() == [plain, plain, pointed]  # the look's, then the click's
+
+
+def test_a_box_drawn_anew_is_found_by_its_name_and_ticked_once_with_no_model_call_and_the_model_is_told():
     rows = "Tree: full\n{} [ ] Tick box Select Garden Notes, Minimum: 0\n{} [ ] Tick box Select City News, Minimum: 0"
-    b = gemini([[act(1, "steps", app=1, actions=[{"do": "click", "element": n, "title": "Tick"} for n in (5, 6)])],
+    b = gemini([[act(0, "look", app=1)], [act(1, "steps", app=1, actions=[{"do": "click", "element": n, "title": "Tick"} for n in (5, 6)])],
                 [act(2, "finish", answer="Ticked")]])
-    b._keep_tree(1, rows.format(5, 6))
     history = [SYSTEM, {"role": "user", "content": preamble_act() + "Tick both"}]
+    history += result(ask(b, history).calls[0]["id"], rows.format(5, 6), png(9, 9))
     first = ask(b, history).calls[0]
     history += result(first["id"], "Action [dispatched]: #1 Window 0 / Element 5 / click.\n"
                                    "ComputerUseError: click: the original reference was retired")
     look = ask(b, history).calls[0]
     history += result(look["id"], rows.format(15, 16))
     again = ask(b, history).calls[0]
-    assert "element(16).click()" in again["args"]["code"] and "element(15)" not in again["args"]["code"] and b.calls == 1
+    assert "element(16).click()" in again["args"]["code"] and "element(15)" not in again["args"]["code"] and b.calls == 2
+    history += result(again["id"], "Action [dispatched]: #1 Window 0 / Element 16 / click.\nTree: unchanged", png(9, 9))
+    history += result(ask(b, history).calls[0]["id"], "Tree: diff\n~\t16 [x] Tick box Select City News", png(9, 9))
+    assert ask(b, history).text == "Ticked" and any(GIVEN["click"] in said[-1] for said in sent())
 
 
 WATCH_TOOL = {"name": "watch_and_click", "description": "Click again and again.", "parameters": {"type": "object", "properties": {

@@ -335,7 +335,8 @@ class JiuwenAgent(RealAgent):
                       *local],
             "system_prompt": toolkit.system_prompt + tree_guidance + PROMPT_SECTION + local_prompt,
             "rails": self._rails(toolkit),
-            "max_iterations": config.max_iterations,
+            # A live brain's own reads count as steps too: after a click that shows no answer, up to two (late_answer.py).
+            "max_iterations": config.max_iterations + 20 if live_brain.chosen(self._env) else config.max_iterations,
             "context_engine_config": ContextEngineConfig(context_window_tokens=config.context_window),
             # openJiuwen adds its own prompt sections in Chinese unless told otherwise.
             "language": "en",

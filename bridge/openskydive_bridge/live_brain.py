@@ -57,6 +57,7 @@ from .confirmation import STEERED_NOTE
 from .element_labels import ElementLabels
 from .id_ledger import RENUMBERED_SAID, STALE_IDS
 from .gate import needs_confirmation
+from .late_answer import OWN_LOOK, READ_AGAIN_AT, changed_part, controls, lists_news, worth_showing
 from .mapping import OWN_TITLES_ZH
 from .messages import Message
 from .model_config import MODEL_VARIABLE
@@ -315,9 +316,14 @@ GIVEN = {"click": "That control's number was gone, so nothing was clicked. It wa
                   "(done for you):",
          "apps": "The running apps (listed for you):",
          "look": "A look at app {app} (read for you), its picture below:"}
+AFTER_CLICK = "The window at least {seconds:g} s after that click (read for you):"
+WENT_BACK = ("The window at least {seconds:g} s after that click (read for you) looks as it did before the click again. The last "
+             "picture given for it was taken in between and shows how it looked for a moment:")
 # A run that ended before the model was told of the look at its start: what that look showed stays here (``run_over``).
 KEPT_BACK = ("App {app}, the one in front, was read. What it shows stays on this computer while the person is still speaking. "
              "If their words so far ask for something in this app, call look. Otherwise call listen.")
+DONE_BEFORE = ("After these same actions the window looked like this before too: repeating them does the same again. They are not run "
+               "again before a look.\n")
 _TITLES = re.compile(r"^(.*?· \d+ windows?)\b.*$", re.M)  # a title may have any mark in it, brackets too
 # Actions in one computer_use call at most: the driver stops a call after 15 s and resets its worker, and a touch of
 # the mouse or keyboard pauses the task only between calls, so a call stays short (a few seconds).
@@ -615,10 +621,10 @@ _WINDOW = re.compile(r"^Window (\d+)(?=[:,]|$)", re.M)
 
 # An app with several windows: the driver names those it does not show before the one it does (tests/fixtures/
 # driver-two-windows), so the first number in the text is not the picture's.
-_SHOWN = re.compile(r"^Image: [Ww]indows? (\d+)", re.M)
+_SHOWN = re.compile(r"^Image: [Ww]indows? (\d+)\b", re.M)  # not "Image: window 704x558 px", its size
 _NOT_SHOWN = re.compile(r'^Window (\d+): ("(?:[^"\\]|\\.)*") \([^\n]*(?:not expanded|outside read scope)\)', re.M)
 # Every window number a result gives, however it words it ("Window 1: ...", "window=1", "Image: windows 0, 2").
-_ANY_WINDOW = re.compile(r"\b[Ww]indows?(?: |=)(\d+(?:, \d+)*)")
+_ANY_WINDOW = re.compile(r"\b[Ww]indows?(?: |=)(\d+(?:, \d+)*)\b")
 OTHER_WINDOWS = ("This is window {shown} of the app. Its other windows: {others}. To work in one of them, call look with its "
                  "window number: a click in this picture cannot reach it.")
 
@@ -746,6 +752,7 @@ def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = 
 # (code_loop.clicks_repeatedly): "9", "9" on a calculator, two clicks at one point, Space twice. Such a repeat starts the
 # next call, and the call before it ends with a read (_reads_between).
 _ELEMENT_CLICK = re.compile(r"^app\.element\((\d+)\)\.(?:click|perform_action)\(")
+_CLICKED = re.compile(r"^app\.(?:element\((\d+)\)\.(?:click|perform_action)|click)\(", re.M)  # "" for a point
 _KEY = re.compile(r"^app\.press_key\(\"([^\"]*)\"\)")
 
 
@@ -1044,7 +1051,7 @@ class QwenWire:
 def _picture_message(message: dict) -> bool:
     """The agent's message that hands back a read's picture, right after the read's result."""
     parts = parts_of(message.get("content"))
-    return message.get("role") == "user" and bool(pictures_of(parts)) and text_of(parts).startswith("Image loaded")
+    return message.get("role") == "user" and bool(pictures_of(parts)) and text_of(parts).startswith(("Image loaded", "Images loaded"))
 
 
 def _person_said(message: dict) -> str | None:
@@ -1341,6 +1348,8 @@ class LiveBrain:
         self._shown = 0
         self._looks: dict[int, str] = {}  # app number -> a hash of its latest whole picture
         self._clicked: set[int] = set()
+        self._clicked_number: dict[int, str] = {}  # app -> the number of the control that its latest click was on
+        self._known: dict[int | None, dict[str, str]] = {}  # app -> what its lists say of each control by now
         self._aimed: dict[int, list] = {}  # app -> the model's points of its latest group's clicks at points
         self._worked: dict[int, list] = {}  # app -> the latest such points after which the picture changed  # apps whose latest group clicked at a point, not answered with a picture yet
         self._scrolled: set[int] = set()  # apps whose latest action was a scroll, not answered with a picture yet
@@ -1355,6 +1364,9 @@ class LiveBrain:
         self._queue: list[dict] = []  # the rest of a reply's group of actions, as calls, handed out one per ask
         self._handed: str | None = None  # the id of the group's action handed out last
         self._quiet: set[str] = set()  # actions of a group another followed: their pictures are not sent
+        self._later: dict[str, float] = {}  # a read made because a click showed no answer yet -> seconds since the click
+        self._after_wait: dict[str, str] = {}  # the last of such reads -> what the model is told of it
+        self._pictured: dict[int, str] = {}  # app -> the picture of its window that the model saw last
         self._unrun: dict[str, str] = {}  # call id -> why it was not run, said when the model is next asked
         self._own: set[str] = set()  # calls the brain made itself (the apps list and look at the start)
         self._members: dict[str, list[str]] = {}  # one call for several actions -> their ids, in order
@@ -1453,52 +1465,73 @@ class LiveBrain:
         except (OSError, ValueError):
             pass
 
-    def _note_missed(self, app: int, seen: str) -> None:
-        """A click at a point that left the picture as it was. One by number reaches its control even where the picture
-        does not show it."""
-        if app in self._clicked or app in self._acted_on:
-            self._missed = app in self._clicked and self._looks.get(app) == seen
-            self._acted_on.discard(app)
-
     async def _picture(self, b64: str, app: int | None, whole: bool) -> None:
         await self._wire.picture(within_limit(cheaper(b64, self._picture_max)))
         self._pictures += 1
         self._shown += 1
         self._trace_picture(b64)
-        size = picture_size(b64)
         self._failed.clear()  # the screen may have changed: an action that failed may now work
+        size = picture_size(b64)
         if whole and size and app is not None:
             self._sizes[app] = size
-            seen = hashlib.sha256(b64.encode()).hexdigest()
-            if seen != self._looks.get(app):
-                self._missed_points.pop(app, None)
-            self._note_missed(app, seen)
-            sequence = self._sequence.pop(app, None)
-            again = sequence is not None and seen in self._outcomes.get(sequence, set())
-            if sequence is not None and len(sequence) == 1 and app in self._clicked and self._looks.get(app) == seen:
+            said = self._judge(b64, app)
+            if said is not None:
+                await self._wire.text(said)
+
+    def _judge(self, b64: str, app: int) -> str | None:
+        """Takes the picture for how the app looks after the model's latest actions. Returns what to tell the model of actions
+        that changed nothing, or that gave this same picture before."""
+        seen = hashlib.sha256(b64.encode()).hexdigest()
+        same = self._looks.get(app) == seen
+        if not same:
+            self._missed_points.pop(app, None)
+        self._note_missed(app, same)
+        if same and app in self._scrolled:
+            self._scrolled_any = False  # the end of the list was seen
+        if self._gave_before(app, seen):
+            said = SAME_AGAIN
+        elif same and app in self._scrolled:
+            said = UNMOVED
+        else:
+            said = self._judge_points(app, same)
+        self._scrolled.discard(app)
+        self._clicked.discard(app)
+        self._looks[app], self._pictured[app] = seen, b64
+        return said
+
+    def _note_missed(self, app: int, same: bool) -> None:
+        """A click at a point that left the picture as it was. One by number reaches its control even where the picture
+        does not show it."""
+        if app in self._clicked or app in self._acted_on:
+            self._missed = app in self._clicked and same
+            self._acted_on.discard(app)
+            sequence = self._sequence.get(app, ())
+            if self._missed and len(sequence) == 1:
                 misses = self._missed_points.setdefault(app, {})
                 key = self._windows.get(app, 0), sequence[0]
                 misses[key] = misses.get(key, 0) + 1
-            if sequence is not None:
-                self._outcomes.setdefault(sequence, set()).add(seen)
-            if again:
-                # The same actions, the same picture as before: said, and not run a third time before a look.
-                self._banned.add(sequence)
-                if app in self._scrolled and self._looks.get(app) == seen:
-                    self._scrolled_any = False  # the end of the list was seen
-                await self._wire.text(SAME_AGAIN)
-            elif app in self._scrolled and self._looks.get(app) == seen:
-                await self._wire.text(UNMOVED)
-                self._scrolled_any = False  # the end of the list was seen
-            elif app in self._clicked and self._looks.get(app) == seen:
-                worked = self._worked.get(app)
-                await self._wire.text(NO_EFFECT + (WORKED.format(points=", ".join(
-                    json.dumps([round(v) for v in p]) for p in worked)) if worked else ""))
-            elif app in self._clicked:
-                self._worked[app] = (self._worked.get(app, []) + self._aimed.pop(app, []))[-4:]
-            self._scrolled.discard(app)
-            self._clicked.discard(app)
-            self._looks[app] = seen
+
+    def _gave_before(self, app: int, seen: str) -> bool:
+        """Whether the app's latest actions gave this picture before. They are then not run a third time before a look."""
+        sequence = self._sequence.pop(app, None)
+        if sequence is None:
+            return False
+        outcomes = self._outcomes.setdefault(sequence, set())
+        if seen in outcomes:
+            self._banned.add(sequence)
+            return True
+        outcomes.add(seen)
+        return False
+
+    def _judge_points(self, app: int, same: bool) -> str | None:
+        """What to say of clicks at points that changed nothing. Keeps the points of those that did change the picture."""
+        if app not in self._clicked:
+            return None
+        if not same:
+            self._worked[app] = (self._worked.get(app, []) + self._aimed.pop(app, []))[-4:]
+            return None
+        worked = self._worked.get(app)
+        return NO_EFFECT + (WORKED.format(points=", ".join(json.dumps([round(v) for v in p]) for p in worked)) if worked else "")
 
     async def _write_memo(self, new: list[dict]) -> None:
         """Before a grown connection closes, the model's own note of where the task stands (after the latest
@@ -1550,7 +1583,7 @@ class LiveBrain:
             self.handed += 1
             self._note({"new_session": True, "handed": self.handed})
             return Reply(calls=[renewed])
-        handed = self._hand_out(rest, prints, signature)
+        handed = self._without_the_model(rest, prints, signature)
         if handed is not None:
             await self._wait_for(handed)
             self.handed += 1
@@ -1622,6 +1655,90 @@ class LiveBrain:
         await self._wire.text(NUDGE_AFTER_ACTIONS)
         return True
 
+    def _look_later(self, new: list[dict]) -> dict | None:
+        """Another read of the window, made without a model call, while it shows no answer to the model's click."""
+        found = self._read_after_click(new)
+        return None if found is None else self._later_read(*found)
+
+    def _later_read(self, call_id: str, app: int, text: str, picture: str | None) -> dict | None:
+        since = self._later.get(call_id, SETTLE)
+        at = since if picture is None else next((at for at in READ_AGAIN_AT if at > since), None)
+        if at is None or picture is not None and self._shows_an_answer(app, text, picture):
+            return None
+        self._note_window("wait", app, text)
+        look = self._own_call("look" if picture is None else "wait", {"app": app, "seconds": at - since})
+        self._later[look["id"]] = at
+        self._handed = look["id"]
+        return look
+
+    def _read_after_click(self, new: list[dict]) -> tuple[str, int, str, str | None] | None:
+        """The read that ends ``new``, when it is one after the model's click that the model need not hear of yet: its call's
+        id, its app, its text and its picture, or None for a later read that failed."""
+        read = next((m for m in reversed(new) if m.get("role") == "tool"), None)
+        if self._queue or read is None or any(_person_said(m) is not None for m in new):
+            return None
+        pictured = _picture_message(new[-1])
+        call_id, text, app = str(read.get("tool_call_id")), text_of(parts_of(read.get("content"))), self._app_now
+        if (call_id != self._handed or app not in self._clicked | self._acted_on
+                or not self._may_be_early(call_id, text, pictured)):
+            return None
+        return call_id, app, text, pictures_of(parts_of(new[-1].get("content")))[-1] if pictured else None
+
+    def _may_be_early(self, call_id: str, text: str, pictured: bool) -> bool:
+        """Whether a read after a click may be made again: the click was sent, the driver was not reset since (its new numbers
+        are for the model), and there is a picture, or the read was a later one that failed, once."""
+        if RENUMBERED_SAID in text:
+            return False
+        if not pictured:
+            return "ComputerUseError" in text and call_id in self._later and self._names[call_id] == "wait"
+        return call_id in self._later or _SENT.search(text) is not None
+
+    def _shows_an_answer(self, app: int, text: str, picture: str) -> bool:
+        """Whether a read shows what the app did after the click, not only the clicked control under the pointer. A text field
+        answers with the focus, and what a point hits may show its answer right there."""
+        part = changed_part(self._pictured.get(app, ""), picture)
+        if part > OWN_LOOK:
+            return True
+        clicked = self._known.get(app, {}).get(self._clicked_number.get(app), "text-input")
+        return part > 0 and "text-input" in clicked or lists_news(_slimmed(text), self._known.get(app, {}))
+
+    def _looks_to_send(self, new: list[dict]) -> dict[int, list[tuple[str, bool]]]:
+        """What to send of each picture message, by its place in ``new``. The pictures of the reads after a click come together,
+        only those that show something new, and only the last one is judged. Notes what to say of the wait, and judges a window
+        that went back by the picture before the click."""
+        looks = {n: self._pictures_to_send(new, m) for n, m in enumerate(new) if _picture_message(m) and not self._quiet_last(new, m)}
+        calls = [str(m.get("tool_call_id")) for m in new if m.get("role") == "tool"]
+        reads = [call_id for call_id in calls if call_id in self._later]
+        if not reads:
+            return looks
+        click, last = calls[calls.index(reads[0]) - 1], reads[-1]
+        waited = [n for n in looks if self._prior_result(new, new[n]) in (click, *reads)]
+        taken = [look for n in waited for look in looks[n]]
+        app = self._acting[last]
+        shown = worth_showing(self._pictured.get(app, ""), [picture for picture, _ in taken])
+        looks.update(dict.fromkeys(waited, []))
+        looks[waited[0]] = [(taken[n][0], n == len(taken) - 1) for n in shown]
+        self._after_wait = {last: AFTER_CLICK.format(seconds=self._later[last])}
+        if len(taken) - 1 not in shown:
+            pictured = self._later.get(str(self._prior_result(new, new[waited[-1]])), SETTLE)
+            again = self._judge(self._pictured[app], app) == SAME_AGAIN  # the window is as it was
+            self._after_wait = {last: (DONE_BEFORE if again else "") + WENT_BACK.format(seconds=pictured)}
+        return looks
+
+    def _keep_list(self, new: list[dict]) -> None:
+        """Keeps what the newest result lists of each control. Each result comes here once, before the call that follows it."""
+        last = next((m for m in reversed(new) if m.get("role") == "tool"), {})
+        call_id = last.get("tool_call_id")
+        app = self._acting.get(self._groups.get(call_id, [call_id])[0])
+        self._known.setdefault(app, {}).update(controls(_slimmed(text_of(parts_of(last.get("content"))))))
+
+    def _note_click(self, app: int | None, call: dict) -> dict:
+        """Keeps the number of the control that a call clicks last, also one that the brain found itself; "" for a point."""
+        clicks = _CLICKED.findall(call["args"]["code"])
+        if app is not None and clicks:
+            self._clicked_number[app] = clicks[-1]
+        return call
+
     def _to_look_at(self, rest: list[dict], past_lists: bool = False) -> dict | None:
         last = next((m for m in reversed(rest) if m.get("role") == "tool"
                      and not (past_lists and self._names.get(str(m.get("tool_call_id"))) == "apps")), {})
@@ -1690,7 +1807,7 @@ class LiveBrain:
     def _forget_renumbered(self, texts: Iterable[str]) -> None:
         if any(RENUMBERED_SAID in text for text in texts):
             for kept in (self._trees, self._newest, self._trees_given, self._newest_given, self._parts, self._windows,
-                         self._chosen, self._numbers):
+                         self._chosen, self._numbers, self._known):
                 kept.clear()
 
     def _look_redrawn(self, app: int, last: str, said: str) -> dict:
@@ -1730,7 +1847,7 @@ class LiveBrain:
         if self._asks({"name": "click", "args": args}):
             return None
         self._acted_on.add(app)
-        return self._own_call("click", args)
+        return self._note_click(app, self._own_call("click", args))
 
     def _after_reset(self, app: int | None) -> dict | None:
         """The driver session changed: no call of the reply planned before it runs (their numbers name other elements
@@ -1747,6 +1864,12 @@ class LiveBrain:
         self._banned.clear()
         self._queue, self._handed = own[1:], own[0]["id"]
         return own[0]
+
+    def _without_the_model(self, rest: list[dict], prints: list[str], signature: tuple) -> dict | None:
+        new = rest[len(self._sent):]
+        later = self._look_later(new)
+        self._keep_list(new)
+        return later or self._hand_out(rest, prints, signature)
 
     def _hand_out(self, rest: list[dict], prints: list[str], signature: tuple) -> dict | None:
         """A call that needs no model call: the start's reads (the apps, then a look at the one app with a window),
@@ -1968,6 +2091,7 @@ class LiveBrain:
                     self._sequence[last_app] = sequence
                 self._quiet.update(c["id"] for c in calls[:-1])
                 calls = self._fuse(group, calls)
+                self._note_click(last_app, calls[-1])
                 if last_app is not None:
                     self._app_now = last_app
                 self._queue, self._handed = calls[1:], calls[0]["id"]
@@ -2350,7 +2474,8 @@ class LiveBrain:
             return
         app: int | None = None
         later: list[tuple[str, Any]] = []
-        for m in new:
+        looks = self._looks_to_send(new)
+        for n, m in enumerate(new):
             role = m.get("role")
             parts = parts_of(m.get("content"))
             if role == "assistant":
@@ -2379,9 +2504,7 @@ class LiveBrain:
             # The agent hands a read's picture back as a user message of its own, right after the result.
             text = text_of(parts)
             if _picture_message(m):
-                if self._quiet_last(new, m):
-                    continue  # the picture after a group's earlier action
-                later += [("picture", (b64, app, not _CROP.search(text))) for b64 in self._pictures_to_send(new, m)]
+                later += [("picture", (b64, app, whole)) for b64, whole in looks.get(n, [])]  # none after a group's earlier action
                 continue
             if text:
                 later.append(("text", request_of(text)))
@@ -2467,12 +2590,15 @@ class LiveBrain:
         return (call_id == self._checking and not self._is_kept(call_id) and RENUMBERED_SAID not in text
                 and text.lstrip().startswith(("ComputerUseError", "Not run")))
 
-    def _pictures_to_send(self, new: list[dict], message: dict) -> list[str]:
-        """Of a picture message: the last of a fused group's, and none of a look that is kept back."""
+    def _pictures_to_send(self, new: list[dict], message: dict) -> list[tuple[str, bool]]:
+        """Of a picture message: the last of a fused group's, and none of a look that is kept back. With each, whether it shows
+        the window as the call left it: not a crop, nor one before the last, which was taken right after the input."""
         if self._prior_result(new, message) in self._kept_ids:
             return []
-        pictures = pictures_of(parts_of(message.get("content")))
-        return pictures[-1:] if self._fused_last(new, message) else pictures
+        parts = parts_of(message.get("content"))
+        *before, last = pictures_of(parts)
+        left = (last, not _CROP.search(text_of(parts)))
+        return [left] if self._fused_last(new, message) else [*((b64, False) for b64 in before), left]
 
     def run_over(self) -> None:
         """The agent's run ended. What the brain read and the model was not yet told of stays here: the next run in this
@@ -2486,26 +2612,33 @@ class LiveBrain:
 
     def hands_over(self) -> bool:
         """Whether the result of the call handed out last goes to the model as the driver returns it, when it ends: not
-        a call of the brain's own (its look may never be given, ``run_over``), nor an earlier action of a group (said as
-        done). What the driver may compare an element with (patch 0009) is set only by such a call."""
+        a call of the brain's own (its look may never be given, ``run_over``), unless it is the later read of a click, nor an
+        earlier action of a group (said as done). What the driver may compare an element with (patch 0009) is set only by such a call."""
         handed = self._handed
-        return handed is not None and handed not in self._own and handed not in self._quiet
+        return handed is not None and (handed not in self._own or handed in self._later) and handed not in self._quiet
 
     async def _own_result(self, call_id: str, name: str, app: int | None, text: str, pictures: list[str]) -> list[str]:
         """Says what a call of the brain's own returned, but not what an earlier run's look showed (``run_over``).
         Returns the pictures to send with it."""
         self._own_given.add(call_id)
+        if call_id in self._later.keys() - self._after_wait.keys() and not _TREE_WHOLE.search(text):
+            return []  # the last read of the wait says it all
         if call_id in self._kept_ids:
             await self._wire.text(KEPT_BACK.format(app=app))
             return []
         text = self._listed(call_id, text) if name == "apps" else text
         if call_id == self._checking and _TREE_WHOLE.search(text):
             self._same_part(call_id, app, text)
-        why = (RENUMBERED + "\n" if call_id in self._renumbered else "") + (REDRAWN + "\n" if call_id in self._redrawn else "")
-        await self._wire.text(why + GIVEN[name].format(app=app) + "\n"
+        await self._wire.text(self._why_read(call_id, name, app) + "\n"
                               + (slim(text, self._args[call_id].get("part")) or "(no output)") + _other_windows(text)
                               + (self._no_list() if name == "apps" else ""))
         return pictures
+
+    def _why_read(self, call_id: str, name: str, app: int | None) -> str:
+        if call_id in self._later:
+            return self._after_wait.get(call_id, AFTER_CLICK.format(seconds=self._later[call_id]))
+        why = (RENUMBERED + "\n" if call_id in self._renumbered else "") + (REDRAWN + "\n" if call_id in self._redrawn else "")
+        return why + GIVEN[name].format(app=app)
 
     def _listed(self, call_id: str, text: str) -> str:
         """The list of apps as the model may have it: without the windows' titles when an earlier run left it

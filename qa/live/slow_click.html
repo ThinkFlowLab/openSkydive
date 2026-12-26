@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Slow mug shop</title>
+<style>
+  body { font: 24px sans-serif; margin: 40px; background: #fafafa; color: #222; }
+  body.bought { background: #20c040; }
+  button { position: fixed; top: 200px; width: 200px; height: 70px; font-size: 24px; background: #eee; }
+  button.reacts:hover { background: #bcd; }
+</style>
+</head>
+<body>
+<h1 id="trial">Loading</h1>
+<p id="count" role="status">Mugs: 0</p>
+<button id="add">Add a mug</button>
+<script>
+// One trial at a time, from /state: {n, counts, after, reacts}. counts: whether the first click adds a mug. after: ms until the
+// page shows it. reacts: whether the button looks different under the pointer. It is on another side each time, so that the
+// pointer comes to it with the click, as on a page just opened.
+const byId = id => document.getElementById(id);
+let trial = {}, first = null, count = 0;
+
+const post = op => fetch("/act", {method: "POST", body: JSON.stringify({...op, n: trial.n})});
+const show = () => {
+  byId("count").textContent = `Mugs: ${count}`;
+  document.body.className = count ? "bought" : "";
+};
+
+// The button's middle on the 0-1000 grid of the window's picture.
+function spot() {
+  const {x, y, width, height} = byId("add").getBoundingClientRect();
+  const side = (outerWidth - innerWidth) / 2, top = outerHeight - innerHeight - side;
+  return [(side + x + width / 2) / outerWidth, (top + y + height / 2) / outerHeight].map(part => Math.round(part * 1000));
+}
+
+function reset(next) {
+  trial = next;
+  first = null;
+  count = 0;
+  show();
+  document.activeElement.blur();  // each trial's first click moves the focus, as on a page just opened
+  byId("trial").textContent = `Trial ${trial.n}`;
+  byId("add").className = trial.reacts ? "reacts" : "";
+  byId("add").style.left = trial.n % 2 ? "40px" : "360px";
+  post({op: "ready", at: spot()});
+}
+
+byId("add").addEventListener("click", () => {
+  const {counts, after, n} = trial, now = performance.now();
+  const counted = first !== null || counts;
+  first ??= now;
+  if (counted) count += 1;
+  // No later click shows the first one's result sooner than the page would have.
+  if (counted) setTimeout(() => { if (trial.n === n) show(); }, Math.max(0, first + after - now));
+  post({op: "click", counted, ms: Math.round(now - first)});
+});
+
+setInterval(async () => {
+  const next = await (await fetch("/state")).json();
+  if (next.n !== undefined && next.n !== trial.n) reset(next);
+}, 100);
+</script>
+</body>
+</html>
