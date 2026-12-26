@@ -120,7 +120,8 @@ Every change to cloud voice is checked against this rule.
 - **One table decides what a sentence does** (`voice_decide.decide` in `bridge/openskydive_bridge/voice_decide.py`,
   RFC v2, the user's decision of 2026-12-21). The ear (the cloud voice model) has one tool, `intent`: what kind of
   thing you said (request, change, answer, stop, pause, resume, cancel_queued, question, chat, ack, unclear) and
-  your own words it rests on (`evidence`), which must be found in the transcript. The kind routes; what runs is
+  your own words it rests on (`evidence`), which must be found in the transcript. It also says whether the request may pay, send
+  or delete (`grave`). The kind routes; what runs is
   always your words, never the model's text. Schema and examples: `protocol/voice_intent_tool.json`.
 - **One word table, for a hard pause only.** 停, 等一下, 暂停, stop, wait, hold on, pause, in a sentence of at most four
   syllables ("停一下", "请暂停"), pause the task the moment this machine's recognizer hears them, before any model does.
@@ -154,11 +155,20 @@ Every change to cloud voice is checked against this rule.
   paused too, unless your mouse or keyboard paused it. Anything else lets it go on. What is queued behind the held task stays.
 - **What you say while a finished guide is on screen:** a new request ends the guide and starts. A request that was queued
   while the guide was prepared stays queued until you are through the pointers, and later requests wait behind it.
-- **A number that was heard two ways is asked about.** This computer's recognizer and the cloud both hear a request or a
-  change. If they have another whole number in the same place ("SEND FIFTEEN", "Send $50"), nothing starts and the bar asks
-  for the whole sentence again. A number where the other text has a word ("four" for "for") counts as a word misheard. A
-  number that is a part of a time, a decimal, a fraction or a percentage is compared only in a sentence about a payment or
-  an account, where every number must agree.
+- **A number heard two ways is asked about once, where it may do harm.** This computer's recognizer and the cloud both hear a
+  request or a change. If they have another number in the same place ("五百" here, "5000" there), the app says the whole
+  sentence back ("我听到的是“给小王转5000”，对吗？") and nothing goes on before your yes or the button. Muted, with no button
+  for it, it asks you to say the whole sentence again.
+  - *Where:* the ear says of each sentence whether it, or the task it belongs to, may pay, send, post, delete, overwrite or use
+    an account (`intent`'s `grave`). Only a plain "no" counts as harmless; without it, the sentence may do harm. One that names
+    a payment, money or an account by the app's own check may too, whatever the ear says.
+  - *The whole task counts:* what you typed or said for it, each change it took, what "which one?" was asked about, and what
+    waits. The ear never judged typed words, so a number that changes a typed task is asked about when the two differ.
+  - *Anything else* (a sum, the volume) starts with the cloud's number and no question. Until 2026-12-26 two hearings had to
+    agree everywhere. That refused right sums: the small recognizer here leaves out a syllable or writes another word.
+  - *What this does not catch:* a number that the cloud itself got wrong in a request the ear calls harmless, and one that
+    both heard wrong. The question before a step is a second check only for the steps that ask: a button such as "捐款" or
+    "打赏" does not ask today.
 - **Anything else unclear takes one default.** A sentence the ear made no call for, one whose quoted words you did not
   say, a question, chat: a running task stays paused and the bar says so ("没听清，任务已暂停，请再说一遍"). Only the ear's
   ack ("嗯", "好的") or the ear's word of no speech lets it go on. A vague change ("点它", the ear's `needs_which`) is
@@ -519,7 +529,7 @@ desktop agent still uses its own model and sharing settings.
   request, "continue" or answer after it does not run: say all of it again. With Qwen, one that you spoke over before
   its reply was complete is lost, and the bar names it. "确定", "删除吧", "删吧" answer a question yes.
 - **The run log says why an intent was not done** (`live_intent` field `why`: no_words, not_grounded, not_taken,
-  no_task, no_question, question_changed, stopped_after, ...). Never the words. For `numbers_conflict`, `numbers` says
+  no_task, no_question, question_changed, stopped_after, ...). Never the words. For `numbers_conflict` and `read_back`, `numbers` says
   which check failed (`hearings` or `quote`), `why` (count, digits, sign, operation, kind), `at` which number and how
   many numbers each had (`counts`), never the numbers: they may be an amount or an account. The Silero VAD model (`~/.cache/openskydive/voice/silero_vad.onnx` or `OPENSKYDIVE_VAD_MODEL`, read
   only) starts it, some 100-250 ms after you start (about 70 ms slower than loudness), so a click, a key, a knock or a

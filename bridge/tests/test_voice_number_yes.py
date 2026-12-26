@@ -8,7 +8,7 @@ import pytest
 from openskydive_bridge import live_gemini
 from openskydive_bridge.arbiter import user_input
 from openskydive_bridge.live_port import LiveEvent
-from openskydive_bridge.live_voice import (NUMBERS_EN, TOO_QUIET_EN, TOO_QUIET_ZH, UNDELIVERED_EN, UNDELIVERED_ZH, UNFINISHED_EN,
+from openskydive_bridge.live_voice import (TOO_QUIET_EN, TOO_QUIET_ZH, UNDELIVERED_EN, UNDELIVERED_ZH, UNFINISHED_EN,
                                            UNFINISHED_ZH)
 from openskydive_bridge.voice_numbers import corrects_number, read_back
 
@@ -524,12 +524,15 @@ async def test_a_corrected_number_that_both_heard_goes_through(words, local):
 
 @pytest.mark.parametrize("words, local", [("no, 1900", "NO NINETEEN FIFTY"), ("set a timer for 5 minutes", "SET A TIMER FOR NINE MINUTES")])
 @pytest.mark.parametrize("running", [True, False])
-async def test_other_numbers_heard_here_are_asked_for_again_in_one_message(words, local, running):
+async def test_other_numbers_heard_here_are_asked_about_once_and_go_on_after_a_yes(words, local, running):
     app = (await asked())[0] if running else await asked_with_nothing_running()
     told = len(app.of("voice_alert"))
     await says(app, words, local, ear("change" if running else "request", words))
-    assert [e.fields["text"] for e in app.of("voice_alert")[told:]] == [NUMBERS_EN]
+    alerts = [e.fields["text"] for e in app.of("voice_alert")[told:]]
+    assert len(alerts) == 1 and words in alerts[0] and alerts[0].endswith("Is that right?")
     assert not app.of("voice_steer") and not app.of("voice_request")
+    await app.backend.says(LiveEvent("turn_done"))  # the question, said aloud
     await says(app, "yes", "yes", ear("ack", "yes"))
-    assert not app.of("voice_steer") and not app.of("voice_request")
+    sent = app.of("voice_steer") + app.of("voice_request")
+    assert len(sent) == 1 and sent[0].fields["text"].endswith(words)
     await app.session.close()

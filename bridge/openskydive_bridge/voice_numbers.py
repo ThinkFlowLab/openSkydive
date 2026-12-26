@@ -144,6 +144,12 @@ def read_back(text: str) -> Message:
     return asked.worded(f"我听到的是{'、'.join(numbers)}，对吗？") if _HAN_TEXT.search(text) else asked
 
 
+def ask_whole(text: str, zh: bool) -> Message:
+    """As ``read_back``, with the whole sentence: beside a number heard two ways, a unit may be another one too."""
+    asked = Message("voiceSaid.readBack", numbers=f"“{text.strip()}”")
+    return asked.worded(f"我听到的是“{text.strip()}”，对吗？") if zh else asked
+
+
 def heard_once(text: str) -> Message:
     """The numbers heard in ``text``, to show; the whole text when none is in figures."""
     numbers = _shown(text)
@@ -257,6 +263,17 @@ def one_form(text: str) -> tuple[str, ...]:
     return tuple(_TOKEN.findall(_in_figures(text)))
 
 
+_MONEY = re.compile(rf"\d (?:{'|'.join(_CURRENCY.values())})")  # "50 dollars", not "单元"
+
+
+def about_money(text: str) -> bool:
+    """Whether a sentence surely names a payment, an amount of money or an account. No list names them all: this only checks
+    the ear, which says of each request whether it may (``intent``'s ``grave``)."""
+    plain = _plain(text)
+    return (_FIELD.search(plain) is not None or any(value.kind for value in _values(plain))
+            or _MONEY.search(" ".join(one_form(text))) is not None)
+
+
 def find_hearing_conflict(*texts: str) -> Conflict | None:
     """Where the hearings of one sentence differ in a number, or None. This computer's recognizer writes "FIFTY DOLLARS"
     where the other writes "$50": they agree if the whole sentences are the same once their numbers are in digits. Any
@@ -316,7 +333,7 @@ def _another_number(a: list[str], b: list[str], place: tuple[str, int, int, int,
 
 
 def find_request_conflict(here: str, *cloud: str) -> Conflict | None:
-    """Where this computer and the cloud heard another number, for any request: as ``find_hearing_conflict``, and also
+    """Where this computer and the cloud heard another number, for a request that is or may be ``grave``: as ``find_hearing_conflict``, and also
     where the two have another whole number in the same place. With nothing heard here there is nothing to compare."""
     if (found := find_hearing_conflict(here, *cloud)) is not None:
         return found

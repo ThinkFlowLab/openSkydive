@@ -102,13 +102,14 @@ from .redact import Redactor
 from .request_language import LATIN, language_of
 from .speech_detect import BLOCK_BYTES, BLOCK_MS, LEVEL_MS, FloorDetector, _rms, has_a_sound, levels
 from . import voice_decide as vd
-from .voice_numbers import (Conflict, corrects_number, find_quote_conflict, find_request_conflict, heard_once, in_digits, is_no, is_yes,
-                            needs_checking, read_back)
+from .voice_numbers import (Conflict, about_money, ask_whole, corrects_number, find_quote_conflict, find_request_conflict, heard_once,
+                            in_digits, is_no, is_yes, needs_checking, read_back)
 from .voice_overlap import PLAYER_MAX_S, Overlap, faint_audio, possible_ack
 from .voice_refusal import REFUSALS, in_chinese
 
 log = logging.getLogger(__name__)
 
+HARMLESS_KEPT = 64  # sentences; one forgotten counts as one that may harm
 CAP_USD_PER_HOUR = 5.0
 # A reply that ends with no usage report is billed this much, so the cap still holds: several times what one reply
 # cost in the real runs (about $0.005; a 30 s sentence with a full context is about $0.012, and one of 120 s about $0.02 by its price).
@@ -224,7 +225,7 @@ QUIET_PAUSED_ZH = QUIET_PAUSED_EN.worded("声音太小，任务已暂停，请�
 NUMBERS_EN = Message("voiceSaid.numbersDiffer")
 NUMBERS_ZH = NUMBERS_EN.worded("数字不一致，未执行。请重新说出完整指令。")
 # A long number that only this machine's recognizer heard: said back, and nothing goes on without the user's yes.
-CHECK_NUMBERS = ("not done: a number in it was heard only once, and it waits for the user's yes. Ask the user aloud, in "
+CHECK_NUMBERS = ("not done: a number in it is not certain, and it waits for the user's yes. Ask the user aloud, in "
                  "one short sentence: {question} Call no tool for a yes or a no. If they correct it, call {name} with "
                  "their words.")
 # What the voice says on its own, with the sound on. The text comes from the task: it is quoted, and the reply to it can
@@ -299,6 +300,13 @@ def says_again(words: str, before: str) -> bool:
     missing. One word proves nothing: "don't send ... send it tomorrow"."""
     now, then = (re.findall(r"[^\W_]+(?:'[^\W_]+)?", _SYLLABLE.sub(r" \g<0> ", _normal(text))) for text in (words, before))
     return len(then) > 1 and any(now[i:i + len(then)] == then for i in range(len(now)))
+
+
+def says_all_of(words: str, before: str) -> bool:
+    """Whether ``words`` say the whole request ``before`` once more, in any order and maybe with another number: they stand in
+    its place. Put after it, a payment would be asked for twice."""
+    now, then = (set(re.findall(r"[^\W\d_]+(?:'[^\W\d_]+)?", _SYLLABLE.sub(r" \g<0> ", _normal(in_digits(text))))) for text in (words, before))
+    return len(then) > 1 and then <= now
 
 
 def joined(first: str, then: str) -> str:
@@ -383,6 +391,9 @@ class VoiceHands:
     # The words of the task that ran last, as the user typed or said them, once it ended by itself with its answer; ""
     # otherwise: a sentence said while it ran that comes after it ended starts a new task with them (``follows``).
     last_request: Callable[[], str] = lambda: ""
+    # The words of the newest task and of every change it took, typed or said: a number said to change a payment is compared
+    # as one said to make it.
+    requests: Callable[[], list[str]] = lambda: [""]
     # The question on screen now, for the running task, as (its id, its words; "" when they may not go to the model), or
     # None: none open, or the user did not turn on approving by voice, or not every app is shared.
     question: Callable[[], tuple[str, str] | None] = lambda: None
@@ -730,6 +741,8 @@ class LiveVoice:
         # The last sentence too vague to act on (``needs_which``): (turn, task, words). The very next sentence's task or
         # change is passed on with it, both the user's words: "点那个按钮" + "红色那个" → "点那个按钮，红色那个".
         self._vague: tuple[int, int, str] | None = None
+        # The newest sentences that surely pay, send and delete nothing, in memory only (``_may_harm``).
+        self._harmless: deque[str] = deque(maxlen=HARMLESS_KEPT)
         self._unchecked: _Number | None = None
         self.shows_number = False  # the page has a button for a number read back (``voice_number``)
         self._number_ends: asyncio.Task | None = None
@@ -2844,8 +2857,10 @@ class LiveVoice:
         question = which_one(heard) if ear is not None and ear.get("needs_which") else None
         words, instruction = said_in_all, CLARIFY
         differ = None
+        self._judged(turn, "", heard, words)
         if corrects is not None:  # it goes with the request whose number it corrects
-            name, words, question = corrects.name, joined(corrects.words, heard), None
+            name, question = corrects.name, None
+            words = heard if says_all_of(heard, corrects.words) else joined(corrects.words, heard)
         unheard = question is not None and not heard
         if not unheard:
             question, instruction = self._asks_back(turn, name, words, said_in_all, question, carried)
@@ -2887,6 +2902,8 @@ class LiveVoice:
                 words = follows(self._hands.last_request(), words)
             if rest and self._started_by is not None:  # the running task gets the whole sentence
                 words = whole(self._started_by[2], heard)
+            asked = vague[2] if answers else ""
+            self._judged(turn, asked, words, said)
             if name in TAKES_TEXT and self._stop_after(turn):
                 # A pause or stop said after it, in any sentence: nothing it asked for starts, changes a task or
                 # waits in the queue until the user goes on (review of the v8.2 fixes).
@@ -2904,14 +2921,19 @@ class LiveVoice:
                 self._alert(note)
                 turn.loss_told = True
             elif name in TAKES_TEXT and heard and (
-                    differ := self._numbers_differ(turn, heard, model_text, ear is not None, said_in_all)) is not None:
+                    differ := self._numbers_differ(turn, heard, model_text, ear is not None, said_in_all, asked)) is not None:
                 done, note, submit = False, NUMBERS_ZH if _SYLLABLE.search(heard) else NUMBERS_EN, False
-                self._alert(note)
-                self._used(half)  # the user is asked for the full instruction
-                turn.loss_told = True
-                if self._hands.running():
-                    self._hands.pause()
-                    self._block_continue(turn)
+                if differ[0] == "hearings" and not self._cut_off_here(turn, name, carried) and self._check_number(
+                        turn, name, words, whole_of := self._ask_whole(words)):
+                    question = note = whole_of
+                    instruction = CHECK_NUMBERS
+                else:
+                    self._alert(note)
+                    turn.loss_told = True
+                    if self._hands.running():
+                        self._hands.pause()
+                        self._block_continue(turn)
+                self._used(half)  # the question has all of it, or the user is asked for the full instruction
             else:
                 turn.handed = name == STEER
                 done, note, submit = await self._apply(name, model_text, heard, words, said)
@@ -3007,11 +3029,39 @@ class LiveVoice:
             return None, CLARIFY
         if name in TAKES_TEXT and turn.one_hearing and needs_checking(heard) and not self._stop_after(turn) \
                 and not self._echo(turn):
-            if self._check_number(turn, name, words, heard):
-                return read_back(in_digits(heard)), CHECK_NUMBERS
+            if not self.sound:  # muted, it is shown and the request goes on
+                self._alert(heard_once(in_digits(heard)))
+            elif self._check_number(turn, name, words, asked := read_back(in_digits(heard))):
+                return asked, CHECK_NUMBERS
         elif question is not None:
             self._ask_which(turn, heard, question)
         return question, CLARIFY
+
+    def _hearings_differ(self, turn: _Turn, *cloud: str, vague: str = "") -> Conflict | None:
+        """Where this computer heard another number in a request that may pay, send or delete (``_may_harm``). In any other
+        the cloud's words count: the recognizer here is small, and it was the one that was wrong."""
+        if (found := find_request_conflict(turn.local_words, *cloud)) is None:
+            return None
+        return found if self._may_harm(turn, vague, turn.local_words, *cloud) else None
+
+    def _may_harm(self, turn: _Turn, vague: str, *said: str) -> bool:
+        """Whether what is said, or anything of the task it goes with, may pay, send or delete. It does not only where the ear
+        said so of each sentence (``grave`` false) and none of them names money or an account. Typed words, which the ear never
+        heard, and a sentence it did not judge may."""
+        before = [vague, *self._queued, *(words for _, _, words, _ in self._deferred)]
+        before += [asked.words for asked in (self._unchecked, self._half) if asked is not None]
+        if self._starting():
+            before.append(self._started_words)
+        known = {words.strip() for words in before} - {""}
+        if self._hands.running() or turn.task_epoch != self._task_epoch:
+            known |= {words.strip() for words in self._hands.requests()}
+        return ((turn.intent or {}).get("grave") is not False or not known <= set(self._harmless)
+                or any(map(about_money, (*known, *said))))
+
+    def _judged(self, turn: _Turn, vague: str, *said: str) -> None:
+        """Keeps sentences that surely do no harm, for a change to them (``_may_harm``)."""
+        if not self._may_harm(turn, vague, *said):
+            self._harmless.extend(words.strip() for words in said if words.strip())
 
     def _too_quiet(self, turn: _Turn, heard: str) -> str:
         note = TOO_QUIET_ZH if self._in_chinese(heard) else TOO_QUIET_EN
@@ -3020,26 +3070,29 @@ class LiveVoice:
             turn.loss_told = True
         return note
 
-    @staticmethod
-    def _numbers_differ(turn: _Turn, heard: str, model_text: str, quoted: bool, in_all: str) -> tuple[str, Conflict] | None:
+    def _numbers_differ(self, turn: _Turn, heard: str, model_text: str, quoted: bool, in_all: str,
+                        vague: str) -> tuple[str, Conflict] | None:
         """Whether the hearings of a request differ in a number, and between which. The ear's quote may leave out some of
         the numbers: it is a part of the transcript, or of all that was said (``in_all``) of a request said in pieces."""
         if quoted and (found := find_quote_conflict(model_text, in_all)) is not None:
             return "quote", found
-        found = find_request_conflict(turn.local_words, heard, *(() if quoted else (model_text,)))
+        found = self._hearings_differ(turn, heard, *(() if quoted else (model_text,)), vague=vague)
         return None if found is None else ("hearings", found)
 
-    def _check_number(self, turn: _Turn, name: str, words: str, heard: str) -> bool:
-        """A long number that was heard once: whether it is asked about. Muted, it is shown and the request goes on."""
-        if not self.sound:
-            self._alert(heard_once(in_digits(heard)))
+    def _ask_whole(self, words: str) -> Message:
+        spoken = words if re.search(r"[^\W\d_]", words) else self._hands.requests()[-1]  # "5000" is in the task's language
+        return ask_whole(words, self._in_chinese(spoken))
+
+    def _check_number(self, turn: _Turn, name: str, words: str, question: Message) -> bool:
+        """Asks about a number in ``words`` before they go on, if it can: with the sound on, or a button for it."""
+        if not self.sound and not self.shows_number:
             return False
         turn.asked = turn.keep_hold = turn.checking = True
         turn.asking = self._asks_aloud(turn)
         # A correction keeps the pause of the first question.
         paused = self._hands.pause() or (self._answers_check(turn) and self._unchecked.paused and not self._unchecked.by_button)
         self._tell_owed()
-        self._ask_number(_Number(turn.n, turn.task_epoch, name, words, paused, read_back(in_digits(heard))))
+        self._ask_number(_Number(turn.n, turn.task_epoch, name, words, paused, question))
         if self._hands.running():
             self._block_continue(turn)  # "continue" is no yes
         return True
@@ -4085,19 +4138,22 @@ class LiveVoice:
     async def _join(self, turn: "_Turn", heard: str) -> bool:
         """The sentence goes with the request it is the rest of, as one, in the user's words. Whether it did."""
         target = self._join_target(turn)
-        if target is None or not heard:
+        if target is None or not heard or self._hearings_differ(turn, heard) is not None:
             return False
         n = turn.after[0]
         if target == "deferred":
             i = next(i for i, d in enumerate(self._deferred) if d[0] == n and d[1] == self._task_epoch)
             first_n, epoch, words, said = self._deferred[i]
             words = whole(words, heard)
+            self._judged(turn, "", words)
             self._deferred[i] = (first_n, epoch, words, whole(said, heard))  # decided as this sentence ends
         elif target == "starting":
             words = whole(self._started_by[2], heard)
+            self._judged(turn, self._started_by[2], words)
             self._rest_on_start = (self._started_words, words, self._clock())
         else:
             words = whole(self._started_by[2], heard)
+            self._judged(turn, self._started_by[2], words)
             if not await self._steer_rest(words):  # not taken: the task must not go on with half of it (P0)
                 turn.joined = True
                 self._mark("live_joined", turn=turn.n, to=n, target=target, taken=False)
@@ -4210,7 +4266,7 @@ class LiveVoice:
 
     def _sure_of(self, turn: "_Turn", heard: str) -> bool:
         """Whether the words were heard well and the ear answered: not too quiet, and no number that two hearings differ in."""
-        return not (turn.faint or turn.failed or turn.no_reply) and find_request_conflict(turn.local_words, heard) is None
+        return not (turn.faint or turn.failed or turn.no_reply) and self._hearings_differ(turn, heard) is None
 
     def _is_rest_unplaced(self, turn: "_Turn", heard: str) -> bool:
         """Whether words the ear took for no request are the rest of one: said right after it, and heard without doubt.

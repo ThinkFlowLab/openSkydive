@@ -571,7 +571,7 @@ async def test_a_stop_word_heard_on_this_machine_ends_the_wait(talk):
 async def test_the_full_instruction_repeated_after_two_hearings_differed_stands_alone(talk):
     await talk.cut(heard=AMOUNT)
     await talk.says(13.0, 14.0, "50 dollars", intent("change", "50 dollars", complete=True), local_words="FIFTEEN DOLLARS")
-    assert "Repeat the full instruction" in talk.alerts()[-1]
+    assert talk.started() == [] and talk.alerts()[-1].endswith("Is that right?")
     again = "Send 50 dollars to Anna"
     await talk.says(15.0, 17.0, again, intent("request", again, complete=True), local_words=again.upper())
     assert talk.started() == [again]

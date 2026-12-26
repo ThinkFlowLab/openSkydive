@@ -1,4 +1,5 @@
-"""A number that this computer and the cloud heard differently is asked about in every spoken request and change."""
+"""A number that this computer and the cloud heard differently is asked about in every spoken request and change that is not
+known to pay, send and delete nothing (the ear's ``grave``; ``test_voice_grave_requests.py``)."""
 import asyncio
 import re
 
@@ -7,8 +8,7 @@ import pytest
 from openskydive_bridge import live_gemini
 from openskydive_bridge.live_asr_chat import API_BASE_VARIABLE, AsrChatLive
 from openskydive_bridge.live_openrouter import OpenRouterRealtime, Words
-from openskydive_bridge.live_voice import NUMBERS_EN, NUMBERS_ZH
-from openskydive_bridge.voice_numbers import find_hearing_conflict, find_request_conflict, one_form
+from openskydive_bridge.voice_numbers import ask_whole, find_hearing_conflict, find_request_conflict, one_form
 
 from . import test_live_openai_realtime as realtime_socket
 from .test_live_asr_chat import ScriptedAsr, _chat_response, _intent, _mock_transport
@@ -130,18 +130,14 @@ async def heard(here, cloud, kind="request", running=False):
     return passed_on, [e.fields["text"] for e in app.of("voice_alert")], paused
 
 
-def message(cloud):
-    return NUMBERS_ZH if "\u3400" <= cloud[0] <= "\u9fff" else NUMBERS_EN
-
-
 @pytest.mark.parametrize("here, cloud", ASKED)
 async def test_a_request_with_another_number_is_asked_again(here, cloud):
-    assert (await heard(here, cloud))[:2] == ([], [message(cloud)])
+    assert (await heard(here, cloud))[:2] == ([], [ask_whole(cloud, cloud > "\u3400")])
 
 
 @pytest.mark.parametrize("here, cloud", ASKED)
 async def test_a_change_with_another_number_is_asked_again_and_the_task_waits(here, cloud):
-    assert await heard(here, cloud, "change", running=True) == ([], [message(cloud)], True)
+    assert await heard(here, cloud, "change", running=True) == ([], [ask_whole(cloud, cloud > "\u3400")], True)
 
 
 @pytest.mark.parametrize("here, cloud", STARTS)
@@ -177,7 +173,7 @@ async def test_each_voice_asks_again_for_another_number(voice, here, starts, mon
     await answers(app.backend, "request", CLOUD)
     await asyncio.sleep(0.05)
     assert [e.fields["text"] for e in app.of("voice_request")] == ([CLOUD] if starts else [])
-    assert ([e.fields["text"] for e in app.of("voice_alert")] == [NUMBERS_EN]) is not starts
+    assert ([e.fields["text"] for e in app.of("voice_alert")] == [ask_whole(CLOUD, False)]) is not starts
     await app.session.close()
 
 
@@ -191,5 +187,5 @@ async def test_with_local_asr_and_chat_another_number_is_asked_again():
     async with asyncio.timeout(2):
         while not app.of("voice_alert"):
             await asyncio.sleep(0.01)
-    assert not app.of("voice_request") and app.of("voice_alert")[-1].fields["text"] == NUMBERS_EN
+    assert not app.of("voice_request") and app.of("voice_alert")[-1].fields["text"].endswith("Is that right?")
     await app.session.close()
