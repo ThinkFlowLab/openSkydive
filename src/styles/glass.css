@@ -263,9 +263,9 @@ button[data-missed] { outline: 2px solid var(--amber); outline-offset: 1px; anim
   /* Set from the room the bar has on its screen, so a long answer gets most of it. */
   max-height: var(--body-max, 560px);
   overflow-y: auto;
-  /* Its room is always kept, so that the text does not move when the scrollbar comes. */
-  scrollbar-gutter: stable;
 }
+/* Keeps room for the scrollbar, so that the text does not move when it appears. */
+.panel :is(.panel-body, .field, .heard, .drawer, .number-question) { scrollbar-gutter: stable; }
 .panel > .panel-body { flex: 0 1 auto; min-height: 0; }
 .panel-body:has(> :not([hidden])) { margin-top: 6px; border-top: 1px solid rgba(255, 255, 255, 0.1); }
 
