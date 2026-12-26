@@ -3,7 +3,6 @@
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Literal
 
 
 def sentence(*ways: str) -> re.Pattern[str]:
@@ -12,44 +11,18 @@ def sentence(*ways: str) -> re.Pattern[str]:
 
 
 @dataclass(frozen=True)
-class Wheel:
-    """A turn of the mouse wheel over the page, which moves it whatever has the keyboard. ``pages``: how far, in the driver's pages."""
-
-    direction: Literal["up", "down"]
-    pages: float
-
-
-@dataclass(frozen=True)
-class PageKey:
-    """A key that scrolls the page, but changes a list or a slider that has the keyboard: pressed only while none has it."""
-
-    key: str
-
-
-Way = str | Wheel | PageKey  # a string: the keys to press
-
-
-def chord_of(way: Way) -> str | None:
-    """The keys to press, or None where the wheel turns."""
-    match way:
-        case Wheel():
-            return None
-        case PageKey(key=chord) | str(chord):
-            return chord
-
-
-@dataclass(frozen=True)
 class Shortcut:
-    """A command that is one input to the browser in front. ``step`` and ``done`` are codes in messages.json."""
+    """A command that is a key press in the browser in front. ``step`` and ``done`` are codes in messages.json."""
 
     action: str
     words: re.Pattern[str]  # of the sentence in lower case, without please and the like
-    keys: Mapping[str, Way]  # by system: "darwin", "win32"
+    keys: Mapping[str, str]  # by system: "darwin", "win32"
     step: str
     step_zh: str
     done: str
     done_zh: str
     retitles: bool = False  # it shows another page, so a new window title is the proof that it worked
+    times: int = 1  # how often the keys are pressed
     may_mean_the_answer: bool = False  # right after the model's turn, "copy that" can mean what it did or said
     only_in: frozenset[str] = frozenset()  # browsers, in lower case, where the keys mean this; empty: in all
 
@@ -69,12 +42,14 @@ def ctrl_or_cmd(key: str) -> dict[str, str]:
     return {"darwin": f"cmd+{key}", "win32": f"ctrl+{key}"}
 
 
-_WRITTEN = {"left": "←", "right": "→"}
+_WRITTEN = {"pagedown": "Page Down", "pageup": "Page Up", "up": "↑", "down": "↓", "left": "←", "right": "→"}
+_ON_A_MACBOOK = {"pagedown": "Fn+↓", "pageup": "Fn+↑", "home": "Fn+←", "end": "Fn+→"}  # it has no key with that name
 
 
-def shown_keys(keys: str) -> str:
-    """The keys as a person reads them: Cmd+Shift+T, Alt+←."""
-    return "+".join(_WRITTEN.get(key, key.capitalize()) for key in keys.split("+"))
+def shown_keys(keys: str, platform: str) -> str:
+    """The keys as a person reads them: Cmd+Shift+T, Page Down (Fn+↓)."""
+    written = "+".join(_WRITTEN.get(key, key.capitalize()) for key in keys.split("+"))
+    return f"{written} ({_ON_A_MACBOOK[keys]})" if platform == "darwin" and keys in _ON_A_MACBOOK else written
 
 
 def everywhere(keys: str) -> dict[str, str]:

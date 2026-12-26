@@ -6030,14 +6030,9 @@ data-chip: Collapse · K1
 - Reset zoom.
 + Shortcut sent.
 
-## done.scrollSent
-(as before, but)
-- Shortcut sent.
-+ Scroll sent.
-
 ## done.dryRun
 (as before, but)
-- Scroll sent.
+- Shortcut sent.
 + Dry run: E1 (nothing clicked or pressed).
 
 ## done.guide
@@ -6045,14 +6040,14 @@ data-chip: Collapse · K1
 - Dry run: E1 (nothing clicked or pressed).
 + Press E1 to E1.
 
-## done.guideWheel
+## done.guideTimes
 (as before, but)
 - Press E1 to E1.
-+ Turn the mouse wheel or use the trackpad to E1.
++ Press E1 E1 times to E1.
 
 ## done.skipped
 (as before, but)
-- Turn the mouse wheel or use the trackpad to E1.
+- Press E1 E1 times to E1.
 + Skipped: E1.
 
 ## done.windowUnread

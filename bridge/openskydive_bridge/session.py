@@ -25,7 +25,6 @@ from .foreground import Foreground, Shower
 from .gate import Gate
 from .languages import language as picked_language
 from .messages import Message
-from .page_focus import FocusReader, keys_scroll_the_page
 from .preamble import with_preamble
 from .hands import READY_TIMEOUT as HANDS_TIMEOUT
 from .keys import READY_TIMEOUT
@@ -180,7 +179,6 @@ class Session:
         bar: bool = False,
         instant: bool = False,
         instant_target: TargetReader | None = None,
-        instant_focus: FocusReader | None = None,
         run_log_folder: Path | None = None,
         on_instant_timing: Callable[[InstantTiming], None] | None = None,
         plan_access: PlanAccess | None = None,
@@ -269,7 +267,6 @@ class Session:
         self._asked_for = ""  # the words of the task being begun
         self._instant = instant and driving is not None and instant_target is not None
         self._instant_target = instant_target
-        self._instant_focus = instant_focus
         self._run_log_folder = run_log_folder
         self._on_instant_timing = on_instant_timing
         self._instant_cache: CachedWindowBinding | None = None
@@ -498,9 +495,6 @@ class Session:
             return None
         return (step, lookup_ms, build_ms)
 
-    async def _keys_scroll(self) -> bool:
-        return self._instant_focus is not None and await keys_scroll_the_page(self._instant_focus)
-
     async def _run_instant(
         self,
         command: Command,
@@ -579,7 +573,6 @@ class Session:
             mode=self._mode,
             scope_kind="one_app" if isinstance(self._scope, OneApp) else "every_app",
             recheck_target=recheck,
-            keys_scroll_the_page=self._keys_scroll,
             started_at=started_at,
             target_lookup_ms=target_lookup_ms,
             build_step_ms=build_step_ms,

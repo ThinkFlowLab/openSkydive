@@ -390,7 +390,7 @@ def test_private_mode_scope_and_target_matches():
     assert "list_windows" not in step.code
     assert 'app = computer.app("Safari")' in step.code
     assert 'app.read(view="tree")' in step.code
-    assert 'app.press_key("ctrl+tab")' in step.code
+    assert 'app.press_key("ctrl+tab", window=window)' in step.code
     assert OneApp("Safari").refusal(step.code) is None
     assert code_check.check(step.code) is None
 
@@ -1513,10 +1513,9 @@ def _chrome_session(planner, desktop: FakeDesktop, events: list[Event], **given:
         "driving": Driving(desktop, lambda _: None),
         "instant": True,
         "instant_target": lambda: Target("Google Chrome", window=101, title="Docs"),
-        "scope": EveryApp(),
         **given,
     }
-    session = Session(planner, lambda _: None, confirm=True, **settings)
+    session = Session(planner, lambda _: None, confirm=True, scope=EveryApp(), **settings)
     session._emit = session._to_the_app(_auto_ack_keys(session, events))
     return session
 
