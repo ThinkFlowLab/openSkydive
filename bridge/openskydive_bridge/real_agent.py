@@ -146,6 +146,8 @@ class RealAgent:
                 self._refresher.started()
             new_task = authorize is not self._worker.task
             begin_run(authorize, self._worker)
+            if hasattr(authorize, "reads_with"):
+                authorize.reads_with(self._bridge_look, self._driver_renewed)
             # Code a call left running (a thread, another program) ends at a pause or a stop between calls too.
             watching = asyncio.ensure_future(reset_when_held(authorize, self._worker))
             self._look, self._opened_only = None, None

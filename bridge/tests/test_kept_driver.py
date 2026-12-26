@@ -121,7 +121,9 @@ def asking(monkeypatch):
                     await overlay.send("follow_up", task="t1", text="Go on")
                 else:
                     await overlay.start(task=f"t{n + 1}")
-                await overlay.until("done", n + 1)
+                async with asyncio.timeout(2):  # failed: a step was never sent
+                    while len(overlay.of("done") + overlay.of("failed")) <= n:
+                        await asyncio.sleep(0.002)
                 await _ended(agent)
                 done = between(overlay, agent)
                 if done is not None:
@@ -473,20 +475,30 @@ def test_an_app_s_number_ends_with_the_driver_session_and_its_id_never_names_ano
     assert names.of("application:1") is None
 
 
-async def test_after_a_reset_in_the_task_an_old_app_number_is_not_taken_for_the_app_it_was(asking):
-    """The driver gives the numbers anew at its next list, which may be the bridge's own: 11 may be a terminal then."""
+@pytest.mark.parametrize("follow, now, asks, typed", ((True, "Mail", 0, True), (True, "Terminal", 0, False),
+                                                      (False, "Mail", 0, True), (False, "Terminal", 1, False)))
+async def test_after_a_reset_an_old_app_number_stands_for_the_app_that_has_it_now(asking, follow, now, asks, typed):
+    """The driver gives the numbers anew at its next list, the bridge's own: 11 may be a terminal then. Where the model was
+    told of 11 as another app, nothing is typed or asked, and the model is to list the apps."""
     from openskydive_bridge.runs_commands import Apps, names
 
     driver = MailDriver()
-    driver.tree = lambda only=None: "[app=11 'Mail' (running) \u00b7 1 window 'Inbox']\nTree: full"
+    listed = {"name": "Mail"}
+    driver.tree = lambda only=None: f"[app=11 '{listed['name']}' (running) \u00b7 1 window 'Inbox']\nTree: full"
     apps = Apps(commands=names(["Terminal"]), others=names(["Mail"]), open=True, front_known=True)
 
     async def stop(overlay, agent):
+        if listed["name"] == now and driver.resets:
+            return
         await overlay.send("stop", task="t1")
+        listed["name"] = now
 
     agent, overlay = await asking(driver, ["print(computer.list_apps())"], ['computer.app(11).type_text("ls")'],
-                                  between=stop, reads_apps=lambda: apps)
-    assert driver.resets == 1 and len(overlay.of("confirm")) == 1, agent.notes
+                                  between=stop, reads_apps=lambda: apps, follow=follow)
+    assert driver.resets >= 1 and len(overlay.of("confirm")) == asks, agent.notes
+    assert (agent.notes[1] is None) == typed, agent.notes
+    if not typed and not asks:
+        assert agent.notes[1].startswith("Not run: app number 11")
 
 
 async def test_each_task_of_a_live_model_looks_before_it_is_done_and_the_driver_is_kept_between_them(monkeypatch):
@@ -579,6 +591,42 @@ async def test_a_delete_button_of_the_same_window_is_still_asked_about(asking, c
     driver = MailDriver()
     agent, overlay = await asking(driver, [READ], [f"{MAIL}.read(full=True)", code])
     assert driver.clicked == [] and len(overlay.of("confirm")) == 1, agent.notes
+
+
+NAMED = {"in place": f'{MAIL}.element("De" + "le" + "te").click()',
+         "in a variable": f'word = "De" + "lete"\n{MAIL}.element(word).click()',
+         "an f-string": f'word = "lete"\n{MAIL}.element(f"De{{word}}").click()',
+         "the app in a variable": f'mail = {MAIL}\nmail.element("".join(["De", "lete"])).click()',
+         "in a place": f'{MAIL}.element({{"role": "button", "name": "De" + "lete"}}).click()'}
+
+
+@pytest.mark.parametrize("follow", (True, False))
+@pytest.mark.parametrize("code", NAMED.values(), ids=NAMED)
+async def test_a_delete_button_that_only_an_earlier_task_read_is_asked_about_by_a_name_worked_out(asking, code, follow):
+    driver = MailDriver()
+    agent, overlay = await asking(driver, [READ], [code], follow=follow)
+    assert driver.clicked == [] and len(overlay.of("confirm")) == 1, agent.notes
+
+
+HARMLESS = {name: code.replace('"De"', '"Re"').replace('"le"', '"p"').replace('"te"', '"ly"').replace('lete', 'ply')
+            .replace("{De", "{Re").replace('f"De', 'f"Re') for name, code in NAMED.items()}
+HARMLESS["not known before it runs"] = f'i = 3\nfor i in (i,):\n    {MAIL}.element(f"Item {{i}}").click()'
+
+
+@pytest.mark.parametrize("code", HARMLESS.values(), ids=HARMLESS)
+async def test_another_name_worked_out_asks_nothing_though_an_earlier_task_read_a_delete_button(asking, code):
+    driver = MailDriver()
+    agent, overlay = await asking(driver, [READ], [code])
+    assert overlay.of("confirm") == [], agent.notes
+    assert driver.clicked == [code] or "join" in code and agent.notes[-1] == WRITE_THE_NUMBER  # it may be a number
+
+
+@pytest.mark.parametrize("code, asks", [(HARMLESS["in place"], 0), (HARMLESS["in a variable"], 0), (NAMED["in place"], 1),
+                                        (HARMLESS["not known before it runs"], 1)])
+async def test_a_name_worked_out_is_judged_by_what_it_is_where_this_task_read_a_delete_button(asking, code, asks):
+    driver = MailDriver()
+    agent, overlay = await asking(driver, [READ, code])
+    assert len(overlay.of("confirm")) == asks, agent.notes
 
 
 async def test_a_number_that_only_the_running_code_knows_is_to_be_written_where_an_earlier_task_saw_a_risky_button(asking):

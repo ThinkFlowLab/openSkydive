@@ -4,7 +4,10 @@ An app counts when it gave a command-line session its terminal device and that s
 terminal pane of an editor); when its desktop entry is a ``TerminalEmulator``, open or not, because naming it may open
 it; or when its entry is opened in a terminal (``Terminal=true``: vim, htop) or by naming one in its ``Exec``.
 
-Read from /proc and the desktop entries, which every program can read: no permission is needed, no program is started
+An app is told by its process, also under a name that no desktop entry has: the open windows (X11) say which process each
+is of, with the title and the class that the driver names it by.
+
+Read from /proc, the desktop entries and the X server, which every program can read: no permission is needed, no program is started
 and nothing is written. Where two readings are possible the one that asks more is taken: an entry that a second one
 replaces still counts, and an app found by any of its names or by its folder is that app.
 
@@ -20,8 +23,8 @@ import stat
 from dataclasses import dataclass, field
 from typing import Callable, Iterable, Mapping
 
-from .foreground import front_reader
-from .runs_commands import Apps, Kind, names, plain
+from .foreground import x11_front
+from .runs_commands import Apps, Kind, by_title, names, plain
 from .runs_commands_fixed import LINUX_ALIASES, LINUX_LAUNCHERS, LINUX_RUN_KEYS, LINUX_SERVERS, LINUX_SWITCH_KEYS
 
 OWN_PROGRAM = "openskydive"
@@ -145,12 +148,29 @@ def data_dirs(env: Mapping[str, str] = os.environ) -> list[str]:
                                "/var/lib/flatpak/exports/share", "/var/lib/snapd/desktop"]))
 
 
+def _process(process: Process) -> str:
+    """Its name in ``Apps.windows``. The start is in it, since the system gives an ended process's number to another."""
+    return f"process {process.pid} {process.started}"
+
+
+def _above(pid: int, processes: dict[int, Process]) -> list[int]:
+    """This process and those that started it, up to a command line: what was started from one is another app."""
+    found: list[int] = []
+    while (one := processes.get(pid)) and pid not in found and not one.on_pts:
+        found.append(pid)
+        pid = one.parent
+    return found
+
+
 class LinuxApps:
     def __init__(self, proc: str = "/proc", data: Iterable[str] | None = None,
-                 front: Callable[[], int | None] | None = None) -> None:
+                 front: Callable[[], int | None] | None = None,
+                 windows: Callable[[], Iterable[tuple[int, tuple[str, ...]]]] | None = None) -> None:
         self._proc = proc
         self._data = list(data_dirs() if data is None else data)
-        self._front = front or front_reader("linux") or (lambda: None)
+        x11 = x11_front() if front is None else None
+        self._front = front or (x11.front if x11 is not None else lambda: None)
+        self._windows = windows or (x11.windows if x11 is not None else lambda: ())
         self._entries: dict[str, tuple[tuple[int, int], Entry]] = {}  # by path, with its file's time and size
         self._called: dict[tuple[int, str, str], frozenset[str]] = {}  # the names of processes already seen
 
@@ -171,8 +191,13 @@ class LinuxApps:
         hosts = frozenset().union(*(one.names for one in entries if one.developer)) - commands
         launching = (one.names for one in entries if one.keys & LINUX_LAUNCHERS)
         launchers = frozenset().union(LINUX_LAUNCHERS, *launching) - commands
+        windows = list(self._windows())
+        shown = self._shown(windows, processes, called, owners, entries, commanding, commands, launchers)
+        commands |= shown[Kind.COMMANDS]
+        launchers = (launchers | shown[Kind.LAUNCHER]) - commands
+        hosts = (hosts | shown[Kind.HOST]) - commands
         others = frozenset().union(
-            *(one.names for one in entries),
+            *(one.names for one in entries), shown[None],
             # What runs inside a terminal (a shell, ssh) is no ordinary app, whatever it is called.
             *(called[pid] for pid, one in processes.items() if not one.on_pts and not called[pid] & LINUX_SERVERS))
         kind, title = self._in_front(front, processes, owners, entries, commanding, launchers)
@@ -181,6 +206,7 @@ class LinuxApps:
             launchers=launchers,
             hosts=hosts - launchers,
             others=others - commands - launchers - hosts,
+            windows=by_title((texts[0], _process(processes[pid])) for pid, texts in windows if pid in processes),
             open=bool(owners) or unread or any(one & terminals for one in called.values()),
             front=kind,
             front_known=title is not None,
@@ -261,6 +287,33 @@ class LinuxApps:
             known[key] = self._called.get(key) or self._names(one)
         self._called = known
         return {key[0]: called for key, called in known.items()}
+
+    def _shown(self, windows: list[tuple[int, tuple[str, ...]]], processes: dict[int, Process],
+               called: dict[int, frozenset[str]], owners: set[int], entries: list[Entry], commanding: set[int], commands: frozenset[str],
+               launchers: frozenset[str]) -> dict[Kind | None, frozenset[str]]:
+        """What the open windows are called, by what the process of each does with input."""
+        titled: dict[int, set[str]] = {}
+        for pid, texts in windows:
+            # A window from a sandbox gives the id its process has inside, which here is a process of the system.
+            if pid in processes and self._program_of(processes[pid])[0]:
+                # Most titles end with the app's name, for some the only place the driver's name for it shows.
+                titled.setdefault(pid, set()).update(texts, re.split(r"\s[-–—|]\s", texts[0])[-1:],
+                                                      [_process(processes[pid])])
+        # The window of an app whose helper gave the session its terminal, or that is itself a helper of such a one.
+        running = {next((pid for pid in _above(owner, processes) if pid in titled), None) for owner in owners}
+        kinds: dict[Kind | None, set[str]] = {None: set(), Kind.COMMANDS: set(), Kind.LAUNCHER: set(), Kind.HOST: set()}
+        for pid, texts in titled.items():
+            own = [e for e in entries if called[pid] & e.keys or e.folder
+                   and self._program_of(processes[pid])[0].startswith(e.folder + "/")]
+            if (pid in running or called[pid] & commands or any(id(e) in commanding for e in own)
+                    or owners & set(_above(pid, processes))):
+                kind = Kind.COMMANDS
+            elif called[pid] & launchers:
+                kind = Kind.LAUNCHER
+            else:
+                kind = Kind.HOST if any(e.developer for e in own) else None
+            kinds[kind] |= texts
+        return {kind: names(texts) for kind, texts in kinds.items()}
 
     # --- desktop entries
 
