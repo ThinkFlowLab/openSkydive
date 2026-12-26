@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 
 from . import code_check, commands, driver_patches
-from .commands.shortcut import Shortcut
+from .commands.shortcut import Shortcut, shown_keys
 from .driver_options import background_input
 from .foreground import (
     instant_window, is_cloaked,
@@ -289,6 +289,8 @@ class InstantStep:
     verified_summary: str
     sent_summary: str
     dry_summary: str
+    guide_summary: str
+    failed_summary: Message
     skipped_summary: str
     target: Target
     cjk: bool = False
@@ -300,6 +302,10 @@ class InstantStep:
     @property
     def used_window_cache(self) -> bool:
         return self.bound_app is not None
+
+    def shown_summary(self, mode: str) -> str:
+        """What a step says that was only shown."""
+        return self.guide_summary if mode == "guide" else self.dry_summary
 
     @property
     def summary(self) -> str:
@@ -682,10 +688,12 @@ def build_step(
         title, verified_summary = title.worded(command.step_zh), verified_summary.worded(command.done_zh)
     sent_summary = Message("done.shortcutSent")
     dry_summary, skipped_summary = Message("done.dryRun", title=title), Message("done.skipped", title=title)
+    failed_summary = Message("failed.instantFailed", title=title)
     if zh:
         sent_summary = sent_summary.worded("已发送快捷键。")
         dry_summary = dry_summary.worded(f"预览完成：{title}（未执行）。")
         skipped_summary = skipped_summary.worded(f"已跳过：{title}。")
+        failed_summary = failed_summary.worded(f"openSkydive 未能完成此命令：{title}。")
     risky = normalize_chord(chord) in _RISKY_CHORDS
 
     bound = Target(
@@ -703,6 +711,8 @@ def build_step(
         verified_summary=verified_summary,
         sent_summary=sent_summary,
         dry_summary=dry_summary,
+        guide_summary=_guide_summary(title, chord, command.times, zh),
+        failed_summary=failed_summary,
         skipped_summary=skipped_summary,
         target=bound,
         cjk=zh,
@@ -711,6 +721,16 @@ def build_step(
         bound_app=bound_app,
         real_keys=_on_the_keyboard(chord, plat),
     )
+
+
+def _guide_summary(title: Message, chord: str, times: int, zh: bool) -> Message:
+    """What the person presses to do it themselves."""
+    keys = shown_keys(chord)
+    if times == 1:
+        message, chinese = Message("done.guide", keys=keys, title=title), f"按 {keys} 可{title}。"
+    else:
+        message, chinese = Message("done.guideTimes", keys=keys, times=times, title=title), f"按 {times} 次 {keys} 可{title}。"
+    return message.worded(chinese) if zh else message
 
 
 def plan(

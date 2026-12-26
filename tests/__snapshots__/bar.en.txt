@@ -3510,11 +3510,11 @@ data-chip: Collapse · K1
 ## failed.instantFailed, panel
 (as before, but)
 - Timed out after sending input; the action may or may not have run.
-+ The instant desktop action failed.
++ openSkydive could not finish this command: E1.
 
 ## failed.wechatEmpty, panel
 (as before, but)
-- The instant desktop action failed.
+- openSkydive could not finish this command: E1.
 + The WeChat message box is empty. Check the recipient and draft.
 
 ## failed.wechatNotSent, panel
@@ -3909,13 +3909,13 @@ data-chip: Expand · K1
 (as before, but)
 - title: Timed out after sending input; the action may or may not have run.
 - Timed out after sending input; the action may or may not have run.
-+ title: The instant desktop action failed.
-+ The instant desktop action failed.
++ title: openSkydive could not finish this command: E1.
++ openSkydive could not finish this command: E1.
 
 ## failed.wechatEmpty, pill
 (as before, but)
-- title: The instant desktop action failed.
-- The instant desktop action failed.
+- title: openSkydive could not finish this command: E1.
+- openSkydive could not finish this command: E1.
 + title: The WeChat message box is empty. Check the recipient and draft.
 + The WeChat message box is empty. Check the recipient and draft.
 
@@ -6011,9 +6011,19 @@ data-chip: Collapse · K1
 - Shortcut sent.
 + Dry run: E1 (nothing clicked or pressed).
 
-## done.skipped
+## done.guide
 (as before, but)
 - Dry run: E1 (nothing clicked or pressed).
++ Press E1 to E1.
+
+## done.guideTimes
+(as before, but)
+- Press E1 to E1.
++ Press E1 E1 times to E1.
+
+## done.skipped
+(as before, but)
+- Press E1 E1 times to E1.
 + Skipped: E1.
 
 ## done.windowUnread
