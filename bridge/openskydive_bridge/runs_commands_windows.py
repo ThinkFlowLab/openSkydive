@@ -77,6 +77,7 @@ class Window:
 
 
 WINDOWS_FOLDERS = ("CabinetWClass", "ExploreWClass")
+FILE_NAME_FIELDS = (1001, 1148, 1152)  # the numbers of the field for the file's name in Windows' dialogs that save and open one
 DRAWN_PARTS = "DesktopChildSiteBridge"  # in the class of a window whose parts are drawn, with no window of their own
 
 
@@ -240,6 +241,9 @@ class WindowsApps:
         fields = {window: system.field(window) for window in windows if window.pid in explorers}
         lines = {window for window, field in fields.items() if field is Field.LINE}
         typed_into = {window.pid for window, field in fields.items() if field in (Field.LINE, Field.ANSWER)}
+        dialogs = [window for window in windows if window.kind == WINDOWS_DIALOG and window.pid not in explorers]
+        asking = {window.pid: file for window in dialogs if (file := system.asks_over_a_file(window)) is not None}
+        choosing = {window.pid for window in dialogs if system.chooses_a_file(window)}
         launchers = typed_into | {
             pid for pid, process in processes.items() if stem(process.program) in WINDOWS_LAUNCHERS}
         hosted = launchers | explorers  # what is started from these is none of their own
@@ -265,6 +269,9 @@ class WindowsApps:
                 return frozenset()
             return names([processes[pid].program, stem(processes[pid].program), paths[pid], _process(processes[pid])], of_file(system.about, pid) or (),
                          shortcuts.get(paths[pid].casefold(), ()), [system.app_id(pid)] if pid in shown else ())
+
+        def shown_as(pid: int) -> frozenset[str]:
+            return named(pid) | names(_titles(window for window in windows if window.pid == pid))
 
         run_now = [window for window in windows if runs(window)]
         own_windows = {window.pid for window in run_now if kinds.get(window.pid) == CONSOLE_PROGRAM} - sessions - {
@@ -293,6 +300,8 @@ class WindowsApps:
                             _titles(w for w in others if w.pid in launchers),
                             *map(named, launchers)),
             hosts=hosts,
+            answering={name: file for pid, file in asking.items() for name in shown_as(pid)},
+            choosing=frozenset().union(*map(shown_as, choosing)),
             naming=_titles(window for window, field in fields.items() if field is Field.NAME),
             all_naming=Field.NAME in fields.values() and all(
                 field is Field.NAME for window, field in fields.items() if window.kind in WINDOWS_FOLDERS),
@@ -450,6 +459,9 @@ class System:
             (self._user, "EnumWindows", w.BOOL, self._Each, w.LPARAM),
             (self._user, "EnumChildWindows", w.BOOL, w.HWND, self._Each, w.LPARAM),
             (self._user, "GetParent", w.HWND, w.HWND),
+            (self._user, "GetWindow", w.HWND, w.HWND, w.UINT),
+            (self._user, "GetDlgCtrlID", ctypes.c_int, w.HWND),
+            (self._user, "SendMessageTimeoutW", ctypes.c_ssize_t, w.HWND, w.UINT, w.WPARAM, w.LPWSTR, w.UINT, w.UINT, buffer),
             (self._user, "GetGUIThreadInfo", w.BOOL, w.DWORD, ctypes.POINTER(Focus)),
             (self._user, "GetForegroundWindow", w.HWND),
             (self._user, "IsWindowVisible", w.BOOL, w.HWND),
@@ -522,14 +534,7 @@ class System:
         about = self._focus(window.handle)
         if about is None or about.flags & 0x4:  # GUI_INMENUMODE
             return Field.LINE
-        parts: list[int] = []
-
-        def each(handle, _):
-            parts.append(handle)
-            return True
-
-        self._user.EnumChildWindows(window.handle, self._Each(each), 0)
-        kinds = {handle: self._kind(handle) for handle in parts}
+        kinds = {handle: self._kind(handle) for handle in self._parts_in(window.handle)}
         fields = [self._in_files(handle) for handle, kind in kinds.items()
                   if kind == "Edit" and self._user.IsWindowVisible(handle)]
         if not all(fields):
@@ -542,6 +547,48 @@ class System:
             kind == "Address Band Root" and self._user.IsWindowVisible(handle) for handle, kind in kinds.items())
         folder = window.kind in WINDOWS_FOLDERS
         return Field.LINE if folder and not known and not self._in_files(about.focus) else None
+
+    def chooses_a_file(self, window: Window) -> bool:
+        """Whether this is Windows' own dialog that saves or opens a file, by what it is built from, in any language."""
+        return window.kind == WINDOWS_DIALOG and any(
+            self._kind(part) in ("SHELLDLL_DefView", "DUIViewWndClassName") for part in self._parts_in(window.handle))
+
+    def asks_over_a_file(self, window: Window) -> str | None:
+        """The name typed in the dialog that saves or opens a file, "" where it cannot be read, when this window is a
+        question open over that dialog: whether to replace the file, say. None for any other window. It goes by whose window
+        it is, not by its words. One with a single button only tells something."""
+        owner = self._user.GetWindow(window.handle, 4)  # GW_OWNER
+        if not owner or self.chooses_a_file(window) or not self.chooses_a_file(self._window(owner)):
+            return None
+        buttons = [part for part in self._parts_in(window.handle) if self._kind(part) == "Button" and self._user.IsWindowVisible(part)]
+        if len(buttons) == 1:
+            return None
+        fields = [part for part in self._parts_in(owner) if self._kind(part) == "Edit" and self._user.IsWindowVisible(part)
+                  and self._numbered(part, owner, FILE_NAME_FIELDS)]
+        return self._typed_in(fields[0]).replace("/", "\\").rsplit("\\", 1)[-1] if len(fields) == 1 else ""
+
+    def _numbered(self, part: int, inside: int, numbers: tuple[int, ...]) -> bool:
+        """Whether this part of a dialog, or the box around it, has one of these numbers."""
+        while part and part != inside:
+            if self._user.GetDlgCtrlID(part) in numbers:
+                return True
+            part = self._user.GetParent(part)
+        return False
+
+    def _typed_in(self, field: int) -> str:
+        text = ctypes.create_unicode_buffer(1024)
+        sent = self._user.SendMessageTimeoutW(field, 0x0D, len(text), text, 0x2, 200, None)  # WM_GETTEXT, unless it hangs
+        return text.value if sent else ""
+
+    def _parts_in(self, handle: int) -> list[int]:
+        parts: list[int] = []
+
+        def each(part, _):
+            parts.append(part)
+            return True
+
+        self._user.EnumChildWindows(handle, self._Each(each), 0)
+        return parts
 
     def _in_files(self, handle: int | None) -> bool:
         while handle:

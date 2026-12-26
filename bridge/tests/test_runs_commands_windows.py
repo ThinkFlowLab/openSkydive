@@ -37,6 +37,7 @@ class Fake:
         self._folder, self._processes, self._windows, self._front = folder, processes, windows, front
         self.naming = []  # those with a file's name open for typing
         self._answers = answers
+        self.file_dialogs, self.asks_over = [], {}  # Windows' own that save a file; the questions over one, with the name in it
         self._open_lines = open_lines  # Explorer's windows with a field open for a line
         self._lines, self._kinds = lines or {}, kinds or {}
         self._about = {"Code.exe": ("Visual Studio Code",), **(about or {})}
@@ -62,6 +63,12 @@ class Fake:
         if window in self._answers:
             return Field.ANSWER
         return Field.LINE if window in self._open_lines else Field.NAME if window in self.naming else None
+
+    def chooses_a_file(self, window):
+        return window in self.file_dialogs
+
+    def asks_over_a_file(self, window):
+        return self.asks_over.get(window)
 
     def command_line(self, pid):
         return self._lines.get(pid)

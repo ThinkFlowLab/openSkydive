@@ -90,6 +90,10 @@ and neither does Ctrl+L, which only goes to the address bar: what is typed there
 Not covered: Spotlight, a terminal inside a web page or a remote desktop, an app that runs code typed into its own
 window without a terminal (such as IDLE, RStudio or a database tool), and opening a script file by double-clicking it.
 
+On Windows, when an app asks over the system's dialog that saves a file whether to replace one, openSkydive asks you once
+before it answers, and names the file if it can read it. Pressing Escape there is not asked about. An app that draws its
+own dialog is judged only by what the button and the step say.
+
 For your first try, open an app with nothing sensitive in it. Before you allow a step that sends, pays or deletes, check
 the target and the content yourself.
 

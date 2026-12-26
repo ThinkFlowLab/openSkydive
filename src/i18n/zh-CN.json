@@ -1091,6 +1091,8 @@
       "stepRuns": "{step}：{question}",
       "overwrite": "覆盖已有内容",
       "overwriteAt": "覆盖已有内容 {place}",
+      "replaces": "回答 {where} 关于保存的提问，可能会替换已有文件",
+      "replacesFile": "回答 {where} 关于保存为 {file} 的提问，可能会替换已有文件",
       "named": "{action}（{step}）",
       "both": "{first}并{second}",
       "clickSame": "在 {app} 的 ({x}, {y}) 处点击 {target}（画面中该处显示{shown}），{seconds} 秒内最多 {most} 次。这是本地模型给出的最佳候选（即使目标不存在，它也会给出一个）。它只点击此位置的这个控件，控件变化或你使用鼠标或键盘时停止",
