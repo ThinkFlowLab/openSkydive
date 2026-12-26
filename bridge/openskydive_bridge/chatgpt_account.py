@@ -8,6 +8,7 @@ import base64
 import contextlib
 import hashlib
 import json
+import math
 import queue
 import re
 import secrets
@@ -230,10 +231,10 @@ def _asked(http: httpx.Client, request: httpx.Request) -> dict[str, object]:
 def _tokens(given: Mapping[str, object], now: float) -> Tokens:
     match given:
         case {"access_token": str(access), "refresh_token": str(refresh), "expires_in": int(seconds)} if access and refresh:
-            earliest = given.get("earliest_refresh_at")
+            earliest = given.get("earliest_refresh_at")  # OpenAI's pages do not say whether it is a whole number
             scope = given.get("scope")
             plan = PLAN_SCOPE in scope.split() if isinstance(scope, str) and scope else None
-            return Tokens(access, refresh, int(now + seconds), earliest if isinstance(earliest, int) else 0, plan)
+            return Tokens(access, refresh, int(now + seconds), math.ceil(earliest) if isinstance(earliest, int | float) else 0, plan)
     raise _unchecked()
 
 

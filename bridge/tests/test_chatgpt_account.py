@@ -283,6 +283,12 @@ def test_a_browser_that_leaves_before_the_page_comes_does_not_lose_the_sign_in(m
     assert all("tokens" in sign_in(FIRST_SIGN_IN, FakeOpenAI(), leave)[0] for _ in range(10))
 
 
+@pytest.mark.parametrize(("given", "told"), [(1790032532, 1790032532), (1790032532.2, 1790032533), (None, 0), ("soon", 0)], ids=str)
+def test_the_earliest_renewal_is_told_in_whole_seconds_and_never_too_early(given, told):
+    [answer] = ask(RENEW, FakeOpenAI(granted={"earliest_refresh_at": given}))
+    assert answer["tokens"]["not_before"] == told
+
+
 def test_a_renewal_gives_both_new_tokens():
     openai = FakeOpenAI(granted={"access_token": "access-2", "refresh_token": "refresh-2", "earliest_refresh_at": 1790032532})
     [answer] = ask(RENEW, openai)
