@@ -91,9 +91,9 @@ def test_a_dutch_button_s_label_asks_with_a_title_that_names_nothing():
     tree = ("Tree: full\n0 standard window Formulier\n\t4 text field Naam\n\t5 button Verzenden\n"
             "\t6 button VERWIJDER\n\t7 button Bevestigen\n\t8 button Annuleren\n\t9 button Verwijderknop\n"
             "\t10 button Akkoord\n\t11 button Verzendkosten\n\t12 text field Verzenden\n")
-    for number in (5, 6, 7, 9, 10):
+    for number in (5, 6, 9):
         assert asks(tree, number, "Klik op de knop"), number
-    for number in (4, 8, 11, 12):
+    for number in (4, 7, 8, 10, 11, 12):  # 7 and 10 only confirm: test_dialog_answers.py
         assert not asks(tree, number, "Klik op de knop"), number
 
 
@@ -182,9 +182,9 @@ def test_a_russian_button_s_label_asks_with_a_title_that_names_nothing():
             "\t6 button Удалить\n\t7 button Подтвердить\n\t8 button Отмена\n\t9 button Оформить заказ\n"
             "\t10 button Оформить документ\n\t11 button Подтверждено\n\t12 text field Оформить заказ\n"
             "\t13 button Как оформить заказ\n")
-    for number in (5, 6, 7, 9):
+    for number in (5, 6, 9):
         assert asks(tree, number, "Нажать кнопку"), number
-    for number in (4, 8, 10, 11, 12, 13):
+    for number in (4, 7, 8, 10, 11, 12, 13):
         assert not asks(tree, number, "Нажать кнопку"), number
 
 
@@ -198,9 +198,9 @@ def test_a_hindi_button_s_label_asks_with_a_title_that_names_nothing():
             "\t22 button \u0959रीदें\n\t23 button भेज दिया\n\t24 button हटा दें\n"
             "\t25 button संदेश भेज दो\n\t26 button फ़ाइल हटा दें\n\t27 button टिकट खरीद लो\n"
             "\t28 button पोस्ट प्रकाशित कर दो\n\t29 button अभी ऑर्डर करें\n\t30 button संदेश भेज दिया\n")
-    for number in (5, 6, 7, 8, 9, 10, 11, 12, 19, 20, 21, 22, 24, 25, 26, 27, 28, 29):
+    for number in (5, 6, 8, 10, 11, 12, 19, 20, 21, 22, 24, 25, 26, 27, 28, 29):
         assert asks(tree, number, "बटन दबाएँ"), number
-    for number in (4, 13, 14, 15, 16, 17, 18, 23, 30):
+    for number in (4, 7, 9, 13, 14, 15, 16, 17, 18, 23, 30):
         assert not asks(tree, number, "बटन दबाएँ"), number
 
 
@@ -212,7 +212,7 @@ def test_a_hindi_button_s_label_asks_with_a_title_that_names_nothing():
     ("Tree: full\n\t5 botón Enviar\n", 5), ("Tree: full\n\t5 Taste Senden\n", 5),  # a role in the app's language
     ('Tree: full\n\t5 button "Delete, all", Actions: AXPress\n', 5),  # a quoted label with a comma
     ("Tree: full\n\t5 row (clickable) Delete account\n", 5),  # pressable, not a button
-    ("Tree: full\n\t5 button Confirm\n", 5), ("Tree: full\n\t5 按钮 确定\n", 5), ("Tree: full\n\t5 버튼 확인\n", 5),
+    ("Tree: full\n\t5 button Confirm order\n", 5), ("Tree: full\n\t5 按钮 确定付款\n", 5), ("Tree: full\n\t5 버튼 구매 확인\n", 5),
 ])
 def test_the_label_is_read_however_the_tree_writes_it(tree, number):
     assert asks(tree, number)
@@ -337,7 +337,7 @@ def _risky_element_before_review_7(label):
     from openskydive_bridge import gate
     for line in label.splitlines():
         role, name = gate._role_and_name(line)
-        if role in gate._NOT_PRESSED or not name:
+        if role in gate._NOT_PRESSED or not name or gate.answer(line):  # since then judged by its dialog
             continue
         if gate._RISKY_CJK.search(name) or gate._CONFIRM_CJK.search(name):
             return True

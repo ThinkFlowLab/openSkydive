@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from .app_selector import DESCRIPTION as APP_DESCRIPTION
 from .app_selector import MAX_CANDIDATES, Selector, candidates, selector
 from .element_labels import tree_labels
-from .gate import _ROLES
+from .gate import _ROLES, SECRET
 from .tree_lines import elements_on
 
 TOOL = "run_plan"
@@ -187,8 +187,6 @@ _RISKY_CHORDS = {
     "super+alt+shift+q": "logs out without asking",
     "super+ctrl+q": "locks the screen",
     "super+alt+escape": "opens Force Quit",
-    "alt+f4": "closes the window",
-    "ctrl+w": "closes the window or tab",
     "ctrl+q": "quits the app",
     "ctrl+return": "sends (mail, chat)",
     "shift+delete": "deletes without the Recycle Bin",
@@ -199,10 +197,11 @@ _ORDER = ("super", "ctrl", "alt", "shift")
 # desktop's binding), a list of the harmless ones can be.
 # Ctrl+C and Ctrl+Z interrupt and suspend in a terminal: there, every key is asked about (runs_commands.py). So are
 # Ctrl+N, Ctrl+Shift+N and Ctrl+T, which elsewhere open something empty, and Ctrl+S, which saves the file that is open or
-# asks for a name: replacing another file is asked about where the app asks (gate.py).
+# asks for a name, and Ctrl+W and Alt+F4, which close it: replacing another file, or closing without saving, is asked
+# about where the app asks (gate.py, dialogs.py).
 _NAVIGATION = ("left", "right", "up", "down", "home", "end", "pageup", "pagedown")
 # Not asked about, but what follows needs a check first.
-_MAY_OPEN = frozenset({"ctrl+n", "ctrl+shift+n", "ctrl+t", "ctrl+s"})
+_MAY_OPEN = frozenset({"ctrl+n", "ctrl+shift+n", "ctrl+t", "ctrl+s", "ctrl+w", "alt+f4"})
 _SAFE_CHORDS = frozenset(
     [f"{m}+{k}" for m in ("super", "ctrl") for k in ("a", "x", "v", "y", "f", "g", *_NAVIGATION)]
     + [f"super+{k}" for k in ("c", "z")] + [f"ctrl+{k}" for k in ("c", "z")] + [*_MAY_OPEN]
@@ -313,7 +312,6 @@ def risky_chord(chord: str) -> str | None:
 
 # A password field as the driver writes it: its role (Chinese or English), or the driver's own attribute,
 # which does not depend on the language. Not the word "password": a label says it too.
-_SECRET = re.compile(r"Protected: true|安全文本栏|secure text", re.IGNORECASE)
 # Marks the driver writes around values to fix their direction (the display's "4 text \u200e84"); a
 # text the model writes is compared without them.
 _INVISIBLE = re.compile("[\u200e\u200f\u202a-\u202e\u2066-\u2069]")
@@ -510,7 +508,7 @@ def seen_instead(expected: str, tree: str) -> str | None:
     for line in words_of(tree).splitlines():
         for segment in line.split(" | "):
             words = visible(segment).strip()
-            if _SECRET.search(segment) or not words.startswith(head + " "):
+            if SECRET.search(segment) or not words.startswith(head + " "):
                 continue
             words = scrub(words)
             words = words[:SEEN_CHARS] + ("…" if len(words) > SEEN_CHARS else "")
@@ -612,12 +610,12 @@ def check_is_input(text: str, steps, before: str | None, after: str) -> bool:
 def has_secret_field(tree: str | None) -> bool:
     """Whether the tree shows a password field anywhere."""
     return tree is not None and any(
-        _SECRET.search(element.words) for line in tree.splitlines() if _SECRET.search(line) for element in elements_on(line))
+        SECRET.search(element.words) for line in tree.splitlines() if SECRET.search(line) for element in elements_on(line))
 
 
 def is_secret_field(tree: str, number: int | None) -> bool:
     """Whether this element is a password field, by its own words only: a field beside one is not."""
-    return number is not None and bool(_SECRET.search(element_label(tree, number)))
+    return number is not None and bool(SECRET.search(element_label(tree, number)))
 
 
 def reported_focus(tree: str | None) -> int | None:

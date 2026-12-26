@@ -54,6 +54,7 @@ from .agent_choice import BRAIN_VARIABLE
 from .authorizer import INTERRUPTED
 from .brain_port import BrainWire, Reply
 from .confirmation import STEERED_NOTE
+from .dialogs import shown_in
 from .element_labels import ElementLabels
 from .id_ledger import RENUMBERED_SAID, STALE_IDS
 from .gate import needs_confirmation
@@ -61,6 +62,7 @@ from .mapping import OWN_TITLES_ZH
 from .messages import Message
 from .model_config import MODEL_VARIABLE
 from .openjiuwen_shapes import AgentFailed
+from .tree_lines import LEFT_OUT
 from .restart import NO_UNIQUE_MATCH, NOT_ALL_SEARCHED, NOT_FOUND
 from .voice_numbers import in_digits
 from .voice_proxy import proxy_for
@@ -241,9 +243,8 @@ NOT_IN_LIST = ("Not finished: your answer has {numbers}, which the last list of 
                "change nothing; if it is not, correct it first.")
 _APP_KEY = re.compile(r"computer\.app\('[^'\n]*'\)")
 _TREE_IS = re.compile(r"^Tree: (.*)$", re.M)
-_LEFT_OUT = re.compile(r"^[+~]?[\t ]*(?:(?:Element \d+: )?Children\b(?![^:\n]*: 0/)[^\n]*(?:partial|offsets? [1-9])|"
-                       r"(?:Window|Captured|Application)[^:\n]* tree partial:)", re.M)
 _ELEMENT_NUMBER = re.compile(r"(?:^[+~-]?[\t ]*|\| ?|\bElement )\d+(?=[ :])", re.M)
+SHORT_TREE = 100_000  # characters: a longer one takes too long to judge on the event loop
 _DIRECTION = re.compile("[\u200e\u200f]")  # the driver writes these between a display's numbers
 _GROUPS = re.compile(r"(?<=\d)[\u202f\u00a0,.'’](?=\d{3}(?!\d))")  # what may stand between a number's thousands
 REPEATED = ("Not run: this same action just failed ({error}), and nothing has changed since. Change it, or do "
@@ -861,7 +862,7 @@ def says_not_there(answer: str, name: str) -> str | None:
 
 def _whole_list(text: str) -> bool:
     heads = [head.strip(" .") for head in _TREE_IS.findall(text)]
-    return (any(head.startswith("full") for head in heads) and not _LEFT_OUT.search(text)
+    return (any(head.startswith("full") for head in heads) and not LEFT_OUT.search(text)
             and all(head in ("full", "full (current UI only)", "diff", "unchanged") for head in heads))
 
 
@@ -2199,6 +2200,13 @@ class LiveBrain:
         except Refused:
             return False
         words = args["title"].split()
+        pressed = self._labels.answers(args["code"])
+        if pressed.numbers or pressed.named:  # an OK or a Yes, by what its dialog said when it was last read whole
+            trees = (kept.get(app, "") for kept in (self._newest_given, self._trees_given))
+            tree = next((tree for tree in trees if "Tree: full" in tree), "")
+            shown = shown_in(tree) if len(tree) <= SHORT_TREE else {}
+            if pressed.named or any(number not in shown or shown[number].risky for number in pressed.numbers):
+                return True
         return needs_confirmation(args["title"], args["code"], label=self._labels.of(args["code"])) or (
             bool(words) and words[0].lower().strip(".,:;\"'") in RISKY_WORDS)
 

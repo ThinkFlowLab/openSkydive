@@ -40,6 +40,9 @@ _NO_ROLE = re.compile(r"Actions|Content \d+")  # how the driver heads a column w
 _STATES = re.compile(r" \([^()]*\)$")
 _QUOTED = re.compile(r'(?<!\S)"(?:[^"\\]|\\.)*"')
 _BAR = re.compile(r" \| ")
+# Where the driver says that it read or wrote only a part.
+LEFT_OUT = re.compile(r"^[+~]?[\t ]*(?:(?:Element \d+: )?Children\b(?![^:\n]*: 0/)[^\n]*(?:partial|offsets? [1-9])|"
+                      r"(?:Window|Captured|Application)[^:\n]* tree partial:)|\d characters omitted …\]", re.M)
 
 
 @dataclass(frozen=True, slots=True)

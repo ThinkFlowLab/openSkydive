@@ -12,6 +12,7 @@ from typing import Any
 from .driver_options import background_input
 from .protocol import MODES
 from .scope import Scope
+from .typed_text import Typed, typed_text
 
 # Methods of the computer-use SDK that send input or change an application.
 INPUT_METHODS = (
@@ -155,6 +156,29 @@ _CONFIRM = re.compile(
     re.IGNORECASE,
 )
 _CONFIRM_CJK = re.compile("确认|確認|确定|確定|확인")
+# A button with one of these names, and no more, only answers what its dialog says: what it does is judged by that
+# (``risky_said``, dialogs.py). "Confirm the order" and "确认收货" say it themselves.
+_YES = re.compile(
+    r"ok|okay|yes|ja|oui|sí|si|sim|sì|да|tak|aceptar|accepter|accetta|aceitar|好|好的|是|是的|はい|예|네"
+    r"|ठीक\s+है|हाँ|हां", re.IGNORECASE)
+_NO = re.compile(r"no|nein|non|não|nee|нет|nie|否|不|不是|いいえ|아니요|아니오|नहीं", re.IGNORECASE)
+# Read only in what a dialog says: a file of that name exists and would be replaced, and what may not be saved.
+_EXISTS = re.compile(
+    r"\b(?:already\s+exists?|same\s+name|existiert\s+bereits|ya\s+existe|existe\s+déjà|esiste\s+già|já\s+existe"
+    r"|bestaat\s+al|уже\s+существует|już\s+istnieje)\b|已(?:经|經)?(?:存在|有|包含)|同名|既に存在|이미\s*(?:있|존재)", re.IGNORECASE)
+_REPLACES = re.compile(
+    r"\b(?:replac(?:e|es|ing)\b|overwrit(?:e|es|ing)\b|ersetz|überschreib|reemplaz|sobrescrib|remplac|écras|sostitu|sovrascriv|substitu|sobrescrev"
+    r"|vervang|замен|zastąp)|替换|替換|取代|覆[盖蓋寫写]|置き換|上書き|바꾸|덮어", re.IGNORECASE)
+_SAVES = re.compile(
+    r"\b(?:save|speichern|guardar|enregistrer|salvare|salvar|opslaan|сохранить|zapisać)\b|保存|存储|儲存|存檔|저장",
+    re.IGNORECASE)
+_FILE_NAME = re.compile(r"\w\.\w{1,5}\b")
+# The words of _RISKY_LABEL as a dialog says them of what will be done. "Could not be sent" says that nothing was.
+_WILL_BE = re.compile(
+    r"\b(?<!not )(?<!n['’]t )(?<!cannot )be\s+(?:\w+ly\s+)?(?:sent|deleted|removed|erased|emptied|paid|purchased|bought|submitted"
+    r"|transferred|published|posted|uninstalled|discarded|lost|charged|overwritten|replaced)\b", re.IGNORECASE)
+_TRASH = re.compile(r"\b(?:trash|recycle bin)\b|废纸篓|廢紙簍|回收站|資源回收筒", re.IGNORECASE)  # to move there is to delete
+_DONE_CJK = re.compile("已(?:经|經|被|成功)*(?:" + "|".join((_RISKY_CJK.pattern, "替换|替換|覆[盖蓋]")) + ")")
 # Hindi in Devanagari. Python's \b fails after a combining mark (भेजें, हटाएँ, पुष्टि end in one), so these
 # end with a lookahead for any Devanagari character instead, and start with the matching lookbehind.
 # Core forms are phrases with करें ("do"): जमा करें (submit), प्रकाशित करें (publish), ऑर्डर करें (place an
@@ -285,6 +309,40 @@ def _starts_a_phrase(name: str) -> bool:
     return any(_CHECKOUT.match(" ".join(_LETTERS.findall(part))) for part in (name, *name.split(",")))
 
 
+def answer(label: str) -> str | None:
+    """"confirm", "yes" or "no" for a pressed element that only answers what its dialog says, None for any other. A
+    Confirm or 确定 is asked about unless its dialog is known to be harmless (dialogs.py)."""
+    role, name = _role_and_name(label.partition("\n")[0])
+    name = name.strip(" .。!！…:：&")
+    if role in _NOT_PRESSED or role in _LISTED - {"link", "链接"} or not name:
+        return None
+    if _CONFIRM.fullmatch(name) or _CONFIRM_CJK.fullmatch(name) or _CONFIRM_HINDI.fullmatch(name):
+        return "confirm"
+    if _YES.fullmatch(name):
+        return "yes"
+    return "no" if _NO.fullmatch(name) else None
+
+
+def risky_said(said: str) -> bool:
+    """Whether what a dialog says is about something hard to take back, so that its OK agrees to that: to delete, pay,
+    send, publish or replace a file."""
+    said = _DONE_CJK.sub(" ", "\n".join(_spellings(said)))  # what was done already asks nothing
+    if _REPLACES.search(said) and (_EXISTS.search(said) or _FILE_NAME.search(said)):
+        return True
+    if any(words.search(said) for words in (
+            _WILL_BE, _RISKY_ELSEWHERE, _CHECKOUT, _OVERWRITES, _COVERS_A_FILE, _RISKY_CJK, _RISKY_HINDI,
+            _RISKY_HINDI_PHRASE, _RISKY_HINDI_COMPOUND, _TRASH)):
+        return True
+    # "Post of the day" and "Notes on this post" name a thing; "Post this message?" asks.
+    return any(not _POST.fullmatch(found[0]) or "?" in said[found.end():found.end() + 100].partition("\n")[0]
+               for found in _RISKY_LABEL.finditer(said))
+
+
+def saves(said: str) -> bool:
+    """Whether a dialog asks about saving, so that its No may lose what was not saved."""
+    return bool(_SAVES.search("\n".join(_spellings(said))))
+
+
 def risky_element(label: str) -> bool:
     """Whether what the app shows on an element (its role and label, as the tree writes them, one element a
     line) is one that is pressed and whose label names something hard to take back.
@@ -299,7 +357,7 @@ def risky_element(label: str) -> bool:
         return False
     for line in label.splitlines():
         role, name = _role_and_name(line)
-        if role in _NOT_PRESSED or not name:
+        if role in _NOT_PRESSED or not name or answer(line):
             continue
         if _RISKY_CJK.search(name) or _CONFIRM_CJK.search(name):
             return True
@@ -714,6 +772,48 @@ def presses_keys(code: str) -> bool:
     return bool(_PRESS_KEY.search(code))
 
 
+# A password field, as the driver writes it in a tree. The Authorizer asks before a step types into one.
+SECRET = re.compile(r"Protected: true|安全文本栏|secure text", re.IGNORECASE)
+_QUOTES = {"“": "”", "‘": "’", "「": "」", "『": "』", "«": "»", "„": "“”", "‚": "‘’", "《": "》", '"': '"', "'": "'", "`": "`"}
+
+
+def _acts_said(title: str, typed: Typed) -> str:
+    """The title without the text that the step types, where it surely stands for that text: once, in quotes; or, with no
+    quotes, where it can be nothing else. All else in the title counts, also the same words a second time. A title that
+    is no more than a word to act on ("Name it Delete") and one of a step that clicks after typing are read whole."""
+    if not typed.ends or not typed.whole:
+        return title
+    title = unicodedata.normalize("NFC", title)
+    risky = [found.span() for words in _IN_TEXT for found in words.finditer(title)]
+    for text in typed.whole if risky else ():
+        said = [found.span(1) for found in re.finditer(f"(?=({unicodedata.normalize('NFC', text)}))", title) if found[1]]
+        for start, end in said:
+            opening = title[start - 1:start]
+            if opening and title[end:end + 1] and title[end] in _QUOTES.get(opening, "") and (
+                    opening != title[end] or title.count(opening, 0, start) % 2):
+                return title[:start] + title[end:]
+        if len(said) != 1 or not re.search(r"\w", title[:said[0][0]] + title[said[0][1]:]):
+            continue
+        start, end = said[0]
+        if _in_a_word(title, start) or _in_a_word(title, end) or title[start - 1:start] in _QUOTES and start:
+            continue
+        # Each word to act on that it holds is whole in it, and only a part of it.
+        if all(end <= first or last <= start or (start <= first and last <= end and (first, last) != (start, end))
+               for first, last in risky):
+            return title[:start] + " " + title[end:]
+    return title
+
+
+def _in_a_word(title: str, at: int) -> bool:
+    """Whether a place is inside a word, in a script that puts spaces between words."""
+    beside = title[at - 1:at + 1] if at else ""
+    return len(beside) == 2 and all(re.match(r"\w", one) and not _NO_SPACES.match(one) for one in beside)
+
+
+# Chinese, Japanese (also its long-vowel mark) and Thai letters, which stand with no space between words.
+_NO_SPACES = re.compile("[\u0e00-\u0e7f\u3005-\u3007\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\U00020000-\U0003ffff]")
+
+
 def needs_confirmation(title: str, code: str, takes_over: bool = False, label: str = "", kept: bool = False) -> bool:
     """Whether the user should be asked before this call runs.
 
@@ -721,13 +821,15 @@ def needs_confirmation(title: str, code: str, takes_over: bool = False, label: s
     the elements the code names by number (Authorizer keeps it from the trees the run read): a button
     labelled Enviar asks with a title in any language. Not covered: an element named another way (by its
     text, a point, a number not written in this code), a key such as Return, a label in a language or with
-    words not above.
+    words not above. The text a step only types is no word for what it does (typed_text.py).
     takes_over: the caller already counts this step as taking over (see Authorizer).
     kept: the code uses a name an earlier step left that may send input (kept_names.py).
     """
     if not _sends(code, kept):
         return False
-    return takes_over or takes_over_input(code) or risky_words(title) or risky_words(code) or risky_element(label)
+    typed = typed_text(code)
+    return (takes_over or takes_over_input(code) or risky_words(_acts_said(title, typed)) or risky_words(typed.code)
+            or risky_element(label))
 
 
 class Gate:
