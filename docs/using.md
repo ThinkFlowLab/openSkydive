@@ -67,6 +67,10 @@ after a typed command that you allowed, in the same place, nor for the later cli
 when one step both does something that may open a developer tool's terminal pane, such as a shortcut or a click on a
 button, and then types.
 
+On Windows, a program that has a console but shows only a window of its own does not count as an open terminal while
+the input goes elsewhere. In a plan, Ctrl+C, Ctrl+Z, Ctrl+N, Ctrl+Shift+N and Ctrl+T are not asked about, except in a
+terminal; other shortcuts that may do more than edit or move, Ctrl+S among them, still are.
+
 On Linux, several lines are pasted into a terminal only when the question showed all of them and you allowed it. Some
 terminal programs run each line as soon as it arrives, and openSkydive cannot stop that midway; the question says so.
 

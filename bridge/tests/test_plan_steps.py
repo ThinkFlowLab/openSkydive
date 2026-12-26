@@ -656,10 +656,11 @@ def test_a_window_line_with_no_title_still_says_which_window_is_current():
                         'Window 1: (current, modal, parent=0); window=1\nTree: full\n').modal_for == "0"
 
 
-def test_ctrl_c_and_ctrl_z_are_asked_about_cmd_c_and_cmd_z_are_not():
-    """(review 2, item 5) In a terminal ctrl+c interrupts and ctrl+z suspends."""
-    assert risky_chord("ctrl+c") and risky_chord("ctrl+z")
-    assert risky_chord("cmd+c") is None and risky_chord("cmd+z") is None
+def test_copy_undo_and_opening_something_empty_are_not_asked_about_saving_is():
+    """(review 2, item 5) In a terminal ctrl+c interrupts and ctrl+z suspends: test_harmless_asks.py has those asked about."""
+    for key in ("cmd+c", "cmd+z", "ctrl+c", "ctrl+z", "ctrl+n", "ctrl+shift+n", "ctrl+t"):
+        assert risky_chord(key) is None, key
+    assert risky_chord("ctrl+s") and risky_chord("ctrl+shift+t") and risky_chord("ctrl+alt+c")
 
 
 def test_a_printable_character_and_its_shift_form_are_typing_not_unreadable_chords():

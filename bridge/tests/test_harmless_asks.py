@@ -115,10 +115,9 @@ OVERLAY = Window(910, 91, "ItsOwnOverlay")
 def read(tmp_path, processes, windows, front=NOTE):
     kinds = {APP.program: CONSOLE, TOOL.program: CONSOLE}
     fake = Fake(tmp_path, [EXPLORER, NOTEPAD, *processes], [DESKTOP, NOTE, *windows], front, kinds=kinds)
-    return WindowsApps(fake, [], driver=lambda: "", own_pid=1)()
+    return WindowsApps(fake, [])()
 
 
-@MISJUDGED
 @pytest.mark.parametrize("process, window", [(APP, BAR), (TOOL, OVERLAY)], ids=["a debug build of ours", "a helper"])
 def test_a_console_program_that_shows_only_a_window_of_its_own_is_no_open_terminal(tmp_path, process, window):
     """``cargo`` builds a console program; its console, when it has one on screen, is a window of the console's class."""
@@ -186,7 +185,6 @@ async def test_a_terminal_is_asked_about_or_left_alone_when_the_check_takes_too_
 
 # --- shortcuts of a plan ---------------------------------------------------------------------------------------------
 
-@MISJUDGED
 @pytest.mark.parametrize("chord", ["ctrl+n", "ctrl+shift+n", "ctrl+t", "ctrl+c", "ctrl+z"])
 def test_an_everyday_shortcut_of_a_plan_is_not_asked_about(chord):
     assert risky_chord(chord) is None

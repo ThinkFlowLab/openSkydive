@@ -197,11 +197,12 @@ _ORDER = ("super", "ctrl", "alt", "shift")
 # Chords with a modifier that only edit, select or move within what has the focus. Any other chord with
 # a modifier is asked about: a list of the dangerous ones is never complete (one more modifier, another
 # desktop's binding), a list of the harmless ones can be.
-# Not ctrl+c or ctrl+z: in a terminal they interrupt and suspend.
+# Ctrl+C and Ctrl+Z interrupt and suspend in a terminal: there, every key is asked about (runs_commands.py). So are
+# Ctrl+N, Ctrl+Shift+N and Ctrl+T, which elsewhere open something empty. Not Ctrl+S: it overwrites a file.
 _NAVIGATION = ("left", "right", "up", "down", "home", "end", "pageup", "pagedown")
 _SAFE_CHORDS = frozenset(
     [f"{m}+{k}" for m in ("super", "ctrl") for k in ("a", "x", "v", "y", "f", "g", *_NAVIGATION)]
-    + [f"super+{k}" for k in ("c", "z")]
+    + [f"super+{k}" for k in ("c", "z")] + [f"ctrl+{k}" for k in ("c", "z", "n", "shift+n", "t")]
     + [f"{m}+shift+{k}" for m in ("super", "ctrl") for k in ("z", "g", *_NAVIGATION)]
     + [f"shift+{k}" for k in ("tab", *_NAVIGATION)]
     + [f"alt+{k}" for k in _NAVIGATION] + [f"alt+shift+{k}" for k in _NAVIGATION]
