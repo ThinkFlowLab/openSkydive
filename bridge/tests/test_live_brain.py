@@ -1320,6 +1320,68 @@ def test_a_click_at_a_point_that_changes_nothing_is_said_so():
     assert sent().count(("text", live_brain.NO_EFFECT)) == 1  # an element click is not judged by pixels
 
 
+def silent_click(*later, click=None, listing=None):
+    """A brain whose click has shown nothing yet, and the history up to there."""
+    pic = png(10, 10)
+    b = brain([[act(1, "look", app=1)], [click or act(2, "click", app=1, title="Tick", at=[300, 500])], *later])
+    history = [SYSTEM, {"role": "user", "content": "Task"}]
+    ask(b, history)
+    history += result("c1", listing or "Tree: full\n\t4 button Tick", pic)
+    call = ask(b, history).calls[0]
+    history += result(call["id"], DONE + "\nTree: unchanged", pic)
+    return b, history
+
+
+def test_a_click_that_shows_late_is_never_said_to_have_done_nothing():
+    b, history = silent_click([act(3, "apps")])
+    wait = ask(b, history).calls[0]
+    assert wait["args"]["code"] == "app = computer.app(1)\nimport time\ntime.sleep(0.5)\n" + live_brain._read(0)
+    assert b.hands_over() and sent()[-1] == ("reply",)  # the model has not been told of the click yet
+    history += result(wait["id"], "Tree: diff\n~\t4 button Ticked", png(10, 11))
+    b._clock = lambda: b._args[wait["id"]]["since"] + 1.25
+    assert ask(b, history).calls[0]["id"] == "c3" and b.calls == 3
+    assert sent()[-4:] == [("output", "c2", live_brain.GROUP_DONE),
+                           ("text", "The window at least 1.2 s after that click (read for you), its picture below:\nTree: diff\n~\t4 button Ticked"),
+                           ("picture", png(10, 11)), ("reply",)]
+
+
+def test_what_the_person_says_during_the_wait_reaches_the_model_at_once():
+    b, history = silent_click([act(3, "apps")])
+    wait = ask(b, history).calls[0]
+    history += [*result(wait["id"], "Tree: unchanged", png(10, 10)), {"role": "user", "content": "[STEERING] The other one"}]
+    assert ask(b, history).calls[0]["id"] == "c3"
+    assert any("The other one" in said[-1] for said in sent())
+
+
+def test_a_click_that_was_not_sent_and_a_scroll_are_not_waited_for():
+    b, history = silent_click([act(3, "scroll", app=1, title="Scroll", direction="down")], [act(4, "apps")])
+    history[-2]["content"] = "Not run: the task is paused."
+    assert ask(b, history).calls[0]["id"] == "c3"
+    history += result("c3", DONE + "\nTree: unchanged", png(10, 10))
+    assert ask(b, history).calls[0]["id"] == "c4" and ("text", live_brain.UNMOVED) in sent()
+
+
+def test_the_last_click_of_a_group_is_waited_for_and_the_group_answered_once():
+    clicks = steps(2, 1, {"do": "click", "title": "Tick", "element": 4}, {"do": "click", "title": "Tock", "element": 5})
+    b, history = silent_click([act(3, "apps")], click=clicks, listing="Tree: full\n\t4 button Tick\n\t5 button Tock")
+    assert unanswered(b, history, png(10, 10)).calls[0]["id"] == "c3"
+    assert [said[1] for said in sent() if said[0] == "output"].count("c2") == 1
+
+
+def test_two_pictures_after_one_click_are_not_taken_for_the_persons_words():
+    """On Windows a click's own picture and its read's come in one message, which openJiuwen heads in another way."""
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Tick", element=4)], [act(3, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Task"}]
+    ask(b, history)
+    history += result("c1", "w", png(10, 10))
+    ask(b, history)
+    shown = [{"type": "image_url", "image_url": {"url": "data:image/png;base64," + png(10, high)}} for high in (11, 12)]
+    history += [*result("c2", DONE), {"role": "user", "content": [
+        {"type": "text", "text": "Images loaded by tool results:\n1. Image 2.1\n2. Image 2.2"}, *shown]}]
+    ask(b, history)
+    assert not any("Images loaded" in said[-1] for said in sent()) and sent()[-2:] == [("picture", png(10, 12)), ("reply",)]
+
+
 def test_a_click_that_changes_nothing_is_told_where_earlier_clicks_worked():
     b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Tick row 1", at=[140, 300])],
                [act(3, "click", app=1, title="Tick row 2", at=[190, 340])], [act(4, "apps")]])

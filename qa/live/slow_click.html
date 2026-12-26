@@ -5,6 +5,7 @@
 <title>Slow mug shop</title>
 <style>
   body { font: 24px sans-serif; margin: 40px; background: #fafafa; color: #222; }
+  body.bought { background: #20c040; }
   button { width: 240px; height: 90px; font-size: 24px; }
 </style>
 </head>
@@ -13,17 +14,16 @@
 <p id="count" role="status">Mugs: 0</p>
 <button id="add">Add a mug</button>
 <script>
-// One trial at a time, from /state: {n, kind}. What the first click does, and when the page shows it:
-const KINDS = {
-  now: {counts: true, after: 0},
-  slow: {counts: true, after: 1600},
-  lost: {counts: false, after: 0},
-};
+// One trial at a time, from /state: {n, counts, after}. counts: whether the first click adds a mug. after: ms until the page
+// shows it.
 const byId = id => document.getElementById(id);
 let trial = {}, first = null, count = 0;
 
 const post = op => fetch("/act", {method: "POST", body: JSON.stringify({...op, n: trial.n})});
-const show = () => { byId("count").textContent = `Mugs: ${count}`; };
+const show = () => {
+  byId("count").textContent = `Mugs: ${count}`;
+  document.body.className = count ? "bought" : "";
+};
 
 // The button's middle on the 0-1000 grid of the window's picture.
 function spot() {
@@ -43,7 +43,7 @@ function reset(next) {
 }
 
 byId("add").addEventListener("click", () => {
-  const {counts, after} = KINDS[trial.kind], now = performance.now(), n = trial.n;
+  const {counts, after, n} = trial, now = performance.now();
   const counted = first !== null || counts;
   first ??= now;
   if (counted) count += 1;

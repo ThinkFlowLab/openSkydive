@@ -1,9 +1,10 @@
 """Does the agent click twice when an app answers its first click late? Real browser, real clicks, no paid model.
 
-A page of its own adds a mug on each click. The first click shows at once (``now``), shows after 1.6 s (``slow``) or gets
-lost (``lost``). Until 1.6 s have passed the last two look the same. The task is to add exactly one mug. The realtime brain runs
-as in the app, against a stand-in for its model on this computer: it clicks again whenever it is shown no mug. So a
-second mug means that the brain gave it a look that was too early. The page counts, not the agent.
+A page of its own adds a mug on each click and turns green once it shows one. The first click shows at once (``now``), late
+(``slow``) or gets lost (``lost``). Late is 0.7 s after the agent's first look at the page would have ended, as measured in the
+trial before on this computer. The task is to add exactly one mug. The realtime brain runs as in the app, against a
+stand-in for its model on this computer, which goes by the latest picture, as the brain's instructions say: it clicks
+while that shows no mug. So a second mug means that it was given a look that was too early. The page counts, not the agent.
 
   bridge/.venv/bin/python qa/live/slow_click.py --out DIR
 
@@ -12,6 +13,8 @@ Exit code: 0 every trial ended with one mug; 1 one did not; 2 a trial did not wo
 """
 
 import argparse
+import base64
+import io
 import json
 import os
 import queue
@@ -28,6 +31,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "demo"), str(HERE.parents[1] / "bridge")]
 
+from PIL import Image  # noqa: E402
+
 import demo_platform  # noqa: E402
 from bridge_task import ENDINGS, Bridge, answer_for, belongs  # noqa: E402
 from form_page import DryPage  # noqa: E402
@@ -39,6 +44,7 @@ TASK = f"In the window {TITLE}, add exactly one mug."
 KINDS = ("now", "slow", "lost")
 AIMS = ("element", "point")
 CLICKS_MOST = 4
+LATE_S = 0.7
 TRIAL_S = 60.0
 OPENS_WITHIN_S = 30.0
 FLAGS = ("--window-position=80,60", "--window-size=640,520", "--no-first-run", "--no-default-browser-check", "--lang=en-US",
@@ -48,10 +54,10 @@ FLAGS = ("--window-position=80,60", "--window-size=640,520", "--no-first-run", "
 
 # ---- the stand-in for the model ------------------------------------------------------------------------------------
 
-def _texts(messages: list[dict]) -> str:
-    """What the model was told, in order, without its instructions and the pictures."""
-    parts = [m.get("content") for m in messages if m["role"] != "system"]
-    return "\n".join(part for part in parts if isinstance(part, str))
+def _parts(messages: list[dict]) -> list[dict]:
+    """What the model was given, in order, without its instructions."""
+    contents = [m.get("content") for m in messages if m["role"] != "system"]
+    return [part for content in contents for part in (content if isinstance(content, list) else [{"type": "text", "text": content or ""}])]
 
 
 def _last(pattern: str, text: str) -> int | None:
@@ -63,17 +69,25 @@ def _clicks(messages: list[dict]) -> int:
     return sum(call["function"]["name"] == "click" for m in messages for call in m.get("tool_calls") or [])
 
 
+def shows_a_mug(picture: str) -> bool:
+    """Whether the page is green in this picture (a data URL), below its button."""
+    image = Image.open(io.BytesIO(base64.b64decode(picture.partition(",")[2]))).convert("RGB")
+    red, green, blue = image.getpixel((image.width * 6 // 10, image.height * 6 // 10))
+    return green > red + 60 and green > blue + 60
+
+
 def decide(messages: list[dict], at: list[int] | None) -> tuple[str, dict]:
     """The next action: click while no mug shows, then finish. ``at``: click there, not on the button's number."""
-    text = _texts(messages)
+    parts = _parts(messages)
+    text = "\n".join(part["text"] for part in parts if part["type"] == "text")
     app, button = _last(rf"app=(\d+) [^\n]*{TITLE}", text), _last(rf"(\d+) button\b[^|\n]*?\b{BUTTON}\b", text)
     if app is None:
         return "apps", {}
     if button is None:
         return "look", {"app": app}
-    mugs = _last(r"Mugs: (\d+)", text)
-    if mugs or _clicks(messages) >= CLICKS_MOST:
-        return "finish", {"answer": f"The page shows {mugs or 0}."}
+    pictures = [part["image_url"]["url"] for part in parts if part["type"] == "image_url"]
+    if shows_a_mug(pictures[-1]) or _clicks(messages) >= CLICKS_MOST:
+        return "finish", {"answer": "The mug is added."}
     # Named like no control, or the brain would click the control of that name instead of the point.
     return "click", {"app": app, **({"title": BUTTON, "element": button} if at is None else {"title": "Press here", "at": at})}
 
@@ -93,7 +107,7 @@ class Shopper(ThreadingHTTPServer):
 
     def __init__(self) -> None:
         self.at: list[int] | None = None
-        self.asked = 0
+        self.asked: list[float] = []  # when
         super().__init__(("127.0.0.1", 0), _Answer)
         threading.Thread(target=self.serve_forever, args=(0.02,), daemon=True).start()
 
@@ -112,11 +126,11 @@ class _Answer(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        self.server.asked += 1
+        self.server.asked.append(time.monotonic())
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
-        for event in _events(*decide(body["messages"], self.server.at), self.server.asked):
+        for event in _events(*decide(body["messages"], self.server.at), len(self.server.asked)):
             self.wfile.write(f"data: {event}\n\n".encode())
 
     def log_message(self, format: str, *args: object) -> None:
@@ -137,11 +151,11 @@ class Shop(DryPage):
         if op["op"] == "ready":
             self.ready[op["n"]] = op["at"]
         else:
-            self.ops.append(op)
+            self.ops.append({**op, "at": time.monotonic()})
 
-    def begin(self, number: int, kind: str) -> list[int]:
+    def begin(self, number: int, counts: bool, after_s: float) -> list[int]:
         """Shows this trial. Returns the button's middle on the grid that the model points on."""
-        self.state = {"n": number, "kind": kind}
+        self.state = {"n": number, "counts": counts, "after": round(after_s * 1000)}
         until = time.monotonic() + OPENS_WITHIN_S
         while number not in self.ready:
             if time.monotonic() > until:
@@ -158,6 +172,11 @@ def result(ending: str, clicks: list[dict]) -> str:
     if ending != "done" or not clicks:
         return "broken"
     return {0: "none", 1: "right"}.get(mugs, "too many")
+
+
+def first_look_s(clicks: list[dict], asked: list[float]) -> float:
+    """How long after the first click the model was asked again."""
+    return next(at for at in asked if at > clicks[0]["at"]) - clicks[0]["at"]
 
 
 def judge(rows: list[dict]) -> int:
@@ -210,6 +229,23 @@ def open_page(url: str, profile: str) -> subprocess.Popen:
                             env=demo_platform.browser_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def trials(bridge: Bridge, shop: Shop, shopper: Shopper, repeats: int, log) -> Iterator[dict]:
+    late: dict[str, float] = {}
+    for number, (kind, aim) in enumerate([(kind, aim) for _ in range(repeats) for kind in KINDS for aim in AIMS], 1):
+        at = shop.begin(number, kind != "lost", late[aim] if kind == "slow" else 0.0)
+        shopper.at = at if aim == "point" else None
+        began = time.monotonic()
+        ended = ending(bridge, f"slow{number}", log)
+        clicks = shop.clicks(number)
+        came = result(ended, clicks)
+        if came == "broken":
+            late.setdefault(aim, LATE_S)
+        elif kind == "now":
+            late[aim] = first_look_s(clicks, shopper.asked) + LATE_S
+        yield {"trial": number, "kind": kind, "aim": aim, "ending": ended, "result": came, "late_s": round(late[aim], 2),
+               "seconds": round(time.monotonic() - began, 1), "clicks": clicks}
+
+
 def run(out: Path, repeats: int) -> list[dict]:
     rows: list[dict] = []
     shopper, shop = Shopper(), Shop()
@@ -219,18 +255,12 @@ def run(out: Path, repeats: int) -> list[dict]:
             (out / "events.jsonl").open("w", encoding="utf-8") as log:
         browser, bridge = open_page(shop.url, profile), Bridge(out, "slow-click")
         try:
-            shop.begin(0, "now")
+            shop.begin(0, True, 0.0)
             _activate_pid_macos(browser.pid)
             time.sleep(1)
-            for number, (kind, aim) in enumerate([(k, a) for _ in range(repeats) for k in KINDS for a in AIMS], 1):
-                at = shop.begin(number, kind)
-                shopper.at = at if aim == "point" else None
-                began = time.monotonic()
-                ended = ending(bridge, f"slow{number}", log)
-                clicks = shop.clicks(number)
-                rows.append({"trial": number, "kind": kind, "aim": aim, "ending": ended, "result": result(ended, clicks),
-                             "seconds": round(time.monotonic() - began, 1), "clicks": clicks})
-                print(json.dumps(rows[-1]), flush=True)
+            for row in trials(bridge, shop, shopper, repeats, log):
+                rows.append(row)
+                print(json.dumps(row), flush=True)
         finally:
             bridge.close()
             browser.kill()

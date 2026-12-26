@@ -1,74 +1,87 @@
 """qa/live/slow_click.py: a click that an app answers late or loses, with the real brain and a pretend window."""
 
 import asyncio
+import base64
+import io
+import json
+import queue
 import re
+import threading
+import time
+import urllib.request
 
 import pytest
 
 pytest.importorskip("httpx", reason="httpx comes with the agent and the mcp and gpt-live extras")
+pytest.importorskip("numpy", reason="qa/live's scripts need it")
+
+from PIL import Image  # noqa: E402
 
 from openskydive_bridge import live_brain  # noqa: E402
-from openskydive_bridge.live_brain import LiveBrain, wires  # noqa: E402
 from openskydive_bridge.preamble import _PREAMBLES  # noqa: E402
 
 from . import live_path  # noqa: E402, F401 - makes qa/live importable
-from .test_live_brain import SYSTEM, TOOLS, png, result  # noqa: E402
-from slow_click import TASK, TITLE, Shopper, decide, judge, table  # noqa: E402
-from slow_click import result as came_to  # noqa: E402
+from .test_live_brain import SYSTEM, TOOLS, result  # noqa: E402
+import slow_click  # noqa: E402
+from slow_click import LATE_S, TASK, TITLE, Shop, Shopper, decide, first_look_s, judge, table, trials  # noqa: E402
 
 THINKS_S = 0.6  # how long the model takes to answer
 LISTS_S, PICTURES_S = 0.8, 0.2  # how long the driver takes for the window's list and then for its picture
 FOCUS = "(reports focus) "
-LOOKED_AT = "Tree: full\n\t3 web area (reports focus) Slow mug shop\n\t4 text Mugs: 0\n\t5 button Add a mug"
+
+
+def picture(mugs: int) -> str:
+    """The page as the driver pictures it: green once a mug shows."""
+    out = io.BytesIO()
+    Image.new("RGB", (100, 100 + mugs), (32, 192, 64) if mugs else (250, 250, 250)).save(out, "PNG")
+    return base64.b64encode(out.getvalue()).decode()
 
 
 class Window:
-    """The mug shop as the driver shows it, on a clock of its own that only sleeps, reads and answers move."""
+    """The mug shop as the driver shows it, on a clock of its own that only sleeps, reads and answers move.
 
-    def __init__(self, counts: bool, after: float, picture_first: bool = False) -> None:
-        self.picture_first = picture_first  # as on Windows; elsewhere the driver takes the list first
-        self.now, self.mugs, self.first = 0.0, 0, None
-        self.first_counts, self.after = counts, after
-        self.listed: dict[int, str] = {}  # what the last read listed
+    ``windows``: a click ends with a picture of its own there, half a second after it. The driver sends it with the read's
+    when the two differ."""
+
+    def __init__(self, counts: bool, after: float, windows: bool = False) -> None:
+        self.now, self.mugs = 0.0, 0
+        self.first_counts, self.after, self.windows = counts, after, windows
         self.clicked: list[float] = []
-        self.picture = png(100, 100)
+        self.listed: dict[int, str] = {}  # what the last read listed
+        self.pictures: list[str] = []  # those of the call that runs
 
-    def _shown(self, at: float) -> int:
-        return self.mugs if self.first is not None and at >= self.first + self.after else 0
+    def _shown(self) -> int:
+        return self.mugs if self.clicked and self.now >= self.clicked[0] + self.after else 0
 
     def _click(self) -> str:
+        self.mugs += bool(self.clicked) or self.first_counts
         self.clicked.append(self.now)
-        self.mugs += self.first is not None or self.first_counts
-        self.first = self.now if self.first is None else self.first
+        if self.windows:
+            self.now += 0.5
+            self._take_picture()
         return "Action [dispatched]: #1 Window 0 / click.\n"
 
     def _read(self, full: bool) -> str:
-        if self.picture_first:
-            self._take_picture()
-        shown = self._shown(self.now)
-        self.now += LISTS_S
-        clicked = self.first is not None
-        listed = {3: f"web area {'' if clicked else FOCUS}Slow mug shop", 4: f"text Mugs: {shown}",
+        clicked = bool(self.clicked)
+        listed = {3: f"web area {'' if clicked else FOCUS}Slow mug shop", 4: f"text Mugs: {self._shown()}",
                   5: f"button {FOCUS if clicked else ''}Add a mug"}
-        if shown != self._shown(self.now):  # the page answered meanwhile: a part of the list is new, or gone
-            listed[6] = f"status Mugs: {self._shown(self.now)}" if self.picture_first else "text <unavailable>"
+        self.now += LISTS_S
         before, self.listed = self.listed, listed
-        if not self.picture_first:
-            self._take_picture()
+        self._take_picture()
         if full or not before:
             return "Tree: full\n" + "\n".join(f"\t{number} {words}" for number, words in listed.items())
         changed = [f"~\t{number} {words}" for number, words in listed.items() if before.get(number) != words]
         return "\n".join(["Tree: diff", *changed]) if changed else "Tree: unchanged"
 
     def _take_picture(self) -> None:
-        self.picture = png(100, 100 + self._shown(self.now))
         self.now += PICTURES_S
+        self.pictures = [*(p for p in self.pictures if p != picture(self._shown())), picture(self._shown())]
 
-    def run(self, code: str) -> tuple[str, str | None]:
-        """What the driver answers to this code: its text and, after a read, the window's picture."""
+    def run(self, code: str) -> tuple[str, list[str]]:
+        """What the driver answers to this code: its text and the pictures it took."""
         if "list_apps" in code:
-            return f"app=2 'chrome' (running) · 1 window '{TITLE}'", None
-        said = ""
+            return f"app=2 'chrome' (running) · 1 window '{TITLE}'", []
+        said, self.pictures = "", []
         for line in code.splitlines():
             if re.search(r"\.click\(|perform_action", line):
                 said += self._click()
@@ -76,78 +89,92 @@ class Window:
                 self.now += float(line[11:-1])
             elif line.strip().startswith("app.read(") and "Tree:" not in said:
                 said += self._read("full=True" in line)
-        return said, self.picture
+        return said, self.pictures
+
+
+def answered(call_id: str, text: str, pictures: list[str]) -> list[dict]:
+    """The agent's history after a call, with all its pictures in one message."""
+    history = result(call_id, text)
+    if pictures:
+        head = "Image loaded from mcp: Image 1.1" if len(pictures) == 1 else "Images loaded by tool results:\n1. Image 1.1"
+        images = [{"type": "image_url", "image_url": {"url": "data:image/png;base64," + p}} for p in pictures]
+        history.append({"role": "user", "content": [{"type": "text", "text": head}, *images]})
+    return history
 
 
 async def shop(window: Window, at: list[int] | None) -> list[str]:
-    """Runs the task to its end. Returns the code of every call."""
-    model = Shopper()
+    """Runs the task to its end. Returns all that the model was told in words."""
+    model, told = Shopper(), []
     model.at = at
-    env = model.env
-    brain = LiveBrain(env, wires(env, None), clock=lambda: window.now)
-    history, ran, asked = [SYSTEM, {"role": "user", "content": _PREAMBLES["act"] + "\n\n" + TASK}], [], 0
+    brain = live_brain.LiveBrain(model.env, live_brain.wires(model.env, None), clock=lambda: window.now)
+    history, asked = [SYSTEM, {"role": "user", "content": _PREAMBLES["act"] + "\n\n" + TASK}], 0
     try:
         while calls := (await brain.ask(history, TOOLS)).calls:
-            window.now += THINKS_S * (model.asked - asked)
-            asked = model.asked
+            window.now += THINKS_S * (len(model.asked) - asked)
+            asked = len(model.asked)
             for call in calls:
-                ran.append(call["args"]["code"])
-                history += result(call["id"], *window.run(ran[-1]))
-            assert len(ran) < 30, "the task does not end"
+                history += answered(call["id"], *window.run(call["args"]["code"]))
+            told = [m["content"] for m in getattr(brain._wire, "_messages", []) if isinstance(m["content"], str)]
+            assert len(history) < 90, "the task does not end"
     finally:
         await brain.close()
         model.close()
-    return ran
+    return told
+
+
+@pytest.mark.parametrize("windows", [False, True])
+@pytest.mark.parametrize("at", [None, [500, 500]], ids=["element", "point"])
+@pytest.mark.parametrize("after", [step / 5 for step in range(0, 16)])
+def test_one_mug_is_added_however_late_the_page_shows_it(after, at, windows):
+    window = Window(True, after, windows)
+    told = asyncio.run(shop(window, at))
+    assert window.mugs == 1 and not any(live_brain.NO_EFFECT in words for words in told)
 
 
 @pytest.mark.parametrize("at", [None, [500, 500]], ids=["element", "point"])
-@pytest.mark.parametrize("counts, after", [(True, 0.0), (True, 1.6), (False, 0.0)], ids=["now", "slow", "lost"])
-def test_one_mug_is_added_when_the_first_click_shows_late_or_is_lost(counts, after, at):
-    window = Window(counts, after)
-    asyncio.run(shop(window, at))
-    assert window.mugs == 1
-
-
-@pytest.mark.parametrize("picture_first", [False, True])
-@pytest.mark.parametrize("after", [step / 10 for step in range(0, 26)])
-def test_one_mug_is_added_whenever_the_page_answers_even_in_the_middle_of_a_read(after, picture_first):
-    window = Window(True, after, picture_first)
-    asyncio.run(shop(window, None))
-    assert window.mugs == 1
-
-
-def test_a_click_that_shows_at_once_is_read_once():
-    ran = asyncio.run(shop(Window(True, 0.0), None))
-    assert len(ran) == 3 and ran[-1].count("app.read(") == 2  # the apps, a look, the click with its read (and that read's fallback)
-
-
-def test_a_lost_click_is_read_again_for_no_more_than_three_seconds():
+def test_a_lost_click_is_made_again_after_three_seconds(at):
     window = Window(False, 0.0)
-    asyncio.run(shop(window, None))
+    told = asyncio.run(shop(window, at))
     first, second = window.clicked
-    assert 3.0 <= second - first <= 3.0 + live_brain.SETTLE + LISTS_S + PICTURES_S + THINKS_S
+    assert window.mugs == 1 and 3.0 <= second - first <= 3.0 + 2 * live_brain.SETTLE + LISTS_S + PICTURES_S + THINKS_S
+    assert any(live_brain.NO_EFFECT in words for words in told) is (at is not None)
+
+
+@pytest.mark.parametrize("windows", [False, True])
+def test_a_click_that_shows_at_once_costs_no_further_read(windows):
+    window = Window(True, 0.0, windows)
+    asyncio.run(shop(window, None))
+    look, click = LISTS_S + PICTURES_S, live_brain.SETTLE + LISTS_S + PICTURES_S + (0.5 + PICTURES_S) * windows
+    assert window.now == pytest.approx(look + THINKS_S + click)
 
 
 # ---- the stand-in and the judging ----------------------------------------------------------------------------------
 
 LISTED = {"role": "user", "content": f"app=2 'chrome' (running) · 1 window '{TITLE}'"}
-LOOKED = {"role": "tool", "content": LOOKED_AT}
+LOOKED = {"role": "tool", "content": "Tree: full\n\t4 text Mugs: 0\n\t5 button (focusable) Add a mug"}
+CLICK = {"app": 2, "title": "Add a mug", "element": 5}
+
+
+def pictured(mugs: int) -> dict:
+    return {"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:image/png;base64," + picture(mugs)}}]}
 
 
 def clicked(times: int) -> dict:
-    return {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "click"}}] * times}
+    return {"role": "assistant", "content": None, "tool_calls": [{"function": {"name": "click"}}] * times}
 
 
-@pytest.mark.parametrize("told, action", [
-    ([], ("apps", {})),
-    ([LISTED], ("look", {"app": 2})),
-    ([LISTED, LOOKED], ("click", {"app": 2, "title": "Add a mug", "element": 5})),
-    ([LISTED, LOOKED, clicked(1), {"role": "tool", "content": "Tree: unchanged"}], ("click", {"app": 2, "title": "Add a mug", "element": 5})),
-    ([LISTED, LOOKED, clicked(1), {"role": "tool", "content": "~\t4 text Mugs: 1"}], ("finish", {"answer": "The page shows 1."})),
-    ([LISTED, LOOKED, clicked(4)], ("finish", {"answer": "The page shows 0."})),
+@pytest.mark.parametrize("told, at, action", [
+    ([], None, ("apps", {})),
+    ([LISTED], None, ("look", {"app": 2})),
+    ([LISTED, LOOKED, pictured(0)], None, ("click", CLICK)),
+    ([LISTED, LOOKED, pictured(0)], [5, 6], ("click", {"app": 2, "title": "Press here", "at": [5, 6]})),
+    ([LISTED, LOOKED, pictured(0), clicked(1), pictured(0)], None, ("click", CLICK)),
+    ([LISTED, LOOKED, pictured(0), clicked(1), pictured(1)], None, ("finish", {"answer": "The mug is added."})),
+    ([LISTED, LOOKED, pictured(0), clicked(3), pictured(0)], None, ("click", CLICK)),
+    ([LISTED, LOOKED, pictured(0), clicked(4), pictured(0)], None, ("finish", {"answer": "The mug is added."})),
 ])
-def test_the_stand_in_clicks_until_it_is_shown_a_mug(told, action):
-    assert decide([SYSTEM, *told], None) == action
+def test_the_stand_in_clicks_until_the_latest_picture_shows_a_mug(told, at, action):
+    assert decide([{"role": "system", "content": f"app=9 {TITLE}"}, *told], at) == action
 
 
 @pytest.mark.parametrize("ended, counted, came", [
@@ -155,12 +182,102 @@ def test_the_stand_in_clicks_until_it_is_shown_a_mug(told, action):
     ("done", [], "broken"), ("paused", [True], "broken"),
 ])
 def test_a_trial_is_judged_by_what_the_page_counted(ended, counted, came):
-    assert came_to(ended, [{"counted": c} for c in counted]) == came
+    assert slow_click.result(ended, [{"counted": c} for c in counted]) == came
 
 
 @pytest.mark.parametrize("results, code", [(["right", "right"], 0), (["right", "too many"], 1), (["none"], 1),
                                            (["too many", "broken"], 2), ([], 2)])
 def test_a_run_with_a_broken_trial_says_nothing(results, code):
-    rows = [{"kind": "slow", "aim": "point", "result": r, "seconds": 3.0} for r in results]
-    assert judge(rows) == code
-    assert all(r in table(rows) for r in results)
+    assert judge([{"result": r} for r in results]) == code
+
+
+def test_the_table_has_a_line_for_each_kind_and_aim():
+    rows = [{"kind": kind, "aim": "point", "result": came, "seconds": s} for kind, came, s in
+            (("now", "right", 3.5), ("slow", "right", 4.0), ("slow", "too many", 6.0))]
+    lines = table(rows).splitlines()
+    assert len(lines) == 3 and lines[1].split() == ["now", "point", "right", "3.5"]
+    assert lines[2].split() == ["slow", "point", "right,", "too", "many", "4.0,", "6.0"]
+
+
+def test_the_first_look_ends_when_the_model_is_asked_next_after_the_click():
+    assert first_look_s([{"at": 10.0}, {"at": 14.0}], [8.0, 9.5, 11.5, 13.0]) == 1.5
+
+
+# ---- the run, with a page and a bridge that are played ---------------------------------------------------------------
+
+class Played:
+    """The browser and the bridge: each task clicks once, or again when the first click was lost, and asks the model once."""
+
+    def __init__(self, page: Shop, shopper: Shopper, ends_with: str = "done") -> None:
+        self.page, self.shopper, self.ends_with = page, shopper, ends_with
+        self.q: queue.Queue = queue.Queue()
+        self.sent: list[dict] = []
+        self.states: list[dict] = []
+        self.over = threading.Event()
+        threading.Thread(target=self._open, daemon=True).start()
+
+    def _post(self, **op) -> None:
+        urllib.request.urlopen(urllib.request.Request(self.page.url + "act", json.dumps(op).encode(), method="POST"))
+
+    def _open(self) -> None:
+        while not self.over.wait(0.01):
+            state = json.load(urllib.request.urlopen(self.page.url + "state"))
+            if state and state not in self.states:
+                self.states.append(state)
+                self._post(op="ready", n=state["n"], at=[100, 200])
+
+    def send(self, message: dict) -> None:
+        self.sent.append(message)
+        if message["type"] == "start":
+            state = self.states[-1]
+            for counted in [True] if state["counts"] else [False, True]:
+                self._post(op="click", n=state["n"], counted=counted, ms=0)
+            self.shopper.asked.append(time.monotonic() + 0.3)
+            other = {"type": "failed", "task": "another"}
+            for event in (other, {"type": "keys", "active": True}, {"type": "confirm", "id": 7}, {"type": self.ends_with}):
+                self.q.put((0.0, json.dumps({"task": message["task"], **event})))
+
+
+@pytest.fixture
+def played():
+    page, shopper = Shop(), Shopper()
+    page.start()
+    yield (one := Played(page, shopper))
+    one.over.set()
+    page.close()
+    shopper.close()
+
+
+def test_every_kind_and_aim_is_tried_and_the_late_answer_comes_after_the_measured_look(played, tmp_path):
+    with (tmp_path / "log").open("w") as log:
+        rows = list(trials(played, played.page, played.shopper, 1, log))
+    assert [(r["trial"], r["kind"], r["aim"]) for r in rows] == [
+        (1, "now", "element"), (2, "now", "point"), (3, "slow", "element"), (4, "slow", "point"), (5, "lost", "element"), (6, "lost", "point")]
+    assert {r["result"] for r in rows} == {"right"} and [len(r["clicks"]) for r in rows] == [1, 1, 1, 1, 2, 2]
+    assert [(s["counts"], s["after"] > 0) for s in played.states] == [(True, False)] * 2 + [(True, True)] * 2 + [(False, False)] * 2
+    assert all(0.2 + LATE_S < s["after"] / 1000 < 0.4 + LATE_S for s in played.states[2:4])
+    assert played.shopper.at == [100, 200]
+    assert played.sent[:3] == [{"type": "start", "task": "slow1", "text": TASK, "mode": "act"}, {"type": "keys_ready", "task": "slow1"},
+                               {"type": "answer", "task": "slow1", "id": 7, "allow": True}]
+
+
+def test_a_task_that_pauses_is_a_broken_trial(played, tmp_path):
+    played.ends_with = "paused"
+    with (tmp_path / "log").open("w") as log:
+        rows = list(trials(played, played.page, played.shopper, 1, log))
+    assert {r["result"] for r in rows} == {"broken"} and rows[2]["late_s"] == LATE_S
+
+
+def test_a_task_that_does_not_end_is_stopped(played, tmp_path, monkeypatch):
+    monkeypatch.setattr(slow_click, "TRIAL_S", 0.05)
+    monkeypatch.setattr(played, "q", queue.Queue())
+    monkeypatch.setattr(played, "send", played.sent.append)
+    with (tmp_path / "log").open("w") as log:
+        assert slow_click.ending(played, "slow1", log) == "no end"
+    assert played.sent[-1] == {"type": "stop", "task": "slow1"}
+
+
+def test_a_page_that_does_not_open_ends_the_run(monkeypatch):
+    monkeypatch.setattr(slow_click, "OPENS_WITHIN_S", 0.05)
+    with pytest.raises(SystemExit, match="trial 3"):
+        Shop().begin(3, True, 0.0)
