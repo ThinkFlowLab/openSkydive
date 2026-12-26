@@ -455,7 +455,8 @@ impl Plan {
     pub fn settle(&self, patience: Duration) {
         let until = Instant::now() + patience;
         let busy = || crate::one_copy::open(&self.lock).is_ok_and(|file| file.try_lock().is_err());
-        while self.lock.exists() && busy() && Instant::now() < until {
+        let patient = || !until.saturating_duration_since(Instant::now()).is_zero();
+        while self.lock.exists() && busy() && patient() {
             std::thread::sleep(Duration::from_millis(50));
         }
     }

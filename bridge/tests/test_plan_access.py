@@ -155,7 +155,7 @@ async def test_a_person_sees_why_the_task_waits_for_its_sign_in(monkeypatch):
     assert events == []
     await session.handle(Command("start", {"task": "t1", "text": "Go", "mode": "act"}))
     await asyncio.sleep(0.05)
-    assert events[-1].type == "step" and events[-1].fields["title"].code.startswith("chatgpt.waiting")
+    assert events[-1].type == "step" and events[-1].fields["title"].code.startswith("chatgpt.waiting") and events[-1].fields["dry"] is False
     app.answer(0)
     await asyncio.sleep(0.05)
     assert [event.type for event in events[-2:]] == ["thinking", "done"]
