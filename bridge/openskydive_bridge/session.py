@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Callable
 from uuid import uuid4
 
-from .agent_port import AgentPort
+from .agent_port import AgentPort, OnEvent
 from .arbiter import (VOICE, VOICE_HOLDS, VOICE_SOFT, Arbiter, new_instruction, pause_button, resume_button, stop, user_input, voice_pause,
                       voice_resume, voice_resume_after_hands, voice_soft_hold)
 from .app_notes import with_app_notes
@@ -27,6 +27,7 @@ from .messages import Message
 from .preamble import with_preamble
 from .hands import READY_TIMEOUT as HANDS_TIMEOUT
 from .keys import READY_TIMEOUT
+from .openjiuwen_shapes import AgentFailed
 from .protocol import Command, Event, StepAnswer
 from . import instant as instant_mod, live_openai, voice_screen
 from .instant import CachedWindowBinding, InstantStep, InstantTiming, TargetReader
@@ -378,10 +379,20 @@ class Session:
         """Runs a request; ``text``: its words, with what came before them when the agent has no memory of it."""
         self._clear_instant_cache()
         self._asked_for = command.text  # as typed or said: once done, a sentence said while it ran may follow it
+        await self._begin(command.task, self._request(command, text), self._agent, pictures=_shows_pictures(command),
+                          save=TextEditSave.requested(self._mode, command.text))
+
+    def _request(self, command: Command, text: str) -> str:
+        """What the agent gets for ``text``: the mode, the notes for its apps and the scope around it."""
         request = with_preamble(self._mode, _with_notes(command, text, self._scope), command.text,
                                 language=_language_name(command))
-        await self._begin(command.task, self._scope.instructions(request), self._agent, pictures=_shows_pictures(command),
-                          save=TextEditSave.requested(self._mode, command.text))
+        return self._scope.instructions(request)
+
+    def _say_model(self) -> None:
+        """The panel's label: which model this run asks."""
+        if self._task_model is not None:
+            model, brain = self._task_model
+            self._run.say("task_model", model=model, brain=brain)
 
     def _instant_worker_token(self) -> object:
         if self._driving is None:
@@ -488,6 +499,16 @@ class Session:
                 match_title=not tab_switch,
             )
 
+        async def hand_over(conversation_id: str, on_event: OnEvent, authorize: Authorizer) -> str:
+            """The agent does the request in this same run, so a pause, a stop and the questions stay as they are."""
+            if self._brain_stopped:
+                raise AgentFailed(BRAIN_PRIVATE)
+            self._instant_tasks.discard(command.task)
+            if self._mode == "act" and not self._background:
+                authorize.bring_forward_with(self._show)
+            self._say_model()
+            return await self._agent.run(self._request(command, command.text), conversation_id, on_event, authorize)
+
         run_log = (
             RunLog.start(self._run_log_folder, clock=time.perf_counter)
             if self._run_log_folder is not None
@@ -508,8 +529,11 @@ class Session:
             on_binding=save_binding,
             on_invalidate_binding=self._clear_instant_cache,
             holds_epoch=lambda: self._arbiter.epoch,
+            hand_over=hand_over,
+            steer=getattr(self._agent, "steer", None),
         )
         await self._begin(command.task, command.text, agent, pictures=_shows_pictures(command))
+
     def _steer(self, command: Command) -> bool:
         """A new instruction for the running task (a ``follow_up`` for it), typed or said: whether the agent took it.
         A question open now is withdrawn, answered no; the app hears ``steer`` taken or not_taken."""
@@ -1101,9 +1125,8 @@ class Session:
         if save is not None:
             request = save.guidance + "\n\n" + request
         run.say("thinking")
-        if self._task_model is not None and self._driver is None and not isinstance(agent, InstantAgent):
-            model, brain = self._task_model
-            run.say("task_model", model=model, brain=brain)  # the panel's label: which model this run asks
+        if self._driver is None and not isinstance(agent, InstantAgent):
+            self._say_model()
         if self._app_is_gone:
             return  # saying so found the app gone: no worker, no model call
         self._hold_at_start(said_before)  # after "thinking", so the panel shows the pause (review), before the first step

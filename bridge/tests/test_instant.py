@@ -676,6 +676,56 @@ async def test_acceptance_instant_verified_vs_sent_and_abort_summaries():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("code", ["missing", "incomplete"])
+async def test_a_window_the_driver_cannot_find_hands_the_request_to_the_agent_as_the_same_task(code):
+    """The driver may know the browser by another name: nothing was sent, so the agent does the request once."""
+    planner = RecordingPlanner()
+    desktop = FakeDesktop(reply_text=f"{ABORT_PREFIX}{code}")
+    events: list[Event] = []
+    session = Session(
+        planner,
+        lambda _: None,
+        confirm=True,
+        driving=Driving(desktop, lambda _: None),
+        scope=EveryApp(),
+        instant=True,
+        instant_target=lambda: Target("Google Chrome", window=101, title="Tab 1"),
+    )
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+    await session.handle(Command("start", {"task": "t1", "text": "next tab", "mode": "act"}))
+    done = await _wait_for(events, "done")
+    assert len(desktop.calls) == 1
+    assert len(planner.queries) == 1 and "next tab" in planner.queries[0]
+    assert (done.fields["task"], done.fields["summary"]) == ("t1", "Planner handled it.")
+    assert [event.type for event in events if event.type in ("done", "failed", "stopped")] == ["done"]
+    await session.handle(Command("follow_up", {"task": "t1", "text": "and again", "mode": "act"}))
+    while len(planner.queries) < 2:
+        await asyncio.sleep(0.005)
+    assert "next tab" not in planner.queries[1], "the agent has the request already, so no recap"
+    await session.close()
+
+
+@pytest.mark.asyncio
+async def test_a_window_no_longer_in_front_stops_and_is_not_handed_over():
+    planner = FailIfCalledPlanner()
+    events: list[Event] = []
+    session = Session(
+        planner,
+        lambda _: None,
+        confirm=True,
+        driving=Driving(FakeDesktop(reply_text=f"{ABORT_PREFIX}not_foreground"), lambda _: None),
+        scope=EveryApp(),
+        instant=True,
+        instant_target=lambda: Target("Google Chrome", window=101, title="Tab 1"),
+    )
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+    await session.handle(Command("start", {"task": "t1", "text": "next tab", "mode": "act"}))
+    done = await _wait_for(events, "done")
+    assert "no longer in the foreground" in done.fields["summary"]
+    await session.close()
+
+
+@pytest.mark.asyncio
 async def test_acceptance_same_browser_window_switch_during_confirmation_aborts_dispatch():
     """Switching from Chrome window 101 to Chrome window 202 while confirming must stop with 0 dispatches."""
     events: list[Event] = []
