@@ -12,7 +12,7 @@ from typing import Any
 from .driver_options import background_input
 from .protocol import MODES
 from .scope import Scope
-from .typed_text import title_without, typed_text
+from .typed_text import Typed, typed_text
 
 # Methods of the computer-use SDK that send input or change an application.
 INPUT_METHODS = (
@@ -717,13 +717,47 @@ def presses_keys(code: str) -> bool:
 
 # A password field, as the driver writes it in a tree. The Authorizer asks before a step types into one.
 SECRET = re.compile(r"Protected: true|安全文本栏|secure text", re.IGNORECASE)
-# A search box, an address bar or a command palette, by its role and name: Enter runs what is typed there. Terminals
-# and launchers are told by their program (runs_commands.py).
-RUNS_ITS_TEXT = re.compile(r"\b(?:search|command|address bar)\b|搜索|搜尋|命令|地址栏", re.IGNORECASE)
+_QUOTES = {"“": "”", "‘": "’", "「": "」", "『": "』", "«": "»", "„": "“”", "‚": "‘’", "《": "》", '"': '"', "'": "'", "`": "`"}
 
 
-def needs_confirmation(title: str, code: str, takes_over: bool = False, label: str = "", kept: bool = False,
-                       runs_typed: bool = False) -> bool:
+def _acts_said(title: str, typed: Typed) -> str:
+    """The title without the text that the step types, where it surely stands for that text: once, in quotes; or, with no
+    quotes, where it can be nothing else. All else in the title counts, also the same words a second time. A title that
+    is no more than a word to act on ("Name it Delete") and one of a step that clicks after typing are read whole."""
+    if not typed.ends or not typed.whole:
+        return title
+    title = unicodedata.normalize("NFC", title)
+    risky = [found.span() for words in _IN_TEXT for found in words.finditer(title)]
+    for text in typed.whole if risky else ():
+        said = [found.span(1) for found in re.finditer(f"(?=({unicodedata.normalize('NFC', text)}))", title) if found[1]]
+        for start, end in said:
+            opening = title[start - 1:start]
+            if opening and title[end:end + 1] and title[end] in _QUOTES.get(opening, "") and (
+                    opening != title[end] or title.count(opening, 0, start) % 2):
+                return title[:start] + title[end:]
+        if len(said) != 1 or not re.search(r"\w", title[:said[0][0]] + title[said[0][1]:]):
+            continue
+        start, end = said[0]
+        if _in_a_word(title, start) or _in_a_word(title, end) or title[start - 1:start] in _QUOTES and start:
+            continue
+        # Each word to act on that it holds is whole in it, and only a part of it.
+        if all(end <= first or last <= start or (start <= first and last <= end and (first, last) != (start, end))
+               for first, last in risky):
+            return title[:start] + " " + title[end:]
+    return title
+
+
+def _in_a_word(title: str, at: int) -> bool:
+    """Whether a place is inside a word, in a script that puts spaces between words."""
+    beside = title[at - 1:at + 1] if at else ""
+    return len(beside) == 2 and all(re.match(r"\w", one) and not _NO_SPACES.match(one) for one in beside)
+
+
+# Chinese, Japanese (also its long-vowel mark) and Thai letters, which stand with no space between words.
+_NO_SPACES = re.compile("[\u0e00-\u0e7f\u3005-\u3007\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\U00020000-\U0003ffff]")
+
+
+def needs_confirmation(title: str, code: str, takes_over: bool = False, label: str = "", kept: bool = False) -> bool:
     """Whether the user should be asked before this call runs.
 
     Best effort: it reads the words the model chose for the step, and ``label``, what the app showed on
@@ -733,15 +767,11 @@ def needs_confirmation(title: str, code: str, takes_over: bool = False, label: s
     words not above. The text a step only types is no word for what it does (typed_text.py).
     takes_over: the caller already counts this step as taking over (see Authorizer).
     kept: the code uses a name an earlier step left that may send input (kept_names.py).
-    runs_typed: it types where Enter runs the text (a search box, a command palette): there the text counts too.
     """
     if not _sends(code, kept):
         return False
-    acts = code
-    if not runs_typed:
-        typed = typed_text(code)
-        title, acts = title_without(title, typed), typed.code
-    return (takes_over or takes_over_input(code) or risky_words(title) or risky_words(acts)
+    typed = typed_text(code)
+    return (takes_over or takes_over_input(code) or risky_words(_acts_said(title, typed)) or risky_words(typed.code)
             or risky_element(label))
 
 
@@ -767,11 +797,9 @@ class Gate:
         return self._mode
 
     def check(self, title: str, code: str, takes_over: bool = False, *, risky: bool = False,
-              label: str = "", always_ask: bool = False, kept: bool = False,
-              runs_typed: bool = False) -> Decision | OutOfScope:
+              label: str = "", always_ask: bool = False, kept: bool = False) -> Decision | OutOfScope:
         """``always_ask``: ask even with confirmations off (repeated clicking that holds your mouse a while).
-        ``kept``: the code uses a name an earlier step left that may send input (kept_names.py).
-        ``runs_typed``: see ``needs_confirmation``."""
+        ``kept``: the code uses a name an earlier step left that may send input (kept_names.py)."""
         sends = _sends(code, kept)
         # Input never runs outside act mode, so it is shown as the plan or the guide whatever it reaches.
         if sends and self._mode != "act":
@@ -787,7 +815,6 @@ class Gate:
             return Decision.ALLOW
         if always_ask:
             return Decision.CONFIRM
-        if self._confirm_all or (self._confirm and (risky or needs_confirmation(
-                title, code, takes_over, label, kept, runs_typed))):
+        if self._confirm_all or (self._confirm and (risky or needs_confirmation(title, code, takes_over, label, kept))):
             return Decision.CONFIRM
         return Decision.ALLOW
