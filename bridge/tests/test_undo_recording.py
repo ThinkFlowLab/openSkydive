@@ -6,7 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from openskydive_bridge import undo_recording
+from openskydive_bridge import code_loop, undo_recording
+from openskydive_bridge.arbiter import pause_button
 from openskydive_bridge.live_brain import translate
 from openskydive_bridge.plan_steps import Expect, Step, step_code
 from openskydive_bridge.real_agent import RealAgent
@@ -38,6 +39,7 @@ class Window:
         self.old_texts: dict[int, list[str]] = {}
         self.has_text = True
         self.fails = False
+        self.slow_after_typing = False
         self.resets = 0
         self.success = True
         self._one = asyncio.Lock()
@@ -85,11 +87,14 @@ class Window:
         async with self._one:
             if "slow" in inputs["title"]:
                 await asyncio.sleep(30)
-            return SimpleNamespace(data={"content": self._run(inputs["code"]) + TREE}, error=None, success=self.success)
+            content = self._run(inputs["code"]) + TREE
+            if self.slow_after_typing:
+                self.reads_until, self.reading = asyncio.Event(), asyncio.Event()
+            return SimpleNamespace(data={"content": content}, error=None, success=self.success)
 
 
 class Task:
-    def __init__(self, tree=TREE):
+    def __init__(self, app="Shop"):
         self.window = Window()
         self.agent = RealAgent({})
         self.toolkit = SimpleNamespace(call=self.window.call, connection=SimpleNamespace(call=self.window.connection_call))
@@ -99,8 +104,8 @@ class Task:
         self.agent._authorize = self.authorize
         self.marks: list[tuple[str, dict]] = []
         self.agent._mark = lambda event, **fields: self.marks.append((event, fields))
-        self.authorize.saw(tree)
-        self.agent.ledger.given('computer.app("Shop").read(view="tree", full=True)', tree)
+        self.authorize.saw(TREE)
+        self.agent.ledger.given(f'computer.app({app!r}).read(view="tree", full=True)', TREE)
         self.agent.ledger.plan()
 
     async def step(self, code, title="Type", plan_step=False):
@@ -133,21 +138,15 @@ async def test_a_plan_step_is_kept_with_the_text_before_and_after():
 
 
 async def test_an_action_of_the_live_model_is_kept_under_the_app_s_name():
-    task = Task()
+    task = Task(app=7)
     task.agent.ledger.app_names.listed = {7: ("Shop", ("Orders",), 1)}
-    task.authorize.keep_names_of(task.agent.ledger.labels, task.agent.ledger.app_names)
-    task.authorize.saw(TREE)
-    call = translate("type", {"app": 7, "title": "Name", "text": "Ada", "element": 5}, None, read=False)
-    task.agent.ledger.given('computer.app(7).read(view="tree", full=True)', TREE)
-    task.agent.ledger.plan()
-    await task.step(call["code"])
+    task.authorize.keep_names_of(task.authorize._labels, task.agent.ledger.app_names)
+    await task.step(translate("type", {"app": 7, "title": "Name", "text": "Ada", "element": 5}, None, read=False)["code"])
     assert task.kept == ADA and task.undo.fields[0].app == "Shop"
 
 
 async def test_an_app_whose_name_is_not_known_is_left_out():
-    task = Task()
-    task.agent.ledger.given('computer.app(7).read(view="tree", full=True)', TREE)
-    task.agent.ledger.plan()
+    task = Task(app=7)
     await task.step('computer.app(7).element(5).type_text("Ada")')
     assert task.undo.not_kept == [NotKept("text field Name", Why.APP_UNKNOWN)]
     assert task.read == set() and task.window.fields[5] == "Ada"
@@ -239,16 +238,8 @@ async def test_a_slow_read_does_not_hold_up_or_repeat_the_typing_and_is_not_canc
 async def test_a_slow_read_after_the_typing_does_not_hold_up_its_result(monkeypatch):
     monkeypatch.setattr(undo_recording, "SLOW_S", 0.02)
     task = Task()
-    real = task.window.call
-
-    async def then_slow(name, inputs):
-        out = await real(name, inputs)
-        task.window.reads_until = asyncio.Event()
-        return out
-
-    task.agent._refresh_apps(SimpleNamespace(call=then_slow, connection=task.toolkit.connection))
-    assert await task.authorize("Type", NAME) is None
-    out = await asyncio.wait_for(task.agent._limited_call(then_slow, "computer_use", {"title": "Type", "code": NAME}), 1)
+    task.window.slow_after_typing = True
+    out = await asyncio.wait_for(task.step(NAME), 1)
     assert out.success and task.undo.not_kept == [NotKept("text field Name", Why.UNREAD)]
     assert task.undo.stopped, "no more reads while one is still going"
     task.window.reads_until.set()
@@ -259,8 +250,6 @@ async def test_a_pause_during_the_read_keeps_the_text_from_being_typed():
     task.window.reads_until = asyncio.Event()
     typing = asyncio.ensure_future(task.step(NAME))
     await task.window.reading.wait()
-    from openskydive_bridge.arbiter import pause_button
-
     task.arbiter.signal(pause_button("Paused"), running=True)
     task.window.reads_until.set()
     out = await asyncio.wait_for(typing, 2)
@@ -283,8 +272,6 @@ async def test_a_stop_during_the_read_gives_back_what_the_yes_held():
 
 
 async def test_typing_that_was_cut_is_said_and_not_kept(monkeypatch):
-    from openskydive_bridge import code_loop
-
     monkeypatch.setattr(code_loop, "INPUT_CALL_LIMIT", 0.05)
     task = Task()
     out = await task.step(NAME, "slow")
@@ -302,16 +289,8 @@ async def test_an_error_in_keeping_the_text_does_not_lose_the_call_s_result(capl
 
 async def test_a_stop_during_the_read_after_the_typing_says_the_text_is_unsure():
     task = Task()
-    task.window.fields[5] = "Bo"
-    real = task.window.call
-
-    async def then_slow(name, inputs):
-        out = await real(name, inputs)
-        task.window.reads_until, task.window.reading = asyncio.Event(), asyncio.Event()
-        return out
-
-    assert await task.authorize("Type", NAME) is None
-    typing = asyncio.ensure_future(task.agent._limited_call(then_slow, "computer_use", {"title": "Type", "code": NAME}))
+    task.window.slow_after_typing = True
+    typing = asyncio.ensure_future(task.step(NAME))
     while task.window.reads_until is None:
         await asyncio.sleep(0)
     await task.window.reading.wait()

@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from openskydive_bridge.app_bindings import Bindings
 from openskydive_bridge.live_brain import translate
 from openskydive_bridge.plan_steps import Expect, Step, step_code
 from openskydive_bridge.undo_log import (MAX_FIELDS, Field, NotKept, UndoLog, Why, may_be_secret, read_code, texts,
@@ -38,8 +39,6 @@ def test_the_fields_a_call_types_into_and_whether_it_does_more(code, fields, oth
 
 
 def test_a_field_of_an_app_that_an_earlier_call_named_is_found():
-    from openskydive_bridge.app_bindings import Bindings
-
     names = Bindings()
     names.ran('app = computer.app("Orders")', 1, whole=True)
     assert typed_fields('app.element(5).type_text("Ada")', names.names(1)) == ([("Orders", 5)], False)
@@ -73,21 +72,19 @@ def test_an_answer_that_is_no_text_is_not_read():
     assert texts("nothing") == {}
 
 
-@pytest.mark.parametrize("words", [
-    "text field Name, Protected: true",  # the mark the driver writes on all three systems
-    "安全文本栏 (text-input) Anmeldung", "secure text field Login",
-    "text field New password", "text field user_password", "entry Passwort", "文本栏 密码", "entry पासवर्ड", "edit PIN", "text field CVV",
+@pytest.mark.parametrize("words, secret", [
+    *((words, True) for words in (
+        "text field Name, Protected: true",  # the mark the driver writes on all three systems
+        "安全文本栏 (text-input) Anmeldung", "secure text field Login", "text field New password", "text field user_password",
+        "entry Passwort", "文本栏 密码", "entry पासवर्ड", "edit PIN", "text field CVV")),
+    *((words, False) for words in (
+        "text field Name", 'text field Shipping, Value: "my password is old"', "entry Opinion")),
 ])
-def test_a_field_that_may_hold_a_password_is_told_by_its_mark_or_its_name(words):
-    assert may_be_secret(["text field Name", words])
+def test_a_field_that_may_hold_a_password_is_told_by_its_mark_or_its_name(words, secret):
+    assert may_be_secret(["text field Name", words]) is secret
 
 
-@pytest.mark.parametrize("words", ["text field Name", 'text field Shipping, Value: "my password is old"', "entry Opinion"])
-def test_other_fields_are_not_taken_for_one(words):
-    assert not may_be_secret([words])
-
-
-def test_no_words_known_of_a_field_count_as_a_password():
+def test_a_field_nothing_is_known_of_counts_as_a_password():
     assert may_be_secret([])
 
 
@@ -126,52 +123,28 @@ def field(before, after, number=5, session=0):
     return Field("Orders", ("text field Name",), "Orders", before, after, (session, number))
 
 
-def test_several_steps_into_one_field_keep_the_text_from_before_the_first():
+@pytest.mark.parametrize("steps, kept", [
+    pytest.param([("", "Ada", 5), ("", "2", 6), ("Ada", "Ada P", 5)], [("", "2"), ("", "Ada P")], id="one field again"),
+    pytest.param([("", "Ada", 5), ("Ada, edited", "Ada P", 5)], [("", "Ada"), ("Ada, edited", "Ada P")], id="changed by somebody in between"),
+    pytest.param([("", "Ada", 5), ("Ada", "", 5)], [], id="back to what it was"),
+    pytest.param([("", "Ada", 5), ("Ada", "Ada P", 5, 1)], [("", "Ada"), ("Ada", "Ada P")], id="the same number after a driver reset"),
+])
+def test_steps_into_one_field_keep_the_text_from_before_the_first(steps, kept):
     log = UndoLog()
-    log.add(field("", "Ada"))
-    log.add(field("", "2", number=6))
-    log.add(field("Ada", "Ada P"))
-    assert [(f.key[1], f.before, f.after) for f in log.fields] == [(6, "", "2"), (5, "", "Ada P")]
+    for step in steps:
+        log.add(field(*step))
+    assert [(f.before, f.after) for f in log.fields] == kept
 
 
-def test_a_change_by_somebody_else_in_between_is_not_joined():
-    log = UndoLog()
-    log.add(field("", "Ada"))
-    log.add(field("Ada, edited", "Ada P"))
-    assert [(f.before, f.after) for f in log.fields] == [("", "Ada"), ("Ada, edited", "Ada P")]
-
-
-def test_the_same_number_after_a_driver_reset_is_another_field():
-    log = UndoLog()
-    log.add(field("", "Ada"))
-    log.add(field("Ada", "Ada P", session=1))
-    assert len(log.fields) == 2
-
-
-def test_a_field_typed_back_to_what_it_was_leaves_nothing_to_undo():
-    log = UndoLog()
-    log.add(field("", "Ada"))
-    log.add(field("Ada", ""))
-    assert log.fields == []
-
-
-def test_the_record_is_bounded_and_says_what_it_left_out():
+def test_the_record_is_bounded_says_so_and_can_be_cleared():
     log = UndoLog()
     for number in range(MAX_FIELDS + 5):
         log.add(field("", "x", number=number))
         log.leave_out("text field N", Why.UNREAD)
         log.did_more("Click")
     assert len(log.fields) == len(log.not_kept) == len(log.others) == MAX_FIELDS
-    assert log.fields[0].key == (0, 0)
+    assert (log.fields[0].key, log.not_kept[0], log.others[0]) == ((0, 0), NotKept("text field N", Why.UNREAD), "Click")
     assert log.dropped
-
-
-def test_clearing_forgets_everything():
-    log = UndoLog()
-    log.add(field("", "Ada"))
-    log.leave_out("text field N", Why.CUT)
-    log.did_more("Click")
-    assert log.not_kept == [NotKept("text field N", Why.CUT)] and log.others == ["Click"]
-    log.stopped = log.dropped = True
+    log.stopped = True
     log.clear()
     assert (log.fields, log.not_kept, log.others, log.stopped, log.dropped) == ([], [], [], False, False)

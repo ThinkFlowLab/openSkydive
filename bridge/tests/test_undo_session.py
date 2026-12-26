@@ -9,12 +9,8 @@ from openskydive_bridge.instant import Target
 from openskydive_bridge.session import Session
 from openskydive_bridge.scope import EveryApp
 from openskydive_bridge.undo_log import Field, Why
-from tests.test_instant import FakeDesktop
+from tests.test_instant import FakeDesktop, _auto_ack_keys, _wait_for
 from tests.test_session import CLICK, Overlay, Scripted, command, plays
-
-
-def typed(before, after="Ada"):
-    return Field("Shop", ("text field Name",), "Orders", before, after, (0, 5))
 
 
 def types(before, *, hangs=False, seen=None):
@@ -22,7 +18,7 @@ def types(before, *, hangs=False, seen=None):
         if seen is not None:
             seen.append(authorize.undo)
         if authorize.undo is not None:
-            authorize.undo.add(typed(before))
+            authorize.undo.add(Field("Shop", ("text field Name",), "Orders", before, "Ada", (0, 5)))
             authorize.undo.leave_out("text field N", Why.UNREAD)
         if hangs:
             await asyncio.sleep(30)
@@ -68,20 +64,14 @@ async def test_a_dry_run_keeps_nothing_and_leaves_the_record():
     assert seen == [None] and kept(overlay) == ["a"]
 
 
-@pytest.mark.parametrize("on", [True, False])
-async def test_private_mode_forgets_the_typing(on):
+@pytest.mark.parametrize("end", [
+    lambda overlay: overlay.send("private_mode", on=True), lambda overlay: overlay.send("private_mode", on=False),
+    lambda overlay: overlay.session.close()], ids=["private mode on", "private mode off", "the app quits"])
+async def test_private_mode_and_quitting_forget_the_typing(end):
     overlay = Overlay(Scripted(types("a")))
     await overlay.start()
     await overlay.until("done")
-    await overlay.send("private_mode", on=on)
-    assert kept(overlay) == []
-
-
-async def test_closing_forgets_the_typing():
-    overlay = Overlay(Scripted(types("a")))
-    await overlay.start()
-    await overlay.until("done")
-    await overlay.session.close()
+    await end(overlay)
     assert kept(overlay) == [] and overlay.session._undo_until is None  # noqa: SLF001
 
 
@@ -101,29 +91,17 @@ async def test_the_typing_is_forgotten_after_a_while_counted_from_its_own_reques
     assert kept(overlay) == [], "nor does a dry run make it last longer"
 
 
-async def driving_session(agent, events, monkeypatch):
-    monkeypatch.setattr(session_module, "PLATFORM", "darwin", raising=False)
-    return Session(agent, events.append, scope=EveryApp(), driving=Driving(FakeDesktop(), lambda _: None), instant=True,
-                   instant_target=lambda: Target("Google Chrome", window=101, title="Docs"))
-
-
 async def test_a_command_without_a_model_leaves_the_record_and_a_driven_task_does_not(monkeypatch):
-    events, ends = [], lambda: [e.type for e in events if e.type in ("done", "failed")]
-    session = await driving_session(Scripted(types("a")), events, monkeypatch)
-    session._emit = session._to_the_app(lambda event: (events.append(event), asyncio.ensure_future(session.handle(  # noqa: SLF001
-        command("keys_ready", task=event.fields["task"]))) if event.type == "keys" and event.fields["active"] else None))
-
-    async def until(count):
-        async with asyncio.timeout(3):
-            while len(ends()) < count:
-                await asyncio.sleep(0.002)
-
-    await session.handle(command("start", task="t1", text="Add an order", mode="act"))
-    await until(1)
-    await session.handle(command("start", task="t2", text="next tab", mode="act"))
-    await until(2)
-    assert session._driving.desktop.calls, "the command ran without the model"  # noqa: SLF001
-    assert [f.before for f in session._undo.fields] == ["a"]  # noqa: SLF001
+    monkeypatch.setattr(session_module, "PLATFORM", "darwin")
+    events, desktop = [], FakeDesktop()
+    session = Session(Scripted(types("a")), lambda _: None, scope=EveryApp(), driving=Driving(desktop, lambda _: None),
+                      instant=True, instant_target=lambda: Target("Google Chrome", window=101, title="Docs"))
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))  # noqa: SLF001
+    for task, text in (("t1", "Add an order"), ("t2", "next tab")):
+        events.clear()
+        await session.handle(command("start", task=task, text=text, mode="act"))
+        await _wait_for(events, "done")
+    assert desktop.calls and [f.before for f in session._undo.fields] == ["a"]  # noqa: SLF001
     await session.handle(command("drive", task="t3", text="Another agent's", mode="act"))
     assert session._undo.fields == [] and session._authorize.undo is None  # noqa: SLF001
     await session.close()
