@@ -60,14 +60,18 @@ def bundle(path: str) -> Bundle:
     types = info.get("CFBundleDocumentTypes")
     shell = any(isinstance(kind, dict) and kind.get("CFBundleTypeRole") == "Shell"
                 and _executables(kind) for kind in (types if isinstance(types, list) else []))
-    return Bundle(path, str(info.get("CFBundleIdentifier") or ""),
+    return Bundle(path, next(iter(_strings(info.get("CFBundleIdentifier"))), ""),
                   names([path, Path(path).name], [n for n in shown if isinstance(n, str)]), shell,
                   info.get("LSApplicationCategoryType") == "public.app-category.developer-tools", bool(raw) and table is None)
 
 
+def _strings(value: object) -> list[str]:
+    """The strings in a list from a property list, or the one that stands in its place. Anything else is left out."""
+    return [one for one in (value if isinstance(value, list) else [value]) if isinstance(one, str)]
+
+
 def _executables(kind: dict) -> bool:
-    types, endings = ([str(one) for one in value] if isinstance(value := kind.get(key), list) else [str(value)]
-                      for key in ("LSItemContentTypes", "CFBundleTypeExtensions"))
+    types, endings = _strings(kind.get("LSItemContentTypes")), _strings(kind.get("CFBundleTypeExtensions"))
     return "public.unix-executable" in types or "command" in endings or "tool" in endings
 
 

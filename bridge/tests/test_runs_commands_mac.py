@@ -182,6 +182,16 @@ def test_a_broken_file_of_names_only_leaves_out_its_names(mac, place, raw):
     assert "terminal" in apps.commands and {"broken", "com.example.broken", "notes"} <= apps.others
 
 
+def test_a_number_too_long_to_write_does_not_stop_the_reading(tmp_path):
+    path = app(tmp_path, "Term", "com.example.term")
+    long = "<integer>0x" + "f" * 5000 + "</integer>"
+    Path(path, "Contents/Info.plist").write_text(
+        f"<plist><dict><key>CFBundleIdentifier</key>{long}<key>CFBundleDocumentTypes</key><array><dict><key>CFBundleTypeRole</key>"
+        f"<string>Shell</string><key>LSItemContentTypes</key><array>{long}<string>public.unix-executable</string></array></dict></array>"
+        "</dict></plist>")
+    assert (bundle(path).id, bundle(path).shell, bundle(path).unread) == ("", True, False)
+
+
 @pytest.mark.parametrize("types", (7, "public.unix-executable", [1, "public.unix-executable"], None))
 def test_file_types_of_another_kind_do_not_stop_the_reading(tmp_path, types):
     kind = {"CFBundleTypeRole": "Shell", **({} if types is None else {"LSItemContentTypes": types})}
