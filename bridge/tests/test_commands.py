@@ -1,15 +1,20 @@
 """Every instant command, whatever its module: its words are its own, it can run on each system, and its texts exist."""
 
+import contextlib
+import io
 import json
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from openskydive_bridge import code_check, commands
 from openskydive_bridge.commands.shortcut import Shortcut, ctrl_or_cmd, everywhere, sentence
 from openskydive_bridge.gate import keys_to_front, takes_over_input
-from openskydive_bridge.instant import VERIFIED_PLATFORMS, Intent, Target, build_step, match, plan
+from openskydive_bridge.instant import (
+    ABORT_PREFIX, MARKER_SENT, MARKER_VERIFIED, VERIFIED_PLATFORMS, Intent, Target, build_step, match, plan,
+)
 from openskydive_bridge.plan_steps import unreadable_chord
 from openskydive_bridge.scope import EveryApp, OneApp
 
@@ -54,8 +59,8 @@ def test_a_sentence_matches_as_a_whole_in_any_of_its_ways():
 
 
 def test_keys_by_system():
-    assert ctrl_or_cmd("r") == {"darwin": "cmd+r", "win32": "ctrl+r"}
-    assert everywhere("end") == {"darwin": "end", "win32": "end"}
+    assert ctrl_or_cmd("r") == {"darwin": "cmd+r", "win32": "ctrl+r", "linux": "ctrl+r"}
+    assert everywhere("end") == {"darwin": "end", "win32": "end", "linux": "end"}
 
 
 def test_a_command_for_some_browsers_is_none_in_the_others():
@@ -105,7 +110,7 @@ def test_a_negation_a_question_or_a_second_wish_is_for_the_model(words):
     assert match(words) is None
 
 
-CHROME = Target("Google Chrome", window=7, title="Docs - Google Chrome", visible_count=1)
+CHROME = Target("Google Chrome", window=7, title="Docs - Google Chrome", visible_count=1, program="chrome")
 
 
 @pytest.mark.parametrize("cached", (None, (3, 4)))
@@ -133,3 +138,71 @@ def test_only_closing_a_tab_asks_first():
 def test_a_browser_with_other_keys_for_it_gets_the_model():
     assert plan("show the downloads", target=Target("Safari", window=7), scope=EveryApp(), platform="darwin") is None
     assert plan("show the downloads", target=CHROME, scope=EveryApp(), platform="darwin") is not None
+
+
+class LinuxApp:
+    """An app as the Linux driver gives it: a read names its windows, and a key may change a title."""
+
+    def __init__(self, titles: list[str], after: list[str]):
+        self._titles, self._after, self.sent = titles, after, []
+
+    def read(self, *, view: str) -> SimpleNamespace:
+        lines = [f'Window {ref}: {json.dumps(title, ensure_ascii=False)} (not expanded); window={ref}' for ref, title in enumerate(self._titles)]
+        return SimpleNamespace(text="\n".join(['App: "Google-chrome".', *lines, "Tree: not expanded."]))
+
+    def press_key(self, keys: str, *, window: int) -> None:
+        self.sent.append((keys, window))
+        self._titles = self._after
+
+
+def run_on_linux(words: str, titles: list[str], after: list[str]) -> tuple[list[tuple[str, int]], str]:
+    chrome = Target("chrome", window=9, title='Say "hi" - Google Chrome', program="Google-chrome")
+    step = plan(words, target=chrome, scope=EveryApp(), platform="linux")
+    assert step is not None
+    app, said = LinuxApp(titles, after), io.StringIO()
+    asked: list[str] = []
+    computer = SimpleNamespace(app=lambda name: asked.append(name) or app)
+    with contextlib.redirect_stdout(said):
+        exec(step.code, {"computer": computer})  # noqa: S102 - our own generated code
+    assert asked == ["Google-chrome"]
+    return app.sent, said.getvalue()
+
+
+HI, OTHER = 'Say "hi" - Google Chrome', "Other - Google Chrome"
+
+
+@pytest.mark.parametrize("words, titles, after, sent, said", (
+    ("next tab", [OTHER, HI], [OTHER, "New - Google Chrome"], [("ctrl+tab", 1)], MARKER_VERIFIED),
+    ("next tab", [OTHER, HI], [OTHER, HI], [("ctrl+tab", 1)], MARKER_SENT),
+    ("next tab", [HI, OTHER], [OTHER], [("ctrl+tab", 0)], MARKER_VERIFIED),
+    ("zoom in", [HI], ["New"], [("ctrl+=", 0)], MARKER_SENT),
+    ("scroll down a little", [OTHER, HI], [OTHER, HI], [("down", 1)] * 4, MARKER_SENT),
+    ("next tab", [OTHER], [], [], ABORT_PREFIX + "missing"),
+    ("next tab", [HI, HI], [], [], ABORT_PREFIX + "ambiguous"),
+    ("next tab", ["More: " + HI], [], [], ABORT_PREFIX + "missing"),
+))
+def test_linux_sends_the_keys_to_the_window_with_that_title_or_nowhere(words, titles, after, sent, said):
+    keys, printed = run_on_linux(words, titles, after)
+    assert keys == sent
+    assert said in printed.splitlines()
+
+
+def test_an_app_the_linux_driver_cannot_read_gets_no_key():
+    step = plan("next tab", target=Target("chrome", 9, HI, program="Google-chrome"), scope=EveryApp(), platform="linux")
+
+    def unreadable(**_: str) -> None:
+        raise RuntimeError("Application selector has no unique match")
+
+    said, app = io.StringIO(), SimpleNamespace(read=unreadable)
+    with contextlib.redirect_stdout(said):
+        exec(step.code, {"computer": SimpleNamespace(app=lambda name: app)})  # noqa: S102 - our own generated code
+    assert ABORT_PREFIX + "missing" in said.getvalue().splitlines()
+
+
+@pytest.mark.parametrize("target, scope", (
+    (Target("chrome", 9, HI), EveryApp()),
+    (Target("chrome", 9, None, program="Google-chrome"), EveryApp()),
+    (Target("chrome", 9, HI, program="Google-chrome"), OneApp("chrome")),
+))
+def test_linux_needs_the_class_and_the_title_and_has_no_private_mode(target, scope):
+    assert plan("next tab", target=target, scope=scope, platform="linux") is None

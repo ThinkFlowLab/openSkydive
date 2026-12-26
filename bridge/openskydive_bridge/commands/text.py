@@ -1,6 +1,6 @@
 """What is selected or typed in the page."""
 
-from .shortcut import Shortcut, ctrl_or_cmd, sentence
+from .shortcut import Shortcut, by_system, ctrl_or_cmd, sentence
 
 COMMANDS = (
     Shortcut(
@@ -36,7 +36,7 @@ COMMANDS = (
     Shortcut(
         "redo",
         sentence(r"redo(?: (?:that|it|this|the last change))?", r"重做(?:上一步)?"),
-        {"darwin": "cmd+shift+z", "win32": "ctrl+y"},
+        by_system("cmd+shift+z", "ctrl+y"),
         step="redo", step_zh="重做", done="redo", done_zh="已重做。",
     ),
 )

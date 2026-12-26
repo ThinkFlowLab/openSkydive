@@ -51,7 +51,7 @@ from .scope import OneApp, Scope
 
 SWITCH = "OPENSKYDIVE_INSTANT"
 MAX_CHARS = 80
-VERIFIED_PLATFORMS = frozenset({"darwin", "win32"})
+VERIFIED_PLATFORMS = frozenset({"darwin", "win32", "linux"})
 
 ABORT_PREFIX = "INSTANT_ABORT:"
 MARKER_VERIFIED = "INSTANT_VERIFIED"
@@ -139,8 +139,9 @@ class Target:
     ``visible_count`` is the number of on-screen normal windows of ``app`` observed in WindowServer
     Z-order when ``window`` was frontmost (macOS), allowing safe front-window binding when the
     bridge process itself lacks Screen Recording permission for window titles.
-    ``program`` is the program's file name without its ending (Windows). The driver finds every window by it, while the name
-    it shows for a window is the app's ID when a browser runs with a profile of its own.
+    ``program`` is what the driver finds the app's windows by, where that is not ``app``. On Windows it is the program's file
+    name without its ending: the name the driver shows is the app's ID when a browser runs with a profile of its own. On
+    Linux it is the class of the window.
     ``driver_window`` is an optional pre-resolved driver window ref (for callers/tests).
     """
 
@@ -511,6 +512,34 @@ def _build_cached_every_app_code(
     ])
 
 
+def _build_linux_code(app_class: str, chord: str, title: str, *, verify_tab_change: bool, times: int) -> str:
+    """For Linux, whose driver has no list of windows: a read of the app names them, and the keys go to the one with ``title``."""
+    return "\n".join([
+        "import time",
+        f"wanted = {json.dumps(json.dumps(title, ensure_ascii=False), ensure_ascii=False)}",
+        f"app = computer.app({json.dumps(app_class, ensure_ascii=False)})",
+        "def windows():",
+        "    lines = [line for line in app.read(view='tree').text.splitlines() if line.startswith('Window ') and 'window=' in line]",
+        "    return {int(line.rsplit('window=', 1)[1].split()[0].rstrip('.;,')): wanted in line for line in lines}",
+        "t0 = time.perf_counter()",
+        "try:",
+        "    found = [ref for ref, same in windows().items() if same]",
+        "except Exception:",
+        "    found = []",
+        "lookup_ms = (time.perf_counter() - t0) * 1000.0",
+        "if len(found) != 1:",
+        f"    print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)))",
+        f"    print({json.dumps(ABORT_PREFIX)} + ('ambiguous' if found else 'missing'))",
+        "else:",
+        "    t1 = time.perf_counter()",
+        *_presses("app", chord, ", window=found[0]", times, "    "),
+        "    input_ms = (time.perf_counter() - t1) * 1000.0",
+        f"    print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)) + ' input=' + str(round(input_ms, 1)))",
+        *([f"    print({json.dumps(MARKER_VERIFIED)} if windows().get(found[0]) is False else {json.dumps(MARKER_SENT)})"]
+          if verify_tab_change else [f"    print({json.dumps(MARKER_SENT)})"]),
+    ])
+
+
 def _build_one_app_code(app_name: str, chord: str, title: str | None, times: int) -> str:
     """Build a Private-mode (OneApp) script using only ``computer.app(app_name)``.
 
@@ -577,7 +606,12 @@ def build_step(
     clean_title = target.title.strip() if isinstance(target.title, str) and target.title.strip() else None
     used_cache = False
     skip_observe = False
-    if isinstance(scope, OneApp):
+    if plat == "linux":
+        if isinstance(scope, OneApp) or target.program is None or clean_title is None:
+            return None
+        code = _build_linux_code(
+            target.program, chord, clean_title, verify_tab_change=intent.command.retitles, times=intent.command.times)
+    elif isinstance(scope, OneApp):
         code = _build_one_app_code(app_name, chord, clean_title, intent.command.times)
     else:
         verify_tab = intent.command.retitles
@@ -1017,7 +1051,9 @@ def _linux_target_reader() -> TargetReader | None:
                 name = fh.read().strip()
             if not name or name.casefold() == OWN_PROGRAM:
                 return None
-            return Target(app=name, window=win_id)
+            classes = display.texts(win_id, "WM_CLASS")
+            title = display.text(win_id, "_NET_WM_NAME")
+            return Target(app=name, window=win_id, title=(title or "").strip() or None, program=classes[-1] if classes else None)
         except (OSError, ValueError):
             return None
 
