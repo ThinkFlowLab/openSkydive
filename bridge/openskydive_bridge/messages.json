@@ -402,7 +402,16 @@
     "tab5": "Switched to tab 5.",
     "tab6": "Switched to tab 6.",
     "tab7": "Switched to tab 7.",
-    "tab8": "Switched to tab 8."
+    "tab8": "Switched to tab 8.",
+    "time": "It is {clock}.",
+    "today1": "Today is Monday, {date}.",
+    "today2": "Today is Tuesday, {date}.",
+    "today3": "Today is Wednesday, {date}.",
+    "today4": "Today is Thursday, {date}.",
+    "today5": "Today is Friday, {date}.",
+    "today6": "Today is Saturday, {date}.",
+    "today7": "Today is Sunday, {date}.",
+    "result": "{result}."
   },
   "undo": {
     "putBack": "Put back the text in {fields}.",
