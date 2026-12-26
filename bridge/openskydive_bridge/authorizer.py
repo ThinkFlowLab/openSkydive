@@ -574,8 +574,8 @@ class Authorizer:
         continuing = continues_drag(code, self._drags)  # the same drag, asked about when it began
         taking_over = takes_over_input(code) or (self._missed and is_input(code) and not continuing)
         looked = time.monotonic()
-        reading, command, untold = (await self._runs_command(code) if repeat is None or always_ask
-                                    else (None, None, None))
+        reading, command = await self._runs_command(code) if repeat is None or always_ask else (None, None)
+        untold, command = (command, None) if isinstance(command, str) else (None, command)
         numbers = element_numbers(code, names)
         decision = self._gate.check(title, code, taking_over, risky=risky,
                                     label=self._labels.to_ask_about(code, numbers.possible),
@@ -635,11 +635,11 @@ class Authorizer:
                 return self._pointer_not_run(self._front())
         # An app may have opened a command line while a question or a pause was waited out: look once more.
         if reading is not None and command is None and time.monotonic() - looked > LOOK_AGAIN_S:
-            _, opened, untold = await self._runs_command(code)
+            opened = (await self._runs_command(code))[1]
             if note := self.before_dispatch():
                 return note  # paused or steered while the apps were read: asking anew would take the step as a new one
-            if untold is not None:
-                return untold
+            if isinstance(opened, str):
+                return opened
             if opened is not None:
                 return await self.__call__(title, code, risky=risky, always_ask=always_ask, repeat=repeat,
                                            preview=preview, screen_text=screen_text, target=target, quick=quick,
@@ -699,11 +699,11 @@ class Authorizer:
         listed = self._listed.get(number) if self._listed_in == self._driver_session else None
         return listed[0] if listed is not None else None
 
-    async def _runs_command(self, code: str) -> tuple[Reading | None, Found | None, str | None]:
-        """Where this step's input goes, what of it an app would run as a command, and why that cannot be told, for the
-        model: then the step is not run, and not asked about."""
+    async def _runs_command(self, code: str) -> tuple[Reading | None, Found | str | None]:
+        """Where this step's input goes, and what of it an app would run as a command. A text says why that cannot be
+        told, for the model: then the step is not run, and not asked about."""
         if self._commands is None:
-            return None, None, None
+            return None, None
         unlisted: list[int] = []
 
         def name_of(number: int) -> str | None:
@@ -714,18 +714,18 @@ class Authorizer:
 
         reading = self._commands.reading(code, name_of)
         if self._gate.mode != "act" or not self._commands.sends(reading):
-            return reading, None, None
+            return reading, None
         try:
             async with asyncio.timeout(READ_APPS_S):
                 await self._read_apps()  # one that an earlier step gave up on: too old by now, but the next is quick
                 apps, keys_app = await self._read_apps(anew=True)
         except TimeoutError:  # the computer is busy, or a folder is on a network that is gone
             log.warning("Reading which apps run commands took too long; the step is not run")
-            return reading, None, APPS_NOT_READ
+            return reading, APPS_NOT_READ
         command = self._commands.found(reading, apps, self._moment, keys_app)
         if command is not None and unlisted:
-            return reading, None, NOT_LISTED.format(number=unlisted[0])
-        return reading, command, None
+            return reading, NOT_LISTED.format(number=unlisted[0])
+        return reading, command
 
     async def _read_apps(self, anew: bool = False) -> tuple[Apps, str | None] | None:
         """Which apps run commands, and the app keys go to. One read at a time, which goes on when its step gives up:
@@ -838,8 +838,7 @@ class Authorizer:
         if self._gate.check(title, code, taking_over, label=self._labels.to_ask_about(code),
                             always_ask=unsure, kept=self._kept.used_by(code)) is Decision.CONFIRM:
             return True
-        _, command, untold = await self._runs_command(code)
-        return command is not None or untold is not None
+        return (await self._runs_command(code))[1] is not None
 
     def saw(self, result) -> None:
         """Observe both the toolkit's results and run_plan's separate verification reads."""
