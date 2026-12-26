@@ -4069,6 +4069,96 @@ def test_only_a_window_that_is_not_listed_marks_a_step_as_one_that_may_submit():
     assert b._click_args(1, point)["title"] == "Confirm (may submit)"
 
 
+SHEET = 'Window 2: "Sheet", App: "Shop"\nTree: full\n0 window Sheet\n\t7 button Close\n\t14 text Total 1235'
+KEY_SENT = "Action [dispatched]: #1 Window 2 / key. Sent."
+TAB = {"app": 1, "key": "Tab", "title": "Go on"}
+
+
+@pytest.fixture(params=["darwin", "win32"])
+def kept_driver(request, monkeypatch):
+    monkeypatch.setattr(live_brain.sys, "platform", request.param)
+
+
+def _first_task(*replies):
+    b = brain([[act(1, "look", app=1, window=2)], *replies])
+    b._numbers[1] = {1, 2}
+    history = [SYSTEM, {"role": "user", "content": "Open the sheet"}]
+    history += result(ask(b, history).calls[0]["id"], SHEET, png(100, 100))
+    return b, history
+
+
+def _second_task(*replies, parts=None, outdated=()):
+    b, history = _first_task([act(2, "finish", answer="Done")], [act(3, "apps")], *replies)
+    ask(b, history)
+    b.run_over()
+    b._parts[1], b._outdated = parts, set(outdated)
+    history = [SYSTEM, {"role": "user", "content": "What is the total?"}]
+    return b, history + result(ask(b, history).calls[0]["id"], "app=1 'Shop' (running) \u00b7 2 windows 'New' 'Sheet'")
+
+
+def test_a_new_task_looks_at_the_app_s_window_of_now_not_at_the_one_chosen_in_the_task_before(kept_driver):
+    b, history = _second_task([act(4, "look", app=1)])
+    assert "window=" not in ask(b, history).calls[0]["args"]["code"]
+
+
+def test_nothing_that_was_read_in_the_task_before_is_left_in_a_new_one(kept_driver):
+    b, _ = _second_task(parts=2, outdated=[1])
+    assert not any((b._trees, b._newest, b._trees_given, b._newest_given, b._parts, b._outdated, b._sizes, b._looks, b._chosen, b._shown_app))
+
+
+def test_in_a_new_task_a_point_needs_a_picture_of_that_task_and_is_no_number_of_the_task_before(kept_driver):
+    b, history = _second_task([act(4, "click", app=1, at=[500, 500], title="Close")], [act(5, "apps")])
+    assert ask(b, history).calls[0]["id"] == "c5" and live_brain.NO_PICTURE in str(every_sent())
+
+
+def test_a_key_in_a_new_task_is_followed_by_a_read_with_no_window_s_number_of_the_task_before(kept_driver):
+    b, history = _second_task([act(4, "key", **TAB)])
+    code = ask(b, history).calls[0]["args"]["code"]
+    assert "press_key" in code and "window=" not in code
+
+
+@pytest.mark.parametrize("acts", [False, True])
+def test_a_number_is_not_held_against_what_the_task_before_listed(kept_driver, acts):
+    b, history = _second_task(*[[act(4, "key", **TAB)]] * acts, *[[act(n, "finish", answer="The total is 1234")] for n in range(5, 9)])
+    if acts:
+        history += result(ask(b, history).calls[0]["id"], KEY_SENT, png(100, 101))
+    assert ask(b, history).text == "The total is 1234" and "The app is right and your answer is not" not in str(every_sent())
+
+
+def test_an_answer_with_no_step_is_not_held_against_the_last_result_of_the_task_before(kept_driver):
+    b, history = _first_task([act(2, "finish", answer="Done")], *[[act(n, "finish", answer="The total is 1234")] for n in range(3, 7)])
+    ask(b, history)
+    b.run_over()
+    assert ask(b, [SYSTEM, {"role": "user", "content": "What is the total?"}]).text == "The total is 1234"
+    assert "The app is right and your answer is not" not in str(every_sent())
+
+
+def test_a_new_connection_is_not_given_what_the_task_before_listed(kept_driver):
+    b, history = _second_task([act(4, "key", **TAB)], [act(5, "apps")])
+    history += result(ask(b, history).calls[0]["id"], KEY_SENT, png(100, 101))
+    b._clean = False
+    ask(b, history)
+    assert len(FakeWire.opened) == 3 and "Total 1235" not in str(sent(-1))
+
+
+@pytest.mark.parametrize("how", ["new connection", "pause", "goes on", "change", "history cut"])
+def test_within_one_task_the_window_its_picture_and_its_list_are_kept(kept_driver, how):
+    b, history = _first_task([act(2, "key", **TAB)], [act(3, "apps")], [act(4, "apps")])
+    history += result(ask(b, history).calls[0]["id"], INTERRUPTED if how == "pause" else KEY_SENT)
+    b._clean = how != "new connection"
+    if how == "goes on":
+        b.run_over()
+    if how in ("goes on", "change"):
+        history.append({"role": "user", "content": "And now?" if how == "goes on" else live_brain.STEERING + "And now?"})
+    if how == "history cut":
+        history[2] = {**history[2], "content": "cut"}
+    ask(b, history)
+    assert b._chosen[1] == b._windows[1] == 2 and b._sizes[1] == (100, 100) and "Total 1235" in b._trees[1]
+    assert "Total 1235" in str(sent(-1))
+    point = {"app": 1, "at": [500, 500], "title": "Close"}
+    assert b._click_args(1, point)["element"] == 7 and b._look_args(1, {"app": 1})["window"] == 2
+
+
 def _not_listed_shop(*replies):
     b = brain([[act(1, "look", app=1)], *replies])
     history = [SYSTEM, {"role": "user", "content": "Go on"}]

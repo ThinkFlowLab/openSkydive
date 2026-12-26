@@ -1763,6 +1763,8 @@ class LiveBrain:
             self._chinese = "Chinese" in named if named is not None else bool(_CJK.search(asked))
         prints = [fingerprint(m) for m in rest]
         signature = tool_names(tools)
+        if prints[:len(self._sent)] != self._sent and all(m.get("role") == "user" for m in rest):
+            self._forget_windows()
         renewed = self._reset_seen(rest) or self._list_after_open(rest)
         if renewed is not None:
             self.handed += 1
@@ -1960,6 +1962,13 @@ class LiveBrain:
             for kept in (self._outdated, self._trees, self._newest, self._trees_given, self._newest_given, self._parts,
                          self._windows, self._chosen, self._numbers):
                 kept.clear()
+
+    def _forget_windows(self) -> None:
+        for kept in (self._outdated, self._trees, self._newest, self._trees_given, self._newest_given, self._parts,
+                     self._chosen, self._sizes, self._looks):
+            kept.clear()
+        self._windows = dict.fromkeys(self._windows)
+        self._last_result, self._shown_app = "", None
 
     def _look_redrawn(self, app: int, last: str, said: str) -> dict:
         """The app drew a control anew: the calls planned with its old number are dropped, and the app is looked at."""
