@@ -2834,7 +2834,8 @@ pub fn run() {
         .run(move |_app, event| {
             #[cfg(windows)]
             if let RunEvent::Exit = event {
-                _app.state::<Core>().agent.finish();
+                // The bridge gives itself 3 s (server.CLOSE_SECONDS).
+                _app.state::<Core>().agent.finish(Duration::from_secs(4));
             }
             give_up_folder(running.as_ref(), &event);
         });
