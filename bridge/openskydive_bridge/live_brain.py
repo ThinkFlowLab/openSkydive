@@ -1469,6 +1469,11 @@ class LiveBrain:
         if app in self._clicked or app in self._acted_on:
             self._missed = app in self._clicked and self._looks.get(app) == seen
             self._acted_on.discard(app)
+            sequence = self._sequence.get(app, ())
+            if self._missed and len(sequence) == 1:
+                misses = self._missed_points.setdefault(app, {})
+                key = self._windows.get(app, 0), sequence[0]
+                misses[key] = misses.get(key, 0) + 1
 
     async def _picture(self, b64: str, app: int | None, whole: bool) -> None:
         await self._wire.picture(within_limit(cheaper(b64, self._picture_max)))
@@ -1485,10 +1490,6 @@ class LiveBrain:
             self._note_missed(app, seen)
             sequence = self._sequence.pop(app, None)
             again = sequence is not None and seen in self._outcomes.get(sequence, set())
-            if sequence is not None and len(sequence) == 1 and app in self._clicked and self._looks.get(app) == seen:
-                misses = self._missed_points.setdefault(app, {})
-                key = self._windows.get(app, 0), sequence[0]
-                misses[key] = misses.get(key, 0) + 1
             if sequence is not None:
                 self._outcomes.setdefault(sequence, set()).add(seen)
             if again:
@@ -1682,27 +1683,33 @@ class LiveBrain:
 
     def _looks_to_send(self, new: list[dict]) -> dict[int, list[tuple[str, bool]]]:
         """What to send of each picture message, by its place in ``new``. The pictures of the reads after a click come together,
-        only those that show something new, and only the last one is held against the window before the click."""
+        only those that show something new, and only the last one is held against the window before the click. Notes what to
+        say of the wait, and a click that changed nothing for good."""
         looks = {n: self._pictures_to_send(new, m) for n, m in enumerate(new) if _picture_message(m) and not self._quiet_last(new, m)}
-        reads = [n for n, m in enumerate(new) if m.get("tool_call_id") in self._later]
+        calls = [str(m.get("tool_call_id")) for m in new if m.get("role") == "tool"]
+        reads = [call_id for call_id in calls if call_id in self._later]
         if not reads:
             return looks
-        click = max(n for n in range(reads[0]) if new[n].get("role") == "tool")
-        waited = [n for n in looks if click < n <= reads[-1] + 1]
+        click, last = calls[calls.index(reads[0]) - 1], reads[-1]
+        waited = [n for n in looks if self._prior_result(new, new[n]) in (click, *reads)]
         taken = [look for n in waited for look in looks[n]]
-        last = str(new[reads[-1]]["tool_call_id"])
-        shown = worth_showing(self._pictured.get(self._acting[last], ""), [picture for picture, _ in taken])
+        app = self._acting[last]
+        shown = worth_showing(self._pictured.get(app, ""), [picture for picture, _ in taken])
         looks.update(dict.fromkeys(waited, []))
-        looks[waited[-1]] = [(taken[n][0], n == shown[-1]) for n in shown]
-        told = AFTER_CLICK if shown[-1] == len(taken) - 1 else WENT_BACK
-        self._after_wait = {last: told.format(seconds=self._later[last])}
+        looks[waited[0]] = [(taken[n][0], n == len(taken) - 1) for n in shown]
+        self._after_wait = {last: AFTER_CLICK.format(seconds=self._later[last])}
+        if len(taken) - 1 not in shown:
+            pictured = self._later.get(str(self._prior_result(new, new[waited[-1]])), SETTLE)
+            self._after_wait = {last: WENT_BACK.format(seconds=pictured)}
+            self._note_missed(app, self._looks.get(app, ""))  # the window is as it was
+            self._clicked.discard(app)
         return looks
 
     def _keep_list(self, new: list[dict]) -> None:
         """Keeps what the newest result lists of each control. Each result comes here once, before the call that follows it."""
         last = next((m for m in reversed(new) if m.get("role") == "tool"), {})
         call_id = last.get("tool_call_id")
-        app = self._acting.get(self._groups.get(call_id, [call_id])[-1])
+        app = self._acting.get(self._groups.get(call_id, [call_id])[0])
         self._known.setdefault(app, {}).update(controls(_slimmed(text_of(parts_of(last.get("content"))))))
 
     def _note_click(self, app: int | None, call: dict) -> dict:

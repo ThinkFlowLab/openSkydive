@@ -37,6 +37,11 @@ def test_only_what_an_app_changed_is_news(text, news):
     assert lists_news(text, controls(WHOLE)) is news
 
 
+def test_a_control_that_was_gone_for_one_read_is_no_news_when_it_is_back():
+    known = controls(WHOLE) | controls(read("~\t\t\t118 button <unavailable>"))
+    assert not lists_news(read("~\t\t\t118 button Add a mug"), known)
+
+
 def window(*boxes: tuple[int, int, int, int], size=(200, 100)) -> str:
     out, picture = io.BytesIO(), Image.new("RGB", size, "white")
     for box in boxes:
