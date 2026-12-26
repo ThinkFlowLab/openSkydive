@@ -129,6 +129,7 @@ NOT_NAMED = ("Not run: this call does not show which app gets its input, and tha
 NOT_OPEN = ("Not run: openSkydive finds no open app with this name, so it cannot tell what the app does with input. "
             "Open it in a call of its own, or take its name from computer.list_apps(), then send the input in the next call.")
 SOME_APP = Message("ask.someApp")
+_QUOTES = str.maketrans(dict.fromkeys('"“”„‟＂″', "'"))  # none in a name can look like the end of the name
 # Roles of an element that a click only puts the focus or the cursor in; any other (a button, a menu item) may act.
 _CLICK_IS_FOCUS = ("text area", "text field", "edit", "text entry", "text", "static text", "document", "scroll area",
                    "scroll pane", "group", "pane", "window", "terminal", "tab", "tab item", "radio button")
@@ -141,13 +142,14 @@ class Found:
     """What a step would run, for the question about it."""
 
     question: Message | None  # the question's words in place of the step's title; None: ``about`` the title
-    where: str
+    where: str | Message  # a ``Message``: that the app runs commands is not known
     sites: list[Site] = field(default_factory=list)
     more: bool = False  # the step sends other input too, which ``question`` does not tell of
+    unsure: bool = False  # of an app that ``question`` tells of, it is not known that it runs commands
 
     def about(self, step: str) -> Message:
         """The step's title with where it may run something that cannot be shown."""
-        note = Message("ask.inSomeApp", step=step) if self.where == SOME_APP else Message("ask.inApp", step=step, where=self.where)
+        note = Message("ask.inMaybe" if isinstance(self.where, Message) else "ask.inApp", step=step, where=self.where)
         return note if step else note.worded(note.strip())
 
 
@@ -522,6 +524,7 @@ class CommandInput:
     def _question(self, sites: list[Site], reading: Reading, apps: Apps) -> Found:
         where = self._where(sites, reading, apps)
         typed = [site for site in sites if site.method in TYPES]
+        unsure = any(isinstance(self._where([site], reading, apps), Message) for site in typed)
         if not typed:
             return Found(None, where, sites)
         straight = _straight(reading.code)
@@ -537,7 +540,7 @@ class CommandInput:
             question = Message("ask.codeDecides" if len(typed) == 1 else "ask.codeDecidesWhich", step=question)
         if any(site.method == "paste" and len((site.text or "").splitlines()) > 1 for site in typed):
             question = Message("ask.lineByLine", step=question)
-        return Found(question, where, sites)
+        return Found(question, where, sites, unsure=unsure)
 
     def _runs_what(self, typed: list[Site], reading: Reading, apps: Apps, straight: bool) -> Message:
         groups: list[tuple[str, list[str | None]]] = []  # what goes to one app in a row, app by app
@@ -565,14 +568,22 @@ class CommandInput:
         words = [NOT_SHOWN if part is None else f'"{self._fit(part)}"' for part in shown or [None]]
         return reduce(lambda before, what: Message("ask.then" if straight else "ask.also", before=before, what=what), words)
 
-    def _where(self, sites: list[Site], reading: Reading, apps: Apps) -> str:
+    def _where(self, sites: list[Site], reading: Reading, apps: Apps) -> str | Message:
+        """The app that runs commands; a ``Message`` where that is not known of it."""
         named = [app for site in sites for app in self._targets(site, reading)]
         for app in sorted((a for a in named if isinstance(a, App)), key=lambda a: a.selector):
             if self._kind(app, apps) is not None and plain(app.selector) in apps.commands | apps.launchers | apps.hosts:
                 return self._fit(app.selector)
         if FRONT in named and apps.front is not None and apps.front_name:
             return self._fit(apps.front_name)
-        return SOME_APP
+        return self._maybe(named)
+
+    def _maybe(self, named: list[object]) -> Message:
+        """The one app it can be, by the name in the call or the driver's for its id. Not its window: a page picks that title."""
+        app = named[0] if len(set(named)) == 1 else None
+        if not isinstance(app, App) or self.names.unsure(app.selector):
+            return SOME_APP
+        return Message("ask.maybeApp", app=f'"{self._fit(app.selector).translate(_QUOTES)}"')
 
     def _fit(self, text: str) -> str:
         """The text with keys taken out, nothing invisible in it. Never cut: the person agrees to all of it."""

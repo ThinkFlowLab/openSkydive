@@ -189,3 +189,11 @@ def test_only_a_linux_driver_with_the_patch_s_file_is_told(tmp_path, monkeypatch
     monkeypatch.setattr(driver_patches, "_find", lambda name: SimpleNamespace(submodule_search_locations=[tmp_path]))
     monkeypatch.setattr(driver_patches.sys, "platform", platform)
     assert driver_patches.offers_agreed_paste() is offered
+
+
+async def test_a_click_in_an_app_the_question_does_not_name_leaves_the_paste_agreed_to():
+    code = f"computer.app('Something Else').element(7).click()\n{paste(LINES)}"
+    steps = Steps("button Run", apps=replace(LINUX, open=True))
+    steps.authorize.saw(window("Something Else", "instance:0A1B:107"))
+    assert isinstance(await steps.step("Paste", code), Call) and len(steps.questions) == 1
+    assert steps.authorize.agreed_paste(code) == LINES
