@@ -98,6 +98,7 @@ def test_on_windows_the_model_is_told_to_type_a_whole_entry_and_not_to_click_its
     prompt = mode_preamble("act")
     assert ("type the whole entry at once" in prompt) is told
     assert ("the one that completes it" in prompt) is told
+    assert ("only the last part of a long sum" in prompt) is told  # read as a wrong entry, it was entered again
     if told:  # before the rule that groups clicks, for any window: no app is named
         assert prompt.index("type the whole entry") < prompt.index("button clicks")
         assert "calculator" not in prompt.lower()
