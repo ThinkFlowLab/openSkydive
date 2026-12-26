@@ -5,7 +5,7 @@ import asyncio
 import pytest
 
 from openskydive_bridge.live_port import ONE_HEARING, LiveEvent
-from openskydive_bridge.live_voice import ON_SCREEN, SAID_MOST, SAY_RESULT, Ledger, _language
+from openskydive_bridge.live_voice import NO_YES_WORD, ON_SCREEN, SAID_MOST, SAY_RESULT, Ledger, _language
 
 from .test_live_voice import SLOW, App, FakeAgent, Steerable, call
 from .test_live_voice_clarify import Responds
@@ -343,4 +343,20 @@ async def test_a_number_read_back_over_an_old_answer_is_heard_alone_and_the_yes_
     await says_yes(app)
     assert len(agent.steered) == 1 and agent.steered[0].endswith(PAY)
     assert not app.of("voice_answer") and not waits.done()
+    await app.session.close()
+
+
+@pytest.mark.parametrize("asked, told", [("把消息发出去", True), ("Send the message", False), ("メッセージを送ってください", False)])
+@pytest.mark.parametrize("answers", [True, False])
+async def test_a_question_read_out_in_chinese_is_told_to_leave_out_the_word_that_answers_it(asked, told, answers):
+    """A yes that the app itself just said is taken for its echo. What the question quotes is still read as it stands."""
+    title = "Send “输入名称 123 并确认”"
+    app = App(FakeAgent([(title, "app.element(1).click()")]), backend=Says)
+    await app.voice_on(voice_answers=answers)
+    await app.live._connect()
+    await app.send("start", task="t1", text=asked, mode="act")
+    await until(lambda: said(app))
+    text = said(app)[0]
+    assert title in text and app.of("confirm")[0].fields["question"] in text
+    assert (NO_YES_WORD in text) is told
     await app.session.close()

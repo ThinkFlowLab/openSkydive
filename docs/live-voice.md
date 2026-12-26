@@ -390,7 +390,8 @@ memory for the speaker (under 10 MB). A reply that would need more ends there, a
 with no words). The connection is not closed for being idle, or renewed, while a reply still plays. When a new
 question card opens, the voice stops what it is saying, also an answer to a question of yours, and nothing on the screen says
 that it was cut: ask again for the rest. Gemini then reads the new question, unless its last reply is still being made; Qwen,
-GPT Realtime and OpenRouter only show it. The reading of a question also stops when its card closes. A number being read back is
+GPT Realtime and OpenRouter only show it. In Chinese the voice is told to say no "确认" of its own, so that your "确认" is not taken
+for its echo; one that the question quotes is still read out. The reading of a question also stops when its card closes. A number being read back is
 heard to its end also when a card opens, and a yes then counts for the number. Audio stays out of
 webviews, MCP and history. The live voice stream has no capture of its own and no stream of the screen. Two
 switches on `set_live_voice`, both off unless the overlay sends them, let one small picture (JPEG, fit to 640x360 for the
@@ -599,7 +600,9 @@ desktop agent still uses its own model and sharing settings.
   sentence for a yes, the words it quotes) still apply. An answer to "which one?" also needs more than one syllable.
 - **A yes to a number read back** counts under the same conditions as a yes to a step: loud enough, the whole sentence,
   and nothing else heard on this computer. In doubt nothing is sent and the bar asks for it again. The words that are a
-  yes are in `bridge/openskydive_bridge/spoken_yes.json`, for 13 languages; "ok" alone is none. Ukrainian "так" alone is
+  yes are in `bridge/openskydive_bridge/spoken_yes.json`, for 13 languages; "ok" alone is none. In Chinese and English a
+  yes in a few other words ("确认执行", "我确认", "I confirm"), and "好" or "行" alone, count too when the voice model also takes the
+  whole sentence for a yes, as for a step. Ukrainian "так" alone is
   none either, because in Russian it only means "so": say "так, вірно" or "підтверджую". In another language no word is
   a yes: press the button, or say "yes". The question is "is that right?", so "对", "是的", "没错", "correct" and "that's
   right" answer it too; they allow no step. It ends only the pause that the question made.

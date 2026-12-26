@@ -579,6 +579,27 @@ def is_yes(words: str) -> bool:
                for language in _YES_IN.values())
 
 
+def before_a_yes(words: str) -> str | None:
+    """What a Chinese or English statement says before a listed yes in it ("我" in "我确认"), or "" when all of it is Chinese
+    words that count beside a yes ("好": the user's decision, 2026-12-26). None without either ("ok" alone), or with
+    a no beside it. In other languages a word beside the yes may turn it round ("не подтверждаю"), and only these two are
+    known. By itself this is no yes: ``voice_decide.short_yes``."""
+    said, sep = _statement(words)
+    kana = any("\u3040" <= ch <= "\u30ff" for ch in said)  # Japanese writes "確認" too, and means a check by it
+    for name in ("en",) if kana else ("en", "zh", "zh-Hant"):
+        language = _YES_IN[name]
+        text = sep + sep.join(word for word in said if word not in language.ignored) + sep
+        if any(sep + no + sep in text for no in language.no):
+            continue
+        if name != "en" and text.strip() and not _left(text, language.beside, sep):
+            return ""
+        # One Chinese character is a part of other words: "是" of "但是", "对" of "对方".
+        places = [text.find(sep + yes + sep) for yes in language.yes if sep or len(yes) > 1]
+        if found := [at for at in places if at >= 0]:
+            return text[:min(found)].strip()
+    return None
+
+
 def is_no(words: str) -> bool:
     """Whether the whole sentence is a no in any of the languages. It drops a number, so a wrong one costs a repeat."""
     said, sep = _statement(words)
@@ -613,10 +634,13 @@ def is_foreign_go_on(words: str) -> bool:
     return sep == " " and any(_only(" ".join(said), language.go_on, language.beside, " ") for language in _GO_ON_IN)
 
 
+def _left(text: str, of: tuple[str, ...], sep: str) -> str:
+    """What is left of a text without these words."""
+    rest = sep + text + sep
+    for word in sorted(of, key=len, reverse=True):
+        rest = rest.replace(sep + word + sep, sep)
+    return rest.strip()
+
+
 def _only(text: str, yes: tuple[str, ...], beside: tuple[str, ...], sep: str) -> bool:
-    def left(of: tuple[str, ...]) -> str:
-        rest = sep + text + sep
-        for word in sorted(of, key=len, reverse=True):
-            rest = rest.replace(sep + word + sep, sep)
-        return rest.strip()
-    return bool(text) and not left(yes + beside) and bool(left(beside))
+    return bool(text) and not _left(text, yes + beside, sep) and bool(_left(text, beside, sep))

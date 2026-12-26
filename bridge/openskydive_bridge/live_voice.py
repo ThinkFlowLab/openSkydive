@@ -226,8 +226,9 @@ NUMBERS_EN = Message("voiceSaid.numbersDiffer")
 NUMBERS_ZH = NUMBERS_EN.worded("数字不一致，未执行。请重新说出完整指令。")
 # A long number that only this machine's recognizer heard: said back, and nothing goes on without the user's yes.
 CHECK_NUMBERS = ("not done: a number in it is not certain, and it waits for the user's yes. Ask the user aloud, in "
-                 "one short sentence: {question} Call no tool for a yes. If they only say it is wrong, or to leave it, "
-                 "call intent with kind answer and answer deny. If they correct it, call intent with kind change. "
+                 "one short sentence: {question} If they say yes to it and nothing more, call intent with kind answer and "
+                 "answer allow. If they only say it is wrong, or to leave it, call intent with kind answer and answer deny. If "
+                 "they correct it, call intent with kind change. "
                  "Their words are the evidence.")
 # What goes to the task after a yes to a request and its corrections: the user's words as they were asked about, and that they
 # are one request (``request_language.AS_ONE_*``). No number is worked out here: the task reads it from the words.
@@ -244,6 +245,10 @@ HEARING_SHOWN = 80  # the last characters of a sentence being said that the bar 
 ANSWER_ALOUD = ("The user asked you a question, and nothing you have said to it was heard. Answer it aloud now in one or two "
                 "short sentences, in the language they asked it in, from what you know. If the answer needs their screen, "
                 "apps, files or live information, do not guess: say that they can ask you to look it up. Call no tool.")
+# A question that is read out in Chinese: a yes in the words the app just said is taken for its echo (``ECHO_TAIL_S``).
+NO_YES_WORD = (" The user may answer 确认, and that word in your voice would be taken for theirs. Never say 确认 in words of your "
+               "own, such as 需要你确认, and put none of 确定, 允许, 同意 or 可以 in its place: ask 要…吗. Translate \"confirm\" with "
+               "another word where one means the same. A name, a label, a text to type and a command keep every word.")
 SAID_MOST = 600  # characters of it that go to the voice
 # Speech shorter than this with no words heard is a cough or a click (v8.1 test, turns 22-30: 0.6-0.8 s): it lets
 # a task go on. A longer one is a command that was lost (turn 18), and the task stays paused.
@@ -1398,7 +1403,10 @@ class LiveVoice:
             self._make_way()
         text = " ".join(Redactor.from_env(os.environ).scrub(text).split())[:SAID_MOST]
         if self.on and self.sound and text and getattr(self._backend, "say", None) is not None:
-            self._saying = asyncio.create_task(self._say(instruction.format(text=text, language=_language(request)), card))
+            instruction = instruction.format(text=text, language=_language(request))
+            if card is not None and language_of(request) in ("Chinese", None):
+                instruction += NO_YES_WORD
+            self._saying = asyncio.create_task(self._say(instruction, card))
 
     async def _say(self, text: str, card: asyncio.Future[bool] | None) -> None:
         if self._turn is not None or self._pending or await self._would_pass_cap() or self._backend is None:
@@ -3047,7 +3055,8 @@ class LiveVoice:
                 open_first.HINTS.remember(words, event.args.get("open_app"), event.args.get("only_open"))
             self._request(words, heard, submit, by=(turn, said))
         if question is not None:
-            await self._answer(event, instruction.format(question=question, name=name), speak=turn.asking)
+            own = NO_YES_WORD if instruction is CHECK_NUMBERS and self._in_chinese(question) else ""
+            await self._answer(event, instruction.format(question=question, name=name) + own, speak=turn.asking)
             return
         if note == QUEUED:
             await self._answer(event, QUEUED)
@@ -3235,7 +3244,7 @@ class LiveVoice:
         if not self._held_by(turn):
             if self._echo(turn) or not (heard or self._stopped(turn)):
                 return  # the app's own words, or a noise
-            if is_yes(heard):
+            if self._says_yes(turn, heard):
                 turn.asks_nothing = True
                 self._tell_yes_refused(turn, heard, self._yes_doubt(turn, heard))
                 return
@@ -3341,7 +3350,7 @@ class LiveVoice:
     def _end_with_the_task(self, turn: _Turn, heard: str) -> None:
         """The task that the number was for has ended. The bar tells a person who said yes that nothing was sent."""
         asked, self._unchecked = self._unchecked, None
-        if asked is not None and is_yes(heard) and not self._echo(turn):
+        if asked is not None and self._says_yes(turn, heard) and not self._echo(turn):
             self._mark("live_number_dropped", turn=turn.n)
             self._tell_not_sent(asked.words)
 
@@ -3452,7 +3461,7 @@ class LiveVoice:
         come ("piece"), or it is in doubt (``_yes_doubt``)."""
         if turn.confirmed:
             return True
-        if not is_yes(heard):
+        if not self._says_yes(turn, heard):
             return False
         if self._yes_too_late(turn):
             return True  # it asks for nothing else
@@ -3461,6 +3470,14 @@ class LiveVoice:
         if source == "transcript" and not self._yes_doubt(turn, heard):
             await self._confirm(turn, heard)
         return True
+
+    @staticmethod
+    def _says_yes(turn: _Turn, heard: str) -> bool:
+        """Whether the sentence is a yes to a number: by its words alone (``is_yes``), or in other words ("好", "确认执行")
+        that the ear takes for one, as for a step, and that say nothing else."""
+        ear = turn.intent or {}
+        allowed = (ear.get("kind"), ear.get("answer")) == (ANSWER, "allow") and vd.whole(str(ear.get("evidence") or ""), heard)
+        return is_yes(heard) or (allowed and vd.short_yes(heard))
 
     def _yes_too_late(self, turn: _Turn) -> bool:
         """Whether the question ended while this sentence was said, which answers no question of a step either."""

@@ -21,7 +21,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
-from .voice_numbers import (has_sum, in_digits, is_english_yes, is_foreign_go_on, is_yes, joined_signs, plus_to_compare,
+from .voice_numbers import (before_a_yes, has_sum, in_digits, is_english_yes, is_foreign_go_on, is_yes, joined_signs, plus_to_compare,
                             quote_differs, reads_two_ways, signs_kept, sums_to_compare, to_compare)
 
 # What a sentence does: the actions ``LiveVoice`` carries out.
@@ -338,6 +338,15 @@ def _only_a_yes(words: str) -> bool:
     if syllables(words) > HOLD_MAX_SYLLABLES or _NEGATION.search(words) or any(c.isdigit() for c in words):
         return False
     return any(is_yes(words[start:end]) for start in range(len(words)) for end in range(start + 1, len(words) + 1))
+
+
+def short_yes(words: str) -> bool:
+    """Whether a sentence that the ear takes for a yes to a number read back may be one: no more than a word or two, with
+    a listed yes in them ("我确认", "确认执行") or none but words that count beside a yes ("好"). It never decides alone: the
+    ear may be wrong ("好多了"), and these words may be too ("确认一下")."""
+    before = before_a_yes(words)
+    return (before is not None and syllables(words) <= HOLD_MAX_SYLLABLES and not _NEGATION.search(words)
+            and not _NEGATED.search(before))
 
 
 def restates(heard: str, question: str) -> bool:

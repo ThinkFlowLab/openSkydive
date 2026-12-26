@@ -196,7 +196,8 @@ class TaskRules:
                 " If they say to go on instead (\"继续\", \"continue\"), call intent with kind resume; saying you go on"
                 " does not." if state == "paused" else "") if asked else "") + (
                 " The assistant just read a request back to the user and asked if it is right. That request has not started."
-                " Words that correct it are kind change, also a number alone. Words that only say it is wrong, or to leave it, are"
+                " A yes to it and nothing more is kind answer with answer allow. Words that correct it are kind change, also a"
+                " number alone. Words that only say it is wrong, or to leave it, are"
                 " kind answer with answer deny: they are about this request alone. Kind cancel_queued is only for words that"
                 " name the requests waiting in the queue. A request for something else is kind request." if number else "") + (
                 " The assistant is asking the user to allow its next step now (a card on the screen). A yes (\"好\","
