@@ -12,7 +12,7 @@ import sys
 import time
 from typing import Any, Callable, Mapping, NamedTuple
 
-from . import code_loop
+from . import code_loop, point_labels
 from .agent_port import Authorize, OnEvent
 from .code_check import KNOWN, check
 from .code_loop import CLEARED_SAID, NAMES_GONE, Cut, Worker, begin_run, limited, reset_when_held
@@ -551,7 +551,7 @@ class RealAgent:
         recognize = recognizer()
         if recognize is None and sys.platform.startswith("linux"):
             return None
-        return PointLabels(self._bridge_result, self._pictures_of, recognize, self._mark, time.monotonic, self._leave_unchecked)
+        return PointLabels(lambda code: self._bridge_result(code, point_labels.READ_TIMEOUT), self._pictures_of, recognize, self._mark, time.monotonic, self._leave_unchecked)
 
     def _pictures_of(self, app: int | str) -> list[Seen]:
         return [] if self._authorize is self._unchecked_task else self._pictures.of(app, self.session)
@@ -568,7 +568,7 @@ class RealAgent:
         cancel arrived still becomes that baseline, though the gate went on without it."""
         from .plan_runner import Reply
 
-        result = await self._bridge_result(code, **({BASELINE: "judged"} if judged else {}),
+        result = await self._bridge_result(code, LOOK_TIMEOUT, **({BASELINE: "judged"} if judged else {}),
                                            **({BASELINE: "model"} if given and self._marks() else {}))
         if isinstance(result, str):
             return result
@@ -577,14 +577,13 @@ class RealAgent:
         self._note_denied(text)
         return Reply(not getattr(result, "isError", True), text)
 
-    async def _bridge_result(self, code: str, **marks: str) -> Any:
-        """The driver's answer to a read of the bridge's own, or the note why it may not look."""
+    async def _bridge_result(self, code: str, limit: float, **marks: str) -> Any:
+        """The driver's answer to a read of the bridge's own within ``limit`` seconds, or the note why it may not look."""
         note = await self._may_look(code)
         if note is not None:
             return note
         self._driver_renewed()  # this read may be what has the connection reset the worker: counted before it
-        return await asyncio.wait_for(self._toolkit.connection.call(GATED_TOOL, {"title": LOOK_TITLE, "code": code, **marks}),
-                                      LOOK_TIMEOUT)
+        return await asyncio.wait_for(self._toolkit.connection.call(GATED_TOOL, {"title": LOOK_TITLE, "code": code, **marks}), limit)
 
     def _note_denied(self, text: str) -> None:
         self._denied = self._denied or sys.platform == "darwin" and DENIED in text

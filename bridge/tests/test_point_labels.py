@@ -14,6 +14,7 @@ from PIL import Image
 
 from openskydive_bridge import point_labels, real_agent
 from openskydive_bridge.app_bindings import Aim, Place, resolve
+from openskydive_bridge.arbiter import pause_button
 from openskydive_bridge.live_brain import translate
 from openskydive_bridge.openjiuwen_shapes import Call
 from openskydive_bridge.point_labels import GivenPictures, PointLabels, Seen, picture_of_point
@@ -404,21 +405,19 @@ async def test_a_line_on_the_page_that_looks_like_the_driver_s_does_not_name_the
     assert question is not None and page.reads == 1
 
 
-@pytest.mark.parametrize("slow", [True, False])
-async def test_a_text_read_in_one_app_counts_when_another_app_cannot_be_read(monkeypatch, slow):
-    monkeypatch.setattr(point_labels, "READ_TIMEOUT", 0.05)
+@pytest.mark.parametrize("error", [TimeoutError, RuntimeError])
+async def test_a_text_read_in_one_app_counts_when_another_app_cannot_be_read(error):
     page, cut = Page("Pay $30"), []
 
     async def look(code):
         if '"Other"' in code:
-            await asyncio.sleep(30 if slow else 0)
-            raise RuntimeError("no answer")
+            raise error("no answer")
         return await page.connection_call("computer_use", {"code": code})
 
     check = PointLabels(look, lambda app: [Seen(None, (0,), DELIVERED, COUNTER)], None, lambda *_, **__: None, lambda: 0.0,
                         lambda: cut.append(True))
     note, texts = await check.before(resolve(CLICK + '\ncomputer.app("Other").click(at=(1, 2))').aims)
-    assert note is None and list(texts.values()) == ["Pay $30"] and bool(cut) is slow
+    assert note is None and list(texts.values()) == ["Pay $30"] and bool(cut) is (error is TimeoutError)
 
 
 class SlowDriver(Page):
@@ -435,6 +434,24 @@ class SlowDriver(Page):
             self.reads, self.mapped = self.reads + 1, False
             await asyncio.sleep(30)
         return await super().connection_call(name, inputs)
+
+
+@pytest.mark.parametrize("paused_at", [1, 3])
+async def test_a_long_pause_before_the_read_is_no_slow_read(monkeypatch, paused_at):
+    monkeypatch.setattr(point_labels, "READ_TIMEOUT", 0.05)
+    page = Page("+ 1", "Rush +$30")
+
+    def pause(number):
+        if number == paused_at:
+            agent._authorize._arbiter.signal(pause_button("you"))  # noqa: SLF001
+
+    agent = PageAgent(page, LOOK, CLICK, LOOK, CLICK, between=pause)
+    overlay = Overlay(agent)
+    await overlay.start()
+    await asyncio.sleep(0.2)
+    await overlay.send("resume", task="t1")
+    await overlay.until("confirm")
+    assert page.pressed == ["+ 1"]
 
 
 async def test_after_a_read_cut_short_the_clicks_of_the_task_land_and_the_next_task_is_checked_again(monkeypatch):
