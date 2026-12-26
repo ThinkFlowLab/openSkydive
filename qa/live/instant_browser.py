@@ -141,6 +141,10 @@ async def tree() -> str:
             for title in ("The first read", "The second read"):
                 answer = await desktop.call(title, code)
                 texts += [f"{title}, {time.monotonic() - began:.2f} s", *(block.get("text", "") for block in answer["content"])]
+            if sys.platform == "linux":
+                for code in (f"computer.app({target.program!r}).read(view='tree')", f"computer.app({target.program!r}).read(view='tree', full=True)", "computer.list_apps()"):
+                    answer = await desktop.call("The app", code)
+                    texts += [f"===== {code}", *(block.get("text", "") for block in answer["content"])]
             app = "0" if sys.platform != "linux" else repr(target.program)
             for number in re.findall(r"(\d+) [^|\n]*?(?:Home|Count up|Rush order|Three)\b", texts[-1]):
                 answer = await desktop.call("One element", f"computer.app({app}).element({number}).read()")
