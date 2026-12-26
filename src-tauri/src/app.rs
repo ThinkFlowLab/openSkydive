@@ -2858,7 +2858,14 @@ pub fn run() {
         ])
         .build(context)
         .expect("openSkydive failed to start")
-        .run(move |_, event| give_up_folder(running.as_ref(), &event));
+        .run(move |_app, event| {
+            #[cfg(windows)]
+            if let RunEvent::Exit = event {
+                // The bridge gives itself 3 s (server.CLOSE_SECONDS).
+                _app.state::<Core>().agent.finish(Duration::from_secs(4));
+            }
+            give_up_folder(running.as_ref(), &event);
+        });
 }
 
 #[cfg(test)]

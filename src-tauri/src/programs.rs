@@ -1,22 +1,14 @@
 //! Which programs run from a folder, so that an update does not replace files another program uses.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{Duration, Instant};
 
-use crate::login_env::output_within;
 use crate::said::Said;
-
-/// PowerShell takes about a second to start, and longer on a busy computer.
-const TIMEOUT: Duration = Duration::from_secs(20);
-#[cfg(windows)]
-const LIST: &str = "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); \
-    Get-Process | Where-Object Path | ForEach-Object { \"$($_.Id) $($_.Path)\" }";
 
 /// Whether a program other than this one runs from `place`: a folder with what is in it, or one program's file. Not for
 /// Linux, where `ps` cuts names short and the app does not install its updates.
 pub fn runs_from(place: &Path) -> Result<bool, Said> {
-    let list = output_within(lister(), TIMEOUT).ok_or_else(|| said!("core.update.noPrograms"))?;
+    let list = running().ok_or_else(|| said!("core.update.noPrograms"))?;
     // The system may name a program by the path it was started with, or by the one without links.
     let places = [place.to_path_buf(), place.canonicalize().unwrap_or_else(|_| place.to_path_buf())];
     another_in(&list, std::process::id(), &places)
@@ -34,18 +26,63 @@ pub fn stays(limit: Duration, mut busy: impl FnMut() -> Result<bool, Said>) -> R
     Ok(false)
 }
 
+/// Every program that runs, a line each: its process id and its file. On Windows without those of other people and of the
+/// system that this one may not ask about; one that runs as administrator is listed.
 #[cfg(windows)]
-fn lister() -> Command {
-    let mut command = Command::new("powershell");
-    command.args(["-NoProfile", "-NonInteractive", "-Command", LIST]);
-    command
+fn running() -> Option<String> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    // SAFETY: the handle is owned once it is known to be valid, and `entry` says its own size, as the calls want.
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        let snapshot = OwnedHandle::from_raw_handle(snapshot);
+        let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut lines = String::new();
+        let mut more = Process32FirstW(snapshot.as_raw_handle(), &mut entry);
+        while more != 0 {
+            if let Some(path) = path_of(entry.th32ProcessID) {
+                lines += &format!("{} {}\n", entry.th32ProcessID, path.display());
+            }
+            more = Process32NextW(snapshot.as_raw_handle(), &mut entry);
+        }
+        Some(lines)
+    }
+}
+
+/// The file of the program that runs as process `id`. Windows tells it also for a program that runs as administrator.
+#[cfg(windows)]
+pub(crate) fn path_of(id: u32) -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    // The longest path Windows has.
+    let mut path = vec![0u16; 32_768];
+    let mut length = path.len() as u32;
+    // SAFETY: the handle is owned once it is known to be valid, and `length` is the room in `path`.
+    let told = unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, id);
+        if process.is_null() {
+            return None;
+        }
+        let process = OwnedHandle::from_raw_handle(process);
+        QueryFullProcessImageNameW(process.as_raw_handle(), PROCESS_NAME_WIN32, path.as_mut_ptr(), &mut length)
+    };
+    (told != 0).then(|| std::ffi::OsString::from_wide(&path[..length as usize]).into())
 }
 
 #[cfg(not(windows))]
-fn lister() -> Command {
-    let mut command = Command::new("/bin/ps");
+fn running() -> Option<String> {
+    let mut command = std::process::Command::new("/bin/ps");
     command.args(["-axww", "-o", "pid=,comm="]);
-    command
+    crate::login_env::output_within(command, Duration::from_secs(20))
 }
 
 /// Whether a line of `list`, a process id and its program's path, has a program in one of `places` that is not process
