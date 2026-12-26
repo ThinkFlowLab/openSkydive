@@ -29,6 +29,7 @@ from .openjiuwen_shapes import AgentFailed
 from .run_log import RunLog
 
 
+NOT_THE_PAGE = "a control has the keyboard"  # why a step was not sent; the request then goes to the agent
 # The script ends with these before it sends anything, because the driver does not list the browser or all its windows.
 NOT_FOUND = frozenset({"missing", "incomplete"})
 
@@ -115,7 +116,7 @@ def _name_app(authorize: Authorize, step: InstantStep) -> None:
 
 
 class WindowNotFound(Exception):
-    """The driver lists no such window or refused the key, so nothing was sent and the request can go to the agent."""
+    """The driver lists no such window or refused the key, or a control would take it: nothing was sent and the agent can have it."""
 
 
 def _failure(step: InstantStep, content: tuple[Mapping[str, Any], ...]) -> Exception:
@@ -157,6 +158,7 @@ class InstantAgent:
         mode: str = "act",
         scope_kind: str = "every_app",
         recheck_target: Callable[[], Awaitable[str | None] | str | None] | None = None,
+        keys_scroll_the_page: Callable[[], Awaitable[bool]] | None = None,
         started_at: float | None = None,
         target_lookup_ms: float = 0.0,
         build_step_ms: float = 0.0,
@@ -174,6 +176,7 @@ class InstantAgent:
         self._mode = mode
         self._scope_kind = scope_kind
         self._recheck_target = recheck_target
+        self._keys_scroll_the_page = keys_scroll_the_page
         self._worker = worker if worker is not None else Worker()
         self._started_at = started_at
         self._target_lookup_ms = round(target_lookup_ms, 1)
@@ -254,9 +257,15 @@ class InstantAgent:
         async def look() -> str | None:
             await authorize.real_keys_next()
             found = self._recheck_target() if self._recheck_target is not None else None
-            return await found if inspect.isawaitable(found) else found
+            refused = await found if inspect.isawaitable(found) else found
+            if refused is None and self._step.needs_the_page and not await self._keys_scroll():
+                return NOT_THE_PAGE
+            return refused
 
         return look
+
+    async def _keys_scroll(self) -> bool:
+        return self._keys_scroll_the_page is not None and await self._keys_scroll_the_page()
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
         try:
@@ -329,6 +338,8 @@ class InstantAgent:
                     return step.shown_summary(self._mode)
                 if self._on_invalidate_binding is not None:
                     self._on_invalidate_binding()
+                if execution.note == NOT_THE_PAGE:
+                    raise WindowNotFound("not_the_page")
                 return _not_sent(step, execution.note)
 
             if execution.uncertain:
