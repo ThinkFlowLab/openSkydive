@@ -182,7 +182,8 @@ Every change to cloud voice is checked against this rule.
   still ask first.
 - **Words that only reject something are asked about.** After a task has finished, "不要使用 Python" does not say what to use
   (the ear's `needs_instead`). The app asks "What should be used instead?" and starts nothing. Your next sentence goes on
-  with those words as one request. With no finished task before it, such a sentence does nothing.
+  with those words as one request. It asks within five minutes after a task
+  that ended by itself. After a stopped or failed task, or with no task before it, such a sentence does nothing.
 - **A request you stop in the middle of waits for its rest.** With no task running, a request the ear heard cut off
   (`complete: false`) does not start. It is shown in the input box, and the bar says "Go on". The next request or change
   you say joins it, and the whole starts once, after the same checks as a request said in one go. Words the ear takes for

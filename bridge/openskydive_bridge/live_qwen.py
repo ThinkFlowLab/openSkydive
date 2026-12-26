@@ -181,6 +181,7 @@ class TaskRules:
                 " or \"别打开邮件\" alone asks for nothing: kind chat. With anything to do in it (\"don't open Mail, open Notes\")"
                 " it is kind request. When a task has finished and the user only rejects something it used or made, without"
                 " saying what to use in its place (\"不要使用Python\", \"not in blue\"), it is kind request with needs_instead true."
+                " An action not to do (\"don't open Mail\") is not that: it stays kind chat."
             )
             instructions += ACT_FIRST + rules + (
                 " Copy the entire spoken instruction verbatim in evidence, including corrections and prefixes."

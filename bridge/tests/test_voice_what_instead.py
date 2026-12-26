@@ -9,19 +9,24 @@ from openskydive_bridge.fake_agent import FakeAgent
 from openskydive_bridge.live_port import INTENT_TOOL, LiveEvent
 from openskydive_bridge.live_voice import INSTEAD_EN, INSTEAD_ZH
 
-from .test_live_voice import SLOW, App, Steerable, ear
+from .test_live_voice import SLOW, App, Steerable, _ended_while_speaking, ear
 from .test_live_voice_clarify import Responds
+from .test_voice_echo_by_content import replied
 
 NO_PYTHON = "不要使用Python。"
+
+
+async def ended(app):
+    async with asyncio.timeout(10):
+        while not app.of("done"):
+            await asyncio.sleep(0.01)
 
 
 async def after_a_task(backend=Responds):
     app = App(FakeAgent([("Reading", "app.read()")], step_delay=0), backend=backend)
     await app.voice_on()
     await app.start()
-    async with asyncio.timeout(10):
-        while not app.of("done"):
-            await asyncio.sleep(0.01)
+    await ended(app)
     assert not app.live._hands.running() and app.live._hands.last_request()
     return app
 
@@ -77,12 +82,79 @@ async def test_the_question_is_shown_when_it_cannot_be_said():
     await app.session.close()
 
 
-async def test_with_no_task_before_it_nothing_is_asked():
-    app = App(backend=Responds)
+def asked_or_begun(app):
+    return [sent for sent in app.backend.sent if sent[0] == "respond"] + app.of("voice_request")
+
+
+async def no_task(app):
     await app.voice_on()
-    await says(app, "Don't open Mail.", "chat", needs_instead=True)
-    assert app.of("voice_request") == [] and app.of("voice_alert") == []
-    assert not any(sent[0] == "respond" for sent in app.backend.sent)
+
+
+async def a_stopped_task(app):
+    await app.voice_on()
+    await app.start()
+    await app.send("stop", task="t1")
+    await asyncio.sleep(0.02)
+
+
+async def a_task_long_ago(app):
+    await app.voice_on()
+    await app.start()
+    await ended(app)
+    at = app.live._ended_at + 300  # noqa: SLF001
+    app.live._clock = lambda: at  # noqa: SLF001
+
+
+@pytest.mark.parametrize("before", [no_task, a_stopped_task, a_task_long_ago])
+@pytest.mark.parametrize("kind", ["request", "change", "chat", "unclear"])
+async def test_with_no_task_just_done_nothing_is_asked_and_nothing_starts(before, kind):
+    app = App(FakeAgent([("Reading", "app.read()")], step_delay=SLOW if before is a_stopped_task else 0), backend=Responds)
+    await before(app)
+    await says(app, "Don't use Python.", kind, needs_instead=True)
+    assert asked_or_begun(app) == []
+    await app.session.close()
+
+
+@pytest.mark.parametrize("kind", ["stop", "pause", "resume", "answer", "cancel_queued", "ack", "question"])
+async def test_what_the_ear_calls_something_else_stays_that(kind):
+    app = await after_a_task()
+    await says(app, "Stop, not like that.", kind, needs_instead=True)
+    assert app.of("voice_request") == [] and not any(INSTEAD_EN in str(sent) for sent in app.backend.sent)
+    await app.session.close()
+
+
+async def test_words_about_a_request_on_its_way_let_it_begin_paused():
+    app = await after_a_task()
+    await says(app, "Open Mail.")
+    await says(app, "Not in Mail.", needs_instead=True)
+    assert [event.fields["text"] for event in app.of("voice_request")] == ["Open Mail."]
+    assert app.of("voice_alert")[-1].fields["text"].startswith("Didn't catch that: paused")
+    await app.session.close()
+
+
+async def test_the_apps_own_words_coming_back_are_not_asked_about():
+    app = await after_a_task()
+    await replied(app, "好的，不要使用Python。")
+    await says(app, NO_PYTHON, "chat", needs_instead=True)
+    assert asked_or_begun(app) == []
+    await app.session.close()
+
+
+async def test_a_number_that_is_rejected_is_not_read_back_first():
+    app = await after_a_task()
+    await app.speak("不要用1500。")
+    app.live._pending[-1].one_hearing = True  # noqa: SLF001
+    await app.backend.says(ear("request", "不要用1500。", needs_instead=True), LiveEvent("turn_done"), LiveEvent("turn_done"))
+    assert app.of("voice_intent")[-1].fields["note"] == INSTEAD_ZH
+    await app.session.close()
+
+
+async def test_said_as_the_task_ends_it_still_goes_on_with_the_answer():
+    app = await _ended_while_speaking(NO_PYTHON)
+    await app.backend.says(ear("change", NO_PYTHON, needs_instead=True), LiveEvent("turn_done"), LiveEvent("turn_done"))
+    await says(app, "用汇编。")
+    (request,) = app.of("voice_request")
+    assert request.fields["text"].startswith("不要使用Python")
     await app.session.close()
 
 
