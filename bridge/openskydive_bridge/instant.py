@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 
 from . import code_check, commands
+from .commands.local import Local
 from .commands.shortcut import Shortcut
 from .foreground import (
     instant_window, is_cloaked,
@@ -324,22 +325,33 @@ def _strip_polite(text: str) -> str:
     return stripped or s
 
 
-def match(text: str) -> Intent | None:
-    """The command that is the whole of ``text``, or ``None`` to fall back to the planner."""
-    if not isinstance(text, str):
-        return None
+def _sentence(text: str) -> tuple[str, bool]:
+    """The words a command is compared with, and whether any are in Chinese characters; "" when no command can be meant."""
     raw = text.strip()
-    if not raw or "\n" in raw or "\r" in raw or len(raw) > MAX_CHARS:
-        return None
+    if "\n" in raw or "\r" in raw or len(raw) > MAX_CHARS:
+        return "", False
     norm = _normalize(raw)
-    command = commands.asked(_strip_polite(norm).casefold())
-    return None if command is None else Intent(command, cjk=bool(_CJK.search(norm)))
+    return _strip_polite(norm).casefold(), bool(_CJK.search(norm))
 
 
-def _use_zh(intent: Intent, language: str | None) -> bool:
-    if language:
-        return "chinese" in language.casefold() or "中文" in language
-    return intent.cjk
+def match(text: str) -> Intent | None:
+    """The command for the browser that is the whole of ``text``, or ``None`` to fall back to the planner."""
+    words, cjk = _sentence(text)
+    command = commands.asked(words)
+    return None if command is None else Intent(command, cjk=cjk)
+
+
+def match_local(text: str, language: str | None) -> tuple[Local, re.Match[str], bool] | None:
+    """The local command that is the whole of ``text``, what it was heard with, and whether to answer in Chinese."""
+    words, cjk = _sentence(text)
+    if (found := commands.asked_local(words)) is None:
+        return None
+    return *found, speaks_chinese(language, cjk)
+
+
+def speaks_chinese(language: str | None, cjk: bool) -> bool:
+    """The language picked in Settings, else that of the words."""
+    return "chinese" in language.casefold() or "中文" in language if language else cjk
 
 
 def target_matches(bound: Target, current: Target | None, scope: Scope) -> Message | None:
@@ -652,7 +664,7 @@ def build_step(
     ):
         return None
 
-    zh = _use_zh(intent, language)
+    zh = speaks_chinese(language, intent.cjk)
     command = intent.command
     title, verified_summary = Message(f"step.{command.step}"), Message(f"done.{command.done}")
     if zh:

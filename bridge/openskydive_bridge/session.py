@@ -11,6 +11,7 @@ import time
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
+from collections.abc import Awaitable
 from typing import Callable
 from uuid import uuid4
 
@@ -32,7 +33,9 @@ from .openjiuwen_shapes import AgentFailed
 from .protocol import Command, Event, StepAnswer
 from . import commands, instant as instant_mod, live_openai, voice_screen
 from .instant import CachedWindowBinding, InstantStep, InstantTiming, TargetReader
+from .commands.local import Computer
 from .instant_agent import InstantAgent
+from .local_agent import LocalAgent
 from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands
 from .run_log import RunLog
 from .scope import OneApp, Scope
@@ -166,6 +169,7 @@ class Session:
         instant_target: TargetReader | None = None,
         run_log_folder: Path | None = None,
         on_instant_timing: Callable[[InstantTiming], None] | None = None,
+        computer: Computer | None = None,
     ):
         self._agent = agent
         self._task_model = task_model
@@ -245,6 +249,7 @@ class Session:
         self._requests: list[str] = [""]  # the words of the newest task and of every change it took, typed or said
         self._asked_for = ""  # the words of the task being begun
         self._instant = instant and driving is not None and instant_target is not None
+        self._computer = computer if instant else None
         self._instant_target = instant_target
         self._run_log_folder = run_log_folder
         self._on_instant_timing = on_instant_timing
@@ -363,7 +368,11 @@ class Session:
 
     async def _without_model(self, command: Command) -> bool:
         """Whether the request is an instant command, which then runs here."""
-        if not self._instant or self._brain_stopped or self._private or command.fields.get("early") is True:
+        if self._brain_stopped or self._private or command.fields.get("early") is True:
+            return False
+        if self._computer is not None and await self._run_local(command, self._computer):
+            return True
+        if not self._instant:
             return False
         started_at = time.perf_counter()
         planned = await self._instant_step(command)
@@ -371,6 +380,21 @@ class Session:
             return False
         step, lookup_ms, build_ms = planned
         await self._run_instant(command, step, started_at=started_at, target_lookup_ms=lookup_ms, build_step_ms=build_ms)
+        return True
+
+    async def _run_local(self, command: Command, computer: Computer) -> bool:
+        """Runs a command that needs no window. One that changes something is for the agent where each step is asked about
+        and in Private mode, which shares one app and not the computer."""
+        found = instant_mod.match_local(command.text, _language_name(command))
+        if found is None:
+            return False
+        local, heard, zh = found
+        if local.acts and (self._confirm_all or isinstance(self._scope, OneApp)):
+            return False
+        self._asked_for = command.text
+        self._unheard.setdefault(command.task, deque(maxlen=UNHEARD_MOST))
+        agent = LocalAgent(local, heard, computer, mode=self._mode, zh=zh, hand_over=self._handing_over(command))
+        await self._begin(command.task, command.text, agent, pictures=_shows_pictures(command))
         return True
 
     async def _ask(self, command: Command, text: str) -> None:
@@ -497,17 +521,6 @@ class Session:
                 match_title=not tab_switch,
             )
 
-        async def hand_over(conversation_id: str, on_event: OnEvent, authorize: Authorizer) -> str:
-            """The agent does the request in this same run, so a pause, a stop and the questions stay as they are."""
-            if self._brain_stopped:
-                raise AgentFailed(BRAIN_PRIVATE)
-            if self._private:
-                return Message("done.privateNow")
-            if self._mode == "act" and not self._background:
-                authorize.bring_forward_with(self._show)
-            self._say_model()
-            return await self._agent.run(self._request(command, self._with_recaps(command)), conversation_id, on_event, authorize)
-
         run_log = (
             RunLog.start(self._run_log_folder, clock=time.perf_counter)
             if self._run_log_folder is not None
@@ -528,11 +541,26 @@ class Session:
             on_binding=save_binding,
             on_invalidate_binding=self._clear_instant_cache,
             holds_epoch=lambda: self._arbiter.epoch,
-            hand_over=hand_over,
+            hand_over=self._handing_over(command),
             steer=getattr(self._agent, "steer", None),
             hold_changed=getattr(self._agent, "hold_changed", None),
         )
         await self._begin(command.task, command.text, agent, pictures=_shows_pictures(command))
+
+    def _handing_over(self, command: Command) -> Callable[[str, OnEvent, Authorizer], Awaitable[str]]:
+        """What a command does with a request that turns out to be for the agent."""
+        async def hand_over(conversation_id: str, on_event: OnEvent, authorize: Authorizer) -> str:
+            """The agent does the request in this same run, so a pause, a stop and the questions stay as they are."""
+            if self._brain_stopped:
+                raise AgentFailed(BRAIN_PRIVATE)
+            if self._private:
+                return Message("done.privateNow")
+            if self._mode == "act" and not self._background:
+                authorize.bring_forward_with(self._show)
+            self._say_model()
+            return await self._agent.run(self._request(command, self._with_recaps(command)), conversation_id, on_event, authorize)
+
+        return hand_over
 
     def _steer(self, command: Command) -> bool:
         """A new instruction for the running task (a ``follow_up`` for it), typed or said: whether the agent took it.
@@ -1109,7 +1137,7 @@ class Session:
             pictures=pictures,
             # Guiding or a dry run acts on no app; Background mode acts on it where it is;
             # Instant acts only on the already-bound window and never raises the old browser back over a switch.
-            show=self._show if self._mode == "act" and not self._background and not isinstance(agent, InstantAgent) else None,
+            show=self._show if self._mode == "act" and not self._background and not isinstance(agent, (InstantAgent, LocalAgent)) else None,
             acts_on_apps=self._mode == "act",
             bar=self._bar,
             runs_commands=self._runs_commands,

@@ -4,12 +4,15 @@ import argparse
 import asyncio
 import os
 import sys
+from datetime import datetime
 from typing import Mapping
 
 from . import instant
 from .agent_choice import BRAIN_VARIABLE
 from .agent_port import AgentPort
 from .area_stream import own_app_pid
+from .commands.local import Computer
+from .computer_sound import computer_sound
 from .desk_input import desk_pointer, desk_presses, own_devices
 from .driver import Desktop, Driving
 from .fake_agent import DEMO_SCRIPT, DemoDesktop, FakeAgent
@@ -261,6 +264,7 @@ async def _run(args, redactor: Redactor) -> None:
         bar=os.environ.get(BAR_VARIABLE) == "1",
         instant=not args.fake and not isinstance(agent, Refused) and instant.enabled(os.environ),
         instant_target=None if args.fake else instant.desktop_target_reader(foreground=foreground),
+        computer=Computer(sound=computer_sound(sys.platform), now=datetime.now),
         run_log_folder=None if args.fake else _run_log_folder(),
     )
     if live_voice is not None:

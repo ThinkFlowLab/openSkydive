@@ -315,7 +315,13 @@
     "tab5": "Switch to tab 5",
     "tab6": "Switch to tab 6",
     "tab7": "Switch to tab 7",
-    "tab8": "Switch to tab 8"
+    "tab8": "Switch to tab 8",
+    "louder": "Turn the volume up",
+    "quieter": "Turn the volume down",
+    "volume": "Set the volume",
+    "mute": "Mute the sound",
+    "unmute": "Unmute the sound",
+    "answer": "Answer"
   },
   "done": {
     "done": "Done",
@@ -376,7 +382,14 @@
     "tab5": "Switched to tab 5.",
     "tab6": "Switched to tab 6.",
     "tab7": "Switched to tab 7.",
-    "tab8": "Switched to tab 8."
+    "tab8": "Switched to tab 8.",
+    "volume": "The volume is at {percent}%.",
+    "muted": "The sound is muted.",
+    "unmuted": "The sound is on.",
+    "cannot": "This computer could not do it: {title}.",
+    "time": "It is {clock}.",
+    "date": "Today is {date}.",
+    "result": "{result}."
   },
   "setup": {
     "unreached": "Couldn't reach {address}: {why}",
