@@ -19,6 +19,8 @@ const HOUR: u64 = 3600;
 struct Vault {
     mac: bool,
     reads: Mutex<Vec<String>>,
+    /// Why no entry can be read.
+    unreadable: Mutex<Option<&'static str>>,
     /// After how many more writes the person refuses one.
     refuses_after: Mutex<Option<usize>>,
     /// After how many more writes something cannot be done, as in `broken`.
@@ -49,6 +51,9 @@ impl Entries for Vault {
     fn read(&self, name: &str) -> Result<Option<String>, Said> {
         self.reads.lock().unwrap().push(name.into());
         self.works("read")?;
+        if let Some(why) = *self.unreadable.lock().unwrap() {
+            return Err(coded(why));
+        }
         self.works(&format!("read {name}"))?;
         Ok(self.entries.lock().unwrap().get(name).cloned())
     }
@@ -844,7 +849,11 @@ fn a_renewal_by_another_program_is_read_and_not_undone() {
 }
 
 fn refusal() -> Said {
-    serde_json::from_value(json!({ "text": "Refused", "say": { "code": "core.chatgpt.keychainRefused", "values": {} } })).unwrap()
+    coded("core.chatgpt.keychainRefused")
+}
+
+fn coded(code: &str) -> Said {
+    serde_json::from_value(json!({ "text": "In words", "say": { "code": code, "values": {} } })).unwrap()
 }
 
 /// A keychain that asks the person, who takes a moment and refuses.
@@ -919,6 +928,44 @@ fn a_person_who_refuses_at_a_renewal_is_left_alone_while_the_old_token_still_hel
     assert_eq!(app.access(0).unwrap().token, "access-1");
     app.sign_out(&|| ()).unwrap();
     assert_eq!(code(app.access(0)), "core.chatgpt.signedOut");
+}
+
+#[test]
+fn a_keychain_that_cannot_be_read_at_a_renewal_fails_no_call_while_the_old_token_helps() {
+    for why in ["core.chatgpt.keychainRefused", "core.chatgpt.keychain"] {
+        let desk = Desk::new([Some(signed_in(json!(true)))]).on_a_mac();
+        let (_, app) = started(&desk);
+        app.sign_in(false, &|_| Ok(())).unwrap();
+        *desk.vault.unreadable.lock().unwrap() = Some(why);
+        desk.at(HOUR - 250);
+        let turn = std::fs::File::create(desk.folder.path().join("chatgpt.lock")).unwrap();
+        turn.lock().unwrap(); // both calls begin before the first one has its answer
+        std::thread::scope(|scope| {
+            let calls: Vec<_> = (0..2).map(|_| scope.spawn(|| app.access(0).map(|access| access.token))).collect();
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            turn.unlock().unwrap();
+            calls.into_iter().for_each(|call| assert_eq!(call.join().unwrap(), Ok("access-1".into()), "{why}"));
+        });
+        assert_eq!(app.access(0).unwrap().token, "access-1", "{why}");
+        desk.at(HOUR - 119);
+        assert_eq!(code(app.access(0)), why);
+    }
+}
+
+#[test]
+fn a_token_that_openai_refused_is_not_given_to_the_next_task() {
+    let desk = Desk::new([Some(signed_in(json!(true)))]).on_a_mac();
+    let (_, app) = started(&desk);
+    app.sign_in(false, &|_| Ok(())).unwrap();
+    desk.at(HOUR - 250);
+    let refuse = || *desk.vault.refuses_after.lock().unwrap() = Some(0);
+    refuse();
+    let old = app.access(0).unwrap();
+    refuse();
+    assert_eq!(code(app.access(old.expires_at)), "core.chatgpt.keychainRefused");
+    desk.vault.written.lock().unwrap().clear();
+    *desk.helper.answers.lock().unwrap() = VecDeque::from([renewed(2)]);
+    assert_eq!(app.access(0).unwrap().token, "access-2", "the person is asked at once");
 }
 
 #[test]

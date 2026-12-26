@@ -191,6 +191,11 @@ export class VoiceChecklist {
     return gaps.includes(true) ? false : gaps.includes(null) ? null : true;
   }
 
+  /** Whether the key was looked for and not found. */
+  get keyMissing(): boolean {
+    return known(this.key)?.state === "missing";
+  }
+
   /** Whether voice may use the picked provider's key, whatever the models are. */
   get keyReady(): boolean {
     const key = known(this.key);

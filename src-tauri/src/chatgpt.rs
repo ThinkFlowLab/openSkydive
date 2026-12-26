@@ -199,7 +199,7 @@ pub struct Plan {
     /// How often a sign-in was cancelled. One that began before the last time keeps nothing.
     cancelled: AtomicU64,
     unkept: Mutex<Option<Unkept>>,
-    /// The token that is given on, without a look at the keychain, after a person refused to have it renewed.
+    /// The token that is given on, without a look at the keychain, after that could not be used for a renewal.
     left_alone: Mutex<Option<Access>>,
     /// The sign-ins under way, each as what `cancelled` was when it began. A cancelled one takes a moment to end.
     signing_in: Mutex<Vec<u64>>,
@@ -353,6 +353,10 @@ impl Plan {
         }
         self.entries.ask_again(ENTRY);
         let _turn = self.turn()?;
+        if let Some(old) = self.given_on(refused) {
+            return Ok(old); // another call has had the answer meanwhile
+        }
+        *self.left_alone.lock().unwrap() = None;
         let saved = self.keep_the_unkept();
         let record = self.usable()?;
         match self.kept_access(&record, refused)? {
@@ -361,7 +365,7 @@ impl Plan {
         }
     }
 
-    /// The token that a person left as it is, while it is of use.
+    /// The token of `left_alone`, while it is of use.
     fn given_on(&self, refused: u64) -> Option<Access> {
         let left = self.left_alone.lock().unwrap().clone();
         left.filter(|old| old.expires_at != refused && self.helps(old))
@@ -375,7 +379,7 @@ impl Plan {
     fn old_one(&self, kept: Option<Access>, failed: Failed) -> Result<Access, Said> {
         match kept.filter(|access| !failed.ended && self.helps(access)) {
             Some(access) => {
-                *self.left_alone.lock().unwrap() = is_refusal(&failed.why).then(|| access.clone());
+                *self.left_alone.lock().unwrap() = is_of_the_keychain(&failed.why).then(|| access.clone());
                 Ok(access)
             }
             None => Err(failed.why),
@@ -561,6 +565,10 @@ impl Plan {
             said!("core.chatgpt.noLock")
         })
     }
+}
+
+fn is_of_the_keychain(why: &Said) -> bool {
+    is_refusal(why) || why.code() == Some("core.chatgpt.keychain")
 }
 
 /// macOS asked the person, and they did not allow it.
