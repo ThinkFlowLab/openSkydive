@@ -46,14 +46,16 @@ Most steps go to an app without using your pointer. For one that needs the real 
 once: **Take over** is for the rest of the task, in every app it works in. It ends when you pause or stop the task, when
 you move the mouse or press a key and the task pauses for it, when you give a new instruction, and with the task.
 
-A step with another reason to ask still asks on its own: sending, deleting, paying, overwriting, text for a password field
-or, once the task has seen one, text for no field it names, a command in a terminal, a delete key, a shortcut not known to be harmless, repeated
+A step with another reason to ask still asks on its own: sending, deleting, paying, overwriting, text or a paste for a password field
+or, once the task has seen one, for no field it names, a command in a terminal, a delete key, a shortcut not known to be harmless, repeated
 clicking, and code that does not show what it clicks or presses. So does a drag, unless it goes from one place to another
 in one app: something dropped on a file, a folder or another app may be moved, sent or deleted. On macOS and Linux every
-drag asks, because openSkydive does not know there which app is the file manager.
+drag asks, because openSkydive does not know there which app is the file manager. So does Enter, text with a line's end or a
+paste in an app whose window openSkydive has not read, or in which it could read no text, field or list, such as a remote
+desktop: a command line may be in there. A remote desktop whose own window shows some text beside the picture is missed.
 
 Other steps are not asked about after that yes, a wrong click at a harmless-looking place and Enter in a chat included,
-unless the agent describes the step as sending. Move the mouse or press pause to stop it. With *Ask before every click or
+unless the agent describes the step as sending. Keep moving the mouse or press pause to stop it. With *Ask before every click or
 keystroke* on, every step asks.
 
 ### Notes for one app

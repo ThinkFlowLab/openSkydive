@@ -36,6 +36,7 @@ from functools import reduce
 from typing import Callable, Iterable, Mapping
 
 from .app_names import AppNames
+from .element_labels import content_shown
 from .messages import Message
 from .code_apps import DRAGS, FRONT, HARMLESS, POINTS, TYPES, UNKNOWN, UNNAMED, App, CodeApps, Reading, Site
 
@@ -167,6 +168,7 @@ class CommandInput:
         self._process: dict[str, frozenset[str]] = {}  # the process that had such a title then (``Apps.windows``)
         self._unplaced: dict[str, frozenset[str]] = {}  # no window had it: every process with a window then
         self._windows: dict[tuple[str, int], str] = {}  # the title of an app's window, by the app's name and its number
+        self._content: dict[str, bool] = {}  # whether the last tree read of an app showed anything in its window
         self._keys_app: str | None = None
         self._front_told = True
         self._seen = UNREAD  # the apps, as last read
@@ -185,6 +187,7 @@ class CommandInput:
         """Note the names of the apps whose ids this result shows. An id shown with two names stands for neither: a
         text on the screen that looks like the driver's line cannot give a terminal's id another app's name.
         ``asked``: the name of the one app that was read, which the driver may show under another."""
+        self._content |= {plain(name): some for name, some in content_shown(text).items()}
         titles: dict[str, set[str]] = {}
         for number, title, name, _, selector in _WINDOW.findall(text):
             title, name = _unquoted(title), _unquoted(name)
@@ -280,6 +283,22 @@ class CommandInput:
                    and all(isinstance(app, App) for app in site.apps) and bool(self._seen.files)
                    and not self._to_files(self._targets(site, reading), self._seen, any)
                    for site in reading.sites if site.method in DRAGS)
+
+    def may_run_unseen(self, reading: Reading) -> bool:
+        """Whether this step may end a line, or paste, in an app of which no tree shows what is in its window: a remote
+        desktop or a virtual machine, say, where that may be a command line. The file manager has rules of its own."""
+        for site in reading.sites:
+            if site.method in TYPES and ends_a_line(site):
+                targets = self._targets(site, reading) - {FRONT}  # in front is the app that was clicked
+                if not targets or not all(isinstance(app, App) and self._shows_content(app) for app in targets) and not (
+                        self._to_files(targets, self._seen, all)):
+                    return True
+        return False
+
+    def _shows_content(self, app: App) -> bool:
+        called = names(_called(app))
+        return any(some and (name in called or called & self._process.get(name, frozenset()) or called & self._titles.get(name, frozenset()))
+                   for name, some in self._content.items())
 
     @staticmethod
     def types(reading: Reading) -> bool:
@@ -641,6 +660,20 @@ def _runs_nothing(site: Site) -> bool:
     if site.text is None:
         return False
     return chord(site.text) in _IN_FILES if site.method == "press_key" else "\n" not in site.text and "\r" not in site.text
+
+
+def pastes(site: Site) -> bool:
+    """Whether what this types is the clipboard's, which the code does not show."""
+    return site.method == "press_key" and site.text is not None and chord(site.text) in _PASTES
+
+
+def ends_a_line(site: Site) -> bool:
+    """Whether this types a line's end, or may."""
+    if site.text is None or pastes(site):
+        return True
+    if site.method == "press_key":
+        return site.text.casefold().replace(" ", "").endswith(("enter", "return"))
+    return len((site.text + "x").splitlines()) > 1
 
 
 def _opens_a_command_line(site: Site, apps: Apps) -> bool:

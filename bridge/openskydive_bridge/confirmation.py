@@ -55,18 +55,22 @@ def question_for(title: str) -> str:
     return f"{step}?" if step else PLAIN_QUESTION
 
 
-def take_over_question(title: str, keys_into: str | None = None, whole_task: bool = False) -> Message:
+def take_over_question(title: str, keys_into: str | None = None, whole_task: bool = False,
+                       hand_pauses: bool = False) -> Message:
     """Asking for your mouse and keyboard for this step, such as "Take over your mouse and keyboard to click Save?".
 
     keys_into: the app in front, for a step whose keys go to whichever app that is.
     whole_task: the yes counts for the rest of the task, and the question says so.
+    hand_pauses: moving the mouse pauses the task here, which a question for the whole task says too.
     """
     step = instruction(title)
     if step and not isinstance(step, Message):
-        step = step[0].lower() + step[1:]
+        step = (step[0].lower() + step[1:]).rstrip("。！？")  # the question goes on after it
     task = "Task" if whole_task else ""
     question = Message(f"ask.takeOver{task}", step=step) if step else Message(f"ask.takeOver{task}Plain")
-    return Message("ask.keysGoTo", question=question, app=keys_into) if keys_into else question
+    if keys_into:
+        question = Message("ask.keysGoTo", question=question, app=keys_into)
+    return Message("ask.handPauses", question=question) if whole_task and hand_pauses else question
 
 
 def _known_verb(word: str) -> bool:

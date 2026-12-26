@@ -5,11 +5,12 @@ import pytest
 
 from openskydive_bridge import arbiter as arbiter_module
 from openskydive_bridge.confirmation import take_over_question
+from openskydive_bridge.hands_off import HandsOff
 from openskydive_bridge.runs_commands import Apps, names
 
 from .test_always_ask import agreement, authorizer_for
 
-APPS = Apps(commands=names(["Terminal"]), launchers=names(["SearchHost"]), files=names(["Explorer"]), others=names(["Notes", "Paint", "Wizard", "Explorer"]), front_name="Notes")
+APPS = Apps(commands=names(["Terminal"]), launchers=names(["SearchHost"]), files=names(["Explorer"]), others=names(["Notes", "Paint", "Wizard", "Explorer", "Far PC"]), front_name="Notes")
 TREE = ('Window 0: "Form", App: "Notes"; window=0\nTree: full\n\t5 button Next\n\t6 button Send\n')
 WHOLE = "Take over your mouse and keyboard for the rest of this task, beginning with this step: click Next?"
 
@@ -154,7 +155,8 @@ async def test_text_is_typed_after_the_yes_unless_a_password_field_was_shown(run
     for code in ('computer.type_text("hello")', 'computer.press_key("a")', 'computer.press_key("ctrl+c")'):
         assert await run.asked(code) == 0, code
     run.step.saw(FIELD)  # where the keyboard is, is not known
-    for code, asked in (('computer.type_text("hello")', 1), ('computer.press_key("a")', 1), ('computer.press_key("ctrl+c")', 0)):
+    for code, asked in (('computer.type_text("hello")', 1), ('computer.press_key("a")', 1), ('computer.press_key("ctrl+v")', 1),
+                        ('computer.press_key("shift+insert")', 1), ('computer.press_key("ctrl+c")', 0)):
         assert await run.asked(code) == asked, code
 
 
@@ -192,3 +194,63 @@ async def test_a_step_whose_element_is_computed_goes_on_unless_a_button_to_ask_a
 def test_the_question_names_the_app_in_front_for_keys():
     assert take_over_question("", "Mail", whole_task=True) == (
         "Take over your mouse and keyboard for the rest of this task? The keys go to Mail, the app in front now.")
+
+
+def test_the_question_says_how_to_pause_where_moving_the_mouse_does():
+    assert take_over_question("Click Next", "Mail", whole_task=True, hand_pauses=True) == (
+        WHOLE + " The keys go to Mail, the app in front now. Keep moving the mouse to pause.")
+    assert take_over_question("Click Next", hand_pauses=True) == "Take over your mouse and keyboard to click Next?"
+
+
+@pytest.mark.parametrize("sees", [True, False])
+async def test_the_question_promises_that_only_where_the_pointer_can_be_read(run, sees):
+    run.step._hands_off = HandsOff(None, pointer=(lambda: (0, 0)) if sees else None)  # noqa: SLF001
+    assert await run.asked(at("Notes"), "Click Next") == 1
+    assert run.questions == [WHOLE + " Keep moving the mouse to pause." if sees else WHOLE]
+
+
+@pytest.mark.parametrize("title", ["输入 123", "输入 123。", "输入 123！"])
+def test_a_title_in_chinese_leaves_its_mark_to_the_question(title):
+    assert take_over_question(title, whole_task=True).values["step"] == "输入 123"
+
+
+def tree(app, *lines, kind="full"):
+    return f'Window 0: "W", App: "{app}"; window=0\nTree: {kind}\n' + "".join(f"\t{line}\n" for line in lines)
+
+
+# What a window has where the app draws the rest itself, as a remote desktop does.
+FRAME = ("70 window Far PC", "71 pane Input Capture Window", "72 button Close")
+LINES = ('computer.type_text("dir\\n")', 'computer.press_key("enter")', 'computer.press_key("ctrl+v")', 'computer.press_key("Return")')
+
+
+async def after_the_yes(run, app, code):
+    await run.asked(at(app))
+    run.step._aimed = True  # noqa: SLF001 - keys through ``computer`` need a click first
+    return await run.asked(code)
+
+
+@pytest.mark.parametrize("code", LINES)
+@pytest.mark.parametrize("shown", [tree("Far PC", *FRAME), None], ids=["only a frame", "no tree"])
+async def test_a_line_typed_where_no_tree_shows_what_is_there_is_asked_about(run, code, shown):
+    """A remote desktop: what is in it may be a command line."""
+    if shown:
+        run.step.saw(shown)
+    assert await after_the_yes(run, "Far PC", code) == 1
+    assert "rest of this task" not in run.questions[-1]
+    assert await run.asked('computer.type_text("dir")') == 0  # runs nothing
+
+
+@pytest.mark.parametrize("code", LINES)
+async def test_a_line_typed_where_a_tree_shows_what_is_there_is_not(run, code):
+    run.step.saw(tree("Notes", "80 document Text editor"))
+    assert await after_the_yes(run, "Notes", code) == 0
+
+
+async def test_the_last_whole_tree_of_an_app_counts(run):
+    """A remote desktop's own window asks for the computer's name in a field first."""
+    run.step.saw(tree("Far PC", "80 text field Computer"))
+    run.step.saw(tree("Far PC", *FRAME))
+    assert await after_the_yes(run, "Far PC", LINES[0]) == 1
+    run.step.saw(tree("Far PC", "81 text field Name"))
+    run.step.saw(tree("Far PC", "72 button Close", kind="diff"))  # the changes alone
+    assert await run.asked(LINES[0]) == 0

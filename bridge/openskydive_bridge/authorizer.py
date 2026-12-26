@@ -43,7 +43,7 @@ from .redact import Redactor
 from .run import Run
 from .app_bindings import bound_apps
 from .app_names import AppNames
-from .runs_commands import SOME_APP, TYPES, Apps, CommandInput, Found, Reader, _shown, _straight
+from .runs_commands import SOME_APP, TYPES, Apps, CommandInput, Found, Reader, _shown, _straight, pastes
 
 YOU_MOVED = Message("paused.byHands")
 
@@ -1029,11 +1029,14 @@ class Authorizer:
         if any(site.method in DRAGS for site in sites) and not (
                 self._commands is not None and reading is not None and self._commands.drags_in_place(reading)):
             return False
+        if self._commands is not None and reading is not None and self._commands.may_run_unseen(reading):
+            return False
         for site in sites:
             key = site.method == "press_key"
             if key and (site.text is None or risky_chord(site.text) or normalize_chord(site.text).endswith(DELETES)):
                 return False
-            if (site.method in TYPES and not key or key and len(site.text) == 1) and any(map(
+            types = site.method in TYPES and not key or key and (len(site.text) == 1 or pastes(site))
+            if types and any(map(
                     SECRET.search, self._labels.words(site.element) if site.element is not None else self._labels.read())):
                 return False
         return True
@@ -1391,7 +1394,8 @@ class Authorizer:
         outcome, withdrawn = self.outcome, self._confirmations.withdrawals
         if taking_over:
             into = self._name(self._keys_go_to) if keys else None
-            question, allow = take_over_question(title, into, whole_task), TAKE_OVER_ALLOW
+            hand_pauses = bool(getattr(self._hands_off, "sees_pointer", False))
+            question, allow = take_over_question(title, into, whole_task, hand_pauses), TAKE_OVER_ALLOW
         else:
             question, allow = question_for(title), allow_label(title)
         self._run.say("confirm", id=request_id, question=question, allow=allow, **(shown or {}))

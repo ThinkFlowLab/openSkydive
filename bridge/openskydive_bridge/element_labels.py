@@ -559,6 +559,27 @@ _ELEMENT_HEAD = re.compile(r"^Element \d+[ \t]*:[ \t]*$")
 _TREE_LINE = re.compile(r"^Tree: ")
 
 
+# Roles that a window has also where the app draws the rest itself, as one that shows another computer's screen does.
+_FRAME = frozenset({"window", "pane", "group", "title bar", "menu bar", "menu item", "toolbar", "tool bar", "button", "image",
+                    "scroll bar", "custom", "unknown"})
+
+
+def content_shown(text: str) -> dict[str, bool]:
+    """The apps whose windows these trees show, by the driver's name, and whether the last tree of each shows anything in
+    it: a text, a field, a list. A tree with the changes alone tells of an app only when it does."""
+    shown: dict[str, bool] = {}
+    text = without_element_reads(text)
+    heads = [*_APP_READ.finditer(text)]
+    for head, following in zip(heads, [*heads[1:], None]):
+        tree = text[head.end():following.start() if following else None]
+        if "Tree:" not in tree or len(tree) > MAX_TEXT:
+            continue
+        some = any(_role_and_name(words)[0] not in _FRAME for labels in tree_labels(tree).values() for words in labels)
+        if some or "Tree: full" in tree:
+            shown[head[1]] = some
+    return shown
+
+
 def without_element_reads(text: str) -> str:
     """The text without its reads of one element: each runs from an "Element N:" line (unindented, any line ending,
     spaces around the colon) that a "Tree: " line follows, as the driver writes one, to the next window, app or
