@@ -843,8 +843,9 @@ def _lines_of_window(tree: str, seen: int) -> list[str]:
 
 
 def _windows_in_view(text: str) -> list[int]:
-    images = list(_IMAGE_OF.finditer(text))
-    body = text[images[-1].end() if images else max(text.rfind("\nTree:"), 0):]
+    tree = max(text.rfind("\nTree:"), 0)
+    images = list(_IMAGE_OF.finditer(text, max(text.rfind("\nTree:", 0, tree), 0)))
+    body = text[images[-1].end() if images else tree:]
     shown = map(int, images[-1][1].split(", ")) if images else (int(part[1]) for part in map(_PART.match, body.splitlines()) if part)
     return [n for n in shown if not any(map(_BLOCKED.match, _lines_of_window(body, n)))]
 

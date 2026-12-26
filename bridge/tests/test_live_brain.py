@@ -5515,7 +5515,8 @@ def test_a_number_given_with_a_point_is_matched_with_every_list():
     ("Image: windows 0, 1\nTree: full\nWindow 1: \"\"; window=1\nWindow 0: \"\"; window=0\nBlocked by: 1", [1]), ("Image: window 1016x837 px", []),
     ("Image: windows 0, 1\nTree: diff\nWindow 1: \"\"; window=1\nBlocked by: 0\nImage: windows 1\nTree: full\nWindow 1: \"\"; window=1", [1]),
     (UNPICTURED, [1]), (UNPICTURED.replace(" (current, modal, parent=0)", " (outside read scope)"), []), ("Window 0: \"A\"\nTree: diff\n+\t3 button Go", []),
-    ("App: \"A\"\nTree: diff\nWindow 0: \"A\"; window=0\nTree: full\nWindow 1: \"\"; window=1", [1])])
+    ("App: \"A\"\nTree: diff\nWindow 0: \"A\"; window=0\nTree: full\nWindow 1: \"\"; window=1", [1]),
+    ("Window 0: \"note.txt\", App: \"gedit\"\nImage: Window 0\nTree: diff\n~\t3 button Save\n" + UNPICTURED, [1])])
 def test_which_windows_a_result_shows_in_its_last_picture(text, view):
     assert live_brain._windows_in_view(text) == view
 
