@@ -475,11 +475,11 @@ async def test_with_a_picture_for_each_of_two_windows_nothing_is_read(clicks):
 @pytest.mark.parametrize("target, kept", [("instance:0", False), ("instance:7", True)])
 def test_a_picture_of_the_same_app_under_another_name_replaces_the_one_before(target, kept):
     """The driver has one newest picture of an app, however the code names it."""
-    blocks = picture(SIZE, 2, " (window=2)")
-    blocks[0]["text"] = blocks[0]["text"].replace("instance:0", target)
     given = GivenPictures()
-    given.given(LOOK, {}, PICTURE, 1)
-    given.given('computer.app(3).read(view="image", window=2)', {}, SimpleNamespace(data={"mcp_result": {"content": blocks}}), 1)
+    for code, name in ((LOOK, "instance:0"), ('computer.app(3).read(view="image")', target)):
+        caption, image = picture(SIZE, 0, "")
+        caption["text"] = caption["text"].replace("instance:0", name)
+        given.given(code, {}, SimpleNamespace(data={"mcp_result": {"content": [*superseded(SIZE, 0), caption, image]}}), 1)
     assert bool(given.of("Counter", 1)) is kept and given.of(3, 1) != []
 
 
@@ -503,10 +503,8 @@ APP_WIDE, FIRST, SECOND = Seen(None, (0, 2), SIZE, COUNTER), Seen(0, (0,), SIZE,
 
 
 @pytest.mark.parametrize("pictures, window, chosen", [
-    ([], None, None),
-    ([FIRST, APP_WIDE], None, APP_WIDE),
-    ([APP_WIDE, SECOND], None, SECOND),
-    ([FIRST, SECOND], None, None),
+    ([], None, None), ([FIRST, SECOND], None, None),
+    ([FIRST, APP_WIDE], None, APP_WIDE), ([APP_WIDE, SECOND], None, SECOND),
     ([FIRST, SECOND, APP_WIDE], None, APP_WIDE),
     ([APP_WIDE, FIRST, SECOND], None, None),
     ([APP_WIDE, SECOND, FIRST], 2, SECOND),
