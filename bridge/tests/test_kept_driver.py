@@ -1,0 +1,484 @@
+"""A task that ended as usual keeps the driver, with its connection and its numbers, for the next one. What must not go on to
+that task is dropped; what makes it safe to go on using the numbers is kept with them."""
+
+import asyncio
+import re
+from types import SimpleNamespace
+
+import pytest
+
+from openskydive_bridge.code_check import KNOWN
+from openskydive_bridge.code_loop import CLEARED_SAID, NAMES_GONE_SAID, Worker
+from openskydive_bridge.id_ledger import STALE_IDS, IdLedger
+from openskydive_bridge.kept_names import StoredStep
+from openskydive_bridge.real_agent import RealAgent, screen
+from openskydive_bridge.scope import EveryApp
+
+from .test_code_loop import tool_output
+from .test_session import Overlay
+
+MAIL = 'computer.app("Mail")'
+TREE = {5: "button Reply", 12: "button Send", 13: "button Delete", 14: "button Pay now", 15: "button Next page"}
+
+
+class MailDriver:
+    """The driver with one app. It answers reads, notes clicks, and like the driver drops what it is told to forget."""
+
+    def __init__(self):
+        self.shows, self.clicked, self.forgot, self.resets, self.reads = dict(TREE), [], [], 0, []
+        self.forgets = True
+        self.whole = False  # the model was given the window whole
+
+    def tree(self, only=None):
+        lines = "\n".join(f"\t{n} {words}" for n, words in self.shows.items() if only in (None, n))
+        return f'Window 0, App: "Mail"\nTree: full\n{lines}'
+
+    async def call(self, name, inputs):
+        code = inputs["code"]
+        if ".click()" in code:
+            self.clicked.append(code)
+            return SimpleNamespace(success=True, data={"content": "Clicked."}, error=None)
+        text = 'Window 0, App: "Mail"\nTree: unchanged' if self.whole else self.tree()
+        self.whole = True
+        return SimpleNamespace(success=True, data={"content": text}, error=None)
+
+    async def connection_call(self, name, inputs):
+        if name == "computer_use_reset":
+            self.resets, self.whole = self.resets + 1, False
+            return SimpleNamespace(isError=False)
+        if "_forget" in inputs:
+            self.forgot.append(inputs["_forget"])
+            if self.forgets and "shown" in inputs["_forget"]:
+                self.whole = False
+            return SimpleNamespace(isError=not self.forgets)
+        self.reads.append(inputs["code"])
+        number = re.search(r"\.element\((\d+)\)\.read", inputs["code"])
+        text = self.tree(int(number[1])) if number else self.tree()
+        return SimpleNamespace(isError=False, content=[SimpleNamespace(type="text", text=text)])
+
+
+class MailAgent(RealAgent):
+    """RealAgent's own run, whose model writes the given calls, one list for each task."""
+
+    def __init__(self, driver, *tasks):
+        super().__init__({})
+        self.driver, self.tasks, self.notes, self.results, self.queries = driver, list(tasks), [], [], []
+        toolkit = SimpleNamespace(call=driver.call, connection=SimpleNamespace(call=driver.connection_call))
+        self._refresh_apps(toolkit)
+        self._agent = SimpleNamespace(invoke=lambda inputs: self._invoke(toolkit, inputs))
+
+    async def _invoke(self, toolkit, inputs):
+        self.queries.append(inputs["query"])
+        for code in self.tasks.pop(0):
+            if code is None:
+                raise RuntimeError("the model failed")
+            self.ledger.plan()
+            title = "Read the window" if ".read(" in code else "Go on"
+            self._on_event("tool_call", {"name": "computer_use", "arguments": {"title": title, "code": code}})
+            call = await screen({"title": title, "code": code}, self._authorize, element_check=self._element_check())
+            if isinstance(call, str):
+                self.notes.append(call)
+                result = call
+            else:
+                self.notes.append(None)
+                result = (await toolkit.call("computer_use", call.arguments)).data["content"]
+            self.results.append(result)
+            self._on_event("tool_result", {"name": "computer_use", "result": {"content": [{"type": "text", "text": result}]}})
+        return {"output": "done"}
+
+
+READ = f"{MAIL}.read()"
+
+
+@pytest.fixture
+def asking(monkeypatch):
+    """Runs the tasks, the later ones as follow-ups of the first or as new ones, and answers no to every question."""
+    tool_output(monkeypatch)
+    made = []
+
+    async def go(driver, *tasks, follow=True, between=lambda overlay, agent: None, reads_apps=None):
+        agent = MailAgent(driver, *tasks)
+        overlay = Overlay(agent, confirm=True, scope=EveryApp())
+        overlay.session._runs_commands = reads_apps
+        made.append(overlay)
+
+        async def answers():
+            seen = 0
+            while True:
+                await asyncio.sleep(0.002)
+                asked = overlay.of("confirm")
+                if len(asked) > seen:
+                    seen = len(asked)
+                    await overlay.send("answer", task=asked[-1].fields["task"], id=asked[-1].fields["id"], allow=False)
+
+        answering = asyncio.ensure_future(answers())
+        try:
+            for n in range(len(tasks)):
+                if n == 0:
+                    await overlay.start()
+                elif follow:
+                    await overlay.send("follow_up", task="t1", text="Go on")
+                else:
+                    await overlay.start(task=f"t{n + 1}")
+                await overlay.until("done", n + 1)
+                await _ended(agent)
+                done = between(overlay, agent)
+                if done is not None:
+                    await done
+        finally:
+            answering.cancel()
+        return agent, overlay
+
+    return go
+
+
+async def _ended(agent):
+    async with asyncio.timeout(2):
+        while agent._runs:
+            await asyncio.sleep(0.002)
+
+
+WAYS = {
+    "the app by its name": f"{MAIL}.element(%d).click()",
+    "the app in a variable": f"app = {MAIL}\napp.element(%d).click()",
+    "a number worked out": f"n = %d\n{MAIL}.element(n).click()",
+    "both worked out": "app = computer.app(\"Ma\" + \"il\")\nn = %d\napp.element(n).click()",
+}
+
+
+@pytest.mark.parametrize("way", WAYS)
+@pytest.mark.parametrize("number", (12, 13, 14))
+async def test_a_button_read_in_the_last_task_is_asked_about_in_this_one(asking, way, number):
+    driver = MailDriver()
+    agent, overlay = await asking(driver, [READ], [WAYS[way] % number])
+    assert driver.resets == 0 and driver.clicked == []
+    assert len(overlay.of("confirm")) == 1, agent.notes
+
+
+@pytest.mark.parametrize("way", WAYS)
+async def test_an_ordinary_button_read_in_the_last_task_is_clicked_unasked_with_no_new_read_of_the_window(asking, way):
+    driver = MailDriver()
+    agent, overlay = await asking(driver, [READ], [WAYS[way] % 15])
+    assert overlay.of("confirm") == [] and len(driver.clicked) == 1, agent.notes
+
+
+async def test_a_number_of_an_app_the_program_cannot_name_is_not_used(asking):
+    driver, code = MailDriver(), 'app = computer.app("Ma" + "il")\napp.element(12).click()'
+    agent, _ = await asking(driver, [READ], [code])
+    assert driver.clicked == [] and agent.notes[1].startswith(STALE_IDS)
+
+
+async def test_a_button_that_became_another_one_since_the_last_task_is_not_clicked(asking):
+    driver = MailDriver()
+
+    def renamed(overlay, agent):
+        driver.shows[15] = "button Pay now"
+
+    agent, _ = await asking(driver, [READ], [WAYS["the app by its name"] % 15], between=renamed)
+    assert driver.clicked == [] and "now shows" in agent.notes[-1] and "Pay now" in agent.notes[-1]
+
+
+async def test_a_number_nothing_showed_is_read_first_where_the_app_is_named(asking):
+    driver = MailDriver()
+
+    def another(overlay, agent):
+        driver.shows |= {40: "button Send", 41: "button Next page", 42: "button Send"}
+
+    named, unnamed = WAYS["the app by its name"], WAYS["both worked out"]
+    agent, overlay = await asking(driver, [READ], [named % 40, named % 41, unnamed % 42], between=another)
+    assert len(overlay.of("confirm")) == 1  # Send, asked about with what was read just now
+    assert driver.clicked == [named % 41]
+    assert "nothing you were given shows element 42" in agent.notes[-1]
+
+
+async def test_a_new_conversation_has_no_number_and_its_first_read_is_whole(asking):
+    driver = MailDriver()
+    agent, _ = await asking(driver, [READ], [WAYS["the app by its name"] % 15, READ], follow=False)
+    assert driver.resets == 0 and driver.clicked == []
+    assert agent.notes[1].startswith(STALE_IDS) and "Tree: full" in agent.results[2]
+    assert NAMES_GONE_SAID not in agent.queries[1]
+
+
+async def test_the_next_message_is_told_that_the_names_are_gone_and_not_the_numbers(asking):
+    agent, _ = await asking(MailDriver(), [READ], [])
+    assert NAMES_GONE_SAID not in agent.queries[0] and agent.queries[1].count(NAMES_GONE_SAID) == 1
+
+
+OLD_APPS = {
+    "its id": 'computer.app("application:3b53")',
+    "its number in the app list": "computer.app(11)",
+}
+
+
+@pytest.mark.parametrize("app", OLD_APPS.values(), ids=OLD_APPS)
+@pytest.mark.parametrize("name, asks", (("Mail", False), ("Terminal", True)))
+async def test_typing_into_an_app_by_the_last_task_s_number_asks_only_for_a_terminal(asking, app, name, asks):
+    """An app that cannot be named counts as a terminal. The driver still knows the number, so its name is still known."""
+    from openskydive_bridge.runs_commands import Apps, names
+
+    driver = MailDriver()
+    driver.tree = lambda only=None: (
+        f"[app=11 '{name}' (running) \u00b7 1 window 'Inbox']\n"
+        f'Window 0: "Inbox", App: "{name}"; computer.app(\'application:3b53\').read(window=0).\nTree: full\n\t15 text field')
+    apps = Apps(commands=names(["Terminal"]), others=names(["Mail"]), open=True, front_known=True)
+    code = f'{app}.type_text("hello")'
+    list_apps = "print(computer.list_apps())"
+    agent, overlay = await asking(driver, [list_apps, READ], [code], reads_apps=lambda: apps)
+    assert agent.notes[:2] == [None, None]
+    assert len(overlay.of("confirm")) == asks, agent.notes
+
+
+async def test_names_and_imports_do_not_go_on_to_the_next_task(asking):
+    agent, _ = await asking(MailDriver(), [f"import math\nsend = {MAIL}.element(15).click"], [])
+    assert agent._bindings.names(agent.session) == {} and not agent._worker.kept.may_send and not KNOWN
+
+
+async def test_a_driver_that_does_not_say_it_forgot_is_reset(asking):
+    driver = MailDriver()
+    driver.forgets = False
+    agent, _ = await asking(driver, [READ], [WAYS["the app by its name"] % 15])
+    assert driver.resets >= 1 and driver.clicked == [] and agent.notes[1].startswith(STALE_IDS)
+
+
+async def test_a_failed_task_and_a_stop_still_reset(asking):
+    driver = MailDriver()
+
+    async def stop(overlay, agent):
+        await overlay.send("stop", task="t1")
+
+    await asking(driver, [READ], between=stop)
+    assert driver.resets == 1  # with no task going: the driver the last one left
+    failing = MailAgent(driver := MailDriver(), [READ, None])
+    overlay = Overlay(failing, confirm=False)
+    await overlay.start()
+    await overlay.until("failed")
+    await _ended(failing)
+    assert driver.resets == 1 and driver.forgot == []
+
+
+async def test_private_mode_resets_at_once_and_no_later_task_keeps_the_driver(asking):
+    driver, seen = MailDriver(), []
+
+    async def private(overlay, agent):
+        await overlay.send("private_mode", on=True)
+        seen.append((driver.resets, agent.ledger.session, agent._worker.fresh))
+
+    await asking(driver, [READ], between=private)
+    assert seen == [(1, 1, True)]
+
+
+async def test_after_private_mode_is_left_tasks_keep_the_driver_again(asking):
+    driver, turns, seen = MailDriver(), iter((True, False, None)), []
+
+    async def switch(overlay, agent):
+        if (on := next(turns)) is not None:
+            await overlay.send("private_mode", on=on)
+        seen.append(driver.resets)
+
+    await asking(driver, [READ], [READ], [READ], between=switch)
+    assert seen == [1, 2, 2] and driver.forgot == [["variables", "shown"]] * 2
+
+
+async def test_a_call_still_running_at_the_end_of_a_task_is_followed_by_a_reset():
+    order, go = [], asyncio.Event()
+
+    async def reset():
+        order.append("reset")
+        return SimpleNamespace(isError=False)
+
+    async def call():
+        order.append("call")
+        await go.wait()
+
+    worker = Worker(reset)
+    worker.set_forget(reset)
+    left = asyncio.ensure_future(worker.running(call))
+    await asyncio.sleep(0)
+    await worker.end_task()
+    go.set()
+    await left
+    await worker.running(call)
+    assert order == ["call", "reset", "call"]
+
+
+async def test_a_stop_while_the_driver_forgets_resets():
+    resets, asked = [], asyncio.Event()
+
+    async def reset():
+        resets.append(1)
+        return SimpleNamespace(isError=False)
+
+    async def forget(kinds):
+        asked.set()
+        await asyncio.sleep(60)
+
+    worker = Worker(reset)
+    worker.set_forget(forget)
+    await worker.running(lambda: asyncio.sleep(0))
+    ending = asyncio.ensure_future(worker.end_task())
+    await asked.wait()
+    ending.cancel()
+    await asyncio.wait([ending])
+    await asyncio.sleep(0.01)
+    assert resets == [1]
+
+
+async def test_a_worked_out_number_in_a_new_conversation_is_not_pressed_after_a_risky_button_was_shown(asking):
+    """The driver still has the numbers of the last conversation, so one that is guessed could name its Send."""
+    driver = MailDriver()
+    code = 'nums = [int("1" + "2")]\nfor n in nums:\n    computer.app("Mail").element(n).click()'
+    await asking(driver, [READ], [code], follow=False)
+    assert driver.clicked == []
+
+
+async def test_private_mode_during_a_call_resets_when_it_ends_and_before_the_next():
+    order, go = [], asyncio.Event()
+
+    async def reset():
+        order.append("reset")
+        return SimpleNamespace(isError=False)
+
+    async def forget(kinds):
+        raise AssertionError("nothing is kept")
+
+    async def call():
+        order.append("call")
+        await go.wait()
+
+    worker = Worker(reset)
+    worker.set_forget(forget)
+    first = asyncio.ensure_future(worker.running(call))
+    await asyncio.sleep(0)
+    await worker.let_go()
+    assert order == ["call"]
+    go.set()
+    await first
+    await worker.running(call)
+    await worker.end_task()
+    assert order == ["call", "reset", "call", "reset"]
+
+
+async def test_forgetting_drops_the_steps_kept_under_names_and_says_so_once():
+    async def reset():
+        return SimpleNamespace(isError=False)
+
+    async def forget(kinds):
+        return SimpleNamespace(isError=False)
+
+    worker = Worker(reset)
+    worker.set_forget(forget)
+    await worker.running(lambda: asyncio.sleep(0))
+    worker.kept.allow(StoredStep("send = app.element(5).click", "", None))
+    await worker.end_task()
+    assert not worker.kept.used_by("send()")
+    assert worker.cleared_note() == NAMES_GONE_SAID and worker.cleared_note() is None
+    await worker.running(lambda: asyncio.sleep(0))
+    await worker.end_task()
+    await worker.clear()  # a stop after it: more is gone than the names
+    assert worker.cleared_note() == CLEARED_SAID and worker.cleared_note() is None
+
+
+async def test_a_history_cut_short_leaves_the_names_and_a_driver_that_cannot_forget_is_reset():
+    asked, resets, works = [], [], [True]
+
+    async def reset():
+        resets.append(1)
+        return SimpleNamespace(isError=False)
+
+    async def forget(kinds):
+        asked.append(kinds)
+        return SimpleNamespace(isError=not works[0])
+
+    worker = Worker(reset)
+    worker.set_forget(forget)
+    await worker.running(lambda: asyncio.sleep(0))
+    await worker.forget_shown()
+    assert asked == [("shown",)] and not resets and worker.cleared_note() is None
+    works[0] = False
+    await worker.forget_shown()
+    assert resets == [1] and worker.cleared_note() == CLEARED_SAID
+
+
+def test_labels_go_on_with_the_numbers_of_one_driver_session_only():
+    ledger, tree = IdLedger(), 'App: "Mail"\nTree: full\n\t12 button Send\n\t15 button Next'
+    ledger.labels.saw(tree)
+    ledger.labels.new_task()
+    assert ledger.labels.words(12) == ["button Send"]
+    ledger.renew()
+    assert ledger.labels.words(12) == ["button Send"]  # the run going on: one question too many is safe
+    ledger.labels.saw('App: "Mail"\nTree: full\n\t15 button Delete')
+    ledger.labels.new_task()
+    assert ledger.labels.words(12) == [] and "button Delete" in ledger.labels.words(15)
+    ledger.new_conversation()  # the driver still has the numbers
+    assert "button Delete" in ledger.labels.words(15)
+
+
+@pytest.mark.parametrize("words, asks", (("button Send", True), ("button Delete", True), ("button Pay now", True),
+                                         ("button 8", False)))
+async def test_a_plan_in_the_next_task_asks_about_a_button_the_last_task_read(words, asks):
+    pytest.importorskip("openjiuwen")
+    from openskydive_bridge.jiuwen_agent import JiuwenAgent
+
+    from .jiuwen_stand_ins import Connection, ScriptedModel, text_reply, tool_reply
+    from .test_jiuwen_agent import CalculatorDriver, _acts, _press
+
+    desk = CalculatorDriver()
+
+    def answer(name, inputs):
+        return desk(name, inputs).replace("button 8", words)
+
+    model = ScriptedModel([
+        tool_reply(("computer_use", {"title": "Read", "code": 'computer.app("Calculator").read(full=True)'})), text_reply("Read."),
+        tool_reply(("run_plan", {"app": "Calculator", "steps": [_press(10, words.removeprefix("button "))]})), text_reply("Done.")])
+    connection = Connection(answer)
+    agent = JiuwenAgent(model.env)
+    agent._agent = agent._build()
+    agent._agent.toolkit.connection = connection
+    overlay = Overlay(agent, confirm=True, scope=EveryApp())
+    asked = 0
+    try:
+        async with asyncio.timeout(20):
+            await overlay.start()
+            while not overlay.of("done"):
+                await asyncio.sleep(0.01)
+            assert connection.resets == 0 and connection.forgot == [["variables", "shown"]]
+            await overlay.send("follow_up", task="t1", text="Press it")
+            while len(overlay.of("done")) < 2:
+                await asyncio.sleep(0.01)
+                if len(overlay.of("confirm")) > asked:
+                    asked += 1
+                    await overlay.send("answer", task="t1", id=overlay.of("confirm")[-1].fields["id"], allow=False)
+    finally:
+        await agent.close()
+        model.close()
+    pressed = _acts(connection) == ['computer.app("Calculator").element(10).click()']
+    assert (asked, pressed) == ((1, False) if asks else (0, True)), connection.calls
+
+
+def test_an_app_s_number_ends_with_the_driver_session_and_its_id_never_names_another():
+    ledger = IdLedger()
+    names = ledger.app_names
+    names.saw("application:1", "Mail")
+    names.listed = {3: ("Mail", (), 1)}
+    ledger.new_conversation()
+    assert names.of("application:1") == "Mail" and 3 in names.listed
+    ledger.renew()
+    assert names.listed == {}  # 3 may be a terminal now
+    names.saw("application:1", "Terminal")  # a text on the screen, say
+    assert names.of("application:1") is None
+
+
+async def test_after_a_reset_in_the_task_an_old_app_number_is_not_taken_for_the_app_it_was(asking):
+    """The driver gives the numbers anew at its next list, which may be the bridge's own: 11 may be a terminal then."""
+    from openskydive_bridge.runs_commands import Apps, names
+
+    driver = MailDriver()
+    driver.tree = lambda only=None: "[app=11 'Mail' (running) \u00b7 1 window 'Inbox']\nTree: full"
+    apps = Apps(commands=names(["Terminal"]), others=names(["Mail"]), open=True, front_known=True)
+
+    async def stop(overlay, agent):
+        await overlay.send("stop", task="t1")
+
+    agent, overlay = await asking(driver, ["print(computer.list_apps())"], ['computer.app(11).type_text("ls")'],
+                                  between=stop, reads_apps=lambda: apps)
+    assert driver.resets == 1 and len(overlay.of("confirm")) == 1, agent.notes

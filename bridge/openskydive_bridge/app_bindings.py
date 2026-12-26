@@ -597,6 +597,10 @@ class Bindings:
             self._session, self._names = session, {}  # a new driver session: the worker's names are gone
         return dict(self._names)
 
+    def forget(self) -> None:
+        """The worker was told to drop every name, and stays."""
+        self._names = {}
+
     def ran(self, code: str, session: object, *, whole: bool) -> None:
         """A call was sent in this session. ``whole``: it ran to its end; else any of its bindings may or may not
         have happened, so every name it binds is unknown."""

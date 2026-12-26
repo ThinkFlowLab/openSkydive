@@ -15,7 +15,7 @@ from typing import Any, Callable, Mapping
 from . import code_loop
 from .agent_port import Authorize, OnEvent
 from .code_check import KNOWN, check
-from .code_loop import Cut, Worker, begin_run, limited, reset_when_held
+from .code_loop import CLEARED_SAID, NAMES_GONE_SAID, Cut, Worker, begin_run, limited, reset_when_held
 from .app_bindings import Bindings
 from .element_check import LOOK_TITLE, RECHECK_AFTER, ElementCheck, aimed, not_held
 from .driver_options import background_input
@@ -43,6 +43,7 @@ from .restart import Refresher, with_apps
 from .screenshot_budget import ScreenshotBudget
 
 GATED_TOOL = "computer_use"
+FORGET = "_forget"  # the argument of a computer_use call with no code that tells the driver what to forget (its patch 0057)
 RESET_TOOL = "computer_use_reset"  # the driver's own tool: kills the worker running code
 KEYLESS = "not-needed"
 NOT_INSTALLED = Message("failed.notInstalled")
@@ -140,6 +141,7 @@ class RealAgent:
             self._on_event, self._authorize = on_event, authorize
             if self._refresher is not None:
                 self._refresher.started()
+            new_task = authorize is not self._worker.task
             begin_run(authorize, self._worker)
             # Code a call left running (a thread, another program) ends at a pause or a stop between calls too.
             watching = asyncio.ensure_future(reset_when_held(authorize, self._worker))
@@ -147,6 +149,12 @@ class RealAgent:
             if conversation_id != self._conversation:
                 self._conversation = conversation_id
                 self.ledger.new_conversation()
+                self._worker.names_gone()  # nor were there names it knows
+            if new_task:
+                self.ledger.labels.new_task()
+            keep_names_of = getattr(authorize, "keep_names_of", None)
+            if keep_names_of is not None:
+                keep_names_of(self.ledger.labels, self.ledger.app_names)
             try:
                 await self._warmth.ready(lambda event, **fields: self._mark(event, **fields))
                 if self._refresher is not None and self._gives_apps():
@@ -158,11 +166,15 @@ class RealAgent:
                     # Under the watch above: the listing waits in may_look while the run is paused.
                     listing = await (self._refresher.opening(closed=hint.app) if hint else self._refresher.opening())
                     self.ledger.know_apps(running_apps(listing) if listing else [])
+                    old_numbers = sys.platform == "win32" and self.ledger.only_old_numbers()  # before the look adds new ones
                     if self._offers_look:
                         self._look = await self._take_first_look(listing, hint, named)
                     query = with_apps(query, listing, self._refresher.default_browser())
-                    if sys.platform == "win32" and self._look is None and self.ledger.only_old_numbers():
+                    names_gone = self._worker.names_gone()
+                    if old_numbers and not self.ledger.has_read():
                         query = OLD_NUMBERS_NOTE + query
+                    elif names_gone and not self.ledger.only_old_numbers():
+                        query = f"{NAMES_GONE_SAID}\n\n{query}"
                 carried, self._carried = self._carried, None
                 if (self._look is None and carried is not None and carried[0] == conversation_id
                         and self._clock() - carried[1] <= open_first.CARRY_S):
@@ -178,7 +190,7 @@ class RealAgent:
                 self._worker.clear_soon()
                 raise
             except Exception:
-                await self._task_ended()
+                await self._task_failed()
                 raise
             finally:
                 watching.cancel()
@@ -307,9 +319,23 @@ class RealAgent:
         return True
 
     async def _task_ended(self) -> None:
-        """A task ended (answered or failed): what its code left running in the worker ends with it."""
+        """A task ended as usual: the driver is kept for the next one, without what this one's code left in it."""
+        if not self._task_going:
+            await self._worker.end_task()
+            self._bindings.forget()
+
+    async def _task_failed(self) -> None:
+        """How far its code came is not known: the driver begins anew."""
         if not self._task_going:
             await self._worker.clear()
+
+    async def private_mode(self, on: bool) -> None:
+        """Private mode was chosen or left: the driver keeps nothing it read before."""
+        await (self._worker.let_go() if on else self._worker.keep_again())
+
+    async def history_shortened(self) -> None:
+        """Window text the model was given was cut out of its conversation (jiuwen_rails.HintRail)."""
+        await self._worker.forget_shown()
 
     async def clear(self) -> None:
         """Reset the driver's worker if anything ran in it since its last reset: a stop with no task going."""
@@ -463,6 +489,7 @@ class RealAgent:
         # The driver kills the worker running a call that was cut or stopped (code_loop.py): read at each reset.
         self._toolkit = toolkit
         self._worker.set_reset(self._new_session(lambda: toolkit.connection.call(RESET_TOOL, {})))
+        self._worker.set_forget(lambda kinds: toolkit.connection.call(GATED_TOOL, {FORGET: list(kinds)}))
         toolkit.call = lambda name, inputs: self._limited_call(refreshed, name, inputs)
         self._warmth.use(self._connect_worker)
 
@@ -551,7 +578,7 @@ class RealAgent:
         if isinstance(inputs, dict):
             # Only the bridge marks a call (patches 0009 and 0047): one of the model's own is dropped. A step of
             # run_plan's is not marked: its result goes to the plan, not to the model.
-            inputs = {key: value for key, value in inputs.items() if key not in (BASELINE, AGREED_PASTE)}
+            inputs = {key: value for key, value in inputs.items() if key not in (BASELINE, AGREED_PASTE, FORGET)}
             if (not plan_step and not _FOR_THE_BRIDGE.get() and self._marks() and isinstance(code, str)
                     and self._model_sees(code)):
                 inputs[BASELINE] = "model"
@@ -598,6 +625,8 @@ class RealAgent:
         told = not plan_step and self.ledger.notice()
         if not isinstance(outcome, Cut):
             note = self._worker.cleared_note()
+            if told and note == NAMES_GONE_SAID:
+                note = CLEARED_SAID  # a new connection meanwhile: the numbers are gone too
             if not plan_step and session == self.session and isinstance(code, str) and not _FOR_THE_BRIDGE.get():
                 self._given(code, _content(outcome))  # not a read the model does not get: its numbers are not its
             if told:
@@ -750,8 +779,8 @@ PRESTART = "COMPUTER_USE_PRESTART_WORKER"  # the driver's switch (patches 0008, 
 
 def with_prestart(config, env, platform: str = sys.platform):
     """``config`` (computer-use's ``AgentConfig``) with the driver told to start the next clean worker, and its native
-    connection, right after each reset (scripts/computer-use-patches/0008). Every task ends with a reset, so the next
-    task's first call no longer waits for a worker to start: on the Mac the first step after a reset took about 235 ms
+    connection, right after each reset (scripts/computer-use-patches/0008), so the next
+    call no longer waits for a worker to start: on the Mac the first step after a reset took about 235 ms
     instead of 515 ms (2026-12-22, 4 alternating sets of 4). The prestarted worker runs no code until a call comes.
     A value set where the bridge starts wins, as the driver's other COMPUTER_USE_ settings do.
 
@@ -846,6 +875,9 @@ async def screen(arguments: object, authorize: Authorize, offers_watch: bool = F
         aims, missed = aimed(call.code, names) if element_check is not None else ([], {})
         if missed:
             element_check.unchecked(missed)  # by shape and count only: never the code's or the app's text
+            note = element_check.unnamed(call.code, aims, names)
+            if note is not None and await authorize(call.title, call.code, probe=True) is None:
+                return note  # a dry run or a guide has its own answer below
         if aims and await authorize(call.title, call.code, probe=True) is None:
             note, seen = await element_check.before(aims)
             if note is not None:

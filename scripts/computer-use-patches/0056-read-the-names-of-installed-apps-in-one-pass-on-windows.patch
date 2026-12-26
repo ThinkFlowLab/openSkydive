@@ -1,0 +1,323 @@
+What: on Windows, looking up which installed applications have a text in their name (0011, for list_apps(closed=...)) is
+  faster. The driver read the name of each launch entry through Shell.Application, with a call to another thread for every
+  name: 0.1 to 0.4 s with 227 entries, after the 0.2 to 0.3 s that Windows takes to build the list. The names are now read
+  in one pass over the list, from the Shell's own interfaces. Nothing is kept: every lookup asks Windows anew.
+  Measured on one computer (Windows 10, 227 entries): list_apps(closed=...) in a driver that is running took 476 to 616 ms
+  before and 200 to 270 ms after; the first one 322 ms after. The names, IDs and targets were the same as
+  Shell.Application's.
+Default behaviour changed: no; the same entries are given.
+Systems: Windows (native C#).
+Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (the Linux driver commit; it leaves out 0049, next to whose tests this
+  patch adds its own).
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0055)
+Upstream: TODO
+Remove when: the pinned commit reads the names of the launch entries in one pass.
+Test: tests/native/windows/LaunchNameTests.cs
+
+diff --git a/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs b/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
+index 4430ccd..de1702d 100644
+--- a/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
++++ b/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
+@@ -240,44 +240,20 @@ namespace ComputerUse.Windows
+         internal static NativeApplicationEntry[] FindNamePart(string part, Request request)
+         {
+             CheckLookup(request);
+-            object shell = null, folder = null, items = null;
+             try
+             {
+-                shell = Shell();
+-                folder = ((dynamic)shell).NameSpace(AppsFolder);
+-                if (folder == null)
+-                    throw new Failure("observation_unavailable", "Windows AppsFolder is unavailable in this session");
+-                var matches = new Dictionary<string, NativeApplicationEntry>(StringComparer.OrdinalIgnoreCase);
+-                items = ((dynamic)folder).Items();
+-                foreach (object raw in (IEnumerable)items)
++                var entries = new List<NativeApplicationEntry>();
++                foreach (var item in NativeLaunchName.WithPart(part, NativeAppsFolder.Read(() => CheckLookup(request))))
+                 {
+-                    try
+-                    {
+-                        CheckLookup(request);
+-                        dynamic item = raw;
+-                        string name = item.Name, id = item.Path;
+-                        if (!String.IsNullOrWhiteSpace(id) && !String.IsNullOrWhiteSpace(name) &&
+-                            name.IndexOf(part, StringComparison.OrdinalIgnoreCase) >= 0)
+-                            matches[id] = Entry(raw, name, id);
+-                    }
+-                    finally
+-                    {
+-                        Release(raw);
+-                    }
++                    CheckLookup(request);
++                    entries.Add(new NativeApplicationEntry(item.Name, item.Id, ExecutablePath(NativeAppsFolder.Target(item.Id))));
+                 }
+-                CheckLookup(request);
+-                return matches.Values.OrderBy(entry => entry.Name).ThenBy(entry => entry.ShellId).ToArray();
++                return entries.OrderBy(entry => entry.Name).ThenBy(entry => entry.ShellId).ToArray();
+             }
+             catch (COMException error)
+             {
+                 throw new Failure("observation_unavailable", "Windows launch entry lookup failed: " + error.Message);
+             }
+-            finally
+-            {
+-                Release(items);
+-                Release(folder);
+-                Release(shell);
+-            }
+         }
+ 
+         internal static void Open(NativeApplicationEntry entry, Action sending)
+diff --git a/os_adapter/windows/Sources/Windowing/NativeLaunchNames.cs b/os_adapter/windows/Sources/Windowing/NativeLaunchNames.cs
+new file mode 100644
+index 0000000..5eb6f2f
+--- /dev/null
++++ b/os_adapter/windows/Sources/Windowing/NativeLaunchNames.cs
+@@ -0,0 +1,191 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.Collections.Generic;
++using System.Linq;
++using System.Runtime.InteropServices;
++
++namespace ComputerUse.Windows
++{
++    internal struct NativeLaunchName
++    {
++        internal readonly string Name, Id;
++        internal NativeLaunchName(string name, string id) { Name = name; Id = id; }
++
++        // Each entry once, by its ID.
++        internal static NativeLaunchName[] WithPart(string part, NativeLaunchName[] names)
++        {
++            return names.Where(item => item.Name.IndexOf(part, StringComparison.OrdinalIgnoreCase) >= 0)
++                        .GroupBy(item => item.Id, StringComparer.OrdinalIgnoreCase).Select(same => same.Last()).ToArray();
++        }
++    }
++
++    // AppsFolder read in one pass. Shell.Application gives the same names, IDs and targets, with calls to
++    // another thread for every entry, and its late binding costs a new driver 0.2 s and more.
++    internal static class NativeAppsFolder
++    {
++        static readonly Guid AppsFolder = new Guid("1e87508d-89c2-42f0-8a7e-645a0f50ca58");
++        const uint Folders = 0x20, NonFolders = 0x40, DisplayName = 0, ParsingName = 0x8001, // SHCONTF_*, SHGDN_*
++                   ParentParsingName = 0x80018001; // SIGDN_PARENTRELATIVEPARSING
++
++        internal static NativeLaunchName[] Read(Action check)
++        {
++            IntPtr root = IntPtr.Zero;
++            object raw = null;
++            IEnumIDList items = null;
++            try
++            {
++                Guid id = AppsFolder, type = typeof(IShellFolder).GUID;
++                Check(SHGetKnownFolderIDList(ref id, 0, IntPtr.Zero, out root));
++                Check(SHBindToObject(IntPtr.Zero, root, IntPtr.Zero, ref type, out raw));
++                var folder = (IShellFolder)raw;
++                Check(folder.EnumObjects(IntPtr.Zero, Folders | NonFolders, out items));
++                var names = new List<NativeLaunchName>();
++                while (items != null)
++                {
++                    check();
++                    IntPtr item;
++                    uint got;
++                    int result = items.Next(1, out item, out got);
++                    Check(result);
++                    if (result != 0 || got == 0)
++                        break;
++                    try
++                    {
++                        string name = Text(folder, item, DisplayName), parsing = Text(folder, item, ParsingName);
++                        if (!String.IsNullOrWhiteSpace(name) && !String.IsNullOrWhiteSpace(parsing))
++                            names.Add(new NativeLaunchName(name, parsing));
++                    }
++                    finally
++                    {
++                        Marshal.FreeCoTaskMem(item);
++                    }
++                }
++                return names.ToArray();
++            }
++            finally
++            {
++                if (items != null)
++                    Marshal.ReleaseComObject(items);
++                if (raw != null)
++                    Marshal.ReleaseComObject(raw);
++                Marshal.FreeCoTaskMem(root);
++            }
++        }
++
++        // The program that an entry's shortcut starts; null when it tells none or the entry is gone.
++        internal static string Target(string id)
++        {
++            Guid type = typeof(IShellItem2).GUID;
++            object raw;
++            if (SHCreateItemFromParsingName(@"shell:AppsFolder\" + id, IntPtr.Zero, ref type, out raw) < 0 || raw == null)
++                return null;
++            try
++            {
++                var item = (IShellItem2)raw;
++                string parsing = Text(item, ParentParsingName);
++                if (!String.Equals(parsing, id, StringComparison.OrdinalIgnoreCase))
++                    return null;
++                PropertyKey key;
++                IntPtr value;
++                return PSGetPropertyKeyFromName("System.Link.TargetParsingPath", out key) >= 0 &&
++                       item.GetString(ref key, out value) >= 0 ? Take(value) : null;
++            }
++            finally
++            {
++                Marshal.ReleaseComObject(raw);
++            }
++        }
++
++        static void Check(int result)
++        {
++            if (result < 0)
++                throw new COMException("Windows AppsFolder is unavailable in this session", result);
++        }
++
++        static string Text(IShellItem2 item, uint kind)
++        {
++            IntPtr value;
++            return item.GetDisplayName(kind, out value) < 0 ? null : Take(value);
++        }
++
++        static string Take(IntPtr value)
++        {
++            try { return Marshal.PtrToStringUni(value); }
++            finally { Marshal.FreeCoTaskMem(value); }
++        }
++
++        static string Text(IShellFolder folder, IntPtr item, uint kind)
++        {
++            ShellText text;
++            IntPtr value;
++            Check(folder.GetDisplayNameOf(item, kind, out text));
++            Check(StrRetToStr(ref text, item, out value));
++            return Take(value);
++        }
++
++        // STRRET, which only StrRetToStr reads.
++        [StructLayout(LayoutKind.Sequential, Size = 272)]
++        struct ShellText { long first; }
++
++        [ComImport, Guid("000214E6-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
++        interface IShellFolder
++        {
++            void ParseDisplayName();
++            [PreserveSig] int EnumObjects(IntPtr window, uint flags, out IEnumIDList items);
++            void BindToObject();
++            void BindToStorage();
++            void CompareIDs();
++            void CreateViewObject();
++            void GetAttributesOf();
++            void GetUIObjectOf();
++            [PreserveSig] int GetDisplayNameOf(IntPtr item, uint flags, out ShellText name);
++        }
++
++        [ComImport, Guid("000214F2-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
++        interface IEnumIDList
++        {
++            [PreserveSig] int Next(uint count, out IntPtr item, out uint got);
++        }
++
++        [StructLayout(LayoutKind.Sequential)]
++        struct PropertyKey { Guid format; uint id; }
++
++        [ComImport, Guid("7e9fb0d3-919f-4307-ab2e-9b1860310c93"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
++        interface IShellItem2
++        {
++            void BindToHandler();
++            void GetParent();
++            [PreserveSig] int GetDisplayName(uint kind, out IntPtr name);
++            void GetAttributes();
++            void Compare();
++            void GetPropertyStore();
++            void GetPropertyStoreWithCreateObject();
++            void GetPropertyStoreForKeys();
++            void GetPropertyDescriptionList();
++            void Update();
++            void GetProperty();
++            void GetCLSID();
++            void GetFileTime();
++            void GetInt32();
++            [PreserveSig] int GetString(ref PropertyKey key, out IntPtr value);
++        }
++
++        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
++        static extern int SHCreateItemFromParsingName(string path, IntPtr context, ref Guid type,
++                                                      [MarshalAs(UnmanagedType.Interface)] out object item);
++
++        [DllImport("propsys.dll", CharSet = CharSet.Unicode)]
++        static extern int PSGetPropertyKeyFromName(string name, out PropertyKey key);
++
++        [DllImport("shell32.dll")]
++        static extern int SHGetKnownFolderIDList(ref Guid folder, uint flags, IntPtr token, out IntPtr list);
++
++        [DllImport("shell32.dll")]
++        static extern int SHBindToObject(IntPtr parent, IntPtr list, IntPtr context, ref Guid type,
++                                         [MarshalAs(UnmanagedType.Interface)] out object found);
++
++        [DllImport("shlwapi.dll", EntryPoint = "StrRetToStrW", CharSet = CharSet.Unicode)]
++        static extern int StrRetToStr(ref ShellText text, IntPtr item, out IntPtr value);
++    }
++}
+diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
+index 7a7a79b..a8fb1dd 100644
+--- a/tests/native/windows/IntentTests.cs
++++ b/tests/native/windows/IntentTests.cs
+@@ -1583,6 +1583,7 @@ namespace ComputerUse.Windows
+             HeldDragTests.Run();
+             AppHeldDragTests.Run();
+             ShellWindowTests.Run();
++            LaunchNameTests.Run();
+             WindowWalkTests.Run();
+             GeometryRecoveryTests.Run();
+             WindowLifetimeTests.Run();
+diff --git a/tests/native/windows/IntentTests.csproj b/tests/native/windows/IntentTests.csproj
+index 1d622e5..5aba582 100644
+--- a/tests/native/windows/IntentTests.csproj
++++ b/tests/native/windows/IntentTests.csproj
+@@ -11,6 +11,7 @@
+     <Compile Include="$(NativeSources)/Objects/NativeObservationScope.cs" />
+     <Compile Include="$(NativeSources)/Windowing/NativeProcessLifetime.cs" />
+     <Compile Include="$(NativeSources)/Windowing/NativeShellWindows.cs" />
++    <Compile Include="$(NativeSources)/Windowing/NativeLaunchNames.cs" />
+     <Compile Include="$(NativeSources)/Windowing/NativeWindowWalk.cs" />
+     <Compile Include="$(NativeSources)/Control/NativeGlobalPointer.cs" />
+     <Compile Include="$(NativeSources)/Control/NativeWindowPoint.cs;$(NativeSources)/Control/NativeWindowWheel.cs;$(NativeSources)/Control/NativeWindowDrag.cs" />
+diff --git a/tests/native/windows/LaunchNameTests.cs b/tests/native/windows/LaunchNameTests.cs
+new file mode 100644
+index 0000000..593f0d9
+--- /dev/null
++++ b/tests/native/windows/LaunchNameTests.cs
+@@ -0,0 +1,26 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.Linq;
++
++namespace ComputerUse.Windows
++{
++    internal static class LaunchNameTests
++    {
++        internal static void Run()
++        {
++            var names = new[] { new NativeLaunchName("Notes", "1"), new NativeLaunchName("Notes (Beta)", "2"),
++                                new NativeLaunchName("Paint", "3"), new NativeLaunchName("Notes", "ONE"),
++                                new NativeLaunchName("Notes", "one") };
++            Func<string, string> found = part => String.Join(", ", NativeLaunchName.WithPart(part, names).Select(item => item.Id));
++            Require(found("nOTES") == "1, 2, one", "every entry with the text in its name is found, each ID once");
++            Require(found("zz") == "", "a text in no name finds nothing");
++        }
++
++        static void Require(bool condition, string message)
++        {
++            if (!condition)
++                throw new InvalidOperationException(message);
++        }
++    }
++}

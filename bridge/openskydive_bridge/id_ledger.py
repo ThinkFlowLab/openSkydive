@@ -21,6 +21,8 @@ read's header gives, so a read by number and a click by name (or the other way r
 import re
 from dataclasses import dataclass, field
 
+from .app_names import AppNames
+from .element_labels import ElementLabels
 from .window_frames import app_of  # the app a read's header names: ``App: "X".`` or ``Window 0: "T", App: "X"``
 
 STALE_IDS = ("Not run: this code names an element number, and no read of its app in the driver's current session was "
@@ -31,10 +33,12 @@ RENUMBERED_SAID = ("Discard all element numbers from before the reset. If this r
                    "new full tree, use its numbers directly. Otherwise read it with app.read(full=True). "
                    "Plan only the remaining steps from the current state.")
 
-# Before a request whose conversation has element numbers of an ended driver session, and none of this one: a task's end resets
-# the driver, and the model wrote the next task's first plan with the last one's numbers (4 of 8 refused, 12-25).
-OLD_NUMBERS_NOTE = ("Element numbers from earlier in this conversation are no longer current: use none of them. If a step must "
-                    "name an element, read its window first with app.read(full=True).\n\n")
+# Before a request whose conversation has numbers of an ended driver session, and none of this one: after a stop, a pause or a
+# failure the driver begins anew, and the model wrote the next task's first plan with the last one's element numbers (4 of 8
+# refused, 12-25), or began with its app or window number (3 of 8 tasks, 12-26).
+OLD_NUMBERS_NOTE = ("App, window and element numbers from before this message are no longer current, such as computer.app(3), "
+                    "window=2 or element(5): use none of them. Give an app by its name. If a step must name a window or an "
+                    "element, read the app first and use the numbers of that read.\n\n")
 
 # After STALE_IDS when openSkydive read the window for the model (real_agent): nothing of the refused call was run.
 READ_FOR_YOU = ("\n(openSkydive made that read for you now, and ran nothing of the call. Only the numbers below are "
@@ -139,8 +143,12 @@ class IdLedger:
     _notice_due: bool = False
     _reread: bool = False  # a new read was due, for a refused call of this reply
     _superseded: bool = False  # and was begun: the reply's other calls were written before it
-    _outdated: bool = False  # the conversation was given numbers in a session that ended
+    _shown: bool = False  # the model was given a result in this session, which may hold app and window numbers
+    _outdated: bool = False  # and in one that ended
     _alias: dict = field(default_factory=dict)  # ("s", a name of an app) -> ("s", the name it is listed under)
+
+    labels: ElementLabels = field(default_factory=ElementLabels)  # what this session's numbers showed, for the gate
+    app_names: AppNames = field(default_factory=AppNames)  # and which apps they stand for
 
     def know_apps(self, apps) -> None:
         """The apps running at a task's start, as (name, windows, other names) (first_look.running_apps): any of an
@@ -156,7 +164,9 @@ class IdLedger:
         """A new driver session: its worker reset, or its connection replaced or restarted. ``notice``: the next result
         says so; not for a worker that no task used (driver_warm.py)."""
         self.session += 1
-        self._outdated = self._outdated or bool(self._read)
+        self._outdated, self._shown = self._outdated or self._shown, False
+        self.labels.renumbered()
+        self.app_names.renumbered()
         self._read, self._names = set(), {}  # app numbers are the session's too
         self._notice_due = self._notice_due or notice
 
@@ -183,12 +193,19 @@ class IdLedger:
         self._superseded = False
 
     def new_conversation(self) -> None:
-        """The model is given none of the earlier tasks: it has no old numbers to be told of."""
-        self._outdated = False
+        """The model is given none of the earlier tasks: it has no old numbers to be told of, and was given no read,
+        though the driver still has the numbers."""
+        self._outdated = self._shown = False
+        self._read = set()
+        self._planned = self._planned and Planned(self.session, frozenset())  # ``labels`` stay: the numbers still name the same
 
     def only_old_numbers(self) -> bool:
-        """Whether every element number the conversation has is of a driver session that ended."""
-        return self._outdated and not self._read
+        """Whether every number the conversation has, of an app, a window or an element, is of a driver session that ended."""
+        return self._outdated and not self._shown
+
+    def has_read(self) -> bool:
+        """Whether the model has an app's whole tree in this session."""
+        return bool(self._read)
 
     def superseded(self) -> bool:
         return self._superseded
@@ -224,6 +241,7 @@ class IdLedger:
     def given(self, code: str, text: str) -> None:
         """A result given to the model: a read that went through, of a whole tree (asked for, or as the session's first
         read gives it), makes that app's numbers this session's. An apps list names the session's app numbers."""
+        self._shown = self._shown or bool(text.strip())
         if text.lstrip()[:200].startswith(_FAILED):
             return
         if "list_apps" in code:
@@ -247,6 +265,7 @@ class IdLedger:
 
     def given_plan(self, app: object, text: str) -> None:
         """A run_plan's report given to the model: it ends with the app's whole tree, read after its last step."""
+        self._shown = self._shown or bool(text.strip())
         if not _TREE_WHOLE.search(text):
             return
         keys = plan_app(app)

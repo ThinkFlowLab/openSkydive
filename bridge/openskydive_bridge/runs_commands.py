@@ -32,6 +32,7 @@ from enum import Enum
 from functools import reduce
 from typing import Callable, Iterable
 
+from .app_names import AppNames
 from .messages import Message
 from .code_apps import FRONT, HARMLESS, POINTS, TYPES, UNKNOWN, UNNAMED, App, CodeApps, Reading, Site
 
@@ -127,7 +128,7 @@ class CommandInput:
         self._scrub = scrub
         self._words_of = words_of  # the labels an element number had
         self._apps = CodeApps()
-        self._ids: dict[str, str | None] = {}  # the driver's id of an open app: its name, None when two were given
+        self.names = AppNames()  # of the driver's ids; the Authorizer's own, where it has one
         self._open: set[str] = set()  # names of apps the driver showed a window of while no command app was open
         self._keys_app: str | None = None
         self._front_told = True
@@ -143,14 +144,13 @@ class CommandInput:
         self._apps.left_before(names)
 
     def saw(self, text: str) -> None:
-        """Note the names of the apps whose ids this result shows. An id shown with two names stands for neither: a
-        text on the screen that looks like the driver's line cannot give a terminal's id another app's name."""
+        """Note the names of the apps whose ids this result shows."""
         for name, _, selector in _WINDOW.findall(text):
             try:
                 name = json.loads(name)
             except ValueError:
                 name = None
-            self._ids[selector] = name if self._ids.get(selector, name) == name else None
+            self.names.saw(selector, name)
             if name:
                 self._open.add(plain(name))
 
@@ -205,7 +205,7 @@ class CommandInput:
 
     def _targets(self, site: Site, reading: Reading) -> frozenset:
         """The apps a site may reach, an app bound by the driver's id under its name."""
-        return frozenset(App(self._ids.get(app.selector) or app.selector) if isinstance(app, App) else app
+        return frozenset(App(self.names.of(app.selector) or app.selector) if isinstance(app, App) else app
                          for app in self._reached(site, reading))
 
     def _reached(self, site: Site, reading: Reading) -> frozenset:

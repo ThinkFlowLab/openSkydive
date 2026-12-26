@@ -178,6 +178,21 @@ class ElementLabels:
         # Numbers last seen as items of a menu or popup that belongs to a window (a context menu): it closes when the
         # person answers a question about one of them, so such an item is not asked about (authorizer.MENU_CLOSES).
         self._menu: OrderedDict[int, None] = OrderedDict()
+        self._current: set[int] | None = None  # the numbers seen since the driver last began anew; None: all of them
+
+    def renumbered(self) -> None:
+        """The driver gives new numbers from here on. The old labels stay for the run going on: one question too many is
+        safe."""
+        self._current = set()
+
+    def new_task(self) -> None:
+        """Only the labels of numbers the driver still has go on to another task."""
+        if self._current is None:
+            return
+        for table in (self._words, self._risky, self._menu):
+            for number in [n for n in table if n not in self._current]:
+                del table[number]
+        self._current = None
 
     def saw(self, result: Any, *, element: bool | None = None) -> None:
         """A call's or a read's result: the words of each element in the tree it holds, if any.
@@ -189,6 +204,8 @@ class ElementLabels:
             return
         windows = "" if element else without_element_reads(text)  # where a menu can be seen whole
         for number, labels in _tree_labels(text).items():
+            if self._current is not None:
+                self._current.add(number)
             if labels.ordinary:
                 earlier = self._words.pop(number, [])
                 latest = labels.ordinary[::-1]

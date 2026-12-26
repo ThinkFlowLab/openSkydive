@@ -198,7 +198,7 @@ class JiuwenAgent(RealAgent):
                 answer = await super().run(update, conversation_id, on_event, authorize)
             result = "answered"
             self._task_going = False
-            await self._worker.clear()  # the task ended: what its code left running ends with it
+            await self._task_ended()
             return self._worker.told(answer)
         except asyncio.CancelledError:
             result = "stopped"
@@ -343,7 +343,7 @@ class JiuwenAgent(RealAgent):
         from .jiuwen_tools import PlanRail
         from .real_agent import _list_apps_rail
 
-        hints = HintRail(toolkit)
+        hints = HintRail(toolkit, self.history_shortened)
         return [HoldRail(lambda: self._part("admitted", None)), PlanningRail(self.ledger, getattr(self, "_brain", None)), SteeringRail(self._steering), PlanRail(self._plans),
                 _list_apps_rail(lambda: self._refresher),
                 _authorize_rail(self._gated, lambda: self._offers_watch, offers_plan=True,
