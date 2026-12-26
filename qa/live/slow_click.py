@@ -187,15 +187,6 @@ def judge(rows: list[dict]) -> int:
     return 0 if results == {"right"} else 1
 
 
-def table(rows: list[dict]) -> str:
-    lines = [f"{'first click':12} {'aim':8} {'results':32} seconds"]
-    for kind, aim in dict.fromkeys((row["kind"], row["aim"]) for row in rows):
-        mine = [row for row in rows if (row["kind"], row["aim"]) == (kind, aim)]
-        lines.append(f"{kind:12} {aim:8} {', '.join(row['result'] for row in mine):32} "
-                     f"{', '.join(str(row['seconds']) for row in mine)}")
-    return "\n".join(lines)
-
-
 # ---- the run -------------------------------------------------------------------------------------------------------
 
 def ending(bridge: Bridge, tag: str, log) -> str:
@@ -280,7 +271,6 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     rows = run(out, chosen.repeats)
     (out / "trials.json").write_text(json.dumps(rows, indent=1), encoding="utf-8")
-    print(table(rows))
     return judge(rows)
 
 

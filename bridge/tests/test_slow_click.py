@@ -23,7 +23,7 @@ from openskydive_bridge.preamble import _PREAMBLES  # noqa: E402
 from . import live_path  # noqa: E402, F401 - makes qa/live importable
 from .test_live_brain import SYSTEM, TOOLS, result  # noqa: E402
 import slow_click  # noqa: E402
-from slow_click import LATE_S, TASK, TITLE, Shop, Shopper, decide, first_look_s, judge, table, trials  # noqa: E402
+from slow_click import LATE_S, TASK, TITLE, Shop, Shopper, decide, first_look_s, judge, trials  # noqa: E402
 
 THINKS_S = 0.6  # how long the model takes to answer
 LISTS_S, PICTURES_S = 0.8, 0.2  # how long the driver takes for the window's list and then for its picture
@@ -191,14 +191,6 @@ def test_a_run_with_a_broken_trial_says_nothing(results, code):
     assert judge([{"result": r} for r in results]) == code
 
 
-def test_the_table_has_a_line_for_each_kind_and_aim():
-    rows = [{"kind": kind, "aim": "point", "result": came, "seconds": s} for kind, came, s in
-            (("now", "right", 3.5), ("slow", "right", 4.0), ("slow", "too many", 6.0))]
-    lines = table(rows).splitlines()
-    assert len(lines) == 3 and lines[1].split() == ["now", "point", "right", "3.5"]
-    assert lines[2].split() == ["slow", "point", "right,", "too", "many", "4.0,", "6.0"]
-
-
 def test_the_first_look_ends_when_the_model_is_asked_next_after_the_click():
     assert first_look_s([{"at": 10.0}, {"at": 14.0}], [8.0, 9.5, 11.5, 13.0]) == 1.5
 
@@ -312,21 +304,19 @@ def test_the_whole_run_is_written_down_and_everything_it_opened_is_closed(more, 
     rows = json.loads((tmp_path / "a" / "b" / "trials.json").read_text())
     assert len(rows) == 6 and began[-1] == 7 and len(closed) == 3
     assert slow_click.os.environ["OPENSKYDIVE_BRAIN"] == "qwen4-local" and slow_click.os.environ["OPENSKYDIVE_LOCATE"] == "off"
-    printed = capsys.readouterr().out.splitlines()
-    assert [json.loads(line)["trial"] for line in printed[:6]] == [1, 2, 3, 4, 5, 6] and printed[6:] == table(rows).splitlines()
+    assert [json.loads(line) for line in capsys.readouterr().out.splitlines()] == rows
     events = [json.loads(line) for line in (tmp_path / "a" / "b" / "events.jsonl").read_text().splitlines()]
     assert len(events) == 24 and not any("preview" in event for event in events)
 
 
-@pytest.mark.parametrize("system, shows, flag", [("darwin", ["--new-window", "http://x/"], None), ("win32", ["--app=http://x/"], None),
-                                                  ("linux", ["--app=http://x/"], "--force-renderer-accessibility")])
-def test_the_page_opens_in_a_window_of_its_own_on_each_system(system, shows, flag, monkeypatch):
-    opened = []
+@pytest.mark.parametrize("system, program, shows, for_the_tree", [
+    ("darwin", "chrome", ["--new-window", "http://x/"], False), ("win32", "chrome", ["--app=http://x/"], False),
+    ("linux", "linux-chrome", ["--app=http://x/"], True)])
+def test_the_page_opens_in_a_window_of_its_own_on_each_system(system, program, shows, for_the_tree, monkeypatch):
     monkeypatch.setattr(slow_click.sys, "platform", system)
     monkeypatch.setattr(slow_click, "_find_chrome", lambda: "chrome")
     monkeypatch.setattr(slow_click.demo_platform, "browser", lambda: ("linux-chrome", "Google Chrome"))
-    monkeypatch.setattr(slow_click.subprocess, "Popen", lambda command, **options: opened.append(command))
-    slow_click.open_page("http://x/", "/tmp/profile")
-    (command,) = opened
-    assert command[:2] == ["linux-chrome" if system == "linux" else "chrome", "--user-data-dir=/tmp/profile"]
-    assert command[-len(shows):] == shows and ("--force-renderer-accessibility" in command) is (flag is not None)
+    monkeypatch.setattr(slow_click.subprocess, "Popen", lambda command, **options: command)
+    command = slow_click.open_page("http://x/", "/tmp/profile")
+    assert command[:2] == [program, "--user-data-dir=/tmp/profile"] and command[-len(shows):] == shows
+    assert ("--force-renderer-accessibility" in command) is for_the_tree
