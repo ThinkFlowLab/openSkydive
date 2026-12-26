@@ -2602,7 +2602,7 @@ class LiveBrain:
         named = type(number) is int and any(title.lower() in w.lower() for w in self._labels.words(number))
         if _RIGHT_SAID.match(title) and not named:
             raise Refused(SET_RIGHT)
-        if found != args or app not in self._outdated:
+        if found != args or app not in self._outdated and app not in self._earlier:
             return found
         now, *older = (self._asks({"name": "click", "args": given})
                        for given in (args, *(_as_titled(args, kept.get(app, "")) for kept in (self._trees_given, self._trees, self._earlier))))
@@ -3117,6 +3117,7 @@ class LiveBrain:
                     self._newest_given[app] = self._trees_given[app] + "\n" + self._newest_given[app]
             self._trees[app], self._trees_given[app], self._parts[app] = _slimmed(text), self._newest_given[app], part
             self._kept_trees.discard(app)
+            self._earlier.pop(app, None)
             (self._not_whole.discard if _whole_list(text) else self._not_whole.add)(app)
             if _TREE_IS.findall(text)[-1].startswith("deferred"):
                 self._newest[app] = self._newest_given[app] = ""
