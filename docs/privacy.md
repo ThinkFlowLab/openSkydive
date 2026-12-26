@@ -109,7 +109,7 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   An entry for openSkydive stays in ChatGPT's settings under **Security and login**, where you can disconnect it.
   The app keeps the sign-in in the system keychain, in the entry `OPENSKYDIVE_CHATGPT`: the account, the token that renews the
   sign-in for 30 days, and the token for the next hour. On Windows the last one has entries of its own, `OPENSKYDIVE_CHATGPT_0` and on.
-  The app keeps what it has read of the keychain in memory until it ends. The
+  The app keeps what it has read of the keychain in memory until it ends, or until another copy of it signs in or out. The
   bridge gets only the token for the next hour, when a model call needs it. Signing out deletes the tokens, the email address and the account number.
   The random ID of this computer and OpenAI's ID for the sign-in stay for the next one.
 - **Your keys** stay in the system keychain (or your environment) and go only to the provider they belong to, or to the
@@ -175,7 +175,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 | --- | --- |
 | macOS | `~/Library/Application Support/dev.thinkflowlab.openskydive` |
 | Windows | `%APPDATA%\dev.thinkflowlab.openskydive` |
-| Linux | `~/.config/dev.thinkflowlab.openskydive` for `settings.json`, `settings-unreadable.json`, `bar-spot.json`, `mascot-spot.json`, `chatgpt.lock`, `running.lock` and `running.json`, `~/.local/share/dev.thinkflowlab.openskydive` for the rest |
+| Linux | `~/.config/dev.thinkflowlab.openskydive` for `settings.json`, `settings-unreadable.json`, `bar-spot.json`, `mascot-spot.json`, `chatgpt.lock`, `chatgpt.mark`, `running.lock` and `running.json`, `~/.local/share/dev.thinkflowlab.openskydive` for the rest |
 
 | File | What it has |
 | --- | --- |
@@ -189,6 +189,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 | `running.lock`, `running.json` | Windows and Linux only: an empty file that is locked while openSkydive runs, and the port and token with which a second start opens the bar of the running app, described below. |
 | `live-voice-spend.jsonl` | What Cloud voice cost and when ([Cloud voice](#cloud-voice)). |
 | `chatgpt.lock` | An empty file, locked while a ChatGPT sign-in is read or renewed, so that two programs do not renew it at once. It is made at the first such time. |
+| `chatgpt.mark` | A random text that each ChatGPT sign-in and sign-out replaces, so that another running copy of openSkydive reads the keychain again. It is written as `chatgpt.mark.new` first. It has nothing of your account. |
 | `runs` | The run logs, described below. |
 
 - **History** stays on your computer and keeps no screenshots. It is on by default. For each finished task it keeps your

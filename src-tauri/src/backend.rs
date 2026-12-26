@@ -4,7 +4,6 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::thread;
-#[cfg(windows)]
 use std::time::{Duration, Instant};
 
 #[cfg(windows)]
@@ -185,7 +184,6 @@ impl ProcessBackend {
     }
 }
 
-#[cfg(windows)]
 impl ProcessBackend {
     /// Ends the bridge as the end of its input does, so that the driver lets go of a key or button it holds. One that
     /// is still there after `within` is ended by force.
@@ -359,6 +357,8 @@ mod tests {
         pub const ECHO: &str = "while ($null -ne ($line = [Console]::In.ReadLine())) { $line }";
         pub const MODEL: &str = "$env:OPENSKYDIVE_MODEL";
         pub const SLEEP: &str = "Start-Sleep 60";
+        pub const LETS_GO: &str = "'up'; while ($null -ne [Console]::In.ReadLine()) {}; Set-Content 'PLACE' x";
+        pub const STAYS: &str = "'up'; Start-Sleep 60";
         pub const HELPER: &str =
             "$helper = Start-Process ping -ArgumentList '-n 60 127.0.0.1' -NoNewWindow -PassThru; \"id $($helper.Id)\"; Start-Sleep 60";
     }
@@ -367,6 +367,8 @@ mod tests {
         pub const ECHO: &str = "cat";
         pub const MODEL: &str = "echo $OPENSKYDIVE_MODEL";
         pub const SLEEP: &str = "sleep 30";
+        pub const LETS_GO: &str = "echo up; while read -r line; do :; done; echo x > 'PLACE'";
+        pub const STAYS: &str = "echo up; exec sleep 60";
         pub const HELPER: &str = "sleep 30 & echo id $!; wait";
     }
 
@@ -439,13 +441,12 @@ mod tests {
         assert!(!is_running(&id), "the helper {id} outlived the bridge");
     }
 
-    #[cfg(windows)]
     #[test]
     fn a_finished_backend_hears_the_end_of_its_input_and_one_that_stays_is_ended() {
         let place = tempfile::tempdir().unwrap();
         let let_go = place.path().join("let go");
-        let script = format!("'up'; while ($null -ne [Console]::In.ReadLine()) {{}}; Set-Content '{}' x", let_go.display());
-        for (script, within, lets_go) in [(script.as_str(), WAIT, true), ("'up'; Start-Sleep 60", Duration::from_millis(100), false)] {
+        let script = scripts::LETS_GO.replace("PLACE", &let_go.display().to_string());
+        for (script, within, lets_go) in [(script.as_str(), WAIT, true), (scripts::STAYS, Duration::from_millis(100), false)] {
             let _ = std::fs::remove_file(&let_go);
             let (tx, rx) = mpsc::channel();
             let backend = ProcessBackend::spawn(&shell(script), move |line| tx.send(line).unwrap(), || {}).unwrap();
